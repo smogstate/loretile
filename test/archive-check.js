@@ -71,7 +71,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     l = await listed();
     check(!l.list.includes('Информационная безопасность') && !l.archived.includes('Информационная безопасность'), 'gone from the Graphs view');
     check(!/urn:loretile:demo:infosec/.test(await onServer()), 'gone from the server');
-    const r = await fetch(BASE + 'api/graphs/urn:loretile:demo:infosec/rows');
+    const r = await fetch(BASE + 'api/graph/rows', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: 'urn:loretile:demo:infosec' }) });
     check(r.status !== 200 || !/"head":[1-9]/.test(await r.text()), 'its projection too');
 
     // an ontology graph a graph uses as its ontology: the server keeps it
@@ -79,7 +79,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(await G.graphFromOntologyFile(page, path.join(__dirname, '..', 'kg', 'ontologies', 'business.edn'), 'Магазин'), 'a graph bound to an ontology graph');
     await sleep(1500);
     const oid = await page.evaluate(() => cljs.core.get(cljs.core.first(loretile.store.ontology_graphs()), cljs.core.keyword('id')));
-    const del = await fetch(BASE + 'api/graphs/' + oid, { method: 'DELETE' });
+    const del = await fetch(BASE + 'api/graph/delete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: oid }) });
     check(del.status === 409, 'the server refuses to delete an ontology graph another graph uses (' + del.status + ')');
     check(new RegExp(':id "' + oid + '"').test(await onServer()), 'and it stays');
 
@@ -138,14 +138,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // a deleted graph stays deleted: an edit still on its way does not bring it back
     await page.evaluate(() => loretile.sync.open_server_graph_BANG_(cljs.reader.read_string('{:id "urn:loretile:demo:sql"}'))); await sleep(1500);
     await page.evaluate(() => { window.__f = window.fetch; window.__held = [];
-      window.fetch = (u, o) => (o && o.method === 'POST' && String(u).includes('api/graphs')) ? new Promise((ok, no) => window.__held.push(() => window.__f(u, o).then(ok, no))) : window.__f(u, o); });
+      window.fetch = (u, o) => (o && o.method === 'POST' && String(u).includes('api/graph')) ? new Promise((ok, no) => window.__held.push(() => window.__f(u, o).then(ok, no))) : window.__f(u, o); });
     await page.evaluate(() => { loretile.store.append_BANG_(loretile.ops.accept_node(cljs.reader.read_string('{:id "t7" :title "Правка в пути" :definition "x"}'))); });
     await sleep(500);
-    check((await fetch(BASE + 'api/graphs/urn:loretile:demo:sql', { method: 'DELETE' })).status === 200, 'deleted while an edit is on its way');
+    check((await fetch(BASE + 'api/graph/delete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: 'urn:loretile:demo:sql' }) })).status === 200, 'deleted while an edit is on its way');
     await page.evaluate(() => { window.fetch = window.__f; window.__held.forEach((go) => go()); }); await sleep(2500);
     check(!/urn:loretile:demo:sql/.test(await onServer()), 'the edit that lands after does not bring it back');
-    check((await fetch(BASE + 'api/graphs/urn:loretile:demo:sql/events', { method: 'POST', headers: { 'content-type': 'application/edn' },
-      body: '{:after 0 :events [{:ev/id "late" :ev/ns "urn:loretile:demo:sql" :ev/actor "a" :ev/ts 1 :ev/type :change :ops [[:graph-set {:title "x"}]]}]}' })).status === 410,
+    check((await fetch(BASE + 'api/graph/append', { method: 'POST', headers: { 'content-type': 'application/edn' },
+      body: '{:graph "urn:loretile:demo:sql" :after 0 :events [{:ev/id "late" :ev/ns "urn:loretile:demo:sql" :ev/actor "a" :ev/ts 1 :ev/type :change :ops [[:graph-set {:title "x"}]]}]}' })).status === 410,
       'any later write to it is refused: 410');
     check(/graph-deleted/.test(await lastError(page)) && !/urn:loretile:demo:sql/.test(await registry(page)), 'the page that sent it is told, and lets the graph go');
   } finally {

@@ -212,8 +212,8 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
   await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
   await app.loaded(page); await sleep(300);
   // events written on the server into the open graph; the page reads them on its next load
-  const post = (evs) => page.evaluate((evs) => fetch('api/graphs/' + cljs.core.deref(loretile.store.current) + '/events', {
-    method: 'POST', headers: { 'content-type': 'application/edn' }, body: '{:after 0 :events [' + evs.join(' ') + ']}' }).then((r) => r.text()), evs);
+  const post = (evs) => page.evaluate((evs) => fetch('api/graph/append', {
+    method: 'POST', headers: { 'content-type': 'application/edn' }, body: '{:graph "' + cljs.core.deref(loretile.store.current) + '" :after 0 :events [' + evs.join(' ') + ']}' }).then((r) => r.text()), evs);
   const inject = (evs) => post(evs);
   const ev = (id, body) => `{:ev/id "${id}" :ev/ns "vineyard" :ev/actor "t" :ev/ts 9999999999 ${body}}`;
   await inject([

@@ -8,32 +8,27 @@
      POST /api/embed              → [:llm :embed-url] with the gateway token, else
                                     the local model (loretile.server.embed)
      GET  /api/graphs             → every server-kept graph (EDN)
-     GET  /api/graphs/<id>?after=n[&since=k][&format=json] → {:seq :events} after batch n (0: all); json: tagged like IndexedDB;
-          since (an event count): + :rows, what the projection changed after it
-     GET  /api/graphs/<id>/rows → every current row as one JSON string (the browser builds its graph from it)
-     GET  /api/graphs/<id>/changesets → the graph's pending changesets [{:id :title :source}] (wiki/Changesets.md)
-     POST /api/changesets (markdown, front matter `graph:` mandatory; Bearer [:changesets :token]) → 201 {:id :graph :title}
-     GET  /api/changesets/<id> → {:id :graph :title :source :text}
-     GET  /api/graphs/<id>/view?course=&pin= | ?valid=&recorded= → the graph folded from a filtered log
-          (a pinned learner's, the past view) in /rows' shape, + cut, newest, changes
-     POST /api/mcp                → MCP for agents (loretile.server.mcp), Bearer [:mcp :token];
-                                    absent without one
-     POST /api/patch              → {graph, id, nodes, edges, remove, …} in JSON → one change
-                                    event (loretile.server.patch); Bearer [:api :token], absent without
-     POST /api/changes            → {graph, since} → what changed after event `since`, and the head
-     DELETE /api/graphs/<id>      → the graph gone for good (409 while it is another's ontology);
-                                    afterwards every request for it answers 410
-     POST /api/graphs/<id>/events → judge + store {:events [...] :after n};
-                                    answers {:seq :stored :events :head} (what
-                                    it lacked), or 422 {:error … :event id};
-                                    :create true (a graph made in a browser) → 409
-                                    when the id is taken. Graph ids are URNs
-                                    (schema/graph-id?); anything else → 400
-     GET  /api/graphs/<id>/structure        → {nodes: […], edges: […]} (JSON,
-                                              ETag = head, If-None-Match → 304)
-     GET  /api/graphs/<id>/nodes/<node-id>  → {node children out in} (JSON)
-     GET  /api/graphs/<id>/search?q=…&limit=n&mode=hybrid|semantic|verbatim → [[id class title short parent score]]
-     GET  /api/graphs/<id>/changes?since=n  → {nodes edges head} (JSON)
+     No id is ever in a URL (Denis 2026-11-30): every graph operation is a POST
+     whose body (EDN or JSON) names the graph — {:graph urn …}:
+     POST /api/graph/events     {:graph :after n [:since k] [:format \"json\"]} → {:seq :events} after batch n
+                                (0: all); json: tagged like IndexedDB; :since (an event count) + :rows
+     POST /api/graph/append     {:graph :events [...] :after n [:create true]} (EDN) → judge + store:
+                                {:seq :stored :events :head}, or 422 {:error … :event id}; :create
+                                (a graph made in a browser) → 409 when the id is taken
+     POST /api/graph/delete     {:graph} → gone for good (409 while it is another's ontology); 410 afterwards
+     POST /api/graph/rows       {:graph} → every current row as one JSON string
+     POST /api/graph/view       {:graph [:course :pin] | [:valid :recorded]} → the graph folded from a
+                                filtered log (a pinned learner's, the past view) in rows' shape
+     POST /api/graph/search     {:graph :q [:limit] [:mode hybrid|semantic|verbatim]} → [[id class title short parent score]]
+     POST /api/graph/structure  {:graph} → {nodes, edges} (JSON; ETag = head, If-None-Match → 304)
+     POST /api/graph/node       {:graph :id} → {node children out in} (JSON)
+     POST /api/graph/changesets {:graph} → the graph's pending changesets
+     POST /api/changesets       (markdown, front matter `graph:`; Bearer [:changesets :token]) → 201
+     POST /api/changeset        {:id} → {:id :graph :title :source :text}
+     POST /api/mcp              → MCP for agents (loretile.server.mcp), Bearer [:mcp :token]; absent without one
+     POST /api/patch            → {graph, id, nodes, edges, remove, …} in JSON → one change event
+                                (loretile.server.patch); Bearer [:api :token], absent without one
+     POST /api/changes          → {graph, since} → what changed after event `since`, and the head
 
    No authentication: it runs behind an auth proxy."
   (:gen-class)
@@ -176,10 +171,6 @@
 
 ;; --- query strings ---------------------------------------------------------------------
 
-(defn- query-param [^HttpExchange ex k]
-  (some (fn [kv] (let [[a ^String b] (str/split kv #"=" 2)]
-                   (when (= a k) (URLDecoder/decode (or b "") StandardCharsets/UTF_8))))
-        (some-> (.getRawQuery (.getRequestURI ex)) (str/split #"&"))))
 
 ;; --- graphs kept by the server (loretile.server.graphs) -----------------------------
 
@@ -199,23 +190,71 @@
       (send! ex 304 nil (byte-array 0))
       (send-json! ex 200 text))))
 
-(defn- graph-read! [^HttpExchange ex gid tail node-id]
-  (let [n (fn [k default] (or (some-> (query-param ex k) parse-long) default))]
-    (case tail
-      "structure" (structure! ex gid)
-      "search" (send-json! ex 200 (json/write-str (graphs/search gid (query-param ex "q") (min 200 (max 1 (n "limit" 20)))
-                                                                  (#{"verbatim" "semantic" "hybrid"} (query-param ex "mode")))))
-      "changes" (send-json! ex 200 (json/write-str (graphs/changes-since gid (n "since" 0))))
-      "rows" (send-json! ex 200 (graphs/rows-json gid))
-      "changesets" (send-edn! ex 200 (graphs/pending-changesets gid))
-      "view" (send-json! ex 200 (graphs/view gid (cond-> {}
-                                                    (query-param ex "course") (assoc :course (query-param ex "course"))
-                                                    (query-param ex "pin") (assoc :pin (query-param ex "pin"))
-                                                    (n "valid" nil) (assoc :valid (n "valid" nil))
-                                                    (n "recorded" nil) (assoc :recorded (n "recorded" nil)))))
-      (if-let [r (graphs/node gid node-id)]
-        (send-json! ex 200 (json/write-str r))
-        (send-text! ex 404 "no such node")))))
+(defn- read-body
+  "A POST's body as data: EDN when it says application/edn (what the browser
+   sends — events need keywords), JSON otherwise (keys keywordized); ::bad
+   when it is neither."
+  [^HttpExchange ex]
+  (let [text (String. (.readAllBytes (.getRequestBody ex)) StandardCharsets/UTF_8)
+        edn? (some-> (.getFirst (.getRequestHeaders ex) "Content-Type") (str/includes? "edn"))]
+    (try (if edn? (edn/read-string text) (json/read-str text :key-fn keyword)) (catch Exception _ ::bad))))
+
+(def ^:private graph-ops #{"events" "append" "delete" "rows" "view" "search" "structure" "node" "changesets"})
+
+(defn- graph-api!
+  "POST /api/graph/<op> — the browser's graph endpoints. The body names the
+   graph ({:graph urn …}, EDN or JSON) and every other argument: no id is
+   ever in a URL (Denis 2026-11-30). A deleted graph answers 410 to all but
+   delete."
+  [^HttpExchange ex op]
+  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))
+        gid (when (map? b) (:graph b))
+        n (fn [k] (let [v (get b k)] (cond (integer? v) v (string? v) (parse-long v))))]
+    (cond
+      (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
+      (not (graph-ops op)) (send-text! ex 404 "Not found")
+      (not= "POST" (.getRequestMethod ex)) (do (.set (.getResponseHeaders ex) "Allow" "POST")
+                                               (send-text! ex 405 "POST a body naming the graph: {:graph urn …}"))
+      (or (= ::bad b) (not (map? b))) (send-text! ex 400 "the body is a map, in EDN or JSON, naming the graph")
+      (not (schema/graph-id? gid)) (send-text! ex 400 ":graph names the graph by its URN: urn:<namespace>:<name>[:<name>…]")
+      ;; a deleted graph stays deleted: no edit brings it back, no read finds it
+      (graphs/deleted? gid) (if (= "delete" op)
+                              (send-edn! ex 200 {:deleted gid})
+                              (send-edn! ex 410 {:error (str "graph " gid " was deleted")}))
+      :else
+      (case op
+        "events" (if (= "json" (:format b))
+                   (send-json! ex 200 (graphs/events-after-json gid (n :after)))
+                   (send-edn! ex 200 (graphs/events-after gid (n :after) (n :since))))
+        "append" (if (sequential? (:events b))
+                   (let [r (graphs/append! gid (vec (:events b)) (n :after) (n :since) (:create b))]
+                     ;; stored: the new texts are embedded now, not at the next poll
+                     (when (pos? (or (:stored r) 0)) (embedder/nudge!))
+                     (send-edn! ex (or (:status r) (if (:error r) 422 200)) r))
+                   (send-text! ex 400 "append takes {:graph urn :events [...] :after n [:create true]}"))
+        "delete" (let [r (graphs/delete! gid)] (send-edn! ex (or (:status r) 200) r))
+        "rows" (send-json! ex 200 (graphs/rows-json gid))
+        "view" (send-json! ex 200 (graphs/view gid (cond-> {}
+                                                      (:course b) (assoc :course (:course b))
+                                                      (:pin b) (assoc :pin (:pin b))
+                                                      (n :valid) (assoc :valid (n :valid))
+                                                      (n :recorded) (assoc :recorded (n :recorded)))))
+        "search" (send-json! ex 200 (json/write-str (graphs/search gid (str (:q b)) (min 200 (max 1 (or (n :limit) 20)))
+                                                                    (#{"verbatim" "semantic" "hybrid"} (some-> (:mode b) name)))))
+        "structure" (structure! ex gid)
+        "node" (if-let [r (graphs/node gid (str (:id b)))]
+                 (send-json! ex 200 (json/write-str r))
+                 (send-text! ex 404 "no such node"))
+        "changesets" (send-edn! ex 200 (graphs/pending-changesets gid))))))
+
+(defn- changeset-api!
+  "POST /api/changeset — {:id …} (EDN or JSON) → one changeset {:id :graph :title :source :text}."
+  [^HttpExchange ex]
+  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))]
+    (cond
+      (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
+      (not (map? b)) (send-text! ex 400 "POST {:id …}")
+      :else (if-let [c (graphs/changeset (str (:id b)))] (send-edn! ex 200 c) (send-text! ex 404 "no such changeset")))))
 
 (defn- bearer?
   "Does the request carry `token` as its Bearer (compared in constant time)?"
@@ -269,39 +308,6 @@
                       (nil? (graphs/kg-of gid)) [404 {:error (str "no graph " gid)}]
                       :else [200 (graphs/changes-since gid since)]))))
 
-(defn- graphs-api! [^HttpExchange ex]
-  (let [method (.getRequestMethod ex)
-        rel (subs (.getPath (.getRequestURI ex)) (count "/api/graphs"))
-        [_ gid tail node-id] (re-matches #"/?([^/]*)(?:/(events|structure|search|changes|changesets|rows|view|nodes/(.+?)))?/?" rel)
-        tail (if node-id "nodes" tail)]
-    (cond
-      (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
-      (nil? gid) (send-text! ex 404 "Not found")
-      (str/blank? gid) (if (= "GET" method) (send-edn! ex 200 (graphs/list-graphs)) (send-text! ex 405 "Method not allowed"))
-      (not (schema/graph-id? gid)) (send-text! ex 400 "a graph id is a URN: urn:<namespace>:<name>[:<name>…]")
-      ;; a deleted graph stays deleted: no edit brings it back, no read finds it
-      (graphs/deleted? gid) (if (and (nil? tail) (= "DELETE" method))
-                              (send-edn! ex 200 {:deleted gid})
-                              (send-edn! ex 410 {:error (str "graph " gid " was deleted")}))
-      (and (nil? tail) (= "GET" method))
-      (let [after (some-> (query-param ex "after") parse-long)
-            since (some-> (query-param ex "since") parse-long)]
-        (if (= "json" (query-param ex "format"))
-          (send-json! ex 200 (graphs/events-after-json gid after))
-          (send-edn! ex 200 (graphs/events-after gid after since))))
-      (and (= "events" tail) (= "POST" method))
-      (let [body (edn/read-string (String. (.readAllBytes (.getRequestBody ex)) StandardCharsets/UTF_8))]
-        (if (and (map? body) (sequential? (:events body)))
-          (let [r (graphs/append! gid (vec (:events body)) (:after body) (:since body) (:create body))]
-            ;; stored: the new texts are embedded now, not at the next poll
-            (when (pos? (or (:stored r) 0)) (embedder/nudge!))
-            (send-edn! ex (or (:status r) (if (:error r) 422 200)) r))
-          (send-text! ex 400 "body must be {:events [...] :after n [:create true]}")))
-      (and tail (not= "events" tail) (= "GET" method)) (graph-read! ex gid tail node-id)
-      (and (nil? tail) (= "DELETE" method))
-      (let [r (graphs/delete! gid)] (send-edn! ex (or (:status r) 200) r))
-      :else (send-text! ex 405 "Method not allowed"))))
-
 ;; --- routes ---------------------------------------------------------------------------
 
 (defn- mcp!
@@ -327,14 +333,13 @@
 (defn- changesets-api!
   "wiki/Changesets.md: POST /api/changesets (markdown, the graph's id in its
    front matter; the server's [:changesets :token] as a Bearer) → 201 {:id
-   :graph :title}; GET /api/changesets/<id> → {:id :graph :title :source :text}."
+   :graph :title}. One changeset is read with POST /api/changeset."
   [^HttpExchange ex]
   (let [method (.getRequestMethod ex)
-        id (second (re-matches #"/api/changesets/?(.*)" (.getPath (.getRequestURI ex))))
         token (config/get-in-config [:changesets :token])]
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
-      (and (= "POST" method) (str/blank? id))
+      (= "POST" method)
       (cond
         (str/blank? token) (send-text! ex 404 "changesets are off: no [:changesets :token] configured")
         (not (bearer? ex token))
@@ -345,8 +350,6 @@
           (if (:error r)
             (send-edn! ex (:status r) {:error (:error r)})
             (send-edn! ex 201 r))))
-      (and (= "GET" method) (seq id))
-      (if-let [c (graphs/changeset id)] (send-edn! ex 200 c) (send-text! ex 404 "no such changeset"))
       :else (send-text! ex 405 "Method not allowed"))))
 
 (defn- route! [^HttpExchange ex]
@@ -358,8 +361,12 @@
       (= path "/api/mcp") (mcp! ex)
       (= path "/api/patch") (patch-api! ex)
       (= path "/api/changes") (changes-api! ex)
-      (or (= path "/api/changesets") (str/starts-with? path "/api/changesets/")) (changesets-api! ex)
-      (or (= path "/api/graphs") (str/starts-with? path "/api/graphs/")) (graphs-api! ex)
+      (= path "/api/changesets") (changesets-api! ex)
+      (= path "/api/changeset") (changeset-api! ex)
+      (= path "/api/graphs") (if (and (= "GET" (.getRequestMethod ex)) (graphs/configured?))
+                               (send-edn! ex 200 (graphs/list-graphs))
+                               (send-text! ex (if (graphs/configured?) 405 404) "GET the list of graphs"))
+      (str/starts-with? path "/api/graph/") (graph-api! ex (subs path (count "/api/graph/")))
       (str/starts-with? path "/api/") (send-text! ex 404 "Not found")
       :else (serve-file! ex))))
 

@@ -72,7 +72,7 @@ async function graphFromOntologyFile(page, file, title) {
     // at once (:no-whole-ontology), writing nothing
     const onServer = async (id) => {
       for (let i = 0; i < 100; i++) {
-        const r = await fetch('api/graphs/' + id);
+        const r = await fetch('api/graph/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: id }) });
         if (r.ok && /:ev\/id/.test(await r.text())) return true;
         await new Promise((ok) => setTimeout(ok, 100));
       }

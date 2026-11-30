@@ -72,7 +72,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const ok = await post(story);
     check(ok.status === 201 && /STORY-1/.test(ok.text), 'a changeset naming its graph is stored (201)');
     check((await post(story)).status === 409, 'the same id again: refused (409)');
-    const pending = await fetch(BASE + `api/graphs/${gid}/changesets`).then((r) => r.text());
+    const pending = await fetch(BASE + 'api/graph/changesets', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: gid }) }).then((r) => r.text());
     check(/STORY-1/.test(pending) && /Возвраты за 30 дней/.test(pending), 'the graph lists it as pending');
 
     // --- the graph shows it; picked, the assistant reads it against the graph ----
@@ -96,7 +96,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       'an EDIT of an existing topic: old → new, with the sentence that asks for it');
     check(cards.some((c) => /Ручное одобрение/.test(c) && /больше не нужно/.test(c)) && !cards.some((c) => /выдумка/.test(c)),
       'a REMOVAL of an existing topic; one naming nothing is dropped');
-    check(!/STORY-1/.test(await fetch(BASE + `api/graphs/${gid}/changesets`).then((r) => r.text())), 'picked up, it is no longer pending (a source of the graph)');
+    check(!/STORY-1/.test(await fetch(BASE + 'api/graph/changesets', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: gid }) }).then((r) => r.text())), 'picked up, it is no longer pending (a source of the graph)');
 
     // --- applied: each card through the server ---------------------------------
     const accept = (re) => page.evaluate((src) => { const c = [...document.querySelectorAll('.cards .card')].find((x) => new RegExp(src).test(x.textContent));
@@ -104,7 +104,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await accept('Окно возврата'); await sleep(900);
     await accept('Ручное одобрение'); await sleep(900);
     await accept('Автовозврат'); await sleep(1200);
-    const log = await fetch(BASE + 'api/graphs/' + gid).then((r) => r.text());
+    const log = await fetch(BASE + 'api/graph/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: gid }) }).then((r) => r.text());
     check(/:node-set "refund-window" \{:definition "Возврат возможен в течение 30 дней\."\}/.test(log), 'the edit is on the server');
     check(/:node-set "manual-approval" \{:status :deprecated\}/.test(log), 'the removal deprecates the topic on the server (never deleted)');
     check(/Автовозврат/.test(log) && /:source-id "changeset:STORY-1"|changeset:STORY-1/.test(log), 'the new topic is on the server, grounded in the changeset');

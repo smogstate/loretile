@@ -16,7 +16,6 @@
    on the device when that push fails (it is local work, not a provisional
    edit: taking it back emptied a demo or an imported graph on a blip)."
   (:require [cljs.reader :as reader]
-            [clojure.string :as str]
             [loretile.fold :as fold]
             [loretile.graph-store :as gs]
             [loretile.store :as store]
@@ -62,24 +61,26 @@
 
 ;; --- talking to the server ---------------------------------------------------
 
-(defn- api-get [path]
-  (-> (js/fetch (str "api/graphs" path))
-      (p/then (fn [^js r] (if (.-ok r) (.text r) (p/rejected (ex-info (str "HTTP " (.-status r)) {:status (.-status r)})))))
-      (p/then reader/read-string)))
-
-(defn- api-post [path body]
-  (-> (js/fetch (str "api/graphs" path) #js {:method "POST" :headers #js {"content-type" "application/edn"}
-                                              :body (pr-str body)})
-      ;; 422: the server's guard refused the batch — its body names the event and why
+(defn- graph-op
+  "POST api/graph/<op> with `body` — EDN naming the graph ({:graph urn …}):
+   no id is ever in a URL. A promise of the answer's text; a 422 (the
+   server's guard refused) rejects with the reason read, any other failure
+   with its status."
+  [op body]
+  (-> (js/fetch (str "api/graph/" op) #js {:method "POST" :headers #js {"content-type" "application/edn"}
+                                            :body (pr-str body)})
       (p/then (fn [^js r] (cond (.-ok r) (.text r)
                                 (= 422 (.-status r)) (p/then (.text r) #(p/rejected (ex-info "refused" {:status 422 :body (reader/read-string %)})))
-                                :else (p/rejected (ex-info (str "HTTP " (.-status r)) {:status (.-status r)})))))
-      (p/then reader/read-string)))
+                                :else (p/rejected (ex-info (str "HTTP " (.-status r)) {:status (.-status r)})))))))
+
+(defn- graph-edn [op body] (p/then (graph-op op body) reader/read-string))
 
 (defn server-graphs
   "Promise of every graph the server keeps: [{:id :title :ontology …}]."
   []
-  (api-get ""))
+  (-> (js/fetch "api/graphs")
+      (p/then (fn [^js r] (if (.-ok r) (.text r) (p/rejected (ex-info (str "HTTP " (.-status r)) {:status (.-status r)})))))
+      (p/then reader/read-string)))
 
 (defonce ^{:doc "The server's graphs as last listed ([{:id :title :archived …}]),
   :error when it did not answer, nil before the first answer. The truth for
@@ -109,15 +110,9 @@
    :semantic, :verbatim — the server's projection/search): [{:id :class :title :short
    :parent :score}] best first."
   [gid text limit & [mode]]
-  (-> (js/fetch (str "api/graphs/" (js/encodeURIComponent gid) "/search?q=" (js/encodeURIComponent text) "&limit=" limit
-                     "&mode=" (name (or mode :hybrid))))
-      (p/then (fn [^js r] (if (.-ok r) (.json r) (p/rejected (ex-info (str "HTTP " (.-status r)) {})))))
-      (p/then (fn [rows] (vec (for [[id class title short parent score] (js->clj rows)]
+  (-> (graph-op "search" {:graph gid :q text :limit limit :mode (name (or mode :hybrid))})
+      (p/then (fn [text] (vec (for [[id class title short parent score] (js->clj (js/JSON.parse text))]
                                 {:id id :class class :title title :short short :parent parent :score score}))))))
-
-(defn- fetch-text [path]
-  (-> (js/fetch (str "api/graphs" path))
-      (p/then (fn [^js r] (if (.-ok r) (.text r) (p/rejected (ex-info (str "HTTP " (.-status r)) {:status (.-status r)})))))))
 
 ;; This browser keeps no log (wiki/Graph-Store.md § Backend mode). A graph is a
 ;; SEED — the server's rows at its head — and a suffix of the events since
@@ -131,7 +126,7 @@
    that head. A promise; one fetch per graph at a time."
   [gid]
   (or (get @seeding gid)
-      (let [pr (-> (p/let [rows (fetch-text (str "/" (js/encodeURIComponent gid) "/rows"))
+      (let [pr (-> (p/let [rows (graph-op "rows" {:graph gid})
                            ^js d (js/JSON.parse rows)]
                      (when (store/seed! gid (gs/kg-from-dump rows) (.-head d) (.-lastId d))
                        (swap! sync-state assoc gid {:seq (.-seq d) :confirmed (.-head d)})
@@ -144,7 +139,7 @@
 (defn- fetch-log!
   "Graph `gid`'s whole log: the server's, then this browser's unconfirmed events."
   [gid]
-  (p/let [{evs :events} (api-get (str "/" (js/encodeURIComponent gid) "?after=0"))]
+  (p/let [{evs :events} (graph-edn "events" {:graph gid :after 0})]
     (let [have (set (map :ev/id evs))]
       (into (vec evs) (remove #(have (:ev/id %)) (store/graph-events gid))))))
 
@@ -158,8 +153,7 @@
   "Promise of the server's fold of graph `gid`'s log filtered by `params`
    ({:course :pin} or {:valid :recorded}): {:kg :cut :newest :changes}."
   [gid params]
-  (p/let [text (fetch-text (str "/" (js/encodeURIComponent gid) "/view?"
-                                (str/join "&" (for [[k v] params :when v] (str (name k) "=" (js/encodeURIComponent v))))))
+  (p/let [text (graph-op "view" (assoc params :graph gid))
           ^js d (js/JSON.parse text)]
     {:kg (gs/kg-from-dump text) :cut (.-cut d) :newest (.-newest d) :changes (.-changes d)}))
 
@@ -180,12 +174,12 @@
 (defn changesets
   "Promise of graph `gid`'s pending changesets: [{:id :title :source}]."
   [gid]
-  (api-get (str "/" (js/encodeURIComponent gid) "/changesets")))
+  (graph-edn "changesets" {:graph gid}))
 
 (defn changeset
   "Promise of one changeset: {:id :graph :title :source :text}."
   [id]
-  (-> (js/fetch (str "api/changesets/" (js/encodeURIComponent id)))
+  (-> (js/fetch "api/changeset" #js {:method "POST" :headers #js {"content-type" "application/edn"} :body (pr-str {:id id})})
       (p/then (fn [^js r] (if (.-ok r) (.text r) (p/rejected (ex-info (str "HTTP " (.-status r)) {:status (.-status r)})))))
       (p/then reader/read-string)))
 
@@ -196,7 +190,7 @@
   [id]
   (if (seq (store/ontology-users id))
     (do (reset! store/last-error {:error :ontology-in-use :detail id}) (p/resolved false))
-  (-> (js/fetch (str "api/graphs/" (js/encodeURIComponent id)) #js {:method "DELETE"})
+  (-> (js/fetch "api/graph/delete" #js {:method "POST" :headers #js {"content-type" "application/edn"} :body (pr-str {:graph id})})
       (p/then (fn [^js r]
                 (cond
                   ;; 404: the server never had it (a graph whose first edit never
@@ -235,7 +229,7 @@
 (set! (.-loretileLoading js/window) (fn [] (store/loading?)))
 (set! (.-loretileAppGraphIsServers js/window)
       (fn []
-        (p/let [rows (fetch-text (str "/" (js/encodeURIComponent @store/current) "/rows"))]
+        (p/let [rows (graph-op "rows" {:graph @store/current})]
           (let [norm (fn [kg] (into {} (remove (fn [[k v]] (or (nil? v) (#{::fold/eidx ::fold/nbr} k)))) kg))]
             (= (norm (gs/kg-from-dump rows)) (norm (store/kg)))))))
 
@@ -262,11 +256,11 @@
     (if (empty? tail)
       0
       (p/let [{pushed-seq :seq events :events rows :rows}
-              (api-post (str "/" (js/encodeURIComponent gid) "/events")
-                        ;; a graph made here (its seed at 0) is CREATED by this push: the
-                        ;; server refuses it (409) when its URN is taken
-                        (cond-> {:events tail :after known :since (store/seed-head gid)}
-                          (zero? (store/seed-head gid)) (assoc :create true)))]
+              (graph-edn "append"
+                         ;; a graph made here (its seed at 0) is CREATED by this push: the
+                         ;; server refuses it (409) when its URN is taken
+                         (cond-> {:graph gid :events tail :after known :since (store/seed-head gid)}
+                           (zero? (store/seed-head gid)) (assoc :create true)))]
         (let [sent (mapv :ev/id tail)
               others (remove (comp (set sent) :ev/id) events)
               before (store/kg-of gid)]
@@ -292,8 +286,7 @@
       (swap! status assoc gid :syncing)
       (-> (p/let [pulled (if push-only?
                            0
-                           (p/let [answer (api-get (str "/" (js/encodeURIComponent gid) "?after=" (:seq (entry gid))
-                                                        "&since=" (store/seed-head gid)))]
+                           (p/let [answer (graph-edn "events" {:graph gid :after (:seq (entry gid)) :since (store/seed-head gid)})]
                              (lay-in! gid answer)))
                   pushed (push! gid)]
             (swap! status assoc gid :ok)
@@ -345,8 +338,7 @@
                  (reset! store/views {})
                  (let [gid @store/current]
                    (when-not (get @store/views [gid at])
-                     (-> (fetch-text (str "/" (js/encodeURIComponent gid) "/view?"
-                                          (str/join "&" (for [[k v] at :when v] (str (name k) "=" v)))))
+                     (-> (graph-op "view" (assoc at :graph gid))
                          (p/then #(swap! store/views assoc [gid at] (gs/kg-from-dump %)))
                          (p/catch (fn [e] (js/console.warn "loretile: the past view failed:" (ex-message e))))))))))
   ;; every edit, in any graph, goes to the server now

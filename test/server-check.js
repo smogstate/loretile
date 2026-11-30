@@ -54,7 +54,7 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
     '(def n (atom 0))\n(fn [] {:token (str "tok-" (swap! n inc)) :expires-in-ms 600000})\n');
   fs.writeFileSync(path.join(dir, 'config.edn'),
     `{:server {:port ${PORT}} :app {:demos false} :llm {:url "http://127.0.0.1:${GW}/v1/chat" :model "from-file"` +
-    ` :token-provider-file "${path.join(dir, 'token.clj')}"}}`);
+    ` :token-provider-file "${path.join(dir, 'token.clj')}"} :api {:token "api-tok"}}`);
 
   // the classpath is relative to server/ (src, ../src), so java runs there
   const SERVER = path.join(ROOT, 'server');
@@ -116,9 +116,15 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
 
     // graphs kept by the server (wiki/Graph-Sync.md): list, load, store
     if (!meta.includes(':graphs? true')) fail('the backend meta does not say graphs are kept: ' + meta);
-    const api = (p, opts) => fetch(`http://localhost:${PORT}/api/graphs${p}`, opts).then(async (r) => ({ status: r.status, text: await r.text() }));
-    const post = (id, body) => api(`/${id}/events`, { method: 'POST', headers: { 'content-type': 'application/edn' }, body });
-    let r = await api('');
+    // no id in a URL: every graph operation is a POST whose body names the graph
+    const answer = async (r) => ({ status: r.status, etag: r.headers.get('etag'), type: r.headers.get('content-type'), text: await r.text() });
+    const list = () => fetch(`http://localhost:${PORT}/api/graphs`).then(answer);
+    const op = (name, body, headers = {}) => fetch(`http://localhost:${PORT}/api/graph/${name}`,
+      { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(answer);
+    // events are EDN: the graph goes into the map the check wrote
+    const post = (id, body) => fetch(`http://localhost:${PORT}/api/graph/append`,
+      { method: 'POST', headers: { 'content-type': 'application/edn' }, body: `{:graph "${id}" ` + body.slice(1) }).then(answer);
+    let r = await list();
     if (r.status !== 200 || r.text.trim() !== '[]') fail('an empty store lists no graphs: ' + r.status + ' ' + r.text);
     const ev = (id, ts, ops) => `{:ev/id "${id}" :ev/ns "urn:test:g-1" :ev/actor "a" :ev/ts ${ts} :ev/type :change :ops ${ops}}`;
     r = await post('urn:test:g-1', `{:after 0 :events [${ev('e1', 1, '[[:graph-set {:title "Магазин"}]]')} ${ev('e2', 2, '[[:node-set "x" {:title "Икс"}]]')}]}`);
@@ -129,19 +135,17 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
     r = await post('urn:test:g-1', `{:after 0 :events [${ev('b1', 3, '[[:node-set "y" {:title "Игрек"}]]')}]}`);
     if (!/:seq 2/.test(r.text) || !/"e1"/.test(r.text) || !/"e2"/.test(r.text) || /"b1"/.test(r.text))
       fail('a second client gets what it lacked, not its own: ' + r.text);
-    r = await api('/urn:test:g-1?after=1');
+    r = await op('events', { graph: 'urn:test:g-1', after: 1 });
     if (!/:seq 2/.test(r.text) || !/"b1"/.test(r.text) || /"e1"/.test(r.text)) fail('load after a seq returns only later batches: ' + r.text);
-    r = await api('/urn:test:g-1');
+    r = await op('events', { graph: 'urn:test:g-1' });
     if (!/"e1"/.test(r.text) || !/"b1"/.test(r.text)) fail('load without after returns the whole graph: ' + r.text);
-    r = await api('');
+    r = await list();
     if (!/:id "urn:test:g-1"/.test(r.text) || !/:title "Магазин"/.test(r.text) || !/:events 3/.test(r.text)) fail('the list names the graph, its title and size: ' + r.text);
-    r = await api('/..%2Fetc');
+    r = await op('events', { graph: '../etc' });
     if (r.status !== 400 && r.status !== 404) fail('a bad graph id is refused: ' + r.status);
     if (JSON.stringify(sql("SELECT batch FROM events WHERE graph='urn:test:g-1' ORDER BY batch")) !== '[[1],[2]]') fail('batches are rows of the events table');
 
     // --- the projection: a demo log judged, projected, read back ---------------------
-    const get = (p, headers) => fetch(`http://localhost:${PORT}/api/graphs${p}`, { headers })
-      .then(async (r) => ({ status: r.status, etag: r.headers.get('etag'), type: r.headers.get('content-type'), text: await r.text() }));
     const demo = fs.readFileSync(path.join(ROOT, 'kg/demo/sql.ru.edn'), 'utf8');
     const nDemo = (demo.match(/^\{:ev\/id /gm) || []).length;
     r = await post('urn:test:sql', `{:after 0 :events [\n${demo}\n]}`);
@@ -153,38 +157,38 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
              s (gs/kg-structure kg)]
          (println (str "[" (count (:nodes s)) "," (+ (count (:edges s)) (count (:object-links kg))) "]")))`],
       { cwd: SERVER, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim().split('\n').pop());
-    let st = await get('/urn:test:sql/structure');
+    let st = await op('structure', { graph: 'urn:test:sql' });
     const S = JSON.parse(st.text);
     if (st.status !== 200 || !/json/.test(st.type)) fail('structure is JSON: ' + st.status + ' ' + st.type);
     if (S.nodes.length !== expected[0] || S.edges.length !== expected[1]) fail(`structure counts ${S.nodes.length}/${S.edges.length}, the fold's ${expected}`);
     if (st.etag !== `"${nDemo}"`) fail('the structure ETag is the head: ' + st.etag);
-    r = await get('/urn:test:sql/structure', { 'If-None-Match': st.etag });
+    r = await op('structure', { graph: 'urn:test:sql' }, { 'If-None-Match': st.etag });
     if (r.status !== 304) fail('If-None-Match with the head answers 304: ' + r.status);
     const [from, , to] = S.edges.find((e) => e[1] === 'requires');
-    r = await get('/urn:test:sql/nodes/' + encodeURIComponent(from));
+    r = await op('node', { graph: 'urn:test:sql', id: from });
     const N = r.status === 200 && JSON.parse(r.text);
     if (!N || N.node[0] !== 'concepts' || !N.out.some((d) => JSON.parse(d).to === to)) fail('node detail with its edges: ' + r.status + ' ' + r.text.slice(0, 300));
-    if ((await get('/urn:test:sql/nodes/no-such-node')).status !== 404) fail('an unknown node is 404');
+    if ((await op('node', { graph: 'urn:test:sql', id: 'no-such-node' })).status !== 404) fail('an unknown node is 404');
     const word = JSON.parse(N.node[1]).definition.split(/[^\p{L}]+/u).sort((a, b) => b.length - a.length)[0];
-    r = await get('/urn:test:sql/search?q=' + encodeURIComponent(word));
+    r = await op('search', { graph: 'urn:test:sql', q: word });
     if (r.status !== 200 || !JSON.parse(r.text).some((h) => h[0] === from)) fail(`FTS finds "${word}" in ${from}'s definition: ` + r.text.slice(0, 300));
     // a cycle: the reverse of a requires edge — refused, nothing stored
     const ev2 = (id, ops) => `{:ev/id "${id}" :ev/ns "urn:test:sql" :ev/actor "a" :ev/ts 9 :ev/type :change :ops ${ops}}`;
     r = await post('urn:test:sql', `{:after 1 :events [${ev2('x-ok', `[[:node-set "${from}" {:title "Пропадёт"}]]`)} ${ev2('x-cycle', `[[:edge-set "${to}" :requires "${from}" {}]]`)}]}`);
     if (r.status !== 422 || !r.text.includes(':error') || !r.text.includes('"x-cycle"')) fail('a cycle is refused with 422 naming the event: ' + r.status + ' ' + r.text);
     if (sql("SELECT batch FROM events WHERE graph='urn:test:sql' AND batch=2").length) fail('a refused batch stores no events');
-    if ((await get('/urn:test:sql/structure')).etag !== `"${nDemo}"`) fail('a refused batch moves no head');
-    r = await get('/urn:test:sql/search?q=' + encodeURIComponent('Пропадёт'));
+    if ((await op('structure', { graph: 'urn:test:sql' })).etag !== `"${nDemo}"`) fail('a refused batch moves no head');
+    r = await op('search', { graph: 'urn:test:sql', q: 'Пропадёт' });
     if (JSON.parse(r.text).some((h) => h[2] === 'Пропадёт')) fail('a refused batch projects nothing: ' + r.text);
     // an edit → changes since the head before it
     r = await post('urn:test:sql', `{:after 1 :events [${ev2('x-edit', `[[:node-set "${from}" {:definition "Совершенно новое определение"}]]`)}]}`);
     if (r.status !== 200 || !r.text.includes(`:head ${nDemo + 1}`)) fail('an edit is stored: ' + r.text.slice(0, 200));
-    r = await get(`/urn:test:sql/changes?since=${nDemo}`);
+    r = await fetch(`http://localhost:${PORT}/api/changes`, { method: 'POST', headers: { authorization: 'Bearer api-tok', 'content-type': 'application/json' }, body: JSON.stringify({ graph: 'urn:test:sql', since: nDemo }) }).then(answer);
     const C = JSON.parse(r.text);
     const rows = C.nodes.filter((n) => n[0] === from);
     if (C.head.seq !== nDemo + 1 || rows.length !== 2 || !rows.some((n) => n[6] === nDemo + 1) || !rows.some((n) => n[6] === null))
       fail('changes-since: the closed row and the new one: ' + r.text);
-    if (!JSON.parse((await get('/urn:test:sql/search?q=' + encodeURIComponent('совершенно'))).text).some((h) => h[0] === from)) fail('FTS finds the edited definition');
+    if (!JSON.parse((await op('search', { graph: 'urn:test:sql', q: 'совершенно' })).text).some((h) => h[0] === from)) fail('FTS finds the edited definition');
 
     // --- embeddings under the daily cap -------------------------------------------------
     await sleep(11000); // two embedder rounds: every pending text so far
@@ -202,10 +206,10 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
     }
     const sqlTexts = embedded.length;
     if (sqlTexts < 43) fail('the embedder embeds the demo\'s texts: ' + sqlTexts);
-    r = await get('/urn:test:sql/search?q=' + encodeURIComponent(word));
+    r = await op('search', { graph: 'urn:test:sql', q: word });
     if (!embedded.includes(word) || !JSON.parse(r.text).some((h) => h[0] === from)) fail('search embeds the query and still finds the node: ' + r.text.slice(0, 200));
     for (const mode of ['verbatim', 'semantic', 'hybrid']) {
-      const m = await get('/urn:test:sql/search?mode=' + mode + '&q=' + encodeURIComponent(word));
+      const m = await op('search', { graph: 'urn:test:sql', q: word, mode });
       if (m.status !== 200 || !Array.isArray(JSON.parse(m.text))) fail(`search mode ${mode} answers: ` + m.text.slice(0, 120));
     }
     const vineyard = fs.readFileSync(path.join(ROOT, 'kg/demo/vineyard.ru.edn'), 'utf8');
@@ -219,16 +223,16 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
 
     // --- a restart: no rebuild, the same head; a lost projection is rebuilt ---------------
     const restart = async () => { server.kill(); await new Promise((ok) => server.once('exit', ok)); log = ''; server = start(); await healthy(); };
-    const before = (await get('/urn:test:sql/structure')).text;
+    const before = (await op('structure', { graph: 'urn:test:sql' })).text;
     await restart();
-    st = await get('/urn:test:sql/structure');
+    st = await op('structure', { graph: 'urn:test:sql' });
     if (st.etag !== `"${nDemo + 1}"` || st.text !== before) fail('after a restart the same head and structure: ' + st.etag);
     if (/rebuilt/.test(log)) fail('a restart rebuilds nothing: ' + log);
     server.kill(); await new Promise((ok) => server.once('exit', ok));
     // the projection lost (its head gone), the events kept: rebuilt from them
     sql("DELETE FROM heads");
     log = ''; server = start(); await healthy();
-    st = await get('/urn:test:sql/structure');
+    st = await op('structure', { graph: 'urn:test:sql' });
     if (st.etag !== `"${nDemo + 1}"` || st.text !== before || !/projection of urn:test:sql rebuilt/.test(log)) fail('a lost projection is rebuilt from the events: ' + st.etag + ' ' + log);
   } finally {
     await browser.close();

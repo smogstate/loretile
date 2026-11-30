@@ -36,6 +36,13 @@ const urn = (id) => (/^urn:/.test(id) ? id : id.startsWith('demo-') ? 'urn:loret
 // (the app gives its first graph an id of its own)
 const FIRST = 'urn:loretile:graph:demo';
 
+// every graph operation is a POST whose body names the graph (no id in a URL)
+const graphOp = (base, name, body, headers = {}) => fetch(`${base}api/graph/${name}`, {
+  method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+// events are EDN: `mapEdn` is the request map the check wrote ({:after … :events […]}), the graph goes in
+const appendEdn = (base, gid, mapEdn) => fetch(`${base}api/graph/append`, {
+  method: 'POST', headers: { 'content-type': 'application/edn' }, body: `{:graph "${gid}" ` + mapEdn.trim().slice(1) });
+
 const edn = (v) => (typeof v === 'string' ? JSON.stringify(v) : String(v));
 
 /**
@@ -74,8 +81,8 @@ async function startApp(opts = {}) {
     /** a graph on the server: its log (an EDN vector, as a string), posted as one batch */
     async seed(gid, logEdn) {
       gid = urn(gid);
-      const r = await fetch(`${base}api/graphs/${encodeURIComponent(gid)}/events`, {
-        method: 'POST', headers: { 'content-type': 'application/edn' }, body: `{:after 0 :events ${logEdn}}`,
+      const r = await fetch(`${base}api/graph/append`, {
+        method: 'POST', headers: { 'content-type': 'application/edn' }, body: `{:graph "${gid}" :after 0 :events ${logEdn}}`,
       });
       const text = await r.text();
       if (!r.ok || /:error/.test(text)) throw new Error(`seeding ${gid} failed: ${r.status} ${text.slice(0, 400)}`);
@@ -85,7 +92,11 @@ async function startApp(opts = {}) {
     loaded: (page, timeout = 30000) => page.waitForFunction(
       () => window.loretile && loretile.store && !loretile.store.loading_QMARK_(), { timeout, polling: 100 }),
     /** the server's log of a graph, as EDN text */
-    events: (gid) => fetch(`${base}api/graphs/${encodeURIComponent(urn(gid))}`).then((r) => r.text()),
+    events: (gid) => graphOp(base, 'events', { graph: urn(gid) }).then((r) => r.text()),
+    /** POST api/graph/<name> with a JSON body naming the graph — no id in a URL */
+    op: (name, body) => graphOp(base, name, body),
+    /** events (an EDN vector, as a string) appended to graph `gid` after batch `after` */
+    append: (gid, eventsEdn, after = 0) => appendEdn(base, urn(gid), `{:after ${after} :events ${eventsEdn}}`),
     async stop() {
       if (proc.exitCode === null) { proc.kill(); await new Promise((ok) => proc.once('exit', ok)); }
       fs.rmSync(dir, { recursive: true, force: true });
@@ -98,4 +109,4 @@ async function startApp(opts = {}) {
 const demoLog = (name) => '[' + fs.readFileSync(path.join(ROOT, 'kg/demo', name + '.edn'), 'utf8')
   .split('\n').filter((l) => l.trim() && !l.startsWith(';')).join('\n') + ']';
 
-module.exports = { startApp, demoLog, urn, FIRST };
+module.exports = { startApp, demoLog, urn, FIRST, graphOp, appendEdn };

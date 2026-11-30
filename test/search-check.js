@@ -1,7 +1,7 @@
 // Search modes (wiki/Graph-Store.md): verbatim — the text as written (a phrase);
 // semantic — by meaning (the query's vector against the vectors the server's
 // background embedder made); hybrid (default) — words fused with meaning.
-// The server's search (api/graphs/<id>/search). Embeddings come from a fake
+// The server's search (POST api/graph/search {graph q mode}). Embeddings come from a fake
 // gateway here: the join topic's wording («склеивает») and the query
 // «соединение данных» → [1,0], everything else → [0,1].
 // Usage: node test/search-check.js (it starts the server: test/lib/app.js)
@@ -33,7 +33,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     for (let i = 0; i < 240 && embedded <= 20; i++) await sleep(250);
     await sleep(2000);
     const s = async (q, mode) => {
-      const rows = await fetch(`${app.base}api/graphs/${encodeURIComponent('urn:loretile:graph:demo')}/search?q=${encodeURIComponent(q)}${mode ? '&mode=' + mode : ''}`).then((r) => r.json());
+      const rows = await app.op('search', { graph: 'urn:loretile:graph:demo', q, ...(mode ? { mode } : {}) }).then((r) => r.json());
       return rows.map(([id, cls, title, short, parent, score]) => ({ id, class: cls, title, short, parent, score }));
     };
 

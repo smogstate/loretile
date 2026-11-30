@@ -89,7 +89,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(r.status === 200 && /:status :proposed/.test(await app.events(G)), 'propose: the nodes wait for an author, as proposals');
 
     // a graph that is not there any more
-    await fetch(`${app.base}api/graphs/${encodeURIComponent(G)}`, { method: 'DELETE' });
+    await app.op('delete', { graph: G });
     r = await send({ id: 'p9', nodes: [{ id: 'a', title: 'A' }] });
     check(r.status === 410, 'a deleted graph: 410');
   } catch (e) {

@@ -56,7 +56,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // the page keeps no log of its own
     const log = async (p, g) => {
       const gid = g || await p.evaluate(() => cljs.core.deref(loretile.store.current));
-      const srv = await fetch(BASE + 'api/graphs/' + gid).then((r) => r.text(), () => '');
+      const srv = await fetch(BASE + 'api/graph/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: gid }) }).then((r) => r.text(), () => '');
       return srv + '\n' + await p.evaluate((x) => cljs.core.pr_str(loretile.store.graph_events(x)), gid);
     };
     // the guard's refusal, printed — or null when the event was stored
@@ -75,7 +75,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
         await sleep(300);
       }
     };
-    const onServer = async (gid) => (await fetch(BASE + 'api/graphs/' + gid).then((r) => r.text()));
+    const onServer = async (gid) => (await fetch(BASE + 'api/graph/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: gid }) }).then((r) => r.text()));
 
     // A makes a graph and a node: it reaches the server
     const A = await open();
@@ -117,11 +117,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
     // an edit in B reaches A — in ONE request: the POST, no pull before it
     await B.evaluate(() => { window.__api = []; const f = window.fetch;
-      window.fetch = (u, o) => { if (String(u).includes('api/graphs')) window.__api.push((o && o.method) || 'GET'); return f(u, o); }; });
+      window.fetch = (u, o) => { if (String(u).includes('api/graph')) window.__api.push(String(u).replace(/^.*api\//, '')); return f(u, o); }; });
     await append(B, `{:ev/type :change :ops [[:node-set "${nid}" {:owner "Борис"}]]}`);
     await sleep(800);
     const calls = await B.evaluate(() => window.__api);
-    check(calls.length === 1 && calls[0] === 'POST', `an edit makes exactly one request, a POST (${calls.join(', ') || 'none'})`);
+    check(calls.length === 1 && calls[0] === 'graph/append', `an edit makes exactly one request, the append (${calls.join(', ') || 'none'})`);
     // a stored push used to throw in the browser (a local `seq` shadowed
     // clojure.core/seq): the edit was taken back as «unreachable» until a pull
     check(/:owner "Борис"/.test(await log(B)) && await B.evaluate(() => cljs.core.deref(loretile.store.last_error)) === null,
@@ -160,7 +160,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // «nothing new»; its edit still goes to the server
     await B.evaluate((g) => { window.__pullFetch = window.fetch;
       window.fetch = (u, o) => {
-        if (!(o && o.method === 'POST') && new RegExp('api/graphs/' + encodeURIComponent(g) + '\\?after=').test(String(u))) {
+        // a pull: POST api/graph/events naming this graph (no id in a URL)
+        if (String(u).endsWith('api/graph/events') && o && String(o.body).includes('"' + g + '"')) {
           const known = cljs.core.get(cljs.core.get(cljs.core.deref(loretile.sync.sync_state), g), cljs.core.keyword('seq'));
           return Promise.resolve(new Response(`{:seq ${known} :events []}`, { status: 200 }));
         }
@@ -180,7 +181,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
     // the server out of reach: no offline — the edit goes back
     await B.evaluate(() => { window.__fetch = window.fetch;
-      window.fetch = (u, o) => String(u).includes('api/graphs') ? Promise.reject(new TypeError('offline')) : window.__fetch(u, o); });
+      window.fetch = (u, o) => String(u).includes('api/graph') ? Promise.reject(new TypeError('offline')) : window.__fetch(u, o); });
     await appendNoWait(B, `{:ev/type :change :ops [[:node-set "n-2" {:note "без сети"}]]}`);
     await sleep(800);
     check(/Сервер недоступен/.test(await B.$eval('div.error', (e) => e.textContent).catch(() => '')), 'out of reach: the banner says the edit was not saved');
@@ -189,7 +190,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
     // an edit the server never confirmed does not survive a reload
     await B.evaluate(() => { window.__fetch = window.fetch;
-      window.fetch = (u, o) => (o && o.method === 'POST' && String(u).includes('api/graphs')) ? new Promise(() => {}) : window.__fetch(u, o); });
+      window.fetch = (u, o) => (o && o.method === 'POST' && String(u).includes('api/graph')) ? new Promise(() => {}) : window.__fetch(u, o); });
     await appendNoWait(B, `{:ev/type :change :ops [[:node-set "n-2" {:note "не подтверждено"}]]}`);
     await sleep(300);
     check(/не подтверждено/.test(await log(B)), 'an edit waiting for the server shows at once');
@@ -199,7 +200,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // a graph that never synced is local work, not a provisional edit: its first
     // push failing must not empty it (code review 2026-11-25: it erased the log)
     await B.evaluate(() => { window.__fetch = window.fetch;
-      window.fetch = (u, o) => String(u).includes('api/graphs') ? Promise.reject(new TypeError('offline')) : window.__fetch(u, o); });
+      window.fetch = (u, o) => String(u).includes('api/graph') ? Promise.reject(new TypeError('offline')) : window.__fetch(u, o); });
     const local = await B.evaluate(() => loretile.store.new_graph_BANG_('Местный граф'));
     await appendNoWait(B, `{:ev/type :change :ops [[:node-set "loc-1" {:title "Своё"}]]}`);
     await sleep(800);

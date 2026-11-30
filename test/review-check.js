@@ -101,8 +101,8 @@ fs.writeFileSync(CRAFTED, '{:ev/id "x1" :ev/ns "g" :ev/actor "a" :ev/ts 1 :ev/ty
   while (grew) { grew = false; for (const [a, b] of edges) if (reach.has(a) && !reach.has(b)) { reach.add(b); grew = true; } }
   const prereq = [...reach].find((x) => !targets.has(x));
   // the prerequisite deprecated on the server, as another author would
-  await fetch(BASE + 'api/graphs/urn:loretile:demo:sql/events', { method: 'POST', headers: { 'content-type': 'application/edn' },
-    body: `{:after 0 :events [{:ev/id "dep-1" :ev/ns "urn:loretile:demo:sql" :ev/actor "t" :ev/ts 9999999999 :ev/type :change :ops [[:node-set "${prereq}" {:status :deprecated}]]}]}` });
+  await fetch(BASE + 'api/graph/append', { method: 'POST', headers: { 'content-type': 'application/edn' },
+    body: `{:graph "urn:loretile:demo:sql" :after 0 :events [{:ev/id "dep-1" :ev/ns "urn:loretile:demo:sql" :ev/actor "t" :ev/ts 9999999999 :ev/type :change :ops [[:node-set "${prereq}" {:status :deprecated}]]}]}` });
   await page.goto(BASE + '#/course/' + encodeURIComponent(cid), { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(600);
   check(prereq && await page.$eval('.republish', (b) => b.disabled).catch(() => false),
     'A14: a deprecated prerequisite (' + prereq + ') blocks the republish of ' + cid);

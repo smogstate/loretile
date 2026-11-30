@@ -98,8 +98,8 @@ const SEED = '[' + events.join(' ') + ']';
     return page.evaluate(() => window.__embedCalls);
   };
   // «c5» says something else, then the old text again: edits on the server
-  const setC5 = (n, text) => fetch(`${BASE}api/graphs/urn:loretile:graph:demo/events`, { method: 'POST', headers: { 'content-type': 'application/edn' },
-    body: `{:after 0 :events [{:ev/id "c5-${n}" :ev/ns "demo" :ev/actor "t" :ev/ts ${100 + n} :ev/type :change :ops [[:node-set "c5" {:definition "${text}"}]]}]}` });
+  const setC5 = (n, text) => fetch(`${BASE}api/graph/append`, { method: 'POST', headers: { 'content-type': 'application/edn' },
+    body: `{:graph "urn:loretile:graph:demo" :after 0 :events [{:ev/id "c5-${n}" :ev/ns "demo" :ev/actor "t" :ev/ts ${100 + n} :ev/type :change :ops [[:node-set "c5" {:definition "${text}"}]]}]}` });
   await setC5(1, 'совсем другой текст');
   const calls3 = await intake('третий');
   check(calls3.join(',') === '1,1', 'a graph whose «c5» says something else embeds only that text, then the goal [' + calls3 + ']');

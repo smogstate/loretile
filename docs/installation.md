@@ -267,14 +267,14 @@ Agents (Claude Code, any MCP client) reach the server's graphs at
 
 ## Importing a log of events
 
-Loretile events (a `log.edn` the app exported) go to the server's events
-endpoint as they are, in chunks — each chunk judged by the graph's rules and
+Loretile events (a `log.edn` the app exported) go to the server's append
+endpoint as they are — the graph named in the body, like every request — in chunks — each chunk judged by the graph's rules and
 stored whole or refused whole (`422` names the event and why); events the
 graph already holds are skipped, so a chunk can be sent again:
 
-    curl -X POST 'https://your-host/api/graphs/urn:lms:architecture:prod/events' \
+    curl -X POST https://your-host/api/graph/append \
       -H 'content-type: application/edn' \
-      --data-binary '{:after 0 :create true :events [ … ]}'
+      --data-binary '{:graph "urn:lms:architecture:prod" :after 0 :create true :events [ … ]}'
 
 `:create true` on the first chunk refuses a URN already taken (`409`).
 
