@@ -23,12 +23,15 @@
             [loretile.server.log :refer [log]]
             [loretile.fold :as fold]
             [loretile.graph-store :as gs]
-            [loretile.server.projection :as proj]))
+            [loretile.schema :as schema]
+            [loretile.server.projection :as proj])
+  (:import (java.util.regex Matcher Pattern)))
 
 (def ^:private id-re #"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
 (defn valid-id?
-  "A graph id the store accepts — no path, no traversal."
+  "A changeset id the store accepts — no path, no traversal. (Graph ids are
+   URNs: `schema/graph-id?`.)"
   [id]
   (boolean (and (string? id) (re-matches id-re id))))
 
@@ -295,6 +298,55 @@
         (reset! cs-headers nil)
         {:deleted gid}))))
 
+;; --- graph ids are URNs (2026-11-30) ------------------------------------------------
+
+(defn- rename-event
+  "Event `e` with the graph ids in `ren` (old → new) renamed wherever an
+   event holds one: its :ev/ns, and a graph-set's :ontology (a bound graph's
+   ontology graph) and :ontology-copy's :id."
+  [ren e]
+  (let [r #(get ren % %)
+        op (fn [[k a :as o]]
+             (if (and (= :graph-set k) (map? a))
+               [k (cond-> a
+                    (string? (:ontology a)) (update :ontology r)
+                    (string? (get-in a [:ontology-copy :id])) (update-in [:ontology-copy :id] r))]
+               o))]
+    (cond-> e
+      (string? (:ev/ns e)) (update :ev/ns r)
+      (sequential? (:ops e)) (update :ops #(mapv op %)))))
+
+(defn- rename-changeset
+  "A changeset's text with the graph its front matter names renamed."
+  [ren text]
+  (let [g (:graph (first (front-matter text)))]
+    (if-let [n (and g (get ren g))]
+      (str/replace-first text (re-pattern (str "(?mi)^(\\s*graph\\s*:\\s*[\"']?)" (Pattern/quote g)))
+                         (str "$1" (Matcher/quoteReplacement n)))
+      text)))
+
+(defn migrate-ids!
+  "Every graph id from before URNs (stored or deleted) renamed by
+   `schema/legacy->urn` — once, at start, before anything reads a graph: the
+   events (their graph, :ev/ns and the ontology references between graphs),
+   the deleted ids and the changesets' front matter in one transaction, then
+   the old ids' projection rows cleared (the new ids rebuild on first read).
+   Refused when a new id is already taken. → {old new}, empty when none."
+  []
+  (let [st (event-store)
+        all (concat (events/graph-ids st) (events/deleted-ids st))
+        ren (into {} (for [g all :when (not (schema/graph-id? g))] [g (schema/legacy->urn g)]))
+        clash (filter (set (filter schema/graph-id? all)) (vals ren))]
+    (cond
+      (empty? ren) {}
+      (seq clash) (throw (ex-info (str "graph ids cannot move to URNs, already taken: " (str/join ", " clash)) {:clash clash}))
+      :else
+      (do (events/migrate! st #(get ren % %) #(mapv (partial rename-event ren) %) (partial rename-changeset ren))
+          (doseq [g (keys ren)] (proj/clear! @db g))
+          (reset! graphs {}) (reset! views {}) (reset! head-kgs {}) (reset! cs-headers nil)
+          (log "graph ids moved to URNs:" (str/join ", " (for [[o n] (sort ren)] (str o " → " n))))
+          ren))))
+
 (defn events-after-json
   "`events-after` as JSON: the events tagged like the browser's IndexedDB
    (graph-store/encode) — parsed natively there, ~2.5× faster than EDN."
@@ -307,8 +359,9 @@
    known skipped) and answer {:seq :stored :events :head}: the new batch
    seq, how many were stored, every OTHER event after the client's batch
    `after` — what it has not seen — and the graph's event count. The first
-   refused event stores nothing: {:error … :event id}."
-  [gid events after & [since]]
+   refused event stores nothing: {:error … :event id}. `create?`: the
+   browser made this graph — refused (409) when the id is already taken."
+  [gid events after & [since create?]]
   (let [st (event-store)]
     (locking (lock-of gid)
       (if (deleted? gid)
@@ -318,7 +371,12 @@
         (let [g (loaded st gid)
               fresh (vec (distinct (filter #(and (map? %) (string? (:ev/id %)) (not ((:ids g) (:ev/id %)))) events)))
               n (inc (:seq g))
-              refused (when (seq fresh)
+              refused (cond
+                        ;; a graph made in a browser: its URN may not be taken — but a
+                        ;; resend of its own first edits (the answer lost) goes through
+                        (and create? (pos? (:seq g)) (not-any? (:ids g) (keep :ev/id events)))
+                        {:status 409 :error (str "graph " gid " exists")}
+                        (seq fresh)
                         (proj/append! (projected gid g) gid (event-count g) fresh #(events/write-batch! st gid n fresh)))]
           (or refused
               (let [g (if (seq fresh)

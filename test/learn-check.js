@@ -300,10 +300,10 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/log.edn', 'utf8').sp
   // remains real is a course that arrived some other way: an imported log, or
   // one published before the gate existed. Inject exactly that.
   {
-    const ev = '{:ev/id "legacy-course" :ev/ns "demo-sql" :ev/actor "import" :ev/ts 1 '
+    const ev = '{:ev/id "legacy-course" :ev/ns "urn:loretile:demo:sql" :ev/actor "import" :ev/ts 1 '
       + ':ev/type :change :ops [[:node-set "legacy" {:is :course :title "Ввезённый курс" '
       + ':targets [["tables" :apprentice] ["select" :apprentice]] :locale "ru" :pass-threshold 80}]]}';
-    const r = await fetch(BASE + 'api/graphs/demo-sql/events', { method: 'POST', headers: { 'content-type': 'application/edn' },
+    const r = await fetch(BASE + 'api/graphs/urn:loretile:demo:sql/events', { method: 'POST', headers: { 'content-type': 'application/edn' },
       body: '{:after 0 :events [' + ev + ']}' }).then((x) => x.text());
     check(!/:error/.test(r), 'the imported course reaches the server' + (/:error/.test(r) ? ': ' + r.slice(0, 200) : ''));
   }

@@ -19,6 +19,7 @@
             [loretile.llm :as llm]
             [loretile.profile :as profile]
             [loretile.changesets :as cs]
+            [loretile.schema :as schema]
             [loretile.store :as store]
             [loretile.sync :as sync]
             [loretile.tour :as tour]))
@@ -37,7 +38,9 @@
    graph not on this device gives «not found», never a same-slug node of the
    open graph: slugs mean nothing between graphs."
   [g rest]
-  (let [g (js/decodeURIComponent g)]
+  ;; a link from before URNs (#/g/demo-sql/…) names the graph by the rule its
+  ;; id moved by (schema/legacy->urn)
+  (let [g (schema/legacy->urn (js/decodeURIComponent g))]
     (when (and (not= g @store/current) (some #(= g (:id %)) @store/graphs))
       (store/switch-graph! g))
     (let [plain (cond (not= g @store/current) "#/c/"
@@ -2301,7 +2304,9 @@
 
 (defn new-graph-modal []
   (when-let [{:keys [ontology]} @new-graph-form]
-    (let [title (r/atom "")]
+    (let [title (r/atom "")
+          urn (r/atom "")
+          problem (r/atom nil)]   ; nil | :ui/graph-id-bad | :ui/graph-id-in-use
       (fn []
         (when-let [{:keys [ontology]} @new-graph-form]
           ;; read on every render: an ontology may have become whole since mount
@@ -2312,6 +2317,12 @@
             [:h3 [icons/icon :graph] " " (t :ui/new-graph)]
             [:input.new-graph-title {:placeholder (t :ui/new-graph-prompt) :default-value "" :auto-focus true
                                      :on-change #(reset! title (.. % -target -value))}]
+            ;; graph ids are URNs, named by whoever makes the graph (Denis 2026-11-30)
+            [:label (t :ui/graph-id) " "
+             [:input.new-graph-id {:placeholder "urn:lms:architecture:prod" :default-value "" :spell-check false
+                                   :auto-capitalize "off" :auto-complete "off"
+                                   :on-change #(do (reset! urn (.. % -target -value)) (reset! problem nil))}]]
+            (when-let [k @problem] [:p.form-problem (t k {"{id}" (str/trim @urn)})])
             [:label (t :ui/ontology) " "
              [:select.new-graph-ontology {:value ontology
                                           :on-change #(swap! new-graph-form assoc :ontology (.. % -target -value))}
@@ -2319,11 +2330,17 @@
             [:div.row
              [:button.primary.new-graph-create
               {:on-click (fn [_]
-                           (let [tt (str/trim @title)]
-                             (when (seq tt)
-                               (reset! new-graph-form nil)
-                               (store/create-graph! tt ontology)
-                               (goto! (if (= fold/types-ontology ontology) "#/ontology" "#/")))))}
+                           (let [tt (str/trim @title)
+                                 id (str/trim @urn)
+                                 l @sync/listed
+                                 taken (into (set (map :id @store/graphs)) (when (sequential? l) (map :id l)))]
+                             (cond
+                               (empty? tt) nil
+                               (not (schema/graph-id? id)) (reset! problem :ui/graph-id-bad)
+                               (taken id) (reset! problem :ui/graph-id-in-use)
+                               :else (do (reset! new-graph-form nil)
+                                         (store/create-graph! tt ontology id)
+                                         (goto! (if (= fold/types-ontology ontology) "#/ontology" "#/"))))))}
               (t :ui/create)]
              [:button {:on-click #(reset! new-graph-form nil)} (t :ui/cancel)]]]]))))))
 
@@ -2512,6 +2529,7 @@
        :no-whole-ontology (t :ui/error-no-whole-ontology)
        :ontology-in-use (t :ui/error-ontology-in-use)
        :graph-deleted (t :ui/error-graph-deleted {"{title}" detail})
+       :graph-id-taken (t :ui/error-graph-id-taken {"{id}" detail})
        :bad-profile (t :ui/error-bad-profile {"{detail}" (pr-str detail)})
        :bad-ontology (t :ui/error-bad-ontology {"{detail}" (str detail)})
        :bad-split (t :ui/error-bad-split {"{detail}" (t (keyword "ui" (str "split-why-" (name detail))))})
@@ -2678,9 +2696,9 @@
 
 (defn- demo-title
   "A demo graph's title in the UI's language — the server seeds them as
-   demo-<slug> (loretile.server.demos) and the logs carry none. nil otherwise."
+   urn:loretile:demo:<slug> (loretile.server.demos) and the logs carry none. nil otherwise."
   [id]
-  (some (fn [[slug kt _]] (when (= id (str "demo-" (name slug))) (t kt))) demos))
+  (some (fn [[slug kt _]] (when (= id (schema/demo-id (name slug))) (t kt))) demos))
 
 (defn- demos-here
   "The demos the server holds (it seeds them once, into an empty database):
@@ -2689,7 +2707,7 @@
   (let [l @sync/listed]
     (when (and demos-on? (sequential? l))
       (let [ids (set (map :id l))]
-        (filter #(ids (str "demo-" (name (first %)))) demos)))))
+        (filter #(ids (schema/demo-id (name (first %)))) demos)))))
 
 (defn- pick-demo!
   "Each demo is a graph of its own the server seeded; picking one already
@@ -2697,7 +2715,7 @@
    Nothing is replaced, so nothing to confirm."
   [slug]
   (let [[_ kt _] (first (filter #(= slug (first %)) demos))
-        id (str "demo-" (name slug))]
+        id (schema/demo-id (name slug))]
     (if (some #(= id (:id %)) @store/graphs)
       (store/switch-graph! id)
       (sync/open-server-graph! {:id id :title (t kt)})))

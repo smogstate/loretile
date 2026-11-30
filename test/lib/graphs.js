@@ -37,6 +37,7 @@ async function newGraph(page, base, title, ontology = 'learning') {
   await page.click('.graphs-page .new-graph');
   await page.waitForSelector('.new-graph-form');
   await page.type('.new-graph-title', title);
+  await page.type('.new-graph-id', 'urn:test:' + Date.now().toString(36));   // graph ids are URNs, named in the form
   await page.select('.new-graph-ontology', ontology);
   await page.click('.new-graph-create');
   await sleep(700);

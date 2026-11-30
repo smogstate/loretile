@@ -1,7 +1,7 @@
 (ns loretile.server.demos
   "The demo graphs (kg/demo, served as public/demo/), seeded ONCE: when
    [:app :demos] is on and the database never held a graph, each demo log in
-   [:app :demos-locale] becomes a server graph demo-<slug>, appended like any
+   [:app :demos-locale] becomes a server graph urn:loretile:demo:<slug>, appended like any
    POST — judged by the guard, projected. Everyone shares them. Their titles
    are the UI's own (:ui/demo-*-t): the log stays as the generator wrote it."
   (:require [clojure.edn :as edn]
@@ -10,7 +10,8 @@
             [loretile.server.config :as config]
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
-            [loretile.server.log :refer [log]]))
+            [loretile.server.log :refer [log]]
+            [loretile.schema :as schema]))
 
 (def slugs ["sql" "infosec" "vineyard"])
 
@@ -28,7 +29,7 @@
           dir (io/file (config/get-in-config [:server :public-dir]) "demo")]
       (vec (for [slug slugs
                  :let [f (io/file dir (str slug "." loc ".edn"))
-                       gid (str "demo-" slug)]
+                       gid (schema/demo-id slug)]
                  :when (.isFile f)]
              (let [r (graphs/append! gid (read-log f) 0)]
                (if (:error r)

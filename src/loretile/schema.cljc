@@ -6,6 +6,28 @@
             [malli.core :as m]
             [malli.error :as me]))
 
+;; GRAPH IDS ARE URNs (Denis 2026-11-30: «urn:lms:architecture:prod»):
+;; urn:<namespace>:<part>[:<part>…] — the namespace as RFC 8141's NID (2–32
+;; lower-case letters, digits, hyphens), each part letters, digits and . _ ~ -
+;; (no «/»: an id sits in a URL path). Browser and server check the same rule.
+(def graph-id-re #"urn:[a-z0-9][a-z0-9-]{0,30}[a-z0-9](?::[A-Za-z0-9._~-]+)+")
+
+(defn graph-id?
+  "Is `s` a graph id — a URN by the rule above, at most 255 chars?"
+  [s]
+  (boolean (and (string? s) (<= (count s) 255) (re-matches graph-id-re s))))
+
+(defn demo-id "The demo graph of `slug` (sql, infosec, vineyard)." [slug] (str "urn:loretile:demo:" slug))
+
+(defn legacy->urn
+  "A graph id from before URNs → its URN, by ONE rule the server's migration
+   and every browser's registry share: demo-<slug> → urn:loretile:demo:<slug>,
+   any other → urn:loretile:graph:<id>. A URN stays itself."
+  [id]
+  (cond (graph-id? id) id
+        (and (> (count id) 5) (= "demo-" (subs id 0 5))) (demo-id (subs id 5))
+        :else (str "urn:loretile:graph:" id)))
+
 (def level [:enum :novice :apprentice :professional])
 (def concept-kind [:enum :fact :definition :procedure :principle :judgment])
 ;; the learning vocabulary (concept-kind, edge-type) is one PROFILE since

@@ -36,7 +36,7 @@ const LOG = '[' + [
   const evs = async () => (await log()).split(/(?=\{:ev\/)/);
   await page.goto(BASE, { waitUntil: 'networkidle0' });
   await page.evaluate(async (l, old) => {
-    localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
+    localStorage.clear(); localStorage.setItem('loretile-graphs', '[{:id "urn:loretile:graph:demo" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', '"urn:loretile:graph:demo"'); localStorage.setItem('loretile-locale', 'ru');
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
     // the old version's text, as the blob store kept it since its upload
     const d = await navigator.storage.getDirectory();

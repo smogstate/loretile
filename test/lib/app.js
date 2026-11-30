@@ -4,7 +4,8 @@
 // api/embed is replaced in the check; the gateway url here is never reached).
 //
 //   const app = await startApp({ shape: 'anthropic' });
-//   await app.seed('demo', '[{:ev/id …} …]');   // a graph on the server; a fresh page opens «demo»
+//   await app.seed('demo', '[{:ev/id …} …]');   // urn:loretile:graph:demo on the server; a page whose
+//   localStorage holds the registry for it (see FIRST) opens it
 //   … page.goto(app.base) …
 //   await app.stop();
 const { spawn, execFileSync } = require('child_process');
@@ -27,6 +28,13 @@ const cp = () => classpath || (classpath = execFileSync('clojure', ['-Spath'], {
   cwd: path.join(ROOT, 'server'),
   env: { ...process.env, CLJ_CONFIG: fs.mkdtempSync(path.join(os.tmpdir(), 'cljcfg-')) },
 }).toString().trim());
+
+// graph ids are URNs (schema/graph-id?); an old-style id in a check moves by
+// the app's own rule (schema/legacy->urn): 'demo' → urn:loretile:graph:demo
+const urn = (id) => (/^urn:/.test(id) ? id : id.startsWith('demo-') ? 'urn:loretile:demo:' + id.slice(5) : 'urn:loretile:graph:' + id);
+// the registry a check puts in localStorage so a fresh page opens graph 'demo'
+// (the app gives its first graph an id of its own)
+const FIRST = 'urn:loretile:graph:demo';
 
 const edn = (v) => (typeof v === 'string' ? JSON.stringify(v) : String(v));
 
@@ -65,7 +73,8 @@ async function startApp(opts = {}) {
     log: () => log,
     /** a graph on the server: its log (an EDN vector, as a string), posted as one batch */
     async seed(gid, logEdn) {
-      const r = await fetch(`${base}api/graphs/${gid}/events`, {
+      gid = urn(gid);
+      const r = await fetch(`${base}api/graphs/${encodeURIComponent(gid)}/events`, {
         method: 'POST', headers: { 'content-type': 'application/edn' }, body: `{:after 0 :events ${logEdn}}`,
       });
       const text = await r.text();
@@ -76,7 +85,7 @@ async function startApp(opts = {}) {
     loaded: (page, timeout = 30000) => page.waitForFunction(
       () => window.loretile && loretile.store && !loretile.store.loading_QMARK_(), { timeout, polling: 100 }),
     /** the server's log of a graph, as EDN text */
-    events: (gid) => fetch(`${base}api/graphs/${gid}`).then((r) => r.text()),
+    events: (gid) => fetch(`${base}api/graphs/${encodeURIComponent(urn(gid))}`).then((r) => r.text()),
     async stop() {
       if (proc.exitCode === null) { proc.kill(); await new Promise((ok) => proc.once('exit', ok)); }
       fs.rmSync(dir, { recursive: true, force: true });
@@ -89,4 +98,4 @@ async function startApp(opts = {}) {
 const demoLog = (name) => '[' + fs.readFileSync(path.join(ROOT, 'kg/demo', name + '.edn'), 'utf8')
   .split('\n').filter((l) => l.trim() && !l.startsWith(';')).join('\n') + ']';
 
-module.exports = { startApp, demoLog };
+module.exports = { startApp, demoLog, urn, FIRST };

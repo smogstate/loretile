@@ -21,7 +21,8 @@
             [clojure.pprint :as pprint]
             [clojure.string :as str]
             [loretile.fold :as fold]
-            [loretile.graph-store :as gs])
+            [loretile.graph-store :as gs]
+            [loretile.schema :as schema])
   (:import (java.net URI)
            (java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse HttpResponse$BodyHandlers)
            (java.sql DriverManager)
@@ -241,7 +242,8 @@
           held (graphs-in db)
           from (or from (if (= 1 (count held)) (first held)
                             (throw (ex-info (str "the projection holds " (count held) " graphs: name one with --from " (pr-str held)) {}))))
-          graph (or graph from)
+          ;; graph ids are URNs (schema/graph-id?): a projection's old id moves by the server's rule
+          graph (schema/legacy->urn (or graph from))
           kg (read-graph db from)
           {:keys [events warnings]} (kg->events kg {:graph graph :authorship? authorship?})
           _ (println (format "graph %s: %d topics, %d edges → %d events" from (count (:concepts kg)) (count (:edges kg)) (count events)))

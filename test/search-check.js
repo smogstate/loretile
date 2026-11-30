@@ -33,7 +33,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     for (let i = 0; i < 240 && embedded <= 20; i++) await sleep(250);
     await sleep(2000);
     const s = async (q, mode) => {
-      const rows = await fetch(`${app.base}api/graphs/demo/search?q=${encodeURIComponent(q)}${mode ? '&mode=' + mode : ''}`).then((r) => r.json());
+      const rows = await fetch(`${app.base}api/graphs/${encodeURIComponent('urn:loretile:graph:demo')}/search?q=${encodeURIComponent(q)}${mode ? '&mode=' + mode : ''}`).then((r) => r.json());
       return rows.map(([id, cls, title, short, parent, score]) => ({ id, class: cls, title, short, parent, score }));
     };
 

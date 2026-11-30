@@ -160,7 +160,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // «nothing new»; its edit still goes to the server
     await B.evaluate((g) => { window.__pullFetch = window.fetch;
       window.fetch = (u, o) => {
-        if (!(o && o.method === 'POST') && new RegExp('api/graphs/' + g + '\\?after=').test(String(u))) {
+        if (!(o && o.method === 'POST') && new RegExp('api/graphs/' + encodeURIComponent(g) + '\\?after=').test(String(u))) {
           const known = cljs.core.get(cljs.core.get(cljs.core.deref(loretile.sync.sync_state), g), cljs.core.keyword('seq'));
           return Promise.resolve(new Response(`{:seq ${known} :events []}`, { status: 200 }));
         }

@@ -26,7 +26,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const GRAPHS_URL = 'sqlite://' + DB;
   execFileSync('java', ['--enable-native-access=ALL-UNNAMED', '-cp', cp, 'clojure.main', '-e', `
     (require '[clojure.edn :as edn] '[clojure.string :as str] '[loretile.server.events :as ev] '[loretile.server.projection :as proj])
-    (ev/write-batch! (ev/sqlite (proj/open ${JSON.stringify(DB)})) "big" 1
+    (ev/write-batch! (ev/sqlite (proj/open ${JSON.stringify(DB)})) "urn:test:big" 1
                      (mapv edn/read-string (remove str/blank? (str/split-lines (slurp ${JSON.stringify(batch)})))))`],
     { cwd: path.join(ROOT, 'server'), stdio: ['ignore', 'inherit', 'inherit'] });
   const server = spawn('java', ['-Xmx4g', '-cp', cp, 'clojure.main', '-m', 'loretile.server.main'], {
@@ -38,7 +38,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   try {
     for (let i = 0; i < 120; i++) { if (await fetch(BASE + 'api/health').then((r) => r.ok, () => false)) break; await sleep(500); }
     let t = Date.now();
-    await fetch(BASE + 'api/graphs/big/structure');
+    await fetch(BASE + 'api/graphs/urn:test:big/structure');
     console.log(`server: projection of ${N} topics built on first access in ${Date.now() - t} ms`);
     const page = await browser.newPage();
     page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));

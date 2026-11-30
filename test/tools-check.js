@@ -76,7 +76,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
 
   await page.goto(BASE, { waitUntil: 'networkidle0' });
   await page.evaluate(() => {
-    localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
+    localStorage.clear(); localStorage.setItem('loretile-graphs', '[{:id "urn:loretile:graph:demo" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', '"urn:loretile:graph:demo"'); localStorage.setItem('loretile-locale', 'ru');
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
   });
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' });

@@ -723,6 +723,8 @@ select.node-type { margin-bottom: 8px; }
 @media (max-width: 560px) { .entity-row { grid-template-columns: 1fr; } .entity-actions { grid-column: 1; grid-row: auto; flex-wrap: wrap; } }
 /* new graph form */
 .new-graph-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.new-graph-form .form-problem { margin: 0; font-size: 13px; color: var(--stale); }
+.new-graph-form .new-graph-id { font-family: ui-monospace, monospace; }
 /* node properties and relations in the popup — key and value side by side */
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border-radius: 8px; }
 .icon-btn svg { width: 16px; height: 16px; }

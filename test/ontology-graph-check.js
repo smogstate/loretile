@@ -298,13 +298,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.waitForSelector('.new-graph-form');
     if (ontology) await page.select('.new-graph-ontology', ontology);
     await page.type('.new-graph-title', title);
+    await page.type('.new-graph-id', 'urn:test:' + Date.now().toString(36));
     await page.click('.new-graph-create'); await sleep(800);
   };
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
   await page.click('.graphs-page .new-graph');
   await page.waitForSelector('.new-graph-form');
   const opts = await page.$$eval('.new-graph-ontology option', (os) => os.map((o) => o.value + '=' + o.textContent));
-  check(opts.some((o) => /^learning=Обучение/.test(o)) && opts.some((o) => /^ontology=Типы и связи/.test(o)) && opts.some((o) => /^o-/.test(o)),
+  check(opts.some((o) => /^learning=Обучение/.test(o)) && opts.some((o) => /^ontology=Типы и связи/.test(o)) && opts.some((o) => /^urn:loretile:graph:/.test(o)),
     `the form offers the two built-in ontologies and the graphs that describe types (${opts.length})`);
   // a fresh ontology needs a type before a graph can use it
   await formCreate('Склад', 'ontology');

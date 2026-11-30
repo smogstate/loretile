@@ -163,14 +163,29 @@
 (defonce ^{:doc "Is this the device's first visit (no registry yet)? The app then opens the Graphs view."}
   first-visit? (atom false))
 
+(defn new-graph-id
+  "A URN for a graph nobody named (graph ids are URNs, `schema/graph-id?`):
+   the «new graph» form asks for one; the rest — the first graph, a learner's
+   own, the interview's — get urn:loretile:graph:<time>-<random>."
+  []
+  (str "urn:loretile:graph:" (.toString (js/Date.now) 36) "-" (subs (str (random-uuid)) 0 4)))
+
 (defn- load-registry! []
-  (let [reg (some->> (read-ls graphs-key nil) vec)
-        gs (or (not-empty reg) [{:id "demo" :title (i18n/t :ui/graph-first)}])
-        cur (read-ls current-key "demo")]
+  (let [stored (some->> (read-ls graphs-key nil) vec)
+        ;; ids from before URNs move by the server's own rule (schema/legacy->urn):
+        ;; the registry's ids, the ontology a row names when it is one of them
+        ;; (not the built-in "ontology" / "learning"), the open graph's id
+        old (set (map :id stored))
+        urn #(if (old %) (schema/legacy->urn %) %)
+        reg (mapv #(cond-> (update % :id schema/legacy->urn) (:ontology %) (update :ontology urn)) stored)
+        ;; the first graph's id is this device's own: a shared one put two
+        ;; devices' first graphs into one server graph
+        gs (or (not-empty reg) [{:id (new-graph-id) :title (i18n/t :ui/graph-first)}])
+        cur (urn (read-ls current-key nil))]
     (reset! graphs gs)
     (reset! current (if (some #(= cur (:id %)) gs) cur (:id (first gs))))
-    (when (empty? reg)
-      (reset! first-visit? true)
+    (when (or (empty? reg) (not= reg stored) (not= cur (read-ls current-key nil)))
+      (when (empty? reg) (reset! first-visit? true))
       (persist-registry!))))
 
 (defn watch-other-tabs!
@@ -229,8 +244,8 @@
    the open graph could not be shelved. `personal?` marks a learner's own
    graph (built from their material): what they accept there is `generated`
    (ruling 2026-10-02) and it stays private (decision #1)."
-  [title & [{:keys [personal?]}]]
-  (let [id (str "g-" (.toString (js/Date.now) 36))]
+  [title & [{:keys [personal? id]}]]
+  (let [id (or id (new-graph-id))]
     (seed-new! id)
     (when (and (shelve! @current @events)
                (open! id [] (conj @graphs (cond-> {:id id :title title} personal? (assoc :personal? true)))))
@@ -711,9 +726,9 @@
   "Shelve what is open, start an ontology graph (optionally from a
    vocabulary) and open it. An ontology graph is an ordinary graph whose
    graph property says so. Its id, or nil when the open graph could not be
-   shelved."
-  [title & [p]]
-  (let [id (str "o-" (.toString (js/Date.now) 36))
+   shelved. `id`: the URN the «new graph» form asked for."
+  [title & [p id]]
+  (let [id (or id (new-graph-id))
         ev {:ev/type :change
             :ops (into [[:graph-set {:ontology fold/types-ontology :title title}]] (vocabulary-ops p))}]
     (seed-new! id)
@@ -728,12 +743,13 @@
    (\"learning\"), as an ontology graph (`fold/types-ontology`), or bound to
    an ontology graph of this device (its id). Its id, or nil (the open graph
    could not be shelved, or the binding was refused — then `last-error`).
-   The Graphs view's form and the assistant's create-graph both make graphs here."
-  [title ontology]
+   The Graphs view's form and the assistant's create-graph both make graphs
+   here; `id` is the URN the form asked for (none: one is made)."
+  [title ontology & [id]]
   (cond
-    (or (nil? ontology) (= "learning" ontology)) (new-graph! title)
-    (= fold/types-ontology ontology) (new-ontology-graph! title)
-    :else (when-let [gid (new-graph! title)]
+    (or (nil? ontology) (= "learning" ontology)) (new-graph! title {:id id})
+    (= fold/types-ontology ontology) (new-ontology-graph! title nil id)
+    :else (when-let [gid (new-graph! title {:id id})]
             (after! (bind! gid ontology)
                     (fn [err] (if err (do (reset! last-error err) nil) gid))))))
 

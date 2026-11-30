@@ -34,18 +34,18 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     for (let i = 0; i < 60; i++) { if (await fetch(BASE + 'api/health').then((r) => r.ok, () => false)) break; await sleep(500); }
     // the server keeps the SQL demo: its projection now holds a real graph
     const demo = fs.readFileSync(path.join(ROOT, 'kg/demo/sql.ru.edn'), 'utf8');
-    let r = await fetch(BASE + 'api/graphs/src/events', { method: 'POST', headers: { 'content-type': 'application/edn' }, body: `{:after 0 :events [\n${demo}\n]}` });
+    let r = await fetch(BASE + 'api/graphs/urn:test:src/events', { method: 'POST', headers: { 'content-type': 'application/edn' }, body: `{:after 0 :events [\n${demo}\n]}` });
     check(r.status === 200, 'the server keeps the SQL demo as graph src');
-    await fetch(BASE + 'api/graphs/src/rows').then((x) => x.text());   // its projection is built
+    await fetch(BASE + 'api/graphs/urn:test:src/rows').then((x) => x.text());   // its projection is built
 
     // the tool: read-only on the file, the log proven, posted as a new graph
     const out = path.join(dir, 'copy.log.edn');
-    const g = genesis('--db', db, '--from', 'src', '--graph', 'copy', '--out', out, '--post', BASE);
+    const g = genesis('--db', db, '--from', 'urn:test:src', '--graph', 'urn:test:copy', '--out', out, '--post', BASE);
     check(g.code === 0 && /proven/.test(g.out), 'the log is proven offline (replayed through the guard, it folds to the database\'s graph)' + (g.code ? ': ' + g.out.slice(-400) : ''));
     check(fs.existsSync(out) && fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).length > 0, 'the log is written as a file too');
     check(/stored on the server: \d+/.test(g.out), 'and posted to the server, batch by batch');
     const rows = async (id) => JSON.parse(await fetch(BASE + `api/graphs/${id}/rows`).then((x) => x.text()));
-    const [a, b] = [await rows('src'), await rows('copy')];
+    const [a, b] = [await rows('urn:test:src'), await rows('urn:test:copy')];
     const set = (xs) => new Set(xs.map((x) => JSON.stringify(x)));
     const same = (x, y) => x.size === y.size && [...x].every((v) => y.has(v));
     check(same(set(a.nodes.map(([id, c, d]) => [id, c, d])), set(b.nodes.map(([id, c, d]) => [id, c, d]))),
@@ -54,7 +54,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       `…its edges, discards and graph properties too (${a.edges.length} edges)`);
 
     // refusals: a graph id the server holds; a database of several graphs with no --from
-    const again = genesis('--db', db, '--from', 'src', '--graph', 'copy', '--post', BASE);
+    const again = genesis('--db', db, '--from', 'urn:test:src', '--graph', 'urn:test:copy', '--post', BASE);
     check(again.code !== 0 && /already holds a graph copy/.test(again.out), 'posting onto a graph the server already holds is refused');
     const which = genesis('--db', db);
     check(which.code !== 0 && /holds 2 graphs: name one with --from/.test(which.out), 'a database of several graphs asks which one (--from)');

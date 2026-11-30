@@ -120,24 +120,24 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
     const post = (id, body) => api(`/${id}/events`, { method: 'POST', headers: { 'content-type': 'application/edn' }, body });
     let r = await api('');
     if (r.status !== 200 || r.text.trim() !== '[]') fail('an empty store lists no graphs: ' + r.status + ' ' + r.text);
-    const ev = (id, ts, ops) => `{:ev/id "${id}" :ev/ns "g-1" :ev/actor "a" :ev/ts ${ts} :ev/type :change :ops ${ops}}`;
-    r = await post('g-1', `{:after 0 :events [${ev('e1', 1, '[[:graph-set {:title "Магазин"}]]')} ${ev('e2', 2, '[[:node-set "x" {:title "Икс"}]]')}]}`);
+    const ev = (id, ts, ops) => `{:ev/id "${id}" :ev/ns "urn:test:g-1" :ev/actor "a" :ev/ts ${ts} :ev/type :change :ops ${ops}}`;
+    r = await post('urn:test:g-1', `{:after 0 :events [${ev('e1', 1, '[[:graph-set {:title "Магазин"}]]')} ${ev('e2', 2, '[[:node-set "x" {:title "Икс"}]]')}]}`);
     if (!/:seq 1/.test(r.text) || !/:stored 2/.test(r.text) || !/:events \[\]/.test(r.text)) fail('a first batch is stored as seq 1: ' + r.text);
-    r = await post('g-1', `{:after 1 :events [${ev('e2', 2, '[[:node-set "x" {:title "Икс"}]]')}]}`);
+    r = await post('urn:test:g-1', `{:after 1 :events [${ev('e2', 2, '[[:node-set "x" {:title "Икс"}]]')}]}`);
     if (!/:seq 1/.test(r.text) || !/:stored 0/.test(r.text)) fail('a resent event is skipped, no new batch: ' + r.text);
     // a second browser, behind, sends its own and gets the first one's
-    r = await post('g-1', `{:after 0 :events [${ev('b1', 3, '[[:node-set "y" {:title "Игрек"}]]')}]}`);
+    r = await post('urn:test:g-1', `{:after 0 :events [${ev('b1', 3, '[[:node-set "y" {:title "Игрек"}]]')}]}`);
     if (!/:seq 2/.test(r.text) || !/"e1"/.test(r.text) || !/"e2"/.test(r.text) || /"b1"/.test(r.text))
       fail('a second client gets what it lacked, not its own: ' + r.text);
-    r = await api('/g-1?after=1');
+    r = await api('/urn:test:g-1?after=1');
     if (!/:seq 2/.test(r.text) || !/"b1"/.test(r.text) || /"e1"/.test(r.text)) fail('load after a seq returns only later batches: ' + r.text);
-    r = await api('/g-1');
+    r = await api('/urn:test:g-1');
     if (!/"e1"/.test(r.text) || !/"b1"/.test(r.text)) fail('load without after returns the whole graph: ' + r.text);
     r = await api('');
-    if (!/:id "g-1"/.test(r.text) || !/:title "Магазин"/.test(r.text) || !/:events 3/.test(r.text)) fail('the list names the graph, its title and size: ' + r.text);
+    if (!/:id "urn:test:g-1"/.test(r.text) || !/:title "Магазин"/.test(r.text) || !/:events 3/.test(r.text)) fail('the list names the graph, its title and size: ' + r.text);
     r = await api('/..%2Fetc');
     if (r.status !== 400 && r.status !== 404) fail('a bad graph id is refused: ' + r.status);
-    if (JSON.stringify(sql("SELECT batch FROM events WHERE graph='g-1' ORDER BY batch")) !== '[[1],[2]]') fail('batches are rows of the events table');
+    if (JSON.stringify(sql("SELECT batch FROM events WHERE graph='urn:test:g-1' ORDER BY batch")) !== '[[1],[2]]') fail('batches are rows of the events table');
 
     // --- the projection: a demo log judged, projected, read back ---------------------
     const get = (p, headers) => fetch(`http://localhost:${PORT}/api/graphs${p}`, { headers })

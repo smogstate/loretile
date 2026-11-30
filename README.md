@@ -52,7 +52,7 @@ published.
 
 ## Licence
 
-Copyright © 2026 smogstate. Licensed under the GNU Affero General Public
+Copyright © 2026 Denis Muraviev. Licensed under the GNU Affero General Public
 License v3.0 or later — see [LICENSE](LICENSE). Third-party files are listed
 in [THIRD_PARTY.md](THIRD_PARTY.md).
 

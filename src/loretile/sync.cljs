@@ -92,14 +92,17 @@
   (-> (server-graphs) (p/then #(reset! listed (vec %))) (p/catch (fn [_] (reset! listed :error)))))
 
 (defn- gone!
-  "Graph `gid` was deleted on the server: its queued edits answer so, it
-   leaves this device, the banner names it."
-  [gid]
-  (let [title (store/graph-title gid)]
-    (store/dropped! gid (map :ev/id (store/graph-events gid)) {:error :graph-deleted :detail title})
-    (store/delete-graph! gid)
-    (reset! store/last-error {:error :graph-deleted :detail title})
-    (refresh-list!)))
+  "Graph `gid` cannot be written: deleted on the server (`kind`
+   :graph-deleted), or a graph made here whose URN another graph took first
+   (:graph-id-taken). Its queued edits answer so, it leaves this device, the
+   banner names it."
+  ([gid] (gone! gid :graph-deleted))
+  ([gid kind]
+   (let [detail (if (= kind :graph-id-taken) gid (store/graph-title gid))]
+     (store/dropped! gid (map :ev/id (store/graph-events gid)) {:error kind :detail detail})
+     (store/delete-graph! gid)
+     (reset! store/last-error {:error kind :detail detail})
+     (refresh-list!))))
 
 (defn search
   "The server's search over graph `gid` in `mode` (:hybrid by default,
@@ -259,7 +262,11 @@
     (if (empty? tail)
       0
       (p/let [{pushed-seq :seq events :events rows :rows}
-              (api-post (str "/" (js/encodeURIComponent gid) "/events") {:events tail :after known :since (store/seed-head gid)})]
+              (api-post (str "/" (js/encodeURIComponent gid) "/events")
+                        ;; a graph made here (its seed at 0) is CREATED by this push: the
+                        ;; server refuses it (409) when its URN is taken
+                        (cond-> {:events tail :after known :since (store/seed-head gid)}
+                          (zero? (store/seed-head gid)) (assoc :create true)))]
         (let [sent (mapv :ev/id tail)
               others (remove (comp (set sent) :ev/id) events)
               before (store/kg-of gid)]
@@ -296,6 +303,8 @@
                        (cond
                          ;; deleted on the server (another browser, or this one before)
                          (= 410 code) (gone! gid)
+                         ;; a graph made here whose URN another graph took first
+                         (= 409 code) (gone! gid :graph-id-taken)
                          (= 422 code)
                          ;; refused on the graph as it stands there: that edit goes, now;
                          ;; the rest of the batch was not judged — it goes again

@@ -143,12 +143,21 @@ leave `:embed-url` unset and the local model makes the vectors.
   refused while another graph uses it as its ontology). A deleted graph's id
   is kept: the server answers `410 Gone` for it, so an edit still on its way
   or another browser cannot bring it back.
+- **Graph ids are URNs:** `urn:<namespace>:<name>[:<name>…]`, for example
+  `urn:lms:architecture:prod` — the namespace lower-case letters, digits and
+  hyphens (2–32), each name letters, digits and `. _ ~ -` (no `/`). Whoever
+  makes a graph names it in the «new graph» form; the server refuses an id
+  that is taken (`409`) or not a URN (`400`). A database from before URNs is
+  migrated once, on the first start: `demo-sql` → `urn:loretile:demo:sql`,
+  any other id → `urn:loretile:graph:<id>` (events, the ontology links between
+  graphs and changesets follow; browsers move their saved ids by the same rule).
 
 ## Demo graphs
 
 With `[:app :demos true]` (the default) the server seeds three demo graphs —
 SQL for analysts, information security, vineyard basics — once, on its first
-start, into an EMPTY database. Everyone shares them.
+start, into an EMPTY database, as `urn:loretile:demo:sql`, `…:infosec` and
+`…:vineyard`. Everyone shares them.
 
 - `[:app :demos-locale]` — their language: `"ru"` (default), `"de"` or `"en"`.
 - `[:app :demos false]` — no demo graphs, and the app offers none.
@@ -163,7 +172,14 @@ its front matter — waits in the graph until an author picks it up.
 ```
 
 `POST /api/changesets` with `Authorization: Bearer <token>`; without a token
-posting is off.
+posting is off. The front matter names the graph by its URN:
+
+```
+---
+graph: urn:lms:architecture:prod
+title: Returns are accepted for 30 days
+---
+```
 
 ## All settings
 
@@ -185,7 +201,7 @@ posting is off.
 | `[:llm :token-ttl-ms]` | `LLM_TOKEN_TTL_MS` | `3600000` | a token's life when the provider gives none |
 | `[:llm :auth-header]` | `LLM_AUTH_HEADER` | `"Authorization"` | the header the token goes in |
 | `[:llm :auth-prefix]` | `LLM_AUTH_PREFIX` | `"Bearer "` | what precedes it |
-| `[:llm :embed-url]` | `LLM_EMBED_URL` | — | an OpenAI-style `/embeddings`; unset: the local model |
+| `[:llm :embed-url]` | `LLM_EMBED_URL` | — | an OpenAI-style `/embeddings` (with `embed-model`); unset: the local model |
 | `[:llm :embed-model]` | `LLM_EMBED_MODEL` | — | its model's name |
 | `[:llm :embed-daily-tokens]` | `LLM_EMBED_DAILY_TOKENS` | `1000000` | the server's daily embedding cap |
 | `[:embed :local-model]` | `EMBED_LOCAL_MODEL` | `"Xenova/paraphrase-multilingual-MiniLM-L12-v2"` | the local model; `""` turns it off |

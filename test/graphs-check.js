@@ -66,7 +66,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await sleep(400);
   check(await nodes() === 1, 'a topic authored in my own graph');
   const ns = await page.evaluate(async () => ((await loretileLog()).match(/:ev\/ns "([^"]+)"/) || [])[1]);
-  check(/^g-/.test(ns), `the event carries the real namespace, not the "demo" stub (${ns})`);
+  check(/^urn:loretile:graph:/.test(ns), `the event carries the real namespace, not the "demo" stub (${ns})`);
   await G.openGraph(page, BASE, /SQL|аналитик/);
   await sleep(700);
   check(await nodes() === demoNodes, 'switching away and the demo graph is intact');
@@ -106,7 +106,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(firstTopic.length > 0, `a run is in flight on «${firstTopic}»`);
   const pinned = await page.evaluate(() => {
     const s = localStorage.getItem('loretile-learn-sessions') || '';
-    return /:pin "/.test(s) && /:graph "demo-sql"/.test(s);
+    return /:pin "/.test(s) && /:graph "urn:loretile:demo:sql"/.test(s);
   });
   check(pinned, 'the run recorded its pin and its graph');
 

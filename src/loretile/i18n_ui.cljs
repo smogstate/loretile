@@ -125,6 +125,7 @@
    :ui/rename-prompt {:ru "Новое название:" :de "Neuer Name:" :en "New name:"}
    :ui/delete {:ru "Удалить" :de "Löschen" :en "Delete"}
    :ui/error-graph-deleted {:ru "Граф «{title}» удалён на сервере — его больше нет." :de "Der Graph «{title}» wurde auf dem Server gelöscht — es gibt ihn nicht mehr." :en "The graph «{title}» was deleted on the server — it is gone."}
+   :ui/error-graph-id-taken {:ru "Адрес {id} уже занят другим графом — этот граф не создан. Создайте его заново с другим адресом." :de "Die Adresse {id} gehört schon einem anderen Graphen — dieser Graph wurde nicht angelegt. Legen Sie ihn mit einer anderen Adresse neu an." :en "{id} is already another graph's address — this graph was not created. Create it again with another address."}
    :ui/archive {:ru "В архив" :de "Archivieren" :en "Archive"}
    :ui/unarchive {:ru "Из архива" :de "Wiederherstellen" :en "Unarchive"}
    :ui/archived-graphs {:ru "Архив" :de "Archiv" :en "Archived"}
@@ -146,6 +147,9 @@
    :ui/new-graph-prompt {:ru "Название нового графа — например, тема учебника, который вы загрузите"
                          :de "Name des neuen Graphen, etwa das Thema des Dokuments, das Sie hochladen"
                          :en "Name the new graph, for instance the subject of the document you will upload"}
+   :ui/graph-id {:ru "Адрес (URN)" :de "Adresse (URN)" :en "Address (URN)"}
+   :ui/graph-id-bad {:ru "Адрес графа — URN: urn:пространство:имя[:имя…], например urn:lms:architecture:prod. Латиница, цифры и . _ ~ -, без «/»." :de "Die Adresse eines Graphen ist ein URN: urn:namensraum:name[:name…], z. B. urn:lms:architecture:prod. Lateinische Buchstaben, Ziffern und . _ ~ -, kein «/»." :en "A graph's address is a URN: urn:namespace:name[:name…], e.g. urn:lms:architecture:prod. Latin letters, digits and . _ ~ -, no «/»."}
+   :ui/graph-id-in-use {:ru "Адрес {id} уже занят — выберите другой." :de "Die Adresse {id} ist schon vergeben — wählen Sie eine andere." :en "{id} is already taken — choose another."}
    ;; --- ontology profiles (wiki/Profiles.md): a graph speaks its own vocabulary ---
    :ui/new-graph-ontology {:ru "Новый граф по онтологии…" :de "Neuer Graph aus einer Ontologie…" :en "New graph from an ontology…"}
    :ui/new-graph-interview {:ru "Новый граф с ассистентом…" :de "Neuer Graph mit dem Assistenten…" :en "New graph with the assistant…"}

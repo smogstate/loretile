@@ -55,7 +55,7 @@ const SEED = '[' + events.join(' ') + ']';
 
   await page.goto(BASE, { waitUntil: 'networkidle0' });
   await page.evaluate(() => {
-    localStorage.clear();
+    localStorage.clear(); localStorage.setItem('loretile-graphs', '[{:id "urn:loretile:graph:demo" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', '"urn:loretile:graph:demo"');
     localStorage.setItem('loretile-locale', 'ru'); localStorage.setItem('loretile-tour-done','1'); localStorage.setItem('loretile-chat-tour-done','1'); localStorage.setItem('loretile-learn-tour-done','1');
   });
   await page.goto(BASE + '#/course/new', { waitUntil: 'networkidle0' });
@@ -98,7 +98,7 @@ const SEED = '[' + events.join(' ') + ']';
     return page.evaluate(() => window.__embedCalls);
   };
   // «c5» says something else, then the old text again: edits on the server
-  const setC5 = (n, text) => fetch(`${BASE}api/graphs/demo/events`, { method: 'POST', headers: { 'content-type': 'application/edn' },
+  const setC5 = (n, text) => fetch(`${BASE}api/graphs/urn:loretile:graph:demo/events`, { method: 'POST', headers: { 'content-type': 'application/edn' },
     body: `{:after 0 :events [{:ev/id "c5-${n}" :ev/ns "demo" :ev/actor "t" :ev/ts ${100 + n} :ev/type :change :ops [[:node-set "c5" {:definition "${text}"}]]}]}` });
   await setC5(1, 'совсем другой текст');
   const calls3 = await intake('третий');

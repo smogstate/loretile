@@ -20,7 +20,10 @@
                                     afterwards every request for it answers 410
      POST /api/graphs/<id>/events → judge + store {:events [...] :after n};
                                     answers {:seq :stored :events :head} (what
-                                    it lacked), or 422 {:error … :event id}
+                                    it lacked), or 422 {:error … :event id};
+                                    :create true (a graph made in a browser) → 409
+                                    when the id is taken. Graph ids are URNs
+                                    (schema/graph-id?); anything else → 400
      GET  /api/graphs/<id>/structure        → {nodes: […], edges: […]} (JSON,
                                               ETag = head, If-None-Match → 304)
      GET  /api/graphs/<id>/nodes/<node-id>  → {node children out in} (JSON)
@@ -38,7 +41,8 @@
             [loretile.server.embedder :as embedder]
             [loretile.server.graphs :as graphs]
             [loretile.server.log :refer [log]]
-            [loretile.server.token :as token])
+            [loretile.server.token :as token]
+            [loretile.schema :as schema])
   (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
            (java.io File)
            (java.net InetSocketAddress URI URLDecoder)
@@ -215,7 +219,7 @@
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (nil? gid) (send-text! ex 404 "Not found")
       (str/blank? gid) (if (= "GET" method) (send-edn! ex 200 (graphs/list-graphs)) (send-text! ex 405 "Method not allowed"))
-      (not (graphs/valid-id? gid)) (send-text! ex 400 "bad graph id")
+      (not (schema/graph-id? gid)) (send-text! ex 400 "a graph id is a URN: urn:<namespace>:<name>[:<name>…]")
       ;; a deleted graph stays deleted: no edit brings it back, no read finds it
       (graphs/deleted? gid) (if (and (nil? tail) (= "DELETE" method))
                               (send-edn! ex 200 {:deleted gid})
@@ -229,11 +233,11 @@
       (and (= "events" tail) (= "POST" method))
       (let [body (edn/read-string (String. (.readAllBytes (.getRequestBody ex)) StandardCharsets/UTF_8))]
         (if (and (map? body) (sequential? (:events body)))
-          (let [r (graphs/append! gid (vec (:events body)) (:after body) (:since body))]
+          (let [r (graphs/append! gid (vec (:events body)) (:after body) (:since body) (:create body))]
             ;; stored: the new texts are embedded now, not at the next poll
             (when (pos? (or (:stored r) 0)) (embedder/nudge!))
             (send-edn! ex (or (:status r) (if (:error r) 422 200)) r))
-          (send-text! ex 400 "body must be {:events [...] :after n}")))
+          (send-text! ex 400 "body must be {:events [...] :after n [:create true]}")))
       (and tail (not= "events" tail) (= "GET" method)) (graph-read! ex gid tail node-id)
       (and (nil? tail) (= "DELETE" method))
       (let [r (graphs/delete! gid)] (send-edn! ex (or (:status r) 200) r))
@@ -304,6 +308,7 @@
          (System/exit 1)))
   (config/start-reloading!)
   (when (graphs/configured?)
+    (graphs/migrate-ids!)   ; graph ids are URNs since 2026-11-30: the old ones moved, once
     (demos/seed!)
     (embedder/start! graphs/db))
   (start!))

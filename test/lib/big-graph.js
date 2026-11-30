@@ -4,7 +4,7 @@
 // course on the first six. Deterministic.
 const WORDS = 'анализ данные модель процесс правило система роль метрика решение запрос таблица отчёт поле ключ индекс связь группа фильтр порядок итог счёт сумма среднее период клиент заказ товар склад поставка договор риск контроль аудит доступ политика версия журнал событие источник цель шаг этап проверка ошибка'.split(' ');
 function rng(seed) { return () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }; }
-function bigGraph(n, gid = 'big') {
+function bigGraph(n, gid = 'urn:test:big') {
   const r = rng(7);
   const words = (k) => Array.from({ length: k }, () => WORDS[Math.floor(r() * WORDS.length)]).join(' ');
   const ev = [];
@@ -27,7 +27,7 @@ function bigGraph(n, gid = 'big') {
 // Seed it into the app's IndexedDB (one record per event) and registry, in
 // chunks — from a same-origin page that does not run the app (`base` + icon.svg):
 // the app holds the database open, and a delete would wait for it forever
-async function seedBigGraph(page, base, events, gid = 'big') {
+async function seedBigGraph(page, base, events, gid = 'urn:test:big') {
   await page.goto(base.replace(/\/?$/, '/') + 'icon.svg');
   await page.evaluate(() => new Promise((ok) => { const q = indexedDB.deleteDatabase('loretile'); q.onsuccess = q.onerror = q.onblocked = ok; }));
   await page.evaluate((gid) => {
