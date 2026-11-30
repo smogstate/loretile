@@ -18,8 +18,9 @@
           (a pinned learner's, the past view) in /rows' shape, + cut, newest, changes
      POST /api/mcp                → MCP for agents (loretile.server.mcp), Bearer [:mcp :token];
                                     absent without one
-     POST /api/graphs/<urn>/patch → nodes and edges in plain JSON → one change event
-                                    (loretile.server.patch), Bearer [:api :token]; absent without one
+     POST /api/patch              → {graph, id, nodes, edges, remove, …} in JSON → one change
+                                    event (loretile.server.patch); Bearer [:api :token], absent without
+     POST /api/changes            → {graph, since} → what changed after event `since`, and the head
      DELETE /api/graphs/<id>      → the graph gone for good (409 while it is another's ontology);
                                     afterwards every request for it answers 410
      POST /api/graphs/<id>/events → judge + store {:events [...] :after n};
@@ -223,42 +224,61 @@
     (boolean (and given (java.security.MessageDigest/isEqual (.getBytes token StandardCharsets/UTF_8)
                                                              (.getBytes ^String given StandardCharsets/UTF_8))))))
 
-(def ^:private patch-max "bytes of one patch" (* 4 1024 1024))
+(def ^:private patch-max "bytes of one request to /api/patch" (* 4 1024 1024))
 
-(defn- patch-api!
-  "POST /api/graphs/<urn>/patch — nodes and edges in plain JSON, one change
-   event (loretile.server.patch); the server's [:api :token] as a Bearer,
-   absent without one."
-  [^HttpExchange ex gid]
+(defn- client-api!
+  "The endpoints other systems use — POST, a JSON body naming everything
+   (the graph too: no id in a URL, so a queue message is a whole request),
+   JSON back; the server's [:api :token] as a Bearer, absent without one.
+   `f`: the parsed body → [status body]."
+  [^HttpExchange ex f]
   (let [token (config/get-in-config [:api :token])
         out (fn [status body] (send-json! ex status (json/write-str body)))]
     (cond
-      (str/blank? token) (send-text! ex 404 "Not found")
+      (or (str/blank? token) (not (graphs/configured?))) (send-text! ex 404 "Not found")
       (not (bearer? ex token))
-      (do (.set (.getResponseHeaders ex) "WWW-Authenticate" "Bearer") (out 401 {:error "a patch needs the server's token: Authorization: Bearer …"}))
+      (do (.set (.getResponseHeaders ex) "WWW-Authenticate" "Bearer") (out 401 {:error "the server's token is needed: Authorization: Bearer …"}))
+      (not= "POST" (.getRequestMethod ex))
+      (do (.set (.getResponseHeaders ex) "Allow" "POST") (out 405 {:error "POST a JSON body"}))
       :else
       (let [bytes (.readNBytes (.getRequestBody ex) (inc patch-max))
             p (when (<= (alength bytes) patch-max)
                 (try (json/read-str (String. bytes StandardCharsets/UTF_8) :key-fn keyword) (catch Exception _ ::bad)))]
         (cond
-          (nil? p) (out 413 {:error "at most 4 MB per patch: send it in parts"})
+          (nil? p) (out 413 {:error "at most 4 MB per request: send it in parts"})
           (= ::bad p) (out 400 {:error "the body is not JSON"})
-          :else (let [[status body] (patch/apply! gid p "api" (when (map? p) (:id p)))]
-                  (when (:stored body) (embedder/nudge!))
-                  (out status body)))))))
+          :else (apply out (f p)))))))
+
+(defn- patch-api!
+  "POST /api/patch — {graph, id, nodes, edges, remove, …} → one change event
+   (loretile.server.patch)."
+  [ex]
+  (client-api! ex (fn [p] (let [[status body :as r] (patch/apply! p "api")]
+                            (when (:stored body) (embedder/nudge!))
+                            r))))
+
+(defn- changes-api!
+  "POST /api/changes — {graph, since} → what changed in the graph after event
+   `since` (rows, opened or closed since) and its head."
+  [ex]
+  (client-api! ex (fn [{gid :graph since :since}]
+                    (cond
+                      (not (schema/graph-id? gid)) [400 {:error "\"graph\" names the graph by its URN"}]
+                      (not (and (integer? since) (>= since 0))) [400 {:error "\"since\" is an event count (0: everything)"}]
+                      (graphs/deleted? gid) [410 {:error (str "graph " gid " was deleted")}]
+                      (nil? (graphs/kg-of gid)) [404 {:error (str "no graph " gid)}]
+                      :else [200 (graphs/changes-since gid since)]))))
 
 (defn- graphs-api! [^HttpExchange ex]
   (let [method (.getRequestMethod ex)
         rel (subs (.getPath (.getRequestURI ex)) (count "/api/graphs"))
-        [_ gid tail node-id] (re-matches #"/?([^/]*)(?:/(events|patch|structure|search|changes|changesets|rows|view|nodes/(.+?)))?/?" rel)
+        [_ gid tail node-id] (re-matches #"/?([^/]*)(?:/(events|structure|search|changes|changesets|rows|view|nodes/(.+?)))?/?" rel)
         tail (if node-id "nodes" tail)]
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (nil? gid) (send-text! ex 404 "Not found")
       (str/blank? gid) (if (= "GET" method) (send-edn! ex 200 (graphs/list-graphs)) (send-text! ex 405 "Method not allowed"))
       (not (schema/graph-id? gid)) (send-text! ex 400 "a graph id is a URN: urn:<namespace>:<name>[:<name>…]")
-      ;; writes from outside, in plain JSON — answered in JSON, a deleted graph too
-      (and (= "patch" tail) (= "POST" method)) (patch-api! ex gid)
       ;; a deleted graph stays deleted: no edit brings it back, no read finds it
       (graphs/deleted? gid) (if (and (nil? tail) (= "DELETE" method))
                               (send-edn! ex 200 {:deleted gid})
@@ -336,6 +356,8 @@
       (= path "/api/llm") (proxy! ex :url)
       (= path "/api/embed") (embed! ex)
       (= path "/api/mcp") (mcp! ex)
+      (= path "/api/patch") (patch-api! ex)
+      (= path "/api/changes") (changes-api! ex)
       (or (= path "/api/changesets") (str/starts-with? path "/api/changesets/")) (changesets-api! ex)
       (or (= path "/api/graphs") (str/starts-with? path "/api/graphs/")) (graphs-api! ex)
       (str/starts-with? path "/api/") (send-text! ex 404 "Not found")

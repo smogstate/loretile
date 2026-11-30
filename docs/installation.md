@@ -187,14 +187,17 @@ title: Returns are accepted for 30 days
 ## Writing from other systems
 
 Another system writes nodes and edges in plain JSON — no knowledge of
-Loretile's events needed — with a token:
+Loretile's events needed — with a token. Every request is a POST whose body
+names everything, the graph too: no id is ever in a URL, so a message taken
+from a queue is a whole request.
 
 ```edn
-:api {:token "…"}   ; API_TOKEN — none: the endpoint is absent
+:api {:token "…"}   ; API_TOKEN — none: these endpoints are absent
 ```
 
-    curl -X POST 'https://your-host/api/graphs/urn:lms:architecture:prod/patch' \
+    curl -X POST https://your-host/api/patch \
       -H 'Authorization: Bearer <token>' -H 'content-type: application/json' -d '{
+        "graph": "urn:lms:architecture:prod",
         "id": "sync-2026-11-30-0042",
         "nodes":  [{"id": "join", "type": "procedure", "title": "JOIN", "definition": "…"}],
         "edges":  [{"from": "group-by", "relation": "requires", "to": "join"}],
@@ -205,8 +208,9 @@ Loretile's events needed — with a token:
   author's edit and stored whole, or refused whole: `422` with the reason
   (`{"error": "requires-cycle", "detail": […]}`).
 - **`id` is required** — your own request id. Send the same patch again (a
-  timeout, a lost answer) and it is recognised: `{"stored": false}`, nothing
-  written twice. The same `id` with other content is refused (`409 id-reused`).
+  timeout, a lost answer, a queue delivering twice) and it is recognised:
+  `{"stored": false}`, nothing written twice. The same `id` with other content
+  is refused (`409 id-reused`).
 - **Nodes merge:** the fields you send replace those fields; others stay.
   `null` removes a field. `type` is the node's type (see the graph's ontology);
   a node or edge you send is in the graph — with `"propose": true` the patch
@@ -217,9 +221,25 @@ Loretile's events needed — with a token:
 - **A new graph:** add `"create": {"title": "…", "ontology": "learning"}` —
   or `"ontology"` (it describes types), or an ontology graph's URN (the graph
   takes a copy of its types); the nodes may come in the same patch.
-- **The answer:** `{"stored": true, "head": 1241, "seq": 87}`. Keep `head`:
-  `GET /api/graphs/<urn>/changes?since=<head>` returns what changed after it —
-  yours and everyone else's — and the new head. At most 4 MB per patch.
+- **The answer:** `{"stored": true, "head": 1241, "seq": 87}`. Keep `head`;
+  `POST /api/changes` with `{"graph": "urn:…", "since": 1241}` returns what
+  changed after it — yours and everyone else's — and the new head.
+  At most 4 MB per request.
+
+**From a queue.** A consumer posts each message's body to `/api/patch` as it
+is, and decides by the answer:
+
+| answer | meaning | the message |
+|---|---|---|
+| `200` (`stored` true or false) | stored, or stored before (a redelivery) | acknowledge |
+| `422`, `400`, `409 id-reused`, `410` | refused for good: the rules, the shape, an id reused, a deleted graph | to a dead-letter queue — retrying cannot help |
+| `409 graph-moved` | only with `base`: the graph changed since the sender read it | back to the sender to re-read, or drop `base` |
+| `409` on `create` | the URN is taken | dead-letter |
+| `5xx`, network error | the server did not answer | retry with backoff — the `id` makes it safe |
+
+Patches to the same graph are applied in the order they arrive; if your
+queue can reorder messages and the order matters, use `base` or one
+partition per graph.
 
 ## MCP for agents
 
@@ -285,7 +305,7 @@ graph already holds are skipped, so a chunk can be sent again:
 | `[:changesets :token]` | `CHANGESETS_TOKEN` | — | the token to post changesets |
 | `[:mcp :token]` | `MCP_TOKEN` | — | the token for MCP at `/api/mcp`; none: absent |
 | `[:mcp :writes]` | `MCP_WRITES` | `false` | offer MCP's write tools |
-| `[:api :token]` | `API_TOKEN` | — | the token for patches at `/api/graphs/<urn>/patch`; none: absent |
+| `[:api :token]` | `API_TOKEN` | — | the token for `/api/patch` and `/api/changes`; none: absent |
 | `[:graphs :url]` | `GRAPHS_URL` | `"sqlite://data/loretile.sqlite3"` | the SQLite file |
 
 ## Build and run from source

@@ -41,8 +41,8 @@
  ;; absent → the endpoint is absent. :writes true offers change / create-graph
  ;; :mcp {:token "…" :writes false}               ; env: MCP_TOKEN, MCP_WRITES
 
- ;; writes from other systems in plain JSON (POST /api/graphs/<urn>/patch,
- ;; loretile.server.patch): this token as a Bearer; absent → the endpoint is absent
+ ;; writes from other systems in plain JSON (POST /api/patch, POST /api/changes —
+ ;; the graph in the body; loretile.server.patch): this token as a Bearer; absent → absent
  ;; :api {:token "…"}                             ; env: API_TOKEN
 
  ;; graphs kept by the server: the event store (the truth) and the projection

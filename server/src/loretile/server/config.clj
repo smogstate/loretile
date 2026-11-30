@@ -35,7 +35,7 @@
    [[:changesets :token] :string nil]            ; Bearer token to POST /api/changesets; none: posting is off (wiki/Changesets.md)
    [[:mcp :token] :string nil]                  ; Bearer token for POST /api/mcp (agents); none: the endpoint is absent
    [[:mcp :writes] :boolean false]              ; offer the write tools (change, create-graph)
-   [[:api :token] :string nil]                  ; Bearer token for POST /api/graphs/<urn>/patch (outside clients); none: absent
+   [[:api :token] :string nil]                  ; Bearer token for POST /api/patch and /api/changes (other systems); none: absent
    [[:graphs :url] :string "sqlite://data/loretile.sqlite3"]])   ; the event store and the projection (relative: the working dir)
 
 (defn env-name [path]

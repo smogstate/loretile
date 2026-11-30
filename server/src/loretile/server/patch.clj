@@ -5,7 +5,9 @@
    write path — judged by the graph's rules like an author's edit: stored
    whole or refused whole.
 
-     {\"id\": \"…\",                              the request id = the event id: a resend is skipped
+     {\"graph\": \"urn:lms:architecture:prod\",  the graph — in the body, never the URL: a
+                                               queue message is a whole request
+      \"id\": \"…\",                              the request id = the event id: a resend is skipped
       \"nodes\":  [{\"id\": \"join\", \"type\": \"concept\", \"title\": \"JOIN\", …}],
       \"edges\":  [{\"from\": \"group-by\", \"relation\": \"requires\", \"to\": \"join\"}],
       \"remove\": {\"nodes\": [\"x\"], \"edges\": [{\"from\": …, \"relation\": …, \"to\": …}]},
@@ -16,7 +18,7 @@
    A node's fields MERGE into it (null removes one); a node or edge named is
    in the graph (status accepted, as an author's accept writes it). Values of
    `name-props` become keywords; everything else stays as JSON gave it.
-   POST /api/graphs/<urn>/patch (main.clj) and MCP's `change` (mcp.clj)."
+   POST /api/patch (main.clj) and MCP's `change` (mcp.clj)."
   (:require [clojure.string :as str]
             [loretile.fold :as fold]
             [loretile.schema :as schema]
@@ -37,7 +39,6 @@
   "Why `p` (keywordized JSON) is no patch, or nil."
   [{:keys [nodes edges remove] :as p}]
   (cond
-    (not (map? p)) "a patch is a JSON object"
     (not (every? #(and (map? %) (id? (:id %))) nodes)) "every node needs an \"id\""
     (not (every? edge? edges)) "every edge needs \"from\", \"relation\" and \"to\""
     (not (every? id? (:nodes remove))) "remove.nodes holds node ids"
@@ -75,16 +76,18 @@
               copy (conj copy)))))
 
 (defn apply!
-  "Patch `p` (keywordized JSON) to graph `gid`, written by `actor`, as event
-   `id` → [status body]: 200 {:stored true|false :head :seq} (false: this id
+  "Patch `p` (keywordized JSON: its :graph, its :id — the event's) written by
+   `actor` → [status body]: 200 {:stored true|false :head :seq} (false: this id
    was stored before — a resend), or an error {:error :detail? :event?} with
    400 (no patch), 404 (no such graph, no `create`), 409 (the URN taken, the
    id reused for another patch, the graph past `base`), 410 (deleted), 422
    (the graph's rules refused it: nothing stored)."
-  [gid p actor id]
-  (let [made (when-let [{:keys [title ontology]} (:create p)] (creation title ontology))]
+  [p actor]
+  (let [p (if (map? p) p {})
+        {gid :graph id :id} p
+        made (when-let [{:keys [title ontology]} (:create p)] (creation title ontology))]
     (cond
-      (not (schema/graph-id? gid)) [400 {:error "a graph id is a URN: urn:<namespace>:<name>[:<name>…]"}]
+      (not (schema/graph-id? gid)) [400 {:error "\"graph\" names the graph by its URN: urn:<namespace>:<name>[:<name>…]"}]
       (problem p) [400 {:error (problem p)}]
       (not (id? id)) [400 {:error "a patch needs an \"id\": the request's own id, so a resend is never stored twice"}]
       (and (:base p) (not (integer? (:base p)))) [400 {:error "base is an event count"}]

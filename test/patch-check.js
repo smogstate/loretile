@@ -1,7 +1,8 @@
-// Writes from outside in plain JSON (loretile.server.patch): POST
-// /api/graphs/<urn>/patch with the server's [:api :token] — nodes and edges
-// become ONE change event, judged by the graph's rules; a resend is stored
-// once; base guards against lost updates; changes?since reads it back. No browser.
+// Writes from outside in plain JSON (loretile.server.patch): POST /api/patch
+// with the server's [:api :token] and the graph IN THE BODY (no id in a URL:
+// a queue message is a whole request) — nodes and edges become ONE change
+// event, judged by the graph's rules; a resend is stored once; base guards
+// against lost updates; POST /api/changes reads it back. No browser.
 // Usage: node test/patch-check.js (it starts the server: test/lib/app.js)
 const { startApp } = require('./lib/app');
 let failures = 0;
@@ -11,13 +12,15 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const app = await startApp({ config: ':api {:token "secret"}' });
   const off = await startApp({});
   const G = 'urn:test:sync';
-  const send = async (body, { token = 'secret', gid = G, base = app.base } = {}) => {
-    const r = await fetch(`${base}api/graphs/${encodeURIComponent(gid)}/patch`, {
+  const post = async (path, body, { token = 'secret', base = app.base } = {}) => {
+    const r = await fetch(base + path, {
       method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) },
       body: typeof body === 'string' ? body : JSON.stringify(body),
     });
     return { status: r.status, body: await r.json().catch(() => null) };
   };
+  // the graph travels in the body: G unless the patch names another
+  const send = (body, { gid = G, ...o } = {}) => post('api/patch', typeof body === 'string' ? body : { graph: gid, ...body }, o);
   try {
     // the door
     check((await send({ id: 'p0' }, { token: null })).status === 401, 'no token: 401');
@@ -52,8 +55,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(r.status === 409 && r.body.error === 'graph-moved' && r.body.head === 2, 'base behind the graph: 409 graph-moved, with the head to re-read from');
     r = await send({ id: 'p2', base: 1, nodes: [{ id: 'select', definition: 'Выбирает столбцы и строки.' }] });
     check(r.status === 200 && r.body.stored === false, 'a resend of a stored patch is recognised before base (its own write moved the graph)');
-    const changes = JSON.parse(await fetch(`${app.base}api/graphs/${encodeURIComponent(G)}/changes?since=1`).then((x) => x.text()));
-    check(JSON.stringify(changes).includes('select') && changes.head.seq === 2, 'changes?since reads it back: what changed after event 1, and the head');
+    const changes = (await post('api/changes', { graph: G, since: 1 })).body;
+    check(JSON.stringify(changes).includes('select') && changes.head.seq === 2, 'POST /api/changes reads it back: what changed after event 1, and the head');
+    check((await post('api/changes', { graph: G, since: 1 }, { token: null })).status === 401 && (await post('api/changes', { since: 1 })).status === 400,
+      'changes: the same token; the graph named in the body');
+    check((await fetch(app.base + 'api/patch', { headers: { authorization: 'Bearer secret' } })).status === 405, 'GET /api/patch: 405');
+    check((await post('api/patch', { id: 'nograph', nodes: [{ id: 'a', title: 'A' }] })).status === 400, 'a patch naming no graph: 400');
 
     // the graph's rules
     r = await send({ id: 'p4', edges: [{ from: 'select', relation: 'requires', to: 'join' }] });

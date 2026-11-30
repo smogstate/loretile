@@ -81,7 +81,7 @@
     :run (fn [{:keys [graph] :as args}]
            (if (nil? (graphs/kg-of graph))
              [(str "No graph " graph " on this server (list-graphs).") true]
-             (answer graph (patch/apply! graph (dissoc args :graph :create) "mcp" (str (random-uuid))))))}
+             (answer graph (patch/apply! (-> args (dissoc :create) (assoc :id (str (random-uuid)))) "mcp"))))}
    {:name "create-graph"
     :description "Create a graph: its URN (urn:<namespace>:<name>[:<name>…], e.g. urn:lms:architecture:prod — not taken), a title, and its ontology: \"learning\" (the default: topics, prerequisites, material), \"ontology\" (the graph describes types and relations for other graphs), or the URN of an ontology graph on this server (the new graph takes a copy of its types and relations)."
     :inputSchema {:type "object" :properties {:graph {:type "string" :description "the new graph's URN"}
@@ -93,7 +93,7 @@
              (not (schema/graph-id? graph)) ["A graph id is a URN: urn:<namespace>:<name>[:<name>…], e.g. urn:lms:architecture:prod." true]
              (graphs/deleted? graph) [(str graph " belonged to a deleted graph: it is never used again.") true]
              (graphs/kg-of graph) [(str graph " is taken.") true]
-             :else (answer graph (patch/apply! graph {:create {:title title :ontology ontology}} "mcp" (str (random-uuid))))))}])
+             :else (answer graph (patch/apply! {:graph graph :id (str (random-uuid)) :create {:title title :ontology ontology}} "mcp"))))}])
 
 (defn- tools
   "What this server offers now: list-graphs, the read tools on a graph (no
