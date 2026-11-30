@@ -1518,3 +1518,39 @@ its processes and roles.'''@en .
     (is (= 0 (count-at [other unrelated])) "another course's publication and an edit elsewhere are not this course's changes")
     (is (= 1 (count-at [other material])) "its material changed")
     (is (= 2 (count-at [material prereq])) "and a prerequisite it deals counts too")))
+
+(deftest one-change-is-checked-for-cycles-once
+  ;; a change's new edges of an acyclic relation are checked together at its
+  ;; end (fold/new-edge-on-cycle): one walk, not one per edge
+  (let [n 3000
+        topics (for [i (range n)] [:node-set (str "t" i) {:title (str "Тема " i) :kind :definition :status :accepted}])
+        chain (for [i (range 1 n)] [:edge-set (str "t" i) :requires (str "t" (dec i)) {:status :accepted}])
+        t0 #?(:clj (System/currentTimeMillis) :cljs (js/Date.now))
+        ok (f/guard f/empty-kg (ch-ops (concat topics chain)))
+        ms (- #?(:clj (System/currentTimeMillis) :cljs (js/Date.now)) t0)]
+    (is (nil? ok) "a 3 000-topic prerequisite chain in one change is accepted")
+    (is (< ms 15000) (str "and judged in linear time, not per edge (" ms " ms)"))
+    (testing "a cycle among the change's own new edges is refused, naming one of them"
+      (let [err (f/guard f/empty-kg (ch-ops (concat (take 4 topics)
+                                                     [[:edge-set "t1" :requires "t0" {:status :accepted}]
+                                                      [:edge-set "t2" :requires "t1" {:status :accepted}]
+                                                      [:edge-set "t0" :requires "t2" {:status :accepted}]])))]
+        (is (= :requires-cycle (:error err)))
+        (is (contains? #{["t1" "t0" :requires] ["t2" "t1" :requires] ["t0" "t2" :requires]} (:detail err)))))
+    (testing "a cycle closed onto edges already in the graph is refused too"
+      (let [kg (f/kg [(ch-ops (concat (take 3 topics) [[:edge-set "t1" :requires "t0" {:status :accepted}]
+                                                       [:edge-set "t2" :requires "t1" {:status :accepted}]]))])
+            err (f/guard kg (ch [:edge-set "t0" :requires "t2" {:status :accepted}]))]
+        (is (= {:error :requires-cycle :detail ["t0" "t2" :requires]} err))))
+    (testing "an edge set and removed again in the same change makes no cycle"
+      (is (nil? (f/guard f/empty-kg (ch-ops (concat (take 2 topics)
+                                                     [[:edge-set "t1" :requires "t0" {:status :accepted}]
+                                                      [:edge-set "t0" :requires "t1" {:status :accepted}]
+                                                      [:edge-remove "t0" :requires "t1"]]))))))))
+
+(deftest search-settings-are-names
+  (let [kg (f/kg [(ch [:graph-set {:title "Г"}])])]
+    (is (nil? (f/guard kg (ch [:graph-set {:search-fields ["owner" "system"] :embed-fields ["about"]}]))))
+    (is (nil? (f/guard kg (ch [:graph-set {:search-fields nil}]))) "nil clears them")
+    (is (= :invalid-schema (:error (f/guard kg (ch [:graph-set {:search-fields "owner"}])))))
+    (is (= :invalid-schema (:error (f/guard kg (ch [:graph-set {:embed-fields ["ok" ""]}])))))))

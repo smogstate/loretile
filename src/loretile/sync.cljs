@@ -48,16 +48,10 @@
 (defn- save! [] (store/write! state-key (pr-str @sync-state)))
 
 (defn- entry
-  "A graph's sync state. One written by local-first sync ({:seq :pending})
-   reads as confirmed up to its first pending edit — the pending ones are
-   provisional now, and the next push sends them (the migration)."
+  "A graph's sync state: the server's batch seq it stands at, how many events
+   the server holds."
   [gid]
-  (let [e (get @sync-state gid)]
-    (cond
-      (nil? e) {:seq 0 :confirmed 0}
-      (contains? e :confirmed) e
-      :else (let [pend (set (:pending e))]
-              {:seq (:seq e) :confirmed (count (take-while #(not (pend (:ev/id %))) (store/graph-events gid)))}))))
+  (get @sync-state gid {:seq 0 :confirmed 0}))
 
 ;; --- talking to the server ---------------------------------------------------
 
@@ -327,7 +321,6 @@
 (defn start!
   "Wire the hook and the timers."
   []
-  (js/localStorage.removeItem "loretile-conflicts")   ; local-first's conflict cards: gone with it
   ;; the store asks here for what the server holds: a graph's seed, its whole log
   (reset! store/fetch-seed fetch-seed!)
   (reset! store/fetch-log fetch-log!)

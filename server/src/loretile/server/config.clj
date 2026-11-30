@@ -14,6 +14,7 @@
 (def spec
   [[[:server :port] :int 8080]
    [[:server :public-dir] :string "public"]
+   [[:server :max-request-mb] :int 64]          ; a request body at most (after gunzip): a patch, an append
    [[:config :reload-ms] :int 10000]
    [[:app :demos] :boolean true]                ; the demo graphs, seeded once into an empty database
    [[:app :demos-locale] :string "ru"]          ; … in this language (kg/demo/{slug}.{ru,de,en}.edn)

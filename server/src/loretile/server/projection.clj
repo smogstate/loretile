@@ -41,7 +41,9 @@
    "CREATE TABLE IF NOT EXISTS discarded (graph TEXT, key TEXT, seq INTEGER, PRIMARY KEY (graph, key))"
    "CREATE TABLE IF NOT EXISTS heads (graph TEXT PRIMARY KEY, seq INTEGER, last_id TEXT, fold TEXT, props TEXT)"
    "CREATE TABLE IF NOT EXISTS vectors (hash TEXT, model TEXT, vec BLOB, PRIMARY KEY (hash, model))"
-   "CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(text, content='', contentless_delete=1)"
+   ;; three columns, weighted apart by `fts`: the title, the graph's search
+   ;; fields (graph-store/search-config), the rest of the node's words
+   "CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(title, fields, text, content='', contentless_delete=1)"
    ;; server only: the embedder's daily spend, so a restart does not reopen the cap
    "CREATE TABLE IF NOT EXISTS spend (day TEXT PRIMARY KEY, tokens INTEGER)"])
 
@@ -183,11 +185,29 @@
 
 ;; --- the one write ---------------------------------------------------------------
 
+;; a node row's full-text entry (graph-store/node-row's :fts-*), by its rowid
+(defn- fts-insert! [db rid {:keys [fts-title fts-fields fts-text]}]
+  (when (some seq [fts-title fts-fields fts-text])
+    (exec! db "INSERT INTO nodes_fts (rowid, title, fields, text) VALUES (?,?,?,?)" rid fts-title fts-fields fts-text)))
+
+(defn- reindex!
+  "Every current node row of `graph` made again under search settings `cfg`
+   (graph-store/search-config): its text and text hash (a new hash wants a
+   new vector — the embedder finds it) and its full-text entry. Inside the
+   transaction that changed the settings: search never disagrees with them."
+  [db graph cfg]
+  (doseq [[rid class id data] (rows db "SELECT rowid, class, id, data FROM nodes WHERE graph=? AND to_seq IS NULL" graph)]
+    (let [[at n] (gs/row->node class data)
+          r (gs/node-row at id n cfg)]
+      (exec! db "UPDATE nodes SET text=?, text_hash=? WHERE rowid=?" (:text r) (:text_hash r) rid)
+      (exec! db "DELETE FROM nodes_fts WHERE rowid=?" rid)
+      (fts-insert! db rid r))))
+
 (defn apply-changes!
   "One event's row changes (`graph-store/changes`), as graphstore.js `apply`:
    removals first, the current row closed (to_seq) and the new one inserted
    (from_seq), FTS by rowid, the head moved. Call inside `transact!`."
-  [db graph {s :seq :keys [nodes removed-nodes edges removed-edges discarded heads]} last-id]
+  [db graph {s :seq :keys [nodes removed-nodes edges removed-edges discarded heads reindex]} last-id]
   (let [close-node! (fn [id]
                       (when-let [rid (value db "SELECT rowid FROM nodes WHERE graph=? AND id=? AND to_seq IS NULL" graph id)]
                         (exec! db "UPDATE nodes SET to_seq=? WHERE rowid=?" s rid)
@@ -200,7 +220,7 @@
       (close-node! (:id n))
       (let [rid (value db "INSERT INTO nodes VALUES (?,?,?,NULL,?,?,?,?,?,?,?,?) RETURNING rowid"
                        graph (:id n) s (:class n) (:status n) (:title n) (:short n) (:parent n) (:text n) (:text_hash n) (:data n))]
-        (when (seq (:text n)) (exec! db "INSERT INTO nodes_fts (rowid, text) VALUES (?,?)" rid (:text n)))))
+        (fts-insert! db rid n)))
     (doseq [[from type to] removed-edges]
       (close-edge! from type to)
       (adj-edit! graph type disj from to))
@@ -212,7 +232,9 @@
     (exec! db "INSERT INTO heads (graph, seq, last_id, fold) VALUES (?,?,?,?)
                ON CONFLICT(graph) DO UPDATE SET seq=excluded.seq, last_id=excluded.last_id, fold=excluded.fold"
            graph s last-id @fold-hash)
-    (when heads (exec! db "UPDATE heads SET props=? WHERE graph=?" (pr-str heads) graph))))
+    (when heads (exec! db "UPDATE heads SET props=? WHERE graph=?" (pr-str heads) graph))
+    ;; the graph's search settings changed: every current row's texts again, at once
+    (when reindex (reindex! db graph reindex))))
 
 (defn- project!
   "Event `e` as event number `n`: delta through the tables, row changes, applied."
@@ -346,10 +368,11 @@
   (let [q (if verbatim? (phrase-query text) (fts-query text))]
     (if (str/blank? q)
       []
-      (locked db (rows db "SELECT n.id, n.class, n.title, n.short, n.parent, -bm25(nodes_fts) AS score
+      ;; a word in the title counts most, then in a search field, then elsewhere
+      (locked db (rows db "SELECT n.id, n.class, n.title, n.short, n.parent, -bm25(nodes_fts, 10.0, 4.0, 1.0) AS score
                            FROM nodes_fts f JOIN nodes n ON n.rowid = f.rowid
                            WHERE nodes_fts MATCH ? AND n.graph=? AND n.to_seq IS NULL
-                           ORDER BY bm25(nodes_fts) LIMIT ?" q graph limit)))))
+                           ORDER BY bm25(nodes_fts, 10.0, 4.0, 1.0) LIMIT ?" q graph limit)))))
 
 (defn changes-since [db graph s]
   (locked db

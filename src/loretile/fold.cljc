@@ -261,21 +261,26 @@
   (edge [_ from type to] (if-let [[_ e] (find (:edges d) [from to type])] e (edge base from type to)))
   (edge-proposal [_ from type to] (if-let [[_ p] (find (:props d) [from to type])] p (edge-proposal base from type to)))
   (link? [_ l] (if-let [[_ v] (find (:links d) l)] v (link? base l)))
-  (edges-of [_ id] (over-edges d (edges-of base id) #(touching? id %)))
+  (edges-of [_ id] (let [de (:edges d)]
+                     (concat (remove #(contains? de (edge-key %)) (edges-of base id))
+                             (keep #(get de %) (get-in d [::touch id])))))
   (links-of [_ id] (let [dl (:links d)]
                      (concat (remove #(contains? dl %) (links-of base id))
                              (for [[l v] dl :when (and v (touching? id l))] l))))
   (edges-of-type [_ type] (over-edges d (edges-of-type base type) #(= type (:type %))))
   (successors [_ type id] (let [de (:edges d)]
                             (concat (remove #(contains? de [id % type]) (successors base type id))
-                                    (for [[[f t ty] e] de :when (and e (= f id) (= ty type))] t))))
+                                    (for [t (get-in d [::out [id type]]) :when (get de [id t type])] t))))
   (written-from [_ s] (let [w (written-from base s)]
                         {:objects (over-rows d (:objects w) (fn [at n] (and (= :objects at) (= s (:grounded-in n)))))
                          :concepts (over-rows d (:concepts w) (fn [at n] (and (= :concepts at) (= s (:source-id n)))))}))
-  (all-of [_ k] (over-rows d (all-of base k) (fn [at _] (= k at))))
+  (all-of [_ k] (let [dn (:nodes d)]
+                  (concat (remove #(contains? dn (first %)) (all-of base k))
+                          (for [id (get-in d [::by-at k]) :let [[at n] (get dn id)] :when (and n (= k at))] [id n]))))
   (children [_ id] (let [dn (:nodes d)]
                      (concat (remove #(contains? dn (second %)) (children base id))
-                             (for [[nid [at n]] dn
+                             (for [nid (get-in d [::kids id])
+                                   :let [[at n] (get dn nid)]
                                    :when (and n (or (and (= :objects at) (= id (:concept-id n)))
                                                     (and (= :items at) (= id (:primary-concept-id n)))))]
                                [at nid n]))))
@@ -292,8 +297,21 @@
 ;;  :discarded [key …]                    rejections, appended
 ;;  :heads {kg-key value-or-nil}}         graph-level; nil = gone
 
-(defn- d-node [d id at n] (assoc-in d [:nodes id] [at n]))
-(defn- d-edge [d k e] (assoc-in d [:edges k] e))
+;; ::by-at (where a node is filed → its ids) and ::kids (a topic → the ids of
+;; its material) index the delta's nodes the same way: a big removal asked
+;; every removed node for courses, edges and material by scanning the delta
+(defn- d-node [d id at n]
+  (let [parent (or (:concept-id n) (:primary-concept-id n))]
+    (cond-> (-> d (assoc-in [:nodes id] [at n]) (update-in [::by-at at] (fnil conj #{}) id))
+      parent (update-in [::kids parent] (fnil conj #{}) id))))
+;; ::out indexes the delta's edges by [from type] → #{to} (written or removed):
+;; the cycle check asks an Overlay for successors once per node it walks, and a
+;; scan of every edge in the delta made one big change cubic (a patch of 1 000
+;; topics and a 999-edge prerequisite chain: 45 s). Consumers of a delta read
+;; only the keys they know, so the index rides along unseen.
+(defn- d-edge [d [from to type :as k] e]
+  (-> d (assoc-in [:edges k] e) (update-in [::out [from type]] (fnil conj #{}) to)
+      (update-in [::touch from] (fnil conj #{}) k) (update-in [::touch to] (fnil conj #{}) k)))
 (defn- d-prop [d k p] (assoc-in d [:props k] p))
 (defn- d-link [d l v] (assoc-in d [:links l] v))
 (defn- d-discard [d k] (update d :discarded (fnil conj []) k))
@@ -487,6 +505,41 @@
         kg (reduce-kv (fn [kg l v] (update kg :object-links (fnil (if v conj disj) #{}) l)) kg links)]
     (cond-> kg (seq discarded) (update :discarded into discarded))))
 
+(def ^:dynamic *cycles*
+  "Bound by `change-problem` to an atom: the change's new edges of acyclic
+   relations, [from to type], gathered for ONE check at its end." nil)
+
+(defn- new-edge-on-cycle
+  "Among `cands` — new edges [from to type] of acyclic relation `type` — one
+   that lies on a cycle of that relation as `r` stands, or nil. The graph had
+   no cycle before the change, so any cycle runs through a new edge. One
+   depth-first walk from their `to` ends, each node entered once: linear in
+   what is reachable, where an edge-by-edge walk was quadratic on a long
+   chain (a patch of 5 000 topics in one prerequisite chain: 36 s)."
+  [r type cands]
+  (let [cand? (set (map (fn [[a c]] [a c]) cands))
+        on-cycle (fn [cyc] (let [pairs (partition 2 1 cyc)]
+                             (or (some (fn [[x y]] (when (cand? [x y]) [x y type])) pairs)
+                                 (let [[x y] (first pairs)] [x y type]))))]
+    (loop [starts (distinct (map second cands)) color {}]
+      (when-let [s (first starts)]
+        (if (color s)
+          (recur (rest starts) color)
+          (let [res (loop [stack [[s (seq (successors r type s))]] path [s] color (assoc color s :gray)]
+                      (if (empty? stack)
+                        {:color color}
+                        (let [[n succ] (peek stack)]
+                          (if-let [m (first succ)]
+                            (let [stack (conj (pop stack) [n (next succ)])]
+                              (case (color m)
+                                :gray {:cycle (conj (vec (drop-while #(not= m %) path)) m)}
+                                :black (recur stack path color)
+                                (recur (conj stack [m (seq (successors r type m))]) (conj path m) (assoc color m :gray))))
+                            (recur (pop stack) (pop path) (assoc color n :black))))))]
+            (if-let [cyc (:cycle res)]
+              (on-cycle cyc)
+              (recur (rest starts) (:color res)))))))))
+
 (defn- op-problem
   "Why one op may not apply to the graph as it stands (read through `r`), or
    nil. Structure for every graph; conformance to the ontology in a data
@@ -516,7 +569,13 @@
                    (some #(str/blank? (str %)) (vals (:authors a)))))
           {:error :invalid-schema :detail {:author ["an author names only themself"]}}
           (and (contains? a :owner) (some? (:owner a)) (str/blank? (get-in a [:owner :team])))
-          {:error :invalid-schema :detail {:owner {:team ["a team is named"]}}}))
+          {:error :invalid-schema :detail {:owner {:team ["a team is named"]}}}
+          ;; search settings (graph-store/search-config): property names, nothing else
+          (some (fn [k] (when (contains? a k)
+                          (let [v (get a k)]
+                            (not (or (nil? v) (and (sequential? v) (every? #(and (string? %) (not (str/blank? %))) v)))))))
+                [:search-fields :embed-fields])
+          {:error :invalid-schema :detail {:search-fields ["a list of property names"]}}))
 
       :node-set
       (let [cls (if at (class-of at) (:is b))
@@ -581,7 +640,10 @@
                     (or (filed-as :concepts c) (and (= :grounded-in b) (filed-as :sources c)))))
           {:error :missing-endpoint :detail [a c b]}
           bad bad
-          (and new? (not onto?) (profile/acyclic? p b) (reaches? r b c a)) {:error :requires-cycle :detail [a c b]}))
+          (and new? (not onto?) (profile/acyclic? p b)
+               ;; inside a change the new edges are checked together at its end
+               (if *cycles* (do (swap! *cycles* conj [a c b]) false) (reaches? r b c a)))
+          {:error :requires-cycle :detail [a c b]}))
 
       :edge-remove
       (when-not (or (edge r a b c) (edge-proposal r a b c) (link? r {:from a :to c :type b}))
@@ -660,15 +722,20 @@
    so far, seen over `r`."
   [r ops e]
   (let [migration? (and (not (:ontology-graph? (heads r)))
-                        (some (fn [[op a]] (and (= :graph-set op) (contains? a :ontology-copy) (:ontology-copy a))) ops))]
+                        (some (fn [[op a]] (and (= :graph-set op) (contains? a :ontology-copy) (:ontology-copy a))) ops))
+        cycles (atom [])]
     (loop [d {} [o & more] ops]
       (if o
-        (or (op-problem (over r d) o e migration?) (recur (op-delta r d o e) more))
+        (or (binding [*cycles* cycles] (op-problem (over r d) o e migration?)) (recur (op-delta r d o e) more))
         (let [after (over r d)
               gone (for [[id [at n]] (:nodes d)
                          :when (and (= :concepts (first (node r id))) (not (and n (= :concepts at))))]
-                     id)]
+                     id)
+              cycle (some (fn [[type cands]] (new-edge-on-cycle after type cands)) (group-by #(nth % 2) @cycles))]
           (cond
+            ;; the change's new edges of acyclic relations, checked together
+            cycle {:error :requires-cycle :detail cycle}
+
             ;; a topic removed takes its material with it, or hands it over (a
             ;; split): no object or item is left about nothing
             (and (seq gone) (some #(seq (children after %)) gone))

@@ -5,12 +5,14 @@
 // against lost updates; POST /api/changes reads it back. No browser.
 // Usage: node test/patch-check.js (it starts the server: test/lib/app.js)
 const { startApp } = require('./lib/app');
+const zlib = require('zlib');
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
 (async () => {
   const app = await startApp({ config: ':api {:token "secret"}' });
   const off = await startApp({});
+  const small = await startApp({ config: ':api {:token "secret"}', env: { SERVER_MAX_REQUEST_MB: '1' } });
   const G = 'urn:test:sync';
   const post = async (path, body, { token = 'secret', base = app.base } = {}) => {
     const r = await fetch(base + path, {
@@ -62,6 +64,31 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check((await fetch(app.base + 'api/patch', { headers: { authorization: 'Bearer secret' } })).status === 405, 'GET /api/patch: 405');
     check((await post('api/patch', { id: 'nograph', nodes: [{ id: 'a', title: 'A' }] })).status === 400, 'a patch naming no graph: 400');
 
+    // properties: free ones in "properties"; a stray field or a reserved name is refused
+    r = await send({ id: 'pr1', nodes: [{ id: 'select', properties: { owner: 'аналитики', sla: 99.9 } }] });
+    check(r.status === 200 && /:owner "аналитики"/.test(await app.events(G)) && /:sla 99\.9/.test(await app.events(G)), 'properties go in "properties" and land on the node');
+    r = await send({ id: 'pr2', nodes: [{ id: 'select', owner: 'x' }] });
+    check(r.status === 400 && /unknown field owner/.test(r.body.error), 'a stray field beside the id: 400, pointing to "properties"');
+    r = await send({ id: 'pr3', nodes: [{ id: 'select', properties: { title: 'x' } }] });
+    check(r.status === 400 && /own field/.test(r.body.error), 'a node\'s own field inside "properties": 400');
+    r = await send({ id: 'pr4', edges: [{ from: 'join', relation: 'requires', to: 'select', properties: { weight: 2 } }] });
+    check(r.status === 200 && /:weight 2/.test(await app.events(G)), 'edges carry properties too');
+
+    // modes
+    r = await send({ id: 'm1', nodes: [{ id: 'select', title: 'SELECT', properties: { team: 'core' } }] });
+    const nodeOf = async (id) => JSON.parse((await app.op('node', { graph: G, id }).then((x) => x.json())).node[1]);
+    let node = await nodeOf('select');
+    check(node.owner && node.team === 'core' && /Выбирает/.test(node.definition), 'merge (the default): what is sent is set, the rest stays');
+    r = await send({ id: 'm2', mode: 'replace', nodes: [{ id: 'select', type: 'definition', title: 'SELECT', properties: { team: 'core' } }] });
+    node = await nodeOf('select');
+    check(r.status === 200 && !('owner' in node) && !('sla' in node) && !('definition' in node) && node.team === 'core',
+      'replace: the node is exactly what is sent — properties and fields it does not name are gone (' + r.status + ')');
+    r = await send({ id: 'm3', mode: 'replace', edges: [{ from: 'join', relation: 'requires', to: 'select' }] });
+    check(r.status === 200 && !/"weight"/.test(JSON.stringify((await app.op('node', { graph: G, id: 'join' }).then((x) => x.json())).out)),
+      'replace on an edge: its properties it does not name are gone');
+    r = await send({ id: 'm1', nodes: [{ id: 'select', title: 'SELECT', properties: { team: 'core' } }] });
+    check(r.status === 200 && r.body.stored === false, 'a resend is still told (by the request\'s hash), whatever the graph became since');
+
     // the graph's rules
     r = await send({ id: 'p4', edges: [{ from: 'select', relation: 'requires', to: 'join' }] });
     check(r.status === 422 && r.body.error === 'requires-cycle', 'a cycle: 422, the reason named (' + JSON.stringify(r.body) + ')');
@@ -88,6 +115,53 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     r = await send({ id: 'p8', propose: true, nodes: [{ id: 'having', type: 'definition', title: 'HAVING' }] });
     check(r.status === 200 && /:status :proposed/.test(await app.events(G)), 'propose: the nodes wait for an author, as proposals');
 
+    // snapshot: the patch is the whole graph — what it does not name goes
+    const S = 'urn:test:snap';
+    await send({ id: 's0', create: { title: 'Снимок' }, nodes: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }, { id: 'c', title: 'C' }],
+                edges: [{ from: 'b', relation: 'requires', to: 'a' }, { from: 'c', relation: 'requires', to: 'b' }] }, { gid: S });
+    r = await send({ id: 's1', mode: 'snapshot', nodes: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B2' }], edges: [{ from: 'b', relation: 'requires', to: 'a' }] }, { gid: S });
+    const snap = await app.op('structure', { graph: S }).then((x) => x.json());
+    check(r.status === 200 && snap.nodes.length === 2 && !JSON.stringify(snap).includes('"c"') && snap.edges.length === 1,
+      'snapshot: the node and edge it does not name are removed (' + JSON.stringify(r.body) + ')');
+    check((await send({ id: 's2', mode: 'snapshot', nodes: [{ id: 'a', title: 'A' }], remove: { nodes: ['b'] } }, { gid: S })).status === 400,
+      'a snapshot with "remove": 400');
+    check((await send({ id: 's3', mode: 'sideways', nodes: [{ id: 'a', title: 'A' }] }, { gid: S })).status === 400, 'an unknown mode: 400');
+
+    // search fields: named at create or by "set"; a change re-indexes the graph at once
+    const F = 'urn:test:fields';
+    r = await send({ id: 'f0', create: { title: 'Сервисы', search: ['owner'] },
+                     nodes: [{ id: 'pay', title: 'Платежи', properties: { owner: 'команда-гамма', about: 'принимает оплату' } }] }, { gid: F });
+    const hits = async (q) => (await app.op('search', { graph: F, q, mode: 'verbatim' }).then((x) => x.json())).map((h) => h[0]);
+    check(r.status === 200 && (await hits('гамма')).includes('pay') && !(await hits('оплату')).includes('pay'),
+      'create.search: a named property is searchable, another is not');
+    r = await send({ id: 'f1', set: { search: ['about'] } }, { gid: F });
+    check(r.status === 200 && (await hits('оплату')).includes('pay') && !(await hits('гамма')).includes('pay'),
+      'set.search: the graph re-indexed in the same write');
+    check((await send({ id: 'f2', set: { search: 'about' } }, { gid: F })).status === 400
+       && (await send({ id: 'f3', set: { colour: 'red' } }, { gid: F })).status === 400, 'a malformed or unknown setting: 400');
+
+    // gzip both ways; big bodies are read as they arrive, cut at [:server :max-request-mb] (after gunzip)
+    const gz = (body) => fetch(app.base + 'api/patch', { method: 'POST',
+      headers: { authorization: 'Bearer secret', 'content-type': 'application/json', 'content-encoding': 'gzip' },
+      body: zlib.gzipSync(Buffer.from(JSON.stringify(body))) });
+    r = await gz({ graph: G, id: 'gz1', nodes: [{ id: 'zipped', title: 'Пришёл в gzip' }] });
+    check(r.status === 200 && (await r.json()).stored === true, 'a gzipped patch (Content-Encoding: gzip) is read');
+    const big = await fetch(app.base + 'api/changes', { method: 'POST', headers: { authorization: 'Bearer secret', 'content-type': 'application/json', 'accept-encoding': 'gzip' },
+      body: JSON.stringify({ graph: G, since: 0 }) });
+    check(big.headers.get('content-encoding') === 'gzip' && (await big.json()).head, 'answers go gzipped to a client that takes it');
+    const many = (n) => ({ graph: 'urn:test:small', id: 'big' + n, create: { title: 'Мал' },
+      nodes: Array.from({ length: n }, (_, i) => ({ id: 'n' + i, title: 'Узел номер ' + i, definition: 'x'.repeat(200) })) });
+    const toSmall = (body, zip) => fetch(small.base + 'api/patch', { method: 'POST',
+      headers: { authorization: 'Bearer secret', 'content-type': 'application/json', ...(zip ? { 'content-encoding': 'gzip' } : {}) },
+      body: zip ? zlib.gzipSync(Buffer.from(JSON.stringify(body))) : JSON.stringify(body) });
+    r = await toSmall(many(8000), false);
+    check(r.status === 413, 'past [:server :max-request-mb] (1 MB here): 413');
+    const zipped = zlib.gzipSync(Buffer.from(JSON.stringify(many(8000))));
+    r = await toSmall(many(8000), true);
+    check(r.status === 413 && zipped.length < 1024 * 1024, `a small zip of a body past the limit is cut too (${Math.round(zipped.length / 1024)} KB zipped): 413`);
+    r = await toSmall(many(1000), true);
+    check(r.status === 200, 'under the limit, zipped: stored');
+
     // a graph that is not there any more
     await app.op('delete', { graph: G });
     r = await send({ id: 'p9', nodes: [{ id: 'a', title: 'A' }] });
@@ -95,7 +169,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   } catch (e) {
     console.log('CHECK CRASHED', e.message); failures++;
   } finally {
-    await Promise.all([app.stop(), off.stop()]);
+    await Promise.all([app.stop(), off.stop(), small.stop()]);
   }
   console.log(failures ? `PATCH CHECK FAILED: ${failures}` : 'PATCH CHECK OK');
   process.exit(failures ? 1 : 0);

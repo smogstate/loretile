@@ -58,19 +58,25 @@
 
 (def ^:private patch-schema
   "The patch (loretile.server.patch) as MCP arguments."
-  {:nodes {:type "array" :description "nodes to add or update: {\"id\", \"type\" (a node type from describe-ontology), \"title\", other properties}; fields merge into an existing node, null removes one"
-           :items {:type "object" :properties {:id {:type "string"} :type {:type "string"} :title {:type "string"}} :required ["id"]}}
-   :edges {:type "array" :description "edges to add: {\"from\", \"relation\" (a relation id from describe-ontology), \"to\"}"
-           :items {:type "object" :properties {:from {:type "string"} :relation {:type "string"} :to {:type "string"}} :required ["from" "relation" "to"]}}
+  {:mode {:type "string" :enum ["merge" "replace" "snapshot"]
+          :description "merge (default): the fields and properties sent replace those, null removes one, the rest stay; replace: each node and edge sent becomes exactly what you send; snapshot: replace, and every node and edge you do not send is removed"}
+   :nodes {:type "array" :description "nodes to add or update: {\"id\", \"type\" (a node type from describe-ontology), \"title\", \"definition\", \"properties\": {free properties}}"
+           :items {:type "object" :properties {:id {:type "string"} :type {:type "string"} :title {:type "string"} :definition {:type "string"}
+                                               :properties {:type "object"}} :required ["id"]}}
+   :edges {:type "array" :description "edges to add: {\"from\", \"relation\" (a relation id from describe-ontology), \"to\", \"properties\": {…}}"
+           :items {:type "object" :properties {:from {:type "string"} :relation {:type "string"} :to {:type "string"} :properties {:type "object"}}
+                   :required ["from" "relation" "to"]}}
    :remove {:type "object" :description "{\"nodes\": [ids], \"edges\": [{\"from\", \"relation\", \"to\"}]}"}
    :propose {:type "boolean" :description "as proposals for an author to review in the app, not straight into the graph"}
-   :base {:type "number" :description "the graph's event count you read; refused if it moved since"}})
+   :base {:type "number" :description "the graph's event count you read; refused if it moved since"}
+   :set {:type "object" :description "graph settings: {\"title\", \"search\": [property names full-text search indexes], \"embed\": [property names that go into vectors]} — changing search or embed re-indexes the graph"}})
 
 (defn- answer
   "patch/apply!'s [status body] as a tool's [text error?]."
   [gid [status body]]
   (if (= 200 status)
-    [(str (if (:stored body) "Stored in " "Already stored (a resend) in ") gid ": the graph now has " (:head body) " events.") false]
+    [(str (cond (:stored body) "Stored in " (:unchanged body) "Nothing to change in " :else "Already stored (a resend) in ")
+          gid ": the graph has " (:head body) " events.") false]
     [(str "Refused, nothing stored: " (name (:error body)) (some->> (:detail body) pr-str (str " "))
           (when (:event body) (str " (event " (:event body) ")"))) true]))
 
@@ -79,21 +85,24 @@
     :description "Change a graph: nodes and edges to add or update, and removals — one change, judged by the graph's rules (types, relations, no cycles in an ordering relation, …) exactly like an author's edit in the app: stored whole or refused whole with the reason. Open the nodes you change first."
     :inputSchema {:type "object" :properties (assoc patch-schema :graph graph-arg) :required ["graph"]}
     :run (fn [{:keys [graph] :as args}]
-           (if (nil? (graphs/kg-of graph))
+           (if-not (graphs/exists? graph)
              [(str "No graph " graph " on this server (list-graphs).") true]
              (answer graph (patch/apply! (-> args (dissoc :create) (assoc :id (str (random-uuid)))) "mcp"))))}
    {:name "create-graph"
     :description "Create a graph: its URN (urn:<namespace>:<name>[:<name>…], e.g. urn:lms:architecture:prod — not taken), a title, and its ontology: \"learning\" (the default: topics, prerequisites, material), \"ontology\" (the graph describes types and relations for other graphs), or the URN of an ontology graph on this server (the new graph takes a copy of its types and relations)."
     :inputSchema {:type "object" :properties {:graph {:type "string" :description "the new graph's URN"}
                                               :title {:type "string"}
-                                              :ontology {:type "string" :description "\"learning\", \"ontology\" or an ontology graph's URN"}}
+                                              :ontology {:type "string" :description "\"learning\", \"ontology\" or an ontology graph's URN"}
+                                              :search {:type "array" :items {:type "string"} :description "property names full-text search indexes beside the nodes' own words"}
+                                              :embed {:type "array" :items {:type "string"} :description "property names that go into the nodes' vectors too (prose, not codes)"}}
                   :required ["graph" "title"]}
-    :run (fn [{:keys [graph title ontology]}]
+    :run (fn [{:keys [graph title ontology search embed]}]
            (cond
              (not (schema/graph-id? graph)) ["A graph id is a URN: urn:<namespace>:<name>[:<name>…], e.g. urn:lms:architecture:prod." true]
              (graphs/deleted? graph) [(str graph " belonged to a deleted graph: it is never used again.") true]
-             (graphs/kg-of graph) [(str graph " is taken.") true]
-             :else (answer graph (patch/apply! {:graph graph :id (str (random-uuid)) :create {:title title :ontology ontology}} "mcp"))))}])
+             (graphs/exists? graph) [(str graph " is taken.") true]
+             :else (answer graph (patch/apply! {:graph graph :id (str (random-uuid))
+                                                          :create (cond-> {:title title :ontology ontology} search (assoc :search search) embed (assoc :embed embed))} "mcp"))))}])
 
 (defn- tools
   "What this server offers now: list-graphs, the read tools on a graph (no
@@ -140,11 +149,12 @@
       :else {:jsonrpc "2.0" :id id :error {:code -32601 :message (str "method not found: " method)}})))
 
 (defn respond
-  "A POSTed body (a message or a batch of them) → [status json-or-nil]: 202
-   with no body when it held only notifications."
-  [^String body]
-  (let [msg (try (json/read-str body :key-fn keyword) (catch Exception _ ::bad))]
-    (if (or (= ::bad msg) (not (or (map? msg) (sequential? msg))))
+  "A POSTed body, parsed (a message or a batch of them; anything else is a
+   parse error) → [status json-or-nil]: 202 with no body when it held only
+   notifications."
+  [msg]
+  (do
+    (if (not (or (map? msg) (sequential? msg)))
       [400 (json/write-str {:jsonrpc "2.0" :id nil :error {:code -32700 :message "parse error"}})]
       (let [out (if (map? msg) (handle msg) (not-empty (vec (keep handle msg))))]
         (if out [200 (json/write-str out)] [202 nil])))))

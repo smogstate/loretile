@@ -46,22 +46,42 @@
             [loretile.server.token :as token]
             [loretile.schema :as schema])
   (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
-           (java.io File)
+           (java.io ByteArrayOutputStream File FilterInputStream InputStream InputStreamReader PushbackReader)
            (java.net InetSocketAddress URI URLDecoder)
            (java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse
                           HttpResponse$BodyHandlers)
            (java.nio.charset StandardCharsets)
            (java.nio.file Files)
            (java.time Duration)
-           (java.util.concurrent Executors)))
+           (java.util.concurrent Executors)
+           (java.util.zip GZIPInputStream GZIPOutputStream)))
 
-(defn- send! [^HttpExchange ex status content-type ^bytes body]
-  (let [h (.getResponseHeaders ex)]
-    (when content-type (.set h "Content-Type" content-type)))
-  (if (or (= "HEAD" (.getRequestMethod ex)) (zero? (alength body)))
-    (.sendResponseHeaders ex status -1)
-    (do (.sendResponseHeaders ex status (alength body))
-        (with-open [out (.getResponseBody ex)] (.write out body)))))
+(defn- gzip?
+  "Is this response worth gzipping for this request: text of some size, to a
+   client that takes gzip?"
+  [^HttpExchange ex content-type ^bytes body]
+  (boolean (and content-type (> (alength body) 1024)
+                (re-find #"^text/|json|edn|javascript|xml|svg" content-type)
+                (some-> (.getFirst (.getRequestHeaders ex) "Accept-Encoding") (str/includes? "gzip")))))
+
+(defn- gzipped ^bytes [^bytes b]
+  (let [bo (ByteArrayOutputStream.)]
+    (with-open [g (GZIPOutputStream. bo)] (.write g b))
+    (.toByteArray bo)))
+
+(defn- send!
+  "The response — gzipped when the client takes it and it is text worth it."
+  [^HttpExchange ex status content-type ^bytes body]
+  (let [h (.getResponseHeaders ex)
+        gz? (gzip? ex content-type body)
+        body (if gz? (gzipped body) body)]
+    (when content-type (.set h "Content-Type" content-type))
+    (when content-type (.add h "Vary" "Accept-Encoding"))
+    (when gz? (.set h "Content-Encoding" "gzip"))
+    (if (or (= "HEAD" (.getRequestMethod ex)) (zero? (alength body)))
+      (.sendResponseHeaders ex status -1)
+      (do (.sendResponseHeaders ex status (alength body))
+          (with-open [out (.getResponseBody ex)] (.write out body))))))
 
 (defn- send-text! [ex status text]
   (send! ex status "text/plain; charset=utf-8" (.getBytes (str text) StandardCharsets/UTF_8)))
@@ -190,14 +210,39 @@
       (send! ex 304 nil (byte-array 0))
       (send-json! ex 200 text))))
 
+(defn- limited
+  "`in`, refusing to give more than `max` bytes: past it a read throws
+   (ex-data ::too-big) — counted after gunzip, so a small zip of a huge body
+   is cut too."
+  ^InputStream [^InputStream in max]
+  (let [n (long-array 1)
+        count! (fn [k] (when (pos? k)
+                         (aset n 0 (+ (aget n 0) (long k)))
+                         (when (> (aget n 0) max) (throw (ex-info "request too big" {::too-big true}))))
+                 k)]
+    (proxy [FilterInputStream] [in]
+      (read
+        ([] (let [b (.read in)] (when (>= b 0) (count! 1)) b))
+        ([b] (count! (.read in ^bytes b 0 (alength ^bytes b))))
+        ([b off len] (count! (.read in ^bytes b (int off) (int len))))))))
+
+(defn- max-request [] (* 1024 1024 (config/get-in-config [:server :max-request-mb])))
+
 (defn- read-body
-  "A POST's body as data: EDN when it says application/edn (what the browser
-   sends — events need keywords), JSON otherwise (keys keywordized); ::bad
-   when it is neither."
-  [^HttpExchange ex]
-  (let [text (String. (.readAllBytes (.getRequestBody ex)) StandardCharsets/UTF_8)
-        edn? (some-> (.getFirst (.getRequestHeaders ex) "Content-Type") (str/includes? "edn"))]
-    (try (if edn? (edn/read-string text) (json/read-str text :key-fn keyword)) (catch Exception _ ::bad))))
+  "A POST's body as data, PARSED AS IT ARRIVES (never held whole first):
+   gunzipped when it says Content-Encoding: gzip, cut at `max` bytes after
+   that ([:server :max-request-mb] by default), EDN when it says
+   application/edn (the browser's — events need keywords), JSON otherwise
+   (keys keywordized). → the data, ::too-big, or ::bad."
+  ([ex] (read-body ex (max-request)))
+  ([^HttpExchange ex max]
+   (let [h (.getRequestHeaders ex)
+         gz? (some-> (.getFirst h "Content-Encoding") str/lower-case (str/includes? "gzip"))
+         edn? (some-> (.getFirst h "Content-Type") (str/includes? "edn"))]
+     (try (let [in (limited (cond-> (.getRequestBody ex) gz? (GZIPInputStream. 65536)) max)
+                r (InputStreamReader. in StandardCharsets/UTF_8)]
+            (if edn? (edn/read {:eof ::bad} (PushbackReader. r)) (json/read r :key-fn keyword)))
+          (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
 (def ^:private graph-ops #{"events" "append" "delete" "rows" "view" "search" "structure" "node" "changesets"})
 
@@ -215,6 +260,7 @@
       (not (graph-ops op)) (send-text! ex 404 "Not found")
       (not= "POST" (.getRequestMethod ex)) (do (.set (.getResponseHeaders ex) "Allow" "POST")
                                                (send-text! ex 405 "POST a body naming the graph: {:graph urn …}"))
+      (= ::too-big b) (send-text! ex 413 (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped)"))
       (or (= ::bad b) (not (map? b))) (send-text! ex 400 "the body is a map, in EDN or JSON, naming the graph")
       (not (schema/graph-id? gid)) (send-text! ex 400 ":graph names the graph by its URN: urn:<namespace>:<name>[:<name>…]")
       ;; a deleted graph stays deleted: no edit brings it back, no read finds it
@@ -263,8 +309,6 @@
     (boolean (and given (java.security.MessageDigest/isEqual (.getBytes token StandardCharsets/UTF_8)
                                                              (.getBytes ^String given StandardCharsets/UTF_8))))))
 
-(def ^:private patch-max "bytes of one request to /api/patch" (* 4 1024 1024))
-
 (defn- client-api!
   "The endpoints other systems use — POST, a JSON body naming everything
    (the graph too: no id in a URL, so a queue message is a whole request),
@@ -280,12 +324,10 @@
       (not= "POST" (.getRequestMethod ex))
       (do (.set (.getResponseHeaders ex) "Allow" "POST") (out 405 {:error "POST a JSON body"}))
       :else
-      (let [bytes (.readNBytes (.getRequestBody ex) (inc patch-max))
-            p (when (<= (alength bytes) patch-max)
-                (try (json/read-str (String. bytes StandardCharsets/UTF_8) :key-fn keyword) (catch Exception _ ::bad)))]
+      (let [p (read-body ex)]
         (cond
-          (nil? p) (out 413 {:error "at most 4 MB per request: send it in parts"})
-          (= ::bad p) (out 400 {:error "the body is not JSON"})
+          (= ::too-big p) (out 413 {:error (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped): send it in parts")})
+          (= ::bad p) (out 400 {:error "the body is not JSON (gzip it with Content-Encoding: gzip, if you like)"})
           :else (apply out (f p)))))))
 
 (defn- patch-api!
@@ -305,7 +347,7 @@
                       (not (schema/graph-id? gid)) [400 {:error "\"graph\" names the graph by its URN"}]
                       (not (and (integer? since) (>= since 0))) [400 {:error "\"since\" is an event count (0: everything)"}]
                       (graphs/deleted? gid) [410 {:error (str "graph " gid " was deleted")}]
-                      (nil? (graphs/kg-of gid)) [404 {:error (str "no graph " gid)}]
+                      (not (graphs/exists? gid)) [404 {:error (str "no graph " gid)}]
                       :else [200 (graphs/changes-since gid since)]))))
 
 ;; --- routes ---------------------------------------------------------------------------
@@ -324,10 +366,10 @@
       (do (.set (.getResponseHeaders ex) "Allow" "POST")
           (send-text! ex 405 "POST JSON-RPC here; this server opens no event stream"))
       :else
-      (let [bytes (.readNBytes (.getRequestBody ex) (inc mcp/max-body))]
-        (if (> (alength bytes) mcp/max-body)
+      (let [msg (read-body ex mcp/max-body)]
+        (if (= ::too-big msg)
           (send-text! ex 413 "at most 1 MB per request")
-          (let [[status body] (mcp/respond (String. bytes StandardCharsets/UTF_8))]
+          (let [[status body] (mcp/respond msg)]
             (if body (send-json! ex status body) (send! ex status nil (byte-array 0)))))))))
 
 (defn- changesets-api!
@@ -395,7 +437,6 @@
          (System/exit 1)))
   (config/start-reloading!)
   (when (graphs/configured?)
-    (graphs/migrate-ids!)   ; graph ids are URNs since 2026-11-30: the old ones moved, once
     (demos/seed!)
     (embedder/start! graphs/db))
   (start!))

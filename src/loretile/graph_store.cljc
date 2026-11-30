@@ -111,25 +111,57 @@
   (let [h (reduce (fn [h c] (mod (+ (* h 33) c) 4294967296)) 5381 (map #?(:cljs #(.charCodeAt % 0) :clj int) s))]
     #?(:cljs (.toString h 16) :clj (Long/toHexString h))))
 
+(defn- field-text
+  "A property's value as words: a string as it is, a number or a name as
+   text, a list joined; anything else (a map) is no words."
+  [v]
+  (cond (string? v) v
+        (keyword? v) (name v)
+        (or (number? v) (boolean? v)) (str v)
+        (sequential? v) (str/join ", " (keep field-text v))))
+
+(defn fields-text
+  "The values of node `n`'s properties named in `ks` (strings), as words."
+  [n ks]
+  (str/join ". " (remove str/blank? (keep #(some-> (get n (keyword %)) field-text str/trim) ks))))
+
+(defn- body-text [n]
+  (str/join ". " (remove str/blank? (map #(some-> % str str/trim) [(:definition n) (:question n) (:text n) (:answer n)]))))
+
 (defn node-text
-  "What search indexes and the embedder embeds: the node's words. Loretile
-   decides this, the store does not."
-  [n]
-  (str/join ". " (remove str/blank? (map #(some-> % str str/trim)
-                                         [(:title n) (:definition n) (:question n) (:text n) (:answer n)]))))
+  "What the embedder embeds (and what a vector is keyed by): the node's words
+   — title, definition, question, material, answer — and the values of the
+   properties the graph names to EMBED too (`embed`, its :embed-fields).
+   Loretile decides this, the store does not."
+  ([n] (node-text n nil))
+  ([n embed]
+   (str/join ". " (remove str/blank? [(some-> (:title n) str str/trim) (body-text n) (fields-text n embed)]))))
+
+(defn search-config
+  "A graph's search settings, from its graph properties (heads :graph):
+   {:search [property names] :embed [property names]} — what full-text
+   search indexes beside a node's own words, and what goes into its vector."
+  [heads]
+  {:search (get-in heads [:graph :search-fields]) :embed (get-in heads [:graph :embed-fields])})
 
 (defn- short-of [n]
   (let [s (or (:definition n) (:text n) (:question n) "")]
     (if (> (count s) 120) (subs s 0 120) s)))
 
 (defn node-row
-  "A node filed under `at` as the columns of `nodes`."
-  [at id n]
-  (let [text (node-text n)]
-    {:id id :class (name at) :status (some-> (:status n) kw-str)
-     :title (:title n) :short (short-of n)
-     :parent (or (:concept-id n) (:primary-concept-id n))
-     :text text :text_hash (text-hash text) :data (->json n)}))
+  "A node filed under `at` as the columns of `nodes`, and its full-text
+   columns — title, the graph's search fields, the rest (with the embed
+   fields: they are words too) — weighted apart by the store's search.
+   `cfg`: the graph's `search-config`."
+  ([at id n] (node-row at id n nil))
+  ([at id n {:keys [search embed]}]
+   (let [text (node-text n embed)]
+     {:id id :class (name at) :status (some-> (:status n) kw-str)
+      :title (:title n) :short (short-of n)
+      :parent (or (:concept-id n) (:primary-concept-id n))
+      :text text :text_hash (text-hash text) :data (->json n)
+      :fts-title (str (:title n)) :fts-fields (fields-text n search)
+      :fts-text (str/join ". " (remove str/blank? [(body-text n) (fields-text n embed)]))})))
 
 (defn edge-row
   "An edge (status \"accepted\"), a proposed edge (\"proposed\") or an object
@@ -144,9 +176,13 @@
    state before the event; the changes carry it whole when the event touched it."
   [delta heads n]
   (let [{:keys [nodes edges props links discarded]} delta
-        row-key (fn [[from to type]] [from (kw-str type) to])]
+        row-key (fn [[from to type]] [from (kw-str type) to])
+        after (if (seq (:heads delta)) (reduce-kv (fn [m k v] (if (nil? v) (dissoc m k) (assoc m k v))) heads (:heads delta)) heads)
+        cfg (search-config after)]
     {:seq n
-     :nodes (vec (for [[id [at n]] nodes :when n] (node-row at id n)))
+     ;; the graph's search settings changed: every row's texts again (the store re-indexes)
+     :reindex (when (not= cfg (search-config heads)) cfg)
+     :nodes (vec (for [[id [at n]] nodes :when n] (node-row at id n cfg)))
      :removed-nodes (vec (for [[id [_ n]] nodes :when (nil? n)] id))
      :edges (vec (concat (for [[_ e] edges :when e] (edge-row e "accepted"))
                          (for [[_ p] props :when p] (edge-row p "proposed"))

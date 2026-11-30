@@ -150,10 +150,7 @@ leave `:embed-url` unset and the local model makes the vectors.
   `urn:lms:architecture:prod` — the namespace lower-case letters, digits and
   hyphens (2–32), each name letters, digits and `. _ ~ -` (no `/`). Whoever
   makes a graph names it in the «new graph» form; the server refuses an id
-  that is taken (`409`) or not a URN (`400`). A database from before URNs is
-  migrated once, on the first start: `demo-sql` → `urn:loretile:demo:sql`,
-  any other id → `urn:loretile:graph:<id>` (events, the ontology links between
-  graphs and changesets follow; browsers move their saved ids by the same rule).
+  that is taken (`409`) or not a URN (`400`).
 
 ## Demo graphs
 
@@ -199,8 +196,10 @@ from a queue is a whole request.
       -H 'Authorization: Bearer <token>' -H 'content-type: application/json' -d '{
         "graph": "urn:lms:architecture:prod",
         "id": "sync-2026-11-30-0042",
-        "nodes":  [{"id": "join", "type": "procedure", "title": "JOIN", "definition": "…"}],
-        "edges":  [{"from": "group-by", "relation": "requires", "to": "join"}],
+        "mode":   "merge",
+        "nodes":  [{"id": "join", "type": "procedure", "title": "JOIN", "definition": "…",
+                    "properties": {"owner": "analytics", "sla": 99.9}}],
+        "edges":  [{"from": "group-by", "relation": "requires", "to": "join", "properties": {"weight": 2}}],
         "remove": {"nodes": ["old-topic"], "edges": [{"from": "a", "relation": "see-also", "to": "b"}]}
       }'
 
@@ -211,20 +210,53 @@ from a queue is a whole request.
   timeout, a lost answer, a queue delivering twice) and it is recognised:
   `{"stored": false}`, nothing written twice. The same `id` with other content
   is refused (`409 id-reused`).
-- **Nodes merge:** the fields you send replace those fields; others stay.
-  `null` removes a field. `type` is the node's type (see the graph's ontology);
-  a node or edge you send is in the graph — with `"propose": true` the patch
+- **A node's own fields** sit beside its `id`: `type` (see the graph's
+  ontology), `title`, `definition`, `status`, `tags`, `evidence`, `source-id`,
+  `color`, `icon`, `learnable`. **Free properties** go in `"properties"` —
+  any name but those (a node's own field there is refused, and so is any
+  other field beside the id). An edge's own fields: `from`, `relation`, `to`,
+  `status`, `label`, `inverse`, `description`, `ordering`, `acyclic`,
+  `symmetric`; its free properties likewise in `"properties"`. Property values
+  are stored and returned as sent; search does not index them.
+- **`mode`:**
+  - `merge` (default): the fields and properties you send replace those;
+    `null` removes one; everything else stays.
+  - `replace`: each node and edge you send becomes exactly what you send —
+    fields and properties it does not name are removed (its edges stay).
+  - `snapshot`: `replace`, and the patch is the whole graph — every node and
+    edge you do not send is removed (a topic with its material). No `remove`
+    with it. A topic a course uses cannot be removed: the snapshot is refused.
+- A node or edge you send is in the graph — with `"propose": true` the patch
   arrives as proposals an author reviews in the app instead.
 - **`base`** (optional): the graph's event count you last read. If the graph
   has moved past it the patch is refused — `409 graph-moved` with the current
   `head` — so you re-read before overwriting someone else's edit.
+- **Search fields:** by default search finds a node by its title,
+  definition and material. `"search": ["owner", "system"]` names properties
+  full-text search indexes too (in a column of their own: a word in the title
+  counts most, then in a search field, then elsewhere); `"embed": ["about"]`
+  names prose properties that also go into the node's vector, so meaning
+  search sees them — leave codes and names out of `embed`. Give them in
+  `create`, or change them later with `"set": {"search": [...], "embed": [...]}`
+  (`set` also takes `title`). A change re-indexes the graph in the same write;
+  the vectors follow in the background. Words are searchable as soon as a
+  patch is answered; a new node's vector arrives shortly after (meaning
+  search finds it from then on, word search at once).
 - **A new graph:** add `"create": {"title": "…", "ontology": "learning"}` —
   or `"ontology"` (it describes types), or an ontology graph's URN (the graph
   takes a copy of its types); the nodes may come in the same patch.
 - **The answer:** `{"stored": true, "head": 1241, "seq": 87}`. Keep `head`;
   `POST /api/changes` with `{"graph": "urn:…", "since": 1241}` returns what
   changed after it — yours and everyone else's — and the new head.
-  At most 4 MB per request.
+- **Size:** up to `[:server :max-request-mb]` (default 64 MB, counted after
+  unzipping; `413` beyond). **Gzip it:** send `Content-Encoding: gzip` — a
+  patch's JSON shrinks about 17× — and the server reads it as it arrives,
+  never whole in memory first. Answers come gzipped to clients that send
+  `Accept-Encoding: gzip`. Measured on a laptop, one patch each: 15 000 nodes
+  and edges (2.5 MB) in 5 s; 100 000 nodes and 100 000 edges (24 MB, 1.4 MB
+  gzipped) in 42 s; removing 5 000 nodes with their edges, 3 s. Other writes
+  to that graph wait meanwhile, and the client's timeout must allow for it —
+  or send several patches, each with its own `id`.
 
 **From a queue.** A consumer posts each message's body to `/api/patch` as it
 is, and decides by the answer:
@@ -284,6 +316,7 @@ graph already holds are skipped, so a chunk can be sent again:
 |---|---|---|---|
 | `[:server :port]` | `SERVER_PORT` | `8080` | port (read at start) |
 | `[:server :public-dir]` | `SERVER_PUBLIC_DIR` | `"public"` | the app's files |
+| `[:server :max-request-mb]` | `SERVER_MAX_REQUEST_MB` | `64` | a request body at most, after unzipping (a patch, an append) |
 | `[:config :reload-ms]` | `CONFIG_RELOAD_MS` | `10000` | how often the config file is re-read |
 | `[:app :demos]` | `APP_DEMOS` | `true` | seed the demo graphs into an empty database |
 | `[:app :demos-locale]` | `APP_DEMOS_LOCALE` | `"ru"` | their language |

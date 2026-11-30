@@ -3,7 +3,8 @@
   (:require [clojure.test :refer [deftest is testing]]
             [loretile.server.config :as config]
             [loretile.server.events :as events]
-            [loretile.server.graphs :as graphs])
+            [loretile.server.graphs :as graphs]
+            [loretile.server.projection :as proj])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -34,32 +35,27 @@
   (testing "a resend of its own first edits (the answer lost) is not"
     (is (nil? (:error (graphs/append! "urn:test:taken" [(ev "t1")] 0 nil true))))))
 
-(deftest graph-ids-from-before-urns-move-once
-  (let [st (graphs/event-store)
-        bind {:ev/id "b" :ev/ns "g-data" :ev/actor "t" :ev/ts 1 :ev/type :change
-              :ops [[:graph-set {:ontology "o-shop" :ontology-copy {:id "o-shop" :title "Магазин"} :title "Данные"}]]}]
-    (events/write-batch! st "o-shop" 1 [(ev "o1" "o-shop")])
-    (events/write-batch! st "g-data" 1 [bind (ev "d1" "g-data")])
-    (events/write-batch! st "demo-sql" 1 [(ev "s1" "demo")])
-    (events/delete-graph! st "g-gone" [])
-    (events/put-changeset! st "cs-urn" "---\ngraph: g-data\ntitle: Правка\n---\nтекст")
-    (is (= {"o-shop" "urn:loretile:graph:o-shop" "g-data" "urn:loretile:graph:g-data"
-            "demo-sql" "urn:loretile:demo:sql" "g-gone" "urn:loretile:graph:g-gone"}
-           (graphs/migrate-ids!)))
-    (let [ids (set (events/graph-ids st))]
-      (is (ids "urn:loretile:graph:g-data"))
-      (is (ids "urn:loretile:demo:sql"))
-      (is (not-any? #{"g-data" "o-shop" "demo-sql"} ids) "no old id left"))
-    (testing "the events point at the new ids: :ev/ns, the bound ontology, its copy"
-      (let [[[_ [b d]]] (events/batches st "urn:loretile:graph:g-data")
-            a (second (first (:ops b)))]
-        (is (= "urn:loretile:graph:g-data" (:ev/ns b) (:ev/ns d)))
-        (is (= "urn:loretile:graph:o-shop" (:ontology a) (get-in a [:ontology-copy :id])))
-        (is (= "Данные" (:title a)) "everything else as it was")
-        (is (= "demo" (:ev/ns (first (second (first (events/batches st "urn:loretile:demo:sql"))))))
-            "an :ev/ns that is no graph id stays")))
-    (testing "the server lists the binding under the new ids"
-      (is (= "urn:loretile:graph:o-shop" (:ontology (some #(when (= "urn:loretile:graph:g-data" (:id %)) %) (graphs/list-graphs))))))
-    (is (graphs/deleted? "urn:loretile:graph:g-gone") "a deleted id stays deleted under its URN")
-    (is (= "urn:loretile:graph:g-data" (:graph (graphs/changeset "cs-urn"))) "a changeset follows its graph")
-    (is (= {} (graphs/migrate-ids!)) "once: a second start moves nothing")))
+(deftest search-fields-are-indexed-and-a-change-reindexes
+  (let [g "urn:test:fields"
+        ev (fn [id & ops] {:ev/id id :ev/ns g :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)})
+        text-of (fn [id] (ffirst (proj/rows @graphs/db "SELECT text FROM nodes WHERE graph=? AND id=? AND to_seq IS NULL" g id)))
+        found (fn [q] (set (map first (graphs/search g q 20 "verbatim"))))]
+    (is (= 1 (:seq (graphs/append! g [(ev "e1" [:graph-set {:title "Поля" :search-fields ["owner"] :embed-fields ["about"]}]
+                                         [:node-set "svc" {:title "Платежи" :owner "команда-альфа" :about "принимает оплату картой"}])]
+                                   0))))
+    (is (contains? (found "команда") "svc") "a search field is found by its words")
+    (is (contains? (found "картой") "svc") "an embed field is words too")
+    (is (re-find #"принимает оплату картой" (text-of "svc")) "an embed field goes into the text a vector is made of")
+    (is (not (re-find #"команда-альфа" (text-of "svc"))) "a search field does not")
+    (testing "the settings changed: the graph is re-indexed in the same write"
+      (graphs/append! g [(ev "e2" [:graph-set {:search-fields [] :embed-fields nil}])] 1)
+      (is (empty? (found "команда")) "a field no longer named is no longer found")
+      (is (not (re-find #"картой" (text-of "svc"))) "nor embedded"))
+    (testing "a title outranks a search field outranks the rest"
+      (graphs/append! g [(ev "e3" [:graph-set {:search-fields ["owner"]}]
+                             [:node-set "a" {:title "Сверка"}]
+                             [:node-set "b" {:title "Другое" :owner "сверка"}]
+                             [:node-set "c" {:title "Третье" :definition "здесь сверка в описании"}])] 2)
+      (is (= ["a" "b" "c"] (vec (filter #{"a" "b" "c"} (map first (graphs/search g "сверка" 20 "verbatim")))))))
+    (is (= :invalid-schema (:error (:error (graphs/append! g [(ev "e4" [:graph-set {:search-fields "owner"}])] 3))))
+        "search fields are a list of names")))

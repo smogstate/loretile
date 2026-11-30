@@ -63,7 +63,7 @@ const client = (base, token = 'secret') => {
     check((await call('create-graph', { graph: 'agent', title: 'x' })).error, 'not a URN: refused');
     const ch = await call('change', { graph: G, nodes: [{ id: 'x', title: 'Икс', definition: 'Узел от агента.' }, { id: 'y', title: 'Игрек' }],
                                       edges: [{ from: 'y', relation: 'requires', to: 'x' }] });
-    check(!ch.error && /now has 2 events/.test(ch.text), 'change stores one change (a patch: nodes and edges in JSON): ' + ch.text);
+    check(!ch.error && /has 2 events/.test(ch.text), 'change stores one change (a patch: nodes and edges in JSON): ' + ch.text);
     check(/Икс/.test((await call('list-nodes', { graph: G })).text), 'and the graph reads it back');
     check(/:ev\/actor "mcp"/.test(await app.events(G)), 'the change is the agent\'s (:ev/actor "mcp")');
     const cycle = await call('change', { graph: G, edges: [{ from: 'x', relation: 'requires', to: 'y' }] });

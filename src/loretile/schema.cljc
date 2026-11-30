@@ -19,15 +19,6 @@
 
 (defn demo-id "The demo graph of `slug` (sql, infosec, vineyard)." [slug] (str "urn:loretile:demo:" slug))
 
-(defn legacy->urn
-  "A graph id from before URNs → its URN, by ONE rule the server's migration
-   and every browser's registry share: demo-<slug> → urn:loretile:demo:<slug>,
-   any other → urn:loretile:graph:<id>. A URN stays itself."
-  [id]
-  (cond (graph-id? id) id
-        (and (> (count id) 5) (= "demo-" (subs id 0 5))) (demo-id (subs id 5))
-        :else (str "urn:loretile:graph:" id)))
-
 (def level [:enum :novice :apprentice :professional])
 (def concept-kind [:enum :fact :definition :procedure :principle :judgment])
 ;; the learning vocabulary (concept-kind, edge-type) is one PROFILE since

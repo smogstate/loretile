@@ -29,9 +29,9 @@ const cp = () => classpath || (classpath = execFileSync('clojure', ['-Spath'], {
   env: { ...process.env, CLJ_CONFIG: fs.mkdtempSync(path.join(os.tmpdir(), 'cljcfg-')) },
 }).toString().trim());
 
-// graph ids are URNs (schema/graph-id?); an old-style id in a check moves by
-// the app's own rule (schema/legacy->urn): 'demo' → urn:loretile:graph:demo
-const urn = (id) => (/^urn:/.test(id) ? id : id.startsWith('demo-') ? 'urn:loretile:demo:' + id.slice(5) : 'urn:loretile:graph:' + id);
+// graph ids are URNs (schema/graph-id?); a check's short name is put under
+// urn:loretile:graph: — 'demo' → urn:loretile:graph:demo
+const urn = (id) => (/^urn:/.test(id) ? id : 'urn:loretile:graph:' + id);
 // the registry a check puts in localStorage so a fresh page opens graph 'demo'
 // (the app gives its first graph an id of its own)
 const FIRST = 'urn:loretile:graph:demo';

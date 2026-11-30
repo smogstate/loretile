@@ -3,7 +3,9 @@
 ;; Every key can be set from the environment instead: the path joined with _,
 ;; upper-cased — [:llm :token-ttl-ms] is LLM_TOKEN_TTL_MS. Environment wins.
 {:server {:port 8080                      ; read at start only
-          :public-dir "public"}
+          :public-dir "public"
+          ;; :max-request-mb 64                 ; a request body at most, after gunzip (a patch, an append)
+          }
  :config {:reload-ms 10000}
  :app    {:demos true}                    ; false: no demo graphs offered
 

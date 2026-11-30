@@ -171,21 +171,15 @@
   (str "urn:loretile:graph:" (.toString (js/Date.now) 36) "-" (subs (str (random-uuid)) 0 4)))
 
 (defn- load-registry! []
-  (let [stored (some->> (read-ls graphs-key nil) vec)
-        ;; ids from before URNs move by the server's own rule (schema/legacy->urn):
-        ;; the registry's ids, the ontology a row names when it is one of them
-        ;; (not the built-in "ontology" / "learning"), the open graph's id
-        old (set (map :id stored))
-        urn #(if (old %) (schema/legacy->urn %) %)
-        reg (mapv #(cond-> (update % :id schema/legacy->urn) (:ontology %) (update :ontology urn)) stored)
+  (let [reg (some->> (read-ls graphs-key nil) vec)
         ;; the first graph's id is this device's own: a shared one put two
         ;; devices' first graphs into one server graph
         gs (or (not-empty reg) [{:id (new-graph-id) :title (i18n/t :ui/graph-first)}])
-        cur (urn (read-ls current-key nil))]
+        cur (read-ls current-key nil)]
     (reset! graphs gs)
     (reset! current (if (some #(= cur (:id %)) gs) cur (:id (first gs))))
-    (when (or (empty? reg) (not= reg stored) (not= cur (read-ls current-key nil)))
-      (when (empty? reg) (reset! first-visit? true))
+    (when (empty? reg)
+      (reset! first-visit? true)
       (persist-registry!))))
 
 (defn watch-other-tabs!

@@ -38,9 +38,7 @@
    graph not on this device gives «not found», never a same-slug node of the
    open graph: slugs mean nothing between graphs."
   [g rest]
-  ;; a link from before URNs (#/g/demo-sql/…) names the graph by the rule its
-  ;; id moved by (schema/legacy->urn)
-  (let [g (schema/legacy->urn (js/decodeURIComponent g))]
+  (let [g (js/decodeURIComponent g)]
     (when (and (not= g @store/current) (some #(= g (:id %)) @store/graphs))
       (store/switch-graph! g))
     (let [plain (cond (not= g @store/current) "#/c/"

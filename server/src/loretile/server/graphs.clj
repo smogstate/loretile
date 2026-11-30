@@ -24,8 +24,7 @@
             [loretile.fold :as fold]
             [loretile.graph-store :as gs]
             [loretile.schema :as schema]
-            [loretile.server.projection :as proj])
-  (:import (java.util.regex Matcher Pattern)))
+            [loretile.server.projection :as proj]))
 
 (def ^:private id-re #"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
@@ -147,6 +146,13 @@
                 v (proj/kg->dump-json (fold/kg shown) {"head" n "lastId" (:ev/id (peek evs)) "cut" cut "newest" newest "changes" changes})]
             (swap! views assoc gid [[n params] v])
             v))))))
+
+(defn exists?
+  "Does the server hold graph `gid` — any event? No fold (`kg-of` folds the
+   whole graph, once per head: after every write, again)."
+  [gid]
+  (let [st (event-store)]
+    (locking (lock-of gid) (pos? (event-count (loaded st gid))))))
 
 (defn kg-of
   "Graph `gid` folded as it stands (cached per head, like the views):
@@ -314,13 +320,16 @@
 (declare append!)
 
 (defn patch!
-  "Event `e` — one patch, translated — onto graph `gid`, under its lock, in
-   this order: deleted → 410; its id stored before → a resend, nothing stored
-   ({:duplicate true}), unless `same?` says the stored ops are another patch's
-   (409 :id-reused); `base` given and the graph past it → 409 :graph-moved
-   with :head; else `append!` (`create?`: the graph is new). The duplicate
-   check comes before `base`: a resend of a stored patch moved the graph itself."
-  [gid e base create? same?]
+  "One patch — event `e` without its ops, `build` making them — onto graph
+   `gid`, under its lock, in this order: deleted → 410; its id stored before →
+   a resend, nothing stored ({:duplicate true}), unless the stored event's
+   request hash (:ev/request) is another's (409 :id-reused); `base` given and
+   the graph past it → 409 :graph-moved with :head; else the ops are built
+   on the graph as it stands — `build` gets {:node :edge} (the projection's
+   rows) and :kg (the folded graph, a delay: only a snapshot needs it) — and
+   appended (`create?`: the graph is new). No op: {:empty true}. The
+   duplicate check comes before `base`: a resend's first copy moved the graph."
+  [gid e base create? build]
   (let [st (event-store)]
     (locking (lock-of gid)
       (let [g (loaded st gid)
@@ -328,60 +337,18 @@
         (cond
           (deleted? gid) {:status 410 :error (str "graph " gid " was deleted")}
           ((:ids g) (:ev/id e))
-          (if (same? (:ops (some #(when (= (:ev/id e) (:ev/id %)) %) (mapcat second (:batches g)))))
+          (if (= (:ev/request e) (:ev/request (some #(when (= (:ev/id e) (:ev/id %)) %) (mapcat second (:batches g)))))
             {:duplicate true :head n :seq (:seq g)}
             {:status 409 :error :id-reused})
           (and base (not= base n)) {:status 409 :error :graph-moved :head n}
-          :else (append! gid [e] (:seq g) nil create?))))))
-
-;; --- graph ids are URNs (2026-11-30) ------------------------------------------------
-
-(defn- rename-event
-  "Event `e` with the graph ids in `ren` (old → new) renamed wherever an
-   event holds one: its :ev/ns, and a graph-set's :ontology (a bound graph's
-   ontology graph) and :ontology-copy's :id."
-  [ren e]
-  (let [r #(get ren % %)
-        op (fn [[k a :as o]]
-             (if (and (= :graph-set k) (map? a))
-               [k (cond-> a
-                    (string? (:ontology a)) (update :ontology r)
-                    (string? (get-in a [:ontology-copy :id])) (update-in [:ontology-copy :id] r))]
-               o))]
-    (cond-> e
-      (string? (:ev/ns e)) (update :ev/ns r)
-      (sequential? (:ops e)) (update :ops #(mapv op %)))))
-
-(defn- rename-changeset
-  "A changeset's text with the graph its front matter names renamed."
-  [ren text]
-  (let [g (:graph (first (front-matter text)))]
-    (if-let [n (and g (get ren g))]
-      (str/replace-first text (re-pattern (str "(?mi)^(\\s*graph\\s*:\\s*[\"']?)" (Pattern/quote g)))
-                         (str "$1" (Matcher/quoteReplacement n)))
-      text)))
-
-(defn migrate-ids!
-  "Every graph id from before URNs (stored or deleted) renamed by
-   `schema/legacy->urn` — once, at start, before anything reads a graph: the
-   events (their graph, :ev/ns and the ontology references between graphs),
-   the deleted ids and the changesets' front matter in one transaction, then
-   the old ids' projection rows cleared (the new ids rebuild on first read).
-   Refused when a new id is already taken. → {old new}, empty when none."
-  []
-  (let [st (event-store)
-        all (concat (events/graph-ids st) (events/deleted-ids st))
-        ren (into {} (for [g all :when (not (schema/graph-id? g))] [g (schema/legacy->urn g)]))
-        clash (filter (set (filter schema/graph-id? all)) (vals ren))]
-    (cond
-      (empty? ren) {}
-      (seq clash) (throw (ex-info (str "graph ids cannot move to URNs, already taken: " (str/join ", " clash)) {:clash clash}))
-      :else
-      (do (events/migrate! st #(get ren % %) #(mapv (partial rename-event ren) %) (partial rename-changeset ren))
-          (doseq [g (keys ren)] (proj/clear! @db g))
-          (reset! graphs {}) (reset! views {}) (reset! head-kgs {}) (reset! cs-headers nil)
-          (log "graph ids moved to URNs:" (str/join ", " (for [[o n] (sort ren)] (str o " → " n))))
-          ren))))
+          :else
+          (let [rdr (when (pos? n) (proj/reader (projected gid g) gid))
+                ops (build {:node (fn [id] (when rdr (second (fold/node rdr id))))
+                            :edge (fn [from type to] (when rdr (fold/edge rdr from type to)))
+                            :kg (delay (if (pos? n) (head-kg gid n (mapcat second (:batches g))) fold/empty-kg))})]
+            (if (empty? ops)
+              {:empty true :head n :seq (:seq g)}
+              (append! gid [(assoc e :ops ops)] (:seq g) nil create?))))))))
 
 (defn events-after-json
   "`events-after` as JSON: the events tagged like the browser's IndexedDB

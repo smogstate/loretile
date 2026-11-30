@@ -20,10 +20,7 @@
   (changeset [s id] "a changeset's text, or nil")
   (put-changeset! [s id text] "store a changeset; throws when the id is taken")
   (delete-graph! [s gid changeset-ids] "a graph's batches and these changesets, gone for good; its id kept as deleted")
-  (deleted-ids [s] "the ids of every deleted graph — never stored again")
-  (migrate! [s graph-fn batch-fn changeset-fn]
-    "every graph id (stored and deleted), batch and changeset text through
-     these fns, in ONE transaction — the graph ids' move to URNs"))
+  (deleted-ids [s] "the ids of every deleted graph — never stored again"))
 
 (defn- ->text [events] (str (str/join "\n" (map pr-str events)) "\n"))
 (defn- <-text [text] (into [] (comp (remove str/blank?) (map edn/read-string)) (str/split-lines text)))
@@ -52,17 +49,7 @@
                          (exec! db "INSERT OR IGNORE INTO deleted (graph, at) VALUES (?,?)" gid (System/currentTimeMillis))
                          (doseq [id changeset-ids] (exec! db "DELETE FROM changesets WHERE id=?" id))
                          nil)))
-  (deleted-ids [_] (set (map first (rows db "SELECT graph FROM deleted"))))
-  (migrate! [_ graph-fn batch-fn changeset-fn]
-    (proj/transact! db (fn []
-                         (doseq [[g n body] (rows db "SELECT graph, batch, body FROM events")]
-                           (exec! db "UPDATE events SET graph=?, body=? WHERE graph=? AND batch=?"
-                                  (graph-fn g) (->text (batch-fn (<-text body))) g n))
-                         (doseq [[g] (rows db "SELECT graph FROM deleted")]
-                           (exec! db "UPDATE deleted SET graph=? WHERE graph=?" (graph-fn g) g))
-                         (doseq [[id body] (rows db "SELECT id, body FROM changesets")]
-                           (exec! db "UPDATE changesets SET body=? WHERE id=?" (changeset-fn body) id))
-                         nil))))
+  (deleted-ids [_] (set (map first (rows db "SELECT graph FROM deleted")))))
 
 (defn sqlite
   "The event store in projection `db` (its SQLite connection), its tables made."

@@ -8,63 +8,187 @@
      {\"graph\": \"urn:lms:architecture:prod\",  the graph — in the body, never the URL: a
                                                queue message is a whole request
       \"id\": \"…\",                              the request id = the event id: a resend is skipped
-      \"nodes\":  [{\"id\": \"join\", \"type\": \"concept\", \"title\": \"JOIN\", …}],
-      \"edges\":  [{\"from\": \"group-by\", \"relation\": \"requires\", \"to\": \"join\"}],
+      \"mode\": \"merge\",                        merge (default) · replace · snapshot
+      \"nodes\":  [{\"id\": \"join\", \"type\": \"concept\", \"title\": \"JOIN\", \"definition\": \"…\",
+                  \"properties\": {\"owner\": \"platform\"}}],
+      \"edges\":  [{\"from\": \"group-by\", \"relation\": \"requires\", \"to\": \"join\",
+                  \"properties\": {\"weight\": 2}}],
       \"remove\": {\"nodes\": [\"x\"], \"edges\": [{\"from\": …, \"relation\": …, \"to\": …}]},
       \"base\":   1240,                           optional: refused (409) when the graph moved past it
       \"propose\": true,                          optional: as proposals for an author to review
-      \"create\": {\"title\": \"…\", \"ontology\": \"learning\"}}   optional: the graph is new
+      \"set\":    {\"title\": \"…\", \"search\": [\"owner\"], \"embed\": [\"description\"]},   optional: graph settings
+      \"create\": {\"title\": \"…\", \"ontology\": \"learning\", \"search\": […], \"embed\": […]}}   optional: the graph is new
 
-   A node's fields MERGE into it (null removes one); a node or edge named is
-   in the graph (status accepted, as an author's accept writes it). Values of
-   `name-props` become keywords; everything else stays as JSON gave it.
+   A node's own fields sit beside its id (`node-fields`); its free
+   properties in `properties` — a field of its own there is refused, and so
+   is any other field beside the id. MODES (Denis 2026-11-30): `merge` — the
+   fields and properties sent replace those, null removes one, the rest
+   stay; `replace` — each node and edge sent becomes exactly what the patch
+   says (what it does not name is removed); `snapshot` — `replace`, and the
+   patch is the WHOLE graph: every topic and edge it does not name is removed
+   (a topic with its material). A node or edge named is in the graph (status
+   accepted, as an author's accept writes it). SEARCH FIELDS (Denis 2026-11-30):
+   `search` names the properties full-text search indexes beside a node's
+   own words (a column of their own, weighted between title and the rest);
+   `embed` those that go into its vector too — graph properties
+   :search-fields / :embed-fields, set at `create` or by `set`; changing them
+   re-indexes the graph in the same transaction. The patch is translated under
+   the graph's lock (replace and snapshot read the graph as it stands), and
+   its event keeps the request's hash (:ev/request): a resend is told by it.
    POST /api/patch (main.clj) and MCP's `change` (mcp.clj)."
   (:require [clojure.string :as str]
             [loretile.fold :as fold]
             [loretile.schema :as schema]
-            [loretile.server.graphs :as graphs]))
+            [loretile.server.graphs :as graphs])
+  (:import (java.math BigInteger)
+           (java.security MessageDigest)))
 
-(def name-props
-  "Node and edge properties whose values are names — keywords in an op,
-   strings in JSON. `type` is the node's `kind`."
-  #{:kind :is :status :level :origin :provenance})
+(def modes #{"merge" "replace" "snapshot"})
 
-(defn- props [m]
-  (into {} (for [[k v] m] [k (if (and (name-props k) (string? v)) (keyword v) v)])))
+(def node-fields
+  "A node's own fields in a patch, beside its id → the node's key. Values of
+   `type` and `status` are names (keywords in an op)."
+  {:type :kind :title :title :definition :definition :status :status :tags :tags
+   :evidence :evidence :source-id :source-id :color :color :icon :icon :learnable :learnable?})
+
+(def edge-fields
+  "An edge's own fields beside from / relation / to → the edge's key: its
+   status and the relation words an ontology edge carries."
+  {:status :status :label :label :inverse :inverse :description :description
+   :ordering :ordering? :acyclic :acyclic? :symmetric :symmetric?})
+
+(def ^:private name-fields #{:kind :status})
+
+(def ^:private node-reserved
+  "What a node property may not be called: a node's own fields and what the fold keeps."
+  (into fold/node-core #{:is :updated :concept-id :primary-concept-id}))
+
+(def ^:private edge-reserved (into fold/edge-core #{:from :to :type}))
+
+(def ^:private keep-on-replace
+  "What `replace` leaves on a node or edge whatever the patch says: the
+   fold's own keys, the class, the identity."
+  #{:id :is :version :changed-by :changed-at :added-by :stale? :provenance :from :to :type
+    :concept-id :primary-concept-id :updated})
 
 (defn- id? [x] (and (string? x) (not (str/blank? x))))
+(defn- names? [x] (or (nil? x) (and (sequential? x) (every? id? x))))
+
+(def ^:private settings
+  "A graph's settings a patch may give (`set`, `create`) → its graph property."
+  {:title :title :search :search-fields :embed :embed-fields})
+
+(defn- settings-problem [m what]
+  (cond
+    (nil? m) nil
+    (not (map? m)) (str what " is an object")
+    (seq (remove (set (concat (keys settings) (when (= what "create") [:ontology]))) (keys m)))
+    (str "unknown " what " field " (name (first (remove (set (concat (keys settings) [:ontology])) (keys m)))))
+    (not (and (names? (:search m)) (names? (:embed m)))) (str what ".search and " what ".embed are lists of property names")
+    (and (contains? m :title) (not (id? (:title m)))) (str what ".title is a text")))
+
+(defn- settings-op
+  "`set` (or `create`'s settings) as a graph-set op, or nil."
+  [m]
+  (let [a (into {} (for [[k p] settings :when (contains? m k)] [p (get m k)]))]
+    (when (seq a) [:graph-set a])))
 (defn- edge? [e] (and (map? e) (id? (:from e)) (id? (:relation e)) (id? (:to e))))
+
+(defn- field-problem
+  "Why item `m` (a node or an edge) carries a field it may not, or nil:
+   `own` its own fields, `ident` its identity, `reserved` what no property
+   may be called."
+  [m own ident reserved what]
+  (let [props (:properties m)
+        stray (remove (into ident (cons :properties (keys own))) (keys m))]
+    (cond
+      (seq stray) (str "unknown field " (name (first stray)) " on " what ": free properties go in \"properties\"")
+      (and (some? props) (not (map? props))) (str "\"properties\" of " what " is an object")
+      :else (when-let [k (first (filter #(reserved (keyword %)) (keys props)))]
+              (str "\"" (name k) "\" is " what "'s own field, not a property")))))
 
 (defn problem
   "Why `p` (keywordized JSON) is no patch, or nil."
-  [{:keys [nodes edges remove] :as p}]
+  [{:keys [nodes edges mode] rm :remove :as p}]
   (cond
+    (and mode (not (modes mode))) "\"mode\" is merge, replace or snapshot"
     (not (every? #(and (map? %) (id? (:id %))) nodes)) "every node needs an \"id\""
     (not (every? edge? edges)) "every edge needs \"from\", \"relation\" and \"to\""
-    (not (every? id? (:nodes remove))) "remove.nodes holds node ids"
-    (not (every? edge? (:edges remove))) "every removed edge needs \"from\", \"relation\" and \"to\""
-    (and (empty? nodes) (empty? edges) (empty? (:nodes remove)) (empty? (:edges remove)) (nil? (:create p)))
-    "nothing to change: nodes, edges or remove"))
+    :else
+    (or (settings-problem (:set p) "set")
+        (settings-problem (:create p) "create")
+        (some #(field-problem % node-fields #{:id} node-reserved (str "node " (:id %))) nodes)
+        (some #(field-problem % edge-fields #{:from :relation :to} edge-reserved "an edge") edges)
+        (cond
+          (not (every? id? (:nodes rm))) "remove.nodes holds node ids"
+          (not (every? edge? (:edges rm))) "every removed edge needs \"from\", \"relation\" and \"to\""
+          (and (= "snapshot" mode) (or (seq (:nodes rm)) (seq (:edges rm))))
+          "a snapshot removes what it does not name: no \"remove\" with it"
+          (and (empty? nodes) (empty? edges) (empty? (:nodes rm)) (empty? (:edges rm)) (nil? (:create p)) (nil? (:set p))
+               (not= "snapshot" mode))
+          "nothing to change: nodes, edges or remove"))))
+
+(defn- own+props
+  "An item's own fields (`own`: patch name → key) and its properties, as the
+   op's property map."
+  [m own]
+  (merge (into {} (for [[k v] m :let [f (own k)] :when f]
+                    [f (if (and (name-fields f) (string? v)) (keyword v) v)]))
+         (into {} (for [[k v] (:properties m)] [(keyword k) v]))))
+
+(defn- replaced
+  "`props` made the WHOLE of `current` (a node or edge as it stands, or nil):
+   every key it has that `props` does not name, removed (nil)."
+  [current props]
+  (merge (into {} (for [k (keys current) :when (not (or (keep-on-replace k) (contains? props k)))] [k nil]))
+         props))
 
 (defn ->ops
-  "A patch's ops, always the same for the same patch: edge removals, nodes,
-   edges, node removals."
-  [{:keys [nodes edges remove propose]}]
-  (let [status (if propose {:status :proposed :provenance :inferred-from-data} {:status :accepted})]
+  "Patch `p`'s ops on the graph as it stands — `ctx` {:node (fn [id] node)
+   :edge (fn [from rel to] edge) :kg (delay folded-graph)}: edge removals,
+   nodes, edges, then the material and topics a snapshot drops, node removals."
+  [{:keys [nodes edges propose mode] rm :remove set-graph :set} {:keys [node edge kg]}]
+  (let [status (if propose {:status :proposed :provenance :inferred-from-data} {:status :accepted})
+        whole? (#{"replace" "snapshot"} mode)
+        node-ops (for [{:keys [id] :as n} nodes
+                       :let [props (merge status (own+props n node-fields))]]
+                   [:node-set id (if whole? (replaced (node id) props) props)])
+        edge-ops (for [{:keys [from relation to] :as e} edges
+                       :let [rel (keyword relation)
+                             props (merge status (own+props e edge-fields))]]
+                   [:edge-set from rel to (if whole? (replaced (edge from rel to) props) props)])
+        ;; a snapshot: every topic and edge it does not name goes (a topic with its material)
+        [drop-edges drop-nodes]
+        (if (= "snapshot" mode)
+          (let [k @kg
+                named (set (map :id nodes))
+                named-edges (set (map (fn [{:keys [from relation to]}] [from (keyword relation) to]) edges))
+                gone (set (remove named (keys (:concepts k))))
+                material (for [[_ xs] (select-keys k [:objects :items]) [xid x] xs
+                               :when (gone (or (:concept-id x) (:primary-concept-id x)))]
+                           xid)]
+            [(for [{:keys [from type to]} (:edges k)
+                   :when (and (not= :grounded-in type) (not (named-edges [from type to])))]
+               [:edge-remove from type to])
+             (concat (for [x material] [:node-remove x]) (for [id (sort gone)] [:node-remove id]))])
+          [nil nil])]
     (vec (concat
-          (for [{:keys [from relation to]} (:edges remove)] [:edge-remove from (keyword relation) to])
-          (for [{:keys [id type] :as n} nodes]
-            [:node-set id (merge status (props (cond-> (dissoc n :id :type) type (assoc :kind type))))])
-          (for [{:keys [from relation to] :as e} edges]
-            [:edge-set from (keyword relation) to (merge status (props (dissoc e :from :relation :to)))])
-          (for [id (:nodes remove)] [:node-remove id])))))
+          ;; the graph's settings first: the rows below are indexed under them
+          (some-> (settings-op set-graph) vector)
+          (for [{:keys [from relation to]} (:edges rm)] [:edge-remove from (keyword relation) to])
+          drop-edges
+          node-ops
+          edge-ops
+          drop-nodes
+          (for [id (:nodes rm)] [:node-remove id])))))
 
 (defn creation
   "The ops that start a graph titled `title` on `ontology` — \"learning\"
    (default), \"ontology\" (it describes types), or an ontology graph's URN
-   (a copy of its vocabulary, `fold/ontology-copy-op`) — or {:error …}.
-   Read BEFORE the new graph's lock: it reads the ontology graph."
-  [title ontology]
+   (a copy of its vocabulary, `fold/ontology-copy-op`) — with its search
+   settings (`search`, `embed`), or {:error …}. Read BEFORE the new graph's
+   lock: it reads the ontology graph."
+  [{:keys [title ontology search embed]}]
   (let [ontology (if (str/blank? ontology) "learning" ontology)
         o (when-not (#{"learning" fold/types-ontology} ontology) (graphs/kg-of ontology))
         copy (when o (fold/ontology-copy-op (:kg o) ontology (:last-id o)))]
@@ -72,8 +196,23 @@
       (str/blank? title) {:error "a new graph needs a title"}
       (and (not (#{"learning" fold/types-ontology} ontology)) (nil? o)) {:error (str "no graph " ontology " on this server")}
       (and o (nil? copy)) {:error (str ontology " is not a whole ontology yet: it needs at least one type, and no problems")}
-      :else (cond-> [[:graph-set (cond-> {:title title} (= fold/types-ontology ontology) (assoc :ontology ontology))]]
+      :else (cond-> [[:graph-set (cond-> {:title title}
+                                   (= fold/types-ontology ontology) (assoc :ontology ontology)
+                                   search (assoc :search-fields search)
+                                   embed (assoc :embed-fields embed))]]
               copy (conj copy)))))
+
+(defn- canon [x]
+  (cond (map? x) (into (sorted-map) (for [[k v] x] [k (canon v)]))
+        (sequential? x) (mapv canon x)
+        :else x))
+
+(defn request-hash
+  "The patch as sent, hashed: kept on its event (:ev/request) so a resend —
+   the same id, the same patch — is told from the same id reused for another."
+  [p]
+  (let [md (MessageDigest/getInstance "SHA-256")]
+    (subs (format "%064x" (BigInteger. 1 (.digest md (.getBytes ^String (pr-str (canon p)) "UTF-8")))) 0 32)))
 
 (defn apply!
   "Patch `p` (keywordized JSON: its :graph, its :id — the event's) written by
@@ -85,7 +224,7 @@
   [p actor]
   (let [p (if (map? p) p {})
         {gid :graph id :id} p
-        made (when-let [{:keys [title ontology]} (:create p)] (creation title ontology))]
+        made (when (map? (:create p)) (creation (:create p)))]
     (cond
       (not (schema/graph-id? gid)) [400 {:error "\"graph\" names the graph by its URN: urn:<namespace>:<name>[:<name>…]"}]
       (problem p) [400 {:error (problem p)}]
@@ -94,21 +233,18 @@
       (:error made) [400 made]
       :else
       (let [now (System/currentTimeMillis)
-            exists? (some? (graphs/kg-of gid))
-            ops (vec (concat (when-not exists? made) (->ops p)))
-            e {:ev/id id :ev/ns gid :ev/actor actor :ev/ts now :ev/recorded now :ev/type :change :ops ops}
-            r (cond
-                (and (not exists?) (nil? made) (not (graphs/deleted? gid))) {:status 404 :error (str "no graph " gid " — send \"create\" to start it")}
-                (empty? ops) {:status 400 :error "nothing to change"}
-                ;; a resend of a patch that CREATED the graph comes after it exists:
-                ;; the same patch is either form
-                :else (graphs/patch! gid e (:base p) (not exists?)
-                                     (let [plain (->ops p) whole (vec (concat made plain))]
-                                       #(or (= % plain) (= % whole)))))]
+            exists? (graphs/exists? gid)
+            e {:ev/id id :ev/ns gid :ev/actor actor :ev/ts now :ev/recorded now :ev/type :change
+               :ev/request (request-hash p)}
+            r (if (and (not exists?) (nil? made) (not (graphs/deleted? gid)))
+                {:status 404 :error (str "no graph " gid " — send \"create\" to start it")}
+                (graphs/patch! gid e (:base p) (not exists?)
+                               (fn [ctx] (vec (concat (when-not exists? made) (->ops p ctx))))))]
         (cond
           (:duplicate r) [200 {:stored false :head (:head r) :seq (:seq r)}]
           (:error r) [(or (:status r) 422) (cond-> {:error (let [x (:error r)] (if (map? x) (:error x) x))}
                                              (map? (:error r)) (assoc :detail (:detail (:error r)))
                                              (:event r) (assoc :event (:event r))
                                              (:head r) (assoc :head (:head r)))]
+          (:empty r) [200 {:stored false :head (:head r) :seq (:seq r) :unchanged true}]
           :else [200 {:stored true :head (:head r) :seq (:seq r)}])))))
