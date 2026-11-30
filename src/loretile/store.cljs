@@ -546,13 +546,8 @@
    a graph property holding the vocabulary read out of it (wiki/Property-Graph.md)."
   [oid]
   (when-let [okg (kg-of oid)]
-  (let [p (assoc (fold/vocabulary okg) :id oid)
-        ;; its competency questions travel too, to be checked over each graph's data
-        cqs (vec (for [[id q] (sort-by key (:cqs okg))] (assoc (dissoc q :inherited?) :id id)))]
-    (when (and (seq (:node-types p)) (not (profile/problems p)))
-      (stamp nil {:ev/type :change
-                  :ops [[:graph-set {:ontology oid :ontology-version (last-id-of oid) :ontology-copy p
-                                     :ontology-cqs cqs}]]})))))
+    (when-let [op (fold/ontology-copy-op okg oid (last-id-of oid))]
+      (stamp nil {:ev/type :change :ops [op]}))))
 
 (defn ontology-latest
   "The ontology graph `oid` as a copy would carry it now: the vocabulary, or

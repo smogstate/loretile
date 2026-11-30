@@ -768,6 +768,20 @@
     (profile/normalize {:id "ontology" :title (or (get-in kg [:graph :title]) "")
                         :node-types types :relations rels})))
 
+
+(defn ontology-copy-op
+  "The op that gives a data graph the ontology graph `oid` (folded: `okg`) as
+   it stands — a graph property holding the vocabulary read out of it, its
+   competency questions and the version (`last-id`, its newest event id) —
+   or nil when the ontology is not whole yet (no type, or problems). The
+   browser's bind and the server's create-graph tool write the same one."
+  [okg oid last-id]
+  (let [p (assoc (vocabulary okg) :id oid)
+        ;; its competency questions travel too, to be checked over each graph's data
+        cqs (vec (for [[id q] (sort-by key (:cqs okg))] (assoc (dissoc q :inherited?) :id id)))]
+    (when (and (seq (:node-types p)) (not (profile/problems p)))
+      [:graph-set {:ontology oid :ontology-version last-id :ontology-copy p :ontology-cqs cqs}])))
+
 (defn profile
   "The graph's ontology — the learning profile unless its log set one. An
    ontology graph is described by its OWN vocabulary's relations (so its

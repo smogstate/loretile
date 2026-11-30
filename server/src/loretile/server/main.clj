@@ -16,6 +16,10 @@
      GET  /api/changesets/<id> → {:id :graph :title :source :text}
      GET  /api/graphs/<id>/view?course=&pin= | ?valid=&recorded= → the graph folded from a filtered log
           (a pinned learner's, the past view) in /rows' shape, + cut, newest, changes
+     POST /api/mcp                → MCP for agents (loretile.server.mcp), Bearer [:mcp :token];
+                                    absent without one
+     POST /api/graphs/<urn>/patch → nodes and edges in plain JSON → one change event
+                                    (loretile.server.patch), Bearer [:api :token]; absent without one
      DELETE /api/graphs/<id>      → the graph gone for good (409 while it is another's ontology);
                                     afterwards every request for it answers 410
      POST /api/graphs/<id>/events → judge + store {:events [...] :after n};
@@ -41,6 +45,8 @@
             [loretile.server.embedder :as embedder]
             [loretile.server.graphs :as graphs]
             [loretile.server.log :refer [log]]
+            [loretile.server.mcp :as mcp]
+            [loretile.server.patch :as patch]
             [loretile.server.token :as token]
             [loretile.schema :as schema])
   (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
@@ -210,16 +216,49 @@
         (send-json! ex 200 (json/write-str r))
         (send-text! ex 404 "no such node")))))
 
+(defn- bearer?
+  "Does the request carry `token` as its Bearer (compared in constant time)?"
+  [^HttpExchange ex ^String token]
+  (let [given (some-> (.getFirst (.getRequestHeaders ex) "Authorization") (str/replace #"^Bearer\s+" ""))]
+    (boolean (and given (java.security.MessageDigest/isEqual (.getBytes token StandardCharsets/UTF_8)
+                                                             (.getBytes ^String given StandardCharsets/UTF_8))))))
+
+(def ^:private patch-max "bytes of one patch" (* 4 1024 1024))
+
+(defn- patch-api!
+  "POST /api/graphs/<urn>/patch — nodes and edges in plain JSON, one change
+   event (loretile.server.patch); the server's [:api :token] as a Bearer,
+   absent without one."
+  [^HttpExchange ex gid]
+  (let [token (config/get-in-config [:api :token])
+        out (fn [status body] (send-json! ex status (json/write-str body)))]
+    (cond
+      (str/blank? token) (send-text! ex 404 "Not found")
+      (not (bearer? ex token))
+      (do (.set (.getResponseHeaders ex) "WWW-Authenticate" "Bearer") (out 401 {:error "a patch needs the server's token: Authorization: Bearer …"}))
+      :else
+      (let [bytes (.readNBytes (.getRequestBody ex) (inc patch-max))
+            p (when (<= (alength bytes) patch-max)
+                (try (json/read-str (String. bytes StandardCharsets/UTF_8) :key-fn keyword) (catch Exception _ ::bad)))]
+        (cond
+          (nil? p) (out 413 {:error "at most 4 MB per patch: send it in parts"})
+          (= ::bad p) (out 400 {:error "the body is not JSON"})
+          :else (let [[status body] (patch/apply! gid p "api" (when (map? p) (:id p)))]
+                  (when (:stored body) (embedder/nudge!))
+                  (out status body)))))))
+
 (defn- graphs-api! [^HttpExchange ex]
   (let [method (.getRequestMethod ex)
         rel (subs (.getPath (.getRequestURI ex)) (count "/api/graphs"))
-        [_ gid tail node-id] (re-matches #"/?([^/]*)(?:/(events|structure|search|changes|changesets|rows|view|nodes/(.+?)))?/?" rel)
+        [_ gid tail node-id] (re-matches #"/?([^/]*)(?:/(events|patch|structure|search|changes|changesets|rows|view|nodes/(.+?)))?/?" rel)
         tail (if node-id "nodes" tail)]
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (nil? gid) (send-text! ex 404 "Not found")
       (str/blank? gid) (if (= "GET" method) (send-edn! ex 200 (graphs/list-graphs)) (send-text! ex 405 "Method not allowed"))
       (not (schema/graph-id? gid)) (send-text! ex 400 "a graph id is a URN: urn:<namespace>:<name>[:<name>…]")
+      ;; writes from outside, in plain JSON — answered in JSON, a deleted graph too
+      (and (= "patch" tail) (= "POST" method)) (patch-api! ex gid)
       ;; a deleted graph stays deleted: no edit brings it back, no read finds it
       (graphs/deleted? gid) (if (and (nil? tail) (= "DELETE" method))
                               (send-edn! ex 200 {:deleted gid})
@@ -245,6 +284,26 @@
 
 ;; --- routes ---------------------------------------------------------------------------
 
+(defn- mcp!
+  "POST /api/mcp — MCP for agents (loretile.server.mcp), the server's
+   [:mcp :token] as a Bearer; absent without one."
+  [^HttpExchange ex]
+  (let [token (config/get-in-config [:mcp :token])]
+    (cond
+      (or (str/blank? token) (not (graphs/configured?))) (send-text! ex 404 "Not found")
+      (not (bearer? ex token))
+      (do (.set (.getResponseHeaders ex) "WWW-Authenticate" "Bearer")
+          (send-text! ex 401 "MCP needs the server's token: Authorization: Bearer …"))
+      (not= "POST" (.getRequestMethod ex))
+      (do (.set (.getResponseHeaders ex) "Allow" "POST")
+          (send-text! ex 405 "POST JSON-RPC here; this server opens no event stream"))
+      :else
+      (let [bytes (.readNBytes (.getRequestBody ex) (inc mcp/max-body))]
+        (if (> (alength bytes) mcp/max-body)
+          (send-text! ex 413 "at most 1 MB per request")
+          (let [[status body] (mcp/respond (String. bytes StandardCharsets/UTF_8))]
+            (if body (send-json! ex status body) (send! ex status nil (byte-array 0)))))))))
+
 (defn- changesets-api!
   "wiki/Changesets.md: POST /api/changesets (markdown, the graph's id in its
    front matter; the server's [:changesets :token] as a Bearer) → 201 {:id
@@ -252,15 +311,13 @@
   [^HttpExchange ex]
   (let [method (.getRequestMethod ex)
         id (second (re-matches #"/api/changesets/?(.*)" (.getPath (.getRequestURI ex))))
-        token (config/get-in-config [:changesets :token])
-        given (some-> (.getFirst (.getRequestHeaders ex) "Authorization") (str/replace #"^Bearer\s+" ""))]
+        token (config/get-in-config [:changesets :token])]
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (and (= "POST" method) (str/blank? id))
       (cond
         (str/blank? token) (send-text! ex 404 "changesets are off: no [:changesets :token] configured")
-        (not (and given (java.security.MessageDigest/isEqual (.getBytes ^String token StandardCharsets/UTF_8)
-                                                            (.getBytes ^String given StandardCharsets/UTF_8))))
+        (not (bearer? ex token))
         (send-text! ex 401 "a changeset needs the server's token: Authorization: Bearer …")
         :else
         (let [bytes (.readNBytes (.getRequestBody ex) (inc graphs/changeset-max))
@@ -278,6 +335,7 @@
       (= path "/api/health") (send-text! ex 200 "ok")
       (= path "/api/llm") (proxy! ex :url)
       (= path "/api/embed") (embed! ex)
+      (= path "/api/mcp") (mcp! ex)
       (or (= path "/api/changesets") (str/starts-with? path "/api/changesets/")) (changesets-api! ex)
       (or (= path "/api/graphs") (str/starts-with? path "/api/graphs/")) (graphs-api! ex)
       (str/starts-with? path "/api/") (send-text! ex 404 "Not found")

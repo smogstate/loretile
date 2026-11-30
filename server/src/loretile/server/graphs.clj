@@ -148,6 +148,17 @@
             (swap! views assoc gid [[n params] v])
             v))))))
 
+(defn kg-of
+  "Graph `gid` folded as it stands (cached per head, like the views):
+   {:kg :last-id :events n}, or nil when the server holds no such graph."
+  [gid]
+  (let [st (event-store)]
+    (locking (lock-of gid)
+      (let [g (loaded st gid) n (event-count g)]
+        (when (pos? n)
+          (let [evs (mapcat second (:batches g))]
+            {:kg (head-kg gid n evs) :last-id (:ev/id (last evs)) :events n}))))))
+
 (defn changes-since [gid n] (read-graph gid (fn [db _] (proj/changes-since db gid n))))
 
 (defonce ^:private query-vecs (atom {}))   ; [model text] → vector — a query asked again costs nothing
@@ -297,6 +308,31 @@
         (swap! head-kgs dissoc gid)
         (reset! cs-headers nil)
         {:deleted gid}))))
+
+;; --- writes from outside (loretile.server.patch) ---------------------------------
+
+(declare append!)
+
+(defn patch!
+  "Event `e` — one patch, translated — onto graph `gid`, under its lock, in
+   this order: deleted → 410; its id stored before → a resend, nothing stored
+   ({:duplicate true}), unless `same?` says the stored ops are another patch's
+   (409 :id-reused); `base` given and the graph past it → 409 :graph-moved
+   with :head; else `append!` (`create?`: the graph is new). The duplicate
+   check comes before `base`: a resend of a stored patch moved the graph itself."
+  [gid e base create? same?]
+  (let [st (event-store)]
+    (locking (lock-of gid)
+      (let [g (loaded st gid)
+            n (event-count g)]
+        (cond
+          (deleted? gid) {:status 410 :error (str "graph " gid " was deleted")}
+          ((:ids g) (:ev/id e))
+          (if (same? (:ops (some #(when (= (:ev/id e) (:ev/id %)) %) (mapcat second (:batches g)))))
+            {:duplicate true :head n :seq (:seq g)}
+            {:status 409 :error :id-reused})
+          (and base (not= base n)) {:status 409 :error :graph-moved :head n}
+          :else (append! gid [e] (:seq g) nil create?))))))
 
 ;; --- graph ids are URNs (2026-11-30) ------------------------------------------------
 

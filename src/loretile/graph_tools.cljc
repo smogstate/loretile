@@ -389,3 +389,54 @@
          (str "«" (get-in kg [:sources sid :title] sid) "» @ " a ": "
               (let [w (str/replace (str/trim text) #"\s+" " ")] (if (> (count w) 600) (str (subs w 0 600) "…") w))
               (when (seq from) (str "\n    nodes written from here: " (str/join ", " from)))))))))
+
+;; --- the tools as MCP offers them --------------------------------------------------
+
+(def tools
+  "The read tools as MCP offers them — the stdio server over a log.edn
+   (mcp.cljs) and the server's /api/mcp (server/mcp.clj) list the same ones.
+   `:run` takes the graph, the call's arguments and a context ({:texts} — the
+   source documents, for the `:sources?` tools)."
+  [{:name "describe-ontology"
+    :description "The graph's vocabulary: who owns the graph, node types and relations with what each means (how it reads, from which type to which) and the competency questions the graph must answer. Call first."
+    :inputSchema {:type "object" :properties {}}
+    :run (fn [kg _ _] (describe-ontology kg))}
+   {:name "list-nodes"
+    :description "Every node «id — title [type]», foundations first along the ordering relation; optionally only one node type, or only the STALE nodes (their source changed since they were written — after an update, what to re-check: open each, compare its quote with read-source)."
+    :inputSchema {:type "object" :properties {:type {:type "string" :description "node type id (from describe-ontology)"}
+                                              :stale {:type "boolean" :description "only nodes whose source changed"}}}
+    :run (fn [kg {:keys [type stale]} _] (list-nodes kg (some-> type not-empty keyword) (true? stale)))}
+   {:name "search-nodes"
+    :description "Find nodes by words in their title, definition and material (word endings are loosely matched; use the graph's own language — see describe-ontology); returns id, title, type, the start of the definition, and the matching words when only the material matched. Nothing found: try other words, or list-nodes to read every title."
+    :inputSchema {:type "object" :properties {:query {:type "string"}
+                                              :mode {:type "string" :enum ["hybrid" "semantic" "verbatim"]
+                                                     :description "verbatim: the query as written, a phrase; hybrid (default) and semantic search by words here — this server keeps no vectors"}}
+                  :required ["query"]}
+    :run (fn [kg {:keys [query mode]} _] (search-nodes kg nil query nil mode))}
+   {:name "open-node"
+    :description "One node by id: definition, every relation in both directions (in the ontology's words; a link the source does not state reads «(inferred: why)»), material in full (lists, thresholds, steps), sources, whether it is STALE (its source changed), the competency questions it leaves unanswered."
+    :inputSchema {:type "object" :properties {:id {:type "string"}} :required ["id"]}
+    ;; an agent reads the material whole: lists, thresholds and steps live there
+    :run (fn [kg {:keys [id]} _] (open-node {:kg kg :material-chars 4000} id))}
+   {:name "list-edges"
+    :description "Relations as «from —reads as→ to» lines: all of one relation (e.g. every module → store), and/or every relation touching one node. Use this instead of opening nodes one by one."
+    :inputSchema {:type "object" :properties {:relation {:type "string" :description "relation id (from describe-ontology)"}
+                                              :node {:type "string" :description "node id"}}}
+    :run (fn [kg {:keys [relation node]} _] (list-edges kg (some-> relation not-empty keyword) (not-empty node)))}
+   {:name "check-cqs"
+    :description "The competency questions and what the graph does NOT answer yet: per question how many nodes were asked, how many answer, which are silent; relations no question needs. Computed from the graph, never a model's opinion."
+    :inputSchema {:type "object" :properties {}}
+    :run (fn [kg _ _] (check-cqs kg))}
+   ;; only with --sources: a tool that cannot act is not offered
+   {:name "read-source" :sources? true
+    :description "The passage of the source document a node was written from: around the node's quote, or around `query` (words to find in that document). Use it when the node's material lacks a detail — dates, amounts, systems, exceptions — the document has it."
+    :inputSchema {:type "object" :properties {:id {:type "string" :description "node id"}
+                                              :query {:type "string" :description "optional words to find in the node's source"}
+                                              :chars {:type "number" :description "how much text (default 3000, up to 12000)"}}
+                  :required ["id"]}
+    :run (fn [kg {:keys [id query chars]} {:keys [texts]}] (read-source kg texts id (not-empty query) chars))}
+   {:name "search-sources"
+    :sources? true
+    :description "Search the full text of the graph's source documents (word endings loosely matched): the best passages, each with the nodes written from it. For details the nodes do not carry."
+    :inputSchema {:type "object" :properties {:query {:type "string"}} :required ["query"]}
+    :run (fn [kg {:keys [query]} {:keys [texts]}] (search-sources kg texts query))}])

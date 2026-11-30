@@ -12,6 +12,8 @@ login: run it behind your auth proxy.
 - [Graphs and the database](#graphs-and-the-database)
 - [Demo graphs](#demo-graphs)
 - [Changesets](#changesets)
+- [Writing from other systems](#writing-from-other-systems)
+- [MCP for agents](#mcp-for-agents)
 - [Importing a log of events](#importing-a-log-of-events)
 - [All settings](#all-settings)
 - [Build and run from source](#build-and-run-from-source)
@@ -182,19 +184,79 @@ title: Returns are accepted for 30 days
 ---
 ```
 
+## Writing from other systems
+
+Another system writes nodes and edges in plain JSON — no knowledge of
+Loretile's events needed — with a token:
+
+```edn
+:api {:token "…"}   ; API_TOKEN — none: the endpoint is absent
+```
+
+    curl -X POST 'https://your-host/api/graphs/urn:lms:architecture:prod/patch' \
+      -H 'Authorization: Bearer <token>' -H 'content-type: application/json' -d '{
+        "id": "sync-2026-11-30-0042",
+        "nodes":  [{"id": "join", "type": "procedure", "title": "JOIN", "definition": "…"}],
+        "edges":  [{"from": "group-by", "relation": "requires", "to": "join"}],
+        "remove": {"nodes": ["old-topic"], "edges": [{"from": "a", "relation": "see-also", "to": "b"}]}
+      }'
+
+- **One patch, one change.** It is judged by the graph's rules exactly like an
+  author's edit and stored whole, or refused whole: `422` with the reason
+  (`{"error": "requires-cycle", "detail": […]}`).
+- **`id` is required** — your own request id. Send the same patch again (a
+  timeout, a lost answer) and it is recognised: `{"stored": false}`, nothing
+  written twice. The same `id` with other content is refused (`409 id-reused`).
+- **Nodes merge:** the fields you send replace those fields; others stay.
+  `null` removes a field. `type` is the node's type (see the graph's ontology);
+  a node or edge you send is in the graph — with `"propose": true` the patch
+  arrives as proposals an author reviews in the app instead.
+- **`base`** (optional): the graph's event count you last read. If the graph
+  has moved past it the patch is refused — `409 graph-moved` with the current
+  `head` — so you re-read before overwriting someone else's edit.
+- **A new graph:** add `"create": {"title": "…", "ontology": "learning"}` —
+  or `"ontology"` (it describes types), or an ontology graph's URN (the graph
+  takes a copy of its types); the nodes may come in the same patch.
+- **The answer:** `{"stored": true, "head": 1241, "seq": 87}`. Keep `head`:
+  `GET /api/graphs/<urn>/changes?since=<head>` returns what changed after it —
+  yours and everyone else's — and the new head. At most 4 MB per patch.
+
+## MCP for agents
+
+Agents (Claude Code, any MCP client) reach the server's graphs at
+`POST /api/mcp` — MCP over HTTP — with a token:
+
+```edn
+:mcp {:token "…"      ; MCP_TOKEN — none: the endpoint is absent
+      :writes false}  ; MCP_WRITES — true offers the write tools
+```
+
+    claude mcp add --transport http loretile https://your-host/api/mcp \
+      --header "Authorization: Bearer <token>"
+
+- **Read tools:** `list-graphs`, then on a graph's URN `describe-ontology`,
+  `search-nodes` (words, and meaning when an embedding model is set up),
+  `open-node`, `list-nodes`, `list-edges`, `check-cqs`.
+- **Write tools** (`:writes true`): `create-graph` (a URN, a title, an
+  ontology) and `change` (a patch, as above: nodes, edges, removals). A write is judged by the graph's
+  rules exactly like an author's edit in the app — refused as a whole with
+  the reason, or stored and seen by every user at once. Writes are recorded
+  with the author `mcp`.
+- Anyone holding the token reads every graph (and, with writes, changes it):
+  give it only to agents you trust, and keep the server behind HTTPS.
+
 ## Importing a log of events
 
-A graph's events from elsewhere — a `log.edn` exported from Loretile (one
-event per line) or one EDN vector of them — become a server graph with the
-genesis tool, from a source checkout:
+Loretile events (a `log.edn` the app exported) go to the server's events
+endpoint as they are, in chunks — each chunk judged by the graph's rules and
+stored whole or refused whole (`422` names the event and why); events the
+graph already holds are skipped, so a chunk can be sent again:
 
-    cd server
-    clojure -M:genesis --events /path/log.edn --graph urn:lms:architecture:prod --post http://localhost:8080
+    curl -X POST 'https://your-host/api/graphs/urn:lms:architecture:prod/events' \
+      -H 'content-type: application/edn' \
+      --data-binary '{:after 0 :create true :events [ … ]}'
 
-The log is checked first, offline: replayed from an empty graph, every event
-must pass the same rules the server applies. One refused event and nothing is
-posted. Then it goes to the server in batches of 200. The `--graph` URN must
-not be taken. Without `--post` the tool only checks.
+`:create true` on the first chunk refuses a URN already taken (`409`).
 
 ## All settings
 
@@ -221,6 +283,9 @@ not be taken. Without `--post` the tool only checks.
 | `[:llm :embed-daily-tokens]` | `LLM_EMBED_DAILY_TOKENS` | `1000000` | the server's daily embedding cap |
 | `[:embed :local-model]` | `EMBED_LOCAL_MODEL` | `"Xenova/paraphrase-multilingual-MiniLM-L12-v2"` | the local model; `""` turns it off |
 | `[:changesets :token]` | `CHANGESETS_TOKEN` | — | the token to post changesets |
+| `[:mcp :token]` | `MCP_TOKEN` | — | the token for MCP at `/api/mcp`; none: absent |
+| `[:mcp :writes]` | `MCP_WRITES` | `false` | offer MCP's write tools |
+| `[:api :token]` | `API_TOKEN` | — | the token for patches at `/api/graphs/<urn>/patch`; none: absent |
 | `[:graphs :url]` | `GRAPHS_URL` | `"sqlite://data/loretile.sqlite3"` | the SQLite file |
 
 ## Build and run from source

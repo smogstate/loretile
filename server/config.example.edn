@@ -37,6 +37,14 @@
  ;; /api/changesets with this token as a Bearer; absent → posting is off
  ;; :changesets {:token "…"}                     ; env: CHANGESETS_TOKEN
 
+ ;; MCP for agents (POST /api/mcp, loretile.server.mcp): this token as a Bearer;
+ ;; absent → the endpoint is absent. :writes true offers change / create-graph
+ ;; :mcp {:token "…" :writes false}               ; env: MCP_TOKEN, MCP_WRITES
+
+ ;; writes from other systems in plain JSON (POST /api/graphs/<urn>/patch,
+ ;; loretile.server.patch): this token as a Bearer; absent → the endpoint is absent
+ ;; :api {:token "…"}                             ; env: API_TOKEN
+
  ;; graphs kept by the server: the event store (the truth) and the projection
  ;; the server judges and answers reads from, in one SQLite file
  :graphs {:url "sqlite:///var/lib/loretile/loretile.sqlite3"}}

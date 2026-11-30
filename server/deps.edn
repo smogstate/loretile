@@ -11,5 +11,4 @@
         org.xerial/sqlite-jdbc {:mvn/version "3.54.1.0"}
         com.microsoft.onnxruntime/onnxruntime {:mvn/version "1.32.0"}
         ai.djl.huggingface/tokenizers {:mvn/version "0.40.0"}}
- :aliases {:genesis {:jvm-opts ["--enable-native-access=ALL-UNNAMED" "-Xmx4g"] :main-opts ["-m" "loretile.server.genesis"]}
-           :test {:extra-paths ["test"] :jvm-opts ["--enable-native-access=ALL-UNNAMED"] :main-opts ["-m" "loretile.server.test-runner"]}}}
+ :aliases {:test {:extra-paths ["test"] :jvm-opts ["--enable-native-access=ALL-UNNAMED"] :main-opts ["-m" "loretile.server.test-runner"]}}}

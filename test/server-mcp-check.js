@@ -1,0 +1,90 @@
+// MCP for agents on the server (loretile.server.mcp): POST /api/mcp with the
+// server's [:mcp :token] as a Bearer — list the graphs, read one, and with
+// [:mcp :writes] create a graph and change it through the same guard as an
+// author's edit. No browser.
+// Usage: node test/server-mcp-check.js (it starts the server: test/lib/app.js)
+const { startApp } = require('./lib/app');
+let failures = 0;
+const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
+
+const client = (base, token = 'secret') => {
+  let n = 0;
+  const post = (body, t = token) => fetch(base + 'api/mcp', {
+    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(t ? { authorization: 'Bearer ' + t } : {}) },
+    body: JSON.stringify(body),
+  });
+  const rpc = async (method, params) => (await (await post({ jsonrpc: '2.0', id: ++n, method, params })).json());
+  const call = async (name, args = {}) => {
+    const r = (await rpc('tools/call', { name, arguments: args })).result;
+    return { text: r.content[0].text, error: !!r.isError };
+  };
+  return { post, rpc, call };
+};
+
+(async () => {
+  const app = await startApp({ demos: true, config: ':mcp {:token "secret" :writes true}' });
+  const ro = await startApp({ config: ':mcp {:token "secret"}' });
+  const off = await startApp({});
+  try {
+    const { post, rpc, call } = client(app.base);
+    // the door
+    check((await post({ jsonrpc: '2.0', id: 1, method: 'ping' }, null)).status === 401, 'no token: 401');
+    check((await post({ jsonrpc: '2.0', id: 1, method: 'ping' }, 'wrong')).status === 401, 'a wrong token: 401');
+    check((await fetch(app.base + 'api/mcp', { headers: { authorization: 'Bearer secret' } })).status === 405, 'GET: 405 (no event stream)');
+    check((await client(off.base).post({ jsonrpc: '2.0', id: 1, method: 'ping' })).status === 404, 'no [:mcp :token]: the endpoint is absent');
+
+    // the protocol
+    const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'check', version: '1' } });
+    check(init.result.protocolVersion === '2025-06-18' && /list-graphs first/.test(init.result.instructions), 'initialize: the version asked for, instructions');
+    check((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status === 202, 'a notification: 202, no body');
+    const tools = (await rpc('tools/list')).result.tools;
+    const names = tools.map((t) => t.name);
+    check(['list-graphs', 'describe-ontology', 'search-nodes', 'open-node', 'list-edges', 'list-nodes', 'check-cqs', 'change', 'create-graph'].every((x) => names.includes(x)),
+      `the tools: reads and writes (${names.join(', ')})`);
+    check(!names.includes('read-source') && tools.find((t) => t.name === 'open-node').inputSchema.required.includes('graph'),
+      'no source-document tools here; every graph tool takes the graph');
+    const roNames = (await client(ro.base).rpc('tools/list')).result.tools.map((t) => t.name);
+    check(roNames.includes('search-nodes') && !roNames.includes('change') && !roNames.includes('create-graph'), 'without [:mcp :writes] no write tool is offered');
+
+    // reads
+    const SQL = 'urn:loretile:demo:sql';
+    check((await call('list-graphs')).text.includes(SQL), 'list-graphs names the demo graphs by URN');
+    check(/requires|требует/.test((await call('describe-ontology', { graph: SQL })).text), 'describe-ontology on a graph');
+    const found = await call('search-nodes', { graph: SQL, query: 'JOIN' });
+    check(/^join — /m.test(found.text), 'search-nodes finds a topic: ' + found.text.split('\n')[0]);
+    check(/JOIN/.test((await call('open-node', { graph: SQL, id: 'join' })).text), 'open-node reads it');
+    const none = await call('open-node', { graph: 'urn:test:nowhere', id: 'x' });
+    check(none.error && /No graph urn:test:nowhere/.test(none.text), 'a graph the server does not hold: an error, said plainly');
+
+    // writes: a graph, a change, a refusal
+    const G = 'urn:test:agent';
+    check(!(await call('create-graph', { graph: G, title: 'Из агента' })).error, 'create-graph makes a graph under its URN');
+    check((await call('create-graph', { graph: G, title: 'Ещё раз' })).error, 'a URN taken: refused');
+    check((await call('create-graph', { graph: 'agent', title: 'x' })).error, 'not a URN: refused');
+    const ch = await call('change', { graph: G, nodes: [{ id: 'x', title: 'Икс', definition: 'Узел от агента.' }, { id: 'y', title: 'Игрек' }],
+                                      edges: [{ from: 'y', relation: 'requires', to: 'x' }] });
+    check(!ch.error && /now has 2 events/.test(ch.text), 'change stores one change (a patch: nodes and edges in JSON): ' + ch.text);
+    check(/Икс/.test((await call('list-nodes', { graph: G })).text), 'and the graph reads it back');
+    check(/:ev\/actor "mcp"/.test(await app.events(G)), 'the change is the agent\'s (:ev/actor "mcp")');
+    const cycle = await call('change', { graph: G, edges: [{ from: 'x', relation: 'requires', to: 'y' }] });
+    check(cycle.error && /Refused, nothing stored/.test(cycle.text), 'a change the guard refuses (a cycle) stores nothing: ' + cycle.text.slice(0, 120));
+    check((await call('change', { graph: G, edges: [{ from: 'x' }] })).error, 'an edge with no relation: an error, nothing stored');
+
+    // an ontology graph, and a graph bound to it by a copy
+    const O = 'urn:test:shop';
+    check(!(await call('create-graph', { graph: O, title: 'Магазин', ontology: 'ontology' })).error, 'create-graph: an ontology graph');
+    check((await call('create-graph', { graph: 'urn:test:early', title: 'Рано', ontology: O })).error, 'an ontology with no type yet cannot be taken');
+    await call('change', { graph: O, nodes: [{ id: 'process', title: 'процесс' }, { id: 'role', title: 'роль' }],
+                           edges: [{ from: 'role', relation: 'performs', to: 'process', label: 'выполняет' }] });
+    const bound = await call('create-graph', { graph: 'urn:test:shop-data', title: 'Данные магазина', ontology: O });
+    check(!bound.error, 'create-graph bound to it: ' + bound.text);
+    check(/:ontology "urn:test:shop"/.test(await app.events('urn:test:shop-data')) && /process/.test((await call('describe-ontology', { graph: 'urn:test:shop-data' })).text),
+      'the bound graph carries the ontology\'s copy and speaks its types');
+  } catch (e) {
+    console.log('CHECK CRASHED', e.message); failures++;
+  } finally {
+    await Promise.all([app.stop(), ro.stop(), off.stop()]);
+  }
+  console.log(failures ? `SERVER MCP CHECK FAILED: ${failures}` : 'SERVER MCP CHECK OK');
+  process.exit(failures ? 1 : 0);
+})();
