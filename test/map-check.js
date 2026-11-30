@@ -3,14 +3,16 @@
 // a remembered switch to free physics; detail by zoom (counts only up
 // close, on hover or selection); and a topic opened from search brought
 // into view when it is off screen. On the SQL demo.
-// Usage: serve public/ on :8291; node test/map-check.js
+// Usage: node test/map-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
-const BASE = process.argv[2] || 'http://localhost:8291';
+const { startApp } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
 (async () => {
+  const app = await startApp({ demos: true });
+  const BASE = app.base;
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   const page = await browser.newPage();
   page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
@@ -19,7 +21,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.evaluate(() => { localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1'); });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(300);
-  await page.click('.load-demo'); await sleep(3500);
+  await page.click('.load-demo'); await app.loaded(page); await sleep(2000);
 
   // x of a node by its title (the <title> every node carries)
   const xOf = (title) => page.evaluate((t) => { const g = [...document.querySelectorAll('.node')].find((n) => n.querySelector(':scope > title')?.textContent.startsWith(t));
@@ -79,7 +81,25 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!(e && e.closest(s)); }));
   check(chips.every(Boolean), 'and each chip still answers where it is drawn');
 
+  // the same, map-wide: each topic selected in turn, nothing ON THE MAP (a chip, a
+  // label, another node) takes a tap inside any node's circle — the fixed chrome at
+  // the screen edge is not the map's to answer for
+  const ids = await page.evaluate(() => cljs.core.clj__GT_js(cljs.core.keys(cljs.core.get(loretile.store.kg(), cljs.core.keyword('concepts')))));
+  const covered = [];
+  for (const id of ids) {
+    await page.evaluate((i) => cljs.core.reset_BANG_(loretile.ui.graph_sel, i), id); await sleep(120);
+    covered.push(...await page.evaluate((sel) => [...document.querySelectorAll('svg.graph g.node')].flatMap((g) => {
+      const r = g.querySelector('circle:not(.halo)').getBoundingClientRect(); const [x, y, rad] = [r.x + r.width / 2, r.y + r.height / 2, r.width / 2];
+      return [[0, 0], ...Array.from({ length: 12 }, (_, i) => [0.85, i * 30])].flatMap(([k, deg]) => {
+        const a = deg * Math.PI / 180; const e = document.elementFromPoint(x + k * rad * Math.cos(a), y + k * rad * Math.sin(a));
+        return e && (e.closest('.orbit') || !g.contains(e)) && e.closest('svg.graph') ? [`${sel}: ${e.closest('.orbit, g.node')?.getAttribute('class') || e.tagName}`] : []; }); }), id));
+  }
+  await page.evaluate(() => cljs.core.reset_BANG_(loretile.ui.graph_sel, null));
+  check(ids.length > 10 && covered.length === 0, `with any of ${ids.length} topics selected, every point inside every node is that node (${covered.slice(0, 3).join('; ') || 'none covered'})`);
+
   await browser.close();
+
+  await app.stop();
   console.log(failures ? 'MAP CHECK FAILED' : 'MAP CHECK OK');
   process.exit(failures ? 1 : 0);
 })().catch((e) => { console.error('CHECK CRASHED', e); process.exit(1); });
