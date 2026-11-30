@@ -12,6 +12,7 @@ login: run it behind your auth proxy.
 - [Graphs and the database](#graphs-and-the-database)
 - [Demo graphs](#demo-graphs)
 - [Changesets](#changesets)
+- [Importing a log of events](#importing-a-log-of-events)
 - [All settings](#all-settings)
 - [Build and run from source](#build-and-run-from-source)
 
@@ -180,6 +181,20 @@ graph: urn:lms:architecture:prod
 title: Returns are accepted for 30 days
 ---
 ```
+
+## Importing a log of events
+
+A graph's events from elsewhere — a `log.edn` exported from Loretile (one
+event per line) or one EDN vector of them — become a server graph with the
+genesis tool, from a source checkout:
+
+    cd server
+    clojure -M:genesis --events /path/log.edn --graph urn:lms:architecture:prod --post http://localhost:8080
+
+The log is checked first, offline: replayed from an empty graph, every event
+must pass the same rules the server applies. One refused event and nothing is
+posted. Then it goes to the server in batches of 200. The `--graph` URN must
+not be taken. Without `--post` the tool only checks.
 
 ## All settings
 

@@ -11,6 +11,13 @@
                         [--graph <id on the server>] [--out log.edn]
                         [--post https://server] [--no-authorship]
 
+   A LOG OF EVENTS one already has (Loretile `change` events — log.edn as the
+   app exports it, one form per event, or one vector of them) goes the same
+   way: checked offline (replayed through the guard from an empty graph —
+   one refused event and nothing is posted), then posted in batches:
+
+     clojure -M:genesis --events log.edn --graph urn:… [--post https://server]
+
    What the fold computes itself and no op may set is reproduced by the
    events' metadata: who added a topic, who changed a topic or an edge last
    and when (each group of writes carries its author and time), versions
@@ -200,6 +207,14 @@
 
 (def ^:private http (delay (-> (HttpClient/newBuilder) (.connectTimeout (Duration/ofSeconds 20)) .build)))
 
+(defn read-events
+  "A log file → its events: one EDN form per event (log.edn as the app
+   exports it, `;` comments allowed), or a single vector of them."
+  [path]
+  (with-open [r (java.io.PushbackReader. (io/reader path :encoding "UTF-8"))]
+    (let [forms (vec (take-while #(not= ::eof %) (repeatedly #(edn/read {:eof ::eof} r))))]
+      (if (and (= 1 (count forms)) (vector? (first forms))) (first forms) forms))))
+
 (defn- send-edn [method url body]
   (let [b (-> (HttpRequest/newBuilder (URI. url)) (.timeout (Duration/ofMinutes 10)))
         b (if body (-> b (.header "Content-Type" "application/edn") (.method method (HttpRequest$BodyPublishers/ofString (pr-str body))))
@@ -219,7 +234,10 @@
     (loop [after 0 stored 0 [part & more] (partition-all per-post events)]
       (if-not part
         stored
-        (let [{:keys [status body]} (send-edn "POST" (str base "/api/graphs/" graph "/events") {:events (vec part) :after after})]
+        ;; the first batch CREATES the graph: the server refuses it (409) if
+        ;; another took the id since the list above
+        (let [{:keys [status body]} (send-edn "POST" (str base "/api/graphs/" graph "/events")
+                                              (cond-> {:events (vec part) :after after} (zero? after) (assoc :create true)))]
           (when (not= 200 status) (throw (ex-info (str "the server refused a batch (" status "): " (subs body 0 (min 400 (count body)))) {})))
           (let [{s :seq n :stored} (edn/read-string body)]
             (println (format "  posted %d / %d events" (+ stored (count part)) (count events)))
@@ -232,13 +250,32 @@
     (cond
       (empty? as) opts
       (= a "--no-authorship") (recur (rest as) (assoc opts :authorship? false))
-      (#{"--db" "--from" "--graph" "--out" "--post"} a) (recur more (assoc opts (keyword (subs a 2)) b))
+      (#{"--db" "--from" "--graph" "--out" "--post" "--events"} a) (recur more (assoc opts (keyword (subs a 2)) b))
       :else (throw (ex-info (str "unknown argument: " a) {})))))
+
+(defn- import-log!
+  "--events: a log one already has, checked offline, then posted."
+  [{:keys [events graph post db]}]
+  (cond
+    db (throw (ex-info "--events and --db are two different sources: give one" {}))
+    (not (schema/graph-id? graph)) (throw (ex-info (str "--graph <urn:namespace:name> is required with --events"
+                                                        (when graph (str ", got " graph))) {})))
+  (let [evs (read-events events)
+        _ (println (format "%s: %d events" events (count evs)))
+        {bad :bad err :error} (fold/replay fold/empty-kg evs)]
+    (if bad
+      (do (println "REFUSED — nothing posted: event" (pr-str (:ev/id bad)) (pr-str err))
+          (System/exit 1))
+      (do (println "checked: replayed through the guard from an empty graph, every event is accepted")
+          (when post
+            (println "stored on the server:" (post! post graph evs {})))
+          (System/exit 0)))))
 
 (defn -main [& args]
   (try
-    (let [{:keys [db from graph out post authorship?]} (args->opts args)
-          _ (when-not db (throw (ex-info "--db <projection.sqlite3> is required" {})))
+    (let [{:keys [db from graph out post authorship? events] :as opts} (args->opts args)
+          _ (when events (import-log! opts))
+          _ (when-not db (throw (ex-info "--db <projection.sqlite3> or --events <log.edn> is required" {})))
           held (graphs-in db)
           from (or from (if (= 1 (count held)) (first held)
                             (throw (ex-info (str "the projection holds " (count held) " graphs: name one with --from " (pr-str held)) {}))))

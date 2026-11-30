@@ -54,7 +54,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const reg = await registry();
   const log = () => page.evaluate(async () => await loretileLog());
   check(/:ontology "ontology"/.test(reg), 'an ontology graph was made from the file (a graph on the types ontology)');
-  check(/:ontology "o-/.test(reg), 'and the data graph is bound to it in the registry');
+  check(/:ontology "urn:/.test(reg), 'and the data graph is bound to it in the registry');
   check(/:ontology-copy/.test(await log()), 'the data graph carries a copy of its ontology, as a graph property');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' });
   await sleep(300);
@@ -324,10 +324,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.waitForSelector('.new-graph-ontology', { timeout: 5000 }).catch(() => {});
   check(await page.$eval('.new-graph-ontology', (e) => e.value).catch(() => '') !== 'learning', 'with a type, the form opens with this ontology chosen');
   await formCreate('Склад: данные');
-  check(/Склад: данные", :ontology "o-/.test(await registry()), 'and the new graph takes it');
+  check(/Склад: данные", :ontology "urn:/.test(await registry()), 'and the new graph takes it');
 
   // the deep link reaches a graph's ontology page
-  const oid = (reg.match(/:id "(o-[^"]+)"/) || [])[1];
+  const oid = (((reg.match(/\{[^}]*\}/g) || []).find((r) => /:ontology "ontology"/.test(r)) || '').match(/:id "([^"]+)"/) || [])[1];
   await page.evaluate((g) => { location.hash = '#/g/' + g + '/ontology'; }, oid);
   await sleep(700);
   check(await page.evaluate(() => location.hash) === '#/ontology' && await page.$('.ontology-users') !== null,

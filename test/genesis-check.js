@@ -44,7 +44,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(g.code === 0 && /proven/.test(g.out), 'the log is proven offline (replayed through the guard, it folds to the database\'s graph)' + (g.code ? ': ' + g.out.slice(-400) : ''));
     check(fs.existsSync(out) && fs.readFileSync(out, 'utf8').split('\n').filter(Boolean).length > 0, 'the log is written as a file too');
     check(/stored on the server: \d+/.test(g.out), 'and posted to the server, batch by batch');
-    const rows = async (id) => JSON.parse(await fetch(BASE + `api/graphs/${id}/rows`).then((x) => x.text()));
+    // spawnSync blocks the event loop while a genesis JVM runs: the server's close of an
+    // idle keep-alive socket goes unseen and the next fetch may hit it — once more, then
+    const get = (u) => fetch(u).catch(() => fetch(u)).then((x) => x.text());
+    const rows = async (id) => JSON.parse(await get(BASE + `api/graphs/${id}/rows`));
     const [a, b] = [await rows('urn:test:src'), await rows('urn:test:copy')];
     const set = (xs) => new Set(xs.map((x) => JSON.stringify(x)));
     const same = (x, y) => x.size === y.size && [...x].every((v) => y.has(v));
@@ -55,11 +58,27 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
     // refusals: a graph id the server holds; a database of several graphs with no --from
     const again = genesis('--db', db, '--from', 'urn:test:src', '--graph', 'urn:test:copy', '--post', BASE);
-    check(again.code !== 0 && /already holds a graph copy/.test(again.out), 'posting onto a graph the server already holds is refused');
+    check(again.code !== 0 && /already holds a graph urn:test:copy/.test(again.out), 'posting onto a graph the server already holds is refused');
     const which = genesis('--db', db);
     check(which.code !== 0 && /holds 2 graphs: name one with --from/.test(which.out), 'a database of several graphs asks which one (--from)');
+
+    // --events: a log one already has — the log just written — checked offline, posted under a new URN
+    const imp = genesis('--events', out, '--graph', 'urn:test:imported', '--post', BASE);
+    check(imp.code === 0 && /every event is accepted/.test(imp.out) && /stored on the server: \d+/.test(imp.out),
+      'a log of events is checked offline and posted, batch by batch' + (imp.code ? ': ' + imp.out.slice(-400) : ''));
+    const c = await rows('urn:test:imported');
+    check(same(set(b.nodes.map(([id, k, d]) => [id, k, d])), set(c.nodes.map(([id, k, d]) => [id, k, d]))) && same(set(b.edges), set(c.edges)),
+      `the imported graph is the log's graph, row for row (${c.nodes.length} nodes, ${c.edges.length} edges)`);
+    const bad = path.join(dir, 'bad.log.edn');
+    fs.writeFileSync(bad, '{:ev/id "b1" :ev/ns "x" :ev/actor "a" :ev/ts 1 :ev/type :change :ops [[:node-set "a" {:title "A"}]]}\n'
+      + '{:ev/id "b2" :ev/ns "x" :ev/actor "a" :ev/ts 2 :ev/type :change :ops [[:edge-set "a" :requires "nowhere" {}]]}\n');
+    const refused = genesis('--events', bad, '--graph', 'urn:test:bad', '--post', BASE);
+    check(refused.code !== 0 && /REFUSED — nothing posted: event "b2"/.test(refused.out) && !/urn:test:bad/.test(await get(BASE + 'api/graphs')),
+      'a log the guard refuses is not posted at all — not even its accepted first event' + (refused.code ? '' : ': ' + refused.out.slice(-300)));
+    const noUrn = genesis('--events', out, '--graph', 'imported');
+    check(noUrn.code !== 0 && /--graph <urn:namespace:name> is required/.test(noUrn.out), '--events needs a URN for --graph');
   } catch (e) {
-    console.log('CHECK CRASHED', e.message); failures++;
+    console.log('CHECK CRASHED', e.message, e.cause && (e.cause.code || e.cause.message)); failures++;
   } finally {
     server.kill();
   }

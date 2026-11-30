@@ -144,7 +144,7 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
       .then(async (r) => ({ status: r.status, etag: r.headers.get('etag'), type: r.headers.get('content-type'), text: await r.text() }));
     const demo = fs.readFileSync(path.join(ROOT, 'kg/demo/sql.ru.edn'), 'utf8');
     const nDemo = (demo.match(/^\{:ev\/id /gm) || []).length;
-    r = await post('sql', `{:after 0 :events [\n${demo}\n]}`);
+    r = await post('urn:test:sql', `{:after 0 :events [\n${demo}\n]}`);
     if (r.status !== 200 || !r.text.includes(`:stored ${nDemo}`) || !r.text.includes(`:head ${nDemo}`)) fail(`the demo log is stored, head ${nDemo}: ` + r.status + ' ' + r.text.slice(0, 300));
     // the oracle: the fold's own structure of the same log, on the JVM
     const expected = JSON.parse(execFileSync('java', ['--enable-native-access=ALL-UNNAMED', '-cp', cp, 'clojure.main', '-e',
@@ -153,38 +153,38 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
              s (gs/kg-structure kg)]
          (println (str "[" (count (:nodes s)) "," (+ (count (:edges s)) (count (:object-links kg))) "]")))`],
       { cwd: SERVER, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim().split('\n').pop());
-    let st = await get('/sql/structure');
+    let st = await get('/urn:test:sql/structure');
     const S = JSON.parse(st.text);
     if (st.status !== 200 || !/json/.test(st.type)) fail('structure is JSON: ' + st.status + ' ' + st.type);
     if (S.nodes.length !== expected[0] || S.edges.length !== expected[1]) fail(`structure counts ${S.nodes.length}/${S.edges.length}, the fold's ${expected}`);
     if (st.etag !== `"${nDemo}"`) fail('the structure ETag is the head: ' + st.etag);
-    r = await get('/sql/structure', { 'If-None-Match': st.etag });
+    r = await get('/urn:test:sql/structure', { 'If-None-Match': st.etag });
     if (r.status !== 304) fail('If-None-Match with the head answers 304: ' + r.status);
     const [from, , to] = S.edges.find((e) => e[1] === 'requires');
-    r = await get('/sql/nodes/' + encodeURIComponent(from));
+    r = await get('/urn:test:sql/nodes/' + encodeURIComponent(from));
     const N = r.status === 200 && JSON.parse(r.text);
     if (!N || N.node[0] !== 'concepts' || !N.out.some((d) => JSON.parse(d).to === to)) fail('node detail with its edges: ' + r.status + ' ' + r.text.slice(0, 300));
-    if ((await get('/sql/nodes/no-such-node')).status !== 404) fail('an unknown node is 404');
+    if ((await get('/urn:test:sql/nodes/no-such-node')).status !== 404) fail('an unknown node is 404');
     const word = JSON.parse(N.node[1]).definition.split(/[^\p{L}]+/u).sort((a, b) => b.length - a.length)[0];
-    r = await get('/sql/search?q=' + encodeURIComponent(word));
+    r = await get('/urn:test:sql/search?q=' + encodeURIComponent(word));
     if (r.status !== 200 || !JSON.parse(r.text).some((h) => h[0] === from)) fail(`FTS finds "${word}" in ${from}'s definition: ` + r.text.slice(0, 300));
     // a cycle: the reverse of a requires edge — refused, nothing stored
-    const ev2 = (id, ops) => `{:ev/id "${id}" :ev/ns "sql" :ev/actor "a" :ev/ts 9 :ev/type :change :ops ${ops}}`;
-    r = await post('sql', `{:after 1 :events [${ev2('x-ok', `[[:node-set "${from}" {:title "Пропадёт"}]]`)} ${ev2('x-cycle', `[[:edge-set "${to}" :requires "${from}" {}]]`)}]}`);
+    const ev2 = (id, ops) => `{:ev/id "${id}" :ev/ns "urn:test:sql" :ev/actor "a" :ev/ts 9 :ev/type :change :ops ${ops}}`;
+    r = await post('urn:test:sql', `{:after 1 :events [${ev2('x-ok', `[[:node-set "${from}" {:title "Пропадёт"}]]`)} ${ev2('x-cycle', `[[:edge-set "${to}" :requires "${from}" {}]]`)}]}`);
     if (r.status !== 422 || !r.text.includes(':error') || !r.text.includes('"x-cycle"')) fail('a cycle is refused with 422 naming the event: ' + r.status + ' ' + r.text);
-    if (sql("SELECT batch FROM events WHERE graph='sql' AND batch=2").length) fail('a refused batch stores no events');
-    if ((await get('/sql/structure')).etag !== `"${nDemo}"`) fail('a refused batch moves no head');
-    r = await get('/sql/search?q=' + encodeURIComponent('Пропадёт'));
+    if (sql("SELECT batch FROM events WHERE graph='urn:test:sql' AND batch=2").length) fail('a refused batch stores no events');
+    if ((await get('/urn:test:sql/structure')).etag !== `"${nDemo}"`) fail('a refused batch moves no head');
+    r = await get('/urn:test:sql/search?q=' + encodeURIComponent('Пропадёт'));
     if (JSON.parse(r.text).some((h) => h[2] === 'Пропадёт')) fail('a refused batch projects nothing: ' + r.text);
     // an edit → changes since the head before it
-    r = await post('sql', `{:after 1 :events [${ev2('x-edit', `[[:node-set "${from}" {:definition "Совершенно новое определение"}]]`)}]}`);
+    r = await post('urn:test:sql', `{:after 1 :events [${ev2('x-edit', `[[:node-set "${from}" {:definition "Совершенно новое определение"}]]`)}]}`);
     if (r.status !== 200 || !r.text.includes(`:head ${nDemo + 1}`)) fail('an edit is stored: ' + r.text.slice(0, 200));
-    r = await get(`/sql/changes?since=${nDemo}`);
+    r = await get(`/urn:test:sql/changes?since=${nDemo}`);
     const C = JSON.parse(r.text);
     const rows = C.nodes.filter((n) => n[0] === from);
     if (C.head.seq !== nDemo + 1 || rows.length !== 2 || !rows.some((n) => n[6] === nDemo + 1) || !rows.some((n) => n[6] === null))
       fail('changes-since: the closed row and the new one: ' + r.text);
-    if (!JSON.parse((await get('/sql/search?q=' + encodeURIComponent('совершенно'))).text).some((h) => h[0] === from)) fail('FTS finds the edited definition');
+    if (!JSON.parse((await get('/urn:test:sql/search?q=' + encodeURIComponent('совершенно'))).text).some((h) => h[0] === from)) fail('FTS finds the edited definition');
 
     // --- embeddings under the daily cap -------------------------------------------------
     await sleep(11000); // two embedder rounds: every pending text so far
@@ -195,21 +195,21 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
     const arrived = (text) => [...embeddedAt.keys()].find((k) => k.includes(text));
     for (let i = 1; i <= 3; i++) {
       const text = `Свежий текст ${i}`, t0 = Date.now();
-      r = await post('fresh', `{:after ${i - 1} :events [{:ev/id "f-${i}" :ev/ns "fresh" :ev/actor "a" :ev/ts 9 :ev/type :change :ops [[:node-set "n-${i}" {:title "${text}"}]]}]}`);
+      r = await post('urn:test:fresh', `{:after ${i - 1} :events [{:ev/id "f-${i}" :ev/ns "urn:test:fresh" :ev/actor "a" :ev/ts 9 :ev/type :change :ops [[:node-set "n-${i}" {:title "${text}"}]]}]}`);
       for (let k = 0; k < 30 && !arrived(text); k++) await sleep(100);
       const ms = arrived(text) ? embeddedAt.get(arrived(text)) - t0 : null;
       if (r.status !== 200 || ms === null || ms > 1000) fail(`an edit's new text is embedded right after its commit (edit ${i}: ${ms === null ? 'not within 3 s' : ms + ' ms'})`);
     }
     const sqlTexts = embedded.length;
     if (sqlTexts < 43) fail('the embedder embeds the demo\'s texts: ' + sqlTexts);
-    r = await get('/sql/search?q=' + encodeURIComponent(word));
+    r = await get('/urn:test:sql/search?q=' + encodeURIComponent(word));
     if (!embedded.includes(word) || !JSON.parse(r.text).some((h) => h[0] === from)) fail('search embeds the query and still finds the node: ' + r.text.slice(0, 200));
     for (const mode of ['verbatim', 'semantic', 'hybrid']) {
-      const m = await get('/sql/search?mode=' + mode + '&q=' + encodeURIComponent(word));
+      const m = await get('/urn:test:sql/search?mode=' + mode + '&q=' + encodeURIComponent(word));
       if (m.status !== 200 || !Array.isArray(JSON.parse(m.text))) fail(`search mode ${mode} answers: ` + m.text.slice(0, 120));
     }
     const vineyard = fs.readFileSync(path.join(ROOT, 'kg/demo/vineyard.ru.edn'), 'utf8');
-    r = await post('vineyard', `{:after 0 :events [\n${vineyard}\n]}`);
+    r = await post('urn:test:vineyard', `{:after 0 :events [\n${vineyard}\n]}`);
     if (r.status !== 200) fail('a second demo is stored: ' + r.text.slice(0, 200));
     await sleep(11000); // two embedder rounds
     const tokens = embedded.reduce((n, t) => n + Math.ceil(t.length / 4), 0);
@@ -219,17 +219,17 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
 
     // --- a restart: no rebuild, the same head; a lost projection is rebuilt ---------------
     const restart = async () => { server.kill(); await new Promise((ok) => server.once('exit', ok)); log = ''; server = start(); await healthy(); };
-    const before = (await get('/sql/structure')).text;
+    const before = (await get('/urn:test:sql/structure')).text;
     await restart();
-    st = await get('/sql/structure');
+    st = await get('/urn:test:sql/structure');
     if (st.etag !== `"${nDemo + 1}"` || st.text !== before) fail('after a restart the same head and structure: ' + st.etag);
     if (/rebuilt/.test(log)) fail('a restart rebuilds nothing: ' + log);
     server.kill(); await new Promise((ok) => server.once('exit', ok));
     // the projection lost (its head gone), the events kept: rebuilt from them
     sql("DELETE FROM heads");
     log = ''; server = start(); await healthy();
-    st = await get('/sql/structure');
-    if (st.etag !== `"${nDemo + 1}"` || st.text !== before || !/projection of sql rebuilt/.test(log)) fail('a lost projection is rebuilt from the events: ' + st.etag + ' ' + log);
+    st = await get('/urn:test:sql/structure');
+    if (st.etag !== `"${nDemo + 1}"` || st.text !== before || !/projection of urn:test:sql rebuilt/.test(log)) fail('a lost projection is rebuilt from the events: ' + st.etag + ' ' + log);
   } finally {
     await browser.close();
     server.kill();

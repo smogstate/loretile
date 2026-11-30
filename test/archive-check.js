@@ -92,9 +92,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     }, on);
 
     // a graph the server never had (the first visit's empty one) is deleted all the same
-    check(/:id "demo"/.test(await registry(page)) && !/:id "demo"/.test(await onServer()), 'the first visit\'s empty graph is not on the server');
-    await page.evaluate(() => loretile.sync.delete_graph_BANG_('demo')); await sleep(800);
-    check(!/:id "demo"/.test(await registry(page)) && /nil/.test(await lastError(page)), 'it is deleted from this device, with no error');
+    // its id is this device's own (store/new-graph-id): the registry's first row
+    const first = await page.evaluate(() => cljs.core.get(cljs.core.first(cljs.core.deref(loretile.store.graphs)), cljs.core.keyword('id')));
+    const firstRe = new RegExp(':id "' + first + '"');
+    check(/^urn:loretile:graph:/.test(first) && !firstRe.test(await onServer()), `the first visit's empty graph (${first}) is not on the server`);
+    await page.evaluate((g) => loretile.sync.delete_graph_BANG_(g), first); await sleep(800);
+    check(!firstRe.test(await registry(page)) && /nil/.test(await lastError(page)), 'it is deleted from this device, with no error');
 
     // a rename the server cannot take: the list keeps the old name, and says why
     await page.evaluate(() => loretile.sync.open_server_graph_BANG_(cljs.reader.read_string('{:id "urn:loretile:demo:vineyard"}'))); await sleep(1500);

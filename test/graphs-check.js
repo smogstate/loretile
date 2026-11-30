@@ -66,7 +66,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await sleep(400);
   check(await nodes() === 1, 'a topic authored in my own graph');
   const ns = await page.evaluate(async () => ((await loretileLog()).match(/:ev\/ns "([^"]+)"/) || [])[1]);
-  check(/^urn:loretile:graph:/.test(ns), `the event carries the real namespace, not the "demo" stub (${ns})`);
+  check(/^urn:/.test(ns) && ns !== 'urn:loretile:graph:demo', `the event carries the real namespace, not the "demo" stub (${ns})`);
   await G.openGraph(page, BASE, /SQL|аналитик/);
   await sleep(700);
   check(await nodes() === demoNodes, 'switching away and the demo graph is intact');

@@ -200,7 +200,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check(await page.$('.card-derive-next .derive-go:not([disabled])') !== null, 'decided: the next step can go');
   await page.click('.card-derive-next .derive-go'); await sleep(1500);
   const reg4 = await page.evaluate(() => localStorage.getItem('loretile-graphs'));
-  check(/:title "Пустой 3", :ontology "o-/.test(reg4), 'the graph the document was dropped in takes the derived ontology');
+  check(/:title "Пустой 3", :ontology "urn:/.test(reg4), 'the graph the document was dropped in takes the derived ontology');
   check(/Бухгалтер/.test(await pile()), 'and the document is read as its content');
 
   await fresh('Пустой 2');

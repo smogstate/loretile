@@ -60,7 +60,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await nodes() === 0, 'a graph from the ontology opened empty');
   check(await page.$('.error') === null, 'and the file was accepted');
   const log = await page.evaluate(async () => await loretileLog());
-  check(/:graph-set \{:ontology "o-[^"]+", [^\n]*:ontology-copy/.test(log), 'its log binds the ontology by a copy (a graph property)');
+  check(/:graph-set \{:ontology "urn:loretile:graph:[^"]+", [^\n]*:ontology-copy/.test(log), 'its log binds the ontology by a copy (a graph property)');
   check(await page.$('.hats') === null, 'no learner hat on a graph with nothing to learn');
 
   // typed nodes
