@@ -1259,24 +1259,76 @@
                  (assoc r :id (name (:id r)) :from (name f) :to (name to)))
                kg))
 
-(defn- vocab-event
-  "The `change` a type or relation card writes when accepted."
-  [{:keys [card data]} kg]
+(defn- merged-declarations
+  "A card's declarations onto a node already in the ontology: what is
+   declared stays (a field, the identity, a value type's base and limits —
+   open/closed: a published declaration is not changed by a proposal), new
+   field names are added. Before (2026-12-01 review) a proposal of one field
+   replaced every field the type had."
+  [old new]
+  (let [of (get old "fields") nf (get new "fields")]
+    (cond-> (merge new old)
+      (or (map? of) (map? nf)) (assoc "fields" (merge (when (map? nf) nf) (when (map? of) of))))))
+
+(defn- vocab-ops
+  "The ops a type or relation card writes. A type card for a node already
+   there MERGES its declarations; its implements / extends edges bring a
+   missing interface along — unless `incoming` (ids written in the same
+   change) has it."
+  [{:keys [card data]} kg incoming]
   (case card
     :type (let [{:keys [id kind links link-titles]} data
+                old (get-in kg [:concepts id :properties])
+                props (cond-> (:properties data) (seq old) (#(merged-declarations old %)))
                 rel (if (= :interface kind) :extends :implements)
-                missing (fn [n t] (when-not (get-in kg [:concepts n]) [[:node-set n {:title (or t n) :kind :interface}]]))]
-            {:ev/type :change
-             :ops (vec (concat [[:node-set id (select-keys data [:title :definition :color :icon :learnable? :kind :properties])]]
-                               (mapcat missing links link-titles)
-                               (for [l links] [:edge-set id rel l {}])))})
+                missing (fn [n t] (when-not (or (get-in kg [:concepts n]) (incoming n)) [[:node-set n {:title (or t n) :kind :interface}]]))]
+            (vec (concat [[:node-set id (cond-> (select-keys data [:title :definition :color :icon :learnable? :kind])
+                                          (seq props) (assoc :properties props))]]
+                         (mapcat missing links link-titles)
+                         (for [l links] [:edge-set id rel l {}]))))
     :relation (let [{:keys [id from to from-title to-title]} data
-                    missing (fn [n t] (when-not (get-in kg [:concepts n]) [[:node-set n {:title (or t n)}]]))]
-                {:ev/type :change
-                 :ops (vec (concat (missing from from-title)
-                                   (when (not= from to) (missing to to-title))
-                                   [[:edge-set from (keyword id) to
-                                     (select-keys data [:label :inverse :description :ordering? :acyclic?])]]))})))
+                    missing (fn [n t] (when-not (or (get-in kg [:concepts n]) (incoming n)) [[:node-set n {:title (or t n)}]]))]
+                (vec (concat (missing from from-title)
+                             (when (not= from to) (missing to to-title))
+                             [[:edge-set from (keyword id) to
+                               (select-keys data [:label :inverse :description :ordering? :acyclic?])]])))))
+
+(defn- value-names
+  "The value names a declaration map uses (its fields', items', values', at
+   any depth)."
+  [fs]
+  (when (map? fs)
+    (mapcat (fn [d] (when (map? d)
+                      (concat (when (string? (get d "value")) [(get d "value")])
+                              (mapcat #(when (map? (get d %)) (cons (get-in d [% "value"]) (value-names (get-in d [% "fields"])))) ["items" "values"])
+                              (value-names (get d "fields")))))
+            (vals fs))))
+
+(defn- needed
+  "The pending type cards in `pile` card `c` needs written first — the
+   interfaces it implements or extends, the value types its fields name —
+   at any depth, dependencies before dependents (2026-12-01 review: accepting
+   a type before its interface was refused)."
+  [c pile]
+  (let [by-id (into {} (for [x pile :when (= :type (:card x))] [(get-in x [:data :id]) x]))
+        wants (fn [x] (concat (get-in x [:data :links])
+                              (remove typing/base-types (value-names (get-in x [:data :properties "fields"])))
+                              (let [v (get-in x [:data :properties "value"])] (when (string? v) [v]))))]
+    (loop [todo (vec (wants c)) seen #{(get-in c [:data :id])} out []]
+      (if-let [id (peek todo)]
+        (if-let [x (and (not (seen id)) (by-id id))]
+          (recur (into (pop todo) (wants x)) (conj seen id) (conj out x))
+          (recur (pop todo) seen out))
+        ;; value types, then interfaces, then the rest: what is named exists first
+        (vec (sort-by #(case (get-in % [:data :kind]) :value-type 0 :interface 1 2) (reverse out)))))))
+
+(defn- vocab-event
+  "The ONE `change` a type or relation card writes when accepted, with the
+   cards of the same pile it depends on (`deps`) written first."
+  [c kg & [deps]]
+  (let [incoming (set (keep #(get-in % [:data :id]) (cons c deps)))]
+    {:ev/type :change
+     :ops (vec (mapcat #(vocab-ops % kg incoming) (concat deps [c])))}))
 
 (defn- ontology-intake!
   "A document (or typed text) into the open ontology graph: a Turtle/edn file
@@ -1300,7 +1352,12 @@
                          ;; i18n-ignore
                          (str "\n\nУже в онтологии — типы:\n" (profile/node-type-lines v)
                               ;; i18n-ignore
-                              "\nсвязи:\n" (profile/relation-lines v))))]
+                              "\nсвязи:\n" (profile/relation-lines v)
+                              ;; the typed model as declared (graph-tools/declared-lines): a field
+                              ;; is introduced once, a value type reused — never a second owner
+                              (when-let [d (gt/declared-lines v)]
+                                ;; i18n-ignore
+                                (str "\nобъявления модели (поле, которое уже есть, не вводи второй раз; общее нескольким типам — через интерфейс):" d)))))]
       (reset! busy true) (reset! stop? false)
       (-> (reduce (fn [acc {part :text n :n}]
                     (p/let [{:keys [types relations notes interfaces value-types]} acc]
@@ -1877,7 +1934,10 @@
           ;; the merge file's item, then made active (a refusal stops at the first)
           :item (store/after! (store/append! (:ev c)) #(or % (store/append! (ops/item-status (:id data) :active))))
           :change (store/append! (:ev c))
-          (:type :relation) (store/append! (vocab-event c (store/kg)))
+          ;; a type card brings the pending cards it depends on (interfaces, value types)
+          (:type :relation) (let [deps (when (= :type card) (needed c @cards))]
+                              (store/after! (store/append! (vocab-event c (store/kg) deps))
+                                            (fn [err] (when-not err (run! resolve-card! deps)) err)))
           ;; a drafted exercise: the runtime judged it, the author accepts it
           :exercise (let [id (str "i-" (random-uuid))]
                       (store/append! (ops/add-item {:id id :primary-concept-id (:concept data)
@@ -2481,6 +2541,10 @@
                              {"{names}" (str/join ", " (:link-titles data))})])
    (when (seq (:evidence data)) [:p.muted "«" (:evidence data) "»"])
    (when (get-in (store/kg) [:concepts (:id data)]) [:p.card-dup (t :chat/vocab-exists)])
+   (when (and (seq (get-in (store/kg) [:concepts (:id data) :properties "fields"])) (seq (get-in data [:properties "fields"])))
+     [:p.muted.card-kept (t :chat/vocab-fields-kept)])
+   (when-let [deps (seq (needed c @cards))]
+     [:p.muted.card-brings (t :chat/vocab-brings {"{names}" (str/join ", " (map #(get-in % [:data :title]) deps))})])
    [:div.row
     [:button.primary.type-accept {:disabled (or (foreign?) (:refused c)) :on-click #(accept! c)} (t :chat/accept)]
     [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]])

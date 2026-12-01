@@ -1587,8 +1587,8 @@ its processes and roles.'''@en .
 
 (def ^:private digest-7 "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08")
 
-(def lms-ontology
-  [(ch [:graph-set {:ontology "ontology" :title "LMS"}]
+(def release-ontology
+  [(ch [:graph-set {:ontology "ontology" :title "Releases"}]
        [:node-set "sha256" {:title "SHA-256" :kind :value-type :properties {"base" "text" "pattern" "^[a-f0-9]{64}$"}}]
        [:node-set "Digested" {:title "Digested" :kind :interface :properties {"fields" {"digest" {"value" "sha256"}}}}]
        [:node-set "Versioned" {:title "Versioned" :kind :interface :properties {"fields" {"version" {"value" "integer" "min" 1 "required" true}}}}]
@@ -1608,11 +1608,11 @@ its processes and roles.'''@en .
        [:edge-set "Person" :implements "Actor" {}]
        [:edge-set "Actor" :approves "Release" {:label "approves"}])])
 
-(defn- lms-data
-  "A data graph bound to the LMS ontology, with `events` after the copy."
+(defn- release-data
+  "A data graph bound to the release ontology, with `events` after the copy."
   [& events]
-  (let [okg (f/kg lms-ontology)
-        copy (f/ontology-copy-op okg "urn:test:lms" "v1")]
+  (let [okg (f/kg release-ontology)
+        copy (f/ontology-copy-op okg "urn:test:releases" "v1")]
     (f/kg (into [(ch [:graph-set {:title "Поставка"}] copy)] events))))
 
 (def ^:private candidate
@@ -1622,9 +1622,9 @@ its processes and roles.'''@en .
 (defn- misfit [kg & ops] (let [r (f/guard kg (ch-ops ops))] (when (= :property-misfit (:error r)) (nth (first (:detail r)) 2))))
 
 (deftest a-typed-ontology-calculates-and-copies
-  (let [okg (f/kg lms-ontology)
+  (let [okg (f/kg release-ontology)
         v (f/vocabulary okg)]
-    (is (nil? (typing/problems v)) "the LMS model calculates")
+    (is (nil? (typing/problems v)) "the release model calculates")
     (is (= #{:Candidate :Person :Release} (set (map :id (:node-types v)))) "only types are types")
     (is (= #{:Digested :Versioned :Scoped :Actor} (set (map :id (:interfaces v)))))
     (is (= #{:approves} (set (map :id (remove #(= :grounded-in (:id %)) (:relations v))))) "implements and extends are no relations")
@@ -1636,10 +1636,10 @@ its processes and roles.'''@en .
       (is (= "sha256" (:value (by "digest"))) "its value type kept")
       (is (= ["Digested" "Candidate"] (:origin (by "digest"))) "with where it came from")
       (is (not (:required (by "account")))))
-    (is (some? (f/ontology-copy-op okg "urn:test:lms" "v1")) "a sound model is copied")))
+    (is (some? (f/ontology-copy-op okg "urn:test:releases" "v1")) "a sound model is copied")))
 
 (deftest a-node-is-checked-against-its-type
-  (let [kg (lms-data)]
+  (let [kg (release-data)]
     (is (nil? (f/guard kg (ch [:node-set "candidate-7" candidate]))) "a complete Candidate is stored")
     (is (= {"environment" ["missing required key"]}
            (misfit kg [:node-set "c" (update candidate :properties dissoc "environment")])))
@@ -1713,19 +1713,33 @@ its processes and roles.'''@en .
     (is (= #{:min-above-max} (kinds (prof {:types {:T {:fields {"x" {"value" "integer" "min" 5 "max" 2}}}}}))))))
 
 (deftest an-ontology-graph-refuses-an-unsound-model-and-a-copy-is-migrated
-  (let [okg (f/kg lms-ontology)]
-    (is (= :bad-model (:error (f/guard okg (ch [:node-set "Build" {:title "Build" :properties {"fields" {"digest" {"value" "text"}}}}]))))
-        "a second owner of digest is refused in the ontology graph itself")
+  (let [okg (f/kg release-ontology)]
+    (testing "draft and whole: the ontology graph keeps what may still become right; a copy takes only a whole model"
+      (let [build (ch [:node-set "Build" {:title "Build" :properties {"fields" {"digest" {"value" "text"}}}}])]
+        (is (nil? (f/guard okg build)) "a second owner of digest is kept while the ontology is written")
+        (is (nil? (f/ontology-copy-op (f/apply-event okg build) "urn:test:releases" "v2")) "but no data graph takes that model")
+        (is (re-find #"two-owners digest" (gt/check-model (f/apply-event okg build))) "and check-model says why"))
+      (let [onto (f/kg [(ch [:graph-set {:ontology "ontology" :title "O"}] [:node-set "Release" {:title "Release"}])])]
+        (is (nil? (f/guard onto (ch [:node-set "Candidate" {:title "Candidate" :properties {"fields" {"digest" {"required" true}}}}]
+                                    [:node-set "Digested" {:title "Digested" :kind :interface}]
+                                    [:edge-set "Candidate" :implements "Digested" {}])))
+            "a type narrowing a field before its interface declares it: kept (written in any order)")
+        (is (nil? (f/guard onto (ch [:node-set "Digested" {:title "Digested" :kind :interface :properties {"fields" {"digest" {"value" "sha256"}}}}])))
+            "a field naming a value type not written yet: kept")
+        (is (= :bad-model (:error (f/guard onto (ch [:node-set "T" {:title "T" :properties {"fields" {"x" {"value" "text" "pattern" "^(a+)+$"}}}}]))))
+            "an unsafe pattern can never become right: refused at once")
+        (is (= :bad-model (:error (f/guard onto (ch [:node-set "T" {:title "T" :properties {"fields" {"x" {"value" "text" "required" "yes"}}}}]))))
+            "nor a malformed declaration")))
     (is (some? (f/guard okg (ch [:node-set "Release" {:properties {"fields" "digest: text"}}])))
         "fields given as text (as the app's property grid writes) are refused, not silently ignored")
     (testing "a new copy that adds an optional field passes; one that requires a missing field lists the nodes"
-      (let [data (lms-data (ch [:node-set "c1" candidate]))
-            okg2 (f/kg (conj lms-ontology (ch [:node-set "Candidate" {:properties {"fields" (assoc (get-in (f/kg lms-ontology) [:concepts "Candidate" :properties "fields"])
+      (let [data (release-data (ch [:node-set "c1" candidate]))
+            okg2 (f/kg (conj release-ontology (ch [:node-set "Candidate" {:properties {"fields" (assoc (get-in (f/kg release-ontology) [:concepts "Candidate" :properties "fields"])
                                                                                                  "notes" {"value" "text"})}}])))
-            okg3 (f/kg (conj lms-ontology (ch [:node-set "Candidate" {:properties {"fields" (assoc (get-in (f/kg lms-ontology) [:concepts "Candidate" :properties "fields"])
+            okg3 (f/kg (conj release-ontology (ch [:node-set "Candidate" {:properties {"fields" (assoc (get-in (f/kg release-ontology) [:concepts "Candidate" :properties "fields"])
                                                                                                  "account" {"required" true})}}])))]
-        (is (nil? (f/guard data (ch (f/ontology-copy-op okg2 "urn:test:lms" "v2")))))
-        (let [r (f/guard data (ch (f/ontology-copy-op okg3 "urn:test:lms" "v3")))]
+        (is (nil? (f/guard data (ch (f/ontology-copy-op okg2 "urn:test:releases" "v2")))))
+        (let [r (f/guard data (ch (f/ontology-copy-op okg3 "urn:test:releases" "v3")))]
           (is (= :property-misfit (:error r)))
           (is (= "c1" (ffirst (:detail r)))))))))
 
@@ -1765,8 +1779,8 @@ its processes and roles.'''@en .
     (is (every? #(and (seq (:ru %)) (seq (:en %))) (concat design/ontology design/data)))
     (is (= (count design/ontology) (count (re-seq #"\n- " (str "\n" (design/lines design/ontology :en)))))))
   (testing "check-model: a sound model calculates; a broken one names the principle it breaks and how to fix it"
-    (is (re-find #"The model calculates" (gt/check-model (f/kg lms-ontology))))
-    (let [broken (f/kg (conj lms-ontology (ch [:node-set "Build" {:title "Build" :properties {"fields" {"digest" {"value" "text"}}}}])))
+    (is (re-find #"The model calculates" (gt/check-model (f/kg release-ontology))))
+    (let [broken (f/kg (conj release-ontology (ch [:node-set "Build" {:title "Build" :properties {"fields" {"digest" {"value" "text"}}}}])))
           out (gt/check-model broken)]
       (is (re-find #"two-owners digest" out))
       (is (re-find #"\[principle: kernel\]" out))

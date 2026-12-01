@@ -2315,7 +2315,7 @@
                                      :on-change #(reset! title (.. % -target -value))}]
             ;; graph ids are URNs, named by whoever makes the graph (Denis 2026-11-30)
             [:label (t :ui/graph-id) " "
-             [:input.new-graph-id {:placeholder "urn:lms:architecture:prod" :default-value "" :spell-check false
+             [:input.new-graph-id {:placeholder "urn:acme:architecture:prod" :default-value "" :spell-check false
                                    :auto-capitalize "off" :auto-complete "off"
                                    :on-change #(do (reset! urn (.. % -target -value)) (reset! problem nil))}]]
             (when-let [k @problem] [:p.form-problem (t k {"{id}" (str/trim @urn)})])

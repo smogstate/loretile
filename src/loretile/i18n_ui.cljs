@@ -150,7 +150,7 @@
                          :de "Name des neuen Graphen, etwa das Thema des Dokuments, das Sie hochladen"
                          :en "Name the new graph, for instance the subject of the document you will upload"}
    :ui/graph-id {:ru "Адрес (URN)" :de "Adresse (URN)" :en "Address (URN)"}
-   :ui/graph-id-bad {:ru "Адрес графа — URN: urn:пространство:имя[:имя…], например urn:lms:architecture:prod. Латиница, цифры и . _ ~ -, без «/»." :de "Die Adresse eines Graphen ist ein URN: urn:namensraum:name[:name…], z. B. urn:lms:architecture:prod. Lateinische Buchstaben, Ziffern und . _ ~ -, kein «/»." :en "A graph's address is a URN: urn:namespace:name[:name…], e.g. urn:lms:architecture:prod. Latin letters, digits and . _ ~ -, no «/»."}
+   :ui/graph-id-bad {:ru "Адрес графа — URN: urn:пространство:имя[:имя…], например urn:acme:architecture:prod. Латиница, цифры и . _ ~ -, без «/»." :de "Die Adresse eines Graphen ist ein URN: urn:namensraum:name[:name…], z. B. urn:acme:architecture:prod. Lateinische Buchstaben, Ziffern und . _ ~ -, kein «/»." :en "A graph's address is a URN: urn:namespace:name[:name…], e.g. urn:acme:architecture:prod. Latin letters, digits and . _ ~ -, no «/»."}
    :ui/graph-id-in-use {:ru "Адрес {id} уже занят — выберите другой." :de "Die Adresse {id} ist schon vergeben — wählen Sie eine andere." :en "{id} is already taken — choose another."}
    ;; --- ontology profiles (wiki/Profiles.md): a graph speaks its own vocabulary ---
    :ui/new-graph-ontology {:ru "Новый граф по онтологии…" :de "Neuer Graph aus einer Ontologie…" :en "New graph from an ontology…"}

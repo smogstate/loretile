@@ -34,6 +34,8 @@
    :chat/vocab-fields {:ru "Поля: {fields}" :de "Felder: {fields}" :en "Fields: {fields}"}
    :chat/vocab-implements {:ru "Реализует: {names}" :de "Implementiert: {names}" :en "Implements: {names}"}
    :chat/vocab-extends {:ru "Расширяет: {names}" :de "Erweitert: {names}" :en "Extends: {names}"}
+   :chat/vocab-fields-kept {:ru "Объявленные поля сохранятся — добавятся только новые." :de "Deklarierte Felder bleiben — nur neue kommen hinzu." :en "Declared fields stay — only new ones are added."}
+   :chat/vocab-brings {:ru "Примет с собой: {names}" :de "Nimmt mit: {names}" :en "Brings along: {names}"}
    :chat/vocab-file-elsewhere {:ru "Это файл онтологии — откройте граф-онтологию (или создайте его) и отдайте файл туда." :de "Das ist eine Ontologie-Datei — öffnen Sie einen Ontologie-Graphen (oder legen Sie einen an) und geben Sie die Datei dort ab." :en "This is an ontology file — open an ontology graph (or make one) and drop the file there."}
    :chat/doc-read {:ru "Прочитан «{name}»: " :de "„{name}“ gelesen: " :en "Read \"{name}\": "}
    :chat/doc-pages {:ru "{n} стр., " :de "{n} S., " :en "{n} pg., "}

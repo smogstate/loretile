@@ -268,6 +268,34 @@
                                 (when (:identity t) (str ", identified by " (:identity t))) ":\n"
                                 (str/join "\n" (map field-line fields))))))))
 
+(defn declared-lines
+  "An ontology's typed model AS DECLARED — value types, interfaces (their own
+   fields, what they extend), types (their own fields, interfaces, identity)
+   — for whoever extends it (the assistant in an ontology graph), so a field
+   is introduced once and a value type reused. nil when nothing is declared."
+  [p]
+  (when (typing/typed? p)
+    (let [decl (fn [d] (if-not (map? d)
+                         (pr-str d)
+                         (str (or (:value d) "(narrows)")
+                              (when (:required d) ", required") (when (:nullable d) ", may be null")
+                              (when (:enum d) (str ", one of " (str/join " | " (map pr-str (:enum d)))))
+                              (when (:pattern d) (str ", matching " (:pattern d)))
+                              (when (:min d) (str ", min " (:min d))) (when (:max d) (str ", max " (:max d))))))
+          fields (fn [fs] (if (map? fs) (str/join "; " (for [[n d] (sort-by key fs)] (str n ": " (decl d)))) (pr-str fs)))
+          names (fn [xs] (str/join ", " (map name (sort xs))))]
+      (str "\nvalue types: " (or (not-empty (str/join ", " (for [v (:value-types p)] (str (name (:id v)) " (" (decl (:decl v)) ")")))) "none")
+           "\ninterfaces: " (or (not-empty (str/join "; " (for [i (:interfaces p)]
+                                                            (str (name (:id i)) (when (seq (:extends i)) (str " extends " (names (:extends i))))
+                                                                 (when (seq (:fields i)) (str " {" (fields (:fields i)) "}"))))))
+                               "none")
+           "\ntypes with declarations: "
+           (or (not-empty (str/join "; " (for [t (:node-types p) :when (or (seq (:fields t)) (seq (:implements t)) (:identity t))]
+                                          (str (name (:id t)) (when (seq (:implements t)) (str " implements " (names (:implements t))))
+                                               (when (:identity t) (str ", identity " (:identity t)))
+                                               (when (seq (:fields t)) (str " {" (fields (:fields t)) "}"))))))
+               "none")))))
+
 (defn check-model
   "The ontology's model check (loretile.typing) in a reader's words: every
    problem with the principle it breaks and how to fix it (loretile.design)
@@ -284,7 +312,8 @@
       (str "The model calculates: " (count (:node-types v)) " types (" n-checked " with declared fields), "
            (count (:interfaces v)) " interfaces, " (count (:value-types v)) " value types. Every write to a graph using it is checked against its types.")
       :else
-      (str (count ps) " problem" (when (< 1 (count ps)) "s") " — the ontology graph refuses a change that leaves one, and no data graph takes a copy until they are gone:\n"
+      (str (count ps) " problem" (when (< 1 (count ps)) "s") " — no data graph takes a copy (and none moves to this version) until they are gone; "
+           "while the ontology is written its graph keeps them, refusing only what can never become right (a malformed declaration, an unsafe pattern, a cycle, implements / extends between the wrong kinds):\n"
            (str/join "\n" (for [p (take 20 ps)] (str "- " (design/advice p))))))))
 
 (defn describe-ontology

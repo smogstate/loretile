@@ -11,21 +11,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
-const LMS = 'urn:test:lms', DEL = 'urn:test:delivery';
+const ONT = 'urn:test:releases', DEL = 'urn:test:delivery';
 const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
 
 (async () => {
   const app = await startApp({ config: ':api {:token "t"}' });
   const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
     body: JSON.stringify(body) }).then((r) => r.json());
-  // an LMS-like ontology and a data graph bound to it, over the API
-  check((await patch({ graph: LMS, id: 'o1', create: { title: 'LMS', ontology: 'ontology' },
+  // a typed ontology and a data graph bound to it, over the API
+  check((await patch({ graph: ONT, id: 'o1', create: { title: 'Releases', ontology: 'ontology' },
     nodes: [{ id: 'sha256', type: 'value-type', title: 'SHA-256', properties: { base: 'text', pattern: '^[a-f0-9]{64}$' } },
             { id: 'Digested', type: 'interface', title: 'Digested', properties: { fields: { digest: { value: 'sha256' } } } },
             { id: 'Candidate', title: 'Candidate', definition: 'Сборка, которую можно выпустить.',
               properties: { fields: { digest: { required: true }, environment: { value: 'text', required: true }, manifest_ref: { value: 'text', required: true } } } }],
     edges: [{ from: 'Candidate', relation: 'implements', to: 'Digested' }] })).stored, 'an ontology with a value type, an interface and a type');
-  check((await patch({ graph: DEL, id: 'd1', create: { title: 'Поставка', ontology: LMS } })).stored, 'a data graph bound to it');
+  check((await patch({ graph: DEL, id: 'd1', create: { title: 'Поставка', ontology: ONT } })).stored, 'a data graph bound to it');
 
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   const page = await browser.newPage();
@@ -45,12 +45,12 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
     };
   });
   await page.goto(app.base, { waitUntil: 'networkidle0' });
-  await page.evaluate((del, lms) => {
+  await page.evaluate((del, ont) => {
     localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
-    localStorage.setItem('loretile-graphs', `[{:id "${del}" :title "Поставка" :ontology "${lms}"} {:id "${lms}" :title "LMS" :ontology "ontology"}]`);
+    localStorage.setItem('loretile-graphs', `[{:id "${del}" :title "Поставка" :ontology "${ont}"} {:id "${ont}" :title "ONT" :ontology "ontology"}]`);
     localStorage.setItem('loretile-graph', `"${del}"`);
-  }, DEL, LMS);
+  }, DEL, ONT);
   await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(500);
 
   const say = async (text, script) => {
@@ -83,7 +83,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   check(c9 && c9.node[0] === 'proposals', 'and stays a proposal — not accepted into the graph');
 
   // --- the ontology graph -----------------------------------------------------------
-  await page.goto(app.base + '#/g/' + encodeURIComponent(LMS) + '/', { waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(500);
+  await page.goto(app.base + '#/g/' + encodeURIComponent(ONT) + '/', { waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(500);
   await page.evaluate(() => loretile.chat.new_conversation_BANG_()); await sleep(300);   // the sitting belongs to its graph
   await say('Добавь интерфейс для всего, у чего есть имя', [{ types: [], relations: [],
     interfaces: [{ id: 'Named', label: 'Named', description: 'Имеет имя.', fields: { name: { value: 'text', required: true } } }],
@@ -97,10 +97,42 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
     'an interface card shows what it declares');
   // one at a time: an accept re-renders the pile
   for (let i = 0; i < 3 && await page.$('.type-accept'); i++) { await page.click('.type-accept'); await sleep(1200); }
-  const ol = await app.events(LMS);
+  const ol = await app.events(ONT);
   check(/:node-set "Named" \{[^}]*:kind :interface/.test(ol) && /"fields" \{"name" \{"value" "text", "required" true\}\}/.test(ol),
     'an accepted interface is stored with its field declarations');
   check(/:node-set "semver" \{[^}]*:kind :value-type/.test(ol) && /"base" "text"/.test(ol), 'and a value type with its base and pattern');
+
+  // a whole model proposed; the TYPE card accepted first brings its interface and value type along
+  await page.evaluate(() => loretile.chat.new_conversation_BANG_()); await sleep(300);
+  await say('Сборка помечается хешем релиза', [{
+    types: [{ id: 'Build', label: 'Build', description: 'Сборка.', implements: ['Hashed'], fields: { release_hash: { required: true } } }],
+    interfaces: [{ id: 'Hashed', label: 'Hashed', description: 'Помечено хешем.', fields: { release_hash: { value: 'hex64' } } }],
+    value_types: [{ id: 'hex64', label: 'hex64', description: '64 шестнадцатеричные цифры.', base: 'text', pattern: '^[a-f0-9]{64}$' }],
+    relations: [], note: 'модель сборки' }]);
+  const p2 = (await page.evaluate(() => window.__calls))[0] || '';
+  check(/объявления модели/.test(p2) && /Digested/.test(p2) && /digest: sha256/.test(p2), 'the assistant sees the model as declared (a field is introduced once)');
+  const buildCardText = () => page.evaluate(() => {
+    const c = [...document.querySelectorAll('.card-type')].find((x) => /Build/.test(x.querySelector('b').textContent));
+    return c ? c.textContent : '';
+  });
+  check(/Примет с собой: (Hashed, hex64|hex64, Hashed)/.test(await buildCardText()), 'the type card says what it brings along');
+  await page.evaluate(() => {
+    const c = [...document.querySelectorAll('.card-type')].find((x) => /Build/.test(x.querySelector('b').textContent));
+    c.querySelector('.type-accept').click();
+  });
+  await sleep(1500);
+  const l2 = await app.events(ONT);
+  check(/:node-set "hex64" \{[^}]*:kind :value-type/.test(l2) && /:node-set "Hashed" \{[^}]*:kind :interface/.test(l2)
+        && /:edge-set "Build" :implements "Hashed"/.test(l2) && (await page.$$('.card-type')).length === 0,
+    'accepted first, the type brings its interface and value type in one change — written in any order');
+
+  // a proposal for a type that exists: its declared fields stay, new ones are added
+  await page.evaluate(() => loretile.chat.new_conversation_BANG_()); await sleep(300);
+  await say('У кандидата бывают заметки', [{ types: [{ id: 'Candidate', label: 'Candidate', description: 'Сборка.', fields: { notes: { value: 'text' } } }], relations: [], note: '' }]);
+  check(/Объявленные поля сохранятся/.test(await page.$eval('.card-type', (e) => e.textContent)), 'the card says declared fields stay');
+  await page.click('.type-accept'); await sleep(1500);
+  const candData = (await app.op('node', { graph: ONT, id: 'Candidate' }).then((r) => r.json())).node[1];
+  check(/manifest_ref/.test(candData) && /environment/.test(candData) && /notes/.test(candData), 'accepted, Candidate keeps its fields and gains notes');
 
   await browser.close();
   await app.stop();

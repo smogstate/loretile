@@ -153,9 +153,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
     // typed ontologies (wiki/Typed-Ontology.md): an ontology graph with value types,
     // interfaces and types; a data graph bound to it; every write checked
-    const LMS = 'urn:test:lms', DEL = 'urn:test:delivery';
+    const ONT = 'urn:test:releases', DEL = 'urn:test:delivery';
     const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
-    r = await send({ id: 'o-lms', create: { title: 'LMS', ontology: 'ontology' },
+    r = await send({ id: 'o-releases', create: { title: 'Releases', ontology: 'ontology' },
       nodes: [
         { id: 'sha256', type: 'value-type', title: 'SHA-256', properties: { base: 'text', pattern: '^[a-f0-9]{64}$' } },
         { id: 'Digested', type: 'interface', title: 'Digested', properties: { fields: { digest: { value: 'sha256' } } } },
@@ -165,13 +165,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
                                                                                         manifest_ref: { value: 'text', min: 1, required: true } } } },
         { id: 'Release', title: 'Release' }],
       edges: [{ from: 'Versioned', relation: 'extends', to: 'Digested' }, { from: 'Candidate', relation: 'implements', to: 'Versioned' },
-              { from: 'Candidate', relation: 'implements', to: 'Scoped' }, { from: 'Candidate', relation: 'released-as', to: 'Release', label: 'released as' }] }, { gid: LMS });
+              { from: 'Candidate', relation: 'implements', to: 'Scoped' }, { from: 'Candidate', relation: 'released-as', to: 'Release', label: 'released as' }] }, { gid: ONT });
     check(r.status === 200, 'an ontology graph with value types, interfaces and types, built over the API (' + JSON.stringify(r.body) + ')');
-    r = await send({ id: 'o-bad', nodes: [{ id: 'Build', title: 'Build', properties: { fields: { digest: { value: 'text' } } } }] }, { gid: LMS });
-    check(r.status === 422 && r.body.error === 'bad-model' && JSON.stringify(r.body.detail).includes('two-owners'), 'a second owner of a field is refused in the ontology graph: ' + JSON.stringify(r.body).slice(0, 160));
+    r = await send({ id: 'o-bad-pattern', nodes: [{ id: 'Build', title: 'Build', properties: { fields: { tag: { value: 'text', pattern: '^(a+)+$' } } } }] }, { gid: ONT });
+    check(r.status === 422 && r.body.error === 'bad-model', 'what can never become right (an unsafe pattern) is refused in the ontology graph');
     const cand = (id, props) => ({ id, type: 'Candidate', title: id, properties: props });
+    const second = async (step) => send({ id: 'o-second-' + step, nodes: [{ id: 'Build', title: 'Build', properties: { fields: { digest: { value: 'text' } } } }] }, { gid: ONT });
     const full = { digest, version: 7, environment: 'DEV13', manifest_ref: 'manifests/7.json' };
-    r = await send({ id: 'd0', create: { title: 'Поставка', ontology: LMS }, nodes: [cand('c7', full)] }, { gid: DEL });
+    r = await send({ id: 'd0', create: { title: 'Поставка', ontology: ONT }, nodes: [cand('c7', full)] }, { gid: DEL });
     check(r.status === 200 && r.body.stored, 'a data graph bound to it takes a complete Candidate');
     r = await send({ id: 'd1', nodes: [cand('c8', { ...full, environment: undefined, digets: 'x' }), cand('c9', { ...full, digest: 'abc', version: 0 })] }, { gid: DEL });
     const misfits = JSON.stringify(r.body.detail || []);
@@ -179,12 +180,18 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
           && /missing required key/.test(misfits) && /disallowed key/.test(misfits) && /digest/.test(misfits),
       'misfits are refused, every node named with every reason: ' + misfits.slice(0, 200));
     check(!/"c8"|"c9"/.test(await app.events(DEL)), 'and nothing of them is stored');
+    // draft and whole: a second owner of digest is kept while the ontology is written, but no graph moves to it
+    r = await second(1);
+    check(r.status === 200 && r.body.stored, 'a second owner of a field is kept in the ontology graph (it may still be fixed)');
+    r = await send({ id: 'd-latest-0', set: { ontology: 'latest' } }, { gid: DEL });
+    check(r.status === 400 && /not a whole ontology/.test(r.body.error), 'but a data graph cannot move to that model: ' + JSON.stringify(r.body).slice(0, 120));
+    await send({ id: 'o-second-gone', remove: { nodes: ['Build'] } }, { gid: ONT });
     // the ontology grows: an optional field passes the update; a required one the data lacks is refused
     const candFields = { digest: { required: true }, environment: { required: true }, manifest_ref: { value: 'text', min: 1, required: true } };
-    await send({ id: 'o-notes', nodes: [{ id: 'Candidate', properties: { fields: { ...candFields, notes: { value: 'text' } } } }] }, { gid: LMS });
+    await send({ id: 'o-notes', nodes: [{ id: 'Candidate', properties: { fields: { ...candFields, notes: { value: 'text' } } } }] }, { gid: ONT });
     r = await send({ id: 'd-latest-1', set: { ontology: 'latest' } }, { gid: DEL });
     check(r.status === 200 && r.body.stored, 'set.ontology "latest": an optional field added — the data still fits');
-    await send({ id: 'o-acct', nodes: [{ id: 'Candidate', properties: { fields: { ...candFields, notes: { value: 'text' }, account: { required: true } } } }] }, { gid: LMS });
+    await send({ id: 'o-acct', nodes: [{ id: 'Candidate', properties: { fields: { ...candFields, notes: { value: 'text' }, account: { required: true } } } }] }, { gid: ONT });
     r = await send({ id: 'd-latest-2', set: { ontology: 'latest' } }, { gid: DEL });
     check(r.status === 422 && r.body.error === 'property-misfit' && JSON.stringify(r.body.detail).includes('c7'),
       'a field newly required that a node lacks: the update is refused, naming the node');

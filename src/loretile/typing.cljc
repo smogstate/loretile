@@ -358,6 +358,24 @@
                        {:error :bad-identity :detail [(name t) idf]}))]
             (when (seq eff) (vec eff))))))))
 
+;; --- draft and whole (Denis 2026-12-01: «the draft/whole split») -------------------
+;; An ontology is WRITTEN in its graph one change at a time: an interface comes
+;; after the type that narrows its field, a value type after the field naming
+;; it. So the ontology graph refuses only what can never become right as
+;; written; the rest is reported (check-model) and enforced where a data graph
+;; takes a copy — a whole model.
+
+(def draft-kinds
+  "Model problems the ontology graph refuses at once: malformed as written."
+  #{:bad-declaration :unknown-declaration-key :bad-pattern :value-type-cycle
+    :extends-cycle :implements-no-interface :extends-no-interface})
+
+(defn draft-problems
+  "The problems of profile `p` an ontology graph refuses while it is written
+   (`draft-kinds`), or nil. `problems` — all of them — guards a copy."
+  [p]
+  (not-empty (filterv (comp draft-kinds :error) (problems p))))
+
 ;; --- compiling a type's schema --------------------------------------------------------
 
 (def ^:private iso-date-time

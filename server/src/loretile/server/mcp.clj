@@ -90,7 +90,7 @@
              [(str "No graph " graph " on this server (list-graphs).") true]
              (answer graph (patch/apply! (-> args (dissoc :create) (assoc :id (str (random-uuid)))) "mcp"))))}
    {:name "create-graph"
-    :description "Create a graph: its URN (urn:<namespace>:<name>[:<name>…], e.g. urn:lms:architecture:prod — not taken), a title, and its ontology: \"learning\" (the default: topics, prerequisites, material), \"ontology\" (the graph describes types and relations for other graphs), or the URN of an ontology graph on this server (the new graph takes a copy of its types and relations)."
+    :description "Create a graph: its URN (urn:<namespace>:<name>[:<name>…], e.g. urn:acme:architecture:prod — not taken), a title, and its ontology: \"learning\" (the default: topics, prerequisites, material), \"ontology\" (the graph describes types and relations for other graphs), or the URN of an ontology graph on this server (the new graph takes a copy of its types and relations)."
     :inputSchema {:type "object" :properties {:graph {:type "string" :description "the new graph's URN"}
                                               :title {:type "string"}
                                               :ontology {:type "string" :description "\"learning\", \"ontology\" or an ontology graph's URN"}
@@ -99,7 +99,7 @@
                   :required ["graph" "title"]}
     :run (fn [{:keys [graph title ontology search embed]}]
            (cond
-             (not (schema/graph-id? graph)) ["A graph id is a URN: urn:<namespace>:<name>[:<name>…], e.g. urn:lms:architecture:prod." true]
+             (not (schema/graph-id? graph)) ["A graph id is a URN: urn:<namespace>:<name>[:<name>…], e.g. urn:acme:architecture:prod." true]
              (graphs/deleted? graph) [(str graph " belonged to a deleted graph: it is never used again.") true]
              (graphs/exists? graph) [(str graph " is taken.") true]
              :else (answer graph (patch/apply! {:graph graph :id (str (random-uuid))

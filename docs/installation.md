@@ -148,7 +148,7 @@ leave `:embed-url` unset and the local model makes the vectors.
   is kept: the server answers `410 Gone` for it, so an edit still on its way
   or another browser cannot bring it back.
 - **Graph ids are URNs:** `urn:<namespace>:<name>[:<name>…]`, for example
-  `urn:lms:architecture:prod` — the namespace lower-case letters, digits and
+  `urn:acme:architecture:prod` — the namespace lower-case letters, digits and
   hyphens (2–32), each name letters, digits and `. _ ~ -` (no `/`). Whoever
   makes a graph names it in the «new graph» form; the server refuses an id
   that is taken (`409`) or not a URN (`400`).
@@ -177,7 +177,7 @@ posting is off. The front matter names the graph by its URN:
 
 ```
 ---
-graph: urn:lms:architecture:prod
+graph: urn:acme:architecture:prod
 title: Returns are accepted for 30 days
 ---
 ```
@@ -195,7 +195,7 @@ from a queue is a whole request.
 
     curl -X POST https://your-host/api/patch \
       -H 'Authorization: Bearer <token>' -H 'content-type: application/json' -d '{
-        "graph": "urn:lms:architecture:prod",
+        "graph": "urn:acme:architecture:prod",
         "id": "sync-2026-11-30-0042",
         "mode":   "merge",
         "nodes":  [{"id": "join", "type": "procedure", "title": "JOIN", "definition": "…",
@@ -338,7 +338,7 @@ graph already holds are skipped, so a chunk can be sent again:
 
     curl -X POST https://your-host/api/graph/append \
       -H 'content-type: application/edn' \
-      --data-binary '{:graph "urn:lms:architecture:prod" :after 0 :create true :events [ … ]}'
+      --data-binary '{:graph "urn:acme:architecture:prod" :after 0 :create true :events [ … ]}'
 
 `:create true` on the first chunk refuses a URN already taken (`409`).
 

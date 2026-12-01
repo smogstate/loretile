@@ -6,7 +6,7 @@
             [malli.core :as m]
             [malli.error :as me]))
 
-;; GRAPH IDS ARE URNs (Denis 2026-11-30: «urn:lms:architecture:prod»):
+;; GRAPH IDS ARE URNs (Denis 2026-11-30):
 ;; urn:<namespace>:<part>[:<part>…] — the namespace as RFC 8141's NID (2–32
 ;; lower-case letters, digits, hyphens), each part letters, digits and . _ ~ -
 ;; (no «/»: an id sits in a URL path). Browser and server check the same rule.

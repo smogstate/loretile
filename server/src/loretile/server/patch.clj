@@ -5,7 +5,7 @@
    write path — judged by the graph's rules like an author's edit: stored
    whole or refused whole.
 
-     {\"graph\": \"urn:lms:architecture:prod\",  the graph — in the body, never the URL: a
+     {\"graph\": \"urn:acme:architecture:prod\",  the graph — in the body, never the URL: a
                                                queue message is a whole request
       \"id\": \"…\",                              the request id = the event id: a resend is skipped
       \"mode\": \"merge\",                        merge (default) · replace · snapshot

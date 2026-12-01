@@ -782,8 +782,9 @@
             (let [v (vocabulary (materialize after))]
               (if-let [why (profile/draft-problems v)]
                 {:error :bad-profile :detail why}
-                ;; the model check (loretile.typing): types, interfaces, value types
-                (when-let [why (typing/problems v)]
+                ;; the model check (loretile.typing) while the model is WRITTEN: only
+                ;; what can never become right is refused; the rest waits for the copy
+                (when-let [why (typing/draft-problems v)]
                   {:error :bad-model :detail (vec (take 20 why))})))
             ;; a migration (2026-11-20): the new copy and the retyped data,
             ;; judged together — whole, nothing left without meaning, every
