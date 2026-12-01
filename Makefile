@@ -86,7 +86,7 @@ server:
 
 # The same as one image: the app with its server, run with a config
 docker:
-	docker build -t loretile:$(VERSION) .
+	docker build --build-arg VERSION=$(VERSION) -t loretile:$(VERSION) .
 
 # The app as the server serves it (the Docker image's public/): the release
 # main.js, pdf.js, both exercise runners and their engines, the demo logs the
