@@ -165,7 +165,7 @@
           (let [evs (mapcat second (:batches g))]
             {:kg (head-kg gid n evs) :last-id (:ev/id (last evs)) :events n}))))))
 
-(defn changes-since [gid n] (read-graph gid (fn [db _] (proj/changes-since db gid n))))
+(defn delta-since "What changed in graph `gid` after event `n` (`proj/delta-since`)." [gid n] (read-graph gid (fn [db _] (proj/delta-since db gid n))))
 
 (defonce ^:private query-vecs (atom {}))   ; [model text] → vector — a query asked again costs nothing
 
@@ -326,8 +326,9 @@
    request hash (:ev/request) is another's (409 :id-reused); `base` given and
    the graph past it → 409 :graph-moved with :head; else the ops are built
    on the graph as it stands — `build` gets {:node :edge} (the projection's
-   rows) and :kg (the folded graph, a delay: only a snapshot needs it) — and
-   appended (`create?`: the graph is new). No op: {:empty true}. The
+   rows), :profile, :keyed (a type's identity → node ids) and :kg (the folded
+   graph, a delay: only a snapshot needs it) — and appended (`create?`: the
+   graph is new). No op: {:empty true}; `build` answering {:error …}: 400. The
    duplicate check comes before `base`: a resend's first copy moved the graph."
   [gid e base create? build]
   (let [st (event-store)]
@@ -342,13 +343,17 @@
             {:status 409 :error :id-reused})
           (and base (not= base n)) {:status 409 :error :graph-moved :head n}
           :else
-          (let [rdr (when (pos? n) (proj/reader (projected gid g) gid))
+          (let [db (when (pos? n) (projected gid g))
+                rdr (when db (proj/reader db gid))
                 ops (build {:node (fn [id] (when rdr (second (fold/node rdr id))))
                             :edge (fn [from type to] (when rdr (fold/edge rdr from type to)))
+                            :profile (when rdr (:profile (fold/heads rdr)))
+                            :keyed (fn [kind field value] (when db (proj/keyed db gid kind field value)))
                             :kg (delay (if (pos? n) (head-kg gid n (mapcat second (:batches g))) fold/empty-kg))})]
-            (if (empty? ops)
-              {:empty true :head n :seq (:seq g)}
-              (append! gid [(assoc e :ops ops)] (:seq g) nil create?))))))))
+            (cond
+              (:error ops) {:status 400 :error (:error ops)}
+              (empty? ops) {:empty true :head n :seq (:seq g)}
+              :else (append! gid [(assoc e :ops ops)] (:seq g) nil create?))))))))
 
 (defn events-after-json
   "`events-after` as JSON: the events tagged like the browser's IndexedDB

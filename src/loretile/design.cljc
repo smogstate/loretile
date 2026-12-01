@@ -79,7 +79,8 @@
    :unknown-declaration-key [:dry "a declaration has value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description"]
    :bad-declaration   [:dry "a declaration's value has the wrong type"]
    :bad-pattern       [:dry "a pattern stays simple: no groups, at most 3 variable quantifiers, at most 2 unbounded"]
-   :bad-identity      [:kinds "a type's identity is one of its fields, required and not null"]})
+   :bad-identity      [:kinds "a type's identity is one of its fields, required and not null"]
+   :bad-link-rule     [:relations "a link rule gives min and/or max, whole numbers, min not above max, on an edge from a type (or interface) to a type (or interface)"]})
 
 (defn advice
   "One model problem ({:error kind :detail […]}) as a line for a reader: what

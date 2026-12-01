@@ -66,11 +66,11 @@
   "The patch (loretile.server.patch) as MCP arguments."
   {:mode {:type "string" :enum ["merge" "replace" "snapshot"]
           :description "merge (default): the fields and properties sent replace those, null removes one, the rest stay; replace: each node and edge sent becomes exactly what you send; snapshot: replace, and every node and edge you do not send is removed"}
-   :nodes {:type "array" :description "nodes to add or update: {\"id\", \"type\" (a node type from describe-ontology), \"title\", \"definition\", \"properties\": {free properties}}"
+   :nodes {:type "array" :description "nodes to add or update: {\"id\", \"type\" (a node type from describe-ontology), \"title\", \"definition\", \"properties\": {free properties}} — or, for a type with an identity (\"identified by\" in describe-ontology), no id: the node is found by that field in its properties, or created"
            :items {:type "object" :properties {:id {:type "string"} :type {:type "string"} :title {:type "string"} :definition {:type "string"}
-                                               :properties {:type "object"}} :required ["id"]}}
-   :edges {:type "array" :description "edges to add: {\"from\", \"relation\" (a relation id from describe-ontology), \"to\", \"properties\": {…}}"
-           :items {:type "object" :properties {:from {:type "string"} :relation {:type "string"} :to {:type "string"} :properties {:type "object"}}
+                                               :properties {:type "object"}}}}
+   :edges {:type "array" :description "edges to add: {\"from\", \"relation\" (a relation id from describe-ontology), \"to\", \"properties\": {…}} — an end is a node id, or {\"type\", \"key\"} naming a node by its type's identity"
+           :items {:type "object" :properties {:from {} :relation {:type "string"} :to {} :properties {:type "object"}}
                    :required ["from" "relation" "to"]}}
    :remove {:type "object" :description "{\"nodes\": [ids], \"edges\": [{\"from\", \"relation\", \"to\"}]}"}
    :propose {:type "boolean" :description "as proposals for an author to review in the app, not straight into the graph"}

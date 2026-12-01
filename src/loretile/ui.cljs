@@ -1907,8 +1907,22 @@
   [:div.edge-props
    [:p.muted.edge-props-head (str (get-in kg [:concepts from :title] from) " — " (edge-label kg type) " → "
                                   (get-in kg [:concepts to :title] to))]
-   [kv-editor (str from type to) (fold/edge-props e)
-    #(store/append! {:ev/type :change :ops [[:edge-set from type to {:properties %}]]})]])
+   (let [put! #(store/append! {:ev/type :change :ops [[:edge-set from type to {:properties %}]]})
+         p (fold/defined kg)
+         props (into {} (fold/edge-props e))]
+     (cond
+       ;; an ontology graph's edge: its link rule — how many edges of the relation
+       ;; a node of the from type has to nodes of the to type — then the rest
+       (:ontology-graph? kg)
+       [:<>
+        [fields/form [{:name "min" :base "integer" :value "integer" :min 0 :description (t :ui/link-min)}
+                      {:name "max" :base "integer" :value "integer" :min 0 :description (t :ui/link-max)}]
+         props (fn [n v] (put! {n v})) nil]
+        [kv-editor (str from type to) (sort-by key (dissoc props "min" "max")) put!]]
+       ;; a relation that declares fields (typed ontologies): its form
+       (typing/relation-checked? p type)
+       [fields/form (:fields (typing/describe-relation p type)) props (fn [n v] (put! {n v})) (typing/edge-problem p e)]
+       :else [kv-editor (str from type to) (sort-by key props) put!]))])
 
 (defn- relation-props
   "In an ontology graph, the relations touching this type, edited in place:
@@ -1983,6 +1997,11 @@
          ;; the competency questions this node leaves unanswered (wiki/Profiles.md)
          (when-let [qs (seq (get (fold/cq-gaps kg) id))]
            [:p.node-gaps (t :ui/node-gaps) ": " (str/join " · " (map :question qs))])
+         ;; the link rules with a min it falls short of (typed ontologies)
+         (when-let [gs (seq (get (fold/link-gaps kg) id))]
+           [:p.node-gaps.link-gaps (t :ui/link-gaps) ": "
+            (str/join " · " (for [{:keys [relation to min have]} gs]
+                              (str (edge-label kg relation) " → " (profile/kind-label (fold/profile kg) to) " (" have "/" min ")")))])
          ;; who added and changed it — once anyone in this graph has a name
          ;; (an anonymous device id alone is noise, not an answer)
          (when (and (:added-by c) (seq (:authors kg)))
@@ -2552,6 +2571,13 @@
                              {"{n}" (count detail)
                               "{detail}" (str id (when kind (str " (" kind ")")) ": "
                                               (str/join "; " (for [[f ms] why] (str f " — " (str/join ", " (if (sequential? ms) ms [ms]))))))}))
+       :edge-misfit (let [[from rel to why] (first detail)]
+                      (t :ui/error-edge-misfit
+                         {"{n}" (count detail)
+                          "{detail}" (str from " —" rel "→ " to ": "
+                                          (str/join "; " (for [[f ms] why] (str f " — " (str/join ", " (if (sequential? ms) ms [ms]))))))}))
+       :too-many-links (let [[from rel to mx] detail]
+                         (t :ui/error-too-many-links {"{node}" from "{relation}" rel "{type}" to "{max}" mx}))
        :bad-model (let [{e :error d :detail} (first detail)]
                     (t :ui/error-bad-model {"{n}" (count detail)
                                             "{detail}" (str (some-> e name) ": " (str/join " · " (map str d)))}))

@@ -38,6 +38,7 @@
    POST /api/patch (main.clj) and MCP's `change` (mcp.clj)."
   (:require [clojure.string :as str]
             [loretile.fold :as fold]
+            [loretile.graph-store :as gs]
             [loretile.schema :as schema]
             [loretile.server.graphs :as graphs]
             [loretile.typing :as typing])
@@ -89,7 +90,9 @@
   [m]
   (let [a (into {} (for [[k p] settings :when (contains? m k)] [p (get m k)]))]
     (when (seq a) [:graph-set a])))
-(defn- edge? [e] (and (map? e) (id? (:from e)) (id? (:relation e)) (id? (:to e))))
+(defn- keyed? [x] (and (map? x) (id? (:type x)) (some? (:key x)) (= #{:type :key} (set (keys x)))))
+(defn- end? [x] (or (id? x) (keyed? x)))
+(defn- edge? [e] (and (map? e) (end? (:from e)) (id? (:relation e)) (end? (:to e))))
 
 (defn- field-problem
   "Why item `m` (a node or an edge) carries a field it may not, or nil:
@@ -107,12 +110,13 @@
   [{:keys [nodes edges mode] rm :remove :as p}]
   (cond
     (and mode (not (modes mode))) "\"mode\" is merge, replace or snapshot"
-    (not (every? #(and (map? %) (id? (:id %))) nodes)) "every node needs an \"id\""
-    (not (every? edge? edges)) "every edge needs \"from\", \"relation\" and \"to\""
+    (not (every? #(and (map? %) (or (id? (:id %)) (and (nil? (:id %)) (id? (:type %)) (map? (:properties %))))) nodes))
+    "every node needs an \"id\" — or its \"type\" and, in \"properties\", the field that identifies a node of it"
+    (not (every? edge? edges)) "every edge needs \"from\", \"relation\" and \"to\" — an end is a node id, or {\"type\": …, \"key\": …} naming it by its type's identity"
     :else
     (or (settings-problem (:set p) "set")
         (settings-problem (:create p) "create")
-        (some #(field-problem % node-fields #{:id} (str "node " (:id %))) nodes)
+        (some #(field-problem % node-fields #{:id} (str "node " (or (:id %) (:type %)))) nodes)
         (some #(field-problem % edge-fields #{:from :relation :to} "an edge") edges)
         (cond
           (not (every? id? (:nodes rm))) "remove.nodes holds node ids"
@@ -142,10 +146,47 @@
                   (:properties props))]
     (cond-> own (seq ps) (assoc :properties ps))))
 
-(defn ->ops
-  "Patch `p`'s ops on the graph as it stands — `ctx` {:node (fn [id] node)
-   :edge (fn [from rel to] edge) :kg (delay folded-graph)}: edge removals,
-   nodes, edges, then the material and topics a snapshot drops, node removals."
+(defn- key-id
+  "The node of type `kind` whose identity field holds `value`: its id — found
+   through `keyed` — or, when there is none, the id it is given: «Type:value»,
+   the same for every patch naming it, so a resend or a second patch finds
+   it. {:error …} when the type has no identity, or two nodes share the key."
+  [prof keyed kind value]
+  (let [t (some #(when (= kind (:id %)) %) (:node-types prof))
+        f (:identity t)]
+    (cond
+      (nil? t) {:error (str "no type " (name kind) " in the graph's ontology")}
+      (not (string? f)) {:error (str "type " (name kind) " declares no identity: name its nodes by \"id\"")}
+      (nil? value) {:error (str "a " (name kind) " named by its key needs \"" f "\" in its properties")}
+      :else (let [ids (keyed kind f value)]
+              (cond (< 1 (count ids)) {:error (str "nodes " (str/join ", " (take 5 ids)) " all have " f " = " (pr-str value) ": name the one meant by its id")}
+                    (seq ids) (first ids)
+                    :else (str (name kind) ":" (if (string? value) value (pr-str value))))))))
+
+(defn- resolved
+  "The patch with every node and edge end named by its type's identity given
+   its id (`key-id`), or {:error …}."
+  [{:keys [nodes edges] rm :remove :as p} prof keyed]
+  (if-not (or (some #(nil? (:id %)) nodes) (some #(or (map? (:from %)) (map? (:to %))) (concat edges (:edges rm))))
+    p
+    (let [ident (fn [kind] (:identity (some #(when (= kind (:id %)) %) (:node-types prof))))
+          ;; a node this patch names by its id is found by its key here too: it is not stored yet
+          local (into {} (for [n nodes :when (:id n) :let [kind (some-> (:type n) keyword) f (ident kind)]
+                               :when (and f (some? (get-in n [:properties (keyword f)])))]
+                           [[kind (get (typing/json-props (:properties n)) f)] (:id n)]))
+          keyed (fn [kind f value] (if-let [id (local [kind value])] [id] (keyed kind f value)))
+          node-id (fn [n] (if (:id n) (:id n)
+                            (let [kind (keyword (:type n))]
+                              (key-id prof keyed kind (get (typing/json-props (:properties n)) (ident kind))))))
+          end (fn [x] (if (map? x) (key-id prof keyed (keyword (:type x)) (:key x)) x))
+          edge (fn [e] (let [f (end (:from e)) t (end (:to e))] (assoc e :from f :to t)))
+          ns (mapv #(assoc % :id (node-id %)) nodes)
+          es (mapv edge edges)
+          rs (mapv edge (:edges rm))
+          bad (some #(when (map? %) %) (concat (map :id ns) (mapcat (juxt :from :to) (concat es rs))))]
+      (or bad (cond-> (assoc p :nodes ns :edges es) rm (assoc-in [:remove :edges] rs))))))
+
+(defn- ->ops*
   [{:keys [nodes edges propose mode] rm :remove set-graph :set} {:keys [node edge kg]}]
   (let [status (if propose {:status :proposed :provenance :inferred-from-data} {:status :accepted})
         whole? (#{"replace" "snapshot"} mode)
@@ -180,6 +221,17 @@
           edge-ops
           drop-nodes
           (for [id (:nodes rm)] [:node-remove id])))))
+
+(defn ->ops
+  "Patch `p`'s ops on the graph as it stands — `ctx` {:node (fn [id] node)
+   :edge (fn [from rel to] edge) :profile :keyed (fn [kind field value] ids)
+   :kg (delay folded-graph)}: edge removals, nodes, edges, then the material
+   and topics a snapshot drops, node removals. Nodes and edge ends named by
+   their type's identity are found (or given their id) first; {:error …}
+   when one cannot be."
+  [p {:keys [profile keyed] :as ctx}]
+  (let [p (resolved p profile (or keyed (constantly nil)))]
+    (if (:error p) p (->ops* p ctx))))
 
 (defn creation
   "The ops that start a graph titled `title` on `ontology` — \"learning\"
@@ -256,7 +308,11 @@
             r (if (and (not exists?) (nil? made) (not (graphs/deleted? gid)))
                 {:status 404 :error (str "no graph " gid " — send \"create\" to start it")}
                 (graphs/patch! gid e (:base p) (not exists?)
-                               (fn [ctx] (vec (concat (when-not exists? made) (when latest [latest]) (->ops p ctx))))))]
+                               (fn [ctx]
+                                 ;; the profile the patch's nodes meet: a new graph's copy, a moved one's latest
+                                 (let [copy (some (fn [[op a]] (when (= :graph-set op) (:ontology-copy a))) (concat (when-not exists? made) (when latest [latest])))
+                                       ops (->ops p (cond-> ctx copy (assoc :profile copy)))]
+                                   (if (:error ops) ops (vec (concat (when-not exists? made) (when latest [latest]) ops)))))))]
         (cond
           (:duplicate r) [200 {:stored false :head (:head r) :seq (:seq r)}]
           (:error r) [(or (:status r) 422) (cond-> {:error (let [x (:error r)] (if (map? x) (:error x) x))}
@@ -265,3 +321,39 @@
                                              (:head r) (assoc :head (:head r)))]
           (:empty r) [200 {:stored false :head (:head r) :seq (:seq r) :unchanged true}]
           :else [200 {:stored true :head (:head r) :seq (:seq r)}])))))
+
+;; --- the feed: what changed, in the patch's own shape ---------------------------------
+
+(defn- ->json-item
+  "A node or edge as a patch names it: its own fields under their patch
+   names (`own`), values that are names as text, its free properties."
+  [x own]
+  (cond-> (into {} (for [[pk k] own :let [v (get x k)] :when (some? v)] [pk (if (keyword? v) (name v) v)]))
+    (seq (:properties x)) (assoc :properties (:properties x))))
+
+(defn feed
+  "What changed in graph `gid` after event `since` (0: everything), in the
+   shape a patch sends — so another system reads what it would write:
+   {:graph :since :head :lastId :nodes [{:id :type :title … :properties}]
+    :edges [{:from :relation :to … :properties}]
+    :removed {:nodes [id] :edges [{:from :relation :to}]}}. Topics and their
+   proposals, and the links between them; material, sources and the rest are
+   the app's. Read it again from `head` for what comes next."
+  [gid since]
+  ;; ponytail: everything since `since` in one answer (gzip carries it); pages when a feed outgrows a request
+  (let [{:keys [head last-id nodes removed edges removed-edges]} (graphs/delta-since gid since)
+        ns (for [[id class data] nodes :when (#{"concepts" "proposals"} class)]
+             (assoc (->json-item (second (gs/row->node class data)) node-fields) :id id))
+        es (for [[status data] edges :when (#{"accepted" "proposed"} status)
+                 :let [e (gs/row->edge data)] :when (not= :grounded-in (:type e))]
+             (merge {:from (:from e) :relation (name (:type e)) :to (:to e)} (->json-item e edge-fields)))
+        current (set (map (juxt :from :relation :to) es))]
+    {:graph gid :since since :head head :lastId last-id
+     :nodes (vec ns) :edges (vec es)
+     :removed {:nodes (vec removed)
+               :edges (vec (distinct (for [[f t to status] removed-edges
+                                           :let [rel (str/replace-first (str t) #"^:" "")]
+                                           :when (and (#{"accepted" "proposed"} status) (not= "grounded-in" rel)
+                                                      (not (current [f rel to])))]
+                                       {:from f :relation rel :to to})))}}))
+

@@ -9,6 +9,10 @@
 //   … page.goto(app.base) …
 //   await app.stop();
 const { spawn, execFileSync } = require('child_process');
+
+const running = new Set();
+process.once('exit', () => { for (const p of running) try { p.kill('SIGKILL'); } catch (_) {} });
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => process.exit(130));
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -67,6 +71,9 @@ async function startApp(opts = {}) {
            ...(opts.env || {}) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  // a check that crashes or is interrupted never reaches app.stop(): its server
+  // went on running, a port and half a GB each — stopped when the check exits
+  running.add(proc); proc.once('exit', () => running.delete(proc));
   proc.stdout.on('data', (d) => { log += d; });
   proc.stderr.on('data', (d) => { log += d; });
   const base = `http://localhost:${port}/`;

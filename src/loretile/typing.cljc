@@ -18,7 +18,12 @@
 
    The profile (a data graph's copy) carries :value-types [{:id :decl}],
    :interfaces [{:id :fields :extends}] and on each node type :fields,
-   :implements, :identity."
+   :implements, :identity. A RELATION may declare :fields too — its edges'
+   properties, checked like a node's (no inheritance: declared once, on the
+   relation) — and :rules [{:from :to :min :max}]: how many edges of it a node
+   of type `from` has to nodes of type `to` (either may be an interface).
+   Max is refused at the write (loretile.fold); min is a gap the fold
+   computes — a node is written before its edges."
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [malli.core :as m]
@@ -77,13 +82,15 @@
 (defn- ctx [p]
   {:vts (into {} (for [v (:value-types p)] [(name (:id v)) (:decl v)]))
    :ifaces (into {} (for [i (:interfaces p)] [(:id i) i]))
-   :types (into {} (for [t (:node-types p)] [(:id t) t]))})
+   :types (into {} (for [t (:node-types p)] [(:id t) t]))
+   :rels (into {} (for [r (:relations p)] [(:id r) r]))})
 
 (defn typed?
-  "Does profile `p` declare anything a node is checked against?"
+  "Does profile `p` declare anything a node or an edge is checked against?"
   [p]
   (boolean (or (seq (:interfaces p)) (seq (:value-types p))
-               (some #(or (seq (:fields %)) (seq (:implements %))) (:node-types p)))))
+               (some #(or (seq (:fields %)) (seq (:implements %))) (:node-types p))
+               (some #(or (seq (:fields %)) (seq (:rules %))) (:relations p)))))
 
 (defn- interfaces-of
   "Every interface a holder reaches (a type's `implements`, an interface's
@@ -309,6 +316,25 @@
    (mapcat (fn [k] (when-let [x (get d k)] (when (map? x) (decl-problems c x (str where "." (name k)))))) [:items :values])
    (when (map? (:fields d)) (mapcat (fn [[n x]] (if (map? x) (decl-problems c x (str where "." n)) [{:error :bad-declaration :detail [(str where "." n) "a declaration is an object"]}])) (:fields d)))))
 
+(defn- relation-fields
+  "Relation `rid`'s fields: {name {:decl expanded :origin [rid]}} — declared
+   there, nothing inherited."
+  [c rid]
+  (into {} (for [[n d] (:fields (get (:rels c) rid)) :when (map? d)]
+             [n {:decl (merge {:required false :nullable false} (expand c d)) :origin [rid]}])))
+
+(defn- count? [x] (and (integer? x) (>= x 0)))
+
+(defn- rule-problem
+  "Why a link rule {:from :to :min :max} cannot hold, or nil."
+  [{:keys [min max] :as r}]
+  (cond
+    (not (and (:from r) (:to r))) "a rule joins a from type and a to type"
+    (and (nil? min) (nil? max)) "a rule gives min, max or both"
+    (and (some? min) (not (count? min))) "min is a whole number, 0 or more"
+    (and (some? max) (not (count? max))) "max is a whole number, 0 or more"
+    (and min max (> min max)) "min above max"))
+
 (defn problems
   "The model check: every problem of profile `p`'s declarations, each
    {:error kind :detail [holder field …]}, or nil when it calculates."
@@ -329,7 +355,15 @@
                      pr (if (map? d)
                           (decl-problems c d (str (name hid) "." n))
                           [{:error :bad-declaration :detail [(str (name hid) "." n) "a declaration is an object"]}])]
-                 pr))]
+                 pr)
+               (for [[rid r] (:rels c) [n d] (:fields r)
+                     pr (if (map? d)
+                          (decl-problems c d (str (name rid) "." n))
+                          [{:error :bad-declaration :detail [(str (name rid) "." n) "a declaration is an object"]}])]
+                 pr)
+               (for [[rid r] (:rels c) {:keys [from to] :as rule} (:rules r)
+                     :let [why (rule-problem rule)] :when why]
+                 {:error :bad-link-rule :detail [(name rid) (some-> from name) (some-> to name) why]}))]
     (if (seq shape)
       (vec shape)
       (let [memo (atom {})
@@ -345,11 +379,15 @@
                    (for [hid all-ids [n d] (:fields (holder c hid))
                          :let [up (get (inherited hid) n)] :when up
                          :let [why (loosening (expand c d) (:decl up))] :when why]
-                     {:error why :detail [(name hid) n]}))]
+                     {:error why :detail [(name hid) n]})
+                   ;; a relation's field is declared there, once: it names its value
+                   (for [[rid r] (:rels c) [n d] (:fields r) :when (not (:value d))]
+                     {:error :narrows-nothing :detail [(name rid) n]}))]
         (if (seq model)
           (vec model)
           (let [eff (concat
-                     (for [hid all-ids [n {:keys [decl]}] (fields-of c hid memo)
+                     (for [hid (concat all-ids (keys (:rels c)))
+                           [n {:keys [decl]}] (if (contains? (:rels c) hid) (relation-fields c hid) (fields-of c hid memo))
                            :let [why (or (some-> (first-error decl) :error) (contradiction decl))] :when why]
                        {:error why :detail [(name hid) n]})
                      (for [[t h] types :let [idf (:identity h)] :when idf
@@ -368,7 +406,7 @@
 (def draft-kinds
   "Model problems the ontology graph refuses at once: malformed as written."
   #{:bad-declaration :unknown-declaration-key :bad-pattern :value-type-cycle
-    :extends-cycle :implements-no-interface :extends-no-interface})
+    :extends-cycle :implements-no-interface :extends-no-interface :bad-link-rule})
 
 (defn draft-problems
   "The problems of profile `p` an ontology graph refuses while it is written
@@ -410,22 +448,22 @@
         s (if (:enum d) [:and s (into [:enum] (:enum d))] s)]
     (if (:nullable d) [:maybe s] s)))
 
-(defn- type-schema [p type-id lenient?]
-  (let [c (ctx p)
-        fs (fields-of c type-id)]
-    (m/schema (into [:map {:closed true}]
-                    (for [[n {:keys [decl]}] (sort-by key fs)]
-                      [n {:optional (or lenient? (not (:required decl)))} (->malli decl)])))))
+(defn- fields-schema [fs lenient?]
+  (m/schema (into [:map {:closed true}]
+                  (for [[n {:keys [decl]}] (sort-by key fs)]
+                    [n {:optional (or lenient? (not (:required decl)))} (->malli decl)]))))
 
 (defonce ^:private compiled (atom {}))
 
 (defn- validator
   "Type `type-id`'s compiled schema under profile `p` (lenient: no field
-   required — a proposal's), cached per profile and type."
+   required — a proposal's), cached per profile and type; `[:relation id]`
+   for a relation's edges."
   [p type-id lenient?]
   (let [k [(hash p) type-id lenient?]]
     (or (get @compiled k)
-        (let [s (type-schema p type-id lenient?)]
+        (let [c (ctx p)
+              s (fields-schema (if (vector? type-id) (relation-fields c (second type-id)) (fields-of c type-id)) lenient?)]
           (swap! compiled #(assoc (if (> (count %) 512) {} %) k s))
           s))))
 
@@ -457,6 +495,21 @@
             v (normal (or (:properties n) {}))]
         (when-not (m/validate s v)
           (me/humanize (m/explain s v)))))))
+
+(defn relation-checked?
+  "Are edges of relation `rel` checked under profile `p` (it declares fields)?"
+  [p rel]
+  (boolean (some #(when (= rel (:id %)) (seq (:fields %))) (:relations p))))
+
+(defn edge-problem
+  "Why edge `e`'s free properties do not fit its relation's fields under
+   profile `p` — {name [why]} — or nil (a relation declaring none is open)."
+  [p e]
+  (when (relation-checked? p (:type e))
+    (let [s (validator p [:relation (:type e)] false)
+          v (normal (or (:properties e) {}))]
+      (when-not (m/validate s v)
+        (me/humanize (m/explain s v))))))
 
 ;; --- JSON Schema: what another system checks a record against ------------------------
 
@@ -513,6 +566,52 @@
 
 ;; --- what a reader sees -------------------------------------------------------------
 
+(defn- describe-fields [fs]
+  (vec (for [[n {:keys [decl origin]}] (sort-by key fs)]
+         (cond-> {:name n :value (or (first (:chain decl)) (:base decl)) :base (:base decl)
+                  :required (boolean (:required decl)) :nullable (boolean (:nullable decl))
+                  :origin (mapv name origin)}
+           (:enum decl) (assoc :enum (:enum decl))
+           (:min decl) (assoc :min (:min decl))
+           (:max decl) (assoc :max (:max decl))
+           (seq (:patterns decl)) (assoc :patterns (:patterns decl))
+           (:description decl) (assoc :description (:description decl))
+           (:items decl) (assoc :items (:base (:items decl)))))))
+
+(defn describe-relation
+  "Relation `rid`'s edge fields (as `describe`'s) and its link rules."
+  [p rid]
+  (let [c (ctx p)]
+    {:fields (describe-fields (relation-fields c rid))
+     :rules (vec (:rules (get (:rels c) rid)))}))
+
+(defn rule-text
+  "A link rule in words: «Candidate → Build: exactly 1»."
+  [{:keys [from to min max]}]
+  (str (name from) " → " (name to) ": "
+       (cond (and min max (= min max)) (str "exactly " min)
+             (and min max) (str min " to " max)
+             min (str "at least " min)
+             :else (str "at most " max))))
+
+(defn relation-json-schema
+  "Relation `rid`'s schema for an edge's `properties` (JSON Schema), with its
+   link rules as x-rules; nil for an unknown relation."
+  [p rid]
+  (when-let [r (get (:rels (ctx p)) rid)]
+    (merge {"$schema" "https://json-schema.org/draft/2020-12/schema" "title" (:label r)}
+           (when (seq (:description r)) {"description" (:description r)})
+           (when (seq (:rules r)) {"x-rules" (vec (for [{:keys [from to min max]} (:rules r)]
+                                                     (cond-> {"from" (name from) "to" (name to)}
+                                                       min (assoc "min" min) max (assoc "max" max))))})
+           (if-not (relation-checked? p rid)
+             {"type" "object"}
+             (let [fs (relation-fields (ctx p) rid)]
+               {"type" "object"
+                "properties" (into (sorted-map) (for [[n {:keys [decl]}] fs] [n (->json-schema decl)]))
+                "required" (vec (sort (for [[n {:keys [decl]}] fs :when (:required decl)] n)))
+                "additionalProperties" false})))))
+
 (defn describe
   "Type `type-id`'s fields for a reader (MCP, forms): [{:name :value
    :required :nullable :enum :min :max :patterns :origin}] sorted by name,
@@ -521,13 +620,4 @@
   (let [c (ctx p)
         ifs (interfaces-of c (:implements (get (:types c) type-id)))]
     {:interfaces (if (:cycle ifs) [] (vec (sort (map name ifs))))
-     :fields (vec (for [[n {:keys [decl origin]}] (sort-by key (fields-of c type-id))]
-                    (cond-> {:name n :value (or (first (:chain decl)) (:base decl)) :base (:base decl)
-                             :required (boolean (:required decl)) :nullable (boolean (:nullable decl))
-                             :origin (mapv name origin)}
-                      (:enum decl) (assoc :enum (:enum decl))
-                      (:min decl) (assoc :min (:min decl))
-                      (:max decl) (assoc :max (:max decl))
-                      (seq (:patterns decl)) (assoc :patterns (:patterns decl))
-                      (:description decl) (assoc :description (:description decl))
-                      (:items decl) (assoc :items (:base (:items decl))))))}))
+     :fields (describe-fields (fields-of c type-id))}))

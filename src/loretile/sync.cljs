@@ -16,8 +16,10 @@
    on the device when that push fails (it is local work, not a provisional
    edit: taking it back emptied a demo or an imported graph on a blip)."
   (:require [cljs.reader :as reader]
+            [clojure.string :as str]
             [loretile.fold :as fold]
             [loretile.graph-store :as gs]
+            [loretile.schema :as schema]
             [loretile.store :as store]
             [loretile.sync-merge :as m]
             [promesa.core :as p]
@@ -81,10 +83,31 @@
   titles, archived and which demos exist."}
   listed (r/atom nil))
 
+(defn- prune!
+  "Forget this device's graphs the server does not hold — its database was
+   replaced, or the graph deleted elsewhere: listed here, they opened empty
+   (2026-12-01: demos seen but not opening on a site whose database never
+   had them). Only graphs known to have been the server's — a demo, one
+   opened from the server or made by the «new graph» form (`:server?`) — not
+   a first visit's graph, kept here until its first edit; and only those
+   whose queue was empty when the list was asked (`idle`) and still is: a
+   graph stored meanwhile is kept, an edit waiting is never dropped."
+  [srv idle]
+  (let [ids (set (map :id srv))
+        demo (schema/demo-id "")]
+    (doseq [{:keys [id server?]} @store/graphs
+            :when (and (or server? (str/starts-with? id demo))
+                       (idle id) (not (ids id)) (empty? (store/graph-events id)))]
+      (store/delete-graph! id))))
+
 (defn refresh-list!
-  "List the server's graphs again. A promise, settled either way."
+  "List the server's graphs again — and forget those this device lists that
+   the server no longer holds (`prune!`). A promise, settled either way."
   []
-  (-> (server-graphs) (p/then #(reset! listed (vec %))) (p/catch (fn [_] (reset! listed :error)))))
+  (let [idle (set (for [{:keys [id]} @store/graphs :when (empty? (store/graph-events id))] id))]
+    (-> (server-graphs)
+        (p/then #(do (reset! listed (vec %)) (prune! % idle)))
+        (p/catch (fn [_] (reset! listed :error))))))
 
 (defn- gone!
   "Graph `gid` cannot be written: deleted on the server (`kind`

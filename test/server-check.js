@@ -4,7 +4,7 @@
 // server-kept graphs API (list, load after a seq, store with resends skipped),
 // and the server's projection (wiki/Graph-Store.md milestone 4): a demo log
 // judged and projected — structure counts equal the fold's, ETag/304, node
-// detail, FTS, a cycle refused with nothing stored, changes-since after an
+// detail, FTS, a cycle refused with nothing stored, the changes after an
 // edit, embeddings under a daily cap that fails closed, a restart with no
 // rebuild, a lost projection rebuilt.
 // Usage: node test/server-check.js
@@ -185,9 +185,9 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
     if (r.status !== 200 || !r.text.includes(`:head ${nDemo + 1}`)) fail('an edit is stored: ' + r.text.slice(0, 200));
     r = await fetch(`http://localhost:${PORT}/api/changes`, { method: 'POST', headers: { authorization: 'Bearer api-tok', 'content-type': 'application/json' }, body: JSON.stringify({ graph: 'urn:test:sql', since: nDemo }) }).then(answer);
     const C = JSON.parse(r.text);
-    const rows = C.nodes.filter((n) => n[0] === from);
-    if (C.head.seq !== nDemo + 1 || rows.length !== 2 || !rows.some((n) => n[6] === nDemo + 1) || !rows.some((n) => n[6] === null))
-      fail('changes-since: the closed row and the new one: ' + r.text);
+    const rows = C.nodes.filter((n) => n.id === from);
+    if (C.head !== nDemo + 1 || rows.length !== 1 || !/Совершенно новое/.test(rows[0].definition))
+      fail('changes: the edited node as it stands now: ' + r.text);
     if (!JSON.parse((await op('search', { graph: 'urn:test:sql', q: 'совершенно' })).text).some((h) => h[0] === from)) fail('FTS finds the edited definition');
 
     // --- embeddings under the daily cap -------------------------------------------------

@@ -1670,6 +1670,57 @@ its processes and roles.'''@en .
       (let [kg2 (f/apply-event kg (ch [:node-set "p" {:title "Аня" :kind :Person :properties {"name" "Аня"}}]))]
         (is (= 1 (:asked (f/cq-check kg2 {:pattern {:relation :approves :from-type :Actor}}))))))))
 
+;; relation rules (2026-12-01): a relation's edges carry declared fields, and
+;; link rules bound how many edges of it a node has — max refused, min a gap
+(def ^:private shipping
+  (conj release-ontology
+        (ch [:edge-set "Candidate" :ships-in "Release" {:label "ships in"
+                                                       :properties {"min" 1 "max" 1
+                                                                    "fields" {"note" {"value" "text" "max" 40}
+                                                                              "approved" {"value" "boolean" "required" true}}}}])))
+
+(deftest links-follow-their-relation-rules
+  (let [okg (f/kg shipping)
+        v (f/vocabulary okg)
+        rel (profile/relation v :ships-in)
+        kg (f/kg [(ch [:graph-set {:title "Поставка"}] (f/ontology-copy-op okg "urn:test:releases" "v1"))
+                  (ch [:node-set "c7" candidate] [:node-set "c8" (assoc-in candidate [:properties "digest"] (apply str (repeat 64 "b")))]
+                      [:node-set "r1" {:title "R1" :kind :Release}] [:node-set "r2" {:title "R2" :kind :Release}])])
+        ok {:properties {"approved" true}}]
+    (testing "read out of the ontology graph: the edge's min, max and fields"
+      (is (= [{:from :Candidate :to :Release :min 1 :max 1}] (:rules rel)))
+      (is (= #{"note" "approved"} (set (keys (:fields rel)))))
+      (is (nil? (typing/problems v)))
+      (is (= "Candidate → Release: exactly 1" (typing/rule-text (first (:rules rel))))))
+    (testing "an edge's properties are checked against its relation's fields"
+      (is (nil? (f/guard kg (ch [:edge-set "c7" :ships-in "r1" ok]))))
+      (is (= :edge-misfit (:error (f/guard kg (ch [:edge-set "c7" :ships-in "r1" {}])))) "a required field missing")
+      (is (= :edge-misfit (:error (f/guard kg (ch [:edge-set "c7" :ships-in "r1" {:properties {"approved" true "notes" "x"}}])))) "an undeclared one")
+      (is (= {"note" ["should be at most 40 characters"]}
+             (nth (first (:detail (f/guard kg (ch [:edge-set "c7" :ships-in "r1" {:properties {"approved" true "note" (apply str (repeat 41 "x"))}}])))) 3)))
+      (is (nil? (f/guard kg (ch [:node-set "p" {:title "Аня" :kind :Person :properties {"name" "Аня"}}]
+                                [:edge-set "p" :approves "r1" {:properties {"any" 1}}]))) "a relation declaring no fields stays open"))
+    (let [kg2 (f/apply-event kg (ch [:edge-set "c7" :ships-in "r1" ok]))]
+      (testing "max: a second edge from the same node is refused, a move in one change is not"
+        (is (= {:error :too-many-links :detail ["c7" "ships-in" "Release" 1 2]} (f/guard kg2 (ch [:edge-set "c7" :ships-in "r2" ok]))))
+        (is (nil? (f/guard kg2 (ch [:edge-remove "c7" :ships-in "r1"] [:edge-set "c7" :ships-in "r2" ok]))))
+        (is (nil? (f/guard kg2 (ch [:edge-set "c8" :ships-in "r1" ok]))) "counted per from-node"))
+      (testing "min: a gap the fold computes, never a refusal"
+        (is (= {"c8" [{:relation :ships-in :to :Release :min 1 :have 0}]} (f/link-gaps kg2)))
+        (is (= {} (f/link-gaps (f/apply-event kg2 (ch [:edge-set "c8" :ships-in "r2" ok])))))))
+    (testing "the model check judges the rules; the ontology graph refuses a malformed one"
+      (let [bad (fn [props] (set (map :error (typing/problems (f/vocabulary (f/kg (conj release-ontology (ch [:edge-set "Candidate" :ships-in "Release" {:properties props}]))))))))]
+        (is (= #{:bad-link-rule} (bad {"min" "1"})))
+        (is (= #{:bad-link-rule} (bad {"min" 2 "max" 1})))
+        (is (= #{:narrows-nothing} (bad {"fields" {"note" {"required" true}}})) "a relation's field names its value"))
+      (is (= :bad-model (:error (f/guard okg (ch [:edge-set "Candidate" :ships-in "Release" {:properties {"max" -1}}]))))))
+    (testing "a migration to rules the data breaks is refused"
+      (let [loose (f/kg (conj release-ontology (ch [:edge-set "Candidate" :ships-in "Release" {:properties {"fields" {"approved" {"value" "boolean"}}}}])))
+            k (f/kg [(ch [:graph-set {:title "Поставка"}] (f/ontology-copy-op loose "urn:test:releases" "v1"))
+                     (ch [:node-set "c7" candidate] [:node-set "r1" {:title "R1" :kind :Release}] [:node-set "r2" {:title "R2" :kind :Release}]
+                         [:edge-set "c7" :ships-in "r1" ok] [:edge-set "c7" :ships-in "r2" ok])])]
+        (is (= :too-many-links (:error (f/guard k (ch (f/ontology-copy-op okg "urn:test:releases" "v2"))))))))))
+
 (defn- prof
   "A profile from declarations as an ontology graph writes them."
   [{:keys [types ifaces vts]}]

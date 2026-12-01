@@ -266,7 +266,13 @@
                                :let [{:keys [interfaces fields]} (typing/describe p (:id t))]]
                            (str "- " (name (:id t)) (when (seq interfaces) (str " (implements " (str/join ", " interfaces) ")"))
                                 (when (:identity t) (str ", identified by " (:identity t))) ":\n"
-                                (str/join "\n" (map field-line fields))))))))
+                                (str/join "\n" (map field-line fields)))))
+         (when-let [rs (seq (filter #(or (seq (:fields %)) (seq (:rules %))) (:relations p)))]
+           (str "\nrelations with rules (how many edges of it a node has: max is refused at the write, min is a gap to fill; fields of the edge under \"properties\"):\n"
+                (str/join "\n" (for [r rs :let [{:keys [fields rules]} (typing/describe-relation p (:id r))]]
+                                  (str "- " (name (:id r))
+                                       (when (seq rules) (str ": " (str/join "; " (map typing/rule-text rules))))
+                                       (when (seq fields) (str "\n" (str/join "\n" (map field-line fields))))))))))))
 
 (defn declared-lines
   "An ontology's typed model AS DECLARED — value types, interfaces (their own
@@ -294,7 +300,13 @@
                                           (str (name (:id t)) (when (seq (:implements t)) (str " implements " (names (:implements t))))
                                                (when (:identity t) (str ", identity " (:identity t)))
                                                (when (seq (:fields t)) (str " {" (fields (:fields t)) "}"))))))
-               "none")))))
+               "none")
+           (when-let [rs (seq (filter #(or (seq (:fields %)) (seq (:rules %))) (:relations p)))]
+             (str "\nrelations with declarations: "
+                  (str/join "; " (for [r rs]
+                                   (str (name (:id r))
+                                        (when (seq (:rules r)) (str " (" (str/join ", " (map #(try (typing/rule-text %) (catch #?(:clj Exception :cljs :default) _ (pr-str %))) (:rules r))) ")"))
+                                        (when (seq (:fields r)) (str " {" (fields (:fields r)) "}")))))))))))
 
 (defn check-model
   "The ontology's model check (loretile.typing) in a reader's words: every

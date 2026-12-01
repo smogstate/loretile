@@ -104,7 +104,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     { id: 'priemka', title: 'Приёмка товара', type: 'process', definition: 'Кладовщик принимает товар от поставщика.' }] }]; });
   await page.click('.compose-profile'); await sleep(1500);
   const reg = await page.evaluate(() => localStorage.getItem('loretile-graphs'));
-  const oid = (reg.match(/:id "([^"]+)", :title "Онтология: Как работает магазин", :ontology "ontology"/) || [])[1];
+  const oid = (reg.match(/:id "([^"]+)", :title "Онтология: Как работает магазин"(?:, :server\? true)?, :ontology "ontology"/) || [])[1];
   check(!!oid, 'the questions became an ontology graph «Онтология: Как работает магазин»');
   const olog = await page.evaluate((id) => loretileLog(id), oid || '');
   check((olog.match(/:is :cq\b/g) || []).length === 3, 'with one competency question per accepted card, raised there');

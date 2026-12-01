@@ -20,6 +20,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const off = await startApp({});
   const small = await startApp({ config: ':api {:token "secret"}', env: { SERVER_MAX_REQUEST_MB: '1' } });
   const clients = await startApp({ config: ':api {:token "secret" :clients {"billing" "tok-billing" "crm" "tok-crm"}}' });
+  // a bundle as `make bundle` stamps it: its index.html carries the version
+  const pub = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'loretile-pub-'));
+  require('fs').writeFileSync(require('path').join(pub, 'index.html'), '<!doctype html><html><head><meta charset="utf-8">\n<meta name="loretile-version" content="0.64.0"></head><body></body></html>');
+  const stamped = await startApp({ env: { SERVER_PUBLIC_DIR: pub } });
   const G = 'urn:test:sync';
   const post = async (path, body, { token = 'secret', base = app.base } = {}) => {
     const r = await fetch(base + path, {
@@ -64,8 +68,15 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(r.status === 409 && r.body.error === 'graph-moved' && r.body.head === 2, 'base behind the graph: 409 graph-moved, with the head to re-read from');
     r = await send({ id: 'p2', base: 1, nodes: [{ id: 'select', definition: 'Выбирает столбцы и строки.' }] });
     check(r.status === 200 && r.body.stored === false, 'a resend of a stored patch is recognised before base (its own write moved the graph)');
+    // the version: no token, a GET (no id in it)
+    const ver = (base, opts) => fetch(base + 'api/version', opts).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
+    check((await ver(off.base)).body?.version === 'dev', 'GET /api/version from a source checkout: "dev" — no token needed');
+    check((await ver(stamped.base)).body?.version === '0.64.0', 'from a bundle: the version stamped into its index.html');
+    check((await ver(off.base, { method: 'POST' })).status === 405, 'POST /api/version: 405');
     const changes = (await post('api/changes', { graph: G, since: 1 })).body;
-    check(JSON.stringify(changes).includes('select') && changes.head.seq === 2, 'POST /api/changes reads it back: what changed after event 1, and the head');
+    const sel = (changes.nodes || []).find((n) => n.id === 'select');
+    check(sel && sel.definition === 'Выбирает столбцы и строки.' && sel.status === 'accepted' && changes.head === 2 && changes.since === 1,
+      'POST /api/changes reads it back as a patch would send it: what changed after event 1, and the head (' + JSON.stringify(changes).slice(0, 160) + ')');
     check((await post('api/changes', { graph: G, since: 1 }, { token: null })).status === 401 && (await post('api/changes', { since: 1 })).status === 400,
       'changes: the same token; the graph named in the body');
     check((await fetch(app.base + 'api/patch', { headers: { authorization: 'Bearer secret' } })).status === 405, 'GET /api/patch: 405');
@@ -207,15 +218,57 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       'without a type: every type of the ontology, an undeclared one open');
     check((await post('api/schema', { graph: DEL, type: 'Nope' })).status === 404, 'an unknown type: 404');
 
+    // relation rules: an edge's fields, and how many edges a node has (max refused, min a gap)
+    await send({ id: 'o-acct-back', nodes: [{ id: 'Candidate', properties: { fields: { ...candFields, notes: { value: 'text' } } } }] }, { gid: ONT });
+    r = await send({ id: 'o-ships', edges: [{ from: 'Candidate', relation: 'ships-in', to: 'Release', label: 'ships in',
+      properties: { min: 1, max: 1, fields: { approved: { value: 'boolean', required: true } } } }] }, { gid: ONT });
+    check(r.status === 200, 'a relation with a link rule and fields, in the ontology graph');
+    check((await send({ id: 'o-bad-rule', edges: [{ from: 'Candidate', relation: 'ships-in', to: 'Release', properties: { min: 2, max: 1 } }] }, { gid: ONT })).status === 422,
+      'a rule that can never hold (min above max) is refused there');
+    r = await send({ id: 'd-latest-3', set: { ontology: 'latest' } }, { gid: DEL });
+    check(r.status === 200 && r.body.stored, 'the data graph takes it: a min not met is a gap, not a refusal');
+    const head0 = r.body.head;
+    // nodes and edge ends named by their type's identity, not by an id
+    const digest2 = 'b'.repeat(64);
+    r = await send({ id: 'k1', nodes: [{ type: 'Candidate', title: 'Сборка b', properties: { ...full, digest: digest2 } },
+                                       { id: 'r1', type: 'Release', title: 'R1' }, { id: 'r2', type: 'Release', title: 'R2' }],
+                     edges: [{ from: { type: 'Candidate', key: digest }, relation: 'ships-in', to: 'r1', properties: { approved: true } }] }, { gid: DEL });
+    let dl = await app.events(DEL);
+    check(r.status === 200 && dl.includes(`:node-set "Candidate:${digest2}"`) && /:edge-set "c7" :ships-in "r1"/.test(dl),
+      'a node with no id is named by its key; an edge end by {type, key} finds the stored node (' + JSON.stringify(r.body).slice(0, 120) + ')');
+    r = await send({ id: 'k2', nodes: [{ type: 'Candidate', properties: { digest: digest2, environment: 'PROD' } }, { type: 'Candidate', properties: { digest, notes: 'ok' } }] }, { gid: DEL });
+    dl = await app.events(DEL);
+    check(r.status === 200 && (dl.match(/:node-set "Candidate:b+"/g) || []).length === 2 && /:node-set "c7" \{[^}]*"notes" "ok"/.test(dl),
+      'the same key again merges into the same node — the one given an id by key, and one stored with its own id');
+    r = await send({ id: 'k3', nodes: [{ type: 'Release', properties: { name: 'x' } }] }, { gid: DEL });
+    check(r.status === 400 && /declares no identity/.test(r.body.error), 'a type with no identity cannot be named by a key: 400');
+    r = await send({ id: 'k4', edges: [{ from: 'c7', relation: 'ships-in', to: 'r2', properties: { approved: true } }] }, { gid: DEL });
+    check(r.status === 422 && r.body.error === 'too-many-links', 'a second ships-in from one Candidate: refused (max 1) — ' + JSON.stringify(r.body).slice(0, 120));
+    r = await send({ id: 'k5', edges: [{ from: { type: 'Candidate', key: digest2 }, relation: 'ships-in', to: 'r2', properties: {} }] }, { gid: DEL });
+    check(r.status === 422 && r.body.error === 'edge-misfit' && /approved/.test(JSON.stringify(r.body.detail)), 'an edge missing its required field: refused, named');
+    const rs = (await post('api/schema', { graph: DEL })).body.relations || {};
+    check(rs['ships-in'] && rs['ships-in'].required.includes('approved') && rs['ships-in']['x-rules'][0].max === 1 && rs.approves === undefined,
+      'the schema has each relation\'s edge fields and rules (' + JSON.stringify(rs).slice(0, 120) + ')');
+    // the feed: what changed since a head, in the patch's shape — another system reads what it would write
+    r = await send({ id: 'k6', remove: { edges: [{ from: 'c7', relation: 'ships-in', to: 'r1' }] } }, { gid: DEL });
+    const fd = (await post('api/changes', { graph: DEL, since: head0 })).body;
+    const kb = (fd.nodes || []).find((n) => n.id === 'Candidate:' + digest2);
+    check(kb && kb.type === 'Candidate' && kb.properties.environment === 'PROD' && kb.properties.digest === digest2,
+      'the feed has the node as it stands: type, properties');
+    check(fd.removed && fd.removed.edges.some((e) => e.from === 'c7' && e.relation === 'ships-in' && e.to === 'r1') && !fd.edges.some((e) => e.from === 'c7'),
+      'and the edge removed since, under removed');
+    check(fd.head === r.body.head && (await post('api/changes', { graph: DEL, since: fd.head })).body.nodes.length === 0, 'read again from its head: nothing new');
+
     // gzip both ways; big bodies are read as they arrive, cut at [:server :max-request-mb] (after gunzip)
     const gz = (body) => fetch(app.base + 'api/patch', { method: 'POST',
       headers: { authorization: 'Bearer secret', 'content-type': 'application/json', 'content-encoding': 'gzip' },
       body: zlib.gzipSync(Buffer.from(JSON.stringify(body))) });
     r = await gz({ graph: G, id: 'gz1', nodes: [{ id: 'zipped', title: 'Пришёл в gzip' }] });
     check(r.status === 200 && (await r.json()).stored === true, 'a gzipped patch (Content-Encoding: gzip) is read');
-    const big = await fetch(app.base + 'api/changes', { method: 'POST', headers: { authorization: 'Bearer secret', 'content-type': 'application/json', 'accept-encoding': 'gzip' },
-      body: JSON.stringify({ graph: G, since: 0 }) });
-    check(big.headers.get('content-encoding') === 'gzip' && (await big.json()).head, 'answers go gzipped to a client that takes it');
+    const big = await fetch(app.base + 'api/schema', { method: 'POST', headers: { authorization: 'Bearer secret', 'content-type': 'application/json', 'accept-encoding': 'gzip' },
+      body: JSON.stringify({ graph: DEL }) });
+    const bigBody = await big.text();
+    check(big.headers.get('content-encoding') === 'gzip' && JSON.parse(bigBody).types, 'answers go gzipped to a client that takes it');
     const many = (n) => ({ graph: 'urn:test:small', id: 'big' + n, create: { title: 'Мал' },
       nodes: Array.from({ length: n }, (_, i) => ({ id: 'n' + i, title: 'Узел номер ' + i, definition: 'x'.repeat(200) })) });
     const toSmall = (body, zip) => fetch(small.base + 'api/patch', { method: 'POST',
@@ -249,7 +302,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   } catch (e) {
     console.log('CHECK CRASHED', e.message); failures++;
   } finally {
-    await Promise.all([app.stop(), off.stop(), small.stop(), clients.stop()]);
+    await Promise.all([app.stop(), off.stop(), small.stop(), clients.stop(), stamped.stop()]);
   }
   console.log(failures ? `PATCH CHECK FAILED: ${failures}` : 'PATCH CHECK OK');
   process.exit(failures ? 1 : 0);

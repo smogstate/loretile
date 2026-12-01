@@ -91,7 +91,11 @@
    [:symmetric? {:optional true} :boolean]
    [:reserved? {:optional true} :boolean]
    ;; one sentence: what the relation means and which way it reads
-   [:description {:optional true} :string]])
+   [:description {:optional true} :string]
+   ;; typed ontologies (loretile.typing): its edges' fields, and how many edges
+   ;; of it a node has — judged by the model check, not here
+   [:fields {:optional true} :any]
+   [:rules {:optional true} [:vector :map]]])
 
 (def schema
   [:map

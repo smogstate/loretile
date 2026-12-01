@@ -4,6 +4,7 @@
    /api for what needs the server's credentials:
 
      GET  /api/health
+     GET  /api/version            → {\"version\": \"0.63.0\"} — the release (the bundle's stamp), \"dev\" from source
      POST /api/llm                → [:llm :url] with the gateway token
      POST /api/embed              → [:llm :embed-url] with the gateway token, else
                                     the local model (loretile.server.embed)
@@ -28,7 +29,7 @@
      POST /api/mcp              → MCP for agents (loretile.server.mcp), Bearer [:mcp :token]; absent without one
      POST /api/patch            → {graph, id, nodes, edges, remove, …} in JSON → one change event
                                 (loretile.server.patch); Bearer [:api :token], absent without one
-     POST /api/changes          → {graph, since} → what changed after event `since`, and the head
+     POST /api/changes          → {graph, since} → what changed after event `since`, as a patch would send it, and the head
      POST /api/schema           → {graph, type?} → the JSON Schema of a type's properties (or every type's)
 
    No authentication: it runs behind an auth proxy."
@@ -121,6 +122,19 @@
    (str "<meta charset=\"utf-8\">\n"
         "<meta name=\"loretile-backend\" content=\"" (html-attr (pr-str (browser-config cfg))) "\">"
         (when-not (get-in cfg [:app :demos]) "\n<meta name=\"loretile-demos\" content=\"off\">"))))
+
+(defn version
+  "The release this server serves: the version `make bundle` stamped into its
+   index.html (<meta name=\"loretile-version\">) — the Docker image's tag —
+   else \"dev\" (a source checkout). Read once: the bundle does not change
+   under a running server."
+  []
+  (let [f (File. ^String (config/get-in-config [:server :public-dir]) "index.html")]
+    (or (when (.isFile f)
+          (second (re-find #"<meta name=\"loretile-version\" content=\"([^\"]+)\">" (slurp f :encoding "UTF-8"))))
+        "dev")))
+
+(def ^:private version* (delay (version)))
 
 (defn- serve-file! [^HttpExchange ex]
   (let [root (.getCanonicalFile (File. ^String (config/get-in-config [:server :public-dir])))
@@ -360,7 +374,8 @@
 (defn- schema-api!
   "POST /api/schema — {graph, type?} → the JSON Schema (draft 2020-12) a node's
    `properties` must meet: one type's, or {\"types\": {name schema}} for every
-   type of the graph's ontology — what another system checks a record against
+   type of the graph's ontology and {\"relations\": {name schema}} for its edges
+   — what another system checks a record against
    before it sends it (loretile.typing/json-schema)."
   [ex]
   (client-api! ex (fn [_actor {gid :graph type :type}]
@@ -373,11 +388,15 @@
                         (string? type) (if-let [s (typing/json-schema p (keyword type))]
                                          [200 s]
                                          [404 {:error (str "no type " type " in the graph's ontology")}])
-                        :else [200 {:types (into (sorted-map) (for [t (:node-types p)] [(name (:id t)) (typing/json-schema p (:id t))]))}])))))
+                        :else [200 {:types (into (sorted-map) (for [t (:node-types p)] [(name (:id t)) (typing/json-schema p (:id t))]))
+                                    ;; an edge's properties, and how many edges a node has (x-rules)
+                                    :relations (into (sorted-map) (for [r (:relations p) :when (not= :grounded-in (:id r))]
+                                                                    [(name (:id r)) (typing/relation-json-schema p (:id r))]))}])))))
 
 (defn- changes-api!
   "POST /api/changes — {graph, since} → what changed in the graph after event
-   `since` (rows, opened or closed since) and its head."
+   `since`, in the patch's shape (`patch/feed`): nodes and edges as they
+   stand, what was removed, and the head to read from next."
   [ex]
   (client-api! ex (fn [_actor {gid :graph since :since}]
                     (cond
@@ -385,7 +404,7 @@
                       (not (and (integer? since) (>= since 0))) [400 {:error "\"since\" is an event count (0: everything)"}]
                       (graphs/deleted? gid) [410 {:error (str "graph " gid " was deleted")}]
                       (not (graphs/exists? gid)) [404 {:error (str "no graph " gid)}]
-                      :else [200 (graphs/changes-since gid since)]))))
+                      :else [200 (patch/feed gid since)]))))
 
 ;; --- routes ---------------------------------------------------------------------------
 
@@ -435,6 +454,9 @@
   (let [path (.getPath (.getRequestURI ex))]
     (cond
       (= path "/api/health") (send-text! ex 200 "ok")
+      (= path "/api/version") (if (#{"GET" "HEAD"} (.getRequestMethod ex))
+                                (send-json! ex 200 (json/write-str {:version @version*}))
+                                (send-text! ex 405 "GET the version"))
       (= path "/api/llm") (proxy! ex :url)
       (= path "/api/embed") (embed! ex)
       (= path "/api/mcp") (mcp! ex)

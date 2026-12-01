@@ -123,7 +123,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   const oid = (await page.evaluate(() => localStorage.getItem('loretile-graphs')).then((r) => r.match(/:id "([^"]+)", :title "Магазин: онтология"/)) || [])[1];
   await page.select('.card-triage .triage-which', oid);
   await page.click('.card-triage .triage-go'); await sleep(1500);
-  check(new RegExp(':title "Пустой", :ontology "' + oid + '"').test(await page.evaluate(() => localStorage.getItem('loretile-graphs'))),
+  check(new RegExp(':title "Пустой"(?:, :server\\? true)?, :ontology "' + oid + '"').test(await page.evaluate(() => localStorage.getItem('loretile-graphs'))),
     'content on a chosen ontology: the graph takes that ontology');
   check((await page.evaluate(() => window.__calls.length)) >= 1 && await page.$('.card') !== null && /Бухгалтер/.test(await page.$eval('.cards', (e) => e.textContent).catch(() => '')),
     'and the document is read as its content — topic cards typed by the ontology');
@@ -186,7 +186,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await page.select('.card-triage .triage-which', 'derive');
   await page.click('.card-triage .triage-go'); await sleep(1500);
   const reg3 = await page.evaluate(() => localStorage.getItem('loretile-graphs'));
-  check(/:title "Онтология: Как работает магазин", :ontology "ontology"/.test(reg3), 'derive: an ontology graph is made from the document, named after its heading');
+  check(/:title "Онтология: Как работает магазин"(?:, :server\? true)?, :ontology "ontology"/.test(reg3), 'derive: an ontology graph is made from the document, named after its heading');
   check((await page.$$('.card-type')).length >= 1 && await page.$('.card-derive-next .derive-go[disabled]') !== null,
     'its types are cards, and the next step waits until they are decided');
   await page.evaluate(() => { const b = document.querySelector('.accept-all-topics'); if (b) b.click(); }); await sleep(400);
@@ -200,14 +200,14 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check(await page.$('.card-derive-next .derive-go:not([disabled])') !== null, 'decided: the next step can go');
   await page.click('.card-derive-next .derive-go'); await sleep(1500);
   const reg4 = await page.evaluate(() => localStorage.getItem('loretile-graphs'));
-  check(/:title "Пустой 3", :ontology "urn:/.test(reg4), 'the graph the document was dropped in takes the derived ontology');
+  check(/:title "Пустой 3"(?:, :server\? true)?, :ontology "urn:/.test(reg4), 'the graph the document was dropped in takes the derived ontology');
   check(/Бухгалтер/.test(await pile()), 'and the document is read as its content');
 
   await fresh('Пустой 2');
   await drop(path.join(__dirname, '..', 'kg', 'ontologies', 'business.edn'), [REPLY]);
   check(await page.$eval('.card-triage .triage-ontology', (e) => e.checked).catch(() => false), 'an ontology file\'s guess: an ontology');
   await page.click('.card-triage .triage-go'); await sleep(800);
-  check(/:title "Пустой 2", :ontology "ontology"/.test(await page.evaluate(() => localStorage.getItem('loretile-graphs')))
+  check(/:title "Пустой 2"(?:, :server\? true)?, :ontology "ontology"/.test(await page.evaluate(() => localStorage.getItem('loretile-graphs')))
         && /Предложено типов: 7, связей: 15/.test(await msgs()) && (await page.evaluate(() => window.__calls.length)) === 0,
     '«it is an ontology»: the empty graph describes types now, and the file becomes cards without the model');
 

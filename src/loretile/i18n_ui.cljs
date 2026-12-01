@@ -68,6 +68,11 @@
    :ui/properties {:ru "Свойства" :de "Eigenschaften" :en "Properties"}
    :ui/prop-key {:ru "свойство" :de "Eigenschaft" :en "property"}
    :ui/prop-value {:ru "значение" :de "Wert" :en "value"}
+   :ui/link-min {:ru "Сколько рёбер этой связи узел исходного типа должен иметь к узлам целевого (не меньше)" :de "Wie viele Kanten dieser Beziehung ein Knoten des Quelltyps zu Knoten des Zieltyps mindestens hat" :en "How many edges of this relation a node of the from type has to nodes of the to type, at least"}
+   :ui/link-max {:ru "Сколько рёбер этой связи узел исходного типа может иметь к узлам целевого (не больше)" :de "Wie viele Kanten dieser Beziehung ein Knoten des Quelltyps zu Knoten des Zieltyps höchstens hat" :en "How many edges of this relation a node of the from type has to nodes of the to type, at most"}
+   :ui/link-gaps {:ru "Не хватает связей" :de "Fehlende Verbindungen" :en "Missing links"}
+   :ui/error-edge-misfit {:ru "Не сохранено: свойства связи не подходят под её поля ({n}) — {detail}" :de "Nicht gespeichert: Eigenschaften der Verbindung passen nicht zu ihren Feldern ({n}) — {detail}" :en "Not saved: a link's properties do not fit its fields ({n}) — {detail}"}
+   :ui/error-too-many-links {:ru "Не сохранено: у {node} не больше {max} связей «{relation}» к типу {type}" :de "Nicht gespeichert: {node} hat höchstens {max} Verbindungen «{relation}» zum Typ {type}" :en "Not saved: {node} has at most {max} «{relation}» links to type {type}"}
    :ui/field-list-hint {:ru "через запятую" :de "durch Kommas getrennt" :en "comma-separated"}
    :ui/field-map-hint {:ru "объект JSON" :de "JSON-Objekt" :en "a JSON object"}
    :ui/field-unset {:ru "— не задано —" :de "— nicht gesetzt —" :en "— not set —"}

@@ -751,6 +751,36 @@
               [id (some-> (:kind n) name) why])]
     (when (seq bad) {:error :property-misfit :detail (vec (take 50 bad))})))
 
+(defn- link-excess
+  "The first link rule with a max that node `from`'s edges of relation `rel`
+   break, read through `r` under profile `p`:
+   {:error :too-many-links :detail [from rel to-type max n]}, or nil."
+  [r p from rel]
+  (when-let [rules (seq (filter :max (:rules (profile/relation p rel))))]
+    (let [kinds-of #(some->> (node r %) second :kind (profile/kinds-of p))
+          mine (kinds-of from)
+          tos (map kinds-of (successors r rel from))]
+      (some (fn [{:keys [to max] :as rule}]
+              (when (contains? mine (:from rule))
+                (let [n (count (filter #(contains? % to) tos))]
+                  (when (> n max) {:error :too-many-links :detail [from (name rel) (name to) max n]}))))
+            rules))))
+
+(defn- edge-misfits
+  "The edges whose properties do not fit their relation's fields under `p`
+   — {:error :edge-misfit :detail [[from rel to why] …]}, the first 50 — or nil."
+  [p edges]
+  (let [bad (for [e edges :let [why (typing/edge-problem p e)] :when why]
+              [(:from e) (name (:type e)) (:to e) why])]
+    (when (seq bad) {:error :edge-misfit :detail (vec (take 50 bad))})))
+
+(defn- typed-edges-problem
+  "A typed data graph's edges `es` (as they stand after the change), read
+   through `r`: their fields, then every max their from-nodes break."
+  [r p es]
+  (or (edge-misfits p es)
+      (some (fn [[from rel]] (link-excess r p from rel)) (distinct (map (juxt :from :type) es)))))
+
 (defn- change-problem
   "The first op that may not apply, or — in an ontology graph — a vocabulary
    the result would leave unsound (a reserved id, a second ordering
@@ -802,14 +832,20 @@
                                                       (:edges k)))]
                             {:error :relation-misfit :detail [(:from e) (:to e) (:type e)]})
                           ;; every node against the new copy's schemas: the misfits listed
-                          (misfits p (for [at [:concepts :proposals] [id n] (get k at)] [id at n])))))
+                          (misfits p (for [at [:concepts :proposals] [id n] (get k at)] [id at n]))
+                          ;; every edge against its relation's fields and maxima
+                          (when (typing/typed? p) (typed-edges-problem (map-reader k) p (remove #(= :grounded-in (:type %)) (:edges k)))))))
 
             ;; a typed data graph (loretile.typing): every node the change
             ;; touched, as it stands after it, against its type's schema
             :else
             (let [p (:profile (heads after))]
               (when (and p (typing/typed? p))
-                (misfits p (for [[id [at n]] (:nodes d) :when (and n (#{:concepts :proposals} at))] [id at n]))))))))))
+                (or (misfits p (for [[id [at n]] (:nodes d) :when (and n (#{:concepts :proposals} at))] [id at n]))
+                    ;; the edges the change wrote; a node retyped counts its edges again
+                    (typed-edges-problem after p (concat (keep val (:edges d))
+                                                         (for [[id [at n]] (:nodes d) :when (and n (= :concepts at))
+                                                               e (edges-of after id) :when (= id (:from e))] e))))))))))))
 
 (defn guard-with
   "nil when event may be appended, else {:error ...}, judged through reader
@@ -868,7 +904,9 @@
    `implements` (type → interface) and `extends` (interface → interface)
    edges are no relations: they build the types. Declarations are free
    properties: `fields` on types and interfaces, `identity` on types, `base`
-   and the limits on value types."
+   and the limits on value types; on a relation's edge `fields` (its edges'
+   properties, merged over its edges) and `min` / `max` (a link rule: how many
+   edges of it a node of the edge's from type has to nodes of its to type)."
   [kg]
   (let [live (for [c (sort-by :id (vals (:concepts kg))) :when (not= :deprecated (:status c))] c)
         kind-of #(case (:kind %) :interface :interface :value-type :value-type :type)
@@ -896,9 +934,15 @@
                         :when (not (#{:grounded-in :implements :extends} t))
                         :let [es (filter #(and (ends (keyword (:from %))) (ends (keyword (:to %)))) es)]
                         :when (seq es)
-                        :let [w (apply merge (map #(select-keys % [:label :inverse :description :ordering? :acyclic? :symmetric?]) es))]]
+                        :let [w (apply merge (map #(select-keys % [:label :inverse :description :ordering? :acyclic? :symmetric?]) es))
+                              fields (apply merge (keep #(let [f (ps % "fields")] (if (map? f) (typing/->fields f) (when (some? f) {"fields" f}))) es))
+                              rules (vec (for [e es :let [mn (ps e "min") mx (ps e "max")] :when (or (some? mn) (some? mx))]
+                                           (cond-> {:from (keyword (:from e)) :to (keyword (:to e))}
+                                             (some? mn) (assoc :min mn) (some? mx) (assoc :max mx))))]]
                     (cond-> {:id t :label (or (not-empty (:label w)) (name t))
                              :from (set (map (comp keyword :from) es)) :to (set (map (comp keyword :to) es))}
+                      (seq fields) (assoc :fields fields)
+                      (seq rules) (assoc :rules rules)
                       (seq (:inverse w)) (assoc :inverse (:inverse w))
                       (seq (:description w)) (assoc :description (:description w))
                       (true? (:ordering? w)) (assoc :ordering? true)
@@ -932,7 +976,7 @@
     (-> (vocabulary kg)
         (dissoc :interfaces :value-types)
         (assoc :node-types [{:id :type :label "type"} {:id :interface :label "interface"} {:id :value-type :label "value type"}])
-        (update :relations (fn [rs] (into (mapv #(dissoc % :ordering? :acyclic?) rs)
+        (update :relations (fn [rs] (into (mapv #(dissoc % :ordering? :acyclic? :fields :rules) rs)
                                           [{:id :implements :label "implements" :inverse "is implemented by" :from #{:type} :to #{:interface}
                                             :description "type → interface: the type takes the interface's fields and may end its relations"}
                                            {:id :extends :label "extends" :inverse "is extended by" :from #{:interface} :to #{:interface}
@@ -1020,6 +1064,27 @@
   (reduce (fn [m {:keys [id question pattern check]}]
             (reduce #(update %1 %2 (fnil conj []) {:id id :question question :pattern pattern}) m (:gaps check)))
           {} (cq-report kg)))
+
+(defn link-gaps
+  "Node id → the link rules with a min it falls short of, [{:relation :to
+   :min :have}] — computed over a graph's rows (typed ontologies: a node is
+   written before its edges, so min is a gap to fill, never a refusal)."
+  [kg]
+  (let [p (profile kg)
+        rels (filter #(some :min (:rules %)) (profile/relations p))]
+    (if (empty? rels)
+      {}
+      (let [kinds (memoize #(when-let [k (get-in kg [:concepts % :kind])] (profile/kinds-of p k)))
+            out (group-by (juxt :from :type) (filter #(contains? (set (map :id rels)) (:type %)) (:edges kg)))]
+        (into {} (for [[id c] (:concepts kg)
+                       :let [mine (kinds id)
+                             gaps (vec (for [r rels {:keys [from to min]} (:rules r)
+                                             :when (and min (pos? min) (contains? mine from))
+                                             :let [have (count (filter #(contains? (kinds (:to %)) to) (get out [id (:id r)])))]
+                                             :when (< have min)]
+                                         {:relation (:id r) :to to :min min :have have}))]
+                       :when (seq gaps)]
+                   [id gaps]))))))
 
 ;; --- publish and pin (wiki/Data-Model.md) ------------------------------------
 ;; A published version is a CUT in the log, never a copy: fold up to the

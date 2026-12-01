@@ -310,7 +310,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   // a fresh ontology needs a type before a graph can use it
   await formCreate('Склад', 'ontology');
   check(/#\/ontology$/.test(await page.evaluate(() => location.hash)), 'a graph on the types ontology opens on its page');
-  check(/Склад", :ontology "ontology"/.test(await registry()), 'its ontology is the built-in types one — a property, not a kind');
+  check(/Склад"(?:, :server\? true)?, :ontology "ontology"/.test(await registry()), 'its ontology is the built-in types one — a property, not a kind');
   check(await nodes() === 0, 'and it is empty');
   await page.click('.new-graph-from-ontology');
   await sleep(500);
@@ -324,7 +324,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.waitForSelector('.new-graph-ontology', { timeout: 5000 }).catch(() => {});
   check(await page.$eval('.new-graph-ontology', (e) => e.value).catch(() => '') !== 'learning', 'with a type, the form opens with this ontology chosen');
   await formCreate('Склад: данные');
-  check(/Склад: данные", :ontology "urn:/.test(await registry()), 'and the new graph takes it');
+  check(/Склад: данные"(?:, :server\? true)?, :ontology "urn:/.test(await registry()), 'and the new graph takes it');
 
   // the deep link reaches a graph's ontology page
   const oid = (((reg.match(/\{[^}]*\}/g) || []).find((r) => /:ontology "ontology"/.test(r)) || '').match(/:id "([^"]+)"/) || [])[1];

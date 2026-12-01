@@ -183,6 +183,18 @@
 
 (defn reader [db graph] (->SqlReader db graph))
 
+(defn keyed
+  "The current node ids of type `kind` whose property `field` holds `value` —
+   a type's identity looked up (the patch's keyed nodes). Called where the
+   reader is: under the graph's lock."
+  [db graph kind field value]
+  ;; ponytail: json_extract over the graph's topics (the class index narrows
+  ;; it); an expression index per identity field if keyed writes get hot
+  (when-not (str/includes? field "\"")
+    (mapv first (rows db "SELECT id FROM nodes WHERE graph=? AND class IN ('concepts','proposals') AND to_seq IS NULL
+                          AND json_extract(data, '$.kind')=? AND json_extract(data, ?)=?"
+                      graph (gs/encode kind) (str "$.properties.\"'" field "\"") (gs/encode value)))))
+
 ;; --- the one write ---------------------------------------------------------------
 
 ;; a node row's full-text entry (graph-store/node-row's :fts-*), by its rowid
@@ -373,12 +385,6 @@
                            FROM nodes_fts f JOIN nodes n ON n.rowid = f.rowid
                            WHERE nodes_fts MATCH ? AND n.graph=? AND n.to_seq IS NULL
                            ORDER BY bm25(nodes_fts, 10.0, 4.0, 1.0) LIMIT ?" q graph limit)))))
-
-(defn changes-since [db graph s]
-  (locked db
-    {:nodes (rows db "SELECT id, class, status, title, short, parent, to_seq FROM nodes WHERE graph=? AND (from_seq > ? OR to_seq > ?)" graph s s)
-     :edges (rows db "SELECT \"from\", type, \"to\", status, to_seq FROM edges WHERE graph=? AND (from_seq > ? OR to_seq > ?)" graph s s)
-     :head (some-> (head db graph) (#(-> % (assoc :lastId (:last-id %)) (dissoc :last-id))))}))
 
 (defn delta-since
   "What changed in `graph`'s current rows after event `s`, data inline as the

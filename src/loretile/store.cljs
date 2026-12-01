@@ -242,7 +242,8 @@
   (let [id (or id (new-graph-id))]
     (seed-new! id)
     (when (and (shelve! @current @events)
-               (open! id [] (conj @graphs (cond-> {:id id :title title} personal? (assoc :personal? true)))))
+               ;; :server? — its first write goes now: a graph the server holds (sync/prune!)
+               (open! id [] (conj @graphs (cond-> {:id id :title title :server? true} personal? (assoc :personal? true)))))
       ;; the title is a graph property too, so it travels with the log (a
       ;; server lists graphs by it — wiki/Graph-Sync.md)
       (append! {:ev/type :change :ops [[:graph-set {:title title}]]})
@@ -526,7 +527,7 @@
   [{:keys [id title ontology]} evs]
   (when (and (shelve! @current @events) (shelve! id (vec evs)))
     (reset! graphs (conj (vec (remove #(= id (:id %)) @graphs))
-                         (cond-> {:id id :title (or title id)} ontology (assoc :ontology ontology))))
+                         (cond-> {:id id :title (or title id) :server? true} ontology (assoc :ontology ontology))))
     (when (open! id (vec evs) @graphs) id)))
 
 (defn ontology-graphs

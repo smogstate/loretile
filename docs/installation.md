@@ -27,7 +27,9 @@ login: run it behind your auth proxy.
       -e LLM_TOKEN=sk-... \
       ghcr.io/smogstate/loretile:latest
 
-Open http://localhost:8080/. `GET /api/health` answers `ok` once it is up.
+Open http://localhost:8080/. `GET /api/health` answers `ok` once it is up;
+`GET /api/version` answers `{"version": "0.63.0"}` — the release running
+(`"dev"` when run from source). Neither needs a token.
 
 - **Image:** `ghcr.io/smogstate/loretile:<version>` (or `:latest`). Each
   release on GitHub names its image.
@@ -256,9 +258,29 @@ variable, the map is EDN: `API_CLIENTS='{"billing" "tok-1"}'`. MCP has the same
 - **A new graph:** add `"create": {"title": "…", "ontology": "learning"}` —
   or `"ontology"` (it describes types), or an ontology graph's URN (the graph
   takes a copy of its types); the nodes may come in the same patch.
-- **The answer:** `{"stored": true, "head": 1241, "seq": 87}`. Keep `head`;
-  `POST /api/changes` with `{"graph": "urn:…", "since": 1241}` returns what
-  changed after it — yours and everyone else's — and the new head.
+- **Nodes named by their key:** a type with an `identity` (say `digest`)
+  lets you leave out the node's `id`: `{"type": "Candidate", "properties":
+  {"digest": "9f86…", …}}` updates the Candidate with that digest, or creates
+  it as `Candidate:9f86…` — the same id for every patch that names it, so
+  retries and other senders meet the same node. An edge end may name a node
+  the same way: `"from": {"type": "Candidate", "key": "9f86…"}`.
+- **The answer:** `{"stored": true, "head": 1241, "seq": 87}`. Keep `head`.
+
+**Reading changes back.** `POST /api/changes` with `{"graph": "urn:…",
+"since": 1241}` returns what changed after event 1241 — yours and everyone
+else's — in the patch's own shape, so the system that writes can read the
+same records back:
+
+```json
+{"graph": "urn:…", "since": 1241, "head": 1250,
+ "nodes":   [{"id": "c7", "type": "Candidate", "title": "…", "status": "accepted", "properties": {…}}],
+ "edges":   [{"from": "c7", "relation": "ships-in", "to": "r1", "status": "accepted", "properties": {…}}],
+ "removed": {"nodes": ["c3"], "edges": [{"from": "c7", "relation": "ships-in", "to": "r0"}]}}
+```
+
+Nodes and edges are given as they stand now, once each, however often they
+changed. `since: 0` reads the whole graph. Poll it with the `head` it
+returned to follow the graph.
 - **Size:** up to `[:server :max-request-mb]` (default 64 MB, counted after
   unzipping; `413` beyond). **Gzip it:** send `Content-Encoding: gzip` — a
   patch's JSON shrinks about 17× — and the server reads it as it arrives,
@@ -272,7 +294,9 @@ variable, the map is EDN: `API_CLIENTS='{"billing" "tok-1"}'`. MCP has the same
 **Check before sending.** `POST /api/schema` with `{"graph": "urn:…", "type": "Candidate"}`
 returns the JSON Schema (draft 2020-12) that type's `properties` must meet —
 required fields, value types, patterns, limits, closed — and without `type`,
-`{"types": {…}}` for every type of the graph's ontology. Validate a record
+`{"types": {…}, "relations": {…}}` for every type and relation of the graph's
+ontology — a relation's schema is for an edge's `properties`, with its link
+rules under `x-rules`. Validate a record
 with any JSON Schema library before it goes out, instead of meeting a 422.
 
 **From a queue.** A consumer posts each message's body to `/api/patch` as it
@@ -301,8 +325,16 @@ checks every write to the graphs that use it.
 - **Interfaces** — a node of type `interface` with
   `"properties": {"fields": {"digest": {"value": "sha256"}}}`; an interface may
   extend others (an `extends` edge).
-- **Types** — an ordinary node with `"fields"` of its own and `"identity"`;
-  it implements interfaces with `implements` edges.
+- **Types** — an ordinary node with `"fields"` of its own and `"identity"`
+  (the field that names a node of it: required, never null; a patch can name
+  a node by it); it implements interfaces with `implements` edges.
+- **Relations** — the edge between two types (or interfaces) may hold
+  `"fields"` (what an edge of it holds, under its `properties`, checked like
+  a node's) and a link rule: `"min"` and `"max"`, how many edges of the
+  relation a node of the from type has to nodes of the to type. A write that
+  would exceed `max` is refused (`422 too-many-links`); a node below `min` is
+  shown as a gap — in the app's node popup, nothing refused, since a node is
+  written before its edges.
 - **A field:** `value` (a base or a value type), `required`, `nullable`,
   `enum`, `pattern`, `min`, `max`, `items`, `values`, `fields`, `distinct`,
   `description`. A field name means one thing in the whole ontology: it is
@@ -312,7 +344,8 @@ A model that does not calculate is refused where it is written (`bad-model`,
 naming the type, the field and the rule). A data graph bound to the ontology
 checks each node's `properties` against its type — a closed record: a
 missing required field, an unknown field or a value outside its type is
-refused (`422 property-misfit`, every misfit named). A relation whose end is
+refused (`422 property-misfit`, every misfit named); an edge likewise against
+its relation's fields (`422 edge-misfit`). A relation whose end is
 an interface accepts every type implementing it. `"set": {"ontology":
 "latest"}` moves a data graph to the ontology's current version, refused —
 naming the nodes — when they no longer fit. MCP's `describe-ontology` lists

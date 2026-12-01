@@ -26,6 +26,9 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
               properties: { fields: { digest: { required: true }, environment: { value: 'text', required: true }, manifest_ref: { value: 'text', required: true },
                                        build_number: { value: 'integer', min: 1 }, stable: { value: 'boolean' } } } }],
     edges: [{ from: 'Candidate', relation: 'implements', to: 'Digested' }] })).stored, 'an ontology with a value type, an interface and a type');
+  check((await patch({ graph: ONT, id: 'o2', nodes: [{ id: 'Release', title: 'Release' }],
+    edges: [{ from: 'Candidate', relation: 'ships-in', to: 'Release', label: 'входит в',
+              properties: { min: 1, max: 1, fields: { approved: { value: 'boolean', required: true } } } }] })).stored, 'a relation with a link rule and an edge field');
   check((await patch({ graph: DEL, id: 'd1', create: { title: 'Поставка', ontology: ONT } })).stored, 'a data graph bound to it');
 
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
@@ -111,6 +114,20 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   check(!/"build_number" 0/.test(evs) && /build_number/.test(err),
     'a value below min is refused by the write check: ' + err.slice(0, 100));
 
+  // relation rules: a link a node lacks is named in its popup; an edge's fields are a form
+  const gaps = await page.$eval('.link-gaps', (e) => e.textContent).catch(() => '');
+  check(/Не хватает связей/.test(gaps) && /входит в/.test(gaps) && /0\/1/.test(gaps), 'a Candidate with no ships-in edge shows the gap: ' + gaps);
+  check((await patch({ graph: DEL, id: 'd-r1', nodes: [{ id: 'r1', type: 'Release', title: 'R1' }],
+    edges: [{ from: 'c8', relation: 'ships-in', to: 'r1', properties: { approved: false } }] })).stored, 'an edge c8 → r1');
+  await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(800);
+  check(await page.$('.link-gaps') === null, 'and the gap is gone');
+  await page.evaluate(() => [...document.querySelectorAll('.links .chip')].find((c) => /R1/.test(c.textContent)).querySelector('.chip-props').click());
+  await sleep(400);
+  const approved = await fieldInput('.edge-props', 'approved');
+  check(approved && await approved.evaluate((e) => e.type) === 'checkbox', "the edge's popup shows its relation's fields as a form");
+  await approved.click(); await sleep(800);
+  check(/:edge-set "c8" :ships-in "r1" \{:properties \{"approved" true\}\}/.test(await app.events(DEL)), 'a field set there is written on the edge');
+
   // --- the ontology graph -----------------------------------------------------------
   await page.goto(app.base + '#/g/' + encodeURIComponent(ONT) + '/', { waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(500);
   await page.evaluate(() => loretile.chat.new_conversation_BANG_()); await sleep(300);   // the sitting belongs to its graph
@@ -130,6 +147,15 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   check(/:node-set "Named" \{[^}]*:kind :interface/.test(ol) && /"fields" \{"name" \{"value" "text", "required" true\}\}/.test(ol),
     'an accepted interface is stored with its field declarations');
   check(/:node-set "semver" \{[^}]*:kind :value-type/.test(ol) && /"base" "text"/.test(ol), 'and a value type with its base and pattern');
+
+  // an ontology edge's popup: its link rule as min and max
+  await page.goto(app.base + '#/c/Candidate', { waitUntil: 'networkidle0' }); await sleep(800);
+  await page.evaluate(() => [...document.querySelectorAll('.links .chip')].find((c) => /Release/.test(c.textContent)).querySelector('.chip-props').click());
+  await sleep(400);
+  const mx = await fieldInput('.edge-props', 'max');
+  check(mx && await mx.evaluate((e) => e.value) === '1', "an ontology edge's popup shows its link rule (max 1)");
+  await mx.evaluate((e) => { e.value = ''; e.focus(); }); await mx.type('3'); await page.keyboard.press('Enter'); await sleep(800);
+  check(/:edge-set "Candidate" :ships-in "Release" \{:properties \{"max" 3\}\}/.test(await app.events(ONT)), 'and is set there, as a number');
 
   // a whole model proposed; the TYPE card accepted first brings its interface and value type along
   await page.evaluate(() => loretile.chat.new_conversation_BANG_()); await sleep(300);
