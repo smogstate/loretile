@@ -458,6 +458,59 @@
         (when-not (m/validate s v)
           (me/humanize (m/explain s v)))))))
 
+;; --- JSON Schema: what another system checks a record against ------------------------
+
+(defn- ->json-schema
+  "One expanded declaration → JSON Schema (draft 2020-12), the same rules the
+   write check applies: bases, limits, patterns, enums, lists, nested records."
+  [d]
+  (let [s (case (:base d)
+            "text" (cond-> {"type" "string"}
+                     (:min d) (assoc "minLength" (:min d)) (:max d) (assoc "maxLength" (:max d))
+                     (seq (:patterns d)) (assoc "maxLength" (min (or (:max d) pattern-text-max) pattern-text-max))
+                     (= 1 (count (:patterns d))) (assoc "pattern" (first (:patterns d)))
+                     (< 1 (count (:patterns d))) (assoc "allOf" (mapv #(hash-map "pattern" %) (:patterns d))))
+            "integer" (cond-> {"type" "integer"} (:min d) (assoc "minimum" (:min d)) (:max d) (assoc "maximum" (:max d)))
+            "number" (cond-> {"type" "number"} (:min d) (assoc "minimum" (:min d)) (:max d) (assoc "maximum" (:max d)))
+            "boolean" {"type" "boolean"}
+            "date-time" {"type" "string" "pattern" #?(:clj (str iso-date-time) :cljs (.-source iso-date-time))}
+            "list" (cond-> {"type" "array"}
+                     (:items d) (assoc "items" (->json-schema (:items d)))
+                     (:min d) (assoc "minItems" (:min d)) (:max d) (assoc "maxItems" (:max d))
+                     (:distinct d) (assoc "uniqueItems" true))
+            "map" (cond
+                    (:fields d) {"type" "object"
+                                 "properties" (into (sorted-map) (for [[n f] (:fields d)] [n (->json-schema f)]))
+                                 "required" (vec (sort (for [[n f] (:fields d) :when (:required f)] n)))
+                                 "additionalProperties" false}
+                    (:values d) {"type" "object" "additionalProperties" (->json-schema (:values d))}
+                    :else {"type" "object"})
+            {})
+        s (cond-> s
+            (:enum d) (assoc "enum" (vec (:enum d)))
+            (seq (:description d)) (assoc "description" (:description d))
+            (seq (:chain d)) (assoc "x-value-type" (first (:chain d))))]
+    (if (:nullable d) {"anyOf" [s {"type" "null"}]} s)))
+
+(defn json-schema
+  "Type `type-id`'s schema for a node's `properties` under profile `p`, as
+   JSON Schema (draft 2020-12) — what another system checks a record against
+   before it sends it: the fields calculated from the type and its
+   interfaces, closed; a type that declares nothing is open ({\"type\":
+   \"object\"}). nil for an unknown type."
+  [p type-id]
+  (when-let [t (first (filter #(= type-id (:id %)) (:node-types p)))]
+    (merge {"$schema" "https://json-schema.org/draft/2020-12/schema"
+            "title" (:label t)}
+           (when (seq (:description t)) {"description" (:description t)})
+           (if-not (checked? p type-id)
+             {"type" "object"}
+             (let [fs (fields-of (ctx p) type-id)]
+               {"type" "object"
+                "properties" (into (sorted-map) (for [[n {:keys [decl]}] fs] [n (->json-schema decl)]))
+                "required" (vec (sort (for [[n {:keys [decl]}] fs :when (:required decl)] n)))
+                "additionalProperties" false})))))
+
 ;; --- what a reader sees -------------------------------------------------------------
 
 (defn describe
@@ -469,11 +522,12 @@
         ifs (interfaces-of c (:implements (get (:types c) type-id)))]
     {:interfaces (if (:cycle ifs) [] (vec (sort (map name ifs))))
      :fields (vec (for [[n {:keys [decl origin]}] (sort-by key (fields-of c type-id))]
-                    (cond-> {:name n :value (or (first (:chain decl)) (:base decl))
+                    (cond-> {:name n :value (or (first (:chain decl)) (:base decl)) :base (:base decl)
                              :required (boolean (:required decl)) :nullable (boolean (:nullable decl))
                              :origin (mapv name origin)}
                       (:enum decl) (assoc :enum (:enum decl))
                       (:min decl) (assoc :min (:min decl))
                       (:max decl) (assoc :max (:max decl))
                       (seq (:patterns decl)) (assoc :patterns (:patterns decl))
-                      (:description decl) (assoc :description (:description decl)))))}))
+                      (:description decl) (assoc :description (:description decl))
+                      (:items decl) (assoc :items (:base (:items decl))))))}))

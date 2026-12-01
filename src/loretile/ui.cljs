@@ -10,6 +10,7 @@
             [loretile.chat :as chat]
             [loretile.exercise :as ex]
             [loretile.guide :as guide]
+            [loretile.fields :as fields]
             [loretile.fold :as fold]
             [loretile.ops :as ops]
             [loretile.graph-tools :as gt]
@@ -18,6 +19,7 @@
             [loretile.learn :as learn]
             [loretile.llm :as llm]
             [loretile.profile :as profile]
+            [loretile.typing :as typing]
             [loretile.changesets :as cs]
             [loretile.schema :as schema]
             [loretile.store :as store]
@@ -1886,7 +1888,14 @@
         [:input.prop-learnable {:type "checkbox" :checked (true? (:learnable? c))
                                 :on-change #(put! {:learnable? (when (.. % -target -checked) true)})}]
         " " (t :ui/learnable)])
-     [kv-editor id (fold/node-props c) #(put! {:properties %})]]))
+     ;; a type that declares fields (typed ontologies): its form — inputs by value
+     ;; type, required marked, the write check's words per field; else the free grid
+     (let [p (fold/defined kg)]
+       (if (typing/checked? p (:kind c))
+         [fields/form (:fields (typing/describe p (:kind c))) (:properties c)
+          (fn [n v] (put! {:properties {n v}}))
+          (typing/node-problem p c false)]
+         [kv-editor id (fold/node-props c) #(put! {:properties %})]))]))
 
 ;; the edge whose properties are open in its source node's popup: [from type to]
 (defonce edge-open (r/atom nil))

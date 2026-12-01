@@ -35,8 +35,10 @@
    [[:llm :auth-prefix] :string "Bearer "]
    [[:changesets :token] :string nil]            ; Bearer token to POST /api/changesets; none: posting is off (wiki/Changesets.md)
    [[:mcp :token] :string nil]                  ; Bearer token for POST /api/mcp (agents); none: the endpoint is absent
+   [[:mcp :clients] :clients nil]               ; one token per agent: {name token} — its writes are recorded under its name
    [[:mcp :writes] :boolean false]              ; offer the write tools (change, create-graph)
    [[:api :token] :string nil]                  ; Bearer token for POST /api/patch and /api/changes (other systems); none: absent
+   [[:api :clients] :clients nil]               ; one token per system: {name token} — its writes are recorded under its name, removing it revokes it
    [[:graphs :url] :string "sqlite://data/loretile.sqlite3"]])   ; the event store and the projection (relative: the working dir)
 
 (defn env-name [path]
@@ -52,10 +54,13 @@
     :int (parse-long (str/trim s))
     :boolean (case (str/lower-case (str/trim s)) ("true" "1" "yes") true ("false" "0" "no") false nil)
     :keyword (keyword (str/replace (str/trim s) #"^:" ""))
-    :symbol (symbol (str/trim s))))
+    :symbol (symbol (str/trim s))
+    ;; {name token}, as EDN: API_CLIENTS='{"billing" "tok-1" "crm" "tok-2"}'
+    :clients (try (let [m (edn/read-string s)] (when (map? m) m)) (catch Exception _ nil))))
 
 (def ^:private fits?
-  {:string string? :int int? :boolean boolean? :keyword keyword? :symbol symbol?})
+  {:string string? :int int? :boolean boolean? :keyword keyword? :symbol symbol?
+   :clients #(and (map? %) (every? (some-fn string? keyword?) (keys %)) (every? (fn [t] (and (string? t) (seq t))) (vals %)))})
 
 (defn- check-file [m]
   (doseq [[path type] spec

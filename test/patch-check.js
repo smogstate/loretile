@@ -19,6 +19,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const app = await startApp({ config: ':api {:token "secret"}' });
   const off = await startApp({});
   const small = await startApp({ config: ':api {:token "secret"}', env: { SERVER_MAX_REQUEST_MB: '1' } });
+  const clients = await startApp({ config: ':api {:token "secret" :clients {"billing" "tok-billing" "crm" "tok-crm"}}' });
   const G = 'urn:test:sync';
   const post = async (path, body, { token = 'secret', base = app.base } = {}) => {
     const r = await fetch(base + path, {
@@ -196,6 +197,16 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(r.status === 422 && r.body.error === 'property-misfit' && JSON.stringify(r.body.detail).includes('c7'),
       'a field newly required that a node lacks: the update is refused, naming the node');
 
+    // the JSON Schema another system checks a record against before sending it
+    const sch = (await post('api/schema', { graph: DEL, type: 'Candidate' })).body;
+    check(sch && sch.type === 'object' && sch.additionalProperties === false && sch.required.includes('digest') && sch.required.includes('environment')
+          && sch.properties.digest.pattern === '^[a-f0-9]{64}$' && sch.properties.version.type === 'integer' && sch.properties.version.minimum === 1,
+      'POST /api/schema: a type\'s fields as JSON Schema — required, closed, patterns, limits (' + JSON.stringify(sch).slice(0, 120) + ')');
+    const all = (await post('api/schema', { graph: DEL })).body;
+    check(all && all.types && all.types.Candidate && all.types.Release && all.types.Release.type === 'object' && !all.types.Release.properties,
+      'without a type: every type of the ontology, an undeclared one open');
+    check((await post('api/schema', { graph: DEL, type: 'Nope' })).status === 404, 'an unknown type: 404');
+
     // gzip both ways; big bodies are read as they arrive, cut at [:server :max-request-mb] (after gunzip)
     const gz = (body) => fetch(app.base + 'api/patch', { method: 'POST',
       headers: { authorization: 'Bearer secret', 'content-type': 'application/json', 'content-encoding': 'gzip' },
@@ -218,6 +229,19 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     r = await toSmall(many(1000), true);
     check(r.status === 200, 'under the limit, zipped: stored');
 
+    // one token per client: its writes carry its name; an unknown token is refused
+    {
+      const as = (token, body) => fetch(clients.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      check((await as('tok-billing', { graph: 'urn:test:who', id: 'w1', create: { title: 'Кто' }, nodes: [{ id: 'a', title: 'A' }] })).status === 200
+            && (await as('tok-crm', { graph: 'urn:test:who', id: 'w2', nodes: [{ id: 'b', title: 'B' }] })).status === 200
+            && (await as('secret', { graph: 'urn:test:who', id: 'w3', nodes: [{ id: 'c', title: 'C' }] })).status === 200,
+        'two clients and the single token write');
+      const who = await clients.events('urn:test:who');
+      check(/:ev\/id "w1"[^}]*:ev\/actor "billing"/.test(who) && /:ev\/id "w2"[^}]*:ev\/actor "crm"/.test(who) && /:ev\/id "w3"[^}]*:ev\/actor "api"/.test(who),
+        'each write is recorded under its client\'s name (the single token as api)');
+      check((await as('tok-revoked', { graph: 'urn:test:who', id: 'w4', nodes: [{ id: 'd', title: 'D' }] })).status === 401, 'a token no client holds: 401');
+    }
+
     // a graph that is not there any more
     await app.op('delete', { graph: G });
     r = await send({ id: 'p9', nodes: [{ id: 'a', title: 'A' }] });
@@ -225,7 +249,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   } catch (e) {
     console.log('CHECK CRASHED', e.message); failures++;
   } finally {
-    await Promise.all([app.stop(), off.stop(), small.stop()]);
+    await Promise.all([app.stop(), off.stop(), small.stop(), clients.stop()]);
   }
   console.log(failures ? `PATCH CHECK FAILED: ${failures}` : 'PATCH CHECK OK');
   process.exit(failures ? 1 : 0);

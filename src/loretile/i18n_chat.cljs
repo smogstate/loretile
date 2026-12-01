@@ -107,6 +107,7 @@
    :chat/part-pages {:ru "стр. {from}–{to}" :de "S. {from}–{to}" :en "pp. {from}–{to}"}
    :chat/part-n {:ru "часть {i} из {n}" :de "Teil {i} von {n}" :en "part {i} of {n}"}
    :chat/inferred {:ru "вывод, не цитата" :de "Schlussfolgerung, kein Zitat" :en "inference, not a quote"}
+   :chat/card-missing {:ru "Не хватает обязательных полей: {fields} — заполните, чтобы принять." :de "Es fehlen Pflichtfelder: {fields} — ausfüllen, um anzunehmen." :en "Required fields missing: {fields} — fill them in to accept."}
    :chat/looks-like {:ru "Похоже на «{title}» — не дубликат ли?" :de "Ähnelt «{title}» — ein Duplikat?" :en "Looks like «{title}» — a duplicate?"}
    :chat/cq-like {:ru "Похоже на вопрос «{q}»" :de "Ähnelt der Frage «{q}»" :en "Looks like the question «{q}»"}
    :chat/accept-all-held {:ru "{n} — посмотрите сами: похоже на дубликат или вывод" :de "{n} — selbst prüfen: mögliches Duplikat oder Schlussfolgerung" :en "{n} to check yourself: a possible duplicate or an inference"}

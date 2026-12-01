@@ -68,6 +68,11 @@
    :ui/properties {:ru "Свойства" :de "Eigenschaften" :en "Properties"}
    :ui/prop-key {:ru "свойство" :de "Eigenschaft" :en "property"}
    :ui/prop-value {:ru "значение" :de "Wert" :en "value"}
+   :ui/field-list-hint {:ru "через запятую" :de "durch Kommas getrennt" :en "comma-separated"}
+   :ui/field-map-hint {:ru "объект JSON" :de "JSON-Objekt" :en "a JSON object"}
+   :ui/field-unset {:ru "— не задано —" :de "— nicht gesetzt —" :en "— not set —"}
+   :ui/field-required {:ru "обязательное" :de "Pflichtfeld" :en "required"}
+   :ui/field-from {:ru "Объявлено в: {origin}" :de "Deklariert in: {origin}" :en "Declared in: {origin}"}
    :ui/cq-checked-in-graphs {:ru "проверяется в графах с этой онтологией" :de "wird in den Graphen mit dieser Ontologie geprüft" :en "checked in the graphs using this ontology"}
    :ui/cq-inherited {:ru "из онтологии" :de "aus der Ontologie" :en "from the ontology"}
    :ui/migration-heading {:ru "Новая версия онтологии ждёт" :de "Eine neue Version der Ontologie wartet" :en "A new ontology version is waiting"}

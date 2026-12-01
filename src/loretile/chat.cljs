@@ -10,6 +10,7 @@
             [loretile.design :as design]
             [loretile.graph-tools :as gt]
             [loretile.typing :as typing]
+            [loretile.fields :as fields]
             [loretile.fold :as fold]
             [loretile.ops :as ops]
             [loretile.icons :as icons]
@@ -2561,7 +2562,24 @@
     [:button.primary.relation-accept {:disabled (or (foreign?) (:refused c)) :on-click #(accept! c)} (t :chat/accept)]
     [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]])
 
+(defn- put-card-field!
+  "Fill a field of a typed node card before it is accepted (nil removes it)."
+  [c n v]
+  (swap! cards (fn [cs] (mapv #(if (= % c)
+                                 (update-in % [:data :properties] (fn [ps] (let [ps (typing/json-props (or ps {}))]
+                                                                             (if (nil? v) (dissoc ps n) (assoc ps n v)))))
+                                 %) cs))))
+
 (defmethod card-view :concept [{:keys [data] :as c}]
+  ;; a typed graph's node card (typed ontologies): its fields as a form, the
+  ;; required ones still missing named — accept appears once the node fits
+  (let [p (fold/defined (store/kg)) kind (some-> (:type data) keyword)
+        typed (and kind (typing/checked? p kind))
+        props (typing/json-props (or (:properties data) {}))
+        problems (when typed (typing/node-problem p {:kind kind :properties props} false))
+        missing (sort (for [f (:fields (when typed (typing/describe p kind)))
+                            :when (and (:required f) (nil? (get props (:name f))))] (:name f)))
+        put-field! #(put-card-field! c %1 %2)]
   [:div.card
    [:span.card-tag (let [p (store/profile)]
                      (if (or (profile/learning? p) (nil? (:type data)))
@@ -2572,6 +2590,9 @@
    (when (seq (:evidence data)) [:p.muted "«" (:evidence data) "»"])
    (when-let [d (fold/near-duplicate (store/kg) data)]
      [:p.card-dup (t :chat/looks-like {"{title}" (:title d)})])
+   (when typed [:div.card-fields
+                [fields/form (:fields (typing/describe p kind)) props put-field! problems]
+                (when (seq missing) [:p.card-missing (t :chat/card-missing {"{fields}" (str/join ", " missing)})])])
    (when (or (seq (:objects c)) (seq (:questions c)))
      [:div.card-drafts
       (for [[k tag text] [[:objects #(str (t :chat/object-tag) " · " (i18n/enum-label "okind" (keyword (or (:kind %) "explanation")))) :text]
@@ -2583,8 +2604,9 @@
                   :on-change #(toggle-draft! c k j)}]
          [:span [:span.card-tag (tag x)] (if (= k :objects) (fold/marks->hiccup (text x) true) (text x))]])])
    [:div.row
-    [:button.primary {:disabled (or (foreign?) (:refused c)) :on-click #(accept! c)} (t :chat/accept)]
-    [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]])
+    (when-not problems
+      [:button.primary {:disabled (or (foreign?) (:refused c)) :on-click #(accept! c)} (t :chat/accept)])
+    [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :edge [{:keys [data] :as c}]
   [:div.card

@@ -732,6 +732,17 @@ select.node-type { margin-bottom: 8px; }
 .node-props .kv-row { display: contents; }
 .node-props .kv-row input { margin: 0; min-width: 0; padding: 6px 8px; font-size: 14px; }
 .node-props .prop-key { font-family: var(--mono, ui-monospace, monospace); font-size: 13px !important; }
+/* a typed node's fields (loretile.fields): name, input by value type, the write check's words */
+.fields-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px 8px; align-items: center; }
+.field-row { display: contents; }
+.field-name { font-family: var(--mono, ui-monospace, monospace); font-size: 13px; overflow-wrap: anywhere; }
+.field-req { color: var(--danger, #d03b3b); }
+.field-input { margin: 0; min-width: 0; padding: 6px 8px; font-size: 14px; }
+.field-input[type=checkbox] { justify-self: start; width: auto; }
+.field-input.bad, .field-row.has-problem .field-input { border-color: var(--danger, #d03b3b); }
+.field-problem { grid-column: 1 / -1; font-size: 12px; color: var(--danger, #d03b3b); margin-top: -2px; }
+.card .card-fields { margin: 6px 0; }
+.card .card-missing { font-size: 12px; color: var(--stale); margin: 4px 0; }
 .node-props .learnable-flag { font-size: 13px; display: flex; gap: 6px; align-items: center; margin: 2px 0 8px; }
 .style-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
 .style-controls .style-color { display: flex; align-items: center; gap: 6px; font-size: 13px; }

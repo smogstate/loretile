@@ -23,6 +23,11 @@
 
 (def versions "The protocol versions this server speaks, newest last." ["2025-03-26" "2025-06-18"])
 
+(def ^:dynamic *actor*
+  "Who is writing: the agent's name from [:mcp :clients] (main/client), or
+   \"mcp\" for the single [:mcp :token]."
+  "mcp")
+
 (def max-body "bytes of one request" (* 1024 1024))
 
 (defn- writes? [] (true? (config/get-in-config [:mcp :writes])))
@@ -88,7 +93,7 @@
     :run (fn [{:keys [graph] :as args}]
            (if-not (graphs/exists? graph)
              [(str "No graph " graph " on this server (list-graphs).") true]
-             (answer graph (patch/apply! (-> args (dissoc :create) (assoc :id (str (random-uuid)))) "mcp"))))}
+             (answer graph (patch/apply! (-> args (dissoc :create) (assoc :id (str (random-uuid)))) *actor*))))}
    {:name "create-graph"
     :description "Create a graph: its URN (urn:<namespace>:<name>[:<name>…], e.g. urn:acme:architecture:prod — not taken), a title, and its ontology: \"learning\" (the default: topics, prerequisites, material), \"ontology\" (the graph describes types and relations for other graphs), or the URN of an ontology graph on this server (the new graph takes a copy of its types and relations)."
     :inputSchema {:type "object" :properties {:graph {:type "string" :description "the new graph's URN"}
@@ -103,7 +108,7 @@
              (graphs/deleted? graph) [(str graph " belonged to a deleted graph: it is never used again.") true]
              (graphs/exists? graph) [(str graph " is taken.") true]
              :else (answer graph (patch/apply! {:graph graph :id (str (random-uuid))
-                                                          :create (cond-> {:title title :ontology ontology} search (assoc :search search) embed (assoc :embed embed))} "mcp"))))}])
+                                                          :create (cond-> {:title title :ontology ontology} search (assoc :search search) embed (assoc :embed embed))} *actor*))))}])
 
 (defn- tools
   "What this server offers now: list-graphs, the read tools on a graph (no

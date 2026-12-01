@@ -23,7 +23,8 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
     nodes: [{ id: 'sha256', type: 'value-type', title: 'SHA-256', properties: { base: 'text', pattern: '^[a-f0-9]{64}$' } },
             { id: 'Digested', type: 'interface', title: 'Digested', properties: { fields: { digest: { value: 'sha256' } } } },
             { id: 'Candidate', title: 'Candidate', definition: 'Сборка, которую можно выпустить.',
-              properties: { fields: { digest: { required: true }, environment: { value: 'text', required: true }, manifest_ref: { value: 'text', required: true } } } }],
+              properties: { fields: { digest: { required: true }, environment: { value: 'text', required: true }, manifest_ref: { value: 'text', required: true },
+                                       build_number: { value: 'integer', min: 1 }, stable: { value: 'boolean' } } } }],
     edges: [{ from: 'Candidate', relation: 'implements', to: 'Digested' }] })).stored, 'an ontology with a value type, an interface and a type');
   check((await patch({ graph: DEL, id: 'd1', create: { title: 'Поставка', ontology: ONT } })).stored, 'a data graph bound to it');
 
@@ -75,12 +76,40 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   await accept();
   check(/"manifest_ref" "manifests\/8\.json"/.test(await app.events(DEL)), 'a proposed node is stored with its fields, under properties');
   await say('Кандидат 9, окружение не знаю', [node('c9', { digest, manifest_ref: 'manifests/9.json' })]);
-  await accept();
-  const banner = await page.$eval('.error', (e) => e.textContent).catch(() => '');
-  check(/Не сохранено/.test(banner) && /environment/.test(banner), 'a node missing a required field is refused, in words: ' + banner.slice(0, 120));
+  const card9 = await page.$eval('.cards .card', (e) => e.textContent).catch(() => '');
+  check(/Не хватает обязательных полей: environment/.test(card9) && await page.$('.cards .card button.primary') === null,
+    "a node card missing a required field names it, and has no accept");
   // the assistant's proposals stand on the map as ghosts (required fields wait for acceptance): c9 stays one
   const c9 = await app.op('node', { graph: DEL, id: 'c9' }).then((r) => r.json()).catch(() => null);
   check(c9 && c9.node[0] === 'proposals', 'and stays a proposal — not accepted into the graph');
+  const fieldInput = (scope, name) => page.evaluateHandle((sc, n) => {
+    const row = [...document.querySelectorAll(sc + ' .field-name')].find((l) => l.firstChild.textContent === n);
+    return row && row.nextElementSibling;
+  }, scope, name);
+  await (await fieldInput('.cards .card', 'environment')).type('DEV14');
+  await page.keyboard.press('Enter'); await sleep(400);
+  check(await page.$('.cards .card .card-missing') === null && await page.$('.cards .card button.primary') !== null,
+    'filled in the card, the field is no longer missing and accept appears');
+  await accept();
+  check(/"c9" \{[^\n]*"environment" "DEV14"/.test(await app.events(DEL)), 'accepted with the field filled in the card');
+
+  // the node popup: a typed node's fields as a form — inputs by value type, values converted
+  await page.goto(app.base + '#/c/c8', { waitUntil: 'networkidle0' }); await sleep(800);
+  const form = await page.$eval('.node-props .fields-form', (e) => e.textContent).catch(() => '');
+  check(/build_number/.test(form) && /environment \*/.test(form) && await page.$('.node-props .prop-new-key') === null,
+    "a typed node's popup shows its type's fields, the required marked, no free grid");
+  const bn = await fieldInput('.node-props', 'build_number');
+  check(await bn.evaluate((e) => e.type) === 'number', 'an integer field is a number input');
+  await bn.type('42'); await page.keyboard.press('Enter'); await sleep(800);
+  check(/"build_number" 42[,}]/.test(await app.events(DEL)), 'and its value is written as a number');
+  await (await fieldInput('.node-props', 'stable')).click(); await sleep(800);
+  check(/"stable" true/.test(await app.events(DEL)), 'a boolean field is a checkbox, written as true');
+  const bn2 = await fieldInput('.node-props', 'build_number');
+  await bn2.evaluate((e) => { e.value = ''; e.focus(); }); await bn2.type('0'); await page.keyboard.press('Enter'); await sleep(800);
+  const err = await page.$eval('.error', (e) => e.textContent).catch(() => '');
+  const evs = await app.events(DEL);
+  check(!/"build_number" 0/.test(evs) && /build_number/.test(err),
+    'a value below min is refused by the write check: ' + err.slice(0, 100));
 
   // --- the ontology graph -----------------------------------------------------------
   await page.goto(app.base + '#/g/' + encodeURIComponent(ONT) + '/', { waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(500);

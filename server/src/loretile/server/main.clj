@@ -29,6 +29,7 @@
      POST /api/patch            → {graph, id, nodes, edges, remove, …} in JSON → one change event
                                 (loretile.server.patch); Bearer [:api :token], absent without one
      POST /api/changes          → {graph, since} → what changed after event `since`, and the head
+     POST /api/schema           → {graph, type?} → the JSON Schema of a type's properties (or every type's)
 
    No authentication: it runs behind an auth proxy."
   (:gen-class)
@@ -44,7 +45,9 @@
             [loretile.server.mcp :as mcp]
             [loretile.server.patch :as patch]
             [loretile.server.token :as token]
-            [loretile.schema :as schema])
+            [loretile.schema :as schema]
+            [loretile.fold :as fold]
+            [loretile.typing :as typing])
   (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
            (java.io ByteArrayOutputStream File FilterInputStream InputStream InputStreamReader PushbackReader)
            (java.net InetSocketAddress URI URLDecoder)
@@ -309,17 +312,33 @@
     (boolean (and given (java.security.MessageDigest/isEqual (.getBytes token StandardCharsets/UTF_8)
                                                              (.getBytes ^String given StandardCharsets/UTF_8))))))
 
+(defn- client
+  "Who the request's Bearer token names in config `section` (:api, :mcp): a
+   name of its [section :clients] map (one token per system or agent — its
+   writes are recorded under that name; removing the entry revokes it, the
+   config is re-read every few seconds), or `fallback` for the section's
+   single [section :token]; nil when none matches. Compared in constant time."
+  [^HttpExchange ex section fallback]
+  (let [{:keys [token clients]} (config/get-in-config [section])]
+    (some (fn [[n tk]] (when (and (string? tk) (seq tk) (bearer? ex tk)) n))
+          (concat (for [[n tk] clients] [(name n) tk])
+                  (when (seq token) [[fallback token]])))))
+
+(defn- open? "Is any token configured in `section`?" [section]
+  (let [{:keys [token clients]} (config/get-in-config [section])]
+    (boolean (or (seq token) (seq clients)))))
+
 (defn- client-api!
   "The endpoints other systems use — POST, a JSON body naming everything
    (the graph too: no id in a URL, so a queue message is a whole request),
    JSON back; the server's [:api :token] as a Bearer, absent without one.
    `f`: the parsed body → [status body]."
   [^HttpExchange ex f]
-  (let [token (config/get-in-config [:api :token])
+  (let [actor (client ex :api "api")
         out (fn [status body] (send-json! ex status (json/write-str body)))]
     (cond
-      (or (str/blank? token) (not (graphs/configured?))) (send-text! ex 404 "Not found")
-      (not (bearer? ex token))
+      (or (not (open? :api)) (not (graphs/configured?))) (send-text! ex 404 "Not found")
+      (nil? actor)
       (do (.set (.getResponseHeaders ex) "WWW-Authenticate" "Bearer") (out 401 {:error "the server's token is needed: Authorization: Bearer …"}))
       (not= "POST" (.getRequestMethod ex))
       (do (.set (.getResponseHeaders ex) "Allow" "POST") (out 405 {:error "POST a JSON body"}))
@@ -328,21 +347,39 @@
         (cond
           (= ::too-big p) (out 413 {:error (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped): send it in parts")})
           (= ::bad p) (out 400 {:error "the body is not JSON (gzip it with Content-Encoding: gzip, if you like)"})
-          :else (apply out (f p)))))))
+          :else (apply out (f actor p)))))))
 
 (defn- patch-api!
   "POST /api/patch — {graph, id, nodes, edges, remove, …} → one change event
    (loretile.server.patch)."
   [ex]
-  (client-api! ex (fn [p] (let [[status body :as r] (patch/apply! p "api")]
+  (client-api! ex (fn [actor p] (let [[status body :as r] (patch/apply! p actor)]
                             (when (:stored body) (embedder/nudge!))
                             r))))
+
+(defn- schema-api!
+  "POST /api/schema — {graph, type?} → the JSON Schema (draft 2020-12) a node's
+   `properties` must meet: one type's, or {\"types\": {name schema}} for every
+   type of the graph's ontology — what another system checks a record against
+   before it sends it (loretile.typing/json-schema)."
+  [ex]
+  (client-api! ex (fn [_actor {gid :graph type :type}]
+                    (let [k (when (schema/graph-id? gid) (graphs/kg-of gid))
+                          p (some-> k :kg fold/defined)]
+                      (cond
+                        (not (schema/graph-id? gid)) [400 {:error "\"graph\" names the graph by its URN"}]
+                        (graphs/deleted? gid) [410 {:error (str "graph " gid " was deleted")}]
+                        (nil? k) [404 {:error (str "no graph " gid)}]
+                        (string? type) (if-let [s (typing/json-schema p (keyword type))]
+                                         [200 s]
+                                         [404 {:error (str "no type " type " in the graph's ontology")}])
+                        :else [200 {:types (into (sorted-map) (for [t (:node-types p)] [(name (:id t)) (typing/json-schema p (:id t))]))}])))))
 
 (defn- changes-api!
   "POST /api/changes — {graph, since} → what changed in the graph after event
    `since` (rows, opened or closed since) and its head."
   [ex]
-  (client-api! ex (fn [{gid :graph since :since}]
+  (client-api! ex (fn [_actor {gid :graph since :since}]
                     (cond
                       (not (schema/graph-id? gid)) [400 {:error "\"graph\" names the graph by its URN"}]
                       (not (and (integer? since) (>= since 0))) [400 {:error "\"since\" is an event count (0: everything)"}]
@@ -356,10 +393,10 @@
   "POST /api/mcp — MCP for agents (loretile.server.mcp), the server's
    [:mcp :token] as a Bearer; absent without one."
   [^HttpExchange ex]
-  (let [token (config/get-in-config [:mcp :token])]
+  (let [actor (client ex :mcp "mcp")]
     (cond
-      (or (str/blank? token) (not (graphs/configured?))) (send-text! ex 404 "Not found")
-      (not (bearer? ex token))
+      (or (not (open? :mcp)) (not (graphs/configured?))) (send-text! ex 404 "Not found")
+      (nil? actor)
       (do (.set (.getResponseHeaders ex) "WWW-Authenticate" "Bearer")
           (send-text! ex 401 "MCP needs the server's token: Authorization: Bearer …"))
       (not= "POST" (.getRequestMethod ex))
@@ -369,7 +406,7 @@
       (let [msg (read-body ex mcp/max-body)]
         (if (= ::too-big msg)
           (send-text! ex 413 "at most 1 MB per request")
-          (let [[status body] (mcp/respond msg)]
+          (let [[status body] (binding [mcp/*actor* actor] (mcp/respond msg))]
             (if body (send-json! ex status body) (send! ex status nil (byte-array 0)))))))))
 
 (defn- changesets-api!
@@ -403,6 +440,7 @@
       (= path "/api/mcp") (mcp! ex)
       (= path "/api/patch") (patch-api! ex)
       (= path "/api/changes") (changes-api! ex)
+      (= path "/api/schema") (schema-api! ex)
       (= path "/api/changesets") (changesets-api! ex)
       (= path "/api/changeset") (changeset-api! ex)
       (= path "/api/graphs") (if (and (= "GET" (.getRequestMethod ex)) (graphs/configured?))

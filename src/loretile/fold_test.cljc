@@ -1692,7 +1692,7 @@ its processes and roles.'''@en .
       (let [p (prof {:types {:T {:implements [:A :B]}}
                      :ifaces {:S {:fields {"x" {"value" "text"}}} :A {:extends [:S]} :B {:extends [:S] :fields {"x" {"required" true}}}}})]
         (is (nil? (typing/problems p)))
-        (is (= [{:name "x" :value "text" :required true :nullable false :origin ["S" "B"]}] (:fields (typing/describe p :T))))))
+        (is (= [{:name "x" :value "text" :base "text" :required true :nullable false :origin ["S" "B"]}] (:fields (typing/describe p :T))))))
     (is (= #{:two-owners} (kinds (prof {:types {:T {:implements [:A :B]}}
                                         :ifaces {:A {:fields {"digest" {"value" "text"}}} :B {:fields {"digest" {"value" "text"}}}}})))
         "two interfaces of one type both introduce digest")

@@ -190,8 +190,15 @@ names everything, the graph too: no id is ever in a URL, so a message taken
 from a queue is a whole request.
 
 ```edn
-:api {:token "…"}   ; API_TOKEN — none: these endpoints are absent
+:api {:token "…"                                      ; API_TOKEN — one shared token, writes recorded as «api»
+      :clients {"billing" "tok-1" "crm" "tok-2"}}      ; API_CLIENTS — one token per system: its writes carry its name
 ```
+
+With neither, these endpoints are absent. A client's writes are recorded under
+its name (the graph's history says who changed what); removing its entry
+revokes it — the configuration is re-read every 10 seconds. As an environment
+variable, the map is EDN: `API_CLIENTS='{"billing" "tok-1"}'`. MCP has the same
+`:mcp {:clients {…}}` (`MCP_CLIENTS`) for agents.
 
     curl -X POST https://your-host/api/patch \
       -H 'Authorization: Bearer <token>' -H 'content-type: application/json' -d '{
@@ -261,6 +268,12 @@ from a queue is a whole request.
   gzipped) in 42 s; removing 5 000 nodes with their edges, 3 s. Other writes
   to that graph wait meanwhile, and the client's timeout must allow for it —
   or send several patches, each with its own `id`.
+
+**Check before sending.** `POST /api/schema` with `{"graph": "urn:…", "type": "Candidate"}`
+returns the JSON Schema (draft 2020-12) that type's `properties` must meet —
+required fields, value types, patterns, limits, closed — and without `type`,
+`{"types": {…}}` for every type of the graph's ontology. Validate a record
+with any JSON Schema library before it goes out, instead of meeting a 422.
 
 **From a queue.** A consumer posts each message's body to `/api/patch` as it
 is, and decides by the answer:
@@ -370,7 +383,9 @@ graph already holds are skipped, so a chunk can be sent again:
 | `[:changesets :token]` | `CHANGESETS_TOKEN` | — | the token to post changesets |
 | `[:mcp :token]` | `MCP_TOKEN` | — | the token for MCP at `/api/mcp`; none: absent |
 | `[:mcp :writes]` | `MCP_WRITES` | `false` | offer MCP's write tools |
-| `[:api :token]` | `API_TOKEN` | — | the token for `/api/patch` and `/api/changes`; none: absent |
+| `[:api :token]` | `API_TOKEN` | — | one shared token for `/api/patch`, `/api/changes`, `/api/schema` |
+| `[:api :clients]` | `API_CLIENTS` | — | one token per system, `{name token}`; writes carry the name |
+| `[:mcp :clients]` | `MCP_CLIENTS` | — | one token per agent, `{name token}`; writes carry the name |
 | `[:graphs :url]` | `GRAPHS_URL` | `"sqlite://data/loretile.sqlite3"` | the SQLite file |
 
 ## Build and run from source

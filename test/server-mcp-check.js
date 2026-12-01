@@ -25,6 +25,7 @@ const client = (base, token = 'secret') => {
   const app = await startApp({ demos: true, config: ':mcp {:token "secret" :writes true}' });
   const ro = await startApp({ config: ':mcp {:token "secret"}' });
   const off = await startApp({});
+  const agents = await startApp({ config: ':mcp {:writes true :clients {"planner" "tok-planner"}}' });
   try {
     const { post, rpc, call } = client(app.base);
     // the door
@@ -89,10 +90,18 @@ const client = (base, token = 'secret') => {
       'describe-ontology lists interfaces and each type\'s calculated fields: ' + desc.split('\n').filter((l) => /role|name:/.test(l)).join(' / '));
     check(/:ontology "urn:test:shop"/.test(await app.events('urn:test:shop-data')) && /process/.test((await call('describe-ontology', { graph: 'urn:test:shop-data' })).text),
       'the bound graph carries the ontology\'s copy and speaks its types');
+    // one token per agent: its writes carry its name
+    {
+      const c2 = client(agents.base, 'tok-planner');
+      await c2.rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {} });
+      const made = await c2.call('create-graph', { graph: 'urn:test:planned', title: 'План' });
+      check(!made.error && /:ev\/actor "planner"/.test(await agents.events('urn:test:planned')), 'an agent\'s write is recorded under its name');
+      check((await client(agents.base, 'tok-nobody').post({ jsonrpc: '2.0', id: 1, method: 'ping' })).status === 401, 'a token no agent holds: 401');
+    }
   } catch (e) {
     console.log('CHECK CRASHED', e.message); failures++;
   } finally {
-    await Promise.all([app.stop(), ro.stop(), off.stop()]);
+    await Promise.all([app.stop(), ro.stop(), off.stop(), agents.stop()]);
   }
   console.log(failures ? `SERVER MCP CHECK FAILED: ${failures}` : 'SERVER MCP CHECK OK');
   process.exit(failures ? 1 : 0);
