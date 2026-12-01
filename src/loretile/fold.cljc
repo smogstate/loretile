@@ -880,12 +880,13 @@
                        (string? (:color c)) (assoc :color (:color c))
                        (string? (:icon c)) (assoc :icon (:icon c))
                        (true? (:learnable? c)) (assoc :learnable? true)
-                       (map? (ps c "fields")) (assoc :fields (typing/->fields (ps c "fields")))
+                       ;; a declaration that is no object reaches the checks, never vanishes
+                       (some? (ps c "fields")) (assoc :fields (or (typing/->fields (ps c "fields")) (ps c "fields")))
                        (seq (links :implements (:id c))) (assoc :implements (links :implements (:id c)))
-                       (string? (ps c "identity")) (assoc :identity (ps c "identity")))))
+                       (some? (ps c "identity")) (assoc :identity (ps c "identity")))))
         interfaces (vec (for [c live :when (= :interface (kind-of c))]
                           (cond-> (words c)
-                            (map? (ps c "fields")) (assoc :fields (typing/->fields (ps c "fields")))
+                            (some? (ps c "fields")) (assoc :fields (or (typing/->fields (ps c "fields")) (ps c "fields")))
                             (seq (links :extends (:id c))) (assoc :extends (links :extends (:id c))))))
         value-types (vec (for [c live :when (= :value-type (kind-of c))]
                            (assoc (words c) :decl (typing/->value-type (or (:properties c) {})))))
@@ -931,8 +932,10 @@
         (dissoc :interfaces :value-types)
         (assoc :node-types [{:id :type :label "type"} {:id :interface :label "interface"} {:id :value-type :label "value type"}])
         (update :relations (fn [rs] (into (mapv #(dissoc % :ordering? :acyclic?) rs)
-                                          [{:id :implements :label "implements" :inverse "is implemented by" :from #{:type} :to #{:interface}}
-                                           {:id :extends :label "extends" :inverse "is extended by" :from #{:interface} :to #{:interface}}]))))
+                                          [{:id :implements :label "implements" :inverse "is implemented by" :from #{:type} :to #{:interface}
+                                            :description "type → interface: the type takes the interface's fields and may end its relations"}
+                                           {:id :extends :label "extends" :inverse "is extended by" :from #{:interface} :to #{:interface}
+                                            :description "interface → interface: the interface takes the other's fields"}]))))
     (or (:profile kg) profile/learning)))
 
 (defn defined

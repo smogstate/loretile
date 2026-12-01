@@ -73,6 +73,21 @@
   :handler (fn [{:keys [kg]} _] (gt/check-cqs kg))})
 
 (tools/register!
+ {:name "describe-ontology" :confirm :auto
+  :args {}
+  ;; i18n-ignore
+  :doc "онтология графа: типы узлов, связи (как читаются, от каких типов к каким), интерфейсы и поля каждого типа — тип значения, обязательность, откуда пришло; вопросы компетенции"
+  :handler (fn [{:keys [kg]} _] (gt/describe-ontology kg))})
+
+(tools/register!
+ {:name "check-model" :confirm :auto
+  :args {}
+  ;; i18n-ignore
+  :doc "проверка модели онтологии: сходятся ли типы значений, интерфейсы и поля типов; по каждой проблеме — какой принцип она нарушает и как исправить. Вызывай до и после изменения онтологии"
+  ;; computed by loretile.typing, never judged by the model
+  :handler (fn [{:keys [kg]} _] (gt/check-model kg))})
+
+(tools/register!
  {:name "learner-gaps" :confirm :auto
   :args {:course "course-id"}
   ;; i18n-ignore

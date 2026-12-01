@@ -2537,6 +2537,15 @@
        :bad-object-link (t :ui/error-bad-object-link)
        :past-view (t :ui/error-past-view)
        :not-loaded (t :ui/error-not-loaded)
+       ;; typed ontologies (loretile.typing): the first misfit or model problem, and how many
+       :property-misfit (let [[id kind why] (first detail)]
+                          (t :ui/error-property-misfit
+                             {"{n}" (count detail)
+                              "{detail}" (str id (when kind (str " (" kind ")")) ": "
+                                              (str/join "; " (for [[f ms] why] (str f " — " (str/join ", " (if (sequential? ms) ms [ms]))))))}))
+       :bad-model (let [{e :error d :detail} (first detail)]
+                    (t :ui/error-bad-model {"{n}" (count detail)
+                                            "{detail}" (str (some-> e name) ": " (str/join " · " (map str d)))}))
        (pr-str [error detail])))
 
 (defn error-banner []

@@ -18,6 +18,7 @@
    2026-10-21, the raw document answered what the graph had lost."
   (:require [clojure.string :as str]
             [cljs.reader :as reader]
+            [loretile.design :as design]
             [loretile.fold :as fold]
             [loretile.graph-tools :as gt]
             [loretile.schema :as schema]))
@@ -108,7 +109,10 @@
               :instructions (str "A curated knowledge graph: every node was accepted by a person; relations are typed by the graph's ontology. "
                                  "Start with describe-ontology, then search-nodes / open-node. A node marked STALE was written from a source that has since changed; a link marked «inferred» is the model's conclusion, not a quote — say so when you rely on it."
                                  (when (:sources @state)
-                                   " The source documents are here too: when a node lacks a detail, read-source opens the passage it was written from, and search-sources searches the documents themselves."))})
+                                   " The source documents are here too: when a node lacks a detail, read-source opens the passage it was written from, and search-sources searches the documents themselves.")
+                                 "\n\nDESIGNING AN ONTOLOGY (check-model judges a model and names the principle a problem breaks):\n"
+                                 (design/lines design/ontology :en)
+                                 "\n\nFILLING A GRAPH:\n" (design/lines design/data :en))})
       (= method "ping") (reply {})
       (= method "tools/list")
       (reply {:tools (mapv #(select-keys % [:name :description :inputSchema]) (offered))})

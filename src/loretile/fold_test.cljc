@@ -8,6 +8,7 @@
             [clojure.test :refer [deftest is testing]]
             #?(:cljs [cljs.reader :as reader])
             [loretile.agent-md :as export]
+            [loretile.design :as design]
             [loretile.fold :as f]
             [loretile.graph-tools :as gt]
             [loretile.ops :as ops]
@@ -1715,6 +1716,8 @@ its processes and roles.'''@en .
   (let [okg (f/kg lms-ontology)]
     (is (= :bad-model (:error (f/guard okg (ch [:node-set "Build" {:title "Build" :properties {"fields" {"digest" {"value" "text"}}}}]))))
         "a second owner of digest is refused in the ontology graph itself")
+    (is (some? (f/guard okg (ch [:node-set "Release" {:properties {"fields" "digest: text"}}])))
+        "fields given as text (as the app's property grid writes) are refused, not silently ignored")
     (testing "a new copy that adds an optional field passes; one that requires a missing field lists the nodes"
       (let [data (lms-data (ch [:node-set "c1" candidate]))
             okg2 (f/kg (conj lms-ontology (ch [:node-set "Candidate" {:properties {"fields" (assoc (get-in (f/kg lms-ontology) [:concepts "Candidate" :properties "fields"])
@@ -1725,3 +1728,47 @@ its processes and roles.'''@en .
         (let [r (f/guard data (ch (f/ontology-copy-op okg3 "urn:test:lms" "v3")))]
           (is (= :property-misfit (:error r)))
           (is (= "c1" (ffirst (:detail r)))))))))
+
+(deftest typed-checks-are-bounded-and-declarations-checked
+  (testing "a pattern that backtracks is refused; one that may runs on bounded text"
+    (is (some? (typing/pattern-problem "^a*a*a*a*a*a*a*a*a*a*c$")) "many unbounded quantifiers")
+    (is (some? (typing/pattern-problem "^a?a?a?a?a?a?a?aaaaaaa$")) "many optional ones")
+    (is (some? (typing/pattern-problem "^a{0,1000}a{0,1000}a{0,1000}c$")) "wide ranges count as unbounded")
+    (is (nil? (typing/pattern-problem "^[a-f0-9]{64}$")))
+    (is (nil? (typing/pattern-problem "^[^@]+@[^@]+\\.[a-z]{2,6}$")))
+    (let [p (prof {:types {:T {:fields {"x" {"value" "text" "pattern" "^a*a*c$"}}}}})
+          t0 #?(:clj (System/currentTimeMillis) :cljs (js/Date.now))]
+      (is (some? (typing/node-problem p {:kind :T :properties {"x" (apply str (repeat 4096 "a"))}} false)))
+      (is (< (- #?(:clj (System/currentTimeMillis) :cljs (js/Date.now)) t0) 5000) "the worst a sound pattern does on the longest text it runs on")
+      (is (contains? (typing/node-problem p {:kind :T :properties {"x" (str (apply str (repeat 5000 "a")) "c")}} false) "x")
+          "text longer than a pattern runs on is refused")))
+  (testing "a declaration's values have their types"
+    (is (= #{:bad-declaration} (kinds (prof {:types {:T {:fields {"x" {"value" "integer" "min" "5" "max" 2}}}}}))) "min as text: refused, not thrown")
+    (is (= #{:bad-declaration} (kinds (prof {:types {:T {:fields {"x" {"value" "text" "required" "no"}}}}}))) "required as text")
+    (is (= #{:bad-declaration} (kinds (prof {:types {:T {:fields {"x" {"value" "text" "enum" []}}}}}))))
+    (is (= #{:bad-declaration} (kinds (prof {:types {:T {:fields {"x" "text"}}}}))) "a declaration is an object"))
+  (testing "date-time, distinct lists and nested records"
+    (let [p (prof {:types {:T {:fields {"at" {"value" "date-time"}
+                                        "tags" {"value" "list" "items" "text" "distinct" true "max" 3}
+                                        "owner" {"value" "map" "fields" {"team" {"value" "text" "required" true}
+                                                                          "size" {"value" "integer" "min" 1}}}}}}})
+          ok? #(nil? (typing/node-problem p {:kind :T :properties %} false))]
+      (is (ok? {"at" "2026-12-01T10:00:00Z" "tags" ["a" "b"] "owner" {"team" "core" "size" 3}}))
+      (is (not (ok? {"at" "1 December"})))
+      (is (not (ok? {"tags" ["a" "a"]})) "a repeated value in a distinct list")
+      (is (not (ok? {"tags" ["a" "b" "c" "d"]})) "past max items")
+      (is (not (ok? {"owner" {"size" 3}})) "a nested record's required field")
+      (is (not (ok? {"owner" {"team" "core" "colour" "red"}})) "a nested record is closed too"))))
+
+(deftest the-assistant-designs-by-the-principles
+  (testing "one list, in both languages"
+    (is (every? #(and (seq (:ru %)) (seq (:en %))) (concat design/ontology design/data)))
+    (is (= (count design/ontology) (count (re-seq #"\n- " (str "\n" (design/lines design/ontology :en)))))))
+  (testing "check-model: a sound model calculates; a broken one names the principle it breaks and how to fix it"
+    (is (re-find #"The model calculates" (gt/check-model (f/kg lms-ontology))))
+    (let [broken (f/kg (conj lms-ontology (ch [:node-set "Build" {:title "Build" :properties {"fields" {"digest" {"value" "text"}}}}])))
+          out (gt/check-model broken)]
+      (is (re-find #"two-owners digest" out))
+      (is (re-find #"\[principle: kernel\]" out))
+      (is (re-find #"move the field into ONE interface" out)))
+    (is (re-find #"declares no fields" (gt/check-model (f/kg shop-ontology))) "an untyped ontology says so")))

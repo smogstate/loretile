@@ -24,9 +24,27 @@
             [malli.core :as m]
             [malli.error :as me]))
 
-(def bases #{"text" "integer" "number" "boolean" "date-time" "list" "map"})
+(def base-types #{"text" "integer" "number" "boolean" "date-time" "list" "map"})
 
 (def ^:private decl-keys #{:value :required :nullable :enum :pattern :min :max :items :values :fields :distinct :description})
+
+;; --- JSON in: property names as sent ------------------------------------------------
+
+(defn key-name
+  "A JSON key back as the name that was sent: JSON is read with keyword keys
+   (the server's data.json, the browser's js->clj), and `name` would drop
+   what stands before a «/»."
+  [k]
+  (if (keyword? k) (subs (str k) 1) (str k)))
+
+(defn json-props
+  "Free properties from keywordized JSON: string names all the way down, so
+   «Display Name» or «a/b» round-trip — the patch's, MCP's and the in-app
+   assistant's node proposals alike."
+  [v]
+  (cond (map? v) (into {} (for [[k x] v] [(key-name k) (json-props x)]))
+        (sequential? v) (mapv json-props v)
+        :else v))
 
 ;; --- declarations as an ontology graph's nodes hold them (JSON, string keys) -----
 
@@ -42,8 +60,11 @@
                      (:items :values) (if (map? v) (->decl v) {:value v})
                      v)]))))
 
-(defn ->fields "A node's «fields» property → {name decl}." [m]
-  (when (map? m) (into {} (for [[n d] m] [n (->decl d)]))))
+(defn ->fields
+  "A node's «fields» property → {name decl}; a declaration that is no object
+   is kept as written, for the model check to name."
+  [m]
+  (when (map? m) (into {} (for [[n d] m] [n (if (map? d) (->decl d) d)]))))
 
 (defn ->value-type
   "A value type node's properties ({\"base\": …, limits}) → its declaration
@@ -92,7 +113,7 @@
   [{:keys [vts]} v]
   (loop [v v out []]
     (cond
-      (bases v) (conj out v)
+      (base-types v) (conj out v)
       (some #{v} out) {:error :value-type-cycle :detail v}
       (contains? vts v) (recur (:value (get vts v)) (conj out v))
       :else {:error :unknown-value :detail v})))
@@ -209,18 +230,69 @@
 
 (def ^:private pattern-max 200)
 
+(def pattern-text-max
+  "The longest text a pattern is ever run on: longer is refused unmatched.
+   With the quantifier limits below this bounds a check's time."
+  4096)
+
+(defn- parse-long* [s] #?(:clj (Long/parseLong s) :cljs (js/parseInt s 10)))
+
+(defn- quantifiers
+  "The variable quantifiers of pattern `p` — :unbounded (*, +, {n,}, or a
+   range wider than 10) or :bounded (?, a narrow range) — read outside
+   character classes and escapes."
+  [p]
+  (loop [cs (seq p) in-class? false out []]
+    (if-let [c (first cs)]
+      (cond
+        (= c \\) (recur (nnext cs) in-class? out)
+        in-class? (recur (next cs) (not= c \]) out)
+        (= c \[) (recur (next cs) true out)
+        (#{\* \+} c) (recur (next cs) false (conj out :unbounded))
+        (= c \?) (recur (next cs) false (conj out :bounded))
+        (= c \{) (let [body (apply str (take-while #(not= % \}) (next cs)))
+                       [_ lo comma hi] (re-matches #"(\d+)(,?)(\d*)" body)
+                       rest (drop (inc (count body)) (next cs))
+                       kind (cond (nil? lo) nil
+                                  (= "" comma) nil
+                                  (= "" hi) :unbounded
+                                  (> (- (parse-long* hi) (parse-long* lo)) 10) :unbounded
+                                  :else :bounded)]
+                   (recur rest false (cond-> out kind (conj kind))))
+        :else (recur (next cs) false out))
+      out)))
+
 (defn pattern-problem
   "Why `p` is outside the pattern subset — characters, classes, escapes
    (\\d \\w \\s and escaped punctuation), anchors, quantifiers, alternation;
-   no groups, backreferences or lookaround (they backtrack, and differ
-   between the JVM and JavaScript) — or nil."
+   no groups, backreferences or lookaround; at most 3 variable quantifiers,
+   at most 2 of them unbounded (a pattern of many backtracks: «a*a*a*…c»
+   took 18 s on 28 characters, holding the graph's write lock) — or nil."
   [p]
-  (cond
-    (not (string? p)) "a pattern is text"
-    (> (count p) pattern-max) (str "a pattern is at most " pattern-max " characters")
-    (re-find #"[()]" p) "a pattern has no groups: ( and ) are not allowed"
-    (re-find #"\\[1-9bBpPkQE]" p) "a pattern uses no backreferences, \\b, \\p or quoting"
-    :else (try (re-pattern p) nil (catch #?(:clj Exception :cljs :default) _ "a pattern that does not compile"))))
+  (let [qs (when (string? p) (quantifiers p))]
+    (cond
+      (not (string? p)) "a pattern is text"
+      (> (count p) pattern-max) (str "a pattern is at most " pattern-max " characters")
+      (re-find #"[()]" p) "a pattern has no groups: ( and ) are not allowed"
+      (re-find #"\\[1-9bBpPkQE]" p) "a pattern uses no backreferences, \\b, \\p or quoting"
+      (> (count qs) 3) "a pattern has at most 3 variable quantifiers (* + ? {n,m})"
+      (> (count (filter #{:unbounded} qs)) 2) "a pattern has at most 2 unbounded quantifiers (* + {n,} or a wide {n,m})"
+      :else (try (re-pattern p) nil (catch #?(:clj Exception :cljs :default) _ "a pattern that does not compile")))))
+
+(def ^:private value-checks
+  "What each declaration key's value must be."
+  {:value [string? "a base or a value type's id"]
+   :required [boolean? "true or false"]
+   :nullable [boolean? "true or false"]
+   :distinct [boolean? "true or false"]
+   :enum [#(and (sequential? %) (seq %) (every? (some-fn string? number? boolean?) %)) "a non-empty list of texts, numbers or true/false"]
+   :pattern [string? "text"]
+   :min [number? "a number"]
+   :max [number? "a number"]
+   :items [map? "a value or a declaration"]
+   :values [map? "a value or a declaration"]
+   :fields [map? "an object of field declarations"]
+   :description [string? "text"]})
 
 (defn- decl-problems
   "Problems in one declaration as written: unknown keys, a pattern outside
@@ -228,10 +300,14 @@
   [c d where]
   (concat
    (for [k (keys d) :when (not (decl-keys k))] {:error :unknown-declaration-key :detail [where (name k)]})
-   (when-let [why (and (:pattern d) (pattern-problem (:pattern d)))] [{:error :bad-pattern :detail [where why]}])
-   (when (:value d) (let [ch (chain c (:value d))] (when (:error ch) [(assoc ch :detail [where (:detail ch)])])))
-   (mapcat (fn [k] (when-let [x (get d k)] (decl-problems c x (str where "." (name k))))) [:items :values])
-   (mapcat (fn [[n x]] (decl-problems c x (str where "." n))) (:fields d))))
+   ;; a declaration's values have their types: "min": "5" made the check throw,
+   ;; "required": "no" read as true
+   (for [[k v] d :let [[ok? what] (value-checks k)] :when (and ok? (some? v) (not (ok? v)))]
+     {:error :bad-declaration :detail [where (name k) (str "should be " what)]})
+   (when-let [why (and (string? (:pattern d)) (pattern-problem (:pattern d)))] [{:error :bad-pattern :detail [where why]}])
+   (when (string? (:value d)) (let [ch (chain c (:value d))] (when (:error ch) [(assoc ch :detail [where (:detail ch)])])))
+   (mapcat (fn [k] (when-let [x (get d k)] (when (map? x) (decl-problems c x (str where "." (name k)))))) [:items :values])
+   (when (map? (:fields d)) (mapcat (fn [[n x]] (if (map? x) (decl-problems c x (str where "." n)) [{:error :bad-declaration :detail [(str where "." n) "a declaration is an object"]}])) (:fields d)))))
 
 (defn problems
   "The model check: every problem of profile `p`'s declarations, each
@@ -249,7 +325,11 @@
                (for [[id vd] (:vts c) :let [ch (chain c (:value vd))] :when (:error ch)]
                  (assoc ch :detail [id (:detail ch)]))
                (for [[id vd] (:vts c) pr (decl-problems c (dissoc vd :value) id)] pr)
-               (for [hid all-ids [n d] (:fields (holder c hid)) pr (decl-problems c d (str (name hid) "." n))] pr))]
+               (for [hid all-ids [n d] (:fields (holder c hid))
+                     pr (if (map? d)
+                          (decl-problems c d (str (name hid) "." n))
+                          [{:error :bad-declaration :detail [(str (name hid) "." n) "a declaration is an object"]}])]
+                 pr))]
     (if (seq shape)
       (vec shape)
       (let [memo (atom {})
@@ -289,7 +369,12 @@
   (let [lim (fn [base] (cond-> base (:min d) (conj [:>= (:min d)]) (:max d) (conj [:<= (:max d)])))
         s (case (:base d)
             "text" (into [:and [:string (cond-> {} (:min d) (assoc :min (:min d)) (:max d) (assoc :max (:max d)))]]
-                         (map (fn [p] [:re (re-pattern p)]) (:patterns d)))
+                         (when (seq (:patterns d))
+                           ;; a pattern never runs on more than pattern-text-max characters
+                           (cons [:string {:max pattern-text-max}]
+                                 (for [p (:patterns d) :let [re (re-pattern p)]]
+                                   [:fn {:error/message (str "should match " p)}
+                                    (fn [v] (and (string? v) (<= (count v) pattern-text-max) (boolean (re-find re v))))]))))
             "integer" (lim [:and :int])
             "number" (lim [:and number?])
             "boolean" :boolean

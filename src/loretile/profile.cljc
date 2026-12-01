@@ -56,7 +56,7 @@
    [:description {:optional true} :string]
    ;; TYPED ONTOLOGIES (loretile.typing, 2026-12-01): the fields it declares,
    ;; the interfaces it implements, the field that identifies a node
-   [:fields {:optional true} [:map-of :string :map]]
+   [:fields {:optional true} [:map-of :string :any]]   ; typing/problems judges each declaration
    [:implements {:optional true} [:set :keyword]]
    [:identity {:optional true} :string]])
 
@@ -67,7 +67,7 @@
    [:id :keyword]
    [:label :string]
    [:description {:optional true} :string]
-   [:fields {:optional true} [:map-of :string :map]]
+   [:fields {:optional true} [:map-of :string :any]]
    [:extends {:optional true} [:set :keyword]]])
 
 (def value-type-schema

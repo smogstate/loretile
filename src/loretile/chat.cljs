@@ -7,6 +7,9 @@
   (:require [clojure.string :as str]
             [promesa.core :as p]
             [reagent.core :as r]
+            [loretile.design :as design]
+            [loretile.graph-tools :as gt]
+            [loretile.typing :as typing]
             [loretile.fold :as fold]
             [loretile.ops :as ops]
             [loretile.icons :as icons]
@@ -454,6 +457,23 @@
    ;; i18n-ignore
    "Пары с type none не включай."))
 
+(defn- design-block
+  "How a graph is filled (loretile.design) where the graph's ontology is
+   custom — and, when it is typed, every type's fields
+   (graph-tools/typed-lines), so a proposed node carries what the write
+   check asks. (An ontology graph's assistant designs through the
+   vocabulary intake, `vocab-instruction`, which carries the ontology's
+   principles and declarations.)"
+  []
+  (let [kg (store/kg)]
+    (str
+     ;; i18n-ignore
+     "Как наполнять граф:" "\n"
+     (design/lines design/data :ru) "\n"
+     (when-let [typed (not-empty (gt/typed-lines (fold/defined kg)))]
+       ;; i18n-ignore
+       (str "ПОЛЯ ТИПОВ (запись, где не хватает обязательного поля, есть лишнее или значение не того вида, не сохранится):" typed "\n")))))
+
 (defn- ops-instruction
   "Step 1 in the graph's vocabulary: the learning text, or — for a custom
    ontology (wiki/Profiles.md) — the profile's node types, a `type` on
@@ -473,7 +493,7 @@
        ;; i18n-ignore
        "Связи между узлами НЕ предлагай — их спросят отдельно. Отвечай ТОЛЬКО валидным JSON без markdown:" "\n"
        ;; i18n-ignore
-       "{\"concepts\":[{\"id\":\"slug\",\"type\":\"" (name (:id (first (profile/node-types p)))) "\",\"title\":\"…\",\"definition\":\"…\",\"evidence\":\"короткая точная цитата-основание из материала, с [стр. N] если есть\"}]," "\n"
+       "{\"concepts\":[{\"id\":\"slug\",\"type\":\"" (name (:id (first (profile/node-types p)))) "\",\"title\":\"…\",\"definition\":\"…\",\"properties\":{\"поле\":\"значение\"},\"evidence\":\"короткая точная цитата-основание из материала, с [стр. N] если есть\"}]," "\n"
        ;; i18n-ignore
        " \"objects\":[{\"concept\":\"slug\",\"kind\":\"explanation\",\"text\":\"подробности узла, если материал даёт больше, чем определение: списки, пороги, сроки, шаги — полностью, каждый пункт, а не пересказом\"}]," "\n"
        ;; i18n-ignore
@@ -482,6 +502,7 @@
        " \"note\":\"короткий комментарий куратору\"}" "\n"
        ;; i18n-ignore
        "Не выдумывай фактов — только из материала; чего не хватает, спрашивай через questions." "\n"
+       (design-block)
        ;; the ontology graph is on this device: a missing kind can be ADDED to
        ;; it (wiki/Ontology-Graph.md slice 4) — better than a wrong type
        (when (some-> (store/kg) :ontology :graph store/graph-on-device?)
@@ -898,7 +919,9 @@
     ;; a custom ontology's node TYPE (the model's `type`); learning's kind tag
     (or (:type c) (:kind c)) (assoc :kind (keyword (or (:type c) (:kind c))))
     (seq (:evidence c)) (assoc :evidence (:evidence c))
-    (:source-id c) (assoc :source-id (:source-id c))))
+    (:source-id c) (assoc :source-id (:source-id c))
+    ;; a typed graph's fields (and an ontology graph's declarations): names as sent
+    (map? (:properties c)) (assoc :properties (typing/json-props (:properties c)))))
 
 (defn- screen-context
   "What the author was looking at before opening the chat (design #2), so
@@ -920,7 +943,7 @@
 (defn- intake-reads []
   (if (profile/learnable? (store/profile))
     #{"search-nodes" "open-node" "list-courses" "learner-gaps" "list-graphs" "list-changesets"}
-    #{"search-nodes" "open-node" "check-cqs" "list-graphs" "list-changesets"}))
+    #{"search-nodes" "open-node" "check-cqs" "describe-ontology" "check-model" "list-graphs" "list-changesets"}))
 (defn- intake-acts []
   (if (profile/learnable? (store/profile))
     #{"go-to-node" "start-course" "draft-exercises" "create-graph" "open-graph" "apply-changeset"}
@@ -1157,27 +1180,60 @@
    ;; i18n-ignore
    "{\"types\":[{\"id\":\"slug\",\"label\":\"как называется\",\"description\":\"одно предложение: что это\",\"evidence\":\"цитата из материала\"}]," "\n"
    ;; i18n-ignore
-   " \"relations\":[{\"id\":\"slug\",\"label\":\"как читается\",\"inverse\":\"как читается обратно\",\"from\":\"id типа\",\"to\":\"id типа\",\"description\":\"одно предложение\",\"evidence\":\"цитата\"}]," "\n"
+   " \"relations\":[{\"id\":\"slug\",\"label\":\"как читается\",\"inverse\":\"как читается обратно\",\"from\":\"id типа или интерфейса\",\"to\":\"id типа или интерфейса\",\"description\":\"одно предложение\",\"evidence\":\"цитата\"}]," "\n"
+   ;; typed ontologies (loretile.typing): what a node of a type holds — only when the material says so
+   ;; i18n-ignore
+   " \"interfaces\":[{\"id\":\"slug\",\"label\":\"…\",\"description\":\"роль или способность, общая для нескольких типов\",\"extends\":[\"id интерфейса\"],\"fields\":{…}}]," "\n"
+   ;; i18n-ignore
+   " \"value_types\":[{\"id\":\"slug\",\"label\":\"…\",\"description\":\"правило для одного значения\",\"base\":\"text|integer|number|boolean|date-time|list|map\",\"pattern\":\"^…$\",\"min\":0,\"max\":0,\"enum\":[…]}]," "\n"
+   ;; i18n-ignore
+   " у типа ещё можно: \"implements\":[\"id интерфейса\"],\"identity\":\"имя поля\",\"fields\":{\"имя_поля\":{\"value\":\"база или id типа значения\",\"required\":true,\"enum\":[…],\"min\":1,\"max\":9,\"pattern\":\"^…$\",\"description\":\"одно предложение\"}}." "\n"
+   ;; i18n-ignore
+   " Поля, интерфейсы и типы значений называй, только если материал их описывает (атрибуты, форматы, обязательность)." "\n"
    ;; i18n-ignore
    " \"ordering\":\"id связи, задающей ПОРЯДОК шагов (from идёт ПОСЛЕ to, между узлами одного типа) — только если материал описывает последовательность; иначе не указывай\"," "\n"
    ;; i18n-ignore
    " \"note\":\"коротко: что это за материал\"}" "\n"
    ;; i18n-ignore
-   "Если тип или связь уже есть в онтологии — используй ТОТ ЖЕ id. Не используй id requires, generalizes, is-confused-with, part-of, see-also."))
+   "Если тип или связь уже есть в онтологии — используй ТОТ ЖЕ id. Не используй id requires, generalizes, is-confused-with, part-of, see-also, implements, extends." "\n"
+   ;; the design principles (loretile.design): the assistant designs by them and says so
+   ;; i18n-ignore
+   "Принципы проектирования онтологии — следуй им и подскажи куратору в note, где материал им противоречит:" "\n"
+   (design/lines design/ontology :ru) "\n"
+   ;; i18n-ignore
+   "Если несколько типов делят роль или поля (версия, автор, место) — назови в note интерфейс, который им стоит реализовать."))
+
+(defn- declared
+  "A type's, interface's or value type's declarations as its node's
+   properties (typed ontologies): fields, identity, a value type's base and
+   limits — names as the model sent them."
+  [x kind]
+  (let [ps (case kind
+             :value-type (dissoc x :id :label :description :evidence :extends :implements)
+             (select-keys x [:fields :identity]))]
+    (not-empty (typing/json-props ps))))
 
 (defn- vocab-cards
   "A vocabulary — the model's or a parsed file's — as type and relation
    cards. Relations name their ends by id; titles ride along so an accept
-   can bring a missing type with it. Reserved ids never become cards."
-  [types relations kg]
+   can bring a missing type with it. Reserved ids never become cards. A
+   type card also stands for an interface or a value type (its :kind), with
+   its declarations and the interfaces it implements or extends."
+  [types relations kg & [interfaces value-types]]
   (let [tid #(let [s (str/trim (str %))] (when (seq s) s))
         titles (merge (into {} (for [[id c] (:concepts kg)] [id (:title c)]))
-                      (into {} (for [t types :let [id (tid (:id t))] :when id] [id (or (not-empty (:label t)) id)])))
+                      (into {} (for [t (concat types interfaces value-types) :let [id (tid (:id t))] :when id] [id (or (not-empty (:label t)) id)])))
         reserved (set (map name (profile/reserved-ids)))]
     (concat
-     (for [t types :let [id (tid (:id t))] :when id]
+     (for [[kind xs] [[nil types] [:interface interfaces] [:value-type value-types]]
+           t xs :let [id (tid (:id t))] :when id
+           :let [links (vec (keep tid (if (= :interface kind) (:extends t) (:implements t))))
+                 ps (declared t (or kind :type))]]
        {:card :type
         :data (cond-> {:id id :title (or (not-empty (:label t)) id) :definition (or (:description t) "")}
+                kind (assoc :kind kind)
+                ps (assoc :properties ps)
+                (seq links) (assoc :links links :link-titles (mapv #(get titles % %) links))
                 (seq (:evidence t)) (assoc :evidence (:evidence t))
                 (:color t) (assoc :color (:color t))
                 (:icon t) (assoc :icon (:icon t))
@@ -1207,8 +1263,13 @@
   "The `change` a type or relation card writes when accepted."
   [{:keys [card data]} kg]
   (case card
-    :type {:ev/type :change
-           :ops [[:node-set (:id data) (select-keys data [:title :definition :color :icon :learnable?])]]}
+    :type (let [{:keys [id kind links link-titles]} data
+                rel (if (= :interface kind) :extends :implements)
+                missing (fn [n t] (when-not (get-in kg [:concepts n]) [[:node-set n {:title (or t n) :kind :interface}]]))]
+            {:ev/type :change
+             :ops (vec (concat [[:node-set id (select-keys data [:title :definition :color :icon :learnable? :kind :properties])]]
+                               (mapcat missing links link-titles)
+                               (for [l links] [:edge-set id rel l {}])))})
     :relation (let [{:keys [id from to from-title to-title]} data
                     missing (fn [n t] (when-not (get-in kg [:concepts n]) [[:node-set n {:title (or t n)}]]))]
                 {:ev/type :change
@@ -1242,7 +1303,7 @@
                               "\nсвязи:\n" (profile/relation-lines v))))]
       (reset! busy true) (reset! stop? false)
       (-> (reduce (fn [acc {part :text n :n}]
-                    (p/let [{:keys [types relations notes]} acc]
+                    (p/let [{:keys [types relations notes interfaces value-types]} acc]
                       (if @stop?
                         acc
                         (p/let [raw (llm/chat! (str vocab-instruction (answer-language) (known)
@@ -1259,12 +1320,14 @@
                           {:types (into types (remove (fn [x] (some #(= (:id %) (:id x)) types)) (:types ops)))
                            :relations (into relations (map #(cond-> % (and (seq (:ordering ops)) (= (:ordering ops) (:id %))) (assoc :ordering? true))
                                                            (:relations ops)))
+                           :interfaces (into interfaces (:interfaces ops))
+                           :value-types (into value-types (:value_types ops))
                            :notes (conj notes (:note ops))}))))
-                  (p/resolved {:types [] :relations [] :notes []})
+                  (p/resolved {:types [] :relations [] :notes [] :interfaces [] :value-types []})
                   parts)
-          (p/then (fn [{:keys [types relations notes]}]
+          (p/then (fn [{:keys [types relations notes interfaces value-types]}]
                     (when (store/append-to? home)
-                      (let [cs (vocab-cards types relations (store/kg))]
+                      (let [cs (vocab-cards types relations (store/kg) interfaces value-types)]
                         (swap! cards into cs)
                         (swap! msgs conj {:who :llm :text (str (some not-empty notes) (when (some not-empty notes) "\n\n")
                                                                (t :chat/vocab-proposed {"{t}" (count (filter #(= :type (:card %)) cs))
@@ -1917,7 +1980,10 @@
    ;; i18n-ignore
    " \"note\":\"короткий комментарий\"}" "\n"
    ;; i18n-ignore
-   "Каждая связь должна отвечать хотя бы на один вопрос; 5–12 вопросов, 3–8 типов. Не используй id requires, generalizes, is-confused-with, part-of, see-also."
+   "Каждая связь должна отвечать хотя бы на один вопрос; 5–12 вопросов, 3–8 типов. Не используй id requires, generalizes, is-confused-with, part-of, see-also, implements, extends." "\n"
+   ;; i18n-ignore
+   "Принципы проектирования — держись их и, задавая вопросы, помогай куратору их соблюсти:" "\n"
+   (design/lines design/ontology :ru)
    (cond
      (>= asks max-asks)
      ;; i18n-ignore
@@ -2405,9 +2471,14 @@
       [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :type [{:keys [data] :as c}]
-  [:div.card.card-type
-   [:span.card-tag (t :chat/type-tag)]
+  [:div.card.card-type {:class (some->> (:kind data) name (str "card-"))}
+   [:span.card-tag (t (case (:kind data) :interface :chat/interface-tag :value-type :chat/value-type-tag :chat/type-tag))]
    [:b (:title data)] [:p (:definition data)]
+   (when-let [fs (not-empty (get-in data [:properties "fields"]))]
+     [:p.muted.card-fields (t :chat/vocab-fields {"{fields}" (str/join ", " (map key (sort-by key fs)))})])
+   (when (seq (:links data))
+     [:p.muted.card-links (t (if (= :interface (:kind data)) :chat/vocab-extends :chat/vocab-implements)
+                             {"{names}" (str/join ", " (:link-titles data))})])
    (when (seq (:evidence data)) [:p.muted "«" (:evidence data) "»"])
    (when (get-in (store/kg) [:concepts (:id data)]) [:p.card-dup (t :chat/vocab-exists)])
    [:div.row

@@ -13,6 +13,7 @@
        --header \"Authorization: Bearer <[:mcp :token]>\""
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
+            [loretile.design :as design]
             [loretile.fold :as fold]
             [loretile.graph-tools :as gt]
             [loretile.schema :as schema]
@@ -142,7 +143,12 @@
               :instructions (str "Loretile's graphs: curated knowledge graphs, each typed by its ontology. "
                                  "list-graphs first, then describe-ontology, search-nodes and open-node on a graph's URN. "
                                  "A node marked STALE was written from a source that has since changed; a link marked «inferred» is a model's conclusion, not a quote."
-                                 (when (writes?) " Writes (change, create-graph) are judged by the graph's rules like any author's edit and are visible to every user at once."))})
+                                 (when (writes?) " Writes (change, create-graph) are judged by the graph's rules like any author's edit and are visible to every user at once.")
+                                 ;; the design principles (loretile.design): the same advice the in-app assistant gives
+                                 "\n\nDESIGNING AN ONTOLOGY (check-model judges a model and names the principle a problem breaks):\n"
+                                 (design/lines design/ontology :en)
+                                 "\n\nFILLING A GRAPH (describe-ontology lists every type's fields; a write that misses a required one is refused):\n"
+                                 (design/lines design/data :en))})
       (= method "ping") (reply {})
       (= method "tools/list") (reply {:tools (mapv #(select-keys % [:name :description :inputSchema]) (tools))})
       (= method "tools/call") (reply (call-tool params))

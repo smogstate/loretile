@@ -7,6 +7,7 @@
   (:require [clojure.string :as str]
             [loretile.fold :as fold]
             [loretile.profile :as profile]
+            [loretile.design :as design]
             [loretile.typing :as typing]))
 
 (defn words
@@ -252,7 +253,7 @@
        " — from " (str/join ", " origin)
        (when (seq description) (str ": " description))))
 
-(defn- typed-lines
+(defn typed-lines
   "What a node of each type must hold (typed ontologies, loretile.typing):
    its interfaces and its calculated fields — an agent reads them before it
    writes a node, so the write is not refused."
@@ -266,6 +267,25 @@
                            (str "- " (name (:id t)) (when (seq interfaces) (str " (implements " (str/join ", " interfaces) ")"))
                                 (when (:identity t) (str ", identified by " (:identity t))) ":\n"
                                 (str/join "\n" (map field-line fields))))))))
+
+(defn check-model
+  "The ontology's model check (loretile.typing) in a reader's words: every
+   problem with the principle it breaks and how to fix it (loretile.design)
+   — of the types an ontology graph defines, or of a data graph's copy.
+   Computed, never a model's opinion."
+  [kg]
+  (let [v (fold/defined kg)
+        ps (typing/problems v)
+        n-checked (count (filter #(typing/checked? v (:id %)) (:node-types v)))]
+    (cond
+      (not (typing/typed? v))
+      "This ontology declares no fields, interfaces or value types yet: its types are open (a node takes any properties). Declare fields on a type, or once in an interface several types implement, to have every write checked."
+      (empty? ps)
+      (str "The model calculates: " (count (:node-types v)) " types (" n-checked " with declared fields), "
+           (count (:interfaces v)) " interfaces, " (count (:value-types v)) " value types. Every write to a graph using it is checked against its types.")
+      :else
+      (str (count ps) " problem" (when (< 1 (count ps)) "s") " — the ontology graph refuses a change that leaves one, and no data graph takes a copy until they are gone:\n"
+           (str/join "\n" (for [p (take 20 ps)] (str "- " (design/advice p))))))))
 
 (defn describe-ontology
   "The graph's vocabulary: node types and relations with their words."
@@ -452,6 +472,10 @@
     :inputSchema {:type "object" :properties {:relation {:type "string" :description "relation id (from describe-ontology)"}
                                               :node {:type "string" :description "node id"}}}
     :run (fn [kg {:keys [relation node]} _] (list-edges kg (some-> relation not-empty keyword) (not-empty node)))}
+   {:name "check-model"
+    :description "The ontology's model check: whether its value types, interfaces and types' field declarations calculate, and for each problem the design principle it breaks and how to fix it. Computed, never a model's opinion. Call it before and after changing an ontology."
+    :inputSchema {:type "object" :properties {}}
+    :run (fn [kg _ _] (check-model kg))}
    {:name "check-cqs"
     :description "The competency questions and what the graph does NOT answer yet: per question how many nodes were asked, how many answer, which are silent; relations no question needs. Computed from the graph, never a model's opinion."
     :inputSchema {:type "object" :properties {}}

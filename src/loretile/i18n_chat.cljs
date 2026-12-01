@@ -29,6 +29,11 @@
    :chat/relation-tag {:ru "связь онтологии" :de "Beziehung der Ontologie" :en "ontology relation"}
    :chat/vocab-exists {:ru "Такой тип уже есть — принять значит обновить его слова." :de "Diesen Typ gibt es schon — annehmen aktualisiert seine Wörter." :en "This type exists — accepting updates its words."}
    :chat/vocab-proposed {:ru "Предложено типов: {t}, связей: {r}. Примите нужные — связь приводит свои типы с собой." :de "Vorgeschlagen: {t} Typen, {r} Beziehungen. Nehmen Sie an, was passt — eine Beziehung bringt ihre Typen mit." :en "Proposed: {t} types, {r} relations. Accept what fits — a relation brings its types along."}
+   :chat/interface-tag {:ru "интерфейс" :de "Schnittstelle" :en "interface"}
+   :chat/value-type-tag {:ru "тип значения" :de "Werttyp" :en "value type"}
+   :chat/vocab-fields {:ru "Поля: {fields}" :de "Felder: {fields}" :en "Fields: {fields}"}
+   :chat/vocab-implements {:ru "Реализует: {names}" :de "Implementiert: {names}" :en "Implements: {names}"}
+   :chat/vocab-extends {:ru "Расширяет: {names}" :de "Erweitert: {names}" :en "Extends: {names}"}
    :chat/vocab-file-elsewhere {:ru "Это файл онтологии — откройте граф-онтологию (или создайте его) и отдайте файл туда." :de "Das ist eine Ontologie-Datei — öffnen Sie einen Ontologie-Graphen (oder legen Sie einen an) und geben Sie die Datei dort ab." :en "This is an ontology file — open an ontology graph (or make one) and drop the file there."}
    :chat/doc-read {:ru "Прочитан «{name}»: " :de "„{name}“ gelesen: " :en "Read \"{name}\": "}
    :chat/doc-pages {:ru "{n} стр., " :de "{n} S., " :en "{n} pg., "}

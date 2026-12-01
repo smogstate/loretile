@@ -39,7 +39,8 @@
   (:require [clojure.string :as str]
             [loretile.fold :as fold]
             [loretile.schema :as schema]
-            [loretile.server.graphs :as graphs])
+            [loretile.server.graphs :as graphs]
+            [loretile.typing :as typing])
   (:import (java.math BigInteger)
            (java.security MessageDigest)))
 
@@ -122,27 +123,13 @@
                (not= "snapshot" mode))
           "nothing to change: nodes, edges or remove"))))
 
-(defn- key-name
-  "A JSON key back as the name the client sent: the server reads JSON with
-   keyword keys, and `name` would drop what stands before a «/»."
-  [k]
-  (if (keyword? k) (subs (str k) 1) (str k)))
-
-(defn- json-props
-  "A patch's properties as stored: string names all the way down (a property
-   named «Display Name» or «a/b» round-trips; keyword keys did not)."
-  [v]
-  (cond (map? v) (into {} (for [[k x] v] [(key-name k) (json-props x)]))
-        (sequential? v) (mapv json-props v)
-        :else v))
-
 (defn- own+props
   "An item's own fields (`own`: patch name → key) and its free properties
    under :properties, as the op's map."
   [m own]
   (cond-> (into {} (for [[k v] m :let [f (own k)] :when f]
                      [f (if (and (name-fields f) (string? v)) (keyword v) v)]))
-    (contains? m :properties) (assoc :properties (json-props (:properties m)))))
+    (contains? m :properties) (assoc :properties (typing/json-props (:properties m)))))
 
 (defn- replaced
   "`props` made the WHOLE of `current` (a node or edge as it stands, or nil):

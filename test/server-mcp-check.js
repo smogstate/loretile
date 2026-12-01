@@ -36,10 +36,12 @@ const client = (base, token = 'secret') => {
     // the protocol
     const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'check', version: '1' } });
     check(init.result.protocolVersion === '2025-06-18' && /list-graphs first/.test(init.result.instructions), 'initialize: the version asked for, instructions');
+    check(/DESIGNING AN ONTOLOGY/.test(init.result.instructions) && /narrows/i.test(init.result.instructions) && /FILLING A GRAPH/.test(init.result.instructions),
+      'the instructions carry the design principles (loretile.design)');
     check((await post({ jsonrpc: '2.0', method: 'notifications/initialized' })).status === 202, 'a notification: 202, no body');
     const tools = (await rpc('tools/list')).result.tools;
     const names = tools.map((t) => t.name);
-    check(['list-graphs', 'describe-ontology', 'search-nodes', 'open-node', 'list-edges', 'list-nodes', 'check-cqs', 'change', 'create-graph'].every((x) => names.includes(x)),
+    check(['list-graphs', 'describe-ontology', 'search-nodes', 'open-node', 'list-edges', 'list-nodes', 'check-cqs', 'check-model', 'change', 'create-graph'].every((x) => names.includes(x)),
       `the tools: reads and writes (${names.join(', ')})`);
     check(!names.includes('read-source') && tools.find((t) => t.name === 'open-node').inputSchema.required.includes('graph'),
       'no source-document tools here; every graph tool takes the graph');
@@ -81,6 +83,7 @@ const client = (base, token = 'secret') => {
     // a typed ontology: describe-ontology names what a node of each type must hold
     await call('change', { graph: O, nodes: [{ id: 'Named', type: 'interface', title: 'Named', properties: { fields: { name: { value: 'text', required: true } } } }],
                            edges: [{ from: 'role', relation: 'implements', to: 'Named' }] });
+    check(/The model calculates/.test((await call('check-model', { graph: O })).text), 'check-model judges the model');
     const desc = (await call('describe-ontology', { graph: O })).text;
     check(/interfaces/.test(desc) && /- role \(implements Named\)/.test(desc) && /name: text, required — from Named/.test(desc),
       'describe-ontology lists interfaces and each type\'s calculated fields: ' + desc.split('\n').filter((l) => /role|name:/.test(l)).join(' / '));
