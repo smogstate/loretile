@@ -14,7 +14,8 @@
             [loretile.profile :as profile]
             [loretile.rdf :as rdf]
             [loretile.schema :as schema]
-            [loretile.turtle :as turtle]))
+            [loretile.turtle :as turtle]
+            [loretile.typing :as typing]))
 
 ;; The tests say WHAT happens — a topic accepted, an item retired — and `e`
 ;; builds the `change` the app writes for it, through the app's own
@@ -1035,16 +1036,16 @@
   ;; 2026-11-19: what a person sets on a node or an edge in the popup must
   ;; reach the agent export, the RDF and the read tools — not only the app
   (let [kg (f/kg (conj shop-events
-                       (ch [:node-set "invoice" {:sla "2 дня" :owner "финансы"}]
-                           [:edge-set "accountant" :performs "invoice" {:since "2024" :share "30 %"}])))
+                       (ch [:node-set "invoice" {:properties {"sla" "2 дня" "owner" "финансы"}}]
+                           [:edge-set "accountant" :performs "invoice" {:properties {"since" "2024" "share" "30 %"}}])))
         md (export/markdown kg "Магазин")
         ttl (rdf/turtle kg {:title "Магазин" :base "urn:loretile:shop/" :lang "ru"})
         node (gt/open-node {:kg kg} "invoice")
         edges (gt/list-edges kg :performs nil)]
     (testing "the fold keeps them, apart from its own keys"
-      (is (= [[:owner "финансы"] [:sla "2 дня"]] (vec (f/node-props (get-in kg [:concepts "invoice"])))))
+      (is (= [["owner" "финансы"] ["sla" "2 дня"]] (vec (f/node-props (get-in kg [:concepts "invoice"])))))
       (let [e (first (filter #(= :performs (:type %)) (:edges kg)))]
-        (is (= [[:share "30 %"] [:since "2024"]] (vec (f/edge-props e))))
+        (is (= [["share" "30 %"] ["since" "2024"]] (vec (f/edge-props e))))
         (is (= "denis" (:changed-by e)) "an edge-set says who changed the edge")))
     (testing "the agent markdown"
       (is (str/includes? md "- owner: финансы"))
@@ -1554,3 +1555,173 @@ its processes and roles.'''@en .
     (is (nil? (f/guard kg (ch [:graph-set {:search-fields nil}]))) "nil clears them")
     (is (= :invalid-schema (:error (f/guard kg (ch [:graph-set {:search-fields "owner"}])))))
     (is (= :invalid-schema (:error (f/guard kg (ch [:graph-set {:embed-fields ["ok" ""]}])))))))
+
+(deftest free-properties-live-apart-from-own-fields
+  ;; 2026-12-01 (typed ontologies): a node's free properties sit under
+  ;; :properties with string names, so they may be named like an own field
+  (let [kg (f/kg (conj shop-events (ch [:node-set "invoice" {:properties {"version" 7 "status" "draft" "Display Name" "Счёт"}}])))
+        n (get-in kg [:concepts "invoice"])]
+    (is (= 7 (get-in n [:properties "version"])) "the record's version")
+    (is (= 1 (:version n)) "Loretile's own, untouched by it")
+    (is (= :accepted (:status n)) "and its own status")
+    (testing "a property set, one removed by nil, the rest kept"
+      (let [k2 (f/kg (conj shop-events
+                           (ch [:node-set "invoice" {:properties {"a" 1 "b" 2}}])
+                           (ch [:node-set "invoice" {:properties {"b" nil "c" 3}}])))]
+        (is (= {"a" 1 "c" 3} (get-in k2 [:concepts "invoice" :properties])))))
+    (testing "undo puts back each property it changed, and removes one it added"
+      (let [log (conj shop-events (ch [:node-set "invoice" {:properties {"a" 1}}]))
+            before (f/kg log)
+            e (ch [:node-set "invoice" {:properties {"a" 2 "b" 3}}])
+            after (f/kg (conj log e))
+            back (f/kg (conj log e (ch-ops (f/undo-ops before e))))]
+        (is (= {"a" 2 "b" 3} (get-in after [:concepts "invoice" :properties])))
+        (is (= {"a" 1} (get-in back [:concepts "invoice" :properties])))))
+    (testing "the guard refuses what is no properties map"
+      (is (= :invalid-schema (:error (f/guard kg (ch [:node-set "invoice" {:properties ["x"]}])))))
+      (is (= :invalid-schema (:error (f/guard kg (ch [:node-set "invoice" {:properties {:kw 1}}])))) "names are strings")
+      (is (= :invalid-schema (:error (f/guard kg (ch [:edge-set "accountant" :performs "invoice" {:properties {"x" :kw}}])))) "values are JSON"))))
+
+;; --- typed ontologies (wiki/Typed-Ontology.md, 2026-12-01) ----------------------
+
+(def ^:private digest-7 "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08")
+
+(def lms-ontology
+  [(ch [:graph-set {:ontology "ontology" :title "LMS"}]
+       [:node-set "sha256" {:title "SHA-256" :kind :value-type :properties {"base" "text" "pattern" "^[a-f0-9]{64}$"}}]
+       [:node-set "Digested" {:title "Digested" :kind :interface :properties {"fields" {"digest" {"value" "sha256"}}}}]
+       [:node-set "Versioned" {:title "Versioned" :kind :interface :properties {"fields" {"version" {"value" "integer" "min" 1 "required" true}}}}]
+       [:node-set "Scoped" {:title "Scoped" :kind :interface
+                            :properties {"fields" {"environment" {"value" "text" "min" 1} "account" {"value" "text" "min" 1}}}}]
+       [:node-set "Candidate" {:title "Candidate"
+                               :properties {"identity" "digest"
+                                            "fields" {"digest" {"required" true} "environment" {"required" true}
+                                                      "manifest_ref" {"value" "text" "min" 1 "required" true}
+                                                      "inventory_complete" {"value" "boolean" "required" true}}}}]
+       [:node-set "Actor" {:title "Actor" :kind :interface}]
+       [:node-set "Person" {:title "Person" :properties {"fields" {"name" {"value" "text" "required" true}}}}]
+       [:node-set "Release" {:title "Release"}]
+       [:edge-set "Versioned" :extends "Digested" {}]
+       [:edge-set "Candidate" :implements "Versioned" {}]
+       [:edge-set "Candidate" :implements "Scoped" {}]
+       [:edge-set "Person" :implements "Actor" {}]
+       [:edge-set "Actor" :approves "Release" {:label "approves"}])])
+
+(defn- lms-data
+  "A data graph bound to the LMS ontology, with `events` after the copy."
+  [& events]
+  (let [okg (f/kg lms-ontology)
+        copy (f/ontology-copy-op okg "urn:test:lms" "v1")]
+    (f/kg (into [(ch [:graph-set {:title "Поставка"}] copy)] events))))
+
+(def ^:private candidate
+  {:title "Candidate 7" :kind :Candidate
+   :properties {"digest" digest-7 "version" 7 "environment" "DEV13" "manifest_ref" "manifests/7.json" "inventory_complete" true}})
+
+(defn- misfit [kg & ops] (let [r (f/guard kg (ch-ops ops))] (when (= :property-misfit (:error r)) (nth (first (:detail r)) 2))))
+
+(deftest a-typed-ontology-calculates-and-copies
+  (let [okg (f/kg lms-ontology)
+        v (f/vocabulary okg)]
+    (is (nil? (typing/problems v)) "the LMS model calculates")
+    (is (= #{:Candidate :Person :Release} (set (map :id (:node-types v)))) "only types are types")
+    (is (= #{:Digested :Versioned :Scoped :Actor} (set (map :id (:interfaces v)))))
+    (is (= #{:approves} (set (map :id (remove #(= :grounded-in (:id %)) (:relations v))))) "implements and extends are no relations")
+    (let [d (typing/describe v :Candidate)
+          by (into {} (map (juxt :name identity)) (:fields d))]
+      (is (= ["Digested" "Scoped" "Versioned"] (:interfaces d)))
+      (is (= #{"digest" "version" "environment" "account" "manifest_ref" "inventory_complete"} (set (keys by))))
+      (is (:required (by "digest")) "a narrowing makes Digested's digest required")
+      (is (= "sha256" (:value (by "digest"))) "its value type kept")
+      (is (= ["Digested" "Candidate"] (:origin (by "digest"))) "with where it came from")
+      (is (not (:required (by "account")))))
+    (is (some? (f/ontology-copy-op okg "urn:test:lms" "v1")) "a sound model is copied")))
+
+(deftest a-node-is-checked-against-its-type
+  (let [kg (lms-data)]
+    (is (nil? (f/guard kg (ch [:node-set "candidate-7" candidate]))) "a complete Candidate is stored")
+    (is (= {"environment" ["missing required key"]}
+           (misfit kg [:node-set "c" (update candidate :properties dissoc "environment")])))
+    (is (= ["disallowed key"] (get (misfit kg [:node-set "c" (update candidate :properties assoc "digets" "x")]) "digets")))
+    (is (contains? (misfit kg [:node-set "c" (assoc-in candidate [:properties "digest"] "abc")]) "digest") "a value outside its value type")
+    (is (nil? (f/guard kg (ch [:node-set "c" (assoc-in candidate [:properties "version"] 7.0)]))) "7.0 is the integer 7")
+    (let [kg2 (f/apply-event kg (ch [:node-set "c" (assoc-in candidate [:properties "account"] "acc")]))]
+      (is (nil? (f/guard kg2 (ch [:node-set "c" {:properties {"account" nil}}]))) "null removes an optional field")
+      (is (= {"environment" ["missing required key"]} (misfit kg2 [:node-set "c" {:properties {"environment" nil}}])) "but not a required one"))
+    (testing "a type with no declarations stays open; a node of an interface is no node"
+      (is (nil? (f/guard kg (ch [:node-set "r" {:title "R1" :kind :Release :properties {"anything" 1}}]))))
+      (is (= :unknown-node-type (:error (f/guard kg (ch [:node-set "a" {:title "A" :kind :Actor}]))))))
+    (testing "a relation whose end is an interface accepts the types implementing it"
+      (let [kg2 (f/apply-event kg (ch [:node-set "p" {:title "Аня" :kind :Person :properties {"name" "Аня"}}]
+                                   [:node-set "r" {:title "R1" :kind :Release}]))]
+        (is (nil? (f/guard kg2 (ch [:edge-set "p" :approves "r" {}]))))
+        (is (some? (f/guard kg2 (ch [:edge-set "r" :approves "r" {}]))) "and no other type")))
+    (testing "a proposal's required fields wait for its acceptance"
+      (let [lean (assoc (update candidate :properties dissoc "environment") :status :proposed :provenance :inferred-from-data)]
+        (is (nil? (f/guard kg (ch [:node-set "q" lean]))))
+        (is (contains? (misfit kg [:node-set "q" (assoc-in lean [:properties "digets"] 1)]) "digets") "unknown fields do not")
+        (let [kg2 (f/apply-event kg (ch [:node-set "q" lean]))]
+          (is (= {"environment" ["missing required key"]} (misfit kg2 [:node-set "q" {:status :accepted}]))))))
+    (testing "every misfit of a change is named, not only the first"
+      (is (= 2 (count (:detail (f/guard kg (ch [:node-set "x1" (update candidate :properties dissoc "environment")]
+                                               [:node-set "x2" (update candidate :properties dissoc "environment")])))))))
+    (testing "a competency question about an interface counts its types' nodes"
+      (let [kg2 (f/apply-event kg (ch [:node-set "p" {:title "Аня" :kind :Person :properties {"name" "Аня"}}]))]
+        (is (= 1 (:asked (f/cq-check kg2 {:pattern {:relation :approves :from-type :Actor}}))))))))
+
+(defn- prof
+  "A profile from declarations as an ontology graph writes them."
+  [{:keys [types ifaces vts]}]
+  {:id "t" :title "t"
+   :node-types (vec (for [[id m] types] (cond-> {:id id :label (name id)}
+                                           (:fields m) (assoc :fields (typing/->fields (:fields m)))
+                                           (:implements m) (assoc :implements (set (:implements m)))
+                                           (:identity m) (assoc :identity (:identity m)))))
+   :interfaces (vec (for [[id m] ifaces] (cond-> {:id id :label (name id)}
+                                            (:fields m) (assoc :fields (typing/->fields (:fields m)))
+                                            (:extends m) (assoc :extends (set (:extends m))))))
+   :value-types (vec (for [[id m] vts] {:id id :label (name id) :decl (typing/->value-type m)}))
+   :relations []})
+
+(defn- kinds [p] (set (map :error (typing/problems p))))
+
+(deftest the-model-check
+  (let [versioned {:fields {"version" {"value" "integer" "min" 1 "required" true}}}]
+    (testing "a diamond counts the shared interface once"
+      (let [p (prof {:types {:T {:implements [:A :B]}}
+                     :ifaces {:S {:fields {"x" {"value" "text"}}} :A {:extends [:S]} :B {:extends [:S] :fields {"x" {"required" true}}}}})]
+        (is (nil? (typing/problems p)))
+        (is (= [{:name "x" :value "text" :required true :nullable false :origin ["S" "B"]}] (:fields (typing/describe p :T))))))
+    (is (= #{:two-owners} (kinds (prof {:types {:T {:implements [:A :B]}}
+                                        :ifaces {:A {:fields {"digest" {"value" "text"}}} :B {:fields {"digest" {"value" "text"}}}}})))
+        "two interfaces of one type both introduce digest")
+    (is (= #{:two-owners} (kinds (prof {:types {:T {:fields {"name" {"value" "text"}}} :U {:fields {"name" {"value" "text"}}}}})))
+        "two types declare name without an interface owning it")
+    (is (= #{:loosens-required} (kinds (prof {:types {:T {:implements [:S] :fields {"digest" {"required" false}}}}
+                                              :ifaces {:S {:fields {"digest" {"value" "text" "required" true}}}}}))))
+    (is (= #{:retypes} (kinds (prof {:types {:T {:implements [:V] :fields {"version" {"value" "text"}}}} :ifaces {:V versioned}}))))
+    (is (= #{:enum-breaks-a-limit} (kinds (prof {:types {:T {:implements [:V] :fields {"version" {"enum" [0]}}}} :ifaces {:V versioned}}))))
+    (is (= #{:extends-cycle} (kinds (prof {:types {} :ifaces {:A {:extends [:B]} :B {:extends [:A]}}}))))
+    (is (= #{:implements-no-interface} (kinds (prof {:types {:T {:implements [:U]} :U {}}}))))
+    (is (= #{:extends-no-interface} (kinds (prof {:types {:T {}} :ifaces {:A {:extends [:T]}}}))))
+    (is (= #{:narrows-nothing} (kinds (prof {:types {:T {:fields {"x" {"required" true}}}}}))) "a narrowing of a field no interface passes on")
+    (is (= #{:bad-pattern} (kinds (prof {:types {:T {:fields {"x" {"value" "text" "pattern" "^(a+)+$"}}}}}))) "a pattern with groups")
+    (is (= #{:bad-identity} (kinds (prof {:types {:T {:identity "x" :fields {"x" {"value" "text"}}}}}))) "an identity that is not required")
+    (is (= #{:unknown-value} (kinds (prof {:types {:T {:fields {"x" {"value" "sha512"}}}}}))))
+    (is (= #{:value-type-cycle} (kinds (prof {:types {} :vts {:a {"base" "b"} :b {"base" "a"}}}))))
+    (is (= #{:min-above-max} (kinds (prof {:types {:T {:fields {"x" {"value" "integer" "min" 5 "max" 2}}}}}))))))
+
+(deftest an-ontology-graph-refuses-an-unsound-model-and-a-copy-is-migrated
+  (let [okg (f/kg lms-ontology)]
+    (is (= :bad-model (:error (f/guard okg (ch [:node-set "Build" {:title "Build" :properties {"fields" {"digest" {"value" "text"}}}}]))))
+        "a second owner of digest is refused in the ontology graph itself")
+    (testing "a new copy that adds an optional field passes; one that requires a missing field lists the nodes"
+      (let [data (lms-data (ch [:node-set "c1" candidate]))
+            okg2 (f/kg (conj lms-ontology (ch [:node-set "Candidate" {:properties {"fields" (assoc (get-in (f/kg lms-ontology) [:concepts "Candidate" :properties "fields"])
+                                                                                                 "notes" {"value" "text"})}}])))
+            okg3 (f/kg (conj lms-ontology (ch [:node-set "Candidate" {:properties {"fields" (assoc (get-in (f/kg lms-ontology) [:concepts "Candidate" :properties "fields"])
+                                                                                                 "account" {"required" true})}}])))]
+        (is (nil? (f/guard data (ch (f/ontology-copy-op okg2 "urn:test:lms" "v2")))))
+        (let [r (f/guard data (ch (f/ontology-copy-op okg3 "urn:test:lms" "v3")))]
+          (is (= :property-misfit (:error r)))
+          (is (= "c1" (ffirst (:detail r)))))))))

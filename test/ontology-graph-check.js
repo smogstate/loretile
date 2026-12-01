@@ -124,7 +124,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.type('.prop-new-value', 'ООО Ромашка');
   await page.click('.prop-add-btn'); await sleep(400);
   const l1 = await log();
-  check(/:color "#ff8800"/.test(l1) && /:learnable\? true/.test(l1) && /:пример "ООО Ромашка"/.test(l1),
+  check(/:color "#ff8800"/.test(l1) && /:learnable\? true/.test(l1) && /:properties \{"пример" "ООО Ромашка"\}/.test(l1),
     'colour, flag and a free property are node-set ops in the log');
   check(await page.$eval('.prop-row .prop-value', (e) => e.value).catch(() => '') === 'ООО Ромашка', 'the free property shows as a row');
   await page.click('.node-props .icon-current'); await sleep(200);
@@ -153,7 +153,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.type('.edge-props .prop-new-key', 'срок');
   await page.type('.edge-props .prop-new-value', '5 дней');
   await page.keyboard.press('Enter'); await sleep(400);
-  check(/:edge-set "[^"]+" :поставляет-для "[^"]+" \{:срок "5 дней"\}/.test(await log()), 'an edge property is an edge-set op');
+  check(/:edge-set "[^"]+" :поставляет-для "[^"]+" \{:properties \{"срок" "5 дней"\}\}/.test(await log()), 'an edge property is an edge-set op');
   check(await page.$eval('.edge-props .prop-row .prop-value', (e) => e.value).catch(() => '') === '5 дней'
         && /1/.test(await page.$eval('.links .chip.on .chip-n', (e) => e.textContent).catch(() => '')), 'the row shows, and the chip counts it');
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(900);
@@ -219,14 +219,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.focus('.prop-row .prop-value');
   await page.evaluate(() => document.querySelector('.prop-row .prop-value').select());
   await page.keyboard.type('бухгалтерия'); await page.keyboard.press('Enter'); await sleep(400);
-  check(/:владелец "бухгалтерия"/.test(await log()), 'editing the value writes it');
+  check(/:properties \{"владелец" "бухгалтерия"\}/.test(await log()), 'editing the value writes it (under the node\'s own properties map)');
   await page.focus('.prop-row .prop-key');
   await page.evaluate(() => document.querySelector('.prop-row .prop-key').select());
   await page.keyboard.type('ответственный'); await page.keyboard.press('Enter'); await sleep(400);
-  check(/:ответственный "бухгалтерия"/.test(await log()) && await page.$eval('.prop-row .prop-key', (e) => e.value).catch(() => '') === 'ответственный',
+  check(/"ответственный" "бухгалтерия"/.test(await log()) && await page.$eval('.prop-row .prop-key', (e) => e.value).catch(() => '') === 'ответственный',
     'renaming a key moves the value under the new name');
   await page.click('.prop-row .prop-x'); await sleep(400);
-  check(await page.$('.prop-row') === null && /:ответственный nil/.test(await log()), 'and × removes it');
+  check(await page.$('.prop-row') === null && /"ответственный" nil/.test(await log()), 'and × removes it');
 
   // a graph held on an old ontology version is unstuck by a migration (2026-11-20)
   await G.openGraph(page, BASE, /^Онтология: Магазин$/);
@@ -250,7 +250,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(400);
   await addNode('Кассир', 'role');
   const cashier = await idOf('Кассир');
-  check(await appendEv(`{:ev/type :change :ops [[:edge-set "${pay}" :курирует "${cashier}" {:с "понедельника"}]]}`) === null, 'and the graph using it links two roles with it');
+  check(await appendEv(`{:ev/type :change :ops [[:edge-set "${pay}" :курирует "${cashier}" {:properties {"с" "понедельника"}}]]}`) === null, 'and the graph using it links two roles with it');
   await G.openGraph(page, BASE, /^Онтология: Магазин$/);
   await page.goto(BASE + '#/c/role', { waitUntil: 'networkidle0' }); await sleep(500);
   await page.evaluate(() => {
@@ -263,7 +263,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     'renaming its id moves its edges, words kept, and records the rename');
   await G.openGraph(page, BASE, /^Магазин$/);
   const lr = await log();
-  check(new RegExp(`:edge-set "${pay}" :наблюдает "${cashier}" \\{:с "понедельника"\\}`).test(lr), 'the graph using it moved its link to the new id, its property kept');
+  check(new RegExp(`:edge-set "${pay}" :наблюдает "${cashier}" \\{:properties \\{"с" "понедельника"\\}\\}`).test(lr), 'the graph using it moved its link to the new id, its property kept');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(400);
   check(await page.$('.migration') === null, 'and is not held back — nothing to migrate');
 
@@ -282,7 +282,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(decodeURIComponent(await page.evaluate(() => location.hash)) === '#/c/' + pay, 'and opens it');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(300);
   await page.select('.graph-props .map-prop', 'отдел'); await sleep(300);
-  check(/:map-prop :отдел/.test(await log()), 'the property shown on the map is a graph property');
+  check(/:map-prop "отдел"/.test(await log()), 'the property shown on the map is a graph property');
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(900);
   check(await page.$$eval('.node-prop', (ts) => ts.some((x) => x.textContent === 'финансы')), 'and shows under the node\'s title');
   await page.click('.nav-filter'); await sleep(200);

@@ -851,7 +851,7 @@
                                  :else " dim"))
                          ;; the property filter (a map tool) dims the rest
                          (when-let [{fk :k fv :v} @prop-filter]
-                           (when (and fk (not= (str (get c fk)) fv)) " dim filtered-out")))
+                           (when (and fk (not= (str (get-in c [:properties fk])) fv)) " dim filtered-out")))
         map-prop (get-in kg [:graph :map-prop])]
     (when p
       [:g {:class (str "node " (status-class status) (when empty? " node-empty") focus-class
@@ -951,7 +951,7 @@
         ;; the selected one is drawn whole in the top layer (map-view)
         (when-not selected? (let [t (:title c)] (if (> (count t) 20) (str (subs t 0 19) "…") t)))]
        ;; the graph's chosen property, under the title (2026-11-20)
-       (when-let [v (and map-prop (get c map-prop))]
+       (when-let [v (and map-prop (get-in c [:properties map-prop]))]
          [:text.node-prop {:y (+ R (if learnable? 44 30))} (let [v (str v)] (if (> (count v) 22) (str (subs v 0 21) "…") v))])
        (when learnable?
          [:text.node-sub {:y (+ R 30)}
@@ -1830,20 +1830,19 @@
 
 ;; --- node properties (wiki/Property-Graph.md) --------------------------------
 
-(def ^:private core-props fold/node-core)
-
 (defn- kv-editor
   "Properties as an aligned grid (Cloudscape's attribute-editor shape): key
    and value side by side, × at the row's end, the last row adds (+, or
-   Enter). `put!` takes a property map — an emptied value removes (nil), a
-   renamed key moves its value. Inputs are semi-controlled — the map redraws
-   every tick and a controlled input drops keys there."
-  [_ _ _ _]
+   Enter). `put!` takes a property map — string names (free properties, any
+   name: they live apart from the node's own fields) — an emptied value
+   removes (nil), a renamed key moves its value. Inputs are semi-controlled —
+   the map redraws every tick and a controlled input drops keys there."
+  [_ _ _]
   (let [new-k (r/atom "") new-v (r/atom "") gen (r/atom 0)]
-    (fn [rkey props put! core]
+    (fn [rkey props put!]
       (let [add! (fn []
-                   (let [k (keyword (slug @new-k)) v (str/trim @new-v)]
-                     (when (and (seq (name k)) (seq v) (not (core k)) (nil? (put! {k v})))
+                   (let [k (str/trim @new-k) v (str/trim @new-v)]
+                     (when (and (seq k) (seq v) (nil? (put! {k v})))
                        (reset! new-k "") (reset! new-v "") (swap! gen inc))))
             enter-blurs #(when (= "Enter" (.-key %)) (.blur (.-target %)))]
         [:div.kv-grid
@@ -1852,8 +1851,8 @@
            [:div.kv-row.prop-row
             [:input.prop-key {:default-value (name k) :aria-label (t :ui/prop-key)
                               :on-key-down enter-blurs
-                              :on-blur #(let [nk (keyword (slug (.. % -target -value)))]
-                                          (when (and (seq (name nk)) (not= nk k) (not (core nk)))
+                              :on-blur #(let [nk (str/trim (.. % -target -value))]
+                                          (when (and (seq nk) (not= nk k))
                                             (put! {k nil nk v})))}]
             [:input.prop-value {:default-value (str v) :aria-label (t :ui/prop-value)
                                 :on-key-down enter-blurs
@@ -1887,7 +1886,7 @@
         [:input.prop-learnable {:type "checkbox" :checked (true? (:learnable? c))
                                 :on-change #(put! {:learnable? (when (.. % -target -checked) true)})}]
         " " (t :ui/learnable)])
-     [kv-editor id (fold/node-props c) put! fold/node-core]]))
+     [kv-editor id (fold/node-props c) #(put! {:properties %})]]))
 
 ;; the edge whose properties are open in its source node's popup: [from type to]
 (defonce edge-open (r/atom nil))
@@ -1900,8 +1899,7 @@
    [:p.muted.edge-props-head (str (get-in kg [:concepts from :title] from) " — " (edge-label kg type) " → "
                                   (get-in kg [:concepts to :title] to))]
    [kv-editor (str from type to) (fold/edge-props e)
-    #(store/append! {:ev/type :change :ops [[:edge-set from type to %]]})
-    fold/edge-core]])
+    #(store/append! {:ev/type :change :ops [[:edge-set from type to {:properties %}]]})]])
 
 (defn- relation-props
   "In an ontology graph, the relations touching this type, edited in place:
@@ -2929,7 +2927,7 @@
      [:label (t :ui/map-prop) " "
       [:select.map-prop {:value (some-> (get-in kg [:graph :map-prop]) name)
                          :on-change #(store/append! {:ev/type :change
-                                                     :ops [[:graph-set {:map-prop (let [v (.. % -target -value)] (when (seq v) (keyword v)))}]]})}
+                                                     :ops [[:graph-set {:map-prop (let [v (.. % -target -value)] (when (seq v) v))}]]})}
        [:option {:value ""} (t :ui/map-prop-none)]
        (for [k ks] ^{:key k} [:option {:value (name k)} (name k)])]])
    [type-style-rows kg]
@@ -3283,7 +3281,7 @@
   (let [[k v] @some-props-cache]
     (if (identical? k (:concepts kg))
       v
-      (let [v (boolean (some (fn [c] (some #(not (fold/node-core %)) (keys c))) (vals (:concepts kg))))]
+      (let [v (boolean (some (comp seq :properties) (vals (:concepts kg))))]
         (reset! some-props-cache [(:concepts kg) v])
         v))))
 
@@ -3304,10 +3302,10 @@
           [icons/icon :filter]]
          (when @open
            (let [k (or fk (first ks))
-                 vals* (sort (distinct (keep #(some-> (get % k) str) (vals (:concepts kg)))))]
+                 vals* (sort (distinct (keep #(some-> (get-in % [:properties k]) str) (vals (:concepts kg)))))]
              [:div.filter-card
               [:select.filter-key {:value (name k)
-                                   :on-change #(reset! prop-filter {:k (keyword (.. % -target -value)) :v nil})}
+                                   :on-change #(reset! prop-filter {:k (.. % -target -value) :v nil})}
                (for [x ks] ^{:key x} [:option {:value (name x)} (name x)])]
               [:select.filter-value {:value (or fv "")
                                      :on-change #(let [v (.. % -target -value)]

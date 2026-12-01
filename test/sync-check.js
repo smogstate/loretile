@@ -118,16 +118,16 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // an edit in B reaches A — in ONE request: the POST, no pull before it
     await B.evaluate(() => { window.__api = []; const f = window.fetch;
       window.fetch = (u, o) => { if (String(u).includes('api/graph')) window.__api.push(String(u).replace(/^.*api\//, '')); return f(u, o); }; });
-    await append(B, `{:ev/type :change :ops [[:node-set "${nid}" {:owner "Борис"}]]}`);
+    await append(B, `{:ev/type :change :ops [[:node-set "${nid}" {:properties {"owner" "Борис"}}]]}`);
     await sleep(800);
     const calls = await B.evaluate(() => window.__api);
     check(calls.length === 1 && calls[0] === 'graph/append', `an edit makes exactly one request, the append (${calls.join(', ') || 'none'})`);
     // a stored push used to throw in the browser (a local `seq` shadowed
     // clojure.core/seq): the edit was taken back as «unreachable» until a pull
-    check(/:owner "Борис"/.test(await log(B)) && await B.evaluate(() => cljs.core.deref(loretile.store.last_error)) === null,
+    check(/"owner" "Борис"/.test(await log(B)) && await B.evaluate(() => cljs.core.deref(loretile.store.last_error)) === null,
       'the stored edit stays, and no error banner');
     await syncNow(B); await syncNow(A);
-    check(/:owner "Борис"/.test(await log(A)), 'B\'s property reaches A');
+    check(/"owner" "Борис"/.test(await log(A)), 'B\'s property reaches A');
     // phase C: what the other did, as pills
     const pills = async (p) => { await sleep(400); return p.$$eval('.peer-pill', (ps) => ps.map((x) => x.textContent)).catch(() => []); };
     check((await pills(A)).some((t) => /1\s*свойство изменено/.test(t)), 'A is shown what B did: «1 свойство изменено»');
@@ -172,11 +172,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await B.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
     // no guard here in backend mode: the edit goes to the server, whose guard
     // judges it on the graph as it stands there — and its answer is the refusal
-    const answer = await append(B, `{:ev/type :change :ops [[:node-set "${nid}" {:priority "высокий"}]]}`);
+    const answer = await append(B, `{:ev/type :change :ops [[:node-set "${nid}" {:properties {"priority" "высокий"}}]]}`);
     check(/server-refused/.test(answer || ''), 'B does not judge it here: the edit goes to the server, and the answer is its refusal (' + answer + ')');
     await syncNow(B); await sleep(300);
     check(/Сервер не принял/.test(await B.$eval('div.error', (e) => e.textContent).catch(() => '')), 'the server refuses it, and B\'s banner says so');
-    check(!/:priority "высокий"/.test(await log(B)) && !/:priority "высокий"/.test(await onServer(gid)), 'the refused edit is gone from B, and never reached the server');
+    check(!/"priority" "высокий"/.test(await log(B)) && !/"priority" "высокий"/.test(await onServer(gid)), 'the refused edit is gone from B, and never reached the server');
     await B.evaluate(() => { window.fetch = window.__pullFetch; cljs.core.reset_BANG_(loretile.store.last_error, null); });
 
     // the server out of reach: no offline — the edit goes back

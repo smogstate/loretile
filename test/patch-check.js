@@ -6,6 +6,12 @@
 // Usage: node test/patch-check.js (it starts the server: test/lib/app.js)
 const { startApp } = require('./lib/app');
 const zlib = require('zlib');
+// a node's data as the projection keeps it is TAGGED JSON (graph-store/->json): a
+// string key — a free property's name — is marked with a leading «'»; the browser
+// decodes it, and so does this check
+const untag = (v) => (Array.isArray(v) ? v.map(untag)
+  : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k.startsWith("'") ? k.slice(1) : k, untag(x)]))
+  : v);
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
@@ -66,22 +72,27 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
     // properties: free ones in "properties"; a stray field or a reserved name is refused
     r = await send({ id: 'pr1', nodes: [{ id: 'select', properties: { owner: 'аналитики', sla: 99.9 } }] });
-    check(r.status === 200 && /:owner "аналитики"/.test(await app.events(G)) && /:sla 99\.9/.test(await app.events(G)), 'properties go in "properties" and land on the node');
+    check(r.status === 200 && /:properties \{[^}]*"owner" "аналитики"/.test(await app.events(G)) && /"sla" 99\.9/.test(await app.events(G)), 'properties go in "properties" and land in the node\'s own properties map');
     r = await send({ id: 'pr2', nodes: [{ id: 'select', owner: 'x' }] });
     check(r.status === 400 && /unknown field owner/.test(r.body.error), 'a stray field beside the id: 400, pointing to "properties"');
-    r = await send({ id: 'pr3', nodes: [{ id: 'select', properties: { title: 'x' } }] });
-    check(r.status === 400 && /own field/.test(r.body.error), 'a node\'s own field inside "properties": 400');
+    r = await send({ id: 'pr3', nodes: [{ id: 'select', properties: { title: 'свойство', version: 7, 'Display Name': 'Выборка', 'a/b': 1 } }] });
+    {
+      const n = untag(JSON.parse((await app.op('node', { graph: G, id: 'select' }).then((x) => x.json())).node[1]));
+      check(r.status === 200 && n.title === 'SELECT' && n.version !== 7 && n.properties.title === 'свойство' && n.properties.version === 7
+            && n.properties['Display Name'] === 'Выборка' && n.properties['a/b'] === 1,
+        'a property may be named like an own field, or with spaces and «/»: stored as sent, the own fields untouched (' + r.status + ')');
+    }
     r = await send({ id: 'pr4', edges: [{ from: 'join', relation: 'requires', to: 'select', properties: { weight: 2 } }] });
-    check(r.status === 200 && /:weight 2/.test(await app.events(G)), 'edges carry properties too');
+    check(r.status === 200 && /"weight" 2/.test(await app.events(G)), 'edges carry properties too');
 
     // modes
     r = await send({ id: 'm1', nodes: [{ id: 'select', title: 'SELECT', properties: { team: 'core' } }] });
-    const nodeOf = async (id) => JSON.parse((await app.op('node', { graph: G, id }).then((x) => x.json())).node[1]);
+    const nodeOf = async (id) => untag(JSON.parse((await app.op('node', { graph: G, id }).then((x) => x.json())).node[1]));
     let node = await nodeOf('select');
-    check(node.owner && node.team === 'core' && /Выбирает/.test(node.definition), 'merge (the default): what is sent is set, the rest stays');
+    check(node.properties.owner && node.properties.team === 'core' && /Выбирает/.test(node.definition), 'merge (the default): what is sent is set, the rest stays');
     r = await send({ id: 'm2', mode: 'replace', nodes: [{ id: 'select', type: 'definition', title: 'SELECT', properties: { team: 'core' } }] });
     node = await nodeOf('select');
-    check(r.status === 200 && !('owner' in node) && !('sla' in node) && !('definition' in node) && node.team === 'core',
+    check(r.status === 200 && !('owner' in node.properties) && !('sla' in node.properties) && !('definition' in node) && node.properties.team === 'core',
       'replace: the node is exactly what is sent — properties and fields it does not name are gone (' + r.status + ')');
     r = await send({ id: 'm3', mode: 'replace', edges: [{ from: 'join', relation: 'requires', to: 'select' }] });
     check(r.status === 200 && !/"weight"/.test(JSON.stringify((await app.op('node', { graph: G, id: 'join' }).then((x) => x.json())).out)),
@@ -139,6 +150,44 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       'set.search: the graph re-indexed in the same write');
     check((await send({ id: 'f2', set: { search: 'about' } }, { gid: F })).status === 400
        && (await send({ id: 'f3', set: { colour: 'red' } }, { gid: F })).status === 400, 'a malformed or unknown setting: 400');
+
+    // typed ontologies (wiki/Typed-Ontology.md): an ontology graph with value types,
+    // interfaces and types; a data graph bound to it; every write checked
+    const LMS = 'urn:test:lms', DEL = 'urn:test:delivery';
+    const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
+    r = await send({ id: 'o-lms', create: { title: 'LMS', ontology: 'ontology' },
+      nodes: [
+        { id: 'sha256', type: 'value-type', title: 'SHA-256', properties: { base: 'text', pattern: '^[a-f0-9]{64}$' } },
+        { id: 'Digested', type: 'interface', title: 'Digested', properties: { fields: { digest: { value: 'sha256' } } } },
+        { id: 'Versioned', type: 'interface', title: 'Versioned', properties: { fields: { version: { value: 'integer', min: 1, required: true } } } },
+        { id: 'Scoped', type: 'interface', title: 'Scoped', properties: { fields: { environment: { value: 'text', min: 1 }, account: { value: 'text', min: 1 } } } },
+        { id: 'Candidate', title: 'Candidate', properties: { identity: 'digest', fields: { digest: { required: true }, environment: { required: true },
+                                                                                        manifest_ref: { value: 'text', min: 1, required: true } } } },
+        { id: 'Release', title: 'Release' }],
+      edges: [{ from: 'Versioned', relation: 'extends', to: 'Digested' }, { from: 'Candidate', relation: 'implements', to: 'Versioned' },
+              { from: 'Candidate', relation: 'implements', to: 'Scoped' }, { from: 'Candidate', relation: 'released-as', to: 'Release', label: 'released as' }] }, { gid: LMS });
+    check(r.status === 200, 'an ontology graph with value types, interfaces and types, built over the API (' + JSON.stringify(r.body) + ')');
+    r = await send({ id: 'o-bad', nodes: [{ id: 'Build', title: 'Build', properties: { fields: { digest: { value: 'text' } } } }] }, { gid: LMS });
+    check(r.status === 422 && r.body.error === 'bad-model' && JSON.stringify(r.body.detail).includes('two-owners'), 'a second owner of a field is refused in the ontology graph: ' + JSON.stringify(r.body).slice(0, 160));
+    const cand = (id, props) => ({ id, type: 'Candidate', title: id, properties: props });
+    const full = { digest, version: 7, environment: 'DEV13', manifest_ref: 'manifests/7.json' };
+    r = await send({ id: 'd0', create: { title: 'Поставка', ontology: LMS }, nodes: [cand('c7', full)] }, { gid: DEL });
+    check(r.status === 200 && r.body.stored, 'a data graph bound to it takes a complete Candidate');
+    r = await send({ id: 'd1', nodes: [cand('c8', { ...full, environment: undefined, digets: 'x' }), cand('c9', { ...full, digest: 'abc', version: 0 })] }, { gid: DEL });
+    const misfits = JSON.stringify(r.body.detail || []);
+    check(r.status === 422 && r.body.error === 'property-misfit' && /c8/.test(misfits) && /c9/.test(misfits)
+          && /missing required key/.test(misfits) && /disallowed key/.test(misfits) && /digest/.test(misfits),
+      'misfits are refused, every node named with every reason: ' + misfits.slice(0, 200));
+    check(!/"c8"|"c9"/.test(await app.events(DEL)), 'and nothing of them is stored');
+    // the ontology grows: an optional field passes the update; a required one the data lacks is refused
+    const candFields = { digest: { required: true }, environment: { required: true }, manifest_ref: { value: 'text', min: 1, required: true } };
+    await send({ id: 'o-notes', nodes: [{ id: 'Candidate', properties: { fields: { ...candFields, notes: { value: 'text' } } } }] }, { gid: LMS });
+    r = await send({ id: 'd-latest-1', set: { ontology: 'latest' } }, { gid: DEL });
+    check(r.status === 200 && r.body.stored, 'set.ontology "latest": an optional field added — the data still fits');
+    await send({ id: 'o-acct', nodes: [{ id: 'Candidate', properties: { fields: { ...candFields, notes: { value: 'text' }, account: { required: true } } } }] }, { gid: LMS });
+    r = await send({ id: 'd-latest-2', set: { ontology: 'latest' } }, { gid: DEL });
+    check(r.status === 422 && r.body.error === 'property-misfit' && JSON.stringify(r.body.detail).includes('c7'),
+      'a field newly required that a node lacks: the update is refused, naming the node');
 
     // gzip both ways; big bodies are read as they arrive, cut at [:server :max-request-mb] (after gunzip)
     const gz = (body) => fetch(app.base + 'api/patch', { method: 'POST',

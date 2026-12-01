@@ -59,12 +59,6 @@
 
 (def ^:private name-fields #{:kind :status})
 
-(def ^:private node-reserved
-  "What a node property may not be called: a node's own fields and what the fold keeps."
-  (into fold/node-core #{:is :updated :concept-id :primary-concept-id}))
-
-(def ^:private edge-reserved (into fold/edge-core #{:from :to :type}))
-
 (def ^:private keep-on-replace
   "What `replace` leaves on a node or edge whatever the patch says: the
    fold's own keys, the class, the identity."
@@ -82,8 +76,10 @@
   (cond
     (nil? m) nil
     (not (map? m)) (str what " is an object")
-    (seq (remove (set (concat (keys settings) (when (= what "create") [:ontology]))) (keys m)))
+    (seq (remove (set (concat (keys settings) [:ontology])) (keys m)))
     (str "unknown " what " field " (name (first (remove (set (concat (keys settings) [:ontology])) (keys m)))))
+    (and (= what "set") (contains? m :ontology) (not= "latest" (:ontology m)))
+    "set.ontology is \"latest\": the graph takes its ontology graph's current copy"
     (not (and (names? (:search m)) (names? (:embed m)))) (str what ".search and " what ".embed are lists of property names")
     (and (contains? m :title) (not (id? (:title m)))) (str what ".title is a text")))
 
@@ -96,16 +92,14 @@
 
 (defn- field-problem
   "Why item `m` (a node or an edge) carries a field it may not, or nil:
-   `own` its own fields, `ident` its identity, `reserved` what no property
-   may be called."
-  [m own ident reserved what]
+   `own` its own fields, `ident` its identity. Its free properties may have
+   any name: they live apart from its own fields (:properties)."
+  [m own ident what]
   (let [props (:properties m)
         stray (remove (into ident (cons :properties (keys own))) (keys m))]
     (cond
       (seq stray) (str "unknown field " (name (first stray)) " on " what ": free properties go in \"properties\"")
-      (and (some? props) (not (map? props))) (str "\"properties\" of " what " is an object")
-      :else (when-let [k (first (filter #(reserved (keyword %)) (keys props)))]
-              (str "\"" (name k) "\" is " what "'s own field, not a property")))))
+      (and (some? props) (not (map? props))) (str "\"properties\" of " what " is an object"))))
 
 (defn problem
   "Why `p` (keywordized JSON) is no patch, or nil."
@@ -117,8 +111,8 @@
     :else
     (or (settings-problem (:set p) "set")
         (settings-problem (:create p) "create")
-        (some #(field-problem % node-fields #{:id} node-reserved (str "node " (:id %))) nodes)
-        (some #(field-problem % edge-fields #{:from :relation :to} edge-reserved "an edge") edges)
+        (some #(field-problem % node-fields #{:id} (str "node " (:id %))) nodes)
+        (some #(field-problem % edge-fields #{:from :relation :to} "an edge") edges)
         (cond
           (not (every? id? (:nodes rm))) "remove.nodes holds node ids"
           (not (every? edge? (:edges rm))) "every removed edge needs \"from\", \"relation\" and \"to\""
@@ -128,20 +122,38 @@
                (not= "snapshot" mode))
           "nothing to change: nodes, edges or remove"))))
 
+(defn- key-name
+  "A JSON key back as the name the client sent: the server reads JSON with
+   keyword keys, and `name` would drop what stands before a «/»."
+  [k]
+  (if (keyword? k) (subs (str k) 1) (str k)))
+
+(defn- json-props
+  "A patch's properties as stored: string names all the way down (a property
+   named «Display Name» or «a/b» round-trips; keyword keys did not)."
+  [v]
+  (cond (map? v) (into {} (for [[k x] v] [(key-name k) (json-props x)]))
+        (sequential? v) (mapv json-props v)
+        :else v))
+
 (defn- own+props
-  "An item's own fields (`own`: patch name → key) and its properties, as the
-   op's property map."
+  "An item's own fields (`own`: patch name → key) and its free properties
+   under :properties, as the op's map."
   [m own]
-  (merge (into {} (for [[k v] m :let [f (own k)] :when f]
-                    [f (if (and (name-fields f) (string? v)) (keyword v) v)]))
-         (into {} (for [[k v] (:properties m)] [(keyword k) v]))))
+  (cond-> (into {} (for [[k v] m :let [f (own k)] :when f]
+                     [f (if (and (name-fields f) (string? v)) (keyword v) v)]))
+    (contains? m :properties) (assoc :properties (json-props (:properties m)))))
 
 (defn- replaced
   "`props` made the WHOLE of `current` (a node or edge as it stands, or nil):
-   every key it has that `props` does not name, removed (nil)."
+   every own field and every property it has that `props` does not name,
+   removed (nil)."
   [current props]
-  (merge (into {} (for [k (keys current) :when (not (or (keep-on-replace k) (contains? props k)))] [k nil]))
-         props))
+  (let [own (merge (into {} (for [k (keys current) :when (not (or (keep-on-replace k) (= :properties k) (contains? props k)))] [k nil]))
+                   (dissoc props :properties))
+        ps (merge (into {} (for [k (keys (:properties current)) :when (not (contains? (:properties props) k))] [k nil]))
+                  (:properties props))]
+    (cond-> own (seq ps) (assoc :properties ps))))
 
 (defn ->ops
   "Patch `p`'s ops on the graph as it stands — `ctx` {:node (fn [id] node)
@@ -202,6 +214,20 @@
                                    embed (assoc :embed-fields embed))]]
               copy (conj copy)))))
 
+(defn- latest-copy
+  "The op that moves graph `gid` to its ontology graph's current copy
+   (`fold/ontology-copy-op` at that graph's head) — judged on the data as a
+   migration: a field newly required that nodes lack is refused, naming
+   them — or {:error …}."
+  [gid]
+  (let [oid (:ontology (some #(when (= gid (:id %)) %) (graphs/list-graphs)))
+        o (when (schema/graph-id? oid) (graphs/kg-of oid))]
+    (cond
+      (not (schema/graph-id? oid)) {:error (str gid " is on no ontology graph: nothing to update")}
+      (nil? o) {:error (str "its ontology graph " oid " is not on this server")}
+      :else (or (fold/ontology-copy-op (:kg o) oid (:last-id o))
+                {:error (str oid " is not a whole ontology: a type at least, and no problems")}))))
+
 (defn- canon [x]
   (cond (map? x) (into (sorted-map) (for [[k v] x] [k (canon v)]))
         (sequential? x) (mapv canon x)
@@ -224,13 +250,17 @@
   [p actor]
   (let [p (if (map? p) p {})
         {gid :graph id :id} p
-        made (when (map? (:create p)) (creation (:create p)))]
+        made (when (map? (:create p)) (creation (:create p)))
+        ;; set.ontology "latest": the copy of the graph's ontology graph as it stands,
+        ;; read before the graph's lock (it reads the ontology graph)
+        latest (when (= "latest" (get-in p [:set :ontology])) (latest-copy gid))]
     (cond
       (not (schema/graph-id? gid)) [400 {:error "\"graph\" names the graph by its URN: urn:<namespace>:<name>[:<name>…]"}]
       (problem p) [400 {:error (problem p)}]
       (not (id? id)) [400 {:error "a patch needs an \"id\": the request's own id, so a resend is never stored twice"}]
       (and (:base p) (not (integer? (:base p)))) [400 {:error "base is an event count"}]
       (:error made) [400 made]
+      (:error latest) [400 latest]
       :else
       (let [now (System/currentTimeMillis)
             exists? (graphs/exists? gid)
@@ -239,7 +269,7 @@
             r (if (and (not exists?) (nil? made) (not (graphs/deleted? gid)))
                 {:status 404 :error (str "no graph " gid " — send \"create\" to start it")}
                 (graphs/patch! gid e (:base p) (not exists?)
-                               (fn [ctx] (vec (concat (when-not exists? made) (->ops p ctx))))))]
+                               (fn [ctx] (vec (concat (when-not exists? made) (when latest [latest]) (->ops p ctx))))))]
         (cond
           (:duplicate r) [200 {:stored false :head (:head r) :seq (:seq r)}]
           (:error r) [(or (:status r) 422) (cond-> {:error (let [x (:error r)] (if (map? x) (:error x) x))}

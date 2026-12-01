@@ -123,7 +123,7 @@
 (defn fields-text
   "The values of node `n`'s properties named in `ks` (strings), as words."
   [n ks]
-  (str/join ". " (remove str/blank? (keep #(some-> (get n (keyword %)) field-text str/trim) ks))))
+  (str/join ". " (remove str/blank? (keep #(some-> (get-in n [:properties %]) field-text str/trim) ks))))
 
 (defn- body-text [n]
   (str/join ". " (remove str/blank? (map #(some-> % str str/trim) [(:definition n) (:question n) (:text n) (:answer n)]))))

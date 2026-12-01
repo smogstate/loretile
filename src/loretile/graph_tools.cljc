@@ -6,7 +6,8 @@
    own language. Nothing here writes."
   (:require [clojure.string :as str]
             [loretile.fold :as fold]
-            [loretile.profile :as profile]))
+            [loretile.profile :as profile]
+            [loretile.typing :as typing]))
 
 (defn words
   "Query words: split on space and punctuation — CLJS regexes have no u
@@ -240,6 +241,32 @@
        :else (str (str/join "\n" lines)
                   (when (> (count es) cap) (str "\n… and " (- (count es) cap) " more (narrow by relation or node)")))))))
 
+(defn- field-line
+  "One calculated field: «- digest: sha256, required — from Digested, Candidate»."
+  [{:keys [name value required nullable enum min max patterns origin description]}]
+  (str "    - " name ": " value
+       (when required ", required") (when nullable ", may be null")
+       (when enum (str ", one of " (str/join " | " (map pr-str enum))))
+       (when min (str ", min " min)) (when max (str ", max " max))
+       (when (seq patterns) (str ", matching " (str/join " and " patterns)))
+       " — from " (str/join ", " origin)
+       (when (seq description) (str ": " description))))
+
+(defn- typed-lines
+  "What a node of each type must hold (typed ontologies, loretile.typing):
+   its interfaces and its calculated fields — an agent reads them before it
+   writes a node, so the write is not refused."
+  [p]
+  (when (typing/typed? p)
+    (str "\ninterfaces (roles a type implements; a relation that ends at one accepts every type implementing it): "
+         (str/join ", " (for [i (:interfaces p)] (str (name (:id i)) (when (seq (:extends i)) (str " (extends " (str/join ", " (map name (sort (:extends i)))) ")")))))
+         "\nfields of each type (free properties, under \"properties\"; a type with none is open):\n"
+         (str/join "\n" (for [t (:node-types p) :when (typing/checked? p (:id t))
+                               :let [{:keys [interfaces fields]} (typing/describe p (:id t))]]
+                           (str "- " (name (:id t)) (when (seq interfaces) (str " (implements " (str/join ", " interfaces) ")"))
+                                (when (:identity t) (str ", identified by " (:identity t))) ":\n"
+                                (str/join "\n" (map field-line fields))))))))
+
 (defn describe-ontology
   "The graph's vocabulary: node types and relations with their words."
   [kg]
@@ -249,6 +276,8 @@
            (str "owner: " team (when (seq contact) (str " (" contact ")")) " — who answers for this graph\n"))
          "node types:\n" (profile/node-type-lines p) "\n"
          "relations (id — reads as; from → to; the [ordering] one is what the layout follows, and reads from the LATER node to the EARLIER one):\n" (profile/relation-lines p)
+         ;; the fields: in an ontology graph, of the types it defines; else of the copy
+         (typed-lines (fold/defined kg))
          (when-let [qs (seq (vals (:cqs kg)))]
            (str "\ncompetency questions the graph must answer: " (str/join " | " (map :question qs)))))))
 

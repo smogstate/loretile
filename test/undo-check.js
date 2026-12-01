@@ -53,13 +53,13 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.type('.prop-new-key', 'срок');
   await page.type('.prop-new-value', '3 дня');
   await page.keyboard.press('Enter'); await sleep(400);
-  check(/:срок "3 дня"/.test(await log()), 'a property is set');
+  check(/"срок" "3 дня"/.test(await log()), 'a property is set');
   // inside a text field Ctrl+Z is the browser's — the graph is untouched
   await page.focus('.prop-new-key'); await page.keyboard.type('x');
   await page.keyboard.down('Control'); await page.keyboard.press('KeyZ'); await page.keyboard.up('Control'); await sleep(300);
   check(await page.$('.prop-row') !== null, 'Ctrl+Z inside a text field leaves the graph alone');
   await key('KeyZ');
-  check(await page.$('.prop-row') === null && /:срок nil/.test(await log()), 'Ctrl+Z reverses the property — a new change, nothing erased');
+  check(await page.$('.prop-row') === null && /"срок" nil/.test(await log()), 'Ctrl+Z reverses the property — a new change, nothing erased');
   check(/Отменено/.test(await page.$eval('.snack', (e) => e.textContent).catch(() => '')), 'and says so');
 
   // undo the node itself, then redo it
@@ -70,7 +70,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await nodes() === 2, 'Ctrl+Shift+Z puts it back');
   // two undos, two redos: Ctrl+Y brings the property back too
   await key('KeyY');
-  check(((await log()).match(/:срок "3 дня"/g) || []).length === 2, 'Ctrl+Y redoes the earlier undo — the property is back');
+  check(((await log()).match(/"срок" "3 дня"/g) || []).length === 2, 'Ctrl+Y redoes the earlier undo — the property is back');
   await key('KeyY');
   check(/Нечего возвращать/.test(await page.$eval('.snack', (e) => e.textContent).catch(() => '')), 'nothing more to redo, and it says so');
 
@@ -78,7 +78,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control'); await sleep(300);
   await page.type('.cmd-input', 'Отменить последнее'); await sleep(250);
   await page.keyboard.press('Enter'); await sleep(500);
-  check(((await log()).match(/:срок nil/g) || []).length === 2, 'the palette\'s «undo» works too (the property again)');
+  check(((await log()).match(/"срок" nil/g) || []).length === 2, 'the palette\'s «undo» works too (the property again)');
 
   // a fresh edit forgets what was undone
   await addNode('Третья');

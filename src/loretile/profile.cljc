@@ -53,7 +53,31 @@
    [:learnable? {:optional true} :boolean]
    ;; one sentence a MODEL reads: what a node of this type is (2026-10-21 —
    ;; a label alone is how `triggers` came to be read backwards)
-   [:description {:optional true} :string]])
+   [:description {:optional true} :string]
+   ;; TYPED ONTOLOGIES (loretile.typing, 2026-12-01): the fields it declares,
+   ;; the interfaces it implements, the field that identifies a node
+   [:fields {:optional true} [:map-of :string :map]]
+   [:implements {:optional true} [:set :keyword]]
+   [:identity {:optional true} :string]])
+
+(def interface-schema
+  "An interface (loretile.typing): a role or an ability — a named group of
+   fields, no nodes of its own; it may extend interfaces and end a relation."
+  [:map
+   [:id :keyword]
+   [:label :string]
+   [:description {:optional true} :string]
+   [:fields {:optional true} [:map-of :string :map]]
+   [:extends {:optional true} [:set :keyword]]])
+
+(def value-type-schema
+  "A value type (loretile.typing): a named rule for one value — its :decl
+   holds :value (a base or another value type) and the limits."
+  [:map
+   [:id :keyword]
+   [:label :string]
+   [:description {:optional true} :string]
+   [:decl :map]])
 
 (def relation-schema
   [:map
@@ -75,7 +99,9 @@
    [:title :string]
    [:brief {:optional true} :string]
    [:node-types [:vector {:min 1} node-type-schema]]
-   [:relations [:vector relation-schema]]])
+   [:relations [:vector relation-schema]]
+   [:interfaces {:optional true} [:vector interface-schema]]
+   [:value-types {:optional true} [:vector value-type-schema]]])
 
 (defn learning? [p] (or (nil? p) (= "learning" (:id p))))
 
@@ -100,13 +126,27 @@
   [p type]
   (let [r (relation p type)] (boolean (or (:acyclic? r) (:ordering? r)))))
 
+(defn kinds-of
+  "A node type and every interface it implements, at any depth (an
+   interface's `extends`): what a relation end or a competency question
+   naming any of them accepts."
+  [p kind]
+  (let [ifaces (into {} (map (juxt :id identity)) (:interfaces p))
+        start (:implements (node-type-of p kind))]
+    (loop [todo (vec start) seen #{kind}]
+      (if-let [i (peek todo)]
+        (if (seen i) (recur (pop todo) seen) (recur (into (pop todo) (:extends (get ifaces i))) (conj seen i)))
+        seen))))
+
 (defn fits?
   "Do the endpoint node types fit the relation's from/to? Absent or empty
-   sets mean any; a missing kind (an old concept) fits anything."
+   sets mean any; a missing kind (an old concept) fits anything; an end that
+   names an interface accepts every type implementing it."
   [p type from-kind to-kind]
   (when-let [r (relation p type)]
-    (and (or (empty? (:from r)) (nil? from-kind) (contains? (:from r) from-kind))
-         (or (empty? (:to r)) (nil? to-kind) (contains? (:to r) to-kind)))))
+    (let [ok (fn [ends kind] (or (empty? ends) (nil? kind) (contains? ends kind)
+                                 (boolean (some ends (kinds-of p kind)))))]
+      (and (ok (:from r) from-kind) (ok (:to r) to-kind)))))
 
 (defn label
   "A relation's label in reading direction; `inverse?` = seen from `to`."
@@ -118,7 +158,11 @@
 (defn kind-label [p kind]
   (or (:label (node-type-of p kind)) (some-> kind name)))
 
-(defn reserved-ids [] (set (map :id (:relations learning))))
+(defn reserved-ids
+  "Relation ids no custom profile may use: the learning engine's, and the two
+   that build a typed ontology (`implements`, `extends`)."
+  []
+  (into #{:implements :extends} (map :id (:relations learning))))
 
 (def draft-schema
   "An ontology while it is written in its own graph (wiki/Ontology-Graph.md):
@@ -128,17 +172,19 @@
    [:title :string]
    [:brief {:optional true} :string]
    [:node-types [:vector node-type-schema]]
-   [:relations [:vector relation-schema]]])
+   [:relations [:vector relation-schema]]
+   [:interfaces {:optional true} [:vector interface-schema]]
+   [:value-types {:optional true} [:vector value-type-schema]]])
 
 (defn- reserved-problem [p]
   (when (some #(and (contains? (reserved-ids) (:id %)) (not= :grounded-in (:id %))) (:relations p))
-    {:relations ["requires, generalizes, is-confused-with, part-of and see-also are reserved for the learning engine"]}))
+    {:relations ["requires, generalizes, is-confused-with, part-of and see-also are reserved for the learning engine; implements and extends build a typed ontology"]}))
 
 (defn- shape-problem [p]
   (cond
-    (let [ids (set (map :id (:node-types p)))]
+    (let [ids (into (set (map :id (:node-types p))) (map :id (:interfaces p)))]
       (some (fn [r] (some #(not (ids %)) (concat (:from r) (:to r)))) (:relations p)))
-    {:relations ["from/to name node types that do not exist"]}
+    {:relations ["from/to name node types or interfaces that do not exist"]}
     (not= (count (:node-types p)) (count (distinct (map :id (:node-types p)))))
     {:node-types ["duplicate ids"]}
     (not= (count (:relations p)) (count (distinct (map :id (:relations p)))))

@@ -8,6 +8,7 @@
   (:require [clojure.string :as str]
             [clojure.set]
             [loretile.profile :as profile]
+            [loretile.typing :as typing]
             [loretile.schema :as schema]))
 
 (def empty-kg
@@ -128,29 +129,41 @@
   "What the fold keeps itself and no op may set."
   #{:id :version :changed-by :changed-at :added-by :stale?})
 
-(def node-core
-  "A node's keys that are not free properties: the fold's own, the words the
-   panel shows, and the style (shown as controls)."
-  #{:id :title :definition :kind :status :version :changed-by :changed-at :added-by
-    :stale? :tags :evidence :source-id :color :icon :learnable? :is :provenance})
+(defn node-props
+  "A node's FREE PROPERTIES (2026-12-01, typed ontologies): its :properties
+   map — string keys, apart from Loretile's own fields, so a property may be
+   called `version` or `status` — sorted by name: the popup's rows, the
+   exports' properties."
+  [c]
+  (sort-by key (:properties c)))
 
-(def edge-core
-  "An edge's keys that are not free properties: its identity, provenance and
-   the relation words an ontology edge carries (shown as their own fields)."
-  #{:from :to :type :provenance :justification :inferred? :min-level :status
-    :label :inverse :description :ordering? :acyclic? :symmetric? :changed-by :changed-at})
+(defn edge-props "An edge's free properties, as `node-props`." [e] (sort-by key (:properties e)))
 
-(defn own-props
-  "What a person set on a node or an edge (wiki/Property-Graph.md): its keys
-   minus `core`, sorted by key — the popup's rows, the exports' properties."
-  [m core]
-  (sort-by (comp name key) (remove (comp core key) m)))
+(defn- merge-props
+  "`props` onto `m`: a nil value removes its key; :properties merges one level
+   deeper by the same rule (a property set, removed by nil, the rest kept)."
+  [m props]
+  (reduce-kv (fn [m k v]
+               (cond (nil? v) (dissoc m k)
+                     (and (= :properties k) (map? v))
+                     (let [ps (merge-props (:properties m) v)]
+                       (if (seq ps) (assoc m :properties ps) (dissoc m :properties)))
+                     :else (assoc m k v)))
+             (or m {}) props))
 
-(defn node-props [c] (own-props c node-core))
-(defn edge-props [e] (own-props e edge-core))
+(defn- json-value? [v]
+  (or (nil? v) (string? v) (number? v) (boolean? v)
+      (and (sequential? v) (every? json-value? v))
+      (and (map? v) (every? string? (keys v)) (every? json-value? (vals v)))))
 
-(defn- merge-props [m props]
-  (reduce-kv (fn [m k v] (if (nil? v) (dissoc m k) (assoc m k v))) (or m {}) props))
+(defn properties-problem
+  "Why `ps` cannot be a node's or an edge's :properties, or nil: a map of
+   non-blank string names to JSON values (string, number, boolean, null, a
+   list or a map of them)."
+  [ps]
+  (cond (not (map? ps)) "properties are a map"
+        (not (every? #(and (string? %) (not (str/blank? %))) (keys ps))) "a property's name is a non-blank string"
+        (not (every? json-value? (vals ps))) "a property's value is text, a number, true/false, a list or a map"))
 
 (defn- same-edge? [[from type to]] #(= [from type to] [(:from %) (:type %) (:to %)]))
 
@@ -366,7 +379,7 @@
         edit (:edit e)]
     (cond
       (and (nil? at) (nil? (:is b)) (= :proposed (:status b)))
-      (d-node d a :proposals (assoc (dissoc p :status) :id a :of :concept))
+      (d-node d a :proposals (assoc (merge-props {} (dissoc p :status)) :id a :of :concept))
 
       (and (= :proposals at) (= :accepted (:status b)))
       (-> d
@@ -585,6 +598,8 @@
             merged (merge (when (not= :proposals at) n) (dissoc b :is :status :updated))]
         (cond
           (some managed (keys b)) {:error :invalid-schema :detail {:node [(str "managed: " (pr-str (filterv managed (keys b))))]}}
+          (and (contains? b :properties) (properties-problem (:properties b)))
+          {:error :invalid-schema :detail {:properties [(properties-problem (:properties b))]}}
           (and (contains? b :is) (not (contains? class-map (:is b)))) {:error :invalid-schema :detail {:is [(str "unknown class " (:is b))]}}
           (and at (contains? b :is) (not= (:is b) cls)) {:error :invalid-schema :detail {:is ["a node does not change class"]}}
           (and (:edit e) (nil? at)) {:error :missing :detail a}
@@ -628,6 +643,8 @@
             known? #(#{:concepts :proposals} (first (node r %)))
             bad (when (and new? (not onto?)) (bad-edge-for-profile r p {:from a :to c :type b}))]
         (cond
+          (and (contains? d :properties) (properties-problem (:properties d)))
+          {:error :invalid-schema :detail {:properties [(properties-problem (:properties d))]}}
           (or oa oc)
           (when-not (and oa oc (not= a c) (= (:concept-id oa) (:concept-id oc)) (schema/object-link-type? b))
             {:error :bad-object-link :detail {:from a :to c :type b}})
@@ -680,6 +697,15 @@
                        [:edge-set (:from l) (:type l) (:to l) {}]))))
       [[:node-set id (as-props k n)]])))
 
+(defn- back
+  "What undoes setting keys `ks` of `m` (the op's map) on `old`: each key's old
+   value — and inside :properties each property's, nil for one it added."
+  [old m ks]
+  (into {} (for [k ks]
+             (if (and (= :properties k) (map? (get m k)))
+               [k (into {} (for [pk (keys (get m k))] [pk (get-in old [:properties pk])]))]
+               [k (get old k)]))))
+
 (defn- inverse-op
   "The ops that undo one op, read off the graph just before it."
   [kg [op a b c d]]
@@ -688,11 +714,11 @@
     :node-set (let [[k n] (node-at kg a)]
                 (if (and n (not= :proposals k))
                   (when-let [ks (seq (keys (apply dissoc b (concat managed [:is :updated]))))]
-                    [[:node-set a (into {} (for [x ks] [x (get n x)]))]])
+                    [[:node-set a (back n b ks)]])
                   [[:node-remove a]]))
     :node-remove (restore-node-ops kg a)
     :edge-set (if-let [old (first (filter (same-edge? [a b c]) (:edges kg)))]
-                [[:edge-set a b c (into {} (for [k (keys (dissoc d :from :to :type :status))] [k (get old k)]))]]
+                [[:edge-set a b c (back old d (keys (dissoc d :from :to :type :status)))]]
                 [[:edge-remove a b c]])
     :edge-remove (cond
                    (contains? (:object-links kg) {:from a :to c :type b}) [[:edge-set a b c {}]]
@@ -713,6 +739,17 @@
       (if o
         (recur (apply-delta k (op-delta (map-reader k) {} o e)) more (concat (inverse-op k o) inv))
         (not-empty (vec inv))))))
+
+(defn- misfits
+  "The nodes ([id filed-key node]) whose free properties do not fit their
+   type under profile `p` — {:error :property-misfit :detail [[id type why] …]},
+   the first 50, so a big patch is fixed in one round — or nil. A proposal's
+   required fields wait for its acceptance (open decision 1)."
+  [p nodes]
+  (let [bad (for [[id at n] nodes
+                  :let [why (typing/node-problem p n (= :proposals at))] :when why]
+              [id (some-> (:kind n) name) why])]
+    (when (seq bad) {:error :property-misfit :detail (vec (take 50 bad))})))
 
 (defn- change-problem
   "The first op that may not apply, or — in an ontology graph — a vocabulary
@@ -742,8 +779,12 @@
             {:error :bad-split :detail :material-unassigned}
 
             (:ontology-graph? (heads after))
-            (when-let [why (profile/draft-problems (vocabulary (materialize after)))]
-              {:error :bad-profile :detail why})
+            (let [v (vocabulary (materialize after))]
+              (if-let [why (profile/draft-problems v)]
+                {:error :bad-profile :detail why}
+                ;; the model check (loretile.typing): types, interfaces, value types
+                (when-let [why (typing/problems v)]
+                  {:error :bad-model :detail (vec (take 20 why))})))
             ;; a migration (2026-11-20): the new copy and the retyped data,
             ;; judged together — whole, nothing left without meaning, every
             ;; edge fitting its relation
@@ -754,10 +795,20 @@
               (cond
                 (profile/problems p) {:error :bad-profile :detail (profile/problems p)}
                 (sync-breaks k p) {:error :ontology-breaks-data :detail (sync-breaks k p)}
-                :else (when-let [e (first (filter #(and (not= :grounded-in (:type %))
-                                                        (not (profile/fits? p (:type %) (kind-of (:from %)) (kind-of (:to %)))))
-                                                  (:edges k)))]
-                        {:error :relation-misfit :detail [(:from e) (:to e) (:type e)]})))))))))
+                (typing/problems p) {:error :bad-model :detail (vec (take 20 (typing/problems p)))}
+                :else (or (when-let [e (first (filter #(and (not= :grounded-in (:type %))
+                                                            (not (profile/fits? p (:type %) (kind-of (:from %)) (kind-of (:to %)))))
+                                                      (:edges k)))]
+                            {:error :relation-misfit :detail [(:from e) (:to e) (:type e)]})
+                          ;; every node against the new copy's schemas: the misfits listed
+                          (misfits p (for [at [:concepts :proposals] [id n] (get k at)] [id at n])))))
+
+            ;; a typed data graph (loretile.typing): every node the change
+            ;; touched, as it stands after it, against its type's schema
+            :else
+            (let [p (:profile (heads after))]
+              (when (and p (typing/typed? p))
+                (misfits p (for [[id [at n]] (:nodes d) :when (and n (#{:concepts :proposals} at))] [id at n]))))))))))
 
 (defn guard-with
   "nil when event may be appended, else {:error ...}, judged through reader
@@ -808,21 +859,40 @@
 (defn vocabulary
   "An ontology graph's vocabulary, READ OUT of its nodes and edges
    (wiki/Property-Graph.md): each node a type (title = its name, definition
-   = what it is, `:color`, `:icon`, `:learnable?` properties), each edge
-   type a relation whose from/to are the types its edges join and whose
-   words and flags are its edges' properties (`:label` `:inverse`
-   `:description` `:ordering?` `:acyclic?` `:symmetric?`)."
+   = what it is, `:color`, `:icon`, `:learnable?`) — unless its kind says
+   `interface` or `value-type` (typed ontologies, wiki/Typed-Ontology.md);
+   each edge type a relation whose from/to are the types and interfaces its
+   edges join and whose words and flags are its edges' properties (`:label`
+   `:inverse` `:description` `:ordering?` `:acyclic?` `:symmetric?`).
+   `implements` (type → interface) and `extends` (interface → interface)
+   edges are no relations: they build the types. Declarations are free
+   properties: `fields` on types and interfaces, `identity` on types, `base`
+   and the limits on value types."
   [kg]
-  (let [types (vec (for [c (sort-by :id (vals (:concepts kg))) :when (not= :deprecated (:status c))]
-                     (cond-> {:id (keyword (:id c)) :label (or (not-empty (:title c)) (:id c))}
-                       (seq (:definition c)) (assoc :description (:definition c))
+  (let [live (for [c (sort-by :id (vals (:concepts kg))) :when (not= :deprecated (:status c))] c)
+        kind-of #(case (:kind %) :interface :interface :value-type :value-type :type)
+        ps #(get-in % [:properties %2])
+        links (fn [t from] (set (for [e (:edges kg) :when (and (= t (:type e)) (= from (:from e)))] (keyword (:to e)))))
+        words (fn [c] (cond-> {:id (keyword (:id c)) :label (or (not-empty (:title c)) (:id c))}
+                        (seq (:definition c)) (assoc :description (:definition c))))
+        types (vec (for [c live :when (= :type (kind-of c))]
+                     (cond-> (words c)
                        (string? (:color c)) (assoc :color (:color c))
                        (string? (:icon c)) (assoc :icon (:icon c))
-                       (true? (:learnable? c)) (assoc :learnable? true))))
-        ids (set (map :id types))
+                       (true? (:learnable? c)) (assoc :learnable? true)
+                       (map? (ps c "fields")) (assoc :fields (typing/->fields (ps c "fields")))
+                       (seq (links :implements (:id c))) (assoc :implements (links :implements (:id c)))
+                       (string? (ps c "identity")) (assoc :identity (ps c "identity")))))
+        interfaces (vec (for [c live :when (= :interface (kind-of c))]
+                          (cond-> (words c)
+                            (map? (ps c "fields")) (assoc :fields (typing/->fields (ps c "fields")))
+                            (seq (links :extends (:id c))) (assoc :extends (links :extends (:id c))))))
+        value-types (vec (for [c live :when (= :value-type (kind-of c))]
+                           (assoc (words c) :decl (typing/->value-type (or (:properties c) {})))))
+        ends (into (set (map :id types)) (map :id interfaces))
         rels (vec (for [[t es] (sort-by (comp str key) (group-by :type (:edges kg)))
-                        :when (not= :grounded-in t)
-                        :let [es (filter #(and (ids (keyword (:from %))) (ids (keyword (:to %)))) es)]
+                        :when (not (#{:grounded-in :implements :extends} t))
+                        :let [es (filter #(and (ends (keyword (:from %))) (ends (keyword (:to %)))) es)]
                         :when (seq es)
                         :let [w (apply merge (map #(select-keys % [:label :inverse :description :ordering? :acyclic? :symmetric?]) es))]]
                     (cond-> {:id t :label (or (not-empty (:label w)) (name t))
@@ -832,9 +902,10 @@
                       (true? (:ordering? w)) (assoc :ordering? true)
                       (true? (:acyclic? w)) (assoc :acyclic? true)
                       (true? (:symmetric? w)) (assoc :symmetric? true))))]
-    (profile/normalize {:id "ontology" :title (or (get-in kg [:graph :title]) "")
-                        :node-types types :relations rels})))
-
+    (profile/normalize (cond-> {:id "ontology" :title (or (get-in kg [:graph :title]) "")
+                                :node-types types :relations rels}
+                         (seq interfaces) (assoc :interfaces interfaces)
+                         (seq value-types) (assoc :value-types value-types)))))
 
 (defn ontology-copy-op
   "The op that gives a data graph the ontology graph `oid` (folded: `okg`) as
@@ -846,7 +917,7 @@
   (let [p (assoc (vocabulary okg) :id oid)
         ;; its competency questions travel too, to be checked over each graph's data
         cqs (vec (for [[id q] (sort-by key (:cqs okg))] (assoc (dissoc q :inherited?) :id id)))]
-    (when (and (seq (:node-types p)) (not (profile/problems p)))
+    (when (and (seq (:node-types p)) (not (profile/problems p)) (not (typing/problems p)))
       [:graph-set {:ontology oid :ontology-version last-id :ontology-copy p :ontology-cqs cqs}])))
 
 (defn profile
@@ -857,8 +928,11 @@
   [kg]
   (if (:ontology-graph? kg)
     (-> (vocabulary kg)
-        (assoc :node-types [{:id :type :label "type"}])
-        (update :relations (fn [rs] (mapv #(dissoc % :ordering? :acyclic?) rs))))
+        (dissoc :interfaces :value-types)
+        (assoc :node-types [{:id :type :label "type"} {:id :interface :label "interface"} {:id :value-type :label "value type"}])
+        (update :relations (fn [rs] (into (mapv #(dissoc % :ordering? :acyclic?) rs)
+                                          [{:id :implements :label "implements" :inverse "is implemented by" :from #{:type} :to #{:interface}}
+                                           {:id :extends :label "extends" :inverse "is extended by" :from #{:interface} :to #{:interface}}]))))
     (or (:profile kg) profile/learning)))
 
 (defn defined
@@ -880,8 +954,10 @@
    graph; nil when it has no pattern (a question only a person can judge)."
   [kg {:keys [pattern]}]
   (when-let [{:keys [relation from-type inverse?]} pattern]
-    (let [ids (sort (for [[id c] (:concepts kg)
-                          :when (or (nil? from-type) (= from-type (:kind c)))]
+    (let [p (profile kg)
+          ;; a type, or an interface: every type implementing it (typed ontologies)
+          ids (sort (for [[id c] (:concepts kg)
+                          :when (or (nil? from-type) (= from-type (:kind c)) (contains? (profile/kinds-of p (:kind c)) from-type))]
                       id))
           end (if inverse? :to :from)
           has? (fn [id] (some #(and (= relation (:type %)) (= id (end %))) (:edges kg)))

@@ -568,8 +568,8 @@
             (when-let [n (get relations type)]
               (cond-> [[:edge-remove from type to]]
                 (not= :remove n)
-                (conj [:edge-set from n to (into (select-keys edge [:justification :inferred?])
-                                                 (fold/edge-props edge))]))))
+                (conj [:edge-set from n to (cond-> (select-keys edge [:justification :inferred?])
+                                             (seq (:properties edge)) (assoc :properties (:properties edge)))]))))
           (:edges k)))
 
 (defn migrate!

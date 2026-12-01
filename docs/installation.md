@@ -13,6 +13,7 @@ login: run it behind your auth proxy.
 - [Demo graphs](#demo-graphs)
 - [Changesets](#changesets)
 - [Writing from other systems](#writing-from-other-systems)
+- [Typed ontologies](#typed-ontologies)
 - [MCP for agents](#mcp-for-agents)
 - [Importing a log of events](#importing-a-log-of-events)
 - [All settings](#all-settings)
@@ -212,12 +213,15 @@ from a queue is a whole request.
   is refused (`409 id-reused`).
 - **A node's own fields** sit beside its `id`: `type` (see the graph's
   ontology), `title`, `definition`, `status`, `tags`, `evidence`, `source-id`,
-  `color`, `icon`, `learnable`. **Free properties** go in `"properties"` —
-  any name but those (a node's own field there is refused, and so is any
-  other field beside the id). An edge's own fields: `from`, `relation`, `to`,
-  `status`, `label`, `inverse`, `description`, `ordering`, `acyclic`,
-  `symmetric`; its free properties likewise in `"properties"`. Property values
-  are stored and returned as sent; search does not index them.
+  `color`, `icon`, `learnable`. **Free properties** go in `"properties"`, with
+  any name — `version`, `status`, `Display Name` and `a/b` included: they are
+  kept in a map of their own, apart from the node's own fields, so a property
+  never touches them (any other field beside the id is refused). An edge's own
+  fields: `from`, `relation`, `to`, `status`, `label`, `inverse`,
+  `description`, `ordering`, `acyclic`, `symmetric`; its free properties
+  likewise in `"properties"`. Property values are JSON — text, numbers,
+  true/false, lists, objects — stored and returned as sent; search indexes the
+  ones a graph names (search fields, below).
 - **`mode`:**
   - `merge` (default): the fields and properties you send replace those;
     `null` removes one; everything else stays.
@@ -272,6 +276,34 @@ is, and decides by the answer:
 Patches to the same graph are applied in the order they arrive; if your
 queue can reorder messages and the order matters, use `base` or one
 partition per graph.
+
+## Typed ontologies
+
+An ontology graph can declare what a node of each type holds, and Loretile
+checks every write to the graphs that use it.
+
+- **Value types** — a node of type `value-type`, e.g. `sha256`:
+  `"properties": {"base": "text", "pattern": "^[a-f0-9]{64}$"}`. Bases: `text`,
+  `integer`, `number`, `boolean`, `date-time`, `list`, `map`.
+- **Interfaces** — a node of type `interface` with
+  `"properties": {"fields": {"digest": {"value": "sha256"}}}`; an interface may
+  extend others (an `extends` edge).
+- **Types** — an ordinary node with `"fields"` of its own and `"identity"`;
+  it implements interfaces with `implements` edges.
+- **A field:** `value` (a base or a value type), `required`, `nullable`,
+  `enum`, `pattern`, `min`, `max`, `items`, `values`, `fields`, `distinct`,
+  `description`. A field name means one thing in the whole ontology: it is
+  introduced once; every other declaration of it narrows it.
+
+A model that does not calculate is refused where it is written (`bad-model`,
+naming the type, the field and the rule). A data graph bound to the ontology
+checks each node's `properties` against its type — a closed record: a
+missing required field, an unknown field or a value outside its type is
+refused (`422 property-misfit`, every misfit named). A relation whose end is
+an interface accepts every type implementing it. `"set": {"ontology":
+"latest"}` moves a data graph to the ontology's current version, refused —
+naming the nodes — when they no longer fit. MCP's `describe-ontology` lists
+what each type must hold.
 
 ## MCP for agents
 

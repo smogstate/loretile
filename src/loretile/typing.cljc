@@ -1,0 +1,376 @@
+(ns loretile.typing
+  "TYPED ONTOLOGIES (wiki/Typed-Ontology.md, 2026-12-01): an ontology declares
+   the fields of its types — on the type, or once in an INTERFACE several
+   types implement, over reusable VALUE TYPES. This namespace calculates a
+   type's fields from its own and its interfaces', judges the model (the
+   «model check»), compiles a type's schema to Malli and checks a node's free
+   properties against it — the same in the browser and on the JVM.
+
+   Declarations are DATA Loretile compiles itself (never a Malli form from a
+   request or a log): a field is {:value base-or-value-type, :required,
+   :nullable, :enum, :pattern, :min, :max, :items, :values, :fields,
+   :distinct, :description}. Bases: text integer number boolean date-time
+   list map. A field name means one thing in the whole ontology: the
+   declaration that introduces it owns it; every other declaration of it sits
+   in a type or interface that inherits it, and only NARROWS it (required,
+   not nullable, a smaller enum, a higher min, a lower max, one more pattern,
+   distinct, a value type derived from it). Nothing is overridden.
+
+   The profile (a data graph's copy) carries :value-types [{:id :decl}],
+   :interfaces [{:id :fields :extends}] and on each node type :fields,
+   :implements, :identity."
+  (:require [clojure.set :as set]
+            [clojure.string :as str]
+            [malli.core :as m]
+            [malli.error :as me]))
+
+(def bases #{"text" "integer" "number" "boolean" "date-time" "list" "map"})
+
+(def ^:private decl-keys #{:value :required :nullable :enum :pattern :min :max :items :values :fields :distinct :description})
+
+;; --- declarations as an ontology graph's nodes hold them (JSON, string keys) -----
+
+(defn ->decl
+  "A field declaration from an ontology node's properties (JSON: string keys)
+   → keyword keys; `items` / `values` given as a name become {:value name};
+   nested `fields` likewise. Unknown keys are kept aside for the model check."
+  [m]
+  (when (map? m)
+    (into {} (for [[k v] m :let [kk (keyword k)]]
+               [kk (case kk
+                     :fields (when (map? v) (into {} (for [[n d] v] [n (->decl d)])))
+                     (:items :values) (if (map? v) (->decl v) {:value v})
+                     v)]))))
+
+(defn ->fields "A node's «fields» property → {name decl}." [m]
+  (when (map? m) (into {} (for [[n d] m] [n (->decl d)]))))
+
+(defn ->value-type
+  "A value type node's properties ({\"base\": …, limits}) → its declaration
+   (:value = its base, a base name or another value type's id)."
+  [props]
+  (-> (->decl props) (dissoc :base) (assoc :value (get props "base"))))
+
+;; --- the context: a profile's value types, interfaces and types ------------------
+
+(defn- ctx [p]
+  {:vts (into {} (for [v (:value-types p)] [(name (:id v)) (:decl v)]))
+   :ifaces (into {} (for [i (:interfaces p)] [(:id i) i]))
+   :types (into {} (for [t (:node-types p)] [(:id t) t]))})
+
+(defn typed?
+  "Does profile `p` declare anything a node is checked against?"
+  [p]
+  (boolean (or (seq (:interfaces p)) (seq (:value-types p))
+               (some #(or (seq (:fields %)) (seq (:implements %))) (:node-types p)))))
+
+(defn- interfaces-of
+  "Every interface a holder reaches (a type's `implements`, an interface's
+   `extends`, at any depth), or {:cycle iface}."
+  [{:keys [ifaces]} start-ids]
+  (loop [todo (vec start-ids) seen #{} path-guard 0]
+    (cond
+      (> path-guard 10000) {:cycle (first todo)}
+      (empty? todo) seen
+      :else (let [i (peek todo) todo (pop todo)]
+              (if (seen i)
+                (recur todo seen (inc path-guard))
+                (recur (into todo (:extends (get ifaces i))) (conj seen i) (inc path-guard)))))))
+
+(defn- extends-cycle
+  "An interface on a cycle of `extends`, or nil."
+  [{:keys [ifaces]}]
+  (letfn [(walk [i path]
+            (cond (some #{i} path) i
+                  :else (some #(walk % (conj path i)) (:extends (get ifaces i)))))]
+    (some #(walk % []) (keys ifaces))))
+
+;; --- a value: its value type chain down to a base ------------------------------------
+
+(defn- chain
+  "[value-type-ids… base] from `v` (a base or a value type id), or {:error …}."
+  [{:keys [vts]} v]
+  (loop [v v out []]
+    (cond
+      (bases v) (conj out v)
+      (some #{v} out) {:error :value-type-cycle :detail v}
+      (contains? vts v) (recur (:value (get vts v)) (conj out v))
+      :else {:error :unknown-value :detail v})))
+
+(defn- narrow
+  "Two declarations of one field applied together: required if either is,
+   nullable only if every one that says so allows it, the enum's
+   intersection, the higher min, the lower max, every pattern, distinct if
+   either; nested items, values and fields alike. A key neither states
+   stays unstated. Bases must agree (the model check says why when not)."
+  [a b]
+  (let [both (fn [k f] (let [x (get a k) y (get b k)] (cond (nil? x) y (nil? y) x :else (f x y))))
+        has? (fn [k] (or (contains? a k) (contains? b k)))]
+    (cond-> (merge a b)
+      (has? :required) (assoc :required (boolean (or (:required a) (:required b))))
+      (has? :nullable) (assoc :nullable (boolean (if (and (contains? a :nullable) (contains? b :nullable))
+                                                    (and (:nullable a) (:nullable b))
+                                                    (if (contains? a :nullable) (:nullable a) (:nullable b)))))
+      (has? :enum) (assoc :enum (both :enum (fn [x y] (vec (filter (set y) x)))))
+      (has? :min) (assoc :min (both :min max))
+      (has? :max) (assoc :max (both :max min))
+      (has? :patterns) (assoc :patterns (vec (distinct (concat (:patterns a) (:patterns b)))))
+      (or (:distinct a) (:distinct b)) (assoc :distinct true)
+      (has? :items) (assoc :items (both :items narrow))
+      (has? :values) (assoc :values (both :values narrow))
+      (has? :fields) (assoc :fields (merge-with narrow (:fields a) (:fields b))))))
+
+(defn- expand
+  "A declaration with its value resolved: :base, :chain (the value types it
+   is, most specific first), the value types' limits applied under its own,
+   one :patterns list; nested items, values and fields expanded too —
+   whether or not it names a value (a narrowing may omit it). An unknown or
+   cyclic value: {:error …} in its place."
+  [c d]
+  (let [own (cond-> (dissoc d :value :pattern) (:pattern d) (assoc :patterns [(:pattern d)]))
+        own (cond-> own
+              (:items own) (update :items #(expand c %))
+              (:values own) (update :values #(expand c %))
+              (:fields own) (update :fields (fn [fs] (into {} (for [[n x] fs] [n (expand c x)])))))]
+    (if-not (:value d)
+      own
+      (let [ch (chain c (:value d))]
+        (if (:error ch)
+          ch
+          (let [from-vts (reduce (fn [acc id] (narrow acc (expand c (dissoc (get (:vts c) id) :value)))) {} (reverse (butlast ch)))]
+            (assoc (narrow from-vts own) :base (last ch) :chain (vec (butlast ch)))))))))
+
+(defn- first-error [d]
+  (or (when (:error d) d)
+      (some first-error (keep d [:items :values]))
+      (some first-error (vals (:fields d)))))
+
+;; --- the calculation: a holder's fields with their origin ------------------------------
+
+(defn- holder [c id] (or (get (:types c) id) (get (:ifaces c) id)))
+
+(defn- loosening
+  "Why declaration `d` (as its holder wrote it, expanded) would loosen or
+   retype `inherited` (expanded), or nil."
+  [d inherited]
+  (cond
+    (and (:base d) (:base inherited) (not= (:base d) (:base inherited))) :retypes
+    (and (:base d) (seq (:chain inherited)) (not (some #{(first (:chain inherited))} (:chain d)))) :retypes
+    (and (false? (:required d)) (:required inherited)) :loosens-required
+    (and (true? (:nullable d)) (false? (:nullable inherited))) :loosens-nullable
+    (and (:enum d) (:enum inherited) (not (set/subset? (set (:enum d)) (set (:enum inherited))))) :widens-enum
+    (and (:min d) (:min inherited) (< (:min d) (:min inherited))) :lowers-min
+    (and (:max d) (:max inherited) (> (:max d) (:max inherited))) :raises-max))
+
+(defn- contradiction
+  "Why an effective declaration accepts no value, or nil."
+  [d]
+  (cond
+    (and (:enum d) (empty? (:enum d))) :empty-enum
+    (and (:min d) (:max d) (> (:min d) (:max d))) :min-above-max
+    (and (:enum d) (:base d) (#{"text" "integer" "number" "boolean"} (:base d))
+         (not-every? (fn [v] (case (:base d)
+                               "text" (and (string? v) (every? #(re-find (re-pattern %) v) (:patterns d))
+                                           (or (nil? (:min d)) (>= (count v) (:min d))) (or (nil? (:max d)) (<= (count v) (:max d))))
+                               ("integer" "number") (and (number? v) (or (nil? (:min d)) (>= v (:min d))) (or (nil? (:max d)) (<= v (:max d))))
+                               "boolean" (boolean? v)))
+                     (:enum d)))
+    :enum-breaks-a-limit))
+
+(declare fields-of)
+
+(defn- inherited-fields
+  "The fields a holder inherits: its interfaces' (each counted once, a field
+   reached on two paths narrowed by both)."
+  [c ids memo]
+  (let [join (fn [x y] {:decl (narrow (:decl x) (:decl y))
+                        :origin (vec (distinct (concat (:origin x) (:origin y))))})]
+    (reduce (fn [acc i] (merge-with join acc (fields-of c i memo))) {} ids)))
+
+(defn fields-of
+  "Holder `id`'s (a type's or an interface's) effective fields: {name {:decl
+   expanded :origin [holders]}} — its interfaces' fields narrowed by its own
+   declarations. Assumes a sound model (`problems` first)."
+  ([c id] (fields-of c id (atom {})))
+  ([c id memo]
+   (or (get @memo id)
+       (let [h (holder c id)
+             up (inherited-fields c (concat (:implements h) (:extends h)) memo)
+             mine (into {} (for [[n d] (:fields h)]
+                             (let [e (expand c d)]
+                               [n (if-let [i (get up n)]
+                                    {:decl (narrow (:decl i) e) :origin (conj (:origin i) id)}
+                                    {:decl (merge {:required false :nullable false} e) :origin [id]})])))
+             r (merge up mine)]
+         (swap! memo assoc id r)
+         r))))
+
+;; --- the model check -----------------------------------------------------------------
+
+(def ^:private pattern-max 200)
+
+(defn pattern-problem
+  "Why `p` is outside the pattern subset — characters, classes, escapes
+   (\\d \\w \\s and escaped punctuation), anchors, quantifiers, alternation;
+   no groups, backreferences or lookaround (they backtrack, and differ
+   between the JVM and JavaScript) — or nil."
+  [p]
+  (cond
+    (not (string? p)) "a pattern is text"
+    (> (count p) pattern-max) (str "a pattern is at most " pattern-max " characters")
+    (re-find #"[()]" p) "a pattern has no groups: ( and ) are not allowed"
+    (re-find #"\\[1-9bBpPkQE]" p) "a pattern uses no backreferences, \\b, \\p or quoting"
+    :else (try (re-pattern p) nil (catch #?(:clj Exception :cljs :default) _ "a pattern that does not compile"))))
+
+(defn- decl-problems
+  "Problems in one declaration as written: unknown keys, a pattern outside
+   the subset, a value or base unknown or cyclic."
+  [c d where]
+  (concat
+   (for [k (keys d) :when (not (decl-keys k))] {:error :unknown-declaration-key :detail [where (name k)]})
+   (when-let [why (and (:pattern d) (pattern-problem (:pattern d)))] [{:error :bad-pattern :detail [where why]}])
+   (when (:value d) (let [ch (chain c (:value d))] (when (:error ch) [(assoc ch :detail [where (:detail ch)])])))
+   (mapcat (fn [k] (when-let [x (get d k)] (decl-problems c x (str where "." (name k))))) [:items :values])
+   (mapcat (fn [[n x]] (decl-problems c x (str where "." n))) (:fields d))))
+
+(defn problems
+  "The model check: every problem of profile `p`'s declarations, each
+   {:error kind :detail [holder field …]}, or nil when it calculates."
+  [p]
+  (let [c (ctx p)
+        types (:types c) ifaces (:ifaces c)
+        all-ids (set (concat (keys types) (keys ifaces)))
+        shape (concat
+               (for [[t h] types i (:implements h) :when (not (contains? ifaces i))]
+                 {:error :implements-no-interface :detail [t i]})
+               (for [[i h] ifaces x (:extends h) :when (not (contains? ifaces x))]
+                 {:error :extends-no-interface :detail [i x]})
+               (when-let [i (extends-cycle c)] [{:error :extends-cycle :detail [i]}])
+               (for [[id vd] (:vts c) :let [ch (chain c (:value vd))] :when (:error ch)]
+                 (assoc ch :detail [id (:detail ch)]))
+               (for [[id vd] (:vts c) pr (decl-problems c (dissoc vd :value) id)] pr)
+               (for [hid all-ids [n d] (:fields (holder c hid)) pr (decl-problems c d (str (name hid) "." n))] pr))]
+    (if (seq shape)
+      (vec shape)
+      (let [memo (atom {})
+            ;; who introduces each name, and is every other declaration a narrowing?
+            inherited (fn [hid] (inherited-fields c (concat (:implements (holder c hid)) (:extends (holder c hid))) memo))
+            intros (for [hid all-ids [n d] (:fields (holder c hid)) :when (not (contains? (inherited hid) n))] [n hid d])
+            by-name (group-by first intros)
+            model (concat
+                   (for [[n xs] by-name :when (< 1 (count xs))]
+                     {:error :two-owners :detail [n (vec (sort (map (comp name second) xs)))]})
+                   (for [[n hid d] intros :when (not (:value d))]
+                     {:error :narrows-nothing :detail [(name hid) n]})
+                   (for [hid all-ids [n d] (:fields (holder c hid))
+                         :let [up (get (inherited hid) n)] :when up
+                         :let [why (loosening (expand c d) (:decl up))] :when why]
+                     {:error why :detail [(name hid) n]}))]
+        (if (seq model)
+          (vec model)
+          (let [eff (concat
+                     (for [hid all-ids [n {:keys [decl]}] (fields-of c hid memo)
+                           :let [why (or (some-> (first-error decl) :error) (contradiction decl))] :when why]
+                       {:error why :detail [(name hid) n]})
+                     (for [[t h] types :let [idf (:identity h)] :when idf
+                           :let [f (get (fields-of c t memo) idf)]
+                           :when (not (and f (:required (:decl f)) (not (:nullable (:decl f)))))]
+                       {:error :bad-identity :detail [(name t) idf]}))]
+            (when (seq eff) (vec eff))))))))
+
+;; --- compiling a type's schema --------------------------------------------------------
+
+(def ^:private iso-date-time
+  #"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$")
+
+(defn- ->malli
+  "One expanded declaration → a Malli form, built by Loretile (no form from data)."
+  [d]
+  (let [lim (fn [base] (cond-> base (:min d) (conj [:>= (:min d)]) (:max d) (conj [:<= (:max d)])))
+        s (case (:base d)
+            "text" (into [:and [:string (cond-> {} (:min d) (assoc :min (:min d)) (:max d) (assoc :max (:max d)))]]
+                         (map (fn [p] [:re (re-pattern p)]) (:patterns d)))
+            "integer" (lim [:and :int])
+            "number" (lim [:and number?])
+            "boolean" :boolean
+            "date-time" [:and :string [:re iso-date-time]]
+            "list" (cond-> [:and [:vector (cond-> {} (:min d) (assoc :min (:min d)) (:max d) (assoc :max (:max d)))
+                                  (if (:items d) (->malli (:items d)) :any)]]
+                     (:distinct d) (conj [:fn {:error/message "should not repeat a value"} #(or (empty? %) (apply distinct? %))]))
+            "map" (cond
+                    (:fields d) (into [:map {:closed true}]
+                                      (for [[n f] (sort-by key (:fields d))]
+                                        [n {:optional (not (:required f))} (->malli f)]))
+                    (:values d) [:map-of :string (->malli (:values d))]
+                    :else [:map-of :string :any])
+            :any)
+        s (if (:enum d) [:and s (into [:enum] (:enum d))] s)]
+    (if (:nullable d) [:maybe s] s)))
+
+(defn- type-schema [p type-id lenient?]
+  (let [c (ctx p)
+        fs (fields-of c type-id)]
+    (m/schema (into [:map {:closed true}]
+                    (for [[n {:keys [decl]}] (sort-by key fs)]
+                      [n {:optional (or lenient? (not (:required decl)))} (->malli decl)])))))
+
+(defonce ^:private compiled (atom {}))
+
+(defn- validator
+  "Type `type-id`'s compiled schema under profile `p` (lenient: no field
+   required — a proposal's), cached per profile and type."
+  [p type-id lenient?]
+  (let [k [(hash p) type-id lenient?]]
+    (or (get @compiled k)
+        (let [s (type-schema p type-id lenient?)]
+          (swap! compiled #(assoc (if (> (count %) 512) {} %) k s))
+          s))))
+
+(defn- normal
+  "JSON numbers as one: 7.0 is 7 (a Double on the JVM, which :int refuses)."
+  [v]
+  (cond (map? v) (into {} (for [[k x] v] [k (normal x)]))
+        (sequential? v) (mapv normal v)
+        (and (number? v) (not (integer? v)) #?(:clj (Double/isFinite (double v)) :cljs (js/isFinite v))
+             (== v (Math/floor v)) (< (Math/abs (double v)) 9.0E15))
+        (long v)
+        :else v))
+
+(defn checked?
+  "Is a node of `kind` checked under profile `p`: its type declares fields or
+   implements an interface (a type that declares nothing stays open)?"
+  [p kind]
+  (when-let [t (first (filter #(= kind (:id %)) (:node-types p)))]
+    (boolean (or (seq (:fields t)) (seq (:implements t))))))
+
+(defn node-problem
+  "Why node `n`'s free properties do not fit its type under profile `p` — a
+   humanized map {name [why]} — or nil. `lenient?`: a proposal, whose
+   required fields wait for its acceptance."
+  [p n lenient?]
+  (let [kind (:kind n)]
+    (when (checked? p kind)
+      (let [s (validator p kind lenient?)
+            v (normal (or (:properties n) {}))]
+        (when-not (m/validate s v)
+          (me/humanize (m/explain s v)))))))
+
+;; --- what a reader sees -------------------------------------------------------------
+
+(defn describe
+  "Type `type-id`'s fields for a reader (MCP, forms): [{:name :value
+   :required :nullable :enum :min :max :patterns :origin}] sorted by name,
+   and the interfaces it implements (at any depth)."
+  [p type-id]
+  (let [c (ctx p)
+        ifs (interfaces-of c (:implements (get (:types c) type-id)))]
+    {:interfaces (if (:cycle ifs) [] (vec (sort (map name ifs))))
+     :fields (vec (for [[n {:keys [decl origin]}] (sort-by key (fields-of c type-id))]
+                    (cond-> {:name n :value (or (first (:chain decl)) (:base decl))
+                             :required (boolean (:required decl)) :nullable (boolean (:nullable decl))
+                             :origin (mapv name origin)}
+                      (:enum decl) (assoc :enum (:enum decl))
+                      (:min decl) (assoc :min (:min decl))
+                      (:max decl) (assoc :max (:max decl))
+                      (seq (:patterns decl)) (assoc :patterns (:patterns decl))
+                      (:description decl) (assoc :description (:description decl)))))}))

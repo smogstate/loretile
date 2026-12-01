@@ -17,7 +17,7 @@ Two kinds of knowledge, kept apart on purpose:
   CURATED — written here from CLAUDE.md (rules) and the wiki (features in
     wiki/Code.md, decisions in their pages), :authored:
     features, rules, decisions, and the edges between them and the
-    mechanical layer (implements, verifies, constrains, decided-in).
+    mechanical layer (realizes, verifies, constrains, decided-in).
 Competency questions make the curated layer's holes visible: run
 check-cqs (MCP) or open the Ontology page.
 """
@@ -106,7 +106,7 @@ PROFILE = {
         {K('id'): K('depends-on'), K('label'): 'depends on', K('inverse'): 'used by',
          K('from'): {K('module')}, K('to'): {K('module')}, K('ordering?'): True,
          K('description'): 'A → B: module A requires module B (its ns :require). B is built first.'},
-        {K('id'): K('implements'), K('label'): 'implements', K('inverse'): 'implemented in',
+        {K('id'): K('realizes'), K('label'): 'realizes', K('inverse'): 'realized in',
          K('from'): {K('module')}, K('to'): {K('feature')},
          K('description'): 'module → feature: the module holds the code of the feature.'},
         {K('id'): K('emits'), K('label'): 'emits', K('inverse'): 'emitted by',
@@ -134,7 +134,7 @@ ev('profile-set', profile=PROFILE)
 ev('graph-owner-set', owner={K('team'): 'Loretile', K('contact'): 'github.com/smogstate/loretile'})
 
 CQS = [
-    ('cq-impl', 'Which module implements this feature?', {K('relation'): K('implements'), K('from-type'): K('feature'), K('inverse?'): True}),
+    ('cq-impl', 'Which module implements this feature?', {K('relation'): K('realizes'), K('from-type'): K('feature'), K('inverse?'): True}),
     ('cq-gate', 'Which gate verifies this feature?', {K('relation'): K('verifies'), K('from-type'): K('feature'), K('inverse?'): True}),
     ('cq-emit', 'Which module makes this kind of write?', {K('relation'): K('emits'), K('from-type'): K('event'), K('inverse?'): True}),
     ('cq-store', 'Which module keeps this store?', {K('relation'): K('stores-in'), K('from-type'): K('store'), K('inverse?'): True}),
@@ -413,7 +413,7 @@ for fid, title, d, mods, gs, dec, within in F:
     node(fid, title, d, 'feature', CODE_MD)
 for fid, title, d, mods, gs, dec, within in F:
     for m in mods:
-        edge('m-' + m, fid, 'implements')
+        edge('m-' + m, fid, 'realizes')
     for g in gs:
         gid = g if g.startswith('g-') else gates.get(g)
         if gid:

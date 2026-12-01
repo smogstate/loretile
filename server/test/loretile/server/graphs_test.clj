@@ -41,7 +41,7 @@
         text-of (fn [id] (ffirst (proj/rows @graphs/db "SELECT text FROM nodes WHERE graph=? AND id=? AND to_seq IS NULL" g id)))
         found (fn [q] (set (map first (graphs/search g q 20 "verbatim"))))]
     (is (= 1 (:seq (graphs/append! g [(ev "e1" [:graph-set {:title "Поля" :search-fields ["owner"] :embed-fields ["about"]}]
-                                         [:node-set "svc" {:title "Платежи" :owner "команда-альфа" :about "принимает оплату картой"}])]
+                                         [:node-set "svc" {:title "Платежи" :properties {"owner" "команда-альфа" "about" "принимает оплату картой"}}])]
                                    0))))
     (is (contains? (found "команда") "svc") "a search field is found by its words")
     (is (contains? (found "картой") "svc") "an embed field is words too")
@@ -54,7 +54,7 @@
     (testing "a title outranks a search field outranks the rest"
       (graphs/append! g [(ev "e3" [:graph-set {:search-fields ["owner"]}]
                              [:node-set "a" {:title "Сверка"}]
-                             [:node-set "b" {:title "Другое" :owner "сверка"}]
+                             [:node-set "b" {:title "Другое" :properties {"owner" "сверка"}}]
                              [:node-set "c" {:title "Третье" :definition "здесь сверка в описании"}])] 2)
       (is (= ["a" "b" "c"] (vec (filter #{"a" "b" "c"} (map first (graphs/search g "сверка" 20 "verbatim")))))))
     (is (= :invalid-schema (:error (:error (graphs/append! g [(ev "e4" [:graph-set {:search-fields "owner"}])] 3))))

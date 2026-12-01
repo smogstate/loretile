@@ -78,6 +78,12 @@ const client = (base, token = 'secret') => {
                            edges: [{ from: 'role', relation: 'performs', to: 'process', label: 'выполняет' }] });
     const bound = await call('create-graph', { graph: 'urn:test:shop-data', title: 'Данные магазина', ontology: O });
     check(!bound.error, 'create-graph bound to it: ' + bound.text);
+    // a typed ontology: describe-ontology names what a node of each type must hold
+    await call('change', { graph: O, nodes: [{ id: 'Named', type: 'interface', title: 'Named', properties: { fields: { name: { value: 'text', required: true } } } }],
+                           edges: [{ from: 'role', relation: 'implements', to: 'Named' }] });
+    const desc = (await call('describe-ontology', { graph: O })).text;
+    check(/interfaces/.test(desc) && /- role \(implements Named\)/.test(desc) && /name: text, required — from Named/.test(desc),
+      'describe-ontology lists interfaces and each type\'s calculated fields: ' + desc.split('\n').filter((l) => /role|name:/.test(l)).join(' / '));
     check(/:ontology "urn:test:shop"/.test(await app.events('urn:test:shop-data')) && /process/.test((await call('describe-ontology', { graph: 'urn:test:shop-data' })).text),
       'the bound graph carries the ontology\'s copy and speaks its types');
   } catch (e) {
