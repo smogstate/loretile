@@ -43,6 +43,7 @@
   (edges-of [r id] "every edge touching node id")
   (links-of [r id] "every object link touching object id")
   (edges-of-type [r type] "every edge of one relation")
+  (all-edges [r] "every current accepted edge, its data whole (a migration judges each)")
   (successors [r type id] "the `to` ends of node id's edges of one relation — the cycle check walks these")
   (written-from [r source] "{:objects [[id o]] :concepts [[id c]]}: grounded in / drafted from a source")
   (all-of [r k] "[[id node]] filed under k (:cqs, :courses …)")
@@ -242,6 +243,7 @@
   (edges-of [_ id] (filter #(touching? id %) (:edges kg)))
   (links-of [_ id] (filter #(touching? id %) (:object-links kg)))
   (edges-of-type [_ type] (filter #(= type (:type %)) (:edges kg)))
+  (all-edges [_] (:edges kg))
   (successors [_ type id] (keep #(when (and (= type (:type %)) (= id (:from %))) (:to %)) (edges-at kg id)))
   (written-from [_ s] {:objects (filter #(= s (:grounded-in (val %))) (:objects kg))
                        :concepts (filter #(= s (:source-id (val %))) (:concepts kg))})
@@ -281,6 +283,7 @@
                      (concat (remove #(contains? dl %) (links-of base id))
                              (for [[l v] dl :when (and v (touching? id l))] l))))
   (edges-of-type [_ type] (over-edges d (edges-of-type base type) #(= type (:type %))))
+  (all-edges [_] (over-edges d (all-edges base) (constantly true)))
   (successors [_ type id] (let [de (:edges d)]
                             (concat (remove #(contains? de [id % type]) (successors base type id))
                                     (for [t (get-in d [::out [id type]]) :when (get de [id t type])] t))))
@@ -820,8 +823,11 @@
             ;; judged together — whole, nothing left without meaning, every
             ;; edge fitting its relation
             migration?
-            (let [k (materialize after)
-                  p (:profile k)
+            ;; read through the reader — the topics, proposals and edges only: a big
+            ;; graph is never built in memory with its material (Big-Graphs slice 6)
+            (let [p (:profile (heads after))
+                  k {:concepts (into {} (all-of after :concepts)) :proposals (into {} (all-of after :proposals))
+                     :edges (vec (all-edges after))}
                   kind-of #(get-in k [:concepts % :kind])]
               (cond
                 (profile/problems p) {:error :bad-profile :detail (profile/problems p)}
@@ -834,7 +840,7 @@
                           ;; every node against the new copy's schemas: the misfits listed
                           (misfits p (for [at [:concepts :proposals] [id n] (get k at)] [id at n]))
                           ;; every edge against its relation's fields and maxima
-                          (when (typing/typed? p) (typed-edges-problem (map-reader k) p (remove #(= :grounded-in (:type %)) (:edges k)))))))
+                          (when (typing/typed? p) (typed-edges-problem after p (remove #(= :grounded-in (:type %)) (:edges k)))))))
 
             ;; a typed data graph (loretile.typing): every node the change
             ;; touched, as it stands after it, against its type's schema

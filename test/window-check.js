@@ -78,6 +78,23 @@ const N = 3000;
     const cq = await mcp('check-cqs', {});
     check(/cq-req[^\n]*answered 2999\/3000/.test(cq), 'MCP check-cqs counts over the whole graph: ' + (cq.match(/cq-req[^\n]*/) || [''])[0].slice(0, 80));
     check(/cq-none[^\n]*answered 0\/0/.test(cq), 'a question about a type no topic has asks none (as the fold counts it), not every topic');
+    // the ontology page of a big graph on an ontology of its own counts over the
+    // whole graph (the server's report), not over the window
+    const patch = (b) => fetch(app.base + 'api/patch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((x) => x.json());
+    const O = 'urn:test:chain-ont', D = 'urn:test:chain';
+    await patch({ graph: O, id: 'co', create: { title: 'Chain', ontology: 'ontology' }, nodes: [{ id: 'Item', title: 'Item' }],
+      edges: [{ from: 'Item', relation: 'next', to: 'Item', label: 'next' }] });
+    const items = Array.from({ length: 2100 }, (_, i) => ({ id: 'i' + i, type: 'Item', title: 'Item ' + i }));
+    const links = Array.from({ length: 2099 }, (_, i) => ({ from: 'i' + i, relation: 'next', to: 'i' + (i + 1) }));
+    const made = await patch({ graph: D, id: 'cd', create: { title: 'Цепочка', ontology: O }, nodes: items, edges: links });
+    await app.append(D, `[{:ev/id "cqn" :ev/ns "${D}" :ev/actor "t" :ev/ts 9 :ev/type :change :ops [[:node-set "cq-next" {:is :cq :question "Что идёт дальше?" :pattern {:relation :next}}]]}]`, 1);
+    check(made.stored, 'a graph of 2 100 items on an ontology of its own');
+    await page.evaluate((d, o) => { localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Цепочка" :ontology "${o}" :server? true}]`); localStorage.setItem('loretile-graph', `"${d}"`); }, D, O);
+    await page.goto(app.base + '#/ontology', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+    await page.waitForFunction(() => /2099/.test(document.body.innerText), { timeout: 20000 }).catch(() => {});
+    const ont = await page.evaluate(() => document.body.innerText);
+    check(await page.evaluate(() => loretile.store.windowed_QMARK_()), 'it is held as a window');
+    check(/2099/.test(ont) && /2100/.test(ont), 'its ontology page counts the competency question over the whole graph: ' + ((ont.match(/[^\n]*2099[^\n]*/) || [''])[0]).slice(0, 80));
   } finally {
     await browser.close();
     await app.stop();

@@ -2,6 +2,7 @@
   "Graphs kept by the server (loretile.server.graphs), through its API."
   (:require [clojure.test :refer [deftest is testing]]
             [loretile.fold]
+            [loretile.graph-store]
             [loretile.server.config :as config]
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
@@ -90,3 +91,52 @@
       (is (= (comparable whole) (comparable k)) "after two writes, the kept graph is the fold")
       (is (= #{"a" "c"} (set (keys (:concepts k)))))
       (is (= [["c" :requires "a"]] (map (juxt :from :type :to) (:edges k)))))))
+
+(defn- wait-until
+  "Polls `f` until it is truthy, at most 30 s → its last value."
+  [f]
+  (loop [i 0] (or (f) (when (< i 600) (Thread/sleep 50) (recur (inc i))))))
+
+(defn- mark-stale!
+  "Graph `gid`'s rows as another fold left them: one node's row gone (so a
+   rebuild is seen), the head's fold another."
+  [db gid id]
+  (proj/exec! db "DELETE FROM nodes_fts WHERE rowid IN (SELECT rowid FROM nodes WHERE graph=? AND id=?)" gid id)
+  (proj/exec! db "DELETE FROM nodes WHERE graph=? AND id=?" gid id)
+  (proj/exec! db "UPDATE heads SET fold='an-old-fold' WHERE graph=?" gid))
+
+(deftest rows-of-another-fold-answer-while-they-are-rebuilt-aside
+  ;; wiki/Big-Graphs.md slice 6: a release that changes the fold no longer
+  ;; makes the first request wait for the rebuild — the old rows answer, the new
+  ;; ones are built aside, writes meanwhile are carried over, then swapped in
+  (let [gid "urn:test:refold"
+        db @graphs/db
+        comparable #(into {} (remove (fn [[k v]] (or (nil? v) (#{:loretile.fold/eidx :loretile.fold/nbr} k)))) %)]
+    (graphs/append! gid (mapv #(ev (str "n" %) gid) (range 50)) 0)
+    (mark-stale! db gid "n0")
+    (is (proj/stale-fold? db gid 50))
+    (is (some? (graphs/structure gid)) "a read answers from the old rows")
+    (graphs/append! gid [(ev "late" gid)] 1)
+    ;; a write keeps the old fold on the head: only the swap sets this one's
+    (is (wait-until #(= @proj/fold-hash (:fold (proj/head db gid)))) "rebuilt by this fold")
+    (is (= (comparable (loretile.fold/kg (mapcat second (events/batches (graphs/event-store) gid))))
+           (comparable (loretile.graph-store/rows->kg (proj/dump db gid))))
+        "the rows are the fold of every event — the row lost and the write made meanwhile included")
+    (is (empty? (proj/rows db "SELECT 1 FROM nodes WHERE graph=?" (proj/aside-name gid))) "nothing left aside")))
+
+(deftest a-graph-deleted-while-it-is-rebuilt-aside-stays-deleted
+  ;; the rebuild built its rows aside, the graph was deleted before the swap:
+  ;; swapped in, they would bring it back
+  (let [gid "urn:test:refold-doomed"
+        db @graphs/db
+        aside (proj/aside-name gid)
+        n-rows (fn [g] (ffirst (proj/rows db "SELECT (SELECT count(*) FROM nodes WHERE graph=?) + (SELECT count(*) FROM heads WHERE graph=?)" g g)))]
+    (graphs/append! gid (mapv #(ev (str "n" %) gid) (range 50)) 0)
+    (mark-stale! db gid "n0")
+    ;; the graph's lock held: the rebuild builds aside, then waits for it to swap
+    (locking (#'graphs/lock-of gid)
+      (graphs/rebuild-later! gid)
+      (is (wait-until #(= 50 (:seq (proj/head db aside)))) "built aside")
+      (is (= {:deleted gid} (graphs/delete! gid))))
+    (is (wait-until #(zero? (n-rows aside))) "the rows built aside are dropped, not swapped in")
+    (is (zero? (n-rows gid)) "the deleted graph has no rows")))

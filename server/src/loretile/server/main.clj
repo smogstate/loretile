@@ -18,6 +18,7 @@
                                 (a graph made in a browser) → 409 when the id is taken
      POST /api/graph/delete     {:graph} → gone for good (409 while it is another's ontology); 410 afterwards
      POST /api/graph/rows       {:graph} → every current row as one JSON string
+     POST /api/graph/report     {:graph} → competency questions and pitfalls counted in SQL over the whole graph (EDN)
      POST /api/graph/window     {:graph :centre?} → what a browser holds: every row up to 2 000 topics, else the
                                 window around :centre (rows' shape + \"window\" {centre total whole})
      POST /api/graph/view       {:graph [:course :pin] | [:valid :recorded]} → the graph folded from a
@@ -263,7 +264,7 @@
             (if edn? (edn/read {:eof ::bad} (PushbackReader. r)) (json/read r :key-fn keyword)))
           (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
-(def ^:private graph-ops #{"events" "append" "delete" "rows" "window" "view" "search" "structure" "node" "changesets"})
+(def ^:private graph-ops #{"events" "append" "delete" "rows" "window" "report" "view" "search" "structure" "node" "changesets"})
 
 (defn- graph-api!
   "POST /api/graph/<op> — the browser's graph endpoints. The body names the
@@ -302,6 +303,8 @@
         ;; what a browser holds (wiki/Big-Graphs.md slice 3): the whole graph up to
         ;; 2 000 topics, else the window around :centre
         "window" (send-json! ex 200 (graphs/window-json gid (some-> (:centre b) str)))
+        ;; the ontology page's competency questions and pitfalls for a graph held as a window
+        "report" (send-edn! ex 200 (graphs/report gid))
         "view" (send-json! ex 200 (graphs/view gid (cond-> {}
                                                       (:course b) (assoc :course (:course b))
                                                       (:pin b) (assoc :pin (:pin b))
@@ -517,5 +520,7 @@
   (config/start-reloading!)
   (when (graphs/configured?)
     (demos/seed!)
+    ;; a release that changed the fold: every graph rebuilt aside, its old rows answering meanwhile
+    (graphs/rebuild-stale!)
     (embedder/start! graphs/db))
   (start!))

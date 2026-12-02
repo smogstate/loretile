@@ -158,6 +158,35 @@
         (swap! seeding assoc gid pr)
         pr)))
 
+(defonce ^:private reports (r/atom {}))   ; gid → {:head :report :failed-head :failed-at}
+(defonce ^:private reporting (atom #{}))
+
+(defn report
+  "The ontology page's whole-graph sections of a graph held as a window —
+   competency questions and pitfalls counted by the server over the whole
+   graph (`POST /api/graph/report`, wiki/Big-Graphs.md slice 4). Asks for the
+   head the browser stands at and answers the last report that came (an
+   older head's while the newer one is asked for); nil until one came. A
+   failed ask is not repeated for the same head for 5 s."
+  [gid]
+  (let [head (store/seed-head gid)
+        {:keys [failed-head failed-at] :as s} (get @reports gid)]
+    (when (and (not= head (:head s))
+               (not (contains? @reporting gid))
+               (not (and (= head failed-head) (< (- (js/Date.now) failed-at) 5000))))
+      (swap! reporting conj gid)
+      (-> (graph-edn "report" {:graph gid})
+          (p/then #(swap! reports update gid assoc :head head :report % :failed-head nil))
+          (p/catch #(swap! reports update gid assoc :failed-head head :failed-at (js/Date.now)))
+          (p/finally #(swap! reporting disj gid))))
+    (:report s)))
+
+(defn report-failed?
+  "Did the ask for graph `gid`'s report (`report`) at the head here fail?"
+  [gid]
+  (let [h (get-in @reports [gid :failed-head])]
+    (and (some? h) (= h (store/seed-head gid)))))
+
 (defonce ^:private unknown (atom {}))    ; gid → ids the server answered no window for (no such topic)
 (defonce ^:private wanted (atom #{}))    ; [gid id] a window is asked for
 

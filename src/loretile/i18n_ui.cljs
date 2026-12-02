@@ -199,6 +199,8 @@
    :ui/pitfalls-none {:ru "Движок ничего подозрительного не видит: нет узлов без связей, нет связей в обе стороны, каждый тип и каждая связь в деле." :de "Die Engine sieht nichts Verdächtiges: keine Knoten ohne Relationen, keine Relation in beide Richtungen, jeder Typ und jede Relation in Gebrauch." :en "The engine sees nothing suspicious: no node without edges, no relation used both ways, every type and relation in use."}
    :ui/pit-symmetric {:ru "«{a}» и «{b}» связаны «{rel}» в обе стороны — направление неясно" :de "„{a}“ und „{b}“ sind über „{rel}“ in beide Richtungen verbunden — die Richtung ist unklar" :en "“{a}” and “{b}” are linked by “{rel}” both ways — the direction is unclear"}
    :ui/pit-isolated {:ru "Узел без единой связи:" :de "Knoten ohne eine einzige Relation:" :en "A node with no edge at all:"}
+   :ui/pit-isolated-more {:ru "… и ещё {n} узлов без связей" :de "… und {n} weitere Knoten ohne Relation" :en "… and {n} more nodes with no edge"}
+   :ui/report-failed {:ru "Сервер не смог посчитать это по всему графу." :de "Der Server konnte das nicht über den ganzen Graphen zählen." :en "The server could not count this over the whole graph."}
    :ui/pit-unused-type {:ru "Тип «{t}» не используется ни одним узлом" :de "Typ „{t}“ wird von keinem Knoten verwendet" :en "Type “{t}” is used by no node"}
    :ui/pit-unused-relation {:ru "Связь «{rel}» не используется ни одной парой узлов" :de "Relation „{rel}“ wird von keinem Knotenpaar verwendet" :en "Relation “{rel}” is used by no pair of nodes"}
    :ui/probe-ontology {:ru "Спросить ассистента: чего словарь не отвечает (ИИ)" :de "Den Assistenten fragen: was das Vokabular nicht beantwortet (KI)" :en "Ask the assistant: what the vocabulary cannot answer (AI)"}

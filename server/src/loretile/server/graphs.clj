@@ -95,13 +95,65 @@
 
 (defn- event-count [g] (get-in g [:meta :events] 0))
 
+(declare rebuild-later! deleted?)
+
 (defn- projected
-  "The projection, caught up with graph `g` (rebuilt when it lags the
-   batches or another fold wrote it). Call under the graph's lock."
+  "The projection, caught up with graph `g`. Rows another fold wrote (a new
+   release) still answer while they are rebuilt aside (`rebuild-later!`);
+   rows that lag the batches, or none, are rebuilt now. Call under the
+   graph's lock."
   [gid g]
-  (when-let [ms (proj/ensure! @db gid (event-count g) #(vec (mapcat second (events/batches (event-store) gid))))]
-    (log "projection of" gid "rebuilt:" (event-count g) "events in" ms "ms"))
+  (if (proj/stale-fold? @db gid (event-count g))
+    (rebuild-later! gid)
+    (when-let [ms (proj/ensure! @db gid (event-count g) #(vec (mapcat second (events/batches (event-store) gid))))]
+      (log "projection of" gid "rebuilt:" (event-count g) "events in" ms "ms")))
   @db)
+
+(defonce ^:private head-kgs (atom {}))    ; gid → [event count, the graph as it stands]
+(defonce ^:private reports (atom {}))     ; gid → [event count, report] (`report`)
+(defonce ^:private views (atom {}))       ; gid → [[event count params] JSON] (`view`)
+(defonce ^:private rebuilder (delay (java.util.concurrent.Executors/newSingleThreadExecutor)))
+(defonce ^:private rebuilding (atom #{}))
+
+(defn- rebuild-aside!
+  "Build graph `gid`'s rows aside from its events (outside its lock: the
+   graph keeps answering and taking writes), then, under the lock, replay what
+   came meanwhile and swap them in."
+  [gid]
+  (try
+    (let [st (event-store)
+          t (System/nanoTime)
+          evs (vec (mapcat second (events/batches st gid)))]
+      (proj/rebuild-aside! @db gid evs)
+      (locking (lock-of gid)
+        (let [all (vec (mapcat second (events/batches-after st gid 0)))]
+          (if (or (deleted? gid) (empty? all))
+            ;; deleted while it was rebuilt: swapped in, the rows would bring it back
+            (proj/clear! @db (proj/aside-name gid))
+            (let [later (subvec all (min (count evs) (count all)))]
+              (proj/swap-in! @db gid (count evs) later)
+              ;; answers kept from the old rows: the head did not move, they would pass for current
+              (swap! head-kgs dissoc gid)
+              (swap! views dissoc gid)
+              (swap! reports dissoc gid)
+              (log "projection of" gid "rebuilt aside and swapped in:" (count all) "events in"
+                   (quot (- (System/nanoTime) t) 1000000) "ms"))))))
+    (catch Throwable e
+      (log "rebuilding" gid "failed:" (ex-message e))
+      (try (proj/clear! @db (proj/aside-name gid)) (catch Throwable _)))
+    (finally (swap! rebuilding disj gid))))
+
+(defn rebuild-later!
+  "Queue graph `gid`'s rebuild aside (one graph at a time), unless queued."
+  [gid]
+  (when-not (contains? (first (swap-vals! rebuilding conj gid)) gid)
+    (.submit ^java.util.concurrent.ExecutorService @rebuilder ^Runnable #(rebuild-aside! gid))))
+
+(defn rebuild-stale!
+  "At start: every graph whose rows another fold wrote is rebuilt aside, in
+   the background — no request waits for it."
+  []
+  (doseq [gid (proj/graphs-of-another-fold @db)] (rebuild-later! gid)))
 
 (defn- read-graph [gid f]
   (let [st (event-store)]
@@ -192,6 +244,36 @@
                                                                                     (loretile.profile/node-types p)))))))]
                         (proj/cq-count db gid kinds (subs (str relation) 1) (if inverse? "to" "from") cap))))))
 
+(defn report
+  "The ontology page's whole-graph sections for a graph read in parts
+   (wiki/Big-Graphs.md slice 4), counted in SQL: {:cqs [{:id :question :pattern
+   :check {:asked :answered :gaps}}] gaps first — fold/cq-report's shape —
+   :pitfalls [{:kind :detail}] — fold/ontology-pitfalls' — :isolated-total n
+   :titles {id title} of the ids they name}. Cached per head."
+  [gid]
+  (let [n (read-graph gid (fn [_ g] (event-count g)))
+        [k v] (get @reports gid)]
+    (if (= k n)
+      v
+      (let [kg (part-kg gid [])
+            p (fold/profile kg)
+            cqs (->> (for [[id cq] (:cqs kg)] (assoc cq :id id :check (cq-check gid p cq 20)))
+                     (sort-by (fn [{:keys [id check]}] [(- (count (:gaps check))) id])) vec)
+            symmetric (for [r (loretile.profile/relations p) :when (:symmetric? r)] (subs (str (:id r)) 1))
+            {:keys [kinds types isolated isolated-total both-ways topics]} (read-graph gid (fn [db _] (proj/pitfall-rows db gid 20 symmetric)))
+            pits (vec (concat
+                       (for [[a b t] both-ways] {:kind :symmetric-use :detail [a b (keyword t)]})
+                       (for [id isolated] {:kind :isolated :detail id})
+                       (when (pos? topics) (for [t (loretile.profile/node-types p) :when (not (contains? kinds (str ":" (subs (str (:id t)) 1))))]
+                                           {:kind :unused-type :detail (:id t)}))
+                       (when (seq types) (for [r (loretile.profile/relations p) :when (and (not= :grounded-in (:id r)) (not (contains? types (subs (str (:id r)) 1))))]
+                                           {:kind :unused-relation :detail (:id r)}))))
+            ids (distinct (concat (mapcat (comp :gaps :check) cqs) isolated (mapcat (fn [[a b]] [a b]) both-ways)))
+            titles (read-graph gid (fn [db _] (into {} (for [[id _ title] (proj/rows-of db gid ids)] [id title]))))
+            v {:cqs cqs :pitfalls pits :isolated-total isolated-total :titles titles}]
+        (swap! reports assoc gid [n v])
+        v))))
+
 (defn rows-json
   "Every current row as one JSON string (proj/dump-json), with the batch
    seq it stands at — a browser seeded from it pulls from exactly there."
@@ -202,9 +284,6 @@
 ;; The browser keeps no log in backend mode; what still needs one asks here.
 ;; ponytail: folded in memory on every new head (the JVM folds a 40k-topic
 ;; log in seconds); one entry per graph — an LRU when several views matter.
-
-(defonce ^:private head-kgs (atom {}))    ; gid → [event count, the graph as it stands]
-(defonce ^:private views (atom {}))       ; gid → [[event count params] JSON]
 
 (defn- head-kg
   "Graph `gid` as it stands, at event count `n` — rebuilt from the
@@ -423,6 +502,7 @@
         (proj/clear! @db gid)
         (swap! graphs dissoc gid)
         (swap! views dissoc gid)
+        (swap! reports dissoc gid)
         (swap! head-kgs dissoc gid)
         (reset! cs-headers nil)
         {:deleted gid}))))

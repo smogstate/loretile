@@ -191,6 +191,8 @@
   ;; ponytail: edges as {:from :to :type} off the columns, data not decoded —
   ;; all the cycle walk reads; at 40k a full decode per guard costs ~0.5 s.
   ;; Decode `data` here if the fold ever reads more of these edges.
+  (all-edges [_]
+    (map (comp gs/row->edge first) (rows db "SELECT data FROM edges WHERE graph=? AND status='accepted' AND to_seq IS NULL" graph)))
   (edges-of-type [_ type]
     (for [[f ts] (adjacency-of db graph (kw-str type)), t ts] {:from f :to t :type type}))
   (successors [_ type id] (get (adjacency-of db graph (kw-str type)) id))
@@ -267,8 +269,11 @@
       (exec! db "INSERT INTO edges VALUES (?,?,?,?,?,NULL,?,?)" graph (:from e) (:type e) (:to e) s (:status e) (:data e))
       (adj-edit! graph (:type e) (if (= "accepted" (:status e)) conj disj) (:from e) (:to e)))
     (doseq [k discarded] (exec! db "INSERT OR IGNORE INTO discarded VALUES (?,?,?)" graph k s))
+    ;; the fold is set by the first row only (a graph's first event, or a rebuild
+    ;; from scratch — `clear!` went first): a write onto rows another fold made
+    ;; must not pass them off as this fold's, or they are never rebuilt
     (exec! db "INSERT INTO heads (graph, seq, last_id, fold) VALUES (?,?,?,?)
-               ON CONFLICT(graph) DO UPDATE SET seq=excluded.seq, last_id=excluded.last_id, fold=excluded.fold"
+               ON CONFLICT(graph) DO UPDATE SET seq=excluded.seq, last_id=excluded.last_id"
            graph s last-id @fold-hash)
     (when heads (exec! db "UPDATE heads SET props=? WHERE graph=?" (pr-str heads) graph))
     ;; the graph's search settings changed: every current row's texts again, at once
@@ -296,8 +301,11 @@
                                         events))
                    (do (persist!) nil)))))
 
+(declare forget-matrices!)
+
 (defn clear! [db graph]
   (swap! rel-cache #(into {} (remove (fn [[[g _] _]] (= g graph))) %))
+  (forget-matrices! graph)
   (transact! db (fn []
                   (doseq [[rid] (rows db "SELECT rowid FROM nodes WHERE graph=? AND to_seq IS NULL" graph)]
                     (exec! db "DELETE FROM nodes_fts WHERE rowid=?" rid))
@@ -318,6 +326,49 @@
   (doseq [[i chunk] (map-indexed vector (partition-all 2000 events))]
     (transact! db #(doseq [[j e] (map-indexed vector chunk)]
                      (project! db graph (+ (* i 2000) j 1) e)))))
+
+(defn stale-fold?
+  "Has `graph` rows, at its `n` events, that another fold wrote (a release
+   changed the fold) — still good to read while they are rebuilt aside?"
+  [db graph n]
+  (let [{s :seq f :fold} (head db graph)]
+    (and (pos? n) (= n s) (not= f @fold-hash))))
+
+(def ^:private aside-mark "\u0001")   ; in no graph id (a URN): rows built aside are told apart by it
+
+(defn graphs-of-another-fold
+  "Every graph whose rows another fold wrote."
+  [db]
+  (locked db (mapv first (rows db "SELECT graph FROM heads WHERE fold IS NOT ? AND graph NOT LIKE ?" @fold-hash (str "%" aside-mark "%")))))
+
+;; REBUILD WITHOUT DOWNTIME (wiki/Big-Graphs.md slice 6): the new rows are built
+;; under a name of their own while the old ones answer, the events that came
+;; meanwhile are replayed onto them, then they take the graph's name in one
+;; transaction — readers see the old rows or the new ones, never half of them
+
+(defn aside-name [graph] (str graph aside-mark "next"))
+
+(defn rebuild-aside!
+  "Build `graph`'s rows from `events` under `aside-name`; the graph's own rows
+   are untouched."
+  [db graph events]
+  (rebuild! db (aside-name graph) events))
+
+(defn swap-in!
+  "Replay `later` (the events after the first `from`) onto the rows built
+   aside, then give them `graph`'s name in one transaction."
+  [db graph from later]
+  (let [aside (aside-name graph)]
+    (transact! db #(doseq [[i e] (map-indexed vector later)] (project! db aside (+ from i 1) e)))
+    (swap! rel-cache #(into {} (remove (fn [[[g _] _]] (#{graph aside} g))) %))
+    (forget-matrices! graph)   ; same head seq, other rows: the kept one would pass for current
+    (transact! db (fn []
+                    (doseq [[rid] (rows db "SELECT rowid FROM nodes WHERE graph=? AND to_seq IS NULL" graph)]
+                      (exec! db "DELETE FROM nodes_fts WHERE rowid=?" rid))
+                    (doseq [t ["nodes" "edges" "discarded" "heads"]]
+                      (exec! db (str "DELETE FROM " t " WHERE graph=?") graph)
+                      (exec! db (str "UPDATE " t " SET graph=? WHERE graph=?") graph aside))
+                    nil))))
 
 (defn ensure!
   "Rebuild a graph whose rows lag its `n` events or were written by another
@@ -412,6 +463,28 @@
        :edges (map (fn [[st d]] [st d]) edge-rows)
        :discarded (map first (rows db "SELECT key FROM discarded WHERE graph=?" graph))
        :heads (heads-of db graph)})))
+
+(defn pitfall-rows
+  "The fold's mechanical pitfalls (fold/ontology-pitfalls) over the whole of
+   `graph` in SQL: {:kinds — the node kinds topics have, :types — the relations
+   accepted edges have (grounded-in aside), :isolated [first `cap` topic ids with
+   no edge] :isolated-total n, :both-ways [[a b type] …] — directed relations
+   used both ways between two topics, the first `cap`, relations `symmetric`
+   (id strings) left out in SQL so they cannot fill the cap, :topics n}."
+  [db graph cap symmetric]
+  (locked db
+    (let [isolated-sql (str "FROM nodes n WHERE n.graph=? AND n.class='concepts' AND n.to_seq IS NULL"
+                            " AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.graph=n.graph AND e.to_seq IS NULL AND e.status='accepted' AND e.type<>'grounded-in' AND (e.\"from\"=n.id OR e.\"to\"=n.id))")]
+      {:kinds (set (keep first (rows db "SELECT DISTINCT json_extract(data, '$.kind') FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL" graph)))
+       :types (set (map first (rows db "SELECT DISTINCT type FROM edges WHERE graph=? AND status='accepted' AND to_seq IS NULL AND type<>'grounded-in'" graph)))
+       :isolated (mapv first (rows db (str "SELECT n.id " isolated-sql " ORDER BY n.id LIMIT " (long cap)) graph))
+       :isolated-total (value db (str "SELECT count(*) " isolated-sql) graph)
+       :both-ways (vec (apply rows db (str "SELECT e1.\"from\", e1.\"to\", e1.type FROM edges e1 JOIN edges e2 ON e2.graph=e1.graph AND e2.\"from\"=e1.\"to\""
+                                     " AND e2.\"to\"=e1.\"from\" AND e2.type=e1.type AND e2.status='accepted' AND e2.to_seq IS NULL"
+                                     " WHERE e1.graph=? AND e1.status='accepted' AND e1.to_seq IS NULL AND e1.type<>'grounded-in' AND e1.\"from\" > e1.\"to\""
+                                     (when (seq symmetric) (str " AND e1.type NOT IN (" (str/join "," (repeat (count symmetric) "?")) ")"))
+                                     " LIMIT " (long cap)) graph symmetric))
+       :topics (concept-count db graph)})))
 
 (defn rows-by-ids
   "Current node rows [[id class data]] of these ids."
@@ -574,8 +647,11 @@
     (.get fb a)
     a))
 
+(defonce ^:private vectors-written (atom 0))   ; bumped by every put: a kept matrix knows it is old
+
 (defn put-vectors! [db model vecs]
-  (transact! db #(doseq [[h v] vecs] (exec! db "INSERT OR REPLACE INTO vectors VALUES (?,?,?)" h model (f32-bytes v)))))
+  (transact! db #(doseq [[h v] vecs] (exec! db "INSERT OR REPLACE INTO vectors VALUES (?,?,?)" h model (f32-bytes v))))
+  (swap! vectors-written inc))
 
 (defn vectors
   "[[id float-array]] of a graph's current nodes that have a vector for `model`."
@@ -589,20 +665,86 @@
   [db graph ids]
   (locked db (vec (keep #(first (rows db "SELECT id, class, title, short, parent FROM nodes WHERE graph=? AND id=? AND to_seq IS NULL" graph %)) ids))))
 
-(defn- nearest
-  "The ids of the `k` vectors closest to `q` by cosine, best first.
-   ponytail: decodes every vector of the graph per query (the Worker keeps
-   them in memory, ≈100 ms at 40k); cache per [graph model head] when slow."
-  [id-vecs q k]
-  (let [q (float-array q)
-        norm (fn [^floats v] (Math/sqrt (areduce v i s 0.0 (+ s (* (aget v i) (aget v i))))))
-        qn (max (norm q) 1e-9)]
-    (->> id-vecs
-         (map (fn [[id ^floats v]]
-                [id (/ (areduce v i s 0.0 (+ s (* (aget v i) (aget q i)))) (* qn (max (norm v) 1e-9)))]))
-         (sort-by (comp - second))
-         (take k)
-         (map first))))
+;; MEANING SEARCH AT SCALE (wiki/Big-Graphs.md slice 7): the graph's vectors are
+;; kept in memory as ONE normalized float matrix per graph and model, made again
+;; only when the graph or its vectors changed — a query is one pass of dot
+;; products, no rows read, nothing decoded (before: every vector of the graph
+;; read and decoded per query)
+
+(defonce ^:private matrices (atom {}))   ; [graph model] → {:key [head written] :ids [id] :dim n :m float-array}
+
+(defn forget-matrices!
+  "Drop `graph`'s kept matrices (its rows were cleared or swapped)."
+  [graph]
+  (swap! matrices #(into {} (remove (fn [[[g _] _]] (= g graph))) %)))
+
+(defn- matrix
+  "Graph `graph`'s vectors for `model` as {:ids :dim :m} — rows normalized,
+   row i is ids[i] — kept until the graph or the vectors change."
+  [db graph model]
+  (let [k [(:seq (head db graph)) @vectors-written]
+        kept (get @matrices [graph model])]
+    (if (= k (:key kept))
+      kept
+      (let [vs (vectors db graph model)
+            dim (long (if (seq vs) (alength ^floats (second (first vs))) 0))
+            m (float-array (* dim (count vs)))]
+        (dotimes [i (count vs)]
+          (let [^floats v (second (vs i))
+                base (* i dim)
+                n (Math/sqrt (areduce v j s 0.0 (+ s (* (aget v j) (aget v j)))))
+                n (if (pos? n) n 1.0)]
+            (dotimes [j dim] (aset m (+ base j) (float (/ (aget v j) n))))))
+        ;; ponytail: one matrix per [graph model] kept, every graph's — bound them
+        ;; (an LRU) when many big graphs search by meaning on one server
+        (let [r {:key k :ids (mapv first vs) :dim dim :m m}]
+          (swap! matrices assoc [graph model] r)
+          r)))))
+
+(defn- dot
+  "Row `base`..`base+dim` of `m` dotted with `q`. Its own primitive fn: a loop
+   written inline as an argument compiles to a closure returning a boxed Object
+   (and the aset taking it went reflective — 1.1 s a query at 100k×384). Four
+   sums side by side: one sum is a chain of adds, each waiting on the last."
+  ^double [^floats m ^floats q ^long base ^long dim]
+  (let [end (- dim 3)]
+    (loop [j 0 a 0.0 b 0.0 c 0.0 d 0.0]
+      (if (< j end)
+        (let [i (unchecked-add base j)]
+          (recur (unchecked-add j 4)
+                 (+ a (* (aget m i) (aget q j)))
+                 (+ b (* (aget m (unchecked-inc i)) (aget q (unchecked-inc j))))
+                 (+ c (* (aget m (unchecked-add i 2)) (aget q (unchecked-add j 2))))
+                 (+ d (* (aget m (unchecked-add i 3)) (aget q (unchecked-add j 3))))))
+        (loop [j j acc (+ (+ a b) (+ c d))]   ; the last dim mod 4
+          (if (< j dim)
+            (recur (unchecked-inc j) (+ acc (* (aget m (unchecked-add base j)) (aget q j))))
+            acc))))))
+
+(defn- nearest-in
+  "The ids of the `k` rows of matrix `mx` closest to `q` by cosine, best first
+   (rows normalized: the dot product orders them as cosine does)."
+  [{:keys [ids dim m]} q k]
+  (let [n (count ids) dim (long (or dim 0)) k (long k)]
+    (if (or (zero? n) (not= dim (count q)) (< k 1))
+      []
+      (let [m ^floats m
+            q (float-array q)
+            scores (double-array n)
+            ;; the k best without sorting every row: a min-heap of k row numbers;
+            ;; a row enters only when it beats the heap's worst, so past the first
+            ;; k rows the heap is barely touched
+            pq (java.util.PriorityQueue. (int (inc k)) (fn [a b] (Double/compare (aget scores (int a)) (aget scores (int b)))))]
+        ;; rows are independent: their dot products on every core (one core:
+        ;; ~100 ms at 100k×384, the arithmetic itself; split: ~15 ms)
+        (.forEach (.parallel (java.util.stream.IntStream/range 0 n))
+                  (reify java.util.function.IntConsumer
+                    (accept [_ i] (aset scores i (dot m q (* i dim) dim)))))
+        (dotimes [i n]
+          (let [s (aget scores i)]
+            (cond (< (.size pq) k) (.add pq (int i))
+                  (> s (aget scores (int (.peek pq)))) (do (.poll pq) (.add pq (int i))))))
+        (->> (repeatedly (.size pq) #(.poll pq)) reverse (mapv #(nth ids %)))))))
 
 (defn- rrf
   "Reciprocal rank fusion of ranked id lists → [[id score]] best first."
@@ -624,7 +766,7 @@
   [db graph {:keys [text model mode limit] qv :vec :or {mode "hybrid" limit 20}}]
   (let [rows (fn [scored] (let [info (into {} (map (juxt first identity)) (rows-of db graph (map first scored)))]
                             (vec (for [[id score] scored :let [r (info id)] :when r] (conj r score)))))
-        near #(nearest (vectors db graph model) qv (* 2 limit))]
+        near #(nearest-in (matrix db graph model) qv (* 2 limit))]
     (case mode
       "verbatim" (vec (take limit (fts db graph text limit true)))
       "semantic" (if (and qv model) (rows (map-indexed (fn [i id] [id (/ 1.0 (+ 61 i))]) (take limit (near)))) [])

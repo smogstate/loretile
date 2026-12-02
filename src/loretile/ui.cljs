@@ -2910,16 +2910,36 @@
                                       (reset! q ""))))}
         (t :ui/add-cq)]]))))
 
+(defn- whole-graph-report
+  "A graph held as a window: the server's count over the whole graph
+   (`sync/report`); nil for a graph held whole (the fold counts it here)."
+  []
+  (when (store/windowed?) (or (sync/report @store/current) {})))
+
+(defn- report-note
+  "A graph held as a window whose report has not come yet: a line saying it
+   is asked for, or that the server could not count it; nil otherwise."
+  []
+  (when (and (store/windowed?) (nil? (sync/report @store/current)))
+    [:p.muted.report-note (t (if (sync/report-failed? @store/current) :ui/report-failed :ui/server-graphs-loading))]))
+
+(defn- title-in
+  "Topic `id`'s title: in the graph here, else as the server's report names it."
+  [kg id]
+  (or (get-in kg [:concepts id :title]) (get-in (whole-graph-report) [:titles id]) id))
+
 (defn- cq-section
   "Competency questions with their check — what the graph must answer and
-   where it is silent. Computed by the fold (never the model's opinion)."
+   where it is silent. Computed by the fold (never the model's opinion) — by
+   the server over the whole graph when the browser holds a window of it."
   [kg]
-  (let [report (fold/cq-report kg)
+  (let [report (if-let [r (whole-graph-report)] (:cqs r) (fold/cq-report kg))
         answered (reduce + (keep (comp :answered :check) report))
         asked (reduce + (keep (comp :asked :check) report))]
     [:section.cqs
      [:h3 (t :ui/cqs) (when (pos? asked) [:span.muted.cq-tracker " · " (t :ui/cq-tracker {"{a}" answered "{n}" asked})])]
      [:p.muted (t :ui/cqs-hint)]
+     (report-note)
      (for [{:keys [id question pattern check]} report
            :let [inherited? (get-in kg [:cqs id :inherited?])
                  check (when-not (:ontology-graph? kg) check)]]
@@ -2935,7 +2955,7 @@
            (when (seq (:gaps check))
              [:span.muted " · " (t :ui/cq-gaps)
               (for [g (:gaps check)]
-                ^{:key g} [:a {:href (str "#/c/" (js/encodeURIComponent g))} (get-in kg [:concepts g :title] g) " "])])]
+                ^{:key g} [:a {:href (str "#/c/" (js/encodeURIComponent g))} (title-in kg g) " "])])]
           (cond (:ontology-graph? kg) [:span.muted (t :ui/cq-checked-in-graphs)]
                 :else [:span.muted (t :ui/cq-no-pattern)]))
         (if inherited?
@@ -2948,23 +2968,27 @@
    isolated nodes, unused types and relations), and the one tap that asks
    the model for the questions the vocabulary cannot answer yet."
   [kg]
-  (let [pits (fold/ontology-pitfalls kg)
+  (let [pits (if-let [r (whole-graph-report)] (:pitfalls r) (fold/ontology-pitfalls kg))
         tname (fn [k] (or (profile/kind-label (fold/profile kg) k) (name k)))]
     [:section.pitfalls
      [:h3 (t :ui/pitfalls)]
-     (if (empty? pits)
-       [:p.muted (t :ui/pitfalls-none)]
+     (cond
+       (report-note) (report-note)
+       (empty? pits) [:p.muted (t :ui/pitfalls-none)]
+       :else
        (for [[i {:keys [kind detail]}] (map-indexed vector pits)]
          ^{:key i}
          [:div.pit-row
           (case kind
             :symmetric-use (let [[a b type] detail]
-                             (t :ui/pit-symmetric {"{a}" (get-in kg [:concepts a :title] a) "{b}" (get-in kg [:concepts b :title] b)
+                             (t :ui/pit-symmetric {"{a}" (title-in kg a) "{b}" (title-in kg b)
                                                    "{rel}" (edge-label kg type)}))
-            :isolated [:<> (t :ui/pit-isolated) " " [:a {:href (str "#/c/" (js/encodeURIComponent detail))} (get-in kg [:concepts detail :title] detail)]]
+            :isolated [:<> (t :ui/pit-isolated) " " [:a {:href (str "#/c/" (js/encodeURIComponent detail))} (title-in kg detail)]]
             :unused-type (t :ui/pit-unused-type {"{t}" (tname detail)})
             :unused-relation (t :ui/pit-unused-relation {"{rel}" (edge-label kg detail)})
             (pr-str detail))]))
+     (let [more (- (or (:isolated-total (whole-graph-report)) 0) (count (filter #(= :isolated (:kind %)) pits)))]
+       (when (pos? more) [:div.pit-row.muted (t :ui/pit-isolated-more {"{n}" more})]))
      (when (llm/ready?)
        [:button.probe-ontology {:on-click (fn [] (chat/probe-ontology!) (goto! "#/chat"))} (t :ui/probe-ontology)])]))
 
