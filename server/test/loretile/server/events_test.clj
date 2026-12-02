@@ -50,3 +50,25 @@
       (is (= [[1 big]] (events/batches st "big"))))))
 
 (deftest sqlite-store-keeps-the-contract (contract (sqlite-store)))
+
+(deftest events-are-found-without-holding-them
+  ;; wiki/Big-Graphs.md slice 2: the server keeps no events in memory — a
+  ;; resend is told by `event_ids`, later batches are read, the list by `summary`
+  (let [st (sqlite-store)]
+    (events/write-batch! st "g" 1 [(assoc (ev "a") :ev/request "h1") (ev "b")] {:id "g" :events 2 :title "Г"})
+    (events/write-batch! st "g" 2 [(ev "c")] {:id "g" :events 3 :title "Г2"})
+    (is (= {"a" "h1" "c" nil} (events/known st "g" ["a" "c" "zz"])) "the ids held, with a request's hash")
+    (is (= {} (events/known st "other" ["a"])) "per graph")
+    (is (= [2] (map first (events/batches-after st "g" 1))) "the batches after one")
+    (is (= {:seq 2 :meta {:id "g" :events 3 :title "Г2"}} (events/summary st "g")) "the summary after the last batch")
+    (events/delete-graph! st "g" [])
+    (is (and (= {} (events/known st "g" ["a"])) (nil? (events/summary st "g"))) "a deleted graph leaves no ids, no summary")))
+
+(deftest a-file-from-before-the-id-index-gets-it-once
+  (let [path (str (temp-dir) "/loretile.sqlite3")
+        db (proj/open path)]
+    ;; events stored the old way: the table alone
+    (proj/exec! db "CREATE TABLE IF NOT EXISTS events (graph TEXT, batch INTEGER, body TEXT, PRIMARY KEY (graph, batch))")
+    (proj/exec! db "INSERT INTO events VALUES (?,?,?)" "g" 1 (str (pr-str (ev "a")) "\n" (pr-str (ev "b")) "\n"))
+    (let [st (events/sqlite db)]
+      (is (= #{"a" "b"} (set (keys (events/known st "g" ["a" "b" "c"])))) "the ids of the stored events are indexed when the store opens"))))

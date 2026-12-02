@@ -22,6 +22,7 @@
             [loretile.server.events :as events]
             [loretile.server.log :refer [log]]
             [loretile.fold :as fold]
+            [loretile.graph-rows :as grows]
             [loretile.graph-store :as gs]
             [loretile.schema :as schema]
             [loretile.server.projection :as proj]))
@@ -65,21 +66,27 @@
                 (last-set :archived) (assoc :archived (boolean (second (last-set :archived)))))))
           m events))
 
-(defonce ^:private graphs (atom {}))   ; gid -> {:seq :ids #{} :meta {} :batches [[seq events] …]}
+;; what the server keeps of a graph in memory: its summary only — the last
+;; batch and what the list shows. No events (wiki/Big-Graphs.md slice 2: a
+;; 1M-topic graph was ≈ 3M events of heap, kept for the process's life);
+;; they are read from SQLite when asked for, a resend is told by `event_ids`.
+(defonce ^:private graphs (atom {}))   ; gid -> {:seq :meta {}}
 (defonce ^:private locks (atom {}))
 
 (defn- lock-of [gid] (or (get @locks gid) (get (swap! locks update gid #(or % (Object.))) gid)))
 
 (defn- loaded
-  "The graph as stored, loaded once per process."
+  "The graph's summary, read once per process: kept by the event store with
+   every batch; a file from before summaries reads its events once to make it."
   [st gid]
   (or (get @graphs gid)
-      (let [batches (events/batches st gid)
-            all (mapcat second batches)
-            g {:seq (or (first (last batches)) 0)
-               :ids (set (keep :ev/id all))
-               :meta (meta-of {:id gid} all)
-               :batches batches}]
+      (let [g (or (events/summary st gid)
+                  (let [batches (events/batches st gid)]
+                    (when (seq batches)
+                      (let [n (first (last batches)) m (meta-of {:id gid} (mapcat second batches))]
+                        (events/save-summary! st gid n m)
+                        {:seq n :meta m}))))
+            g (or g {:seq 0 :meta {:id gid}})]
         (swap! graphs assoc gid g)
         g)))
 
@@ -91,7 +98,7 @@
   "The projection, caught up with graph `g` (rebuilt when it lags the
    batches or another fold wrote it). Call under the graph's lock."
   [gid g]
-  (when-let [ms (proj/ensure! @db gid (event-count g) #(vec (mapcat second (:batches g))))]
+  (when-let [ms (proj/ensure! @db gid (event-count g) #(vec (mapcat second (events/batches (event-store) gid))))]
     (log "projection of" gid "rebuilt:" (event-count g) "events in" ms "ms"))
   @db)
 
@@ -117,9 +124,25 @@
 (defonce ^:private head-kgs (atom {}))    ; gid → [event count, the graph as it stands]
 (defonce ^:private views (atom {}))       ; gid → [[event count params] JSON]
 
-(defn- head-kg [gid n evs]
-  (let [[k v] (get @head-kgs gid)]
-    (if (= k n) v (let [v (fold/kg evs)] (swap! head-kgs assoc gid [n v]) v))))
+(defn- head-kg
+  "Graph `gid` as it stands, at event count `n` — rebuilt from the
+   projection's current rows (no fold, no events: `gs/rows->kg` equals the
+   fold, the projection's gate), cached per head. Call under the graph's lock.
+   ponytail: the whole graph in memory, once per head and graph — the read
+   tools on the SQL reader take its place (wiki/Big-Graphs.md slice 2, item 2)."
+  [gid n]
+  (let [[k v] (get @head-kgs gid)
+        db (projected gid (loaded (event-store) gid))
+        v (cond
+            (= k n) v
+            ;; kept, and the graph moved on: only the rows changed since — as a
+            ;; browser keeps its graph (rebuilt whole after every write, an MCP
+            ;; read after a write took 15 s at 100k topics)
+            (and v (< k n)) (fold/apply-delta v (grows/rows->delta v (proj/delta-since db gid k)))
+            :else (fold/with-indexes (gs/rows->kg (proj/dump db gid))))]
+    ;; one graph kept: several big graphs on one server must not each hold one
+    (reset! head-kgs {gid [n v]})
+    v))
 
 (defn view
   "The graph folded from a filtered log, in `rows-json`'s shape plus \"cut\"
@@ -136,13 +159,13 @@
             [k v] (get @views gid)]
         (if (= k [n params])
           v
-          (let [evs (vec (mapcat second (:batches g)))
+          (let [evs (vec (mapcat second (events/batches st gid)))
                 newest (when course (fold/publication-cut evs course))
                 cut (when course (if (and pin (some #(= pin (:ev/id %)) evs)) pin newest))
                 shown (cond course (fold/events-at evs cut)
                             (or valid recorded) (fold/events-as-of evs (cond-> {} valid (assoc :valid valid) recorded (assoc :recorded recorded)))
                             :else evs)
-                changes (when (and course newest) (fold/course-changes (head-kg gid n evs) evs newest (get-in (head-kg gid n evs) [:courses course])))
+                changes (when (and course newest) (let [k (head-kg gid n)] (fold/course-changes k evs newest (get-in k [:courses course]))))
                 v (proj/kg->dump-json (fold/kg shown) {"head" n "lastId" (:ev/id (peek evs)) "cut" cut "newest" newest "changes" changes})]
             (swap! views assoc gid [[n params] v])
             v))))))
@@ -155,15 +178,22 @@
     (locking (lock-of gid) (pos? (event-count (loaded st gid))))))
 
 (defn kg-of
-  "Graph `gid` folded as it stands (cached per head, like the views):
+  "Graph `gid` as it stands (from the projection's rows, cached per head):
    {:kg :last-id :events n}, or nil when the server holds no such graph."
   [gid]
   (let [st (event-store)]
     (locking (lock-of gid)
       (let [g (loaded st gid) n (event-count g)]
         (when (pos? n)
-          (let [evs (mapcat second (:batches g))]
-            {:kg (head-kg gid n evs) :last-id (:ev/id (last evs)) :events n}))))))
+          {:kg (head-kg gid n) :last-id (:last-id (proj/head @db gid)) :events n})))))
+
+(defn profile-of
+  "Graph `gid`'s ontology (its graph-level state's profile, the learning one
+   unless it set another) — read off the projection's heads, no graph built;
+   nil when the server holds no such graph."
+  [gid]
+  (read-graph gid (fn [db g] (when (pos? (event-count g))
+                               (fold/defined (merge fold/empty-kg (proj/heads-of db gid)))))))
 
 (defn delta-since "What changed in graph `gid` after event `n` (`proj/delta-since`)." [gid n] (read-graph gid (fn [db _] (proj/delta-since db gid n))))
 
@@ -285,7 +315,7 @@
      (locking (lock-of gid)
        (let [g (loaded st gid)]
          (cond-> {:seq (:seq g)
-                  :events (vec (mapcat second (filter #(> (first %) (or after 0)) (:batches g))))}
+                  :events (vec (mapcat second (events/batches-after st gid (or after 0))))}
            since (assoc :rows (proj/delta-since (projected gid g) gid since))))))))
 
 (defn deleted?
@@ -334,11 +364,12 @@
   (let [st (event-store)]
     (locking (lock-of gid)
       (let [g (loaded st gid)
-            n (event-count g)]
+            n (event-count g)
+            seen (events/known st gid [(:ev/id e)])]
         (cond
           (deleted? gid) {:status 410 :error (str "graph " gid " was deleted")}
-          ((:ids g) (:ev/id e))
-          (if (= (:ev/request e) (:ev/request (some #(when (= (:ev/id e) (:ev/id %)) %) (mapcat second (:batches g)))))
+          (contains? seen (:ev/id e))
+          (if (= (:ev/request e) (get seen (:ev/id e)))
             {:duplicate true :head n :seq (:seq g)}
             {:status 409 :error :id-reused})
           (and base (not= base n)) {:status 409 :error :graph-moved :head n}
@@ -349,7 +380,7 @@
                             :edge (fn [from type to] (when rdr (fold/edge rdr from type to)))
                             :profile (when rdr (:profile (fold/heads rdr)))
                             :keyed (fn [kind field value] (when db (proj/keyed db gid kind field value)))
-                            :kg (delay (if (pos? n) (head-kg gid n (mapcat second (:batches g))) fold/empty-kg))})]
+                            :kg (delay (if (pos? n) (head-kg gid n) fold/empty-kg))})]
             (cond
               (:error ops) {:status 400 :error (:error ops)}
               (empty? ops) {:empty true :head n :seq (:seq g)}
@@ -377,28 +408,25 @@
         ;; while `delete!` ran would otherwise write batch 1 of an empty graph
         {:status 410 :error (str "graph " gid " was deleted")}
         (let [g (loaded st gid)
-              fresh (vec (distinct (filter #(and (map? %) (string? (:ev/id %)) (not ((:ids g) (:ev/id %)))) events)))
+              ids (keep #(when (map? %) (:ev/id %)) events)
+              seen (events/known st gid ids)
+              fresh (vec (distinct (filter #(and (map? %) (string? (:ev/id %)) (not (contains? seen (:ev/id %)))) events)))
               n (inc (:seq g))
+              meta (when (seq fresh) (meta-of (:meta g) fresh))
               refused (cond
                         ;; a graph made in a browser: its URN may not be taken — but a
                         ;; resend of its own first edits (the answer lost) goes through
-                        (and create? (pos? (:seq g)) (not-any? (:ids g) (keep :ev/id events)))
+                        (and create? (pos? (:seq g)) (empty? seen))
                         {:status 409 :error (str "graph " gid " exists")}
                         (seq fresh)
-                        (proj/append! (projected gid g) gid (event-count g) fresh #(events/write-batch! st gid n fresh)))]
+                        (proj/append! (projected gid g) gid (event-count g) fresh #(events/write-batch! st gid n fresh meta)))]
           (or refused
-              (let [g (if (seq fresh)
-                        (-> g
-                            (assoc :seq n)
-                            (update :ids into (map :ev/id fresh))
-                            (update :meta meta-of fresh)
-                            (update :batches conj [n fresh]))
-                        g)
-                    sent (set (keep :ev/id events))]
+              (let [g (if (seq fresh) (assoc g :seq n :meta meta) g)
+                    sent (set ids)]
                 (swap! graphs assoc gid g)
                 (cond-> {:seq (:seq g)
                          :stored (count fresh)
-                         :events (vec (remove #(sent (:ev/id %)) (mapcat second (filter #(> (first %) (or after 0)) (:batches g)))))
+                         :events (vec (remove #(sent (:ev/id %)) (mapcat second (events/batches-after st gid (or after 0)))))
                          :head (event-count g)}
                   ;; the rows the client applies instead of folding (backend mode, step 3)
                   since (assoc :rows (proj/delta-since (projected gid g) gid since))))))))))

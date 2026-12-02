@@ -1,6 +1,7 @@
 (ns loretile.server.graphs-test
   "Graphs kept by the server (loretile.server.graphs), through its API."
   (:require [clojure.test :refer [deftest is testing]]
+            [loretile.fold]
             [loretile.server.config :as config]
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
@@ -59,3 +60,33 @@
       (is (= ["a" "b" "c"] (vec (filter #{"a" "b" "c"} (map first (graphs/search g "сверка" 20 "verbatim")))))))
     (is (= :invalid-schema (:error (:error (graphs/append! g [(ev "e4" [:graph-set {:search-fields "owner"}])] 3))))
         "search fields are a list of names")))
+
+(deftest a-graph-stored-before-summaries-is-listed-and-written
+  ;; a site's database from an earlier release: events but no summary — the
+  ;; list reads its events once, makes the summary, and writes go on from it
+  (let [st (graphs/event-store)
+        gid "urn:test:old"]
+    (events/write-batch! st gid 1 [(assoc-in (ev "a" gid) [:ops 0] [:graph-set {:title "Старый"}]) (ev "b" gid)])
+    (is (nil? (events/summary st gid)) "stored the old way: no summary")
+    (is (= {:id gid :title "Старый" :events 2 :seq 1}
+           (select-keys (some #(when (= gid (:id %)) %) (graphs/list-graphs)) [:id :title :events :seq]))
+        "listed with its title and count, read off its events")
+    (is (= 1 (:seq (events/summary st gid))) "and the summary is kept")
+    (is (= 2 (:seq (graphs/append! gid [(ev "c" gid)] 1))) "a write goes on from it")
+    (is (= 3 (:events (:meta (events/summary st gid)))))
+    (is (= {:stored 0} (select-keys (graphs/append! gid [(ev "b" gid)] 2) [:stored])) "an event already stored is told without the events in memory")))
+
+(deftest the-graph-read-after-writes-is-the-fold-of-its-events
+  ;; kg-of keeps the graph it built and applies only the rows changed since
+  ;; (wiki/Big-Graphs.md slice 2) — it must stay the fold of every event
+  (let [gid "urn:test:kept"
+        comparable #(into {} (remove (fn [[k v]] (or (nil? v) (#{:loretile.fold/eidx :loretile.fold/nbr} k)))) %)]
+    (graphs/append! gid [(ev "a" gid) (ev "b" gid)] 0)
+    (graphs/kg-of gid)                                   ; built whole, kept
+    (graphs/append! gid [(assoc (ev "c" gid) :ops [[:node-set "c" {:title "C"}] [:edge-set "c" :requires "a" {}]])] 1)
+    (graphs/append! gid [(assoc (ev "d" gid) :ops [[:node-remove "b"]])] 2)
+    (let [k (:kg (graphs/kg-of gid))
+          whole (loretile.fold/kg (mapcat second (events/batches (graphs/event-store) gid)))]
+      (is (= (comparable whole) (comparable k)) "after two writes, the kept graph is the fold")
+      (is (= #{"a" "c"} (set (keys (:concepts k)))))
+      (is (= [["c" :requires "a"]] (map (juxt :from :type :to) (:edges k)))))))

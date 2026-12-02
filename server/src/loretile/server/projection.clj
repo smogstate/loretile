@@ -158,7 +158,7 @@
                        graph from (kw-str type) to status)))
 (defn- id-nodes [rs] (map (fn [[id d]] [id (gs/<-json d)]) rs))
 
-(defn- heads-of [db graph]
+(defn heads-of [db graph]
   (or (some-> (value db "SELECT props FROM heads WHERE graph=?" graph) edn/read-string) {}))
 
 (defn dump

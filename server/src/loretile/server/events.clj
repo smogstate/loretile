@@ -15,7 +15,11 @@
 (defprotocol Events
   (graph-ids [s] "every graph with a stored batch, sorted")
   (batches [s gid] "[[n events] …] — every committed batch, ascending")
-  (write-batch! [s gid n events] "store batch n; throws when n is already taken")
+  (batches-after [s gid n] "[[n events] …] — the batches after batch `n`, ascending")
+  (known [s gid ids] "{event-id request-hash-or-nil} of those `ids` the graph already holds")
+  (summary [s gid] "{:seq :meta} — the last batch and what the list shows (graphs/meta-of), or nil")
+  (save-summary! [s gid n meta] "keep the graph's summary (a file from before summaries, read once)")
+  (write-batch! [s gid n events] [s gid n events meta] "store batch n (and the graph's summary, `meta` after it); throws when n is already taken")
   (changeset-ids [s] "the ids of every stored changeset (wiki/Changesets.md)")
   (changeset [s id] "a changeset's text, or nil")
   (put-changeset! [s id text] "store a changeset; throws when the id is taken")
@@ -38,23 +42,56 @@
   (batches [_ gid]
     (mapv (fn [[n body]] [n (<-text body)])
           (rows db "SELECT batch, body FROM events WHERE graph=? ORDER BY batch" gid)))
-  (write-batch! [_ gid n events]
-    (exec! db "INSERT INTO events (graph, batch, body) VALUES (?,?,?)" gid n (->text events)))
+  (batches-after [_ gid n]
+    (mapv (fn [[n body]] [n (<-text body)])
+          (rows db "SELECT batch, body FROM events WHERE graph=? AND batch>? ORDER BY batch" gid n)))
+  (known [_ gid ids]
+    (into {} (mapcat (fn [chunk]
+                       (apply rows db (str "SELECT id, request FROM event_ids WHERE graph=? AND id IN ("
+                                           (str/join "," (repeat (count chunk) "?")) ")")
+                              gid chunk)))
+          (partition-all 500 (distinct ids))))
+  (summary [_ gid]
+    (when-let [[n m] (first (rows db "SELECT seq, meta FROM graph_summary WHERE graph=?" gid))]
+      {:seq n :meta (edn/read-string m)}))
+  (save-summary! [_ gid n meta]
+    (exec! db "INSERT OR REPLACE INTO graph_summary (graph, seq, meta) VALUES (?,?,?)" gid n (pr-str meta)))
+  (write-batch! [s gid n events] (write-batch! s gid n events nil))
+  (write-batch! [_ gid n events meta]
+    (exec! db "INSERT INTO events (graph, batch, body) VALUES (?,?,?)" gid n (->text events))
+    (doseq [e events :when (string? (:ev/id e))]
+      (exec! db "INSERT OR IGNORE INTO event_ids (graph, id, batch, request) VALUES (?,?,?,?)" gid (:ev/id e) n (:ev/request e)))
+    (when meta
+      (exec! db "INSERT OR REPLACE INTO graph_summary (graph, seq, meta) VALUES (?,?,?)" gid n (pr-str meta))))
   (changeset-ids [_] (mapv first (rows db "SELECT id FROM changesets ORDER BY id")))
   (changeset [_ id] (ffirst (rows db "SELECT body FROM changesets WHERE id=?" id)))
   (put-changeset! [_ id text] (exec! db "INSERT INTO changesets (id, body) VALUES (?,?)" id text))
   (delete-graph! [_ gid changeset-ids]
     (proj/transact! db (fn []
                          (exec! db "DELETE FROM events WHERE graph=?" gid)
+                         (exec! db "DELETE FROM event_ids WHERE graph=?" gid)
+                         (exec! db "DELETE FROM graph_summary WHERE graph=?" gid)
                          (exec! db "INSERT OR IGNORE INTO deleted (graph, at) VALUES (?,?)" gid (System/currentTimeMillis))
                          (doseq [id changeset-ids] (exec! db "DELETE FROM changesets WHERE id=?" id))
                          nil)))
   (deleted-ids [_] (set (map first (rows db "SELECT graph FROM deleted")))))
 
 (defn sqlite
-  "The event store in projection `db` (its SQLite connection), its tables made."
+  "The event store in projection `db` (its SQLite connection), its tables made.
+   `event_ids` (every event's id, batch and request hash) lets a resend be
+   told without the events in memory (wiki/Big-Graphs.md slice 2); a file
+   that has events but no ids yet gets them once, here. `graph_summary` is
+   kept by graphs.clj (`meta-of` after each batch)."
   [db]
   (exec! db "CREATE TABLE IF NOT EXISTS events (graph TEXT, batch INTEGER, body TEXT, PRIMARY KEY (graph, batch))")
   (exec! db "CREATE TABLE IF NOT EXISTS changesets (id TEXT PRIMARY KEY, body TEXT)")
   (exec! db "CREATE TABLE IF NOT EXISTS deleted (graph TEXT PRIMARY KEY, at INTEGER)")
+  (exec! db "CREATE TABLE IF NOT EXISTS event_ids (graph TEXT, id TEXT, batch INTEGER, request TEXT, PRIMARY KEY (graph, id))")
+  (exec! db "CREATE TABLE IF NOT EXISTS graph_summary (graph TEXT PRIMARY KEY, seq INTEGER, meta TEXT)")
+  (when (and (seq (rows db "SELECT 1 FROM events LIMIT 1")) (empty? (rows db "SELECT 1 FROM event_ids LIMIT 1")))
+    (proj/transact! db (fn []
+                         (doseq [[gid n body] (rows db "SELECT graph, batch, body FROM events")
+                                 e (<-text body) :when (string? (:ev/id e))]
+                           (exec! db "INSERT OR IGNORE INTO event_ids (graph, id, batch, request) VALUES (?,?,?,?)" gid (:ev/id e) n (:ev/request e)))
+                         nil)))
   (->Sqlite db))

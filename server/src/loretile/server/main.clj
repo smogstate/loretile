@@ -393,12 +393,12 @@
    before it sends it (loretile.typing/json-schema)."
   [ex]
   (client-api! ex (fn [_actor {gid :graph type :type}]
-                    (let [k (when (schema/graph-id? gid) (graphs/kg-of gid))
-                          p (some-> k :kg fold/defined)]
+                    ;; the ontology off the projection's heads: no graph built (Big-Graphs slice 2)
+                    (let [p (when (and (schema/graph-id? gid) (not (graphs/deleted? gid))) (graphs/profile-of gid))]
                       (cond
                         (not (schema/graph-id? gid)) [400 {:error "\"graph\" names the graph by its URN"}]
                         (graphs/deleted? gid) [410 {:error (str "graph " gid " was deleted")}]
-                        (nil? k) [404 {:error (str "no graph " gid)}]
+                        (nil? p) [404 {:error (str "no graph " gid)}]
                         (string? type) (if-let [s (typing/json-schema p (keyword type))]
                                          [200 s]
                                          [404 {:error (str "no type " type " in the graph's ontology")}])
