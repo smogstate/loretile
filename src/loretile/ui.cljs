@@ -31,6 +31,8 @@
 (declare fly-to!)   ; the route watcher brings an opened topic into view
 (declare prop-filter prop-keys filter-passes? undo-asked! redo-asked!)   ; the map's property filter (with the rail, below)
 (defonce route (r/atom {:view :map}))
+;; the topic tapped on the map (node-click); a route to another topic clears it
+(defonce graph-sel (r/atom nil))
 
 (defn goto! [hash] (set! js/location.hash hash))
 
@@ -75,6 +77,9 @@
     ;; course last in view — the chat replaces that panel when it opens
     (case (:view @route)
       :concept (do (reset! chat/focus {:kind :topic :id (:id @route)})
+                   ;; the map (and a big graph's window) follows the topic opened
+                   ;; (palette, a chip, a link), not a selection left from before
+                   (when (not= (:id @route) @graph-sel) (reset! graph-sel nil))
                    ;; opened from search or a list: bring it into view (after the panel renders)
                    (let [id (:id @route)] (js/setTimeout #(fly-to! id) 60)))
       :course (reset! chat/focus (when (:id @route) {:kind :course :id (:id @route)}))
@@ -535,7 +540,6 @@
 ;; kintale tap semantics: a single tap SELECTS (halo) or feeds link mode;
 ;; a second tap on the selected node opens the concept as a popup window
 ;; over the map (Denis 2026-09-08)
-(defonce graph-sel (r/atom nil))
 
 (defn- node-click [id]
   ;; «double» = tapping the node that is already selected — no clock, so
@@ -775,6 +779,24 @@
           (let [nxt (->> frontier (mapcat #(sort (adj % #{}))) (remove seen) distinct
                          (filter known?) (take (- hood-cap (count out))) vec)]
             (recur (into out nxt) (into seen nxt) nxt (inc d))))))))
+
+;; the note «showing n of m topics near …» says once what the map shows, then
+;; gets out of the way (Denis 2026-12-02: «it's permanent»): it comes when the
+;; map is centred somewhere new, goes after a few seconds, or at once with ×
+(defonce ^:private hood-note-gone (r/atom nil))   ; the centre whose note went
+(defonce ^:private hood-note-timer (atom nil))    ; [centre timeout]
+
+(defn- hood-note [centre n m title]
+  (when (not= centre @hood-note-gone)
+    (when (not= centre (first @hood-note-timer))
+      (some-> (second @hood-note-timer) js/clearTimeout)
+      (reset! hood-note-timer [centre (js/setTimeout #(reset! hood-note-gone centre) 6000)]))
+    [:div.hood-note
+     (t :ui/hood-note {"{n}" n "{m}" m "{title}" title})
+     [:button.hood-note-x {:title (t :ui/close) :aria-label (t :ui/close)
+                           :on-pointer-down #(.stopPropagation %)
+                           :on-click #(reset! hood-note-gone centre)}
+      [icons/icon :close]]]))
 
 (defn- bfs-rings
   "id -> hop distance from root; unreachable ids get (inc max-found)."
@@ -1066,8 +1088,8 @@
        (when (store/loading?) [:div.hood-note.graph-loading (t :ui/server-graphs-loading)])
        ;; a big graph says what part of it the map shows, and how to move
        (when-let [{:keys [centre ids]} (hood kg)]
-         [:div.hood-note (t :ui/hood-note {"{n}" (count ids) "{m}" (or (:total (store/window-of)) (count (:concepts kg)))
-                                           "{title}" (get-in kg [:concepts centre :title])})])
+         [hood-note centre (count ids) (or (:total (store/window-of)) (count (:concepts kg)))
+          (get-in kg [:concepts centre :title])])
        ;; the past is for looking at: no tools that write
        (when (nil? @store/as-of) [rail])
        (if (and (empty? (:concepts kg)) (empty? (:proposals kg)))
@@ -2078,7 +2100,7 @@
           (for [{:keys [to type] :as e} (filter #(and (= id (:from %)) (not= :grounded-in (:type %)))
                                                 (fold/edges-at kg id))]
             ^{:key (str to type)}
-            [:span.chip {:class (when (= @edge-open [id type to]) "on") :on-click #(goto! (str "#/c/" to))}
+            [:span.chip {:class (when (= @edge-open [id type to]) "on") :on-click #(goto! (str "#/c/" (js/encodeURIComponent to)))}
              (str (edge-label kg type) " → " (get-in kg [:concepts to :title] to))
              (when-let [n (not-empty (fold/edge-props e))] [:span.chip-n (count n)])
              [:button.chip-props {:title (t :ui/properties) :aria-label (t :ui/properties)
@@ -2094,7 +2116,7 @@
                                                         (if (profile/learning? p) (= :requires (:type %)) (not= :grounded-in (:type %))))
                                                   (fold/edges-at kg id))]
             ^{:key (str "in" from type)}
-            [:span.chip.chip-in {:class (when (= @edge-open [from type id]) "on") :on-click #(goto! (str "#/c/" from))}
+            [:span.chip.chip-in {:class (when (= @edge-open [from type id]) "on") :on-click #(goto! (str "#/c/" (js/encodeURIComponent from)))}
              (if (profile/learning? p)
                (t :ui/opens-arrow {"{title}" (get-in kg [:concepts from :title] from)})
                (str (edge-label kg type true) " ← " (get-in kg [:concepts from :title] from)))
@@ -2201,13 +2223,13 @@
              (when (seq concepts)
                [:<> [:h3 [icons/icon :notes] (t :ui/topics-on-source-heading)]
                 (for [cid (take shown concepts)]
-                  ^{:key cid} [:span.chip {:on-click #(goto! (str "#/c/" cid))}
+                  ^{:key cid} [:span.chip {:on-click #(goto! (str "#/c/" (js/encodeURIComponent cid)))}
                                (get-in kg [:concepts cid :title] cid)])
                 (more concepts)])
              (when (seq objects)
                [:<> [:h3 [icons/icon :notes] (t :ui/lo-heading-plain)]
                 (for [o (take shown objects)]
-                  ^{:key (:id o)} [:span.chip {:on-click #(goto! (str "#/c/" (:concept-id o)))}
+                  ^{:key (:id o)} [:span.chip {:on-click #(goto! (str "#/c/" (js/encodeURIComponent (:concept-id o))))}
                                    (str (get-in kg [:concepts (:concept-id o) :title]) " · " (i18n/enum-label "okind" (:kind o))
                                         (when (:anchor o) (str " · " (:anchor o))))])
                 (more objects)])
@@ -2329,7 +2351,7 @@
             row (fn [{:keys [concept level] :as r}]
                   ^{:key concept}
                   [:div.crow
-                   [:span.crow-title {:on-click #(goto! (str "#/c/" concept))}
+                   [:span.crow-title {:on-click #(goto! (str "#/c/" (js/encodeURIComponent concept)))}
                     (get-in kg [:concepts concept :title] concept)]
                    [:span.lo-kind (level-labels level)]
                    [ready-badge r]])]
@@ -2513,15 +2535,40 @@
       v
       (let [v (vec (for [[id c] (:concepts kg)
                          :let [props (vec (for [[pk pv] (fold/node-props c)] (str (name pk) ": " pv)))]]
-                     {:label (:title c) :icon :notes :hint (t :ui/topic-lower)
+                     {:label (:title c) :icon :notes :hint (t :ui/topic-lower) :topic id
                       ;; a node is found by its properties too (2026-11-20)
                       :props props :lc (str/lower-case (str (:title c))) :lprops (mapv str/lower-case props)
-                      :run #(goto! (str "#/c/" id))}))]
+                      :run #(goto! (str "#/c/" (js/encodeURIComponent id)))}))]
         (reset! topic-rows-cache [(:concepts kg) v])
         v))))
 
+(defn- server-topic-rows
+  "A big graph held as a window (wiki/Big-Graphs.md slice 3): the server's
+   search over the whole graph, as palette rows — a material hit opens its
+   topic (`parent`); other classes are held here whole and found above."
+  [hits]
+  (->> hits
+       (keep (fn [{:keys [id class title short parent]}]
+               (case class
+                 "concepts" {:topic id :label title :hint (t :ui/topic-lower)}
+                 ("objects" "items") (when parent {:topic parent :label (or (not-empty title) short) :hint (t :ui/palette-in-material)})
+                 nil)))
+       (filter (comp seq :label))
+       (map (fn [{:keys [topic] :as r}] (assoc r :icon :notes :run #(goto! (str "#/c/" (js/encodeURIComponent topic))))))))
+
 (defn palette [kg]
-  (let [q (r/atom "") sel (r/atom 0)]
+  (let [q (r/atom "") sel (r/atom 0)
+        found (r/atom nil)   ; {:q :rows} — the server's answer for query q (a windowed graph)
+        timer (atom nil)
+        ask! (fn [text]
+               (js/clearTimeout @timer)
+               (when (and (store/windowed?) (not (str/blank? text)))
+                 (let [gid @store/current]
+                   (reset! timer (js/setTimeout
+                                  #(-> (sync/search gid text 12)
+                                       (p/then (fn [hits] (reset! found {:q text :rows (vec (server-topic-rows hits))})))
+                                       (p/catch (fn [_] nil)))
+                                  200)))))]
     (fn [_]
       (let [lq (str/lower-case @q)
             ;; a title match, else a property «key: value» that holds the query —
@@ -2534,6 +2581,12 @@
                                                                                     (or (:lprops a) (map str/lower-case (:props a)))))]
                                                     (assoc a :hint (nth (:props a) i)))))
                                      (palette-actions kg))))
+            ;; a window's topics are found here; the rest of the graph by the server
+            acts (let [{fq :q rows :rows} @found]
+                   (if (= fq @q)
+                     (reduce (fn [out r] (if (or (>= (count out) 12) (some #(= (:topic r) (:topic %)) out)) out (conj out r)))
+                             acts rows)
+                     acts))
             run! (fn [a] (reset! palette-open false) ((:run a)))]
         [:div.cmd-scrim {:on-click #(reset! palette-open false)}
          [:div.cmd-palette {:on-click #(.stopPropagation %)}
@@ -2543,7 +2596,7 @@
           ;; query then matched the wrong row (session-check, 2026-09-08)
           [:input.cmd-input
            {:default-value "" :ref focus! :placeholder (t :ui/palette-placeholder)
-            :on-change #(do (reset! q (.. % -target -value)) (reset! sel 0))
+            :on-change #(let [v (.. % -target -value)] (reset! q v) (reset! sel 0) (ask! v))
             :on-key-down
             (fn [e]
               (case (.-key e)
@@ -2556,7 +2609,7 @@
             [:p.cmd-empty (t :ui/nothing-found)]
             [:ul.cmd-list
              (for [[i a] (map-indexed vector (take 12 acts))]
-               ^{:key (:label a)}
+               ^{:key (str (:topic a) (:label a))}
                [:li {:class (when (= i @sel) "sel")
                      :on-click #(run! a)}
                 [icons/icon (:icon a) "cmd-ico"] [:span.cmd-label (:label a)]

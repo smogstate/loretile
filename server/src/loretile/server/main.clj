@@ -265,7 +265,7 @@
             (if edn? (edn/read {:eof ::bad} (PushbackReader. r)) (json/read r :key-fn keyword)))
           (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
-(def ^:private graph-ops #{"events" "append" "delete" "rows" "window" "report" "view" "search" "structure" "node" "changesets"})
+(def ^:private graph-ops #{"events" "append" "delete" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"})
 
 (defn- graph-api!
   "POST /api/graph/<op> — the browser's graph endpoints. The body names the
@@ -306,6 +306,11 @@
         "window" (send-json! ex 200 (graphs/window-json gid (some-> (:centre b) str)))
         ;; the ontology page's competency questions and pitfalls for a graph held as a window
         "report" (send-edn! ex 200 (graphs/report gid))
+        ;; the whole picture of a big graph: its galaxies, then one galaxy up close
+        "galaxies" (send-json! ex 200 (json/write-str (graphs/galaxies gid (some-> (:topic b) str))))
+        "galaxy" (if-let [r (graphs/galaxy gid {:id (some-> (:id b) str) :hub (some-> (:hub b) str) :from (n :from) :limit (n :limit)})]
+                   (send-json! ex 200 (json/write-str r))
+                   (send-text! ex 404 "no such galaxy"))
         "view" (send-json! ex 200 (graphs/view gid (cond-> {}
                                                       (:course b) (assoc :course (:course b))
                                                       (:pin b) (assoc :pin (:pin b))

@@ -5,7 +5,7 @@
 // built on first access (and the server's peak memory meanwhile), the window a
 // browser opens with and the window moved, guarded edits and a new link, a
 // patch of 10 000 nodes, word search, the change feed read in pages, MCP reads,
-// /api/schema, and the whole-graph download (/api/graph/rows, last: unbounded).
+// /api/schema, the galaxies, and the whole-graph download (/api/graph/rows, last: unbounded).
 // With `browser`, a release build in public/ is opened at the graph in Chrome
 // (open → map drawn, a popup, a topic outside the window, an edit, JS heap).
 // Prints one table to paste into the design page. Not in `make checks`.
@@ -99,6 +99,16 @@ const du = (p) => { try { return fs.readdirSync(p).reduce((s, f) => s + fs.statS
     row('a browser opening it: the window (/api/graph/window)', `${mb(r.bytes)} (${mb(r.wire)} gzipped) in ${r.ms} ms`);
     r = await call('api/graph/window', { graph: G, centre: 't' + Math.floor(N / 2) }, false);
     row('the window moved to another topic', `${mb(r.bytes)} in ${r.ms} ms`);
+    // the whole picture (wiki/Big-Graphs.md § Galaxies): found on the first ask, then kept per head
+    const rss0 = rssMB(server.pid);
+    r = await call('api/graph/galaxies', { graph: G, topic: 't' + Math.floor(N / 2) });
+    const gx = r.json();
+    row('galaxies: first ask (found) / server RSS before → after', `${r.ms} ms: ${gx.galaxies.length} galaxies, ${gx.bridges.length} bridges, ${gx.unlinked} unlinked, ${gx.other} other, ${mb(r.bytes)}; ${rss0} → ${rssMB(server.pid)} MB`);
+    r = await call('api/graph/galaxies', { graph: G });
+    row('galaxies: asked again (kept)', `${r.ms} ms`);
+    r = await call('api/graph/galaxy', { graph: G, id: gx.galaxies[0].id });
+    const gv = r.json();
+    row('one galaxy up close (/api/graph/galaxy)', `${r.ms} ms: ${gv.hubs.length} hubs, ${gv.links.length} links among them, ${gv.members.length} of ${gv.total} members, a border in ${gv.border.length} galaxies, ${mb(r.bytes)}`);
     if (BROWSER) await browserRun(row);
     // guarded edits: a property on a node, then a new link (the cycle check)
     const edits = [];

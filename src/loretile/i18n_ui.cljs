@@ -715,6 +715,7 @@
    :ui/files-saved {:ru "Сохранено файлов: {n}" :de "Gespeicherte Dateien: {n}" :en "Files saved: {n}"}
    :ui/course-word {:ru "курс" :de "Kurs" :en "course"}
    :ui/topic-lower {:ru "тема" :de "Thema" :en "topic"}
+   :ui/palette-in-material {:ru "в материале темы" :de "im Material eines Themas" :en "in a topic's material"}
    :ui/palette-title {:ru "Найти тему, курс или команду — ↑↓, Enter" :de "Thema, Kurs oder Befehl finden — ↑↓, Enter" :en "Find a topic, course or command — ↑↓, Enter"}
    :ui/palette-placeholder {:ru "например: название темы или «настройки»" :de "z. B. ein Thema oder «Einstellungen»" :en "e.g. a topic name or “settings”"}
    :ui/nothing-found {:ru "Ничего не найдено" :de "Nichts gefunden" :en "Nothing found"}

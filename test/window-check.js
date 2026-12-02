@@ -38,6 +38,9 @@ const N = 3000;
     const note = await page.$eval('.hood-note', (e) => e.textContent).catch(() => '');
     check(new RegExp(String(N)).test(note), 'the map says how many topics there are in all: ' + note);
     check(await page.$('.tracker') === null, 'the graph-wide ready count is absent (it would count the window)');
+    // the note says it once, then gets out of the way (Denis 2026-12-02: «it's permanent»)
+    await sleep(7000);
+    check(await page.$('.hood-note:not(.graph-loading)') === null, 'the note goes after a few seconds');
     // a topic outside the window opens: the window moves there
     const outside = await page.evaluate((n) => { const kg = loretile.store.kg(); for (let i = n - 1; i >= 0; i--) { const id = 't' + i; if (!cljs.core.contains_QMARK_(cljs.core.get(kg, cljs.core.keyword('concepts')), id)) return id; } return null; }, N);
     check(outside !== null, 'some topic is outside the window: ' + outside);
@@ -53,8 +56,53 @@ const N = 3000;
     await sleep(500);
     check(await page.evaluate((id) => cljs.core.get_in(loretile.store.kg(), cljs.core.vector(cljs.core.keyword('concepts'), id, cljs.core.keyword('definition'))), outside) === 'Правка в окне', "and is in the browser's graph");
 
-    // a topic the server does not have: «not found», and the window is not asked for again and again
+    // the palette (Ctrl+K) finds ANY topic of the graph — held here or not (the
+    // server's search), or by a word only its material has — and opens it, a
+    // topic selected on the map before or not (the window follows the topic opened)
+    await page.evaluate(() => { location.hash = '#/'; });
+    await page.waitForFunction(() => !document.querySelector('.panel'), { timeout: 5000 }).catch(() => {});
+    await sleep(500);
     await page.evaluate(() => { window.__windows = 0; const f = window.fetch; window.fetch = (u, o) => { if (String(u).includes('api/graph/window')) window.__windows++; return f(u, o); }; });
+    const viaPalette = async (query, topic, what) => {
+      const ns = await page.$$('svg.graph .node'); if (ns.length) await ns[ns.length - 1].click().catch(() => {});
+      await sleep(300);
+      const selected = await page.evaluate(() => cljs.core.deref(loretile.ui.graph_sel));
+      await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control');
+      await page.waitForSelector('.cmd-input', { timeout: 5000 });
+      await page.type('.cmd-input', query);
+      const want = 'Тема ' + topic.slice(1) + ' ';
+      await page.waitForFunction((q) => { const li = document.querySelector('.cmd-list li'); return li && li.textContent.toLowerCase().includes(q.toLowerCase()); }, { timeout: 10000 }, query).catch(() => {});
+      const first = await page.$eval('.cmd-list li', (e) => e.textContent).catch(() => '');
+      check(first.toLowerCase().includes(query.toLowerCase()), `the palette offers ${what} first: ${first.slice(0, 70)}`);
+      const before = await page.evaluate(() => window.__windows);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction((t) => document.querySelector('.panel') && document.querySelector('.panel').textContent.includes(t), { timeout: 20000 }, want).catch(() => {});
+      await sleep(2500);
+      const p = await page.$eval('.panel', (e) => e.textContent).catch(() => '');
+      check(p.includes(want) && !/не найдена/.test(p), `opened from the palette, the panel shows ${what}, not «not found»: ${p.slice(0, 50)}`);
+      const w = await page.evaluate(() => cljs.core.clj__GT_js(loretile.store.window_of()));
+      const asked = (await page.evaluate(() => window.__windows)) - before;
+      check(w.centre === topic && asked <= 1, `the window moved there once (${asked}), not back to the selection (${selected}): centre ${w.centre}`);
+      await page.evaluate(() => { location.hash = '#/'; }); await sleep(500);
+    };
+    const notHeld = () => page.evaluate((n) => { const cs = cljs.core.get(loretile.store.kg(), cljs.core.keyword('concepts'));
+      for (let i = 0; i < n; i++) if (!cljs.core.contains_QMARK_(cs, 't' + i)) return 't' + i; return null; }, N);
+    const heldFar = await page.evaluate(() => { const cs = cljs.core.get(loretile.store.kg(), cljs.core.keyword('concepts'));
+      const ids = cljs.core.clj__GT_js(cljs.core.get(loretile.store.window_of(), cljs.core.keyword('ids')));
+      const inner = new Set(ids.slice(0, ids.length / 4));
+      return cljs.core.clj__GT_js(cljs.core.keys(cs)).find((id) => !inner.has(id) && /^t\d+$/.test(id)); });
+    await viaPalette('Тема ' + heldFar.slice(1) + ' ', heldFar, 'a topic held here outside the inner part (' + heldFar + ')');
+    const farOut = await notHeld();
+    check(farOut !== null, 'some topic is not held here: ' + farOut);
+    await viaPalette('Тема ' + farOut.slice(1) + ' ', farOut, 'a topic outside the window (' + farOut + ')');
+    const matOf = await notHeld();
+    const mo = await app.append(G, `[{:ev/id "mat1" :ev/ns "${G}" :ev/actor "t" :ev/ts 11 :ev/type :change :ops [[:node-set "o-uniq" {:concept-id "${matOf}" :kind :explanation :level :novice :locale "ru" :origin :authored :text "Редкое слово зубробизон только здесь" :grounded-in "src" :is :object}]]}]`,
+      +((await (await fetch(app.base + 'api/graphs')).text()).match(/:id "urn:loretile:graph:demo"[^}]*:seq (\d+)/) || [0, 0])[1]);
+    check(!/:error/.test(await mo.text()), 'material with a rare word is added to ' + matOf);
+    await viaPalette('зубробизон', matOf, 'a topic by a word in its material (' + matOf + ')');
+
+    // a topic the server does not have: «not found», and the window is not asked for again and again
+    await page.evaluate(() => { window.__windows = 0; });
     await page.evaluate(() => { location.hash = '#/c/no-such-topic'; });
     await sleep(3000);
     const nf = await page.$eval('.panel', (e) => e.textContent).catch(() => '');

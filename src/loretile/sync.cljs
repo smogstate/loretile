@@ -141,7 +141,9 @@
 (defn- fetch-seed!
   "Graph `gid`'s seed — the server's rows: all of them up to 2 000 topics,
    else the window around `centre` (wiki/Big-Graphs.md slice 3) — and its
-   sync entry at exactly that head. A promise; one fetch per graph at a time."
+   sync entry at exactly that head. A promise of the window it seeded; one
+   fetch per graph at a time (a call while one is on its way gets THAT one's
+   promise, whatever its centre)."
   [gid & [centre]]
   (or (get @seeding gid)
       (let [pr (-> (p/let [rows (graph-op "window" (cond-> {:graph gid} centre (assoc :centre centre)))
@@ -152,7 +154,8 @@
                      (if (store/seed! gid (gs/kg-from-dump rows) (.-head d) (.-lastId d) w)
                        (do (swap! sync-state assoc gid {:seq (.-seq d) :confirmed (.-head d)})
                            (save!)
-                           true)
+                           ;; the window this answer seeded (recentre! reads its centre)
+                           (or w {}))
                        ;; answered older than the graph here (an edit landed meanwhile): again
                        ::again))
                    (p/finally #(swap! seeding dissoc gid))
@@ -214,11 +217,14 @@
     (when (and (false? whole) id (not= id centre) (not (unknown? id)) (not (contains? @wanted [gid id]))
                (or (contains? hidden id) (not (contains? (set (take (quot (count ids) 4) ids)) id))))
       (swap! wanted conj [gid id])
-      (-> (if-let [busy (get @seeding gid)] (p/then busy (fn [_] (fetch-seed! gid id))) (fetch-seed! gid id))
-          (p/then (fn [_] (when (and (not= id (:centre (store/window-of gid)))
-                                     (not (contains? (:concepts (store/kg-of gid)) id)))
-                            (swap! unknown update gid (fnil conj #{}) id))))
-          (p/finally #(swap! wanted disj [gid id]))))))
+      ;; wait until no fetch is on its way, then ask FOR this id: a fetch in
+      ;; flight is another centre's, and its answer says nothing about this id
+      (letfn [(ask [& _] (if-let [busy (get @seeding gid)] (p/then busy ask) (fetch-seed! gid id)))]
+        (-> (ask)
+            ;; «no such topic» only from the window asked for it, centred elsewhere
+            (p/then (fn [w] (when (and (not= id (:centre w)) (not (contains? (:concepts (store/kg-of gid)) id)))
+                              (swap! unknown update gid (fnil conj #{}) id))))
+            (p/finally #(swap! wanted disj [gid id])))))))
 
 (defn- fetch-log!
   "Graph `gid`'s whole log: the server's, then this browser's unconfirmed events."

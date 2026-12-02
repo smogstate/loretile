@@ -172,6 +172,14 @@
 
 (defmacro ^:private locked [db & body] `(locking (:lock ~db) ~@body))
 
+(defn each-row!
+  "Call `f` with the ResultSet at each row of `sql`, streamed, under the
+   connection's lock: nothing kept (the galaxies read a graph's every link so)."
+  [db f sql & params]
+  (locked db
+    (with-open [^ResultSet rs (.executeQuery (bind db sql params))]
+      (while (.next rs) (f rs)))))
+
 ;; --- the fold's reader over current rows -----------------------------------------
 
 (defn- kw-str [k] (subs (str k) 1))

@@ -21,6 +21,7 @@
             [loretile.server.config :as config]
             [loretile.server.embedder :as embedder]
             [loretile.server.events :as events]
+            [loretile.server.galaxies :as galaxies]
             [loretile.server.log :refer [log]]
             [loretile.fold :as fold]
             [loretile.graph-rows :as grows]
@@ -282,6 +283,66 @@
         ;; a few hundred names and ids (each list capped at 20): its printed size, twice (UTF-16)
         (cache/keep! [:report gid] [n v] (* 2 (count (pr-str v))))
         v))))
+
+;; --- GALAXIES: the whole picture of a big graph (wiki/Big-Graphs.md § Galaxies) -------
+
+(defonce ^:private galaxy-build (Object.))   ; one build at a time: its arrays are the biggest a read makes
+
+(defn- galaxy-state
+  "Graph `gid`'s galaxies (`galaxies/build`) as it stands, kept per head under
+   the cache budget: [:galaxies gid] → [event count, built], returned. The topics and
+   links are read under the graph's lock (one state), the communities found
+   outside it — writes go on meanwhile."
+  [gid]
+  (let [n (read-graph gid (fn [_ g] (event-count g)))
+        kept (cache/fetch [:galaxies gid])]
+    (if (= n (first kept))
+      kept
+      (locking galaxy-build
+        (let [kept (cache/fetch [:galaxies gid])]
+          (if (= n (first kept))
+            kept
+            (let [[n in] (read-graph gid (fn [db g] [(event-count g) (galaxies/read-input db gid)]))
+                  titles (fn [ids] (read-graph gid (fn [db _] (into {} (for [[id _ title] (proj/rows-of db gid ids)] [id title])))))
+                  v (galaxies/build in titles)]
+                            ;; 16 bytes a topic (hash, galaxy, degree), its id's bytes, and the rest printed, twice (UTF-16)
+              (cache/keep! [:galaxies gid] [n v] (+ (* 20 (long (:n in))) (alength ^bytes (:bytes (:packed v)))
+                                                    (* 2 (count (pr-str (dissoc v :hashes :gal :deg :packed)))))))))))))
+
+(defn galaxies
+  "POST /api/graph/galaxies: {:head :galaxies [{:id :name :size :hubs [[id title
+   degree] …] :kinds {type n}}] :bridges [[id id n] …] :unlinked n :other n},
+   and with `topic` :here — the galaxy it is in (\"other\", or null: unlinked
+   or no such topic)."
+  [gid topic]
+  (let [[n v] (galaxy-state gid)]
+    (cond-> (assoc (select-keys v [:galaxies :bridges :unlinked :other]) :head n)
+      topic (assoc :here (galaxies/here v topic)))))
+
+(def galaxy-page
+  "Members of a galaxy per page: the browser's window (`window-limit`), so a
+   galaxy up to it comes whole."
+  2000)
+
+(defn galaxy
+  "POST /api/graph/galaxy: galaxy `id` (its top hub's id) — or the galaxy
+   topic `hub` is in now (a saved view finds its galaxy again after the
+   galaxies were found anew) — up close: {:head :id :name :size :kinds :hubs
+   [[id title degree {other-galaxy n}] …50] :links [[id id n] …] among those
+   hubs :bridges {other-galaxy n} :members [[id title degree] …] — a page of
+   `limit` (at most `galaxy-page`) from `from`, by degree then id — :total
+   :next :border [{:galaxy :name :total :links :topics [[id title degree] …20]}]
+   — the topics outside it linked to a member, by their galaxy} — or nil."
+  [gid {:keys [id hub from limit]}]
+  (let [[n v] (galaxy-state gid)
+        id (if hub (galaxies/here v hub) id)
+        titles (fn [ids] (read-graph gid (fn [db _] (into {} (for [[id _ title] (proj/rows-of db gid ids)] [id title])))))]
+    (when-let [d (get (:detail v) id)]
+      (merge (select-keys (some #(when (= id (:id %)) %) (:galaxies v)) [:id :name :size :kinds])
+             d
+             (galaxies/view v id (or from 0) (min galaxy-page (max 1 (or limit galaxy-page))) titles)
+             {:head n
+              :bridges (into {} (for [[a b c] (:bridges v) :when (or (= a id) (= b id))] [(if (= a id) b a) c]))}))))
 
 (defn rows-json
   "Every current row as one JSON string (proj/dump-json), with the batch

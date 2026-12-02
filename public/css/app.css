@@ -859,6 +859,10 @@ select.node-type { margin-bottom: 8px; }
   max-width: min(640px, calc(100% - 32px)); padding: 6px 12px; border-radius: 10px;
   background: var(--panel, rgba(255,255,255,.92)); color: var(--muted, #666); font-size: 13px;
   box-shadow: 0 1px 4px rgba(0,0,0,.12); pointer-events: none; text-align: center; }
+.hood-note { display: flex; align-items: center; gap: 8px; animation: hood-note-in .2s ease-out; }
+.hood-note-x { border: 0; background: none; padding: 2px; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--muted); flex: none; }
+.hood-note-x svg { width: 12px; height: 12px; }
+@keyframes hood-note-in { from { opacity: 0; } to { opacity: 1; } }
 /* a hub whose links a big graph's window capped: «+N» on its rim (tap = open it) */
 .hidden-badge { cursor: pointer; }
 .hidden-badge rect { fill: var(--card); stroke: var(--line); stroke-width: 1.1; }

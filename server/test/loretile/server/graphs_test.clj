@@ -1,11 +1,14 @@
 (ns loretile.server.graphs-test
   "Graphs kept by the server (loretile.server.graphs), through its API."
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.data.json :as json]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [loretile.fold]
             [loretile.graph-store]
             [loretile.server.cache :as cache]
             [loretile.server.config :as config]
             [loretile.server.events :as events]
+            [loretile.server.galaxies :as galaxies]
             [loretile.server.graphs :as graphs]
             [loretile.server.patch :as patch]
             [loretile.server.projection :as proj])
@@ -235,3 +238,116 @@
     (is (= [6 false "f6"] ((juxt :head :more :lastId) (last pages))))
     (is (= (apply-page {} whole) (reduce apply-page {} pages)) "the pages, applied in order, are the whole")
     (is (= #{"a" "b" "d" "e"} (set (keys (:nodes (reduce apply-page {} pages))))))))
+
+;; --- galaxies (wiki/Big-Graphs.md § Galaxies) --------------------------------------
+
+(defn- planted
+  "`groups` groups of `per` topics \"g<group>-<i>\": each topic linked to
+   `inside` random topics of its group, `across` random links between groups,
+   and one topic with no link."
+  [groups per inside across seed]
+  (let [r (java.util.Random. seed)
+        id (fn [g i] (str "g" g "-" i))]
+    {:ids (conj (vec (for [g (range groups) i (range per)] (id g i))) "lonely")
+     :edges (doall (concat (for [g (range groups) i (range per) _ (range inside)] [(id g i) (id g (.nextInt r (int per)))])
+                           (for [_ (range across)] [(id (.nextInt r (int groups)) (.nextInt r (int per))) (id (.nextInt r (int groups)) (.nextInt r (int per)))])))}))
+
+(defn- group-of [id] (second (re-find #"^g(\d+)-" id)))
+
+(deftest galaxies-recover-a-planted-partition
+  (let [{:keys [ids edges]} (planted 8 60 4 40 1)
+        build #(galaxies/build (galaxies/input %1 (repeat nil) %2) (fn [ids] (zipmap ids (map str/upper-case ids))))
+        b (build ids edges)
+        members (group-by #(galaxies/here b %) (butlast ids))]
+    (is (= 8 (count (:galaxies b))) "one galaxy a group")
+    (is (= 1 (:unlinked b)) "the topic with no link counted, in no galaxy")
+    (is (nil? (galaxies/here b "lonely")))
+    (is (= (set (map :id (:galaxies b))) (set (keys members))) "every linked topic is in a galaxy")
+    (doseq [[g ms] members]
+      (is (>= (apply max (vals (frequencies (map group-of ms)))) (* 0.9 (count ms))) (str g ": nine in ten of a galaxy from one group")))
+    (is (every? #(= (:name %) (str/upper-case (:id %))) (:galaxies b)) "named by its top hub")
+    (is (= (:id (first (:galaxies b))) (ffirst (:hubs (first (:galaxies b))))) "a galaxy's id is its top hub's")
+    (testing "the same graph in another order: the same galaxies"
+      (let [b2 (build (shuffle ids) (shuffle edges))]
+        (is (= (map (juxt :id :size :hubs) (:galaxies b)) (map (juxt :id :size :hubs) (:galaxies b2))))
+        (is (= (:bridges b) (:bridges b2)))))))
+
+(deftest galaxies-count-their-bridges
+  ;; two cliques of 12 joined by 3 links, two topics alone
+  (let [a (mapv #(str "a" %) (range 12)) z (mapv #(str "z" %) (range 12))
+        clique (fn [xs] (for [i (range (count xs)) j (range i)] [(xs i) (xs j)]))
+        b (galaxies/build (galaxies/input (concat a z ["x" "y"]) (concat (repeat 12 "kind-a") (repeat 12 "kind-z"))
+                                          (concat (clique a) (clique z) [["a0" "z0"] ["a1" "z0"] ["z5" "a7"] ["a2" "a3"]]))
+                          (fn [ids] (zipmap ids ids)))
+        ga (galaxies/here b "a3") gz (galaxies/here b "z3")]
+    (is (= 2 (count (:galaxies b))))
+    (is (= 2 (:unlinked b)))
+    (is (and ga gz (not= ga gz)))
+    (is (= [[3]] (map #(subvec % 2) (:bridges b))) "three links between the two; the second a2–a3 link is inside")
+    (is (= #{ga gz} (set (take 2 (first (:bridges b))))))
+    (is (= {"kind-a" 12} (:kinds (some #(when (= ga (:id %)) %) (:galaxies b)))))))
+
+(deftest galaxies-through-the-api
+  (let [gid "urn:test:galaxies"
+        e (fn [id & ops] {:ev/id id :ev/ns gid :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)})
+        topics (fn [p] (for [i (range 12)] [:node-set (str p i) {:title (str "Тема " p i) :kind :definition}]))
+        ;; requires from the later to the earlier: no cycle
+        clique (fn [p] (for [i (range 12) j (range i)] [:edge-set (str p i) :requires (str p j) {}]))]
+    (is (= 1 (:seq (graphs/append! gid [(apply e "e1" (concat [[:node-set "solo" {:title "Один"}]] (topics "a") (topics "b") (clique "a") (clique "b")
+                                                              [[:edge-set "a11" :requires "b0" {}]]))] 0))))
+    (let [r (graphs/galaxies gid "a5")
+          state (second (#'graphs/galaxy-state gid))
+          ga (galaxies/here state "a5")
+          gb (galaxies/here state "b5")]
+      (is (= #{:head :galaxies :bridges :unlinked :other :here} (set (keys r))))
+      (is (= ga (:here r)))
+      (is (= 2 (count (:galaxies r))))
+      (is (= 1 (:unlinked r)) "solo")
+      (is (= #{:id :name :size :hubs :kinds} (set (keys (first (:galaxies r))))))
+      (is (= 10 (count (:hubs (first (:galaxies r))))) "ten hubs a galaxy")
+      (is (= {"definition" 12} (:kinds (first (:galaxies r)))) "the types as the browser names them")
+      (is (= [ga gb 1] (let [[x y c] (first (:bridges r))] (if (= x ga) [x y c] [y x c]))))
+      (is (string? (json/write-str r)) "the answer goes out as JSON")
+      (let [g (graphs/galaxy gid {:id ga})]
+        (is (= 12 (count (:hubs g))) "every topic of a small galaxy is its hub")
+        (is (= 66 (reduce + (map last (:links g)))) "the links among them: a clique of 12")
+        (is (= {gb 1} (:bridges g)))
+        (is (= {gb 1} (last (some #(when (= "a11" (first %)) %) (:hubs g)))) "which galaxy a hub links out to")
+        (is (= (str "Тема " ga) (:name g))))
+      (is (nil? (graphs/galaxy gid {:id "nowhere"})))
+      (testing "a saved view finds its galaxy by a hub it holds"
+        (is (= ga (:id (graphs/galaxy gid {:hub "a7"}))))
+        (is (nil? (graphs/galaxy gid {:hub "solo"})) "a topic with no link is in no galaxy"))
+      (testing "the view: members paged, the border by galaxy"
+        (let [g (graphs/galaxy gid {:id ga :limit 5})]
+          (is (= [12 5] [(:total g) (:next g)]))
+          (is (= 5 (count (:members g))))
+          (is (= [{:galaxy gb :name (str "Тема " gb) :total 1 :links 1 :topics [["b0" "Тема b0" 12]]}] (:border g))
+              "b0, linked from a11, the one topic outside")
+          (is (= 12 (count (distinct (mapcat :members (map #(graphs/galaxy gid {:id ga :from % :limit 5}) [0 5 10]))))))))
+      (testing "a write: the galaxies of the new state"
+        (graphs/append! gid [(e "e2" [:edge-set "a10" :requires "b1" {}])] 1)
+        (let [r2 (graphs/galaxies gid nil)]
+          (is (> (:head r2) (:head r)))
+          (is (not (contains? r2 :here)))
+          (is (= 2 (last (first (:bridges r2))))))))))
+
+(deftest a-galaxy-is-viewed-whole-with-its-border
+  (let [{:keys [ids edges]} (planted 8 60 4 40 2)
+        b (galaxies/build (galaxies/input ids (repeat nil) edges) (fn [ids] (zipmap ids ids)))
+        here #(galaxies/here b %)]
+    (is (every? (fn [[_ ms]] (= 1 (count (distinct (map group-of ms))))) (group-by here (butlast ids)))
+        "this partition is recovered exactly: a galaxy is a group")
+    (doseq [{gid :id size :size} (:galaxies b)]
+      (let [v (galaxies/view b gid 0 2000 (fn [ids] (zipmap ids ids)))
+            crossing (for [[x y] edges [in out] [[x y] [y x]] :when (and (= gid (here in)) (not= gid (here out)))] out)]
+        (is (= size (:total v) (count (:members v))) "a galaxy under the page size comes whole")
+        (is (nil? (:next v)))
+        (is (= (sort-by (juxt (comp - last) first) (:members v)) (:members v)) "by degree, then id")
+        (is (= (set crossing) (set (map first (mapcat :topics (:border v))))) "the border: exactly the outside ends of the links that leave it")
+        (is (every? (fn [{g :galaxy ts :topics}] (every? #(= g (here (first %))) ts)) (:border v)) "each under the galaxy it is in")
+        (is (= (count crossing) (reduce + (map :links (:border v)))) "the links counted")
+        (is (= (count (distinct crossing)) (reduce + (map :total (:border v)))))
+        (let [pages (take-while some? (iterate (fn [p] (when-let [nx (:next p)] (galaxies/view b gid nx 7 (fn [ids] (zipmap ids ids)))))
+                                               (galaxies/view b gid 0 7 (fn [ids] (zipmap ids ids)))))]
+          (is (= (:members v) (vec (mapcat :members pages))) "pages of 7 add up to the members"))))))
