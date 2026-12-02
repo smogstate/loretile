@@ -852,3 +852,7 @@ select.node-type { margin-bottom: 8px; }
   max-width: min(640px, calc(100% - 32px)); padding: 6px 12px; border-radius: 10px;
   background: var(--panel, rgba(255,255,255,.92)); color: var(--muted, #666); font-size: 13px;
   box-shadow: 0 1px 4px rgba(0,0,0,.12); pointer-events: none; text-align: center; }
+/* a hub whose links a big graph's window capped: «+N» on its rim (tap = open it) */
+.hidden-badge { cursor: pointer; }
+.hidden-badge rect { fill: var(--card); stroke: var(--line); stroke-width: 1.1; }
+.hidden-badge text { font-size: 10px; font-weight: 600; fill: var(--muted); text-anchor: middle; dominant-baseline: middle; }

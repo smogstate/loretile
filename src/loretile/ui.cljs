@@ -992,6 +992,15 @@
             "var(--card)"]))
        ;; the selected node shows its whole title; every node tells it on hover
        [:title (:title c)]
+       ;; a hub whose links a big graph's window capped (server hub-cap): how many
+       ;; are not here; a tap on it is a tap on the node — opened, the window
+       ;; re-centres on it (sync/recentre!). Top-left: the orbit chips are right.
+       (when-let [n (get-in (store/window-of) [:hidden id])]
+         (let [label (str "+" n) w (+ 10 (* 6 (count label)))]
+           [:g.hidden-badge {:transform (str "translate(" (- (* 0.75 R)) "," (- (* 0.75 R)) ")")}
+            [:title (t :ui/hidden-links {"{n}" n})]
+            [:rect {:x (- (/ w 2)) :y -8 :width w :height 16 :rx 8}]
+            [:text {:y 0.5} label]]))
        [:text.node-label {:y (+ R 16)}
         ;; the selected one is drawn whole in the top layer (map-view)
         (when-not selected? (let [t (:title c)] (if (> (count t) 20) (str (subs t 0 19) "…") t)))]

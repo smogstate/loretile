@@ -78,6 +78,36 @@ const N = 3000;
     const cq = await mcp('check-cqs', {});
     check(/cq-req[^\n]*answered 2999\/3000/.test(cq), 'MCP check-cqs counts over the whole graph: ' + (cq.match(/cq-req[^\n]*/) || [''])[0].slice(0, 80));
     check(/cq-none[^\n]*answered 0\/0/.test(cq), 'a question about a type no topic has asks none (as the fold counts it), not every topic');
+    // a HUB: its links to topics outside the window are capped (server hub-cap 50),
+    // the map says how many are not there; opened, a capped topic gets its own window.
+    // hub → hub2 + t0…t2099: walked from hub, 1 999 of 2 101 neighbours, 102 out (52 hidden);
+    // hub2 → t2900…t2959, outside the walk: 60 out (10 hidden)
+    const seqNow = async () => +((await (await fetch(app.base + 'api/graphs')).text()).match(/:id "urn:loretile:graph:demo"[^}]*:seq (\d+)/) || [0, 0])[1];
+    const hubOps = ['[:node-set "hub" {:title "Хаб"}] [:node-set "hub2" {:title "Хаб второй"}] [:edge-set "hub" :requires "hub2" {:provenance :authored}]']
+      .concat(Array.from({ length: 2100 }, (_, i) => `[:edge-set "hub" :requires "t${i}" {:provenance :authored}]`))
+      .concat(Array.from({ length: 60 }, (_, i) => `[:edge-set "hub2" :requires "t${2900 + i}" {:provenance :authored}]`));
+    const hb = await (await app.append(G, `[{:ev/id "hub1" :ev/ns "${G}" :ev/actor "t" :ev/ts 10 :ev/type :change :ops [${hubOps.join(' ')}]}]`, await seqNow())).text();
+    check(!/:error/.test(hb), 'a hub of 2 101 links is added' + (/:error/.test(hb) ? ': ' + hb.slice(0, 120) : ''));
+    await page.evaluate(() => { location.hash = '#/c/hub'; });
+    await page.waitForFunction(() => loretile.store.window_of() && cljs.core.get(loretile.store.window_of(), cljs.core.keyword('centre')) === 'hub', { timeout: 20000 }).catch(() => {});
+    const wh = await page.evaluate(() => cljs.core.clj__GT_js(loretile.store.window_of()));
+    check(wh.centre === 'hub' && wh.hidden && wh.hidden.hub === 52 && wh.hidden.hub2 === 10, 'the window says how many links of each hub it left out: ' + JSON.stringify(wh.hidden));
+    const hubEdges = await page.evaluate(() => cljs.core.count(cljs.core.filter((e) => cljs.core.get(e, cljs.core.keyword('from')) === 'hub', cljs.core.get(loretile.store.kg(), cljs.core.keyword('edges')))));
+    check(hubEdges === 2101 - 52, `the browser holds ${hubEdges} of the hub's 2 101 links (the walked ones and 50 more)`);
+    const badge = (title) => page.evaluate((t) => { const n = [...document.querySelectorAll('svg.graph .node')].find((g) => g.querySelector(':scope > title') && g.querySelector(':scope > title').textContent === t);
+      const b = n && n.querySelector('.hidden-badge'); return b && { text: b.querySelector('text').textContent, tip: b.querySelector('title').textContent }; }, title);
+    await page.waitForFunction(() => document.querySelector('svg.graph .hidden-badge'), { timeout: 10000 }).catch(() => {});
+    const bh = await badge('Хаб');
+    check(bh && bh.text === '+52' && /52/.test(bh.tip), 'the hub shows «+52» on the map: ' + JSON.stringify(bh));
+    check((await badge('Хаб второй') || {}).text === '+10', 'and the other hub «+10»');
+    const nBadges = await page.$$eval('svg.graph .hidden-badge', (bs) => bs.length);
+    check(nBadges === Object.keys(wh.hidden || {}).length, `only the capped topics show one (${nBadges})`);
+    // hub2 is in the window's inner part — opened, it still gets a window of its own
+    await page.evaluate(() => { location.hash = '#/c/hub2'; });
+    await page.waitForFunction(() => cljs.core.get(loretile.store.window_of(), cljs.core.keyword('centre')) === 'hub2', { timeout: 20000 }).catch(() => {});
+    const w3 = await page.evaluate(() => cljs.core.clj__GT_js(loretile.store.window_of()));
+    check(w3.centre === 'hub2', 'a capped topic opened in the inner part re-centres the window on it: ' + w3.centre);
+    await page.evaluate(() => { location.hash = '#/'; });
     // the ontology page of a big graph on an ontology of its own counts over the
     // whole graph (the server's report), not over the window
     const patch = (b) => fetch(app.base + 'api/patch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((x) => x.json());

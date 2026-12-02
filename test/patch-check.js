@@ -92,6 +92,20 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       'POST /api/changes reads it back as a patch would send it: what changed after event 1, and the head (' + JSON.stringify(changes).slice(0, 160) + ')');
     check((await post('api/changes', { graph: G, since: 1 }, { token: null })).status === 401 && (await post('api/changes', { since: 1 })).status === 400,
       'changes: the same token; the graph named in the body');
+    {
+      // in pages: `limit` changes at most, `head` where it reached, `more` while the graph is past it
+      const pages = [];
+      for (let since = 0, more = true; more && pages.length < 50;) {
+        const p = (await post('api/changes', { graph: G, since, limit: 1 })).body;
+        pages.push(p); since = p.head; more = p.more;
+      }
+      const whole = (await post('api/changes', { graph: G, since: 0 })).body;
+      const ids = new Set(pages.flatMap((p) => (p.nodes || []).map((n) => n.id)));
+      check(whole.more === false && pages.length > 1 && pages[pages.length - 1].head === whole.head && pages[pages.length - 1].lastId === whole.lastId
+            && whole.nodes.every((n) => ids.has(n.id)),
+        'changes in pages (limit 1): read on from each head until more is false — every node of the whole (' + pages.length + ' pages)');
+      check((await post('api/changes', { graph: G, since: 0, limit: 0 })).status === 400, 'changes: a limit is a positive count');
+    }
     check((await fetch(app.base + 'api/patch', { headers: { authorization: 'Bearer secret' } })).status === 405, 'GET /api/patch: 405');
     check((await post('api/patch', { id: 'nograph', nodes: [{ id: 'a', title: 'A' }] })).status === 400, 'a patch naming no graph: 400');
 

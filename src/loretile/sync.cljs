@@ -146,7 +146,9 @@
   (or (get @seeding gid)
       (let [pr (-> (p/let [rows (graph-op "window" (cond-> {:graph gid} centre (assoc :centre centre)))
                            ^js d (js/JSON.parse rows)
-                           w (some-> (.-window d) (js->clj :keywordize-keys true))]
+                           ;; hidden: {topic id → links left out}, its keys stay ids
+                           w (when-let [^js jw (.-window d)]
+                               (assoc (js->clj jw :keywordize-keys true) :hidden (js->clj (.-hidden jw))))]
                      (if (store/seed! gid (gs/kg-from-dump rows) (.-head d) (.-lastId d) w)
                        (do (swap! sync-state assoc gid {:seq (.-seq d) :confirmed (.-head d)})
                            (save!)
@@ -202,13 +204,15 @@
    (the nearest quarter of the topics walked — the map shows 1–2 links out),
    the window around it is asked for — once at a time per graph (a request
    while another is on its way waits for it), never twice for the same id
-   at once, and never again for an id the server has no topic for. Nothing
-   for a graph held whole. Called from renders: cheap when there is nothing to do."
+   at once, and never again for an id the server has no topic for. A hub
+   whose links the window capped (`:hidden`) gets its own window wherever it
+   is. Nothing for a graph held whole. Called from renders: cheap when there
+   is nothing to do."
   [id]
   (let [gid @store/current
-        {:keys [whole centre ids]} (store/window-of gid)]
+        {:keys [whole centre ids hidden]} (store/window-of gid)]
     (when (and (false? whole) id (not= id centre) (not (unknown? id)) (not (contains? @wanted [gid id]))
-               (not (contains? (set (take (quot (count ids) 4) ids)) id)))
+               (or (contains? hidden id) (not (contains? (set (take (quot (count ids) 4) ids)) id))))
       (swap! wanted conj [gid id])
       (-> (if-let [busy (get @seeding gid)] (p/then busy (fn [_] (fetch-seed! gid id))) (fetch-seed! gid id))
           (p/then (fn [_] (when (and (not= id (:centre (store/window-of gid)))

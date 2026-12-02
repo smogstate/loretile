@@ -17,6 +17,7 @@
    ids live in memory."
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
+            [loretile.server.cache :as cache]
             [loretile.server.config :as config]
             [loretile.server.embedder :as embedder]
             [loretile.server.events :as events]
@@ -98,22 +99,23 @@
 (declare rebuild-later! deleted?)
 
 (defn- projected
-  "The projection, caught up with graph `g`. Rows another fold wrote (a new
-   release) still answer while they are rebuilt aside (`rebuild-later!`);
+  "The projection, caught up with graph `g`. Rows of another
+   `proj/projection-version` (a new release) still answer while they are
+   rebuilt aside (`rebuild-later!`);
    rows that lag the batches, or none, are rebuilt now. Call under the
    graph's lock."
   [gid g]
-  (if (proj/stale-fold? @db gid (event-count g))
+  (if (proj/stale-version? @db gid (event-count g))
     (rebuild-later! gid)
     (when-let [ms (proj/ensure! @db gid (event-count g) #(vec (mapcat second (events/batches (event-store) gid))))]
       (log "projection of" gid "rebuilt:" (event-count g) "events in" ms "ms")))
   @db)
 
-(defonce ^:private head-kgs (atom {}))    ; gid → [event count, the graph as it stands]
-(defonce ^:private reports (atom {}))     ; gid → [event count, report] (`report`)
-(defonce ^:private views (atom {}))       ; gid → [[event count params] JSON] (`view`)
+;; kept in loretile.server.cache (one memory budget, the least recently used
+;; dropped first): [:head-kg gid] → [event count, the graph as it stands],
+;; [:report gid] → [event count, report], [:view gid] → [[event count params] JSON]
 (defonce ^:private rebuilder (delay (java.util.concurrent.Executors/newSingleThreadExecutor)))
-(defonce ^:private rebuilding (atom #{}))
+(defonce ^:private rebuilding (atom #{}))   ; queued in this process: one rebuild per graph
 
 (defn- rebuild-aside!
   "Build graph `gid`'s rows aside from its events (outside its lock: the
@@ -133,27 +135,33 @@
             (let [later (subvec all (min (count evs) (count all)))]
               (proj/swap-in! @db gid (count evs) later)
               ;; answers kept from the old rows: the head did not move, they would pass for current
-              (swap! head-kgs dissoc gid)
-              (swap! views dissoc gid)
-              (swap! reports dissoc gid)
+              (cache/forget-graph! gid)
               (log "projection of" gid "rebuilt aside and swapped in:" (count all) "events in"
                    (quot (- (System/nanoTime) t) 1000000) "ms"))))))
     (catch Throwable e
       (log "rebuilding" gid "failed:" (ex-message e))
       (try (proj/clear! @db (proj/aside-name gid)) (catch Throwable _)))
-    (finally (swap! rebuilding disj gid))))
+    ;; swapped in (its transaction ended it), deleted or failed: over. A crash
+    ;; never gets here — the row stays for the next start
+    (finally (proj/rebuild-over! @db gid)
+             (swap! rebuilding disj gid))))
 
 (defn rebuild-later!
-  "Queue graph `gid`'s rebuild aside (one graph at a time), unless queued."
+  "Queue graph `gid`'s rebuild aside (one graph at a time), unless queued;
+   noted in the database first, so a restart takes it up again."
   [gid]
   (when-not (contains? (first (swap-vals! rebuilding conj gid)) gid)
+    (proj/rebuild-queued! @db gid)
     (.submit ^java.util.concurrent.ExecutorService @rebuilder ^Runnable #(rebuild-aside! gid))))
 
 (defn rebuild-stale!
-  "At start: every graph whose rows another fold wrote is rebuilt aside, in
-   the background — no request waits for it."
+  "At start: every graph whose rows carry another projection version, and
+   every rebuild a stopped process left unfinished (its half-built rows are
+   cleared when it starts again), is rebuilt aside in the background — no
+   request waits for it."
   []
-  (doseq [gid (proj/graphs-of-another-fold @db)] (rebuild-later! gid)))
+  (doseq [gid (distinct (concat (proj/rebuilds-left @db) (proj/graphs-of-another-version @db)))]
+    (rebuild-later! gid)))
 
 (defn- read-graph [gid f]
   (let [st (event-store)]
@@ -252,7 +260,7 @@
    :titles {id title} of the ids they name}. Cached per head."
   [gid]
   (let [n (read-graph gid (fn [_ g] (event-count g)))
-        [k v] (get @reports gid)]
+        [k v] (cache/fetch [:report gid])]
     (if (= k n)
       v
       (let [kg (part-kg gid [])
@@ -271,7 +279,8 @@
             ids (distinct (concat (mapcat (comp :gaps :check) cqs) isolated (mapcat (fn [[a b]] [a b]) both-ways)))
             titles (read-graph gid (fn [db _] (into {} (for [[id _ title] (proj/rows-of db gid ids)] [id title]))))
             v {:cqs cqs :pitfalls pits :isolated-total isolated-total :titles titles}]
-        (swap! reports assoc gid [n v])
+        ;; a few hundred names and ids (each list capped at 20): its printed size, twice (UTF-16)
+        (cache/keep! [:report gid] [n v] (* 2 (count (pr-str v))))
         v))))
 
 (defn rows-json
@@ -283,7 +292,14 @@
 ;; --- graphs folded from a filtered log (wiki/Graph-Store.md § Backend mode, step 2) ---
 ;; The browser keeps no log in backend mode; what still needs one asks here.
 ;; ponytail: folded in memory on every new head (the JVM folds a 40k-topic
-;; log in seconds); one entry per graph — an LRU when several views matter.
+;; log in seconds); one entry per graph, under the caches' budget.
+
+(defn- kg-size
+  "A built graph's size, estimated: 1 KB a node or edge (its map, its
+   strings, the indexes — measured ≈ 600 B on the demo graphs and the
+   codebase graph; room for longer texts)."
+  [kg]
+  (* 1000 (reduce + (map #(count (get kg %)) [:concepts :objects :items :sources :proposals :edges :object-links]))))
 
 (defn- head-kg
   "Graph `gid` as it stands, at event count `n` — rebuilt from the
@@ -292,7 +308,7 @@
    ponytail: the whole graph in memory, once per head and graph — the read
    tools on the SQL reader take its place (wiki/Big-Graphs.md slice 2, item 2)."
   [gid n]
-  (let [[k v] (get @head-kgs gid)
+  (let [[k v] (cache/fetch [:head-kg gid])
         db (projected gid (loaded (event-store) gid))
         v (cond
             (= k n) v
@@ -301,8 +317,8 @@
             ;; read after a write took 15 s at 100k topics)
             (and v (< k n)) (fold/apply-delta v (grows/rows->delta v (proj/delta-since db gid k)))
             :else (fold/with-indexes (gs/rows->kg (proj/dump db gid))))]
-    ;; one graph kept: several big graphs on one server must not each hold one
-    (reset! head-kgs {gid [n v]})
+    ;; every graph's under the budget: several big graphs on one server cannot each hold one
+    (cache/keep! [:head-kg gid] [n v] (kg-size v))
     v))
 
 (defn view
@@ -317,7 +333,7 @@
     (locking (lock-of gid)
       (let [g (loaded st gid)
             n (event-count g)
-            [k v] (get @views gid)]
+            [k v] (cache/fetch [:view gid])]
         (if (= k [n params])
           v
           (let [evs (vec (mapcat second (events/batches st gid)))
@@ -328,7 +344,7 @@
                             :else evs)
                 changes (when (and course newest) (let [k (head-kg gid n)] (fold/course-changes k evs newest (get-in k [:courses course]))))
                 v (proj/kg->dump-json (fold/kg shown) {"head" n "lastId" (:ev/id (peek evs)) "cut" cut "newest" newest "changes" changes})]
-            (swap! views assoc gid [[n params] v])
+            (cache/keep! [:view gid] [[n params] v] (* 2 (count v)))
             v))))))
 
 (defn exists?
@@ -356,7 +372,12 @@
   (read-graph gid (fn [db g] (when (pos? (event-count g))
                                (fold/defined (merge fold/empty-kg (proj/heads-of db gid)))))))
 
-(defn delta-since "What changed in graph `gid` after event `n` (`proj/delta-since`)." [gid n] (read-graph gid (fn [db _] (proj/delta-since db gid n))))
+(defn delta-since
+  "What changed in graph `gid` after event `n` (`proj/delta-since`); with
+   `limit`, one page: as far as `limit` row changes reach (`proj/page-end`),
+   its :head the event count to read from next."
+  ([gid n] (read-graph gid (fn [db _] (proj/delta-since db gid n))))
+  ([gid n limit] (read-graph gid (fn [db _] (proj/delta-since db gid n (proj/page-end db gid n limit))))))
 
 (defonce ^:private query-vecs (atom {}))   ; [model text] → vector — a query asked again costs nothing
 
@@ -501,9 +522,7 @@
         (events/delete-graph! st gid (keep #(when (= gid (:graph %)) (:id %)) (vals (headers st))))
         (proj/clear! @db gid)
         (swap! graphs dissoc gid)
-        (swap! views dissoc gid)
-        (swap! reports dissoc gid)
-        (swap! head-kgs dissoc gid)
+        (cache/forget-graph! gid)
         (reset! cs-headers nil)
         {:deleted gid}))))
 

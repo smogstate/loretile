@@ -15,3 +15,6 @@ public/models/
 test/shot-*.png
 .cpcache/
 __pycache__/
+
+# Claude Code agents work in worktrees here
+.claude/worktrees/

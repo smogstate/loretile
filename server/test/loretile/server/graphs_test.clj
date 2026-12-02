@@ -3,9 +3,11 @@
   (:require [clojure.test :refer [deftest is testing]]
             [loretile.fold]
             [loretile.graph-store]
+            [loretile.server.cache :as cache]
             [loretile.server.config :as config]
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
+            [loretile.server.patch :as patch]
             [loretile.server.projection :as proj])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
@@ -98,14 +100,26 @@
   (loop [i 0] (or (f) (when (< i 600) (Thread/sleep 50) (recur (inc i))))))
 
 (defn- mark-stale!
-  "Graph `gid`'s rows as another fold left them: one node's row gone (so a
-   rebuild is seen), the head's fold another."
+  "Graph `gid`'s rows as an older projection version left them: one node's
+   row gone (so a rebuild is seen), the head's version another."
   [db gid id]
   (proj/exec! db "DELETE FROM nodes_fts WHERE rowid IN (SELECT rowid FROM nodes WHERE graph=? AND id=?)" gid id)
   (proj/exec! db "DELETE FROM nodes WHERE graph=? AND id=?" gid id)
-  (proj/exec! db "UPDATE heads SET fold='an-old-fold' WHERE graph=?" gid))
+  (proj/exec! db "UPDATE heads SET fold='0' WHERE graph=?" gid))
 
-(deftest rows-of-another-fold-answer-while-they-are-rebuilt-aside
+(deftest rows-of-this-version-are-not-rebuilt
+  ;; the version is bumped by hand, not hashed off the sources: a release that
+  ;; only changed a comment or a docstring of the fold finds every head current
+  (let [gid "urn:test:current"
+        db @graphs/db]
+    (graphs/append! gid (mapv #(ev (str "n" %) gid) (range 5)) 0)
+    (is (= (str proj/projection-version) (:fold (proj/head db gid))) "stamped with the version")
+    (is (not (proj/stale-version? db gid 5)))
+    (is (not-any? #{gid} (proj/graphs-of-another-version db)) "start finds nothing to rebuild")
+    (graphs/structure gid)
+    (is (not-any? #{gid} (proj/rebuilds-left db)) "and a read queues nothing")))
+
+(deftest rows-of-another-version-answer-while-they-are-rebuilt-aside
   ;; wiki/Big-Graphs.md slice 6: a release that changes the fold no longer
   ;; makes the first request wait for the rebuild — the old rows answer, the new
   ;; ones are built aside, writes meanwhile are carried over, then swapped in
@@ -114,11 +128,12 @@
         comparable #(into {} (remove (fn [[k v]] (or (nil? v) (#{:loretile.fold/eidx :loretile.fold/nbr} k)))) %)]
     (graphs/append! gid (mapv #(ev (str "n" %) gid) (range 50)) 0)
     (mark-stale! db gid "n0")
-    (is (proj/stale-fold? db gid 50))
+    (is (proj/stale-version? db gid 50))
     (is (some? (graphs/structure gid)) "a read answers from the old rows")
     (graphs/append! gid [(ev "late" gid)] 1)
-    ;; a write keeps the old fold on the head: only the swap sets this one's
-    (is (wait-until #(= @proj/fold-hash (:fold (proj/head db gid)))) "rebuilt by this fold")
+    ;; a write keeps the old version on the head: only the swap sets this one's
+    (is (wait-until #(= (str proj/projection-version) (:fold (proj/head db gid)))) "rebuilt to this version")
+    (is (wait-until #(not-any? #{gid} (proj/rebuilds-left db))) "the rebuild noted in the database is over")
     (is (= (comparable (loretile.fold/kg (mapcat second (events/batches (graphs/event-store) gid))))
            (comparable (loretile.graph-store/rows->kg (proj/dump db gid))))
         "the rows are the fold of every event — the row lost and the write made meanwhile included")
@@ -140,3 +155,83 @@
       (is (= {:deleted gid} (graphs/delete! gid))))
     (is (wait-until #(zero? (n-rows aside))) "the rows built aside are dropped, not swapped in")
     (is (zero? (n-rows gid)) "the deleted graph has no rows")))
+
+(deftest a-rebuild-a-crash-left-is-taken-up-at-start
+  ;; the process died while graph X was rebuilt aside: its rebuild is noted in
+  ;; the database, its aside rows half built. The next start takes it up again
+  ;; from a clean slate and swaps it in
+  (let [gid "urn:test:crashed"
+        db @graphs/db
+        aside (proj/aside-name gid)
+        evs (fn [] (mapcat second (events/batches (graphs/event-store) gid)))
+        comparable #(into {} (remove (fn [[k v]] (or (nil? v) (#{:loretile.fold/eidx :loretile.fold/nbr} k)))) %)]
+    (graphs/append! gid (mapv #(ev (str "n" %) gid) (range 50)) 0)
+    (mark-stale! db gid "n0")
+    (proj/exec! db "UPDATE heads SET fold=? WHERE graph=?" (str proj/projection-version) gid) ; current, yet lost a row
+    (proj/rebuild-aside! db gid (take 20 (evs)))            ; half built when it died
+    (proj/exec! db "UPDATE nodes SET title='половина' WHERE graph=?" aside)
+    (proj/rebuild-queued! db gid)                           ; …and noted, as `rebuild-later!` does
+    (is (some #{gid} (proj/rebuilds-left db)))
+    (is (not-any? #{gid} (proj/graphs-of-another-version db)) "only the note tells it apart")
+    (graphs/rebuild-stale!)                                 ; the start
+    (is (wait-until #(not-any? #{gid} (proj/rebuilds-left db))) "taken up and over")
+    (is (= (comparable (loretile.fold/kg (evs))) (comparable (loretile.graph-store/rows->kg (proj/dump db gid))))
+        "the rows are the fold of every event — the half-built ones did not leak in")
+    (is (empty? (proj/rows db "SELECT 1 FROM nodes WHERE graph=?" aside)) "nothing left aside")))
+
+(deftest an-evicted-cache-is-rebuilt-to-the-same-answer
+  ;; every cache under the budget holds only what the tables hold: dropped, the
+  ;; next use builds the same answer
+  (let [gid "urn:test:evicted"
+        e (fn [id & ops] {:ev/id id :ev/ns gid :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)})
+        comparable #(into {} (remove (fn [[k v]] (or (nil? v) (#{:loretile.fold/eidx :loretile.fold/nbr} k)))) %)
+        db @graphs/db]
+    (graphs/append! gid [(e "e1" [:node-set "a" {:title "Альфа"}] [:node-set "b" {:title "Бета"}] [:edge-set "b" :requires "a" {}])] 0)
+    (proj/put-vectors! db "m" (for [[h i] (map vector (map first (proj/rows db "SELECT text_hash FROM nodes WHERE graph=? AND to_seq IS NULL ORDER BY id" gid)) (range))]
+                                [h (if (zero? i) [1.0 0.0] [0.0 1.0])]))
+    (let [semantic #(proj/search db gid {:vec [1.0 0.1] :model "m" :mode "semantic" :limit 2})
+          before [(comparable (:kg (graphs/kg-of gid))) (graphs/report gid) (semantic)]]
+      (is (= "a" (ffirst (last before))) "the matrix answers")
+      (cache/forget! (constantly true))
+      (is (= before [(comparable (:kg (graphs/kg-of gid))) (graphs/report gid) (semantic)]) "dropped and built again: the same")
+      (with-redefs [cache/budget (constantly 0)]
+        (is (= before [(comparable (:kg (graphs/kg-of gid))) (graphs/report gid) (semantic)]) "nothing kept at all: the same")))
+    (testing "the cycle check, its relation dropped by the budget, still refuses a cycle"
+      (graphs/append! gid [(e "e2" [:node-set "c" {:title "Гамма"}] [:edge-set "c" :requires "b" {}])] 1)
+      (with-redefs [cache/budget (constantly 0)]
+        (is (some? (:error (graphs/append! gid [(e "e3" [:edge-set "a" :requires "c" {}])] 2)))))
+      (is (some? (:error (graphs/append! gid [(e "e3" [:edge-set "a" :requires "c" {}])] 2))) "and kept again, too"))))
+
+(deftest the-feed-in-pages-adds-up-to-the-whole
+  ;; POST /api/changes from `since: 0` on a big graph is read in pages, each the
+  ;; rows as they stood after the event it reached — applied in order, they are
+  ;; the graph as it stands
+  (let [gid "urn:test:feed"
+        e (fn [id & ops] {:ev/id id :ev/ns gid :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)})
+        evs [(e "f1" [:node-set "a" {:title "A"}] [:node-set "b" {:title "B"}] [:node-set "c" {:title "C"}] [:edge-set "b" :requires "a" {}])
+             (e "f2" [:node-set "d" {:title "D"}] [:node-set "a" {:title "A2"}])
+             (e "f3" [:edge-remove "b" :requires "a"] [:node-remove "b"])
+             (e "f4" [:node-set "e" {:title "E"}])
+             (e "f5" [:node-set "b" {:title "B again"}] [:edge-set "c" :requires "d" {}])
+             (e "f6" [:node-set "e" {:title "E2"}] [:node-remove "c"])]
+        _ (doseq [[i ev] (map-indexed vector evs)] (is (nil? (:error (graphs/append! gid [ev] i)))))
+        whole (patch/feed gid 0)
+        apply-page (fn [st {:keys [nodes edges removed]}]
+                     (as-> st st
+                       (update st :nodes #(apply dissoc % (:nodes removed)))
+                       (update st :edges #(apply dissoc % (map (juxt :from :relation :to) (:edges removed))))
+                       (update st :nodes (fnil into {}) (map (juxt :id identity) nodes))
+                       (update st :edges (fnil into {}) (map (juxt (juxt :from :relation :to) identity) edges))))
+        pages (loop [since 0 out []]
+                (let [p (patch/feed gid since 2)]
+                  (if (or (not (:more p)) (> (count out) 20)) (conj out p) (recur (:head p) (conj out p)))))]
+    (is (and (= 6 (:head whole)) (false? (:more whole)) (= "f6" (:lastId whole))) "one answer: the whole graph")
+    (is (< 2 (count pages)) "in pages of 2")
+    (is (apply < (map :head pages)) "each page reaches further")
+    (is (= 1 (:head (first pages))) "an event bigger than the page comes whole, alone")
+    (is (every? nil? (map :lastId (butlast pages))))
+    (is (= "A" (:title (first (filter #(= "a" (:id %)) (:nodes (first pages)))))) "a page is the rows as they stood where it ends, not as they stand")
+    (is (some #(some #{"b"} (get-in % [:removed :nodes])) pages) "a node removed then, and back since, is removed on that page")
+    (is (= [6 false "f6"] ((juxt :head :more :lastId) (last pages))))
+    (is (= (apply-page {} whole) (reduce apply-page {} pages)) "the pages, applied in order, are the whole")
+    (is (= #{"a" "b" "d" "e"} (set (keys (:nodes (reduce apply-page {} pages))))))))

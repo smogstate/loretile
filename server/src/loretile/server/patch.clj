@@ -331,24 +331,32 @@
   (cond-> (into {} (for [[pk k] own :let [v (get x k)] :when (some? v)] [pk (if (keyword? v) (name v) v)]))
     (seq (:properties x)) (assoc :properties (:properties x))))
 
+(def feed-limit
+  "Row changes one answer of the feed carries at most (more: read on from its
+   `head`) — `since: 0` on a 100 000-topic graph is not built in memory at once."
+  10000)
+
 (defn feed
   "What changed in graph `gid` after event `since` (0: everything), in the
    shape a patch sends — so another system reads what it would write:
-   {:graph :since :head :lastId :nodes [{:id :type :title … :properties}]
+   {:graph :since :head :lastId :more :nodes [{:id :type :title … :properties}]
     :edges [{:from :relation :to … :properties}]
     :removed {:nodes [id] :edges [{:from :relation :to}]}}. Topics and their
    proposals, and the links between them; material, sources and the rest are
-   the app's. Read it again from `head` for what comes next."
-  [gid since]
-  ;; ponytail: everything since `since` in one answer (gzip carries it); pages when a feed outgrows a request
-  (let [{:keys [head last-id nodes removed edges removed-edges]} (graphs/delta-since gid since)
+   the app's. One page: as far as `limit` (at most `feed-limit`) row changes
+   reach, whole events — :head is where it reached, :more says the graph is
+   past it, :lastId is given on the last page. Read it again from `head` for
+   what comes next."
+  [gid since & [limit]]
+  (let [limit (min feed-limit (max 1 (or limit feed-limit)))
+        {:keys [head last-id more nodes removed edges removed-edges]} (graphs/delta-since gid since limit)
         ns (for [[id class data] nodes :when (#{"concepts" "proposals"} class)]
              (assoc (->json-item (second (gs/row->node class data)) node-fields) :id id))
         es (for [[status data] edges :when (#{"accepted" "proposed"} status)
                  :let [e (gs/row->edge data)] :when (not= :grounded-in (:type e))]
              (merge {:from (:from e) :relation (name (:type e)) :to (:to e)} (->json-item e edge-fields)))
         current (set (map (juxt :from :relation :to) es))]
-    {:graph gid :since since :head head :lastId last-id
+    {:graph gid :since since :head head :lastId last-id :more (boolean more)
      :nodes (vec ns) :edges (vec es)
      :removed {:nodes (vec removed)
                :edges (vec (distinct (for [[f t to status] removed-edges

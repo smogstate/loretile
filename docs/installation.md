@@ -159,6 +159,25 @@ leave `:embed-url` unset and the local model makes the vectors.
   makes a graph names it in the «new graph» form; the server refuses an id
   that is taken (`409`) or not a URN (`400`).
 
+### Memory
+
+- **The heap.** The server's in-memory caches — the meaning-search matrix of
+  each graph (its topics × 384 floats), each relation's links for the cycle
+  check, the graph MCP reads of a small graph, the ontology page's report,
+  past views — share ONE budget: `[:server :cache-percent]` (default `40`) of
+  the JVM's max heap. Past it, what was used longest ago is dropped and
+  built again when next asked for. The JVM sizes its heap from the
+  container's memory limit — a quarter of it by default; give it more with
+  `-e JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=70`.
+- **SQLite's own memory**, outside the heap: a 64 MB page cache and up to
+  256 MB of the file mapped (the kernel's page cache, given back under
+  pressure). Leave the container that much beyond the heap.
+- **One request** cannot take the whole graph into memory: a window or a part
+  an MCP tool reads holds at most 20 000 rows of each kind (the links of a
+  hub topic, proposals waiting, material); the feed (`POST /api/changes`)
+  comes in pages of at most 10 000 changes. A whole-graph read of a big graph
+  (`rows`, a past view) still builds it whole.
+
 ## Demo graphs
 
 With `[:app :demos true]` (the default) the server seeds three demo graphs —
@@ -287,7 +306,7 @@ else's — in the patch's own shape, so the system that writes can read the
 same records back:
 
 ```json
-{"graph": "urn:…", "since": 1241, "head": 1250,
+{"graph": "urn:…", "since": 1241, "head": 1250, "more": false,
  "nodes":   [{"id": "c7", "type": "Candidate", "title": "…", "status": "accepted", "properties": {…}}],
  "edges":   [{"from": "c7", "relation": "ships-in", "to": "r1", "status": "accepted", "properties": {…}}],
  "removed": {"nodes": ["c3"], "edges": [{"from": "c7", "relation": "ships-in", "to": "r0"}]}}
@@ -296,6 +315,15 @@ same records back:
 Nodes and edges are given as they stand now, once each, however often they
 changed. `since: 0` reads the whole graph. Poll it with the `head` it
 returned to follow the graph.
+
+**In pages.** One answer carries at most 10 000 changed nodes and edges
+(`"limit": n` asks for fewer). On a bigger change it stops early: `head` is
+where it got to, as the records stood there, and `"more": true` says the
+graph is past it — post again with `since` set to that `head` until `more`
+is `false` (`lastId`, the last event's id, comes on that last page). An
+event is never split: one patch larger than the limit comes whole, in a page
+of its own. A client that ignores `more` still sees everything — on its
+next poll.
 - **Size:** up to `[:server :max-request-mb]` (default 64 MB, counted after
   unzipping; `413` beyond). **Gzip it:** send `Content-Encoding: gzip` — a
   patch's JSON shrinks about 17× — and the server reads it as it arrives,
@@ -410,6 +438,7 @@ graph already holds are skipped, so a chunk can be sent again:
 | `[:server :port]` | `SERVER_PORT` | `8080` | port (read at start) |
 | `[:server :public-dir]` | `SERVER_PUBLIC_DIR` | `"public"` | the app's files |
 | `[:server :max-request-mb]` | `SERVER_MAX_REQUEST_MB` | `64` | a request body at most, after unzipping (a patch, an append) |
+| `[:server :cache-percent]` | `SERVER_CACHE_PERCENT` | `40` | the in-memory caches together, % of the JVM's max heap ([Memory](#memory)) |
 | `[:config :reload-ms]` | `CONFIG_RELOAD_MS` | `10000` | how often the config file is re-read |
 | `[:app :demos]` | `APP_DEMOS` | `true` | seed the demo graphs into an empty database |
 | `[:app :demos-locale]` | `APP_DEMOS_LOCALE` | `"ru"` | their language |

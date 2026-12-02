@@ -6,6 +6,9 @@
   (:require [clojure.data.json :as json]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.pprint :as pp]
+            [clojure.string :as str]
+            [clojure.walk :as walk]
             [clojure.test :refer [deftest is testing run-tests]]
             [loretile.fold :as fold]
             [loretile.graph-store :as gs]
@@ -187,6 +190,32 @@
     (is (= "n3" (first (:ids (proj/window-ids db g "n3" 5)))) "the centre first")
     (is (= 10 (count (:ids (proj/window-ids db g "n3" 50)))) "and every topic when there are fewer")))
 
+(deftest a-window-caps-a-hub
+  ;; a hub's links to topics outside the window: the first `hub-cap` of them,
+  ;; and how many were left out; links between topics walked come all
+  (let [db (temp-db)
+        n 120
+        evs [{:ev/id "e1" :ev/ns "g" :ev/actor "t" :ev/ts 1 :ev/type :change
+              :ops (vec (concat (for [i (range n)] [:node-set (str "n" i) {:title (str "Тема " i) :status :accepted}])
+                                [[:node-set "hub" {:title "Хаб" :status :accepted}]]
+                                (for [i (range n)] [:edge-set "hub" :requires (str "n" i) {:provenance :authored}])
+                                (for [i (range 1 5)] [:edge-set (str "n" i) :requires "n0" {:provenance :authored}])))}]
+        g "urn:test:hub"
+        ids ["hub" "n0" "n1" "n2" "n3" "n4"]
+        _ (proj/rebuild! db g evs)
+        d (json/read-str (proj/window-json db g {:centre "hub" :ids ids}))
+        k (gs/rows->kg (read-dump (proj/window-json db g {:centre "hub" :ids ids})))
+        hub-out (filter #(and (= "hub" (:from %)) (not (contains? (set ids) (:to %)))) (:edges k))]
+    (is (= proj/hub-cap (count hub-out)) "the hub brings hub-cap links out of the window")
+    (is (= (take proj/hub-cap (sort (remove (set ids) (map #(str "n" %) (range n))))) (sort (map :to hub-out)))
+        "the same ones every time: by type, far end")
+    (is (= {"hub" (- n 5 proj/hub-cap)} (get-in d ["window" "hidden"])) "and says how many it left out")
+    (is (= 9 (count (filter #(and (contains? (set ids) (:from %)) (contains? (set ids) (:to %))) (:edges k))))
+        "links between topics walked come all")
+    (is (= (+ (count ids) proj/hub-cap) (count (:concepts k))) "far ends only of the links brought")
+    (is (= n (count (:edges (gs/rows->kg (proj/window-rows db g ["hub"])))))
+        "without a cap (MCP's open-node) every link")))
+
 (deftest an-edge-page-lists-grounded-in-when-asked
   (let [db (temp-db)
         evs (read-log "../kg/demo/sql.ru.edn")
@@ -195,3 +224,90 @@
     (proj/rebuild! db g evs)
     (is (pos? (:total (proj/edge-page db g "grounded-in" nil 10))) "grounded-in when asked for")
     (is (= (count (remove #(= :grounded-in (:type %)) (:edges whole))) (:total (proj/edge-page db g nil nil 10))) "and left out otherwise")))
+
+;; --- the safety net of `proj/projection-version` --------------------------------------
+;; The version is bumped by hand when the rows the fold writes would differ; a
+;; forgotten bump would leave old rows in place after a release. So the rows
+;; of every log in kg/demo and kg/ontologies — history, heads, discarded keys
+;; and the full-text entries (read back through fts5vocab) — are hashed, in a
+;; form that ignores key order, and compared with the hashes committed beside
+;; this file, taken at the current version. A comment or a refactoring that
+;; writes the same rows changes nothing. kg/loretile is left out: it is
+;; regenerated from the code's docstrings, so a comment changes the log itself.
+;; Update the file with `UPDATE_FINGERPRINT=1 make test-server`.
+
+(def ^:private fingerprint-file "test/loretile/server/projection-fingerprint.edn")
+(def ^:private fingerprinted (remove #(str/includes? % "/kg/loretile/") logs))
+
+(defn- sha [^String s]
+  (subs (format "%064x" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes s "UTF-8")))) 0 16))
+
+(defn- canonical
+  "`x` with every map and set in one order, whatever order it was built in."
+  [x]
+  (walk/postwalk (fn [v] (cond (map? v) (into (sorted-map-by #(compare (pr-str %1) (pr-str %2))) v)
+                               (set? v) (vec (sort-by pr-str v))
+                               :else v))
+                 x))
+
+(defn- rows-hash [db g]
+  (let [json-col #(some-> % json/read-str)
+        q (fn [sql f] (sort-by pr-str (map f (proj/rows db sql g))))]
+    (sha (pr-str (canonical
+                  {:nodes (q "SELECT id, from_seq, to_seq, class, status, title, short, parent, text, text_hash, data FROM nodes WHERE graph=?"
+                             #(update % 10 json-col))
+                   :edges (q "SELECT \"from\", type, \"to\", from_seq, to_seq, status, data FROM edges WHERE graph=?"
+                             #(update % 6 json-col))
+                   :discarded (q "SELECT key, seq FROM discarded WHERE graph=?" identity)
+                   :heads (q "SELECT seq, last_id, props FROM heads WHERE graph=?" #(update % 2 (fn [p] (some-> p edn/read-string))))
+                   :fts (q "SELECT n.id, n.from_seq, v.col, v.term, v.\"offset\" FROM fts_instances v JOIN nodes n ON n.rowid = v.doc WHERE n.graph=?"
+                           identity)})))))
+
+(deftest the-rows-match-their-fingerprint
+  (let [db (temp-db)
+        _ (proj/exec! db "CREATE VIRTUAL TABLE IF NOT EXISTS temp.fts_instances USING fts5vocab(main, nodes_fts, 'instance')")
+        now {:projection-version proj/projection-version
+             :logs (into (sorted-map)
+                         (for [path fingerprinted :let [evs (read-log path)]]
+                           (do (proj/rebuild! db path evs)
+                               [path {:events (sha (slurp path)) :rows (rows-hash db path)}])))}
+        update-cmd "UPDATE_FINGERPRINT=1 make test-server"]
+    (if (System/getenv "UPDATE_FINGERPRINT")
+      (do (spit fingerprint-file (with-out-str (pp/pprint now)))
+          (println "  projection fingerprint written:" fingerprint-file))
+      (let [was (edn/read-string (slurp fingerprint-file))]
+        (is (= (:projection-version was) proj/projection-version)
+            (str "projection-version is " proj/projection-version ", the fingerprint was taken at "
+                 (:projection-version was) ": update the fingerprint (" update-cmd ")"))
+        (doseq [[path {:keys [events rows]}] (:logs now)
+                :let [w (get-in was [:logs path])]]
+          (if (not= events (:events w))
+            (is false (str path " is new or changed: update the fingerprint (" update-cmd
+                           ") — no bump needed when only the log changed"))
+            (is (= (:rows w) rows)
+                (str path ": the rows changed for the same events — bump projection-version "
+                     "(server/src/loretile/server/projection.clj) and update the fingerprint (" update-cmd ")"))))))))
+
+
+(deftest meaning-search-in-bytes-finds-what-floats-find
+  ;; wiki/Big-Graphs.md slice 7: the kept matrix is 8-bit integers (a scale per
+  ;; row) — on clustered vectors (a shared direction, topics, noise: like
+  ;; sentence embeddings) its top 10 is the exact cosine top 10, give or take
+  ;; a neighbour whose score differs by less than the rounding
+  (let [dim 384 rng (java.util.Random. 1)
+        unit (fn [^floats a] (let [s (Math/sqrt (areduce a j s 0.0 (+ s (* (aget a j) (aget a j)))))]
+                               (amap a j _ (float (/ (aget a j) s)))))
+        gauss #(unit (let [a (float-array dim)] (dotimes [j dim] (aset a j (float (.nextGaussian rng)))) a))
+        shared (gauss) topics (vec (repeatedly 20 gauss))
+        member #(let [^floats t (topics (.nextInt rng 20)) ^floats e (gauss) ^floats s shared]
+                  (unit (amap t j _ (float (+ (* 0.5 (aget s j)) (aget t j) (* 0.8 (aget e j)))))))
+        vs (vec (for [i (range 2000)] [(str "n" i) (member)]))
+        mx (#'proj/quantize vs dim)
+        cos (fn [^floats a ^floats b] (areduce a j s 0.0 (+ s (* (aget a j) (aget b j)))))
+        exact (fn [q] (set (take 10 (map first (sort-by #(- (cos q (second %))) vs)))))
+        hits (vec (for [_ (range 20) :let [q (member)]]
+                    (count (filter (exact q) (#'proj/nearest-in mx (vec q) 10)))))]
+    (is (= (* 2000 dim) (alength ^bytes (:m mx))) "a byte a value")
+    (is (every? #(>= % 9) hits) (str "at least 9 of the exact 10: " hits))
+    (is (= "n7" (first (#'proj/nearest-in mx (vec (second (vs 7))) 3))) "a row's own vector finds it first")
+    (is (= [] (#'proj/nearest-in mx [1.0 2.0] 3)) "a vector of another size: nothing")))

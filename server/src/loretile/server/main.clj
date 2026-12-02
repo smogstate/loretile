@@ -32,7 +32,8 @@
      POST /api/mcp              → MCP for agents (loretile.server.mcp), Bearer [:mcp :token] once set; open before
      POST /api/patch            → {graph, id, nodes, edges, remove, …} in JSON → one change event
                                 (loretile.server.patch); Bearer [:api :token] once set; open before
-     POST /api/changes          → {graph, since} → what changed after event `since`, as a patch would send it, and the head
+     POST /api/changes          → {graph, since, limit?} → what changed after event `since`, as a patch would send it, and the head
+                                to read on from (a page: at most 10 000 changes, :more while there are more)
      POST /api/schema           → {graph, type?} → the JSON Schema of a type's properties (or every type's)
 
    No authentication: it runs behind an auth proxy."
@@ -416,17 +417,19 @@
                                                                     [(name (:id r)) (typing/relation-json-schema p (:id r))]))}])))))
 
 (defn- changes-api!
-  "POST /api/changes — {graph, since} → what changed in the graph after event
-   `since`, in the patch's shape (`patch/feed`): nodes and edges as they
-   stand, what was removed, and the head to read from next."
+  "POST /api/changes — {graph, since, limit?} → what changed in the graph after
+   event `since`, in the patch's shape (`patch/feed`): nodes and edges as they
+   stand, what was removed, and the head to read from next — one page of at
+   most `limit` (≤ 10 000) row changes, :more while the graph is past it."
   [ex]
-  (client-api! ex (fn [_actor {gid :graph since :since}]
+  (client-api! ex (fn [_actor {gid :graph since :since limit :limit}]
                     (cond
                       (not (schema/graph-id? gid)) [400 {:error "\"graph\" names the graph by its URN"}]
                       (not (and (integer? since) (>= since 0))) [400 {:error "\"since\" is an event count (0: everything)"}]
+                      (not (or (nil? limit) (and (integer? limit) (pos? limit)))) [400 {:error "\"limit\" is a positive count of changes (at most 10 000 a page)"}]
                       (graphs/deleted? gid) [410 {:error (str "graph " gid " was deleted")}]
                       (not (graphs/exists? gid)) [404 {:error (str "no graph " gid)}]
-                      :else [200 (patch/feed gid since)]))))
+                      :else [200 (patch/feed gid since limit)]))))
 
 ;; --- routes ---------------------------------------------------------------------------
 
