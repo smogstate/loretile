@@ -174,9 +174,17 @@
                   (filter #(contains? (set ids) (:from %)) (:edges k)))
           "an edge's far end is in the window too")
       (is (= (count (:courses whole)) (count (:courses k))) "the small classes whole")
-      (is (= {"centre" "join" "total" (count (:concepts whole)) "whole" false "ids" ids} (get d "window"))))
-    (is (= (:id (apply max-key #(or (:changed-at %) 0) (vals (:concepts whole)))) (:centre (proj/window-ids db g "nope" 3)))
-        "an unknown centre: the topic changed last")))
+      (is (= {"centre" "join" "total" (count (:concepts whole)) "whole" false "ids" ids}
+             (dissoc (get d "window") "hubs")))
+      (is (= (mapv vec (proj/hubs db g)) (get-in d ["window" "hubs"])) "with the graph's hubs"))
+    ;; Denis 2026-12-02: «find nodes with most connections and build around them»
+    (let [deg (fn [id] (count (filter #(and (not= :grounded-in (:type %)) (or (= id (:from %)) (= id (:to %)))) (:edges whole))))
+          order (sort-by (juxt (comp - deg) identity) (keys (:concepts whole)))]
+      (is (= (take proj/hubs-n order) (map first (proj/hubs db g)))
+          "the hubs: the most connected topics, most first, ties by id")
+      (is (= (map deg (take proj/hubs-n order)) (map #(nth % 2) (proj/hubs db g))) "with their degrees")
+      (is (= (first order) (:centre (proj/window-ids db g "nope" 3)))
+          "an unknown centre: the most connected topic"))))
 
 (deftest a-window-of-a-sparse-graph-is-filled
   ;; review 2026-12-02: topics without accepted links (a fresh intake) gave a

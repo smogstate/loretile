@@ -28,7 +28,7 @@
 
 ;; --- routing ---------------------------------------------------------------
 
-(declare fly-to!)   ; the route watcher brings an opened topic into view
+(declare fly-to! graph-sel)   ; the route watcher brings an opened topic into view (and selects it)
 (declare prop-filter prop-keys filter-passes? undo-asked! redo-asked!)   ; the map's property filter (with the rail, below)
 (defonce route (r/atom {:view :map}))
 ;; the topic tapped on the map (node-click); a route to another topic clears it
@@ -77,10 +77,11 @@
     ;; course last in view — the chat replaces that panel when it opens
     (case (:view @route)
       :concept (do (reset! chat/focus {:kind :topic :id (:id @route)})
-                   ;; the map (and a big graph's window) follows the topic opened
-                   ;; (palette, a chip, a link), not a selection left from before
-                   (when (not= (:id @route) @graph-sel) (reset! graph-sel nil))
-                   ;; opened from search or a list: bring it into view (after the panel renders)
+                   ;; opened from search, a chip or a link: it IS the selection — a topic
+                   ;; selected before outranked it, so the big map stayed centred on the old
+                   ;; one and a big graph's window followed that one (focus-root)
+                   (reset! graph-sel (:id @route))
+                   ;; bring it into view (after the panel renders)
                    (let [id (:id @route)] (js/setTimeout #(fly-to! id) 60)))
       :course (reset! chat/focus (when (:id @route) {:kind :course :id (:id @route)}))
       ;; the chat keeps what was in view; any other screen leaves it
@@ -278,7 +279,7 @@
                       p (at to) q (at from)]
                   (when (and p q)
                     (case kind
-                      "sel" (do (.setAttribute el "x" (:x p)) (.setAttribute el "y" (+ (:y p) R 16)))
+                      "sel" (do (.setAttribute el "x" (:x p)) (.setAttribute el "y" (+ (:y p) (js/Number (.getAttribute el "data-dy")))))
                       "text" (let [[x y] (text-spot p q (= from to))]
                                (.setAttribute el "x" x) (.setAttribute el "y" (- y 4)))
                       "loop" (.setAttribute el "d" (:d (edge-geom p q true)))
@@ -292,7 +293,90 @@
   [^js m k & [v]]
   (fn [el] (if el (.set m k (if v (to-array (cons el v)) el)) (.delete m k)) nil))
 
-(declare hood big? edges-among)
+(declare hood big? edges-among hood-layout edge-label mount-map!)
+
+;; a big graph's map as a star system: the arcs, orbits and sizes `build-hood!` laid out
+(defonce ^:private hood-marks (r/atom nil))
+(defonce ^:private zoom-max (atom 8000))   ; the farthest out the map zooms, graph units
+
+(defn- degree [kg id] (count (remove #(= :grounded-in (:type %)) (fold/edges-at kg id))))
+
+(defn- build-hood!
+  "A big graph's neighbourhood (`hood`), laid out by `hood-layout` — no
+   forces: the sim only carries drags. The centre stays where it stands on
+   screen; the rest moves to its new spots in a short tween written to the
+   svg like `draw-live!` (kept nodes glide, new ones grow out of the centre,
+   leaving ones fade), or at once under prefers-reduced-motion."
+  [kg ids sig]
+  (let [old @positions
+        kept-at (fn [id] (some-> (get old id) live (dissoc :node)))
+        {:keys [centre depth] :as hd} (hood kg)
+        ;; not on the map yet (search, a link, a graph opened): the viewport's middle
+        {ax :x ay :y} (or (kept-at centre) (let [{:keys [cx cy]} @vb] {:x cx :y cy}))
+        {:keys [at arcs orbits reach]} (hood-layout kg hd [ax ay] ids)
+        in? (set ids)
+        leaving (filter #(and (not (in? %)) (contains? (:concepts kg) %)) (keys old))
+        mk (fn [id [x y] from kind] #js {:id id :x (:x from) :y (:y from) :x0 (:x from) :y0 (:y from) :fx x :fy y :kind kind})
+        arr (into-array (concat (for [id ids :let [k (kept-at id)]]
+                                  ;; put there by the author: stays there (not the centre: it IS where it stands)
+                                  (mk id (or (when (not= id centre) (place-of id)) (at id)) (or k {:x ax :y ay}) (if k "stay" "new")))
+                                (for [id leaving :let [k (kept-at id)]] (mk id [(:x k) (:y k)] k "leave"))))
+        by-id (into {} (map (fn [^js n] [(.-id n) n]) arr))
+        sim (-> (d3f/forceSimulation arr) (.stop))
+        publish! #(reset! positions (into {} (map (fn [^js n] [(.-id n) {:x (.-x n) :y (.-y n) :node n}])) (.nodes sim)))
+        deg (into {} (map (fn [id] [id (degree kg id)]) (filter (:concepts kg) ids)))
+        settle! (fn []
+                  (.nodes sim (into-array (remove #(= "leave" (.-kind ^js %)) arr)))
+                  (doseq [^js n (.nodes sim)]
+                    (set! (.-x n) (.-fx n)) (set! (.-y n) (.-fy n))
+                    (some-> ^js (.get node-els (.-id n)) .-style (.removeProperty "opacity")))
+                  (draw-live! by-id)
+                  (publish!)
+                  ;; zoomed all the way out (about the viewport's middle) the whole
+                  ;; neighbourhood fits: 8000 units cut a wide one off
+                  (let [{:keys [cx cy w h]} @vb
+                        aspect (/ w (max 1 h))
+                        far (apply max 0 (for [^js n (.nodes sim)]
+                                           (max (js/Math.abs (- (.-x n) cx)) (* aspect (js/Math.abs (- (.-y n) cy))))))]
+                    (reset! zoom-max (max 8000 (* 2.4 (+ far (* 3 R))))))
+                  (when (empty? old) (fit-all! 90)))
+        dur (if (or (empty? old) (.-matches (js/matchMedia "(prefers-reduced-motion: reduce)"))) 0 350)
+        t0 (js/performance.now)]
+    (reset! hood-marks {:centre [ax ay] :key centre :arcs arcs :orbits orbits
+                        ;; the arcs' words readable when the whole system is in view
+                        :font (max 13 (min 36 (/ reach 45)))
+                        ;; size by links, the centre a star; further out, small moons
+                        :scale (into {} (map (fn [[id d]] [id (cond-> (min 2 (+ 1 (/ (js/Math.log10 (max 1 d)) 2)))
+                                                               (= id centre) (-> (* 1.3) (max 1.6))
+                                                               (> (get depth id 0) 1) (* 0.7))])
+                                             deg))
+                        :moon (set (filter #(> (get depth % 0) 1) ids))
+                        ;; a planet's moons not on the map
+                        :more (into {} (keep (fn [id] (when (= 1 (get depth id))
+                                                        (let [n (- (deg id) (count (filter #(in? (if (= id (:from %)) (:to %) (:from %)))
+                                                                                           (remove (fn [e] (= :grounded-in (:type e))) (fold/edges-at kg id)))))]
+                                                          (when (pos? n) [id n]))))
+                                             ids))})
+    (.on sim "tick" #(draw-live! by-id))
+    (.on sim "end.publish" publish!)
+    (reset! sim-state {:sim sim :sig sig})
+    (publish!)
+    (letfn [(step [now]
+              (when (identical? sim (:sim @sim-state))
+                (let [u (if (pos? dur) (min 1 (/ (- now t0) dur)) 1)
+                      e (- 1 (js/Math.pow (- 1 u) 3))]
+                  (if (< u 1)
+                    (do (doseq [^js n arr]
+                          (set! (.-x n) (+ (.-x0 n) (* e (- (.-fx n) (.-x0 n)))))
+                          (set! (.-y n) (+ (.-y0 n) (* e (- (.-fy n) (.-y0 n))))))
+                        (draw-live! by-id)
+                        (doseq [^js n arr :let [k (.-kind n) ^js el (.get node-els (.-id n))] :when (and el (not= "stay" k))]
+                          (set! (.. el -style -opacity) (if (= k "new") e (- 1 e)))
+                          (when (= k "new")
+                            (.setAttribute el "transform" (str "translate(" (.-x n) "," (.-y n) ") scale(" (+ 0.4 (* 0.6 e)) ")"))))
+                        (js/requestAnimationFrame step))
+                    (settle!)))))]
+      (if (pos? dur) (js/requestAnimationFrame step) (step t0)))))
 
 (defn- build-sim!
   "(Re)build the simulation when the node/edge signature changes; keep
@@ -314,28 +398,21 @@
         ;; ordering relation (any ontology graph, a fresh data graph) is free
         ;; physics — one column of piled nodes hid every link (UX 2026-11-19)
         ord (profile/ordering-relation (fold/profile kg))
-        layers? (and (= :layers @layout-mode) (some #(= ord (:type %)) (:edges kg)))
+        ;; a big graph's neighbourhood is never in columns (`hood-layout`)
+        layers? (and (= :layers @layout-mode) (not (big? kg)) (some #(= ord (:type %)) (:edges kg)))
         dep (when layers? (depths kg (filter (:concepts kg) ids)))
         maxd (apply max 0 (vals dep))
         col-x (fn [id] (when-let [d (get dep id)] (+ (/ w 2) (* (- d (/ maxd 2)) col-w))))]
     (when (not= sig (:sig @sim-state))
       (some-> (:sim @sim-state) (.stop))
+      (if (big? kg)
+        (build-hood! kg ids sig)
       (let [old @positions
-            ;; where a kept node IS: its live spot (a big graph publishes only
-            ;; once settled — a re-centre mid-layout restarted from stale spots),
-            ;; without `:node`, or each new d3 node held the previous one: a
-            ;; chain growing with every re-centre
+            ;; where a kept node IS: its live spot, without `:node`, or each
+            ;; new d3 node held the previous one: a chain growing with every rebuild
             kept-at (fn [id] (some-> (get old id) live (dissoc :node)))
-            ;; a big graph re-centred: a topic joining the view starts beside a
-            ;; neighbour KEPT in it, not at a random spot — less to settle (a
-            ;; neighbour that left the view sat far from the new cluster)
-            near (when (big? kg)
-                   (fn [id] (some (fn [e] (let [o (if (= id (:from e)) (:to e) (:from e))]
-                                            (when-let [{:keys [x y]} (and (in? o) (kept-at o))]
-                                              {:x (+ x (- (rand-int 60) 30)) :y (+ y (- (rand-int 60) 30))})))
-                                  (fold/edges-at kg id))))
             nodes (clj->js (map (fn [id] (merge {:id id}
-                                                (or (kept-at id) (when near (near id))
+                                                (or (kept-at id)
                                                     ;; a new node lands where the author is looking:
                                                     ;; the canvas centre put proposals half off a panned map
                                                     (let [{:keys [cx cy]} (or @vb {:cx (/ w 2) :cy (/ h 2)})]
@@ -385,31 +462,14 @@
                  (when small? (publish!))))
           (.on sim "end.publish" publish!)
           (publish!))
-        ;; a big graph's neighbourhood is laid out OFF SCREEN: the ticks run at
-        ;; once, nothing drawn between them, then the settled map is drawn and a
-        ;; short tail finishes it. Animated, 300 nodes were 4 s of frames and
-        ;; paint at 40k. The burst waits for the next paint: run here, the
-        ;; topic's page (same commit) waited ~0.5 s more behind it.
-        (when (big? kg)
-          (let [kept (count (filter #(contains? old %) ids))]
-            (.stop sim)
-            (js/requestAnimationFrame
-             #(js/setTimeout
-               (fn []
-                 (when (identical? sim (:sim @sim-state))
-                   (.tick sim (if (> kept (* 0.6 (count ids))) 30 120))
-                   (-> sim (.alpha 0.02) (.alphaDecay 0.1) (.restart))
-                   ;; d3's own decay back once the tail ends: a later drag settles as before
-                   (.on sim "end.tail" (fn [] (.on sim "end.tail" nil)
-                                         (.alphaDecay sim (- 1 (js/Math.pow 0.001 (/ 1 300))))))))
-               0))))
+        (reset! zoom-max 8000)
         (reset! sim-state {:sim sim :sig sig})
         ;; a graph seen for the first time (nothing survives from the old
         ;; positions) opens framed whole, not at 1:1 on its middle
         ;; framed once the layout has SETTLED — a timer framed a layout
         ;; still spreading, and the frame came out too small
         (when (and (seq ids) (not-any? #(contains? old %) ids))
-          (.on sim "end.fit" (fn [] (.on sim "end.fit" nil) (fit-all! 90))))))))
+          (.on sim "end.fit" (fn [] (.on sim "end.fit" nil) (fit-all! 90)))))))))
 
 (defn- reheat! [] (some-> (:sim @sim-state) (.alphaTarget 0.3) (.restart)))
 (defn- cool! [] (some-> (:sim @sim-state) (.alphaTarget 0)))
@@ -582,12 +642,12 @@
              (fn [_ _ old new] (when (not= old new) (reset! vb nil) (reset! positions {})))))
 (defonce ^:private pointers (atom {}))   ; pointer-id -> [clientX clientY]
 (def ^:private min-w 200)
-(def ^:private max-w 8000)
+;; the farthest out: `zoom-max` (a big graph's neighbourhood can be wider than 8000)
 
 (defn- zoom-at
   "vb scaled by `factor` (>1 out, <1 in), the graph point (px,py) fixed."
   [{:keys [cx cy w h]} px py factor]
-  (let [new-w (max min-w (min max-w (* w factor)))
+  (let [new-w (max min-w (min @zoom-max (* w factor)))
         scale (/ new-w w)
         new-h (* h scale)
         fx (/ (- px (- cx (/ w 2))) w)
@@ -699,12 +759,12 @@
 
 (defn- orbit-chip
   "Kintale orbit chip: a small round button on the selected node's rim."
-  [cls ang title on-click body]
+  [cls ang rr title on-click body]
   ;; far enough that the 44 px target clears the node (d − 22 > R): at R+16 it
   ;; covered the node's own rim, and a second tap to open a selected topic
   ;; armed its removal — «a course teaches this topic» on a course target, a
   ;; silent 6 s countdown on any other (2026-11-27)
-  (let [a (* (/ js/Math.PI 180) ang) d (+ R 24)]
+  (let [a (* (/ js/Math.PI 180) ang) d (+ rr 24)]
     [:g {:class (str "orbit " cls)
          :transform (str "translate(" (* d (js/Math.cos a)) "," (* d (js/Math.sin a)) ")")
          ;; the node under the chip must not start a drag or a select
@@ -756,8 +816,76 @@
 
 (defn- big? [kg] (> (count (:concepts kg)) big-at))
 
+(defonce ^:private top-hubs-cache (atom nil))
+
+(defn- top-hubs
+  "The 20 most connected topics, [[id title links] …] most first: the
+   server's count for a graph held as a window (over the whole graph), else
+   counted here off the fold's per-node index — once per edge set."
+  [kg]
+  (or (seq (:hubs (store/window-of)))
+      (let [[k v] @top-hubs-cache]
+        (if (identical? k (:edges kg))
+          v
+          (let [v (->> (fold/neighbour-index kg)
+                       (keep (fn [[id ks]] (when (contains? (:concepts kg) id)
+                                             (let [n (count (remove #(= :grounded-in (nth % 2)) ks))]
+                                               (when (pos? n) [id n])))))
+                       (sort-by (fn [[id n]] [(- n) id]))
+                       (take 20)
+                       (mapv (fn [[id n]] [id (get-in kg [:concepts id :title]) n])))]
+            (reset! top-hubs-cache [(:edges kg) v])
+            v)))))
+
+;; collapsed until opened (Denis 2026-12-02: it covered the map's left side);
+;; whether it is open is remembered on this device
+(def ^:private hubs-open-key "loretile-hubs-open")
+(defonce ^:private hubs-open
+  (r/atom (= "1" (try (.getItem js/localStorage hubs-open-key) (catch :default _ nil)))))
+
+(defn- hubs-list
+  "The star map: a big graph's most connected topics; a tap builds the map
+   around one (the window moves there too: `hood`)."
+  [kg centre]
+  (when-let [hs (seq (top-hubs kg))]
+    [:details.hubs {:open @hubs-open
+                    :on-toggle #(let [o (.. % -target -open)]
+                                  (reset! hubs-open o)
+                                  (store/write! hubs-open-key (if o "1" "0")))}
+     [:summary {:title (t :ui/hubs-hint)} (t :ui/hubs)]
+     [:ol
+      (for [[id title n] hs]
+        ^{:key id}
+        [:li [:button {:class (when (= id centre) "on") :on-click #(reset! graph-sel id)}
+              [:span.hub-t title] [:span.hub-n n]]])]]))
+
+(def ^:private arc-cap 60)   ; an arc of the neighbourhood shows its first 60, then «+M»
+(def ^:private moon-cap 8)   ; and each node of it its first 8 further out, then «+N»
+
+(defn- ego-groups
+  "`x`'s neighbours by relation and direction — [{:type :out? :ids}], `:ids`
+   sorted by title, every one of them. A neighbour by two relations sits in
+   the first group (outgoing first, then by relation name)."
+  [kg x]
+  (let [title #(get-in kg [:concepts % :title] "")
+        rank (fn [[type out?]] [(if out? 0 1) (name type)])]
+    (->> (fold/edges-at kg x)
+         (keep (fn [{:keys [from to type]}]
+                 (let [out? (= x from) o (if out? to from)]
+                   (when (and (not= :grounded-in type) (not= o x) (contains? (:concepts kg) o))
+                     [[type out?] o]))))
+         (sort-by (comp rank first))
+         (reduce (fn [[seen m] [k o]] (if (seen o) [seen m] [(conj seen o) (update m k (fnil conj []) o)]))
+                 [#{} {}])
+         second
+         (sort-by (comp rank key))
+         (mapv (fn [[[type out?] os]] {:type type :out? out? :ids (vec (sort-by (juxt title identity) os))})))))
+
+(defonce ^:private hood-cache (atom nil))
+
 (defn- hood
-  "{:centre id :ids [id …]} of a big graph's map, or nil for a small one."
+  "{:centre id :ids [id …] :depth {id hops} :groups (ego-groups of the
+   centre)} of a big graph's map, or nil for a small one."
   [kg]
   (when (big? kg)
     (let [known? #(contains? (:concepts kg) %)
@@ -767,18 +895,135 @@
           _ (when (and sel (store/windowed?)) (js/setTimeout #(sync/recentre! sel) 0))
           centre (if (known? @hood-centre)
                    @hood-centre
-                   ;; nothing chosen yet: where work last happened
-                   (:id (apply max-key #(or (:changed-at %) 0) (vals (:concepts kg)))))
-          ;; neighbours off the fold's per-node index (no whole-graph pass)
-          adj (fn [id _] (keep #(when (not= :grounded-in (:type %)) (if (= id (:from %)) (:to %) (:from %)))
-                               (fold/edges-at kg id)))]
-      ;; 1–2 links out; further while the map would show fewer than 40
-      (loop [out [centre] seen #{centre} frontier [centre] d 0]
-        (if (or (and (>= d 2) (>= (count out) 40)) (empty? frontier) (>= (count out) hood-cap))
-          {:centre centre :ids (vec (take hood-cap out))}
-          (let [nxt (->> frontier (mapcat #(sort (adj % #{}))) (remove seen) distinct
-                         (filter known?) (take (- hood-cap (count out))) vec)]
-            (recur (into out nxt) (into seen nxt) nxt (inc d))))))))
+                   ;; nothing chosen yet: the most connected topic (Denis
+                   ;; 2026-12-02: «find nodes with most connections and build around them»)
+                   (or (ffirst (filter #(known? (first %)) (top-hubs kg))) (first (keys (:concepts kg)))))
+          [ckg ccentre cached] @hood-cache]
+      ;; asked several times a render: once per graph value and centre
+      (if (and (identical? ckg kg) (= ccentre centre))
+        cached
+        (let [groups (ego-groups kg centre)
+              ;; ring 1 is the centre's arcs, each its first `arc-cap`; the rest
+              ;; stay off the map (not pulled into a ring further out). An arc too
+              ;; long keeps its most connected: the planets with moons
+              ring1 (vec (take (dec hood-cap) (mapcat #(take arc-cap (sort-by (fn [id] (- (degree kg id))) (:ids %))) groups)))
+              ;; neighbours off the fold's per-node index (no whole-graph pass)
+              adj (fn [id] (keep #(when (not= :grounded-in (:type %)) (if (= id (:from %)) (:to %) (:from %)))
+                                 (fold/edges-at kg id)))
+              ;; 1–2 links out; further while the map would show fewer than 40
+              v (loop [out (into [centre] ring1)
+                       seen (into #{centre} (mapcat :ids groups))
+                       depth (into {centre 0} (map #(vector % 1) ring1))
+                       parent (zipmap ring1 (repeat centre))
+                       frontier ring1 d 1]
+                  (if (or (and (>= d 2) (>= (count out) 40)) (empty? frontier) (>= (count out) hood-cap))
+                    {:centre centre :ids out :depth depth :parent parent :groups groups}
+                    ;; moons: each node its first `moon-cap` not yet on the map
+                    (let [[nxt par] (reduce (fn [[v par] id]
+                                              (let [ks (->> (adj id) (filter known?) (remove seen) (remove par)
+                                                            distinct sort (take moon-cap))]
+                                                [(into v ks) (into par (map #(vector % id) ks))]))
+                                            [[] {}] frontier)
+                          nxt (vec (take (- hood-cap (count out)) nxt))]
+                      (recur (into out nxt) (into seen nxt) (into depth (map #(vector % (inc d)) nxt))
+                             (into parent (select-keys par nxt)) nxt (inc d)))))]
+          (reset! hood-cache [kg centre v])
+          v)))))
+
+;; --- the neighbourhood's layout (Denis 2026-12-02 on 3 576 topics: «I click a
+;; node and it teleports somewhere I can't even see», «we need better
+;; grouping», «I can't scroll out»): no physics. The centre stays where it
+;; was on screen; its neighbours sit on a ring around it in ARCS, one per
+;; relation and direction, labelled with the relation and its count; what
+;; lies further sits on rings outside, each near the node it hangs off. A
+;; ring too long for its circle staggers into up to three rows. Layers never
+;; apply here: columns by depth over the WHOLE graph put the neighbourhood in
+;; one row, its nodes hundreds of columns apart.
+(def ^:private slot 130)       ; a node and its label side by side on a ring
+(def ^:private row-step 110)   ; between the staggered rows of one ring
+
+(defn- ring-of
+  "[rows radius] of a ring of `n` slots at least `rmin` out, with room to
+   spare (moons keep near their planet); one row up to 900 units out."
+  [n rmin]
+  (let [need (/ (* 1.3 n slot) (* 2 js/Math.PI))
+        k (-> (/ need (max rmin 900)) js/Math.ceil (max 1) (min 3))]
+    [k (max rmin (/ need k))]))
+
+(defn- pack-angles
+  "Angles for the wished angles `as` (sorted), at least `s` apart around the
+   circle, each as near its wish as the others allow; evenly spread when
+   they do not fit."
+  [as s]
+  (let [n (count as) tau (* 2 js/Math.PI)
+        ;; in their order, turned to sit on their wishes on the whole
+        even #(let [base (mapv (fn [i] (* tau (/ i n))) (range n))
+                    off (/ (reduce + (map - as base)) n)]
+                (mapv (fn [b] (+ b off)) base))]
+    (if (>= (* n s) tau)
+      (even)
+      ;; start after the widest gap, so no push wraps round into the first
+      (let [gaps (map-indexed (fn [i a] [(- (if (< (inc i) n) (nth as (inc i)) (+ (first as) tau)) a) i]) as)
+            i0 (mod (inc (second (apply max-key first gaps))) n)
+            rot (mapv #(if (< % i0) (+ (nth as %) tau) (nth as %)) (concat (range i0 n) (range 0 i0)))
+            pushed (reduce (fn [v a] (conj v (if (seq v) (max a (+ (peek v) s)) a))) [] rot)]
+        (if (> (- (peek pushed) (first pushed)) (- tau s))
+          (even)
+          ;; pushes only go forward: shift back onto the wishes
+          (let [shift (/ (- (reduce + rot) (reduce + pushed)) n)]
+            ;; back in the order asked: rot started at i0
+            (mapv #(+ shift (nth pushed (mod (- % i0) n))) (range n))))))))
+
+(defn- hood-layout
+  "Where each of `ids` stands around the centre at `[ax ay]`:
+   {:at {id [x y]} :arcs [{:key :d :lx :ly :label :n :more :mx :my}] :size}."
+  [kg {:keys [centre depth parent groups]} [ax ay] ids]
+  (let [in? (set ids)
+        tau (* 2 js/Math.PI)
+        polar (fn [a r] [(+ ax (* r (js/Math.cos a))) (+ ay (* r (js/Math.sin a)))])
+        ;; ring 1: the arcs, one empty slot after each (where «+M» goes)
+        arcs (keep #(let [shown (filterv (fn [id] (= 1 (get depth id))) (:ids %))] (when (seq shown) (assoc % :shown shown))) groups)
+        n1 (+ (reduce + (map (comp count :shown) arcs)) (count arcs))
+        [k1 r1] (ring-of n1 240)
+        ang1 (fn [i] (+ (- (/ js/Math.PI 2)) (* tau (/ i (max n1 1)))))
+        [at1 arc-marks] (reduce (fn [[at marks i] {:keys [type out? ids shown]}]
+                                  (let [n (count shown)
+                                        half (/ tau (max n1 1) 2.6)
+                                        a0 (- (ang1 i) half) a1 (+ (ang1 (+ i n -1)) half)
+                                        ra (- r1 R 26)
+                                        [x0 y0] (polar a0 ra) [x1 y1] (polar a1 ra)
+                                        [lx ly] (polar (/ (+ a0 a1) 2) (- ra 24))
+                                        [mx my] (polar (ang1 (+ i n)) r1)
+                                        fwd (edge-label kg type false)
+                                        label (if out? fwd (let [l (edge-label kg type true)] (if (= l fwd) (str "← " l) l)))]
+                                    [(into at (map-indexed (fn [j id] [id (polar (ang1 (+ i j)) (+ r1 (* row-step (mod (+ i j) k1))))]) shown))
+                                     (conj marks {:key (str (name type) out?)
+                                                  :d (str "M" x0 "," y0 " A" ra "," ra " 0 " (if (> (- a1 a0) js/Math.PI) 1 0) " 1 " x1 "," y1)
+                                                  :lx lx :ly ly :label label :n (count ids)
+                                                  :more (- (count ids) n) :mx mx :my my})
+                                     (+ i n 1)]))
+                                [{centre [ax ay]} [] 0] arcs)
+        ;; further orbits: moons, each fanned out beside the node it hangs off
+        [at orbits] (loop [at at1 orbits (when (seq arcs) [r1]) d 2 rin (+ r1 (* row-step (dec k1)))]
+                      (let [ms (filter #(and (= d (get depth %)) (not (at %))) ids)]
+                        (if (empty? ms)
+                          [at orbits]
+                          (let [[k r] (ring-of (count ms) (+ rin (if (< (count ms) 3) slot 170)))
+                                s (/ slot (* k r))
+                                angle (fn [[x y]] (js/Math.atan2 (- y ay) (- x ax)))
+                                fans (group-by #(some-> (get parent %) at angle) ms)
+                                wish (sort-by first (for [[pa kids] fans, [j id] (map-indexed vector kids)]
+                                                      [(+ (or pa 0) (* s (- j (/ (dec (count kids)) 2)))) id]))
+                                as (pack-angles (mapv first wish) s)]
+                            (recur (into at (map-indexed (fn [i [_ id]] [id (polar (nth as i) (+ r (* row-step (mod i k))))]) wish))
+                                   (cond-> orbits (> (count ms) 2) (conj r)) (inc d) (+ r (* row-step (dec k))))))))
+        ;; anything else (a proposal, a topic no ring reached): a row below
+        rest (remove at ids)
+        bottom (+ ay 200 (apply max 0 (map (fn [[_ y]] (- y ay)) (vals at))))
+        at (into at (map-indexed (fn [i id] [id [(+ ax (* slot (- i (/ (dec (count rest)) 2)))) bottom]]) rest))]
+    {:at at :arcs arc-marks :orbits orbits
+     ;; the farthest any node stands from the centre, for the arcs' type size
+     :reach (apply max 300 (map (fn [[x y]] (js/Math.hypot (- x ax) (- y ay))) (vals at)))}))
 
 ;; the note «showing n of m topics near …» says once what the map shows, then
 ;; gets out of the way (Denis 2026-12-02: «it's permanent»): it comes when the
@@ -857,6 +1102,9 @@
    pulled them apart again — and REPLACE the places the author dragged nodes
    to: the rings are what this device remembers now."
   [kg]
+  (if (big? kg)
+    ;; a big graph's neighbourhood: its own layout again, the drags forgotten
+    (do (forget-places!) (swap! sim-state assoc :sig nil) (mount-map! kg))
   (let [adj (adjacency kg)
         ids (keys (:concepts kg))
         root (or (focus-root)
@@ -887,7 +1135,7 @@
                        [id [(.-fx nd) (.-fy nd)]]))
             true)
     (reheat!)
-    (js/setTimeout (fn [] (cool!) (fit-all! 90)) 250)))
+    (js/setTimeout (fn [] (cool!) (fit-all! 90)) 250))))
 
 (defn- course-focus
   "When a course is open: its targets and their requires-closure — the map
@@ -918,13 +1166,18 @@
                          ;; the property filter (a map tool) dims the rest
                          (when-let [f @prop-filter]
                            (when-not (filter-passes? f c) " dim filtered-out")))
-        map-prop (get-in kg [:graph :map-prop])]
+        map-prop (get-in kg [:graph :map-prop])
+        ;; a big graph's map is a star system: size by links, moons small
+        hm (when (big? kg) @hood-marks)
+        rr (* R (get-in hm [:scale id] 1))]
     (when p
       [:g {:class (str "node " (status-class status) (when empty? " node-empty") focus-class
                        (when selected? " selected")
                        (when mark (str " pending-" (name mark)))
                        ;; well-connected topics keep their titles when zoomed far out
-                       (when ((hubs kg) id) " hub"))
+                       (when ((hubs kg) id) " hub")
+                       (when (get-in hm [:moon id]) " moon")
+                       (when (= id (:key hm)) " star"))
            :transform (str "translate(" (:x p) "," (:y p) ")")
            :ref (el-ref node-els id)
            :tab-index 0
@@ -981,22 +1234,22 @@
        ;; own colour (Denis 2026-11-19: the accent brown looked foreign on a
        ;; blueprint map and around coloured types); accent when it has none
        (when (or selected? linking?)
-         [:circle.halo {:r (+ R 8) :fill "none" :stroke (or (:color (node-style kg c)) "var(--accent)")
+         [:circle.halo {:r (+ rr 8) :fill "none" :stroke (or (:color (node-style kg c)) "var(--accent)")
                    :stroke-width 2 :opacity 0.7
                    :stroke-dasharray (when linking? "6 4")}])
        [:circle.node-body (if-let [color (:color (node-style kg c))]
-                            {:r R :style {:fill color}}
-                            {:r R})]
+                            {:r rr :style {:fill color}}
+                            {:r rr})]
        ;; a merge-file edit or removal waiting on its card: a dashed halo,
        ;; the same ring the selection uses, coloured by what is coming
        (when mark
-         [:circle.pending-ring {:r (+ R 7) :fill "none" :stroke-width 2.2 :stroke-dasharray "5 4"}])
+         [:circle.pending-ring {:r (+ rr 7) :fill "none" :stroke-width 2.2 :stroke-dasharray "5 4"}])
        (when (and selected? (not @link-mode) (nil? @store/as-of))
          (let [pending? (contains? @del-pending id)]
            [:<>
-            [orbit-chip "orbit-link" -35 (t :ui/link) #(reset! link-mode {:from id})
+            [orbit-chip "orbit-link" -35 rr (t :ui/link) #(reset! link-mode {:from id})
              [glyph :link "currentColor" 13]]
-            [orbit-chip (str "orbit-del" (when pending? " pending")) 35
+            [orbit-chip (str "orbit-del" (when pending? " pending")) 35 rr
              (t (if pending? :ui/cancel :ui/remove))
              #(del-toggle! id (ops/discard-node id (fold/material-ids kg id)))
              (if pending?
@@ -1006,31 +1259,32 @@
                [glyph :trash "currentColor" 13])]]))
        ;; a style's icon draws in the node; else learning's status glyph
        (if-let [ic (:icon (node-style kg c))]
-         [glyph (keyword ic) "var(--card)"]
+         [glyph (keyword ic) "var(--card)" rr]
          (when learnable?
            [glyph (case status
                     :minimum-viable :notes :stale :clock :deprecated :minus
                     (if empty? :plus :pencil))
-            "var(--card)"]))
+            "var(--card)" rr]))
        ;; the selected node shows its whole title; every node tells it on hover
        [:title (:title c)]
        ;; a hub whose links a big graph's window capped (server hub-cap): how many
        ;; are not here; a tap on it is a tap on the node — opened, the window
        ;; re-centres on it (sync/recentre!). Top-left: the orbit chips are right.
-       (when-let [n (get-in (store/window-of) [:hidden id])]
+       ;; …or, on a big graph's map, a planet's moons left off it (`build-hood!`)
+       (when-let [[cls n] (if-let [n (get-in (store/window-of) [:hidden id])] ["hidden-badge" n] (some->> (get-in hm [:more id]) (vector "moons-badge")))]
          (let [label (str "+" n) w (+ 10 (* 6 (count label)))]
-           [:g.hidden-badge {:transform (str "translate(" (- (* 0.75 R)) "," (- (* 0.75 R)) ")")}
+           [:g {:class cls :transform (str "translate(" (- (* 0.75 rr)) "," (- (* 0.75 rr)) ")")}
             [:title (t :ui/hidden-links {"{n}" n})]
             [:rect {:x (- (/ w 2)) :y -8 :width w :height 16 :rx 8}]
             [:text {:y 0.5} label]]))
-       [:text.node-label {:y (+ R 16)}
+       [:text.node-label {:y (+ rr 16)}
         ;; the selected one is drawn whole in the top layer (map-view)
         (when-not selected? (let [t (:title c)] (if (> (count t) 20) (str (subs t 0 19) "…") t)))]
        ;; the graph's chosen property, under the title (2026-11-20)
        (when-let [v (and map-prop (get-in c [:properties map-prop]))]
-         [:text.node-prop {:y (+ R (if learnable? 44 30))} (let [v (str v)] (if (> (count v) 22) (str (subs v 0 21) "…") v))])
+         [:text.node-prop {:y (+ rr (if learnable? 44 30))} (let [v (str v)] (if (> (count v) 22) (str (subs v 0 21) "…") v))])
        (when learnable?
-         [:text.node-sub {:y (+ R 30)}
+         [:text.node-sub {:y (+ rr 30)}
           (str (t :ui/node-sub-counts {"{n}" n-lo "{m}" n-it})
                (when (fold/stale? kg (:id c)) (t :ui/node-stale-suffix)))])])))
 
@@ -1088,8 +1342,10 @@
        (when (store/loading?) [:div.hood-note.graph-loading (t :ui/server-graphs-loading)])
        ;; a big graph says what part of it the map shows, and how to move
        (when-let [{:keys [centre ids]} (hood kg)]
-         [hood-note centre (count ids) (or (:total (store/window-of)) (count (:concepts kg)))
-          (get-in kg [:concepts centre :title])])
+         [:<>
+          [hood-note centre (count ids) (or (:total (store/window-of)) (count (:concepts kg)))
+           (get-in kg [:concepts centre :title])]
+          [hubs-list kg centre]])
        ;; the past is for looking at: no tools that write
        (when (nil? @store/as-of) [rail])
        (if (and (empty? (:concepts kg)) (empty? (:proposals kg)))
@@ -1130,19 +1386,37 @@
            [:marker#arrow {:viewBox "0 0 10 10" :refX 8 :refY 5
                            :markerWidth 7 :markerHeight 7 :orient "auto-start-reverse"}
             [:path {:d "M 0 1 L 9 5 L 0 9 z"}]]]
-          @positions   ; deref: a publish re-renders (a tick only moves elements — draw-live!)
-          (let [focus (or (ego-focus kg) (course-focus kg))
+          (let [ps @positions   ; deref: a publish re-renders (a tick only moves elements — draw-live!)
+                focus (or (ego-focus kg) (course-focus kg))
                 lit (or (:ids focus) (some-> (:closure focus) set))
                 marks (chat/pending-marks)
                 ;; a big graph: only the neighbourhood is drawn
                 shown (some-> (hood kg) :ids set)
+                ;; … and, while they fade (build-hood!), the topics leaving it
+                drawn (when shown (into shown (filter (:concepts kg)) (keys ps)))
+                hm (when shown @hood-marks)
                 edges (if shown
                         (edges-among kg shown)
                         (remove #(= :grounded-in (:type %)) (:edges kg)))]
             [:<>
-             (for [e edges]
-               ^{:key (str e)} [edge-line e (and lit (not (and (lit (:from e)) (lit (:to e)))))
-                                (not (profile/learning? (fold/profile kg)))])
+             ;; the star system: faint orbits, an arc per relation with its count
+             (when-let [[cx cy] (:centre hm)]
+               [:g.ego {:key (:key hm) :style {:font-size (:font hm)}}
+                (for [r (:orbits hm)] ^{:key r} [:circle.ego-orbit {:cx cx :cy cy :r r}])
+                (for [{:keys [key d lx ly label n more mx my]} (:arcs hm)]
+                  ^{:key key}
+                  [:g.ego-arc
+                   [:path {:d d}]
+                   [:text.ego-arc-label {:x lx :y ly} (str label " · " n)]
+                   (when (pos? more)
+                     [:text.ego-more {:x mx :y my} [:title (t :ui/ego-more {"{n}" more})] (str "+" more)])])])
+             ;; a star system: the links that hold it (star — planet — moon) drawn,
+             ;; the ones across it faint — they crossed it every which way
+             (let [tree (when shown (set (map (fn [[k v]] #{k v}) (:parent (hood kg)))))]
+               (for [e edges]
+                 ^{:key (str e)} [edge-line e (or (and lit (not (and (lit (:from e)) (lit (:to e)))))
+                                                  (and tree (not (tree #{(:from e) (:to e)}))))
+                                  (not (profile/learning? (fold/profile kg)))]))
              ;; outside learning the relations ARE the content: name them on the map
              (when-not (profile/learning? (fold/profile kg))
                (for [e edges]
@@ -1150,15 +1424,16 @@
              ;; a proposed link, dashed like a ghost topic (a merge file's or the chat's)
              (for [[k p] (:proposals kg) :when (= :edge (:of p))]
                ^{:key (str k)} [edge-line (assoc p :ghost? true) false])
-             (for [id (if shown (filter shown (keys (:concepts kg))) (keys (:concepts kg)))] ^{:key id} [node kg id focus (get marks id)])
+             (for [id (if shown (filter drawn (keys (:concepts kg))) (keys (:concepts kg)))] ^{:key id} [node kg id focus (get marks id)])
              ;; the selected node's whole title, drawn on top of its neighbours'
              ;; labels — re-ordering the nodes instead moved the tapped one mid-tap
              ;; and swallowed the click that completes a link
              (let [sel (focus-root)]
                (when-let [p (and sel (pos sel))]
-                 [:text.node-label.sel-label {:x (:x p) :y (+ (:y p) R 16) :pointer-events "none"
+                 (let [dy (+ 16 (* R (get-in (when shown @hood-marks) [:scale sel] 1)))]
+                 [:text.node-label.sel-label {:x (:x p) :y (+ (:y p) dy) :data-dy dy :pointer-events "none"
                                               :ref (el-ref edge-els :sel-label [sel sel "sel"])}
-                  (get-in kg [:concepts sel :title])]))])
+                  (get-in kg [:concepts sel :title])])))])
           (for [g (filter #(= :concept (:of (val %))) (:proposals kg))]
             ^{:key (key g)} [ghost-node g])])])}))
 

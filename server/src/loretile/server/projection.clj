@@ -489,11 +489,38 @@
 (defn concept-count [db graph]
   (or (value db "SELECT count(*) FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL" graph) 0))
 
-(defn- default-centre
-  "Where work last happened: the topic changed most recently."
+(def hubs-n "How many hubs a window names (`hubs`)." 20)
+
+(defn hubs
+  "The `hubs-n` most connected topics of `graph` — [[id title degree] …],
+   degree = its current accepted edges either way, grounded-in aside; most
+   first, ties by id. One GROUP BY over the edges; kept per head."
   [db graph]
-  (value db "SELECT id FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL
-             ORDER BY json_extract(data, '$.\"changed-at\"') DESC LIMIT 1" graph))
+  (locked db
+    (let [s (value db "SELECT seq FROM heads WHERE graph=?" graph)
+          [k v] (cache/fetch [:hubs graph])]
+      (if (and v (= k s))
+        v
+        (let [live " FROM edges WHERE graph=? AND to_seq IS NULL AND status='accepted' AND type<>'grounded-in'"
+              ;; ranked before the join, so only the top few are looked up.
+              ;; ponytail: ≈ 50 ms at 5 000 topics, ≈ 0.55 s at 40 000 (one GROUP BY
+              ;; over every live edge) once per head; a degree column kept by
+              ;; apply-changes! if that is too slow
+              v (vec (rows db (str "SELECT n.id, n.title, d.deg FROM (SELECT id, count(*) deg FROM (SELECT \"from\" id" live
+                                   " UNION ALL SELECT \"to\"" live ") GROUP BY id ORDER BY deg DESC, id LIMIT " (* 10 hubs-n) ") d"
+                                   " JOIN nodes n ON n.graph=? AND n.id=d.id AND n.to_seq IS NULL AND n.class='concepts'"
+                                   " ORDER BY d.deg DESC, n.id LIMIT " hubs-n)
+                           graph graph graph))]
+          (cache/keep! [:hubs graph] [s v] (* 200 (inc (count v))))
+          v)))))
+
+(defn- default-centre
+  "A big graph opens on its most connected topic (Denis 2026-12-02: «find
+   nodes with most connections and build around them»); with no links yet,
+   on the first topic."
+  [db graph]
+  (or (ffirst (hubs db graph))
+      (value db "SELECT id FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL ORDER BY id LIMIT 1" graph)))
 
 (defn window-ids
   "Up to `limit` topic ids around `centre` (nearest first, by edges either
@@ -649,7 +676,8 @@
          ",\"heads\":" (json/write-str (pr-str heads))
          ;; ids: the topics walked, nearest first — the browser re-centres before
          ;; its focus leaves the inner part
-         ",\"window\":" (json/write-str (cond-> {:centre centre :total (locked db (concept-count db graph)) :whole false :ids ids}
+         ",\"window\":" (json/write-str (cond-> {:centre centre :total (locked db (concept-count db graph)) :whole false :ids ids
+                                                 :hubs (hubs db graph)}
                                           (seq hidden) (assoc :hidden hidden))) "}")))
 
 (defn kg->dump-json

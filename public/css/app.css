@@ -864,6 +864,29 @@ select.node-type { margin-bottom: 8px; }
 .hood-note-x svg { width: 12px; height: 12px; }
 @keyframes hood-note-in { from { opacity: 0; } to { opacity: 1; } }
 /* a hub whose links a big graph's window capped: «+N» on its rim (tap = open it) */
-.hidden-badge { cursor: pointer; }
-.hidden-badge rect { fill: var(--card); stroke: var(--line); stroke-width: 1.1; }
-.hidden-badge text { font-size: 10px; font-weight: 600; fill: var(--muted); text-anchor: middle; dominant-baseline: middle; }
+.hidden-badge, .moons-badge { cursor: pointer; }
+.hidden-badge rect, .moons-badge rect { fill: var(--card); stroke: var(--line); stroke-width: 1.1; }
+.hidden-badge text, .moons-badge text { font-size: 10px; font-weight: 600; fill: var(--muted); text-anchor: middle; dominant-baseline: middle; }
+
+/* a big graph's map as a star system (ui/build-hood!): faint orbits, an arc
+   per relation with its count, «+M» where an arc ran out of room */
+.ego { pointer-events: none; animation: hood-note-in .35s ease-out; }
+.ego-orbit { fill: none; stroke: var(--line); stroke-width: 1; opacity: .55; vector-effect: non-scaling-stroke; }
+.ego-arc path { fill: none; stroke: var(--accent); stroke-width: 3; opacity: .35; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.ego-arc-label, .ego-more { fill: var(--muted); font-weight: 600; text-anchor: middle; dominant-baseline: middle;
+  paint-order: stroke; stroke: var(--map-bg, var(--bg)); stroke-width: 4px; }
+.ego-more { pointer-events: auto; cursor: help; }
+/* moons keep their titles for a hover, a selection or a close look */
+.graph:not(.lod-near) .node.moon:not(:hover):not(.selected) .node-label { display: none; }
+.node.star .node-label { font-size: 15px; }
+@media (prefers-reduced-motion: reduce) { .ego { animation: none; } }
+/* the star map: the most connected topics, a tap re-centres the map */
+.hubs { position: absolute; top: 10px; left: 12px; z-index: 4; max-width: min(260px, calc(100% - 90px));
+  background: var(--panel, rgba(255,255,255,.92)); border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.12); font-size: 13px; }
+.hubs summary { cursor: pointer; padding: 6px 10px; color: var(--muted); font-weight: 600; }
+.hubs ol { margin: 0; padding: 0 6px 6px; list-style: none; max-height: 50vh; overflow: auto; }
+.hubs button { display: flex; width: 100%; gap: 8px; justify-content: space-between; border: 0; background: none;
+  padding: 3px 6px; border-radius: 6px; cursor: pointer; text-align: left; color: var(--fg); font: inherit; }
+.hubs button:hover, .hubs button.on { background: var(--hover, rgba(0,0,0,.06)); }
+.hubs .hub-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hubs .hub-n { color: var(--muted); flex: none; }

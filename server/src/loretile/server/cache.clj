@@ -9,7 +9,7 @@
 
    Keys are vectors, the cache's name first, the graph second:
    [:rel graph type] [:matrix graph model] [:head-kg graph] [:view graph]
-   [:report graph] [:galaxies graph]."
+   [:report graph] [:galaxies graph] [:hubs graph]."
   (:require [loretile.server.config :as config])
   (:import (java.util.concurrent.atomic AtomicLong)))
 
