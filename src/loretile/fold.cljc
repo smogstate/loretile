@@ -49,6 +49,7 @@
   (all-of [r k] "[[id node]] filed under k (:cqs, :courses …)")
   (children [r id] "[[k id node]]: the objects and items about topic id")
   (discarded? [r k] "was this proposal key rejected")
+  (keyed [r kind field value] "the ids of the current topics and proposals of type `kind` whose free property `field` holds `value` — a type's identity looked up")
   (materialize [r] "the whole graph as a kg — only for whole-graph checks (a migration, an ontology graph)"))
 
 ;; ---------------------------------------------------------------------------
@@ -233,6 +234,8 @@
   (let [idx (edge-index kg)]
     (keep idx (get (neighbour-index kg) id))))
 
+(defn- holds-key? [kind field value n] (and (= kind (:kind n)) (= value (get-in n [:properties field]))))
+
 (defrecord MapReader [kg]
   Reader
   (heads [_] (select-keys kg [:graph :profile :ontology :ontology-graph? :authors :owner]))
@@ -251,6 +254,9 @@
   (children [_ id] (concat (for [[oid o] (:objects kg) :when (= id (:concept-id o))] [:objects oid o])
                            (for [[iid i] (:items kg) :when (= id (:primary-concept-id i))] [:items iid i])))
   (discarded? [_ k] (contains? (:discarded kg) k))
+  ;; ponytail: a scan of the topics and proposals (the projection's is an index,
+  ;; proj/keyed); an index in the kg if a big typed log is ever replayed here
+  (keyed [_ kind field value] (for [at [:concepts :proposals] [id n] (get kg at) :when (holds-key? kind field value n)] id))
   (materialize [_] kg))
 
 (defn map-reader "A reader over a folded kg." [kg] (->MapReader kg))
@@ -301,6 +307,9 @@
                                                     (and (= :items at) (= id (:primary-concept-id n)))))]
                                [at nid n]))))
   (discarded? [_ k] (or (boolean (some #{k} (:discarded d))) (discarded? base k)))
+  (keyed [_ kind field value] (let [dn (:nodes d)]
+                                (concat (remove #(contains? dn %) (keyed base kind field value))
+                                        (for [[id [at n]] dn :when (and n (#{:concepts :proposals} at) (holds-key? kind field value n))] id))))
   (materialize [_] (apply-delta (materialize base) d)))
 
 (defn- over [r d] (->Overlay r d))
@@ -754,6 +763,39 @@
               [id (some-> (:kind n) name) why])]
     (when (seq bad) {:error :property-misfit :detail (vec (take 50 bad))})))
 
+(defn- keys-of
+  "[id kind field value] of each node ([id node]) whose type under `p`
+   declares an identity it holds a value for."
+  [p nodes]
+  (for [[id n] nodes
+        :let [f (:identity (profile/node-type-of p (:kind n)))
+              v (when (string? f) (get-in n [:properties f]))]
+        :when (some? v)]
+    [id (:kind n) f v]))
+
+(defn- shared-keys
+  "[type field value [ids]] of each identity value two of `ks` (`keys-of`) hold."
+  [ks]
+  (for [[[kind f v] xs] (group-by #(subvec % 1) ks) :when (< 1 (count xs))]
+    [(name kind) f v (vec (sort (map first xs)))]))
+
+(defn- identity-taken
+  "A type's identity names ONE node (2026-12-02): the topics and proposals
+   change delta `d` writes, against each other and against the stored ones
+   (read through `r`, the graph BEFORE the change — a stored node the change
+   rewrites or removes counts as it leaves it). A proposal counts: accepted,
+   it is the same node under the same id. {:error :identity-taken :detail
+   [[type field value [holder writer]]]}, or nil."
+  [r p d]
+  (let [dn (:nodes d)
+        ks (vec (keys-of p (for [[id [at n]] dn :when (and n (#{:concepts :proposals} at))] [id n])))
+        hit (or (first (shared-keys ks))
+                (some (fn [[id kind f v]]
+                        (when-let [other (first (remove #(or (= id %) (contains? dn %)) (keyed r kind f v)))]
+                          [(name kind) f v [other id]]))
+                      ks))]
+    (when hit {:error :identity-taken :detail [hit]})))
+
 (defn- link-excess
   "The first link rule with a max that node `from`'s edges of relation `rel`
    break, read through `r` under profile `p`:
@@ -839,6 +881,9 @@
                             {:error :relation-misfit :detail [(:from e) (:to e) (:type e)]})
                           ;; every node against the new copy's schemas: the misfits listed
                           (misfits p (for [at [:concepts :proposals] [id n] (get k at)] [id at n]))
+                          ;; a newly declared identity the data already shares: every pair named
+                          (when-let [dup (seq (shared-keys (keys-of p (mapcat k [:concepts :proposals]))))]
+                            {:error :identity-taken :detail (vec (take 50 dup))})
                           ;; every edge against its relation's fields and maxima
                           (when (typing/typed? p) (typed-edges-problem after p (remove #(= :grounded-in (:type %)) (:edges k)))))))
 
@@ -848,6 +893,7 @@
             (let [p (:profile (heads after))]
               (when (and p (typing/typed? p))
                 (or (misfits p (for [[id [at n]] (:nodes d) :when (and n (#{:concepts :proposals} at))] [id at n]))
+                    (identity-taken r p d)
                     ;; the edges the change wrote; a node retyped counts its edges again
                     (typed-edges-problem after p (concat (keep val (:edges d))
                                                          (for [[id [at n]] (:nodes d) :when (and n (= :concepts at))

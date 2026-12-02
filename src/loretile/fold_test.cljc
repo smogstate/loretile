@@ -1670,6 +1670,45 @@ its processes and roles.'''@en .
       (let [kg2 (f/apply-event kg (ch [:node-set "p" {:title "Аня" :kind :Person :properties {"name" "Аня"}}]))]
         (is (= 1 (:asked (f/cq-check kg2 {:pattern {:relation :approves :from-type :Actor}}))))))))
 
+;; a type's identity names ONE node (2026-12-02): every write keeps it unique
+(deftest an-identity-names-one-node
+  (let [digest-8 (apply str (repeat 64 "b"))
+        kg (release-data (ch [:node-set "c7" candidate]))
+        taken (fn [k & ops] (f/guard k (ch-ops ops)))]
+    (is (nil? (taken kg [:node-set "c8" (assoc-in candidate [:properties "digest"] digest-8)])) "another value is stored")
+    (is (= {:error :identity-taken :detail [["Candidate" "digest" digest-7 ["c7" "x"]]]} (taken kg [:node-set "x" candidate]))
+        "the same value, another id: refused, naming the holder")
+    (is (= {:error :identity-taken :detail [["Candidate" "digest" digest-8 ["a" "b"]]]}
+           (taken kg [:node-set "a" (assoc-in candidate [:properties "digest"] digest-8)]
+                  [:node-set "b" (assoc-in candidate [:properties "digest"] digest-8)]))
+        "two new nodes of one change")
+    (is (nil? (taken kg [:node-set "c7" {:title "Seven"}])) "the holder itself rewritten")
+    (is (nil? (taken kg [:node-remove "c7"] [:node-set "x" candidate])) "a key freed and taken in one change")
+    (is (nil? (taken kg [:node-set "c7" {:properties {"digest" digest-8}}] [:node-set "x" candidate])) "or handed over")
+    (let [kg2 (f/apply-event kg (ch [:node-set "c8" (assoc-in candidate [:properties "digest"] digest-8)]))]
+      (is (= {:error :identity-taken :detail [["Candidate" "digest" digest-7 ["c7" "c8"]]]}
+             (taken kg2 [:node-set "c8" {:properties {"digest" digest-7}}])) "an identity field changed onto a taken value"))
+    (let [kg2 (f/apply-event kg (ch [:node-set "r" {:title "R1" :kind :Release :properties {"digest" digest-7}}]))]
+      (is (nil? (taken kg2 [:node-set "r" {:title "R one"}])) "another type's node may hold the value")
+      (is (= :identity-taken (:error (taken kg2 [:node-set "r" (select-keys candidate [:kind :properties])]))) "but not retyped into the holder's type"))
+    (testing "a proposal holds its key too: accepted, it is the same node"
+      (let [prop (assoc candidate :status :proposed :provenance :inferred-from-data)]
+        (is (= :identity-taken (:error (taken kg [:node-set "q" prop]))))
+        (let [kg2 (release-data (ch [:node-set "q" (assoc-in prop [:properties "digest"] digest-8)]))]
+          (is (= :identity-taken (:error (taken kg2 [:node-set "x" (assoc-in candidate [:properties "digest"] digest-8)]))))
+          (is (nil? (taken kg2 [:node-set "q" {:status :accepted}])) "and its own acceptance is no duplicate"))))
+    (is (= ["c7"] (vec (f/keyed (f/map-reader kg) :Candidate "digest" digest-7))) "the reader looks a key up")
+    (testing "a migration to an identity the data already shares is refused, the sharers named"
+      (let [loose (f/kg (conj release-ontology (ch [:node-set "Candidate" {:properties {"identity" nil}}])))
+            okg (f/kg release-ontology)
+            data (f/kg [(ch [:graph-set {:title "Поставка"}] (f/ontology-copy-op loose "urn:test:releases" "v1"))
+                        (ch [:node-set "c1" candidate] [:node-set "c2" candidate])])]
+        (is (= 2 (count (:concepts data))) "no identity yet: both stored")
+        (is (= {:error :identity-taken :detail [["Candidate" "digest" digest-7 ["c1" "c2"]]]}
+               (f/guard data (ch (f/ontology-copy-op okg "urn:test:releases" "v2")))))
+        (is (nil? (f/guard (f/apply-event data (ch [:node-remove "c2"])) (ch (f/ontology-copy-op okg "urn:test:releases" "v2"))))
+            "unique data migrates")))))
+
 ;; relation rules (2026-12-01): a relation's edges carry declared fields, and
 ;; link rules bound how many edges of it a node has — max refused, min a gap
 (def ^:private shipping
@@ -1824,6 +1863,42 @@ its processes and roles.'''@en .
       (is (not (ok? {"tags" ["a" "b" "c" "d"]})) "past max items")
       (is (not (ok? {"owner" {"size" 3}})) "a nested record's required field")
       (is (not (ok? {"owner" {"team" "core" "colour" "red"}})) "a nested record is closed too"))))
+
+(deftest enum-values-have-labels
+  (let [env {"value" "text" "enum" ["dev" "stage" "prod"]
+             "labels" {"dev" {"ru" "Разработка" "en" "Development"} "prod" "Production"}}]
+    (testing "labels are accepted, kept by describe, and named in JSON Schema; the value stays raw"
+      (let [p (prof {:types {:T {:fields {"env" env}}}})
+            f (first (:fields (typing/describe p :T)))]
+        (is (nil? (typing/problems p)))
+        (is (= {"dev" {"ru" "Разработка" "en" "Development"} "prod" "Production"} (:labels f)))
+        (is (= ["dev" "stage" "prod"] (get-in (typing/json-schema p :T) ["properties" "env" "enum"])))
+        (is (= "Production" (get-in (typing/json-schema p :T) ["properties" "env" "x-enum-labels" "prod"])))
+        (is (nil? (typing/node-problem p {:kind :T :properties {"env" "prod"}} false)))
+        (is (some? (typing/node-problem p {:kind :T :properties {"env" "Production"}} false)) "a label is not a value")))
+    (testing "a label for a value not in the enum, or not text, is refused"
+      (is (= #{:label-not-in-enum} (kinds (prof {:types {:T {:fields {"env" (assoc-in env ["labels" "qa"] "QA")}}}}))))
+      (is (= #{:label-not-in-enum} (kinds (prof {:types {:T {:fields {"env" {"value" "text" "labels" {"dev" "Dev"}}}}}}))) "no enum, no labels")
+      (is (= #{:bad-declaration} (kinds (prof {:types {:T {:fields {"env" (assoc env "labels" ["dev"])}}}}))))
+      (is (= #{:bad-declaration} (kinds (prof {:types {:T {:fields {"env" (assoc env "labels" {"dev" 5})}}}}))))
+      (is (= #{:label-not-in-enum} (kinds (prof {:types {:T {:fields {"envs" {"value" "list" "items" {"value" "text" "enum" ["a"] "labels" {"b" "B"}}}}}}})))
+          "an item's labels too"))
+    (testing "a narrowing merges its labels over the inherited ones, and drops those of values it drops"
+      (let [p (prof {:types {:T {:implements [:E] :fields {"env" {"enum" ["dev" "prod"] "labels" {"dev" {"de" "Entwicklung"}}}}}}
+                     :ifaces {:E {:fields {"env" env}}}})
+            f (first (:fields (typing/describe p :T)))]
+        (is (nil? (typing/problems p)))
+        (is (= {"dev" {"de" "Entwicklung"} "prod" "Production"} (:labels f)))
+        (is (= ["dev" "prod"] (:enum f))))
+      (is (= #{:label-not-in-enum} (kinds (prof {:types {:T {:implements [:E] :fields {"env" {"enum" ["dev"] "labels" {"prod" "P"}}}}}
+                                                :ifaces {:E {:fields {"env" env}}}})))
+          "a narrowing's own label for a value it drops"))
+    (testing "a list of enum values: describe names its items' values and labels"
+      (let [p (prof {:types {:T {:fields {"envs" {"value" "list" "distinct" true "max" 2 "items" env}}}}})
+            f (first (:fields (typing/describe p :T)))]
+        (is (= ["dev" "stage" "prod"] (:item-enum f)))
+        (is (= "Production" (get-in f [:item-labels "prod"])))
+        (is (some? (typing/node-problem p {:kind :T :properties {"envs" ["dev" "stage" "prod"]}} false)) "past max items")))))
 
 (deftest the-assistant-designs-by-the-principles
   (testing "one list, in both languages"

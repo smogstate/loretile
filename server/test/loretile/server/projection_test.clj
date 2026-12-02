@@ -311,3 +311,44 @@
     (is (every? #(>= % 9) hits) (str "at least 9 of the exact 10: " hits))
     (is (= "n7" (first (#'proj/nearest-in mx (vec (second (vs 7))) 3))) "a row's own vector finds it first")
     (is (= [] (#'proj/nearest-in mx [1.0 2.0] 3)) "a vector of another size: nothing")))
+
+;; a type's identity names ONE node (2026-12-02): looked up through an index
+(deftest an-identity-is-looked-up-through-its-index
+  (let [f (File/createTempFile "projection-keys" ".sqlite3")
+        path (.getPath f)
+        db (proj/open path)
+        ev (fn [id ops] {:ev/id id :ev/ns "t" :ev/actor "t" :ev/ts 1 :ev/type :change :ops ops})
+        okg (fold/kg [(ev "o1" [[:graph-set {:ontology "ontology" :title "Releases"}]
+                                [:node-set "Candidate" {:title "Candidate" :properties {"identity" "digest" "fields" {"digest" {"value" "text" "required" true}}}}]
+                                [:node-set "Release" {:title "Release"}]])])
+        g "urn:test:graph:keys"
+        cand (fn [d] {:title d :kind :Candidate :properties {"digest" d}})
+        evs [(ev "d1" [[:graph-set {:title "Поставка"}] (fold/ontology-copy-op okg "urn:test:releases" "v1")])
+             (ev "d2" [[:node-set "c1" (cand "abc")] [:node-set "c2" (cand ":odd")]
+                       [:node-set "r1" {:title "R1" :kind :Release :properties {"digest" "abc"}}]])]
+        _ (proj/rebuild! db g evs)
+        kg (fold/kg evs)
+        r (proj/reader db g)
+        key-indexes #(proj/rows % "SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'nodes_key_%'")]
+    (testing "the reader finds a node by its type and key, like the fold's"
+      (is (= ["c1"] (vec (fold/keyed r :Candidate "digest" "abc"))))
+      (is (= ["c2"] (vec (fold/keyed r :Candidate "digest" ":odd"))) "a value stored tagged")
+      (is (empty? (fold/keyed r :Candidate "digest" "zzz")))
+      (is (= (vec (fold/keyed (fold/map-reader kg) :Candidate "digest" "abc")) (vec (fold/keyed r :Candidate "digest" "abc")))))
+    (testing "the lookup uses the identity's index"
+      (let [plan (str/join " " (map last (proj/rows db (str "EXPLAIN QUERY PLAN " (#'proj/keyed-sql "digest")) g ":Candidate" "abc")))]
+        (println "  identity lookup plan:" plan)
+        (is (re-find #"USING INDEX nodes_key_" plan) plan)))
+    (testing "the tables refuse a second node with a taken key, like the fold"
+      (let [dup (ev "d3" [[:node-set "c3" (cand "abc")]])
+            err (fold/guard kg dup)]
+        (is (= {:error :identity-taken :detail [["Candidate" "digest" "abc" ["c1" "c3"]]]} err))
+        (is (= err (:error (proj/append! db g (count evs) [dup] #(throw (ex-info "persisted" {}))))))
+        (is (nil? (proj/append! db g (count evs) [(ev "d4" [[:node-set "c3" (cand "def")]])] (constantly nil))) "a new key is stored")))
+    (testing "a file from before the indexes gets them when it is opened"
+      (doseq [[n] (key-indexes db)] (proj/exec! db (str "DROP INDEX " n)))
+      (proj/close db)
+      (let [db2 (proj/open path)]
+        (is (= 1 (count (key-indexes db2))))
+        (proj/close db2)))
+    (.delete f)))

@@ -7,7 +7,17 @@
    (ui) and the assistant's node card (chat) both use it: the app's property
    grid wrote text only, so a typed integer or boolean could not be set."
   (:require [clojure.string :as str]
-            [loretile.i18n :refer [t]]))
+            [loretile.i18n :as i18n :refer [t]]))
+
+(defn label
+  "Enum value `x` as a reader sees it: its label in the app's locale, else
+   in English, else in any; else the value itself. Only what is shown — the
+   value written stays the raw one."
+  [labels x]
+  (let [l (get labels (str x))]
+    (cond (string? l) l
+          (map? l) (or (get l (name @i18n/locale)) (get l "en") (first (vals l)) (str x))
+          :else (str x))))
 
 (defn- parse-number [base s]
   (let [n (js/Number s)]
@@ -37,20 +47,20 @@
         (= "map" base) (js/JSON.stringify (clj->js v))
         :else (str v)))
 
-(defn- hint [{:keys [base value enum min max patterns]}]
+(defn- hint [{:keys [base value enum labels min max patterns]}]
   (str/join " · " (remove nil? [value
                                 (when (= "list" base) (t :ui/field-list-hint))
                                 (when (= "map" base) (t :ui/field-map-hint))
                                 (when min (str "≥ " min)) (when max (str "≤ " max))
                                 (when (seq patterns) (first patterns))
-                                (when (and (seq enum) (not= "text" base)) (str/join " | " enum))])))
+                                (when (and (seq enum) (not= "text" base)) (str/join " | " (map #(label labels %) enum)))])))
 
 (defn field-row
   "One field: `f` from typing/describe, its value `v`, `put` (fn [value-or-nil]),
    `problem` — the write check's words for it, or nil. Semi-controlled (the
    map redraws every tick): written on blur, Enter or a choice."
   [f v put problem]
-  (let [{:keys [name base enum required origin description]} f
+  (let [{:keys [name base enum labels item-enum item-labels required origin description]} f
         k (str name "=" (pr-str v))
         commit! (fn [s] (let [x (value-of f s)]
                           (when (and (not= ::bad x) (not= x v)) (put x))))
@@ -67,7 +77,18 @@
                                        :on-change #(let [s (.. % -target -value)]
                                                      (put (when (seq s) (some (fn [x] (when (= s (str x)) x)) enum))))}
                   [:option {:value ""} (t :ui/field-unset)]
-                  (for [x enum] ^{:key (str x)} [:option {:value (str x)} (str x)])]
+                  (for [x enum] ^{:key (str x)} [:option {:value (str x)} (label labels x)])]
+       ;; a list of enum values: one checkbox each, the list written in the
+       ;; declaration's order (the write check still judges min / max items)
+       (and (= "list" base) (seq item-enum))
+       (let [on (set v)]
+         ^{:key k} [:span.field-input.field-choices
+                    (for [x item-enum]
+                      ^{:key (str x)}
+                      [:label.check [:input {:type "checkbox" :checked (contains? on x)
+                                             :on-change #(let [now (if (.. % -target -checked) (conj on x) (disj on x))]
+                                                           (put (not-empty (filterv now item-enum))))}]
+                       " " (label item-labels x)])])
        (= "map" base)
        ^{:key k} [:textarea.field-input {:default-value (text-of f v) :rows 2 :placeholder (hint f)
                                          :on-blur #(commit! (.. % -target -value))}]

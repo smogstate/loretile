@@ -369,8 +369,11 @@ checks every write to the graphs that use it.
   `"properties": {"fields": {"digest": {"value": "sha256"}}}`; an interface may
   extend others (an `extends` edge).
 - **Types** — an ordinary node with `"fields"` of its own and `"identity"`
-  (the field that names a node of it: required, never null; a patch can name
-  a node by it); it implements interfaces with `implements` edges.
+  (the field that names a node of it: required, never null, and UNIQUE per
+  type — a write giving a second node of the type a value another holds is
+  refused, `422 identity-taken` naming the type, the field, the value and the
+  node holding it; a patch can name a node by it); it implements interfaces
+  with `implements` edges.
 - **Relations** — the edge between two types (or interfaces) may hold
   `"fields"` (what an edge of it holds, under its `properties`, checked like
   a node's) and a link rule: `"min"` and `"max"`, how many edges of the
@@ -380,8 +383,14 @@ checks every write to the graphs that use it.
   written before its edges.
 - **A field:** `value` (a base or a value type), `required`, `nullable`,
   `enum`, `pattern`, `min`, `max`, `items`, `values`, `fields`, `distinct`,
-  `description`. A field name means one thing in the whole ontology: it is
+  `description`, `labels`. A field name means one thing in the whole ontology: it is
   introduced once; every other declaration of it narrows it.
+- **Labels** name an enum's values for people, per language:
+  `"enum": ["dev", "prod"], "labels": {"dev": {"ru": "Разработка", "en":
+  "Development"}, "prod": "Production"}`. The app shows them (a list of enum
+  values becomes checkboxes); what is written and checked stays the raw value;
+  `/api/schema` gives them as `x-enum-labels`. A label for a value outside the
+  enum is refused at the copy (`label-not-in-enum`).
 
 A model that does not calculate is refused where it is written (`bad-model`,
 naming the type, the field and the rule). A data graph bound to the ontology

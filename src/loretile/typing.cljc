@@ -9,7 +9,9 @@
    Declarations are DATA Loretile compiles itself (never a Malli form from a
    request or a log): a field is {:value base-or-value-type, :required,
    :nullable, :enum, :pattern, :min, :max, :items, :values, :fields,
-   :distinct, :description}. Bases: text integer number boolean date-time
+   :distinct, :description, :labels}. :labels names enum values for a
+   reader — {value label}, a label a text or {locale text} — never what is
+   written: the value stays raw. Bases: text integer number boolean date-time
    list map. A field name means one thing in the whole ontology: the
    declaration that introduces it owns it; every other declaration of it sits
    in a type or interface that inherits it, and only NARROWS it (required,
@@ -31,7 +33,7 @@
 
 (def base-types #{"text" "integer" "number" "boolean" "date-time" "list" "map"})
 
-(def ^:private decl-keys #{:value :required :nullable :enum :pattern :min :max :items :values :fields :distinct :description})
+(def ^:private decl-keys #{:value :required :nullable :enum :pattern :min :max :items :values :fields :distinct :description :labels})
 
 ;; --- JSON in: property names as sent ------------------------------------------------
 
@@ -63,6 +65,10 @@
                [kk (case kk
                      :fields (when (map? v) (into {} (for [[n d] v] [n (->decl d)])))
                      (:items :values) (if (map? v) (->decl v) {:value v})
+                     ;; labels are looked up by the value's text, in a locale's name
+                     :labels (if (map? v)
+                               (into {} (for [[x l] v] [(key-name x) (if (map? l) (into {} (for [[lc w] l] [(key-name lc) w])) l)]))
+                               v)
                      v)]))))
 
 (defn ->fields
@@ -144,6 +150,8 @@
       (has? :max) (assoc :max (both :max min))
       (has? :patterns) (assoc :patterns (vec (distinct (concat (:patterns a) (:patterns b)))))
       (or (:distinct a) (:distinct b)) (assoc :distinct true)
+      ;; the narrower's labels over the inherited ones, value by value
+      (has? :labels) (assoc :labels (merge (:labels a) (:labels b)))
       (has? :items) (assoc :items (both :items narrow))
       (has? :values) (assoc :values (both :values narrow))
       (has? :fields) (assoc :fields (merge-with narrow (:fields a) (:fields b))))))
@@ -299,7 +307,9 @@
    :items [map? "a value or a declaration"]
    :values [map? "a value or a declaration"]
    :fields [map? "an object of field declarations"]
-   :description [string? "text"]})
+   :description [string? "text"]
+   :labels [#(and (map? %) (every? (fn [l] (or (string? l) (and (map? l) (seq l) (every? string? (vals l))))) (vals %)))
+            "an object of value → label, a label a text or an object of language → text"]})
 
 (defn- decl-problems
   "Problems in one declaration as written: unknown keys, a pattern outside
@@ -322,6 +332,18 @@
   [c rid]
   (into {} (for [[n d] (:fields (get (:rels c) rid)) :when (map? d)]
              [n {:decl (merge {:required false :nullable false} (expand c d)) :origin [rid]}])))
+
+(defn- label-problems
+  "A label declaration `d` (as written) gives for a value its effective
+   declaration `e` does not allow; nested items, values and fields alike."
+  [d e where]
+  (concat
+   (when (map? (:labels d))
+     (for [x (sort (keys (:labels d))) :when (not (some #(= x (str %)) (:enum e)))]
+       {:error :label-not-in-enum :detail [where x]}))
+   (mapcat (fn [k] (when (and (map? (get d k)) (map? (get e k))) (label-problems (get d k) (get e k) (str where "." (name k))))) [:items :values])
+   (when (map? (:fields d))
+     (mapcat (fn [[n x]] (when (and (map? x) (map? (get-in e [:fields n]))) (label-problems x (get-in e [:fields n]) (str where "." n)))) (:fields d)))))
 
 (defn- count? [x] (and (integer? x) (>= x 0)))
 
@@ -393,7 +415,13 @@
                      (for [[t h] types :let [idf (:identity h)] :when idf
                            :let [f (get (fields-of c t memo) idf)]
                            :when (not (and f (:required (:decl f)) (not (:nullable (:decl f)))))]
-                       {:error :bad-identity :detail [(name t) idf]}))]
+                       {:error :bad-identity :detail [(name t) idf]})
+                     ;; a label names a value the field allows (after its narrowing)
+                     (for [[id vd] (:vts c) pr (label-problems vd (expand c vd) (name id))] pr)
+                     (for [hid all-ids [n d] (:fields (holder c hid)) :when (map? d)
+                           pr (label-problems d (get-in (fields-of c hid memo) [n :decl]) (str (name hid) "." n))] pr)
+                     (for [[rid r] (:rels c) [n d] (:fields r) :when (map? d)
+                           pr (label-problems d (get-in (relation-fields c rid) [n :decl]) (str (name rid) "." n))] pr))]
             (when (seq eff) (vec eff))))))))
 
 ;; --- draft and whole (Denis 2026-12-01: «the draft/whole split») -------------------
@@ -513,6 +541,12 @@
 
 ;; --- JSON Schema: what another system checks a record against ------------------------
 
+(defn- labels-of
+  "An expanded declaration's labels for the values it allows (a narrowing
+   drops values; their inherited labels go with them)."
+  [d]
+  (not-empty (select-keys (:labels d) (map str (:enum d)))))
+
 (defn- ->json-schema
   "One expanded declaration → JSON Schema (draft 2020-12), the same rules the
    write check applies: bases, limits, patterns, enums, lists, nested records."
@@ -541,6 +575,7 @@
             {})
         s (cond-> s
             (:enum d) (assoc "enum" (vec (:enum d)))
+            (and (:enum d) (seq (labels-of d))) (assoc "x-enum-labels" (labels-of d))
             (seq (:description d)) (assoc "description" (:description d))
             (seq (:chain d)) (assoc "x-value-type" (first (:chain d))))]
     (if (:nullable d) {"anyOf" [s {"type" "null"}]} s)))
@@ -576,7 +611,11 @@
            (:max decl) (assoc :max (:max decl))
            (seq (:patterns decl)) (assoc :patterns (:patterns decl))
            (:description decl) (assoc :description (:description decl))
-           (:items decl) (assoc :items (:base (:items decl)))))))
+           (labels-of decl) (assoc :labels (labels-of decl))
+           (:items decl) (assoc :items (:base (:items decl)))
+           (:enum (:items decl)) (assoc :item-enum (:enum (:items decl)))
+           (labels-of (:items decl)) (assoc :item-labels (labels-of (:items decl)))
+           (:distinct decl) (assoc :distinct true)))))
 
 (defn describe-relation
   "Relation `rid`'s edge fields (as `describe`'s) and its link rules."
@@ -614,7 +653,8 @@
 
 (defn describe
   "Type `type-id`'s fields for a reader (MCP, forms): [{:name :value
-   :required :nullable :enum :min :max :patterns :origin}] sorted by name,
+   :required :nullable :enum :labels :min :max :patterns :items :item-enum
+   :item-labels :distinct :origin}] sorted by name,
    and the interfaces it implements (at any depth)."
   [p type-id]
   (let [c (ctx p)

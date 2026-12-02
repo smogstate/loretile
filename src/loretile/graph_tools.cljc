@@ -242,12 +242,21 @@
        :else (str (str/join "\n" lines)
                   (when (> (count es) cap) (str "\n… and " (- (count es) cap) " more (narrow by relation or node)")))))))
 
+(defn- choices
+  "Enum values as an agent writes them, each with its label (English, else
+   any): «\"dev\" (Development) | \"prod\"»."
+  [enum labels]
+  (str/join " | " (for [x enum :let [l (get labels (str x))
+                                     l (if (map? l) (or (get l "en") (first (vals l))) l)]]
+                    (str (pr-str x) (when (seq l) (str " (" l ")"))))))
+
 (defn- field-line
   "One calculated field: «- digest: sha256, required — from Digested, Candidate»."
-  [{:keys [name value required nullable enum min max patterns origin description]}]
+  [{:keys [name value required nullable enum labels item-enum item-labels min max patterns origin description]}]
   (str "    - " name ": " value
        (when required ", required") (when nullable ", may be null")
-       (when enum (str ", one of " (str/join " | " (map pr-str enum))))
+       (when enum (str ", one of " (choices enum labels)))
+       (when item-enum (str ", each one of " (choices item-enum item-labels)))
        (when min (str ", min " min)) (when max (str ", max " max))
        (when (seq patterns) (str ", matching " (str/join " and " patterns)))
        " — from " (str/join ", " origin)

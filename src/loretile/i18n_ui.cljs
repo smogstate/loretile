@@ -90,6 +90,11 @@
    :ui/prop-filter {:ru "Фильтр по свойству" :de "Nach Eigenschaft filtern" :en "Filter by property"}
    :ui/prop-filter-any {:ru "— любое значение —" :de "— jeder Wert —" :en "— any value —"}
    :ui/prop-filter-clear {:ru "Сбросить" :de "Zurücksetzen" :en "Clear"}
+   :ui/filter-from {:ru "от" :de "von" :en "from"}
+   :ui/filter-to {:ru "до" :de "bis" :en "to"}
+   :ui/filter-yes {:ru "да" :de "ja" :en "yes"}
+   :ui/filter-no {:ru "нет" :de "nein" :en "no"}
+   :ui/filter-windowed {:ru "Фильтр видит только загруженную часть графа." :de "Der Filter sieht nur den geladenen Teil des Graphen." :en "The filter sees only the loaded part of the graph."}
    :ui/map-prop {:ru "свойство под названием на карте" :de "Eigenschaft unter dem Namen auf der Karte" :en "property shown under titles on the map"}
    :ui/map-prop-none {:ru "— не показывать —" :de "— keine —" :en "— none —"}
    :ui/undo {:ru "Отменить последнее изменение" :de "Letzte Änderung rückgängig" :en "Undo the last change"}
@@ -137,6 +142,7 @@
    :ui/error-graph-deleted {:ru "Граф «{title}» удалён на сервере — его больше нет." :de "Der Graph «{title}» wurde auf dem Server gelöscht — es gibt ihn nicht mehr." :en "The graph «{title}» was deleted on the server — it is gone."}
    :ui/error-graph-id-taken {:ru "Адрес {id} уже занят другим графом — этот граф не создан. Создайте его заново с другим адресом." :de "Die Adresse {id} gehört schon einem anderen Graphen — dieser Graph wurde nicht angelegt. Legen Sie ihn mit einer anderen Adresse neu an." :en "{id} is already another graph's address — this graph was not created. Create it again with another address."}
    :ui/error-property-misfit {:ru "Не сохранено: узлов, не подходящих к своему типу, — {n}. Первый: {detail}" :de "Nicht gespeichert: {n} Knoten passen nicht zu ihrem Typ. Der erste: {detail}" :en "Not stored: {n} nodes do not fit their type. The first: {detail}"}
+   :ui/error-identity-taken {:ru "Не сохранено: {type} с {field} = {value} уже есть — {node}. Ключ типа называет один узел." :de "Nicht gespeichert: {type} mit {field} = {value} gibt es schon — {node}. Der Schlüssel eines Typs benennt einen Knoten." :en "Not stored: a {type} with {field} = {value} already exists — {node}. A type's key names one node."}
    :ui/error-bad-model {:ru "Онтология не сходится — проблем: {n}. Первая: {detail}" :de "Die Ontologie geht nicht auf — {n} Probleme. Das erste: {detail}" :en "The ontology does not add up — {n} problems. The first: {detail}"}
    :ui/archive {:ru "В архив" :de "Archivieren" :en "Archive"}
    :ui/unarchive {:ru "Из архива" :de "Wiederherstellen" :en "Unarchive"}

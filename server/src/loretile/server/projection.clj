@@ -66,11 +66,16 @@
    event store's own tables are never touched."
   ["nodes_fts" "nodes" "edges" "discarded" "heads"])
 
+(defn- sha16 [^String s]
+  (let [md (MessageDigest/getInstance "SHA-256")]
+    (.update md (.getBytes s "UTF-8"))
+    (subs (format "%064x" (BigInteger. 1 (.digest md))) 0 16)))
+
 (def schema-hash
   "The tables' layout, hashed: a file written by another layout is remade."
-  (let [md (MessageDigest/getInstance "SHA-256")]
-    (.update md (.getBytes ^String (str/join "\n" schema) "UTF-8"))
-    (subs (format "%064x" (BigInteger. 1 (.digest md))) 0 16)))
+  (sha16 (str/join "\n" schema)))
+
+(declare rows key-indexes!)
 
 (defn open
   "The projection in SQLite file `path` (created with its tables). A file
@@ -104,7 +109,11 @@
       ;; outside `schema` (its hash): a new table must not remake the others.
       ;; A graph here is rebuilt aside to `version`; gone when it is swapped in
       (.executeUpdate s "CREATE TABLE IF NOT EXISTS rebuilds (graph TEXT PRIMARY KEY, version TEXT)"))
-    {:conn c :stmts (atom {}) :lock (Object.)}))
+    (let [db {:conn c :stmts (atom {}) :lock (Object.)}]
+      ;; the identity indexes of the graphs already here (a file from before them)
+      (doseq [[props] (rows db "SELECT props FROM heads WHERE props IS NOT NULL")]
+        (key-indexes! db (:profile (edn/read-string props))))
+      db)))
 
 (defn close [{:keys [^Connection conn]}] (.close conn))
 
@@ -183,6 +192,8 @@
      :discarded (map first (rows db "SELECT key FROM discarded WHERE graph=?" graph))
      :heads (heads-of db graph)}))
 
+(declare keyed)
+
 (defrecord SqlReader [db graph]
   fold/Reader
   (heads [_] (heads-of db graph))
@@ -220,21 +231,45 @@
                          :when (= id (if (= c "objects") (:concept-id n) (:primary-concept-id n)))]
                      [(keyword c) nid n]))
   (discarded? [_ k] (some? (value db "SELECT 1 FROM discarded WHERE graph=? AND key=?" graph (pr-str k))))
+  (keyed [_ kind field value] (keyed db graph kind field value))
   (materialize [_] (gs/rows->kg (dump db graph))))
 
 (defn reader [db graph] (->SqlReader db graph))
 
+(defn- key-expr
+  "A type's identity value in a node row — the SAME text in the index and the
+   query, or SQLite does not use the index. A property is stored under its
+   name with a quote before it (graph-store/encode)."
+  [field]
+  (str "json_extract(data, '" (str/replace (str "$.properties.\"'" field "\"") "'" "''") "')"))
+
+(defn- key-indexes!
+  "An expression index per identity field profile `p` declares: (graph,
+   kind, value) over the current rows. Made with the rows that bring the
+   profile (`apply-changes!`, a refused write takes it back with them) and at
+   `open`; one index serves every graph with that field name."
+  [db p]
+  (doseq [f (distinct (keep :identity (:node-types p))) :when (and (string? f) (not (str/includes? f "\"")))]
+    (exec! db (str "CREATE INDEX IF NOT EXISTS nodes_key_" (sha16 f) " ON nodes (graph, json_extract(data, '$.kind'), "
+                   (key-expr f) ") WHERE to_seq IS NULL"))))
+
+(defn- keyed-sql [field]
+  (str "SELECT id FROM nodes WHERE graph=? AND json_extract(data, '$.kind')=? AND " (key-expr field) "=?"
+       " AND to_seq IS NULL AND class IN ('concepts','proposals')"))
+
 (defn keyed
-  "The current node ids of type `kind` whose property `field` holds `value` —
-   a type's identity looked up (the patch's keyed nodes). Called where the
-   reader is: under the graph's lock."
+  "The current topic and proposal ids of type `kind` whose property `field`
+   holds `value` — a type's identity looked up (the patch's keyed nodes, the
+   write check's `fold/keyed`), through `key-indexes!`'s index. Called where
+   the reader is: under the graph's lock."
   [db graph kind field value]
-  ;; ponytail: json_extract over the graph's topics (the class index narrows
-  ;; it); an expression index per identity field if keyed writes get hot
-  (when-not (str/includes? field "\"")
-    (mapv first (rows db "SELECT id FROM nodes WHERE graph=? AND class IN ('concepts','proposals') AND to_seq IS NULL
-                          AND json_extract(data, '$.kind')=? AND json_extract(data, ?)=?"
-                      graph (gs/encode kind) (str "$.properties.\"'" field "\"") (gs/encode value)))))
+  (if (str/includes? field "\"")
+    ;; a name no JSON path can say: the type's rows, decoded
+    (for [[id c d] (rows db "SELECT id, class, data FROM nodes WHERE graph=? AND json_extract(data, '$.kind')=? AND to_seq IS NULL AND class IN ('concepts','proposals')"
+                         graph (gs/encode kind))
+          :when (= value (get-in (second (gs/row->node c d)) [:properties field]))]
+      id)
+    (mapv first (rows db (keyed-sql field) graph (gs/encode kind) (gs/encode value)))))
 
 ;; --- the one write ---------------------------------------------------------------
 
@@ -288,7 +323,9 @@
     (exec! db "INSERT INTO heads (graph, seq, last_id, fold) VALUES (?,?,?,?)
                ON CONFLICT(graph) DO UPDATE SET seq=excluded.seq, last_id=excluded.last_id"
            graph s last-id version)
-    (when heads (exec! db "UPDATE heads SET props=? WHERE graph=?" (pr-str heads) graph))
+    (when heads
+      (exec! db "UPDATE heads SET props=? WHERE graph=?" (pr-str heads) graph)
+      (key-indexes! db (:profile heads)))
     ;; the graph's search settings changed: every current row's texts again, at once
     (when reindex (reindex! db graph reindex))))
 

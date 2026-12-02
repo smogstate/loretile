@@ -29,7 +29,7 @@
 ;; --- routing ---------------------------------------------------------------
 
 (declare fly-to!)   ; the route watcher brings an opened topic into view
-(declare prop-filter prop-keys undo-asked! redo-asked!)   ; the map's property filter (with the rail, below)
+(declare prop-filter prop-keys filter-passes? undo-asked! redo-asked!)   ; the map's property filter (with the rail, below)
 (defonce route (r/atom {:view :map}))
 
 (defn goto! [hash] (set! js/location.hash hash))
@@ -894,8 +894,8 @@
                                  ((:closure focus #{}) id) " in-closure"
                                  :else " dim"))
                          ;; the property filter (a map tool) dims the rest
-                         (when-let [{fk :k fv :v} @prop-filter]
-                           (when (and fk (not= (str (get-in c [:properties fk])) fv)) " dim filtered-out")))
+                         (when-let [f @prop-filter]
+                           (when-not (filter-passes? f c) " dim filtered-out")))
         map-prop (get-in kg [:graph :map-prop])]
     (when p
       [:g {:class (str "node " (status-class status) (when empty? " node-empty") focus-class
@@ -2641,6 +2641,8 @@
                          {"{n}" (count detail)
                           "{detail}" (str from " —" rel "→ " to ": "
                                           (str/join "; " (for [[f ms] why] (str f " — " (str/join ", " (if (sequential? ms) ms [ms]))))))}))
+       :identity-taken (let [[kind field v [holder]] (first detail)]
+                         (t :ui/error-identity-taken {"{type}" kind "{field}" field "{value}" (str v) "{node}" holder}))
        :too-many-links (let [[from rel to mx] detail]
                          (t :ui/error-too-many-links {"{node}" from "{relation}" rel "{type}" to "{max}" mx}))
        :bad-model (let [{e :error d :detail} (first detail)]
@@ -3391,8 +3393,34 @@
            [icons/icon (if (dark?) :sun :moon)]]]
          [:span.muted.dmeta "© 2026 Loretile · v " (app-version)]]]])))
 
-;; the map's property filter: {:k key :v value} or nil — a view, never saved
+;; the map's property filter, a view, never saved: {:k key} and ONE of :v (a
+;; property's text), :lo / :hi (a declared number's range), :in (a declared
+;; enum's values), :yes (a declared boolean) — or nil
 (defonce prop-filter (r/atom nil))
+
+(defn- filter-passes?
+  "Does node `c` pass the map's filter `f`? A filter that picks nothing yet
+   passes everyone."
+  [{:keys [k v lo hi in yes]} c]
+  (let [x (get-in c [:properties k])]
+    (cond (some? v) (= (str x) v)
+          (or lo hi) (and (number? x) (or (nil? lo) (>= x lo)) (or (nil? hi) (<= x hi)))
+          (seq in) (boolean (if (sequential? x) (some in x) (in x)))
+          (some? yes) (= yes (true? x))
+          :else true)))
+
+(defn- declared-fields
+  "The fields the graph's types declare (typed ontologies), by name — a name
+   means one thing in the whole ontology; an enum narrowed per type offers
+   every type's values."
+  [kg]
+  (let [p (fold/defined kg)
+        fs (for [t (:node-types p) :when (typing/checked? p (:id t)) f (:fields (typing/describe p (:id t)))] f)]
+    (reduce (fn [m f] (update m (:name f) #(if % (-> % (update :enum (comp not-empty vec distinct concat) (:enum f))
+                                                     (update :item-enum (comp not-empty vec distinct concat) (:item-enum f))
+                                                     (update :labels merge (:labels f)) (update :item-labels merge (:item-labels f)))
+                                                f)))
+            {} fs)))
 
 (defonce ^:private prop-keys-cache (atom [nil nil]))
 
@@ -3420,33 +3448,76 @@
         (reset! some-props-cache [(:concepts kg) v])
         v))))
 
+(defn- filter-num [s] (let [n (js/parseFloat s)] (when-not (js/isNaN n) n)))
+
+(defn- typed-filter
+  "The filter's inputs for declared field `f`: a range for a number, a
+   choice for an enum (its labels shown), yes / no for a boolean; nil for
+   any other — its text is filtered as an undeclared property's."
+  [{:keys [base enum labels item-enum item-labels]} flt change!]
+  (let [labels (if (seq item-enum) item-labels labels)
+        enum (or (seq enum) (seq item-enum))]
+    (cond
+      (and (#{"integer" "number"} base) (not enum))
+      [:div.filter-range
+       (for [[side lbl] [[:lo (t :ui/filter-from)] [:hi (t :ui/filter-to)]]]
+         ^{:key side}
+         [:label lbl " "
+          [:input {:type "number" :step "any" :class (str "filter-" (name side))
+                   :default-value (get flt side)
+                   :on-change #(let [n (filter-num (.. % -target -value))]
+                                 (change! (fn [f] (if n (assoc f side n) (dissoc f side)))))}]])]
+      enum
+      [:div.filter-choices
+       (for [x enum :let [on (set (:in flt))]]
+         ^{:key (str x)}
+         [:label.check [:input {:type "checkbox" :checked (contains? on x)
+                                :on-change #(let [add? (.. % -target -checked)]
+                                              (change! (fn [f] (update f :in (fn [s] ((if add? conj disj) (set s) x))))))}]
+          " " (fields/label labels x)])]
+      (= "boolean" base)
+      [:select.filter-value {:value (case (:yes flt) true "yes" false "no" "")
+                             :on-change #(let [v (.. % -target -value)]
+                                           (change! (fn [f] (if (seq v) (assoc f :yes (= "yes" v)) (dissoc f :yes)))))}
+       [:option {:value ""} (t :ui/prop-filter-any)]
+       [:option {:value "yes"} (t :ui/filter-yes)]
+       [:option {:value "no"} (t :ui/filter-no)]])))
+
 (defn- filter-btn
-  "Dim every node whose property is not the chosen value (2026-11-20).
-   Present only when some node has a property."
+  "Dim every node whose property is not the chosen value (2026-11-20); a
+   declared field (typed ontologies) is filtered by its kind — a number's
+   range, an enum's values, yes / no. Present only when some node has a
+   property."
   []
   (r/with-let [open (r/atom false)]
     ;; present when ANY node has a property (`some-props?`); the whole key
     ;; list only once the menu opens (per edit it cost 0.25 s at 40k)
     (let [kg (store/kg)
-          ks (when (or @open (:k @prop-filter)) (prop-keys kg))
-          {fk :k fv :v} @prop-filter]
+          flt @prop-filter
+          fk (:k flt)]
       (when (some-props? kg)
         [:div.filter-wrap
          [:button.rbtn.nav-filter {:title (t :ui/prop-filter) :aria-label (t :ui/prop-filter)
                                    :class (when (or @open fk) "on") :on-click #(swap! open not)}
           [icons/icon :filter]]
          (when @open
-           (let [k (or fk (first ks))
-                 vals* (sort (distinct (keep #(some-> (get-in % [:properties k]) str) (vals (:concepts kg)))))]
+           (let [decl (declared-fields kg)
+                 ks (sort (distinct (concat (map name (prop-keys kg)) (keys decl))))
+                 k (or fk (first ks))
+                 typed (some-> (get decl k) (typed-filter flt (fn [g] (swap! prop-filter #(g (assoc % :k k))))))]
              [:div.filter-card
-              [:select.filter-key {:value (name k)
-                                   :on-change #(reset! prop-filter {:k (.. % -target -value) :v nil})}
-               (for [x ks] ^{:key x} [:option {:value (name x)} (name x)])]
-              [:select.filter-value {:value (or fv "")
-                                     :on-change #(let [v (.. % -target -value)]
-                                                   (reset! prop-filter (when (seq v) {:k k :v v})))}
-               [:option {:value ""} (t :ui/prop-filter-any)]
-               (for [v vals*] ^{:key v} [:option {:value v} v])]
+              [:select.filter-key {:value k
+                                   :on-change #(reset! prop-filter {:k (.. % -target -value)})}
+               (for [x ks] ^{:key x} [:option {:value x} x])]
+              (if typed
+                ^{:key k} [:div.filter-typed typed]
+                [:select.filter-value {:value (or (:v flt) "")
+                                       :on-change #(let [v (.. % -target -value)]
+                                                     (reset! prop-filter (when (seq v) {:k k :v v})))}
+                 [:option {:value ""} (t :ui/prop-filter-any)]
+                 (for [v (sort (distinct (keep #(some-> (get-in % [:properties k]) str) (vals (:concepts kg)))))]
+                   ^{:key v} [:option {:value v} v])])
+              (when (store/windowed?) [:p.muted.filter-note (t :ui/filter-windowed)])
               (when fk
                 [:button.filter-clear {:on-click #(reset! prop-filter nil)} (t :ui/prop-filter-clear)])]))]))))
 

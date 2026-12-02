@@ -1,112 +1,225 @@
 // Big graphs, measured on the server (wiki/Big-Graphs.md slice 1): a generated
 // graph of N topics (test/lib/big-graph.js: ≈ 3.25 events per topic) written
-// straight into the event store, a server on it, then timed: the projection
-// built on first access, the server's memory, guarded edits and a new link, a
-// patch of 10 000 nodes, word search, the change feed, what a browser opening
-// the graph downloads today (/api/graph/rows), and the two whole-graph folds
-// (an MCP read and /api/schema right after a write). Prints one table to paste
-// into the design page. Not in `make checks`; it measures.
-// Usage: node test/bigscale-measure.js [N=100000] [heap=8g]
+// straight into the event store (batches of 50 000 events, the summary with
+// them, as the server keeps them), a server on it, then timed: the projection
+// built on first access (and the server's peak memory meanwhile), the window a
+// browser opens with and the window moved, guarded edits and a new link, a
+// patch of 10 000 nodes, word search, the change feed read in pages, MCP reads,
+// /api/schema, and the whole-graph download (/api/graph/rows, last: unbounded).
+// With `browser`, a release build in public/ is opened at the graph in Chrome
+// (open → map drawn, a popup, a topic outside the window, an edit, JS heap).
+// Prints one table to paste into the design page. Not in `make checks`.
+// Usage: node --max-old-space-size=8192 test/bigscale-measure.js [N=100000] [heap=8g] [browser]
+//   BIGSCALE_DIR=… puts the EDN and SQLite files there (default the OS temp dir;
+//   1M topics ≈ 1.2 GB of EDN plus the SQLite file — /tmp may be too small);
+//   BIGSCALE_KEEP=1 keeps the SQLite file for a look afterwards)
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs'); const os = require('os'); const path = require('path');
+const http = require('http'); const zlib = require('zlib');
 const { bigGraph } = require('./lib/big-graph');
 const N = +(process.argv[2] || 100000);
 const HEAP = process.argv[3] || '8g';
+const BROWSER = process.argv[4] === 'browser';
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 8298; const BASE = `http://localhost:${PORT}/`;
+// its own port: server-check and changeset-check listen on 8297/8298
+const PORT = +(process.env.BIGSCALE_PORT || 8398); const BASE = `http://localhost:${PORT}/`;
 const G = 'urn:test:big';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rows = [];
 const row = (what, value) => { rows.push([what, value]); console.log(`${what}: ${value}`); };
-const post = (p, body) => fetch(BASE + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-const timed = async (f) => { const t = Date.now(); const r = await f(); return [Date.now() - t, r]; };
-const rss = (pid) => { try { const m = fs.readFileSync(`/proc/${pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/); return Math.round(+m[1] / 1024) + ' MB'; } catch (_) { return '?'; } };
+const mb = (n) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB';
+const load = () => os.loadavg().map((x) => x.toFixed(1)).join(' ');
+// POST with no client timeout (fetch gives up on headers after 300 s; the first
+// access at 500k takes longer); gzip taken, as a browser does; the body counted
+// as it streams, kept only when asked (a whole-graph answer is GBs)
+const call = (p, body, keep = true) => new Promise((ok, no) => {
+  const t = Date.now();
+  const rq = http.request(BASE + p, { method: 'POST', headers: { 'content-type': 'application/json', 'accept-encoding': 'gzip' } }, (res) => {
+    let wire = 0, n = 0; const chunks = [];
+    res.on('data', (c) => { wire += c.length; });
+    const s = res.headers['content-encoding'] === 'gzip' ? res.pipe(zlib.createGunzip()) : res;
+    s.on('data', (c) => { n += c.length; if (keep) chunks.push(c); });
+    s.on('end', () => { const text = keep ? Buffer.concat(chunks).toString() : '';
+      ok({ ms: Date.now() - t, status: res.statusCode, bytes: n, wire, text, json: () => JSON.parse(text) }); });
+    s.on('error', no);
+  });
+  rq.on('error', no); rq.end(JSON.stringify(body));
+});
+const rssMB = (pid) => { try { return Math.round(+fs.readFileSync(`/proc/${pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/)[1] / 1024); } catch (_) { return 0; } };
+const rss = (pid) => rssMB(pid) + ' MB';
+const du = (p) => { try { return fs.readdirSync(p).reduce((s, f) => s + fs.statSync(path.join(p, f)).size, 0); } catch (_) { return 0; } };
 
 (async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loretile-bigscale-'));
+  const dir = fs.mkdtempSync(path.join(process.env.BIGSCALE_DIR || os.tmpdir(), 'loretile-bigscale-'));
   const batch = path.join(dir, 'big.edn');
+  row('load average (1/5/15 min) at the start', load());
   let t = Date.now();
-  const evs = bigGraph(N, G);
-  fs.writeFileSync(batch, evs.join('\n') + '\n');
-  row('topics / events', `${N} / ${evs.length} (${Math.round(fs.statSync(batch).size / 1e6)} MB of EDN)`);
+  let evs = bigGraph(N, G);
+  const fd = fs.openSync(batch, 'w');   // line by line: one joined string past ≈ 500 MB is more than V8 holds
+  for (let i = 0; i < evs.length; i += 10000) fs.writeSync(fd, evs.slice(i, i + 10000).join('\n') + '\n');
+  fs.closeSync(fd);
+  const nEvents = evs.length; evs = null;
+  row('topics / events', `${N} / ${nEvents} (${Math.round(fs.statSync(batch).size / 1e6)} MB of EDN, generated in ${Date.now() - t} ms)`);
   fs.writeFileSync(path.join(dir, 'config.edn'), `{:server {:port ${PORT}} :app {:demos false} :embed {:local-model ""}}`);
   const cp = execFileSync('clojure', ['-Spath'], { cwd: path.join(ROOT, 'server'), env: { ...process.env, CLJ_CONFIG: fs.mkdtempSync(path.join(os.tmpdir(), 'cljcfg-')) } }).toString().trim();
   const DB = path.join(dir, 'loretile.sqlite3');
   t = Date.now();
+  // batches of 50 000 events (one SQLite row each — a row is at most 1 GB), each
+  // in a transaction, the graph's summary (graphs/meta-of: title, count, time) with it
   execFileSync('java', [`-Xmx${HEAP}`, '--enable-native-access=ALL-UNNAMED', '-cp', cp, 'clojure.main', '-e', `
     (require '[clojure.edn :as edn] '[clojure.java.io :as io] '[clojure.string :as str] '[loretile.server.events :as ev] '[loretile.server.projection :as proj])
-    (with-open [r (io/reader ${JSON.stringify(batch)})]
-      (ev/write-batch! (ev/sqlite (proj/open ${JSON.stringify(DB)})) "${G}" 1
-                       (into [] (comp (remove str/blank?) (map edn/read-string)) (line-seq r))))`],
+    (let [db (proj/open ${JSON.stringify(DB)}) st (ev/sqlite db)]
+      (with-open [r (io/reader ${JSON.stringify(batch)})]
+        (reduce (fn [[n m] lines]
+                  (let [evs (mapv edn/read-string lines)
+                        m (-> m (update :events + (count evs)) (assoc :updated (reduce max (:updated m) (map :ev/ts evs))))]
+                    (proj/transact! db #(do (ev/write-batch! st "${G}" n evs m) nil))
+                    [(inc n) m]))
+                [1 {:id "${G}" :title "Большой граф" :events 0 :updated 0}]
+                (partition-all 50000 (remove str/blank? (line-seq r))))))`],
     { cwd: path.join(ROOT, 'server'), stdio: ['ignore', 'inherit', 'inherit'] });
-  row('events written to the store', `${Date.now() - t} ms`);
+  row('events written to the store', `${Date.now() - t} ms (${mb(du(dir) - fs.statSync(batch).size)} of SQLite)`);
+  fs.rmSync(batch);
   const server = spawn('java', [`-Xmx${HEAP}`, '--enable-native-access=ALL-UNNAMED', '-cp', cp, 'clojure.main', '-m', 'loretile.server.main'], {
     cwd: path.join(ROOT, 'server'),
     env: { ...process.env, LORETILE_CONFIG: 'file://' + path.join(dir, 'config.edn'), SERVER_PUBLIC_DIR: path.join(ROOT, 'public'), GRAPHS_URL: 'sqlite://' + DB },
     stdio: ['ignore', 'ignore', 'inherit'],
   });
+  let exited = null; server.on('exit', (c, s) => { exited = `the server exited (${c ?? s})`; });
+  let peak = 0; const sampler = setInterval(() => { peak = Math.max(peak, rssMB(server.pid)); }, 500);
   try {
     for (let i = 0; i < 240; i++) { if (await fetch(BASE + 'api/health').then((r) => r.ok, () => false)) break; await sleep(500); }
     row('server memory at start', rss(server.pid));
-    let [ms] = await timed(() => post('api/graph/structure', { graph: G }).then((r) => r.text()));
-    row('projection built on first access', `${ms} ms`);
-    row('server memory with the graph loaded', rss(server.pid));
-    // what a browser opening the graph downloads today
-    let body;
-    [ms, body] = await timed(() => post('api/graph/rows', { graph: G }).then((r) => r.text()));
-    row('every row (/api/graph/rows — what a browser downloaded before the window)', `${Math.round(body.length / 1e6)} MB in ${ms} ms`);
-    body = null;
+    let r = await call('api/graph/structure', { graph: G }, false);
+    row('projection built on first access', `${r.ms} ms (status ${r.status})`);
+    row('server memory with the graph loaded / peak while building', `${rss(server.pid)} / ${peak} MB`);
+    row('SQLite file with the projection', mb(du(dir)));
     // what a browser downloads to open it: the window (2 000 topics around a centre)
-    [ms, body] = await timed(() => post('api/graph/window', { graph: G }).then((r) => r.text()));
-    row('a browser opening it: the window (/api/graph/window)', `${(body.length / 1e6).toFixed(1)} MB in ${ms} ms`);
-    [ms, body] = await timed(() => post('api/graph/window', { graph: G, centre: 't' + Math.floor(N / 2) }).then((r) => r.text()));
-    row('the window moved to another topic', `${(body.length / 1e6).toFixed(1)} MB in ${ms} ms`);
-    body = null;
+    r = await call('api/graph/window', { graph: G }, false);
+    row('a browser opening it: the window (/api/graph/window)', `${mb(r.bytes)} (${mb(r.wire)} gzipped) in ${r.ms} ms`);
+    r = await call('api/graph/window', { graph: G, centre: 't' + Math.floor(N / 2) }, false);
+    row('the window moved to another topic', `${mb(r.bytes)} in ${r.ms} ms`);
+    if (BROWSER) await browserRun(row);
     // guarded edits: a property on a node, then a new link (the cycle check)
     const edits = [];
     for (let i = 0; i < 3; i++) {
-      const [e, r] = await timed(() => post('api/patch', { graph: G, id: 'edit-' + i, nodes: [{ id: 't' + (i * 1000 + 7), properties: { checked: String(i) } }] }).then((x) => x.json()));
-      edits.push(r.stored ? e : 'refused ' + JSON.stringify(r).slice(0, 80));
+      r = await call('api/patch', { graph: G, id: 'edit-' + i, nodes: [{ id: 't' + (i * 1000 + 7), properties: { checked: String(i) } }] });
+      edits.push(r.json().stored ? r.ms : 'refused ' + r.text.slice(0, 80));
     }
     row('a guarded edit (patch, one node)', edits.join(', ') + ' ms');
-    [ms] = await timed(() => post('api/patch', { graph: G, id: 'link-1', edges: [{ from: 't' + (N - 1), relation: 'requires', to: 't3' }] }).then((x) => x.json()));
-    row('a guarded new link (cycle check)', `${ms} ms`);
+    r = await call('api/patch', { graph: G, id: 'link-1', edges: [{ from: 't' + (N - 1), relation: 'requires', to: 't3' }] });
+    row('a guarded new link (cycle check)', `${r.ms} ms${r.json().stored ? '' : ' (refused: ' + r.text.slice(0, 80) + ')'}`);
     // a patch of 10 000 nodes
     const many = Array.from({ length: 10000 }, (_, i) => ({ id: 'p' + i, title: 'Patched ' + i, definition: 'a node written by the measurement, number ' + i }));
-    let r;
-    [ms, r] = await timed(() => post('api/patch', { graph: G, id: 'many-1', nodes: many }).then((x) => x.json()));
-    row('a patch of 10 000 nodes', `${ms} ms${r.stored ? '' : ' (refused: ' + JSON.stringify(r).slice(0, 80) + ')'}`);
+    r = await call('api/patch', { graph: G, id: 'many-1', nodes: many });
+    row('a patch of 10 000 nodes', `${r.ms} ms${r.json().stored ? '' : ' (refused: ' + r.text.slice(0, 80) + ')'}`);
     // word search
     const searches = [];
-    for (const q of ['анализ данные', 'Тема 12345', 'договор риск контроль']) {
-      const [s] = await timed(() => post('api/graph/search', { graph: G, q, mode: 'verbatim', limit: 20 }).then((x) => x.text()));
-      searches.push(s);
-    }
+    for (const q of ['анализ данные', 'Тема 12345', 'договор риск контроль'])
+      searches.push((await call('api/graph/search', { graph: G, q, mode: 'verbatim', limit: 20 })).ms);
     row('word search', searches.join(', ') + ' ms');
-    // the change feed: the last few events, and from the start
-    const head = (await post('api/changes', { graph: G, since: 0 }).then((x) => x.json())).head;
-    [ms] = await timed(() => post('api/changes', { graph: G, since: head - 5 }).then((x) => x.text()));
-    row('the change feed, last 5 events', `${ms} ms`);
-    [ms, body] = await timed(() => post('api/changes', { graph: G, since: 0 }).then((x) => x.text()));
-    row('the change feed from the start', `${Math.round(body.length / 1e6)} MB in ${ms} ms`);
-    body = null;
-    // MCP's read tools hold the graph: the first read builds it (cold), a read
-    // after a write brings it up to date, a read with nothing written reuses it
-    const mcp = (id, query) => timed(() => post('api/mcp', { jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'search-nodes', arguments: { graph: G, query } } }).then((x) => x.json()));
-    [ms, r] = await mcp(1, 'анализ');
-    row('the first MCP read (the graph built)', `${ms} ms${r.error ? ' (error ' + JSON.stringify(r.error).slice(0, 80) + ')' : ''}`);
-    await post('api/patch', { graph: G, id: 'before-mcp', nodes: [{ id: 't1', properties: { touched: 'mcp' } }] });
+    // the change feed (paged: at most 10 000 changes a page, `more` while there are more)
+    t = Date.now();
+    let pages = 0, bytes = 0, since = 0, first = 0;
+    for (;;) {
+      const p = await call('api/changes', { graph: G, since });
+      if (!pages) first = p.ms;
+      pages++; bytes += p.bytes; const j = p.json();
+      if (j.head === since) break;
+      since = j.head;
+      if (!j.more) break;
+    }
+    row('the change feed from the start, in pages', `${pages} pages, ${mb(bytes)} in ${Date.now() - t} ms (first page ${first} ms)`);
+    r = await call('api/changes', { graph: G, since: since - 5 });
+    row('the change feed, last 5 events', `${r.ms} ms`);
+    // MCP's read tools on a graph past the window read their parts from SQL
+    const mcp = async (id, query) => { const x = await call('api/mcp', { jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'search-nodes', arguments: { graph: G, query } } });
+      return [x.ms, x.json()]; };
+    let [ms, m] = await mcp(1, 'анализ');
+    row('the first MCP read (search-nodes)', `${ms} ms${m.error ? ' (error ' + JSON.stringify(m.error).slice(0, 80) + ')' : ''}`);
+    await call('api/patch', { graph: G, id: 'before-mcp', nodes: [{ id: 't1', properties: { touched: 'mcp' } }] });
     [ms] = await mcp(2, 'данные');
     row('an MCP read right after a write', `${ms} ms`);
     [ms] = await mcp(3, 'риск');
     row('the next MCP read (nothing written between)', `${ms} ms`);
-    await post('api/patch', { graph: G, id: 'before-schema', nodes: [{ id: 't2', properties: { touched: 'schema' } }] });
-    [ms] = await timed(() => post('api/schema', { graph: G }).then((x) => x.text()));
-    row('/api/schema right after a write', `${ms} ms`);
-    row('server memory at the end', rss(server.pid));
-  } catch (e) { console.log('MEASUREMENT CRASHED', e.message); }
-  finally { server.kill(); }
+    await call('api/patch', { graph: G, id: 'before-schema', nodes: [{ id: 't2', properties: { touched: 'schema' } }] });
+    r = await call('api/schema', { graph: G }, false);
+    row('/api/schema right after a write', `${r.ms} ms`);
+    row('server memory before the whole-graph download', rss(server.pid));
+    // last: the whole graph at once (unbounded on the server — wiki/Code.md «Not bounded yet»)
+    r = await call('api/graph/rows', { graph: G }, false).catch((e) => ({ error: e.message }));
+    row('every row (/api/graph/rows, no longer what a browser opens with)', r.error ? 'failed: ' + r.error + (exited ? ', ' + exited : '') : `${mb(r.bytes)} (${mb(r.wire)} gzipped) in ${r.ms} ms, status ${r.status}`);
+    row('server memory at the end / peak', `${rss(server.pid)} / ${peak} MB`);
+  } catch (e) { row('MEASUREMENT CRASHED', e.message + (exited ? ' — ' + exited : '')); }
+  finally { clearInterval(sampler); server.kill(); }
+  row('load average (1/5/15 min) at the end', load());
   console.log('\n| at ' + N + ' topics | measured |\n|---|---|\n' + rows.map(([a, b]) => `| ${a} | ${b} |`).join('\n'));
-  fs.rmSync(dir, { recursive: true, force: true });
+  if (process.env.BIGSCALE_KEEP) console.log('kept: ' + DB); else fs.rmSync(dir, { recursive: true, force: true });
   process.exit(0);
 })();
+
+// The browser at the graph (a RELEASE build in public/ — what users run; the
+// hooks used are the release ones: loretileAppend, loretileLoading): open →
+// map drawn, a popup of a topic in the window, a topic outside it (the window
+// moves: counted window requests), an edit, the JS heap after a gc.
+async function browserRun(row) {
+  const puppeteer = require('puppeteer-core');
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--js-flags=--expose-gc'], protocolTimeout: 900000 });
+  try {
+    const page = await browser.newPage();
+    page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto(BASE + 'icon.svg');
+    await page.evaluate((g) => {
+      localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+      localStorage.setItem('loretile-graphs', `[{:id "${g}" :title "Большой граф" :server? true}]`); localStorage.setItem('loretile-graph', `"${g}"`);
+    }, G);
+    await page.evaluateOnNewDocument(() => { window.__windows = 0; const f = window.fetch;
+      window.fetch = (u, o) => { if (String(u).includes('api/graph/window')) window.__windows++; return f(u, o); }; });
+    const opens = [];
+    for (let k = 0; k < 2; k++) {   // the first open, then a reload (the bundle cached)
+      const t = Date.now();
+      await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length > 0, { timeout: 600000, polling: 50 });
+      opens.push(Date.now() - t);
+    }
+    await page.waitForFunction(() => !window.loretileLoading(), { timeout: 60000, polling: 100 });
+    const drawn = await page.$$eval('svg.graph .node', (ns) => ns.length);
+    const note = await page.$eval('.hood-note', (e) => e.textContent).catch(() => '');
+    row('browser: open → the map drawn (first / reload)', `${opens.join(' / ')} ms (${drawn} nodes drawn; «${note.trim().slice(0, 60)}»)`);
+    await sleep(2000);
+    const popup = (id) => page.evaluate((id) => new Promise((ok) => {
+      const t0 = performance.now(); const w0 = window.__windows; location.hash = '#/c/' + id;
+      const poll = () => (document.querySelector('.panel') && document.querySelector('.panel').textContent.includes('Тема ' + id.slice(1) + ' ')
+        ? ok([Math.round(performance.now() - t0), window.__windows - w0]) : performance.now() - t0 > 60000 ? ok(['timeout', window.__windows - w0]) : setTimeout(poll, 10));
+      poll();
+    }), id);
+    const close = () => page.evaluate(() => { location.hash = '#/'; });
+    // a topic in the window: one drawn on the map
+    const inside = await page.$$eval('svg.graph .node > title', (ts) => ts.map((x) => x.textContent).map((s) => (s.match(/^Тема (\d+) /) || [])[1]).filter(Boolean));
+    const ins = [];
+    for (const n of inside.slice(0, 3)) { ins.push((await popup('t' + n))[0]); await close(); await sleep(300); }
+    row('browser: a popup of a topic on the map', ins.join(', ') + ' ms');
+    // a topic outside the window: the window moves there
+    const outs = [];
+    for (const n of [Math.floor(N / 3) + 1, Math.floor(N / 7) + 3, 11]) {
+      if (inside.includes(String(n))) continue;
+      const [ms, asked] = await popup('t' + n); outs.push(`${ms} ms (${asked} window request${asked === 1 ? '' : 's'})`);
+      await sleep(1500); await close(); await sleep(300);
+    }
+    row('browser: a topic outside the window opened (the window moves)', outs.join(', '));
+    // an edit: sent → judged and stored by the server → in the browser's graph
+    await page.evaluate(() => { location.hash = '#/c/t11'; }); await sleep(1500);
+    const edits = [];
+    for (let i = 0; i < 3; i++)
+      edits.push(await page.evaluate(async (i) => { const t0 = performance.now();
+        const r = await window.loretileAppend(`{:ev/type :change :ops [[:node-set "t11" {:definition "Правка ${i}"}]]}`);
+        return r == null ? Math.round(performance.now() - t0) : 'refused ' + r; }, i));
+    row('browser: an edit (sent → stored → in the browser)', edits.join(', ') + ' ms');
+    const heap = await page.evaluate(() => { if (window.gc) gc(); return performance.memory.usedJSHeapSize; });
+    row('browser: JS heap after a gc', mb(heap));
+  } catch (e) { row('BROWSER MEASUREMENT CRASHED', e.message); }
+  finally { await browser.close(); }
+}

@@ -59,7 +59,12 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
   // the classpath is relative to server/ (src, ../src), so java runs there
   const SERVER = path.join(ROOT, 'server');
   const cp = execFileSync('clojure', ['-Spath'], { cwd: SERVER }).toString().trim();
-  const java = (args, opts) => spawn('java', ['--enable-native-access=ALL-UNNAMED', '-cp', cp, ...args], { cwd: SERVER, ...opts });
+  // every server it starts is stopped when the check exits — a crash left one
+  // holding port 8297 with its database, and the next run talked to it (2026-12-02)
+  const started = new Set();
+  process.once('exit', () => { for (const c of started) try { c.kill('SIGKILL'); } catch (_) {} });
+  for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => process.exit(130));
+  const java = (args, opts) => { const c = spawn('java', ['--enable-native-access=ALL-UNNAMED', '-cp', cp, ...args], { cwd: SERVER, ...opts }); started.add(c); return c; };
   const CAP = 2000; // tokens a day: the SQL demo's texts (≈1 400) fit, a second demo's do not
   let log = '';
   const start = () => {

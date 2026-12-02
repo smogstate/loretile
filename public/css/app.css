@@ -747,6 +747,8 @@ select.node-type { margin-bottom: 8px; }
 .field-input[type=checkbox] { justify-self: start; width: auto; }
 .field-input.bad, .field-row.has-problem .field-input { border-color: var(--danger, #d03b3b); }
 .field-problem { grid-column: 1 / -1; font-size: 12px; color: var(--danger, #d03b3b); margin-top: -2px; }
+.field-choices { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 0; }
+.field-choices label.check { margin: 2px 0; }
 .card .card-fields { margin: 6px 0; }
 .card .card-missing { font-size: 12px; color: var(--stale); margin: 4px 0; }
 .node-props .learnable-flag { font-size: 13px; display: flex; gap: 6px; align-items: center; margin: 2px 0 8px; }
@@ -798,6 +800,11 @@ select.node-type { margin-bottom: 8px; }
 .filter-card { position: absolute; right: 48px; top: 0; z-index: 5; display: flex; flex-direction: column; gap: 6px; padding: 10px;
   min-width: 200px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.12); }
 .filter-card select { margin: 0; }
+.filter-range { display: flex; gap: 8px; }
+.filter-range label { display: flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+.filter-range input { margin: 0; width: 80px; padding: 4px 6px; }
+.filter-choices label.check { margin: 2px 0; }
+.filter-note { margin: 0; font-size: 12px; max-width: 220px; }
 
 /* graphs kept by the server: conflicts (2026-11-20) */
 .rbtn { position: relative; }

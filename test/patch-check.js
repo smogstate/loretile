@@ -267,6 +267,15 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     dl = await app.events(DEL);
     check(r.status === 200 && (dl.match(/:node-set "Candidate:b+"/g) || []).length === 2 && /:node-set "c7" \{[^}]*"notes" "ok"/.test(dl),
       'the same key again merges into the same node — the one given an id by key, and one stored with its own id');
+    // a type's identity names ONE node: two ids with one key are refused, in one patch or against a stored node
+    const digest3 = 'c'.repeat(64);
+    r = await send({ id: 'k2b', nodes: [cand('c10', { ...full, digest: digest3 }), cand('c11', { ...full, digest: digest3 })] }, { gid: DEL });
+    check(r.status === 422 && r.body.error === 'identity-taken' && JSON.stringify(r.body.detail) === JSON.stringify([['Candidate', 'digest', digest3, ['c10', 'c11']]]),
+      'two nodes with the same digest and different ids: refused, named (' + JSON.stringify(r.body).slice(0, 160) + ')');
+    r = await send({ id: 'k2c', nodes: [cand('c12', full)] }, { gid: DEL });
+    check(r.status === 422 && r.body.error === 'identity-taken' && JSON.stringify(r.body.detail) === JSON.stringify([['Candidate', 'digest', digest, ['c7', 'c12']]]),
+      'a new id with a stored node\'s digest: refused, naming the holder');
+    check(!/"c1[012]"/.test(await app.events(DEL)), 'and nothing of them is stored');
     r = await send({ id: 'k3', nodes: [{ type: 'Release', properties: { name: 'x' } }] }, { gid: DEL });
     check(r.status === 400 && /declares no identity/.test(r.body.error), 'a type with no identity cannot be named by a key: 400');
     r = await send({ id: 'k4', edges: [{ from: 'c7', relation: 'ships-in', to: 'r2', properties: { approved: true } }] }, { gid: DEL });
