@@ -119,3 +119,28 @@
   (let [{:keys [fail error]} (run-tests 'loretile.server.projection-test)]
     (shutdown-agents)
     (System/exit (if (zero? (+ fail error)) 0 1))))
+
+(deftest a-file-of-an-older-layout-is-remade
+  ;; a site's database kept the search index of an earlier layout: every
+  ;; rebuild failed (2026-12-02, «table nodes_fts has no column title»)
+  (let [f (File/createTempFile "projection-old" ".sqlite3")
+        path (.getPath f)
+        evs (read-log "../kg/demo/sql.ru.edn")]
+    (.delete f)
+    (with-open [c (java.sql.DriverManager/getConnection (str "jdbc:sqlite:" path))
+                s (.createStatement c)]
+      (.executeUpdate s "CREATE VIRTUAL TABLE nodes_fts USING fts5(text, content='', contentless_delete=1)")
+      (.executeUpdate s "CREATE TABLE heads (graph TEXT PRIMARY KEY, seq INTEGER, last_id TEXT, fold TEXT, props TEXT)")
+      (.executeUpdate s "INSERT INTO heads VALUES ('urn:loretile:demo:sql', 3, 'x', 'old', NULL)"))
+    (let [db (proj/open path)
+          g "urn:loretile:demo:sql"]
+      (is (nil? (proj/head db g)) "the old rows went with the old tables")
+      (is (some? (proj/ensure! db g (count evs) (constantly evs))) "the graph is rebuilt from its events")
+      (is (= (comparable (fold/kg evs)) (comparable (gs/rows->kg (proj/dump db g)))) "and reads back as the fold's graph")
+      (is (seq (proj/search db g {:text "SELECT" :mode "verbatim" :limit 5})) "its search works")
+      (proj/close db)
+      (let [db2 (proj/open path)]
+        (is (= (count evs) (:seq (proj/head db2 g))) "opened again with the same layout: nothing is remade")
+        (proj/close db2)))
+    (.delete (File. path))))
+

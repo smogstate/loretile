@@ -55,14 +55,40 @@
                                     "UTF-8")))
            (subs (format "%064x" (BigInteger. 1 (.digest md))) 0 16))))
 
+(def ^:private derived
+  "The tables the events are projected into — dropped and made again when
+   their layout changed; the vectors (keyed by text) and the spend stay, the
+   event store's own tables are never touched."
+  ["nodes_fts" "nodes" "edges" "discarded" "heads"])
+
+(def schema-hash
+  "The tables' layout, hashed: a file written by another layout is remade."
+  (let [md (MessageDigest/getInstance "SHA-256")]
+    (.update md (.getBytes ^String (str/join "\n" schema) "UTF-8"))
+    (subs (format "%064x" (BigInteger. 1 (.digest md))) 0 16)))
+
 (defn open
-  "The projection in SQLite file `path` (created with its tables)."
+  "The projection in SQLite file `path` (created with its tables). A file
+   whose tables an earlier layout made (`CREATE … IF NOT EXISTS` never
+   changes a table: a site's database kept its old search index, and every
+   rebuild failed — «table nodes_fts has no column title», 2026-12-02) has
+   its derived tables dropped and made again; each graph is then rebuilt
+   from its events when it is next read."
   [path]
   (io/make-parents (io/file path))
   (let [c (DriverManager/getConnection (str "jdbc:sqlite:" path))]
     (with-open [s (.createStatement c)]
       (.execute s "PRAGMA journal_mode=WAL")
       (.execute s "PRAGMA synchronous=FULL")   ; the event store lives here too: a batch told «stored» survives a power cut
+      (.executeUpdate s "CREATE TABLE IF NOT EXISTS projection_meta (k TEXT PRIMARY KEY, v TEXT)")
+      (let [rs (.executeQuery s "SELECT v FROM projection_meta WHERE k='schema'")
+            stored (when (.next rs) (.getString rs 1))]
+        (.close rs)
+        (when (not= stored schema-hash)
+          (doseq [t derived] (.executeUpdate s (str "DROP TABLE IF EXISTS " t)))
+          (doseq [sql schema] (.executeUpdate s sql))
+          (.executeUpdate s (str "INSERT OR REPLACE INTO projection_meta VALUES ('schema', '" schema-hash "')"))
+          (when stored (println "projection tables made again for a new layout: every graph is rebuilt from its events on first read"))))
       (doseq [sql schema] (.executeUpdate s sql)))
     {:conn c :stmts (atom {}) :lock (Object.)}))
 

@@ -139,7 +139,11 @@ leave `:embed-url` unset and the local model makes the vectors.
 
 - One SQLite file holds every graph: its events (the truth, append only) and
   the projection the server answers reads from. The projection is rebuilt
-  from the events when it is lost or the code that writes it changed.
+  from the events when it is lost or the code that writes it changed — and,
+  when a new release changes its tables, they are made again at start (the
+  log says so) and each graph rebuilt from its events on first read: an
+  upgrade needs no step of yours. Large graphs answer slower for that first
+  read.
 - **Backup:** copy the file while the server is stopped, or use SQLite's
   online backup (`sqlite3 loretile.sqlite3 ".backup backup.sqlite3"`).
 - **Default:** `sqlite://data/loretile.sqlite3`, relative to the working
