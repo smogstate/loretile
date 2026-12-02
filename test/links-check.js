@@ -52,6 +52,8 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   check(/\[:edge-set "o-select-1" :example-of "o-select-0"/.test(await log()), 'and is an event in the log');
 
   await page.evaluate(() => document.querySelector('.panel .lo-link .chip-x').click()); await sleep(300);
+  check(await page.$('.panel .lo-link .chip-x.pending') !== null, 'the × arms the ring first — the link is still there');
+  await sleep(6500);
   check(await page.$('.panel .lo-link') === null && /\[:edge-remove "o-select-1" :example-of "o-select-0"\]/.test(await log()), 'the × takes it back, also as an event');
   await page.evaluate(() => document.querySelectorAll('.panel .lo')[1].querySelector('.lo-link-add').click()); await sleep(200);
   await page.select('.panel .lo-link-form .lo-link-type', 'example-of');

@@ -173,8 +173,10 @@
 ;; it writes the moved nodes and edges straight into the svg (`draw-live!`),
 ;; every render reads the LIVE spot off the sim's node object (`pos`), and
 ;; this atom is republished every tick only for small graphs — past
-;; `live-only` nodes only when the layout settles (measured 2026-11-20,
-;; release build, 1000 nodes: 2 → 15 fps, a tap 1 s → 0.1 s).
+;; `live-only` nodes AND edges only when the layout settles (measured 2026-11-20,
+;; release build, 1000 nodes: 2 → 15 fps, a tap 1 s → 0.1 s). Edges count:
+;; an 80-type ontology with 321 relations re-rendered every tick at 4 fps
+;; (2026-12-02) — each edge is a line and a label to React too.
 (defonce positions (r/atom {}))
 (def ^:private live-only 150)
 (defonce ^:private node-els (js/Map.))   ; id -> the node's <g> (and a ghost's)
@@ -197,6 +199,23 @@
 (def ^:private layout-key "loretile-layout")
 (defonce layout-mode (r/atom (if (= "free" (try (.getItem js/localStorage layout-key) (catch :default _ nil))) :free :layers)))
 (def ^:private col-w 200)
+
+;; where the author PUT nodes (Denis 2026-12-02: «drag node over and it's
+;; there … rearrange button rearranges … local storage is ok»): a dropped node
+;; stays where it was dropped, on this device, per graph — {graph {id [x y]}}.
+;; The layout never moves it; Rearrange and a layout switch forget the graph's.
+(def ^:private places-key "loretile-positions")
+(defonce ^:private places
+  (atom (try (js->clj (js/JSON.parse (or (.getItem js/localStorage places-key) "{}"))) (catch :default _ {}))))
+(defn- place-of [id] (get-in @places [@store/current id]))
+(defn- save-places! [] (store/write! places-key (js/JSON.stringify (clj->js @places))))
+(defn- place!
+  "Remember where nodes stand ({id [x y]}) in the open graph; `replace?`
+   forgets its other places first."
+  [xy & [replace?]]
+  (swap! places (fn [m] (assoc m @store/current (merge (when-not replace? (get m @store/current)) xy))))
+  (save-places!))
+(defn- forget-places! [] (swap! places dissoc @store/current) (save-places!))
 
 (defonce ^:private depths-cache (atom [nil nil]))
 
@@ -320,14 +339,23 @@
                                                 ;; layers: the column is PINNED (fx); physics only orders
                                                 ;; each column vertically — a pull alone lost to 100
                                                 ;; nodes' repulsion and the long links (2026-10-03)
-                                                (when-let [cx (col-x id)] {:col cx :x cx :fx cx})))
+                                                (when-let [cx (col-x id)] {:col cx :x cx :fx cx})
+                                                ;; put there by the author: stays there, whatever the layout
+                                                (when-let [[x y] (place-of id)] {:x x :y y :fx x :fy y})))
                                 ids))
-            jlinks (clj->js (map (fn [e] {:source (:to e) :target (:from e)
-                                          :type (name (:type e))}) links))
+            ;; ONE spring per pair of nodes, however many relations join them, and
+            ;; none for a loop: an ontology's 321 edges over 80 types pulled as
+            ;; 321 springs and crushed the map into one heap (2026-12-02)
+            jlinks (clj->js (for [e (vals (into {} (for [e links :when (not= (:from e) (:to e))]
+                                                     [#{(:from e) (:to e)} e])))]
+                              {:source (:to e) :target (:from e) :type (name (:type e))}))
             sim (-> (d3f/forceSimulation nodes 2)
-                    (.force "link" (-> (d3f/forceLink jlinks)
-                                       (.id (fn [n] (.-id n)))
-                                       (.distance 150) (.strength (if layers? 0.15 0.5))))
+                    (.force "link" (cond-> (-> (d3f/forceLink jlinks)
+                                               (.id (fn [n] (.-id n)))
+                                               (.distance 150))
+                                     ;; free: d3's own strength, 1 / the busier end's links —
+                                     ;; a hub's many springs no longer outpull the repulsion
+                                     layers? (.strength 0.15)))
                     (.force "charge" (-> (d3f/forceManyBody) (.strength (if layers? -160 -520))))
                     (.force "center" (d3f/forceCenter (/ w 2) (/ h 2)))
                     ;; weak gravity keeps disconnected components on screen
@@ -335,7 +363,7 @@
                     (.force "x" (-> (d3f/forceX (fn [^js n] (or (.-col n) (/ w 2))))
                                     (.strength (fn [^js n] (if (.-col n) 0.7 0.06)))))
                     (.force "y" (-> (d3f/forceY (/ h 2)) (.strength 0.08)))
-                    (.force "collide" (d3f/forceCollide (if layers? (+ R 16) (+ R 34)))))]
+                    (.force "collide" (-> (d3f/forceCollide (if layers? (+ R 16) (+ R 34))) (.iterations 3))))]
         (let [publish! #(reset! positions
                                 ;; no clamp to the canvas any more: the map pans and
                                 ;; zooms, and a clamp flattened the ring layout's
@@ -343,7 +371,7 @@
                                 (into {} (map (fn [n] [(.-id n) {:x (.-x n) :y (.-y n) :node n}])
                                               nodes)))
               by-id (into {} (map (fn [n] [(.-id n) n]) nodes))
-              small? (<= (count ids) live-only)]
+              small? (<= (+ (count ids) (count links)) live-only)]
           (.on sim "tick"
                (fn []
                  (draw-live! by-id)
@@ -802,7 +830,8 @@
   "Ring layout by BFS depth from the selected node (or the best-connected
    one): ring d at radius d·step, members spread evenly. The rings stay
    PINNED (kintale relayout-pinned) — released on a timer the springs
-   pulled them apart again; dragging a node releases that node."
+   pulled them apart again — and REPLACE the places the author dragged nodes
+   to: the rings are what this device remembers now."
   [kg]
   (let [adj (adjacency kg)
         ids (keys (:concepts kg))
@@ -812,16 +841,27 @@
         by-ring (group-by val rings)
         ^js hub (:node (pos root))
         hx (if hub (.-x hub) 0) hy (if hub (.-y hub) 0)
-        step 170]
+        step 170
+        ;; a ring is wide enough for its members side by side (a node and its
+        ;; label: `gap` apart) and outside the ring before it — fixed radii
+        ;; piled 40 nodes of one ring onto each other (2026-12-02)
+        gap 130
+        radius (reduce (fn [m d] (let [n (count (get by-ring d))
+                                       prev (get m (dec d) 0)]
+                                   (assoc m d (if (zero? d) 0 (max (+ prev step) (/ (* n gap) (* 2 js/Math.PI)))))))
+                       {} (sort (keys by-ring)))]
     (doseq [[d members] by-ring
             :let [ms (sort (map key members)) n (count ms)]
             [i id] (map-indexed vector ms)]
       (when-let [^js nd (:node (pos id))]
         (let [a (+ (* 2 js/Math.PI (/ i (max n 1))) (* d 0.4))
-              r (* d step)
+              r (get radius d)
               x (+ hx (* r (js/Math.cos a))) y (+ hy (* r (js/Math.sin a)))]
           (set! (.-x nd) x) (set! (.-y nd) y)
           (set! (.-fx nd) x) (set! (.-fy nd) y))))
+    (place! (into {} (for [id ids :let [^js nd (:node (pos id))] :when (and nd (some? (.-fx nd)))]
+                       [id [(.-fx nd) (.-fy nd)]]))
+            true)
     (reheat!)
     (js/setTimeout (fn [] (cool!) (fit-all! 90)) 250)))
 
@@ -877,6 +917,11 @@
            ;; a finger never holds still: travel under 6px is a TAP, not a
            ;; drag (kintale's threshold) — before this every touch «moved»
            :on-pointer-move (fn [^js e]
+                              ;; the map's own handler must not see it: it took a
+                              ;; node's drag for a pan, and the whole map slid along
+                              ;; under the pointer — the node never moved among the
+                              ;; others (2026-12-02). A pinch is passed on below.
+                              (.stopPropagation e)
                               (if (> (count @pointers) 1)
                                 ;; second finger down → this is a pinch, not a drag
                                 (do (set! (.-dragged ^js (:node (pos id))) true)
@@ -903,14 +948,10 @@
                               ;; a drag releases it (Denis 2026-09-08: «selecting
                               ;; nodes shoots them to the moon»)
                               (if (.-dragged n)
+                                ;; dropped: it stays where the author put it, remembered
+                                ;; on this device (Rearrange or a layout switch forgets it)
                                 (do (cool!)
-                                    ;; in a rearranged (pinned) layout the dropped
-                                    ;; node stays where it was dropped — freed
-                                    ;; alone among pinned neighbours it was the one
-                                    ;; the springs could throw
-                                    (when-not (some (fn [[oid {o :node}]] (and (not= oid id) (some? (.-fx ^js o))))
-                                                    @positions)
-                                      (set! (.-fx n) nil) (set! (.-fy n) nil)))
+                                    (place! {id [(.-fx n) (.-fy n)]}))
                                 (node-click id))))}
        ;; selection halo — kintale: a ring offset from the node, in the node's
        ;; own colour (Denis 2026-11-19: the accent brown looked foreign on a
@@ -979,7 +1020,7 @@
        [:text.node-label {:y (+ R 16) :opacity 0.75} (:title prop)]
        [:text.node-sub {:y (+ R 30)} (t :ui/ghost-hint)]])))
 
-(declare rail fullscreen-btn legend-btn layout-btn demos demos-on? pick-demo! demos-here changeset-badge asof-btn color-scheme node-words edge-label edge-open filter-btn prop-filter)
+(declare guarded-x rail fullscreen-btn legend-btn layout-btn demos demos-on? pick-demo! demos-here changeset-badge asof-btn color-scheme node-words edge-label edge-open filter-btn prop-filter)
 
 (defn- mount-map!
   "Size the sim to the svg, seed the viewport once, bind the wheel once.
@@ -1469,8 +1510,7 @@
                :when (= :active (:status to))]
            ^{:key (str (name (:type l)) (:to l))}
            [:span.chip.lo-link (i18n/enum-label "olink" (:type l)) ": " (object-label to)
-            [:button.chip-x {:title (t :ui/remove) :aria-label (t :ui/remove)
-                             :on-click #(store/append! (ops/unlink-objects l))} "×"]])
+            [guarded-x [:object-link (:from l) (:type l) (:to l)] (ops/unlink-objects l)]])
          (when (seq others)
            (if-not @open
              [:button.lo-link-add {:on-click #(do (reset! target (:id (first others))) (reset! open true))}
@@ -1659,15 +1699,25 @@
 
 ;; --- concept panel (deep-linked mini page) ----------------------------------
 
-(defn- edge-x
-  "A link is one tap to redraw, so it goes at once."
-  [e]
-  [:button.chip-x {:title (t :ui/remove) :aria-label (t :ui/remove)
-                   :on-click (fn [^js ev]
-                               (.stopPropagation ev)
-                               (store/after! (store/append! (ops/discard-edge e))
-                                             #(when (nil? %) (snack! (t :ui/removed)))))}
-   [icons/icon :close]])
+(defn- guarded-x
+  "A chip's ×: the same countdown as any removal (2026-12-02: «deleting a
+   relation in the popup is not guarded») — nothing is written until the
+   ring closes, a tap on ↺ takes it back. `k` keys the countdown, `ev` is
+   the removal."
+  [k ev]
+  (let [pending? (contains? @del-pending k)]
+    [:button.chip-x {:title (t (if pending? :ui/cancel :ui/remove)) :aria-label (t (if pending? :ui/cancel :ui/remove))
+                     :class (when pending? "pending")
+                     :on-click (fn [^js e] (.stopPropagation e) (del-toggle! k ev))}
+     (if pending?
+       [:svg {:width 16 :height 16 :viewBox "0 0 20 20"}
+        [:circle.rel-ring {:cx 10 :cy 10 :r 8.5 :fill "none" :stroke "var(--danger, #d03b3b)"
+                           :stroke-width 2 :transform "rotate(-90 10 10)" :pathLength 100}]
+        [:text {:x 10 :y 10.5 :text-anchor "middle" :dominant-baseline "middle" :font-size 11 :fill "currentColor"} "↺"]]
+       [icons/icon :close])]))
+
+(defn- edge-x "A relation's ×, guarded." [{:keys [from type to] :as e}]
+  [guarded-x [:edge from type to] (ops/discard-edge e)])
 
 (defn- removed-material
   "Material taken out of use (object-demoted) stays in the log; it can be
@@ -2601,6 +2651,8 @@
                               :aria-pressed layers?
                               :on-click (fn []
                                           (let [next (if layers? :free :layers)]
+                                            ;; a new layout lays out everything: the places dragged to go
+                                            (forget-places!)
                                             (reset! layout-mode next)
                                             (try (.setItem js/localStorage layout-key (name next)) (catch :default _ nil))
                                             (js/setTimeout #(fit-all! 90) 900)))}

@@ -10,7 +10,7 @@ Learning platform: knowledge graph of small learning objects, per-learner master
 | area | how it is built | decided in | checks (`test/<name>-check.js`) |
 |---|---|---|---|
 | Toolchain, schema, fold, store | `wiki/Code.md#toolchain-and-the-core` | `wiki/Architecture.md` · `wiki/Data-Model.md` | `npm test` (fold_test), storage, review, then every check |
-| Map, editor, layout, removal · the map at scale (ticks write the svg directly) | `wiki/Code.md#the-map-and-the-editor-uicljs` | `wiki/UX.md` | map, editor, edit, scale |
+| Map, editor, layout, removal · the map at scale (ticks write the svg directly) · a dragged node stays put, remembered per graph on this device (`ui/places`; Rearrange or a layout switch resets) | `wiki/Code.md#the-map-and-the-editor-uicljs` | `wiki/UX.md` | map, editor, edit, scale, places |
 | Intake chat, attachments, intake review · the assistant designs by the principles (`design.cljc`: ontology and data principles, ru for prompts / en for MCP; interfaces, value types and fields proposed in an ontology graph; a typed graph's fields in the data intake; `check-model`) | `wiki/Code.md#the-intake-chat-chatcljs-llmcljs` | `wiki/Authoring.md` · `wiki/Typed-Ontology.md` | intake, split, steps, chat, formats, pdf, tools, locale, marks, design-assistant (+ ontology, interview, gaps, probe, vocab-intake: the prompts are profile-aware) |
 | Assistant sittings | `wiki/Code.md#assistant-sittings-sessioncljs` | `wiki/Assistant-Design-2026-10-02.md` | session |
 | Demo graphs | `wiki/Code.md#demo-graphs` | `wiki/Continuous-Learning.md` | fold_test `demo-log-is-sound`; every browser check loads the SQL demo |

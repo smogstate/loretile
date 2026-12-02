@@ -893,7 +893,7 @@
               (update acc :kg apply-event e)))
           {:kg base} events))
 
-(defn vocabulary
+(defn- vocabulary*
   "An ontology graph's vocabulary, READ OUT of its nodes and edges
    (wiki/Property-Graph.md): each node a type (title = its name, definition
    = what it is, `:color`, `:icon`, `:learnable?`) — unless its kind says
@@ -953,6 +953,22 @@
                          (seq interfaces) (assoc :interfaces interfaces)
                          (seq value-types) (assoc :value-types value-types)))))
 
+
+;; the read-out is asked for per node and per edge label on every frame the
+;; map draws (an 80-type ontology: ~560 times a frame, 2026-12-02 «slow as
+;; fuck»): remembered for the graph state it was read from — :concepts,
+;; :edges and :graph are new maps whenever the graph changes
+(defonce ^:private vocab-memo (atom nil))
+(defn vocabulary
+  "`vocabulary*`, remembered for the last graph state it was read from."
+  [kg]
+  (let [[c e g v] @vocab-memo]
+    (if (and v (identical? c (:concepts kg)) (identical? e (:edges kg)) (identical? g (:graph kg)))
+      v
+      (let [v (vocabulary* kg)]
+        (reset! vocab-memo [(:concepts kg) (:edges kg) (:graph kg) v])
+        v))))
+
 (defn ontology-copy-op
   "The op that gives a data graph the ontology graph `oid` (folded: `okg`) as
    it stands — a graph property holding the vocabulary read out of it, its
@@ -966,21 +982,30 @@
     (when (and (seq (:node-types p)) (not (profile/problems p)) (not (typing/problems p)))
       [:graph-set {:ontology oid :ontology-version last-id :ontology-copy p :ontology-cqs cqs}])))
 
+(defn- onto-profile
+  "An ontology graph's own profile from its vocabulary `v`: its relations, read
+   by name, over one node kind (type, interface, value type)."
+  [v]
+  (-> v
+      (dissoc :interfaces :value-types)
+      (assoc :node-types [{:id :type :label "type"} {:id :interface :label "interface"} {:id :value-type :label "value type"}])
+      (update :relations (fn [rs] (into (mapv #(dissoc % :ordering? :acyclic? :fields :rules) rs)
+                                        [{:id :implements :label "implements" :inverse "is implemented by" :from #{:type} :to #{:interface}
+                                          :description "type → interface: the type takes the interface's fields and may end its relations"}
+                                         {:id :extends :label "extends" :inverse "is extended by" :from #{:interface} :to #{:interface}
+                                          :description "interface → interface: the interface takes the other's fields"}])))))
+
+(defonce ^:private onto-profile-memo (atom nil))   ; [vocabulary profile]
+
 (defn profile
   "The graph's ontology — the learning profile unless its log set one. An
    ontology graph is described by its OWN vocabulary's relations (so its
    edges read by name) over one node kind, never learnable: courses live in
-   the graphs that use it."
+   the graphs that use it (remembered with its vocabulary)."
   [kg]
   (if (:ontology-graph? kg)
-    (-> (vocabulary kg)
-        (dissoc :interfaces :value-types)
-        (assoc :node-types [{:id :type :label "type"} {:id :interface :label "interface"} {:id :value-type :label "value type"}])
-        (update :relations (fn [rs] (into (mapv #(dissoc % :ordering? :acyclic? :fields :rules) rs)
-                                          [{:id :implements :label "implements" :inverse "is implemented by" :from #{:type} :to #{:interface}
-                                            :description "type → interface: the type takes the interface's fields and may end its relations"}
-                                           {:id :extends :label "extends" :inverse "is extended by" :from #{:interface} :to #{:interface}
-                                            :description "interface → interface: the interface takes the other's fields"}]))))
+    (let [v (vocabulary kg) [v0 p0] @onto-profile-memo]
+      (if (identical? v v0) p0 (let [p (onto-profile v)] (reset! onto-profile-memo [v p]) p)))
     (or (:profile kg) profile/learning)))
 
 (defn defined

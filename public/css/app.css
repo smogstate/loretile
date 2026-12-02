@@ -176,7 +176,9 @@ a.chip { text-decoration: none; color: inherit; }
 .def { margin: 10px 0; }
 .links { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .chip { font-size: 12px; background: var(--bg); border: 1px solid var(--line);
-  padding: 3px 11px; border-radius: 999px; cursor: pointer; }
+  padding: 3px 11px; border-radius: 999px; cursor: pointer;
+  /* text, ☰, × and the removal ring on one centre line */
+  display: inline-flex; align-items: center; }
 .chip:hover { background: var(--accent-soft); }
 .panel h3 { font-size: 14px; margin: 18px 0 6px; color: var(--muted); }
 .lo, .item { border: 1px solid var(--line); border-radius: 10px;
@@ -544,7 +546,9 @@ button .ico, .btn .ico { width: 16px; height: 16px; }
 .lo:has(.form.edit) .pt-rm, .item:has(.form.edit) .pt-rm { display: none; }
 .lo p, .item p { padding-right: 74px; }
 .chip-x { border: 0; background: none; padding: 0 0 0 6px; margin: 0; width: auto; height: auto;
-  color: var(--muted); cursor: pointer; vertical-align: middle; line-height: 0; }
+  color: var(--muted); cursor: pointer; vertical-align: middle; line-height: 0;
+  display: inline-flex; align-items: center; }
+.chip-x svg:not(.ico) { width: 14px; height: 14px; }
 .chip-x .ico { width: 11px; height: 11px; }
 .chip-x:hover { color: #d03b3b; }
 /* intake: progress while a document is read, and the review pile's bar */
@@ -728,6 +732,8 @@ select.node-type { margin-bottom: 8px; }
 /* node properties and relations in the popup — key and value side by side */
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border-radius: 8px; }
 .icon-btn svg { width: 16px; height: 16px; }
+/* the node's relations (chips) come next: room between them and the last property */
+.node-props { margin-bottom: 18px; }
 .node-props .kv-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 30px; gap: 6px; align-items: center; }
 .node-props .kv-row { display: contents; }
 .node-props .kv-row input { margin: 0; min-width: 0; padding: 6px 8px; font-size: 14px; }
