@@ -202,6 +202,14 @@ revokes it — the configuration is re-read every 10 seconds. As an environment
 variable, the map is EDN: `API_CLIENTS='{"billing" "tok-1"}'`. MCP has the same
 `:mcp {:clients {…}}` (`MCP_CLIENTS`) for agents.
 
+**No token at all.** `:api {:open true}` (`API_OPEN=true`) and `:mcp {:open
+true}` (`MCP_OPEN=true`) switch the token off: any request is let in, its
+writes recorded as «api» or «mcp» (a client that still sends its own token is
+recorded under its name). Use it only where something else guards the server —
+your own authentication in front, or a network nobody else reaches: open,
+anyone who reaches the server can write to and replace every graph. MCP's write
+tools still need `MCP_WRITES=true`.
+
     curl -X POST https://your-host/api/patch \
       -H 'Authorization: Bearer <token>' -H 'content-type: application/json' -d '{
         "graph": "urn:acme:architecture:prod",
@@ -416,8 +424,10 @@ graph already holds are skipped, so a chunk can be sent again:
 | `[:changesets :token]` | `CHANGESETS_TOKEN` | — | the token to post changesets |
 | `[:mcp :token]` | `MCP_TOKEN` | — | the token for MCP at `/api/mcp`; none: absent |
 | `[:mcp :writes]` | `MCP_WRITES` | `false` | offer MCP's write tools |
+| `[:mcp :open]` | `MCP_OPEN` | `false` | no token asked for `/api/mcp`: agents act as «mcp» |
 | `[:api :token]` | `API_TOKEN` | — | one shared token for `/api/patch`, `/api/changes`, `/api/schema` |
 | `[:api :clients]` | `API_CLIENTS` | — | one token per system, `{name token}`; writes carry the name |
+| `[:api :open]` | `API_OPEN` | `false` | no token asked for `/api/patch`, `/api/changes`, `/api/schema`: writes as «api» |
 | `[:mcp :clients]` | `MCP_CLIENTS` | — | one token per agent, `{name token}`; writes carry the name |
 | `[:graphs :url]` | `GRAPHS_URL` | `"sqlite://data/loretile.sqlite3"` | the SQLite file |
 

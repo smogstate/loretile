@@ -42,11 +42,13 @@
  ;; MCP for agents (POST /api/mcp, loretile.server.mcp): this token as a Bearer;
  ;; absent → the endpoint is absent. :writes true offers change / create-graph
  ;; :mcp {:token "…" :writes false}               ; env: MCP_TOKEN, MCP_WRITES
+ ;; :mcp {:open true}                             ; env: MCP_OPEN — no token asked (your own auth in front, or a closed network)
 
  ;; writes from other systems in plain JSON (POST /api/patch, POST /api/changes —
  ;; the graph in the body; loretile.server.patch): this token as a Bearer; absent → absent
  ;; :api {:token "…"                              ; env: API_TOKEN — one shared token
  ;;       :clients {"billing" "tok-1"}}           ; env: API_CLIENTS — one token per system, writes carry its name
+ ;; :api {:open true}                             ; env: API_OPEN — no token asked: anyone who reaches the server writes
 
  ;; graphs kept by the server: the event store (the truth) and the projection
  ;; the server judges and answers reads from, in one SQLite file

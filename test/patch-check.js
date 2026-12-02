@@ -24,6 +24,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const pub = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'loretile-pub-'));
   require('fs').writeFileSync(require('path').join(pub, 'index.html'), '<!doctype html><html><head><meta charset="utf-8">\n<meta name="loretile-version" content="0.64.0"></head><body></body></html>');
   const stamped = await startApp({ env: { SERVER_PUBLIC_DIR: pub } });
+  // security off on purpose (API_OPEN, MCP_OPEN): no token asked
+  const opened = await startApp({ env: { API_OPEN: 'true', MCP_OPEN: 'true', MCP_WRITES: 'true' } });
   const G = 'urn:test:sync';
   const post = async (path, body, { token = 'secret', base = app.base } = {}) => {
     const r = await fetch(base + path, {
@@ -73,6 +75,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check((await ver(off.base)).body?.version === 'dev', 'GET /api/version from a source checkout: "dev" — no token needed');
     check((await ver(stamped.base)).body?.version === '0.64.0', 'from a bundle: the version stamped into its index.html');
     check((await ver(off.base, { method: 'POST' })).status === 405, 'POST /api/version: 405');
+    {
+      const anon = (path, body) => fetch(opened.base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      check((await anon('api/patch', { graph: 'urn:test:open', id: 'o1', create: { title: 'Открыт' }, nodes: [{ id: 'a', title: 'A' }] })).status === 200
+            && /:ev\/actor "api"/.test(await opened.events('urn:test:open')), 'API_OPEN: a patch with no token is stored, as «api»');
+      const mcp = await anon('api/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'change', arguments: { graph: 'urn:test:open', nodes: [{ id: 'b', title: 'B' }] } } });
+      check(mcp.status === 200 && /:ev\/actor "mcp"/.test(await opened.events('urn:test:open')), 'MCP_OPEN: an agent with no token writes, as «mcp»');
+      check((await post('api/patch', { graph: 'urn:test:x', id: 'x1', create: { title: 'X' } }, { token: null })).status === 401, 'without the switch a token is still asked: 401');
+    }
     const changes = (await post('api/changes', { graph: G, since: 1 })).body;
     const sel = (changes.nodes || []).find((n) => n.id === 'select');
     check(sel && sel.definition === 'Выбирает столбцы и строки.' && sel.status === 'accepted' && changes.head === 2 && changes.since === 1,
@@ -302,7 +312,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   } catch (e) {
     console.log('CHECK CRASHED', e.message); failures++;
   } finally {
-    await Promise.all([app.stop(), off.stop(), small.stop(), clients.stop(), stamped.stop()]);
+    await Promise.all([app.stop(), off.stop(), small.stop(), clients.stop(), stamped.stop(), opened.stop()]);
   }
   console.log(failures ? `PATCH CHECK FAILED: ${failures}` : 'PATCH CHECK OK');
   process.exit(failures ? 1 : 0);

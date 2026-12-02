@@ -331,16 +331,20 @@
    name of its [section :clients] map (one token per system or agent — its
    writes are recorded under that name; removing the entry revokes it, the
    config is re-read every few seconds), or `fallback` for the section's
-   single [section :token]; nil when none matches. Compared in constant time."
+   single [section :token]; nil when none matches. Compared in constant time.
+   [section :open] (Denis 2026-12-02: «Disable security for mcp and api»):
+   no token asked — a request bearing none, or one no entry knows, is
+   `fallback`; a client's token still names it."
   [^HttpExchange ex section fallback]
-  (let [{:keys [token clients]} (config/get-in-config [section])]
-    (some (fn [[n tk]] (when (and (string? tk) (seq tk) (bearer? ex tk)) n))
-          (concat (for [[n tk] clients] [(name n) tk])
-                  (when (seq token) [[fallback token]])))))
+  (let [{:keys [token clients open]} (config/get-in-config [section])]
+    (or (some (fn [[n tk]] (when (and (string? tk) (seq tk) (bearer? ex tk)) n))
+              (concat (for [[n tk] clients] [(name n) tk])
+                      (when (seq token) [[fallback token]])))
+        (when open fallback))))
 
-(defn- open? "Is any token configured in `section`?" [section]
-  (let [{:keys [token clients]} (config/get-in-config [section])]
-    (boolean (or (seq token) (seq clients)))))
+(defn- open? "Is `section` on: a token configured, or open to anyone?" [section]
+  (let [{:keys [token clients open]} (config/get-in-config [section])]
+    (boolean (or open (seq token) (seq clients)))))
 
 (defn- client-api!
   "The endpoints other systems use — POST, a JSON body naming everything
