@@ -24,6 +24,7 @@
             [loretile.fold :as fold]
             [loretile.graph-rows :as grows]
             [loretile.graph-store :as gs]
+            [loretile.profile]
             [loretile.schema :as schema]
             [loretile.server.projection :as proj]))
 
@@ -110,6 +111,87 @@
 
 (defn structure "[head json]" [gid] (read-graph gid (fn [db g] [(event-count g) (proj/structure db gid)])))
 (defn node [gid id] (read-graph gid (fn [db _] (proj/node db gid id))))
+(def window-limit
+  "How many topics the browser holds of a graph (Denis 2026-12-02: 2 000):
+   a graph up to it comes whole, a bigger one as the window around a centre."
+  2000)
+
+(declare windowable?)
+
+(defn window-json
+  "Graph `gid` for a browser: every row (`rows-json`) when it has at most
+   `window-limit` topics, else the window around `centre` (or where work last
+   happened) — with \"window\" {centre total whole} either way and the batch
+   seq it stands at."
+  [gid centre]
+  (read-graph gid (fn [db g]
+                    (let [total (proj/concept-count db gid)
+                          j (if-not (windowable? db gid)
+                              (let [d (proj/dump-json db gid)]
+                                (str (subs d 0 (dec (count d))) ",\"window\":" (json/write-str {:total total :whole true}) "}"))
+                              (proj/window-json db gid (proj/window-ids db gid centre window-limit)))]
+                      (str "{\"seq\":" (:seq g) "," (subs j 1))))))
+
+;; --- a big graph read in PARTS (wiki/Big-Graphs.md: MCP's read tools on SQL) ----------
+;; past `window-limit` topics MCP's read tools get the part of the graph each
+;; needs — read from SQL — instead of the whole graph built in memory
+
+(defn- windowable?
+  "Is graph `gid` read in parts — more topics than `window-limit`, and no
+   ontology graph (its topics ARE its vocabulary: it is read whole, always)?"
+  [db gid]
+  (and (> (proj/concept-count db gid) window-limit) (not (:ontology-graph? (proj/heads-of db gid)))))
+
+(defn big?
+  "Is graph `gid` read in parts (`windowable?`)?"
+  [gid]
+  (read-graph gid (fn [db _] (windowable? db gid))))
+
+(defn part-kg
+  "The part of graph `gid` around topic ids `ids` (`proj/window-rows`: the
+   topics, their material, their edges with the far ends, the small classes,
+   the heads) as a graph; `ids` empty: the heads and the small classes."
+  [gid ids]
+  (read-graph gid (fn [db _] (fold/with-indexes (gs/rows->kg (proj/window-rows db gid ids))))))
+
+(defn edge-part
+  "The first `cap` edges of relation `rel` and/or touching `node` as a
+   graph (their ends and the small classes with them), and how many there are:
+   {:kg :total}."
+  [gid rel node cap]
+  (read-graph gid (fn [db _]
+                    (let [{erows :rows total :total} (proj/edge-page db gid rel node cap)
+                          ends (distinct (mapcat (fn [[_ _ f t]] [f t]) erows))
+                          part (proj/window-rows db gid [])
+                          nodes (proj/rows-by-ids db gid ends)]
+                      {:kg (fold/with-indexes (gs/rows->kg (assoc part :nodes (concat (:nodes part) nodes)
+                                                                       :edges (map (fn [[st d]] [st d]) erows))))
+                       :total total}))))
+
+(defn node-part
+  "The first `cap` topics (of type `kind`) as a graph, and how many there
+   are: {:kg :total}."
+  [gid kind cap]
+  (read-graph gid (fn [db _]
+                    (let [{:keys [ids total]} (proj/node-page db gid kind cap)
+                          part (proj/window-rows db gid [])]
+                      {:kg (fold/with-indexes (gs/rows->kg (assoc part :nodes (concat (:nodes part) (proj/rows-by-ids db gid ids)) :edges [])))
+                       :total total}))))
+
+(defn cq-check
+  "fold/cq-check's answer for competency question `cq` over the whole of
+   graph `gid` in SQL (its gaps capped at `cap`), with profile `p`."
+  [gid p {:keys [pattern]} cap]
+  (when-let [{:keys [relation from-type inverse?]} pattern]
+    (read-graph gid (fn [db _]
+                      ;; from-type itself always (a topic of that kind counts, declared or
+                      ;; not — fold/cq-check's rule), and every type implementing it
+                      (let [kinds (when from-type
+                                    (distinct (map #(subs (str %) 1)
+                                                   (cons from-type (map :id (filter #(contains? (loretile.profile/kinds-of p (:id %)) from-type)
+                                                                                    (loretile.profile/node-types p)))))))]
+                        (proj/cq-count db gid kinds (subs (str relation) 1) (if inverse? "to" "from") cap))))))
+
 (defn rows-json
   "Every current row as one JSON string (proj/dump-json), with the batch
    seq it stands at — a browser seeded from it pulls from exactly there."

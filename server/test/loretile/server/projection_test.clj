@@ -144,3 +144,54 @@
         (proj/close db2)))
     (.delete (File. path))))
 
+
+(deftest a-window-holds-the-neighbourhood-of-its-centre
+  ;; wiki/Big-Graphs.md slice 3: past the limit a browser holds the topics
+  ;; around a centre — found by walking edges in SQL — with what they need
+  (let [db (temp-db)
+        evs (read-log "../kg/demo/sql.ru.edn")
+        g "urn:test:win"
+        whole (fold/kg evs)]
+    (proj/rebuild! db g evs)
+    (let [{:keys [centre ids]} (proj/window-ids db g "join" 5)
+          d (json/read-str (proj/window-json db g {:centre centre :ids ids}))
+          k (gs/rows->kg (read-dump (proj/window-json db g {:centre centre :ids ids})))
+          adj (fn [id] (set (for [e (:edges whole) :when (not= :grounded-in (:type e))
+                                  :let [o (cond (= id (:from e)) (:to e) (= id (:to e)) (:from e))] :when o] o)))]
+      (is (= "join" centre))
+      (is (= 5 (count ids)) "as many topics as the limit")
+      (is (every? #(or (= % "join") (contains? (adj "join") %) (some (fn [x] (contains? (adj x) %)) (adj "join"))) ids)
+          "nearest first: the centre's neighbours, then theirs")
+      (is (every? #(contains? (:concepts k) %) ids) "each topic is in the window's graph")
+      (is (every? (fn [[_ o]] (contains? (set ids) (:concept-id o))) (filter (fn [[_ o]] (contains? (set ids) (:concept-id o))) (:objects k))))
+      (is (= (set (for [[oid o] (:objects whole) :when (contains? (set ids) (:concept-id o))] oid))
+             (set (for [[oid o] (:objects k) :when (contains? (set ids) (:concept-id o))] oid)))
+          "with all their material")
+      (is (every? (fn [e] (and (contains? (:concepts k) (:from e)) (or (contains? (:concepts k) (:to e)) (contains? (:sources k) (:to e)))))
+                  (filter #(contains? (set ids) (:from %)) (:edges k)))
+          "an edge's far end is in the window too")
+      (is (= (count (:courses whole)) (count (:courses k))) "the small classes whole")
+      (is (= {"centre" "join" "total" (count (:concepts whole)) "whole" false "ids" ids} (get d "window"))))
+    (is (= (:id (apply max-key #(or (:changed-at %) 0) (vals (:concepts whole)))) (:centre (proj/window-ids db g "nope" 3)))
+        "an unknown centre: the topic changed last")))
+
+(deftest a-window-of-a-sparse-graph-is-filled
+  ;; review 2026-12-02: topics without accepted links (a fresh intake) gave a
+  ;; window of one topic — the walk runs out, the rest is filled
+  (let [db (temp-db)
+        evs [{:ev/id "e1" :ev/ns "g" :ev/actor "t" :ev/ts 1 :ev/type :change
+              :ops (vec (for [i (range 10)] [:node-set (str "n" i) {:title (str "Тема " i) :status :accepted}]))}]
+        g "urn:test:sparse"]
+    (proj/rebuild! db g evs)
+    (is (= 5 (count (:ids (proj/window-ids db g "n3" 5)))) "as many topics as the limit, linked or not")
+    (is (= "n3" (first (:ids (proj/window-ids db g "n3" 5)))) "the centre first")
+    (is (= 10 (count (:ids (proj/window-ids db g "n3" 50)))) "and every topic when there are fewer")))
+
+(deftest an-edge-page-lists-grounded-in-when-asked
+  (let [db (temp-db)
+        evs (read-log "../kg/demo/sql.ru.edn")
+        g "urn:test:page"
+        whole (fold/kg evs)]
+    (proj/rebuild! db g evs)
+    (is (pos? (:total (proj/edge-page db g "grounded-in" nil 10))) "grounded-in when asked for")
+    (is (= (count (remove #(= :grounded-in (:type %)) (:edges whole))) (:total (proj/edge-page db g nil nil 10))) "and left out otherwise")))

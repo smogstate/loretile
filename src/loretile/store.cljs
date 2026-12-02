@@ -128,11 +128,29 @@
   (if (= id @current) @events (get @shelf id [])))
 
 (defn seed!
-  "Graph `gid` as the server's rows give it at event `head`.
-   Rows are state, not events: a later `apply-rows!` over it changes nothing twice."
-  [gid g head last-id]
-  (swap! seeds assoc gid {:kg g :head head :last-id last-id})
-  true)
+  "Graph `gid` as the server's rows give it at event `head` — whole, or a
+   WINDOW of a big graph (`window`: {:centre :total :whole :ids}, wiki/Big-Graphs.md
+   slice 3). Rows are state, not events: a later `apply-rows!` over it changes
+   nothing twice."
+  [gid g head last-id & [window]]
+  ;; a window that moved (slice 3) may be answered older than the graph here
+  ;; (an edit stored and applied meanwhile): refused — the caller asks again
+  (if (and window (< head (or (:head (get @seeds gid)) 0)))
+    false
+    (do (swap! seeds assoc gid {:kg g :head head :last-id last-id :window window})
+        true)))
+
+(defn window-of
+  "What the open graph's seed holds: {:centre :total :whole :ids} — `:whole`
+   true for a graph of at most 2 000 topics (all of it), else the window
+   around `:centre` (`:ids`: the topics walked, nearest first)."
+  ([] (window-of @current))
+  ([gid] (:window (get @seeds gid))))
+
+(defn windowed?
+  "Does the open graph's seed hold only a window of it?"
+  []
+  (false? (:whole (window-of))))
 
 (defn- seed-new!
   "A graph made here, not yet on the server — empty, at head 0."
@@ -421,10 +439,14 @@
    browser's edits they carry: those leave the queue, go on the undo stack
    (with the graph just before them) and their promises answer nil."
   [gid rows stored]
-  (when-let [{before :kg} (get @seeds gid)]
-    (let [after (fold/apply-delta before (graph-rows/rows->delta before rows))
+  (when-let [{before :kg seed-head :head} (get @seeds gid)]
+    (let [;; rows older than the seed (it was replaced meanwhile — a window that
+          ;; moved): the seed already holds them; only the queue is settled
+          older? (< (or (:head rows) 0) (or seed-head 0))
+          after (if older? before (fold/apply-delta before (graph-rows/rows->delta before rows)))
           mine (keep #(get @pending %) stored)]
-      (swap! seeds assoc gid {:kg after :head (:head rows) :last-id (:last-id rows)})
+      (when-not older?
+        (swap! seeds assoc gid (assoc (get @seeds gid) :kg after :head (:head rows) :last-id (:last-id rows))))
       (queue! gid (fn [q] (vec (remove (comp (set stored) :ev/id) q))))
       (when (seq mine)
         (swap! befores (fn [m] {:graph gid

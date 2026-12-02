@@ -18,6 +18,8 @@
                                 (a graph made in a browser) → 409 when the id is taken
      POST /api/graph/delete     {:graph} → gone for good (409 while it is another's ontology); 410 afterwards
      POST /api/graph/rows       {:graph} → every current row as one JSON string
+     POST /api/graph/window     {:graph :centre?} → what a browser holds: every row up to 2 000 topics, else the
+                                window around :centre (rows' shape + \"window\" {centre total whole})
      POST /api/graph/view       {:graph [:course :pin] | [:valid :recorded]} → the graph folded from a
                                 filtered log (a pinned learner's, the past view) in rows' shape
      POST /api/graph/search     {:graph :q [:limit] [:mode hybrid|semantic|verbatim]} → [[id class title short parent score]]
@@ -261,7 +263,7 @@
             (if edn? (edn/read {:eof ::bad} (PushbackReader. r)) (json/read r :key-fn keyword)))
           (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
-(def ^:private graph-ops #{"events" "append" "delete" "rows" "view" "search" "structure" "node" "changesets"})
+(def ^:private graph-ops #{"events" "append" "delete" "rows" "window" "view" "search" "structure" "node" "changesets"})
 
 (defn- graph-api!
   "POST /api/graph/<op> — the browser's graph endpoints. The body names the
@@ -297,6 +299,9 @@
                    (send-text! ex 400 "append takes {:graph urn :events [...] :after n [:create true]}"))
         "delete" (let [r (graphs/delete! gid)] (send-edn! ex (or (:status r) 200) r))
         "rows" (send-json! ex 200 (graphs/rows-json gid))
+        ;; what a browser holds (wiki/Big-Graphs.md slice 3): the whole graph up to
+        ;; 2 000 topics, else the window around :centre
+        "window" (send-json! ex 200 (graphs/window-json gid (some-> (:centre b) str)))
         "view" (send-json! ex 200 (graphs/view gid (cond-> {}
                                                       (:course b) (assoc :course (:course b))
                                                       (:pin b) (assoc :pin (:pin b))

@@ -1,0 +1,101 @@
+// A big graph in the browser is a WINDOW (wiki/Big-Graphs.md slice 3): past
+// 2 000 topics the browser holds the topics around a centre, not the graph —
+// the map and its note say how many there are in all, the window equals the
+// server's rows for it, a topic outside it opens (the window moves there), an
+// edit lands, and the graph-wide count that would be wrong is absent.
+// Usage: node test/window-check.js (it starts the server: test/lib/app.js)
+const puppeteer = require('puppeteer-core');
+const { startApp } = require('./lib/app');
+const { bigGraph } = require('./lib/big-graph');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
+const N = 3000;
+
+(async () => {
+  const app = await startApp({});
+  const G = 'urn:loretile:graph:demo';
+  const evs = bigGraph(N, G);
+  for (let i = 0; i < evs.length; i += 2000) await app.append(G, '[' + evs.slice(i, i + 2000).join(' ') + ']', i / 2000);
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
+  try {
+    const page = await browser.newPage();
+    page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.goto(app.base, { waitUntil: 'networkidle0' });
+    await page.evaluate((g) => {
+      localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+      localStorage.setItem('loretile-graphs', `[{:id "${g}" :title "Большой" :server? true}]`); localStorage.setItem('loretile-graph', `"${g}"`);
+    }, G);
+    await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+    await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length > 0, { timeout: 60000 });
+    const w = await page.evaluate(() => cljs.core.clj__GT_js(loretile.store.window_of()));
+    const held = await page.evaluate(() => cljs.core.count(cljs.core.get(loretile.store.kg(), cljs.core.keyword('concepts'))));
+    check(w && w.whole === false && w.total === N && w.ids.length === 2000, `a graph of ${N} topics is held as a window: ${JSON.stringify({ whole: w && w.whole, total: w && w.total, walked: w && w.ids.length })}`);
+    check(held >= 2000 && held < N, `the browser holds ${held} topics (the window and the far ends of its edges), not ${N}`);
+    check(await page.evaluate(() => window.loretileAppGraphIsServers()), "and they are the server's rows for that window");
+    const note = await page.$eval('.hood-note', (e) => e.textContent).catch(() => '');
+    check(new RegExp(String(N)).test(note), 'the map says how many topics there are in all: ' + note);
+    check(await page.$('.tracker') === null, 'the graph-wide ready count is absent (it would count the window)');
+    // a topic outside the window opens: the window moves there
+    const outside = await page.evaluate((n) => { const kg = loretile.store.kg(); for (let i = n - 1; i >= 0; i--) { const id = 't' + i; if (!cljs.core.contains_QMARK_(cljs.core.get(kg, cljs.core.keyword('concepts')), id)) return id; } return null; }, N);
+    check(outside !== null, 'some topic is outside the window: ' + outside);
+    await page.evaluate((id) => { location.hash = '#/c/' + id; }, outside);
+    await page.waitForFunction((id) => document.querySelector('.panel') && document.querySelector('.panel').textContent.includes('Тема ' + id.slice(1) + ' '), { timeout: 20000 }, outside).catch(() => {});
+    const panel = await page.$eval('.panel', (e) => e.textContent).catch(() => '');
+    check(panel.includes('Тема ' + outside.slice(1) + ' '), 'opened, it shows the topic');
+    const w2 = await page.evaluate(() => cljs.core.clj__GT_js(loretile.store.window_of()));
+    check(w2.centre === outside, 'the window moved there: centre ' + w2.centre);
+    // an edit in the window lands
+    const r = await page.evaluate((id) => window.loretileAppend(`{:ev/type :change :ops [[:node-set "${id}" {:definition "Правка в окне"}]]}`), outside);
+    check(r == null, 'an edit in the window is stored' + (r ? ': ' + r : ''));
+    await sleep(500);
+    check(await page.evaluate((id) => cljs.core.get_in(loretile.store.kg(), cljs.core.vector(cljs.core.keyword('concepts'), id, cljs.core.keyword('definition'))), outside) === 'Правка в окне', "and is in the browser's graph");
+
+    // a topic the server does not have: «not found», and the window is not asked for again and again
+    await page.evaluate(() => { window.__windows = 0; const f = window.fetch; window.fetch = (u, o) => { if (String(u).includes('api/graph/window')) window.__windows++; return f(u, o); }; });
+    await page.evaluate(() => { location.hash = '#/c/no-such-topic'; });
+    await sleep(3000);
+    const nf = await page.$eval('.panel', (e) => e.textContent).catch(() => '');
+    const asked = await page.evaluate(() => window.__windows);
+    check(/не найдена|not found/i.test(nf), 'a topic the server does not have says so: ' + nf.slice(0, 60));
+    check(asked <= 1, `and the window was asked for once (${asked}), not on every frame`);
+    await page.evaluate(() => { location.hash = '#/'; });
+
+    // MCP on a big graph: each tool reads its part from SQL (the whole graph is never built)
+    const mcp = async (name, args) => (await (await fetch(app.base + 'api/mcp', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { graph: G, ...args } } }) })).json()).result.content[0].text;
+    check(/Тема 5 /.test(await mcp('open-node', { id: 't5' })) && /требует|requires/.test(await mcp('open-node', { id: 't5' })), 'MCP open-node: the node with its relations');
+    check(/t2999/.test(await mcp('search-nodes', { query: 'Тема 2999', mode: 'verbatim' })), 'MCP search-nodes finds a topic');
+    const ln = await mcp('list-nodes', {});
+    check(/500 of 3000/.test(ln), 'MCP list-nodes is capped and says how many there are: ' + ln.split('\n').pop());
+    const le = await mcp('list-edges', { relation: 'grounded-in' });
+    check(/src/.test(le) && !/no such edges/.test(le), 'MCP list-edges lists grounded-in when asked for');
+    const ap = await (await app.append(G, `[{:ev/id "cq1" :ev/ns "${G}" :ev/actor "t" :ev/ts 9 :ev/type :change :ops [[:node-set "cq-req" {:is :cq :question "Что нужно до темы?" :pattern {:relation :requires}}] [:node-set "cq-none" {:is :cq :question "Кто это делает?" :pattern {:relation :requires :from-type :concept}}]]}]`,
+      await (await fetch(app.base + 'api/graphs')).text().then((t) => +(t.match(/:id "urn:loretile:graph:demo"[^}]*:seq (\d+)/) || [0, 0])[1]))).text();
+    check(!/:error/.test(ap), 'two competency questions are added' + (/:error/.test(ap) ? ': ' + ap.slice(0, 120) : ''));
+    const cq = await mcp('check-cqs', {});
+    check(/cq-req[^\n]*answered 2999\/3000/.test(cq), 'MCP check-cqs counts over the whole graph: ' + (cq.match(/cq-req[^\n]*/) || [''])[0].slice(0, 80));
+    check(/cq-none[^\n]*answered 0\/0/.test(cq), 'a question about a type no topic has asks none (as the fold counts it), not every topic');
+  } finally {
+    await browser.close();
+    await app.stop();
+  }
+  // an ontology graph past 2 000 types is read whole: its types are its vocabulary
+  {
+    const app2 = await startApp({});
+    const O = 'urn:test:bigont';
+    const nodes = Array.from({ length: 2100 }, (_, i) => ({ id: 'T' + i, title: 'Type ' + i }));
+    const r = await fetch(app2.base + 'api/patch', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ graph: O, id: 'o', create: { title: 'Big ontology', ontology: 'ontology' }, nodes, edges: [{ from: 'T0', relation: 'uses', to: 'T1', label: 'uses' }] }) }).then((x) => x.json());
+    const w = JSON.parse(await (await fetch(app2.base + 'api/graph/window', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: O }) })).text());
+    check(r.stored && w.window.whole === true && w.nodes.length >= 2100, 'an ontology graph of 2 100 types comes whole to a browser');
+    const d = (await (await fetch(app2.base + 'api/mcp', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'describe-ontology', arguments: { graph: O } } }) })).json()).result.content[0].text;
+    check(/uses/.test(d), 'and MCP describes its vocabulary (its relation «uses»)');
+    await app2.stop();
+  }
+  console.log(failures ? `WINDOW CHECK FAILED: ${failures}` : 'WINDOW CHECK OK');
+  process.exit(failures ? 1 : 0);
+})();

@@ -759,6 +759,8 @@
     (let [known? #(contains? (:concepts kg) %)
           sel (focus-root)
           _ (when (known? sel) (reset! hood-centre sel))
+          ;; a big graph held as a window: the window follows the focus (after this render)
+          _ (when (and sel (store/windowed?)) (js/setTimeout #(sync/recentre! sel) 0))
           centre (if (known? @hood-centre)
                    @hood-centre
                    ;; nothing chosen yet: where work last happened
@@ -1055,7 +1057,7 @@
        (when (store/loading?) [:div.hood-note.graph-loading (t :ui/server-graphs-loading)])
        ;; a big graph says what part of it the map shows, and how to move
        (when-let [{:keys [centre ids]} (hood kg)]
-         [:div.hood-note (t :ui/hood-note {"{n}" (count ids) "{m}" (count (:concepts kg))
+         [:div.hood-note (t :ui/hood-note {"{n}" (count ids) "{m}" (or (:total (store/window-of)) (count (:concepts kg)))
                                            "{title}" (get-in kg [:concepts centre :title])})])
        ;; the past is for looking at: no tools that write
        (when (nil? @store/as-of) [rail])
@@ -2023,7 +2025,11 @@
 (defn concept-panel [kg id]
   (let [c (get-in kg [:concepts id])]
     (if-not c
-      [:div.panel [:p (t :ui/topic-not-found)] [:a {:href "#/"} (t :ui/back-to-map)]]
+      (if (and (store/windowed?) (not (sync/unknown? id)))
+        ;; outside the window a big graph's browser holds: the window around it is on its way
+        (do (js/setTimeout #(sync/recentre! id) 0)
+            [:div.panel [:p.muted (t :ui/server-graphs-loading)]])
+        [:div.panel [:p (t :ui/topic-not-found)] [:a {:href "#/"} (t :ui/back-to-map)]])
       (let [status (fold/concept-status kg id)
             p (fold/profile kg)
             learnable? (profile/learnable? p)]
@@ -3592,7 +3598,9 @@
       ;; nothing to count on an empty graph, and "0 / 0" is noise on the one
       ;; screen that should read as an invitation
       (when (and (seq (:concepts kg)) (profile/learnable? (fold/profile kg))
-                 (not (#{:catalog :learn} (:view @route))))
+                 (not (#{:catalog :learn} (:view @route)))
+                 ;; a window's count would be the window's, not the graph's
+                 (not (store/windowed?)))
         [tracker kg])]
      [drawer]
      [demo-picker]

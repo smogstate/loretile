@@ -65,11 +65,17 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const r = await settle('Узел 7');
     check(Math.hypot(r.x - b.x, r.y - b.y) < 2, `after a reload it is where it was put (off by ${Math.round(Math.hypot(r.x - b.x, r.y - b.y))})`);
 
-    // Rearrange: the map is laid out again, the rings are what is remembered now
+    // Rearrange: the map is laid out again, the rings are what is remembered now —
+    // judged on every node together (one node may land near where it was)
+    const spots = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.node')].map((g) => {
+      const m = g.getAttribute('transform').match(/translate\(([-\d.e]+),([-\d.e]+)\)/); return [g.textContent.trim(), [+m[1], +m[2]]]; })));
+    const before = await spots();
     await page.click('.nav-tidy'); await sleep(1500);
-    const t = await settle('Узел 7');
+    await settle('Узел 7');
+    const now = await spots();
+    const moved = Object.keys(before).reduce((sum, k) => sum + (now[k] ? Math.hypot(now[k][0] - before[k][0], now[k][1] - before[k][1]) : 0), 0);
     const after = (await page.evaluate(() => JSON.parse(localStorage.getItem('loretile-positions'))))['urn:loretile:graph:demo'] || {};
-    check(Math.hypot(t.x - r.x, t.y - r.y) > 10 && Object.keys(after).length === 8, `Rearrange lays the map out again (the node moved ${Math.round(Math.hypot(t.x - r.x, t.y - r.y))}; ${Object.keys(after).length} places kept)`);
+    check(moved > 80 && Object.keys(after).length === 8, `Rearrange lays the map out again (the nodes moved ${Math.round(moved)} units in all; ${Object.keys(after).length} places kept)`);
     // switching the layout forgets the places
     await page.click('.nav-layout'); await sleep(1200);
     check(!(await page.evaluate(() => JSON.parse(localStorage.getItem('loretile-positions'))))['urn:loretile:graph:demo'], 'switching the layout forgets the places');

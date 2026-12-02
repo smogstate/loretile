@@ -52,6 +52,50 @@
                                  {:id id :class class :short short :parent parent}))
         (gt/search-nodes kg nil query nil mode))))
 
+(def ^:private part-cap 500)
+
+(defn- big-run
+  "Read tool `tname` on a graph past `graphs/window-limit` topics
+   (wiki/Big-Graphs.md): the part of the graph it needs, read from SQL — the
+   whole graph is never built. `run` is the tool's own (graph-tools)."
+  [tname gid args run]
+  (let [part (fn [ids] (graphs/part-kg gid ids))
+        more (fn [shown total what] (when (> total shown) (str "\n… " shown " of " total " " what " shown — narrow it (a type, a relation, a node) or search")))]
+    (case tname
+      ("describe-ontology" "check-model") (run (part []) args {})
+      "open-node" (run (part [(str (:id args))]) args {})
+      "search-nodes" (let [hits (graphs/search gid (str (:query args)) 30 (:mode args))
+                           kg (part (distinct (keep (fn [[id class _ _ parent]] (if (= "concepts" class) id parent)) hits)))]
+                       (or (gt/format-hits kg nil (for [[id class _ short parent] hits] {:id id :class class :short short :parent parent}))
+                           "nothing found: try other words"))
+      "list-nodes" (if (true? (:stale args))
+                     (str "Not offered past " graphs/window-limit " topics: search-nodes, or open-node, says whether a node is stale.")
+                     (let [{:keys [kg total]} (graphs/node-part gid (not-empty (:type args)) part-cap)]
+                       (str (run kg (dissoc args :stale) {}) (more (count (:concepts kg)) total "nodes"))))
+      "list-edges" (let [rel (some-> (:relation args) not-empty) node (some-> (:node args) not-empty)
+                         {:keys [kg total]} (graphs/edge-part gid rel node part-cap)]
+                     (str (gt/list-edges kg (some-> rel keyword) node part-cap) (more (count (:edges kg)) total "relations")))
+      "check-cqs" (let [kg (part [])
+                        p (fold/profile kg)
+                        title #(or (get-in (graphs/part-kg gid [%]) [:concepts % :title]) %)]
+                    ;; the same report as graph-tools/check-cqs: gaps first, then the
+                    ;; relations no question needs — counted in SQL over the whole graph
+                    (let [checked (sort-by (fn [[id _ c]] [(- (- (or (:asked c) 0) (or (:answered c) 0))) id])
+                                           (for [[id cq] (:cqs kg)] [id cq (graphs/cq-check gid p cq 20)]))
+                          loose (fold/unjustified-relations kg)]
+                      (if (and (empty? checked) (empty? loose))
+                        "no competency questions in this graph"
+                        (str/join "\n" (concat
+                                        (for [[id {:keys [question pattern]} c] checked]
+                                          (str id " — " question
+                                               (when pattern (str " [" (name (:relation pattern)) (when (:from-type pattern) (str " from " (name (:from-type pattern)))) "]"))
+                                               (if c
+                                                 (str ": answered " (:answered c) "/" (:asked c)
+                                                      (when (seq (:gaps c)) (str "; gaps (first " (count (:gaps c)) "): " (str/join ", " (map title (:gaps c))))))
+                                                 ": no pattern — a person judges it")))
+                                        (when (seq loose) [(str "relations no question needs: " (str/join ", " (map name loose)))]))))))
+      (run (part []) args {}))))
+
 (defn- list-graphs-text []
   (let [gs (graphs/list-graphs)]
     (if (empty? gs)
@@ -121,9 +165,14 @@
           (for [t gt/tools :when (not (:sources? t))]
             (let [t (on-graph t)]
               (assoc t :run (fn [{:keys [graph] :as args}]
-                              (if-let [{kg :kg} (when (schema/graph-id? graph) (graphs/kg-of graph))]
-                                [((if (= "search-nodes" (:name t)) (search-run graph) (:run t)) kg (dissoc args :graph) {}) false]
-                                [(str "No graph " graph " on this server (list-graphs).") true])))))
+                              (cond
+                                (not (and (schema/graph-id? graph) (graphs/exists? graph)))
+                                [(str "No graph " graph " on this server (list-graphs).") true]
+                                ;; a big graph: each tool reads the part it needs from SQL
+                                (graphs/big? graph) [(big-run (:name t) graph (dissoc args :graph) (:run t)) false]
+                                :else
+                                (let [{kg :kg} (graphs/kg-of graph)]
+                                  [((if (= "search-nodes" (:name t)) (search-run graph) (:run t)) kg (dissoc args :graph) {}) false]))))))
           (when (writes?) write-tools)))
 
 ;; --- JSON-RPC -----------------------------------------------------------------------

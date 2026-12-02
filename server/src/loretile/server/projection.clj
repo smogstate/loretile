@@ -352,6 +352,126 @@
            ",\"discarded\":" (value db "SELECT json_group_array(key) FROM discarded WHERE graph=?" graph)
            ",\"heads\":" (json/write-str (value db "SELECT props FROM heads WHERE graph=?" graph)) "}"))))
 
+;; --- a WINDOW of a big graph (wiki/Big-Graphs.md slice 3) ----------------------------
+;; past `limit` topics the browser holds the neighbourhood around a centre,
+;; not the graph: topics found by walking edges in SQL, their material, the
+;; edges touching them (their far ends as rows too), the small classes.
+
+(defn- in-chunks
+  "Rows of `sql-head` + `IN (?,…)` over `ids`, 500 at a time."
+  [db sql-head params ids & [sql-tail]]
+  (mapcat (fn [chunk] (apply rows db (str sql-head " IN (" (str/join "," (repeat (count chunk) "?")) ")" (or sql-tail ""))
+                             (concat params chunk)))
+          (partition-all 500 ids)))
+
+(defn concept-count [db graph]
+  (or (value db "SELECT count(*) FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL" graph) 0))
+
+(defn- default-centre
+  "Where work last happened: the topic changed most recently."
+  [db graph]
+  (value db "SELECT id FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL
+             ORDER BY json_extract(data, '$.\"changed-at\"') DESC LIMIT 1" graph))
+
+(defn window-ids
+  "Up to `limit` topic ids around `centre` (nearest first, by edges either
+   way, `grounded-in` aside), or around the topic changed last."
+  [db graph centre limit]
+  (let [concept? (fn [ids] (set (map first (in-chunks db "SELECT id FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL AND id" [graph] ids))))
+        centre (or (when (and centre (seq (concept? [centre]))) centre) (default-centre db graph))
+        nbrs (fn [ids] (distinct (concat (map first (in-chunks db "SELECT \"to\" FROM edges WHERE graph=? AND to_seq IS NULL AND status='accepted' AND type<>'grounded-in' AND \"from\"" [graph] ids))
+                                         (map first (in-chunks db "SELECT \"from\" FROM edges WHERE graph=? AND to_seq IS NULL AND status='accepted' AND type<>'grounded-in' AND \"to\"" [graph] ids)))))]
+    (when centre
+      (loop [out [centre] seen #{centre} frontier [centre]]
+        (if (or (empty? frontier) (>= (count out) limit))
+          ;; the walk ran out first (few links, links still proposed): filled with
+          ;; the topics changed last, so a window is always min(limit, total)
+          (let [fill (when (< (count out) limit)
+                       (->> (rows db (str "SELECT id FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL
+                                           ORDER BY json_extract(data, '$.\"changed-at\"') DESC LIMIT " (long (+ limit (count out)))) graph)
+                            (map first) (remove seen) (take (- limit (count out)))))]
+            {:centre centre :ids (vec (take limit (concat out fill)))})
+          (let [cand (vec (sort (remove seen (nbrs frontier))))
+                nxt (vec (take (- limit (count out)) (filter (concept? cand) cand)))]
+            (recur (into out nxt) (into seen cand) nxt)))))))
+
+(defn window-rows
+  "The rows of `graph` around topic ids `ids`: those topics, their material
+   (rows whose parent is one), every edge touching them and the topics at their
+   far ends, the proposals and the small classes (sources, questions, courses
+   …), the discarded keys and the heads — `graph-store/rows->kg`'s shape, data
+   as the stored JSON (strings). `ids` empty: the heads and the small classes."
+  [db graph ids]
+  (locked db
+    (let [edge-rows (distinct (concat (in-chunks db "SELECT status, data, \"from\", \"to\" FROM edges WHERE graph=? AND to_seq IS NULL AND \"from\"" [graph] ids)
+                                      (in-chunks db "SELECT status, data, \"from\", \"to\" FROM edges WHERE graph=? AND to_seq IS NULL AND \"to\"" [graph] ids)))
+          far (remove (set ids) (distinct (mapcat (fn [[_ _ f t]] [f t]) edge-rows)))]
+      {:nodes (distinct (concat (in-chunks db "SELECT id, class, data FROM nodes WHERE graph=? AND to_seq IS NULL AND id" [graph] (concat ids far))
+                                (in-chunks db "SELECT id, class, data FROM nodes WHERE graph=? AND to_seq IS NULL AND parent" [graph] ids)
+                                (rows db "SELECT id, class, data FROM nodes WHERE graph=? AND to_seq IS NULL AND class NOT IN ('concepts','objects','items')" graph)))
+       :edges (map (fn [[st d]] [st d]) edge-rows)
+       :discarded (map first (rows db "SELECT key FROM discarded WHERE graph=?" graph))
+       :heads (heads-of db graph)})))
+
+(defn rows-by-ids
+  "Current node rows [[id class data]] of these ids."
+  [db graph ids]
+  (locked db (vec (in-chunks db "SELECT id, class, data FROM nodes WHERE graph=? AND to_seq IS NULL AND id" [graph] ids))))
+
+(defn edge-page
+  "Current accepted edges (not grounded-in), optionally of relation `rel`
+   (its id string) and/or touching node `node`: {:rows [[status data from to]]
+   — the first `cap` — :total n}."
+  [db graph rel node cap]
+  (locked db
+    (let [where (str "graph=? AND to_seq IS NULL AND status='accepted'"
+                     ;; grounded-in only when asked for (graph-tools/list-edges' rule)
+                     (if rel " AND type=?" " AND type<>'grounded-in'") (when node " AND (\"from\"=? OR \"to\"=?)"))
+          params (cond-> [graph] rel (conj rel) node (conj node node))]
+      {:rows (apply rows db (str "SELECT status, data, \"from\", \"to\" FROM edges WHERE " where " ORDER BY type, \"from\", \"to\" LIMIT " (long cap)) params)
+       :total (apply value db (str "SELECT count(*) FROM edges WHERE " where) params)})))
+
+(defn node-page
+  "Current topics, optionally of node type `kind` (its id string): {:ids —
+   the first `cap` by title — :total n}."
+  [db graph kind cap]
+  (locked db
+    (let [where (str "graph=? AND class='concepts' AND to_seq IS NULL" (when kind " AND json_extract(data, '$.kind')=?"))
+          params (cond-> [graph] kind (conj (str ":" kind)))]
+      {:ids (mapv first (apply rows db (str "SELECT id FROM nodes WHERE " where " ORDER BY title LIMIT " (long cap)) params))
+       :total (apply value db (str "SELECT count(*) FROM nodes WHERE " where) params)})))
+
+(defn cq-count
+  "One competency question's check in SQL (fold/cq-check's rule over the
+   whole graph): topics of `kinds` (strings; nil: every topic), those with an
+   edge of relation `rel` at their `end` (\"from\" or \"to\"), and the first
+   `cap` without one — {:asked :answered :gaps [id]}."
+  [db graph kinds rel end cap]
+  (locked db
+    (let [kind-sql (when (seq kinds) (str " AND json_extract(n.data, '$.kind') IN (" (str/join "," (repeat (count kinds) "?")) ")"))
+          kps (map #(str ":" %) kinds)
+          has (str "EXISTS (SELECT 1 FROM edges e WHERE e.graph=n.graph AND e.\"" end "\"=n.id AND e.type=? AND e.status='accepted' AND e.to_seq IS NULL)")
+          base (str "FROM nodes n WHERE n.graph=? AND n.class='concepts' AND n.to_seq IS NULL" kind-sql)]
+      {:asked (apply value db (str "SELECT count(*) " base) graph kps)
+       :answered (apply value db (str "SELECT count(*) " base " AND " has) (concat [graph] kps [rel]))
+       :gaps (mapv first (apply rows db (str "SELECT n.id " base " AND NOT " has " ORDER BY n.id LIMIT " (long cap)) (concat [graph] kps [rel])))})))
+
+(defn window-json
+  "The window of `graph` around topic ids `ids` (`window-rows`) in
+   `dump-json`'s shape plus \"window\": {centre, total, whole: false, ids}."
+  [db graph {:keys [centre ids]}]
+  (let [{:keys [nodes edges discarded heads]} (window-rows db graph ids)
+        [n last-id] (locked db (first (rows db "SELECT seq, last_id FROM heads WHERE graph=?" graph)))
+        arr (fn [xs f] (str "[" (str/join "," (map f xs)) "]"))]
+    (str "{\"head\":" (or n 0) ",\"lastId\":" (json/write-str last-id)
+         ",\"nodes\":" (arr nodes (fn [[id c d]] (str "[" (json/write-str id) "," (json/write-str c) "," d "]")))
+         ",\"edges\":" (arr edges (fn [[st d]] (str "[" (json/write-str st) "," d "]")))
+         ",\"discarded\":" (json/write-str (vec discarded))
+         ",\"heads\":" (json/write-str (pr-str heads))
+         ;; ids: the topics walked, nearest first — the browser re-centres before
+         ;; its focus leaves the inner part
+         ",\"window\":" (json/write-str {:centre centre :total (locked db (concept-count db graph)) :whole false :ids ids}) "}")))
+
 (defn kg->dump-json
   "A folded kg in `dump-json`'s shape (nodes [id class data], edges [status
    data], data inline; discarded; heads as EDN) — what the server answers for

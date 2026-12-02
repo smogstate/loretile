@@ -139,19 +139,53 @@
 (defonce ^:private seeding (atom {}))   ; gid → the seed's fetch in flight
 
 (defn- fetch-seed!
-  "Graph `gid`'s seed — the server's rows — and its sync entry at exactly
-   that head. A promise; one fetch per graph at a time."
-  [gid]
+  "Graph `gid`'s seed — the server's rows: all of them up to 2 000 topics,
+   else the window around `centre` (wiki/Big-Graphs.md slice 3) — and its
+   sync entry at exactly that head. A promise; one fetch per graph at a time."
+  [gid & [centre]]
   (or (get @seeding gid)
-      (let [pr (-> (p/let [rows (graph-op "rows" {:graph gid})
-                           ^js d (js/JSON.parse rows)]
-                     (when (store/seed! gid (gs/kg-from-dump rows) (.-head d) (.-lastId d))
-                       (swap! sync-state assoc gid {:seq (.-seq d) :confirmed (.-head d)})
-                       (save!))
-                     true)
-                   (p/finally #(swap! seeding dissoc gid)))]
+      (let [pr (-> (p/let [rows (graph-op "window" (cond-> {:graph gid} centre (assoc :centre centre)))
+                           ^js d (js/JSON.parse rows)
+                           w (some-> (.-window d) (js->clj :keywordize-keys true))]
+                     (if (store/seed! gid (gs/kg-from-dump rows) (.-head d) (.-lastId d) w)
+                       (do (swap! sync-state assoc gid {:seq (.-seq d) :confirmed (.-head d)})
+                           (save!)
+                           true)
+                       ;; answered older than the graph here (an edit landed meanwhile): again
+                       ::again))
+                   (p/finally #(swap! seeding dissoc gid))
+                   (p/then (fn [r] (if (= ::again r) (fetch-seed! gid centre) r))))]
         (swap! seeding assoc gid pr)
         pr)))
+
+(defonce ^:private unknown (atom {}))    ; gid → ids the server answered no window for (no such topic)
+(defonce ^:private wanted (atom #{}))    ; [gid id] a window is asked for
+
+(defn unknown?
+  "Did the server answer that topic `id` of the open graph does not exist (a
+   window asked around it came back centred elsewhere)?"
+  [id]
+  (contains? (get @unknown @store/current) id))
+
+(defn recentre!
+  "A big graph's window follows the author (wiki/Big-Graphs.md slice 3): when
+   topic `id` is not in the inner part of the window the open graph holds
+   (the nearest quarter of the topics walked — the map shows 1–2 links out),
+   the window around it is asked for — once at a time per graph (a request
+   while another is on its way waits for it), never twice for the same id
+   at once, and never again for an id the server has no topic for. Nothing
+   for a graph held whole. Called from renders: cheap when there is nothing to do."
+  [id]
+  (let [gid @store/current
+        {:keys [whole centre ids]} (store/window-of gid)]
+    (when (and (false? whole) id (not= id centre) (not (unknown? id)) (not (contains? @wanted [gid id]))
+               (not (contains? (set (take (quot (count ids) 4) ids)) id)))
+      (swap! wanted conj [gid id])
+      (-> (if-let [busy (get @seeding gid)] (p/then busy (fn [_] (fetch-seed! gid id))) (fetch-seed! gid id))
+          (p/then (fn [_] (when (and (not= id (:centre (store/window-of gid)))
+                                     (not (contains? (:concepts (store/kg-of gid)) id)))
+                            (swap! unknown update gid (fnil conj #{}) id))))
+          (p/finally #(swap! wanted disj [gid id]))))))
 
 (defn- fetch-log!
   "Graph `gid`'s whole log: the server's, then this browser's unconfirmed events."
@@ -246,7 +280,9 @@
 (set! (.-loretileLoading js/window) (fn [] (store/loading?)))
 (set! (.-loretileAppGraphIsServers js/window)
       (fn []
-        (p/let [rows (graph-op "rows" {:graph @store/current})]
+        ;; the same rows the seed came from: all of them, or the same window
+        (p/let [rows (graph-op "window" (cond-> {:graph @store/current}
+                                          (:centre (store/window-of)) (assoc :centre (:centre (store/window-of)))))]
           (let [norm (fn [kg] (into {} (remove (fn [[k v]] (or (nil? v) (#{::fold/eidx ::fold/nbr} k)))) kg))]
             (= (norm (gs/kg-from-dump rows)) (norm (store/kg)))))))
 

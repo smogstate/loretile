@@ -54,7 +54,13 @@ const rss = (pid) => { try { const m = fs.readFileSync(`/proc/${pid}/status`, 'u
     // what a browser opening the graph downloads today
     let body;
     [ms, body] = await timed(() => post('api/graph/rows', { graph: G }).then((r) => r.text()));
-    row('browser download today (/api/graph/rows)', `${Math.round(body.length / 1e6)} MB in ${ms} ms`);
+    row('every row (/api/graph/rows — what a browser downloaded before the window)', `${Math.round(body.length / 1e6)} MB in ${ms} ms`);
+    body = null;
+    // what a browser downloads to open it: the window (2 000 topics around a centre)
+    [ms, body] = await timed(() => post('api/graph/window', { graph: G }).then((r) => r.text()));
+    row('a browser opening it: the window (/api/graph/window)', `${(body.length / 1e6).toFixed(1)} MB in ${ms} ms`);
+    [ms, body] = await timed(() => post('api/graph/window', { graph: G, centre: 't' + Math.floor(N / 2) }).then((r) => r.text()));
+    row('the window moved to another topic', `${(body.length / 1e6).toFixed(1)} MB in ${ms} ms`);
     body = null;
     // guarded edits: a property on a node, then a new link (the cycle check)
     const edits = [];
