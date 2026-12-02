@@ -25,6 +25,7 @@ const client = (base, token = 'secret') => {
   const app = await startApp({ demos: true, config: ':mcp {:token "secret" :writes true}' });
   const ro = await startApp({ config: ':mcp {:token "secret"}' });
   const off = await startApp({});
+  const closed = await startApp({ env: { MCP_OPEN: 'false' } });
   const agents = await startApp({ config: ':mcp {:writes true :clients {"planner" "tok-planner"}}' });
   try {
     const { post, rpc, call } = client(app.base);
@@ -32,7 +33,8 @@ const client = (base, token = 'secret') => {
     check((await post({ jsonrpc: '2.0', id: 1, method: 'ping' }, null)).status === 401, 'no token: 401');
     check((await post({ jsonrpc: '2.0', id: 1, method: 'ping' }, 'wrong')).status === 401, 'a wrong token: 401');
     check((await fetch(app.base + 'api/mcp', { headers: { authorization: 'Bearer secret' } })).status === 405, 'GET: 405 (no event stream)');
-    check((await client(off.base).post({ jsonrpc: '2.0', id: 1, method: 'ping' })).status === 404, 'no [:mcp :token]: the endpoint is absent');
+    check((await client(off.base).post({ jsonrpc: '2.0', id: 1, method: 'ping' }, null)).status === 200, 'no [:mcp :token]: open by default');
+    check((await client(closed.base).post({ jsonrpc: '2.0', id: 1, method: 'ping' }, null)).status === 404, 'MCP_OPEN=false and no token: the endpoint is absent');
 
     // the protocol
     const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'check', version: '1' } });
@@ -101,7 +103,7 @@ const client = (base, token = 'secret') => {
   } catch (e) {
     console.log('CHECK CRASHED', e.message); failures++;
   } finally {
-    await Promise.all([app.stop(), ro.stop(), off.stop(), agents.stop()]);
+    await Promise.all([app.stop(), ro.stop(), off.stop(), agents.stop(), closed.stop()]);
   }
   console.log(failures ? `SERVER MCP CHECK FAILED: ${failures}` : 'SERVER MCP CHECK OK');
   process.exit(failures ? 1 : 0);

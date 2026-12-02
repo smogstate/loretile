@@ -18,6 +18,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 (async () => {
   const app = await startApp({ config: ':api {:token "secret"}' });
   const off = await startApp({});
+  const closed = await startApp({ env: { API_OPEN: 'false', MCP_OPEN: 'false' } });
   const small = await startApp({ config: ':api {:token "secret"}', env: { SERVER_MAX_REQUEST_MB: '1' } });
   const clients = await startApp({ config: ':api {:token "secret" :clients {"billing" "tok-billing" "crm" "tok-crm"}}' });
   // a bundle as `make bundle` stamps it: its index.html carries the version
@@ -39,7 +40,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   try {
     // the door
     check((await send({ id: 'p0' }, { token: null })).status === 401, 'no token: 401');
-    check((await send({ id: 'p0' }, { base: off.base })).status === 404, 'no [:api :token]: the endpoint is absent');
+    check((await fetch(off.base + 'api/patch', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ graph: 'urn:test:dflt', id: 'd0', create: { title: 'Без токена' } }) })).status === 200, 'no token configured: open by default — a patch with none is stored');
+    check((await send({ id: 'p0' }, { base: closed.base, token: null })).status === 404, 'API_OPEN=false and no token: the endpoint is absent');
     check((await send('not json')).status === 400, 'a body that is not JSON: 400');
     check((await send({ nodes: [{ id: 'a' }] })).status === 400, 'no request id: 400 (a resend must be recognisable)');
     check((await send({ id: 'p0', edges: [{ from: 'a', to: 'b' }] })).status === 400, 'an edge with no relation: 400');
@@ -312,7 +315,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   } catch (e) {
     console.log('CHECK CRASHED', e.message); failures++;
   } finally {
-    await Promise.all([app.stop(), off.stop(), small.stop(), clients.stop(), stamped.stop(), opened.stop()]);
+    await Promise.all([app.stop(), off.stop(), small.stop(), clients.stop(), stamped.stop(), opened.stop(), closed.stop()]);
   }
   console.log(failures ? `PATCH CHECK FAILED: ${failures}` : 'PATCH CHECK OK');
   process.exit(failures ? 1 : 0);

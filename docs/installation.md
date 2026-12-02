@@ -191,7 +191,7 @@ title: Returns are accepted for 30 days
 ## Writing from other systems
 
 Another system writes nodes and edges in plain JSON — no knowledge of
-Loretile's events needed — with a token. Every request is a POST whose body
+Loretile's events needed. Every request is a POST whose body
 names everything, the graph too: no id is ever in a URL, so a message taken
 from a queue is a whole request.
 
@@ -200,19 +200,22 @@ from a queue is a whole request.
       :clients {"billing" "tok-1" "crm" "tok-2"}}      ; API_CLIENTS — one token per system: its writes carry its name
 ```
 
-With neither, these endpoints are absent. A client's writes are recorded under
+**By default no token is asked:** while neither is configured, anyone who
+reaches the server may call these endpoints, writes recorded as «api». Set a
+token and it is required. A client's writes are recorded under
 its name (the graph's history says who changed what); removing its entry
 revokes it — the configuration is re-read every 10 seconds. As an environment
 variable, the map is EDN: `API_CLIENTS='{"billing" "tok-1"}'`. MCP has the same
 `:mcp {:clients {…}}` (`MCP_CLIENTS`) for agents.
 
-**No token at all.** `:api {:open true}` (`API_OPEN=true`) and `:mcp {:open
-true}` (`MCP_OPEN=true`) switch the token off: any request is let in, its
-writes recorded as «api» or «mcp» (a client that still sends its own token is
-recorded under its name). Use it only where something else guards the server —
-your own authentication in front, or a network nobody else reaches: open,
-anyone who reaches the server can write to and replace every graph. MCP's write
-tools still need `MCP_WRITES=true`.
+**Open or closed.** `:api {:open …}` (`API_OPEN`) and `:mcp {:open …}`
+(`MCP_OPEN`) decide it explicitly: `true` lets any request in even when tokens
+are configured (a client that sends its own token is still recorded under its
+name); `false` always asks for a token — with none configured the endpoints are
+absent. Unset, they are open until a token is configured. Open, anyone who
+reaches the server can write to and replace every graph: leave them open only
+where something else guards it — your own authentication in front, or a network
+nobody else reaches. MCP's write tools still need `MCP_WRITES=true`.
 
     curl -X POST https://your-host/api/patch \
       -H 'Authorization: Bearer <token>' -H 'content-type: application/json' -d '{
@@ -366,10 +369,10 @@ what each type must hold.
 ## MCP for agents
 
 Agents (Claude Code, any MCP client) reach the server's graphs at
-`POST /api/mcp` — MCP over HTTP — with a token:
+`POST /api/mcp` — MCP over HTTP — open by default, or with a token once one is set:
 
 ```edn
-:mcp {:token "…"      ; MCP_TOKEN — none: the endpoint is absent
+:mcp {:token "…"      ; MCP_TOKEN — none: open to anyone (MCP_OPEN=false: absent)
       :writes false}  ; MCP_WRITES — true offers the write tools
 ```
 
@@ -426,12 +429,12 @@ graph already holds are skipped, so a chunk can be sent again:
 | `[:llm :embed-daily-tokens]` | `LLM_EMBED_DAILY_TOKENS` | `1000000` | the server's daily embedding cap |
 | `[:embed :local-model]` | `EMBED_LOCAL_MODEL` | `"Xenova/paraphrase-multilingual-MiniLM-L12-v2"` | the local model; `""` turns it off |
 | `[:changesets :token]` | `CHANGESETS_TOKEN` | — | the token to post changesets |
-| `[:mcp :token]` | `MCP_TOKEN` | — | the token for MCP at `/api/mcp`; none: absent |
+| `[:mcp :token]` | `MCP_TOKEN` | — | the token for MCP at `/api/mcp`; none: open (see `MCP_OPEN`) |
 | `[:mcp :writes]` | `MCP_WRITES` | `false` | offer MCP's write tools |
-| `[:mcp :open]` | `MCP_OPEN` | `false` | no token asked for `/api/mcp`: agents act as «mcp» |
-| `[:api :token]` | `API_TOKEN` | — | one shared token for `/api/patch`, `/api/changes`, `/api/schema` |
+| `[:mcp :open]` | `MCP_OPEN` | — | unset: open while no token is set; `true`: open always; `false`: a token always (absent without one) |
+| `[:api :token]` | `API_TOKEN` | — | one shared token for `/api/patch`, `/api/changes`, `/api/schema`; none: open (see `API_OPEN`) |
 | `[:api :clients]` | `API_CLIENTS` | — | one token per system, `{name token}`; writes carry the name |
-| `[:api :open]` | `API_OPEN` | `false` | no token asked for `/api/patch`, `/api/changes`, `/api/schema`: writes as «api» |
+| `[:api :open]` | `API_OPEN` | — | unset: open while no token is set (writes as «api»); `true`: open always; `false`: a token always (absent without one) |
 | `[:mcp :clients]` | `MCP_CLIENTS` | — | one token per agent, `{name token}`; writes carry the name |
 | `[:graphs :url]` | `GRAPHS_URL` | `"sqlite://data/loretile.sqlite3"` | the SQLite file |
 

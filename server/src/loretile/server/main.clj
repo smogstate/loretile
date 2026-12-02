@@ -26,9 +26,9 @@
      POST /api/graph/changesets {:graph} → the graph's pending changesets
      POST /api/changesets       (markdown, front matter `graph:`; Bearer [:changesets :token]) → 201
      POST /api/changeset        {:id} → {:id :graph :title :source :text}
-     POST /api/mcp              → MCP for agents (loretile.server.mcp), Bearer [:mcp :token]; absent without one
+     POST /api/mcp              → MCP for agents (loretile.server.mcp), Bearer [:mcp :token] once set; open before
      POST /api/patch            → {graph, id, nodes, edges, remove, …} in JSON → one change event
-                                (loretile.server.patch); Bearer [:api :token], absent without one
+                                (loretile.server.patch); Bearer [:api :token] once set; open before
      POST /api/changes          → {graph, since} → what changed after event `since`, as a patch would send it, and the head
      POST /api/schema           → {graph, type?} → the JSON Schema of a type's properties (or every type's)
 
@@ -326,30 +326,40 @@
     (boolean (and given (java.security.MessageDigest/isEqual (.getBytes token StandardCharsets/UTF_8)
                                                              (.getBytes ^String given StandardCharsets/UTF_8))))))
 
+(defn- open-to-all?
+  "Is `section` (:api, :mcp) open without a token: [section :open] true, or
+   unset with no token configured (the default)?"
+  [section]
+  (let [{:keys [token clients open]} (config/get-in-config [section])]
+    (if (some? open) (true? open) (not (or (seq token) (seq clients))))))
+
 (defn- client
   "Who the request's Bearer token names in config `section` (:api, :mcp): a
    name of its [section :clients] map (one token per system or agent — its
    writes are recorded under that name; removing the entry revokes it, the
    config is re-read every few seconds), or `fallback` for the section's
    single [section :token]; nil when none matches. Compared in constant time.
-   [section :open] (Denis 2026-12-02: «Disable security for mcp and api»):
-   no token asked — a request bearing none, or one no entry knows, is
-   `fallback`; a client's token still names it."
+   OPEN (Denis 2026-12-02: «Without token should be default»): with no token
+   configured — or [section :open] true — a request bearing none, or one no
+   entry knows, is `fallback`; a client's token still names it. A token
+   configured closes the section; [section :open] false closes it always
+   (absent with no token, as before)."
   [^HttpExchange ex section fallback]
-  (let [{:keys [token clients open]} (config/get-in-config [section])]
+  (let [{:keys [token clients]} (config/get-in-config [section])]
     (or (some (fn [[n tk]] (when (and (string? tk) (seq tk) (bearer? ex tk)) n))
               (concat (for [[n tk] clients] [(name n) tk])
                       (when (seq token) [[fallback token]])))
-        (when open fallback))))
+        (when (open-to-all? section) fallback))))
 
 (defn- open? "Is `section` on: a token configured, or open to anyone?" [section]
-  (let [{:keys [token clients open]} (config/get-in-config [section])]
-    (boolean (or open (seq token) (seq clients)))))
+  (let [{:keys [token clients]} (config/get-in-config [section])]
+    (boolean (or (open-to-all? section) (seq token) (seq clients)))))
 
 (defn- client-api!
   "The endpoints other systems use — POST, a JSON body naming everything
    (the graph too: no id in a URL, so a queue message is a whole request),
-   JSON back; the server's [:api :token] as a Bearer, absent without one.
+   JSON back; the server's [:api :token] as a Bearer once one is set — open
+   to anyone before (`open-to-all?`).
    `f`: the parsed body → [status body]."
   [^HttpExchange ex f]
   (let [actor (client ex :api "api")
@@ -414,7 +424,7 @@
 
 (defn- mcp!
   "POST /api/mcp — MCP for agents (loretile.server.mcp), the server's
-   [:mcp :token] as a Bearer; absent without one."
+   [:mcp :token] as a Bearer once one is set — open to anyone before."
   [^HttpExchange ex]
   (let [actor (client ex :mcp "mcp")]
     (cond

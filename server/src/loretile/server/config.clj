@@ -37,10 +37,10 @@
    [[:mcp :token] :string nil]                  ; Bearer token for POST /api/mcp (agents); none: the endpoint is absent
    [[:mcp :clients] :clients nil]               ; one token per agent: {name token} — its writes are recorded under its name
    [[:mcp :writes] :boolean false]              ; offer the write tools (change, create-graph)
-   [[:mcp :open] :boolean false]                ; no token asked: any caller is «mcp» (behind your own auth, or on a closed network)
+   [[:mcp :open] :boolean nil]                  ; unset: open while no token is configured (any caller is «mcp»); false: a token always (absent without one); true: open even with tokens
    [[:api :token] :string nil]                  ; Bearer token for POST /api/patch and /api/changes (other systems); none: absent
    [[:api :clients] :clients nil]               ; one token per system: {name token} — its writes are recorded under its name, removing it revokes it
-   [[:api :open] :boolean false]                ; no token asked: any caller is «api» (behind your own auth, or on a closed network)
+   [[:api :open] :boolean nil]                  ; unset: open while no token is configured (any caller is «api»); false: a token always (absent without one); true: open even with tokens
    [[:graphs :url] :string "sqlite://data/loretile.sqlite3"]])   ; the event store and the projection (relative: the working dir)
 
 (defn env-name [path]
