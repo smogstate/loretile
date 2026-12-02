@@ -73,6 +73,24 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       }, i));
     }
     check(edits.every((ms) => typeof ms === 'number' && ms < 3000), `an edit, sent → stored by the server → in the browser's graph: ${edits.join(', ')} ms`);
+    // a node's popup at 40k — the competency questions it leaves unanswered and
+    // the links it lacks are computed over the whole graph (2026-12-02): timed
+    // without a question, then with one that has a pattern
+    const popup = (id) => page.evaluate((id) => new Promise((ok) => {
+      const t0 = performance.now(); location.hash = '#/c/' + id;
+      const poll = () => (document.querySelector('.panel .node-props') && document.querySelector('.panel h2, .panel .pt-title, .panel')?.textContent.includes('Тема ' + id.slice(1) + ' ')
+        ? ok(Math.round(performance.now() - t0)) : setTimeout(poll, 10));
+      poll();
+    }), id);
+    const close = () => page.evaluate(() => { location.hash = '#/'; });
+    const p1 = [await popup('t501'), (await close(), await sleep(300), await popup('t9001'))];
+    check(p1.every((ms) => ms < 1500), `a node's popup opens: ${p1.join(', ')} ms`);
+    await close();
+    const cq = await page.evaluate(() => window.loretileAppend('{:ev/type :change :ops [[:node-set "cq-req" {:is :cq :question "Что нужно знать до этой темы?" :pattern {:relation :requires}}]]}'));
+    check(cq == null, 'a competency question with a pattern is added' + (cq ? ': ' + cq : ''));
+    await sleep(1000);
+    const p2 = [await popup('t502'), (await close(), await sleep(300), await popup('t9002'))];
+    check(p2.every((ms) => ms < 1500), `with it, a node's popup opens: ${p2.join(', ')} ms`);
     const heap = await page.evaluate(() => { if (window.gc) gc(); return Math.round(performance.memory.usedJSHeapSize / 1e6); });
     console.log('heap MB', heap);
   } catch (e) { console.log('CHECK CRASHED', e.message); failures++; }

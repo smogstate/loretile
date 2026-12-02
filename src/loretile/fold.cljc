@@ -1033,7 +1033,9 @@
                           :when (or (nil? from-type) (= from-type (:kind c)) (contains? (profile/kinds-of p (:kind c)) from-type))]
                       id))
           end (if inverse? :to :from)
-          has? (fn [id] (some #(and (= relation (:type %)) (= id (end %))) (:edges kg)))
+          ;; the nodes that have such an edge, gathered once: asking every
+          ;; node to scan every edge was 40k × 40k at scale (2026-12-02)
+          has? (into #{} (keep #(when (= relation (:type %)) (end %))) (:edges kg))
           gaps (vec (remove has? ids))]
       {:asked (count ids) :answered (- (count ids) (count gaps)) :gaps gaps})))
 
@@ -1083,17 +1085,44 @@
                           {:kind :unused-relation :detail (:id r)})]
         (vec (concat both-ways isolated unused-types unused-rels))))))
 
+(defn- memo-kg
+  "`f` of `kg`, remembered in `cache` for as long as the parts `ks` of the
+   graph are the same maps (a node's popup asks on every render)."
+  [cache ks f kg]
+  (let [vs (mapv #(get kg %) ks) [vs0 r] @cache]
+    (if (and vs0 (every? true? (map identical? vs vs0)))
+      r
+      (let [r (f kg)] (reset! cache [vs r]) r))))
+
+(defonce ^:private cq-gaps-memo (atom nil))
+
+(declare cq-gaps*)
+
 (defn cq-gaps
-  "Node id -> the questions it leaves unanswered. The author's work queue."
+  "Node id -> the questions it leaves unanswered. The author's work queue —
+   remembered per graph state."
+  [kg]
+  (memo-kg cq-gaps-memo [:cqs :concepts :edges :profile :graph :ontology-graph?] cq-gaps* kg))
+
+(defn- cq-gaps*
   [kg]
   (reduce (fn [m {:keys [id question pattern check]}]
             (reduce #(update %1 %2 (fnil conj []) {:id id :question question :pattern pattern}) m (:gaps check)))
           {} (cq-report kg)))
 
+(defonce ^:private link-gaps-memo (atom nil))
+
+(declare link-gaps*)
+
 (defn link-gaps
   "Node id → the link rules with a min it falls short of, [{:relation :to
    :min :have}] — computed over a graph's rows (typed ontologies: a node is
-   written before its edges, so min is a gap to fill, never a refusal)."
+   written before its edges, so min is a gap to fill, never a refusal);
+   remembered per graph state."
+  [kg]
+  (memo-kg link-gaps-memo [:concepts :edges :profile :graph :ontology-graph?] link-gaps* kg))
+
+(defn- link-gaps*
   [kg]
   (let [p (profile kg)
         rels (filter #(some :min (:rules %)) (profile/relations p))]
