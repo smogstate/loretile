@@ -44,7 +44,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
     await page.setViewport({ width: 1280, height: 900 });
     await page.evaluateOnNewDocument(() => { if (!sessionStorage.getItem('s')) { sessionStorage.setItem('s', '1'); localStorage.clear();
-      localStorage.setItem('loretile-locale', 'ru'); for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1'); } });
+      localStorage.setItem('loretile-locale', 'ru'); for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); } });
     await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' });
     await page.waitForSelector('.server-graphs .open-server', { timeout: 60000 });
     t = Date.now();

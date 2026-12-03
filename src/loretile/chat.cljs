@@ -788,7 +788,7 @@
                         :user goal :parse parse-reply
                         :ctx {:kg kg :graph-id @store/current :allowed course-reads}
                         :on-call (fn [{:keys [name args]}]
-                                   (swap! course-msgs conj {:who :sys :text (t :chat/tool-used {"{name}" name "{args}" (js/JSON.stringify (clj->js args))})}))
+                                   (swap! course-msgs conj {:who :trace :text (t :chat/tool-used {"{tool}" (tools/trace-text name args)})}))
                         :on-limit #(swap! course-msgs conj {:who :sys :text (t :chat/tool-limit)})})]
             (let [known (filter #(get-in kg [:concepts (:id %)]) (:targets ops))]
               (swap! course-msgs conj {:who :llm :text (or (:note ops) (t :chat/course-targets-note))})
@@ -818,7 +818,7 @@
        [:div.msgs
         (for [[i m] (map-indexed vector @course-msgs)]
           ^{:key i} [:div {:class (str "msg msg-" (name (:who m)))} (:text m)])
-        (when @busy [:div.msg.msg-sys (t :chat/finding-targets)])]
+        (when @busy [tools/working :chat/finding-targets])]
        (when (seq @target-cards)
          [:div.cards
           (for [t @target-cards]
@@ -900,21 +900,34 @@
      ;; i18n-ignore
      " Если узел больше не действует — верни его в \"removals\": [{\"id\":\"…\",\"why\":\"…\"}]. Новое — как обычно, в concepts.")))
 
+(defn- object-end
+  "Index just past the JSON object that opens at `i` in `s` (braces counted
+   outside strings), nil when it never closes — the reply was cut."
+  [s i]
+  (loop [k i depth 0 in-str? false esc? false]
+    (when (< k (count s))
+      (let [c (.charAt s k)]
+        (cond
+          esc? (recur (inc k) depth in-str? false)
+          in-str? (recur (inc k) depth (not= c "\"") (= c "\\"))
+          (= c "\"") (recur (inc k) depth true false)
+          (= c "{") (recur (inc k) (inc depth) false false)
+          (= c "}") (if (= depth 1) (inc k) (recur (inc k) (dec depth) false false))
+          :else (recur (inc k) depth false false))))))
+
 (defn- parse-reply
-  "The model's JSON reply → a map. Fences, a leading newline or a line of
-   prose around the JSON are tolerated. A reply with no JSON at all is an
-   ex-info (`:not-json`); a SyntaxError means the JSON was cut — only that
-   one is read again in halves (review 2026-10-16 A20: a leading newline
+  "The model's JSON reply → a map. Fences, a leading newline or prose around
+   the JSON are tolerated, and so is a second object or a brace in prose after
+   it: the FIRST whole object is read. A reply with no JSON at all is an
+   ex-info (`:not-json`); a SyntaxError means the JSON was cut or broken — a
+   cut one is read again in halves (review 2026-10-16 A20: a leading newline
    before the fence re-split the whole remaining queue)."
   [raw]
   (let [s (-> (str raw) str/trim (str/replace #"(?s)^```(json)?" "") (str/replace #"```\s*$" "") str/trim)
-        i (str/index-of s "{")
-        j (str/last-index-of s "}")]
-    (cond
-      (nil? i) (throw (ex-info (t :chat/reply-not-json) {:not-json true}))
-      ;; the whole object when one is there; else the cut tail fails as cut
-      (and j (> j i)) (js->clj (js/JSON.parse (subs s i (inc j))) :keywordize-keys true)
-      :else (js->clj (js/JSON.parse (subs s i)) :keywordize-keys true))))
+        i (str/index-of s "{")]
+    (when (nil? i) (throw (ex-info (t :chat/reply-not-json) {:not-json true})))
+    ;; the first whole object; a cut one fails as cut
+    (js->clj (js/JSON.parse (subs s i (or (object-end s i) (count s)))) :keywordize-keys true)))
 
 (defn- concept-payload [c]
   (cond-> {:id (:id c) :title (:title c) :definition (or (:definition c) "")}
@@ -974,7 +987,9 @@
    ;; i18n-ignore
    " После шага скажи в note одной строкой, что теперь на карте; сохранить или закрепить предлагай, только когда пользователь, похоже, закончил."
    ;; i18n-ignore
-   " Просьба про карту — не материал: concepts оставь пустыми."
+   " Просьба про карту — не материал: ничего не предлагай (concepts, types, relations — пустые)."
+   ;; i18n-ignore
+   " «Всё, кроме X» — view-hide X (с целого графа). «Соседи X без самого X» — view-expand X, затем view-hide X; длинные списки id не перечисляй. Ответ — ОДИН объект JSON."
    (when-let [i (when (scene/on?) (scene/info))]
      ;; i18n-ignore
      (str " Сейчас на карте вид: " (count (get i "ids")) " узлов" (when-let [v (let [c (scene/current)] (when-not (:dirty? c) (:saved c)))] (str ", сохранённый «" (:title v) "»")) "."))))
@@ -986,9 +1001,12 @@
   [system user & [max-tokens]]
   (tools/converse!
    {:system system :user user :parse parse-reply :max-tokens max-tokens
+    ;; a short request (a map request, a question) whose reply could not be
+    ;; read is asked once more; a long part's is cut — it is split instead
+    :reparse? (<= (count user) min-split-chars)
     :ctx {:kg (store/kg) :graph-id @store/current :allowed (intake-reads)}
     :on-call (fn [{:keys [name args]}]
-               (swap! msgs conj {:who :sys :text (t :chat/tool-used {"{name}" name "{args}" (js/JSON.stringify (clj->js args))})}))
+               (swap! msgs conj {:who :trace :text (t :chat/tool-used {"{tool}" (tools/trace-text name args)})}))
     :on-limit #(swap! msgs conj {:who :sys :text (t :chat/tool-limit)})}))
 
 (defn- step-node?
@@ -1393,15 +1411,17 @@
                     (p/let [{:keys [types relations notes interfaces value-types]} acc]
                       (if @stop?
                         acc
-                        (p/let [raw (llm/chat! (str vocab-instruction (answer-language) (known)
-                                                    (when (seq types)
-                                                      ;; i18n-ignore
-                                                      (str "\nУже предложено из этого материала: " (str/join ", " (map :id types)))))
-                                               (cond-> text
-                                                 ;; i18n-ignore
-                                                 d (str "\n\nМатериал из файла «" (:name d) "»" (when (> n 1) (str ", часть из " n)) ":\n" part))
-                                               {:max-tokens (llm/long-reply-cap)})
-                                ops (parse-reply raw)]
+                        ;; with the read and view tools: «покажи …» in an ontology graph is a
+                        ;; map request, not material (2026-12-03: it came back as type cards)
+                        (p/let [ops (ask-with-tools! (str vocab-instruction (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction)
+                                                          (answer-language) (known)
+                                                          (when (seq types)
+                                                            ;; i18n-ignore
+                                                            (str "\nУже предложено из этого материала: " (str/join ", " (map :id types)))))
+                                                     (cond-> text
+                                                       ;; i18n-ignore
+                                                       d (str "\n\nМатериал из файла «" (:name d) "»" (when (> n 1) (str ", часть из " n)) ":\n" part))
+                                                     (llm/long-reply-cap))]
                           ;; the relation the reply names as the ORDER of steps (real-model
                           ;; run 2026-11-20: a numbered regulation's steps never got ordered)
                           {:types (into types (remove (fn [x] (some #(= (:id %) (:id x)) types)) (:types ops)))
@@ -1416,9 +1436,12 @@
                     (when (store/append-to? home)
                       (let [cs (vocab-cards types relations (store/kg) interfaces value-types)]
                         (swap! cards into cs)
-                        (swap! msgs conj {:who :llm :text (str (some not-empty notes) (when (some not-empty notes) "\n\n")
-                                                               (t :chat/vocab-proposed {"{t}" (count (filter #(= :type (:card %)) cs))
-                                                                                       "{r}" (count (filter #(= :relation (:card %)) cs))}))})))))
+                        ;; a map request proposes nothing: its note alone
+                        (swap! msgs conj {:who :llm :text (if (and (empty? cs) (some not-empty notes))
+                                                            (some not-empty notes)
+                                                            (str (some not-empty notes) (when (some not-empty notes) "\n\n")
+                                                                 (t :chat/vocab-proposed {"{t}" (count (filter #(= :type (:card %)) cs))
+                                                                                         "{r}" (count (filter #(= :relation (:card %)) cs))})))})))))
           (p/catch (fn [e] (swap! msgs conj {:who :sys :text (str (t :chat/error-prefix) (ex-message e))})))
           (p/finally #(reset! busy false))))))
 
@@ -2621,6 +2644,7 @@
      [:p.card-dup (t :chat/looks-like {"{title}" (:title d)})])
    (when typed [:div.card-fields
                 [fields/form (:fields (typing/describe p kind)) props put-field! problems]
+                [fields/stray (:fields (typing/describe p kind)) props put-field!]
                 (when (seq missing) [:p.card-missing (t :chat/card-missing {"{fields}" (str/join ", " missing)})])])
    (when (or (seq (:objects c)) (seq (:questions c)))
      [:div.card-drafts
@@ -2867,7 +2891,7 @@
     [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/hide)]]])
 
 (defn grow-textarea
-  "One line tall, grows with content up to 200px, shrinks back on send;
+  "One line tall, grows with its content (never scrolls inside), shrinks back on send;
    Enter sends, Shift+Enter for a newline (the kintale composer verbatim)."
   [_]
   (let [!el (atom nil)
@@ -2875,7 +2899,7 @@
                (when-let [^js el @!el]
                  (set! (.. el -style -height) "auto")
                  (set! (.. el -style -height)
-                       (str (min 200 (.-scrollHeight el)) "px"))))]
+                       (str (.-scrollHeight el) "px"))))]
     (fn [{:keys [value placeholder on-change on-submit]}]
       ;; semi-controlled: the DOM owns the text while typing (a value fed
       ;; through parent props dropped fast keystrokes — reagent's known
@@ -3024,7 +3048,8 @@
         (for [[i m] (map-indexed vector @msgs)]
           ^{:key i} [:div {:class (str "msg msg-" (name (:who m)))} (:text m)])
         (when @busy
-          (if @progress [intake-progress] [:div.msg.msg-sys (t :chat/thinking)]))]
+          ;; a document's parts get the bar; a message, the working line
+          (if (let [{:keys [n from]} @progress] (or from (> n 1))) [intake-progress] [tools/working :chat/thinking]))]
        (when (or (seq @cards) (seq (fold/cq-gaps (store/kg)))) [cards-panel])
        (when-let [d @doc]
          [:div.doc-chip

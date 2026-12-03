@@ -25,8 +25,19 @@
 
 (defn- pop* [el title desc] {:element el :popover {:title (t title) :description (t desc)}})
 
+(defn- views-steps []
+  ;; views and the big-graph map (2026-12-03): what came after the first tour;
+  ;; a step whose element is not there (a small graph: no hubs, no levels) is skipped
+  [(pop* ".views-btn" :tour/views-t :tour/views)
+   (pop* "svg.graph" :tour/node-menu-t :tour/node-menu)
+   (pop* ".hubs" :tour/hubs-t :tour/hubs)
+   (pop* "nav.levels" :tour/levels-t :tour/levels)])
+
+(defn start-views-tour! [] (drive! (views-steps)))
+
 (defn start-map-tour! []
   (drive!
+   (into
    [(pop* "svg.graph" :tour/map-t :tour/map)
     (pop* "svg.graph" :tour/legend-t :tour/legend)
     ;; five steps, not thirteen (UX review 2026-10-02 #7): what the map is,
@@ -35,7 +46,9 @@
     ;; the assistant is the flagship — kintale learned to never skip it
     (pop* ".rail .nav-chat" :tour/chat-t :tour/chat)
     (pop* ".rail .nav-course" :tour/course-t :tour/course)
-    (pop* ".hats" :tour/hats-t :tour/hats)]))
+    (pop* ".hats" :tour/hats-t :tour/hats)]
+   ;; the views steps ride along for a first visit (its flag set with this one's)
+   (views-steps))))
 
 (defn start-chat-tour! []
   (drive!
@@ -58,6 +71,13 @@
     (try (.setItem js/localStorage flag-key "1") (catch :default _ nil))
     (js/setTimeout start! delay-ms)))
 
-(defn maybe-map-tour! [] (once! "loretile-tour-done" start-map-tour! 1500))
+(defn maybe-map-tour!
+  "The map tour once; who saw it before views came gets the views tour once."
+  []
+  (let [seen? #(try (.getItem js/localStorage %) (catch :default _ true))]
+    (if (seen? "loretile-tour-done")
+      (once! "loretile-views-tour-done" start-views-tour! 1500)
+      (do (try (.setItem js/localStorage "loretile-views-tour-done" "1") (catch :default _ nil))
+          (once! "loretile-tour-done" start-map-tour! 1500)))))
 (defn maybe-chat-tour! [] (once! "loretile-chat-tour-done" start-chat-tour! 600))
 (defn maybe-learn-tour! [] (once! "loretile-learn-tour-done" start-learn-tour! 800))

@@ -76,6 +76,8 @@
    :ui/field-list-hint {:ru "через запятую" :de "durch Kommas getrennt" :en "comma-separated"}
    :ui/field-map-hint {:ru "объект JSON" :de "JSON-Objekt" :en "a JSON object"}
    :ui/field-unset {:ru "— не задано —" :de "— nicht gesetzt —" :en "— not set —"}
+   :ui/fields-stray {:ru "Нет в типе" :de "Nicht im Typ" :en "Not in the type"}
+   :ui/fields-stray-hint {:ru "Тип не объявляет эти свойства. Правки других полей их не трогают; удалите их — или объявите поле в онтологии." :de "Der Typ deklariert diese Eigenschaften nicht. Änderungen anderer Felder lassen sie stehen; entfernen Sie sie — oder deklarieren Sie das Feld in der Ontologie." :en "The type does not declare these properties. Edits to other fields leave them be; remove them — or declare the field in the ontology."}
    :ui/field-required {:ru "обязательное" :de "Pflichtfeld" :en "required"}
    :ui/field-from {:ru "Объявлено в: {origin}" :de "Deklariert in: {origin}" :en "Declared in: {origin}"}
    :ui/cq-checked-in-graphs {:ru "проверяется в графах с этой онтологией" :de "wird in den Graphen mit dieser Ontologie geprüft" :en "checked in the graphs using this ontology"}
@@ -427,6 +429,14 @@
    :tour/course {:ru "Соберите курс из целей с уровнями — и пройдите его сами кнопкой «Пройти курс»." :de "Stellen Sie einen Kurs aus Zielen mit Niveaus zusammen — und absolvieren Sie ihn selbst." :en "Compose a course from targets with levels — and take it yourself from the course panel."}
    :tour/chat-t {:ru "Ассистент" :de "Assistent" :en "Assistant"}
    :tour/chat {:ru "Бросьте текст или PDF — ассистент предложит темы и связи карточками. Ничего не попадает в граф без вашего принятия." :de "Text oder PDF hineingeben — der Assistent schlägt Themen und Verknüpfungen als Karten vor. Nichts landet ohne Ihre Annahme im Graphen." :en "Drop text or a PDF — the assistant proposes topics and links as cards. Nothing enters the graph without your accept."}
+   :tour/views-t {:ru "Виды" :de "Ansichten" :en "Views"}
+   :tour/views {:ru "Сохранённые способы смотреть на граф: открыть, переименовать, закрепить для всех. У каждого вида своя ссылка — её можно переслать." :de "Gespeicherte Blickwinkel auf den Graphen: öffnen, umbenennen, für alle anheften. Jede Ansicht hat ihren eigenen Link zum Weitergeben." :en "Saved ways of looking at the graph: open, rename, pin for everyone. Each view has its own link to share."}
+   :tour/node-menu-t {:ru "Меню узла" :de "Knotenmenü" :en "The node menu"}
+   :tour/node-menu {:ru "Правый клик по узлу или значок у выделенного: только он, соседи, путь к другому, скрыть. Карта становится черновиком вида — сохраните его кнопкой вверху или попросите ассистента." :de "Rechtsklick auf einen Knoten oder das Symbol am ausgewählten: nur er, Nachbarn, Pfad zu einem anderen, ausblenden. Die Karte wird zum Entwurf einer Ansicht — oben speichern oder den Assistenten bitten." :en "Right-click a node, or the chip on the selected one: only it, its neighbours, a path to another, hide. The map becomes a draft view — save it from the bar above, or ask the assistant."}
+   :tour/hubs-t {:ru "Самые связанные" :de "Am stärksten verbunden" :en "Most connected"}
+   :tour/hubs {:ru "Центры большого графа. Щелчок — звёздная система вокруг темы. На карте щелчок только выделяет; «+N» у темы или «Центр здесь» в её меню строят систему вокруг неё." :de "Die Zentren eines großen Graphen. Ein Klick baut das Sternsystem um das Thema. Auf der Karte wählt ein Klick nur aus; „+N“ am Thema oder „Hier zentrieren“ in seinem Menü baut das System darum." :en "The centres of a big graph. A click builds the star system round a topic. On the map a click only selects; a topic's «+N» or «Centre here» in its menu builds the system round it."}
+   :tour/levels-t {:ru "Уровни" :de "Ebenen" :en "Levels"}
+   :tour/levels {:ru "Звёздная система, галактика, вселенная: отдаляйте колесом — карта поднимается на уровень, Escape — обратно." :de "Sternsystem, Galaxie, Universum: mit dem Mausrad herauszoomen wechselt die Ebene, Escape geht zurück." :en "Star system, galaxy, universe: zoom out with the wheel to go up a level, Escape to come back."}
    :tour/hats-t {:ru "Две роли" :de "Zwei Rollen" :en "Two hats"}
    :tour/hats {:ru "«Автор» — карта, где курсы создают. «Обучение» — каталог, где их проходят: прогресс, поиск по темам и ваши прошлые сессии."
                :de "„Autor“ ist die Karte, auf der Kurse entstehen. „Lernen“ ist der Katalog, in dem man sie absolviert: Fortschritt, Themensuche und Ihre früheren Sitzungen."
@@ -750,7 +760,7 @@
    :ui/cat-ask-guide {:ru "Спросить помощника" :de "Den Helfer fragen" :en "Ask the helper"}
    :ui/palette-to-author {:ru "Карта графа (автор)" :de "Graphkarte (Autor)" :en "Graph map (author)"}
    :ui/error-unknown-route {:ru "Нет такой страницы: {route} — открыта карта." :de "Diese Seite gibt es nicht: {route} — die Karte ist geöffnet." :en "No such page: {route} — the map is open."}
-   :ui/error-server-refused {:ru "Сервер не принял правку — граф там уже другой: {why}" :de "Der Server hat die Änderung abgelehnt — der Graph ist dort schon anders: {why}" :en "The server refused this edit — the graph there has changed: {why}"}
+   :ui/error-server-refused {:ru "Сервер не принял правку: {why}" :de "Der Server hat die Änderung abgelehnt: {why}" :en "The server refused this edit: {why}"}
    :ui/error-server-unreachable {:ru "Сервер недоступен — правки не сохранены ({n}). Проверьте соединение и повторите" :de "Server nicht erreichbar — Änderungen nicht gespeichert ({n}). Verbindung prüfen und erneut versuchen" :en "The server is out of reach — edits not saved ({n}). Check the connection and try again"}
    :ui/hidden-links {:ru "Не показано связей: {n} — откройте тему, чтобы их увидеть" :de "{n} weitere Verbindungen nicht gezeigt — öffnen Sie das Thema, um sie zu sehen" :en "{n} more links not shown — open the topic to see them"}
    :ui/ego-more {:ru "Ещё {n} — не поместились на карте; Ctrl+K найдёт любую" :de "{n} weitere passen nicht auf die Karte; Strg+K findet jedes" :en "{n} more do not fit on the map; Ctrl+K finds any"}
@@ -780,6 +790,8 @@
    :ui/view-path {:ru "путь → {to}" :de "Pfad → {to}" :en "path → {to}"}
    :ui/view-hide {:ru "Скрыть" :de "Ausblenden" :en "Hide"}
    :ui/view-hidden {:ru "скрыто: {n}" :de "{n} ausgeblendet" :en "{n} hidden"}
+   :ui/view-centre {:ru "Центр здесь" :de "Hier zentrieren" :en "Centre here"}
+   :ui/view-all {:ru "весь граф" :de "ganzer Graph" :en "whole graph"}
    :ui/view-topics {:ru "тем: {n}" :de "{n} Themen" :en "{n} topics"}
    :ui/view-select {:ru "все «{type}»" :de "alle „{type}“" :en "every «{type}»"}
    :ui/view-find {:ru "поиск «{q}»" :de "Suche „{q}“" :en "search «{q}»"}
@@ -872,12 +884,38 @@
    :ui/asof-valid {:ru "Состояние на" :de "Stand am" :en "As of"}
    :ui/asof-recorded {:ru "Известно к" :de "Bekannt bis" :en "As known by"}
    :ui/asof-now {:ru "Сейчас" :de "Jetzt" :en "Now"}
-   :ui/error-past-view {:ru "Вы смотрите прошлое состояние графа — изменения отключены. Нажмите «Сейчас»."
    :ui/error-not-loaded {:ru "Граф ещё загружается с сервера — повторите через мгновение." :de "Der Graph wird noch vom Server geladen — gleich noch einmal versuchen." :en "The graph is still loading from the server — try again in a moment."}
+   :ui/error-past-view {:ru "Вы смотрите прошлое состояние графа — изменения отключены. Нажмите «Сейчас»."
                         :de "Sie sehen einen früheren Stand des Graphen — Bearbeiten ist aus. Drücken Sie „Jetzt“."
                         :en "You are looking at a past state of the graph — editing is off. Press “Now”."}
 
    ;; link mode hint
    :ui/link-mode-hint {:ru "Режим связи: кликните тему-источник (кто требует), затем тему-требование."
                         :de "Verknüpfungsmodus: Klicken Sie zuerst auf das abhängige Thema (wer benötigt), dann auf das Voraussetzungsthema."
-                        :en "Link mode: click the dependent topic (who requires) first, then the prerequisite topic."}})
+                        :en "Link mode: click the dependent topic (who requires) first, then the prerequisite topic."}
+   ;; the assistant's tools in words (tools/trace-text, i18n/enum-label "tool")
+   :ui/tool-search-nodes {:ru "поиск по графу" :de "Suche im Graphen" :en "search the graph"}
+   :ui/tool-open-node {:ru "узел" :de "Knoten" :en "node"}
+   :ui/tool-describe-ontology {:ru "онтология" :de "Ontologie" :en "the ontology"}
+   :ui/tool-check-cqs {:ru "вопросы онтологии" :de "Kompetenzfragen" :en "competency questions"}
+   :ui/tool-check-model {:ru "проверка модели" :de "Modellprüfung" :en "model check"}
+   :ui/tool-list-graphs {:ru "графы" :de "Graphen" :en "graphs"}
+   :ui/tool-list-changesets {:ru "наборы изменений" :de "Änderungssätze" :en "changesets"}
+   :ui/tool-list-courses {:ru "курсы" :de "Kurse" :en "courses"}
+   :ui/tool-learner-gaps {:ru "пробелы ученика" :de "Lücken des Lernenden" :en "learner gaps"}
+   :ui/tool-search-catalog {:ru "каталог" :de "Katalog" :en "catalog"}
+   :ui/tool-view-show {:ru "показать на карте" :de "auf der Karte zeigen" :en "show on the map"}
+   :ui/tool-view-expand {:ru "соседи" :de "Nachbarn" :en "neighbours"}
+   :ui/tool-view-path {:ru "пути" :de "Pfade" :en "paths"}
+   :ui/tool-view-select {:ru "отбор по типу" :de "Auswahl nach Typ" :en "select by type"}
+   :ui/tool-view-find {:ru "поиск для карты" :de "Suche für die Karte" :en "find for the map"}
+   :ui/tool-view-galaxy {:ru "галактика" :de "Galaxie" :en "galaxy"}
+   :ui/tool-view-hide {:ru "скрыть" :de "ausblenden" :en "hide"}
+   :ui/tool-view-back {:ru "шаг назад" :de "Schritt zurück" :en "step back"}
+   :ui/tool-view-home {:ru "весь граф" :de "ganzer Graph" :en "whole graph"}
+   :ui/tool-view-current {:ru "что на карте" :de "was die Karte zeigt" :en "what the map shows"}
+   :ui/tool-view-save {:ru "сохранить вид" :de "Ansicht speichern" :en "save the view"}
+   :ui/tool-view-list {:ru "виды" :de "Ansichten" :en "views"}
+   :ui/tool-view-open {:ru "открыть вид" :de "Ansicht öffnen" :en "open a view"}
+   :ui/tool-view-rename {:ru "переименовать вид" :de "Ansicht umbenennen" :en "rename a view"}
+   :ui/tool-view-pin {:ru "закрепить вид" :de "Ansicht anheften" :en "pin a view"}})

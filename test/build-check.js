@@ -100,7 +100,7 @@ const questionsFor = (user) => {
   await page.goto(BASE, { waitUntil: 'networkidle0' });
   await page.evaluate(() => {
     localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
-    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
   });
   await page.goto(BASE + '#/courses', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await sleep(500);
 

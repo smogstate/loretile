@@ -51,7 +51,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     await page.goto(app.base, { waitUntil: 'networkidle0' });
     await page.evaluate((d, o) => {
       localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
-      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
       localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Парк" :ontology "${o}" :server? true} {:id "${o}" :title "Сервисы" :ontology "ontology" :server? true}]`);
       localStorage.setItem('loretile-graph', `"${d}"`);
       localStorage.setItem('loretile-author', '{:id "a-test" :name "Вера"}');
@@ -139,6 +139,36 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     await drawn();
     s = await scene();
     check(s && s.recipe.length === 1 && s.ids.join() === 'a', 'and the draft is rebuilt from Home');
+
+    // (8) «соседи Альфа без неё»: the model answers two objects, then prose with a brace — the first object is read
+    const errors = () => page.$$eval('.msg', (ms) => ms.filter((m) => /JSON|Ошибка/.test(m.textContent)).length);
+    const e0 = await errors();
+    cs = await say('соседи Альфа без самой Альфа', [
+      JSON.stringify({ tools: [{ name: 'view-expand', args: { node: 'a' } }, { name: 'view-hide', args: { nodes: ['a'] } }] }) + '\n' + JSON.stringify({ tools: [] }),
+      JSON.stringify(note('Соседи Альфы, без неё.')) + ' (готово: {вид})']);
+    await drawn();
+    s = await scene();
+    check(/view-hide X/.test(cs[0]), 'the prompt says how to leave the centre out');
+    check(s && !s.ids.includes('a') && ['b', 'f', 'x'].every((id) => s.ids.includes(id)) && await lastLlm() === 'Соседи Альфы, без неё.' && await errors() === e0,
+      `two objects, a brace after the JSON: read, no error — the neighbours without the centre (${s && s.ids})`);
+
+    // (9) a reply that is not JSON at all is asked again once, its error named
+    cs = await say('покажи Альфа', ['{"tools": [{"name": "view-show", "args": {"nodes": ["Альфа"]}}', { tools: [{ name: 'view-show', args: { nodes: ['Альфа'] } }] }, note('Альфа.')]);
+    await drawn();
+    s = await scene();
+    check(cs.length === 3 && /не читается как JSON/.test(cs[1]) && s.ids.join() === 'a' && await errors() === e0,
+      `a broken reply: asked again, then the step runs (${cs.length} calls)`);
+
+    // (10) in the ONTOLOGY graph a map request is a view too — not type and relation cards
+    await page.evaluate((o) => localStorage.setItem('loretile-graph', `"${o}"`), ONT);
+    await page.goto(app.base + '#/chat', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+    await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length >= 1, { timeout: 30000 });
+    cs = await say('покажи Service', [{ tools: [{ name: 'view-show', args: { nodes: ['Service'] } }] }, { types: [], relations: [], note: 'На карте только Service.' }]);
+    await drawn();
+    s = await scene();
+    check(/КАРТА/.test(cs[0]) && /view-show/.test(cs[0]), 'the ontology graph\'s prompt has the view tools');
+    check(s && s.ids.join() === 'Service' && (await page.$$('.card-type, .card-relation')).length === 0 && await lastLlm() === 'На карте только Service.',
+      `a view in the ontology graph: only its note, no cards (${s && s.ids}; «${await lastLlm()}»)`);
   } finally {
     await browser.close();
     await app.stop();

@@ -47,7 +47,7 @@ const MOCK_OPS = {
   }, MOCK_OPS);
 
   await page.goto(BASE, { waitUntil: 'networkidle0' });
-  await page.evaluate(() => { localStorage.clear(); localStorage.setItem('loretile-locale', 'ru'); localStorage.setItem('loretile-tour-done','1'); localStorage.setItem('loretile-chat-tour-done','1'); localStorage.setItem('loretile-learn-tour-done','1'); });
+  await page.evaluate(() => { localStorage.clear(); localStorage.setItem('loretile-locale', 'ru'); localStorage.setItem('loretile-tour-done','1'); localStorage.setItem('loretile-chat-tour-done','1'); localStorage.setItem('loretile-learn-tour-done','1'); localStorage.setItem('loretile-views-tour-done', '1'); });
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' });
   await page.reload({ waitUntil: 'networkidle0' });
   await app.loaded(page);

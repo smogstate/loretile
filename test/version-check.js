@@ -37,7 +37,7 @@ const LOG = '[' + [
   await page.goto(BASE, { waitUntil: 'networkidle0' });
   await page.evaluate(async (l, old) => {
     localStorage.clear(); localStorage.setItem('loretile-graphs', '[{:id "urn:loretile:graph:demo" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', '"urn:loretile:graph:demo"'); localStorage.setItem('loretile-locale', 'ru');
-    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
     // the old version's text, as the blob store kept it since its upload
     const d = await navigator.storage.getDirectory();
     const fh = await d.getFileHandle('src-ap-old.md', { create: true }); const w = await fh.createWritable(); await w.write(old); await w.close();

@@ -51,7 +51,7 @@
            {:system (system) :user text :parse parse
             :ctx {:kg (store/kg) :graph-id @store/current :allowed reads}
             :on-call (fn [{:keys [name args]}]
-                       (swap! msgs conj {:who :sys :text (t :chat/tool-used {"{name}" name "{args}" (js/JSON.stringify (clj->js args))})}))
+                       (swap! msgs conj {:who :trace :text (t :chat/tool-used {"{tool}" (tools/trace-text name args)})}))
             :on-limit #(swap! msgs conj {:who :sys :text (t :chat/tool-limit)})})
           (p/then (fn [reply]
                     (when (seq (:note reply)) (swap! msgs conj {:who :llm :text (:note reply)}))
@@ -73,7 +73,7 @@
         (when (empty? @msgs) [:div.msg.msg-llm (t :guide/lead)])
         (for [[i m] (map-indexed vector @msgs)]
           ^{:key i} [:div {:class (str "msg msg-" (name (:who m)))} (:text m)])
-        (when @busy [:div.msg.msg-sys (t :chat/thinking)])]
+        (when @busy [tools/working :chat/thinking])]
        (when (seq @cards)
          [:div.cards
           (for [c @cards]

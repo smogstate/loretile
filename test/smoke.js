@@ -25,7 +25,7 @@ async function boot(browser, base) {
   const demoRequests = [];
   page.on('request', (r) => { if (/\/demo\/[^/]+\.edn$/.test(r.url())) demoRequests.push(r.url()); });
   await page.goto(base, { waitUntil: 'networkidle2', timeout: 30000 });
-  await page.evaluate(() => { localStorage.clear(); localStorage.setItem('loretile-locale', 'ru'); for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1'); });
+  await page.evaluate(() => { localStorage.clear(); localStorage.setItem('loretile-locale', 'ru'); for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
   await page.reload({ waitUntil: 'networkidle2' });
   const ok = await page.waitForSelector('header h1', { timeout: 15000 }).then(() => true, () => false);
   if (!ok) errors.push('the header never rendered');

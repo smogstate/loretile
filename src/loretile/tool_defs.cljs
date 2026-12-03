@@ -524,7 +524,6 @@
                         (let [qs (if (sequential? nodes) nodes (when nodes [nodes]))
                               opts (when (seq (str type)) {:type (str type)})]
                           (cond
-                            (not (scene/on?)) "no view is on: build one first (view-show, view-expand …)"
                             (seq qs) (with-nodes qs #(stepped false (fn [] (scene/hide! % opts))))
                             opts (stepped false #(scene/hide! nil opts))
                             :else "name the nodes or the type to hide"))))})

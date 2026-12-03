@@ -61,7 +61,7 @@ const SEED = '[' + [
   await page.goto(BASE, { waitUntil: 'networkidle0' });
   await page.evaluate(() => {
     localStorage.clear(); localStorage.setItem('loretile-graphs', '[{:id "urn:loretile:graph:demo" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', '"urn:loretile:graph:demo"');
-    localStorage.setItem('loretile-locale', 'ru'); localStorage.setItem('loretile-tour-done','1'); localStorage.setItem('loretile-chat-tour-done','1'); localStorage.setItem('loretile-learn-tour-done','1');
+    localStorage.setItem('loretile-locale', 'ru'); localStorage.setItem('loretile-tour-done','1'); localStorage.setItem('loretile-chat-tour-done','1'); localStorage.setItem('loretile-learn-tour-done','1'); localStorage.setItem('loretile-views-tour-done', '1');
   });
   await page.goto(BASE + '#/course/new', { waitUntil: 'networkidle0' });
   await page.reload({ waitUntil: 'networkidle0' });

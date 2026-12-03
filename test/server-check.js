@@ -97,7 +97,7 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
     await page.evaluateOnNewDocument(() => {
       window.requestAnimationFrame = (cb) => setTimeout(() => cb(performance.now()), 16);
       localStorage.setItem('loretile-locale', 'ru');
-      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
     });
     await page.goto(`http://localhost:${PORT}/#/settings`, { waitUntil: 'networkidle2', timeout: 30000 });
     await page.waitForSelector('.settings-page', { timeout: 15000 });

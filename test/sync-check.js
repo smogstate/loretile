@@ -45,7 +45,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
         if (!sessionStorage.getItem('seeded')) {
           localStorage.clear(); sessionStorage.setItem('seeded', '1');
           localStorage.setItem('loretile-locale', 'ru');
-          for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+          for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
         }
       });
       await page.goto(BASE, { waitUntil: 'networkidle0' });

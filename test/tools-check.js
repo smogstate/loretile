@@ -62,7 +62,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
     await page.evaluate((s) => { window.__script = s; window.__calls = []; }, script);
     await page.type('.chat .composer textarea', q);
     await page.keyboard.press('Enter');
-    for (let i = 0; i < 100 && (await page.$('.chat .msg-sys')) && (await text('.chat .msgs')).includes('…'); i++) await sleep(100);
+    for (let i = 0; i < 100 && (await page.$('.chat .msg-work')); i++) await sleep(100);
     // a lookup may embed its query first (the local model, booting on the
     // first one): wait for the calls the script answers, then until they stop
     for (let i = 0; i < 300 && (await page.evaluate(() => window.__calls.length)) < script.length; i++) await sleep(100);
@@ -77,7 +77,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   await page.goto(BASE, { waitUntil: 'networkidle0' });
   await page.evaluate(() => {
     localStorage.clear(); localStorage.setItem('loretile-graphs', '[{:id "urn:loretile:graph:demo" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', '"urn:loretile:graph:demo"'); localStorage.setItem('loretile-locale', 'ru');
-    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
   });
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' });
   await page.reload({ waitUntil: 'networkidle0' });
@@ -98,7 +98,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   check(/definition:/.test(calls[2].user) && /requires: .*WHERE/.test(calls[2].user) && /material \(\d+\)/.test(calls[2].user),
     'open-node hands over the definition, the links and the material');
   let m = await msgs();
-  check(m.filter((x) => /🔎 смотрю: (search-nodes|open-node)/.test(x)).length === 2, 'the chat shows what was looked up');
+  check(m.filter((x) => /запрос: (поиск по графу|узел)/.test(x)).length === 2, 'the chat shows what was looked up');
   check(m.some((x) => /тема group-by уже есть/.test(x)), 'and the answer arrives in the chat');
   check((await page.$$('.cards .card')).length === 0, 'a question makes no cards — reads never write');
 

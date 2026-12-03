@@ -37,7 +37,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check((await page.$$('.server-graphs .server-row')).length === 3, 'it lists the three demo graphs the server seeded');
 
     // from here on, the tours seen
-    await page.evaluate(() => { for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1'); });
+    await page.evaluate(() => { for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
     const listed = async () => {
       await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(500);
       return page.evaluate(() => ({
@@ -112,7 +112,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.evaluate(() => loretile.store.archive_graph_BANG_('urn:loretile:demo:vineyard', true)); await sleep(1500);
     const other = await (await browser.createBrowserContext()).newPage();
     await other.goto(BASE, { waitUntil: 'networkidle0' });
-    await other.evaluate(() => { localStorage.setItem('loretile-locale', 'ru'); for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1'); });
+    await other.evaluate(() => { localStorage.setItem('loretile-locale', 'ru'); for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
     await other.reload({ waitUntil: 'networkidle0' });
     await other.evaluate(() => loretile.sync.open_server_graph_BANG_(cljs.reader.read_string('{:id "urn:loretile:demo:vineyard"}'))); await sleep(1500);
     await other.evaluate(() => loretile.store.archive_graph_BANG_('urn:loretile:demo:vineyard', false)); await sleep(1500);

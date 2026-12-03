@@ -66,7 +66,7 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   await page.goto(BASE, { waitUntil: 'networkidle0' });
   await page.evaluate(() => {
     localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
-    ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done'].forEach((k) => localStorage.setItem(k, '1'));
+    ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done'].forEach((k) => localStorage.setItem(k, '1'));
   });
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' });
   await page.reload({ waitUntil: 'networkidle0' });

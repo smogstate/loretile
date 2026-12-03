@@ -687,36 +687,42 @@
 (defn sync-bound!
   "After a change in the ontology graph `oid`: every graph bound to it on
    this device takes the new copy — or refuses it when it would break data,
-   and stays on its version (`sync-refused` says why). The answers of the
-   copies' writes (a copy already on its way is not written twice)."
+   and stays on its version (`sync-refused` says why). A bound graph this
+   browser has not loaded yet has its seed fetched first (2026-12-03: the
+   copy went to a graph with no seed, was refused «not loaded», and that
+   banner followed every edit of the ontology). The answers of the copies'
+   writes (a copy already on its way is not written twice)."
   [oid]
   (when-let [e (copy-event oid)]
     ;; the ontology graph folded once, not once per bound graph
     (let [renames (delay (get-in (kg-of oid) [:graph :relation-renames]))
-          version (get-in e [:ops 0 1 :ontology-version])]
-      (vec
-       (for [{:keys [id]} (filter #(= oid (:ontology %)) @graphs)
-             :let [k (or (kg-of id) {})
-                   v (get-in k [:ontology :version])]
-             :when (not= v version)]
-         (or (get @copying [id version])
-             ;; a RENAMED relation (2026-11-20): the graph's own links move to the new
-             ;; id in the same change that takes the copy — never a stuck graph
-             (let [renames @renames
-                   now (set (map :id (get-in e [:ops 0 1 :ontology-copy :relations])))
-                   follow (fn [r] (loop [r r seen #{}] (if-let [n (and (not (seen r)) (get renames r))] (recur n (conj seen r)) r)))
-                   plan (into {} (for [{:keys [type]} (:edges k)
-                                       :let [n (follow type)]
-                                       :when (and (not= n type) (now n) (not (now type)))]
-                                   [type n]))
-                   e (update e :ops (fn [ops] (vec (concat ops (relink-ops k plan)))))
-                   r (after! (append-to-log! id (assoc e :ev/ns id :ev/id (str (random-uuid))))
-                             (fn [err]
-                               (swap! copying dissoc [id version])
-                               (swap! sync-refused (if (and err (:error err)) #(assoc % id err) #(dissoc % id)))
-                               err))]
-               (when (p/promise? r) (swap! copying assoc [id version] r))
-               r)))))))
+          version (get-in e [:ops 0 1 :ontology-version])
+          copy! (fn [id]
+                  (let [k (or (kg-of id) {})]
+                    (when (not= (get-in k [:ontology :version]) version)
+                      (or (get @copying [id version])
+                          ;; a RENAMED relation (2026-11-20): the graph's own links move to the new
+                          ;; id in the same change that takes the copy — never a stuck graph
+                          (let [renames @renames
+                                now (set (map :id (get-in e [:ops 0 1 :ontology-copy :relations])))
+                                follow (fn [r] (loop [r r seen #{}] (if-let [n (and (not (seen r)) (get renames r))] (recur n (conj seen r)) r)))
+                                plan (into {} (for [{:keys [type]} (:edges k)
+                                                    :let [n (follow type)]
+                                                    :when (and (not= n type) (now n) (not (now type)))]
+                                                [type n]))
+                                e (update e :ops (fn [ops] (vec (concat ops (relink-ops k plan)))))
+                                r (after! (append-to-log! id (assoc e :ev/ns id :ev/id (str (random-uuid))))
+                                          (fn [err]
+                                            (swap! copying dissoc [id version])
+                                            (swap! sync-refused (if (and err (:error err)) #(assoc % id err) #(dissoc % id)))
+                                            err))]
+                            (when (p/promise? r) (swap! copying assoc [id version] r))
+                          r)))))]
+      (vec (for [{:keys [id]} (filter #(= oid (:ontology %)) @graphs)]
+             (if (get @seeds id)
+               (copy! id)
+               (-> (p/let [_ (some-> @fetch-seed (apply [id]))] (copy! id))
+                   (p/catch (fn [_] {:error :server-unreachable :detail 0})))))))))
 
 (defn- vocabulary-ops
   "A vocabulary written as an ontology graph's nodes and edges — what an

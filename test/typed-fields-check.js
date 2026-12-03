@@ -44,7 +44,7 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
   await page.goto(app.base, { waitUntil: 'networkidle0' });
   await page.evaluate((d, o) => {
     localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
-    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
     localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Парк" :ontology "${o}"} {:id "${o}" :title "Services" :ontology "ontology"}]`);
     localStorage.setItem('loretile-graph', `"${d}"`);
   }, DATA, ONT);
@@ -95,6 +95,42 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
   check(!(await page.$('.filter-card .filter-note')), 'a graph held whole says nothing about a window');
   await page.click('.filter-card .filter-clear'); await sleep(200);
   check(!(await page.$('.node.filtered-out')), 'and clearing it brings them back');
+
+  // a property the type does not declare (2026-12-03, «when I click the provenance
+  // property I get an error»): a node stored under older rules — the projection
+  // replays a log guard-less — holds `provenance`, which Service does not declare.
+  // Its popup lists it apart, an unrelated edit is stored, and it can be removed.
+  {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(require('path').join(app.dir, 'loretile.sqlite3'));
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.prepare(`UPDATE nodes SET data = json_set(data, '$.properties."''provenance"', 'web') WHERE graph = ? AND id = 's1' AND to_seq IS NULL`).run(DATA);
+    db.close();
+  }
+  await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+  await page.goto(app.base + '#/c/s1', { waitUntil: 'networkidle0' }); await sleep(800);
+  const stray = () => page.$$eval('.node-props .fields-stray .stray-row', (rs) => rs.map((r) => r.textContent.trim()));
+  check(JSON.stringify(await stray()) === JSON.stringify(['provenanceweb']) && /Нет в типе/.test(await page.$eval('.node-props .fields-stray', (e) => e.textContent)),
+    'the popup lists the undeclared property under «Нет в типе»: ' + JSON.stringify(await stray()));
+  check(!(await page.$$eval('.node-props .fields-form .field-name', (ls) => ls.some((l) => l.firstChild.textContent === 'provenance'))), 'and not as a field of the form');
+  await (await fieldInput('replicas')).evaluate((e) => { e.focus(); e.select(); });
+  await page.keyboard.type('3'); await page.keyboard.press('Enter'); await sleep(900);
+  check(/"s1" \{:properties \{"replicas" 3\}\}/.test(await app.events(DATA)) && !(await page.$('.error')),
+    'an unrelated field is stored beside it: ' + (await page.$eval('.error', (e) => e.textContent).catch(() => 'no banner')));
+  await page.click('.node-props .fields-stray .stray-x'); await sleep(900);
+  check(/"s1" \{:properties \{"provenance" nil\}\}/.test(await app.events(DATA)) && !(await page.$('.node-props .fields-stray')),
+    'removing it is stored, and the section goes');
+
+  // the ontology graph edited while the graph bound to it is not loaded here: the
+  // copy waits for that graph's seed — no «not loaded» banner after every edit
+  await page.evaluate((o) => localStorage.setItem('loretile-graph', `"${o}"`), ONT);
+  await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+  await page.goto(app.base + '#/c/Service', { waitUntil: 'networkidle0' }); await sleep(800);
+  await page.click('.node-props .prop-learnable'); await sleep(2000);
+  const banner = await page.$eval('.error', (e) => e.textContent).catch(() => '');
+  check(!banner, 'an edit of the ontology raises no banner: ' + banner);
+  const ontoHead = (await app.events(ONT)).match(/:ev\/id "([^"]+)"/g).pop().slice(8, -1);
+  check((await app.events(DATA)).includes(`:ontology-version "${ontoHead}"`), 'and the bound graph took the new copy');
 
   await browser.close();
   await app.stop();

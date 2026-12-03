@@ -718,6 +718,13 @@
     (locked db (vec (concat (when (#{"out" "both"} dir) (q "from" "to"))
                             (when (#{"in" "both"} dir) (q "to" "from")))))))
 
+(defn some-topics
+  "Up to `n` current topics of the graph, by title, id — and how many there are: {:ids :total}."
+  [db graph n]
+  (locked db
+    {:ids (mapv first (rows db (str "SELECT id FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL ORDER BY title, id LIMIT " (long n)) graph))
+     :total (value db "SELECT count(*) FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL" graph)}))
+
 (defn of-kind
   "Those of `ids` that are current topics of node type `kind` (its id string), as a set."
   [db graph ids kind]

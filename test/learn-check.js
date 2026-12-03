@@ -51,7 +51,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/log.edn', 'utf8').sp
   });
   await page.goto(BASE, { waitUntil: 'networkidle0' });
   await page.evaluate(() => {
-    localStorage.clear(); localStorage.setItem('loretile-locale', 'ru'); localStorage.setItem('loretile-tour-done','1'); localStorage.setItem('loretile-chat-tour-done','1'); localStorage.setItem('loretile-learn-tour-done','1');
+    localStorage.clear(); localStorage.setItem('loretile-locale', 'ru'); localStorage.setItem('loretile-tour-done','1'); localStorage.setItem('loretile-chat-tour-done','1'); localStorage.setItem('loretile-learn-tour-done','1'); localStorage.setItem('loretile-views-tour-done', '1');
   });
   await page.reload({ waitUntil: 'networkidle0' });
   await sleep(300);
@@ -341,7 +341,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/log.edn', 'utf8').sp
     const ph = await ctx.newPage();
     await ph.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
     await ph.goto(BASE, { waitUntil: 'networkidle0' });
-    await ph.evaluate(() => { localStorage.clear(); localStorage.setItem('loretile-locale', 'ru'); for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1'); });
+    await ph.evaluate(() => { localStorage.clear(); localStorage.setItem('loretile-locale', 'ru'); for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
     await ph.reload({ waitUntil: 'networkidle0' }); await sleep(1000);
     await ph.tap('.load-demo'); await app.loaded(ph); await sleep(300);
     await ph.goto(BASE + '#/learn/sql-analyst', { waitUntil: 'networkidle0' }); await sleep(600);

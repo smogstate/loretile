@@ -59,21 +59,47 @@ async function seed(app, gid, evs) {
     const page = await browser.newPage();
     page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
     await page.setViewport({ width: 1280, height: 900 });
-    const open = async (gid, title) => {
+    const open = async (gid, title, places) => {
       await page.goto(app.base, { waitUntil: 'networkidle0' });
-      await page.evaluate((g, t) => {
+      await page.evaluate((g, t, places) => {
         localStorage.clear(); localStorage.setItem('loretile-locale', 'ru'); localStorage.setItem('loretile-layout', 'layers');
-        for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+        if (places) localStorage.setItem('loretile-positions', JSON.stringify({ [g]: places }));
+        for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
         localStorage.setItem('loretile-graphs', `[{:id "${g}" :title "${t}" :server? true}]`); localStorage.setItem('loretile-graph', `"${g}"`);
-      }, gid, title);
+      }, gid, title, places);
       await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
       await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length > 30, { timeout: 60000 });
       await sleep(1500);
     };
     const shot = (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
 
-    await open(G, 'Большой');
+    // every topic with a place remembered far off (an old drag on this device, before the star
+    // system, or in another centre's): the system is laid out by its rule all the same
+    const remembered = {}; for (let i = 0; i < N; i++) remembered['t' + i] = [40000 + i, -40000 - i];
+    await open(G, 'Большой', remembered);
     await shot('ego-1-opened');
+    {
+      const g = await page.evaluate(() => {
+        const at = (n) => { const m = n.getAttribute('transform').match(/translate\(([-\d.e]+),([-\d.e]+)\)/); return [+m[1], +m[2]]; };
+        const c = cljs.core.get(loretile.ui.hood(loretile.store.kg()), cljs.core.keyword('centre'));
+        const title = cljs.core.get(cljs.core.get(cljs.core.get(loretile.store.kg(), cljs.core.keyword('concepts')), c), cljs.core.keyword('title'));
+        const nodes = [...document.querySelectorAll('svg.graph .node')];
+        const cn = nodes.find((n) => n.querySelector(':scope > title').textContent === title);
+        const orbit = Math.max(...[...document.querySelectorAll('.ego-orbit')].map((o) => +o.getAttribute('r')));
+        const arcs = [...document.querySelectorAll('.ego-arc')].map((a) => {
+          const m = a.querySelector('path').getAttribute('d').match(/^M([-\d.e]+),([-\d.e]+) A([-\d.e]+),/);
+          const l = a.querySelector('.ego-arc-label');
+          return { x0: +m[1], y0: +m[2], r: +m[3], lx: +l.getAttribute('x'), ly: +l.getAttribute('y') };
+        });
+        return { centre: at(cn), orbit, ds: nodes.map((n) => { const [x, y] = at(n); return [n.querySelector(':scope > title').textContent, x, y]; }), arcs };
+      });
+      const [cx, cy] = g.centre, lim = g.orbit + 2 * 110 + 60;
+      const off = g.ds.filter(([, x, y]) => Math.hypot(x - cx, y - cy) > lim);
+      check(g.ds.length > 30 && off.length === 0, `remembered places far off: every shown topic stays in the system, within ${Math.round(lim)} of its centre`
+        + (off.length ? ` (${off.length} not: ${off[0][0]} at ${Math.round(Math.hypot(off[0][1] - cx, off[0][2] - cy))})` : ` (${g.ds.length} topics)`));
+      const loose = g.arcs.filter((a) => Math.abs(Math.hypot(a.x0 - cx, a.y0 - cy) - a.r) > 2 || Math.abs(Math.hypot(a.lx - cx, a.ly - cy) - a.r) > 60);
+      check(g.arcs.length > 0 && loose.length === 0, `each arc is round the centre and its label beside it (${g.arcs.length} arcs, ${loose.length} astray)`);
+    }
     // the graph's degrees, counted here from its edges
     const deg = await page.evaluate(() => {
       const d = {}; const es = cljs.core.clj__GT_js(cljs.core.get(loretile.store.kg(), cljs.core.keyword('edges')));
@@ -109,14 +135,19 @@ async function seed(app, gid, evs) {
     const pick = s.ids.find((id) => s.depth[id] === 2 && s.at[s.titles[id]] && inside(s.at[s.titles[id]]))
       || s.ids.find((id) => s.depth[id] === 1 && s.at[s.titles[id]] && inside(s.at[s.titles[id]]));
     const before = s.at[s.titles[pick]];
-    await page.mouse.click(before.sx, before.sy);
+    await page.mouse.click(before.sx, before.sy); await sleep(600);
+    // a tap only selects (Denis 2026-12-03: no rebuild on a tap); «Центр здесь» builds round it
+    check((await page.evaluate(STATE)).centre === s.centre && await page.evaluate(() => !!document.querySelector('svg.graph .node.selected')),
+      'a tap on a topic selects it — the system is not rebuilt round it');
+    await page.click('.orbit-views .orbit-hit'); await page.waitForSelector('.node-menu .nm-centre', { timeout: 3000 }).catch(() => {});
+    await page.click('.node-menu .nm-centre').catch(() => {});
     await page.waitForFunction((id) => cljs.core.get(loretile.ui.hood(loretile.store.kg()), cljs.core.keyword('centre')) === id, { timeout: 10000 }, pick).catch(() => {});
     await sleep(900);
     const s2 = await page.evaluate(STATE);
     const after = s2.at[s2.titles[pick]];
-    check(s2.centre === pick, `the tapped topic is the new centre: ${s2.centre}`);
+    check(s2.centre === pick, `«Центр здесь»: it is the new centre: ${s2.centre}`);
     check(after && Math.hypot(after.sx - before.sx, after.sy - before.sy) < 3,
-      `and it stays where it was tapped (moved ${after && Math.hypot(after.sx - before.sx, after.sy - before.sy).toFixed(1)} px)`);
+      `and it stays where it stood (moved ${after && Math.hypot(after.sx - before.sx, after.sy - before.sy).toFixed(1)} px)`);
     check(s2.vb.cx === s.vb.cx && s2.vb.cy === s.vb.cy && s2.vb.w === s.vb.w, 'the view did not jump');
     await shot('ego-2-recentred');
 

@@ -5,6 +5,7 @@
    galaxies); a recipe's answer is a window's rows (`proj/scene-json`), so a
    browser shows a scene as it shows a window.
 
+     all {}                                       the scene is the whole graph (its first `scene-cap` topics)
      show {ids}                                   the scene is those topics
      expand {id relation? direction? depth? limit?}  + the topic and its neighbours
      path {from to max-length? max-paths? relation? directed?}  + the shortest chains between two topics
@@ -47,6 +48,7 @@
   "One step of a recipe (the ns docstring), keys as in JSON; closed — a
    misspelt key is refused, not ignored, so a stored view always replays."
   [:multi {:dispatch :step}
+   ["all" [:map {:closed true} [:step :string]]]
    ["show" [:map {:closed true} [:step :string] [:ids [:vector {:min 1 :max scene-cap} id-s]]]]
    ["expand" [:map {:closed true} [:step :string] [:id id-s] [:relation {:optional true} id-s]
               [:direction {:optional true} [:enum "out" "in" "both"]] [:depth {:optional true} [:int {:min 1 :max 3}]]
@@ -61,7 +63,7 @@
             [:mode {:optional true} [:enum "hybrid" "semantic" "verbatim"]]]]
    ["galaxy" [:map {:closed true} [:step :string] [:hub id-s] [:border {:optional true} :boolean]]]
    ["hide" [:map {:closed true} [:step :string] [:ids {:optional true} [:vector {:max scene-cap} id-s]] [:type {:optional true} id-s]]]
-   [::m/default [:map [:step [:enum "show" "expand" "path" "select" "find" "galaxy" "hide"]]]]])
+   [::m/default [:map [:step [:enum "all" "show" "expand" "path" "select" "find" "galaxy" "hide"]]]]])
 
 (def recipe-schema [:vector {:min 1 :max 50} step-schema])
 
@@ -203,6 +205,8 @@
   "One step on graph `gid` with the scene so far (`scene`: topic ids) → {:ids :info}."
   [gid {:keys [step] :as st} scene]
   (case step
+    ;; «everything but …»: the whole graph, then hides; a graph past the cap is cut (:total)
+    "all" (reading gid #(let [{:keys [ids total]} (proj/some-topics % gid scene-cap)] {:ids ids :info {:total total}}))
     "show" (reading gid (fn [db] (let [t (proj/topics-of db gid (:ids st))]
                                 {:ids (filterv t (distinct (:ids st))) :info (if-let [m (missing db gid (:ids st))] {:missing m} {})})))
     "expand" (reading gid #(expand % gid st))
@@ -215,7 +219,7 @@
 
 (defn replay
   "A checked recipe's steps in order on graph `gid` → {:ids [topic …] :steps
-   [info …] :truncated n?}: `show` makes the scene, `hide` takes from it, every
+   [info …] :truncated n?}: `all` and `show` make the scene, `hide` takes from it, every
    other step adds its topics after those already shown. At most `scene-cap`
    topics (:truncated: how many there were)."
   [gid recipe]
@@ -224,7 +228,7 @@
                   (let [{new :ids info :info} (run-step gid st ids)
                         shown (set ids)]
                     (-> acc
-                        (assoc :ids (if (#{"show" "hide"} (:step st)) new (into ids (remove shown) new)))
+                        (assoc :ids (if (#{"all" "show" "hide"} (:step st)) new (into ids (remove shown) new)))
                         (update :steps conj (assoc info :step (:step st))))))
                 {:ids [] :steps []} recipe)]
     (cond-> (assoc r :ids (vec (take scene-cap ids)))
@@ -288,10 +292,12 @@
   (some-> (first (q (str "SELECT " cols " FROM views WHERE id=?") (str id))) ->view))
 
 (defn views
-  "Graph `gid`'s views `owner` sees listed: every pinned one, and its own."
+  "Graph `gid`'s views `owner` sees listed: every pinned one, and its own — a
+   client with no name sees the views saved with none (2026-12-03: saved with
+   no name in Settings, a view was stored owner NULL and never listed)."
   [gid owner]
-  (mapv ->view (q (str "SELECT " cols " FROM views WHERE graph=? AND (pinned=1 OR owner=?) ORDER BY pinned DESC, changed DESC, id")
-                  gid (str owner))))
+  (mapv ->view (q (str "SELECT " cols " FROM views WHERE graph=? AND (pinned=1 OR owner IS ?) ORDER BY pinned DESC, changed DESC, id")
+                  gid (not-empty (str owner)))))
 
 (def ^:private view-schema
   [:map [:id {:optional true} [:fn {:error/message "letters, digits, . _ - (at most 128)"} graphs/valid-id?]]

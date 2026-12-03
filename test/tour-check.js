@@ -40,6 +40,17 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.reload({ waitUntil: 'networkidle0' });
   await sleep(2200);
   check(await page.$('.driver-popover') === null, 'seen-flag suppresses the auto tour');
+  check(await page.evaluate(() => localStorage.getItem('loretile-views-tour-done')) === '1', 'a first visit\'s tour counts the views steps as seen too');
+
+  // who saw the map tour before views came gets the views tour once
+  await page.evaluate(() => localStorage.removeItem('loretile-views-tour-done'));
+  await page.reload({ waitUntil: 'networkidle0' });
+  await sleep(2200);
+  check(/Виды/.test(await page.$eval('.driver-popover', (e) => e.textContent).catch(() => '')), 'the views tour fires once for who saw the map tour');
+  await page.keyboard.press('Escape'); await sleep(300);
+  await page.reload({ waitUntil: 'networkidle0' });
+  await sleep(2200);
+  check(await page.$('.driver-popover') === null, 'and not again');
 
   // drawer replay
   await page.click('.burger');

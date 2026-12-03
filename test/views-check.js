@@ -76,7 +76,7 @@ const STATE = () => {
     await page.goto(app.base, { waitUntil: 'networkidle0' });
     await page.evaluate((d, o, b) => {
       localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
-      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
       localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Парк" :ontology "${o}" :server? true} {:id "${o}" :title "Сервисы" :ontology "ontology" :server? true} {:id "${b}" :title "Группы" :server? true}]`);
       localStorage.setItem('loretile-graph', `"${d}"`);
       localStorage.setItem('loretile-author', '{:id "a-test" :name "Вера"}');
@@ -111,6 +111,15 @@ const STATE = () => {
 
     let s = await state();
     check(s.scene === null && s.titles.length === 9 && !s.home, 'Home: the whole small graph, no scene, no Home button');
+
+    // (0) hide from Home: the map becomes a draft of everything but it
+    await menu(T.h, 'nm-hide');
+    s = await drawn(8);
+    check(s.scene && s.scene.recipe.map((x) => x.step).join() === 'all,hide' && !s.titles.includes(T.h) && s.titles.length === 8,
+      `hide on Home → «whole graph · hidden 1»: everything but «${T.h}» (${s.titles.length}; «${s.words}»)`);
+    check(s.words === 'весь граф · скрыто: 1' && s.home, `the bar: «${s.words}», with Home`);
+    await page.click('.vb-home'); s = await drawn(9);
+    check(s.scene === null && s.titles.length === 9, 'Home: all nine again');
 
     // (1) show only this
     await menu(T.a, 'nm-only');

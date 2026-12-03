@@ -200,7 +200,7 @@ async function browserRun(row) {
     await page.goto(BASE + 'icon.svg');
     await page.evaluate((g) => {
       localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
-      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
       localStorage.setItem('loretile-graphs', `[{:id "${g}" :title "Большой граф" :server? true}]`); localStorage.setItem('loretile-graph', `"${g}"`);
     }, G);
     await page.evaluateOnNewDocument(() => { window.__windows = 0; const f = window.fetch;

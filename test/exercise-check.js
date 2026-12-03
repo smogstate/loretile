@@ -42,7 +42,7 @@ for (const line of logs.split('\n')) {
   // the model unreachable: a miss must still explain itself (the fallback shows the solution)
   await page.evaluate(() => {
     localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
-    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
   });
   await page.reload({ waitUntil: 'networkidle0' });
   await sleep(300);
@@ -265,7 +265,7 @@ for (const line of logs.split('\n')) {
   // --- PYTHON: the same card, another runtime, on a non-IT subject -----------
   await page.evaluate(() => {
     localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
-    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
   });
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);

@@ -67,7 +67,7 @@ const STATE = () => {
     await page.goto(app.base, { waitUntil: 'networkidle0' });
     await page.evaluate((g) => {
       localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
-      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
       localStorage.setItem('loretile-graphs', `[{:id "${g}" :title "Группы" :server? true}]`); localStorage.setItem('loretile-graph', `"${g}"`);
     }, G);
     await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);

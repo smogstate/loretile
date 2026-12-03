@@ -1670,6 +1670,33 @@ its processes and roles.'''@en .
       (let [kg2 (f/apply-event kg (ch [:node-set "p" {:title "Аня" :kind :Person :properties {"name" "Аня"}}]))]
         (is (= 1 (:asked (f/cq-check kg2 {:pattern {:relation :approves :from-type :Actor}}))))))))
 
+;; a misfit the node already held (written before the type declared its
+;; fields, or under older rules) blocks only the edits that touch it (2026-12-03)
+(deftest an-edit-is-refused-only-for-what-it-breaks
+  (let [kg (release-data (ch [:node-set "c" (assoc-in candidate [:properties "provenance"] "web")]))
+        kg (f/apply-event kg (ch [:node-set "lean" (-> candidate (update :properties dissoc "environment") (assoc-in [:properties "digest"] (apply str (repeat 64 "c"))))]))]
+    (is (= ["disallowed key"] (get (typing/node-problem (:profile kg) (get-in kg [:concepts "c"]) false) "provenance"))
+        "the stray property is there, folded without the guard")
+    (is (nil? (f/guard kg (ch [:node-set "c" {:properties {"account" "acc"}}]))) "an unrelated field is stored")
+    (is (nil? (f/guard kg (ch [:node-set "c" {:title "Seven"}]))) "so is the title")
+    (is (nil? (f/guard kg (ch [:node-set "c" {:properties {"provenance" nil}}]))) "removing the stray property is stored")
+    (is (= {"provenance" ["disallowed key"]} (misfit kg [:node-set "c" {:properties {"provenance" "manual"}}]))
+        "writing the stray property again is refused")
+    (is (contains? (misfit kg [:node-set "c" {:properties {"version" 0}}]) "version") "a new misfit is refused")
+    (is (contains? (misfit kg [:node-set "c" {:properties {"other" 1}}]) "other") "and so is another undeclared one")
+    (is (nil? (f/guard kg (ch [:node-set "lean" {:properties {"account" "acc"}}]))) "a missing required field does not block another")
+    (is (= {"environment" ["missing required key"]} (misfit kg [:node-set "lean" {:properties {"environment" nil}}]))
+        "but the field itself is judged when touched")
+    (is (nil? (f/guard kg (ch [:node-set "lean" {:properties {"environment" "DEV"}}]))) "and filling it is stored")
+    (testing "a node made, retyped or accepted is judged whole"
+      (is (contains? (misfit kg [:node-set "c2" (-> candidate (assoc-in [:properties "provenance"] "web") (assoc-in [:properties "digest"] (apply str (repeat 64 "d"))))]) "provenance"))
+      (let [kg2 (f/apply-event kg (ch [:node-set "r" {:title "R" :kind :Release :properties {"provenance" "web"}}]))]
+        (is (contains? (misfit kg2 [:node-set "r" (-> candidate (select-keys [:kind]) (assoc :properties (assoc (:properties candidate) "digest" (apply str (repeat 64 "e")))))]) "provenance")))
+      (let [kg2 (f/apply-event kg (ch [:node-set "q" (-> candidate (assoc-in [:properties "provenance"] "web") (assoc-in [:properties "digest"] (apply str (repeat 64 "f"))) (assoc :status :proposed))]))]
+        (is (contains? (misfit kg2 [:node-set "q" {:status :accepted}]) "provenance"))))
+    (testing "a migration stays strict"
+      (is (= :property-misfit (:error (f/guard kg (ch (f/ontology-copy-op (f/kg release-ontology) "urn:test:releases" "v2")))))))))
+
 ;; a type's identity names ONE node (2026-12-02): every write keeps it unique
 (deftest an-identity-names-one-node
   (let [digest-8 (apply str (repeat 64 "b"))

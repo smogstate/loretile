@@ -108,6 +108,12 @@
     (is (= ["nope"] (:missing (first (:steps out)))))
     (is (= ["show" "expand" "path" "hide" "expand" "hide"] (map :step (:steps out))))))
 
+(deftest everything-but-a-topic
+  (let [r (scenes/replay gen (first (scenes/checked [{:step "all"} {:step "hide" :ids ["h"]}])))]
+    (is (= 137 (count (:ids r))) "the whole graph (138 topics) less the hidden one")
+    (is (not-any? #{"h"} (:ids r)))
+    (is (= 138 (:total (first (:steps r)))))))
+
 (deftest a-bad-step-is-refused
   (doseq [bad [[] [{:step "teleport"}] [{:step "expand"}] [{:step "expand" :id "a" :relaton "x"}]
                [{:step "path" :from "a" :to "b" :max-length 99}] [{:step "expand" :id "a" :depth 4}]
@@ -219,7 +225,11 @@
       (is (= [(:id team) (:id mine)] (filterv #{(:id team) (:id mine) (:id other)} (map :id (scenes/views gen "Аня")))) "pinned first")
       (is (= [(:id team) (:id other)] (filterv #{(:id team) (:id mine) (:id other)} (map :id (scenes/views gen "Борис")))))
       (is (= [(:id team)] (filterv #{(:id team) (:id mine) (:id other)} (map :id (scenes/views gen nil)))))
-      (is (= "Хаб" (:title (scenes/saved-view (:id mine)))) "anyone with its id reads it"))
+      (is (= "Хаб" (:title (scenes/saved-view (:id mine)))) "anyone with its id reads it")
+      (let [[_ anon] (save {:title "Без имени" :recipe recipe})]
+        (is (some #{(:id anon)} (map :id (scenes/views gen nil))) "saved with no name: listed for a client with none")
+        (is (some #{(:id anon)} (map :id (scenes/views gen ""))))
+        (is (not-any? #{(:id anon)} (map :id (scenes/views gen "Аня"))))))
     (testing "updated in place: same id, its owner kept"
       (let [[s v] (save {:id (:id mine) :title "Хаб, переименован" :recipe recipe :owner "Борис" :pinned true})]
         (is (= [200 (:id mine) "Аня" true] [s (:id v) (:owner v) (:pinned v)]))

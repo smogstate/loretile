@@ -12,6 +12,21 @@
 
 (defonce root (atom nil))
 
+;; every textarea grows with its text, no inner scrollbar (Denis 2026-12-03:
+;; «growing input fields like in kintale»): CSS `field-sizing: content` where
+;; the browser has it; elsewhere (Firefox) this sizes one as it is typed in
+;; or focused
+(defonce ^:private grow-fallback
+  (when-not (and (exists? js/CSS) (.supports js/CSS "field-sizing" "content"))
+    (let [fit! (fn [^js e]
+                 (let [el (.-target e)]
+                   (when (= "TEXTAREA" (.-tagName el))
+                     (set! (.. el -style -height) "auto")
+                     (set! (.. el -style -height) (str (+ 2 (.-scrollHeight el)) "px")))))]
+      (.addEventListener js/document "input" fit! true)
+      (.addEventListener js/document "focusin" fit! true)
+      true)))
+
 (defn ^:export init []
   ;; clickjacking (security review 2026-10-03): frame-ancestors can't be set in
   ;; a meta tag and this host sends no headers, so refuse to run framed — a

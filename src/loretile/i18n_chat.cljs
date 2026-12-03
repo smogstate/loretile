@@ -97,7 +97,8 @@
    :chat/restore {:ru "Восстановить" :de "Wiederherstellen" :en "Restore"}
    :chat/maximize {:ru "Развернуть" :de "Maximieren" :en "Maximize"}
    :chat/close {:ru "Закрыть" :de "Schließen" :en "Close"}
-   :chat/thinking {:ru "…думаю над материалом…" :de "…denke über das Material nach…" :en "…thinking about the material…"}
+   :chat/thinking {:ru "думаю…" :de "denke nach…" :en "thinking…"}
+   :chat/tool-running {:ru "смотрю: {tools}" :de "sehe nach: {tools}" :en "looking up: {tools}"}
    :chat/pages-suffix {:ru " стр." :de " S." :en " pg."}
    :chat/remove-file {:ru "Убрать файл" :de "Datei entfernen" :en "Remove file"}
    :chat/composer-placeholder {:ru "Материал или вопрос ассистенту…"
@@ -151,7 +152,7 @@
    :chat/exercise-tag {:ru "Упражнение" :de "Übung" :en "Exercise"}
    :chat/check-rows {:ru "сверка строк" :de "Zeilenvergleich" :en "row comparison"}
    :chat/exercise-verified {:ru "Проверено запуском: решение проходит свою проверку, неверных ответов отвергнуто — {n}." :de "Durch Ausführen geprüft: die Lösung besteht ihre Prüfung, abgelehnte falsche Antworten: {n}." :en "Checked by running it: the solution passes its own check, wrong answers rejected: {n}."}
-   :chat/tool-used {:ru "🔎 смотрю: {name} {args}" :de "🔎 sehe nach: {name} {args}" :en "🔎 looking up: {name} {args}"}
+   :chat/tool-used {:ru "запрос: {tool}" :de "Abfrage: {tool}" :en "looked up: {tool}"}
    :chat/tool-limit {:ru "Ассистент хотел смотреть дальше, но два круга поиска — предел; ответ собран из того, что найдено." :de "Der Assistent wollte weiter suchen, aber zwei Suchrunden sind die Grenze; die Antwort beruht auf dem Gefundenen." :en "The assistant wanted to keep looking, but two rounds of lookups is the limit; the answer uses what was found."}
    :chat/version-tag {:ru "Новая версия?" :de "Neue Version?" :en "A new version?"}
    :chat/version-q {:ru "«{new}» — новая версия «{old}», который уже в базе?" :de "Ist „{new}“ eine neue Version von „{old}“, das schon im Graphen ist?" :en "Is “{new}” a new version of “{old}”, already in the graph?"}

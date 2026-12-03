@@ -756,12 +756,30 @@
   "The nodes ([id filed-key node]) whose free properties do not fit their
    type under profile `p` — {:error :property-misfit :detail [[id type why] …]},
    the first 50, so a big patch is fixed in one round — or nil. A proposal's
-   required fields wait for its acceptance (open decision 1)."
-  [p nodes]
-  (let [bad (for [[id at n] nodes
-                  :let [why (typing/node-problem p n (= :proposals at))] :when why]
-              [id (some-> (:kind n) name) why])]
-    (when (seq bad) {:error :property-misfit :detail (vec (take 50 bad))})))
+   required fields wait for its acceptance (open decision 1). `judge`
+   (fn [id at n why] → why or nil) keeps only what counts."
+  ([p nodes] (misfits p nodes nil))
+  ([p nodes judge]
+   (let [bad (for [[id at n] nodes
+                   :let [why (typing/node-problem p n (= :proposals at))
+                         why (if (and why judge) (judge id at n why) why)] :when why]
+               [id (some-> (:kind n) name) why])]
+     (when (seq bad) {:error :property-misfit :detail (vec (take 50 bad))}))))
+
+(defn- broken
+  "Of `why` (the misfits of node `id`, filed under `at`, as change `ops`
+   leaves it — `n`), what the change BREAKS (2026-12-03): all of them for a
+   node it makes, retypes or accepts; else the properties it writes and any
+   misfit it adds. A misfit the node already held, in a property the change
+   leaves alone, does not block an unrelated edit — the popup shows it to be
+   removed. Read through `r`, the graph before the change."
+  [r p ops id at n why]
+  (let [[at0 n0] (node r id)]
+    (if (or (nil? n0) (not= at at0) (not= (:kind n) (:kind n0)))
+      why
+      (let [touched (set (for [[op a b] ops :when (and (= :node-set op) (= id a)) k (keys (:properties b))] k))
+            before (typing/node-problem p n0 (= :proposals at0))]
+        (not-empty (into {} (filter (fn [[f ms]] (or (touched f) (not= ms (get before f)))) why)))))))
 
 (defn- keys-of
   "[id kind field value] of each node ([id node]) whose type under `p`
@@ -888,11 +906,13 @@
                           (when (typing/typed? p) (typed-edges-problem after p (remove #(= :grounded-in (:type %)) (:edges k)))))))
 
             ;; a typed data graph (loretile.typing): every node the change
-            ;; touched, as it stands after it, against its type's schema
+            ;; touched, as it stands after it, against its type's schema —
+            ;; refused for what the change breaks (`broken`)
             :else
             (let [p (:profile (heads after))]
               (when (and p (typing/typed? p))
-                (or (misfits p (for [[id [at n]] (:nodes d) :when (and n (#{:concepts :proposals} at))] [id at n]))
+                (or (misfits p (for [[id [at n]] (:nodes d) :when (and n (#{:concepts :proposals} at))] [id at n])
+                             #(broken r p ops %1 %2 %3 %4))
                     (identity-taken r p d)
                     ;; the edges the change wrote; a node retyped counts its edges again
                     (typed-edges-problem after p (concat (keep val (:edges d))

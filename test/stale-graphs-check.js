@@ -23,7 +23,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.goto(app.base, { waitUntil: 'networkidle0' });
     await page.evaluate(() => {
       localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
-      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
       localStorage.setItem('loretile-graphs', '[{:id "urn:loretile:demo:sql" :title "SQL для аналитиков"} {:id "urn:loretile:graph:demo" :title "Есть на сервере" :server? true}'
         + ' {:id "urn:loretile:graph:gone" :title "Пропал с сервера" :server? true} {:id "urn:loretile:graph:here" :title "Первый граф"}]');
       localStorage.setItem('loretile-graph', '"urn:loretile:demo:sql"');

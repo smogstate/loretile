@@ -7,7 +7,8 @@
    (ui) and the assistant's node card (chat) both use it: the app's property
    grid wrote text only, so a typed integer or boolean could not be set."
   (:require [clojure.string :as str]
-            [loretile.i18n :as i18n :refer [t]]))
+            [loretile.i18n :as i18n :refer [t]]
+            [loretile.icons :as icons]))
 
 (defn label
   "Enum value `x` as a reader sees it: its label in the app's locale, else
@@ -108,3 +109,25 @@
   [:div.fields-form
    (for [f fields]
      ^{:key (:name f)} [field-row f (get props (:name f)) #(put (:name f) %) (get problems (:name f))])])
+
+(defn stray
+  "A typed node's free properties its type does NOT declare — written before
+   the type declared its fields, or under older rules (2026-12-03). The form
+   shows declared fields only, so these are listed apart, «not in the type»,
+   each with its value and a remove button (`put` (fn [name nil])) — the
+   ontology may declare one instead. The write check refuses only an edit
+   that touches one (loretile.fold/broken). Nothing when there are none."
+  [fields props put]
+  (let [declared (set (map :name fields))
+        xs (sort-by key (remove #(declared (key %)) props))]
+    (when (seq xs)
+      [:div.fields-stray
+       [:p.fields-stray-head (t :ui/fields-stray)]
+       (for [[n v] xs]
+         ^{:key n}
+         [:div.stray-row
+          [:span.field-name n]
+          [:span.stray-value (if (string? v) v (js/JSON.stringify (clj->js v)))]
+          [:button.icon-btn.stray-x {:title (t :ui/delete) :aria-label (t :ui/delete) :on-click #(put n nil)}
+           [icons/icon :close]]])
+       [:p.muted.fields-stray-hint (t :ui/fields-stray-hint)]])))

@@ -23,9 +23,39 @@
    loaded at boot (they need the learner loop, which needs the chat)."
   (:require [clojure.string :as str]
             [promesa.core :as p]
+            [reagent.core :as r]
+            [loretile.i18n :refer [t] :as i18n]
             [loretile.llm :as llm]))
 
 (defonce ^:private registry (atom {}))
+
+;; the round of reads in flight, [{:name :args} …]: the chat's working line
+;; names them while they run (the Wisp way: what it is doing, not «thinking»)
+(defonce running (r/atom nil))
+
+(defn trace-text
+  "A call in words: the tool's label (`:ui/tool-<name>`, else its name) and
+   what it was asked about — a query, a node, the ends of a path."
+  [name args]
+  (let [a (or args {}) cut #(let [s (str %)] (if (> (count s) 48) (str (subs s 0 47) "…") s))
+        about (cond
+                (and (:from a) (:to a)) (str (:from a) " → " (:to a))
+                :else (some (fn [k] (let [v (get a k)]
+                                      (cond (and (string? v) (seq v)) v
+                                            (and (sequential? v) (seq v)) (str/join ", " (take 3 v)))))
+                            [:query :q :node :nodes :hub :view :title :type :id :topic]))]
+    (str (i18n/enum-label "tool" name) (when about (str " · " (cut about))))))
+
+(defn working
+  "The line under the chat while the assistant works: a pulsing mark and what
+   it is doing — the reads of this round, else `idle` (a :chat/… key)."
+  [idle]
+  (let [now @running]
+    [:div.msg.msg-work {:role "status"}
+     [:span.work-dot]
+     (if (seq now)
+       (t :chat/tool-running {"{tools}" (str/join "; " (map #(trace-text (:name %) (:args %)) now))})
+       (t idle))]))
 
 (def max-hops
   ;; look-don't-touch: at most two rounds of reads before the model must answer
@@ -113,14 +143,26 @@
    tutor answer becomes {:text …}); `on-call` sees each run; `on-limit` fires
    when the model still wanted to look after the last round. Every round is a
    model call, so the token budget covers it. Promise of the final map."
-  [{:keys [system user ctx parse on-call on-limit max-tokens]}]
+  [{:keys [system user ctx parse on-call on-limit max-tokens reparse?]}]
+  (p/finally
   (p/loop [user user hop 0]
-    (p/let [reply (p/then (llm/chat! system user (when max-tokens {:max-tokens max-tokens})) parse)]
+    (p/let [ask #(p/then (llm/chat! system % (when max-tokens {:max-tokens max-tokens})) parse)
+            ;; `reparse?`: a reply that is not valid JSON is asked once more, its error named
+            reply (cond-> (ask user)
+                    reparse? (p/catch (fn [e]
+                                        (if (instance? js/SyntaxError e)
+                                          ;; i18n-ignore
+                                          (ask (str user "\n\nТвой прошлый ответ не читается как JSON (" (ex-message e) "). Ответь заново ОДНИМ объектом JSON, коротко."))
+                                          (p/rejected e)))))]
       (if (and (seq (:tools reply)) (< hop max-hops))
         ;; a read may answer later (search reads the graph store's Worker)
-        (p/let [results (p/all (map (fn [c] (p/let [r (:result c)] (assoc c :result r)))
-                                    (mapv #(run-call ctx %) (take max-calls (:tools reply)))))]
+        (p/let [calls (vec (take max-calls (:tools reply)))
+                _ (reset! running calls)
+                results (p/all (map (fn [c] (p/let [r (:result c)] (assoc c :result r)))
+                                    (mapv #(run-call ctx %) calls)))]
+          (reset! running nil)
           (doseq [r results] (when on-call (on-call r)))
           (p/recur (str user "\n\n" (results-block results)) (inc hop)))
         (do (when (and (seq (:tools reply)) on-limit) (on-limit))
-            reply)))))
+            reply))))
+  #(reset! running nil)))

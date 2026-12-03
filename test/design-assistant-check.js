@@ -51,7 +51,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   await page.goto(app.base, { waitUntil: 'networkidle0' });
   await page.evaluate((del, ont) => {
     localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
-    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
     localStorage.setItem('loretile-graphs', `[{:id "${del}" :title "Поставка" :ontology "${ont}"} {:id "${ont}" :title "ONT" :ontology "ontology"}]`);
     localStorage.setItem('loretile-graph', `"${del}"`);
   }, DEL, ONT);

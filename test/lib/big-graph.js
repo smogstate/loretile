@@ -32,7 +32,7 @@ async function seedBigGraph(page, base, events, gid = 'urn:test:big') {
   await page.evaluate(() => new Promise((ok) => { const q = indexedDB.deleteDatabase('loretile'); q.onsuccess = q.onerror = q.onblocked = ok; }));
   await page.evaluate((gid) => {
     localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
-    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
     localStorage.setItem('loretile-graphs', `[{:id "${gid}" :title "Большой граф"}]`);
     localStorage.setItem('loretile-graph', `"${gid}"`);
   }, gid);

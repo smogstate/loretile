@@ -137,7 +137,16 @@
   (step! (merge {:step "select" :type type} opts)))
 (defn find! "The search's hits for `query`; `opts` {:limit :mode}." [query & [opts]] (step! (merge {:step "find" :query query} opts)))
 (defn galaxy! "Topic `hub`'s galaxy with its border (unless {:border false})." [hub & [opts]] (step! (merge {:step "galaxy" :hub hub :border true} opts)))
-(defn hide! "The scene without topics `ids` (or `opts` {:type t})." [ids & [opts]] (step! (merge {:step "hide"} (when (seq ids) {:ids (vec ids)}) opts)))
+(defn hide!
+  "The scene without topics `ids` (or `opts` {:type t}). From Home, a new draft
+   of «everything but them»: the whole graph (`all`) when it is held whole —
+   topics added later join the view — else the window the map holds (a big
+   graph cannot be one scene), fixed."
+  [ids & [opts]]
+  (let [h (merge {:step "hide"} (when (seq ids) {:ids (vec ids)}) opts)]
+    (if (recipe)
+      (step! h)
+      (go! [(if (store/windowed?) {:step "show" :ids (vec (keys (:concepts (store/kg))))} {:step "all"}) h] nil))))
 (defn add!
   "Topics `ids` added to what is shown (with their links to it): a `show` of
    the scene's topics and those."

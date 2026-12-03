@@ -39,7 +39,7 @@ const ENUMS = /\b(worked-example|single-choice|multi-choice|explain-back|apprent
       localStorage.setItem('loretile-locale', l);
       localStorage.setItem('loretile-tour-done', '1');
       localStorage.setItem('loretile-chat-tour-done', '1');
-      localStorage.setItem('loretile-learn-tour-done', '1');
+      localStorage.setItem('loretile-learn-tour-done', '1'); localStorage.setItem('loretile-views-tour-done', '1');
     }, loc);
     await page.reload({ waitUntil: 'networkidle0' });
     await sleep(300);
