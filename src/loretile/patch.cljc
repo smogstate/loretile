@@ -417,3 +417,140 @@
     (cond-> {:ok (and (every? :ok items) (empty? loose)) :items items}
       (seq gap-list) (assoc :gaps gap-list)
       (seq loose) (assoc :problems loose))))
+
+;; --- the patch as JSON Schema: what a client checks locally ----------------------------
+
+(def ^:private draft "https://json-schema.org/draft/2020-12/schema")
+
+(def schema-coverage
+  "What the patch-document schema checks, and what only POST /api/validate
+   does — the schema's description and the docs say the same."
+  (str "A patch's nodes and edges as POST /api/patch takes them. Checked here, item by item: a node carries only its own fields "
+       "(id, type, title, definition, status, tags, evidence, source-id, color, icon, learnable, properties); its type is one of the "
+       "ontology's; its properties fit that type's fields (kinds, limits, patterns, enums; no undeclared name) as a merge meets them — "
+       "nothing is required, null removes a property; a node with no id names a type with an identity and holds that field. An edge "
+       "carries only its own fields; its relation is one of the ontology's; its properties fit the relation's fields (as a node's); an end "
+       "named {type, key} names a type with an identity, and the relation's domain (from) and range (to) hold for it — an interface "
+       "expanded to every type implementing it. Only POST /api/validate checks: an end given as a node id (its type is the stored or sent "
+       "node's — the schema cannot see it), whether a node or an end exists, whether a node is new (then its title and its type's required "
+       "fields — see `types`), identities taken, link counts (x-rules), cycles of an acyclic relation, proposals rejected before."))
+
+(defn- sorted-deep
+  "`x` with every map sorted by key, all the way down: one ontology, one text."
+  [x]
+  (cond (map? x) (into (sorted-map) (for [[k v] x] [k (sorted-deep v)]))
+        (sequential? x) (mapv sorted-deep x)
+        :else x))
+
+(defn- fnv32
+  "FNV-1a over the UTF-16 code units of `s` from `basis` — the same 32 bits
+   on the JVM and in JS."
+  [s basis]
+  (let [imul (fn [a b] #?(:clj (unchecked-int (unchecked-multiply (long a) (long b))) :cljs (js/Math.imul a b)))
+        hex (fn [h] #?(:clj (format "%08x" (bit-and (long h) 0xffffffff)) :cljs (.padStart (.toString (unsigned-bit-shift-right h 0) 16) 8 "0")))]
+    (loop [i 0 h basis]
+      (if (< i (count s))
+        (recur (inc i) (imul (bit-xor h #?(:clj (int (.charAt ^String s i)) :cljs (.charCodeAt s i))) 16777619))
+        (hex h)))))
+
+(defn- version-of
+  "The schema's version: 64 bits of hash over its text — it changes exactly
+   when the schema does (the ontology, or how it is written out)."
+  [doc]
+  (let [s (pr-str doc)] (str (fnv32 s 2166136261) (fnv32 s 84696351))))
+
+(defn- with-null [s] (if (some #{{"type" "null"}} (get s "anyOf")) s {"anyOf" [s {"type" "null"}]}))
+
+(defn- as-merged
+  "A type's (or relation's) properties schema as a patch's item meets it: a
+   merge adds to what is stored, so nothing is required here; null removes a
+   property, so every field — and an undeclared name — may be null."
+  [s]
+  (if-let [ps (get s "properties")]
+    {"type" "object" "properties" (into {} (for [[n f] ps] [n (with-null f)])) "additionalProperties" {"type" "null"}}
+    {"type" "object"}))
+
+(defn- concrete
+  "The types (names, sorted) a relation end `ends` accepts — each named, or
+   implementing a named interface at any depth (`profile/fits?` spelled out);
+   nil for any."
+  [p ends]
+  (when (seq ends)
+    (vec (sort (for [t (profile/node-types p) :when (some ends (profile/kinds-of p (:id t)))] (name (:id t)))))))
+
+(defn json-schema
+  "Profile `p` as ONE JSON Schema document (draft 2020-12) — POST
+   /api/schema, MCP's get-schema: a patch document {nodes, edges}
+   (`$defs/node`, `$defs/edge`; what it checks: `schema-coverage`), each
+   type's properties as a new node meets them (`types`, required included)
+   and each relation's (`relations`, link rules as x-rules); versioned by its
+   own text (`x-version`, `$id` urn:loretile:schema:<version>). Sorted all
+   the way down."
+  [p]
+  (let [custom? (not (profile/learning? p))
+        types (sort-by (comp name :id) (profile/node-types p))
+        rels (sort-by (comp name :id) (profile/relations p))
+        keyed (vec (sort (for [t types :when (string? (:identity t))] (name (:id t)))))
+        id-schema {"type" "string" "pattern" "\\S"}
+        type-branch
+        (fn [t]
+          (let [f (:identity t)
+                props (as-merged (typing/json-schema p (:id t)))]
+            {"if" {"properties" {"type" {"const" (name (:id t))}} "required" ["type"]}
+             "then" (merge {"properties" {"properties" props}}
+                           ;; with no id, its key names it: the type's identity, in its properties
+                           (if (string? f)
+                             {"anyOf" [{"required" ["id"]} {"properties" {"properties" {"required" [f] "properties" {f {"not" {"type" "null"}}}}}}]}
+                             {"required" ["id"]}))}))
+        rel-branch
+        (fn [r]
+          (let [ends? (and custom? (not= :grounded-in (:id r)))
+                dom (when ends? (concrete p (:from r)))
+                rng (when ends? (concrete p (:to r)))
+                ;; a keyed end's type; plain ids pass (`properties` reads objects only)
+                end (fn [ts] {"properties" {"type" (if (seq ts) {"enum" ts} false)}})
+                rs (when (typing/relation-checked? p (:id r)) (as-merged (typing/relation-json-schema p (:id r))))
+                then (cond-> {}
+                       dom (assoc-in ["properties" "from"] (end dom))
+                       rng (assoc-in ["properties" "to"] (end rng))
+                       rs (assoc-in ["properties" "properties"] rs))]
+            (when (seq then)
+              {"if" {"properties" {"relation" {"const" (name (:id r))}} "required" ["relation"]} "then" then})))
+        rel-branches (vec (keep rel-branch rels))
+        own (fn [fields] (for [k (keys fields)] [(name k) {}]))
+        node (cond-> {"type" "object"
+                      "description" "A node as a patch sends it: its id — or, with none, its type's identity in its properties."
+                      "properties" (into {"id" id-schema "properties" {"type" "object"}
+                                          "status" {"enum" ["accepted" "deprecated" "proposed"]}}
+                                         (concat (remove #(#{"status"} (first %)) (own node-fields))
+                                                 [["type" (if custom? {"enum" (mapv (comp name :id) types)} {"type" "string"})]]))
+                      "additionalProperties" false
+                      "anyOf" (cond-> [{"required" ["id"]}]
+                                (seq keyed) (conj {"required" ["type" "properties"] "properties" {"type" {"enum" keyed}}}))}
+               (seq types) (assoc "allOf" (mapv type-branch types)))
+        edge (cond-> {"type" "object"
+                      "description" (str "An edge as a patch sends it. An end is a node id or {type, key}; the relation's domain and range "
+                                         "are checked here for an end named {type, key} only — an end given as an id is checked by POST /api/validate.")
+                      "properties" (into {"from" {"$ref" "#/$defs/end"} "to" {"$ref" "#/$defs/end"}
+                                          "relation" {"enum" (mapv (comp name :id) rels)} "properties" {"type" "object"}}
+                                         (own edge-fields))
+                      "required" ["from" "relation" "to"]
+                      "additionalProperties" false}
+               (seq rel-branches) (assoc "allOf" rel-branches))
+        doc {"$schema" draft
+             "title" (str (or (:title p) "Ontology") ": a patch")
+             "description" schema-coverage
+             "type" "object"
+             "properties" {"nodes" {"type" "array" "items" {"$ref" "#/$defs/node"}}
+                           "edges" {"type" "array" "items" {"$ref" "#/$defs/edge"}}}
+             "$defs" (cond-> {"node" node "edge" edge
+                              "end" (if (seq keyed) {"anyOf" [id-schema {"$ref" "#/$defs/keyed-end"}]} id-schema)}
+                       (seq keyed) (assoc "keyed-end" {"type" "object" "description" "A node named by its type's identity"
+                                                       "properties" {"type" {"enum" keyed} "key" {"not" {"type" "null"}}}
+                                                       "required" ["key" "type"] "additionalProperties" false}))
+             ;; a new node's properties (required included), and an edge's with its link rules
+             "types" (into {} (for [t types] [(name (:id t)) (typing/json-schema p (:id t))]))
+             "relations" (into {} (for [r rels :when (not= :grounded-in (:id r))] [(name (:id r)) (typing/relation-json-schema p (:id r))]))}
+        doc (sorted-deep doc)
+        v (version-of doc)]
+    (sorted-deep (assoc doc "$id" (str "urn:loretile:schema:" v) "x-version" v))))

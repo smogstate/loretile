@@ -233,6 +233,9 @@
   (cond
     ;; the endpoint's own answer (POST /api/validate): a read of the rows, never the whole graph
     (= "validate-json" (:name t)) (let [[status body] (patch/validate args)] [(json/write-str body) (not= 200 status)])
+    ;; the endpoint's own answer (POST /api/schema): off the projection's heads
+    (= "get-schema" (:name t)) (let [[status body] (patch/schema (select-keys args [:graph :version]))]
+                                 [(json/write-str body) (not= 200 status)])
     (not (and (schema/graph-id? graph) (graphs/exists? graph)))
     [(str "No graph " graph " on this server (list-graphs).") true]
     ;; a big graph: each tool reads the part it needs from SQL

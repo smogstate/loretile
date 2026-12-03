@@ -43,7 +43,8 @@
             [loretile.graph-store :as gs]
             [loretile.patch :as lp]
             [loretile.schema :as schema]
-            [loretile.server.graphs :as graphs])
+            [loretile.server.graphs :as graphs]
+            [loretile.typing :as typing])
   (:import (java.math BigInteger)
            (java.security MessageDigest)))
 
@@ -163,6 +164,47 @@
                   :else [200 (lp/validate p (fold/map-reader s))]))
       :else (or (graphs/with-reader gid #(vector 200 (lp/validate p %)))
                 [404 {:error (str "no graph " gid)}]))))
+
+(defn schema
+  "POST /api/schema and MCP's get-schema: {graph | ontology, type?,
+   version?} → [status body]: the ontology as one JSON Schema document
+   (`loretile.patch/json-schema`: a patch's nodes and edges, every type's and
+   relation's properties, `x-version`) — of data graph `graph`'s copy (an
+   ontology graph named so: its vocabulary as written) or of ontology graph
+   `ontology` as a data graph would take it; with `type`, that type's
+   properties alone (and the version); `version` the client's: when it is
+   current, {:unchanged true :version} — a cheap check: a data graph's copy
+   read off the projection's heads, no graph built (an ontology graph, small,
+   is). 400 (a bad request, a data graph
+   named as an ontology, an ontology not whole), 404, 410."
+  [p]
+  (let [p (if (map? p) p {})
+        {gid :graph oid :ontology type :type version :version} p
+        id (or gid oid)
+        h (when (and (schema/graph-id? id) (not (graphs/deleted? id))) (graphs/heads id))
+        ;; an ontology graph's types are its rows, not its heads: it is built (it is small)
+        okg (when (:ontology-graph? h) (:kg (graphs/kg-of id)))
+        prof (cond (nil? h) nil
+                   oid (some-> okg (fold/ontology-copy-op oid nil) second :ontology-copy)
+                   okg (fold/defined okg)
+                   :else (fold/defined h))]
+    (cond
+      (and gid oid) [400 {:error "name the graph or the ontology, not both"}]
+      (not (schema/graph-id? id)) [400 {:error "\"graph\" (a data graph) or \"ontology\" (an ontology graph) names it by its URN"}]
+      (not (or (nil? type) (lp/id? type))) [400 {:error "\"type\" names a node type of the ontology"}]
+      (not (or (nil? version) (string? version))) [400 {:error "\"version\" is the x-version of the schema you hold"}]
+      (graphs/deleted? id) [410 {:error (str "graph " id " was deleted")}]
+      (nil? h) [404 {:error (str "no graph " id)}]
+      (and oid (not (:ontology-graph? h))) [400 {:error (str oid " is a data graph: name it as \"graph\", or name its ontology graph")}]
+      (nil? prof) [400 {:error (str oid " is not a whole ontology yet: it needs at least one type, and no problems")}]
+      :else (let [doc (lp/json-schema prof)
+                  v (get doc "x-version")]
+              (cond
+                (= version v) [200 {:unchanged true :version v}]
+                type (if-let [s (typing/json-schema prof (keyword type))]
+                       [200 (assoc s "x-version" v)]
+                       [404 {:error (str "no type " type " in the graph's ontology")}])
+                :else [200 doc])))))
 
 ;; --- the feed: what changed, in the patch's own shape ---------------------------------
 

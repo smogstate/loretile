@@ -435,13 +435,13 @@
         (when (pos? n)
           {:kg (head-kg gid n) :last-id (:last-id (proj/head @db gid)) :events n})))))
 
-(defn profile-of
-  "Graph `gid`'s ontology (its graph-level state's profile, the learning one
-   unless it set another) — read off the projection's heads, no graph built;
-   nil when the server holds no such graph."
+(defn heads
+  "Graph `gid`'s graph-level state — the fold's heads off the projection: its
+   profile or its vocabulary, whether it is an ontology graph — no graph
+   built (Big-Graphs slice 2); nil when the server holds no such graph."
   [gid]
   (read-graph gid (fn [db g] (when (pos? (event-count g))
-                               (fold/defined (merge fold/empty-kg (proj/heads-of db gid)))))))
+                               (merge fold/empty-kg (proj/heads-of db gid))))))
 
 (defn delta-since
   "What changed in graph `gid` after event `n` (`proj/delta-since`); with

@@ -334,13 +334,72 @@ next poll.
   to that graph wait meanwhile, and the client's timeout must allow for it —
   or send several patches, each with its own `id`.
 
-**Check before sending.** `POST /api/schema` with `{"graph": "urn:…", "type": "Candidate"}`
-returns the JSON Schema (draft 2020-12) that type's `properties` must meet —
-required fields, value types, patterns, limits, closed — and without `type`,
-`{"types": {…}, "relations": {…}}` for every type and relation of the graph's
-ontology — a relation's schema is for an edge's `properties`, with its link
-rules under `x-rules`. Validate a record
-with any JSON Schema library before it goes out, instead of meeting a 422.
+**Check before sending — locally.** `POST /api/schema` (the same token as
+`/api/patch`) answers the graph's ontology as ONE JSON Schema document
+(draft 2020-12) that any standard validator compiles:
+
+    {"graph": "urn:acme:delivery"}                        a data graph: the ontology copy it holds
+    {"ontology": "urn:acme:releases"}                     an ontology graph: as a data graph would take it
+    {"graph": "urn:acme:delivery", "type": "Candidate"}   one type's properties only
+
+The document validates a whole PATCH — `{"nodes": [...], "edges": [...]}`,
+as `/api/patch` takes them (its other fields are not looked at):
+
+    {"$schema": "https://json-schema.org/draft/2020-12/schema",
+     "$id": "urn:loretile:schema:67174321adfc0923", "x-version": "67174321adfc0923",
+     "type": "object",
+     "properties": {"nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}},
+                    "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}}},
+     "$defs": {"node": …, "edge": …, "end": …, "keyed-end": …},
+     "types": {"Candidate": {…}, …},          a new node's properties: required fields included
+     "relations": {"ships-in": {…}, …}}       an edge's properties, link rules under x-rules
+
+`$defs/node` and `$defs/edge` can be used alone (one node, one edge:
+`<$id>#/$defs/edge`). What the schema checks, and what only
+`POST /api/validate` does (the schema's `description` says the same):
+
+| the schema checks | only `/api/validate` checks |
+|---|---|
+| a node carries only its own fields (`id`, `type`, `title`, `definition`, `status`, `tags`, `evidence`, `source-id`, `color`, `icon`, `learnable`, `properties`) | whether a node is new — then its `title` and its type's required fields (`types` has them: validate a new node's `properties` against `types.<T>` yourself) |
+| its `type` is one of the ontology's | whether a node or an edge end exists |
+| its `properties` fit that type's fields — kinds, limits, patterns, enums, no undeclared name — as a MERGE meets them: nothing required, `null` removes a property | identities taken (two nodes with one key) |
+| a node with no `id` names a type with an identity and holds that field | an end given as a node id: its type is the stored or sent node's — the schema cannot see it, so domain and range are not checked for it |
+| an edge's `relation` is one of the ontology's; its `properties` fit the relation's fields | link counts (`x-rules`: max refused, min a gap) |
+| an end named `{"type", "key"}` names a type with an identity, and the relation's DOMAIN (`from`) and RANGE (`to`) hold for it — an interface stands for every type implementing it | cycles of an acyclic relation; proposals rejected before |
+
+So whatever the schema refuses, the server refuses too; what it lets by may
+still meet a rule only the graph can judge. Name edge ends `{"type", "key"}`
+to have domain and range checked locally.
+
+**Versioned — fetch it once, re-check cheaply.** `x-version` (also in `$id`)
+is a hash of the schema: it changes exactly when the ontology does — a type,
+a field, a relation edited (a data graph: when it takes the new copy,
+`set.ontology: "latest"`) — and never for a data write. The answer carries
+it as its `ETag`. Keep the file; before a batch send the version you hold:
+`{"graph": …, "version": "67174321adfc0923"}` → `{"unchanged": true,
+"version": …}` while it is current (else the new document), or send
+`If-None-Match: "67174321adfc0923"` → `304` with no body. MCP agents read
+the same JSON with the read tool `get-schema` (`version` likewise).
+
+    // JavaScript, ajv 8 (npm i ajv)
+    const Ajv2020 = require('ajv/dist/2020');
+    const schema = await (await fetch(base + 'api/schema', { method: 'POST', headers: { 'content-type': 'application/json' },
+                                                             body: JSON.stringify({ graph: 'urn:acme:delivery' }) })).json();
+    const ajv = new Ajv2020({ strict: false, allErrors: true });   // strict: false — x-version, x-rules … are annotations
+    const valid = ajv.compile(schema);
+    if (!valid(patch)) console.log(ajv.errorsText(valid.errors));  // e.g. data/edges/0/from/type must be equal to one of the allowed values
+
+    # Python, jsonschema ≥ 4.18 (pip install jsonschema)
+    import json, urllib.request
+    from jsonschema import Draft202012Validator
+    req = urllib.request.Request(base + "api/schema", data=json.dumps({"graph": "urn:acme:delivery"}).encode(),
+                                 headers={"content-type": "application/json"})
+    v = Draft202012Validator(json.load(urllib.request.urlopen(req)))
+    for e in v.iter_errors(patch): print(e.json_path, e.message)   # $.edges[0].from.type 'Release' is not one of ['Candidate']
+
+`400` for a bad request (both `graph` and `ontology`, a data graph named as
+an `ontology`, an ontology not whole yet), `404` for an unknown graph or
+type, `410` for a deleted graph.
 
 **Or let the server check it.** `POST /api/validate` (the same token as
 `/api/patch`) runs the very check a write meets — the patch's translation and
@@ -458,7 +517,8 @@ Agents (Claude Code, any MCP client) reach the server's graphs at
   `search-nodes` (words, and meaning when an embedding model is set up),
   `open-node`, `list-nodes`, `list-edges`, `check-cqs`, `validate-json`
   (JSON checked before a write, on a graph or an `ontology` — the answer of
-  `POST /api/validate`); to traverse,
+  `POST /api/validate`), `get-schema` (the ontology as JSON Schema to check
+  locally — the answer of `POST /api/schema`); to traverse,
   `expand-node`, `find-paths` (how two nodes are connected), `select-nodes`
   (a type's nodes by their properties); the team's pinned views:
   `list-views`, `open-view` (below).

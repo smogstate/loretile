@@ -44,7 +44,11 @@
                                 (loretile.server.patch); Bearer [:api :token] once set; open before
      POST /api/changes          → {graph, since, limit?} → what changed after event `since`, as a patch would send it, and the head
                                 to read on from (a page: at most 10 000 changes, :more while there are more)
-     POST /api/schema           → {graph, type?} → the JSON Schema of a type's properties (or every type's)
+     POST /api/schema           → {graph | ontology, type?, version?} → the ontology as one JSON Schema (draft 2020-12):
+                                a patch document {nodes, edges} (each node by its type, each edge by its relation,
+                                the domain/range of ends named {type, key}), every type's and relation's properties;
+                                versioned (x-version, ETag): {unchanged, version} when `version` is current,
+                                If-None-Match → 304
      POST /api/validate         → {graph | ontology} + {nodes, edges} | {type, object} | {type, objects} → every problem
                                 the write would meet, per item ({ok, items, gaps?}); nothing stored (loretile.patch/validate)
 
@@ -64,8 +68,7 @@
             [loretile.server.scenes :as scenes]
             [loretile.server.token :as token]
             [loretile.schema :as schema]
-            [loretile.fold :as fold]
-            [loretile.typing :as typing])
+            [loretile.fold :as fold])
   (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
            (java.io ByteArrayOutputStream File FilterInputStream InputStream InputStreamReader PushbackReader)
            (java.net InetSocketAddress URI URLDecoder)
@@ -424,10 +427,10 @@
    (the graph too: no id in a URL, so a queue message is a whole request),
    JSON back; the server's [:api :token] as a Bearer once one is set — open
    to anyone before (`open-to-all?`).
-   `f`: the parsed body → [status body]."
+   `f`: the parsed body → [status body] (body nil: none, a 304)."
   [^HttpExchange ex f]
   (let [actor (client ex :api "api")
-        out (fn [status body] (send-json! ex status (json/write-str body)))]
+        out (fn [status body] (if (nil? body) (send! ex status nil (byte-array 0)) (send-json! ex status (json/write-str body))))]
     (cond
       (or (not (open? :api)) (not (graphs/configured?))) (send-text! ex 404 "Not found")
       (nil? actor)
@@ -450,26 +453,25 @@
                             r))))
 
 (defn- schema-api!
-  "POST /api/schema — {graph, type?} → the JSON Schema (draft 2020-12) a node's
-   `properties` must meet: one type's, or {\"types\": {name schema}} for every
-   type of the graph's ontology and {\"relations\": {name schema}} for its edges
-   — what another system checks a record against
-   before it sends it (loretile.typing/json-schema)."
-  [ex]
-  (client-api! ex (fn [_actor {gid :graph type :type}]
-                    ;; the ontology off the projection's heads: no graph built (Big-Graphs slice 2)
-                    (let [p (when (and (schema/graph-id? gid) (not (graphs/deleted? gid))) (graphs/profile-of gid))]
-                      (cond
-                        (not (schema/graph-id? gid)) [400 {:error "\"graph\" names the graph by its URN"}]
-                        (graphs/deleted? gid) [410 {:error (str "graph " gid " was deleted")}]
-                        (nil? p) [404 {:error (str "no graph " gid)}]
-                        (string? type) (if-let [s (typing/json-schema p (keyword type))]
-                                         [200 s]
-                                         [404 {:error (str "no type " type " in the graph's ontology")}])
-                        :else [200 {:types (into (sorted-map) (for [t (:node-types p)] [(name (:id t)) (typing/json-schema p (:id t))]))
-                                    ;; an edge's properties, and how many edges a node has (x-rules)
-                                    :relations (into (sorted-map) (for [r (:relations p) :when (not= :grounded-in (:id r))]
-                                                                    [(name (:id r)) (typing/relation-json-schema p (:id r))]))}])))))
+  "POST /api/schema — {graph | ontology, type?, version?} → the ontology as
+   ONE JSON Schema document (draft 2020-12; loretile.server.patch/schema):
+   a patch document {nodes, edges} — each node by its type, each edge by its
+   relation, the domain and range of ends named {type, key} — every type's
+   properties as a new node meets them (`types`) and every relation's
+   (`relations`, link rules as x-rules); `type`: that type's alone. Versioned:
+   `x-version` (in `$id` urn:loretile:schema:<version>) changes exactly when
+   the schema does; the answer's ETag is it. A client holding it sends
+   `version` → {unchanged: true, version}, or If-None-Match → 304."
+  [^HttpExchange ex]
+  (client-api! ex (fn [_actor p]
+                    (let [[status body :as r] (patch/schema p)
+                          etag (str "\"" (or (get body "x-version") (:version body)) "\"")
+                          h (.getResponseHeaders ex)]
+                      (if-not (= 200 status)
+                        r
+                        (do (.set h "ETag" etag)
+                            (.set h "Cache-Control" "no-cache")
+                            (if (= etag (.getFirst (.getRequestHeaders ex) "If-None-Match")) [304 nil] r)))))))
 
 (defn- validate-api!
   "POST /api/validate — {graph | ontology} and {nodes, edges}, {type, object}

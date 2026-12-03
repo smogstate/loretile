@@ -12,6 +12,7 @@
             [loretile.fold :as f]
             [loretile.graph-tools :as gt]
             [loretile.ops :as ops]
+            [loretile.patch :as lp]
             [loretile.profile :as profile]
             [loretile.rdf :as rdf]
             [loretile.schema :as schema]
@@ -1961,3 +1962,23 @@ its processes and roles.'''@en .
             ring {:concepts (zipmap (map id (range n)) (repeat {})) :edges (map (fn [i] {:from (id i) :type :requires :to (id (mod (inc i) n))}) (range n))}]
         (is (= [n (id 0) (id 1) (id (dec n))] (let [c (first (:cycles (gt/kg-cycles ring nil n)))] [(count c) (first c) (second c) (last c)])))
         (is (= 0 (:count (gt/kg-cycles (update ring :edges butlast) nil n))))))))
+
+(deftest the-patch-schema-spells-out-domain-and-range
+  (let [p {:id "urn:x:o" :title "Releases"
+           :interfaces [{:id :Shippable :label "Shippable"}]
+           :node-types [{:id :Candidate :label "Candidate" :identity "digest" :implements #{:Shippable}
+                         :fields {"digest" {:value "text" :required true}}}
+                        {:id :Release :label "Release" :identity "name" :fields {"name" {:value "text" :required true}}}
+                        {:id :Team :label "Team"}]
+           :relations [{:id :ships-in :label "ships in" :from #{:Shippable} :to #{:Release}}]}
+        d (lp/json-schema p)
+        then (some #(when (= "ships-in" (get-in % ["if" "properties" "relation" "const"])) (% "then")) (get-in d ["$defs" "edge" "allOf"]))]
+    (is (= ["Candidate"] (get-in then ["properties" "from" "properties" "type" "enum"])) "an interface's end: the types implementing it")
+    (is (= ["Release"] (get-in then ["properties" "to" "properties" "type" "enum"])))
+    (is (= ["Candidate" "Release"] (get-in d ["$defs" "keyed-end" "properties" "type" "enum"])) "a keyed end: a type with an identity")
+    (is (= (str "urn:loretile:schema:" (d "x-version")) (d "$id")))
+    (is (= d (lp/json-schema p)) "one ontology, one document")
+    (is (not= (d "x-version") (get (lp/json-schema (assoc-in p [:node-types 2 :identity] "x")) "x-version")) "the ontology changed: a new version")
+    (testing "the version's hash is FNV-1a over UTF-16 code units — the same on the JVM and in JS"
+      (is (= "bf9cf968" (#'lp/fnv32 "foobar" 2166136261)))
+      (is (= "e0368010" (#'lp/fnv32 "Сборка é" 2166136261))))))

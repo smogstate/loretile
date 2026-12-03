@@ -337,7 +337,7 @@
   (let [listed (mcp/read-tools)
         via-mcp (fn [tool args] (get-in (mcp/handle {:id 1 :method "tools/call" :params {:name tool :arguments (assoc args :graph gen)}})
                                         [:result :content 0 :text]))]
-    (is (= #{"describe-ontology" "list-nodes" "search-nodes" "open-node" "list-edges" "check-model" "check-cqs" "find-cycles" "validate-json"}
+    (is (= #{"describe-ontology" "list-nodes" "search-nodes" "open-node" "list-edges" "check-model" "check-cqs" "find-cycles" "validate-json" "get-schema"}
            (set (map :name listed))) "graph-tools' reads, no source tools, no traversal, no writes")
     (is (not-any? #(get-in % [:inputSchema :properties :graph]) listed) "the app names its open graph itself")
     (is (every? #(and (seq (:description %)) (= "object" (get-in % [:inputSchema :type]))) listed))

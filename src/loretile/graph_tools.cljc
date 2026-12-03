@@ -626,6 +626,18 @@
     ;; the server answers this tool itself (server/mcp.clj: the endpoint's JSON)
     #?(:cljs (js/JSON.stringify (clj->js answer) nil 1) :clj (pr-str answer))))
 
+(defn get-schema
+  "MCP's get-schema over a folded graph (the stdio server's file): its
+   ontology as one JSON Schema document (`patch/json-schema`; an ontology
+   graph's vocabulary as written), or {unchanged, version} when `version` is
+   its x-version — in JSON."
+  [kg {:keys [version]}]
+  (let [doc (patch/json-schema (fold/defined kg))
+        v (get doc "x-version")
+        answer (if (= version v) {:unchanged true :version v} doc)]
+    ;; the server answers this tool itself (server/mcp.clj: the endpoint's JSON)
+    #?(:cljs (js/JSON.stringify (clj->js answer)) :clj (pr-str answer))))
+
 ;; --- the tools as MCP offers them --------------------------------------------------
 
 (def tools
@@ -704,4 +716,14 @@
                                :type {:type "string" :description "with object or objects: the node type they are checked against"}
                                :object {:type "object" :description "one object: its keys are the fields of a node of `type`"}
                                :objects {:type "array" :items {:type "object"} :description "several objects of `type`"}}}
-    :run (fn [kg args _] (validate-json kg args))}])
+    :run (fn [kg args _] (validate-json kg args))}
+   {:name "get-schema"
+    :description (str "The graph's ontology as ONE JSON Schema document (draft 2020-12) to validate a patch locally before sending it: "
+                      "$defs/node and $defs/edge check each node by its type and each edge by its relation — and the relation's domain and "
+                      "range for ends named {type, key}; `types` holds each type's properties as a new node meets them (required included), "
+                      "`relations` each relation's with its link rules (x-rules). What only validate-json checks is in its description. "
+                      "Versioned: x-version (also in $id) changes exactly when the ontology does — send the one you hold as `version` "
+                      "and an unchanged schema answers {unchanged: true, version}.")
+    :inputSchema {:type "object"
+                  :properties {:version {:type "string" :description "the x-version of the schema you hold: unchanged, it is not sent again"}}}
+    :run (fn [kg args _] (get-schema kg args))}])
