@@ -7,7 +7,9 @@
 
    Confirm classes keep the covenant «nothing lands unreviewed»:
      :auto   — pure reads: run immediately, the result goes back to the model
-               in a bounded look-don't-touch loop
+               in a bounded look-don't-touch loop; the view tools too — they
+               change only what the map shows (a draft, undone by Back), never
+               the graph (wiki/Views.md § The assistant)
      :card   — writes: the ordinary proposal cards (the intake's own JSON)
      :action — moves or runs something, behind a one-tap card: the model
                proposes it in \"actions\", the user taps, only then it runs
@@ -49,7 +51,7 @@
   (when (seq @registry)
     (str
      ;; i18n-ignore
-     "\n\nИНСТРУМЕНТЫ (только чтение). Если, чтобы ответить или не дублировать, нужно посмотреть в базу — "
+     "\n\nИНСТРУМЕНТЫ (граф они не меняют). Если, чтобы ответить или не дублировать, нужно посмотреть в базу — "
      ;; i18n-ignore
      "верни ТОЛЬКО {\"tools\":[{\"name\":\"…\",\"args\":{…}}]} (не больше " max-calls " вызовов) и ничего больше: "
      ;; i18n-ignore

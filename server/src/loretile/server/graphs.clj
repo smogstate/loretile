@@ -164,7 +164,10 @@
   (doseq [gid (distinct (concat (proj/rebuilds-left @db) (proj/graphs-of-another-version @db)))]
     (rebuild-later! gid)))
 
-(defn- read-graph [gid f]
+(defn read-graph
+  "(f db g) under graph `gid`'s lock, its projection caught up: a read of
+   one state (loretile.server.scenes reads its steps so)."
+  [gid f]
   (let [st (event-store)]
     (locking (lock-of gid)
       (let [g (loaded st gid)]
@@ -454,15 +457,25 @@
              v)
            (catch Exception e (log "query embedding failed, words only:" (ex-message e)) nil))))
 
+(declare search-why)
+
 (defn search
   "Search graph `gid` (wiki/Graph-Store.md): the query's vector is made HERE,
    by the embedding provider — the store's search (`proj/search`) takes it
    and calls nothing. `mode`: hybrid (default), semantic, verbatim."
   [gid text limit & [mode]]
+  (:hits (search-why gid text limit mode false)))
+
+(defn search-why
+  "`search`, telling more: {:hits [[id class title short parent score why?]]
+   :meaning — was the query's meaning searched (a vector made), or words
+   only}. `why?`: each hit ends with why it matched (`proj/search`)."
+  [gid text limit mode why?]
   (let [mode (or mode "hybrid")
         model (embedder/model)
         v (when (and model (not= "verbatim" mode) (not (str/blank? text))) (query-vec model text))]
-    (read-graph gid (fn [db _] (proj/search db gid {:text text :vec v :model model :mode mode :limit limit})))))
+    {:hits (read-graph gid (fn [db _] (proj/search db gid {:text text :vec v :model model :mode mode :limit limit :why? why?})))
+     :meaning (some? v)}))
 
 ;; --- the API -----------------------------------------------------------------------
 

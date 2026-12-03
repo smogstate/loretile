@@ -881,7 +881,9 @@ select.node-type { margin-bottom: 8px; }
 .node.star .node-label { font-size: 15px; }
 @media (prefers-reduced-motion: reduce) { .ego { animation: none; } }
 /* the star map: the most connected topics, a tap re-centres the map */
-.hubs { position: absolute; top: 10px; left: 12px; z-index: 4; max-width: min(260px, calc(100% - 90px));
+.map-left { position: absolute; top: 10px; left: 12px; z-index: 4; display: flex; flex-direction: column; gap: 6px;
+  align-items: flex-start; max-width: min(320px, calc(100% - 90px)); }
+.hubs { max-width: 260px;
   background: var(--panel, rgba(255,255,255,.92)); border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.12); font-size: 13px; }
 .hubs summary { cursor: pointer; padding: 6px 10px; color: var(--muted); font-weight: 600; }
 .hubs ol { margin: 0; padding: 0 6px 6px; list-style: none; max-height: 50vh; overflow: auto; }
@@ -890,3 +892,80 @@ select.node-type { margin-bottom: 8px; }
 .hubs button:hover, .hubs button.on { background: var(--hover, rgba(0,0,0,.06)); }
 .hubs .hub-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hubs .hub-n { color: var(--muted); flex: none; }
+
+/* a big graph's three levels (ui/levels-crumb, wiki/Big-Graphs.md § Galaxies):
+   universe → galaxy → star system, the breadcrumb top-left above the hubs */
+.levels { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding: 4px 8px; border-radius: 10px;
+  background: var(--panel, rgba(255,255,255,.92)); box-shadow: 0 1px 4px rgba(0,0,0,.12); font-size: 13px; max-width: 100%; }
+.levels button, .levels .level-cur { border: 0; background: none; padding: 2px 4px; border-radius: 6px; font: inherit;
+  max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.levels button { cursor: pointer; color: var(--accent); }
+.levels button:hover { background: var(--hover, rgba(0,0,0,.06)); }
+.levels .level-cur { font-weight: 600; color: var(--fg); }
+.levels .level-sep { color: var(--muted); }
+.level { animation: hood-note-in .35s ease-out; }
+.gx-link { stroke: var(--muted); opacity: .45; vector-effect: non-scaling-stroke; }
+.gx-bridge-line { stroke: var(--accent); opacity: .3; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.gx-disc, .gx-star, .gx-bridge { cursor: pointer; outline: none; }
+.gx-disc circle { fill: var(--accent); fill-opacity: .14; stroke: var(--accent); stroke-opacity: .55; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.gx-disc:hover circle, .gx-disc:focus-visible circle { fill-opacity: .26; }
+.gx-disc.here circle { fill-opacity: .32; stroke-opacity: 1; stroke-width: 3.5; }
+.gx-star circle { fill: var(--accent); fill-opacity: .75; stroke: var(--card); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.gx-star:hover circle, .gx-star:focus-visible circle { fill-opacity: 1; }
+.gx-star.here circle { stroke: var(--fg); stroke-width: 3; }
+.gx-bridge line { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
+.gx-name, .gx-here, .gx-size, .gx-star text, .gx-bridge text { fill: var(--fg); dominant-baseline: middle;
+  paint-order: stroke; stroke: var(--map-bg, var(--bg)); stroke-width: .3em; }
+.gx-name, .gx-here, .gx-size, .gx-star text { text-anchor: middle; }   /* an arrow's words: its own anchor */
+.gx-size { fill: var(--muted); font-weight: 600; }
+.gx-here { fill: var(--accent); font-weight: 700; }
+.gx-bridge text { fill: var(--muted); font-weight: 700; font-size: 1.1em; }
+.gx-bridge:hover text, .gx-bridge:focus-visible text { fill: var(--accent); }
+@media (prefers-reduced-motion: reduce) { .level { animation: none; } }
+
+/* views (wiki/Views.md, ui/view-bar): the bar over the map — the scene in
+   words, back / forward, Save, Home, the saved views — the node menu */
+.view-bar-wrap { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; max-width: 100%; }
+.view-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px 6px; border-radius: 10px;
+  background: var(--panel, rgba(255,255,255,.92)); box-shadow: 0 1px 4px rgba(0,0,0,.12); font-size: 13px; max-width: 100%; }
+.vb-btn { border: 0; background: none; padding: 3px 7px; border-radius: 6px; font: inherit; cursor: pointer; color: var(--accent); white-space: nowrap; }
+.vb-btn:hover { background: var(--hover, rgba(0,0,0,.06)); }
+.vb-back, .vb-fwd { font-weight: 700; }
+.vb-words { color: var(--fg); padding: 0 4px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vb-note { padding: 4px 10px; border-radius: 8px; background: var(--panel, rgba(255,255,255,.92)); color: var(--muted); font-size: 12.5px;
+  box-shadow: 0 1px 4px rgba(0,0,0,.12); }
+.views-wrap { position: relative; }
+.views-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 7; min-width: 260px; max-width: min(360px, 80vw);
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.18); }
+.views-menu p { margin: 6px; font-size: 13px; }
+.views-menu ul { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow: auto; }
+.views-menu li { display: flex; align-items: center; gap: 2px; border-radius: 8px; }
+.views-menu li.on { background: var(--accent-soft); }
+.views-menu button { border: 0; background: none; cursor: pointer; font: inherit; color: var(--fg); border-radius: 6px; padding: 4px 6px; }
+.views-menu button:hover { background: var(--hover, rgba(0,0,0,.06)); }
+.views-menu .view-open { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: flex; align-items: center; gap: 4px; }
+.views-menu .view-pin, .views-menu .view-rename, .views-menu .view-del { color: var(--muted); display: inline-flex; }
+.views-menu .view-pin.on { color: var(--accent); }
+.views-menu svg { width: 15px; height: 15px; }
+.view-pinned { color: var(--accent); flex: none; }
+.view-save { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px; border-radius: 10px;
+  background: var(--card); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(0,0,0,.14); font-size: 13px; }
+.view-save input[name=title] { width: min(260px, 60vw); padding: 5px 8px; }
+.view-pinned-label { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); }
+.view-save .primary { padding: 5px 12px; }
+.node-menu-scrim { position: fixed; inset: 0; z-index: 30; }
+.node-menu { position: fixed; z-index: 31; min-width: 200px; max-width: 280px; display: flex; flex-direction: column;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.2); font-size: 13.5px; }
+.node-menu-t { font-weight: 600; padding: 4px 8px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.node-menu button { border: 0; background: none; text-align: left; padding: 6px 8px; border-radius: 7px; cursor: pointer; font: inherit; color: var(--fg); }
+.node-menu button:hover, .node-menu button:focus-visible { background: var(--accent-soft); }
+.node-menu .nm-rel { padding-left: 22px; color: var(--muted); }
+.cmd-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cmd-scope { margin-left: auto; display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.cmd-scope button { border: 0; background: none; padding: 2px 8px; font: inherit; font-size: 12px; cursor: pointer; color: var(--muted); }
+.cmd-scope button.on { background: var(--accent); color: var(--bg); }
+.cmd-in-view { flex-shrink: 0; font-size: 11.5px; color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: 0 5px; }
+.cmd-choice { flex-shrink: 0; display: inline-flex; gap: 4px; }
+.cmd-choice button { border: 1px solid var(--line); background: var(--card); border-radius: 6px; padding: 1px 6px; font: inherit; font-size: 12px; cursor: pointer; color: var(--fg); }
+.cmd-choice button:hover { background: var(--accent-soft); }

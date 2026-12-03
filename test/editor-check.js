@@ -173,10 +173,10 @@ const check = (ok, name) => {
   await sleep(200);
   await page.screenshot({ path: 'test/shot-map.png' });
 
-  // -- orbit chips on the selected node: link and delete
+  // -- orbit chips on the selected node: link, views (wiki/Views.md) and delete
   const sel = (await nodes())[0];
   await sel.click(); await sleep(250);
-  check((await page.$$('.orbit')).length === 2, 'selected node wears link + delete chips');
+  check((await page.$$('.orbit')).length === 3 && !!(await page.$('.orbit-views')), 'selected node wears link, views and delete chips');
   await page.screenshot({ path: 'test/shot-orbit.png' });
   await page.click('.orbit-link'); await sleep(150);
   await (await nodes())[1].click(); await sleep(200);

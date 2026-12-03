@@ -57,7 +57,7 @@
 
 ;; --- talking to the server ---------------------------------------------------
 
-(defn- graph-op
+(defn graph-op
   "POST api/graph/<op> with `body` — EDN naming the graph ({:graph urn …}):
    no id is ever in a URL. A promise of the answer's text; a 422 (the
    server's guard refused) rejects with the reason read, any other failure
@@ -258,6 +258,71 @@
                   (p/then #(swap! view-cache assoc k %))
                   (p/catch (fn [e] (swap! view-asked disj k) (js/console.warn "loretile: a view failed:" (ex-message e))))))
             nil))))
+
+;; --- galaxies (wiki/Big-Graphs.md § Galaxies): the whole picture of a big
+;; graph, asked only when the map goes up to a galaxy or the universe — the
+;; first ask on a big graph makes the server find them (seconds). Kept per
+;; head: an answer at an older head is dropped when a newer one comes.
+;; Answers stay JSON-shaped (string keys): topic ids are keys inside them.
+
+(defonce ^:private galaxy-answers (r/atom {}))   ; [what gid head arg] → answer | {::error msg ::at ms}
+(defonce ^:private galaxy-asked (atom #{}))
+
+(defn- galaxy-ask
+  "The answer kept under `k` = [what gid head arg]; asks `op` with `body`
+   once when there is none (an error is asked again after 5 s), `keep`
+   turning the parsed answer into {key value} to keep. nil while asked,
+   {:error msg} when it failed. `peek?`: never asks."
+  [k op body keep & [peek?]]
+  (let [[_ gid head] k
+        v (get @galaxy-answers k)]
+    (when (and (not peek?) (not (@galaxy-asked k))
+               (or (nil? v) (and (::error v) (> (- (js/Date.now) (::at v)) 5000))))
+      (swap! galaxy-asked conj k)
+      (-> (graph-op op body)
+          ;; an answer for a head the graph has left is not kept
+          (p/then (fn [text] (when (= head (store/seed-head gid))
+                               (let [kept (keep (js->clj (js/JSON.parse text)))]
+                                 (swap! galaxy-answers #(into (into {} (remove (fn [[[_ g h]]] (and (= g gid) (not= h head)))) %) kept))))))
+          (p/catch #(swap! galaxy-answers assoc k {::error (ex-message %) ::at (js/Date.now)}))
+          (p/finally #(swap! galaxy-asked disj k))))
+    (if (::error v) {:error (::error v)} v)))
+
+(defn galaxies
+  "Graph `gid`'s galaxies, and the one `topic` is in: {\"galaxies\" [{\"id\"
+   \"name\" \"size\" \"hubs\" \"kinds\"} …] \"bridges\" [[a b n] …] \"unlinked\"
+   \"other\" \"here\"} (no \"here\" while the topic's is asked) — nil while
+   asked, {:error msg} when it failed. The
+   galaxies are kept once per head, `here` per topic. `peek?`: only what is
+   here already, never asked (the breadcrumb names a galaxy it knows)."
+  [gid topic & [peek?]]
+  (let [head (store/seed-head gid)
+        uk [:universe gid head nil] hk [:here gid head topic]
+        u (galaxy-ask uk "galaxies" {:graph gid :topic topic}
+                      #(hash-map uk (dissoc % "here") hk (get % "here"))
+                      peek?)]
+    (cond
+      (or (nil? u) (:error u)) u
+      ;; the galaxies are here but not this topic's: ask for it
+      (not (contains? @galaxy-answers hk)) (let [h (galaxy-ask hk "galaxies" {:graph gid :topic topic} #(hash-map hk (get % "here")) peek?)]
+                                             (if (:error h) h u))
+      :else (assoc u "here" (let [h (get @galaxy-answers hk)] (when (string? h) h))))))
+
+(defn here!
+  "Topic `topic` is known to be in galaxy `galaxy` (a star opened from it):
+   `galaxies` answers so without asking."
+  [gid topic galaxy]
+  (swap! galaxy-answers assoc [:here gid (store/seed-head gid) topic] galaxy))
+
+(defn galaxy
+  "One galaxy up close — the one topic `hub` is in now (a galaxy's id is its
+   top hub's): {\"id\" \"name\" \"size\" \"hubs\" [[id title degree {galaxy n}] …50]
+   \"links\" [[a b n] …] \"bridges\" {galaxy n} \"border\" … \"members\" …} with
+   `limit` members (1 by default: the picture needs only the hubs; a view of
+   the galaxy with its border asks for them). nil while asked, {:error msg}."
+  [gid hub & [limit]]
+  (let [k [:galaxy gid (store/seed-head gid) [hub (or limit 1)]]]
+    (galaxy-ask k "galaxy" {:graph gid :hub hub :limit (or limit 1)} #(hash-map k %))))
 
 ;; --- changesets (wiki/Changesets.md): text that changes a graph, held by the server
 

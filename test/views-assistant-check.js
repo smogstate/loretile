@@ -1,0 +1,148 @@
+// The assistant controls what the map shows (wiki/Views.md § The assistant —
+// loretile.tool-defs view-*): a scripted conversation with the model FAKED in
+// the page. «покажи Альфа» → view-show → only Альфа on the map; «покажи
+// соседей» → view-expand; «как связаны Альфа и Эпсилон» → view-path → the
+// chains; «сохрани как Пути» → view-save → in the Views menu, its prompt the
+// requests that built it; an ambiguous name → the candidates, the map
+// unchanged; «найди всё про deployment» → view-find; «Ask again» on the view
+// re-sends its prompt to the assistant. The prompt says the scene is a draft.
+// Usage: node test/views-assistant-check.js (it starts the server: test/lib/app.js)
+const puppeteer = require('puppeteer-core');
+const { startApp } = require('./lib/app');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
+
+const ONT = 'urn:test:va:services', DATA = 'urn:test:va:fleet';
+const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', e: 'Эпсилон', f: 'Фи', x: 'Икс', p1: 'Платёжный шлюз', p2: 'Платёжный сервис', k: 'Выкатка' };
+
+(async () => {
+  const app = await startApp({ config: ':api {:token "t"}' });
+  const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
+    body: JSON.stringify(body) }).then((r) => r.json());
+  check((await patch({ graph: ONT, id: 'o1', create: { title: 'Сервисы', ontology: 'ontology' },
+    nodes: [{ id: 'Service', title: 'Service' }], edges: [{ from: 'Service', relation: 'calls', to: 'Service', label: 'вызывает' }] })).stored,
+  'an ontology: Service calls Service');
+  const svc = (id, definition) => ({ id, type: 'Service', title: T[id], ...(definition ? { definition } : {}) });
+  const calls = (from, to) => ({ from, relation: 'calls', to });
+  check((await patch({ graph: DATA, id: 'd1', create: { title: 'Парк', ontology: ONT },
+    nodes: ['a', 'b', 'c', 'd', 'e', 'f', 'x', 'p1', 'p2'].map((id) => svc(id)).concat([svc('k', 'The deployment pipeline: rolls releases out.')]),
+    edges: [calls('a', 'b'), calls('b', 'c'), calls('c', 'd'), calls('d', 'e'), calls('a', 'f'), calls('f', 'e'), calls('a', 'x'), calls('x', 'e'),
+            calls('p1', 'p2'), calls('k', 'e')] })).stored, 'a data graph of ten services');
+
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
+  try {
+    const page = await browser.newPage();
+    page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.evaluateOnNewDocument(() => {
+      const orig = window.fetch.bind(window);
+      window.__calls = []; window.__script = [];
+      window.fetch = (url, opts) => {
+        if (String(url).endsWith('api/llm')) {
+          window.__calls.push(opts.body);
+          const reply = window.__script.length > 1 ? window.__script.shift() : window.__script[0];
+          const text = typeof reply === 'string' ? reply : JSON.stringify(reply);
+          return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'text', text }] }), { status: 200 }));
+        }
+        return orig(url, opts);
+      };
+    });
+    await page.goto(app.base, { waitUntil: 'networkidle0' });
+    await page.evaluate((d, o) => {
+      localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done']) localStorage.setItem(k, '1');
+      localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Парк" :ontology "${o}" :server? true} {:id "${o}" :title "Сервисы" :ontology "ontology" :server? true}]`);
+      localStorage.setItem('loretile-graph', `"${d}"`);
+      localStorage.setItem('loretile-author', '{:id "a-test" :name "Вера"}');
+    }, DATA, ONT);
+    await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+    await page.goto(app.base + '#/chat', { waitUntil: 'networkidle0' });
+    await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length === 10, { timeout: 30000 });
+
+    const titles = () => page.evaluate(() => [...document.querySelectorAll('svg.graph .node:not(.node-ghost)')].map((n) => n.querySelector(':scope > title').textContent).sort());
+    const scene = () => page.evaluate(() => window.loretileScene());
+    // the scene drawn: as many nodes on the map as the scene has
+    const drawn = () => page.waitForFunction(() => { const s = window.loretileScene(); const k = document.querySelectorAll('svg.graph .node:not(.node-ghost)').length;
+      return s && s.ids && s.ids.length === k; }, { timeout: 15000 }).catch(() => {});
+    // every scripted reply asked for, then the chat's answer settles
+    const idle = (n) => page.waitForFunction((n) => window.__calls.length >= n, { timeout: 15000 }, n).catch(() => {});
+    const say = async (text, script) => {
+      await page.evaluate((s) => { window.__script = s; window.__calls = []; }, script);
+      await page.type('.composer textarea', text);
+      await page.click('.composer button.primary'); await idle(script.length); await sleep(1200);
+      return page.evaluate(() => window.__calls);
+    };
+    const note = (n) => ({ concepts: [], note: n });
+    const lastLlm = () => page.evaluate(() => { const m = [...document.querySelectorAll('.msg.msg-llm')]; return m.length ? m[m.length - 1].textContent : ''; });
+
+    // (1) «покажи Альфа» → view-show
+    let cs = await say('покажи Альфа', [{ tools: [{ name: 'view-show', args: { nodes: ['Альфа'] } }] }, note('На карте только Альфа.')]);
+    await drawn();
+    let s = await scene();
+    check(/КАРТА/.test(cs[0]) && /view-show/.test(cs[0]) && /ЧЕРНОВИК/.test(cs[0]) && /сам его не сохраняй/.test(cs[0]),
+      'the prompt: the assistant controls the map, a scene is a draft it does not save on its own');
+    check(s && s.ids.join() === 'a' && (await titles()).join() === T.a, `view-show «Альфа» → only it on the map (${await titles()})`);
+    check(cs.length === 2 && /the map now shows 1 node \(a draft, not saved\): Альфа \(a\)/.test(cs[1]) && /steps: Альфа/.test(cs[1]),
+      'the model reads what the map shows: ' + ((cs[1] || '').match(/the map now shows[^\\]*/) || [''])[0].slice(0, 120));
+    check(await lastLlm() === 'На карте только Альфа.', 'its one line in the chat');
+
+    // (2) «покажи соседей» → view-expand
+    cs = await say('покажи соседей', [{ tools: [{ name: 'view-expand', args: { node: 'a' } }] }, note('Альфа и её соседи.')]);
+    await drawn();
+    check((await titles()).join() === [T.a, T.b, T.f, T.x].sort().join(), `view-expand → it and its neighbours (${await titles()})`);
+    check(/steps: Альфа · соседи/.test(cs[1]) && /the map now shows 4 nodes/.test(cs[1]), 'the result: 4 nodes, the steps in words');
+
+    // (3) «как связаны Альфа и Эпсилон» → view-path
+    cs = await say('как связаны Альфа и Эпсилон', [{ tools: [{ name: 'view-path', args: { from: 'Альфа', to: 'Эпсилон' } }] }, note('Две цепочки через Фи и Икс.')]);
+    await drawn();
+    s = await scene();
+    check(s.recipe.length === 3 && s.recipe[2].step === 'path' && s.recipe[2].from === 'a' && s.recipe[2].to === 'e', 'names resolved to ids: path a → e');
+    check((await titles()).includes(T.e) && /chains \(2\): Альфа → (Фи|Икс) → Эпсилон; Альфа → (Фи|Икс) → Эпсилон/.test(cs[1]),
+      'the chains, in titles: ' + ((cs[1] || '').match(/chains[^\\]*/) || [''])[0]);
+
+    // (4) «сохрани как Пути» → view-save, the requests kept as its prompt
+    cs = await say('сохрани как Пути', [{ tools: [{ name: 'view-save', args: { title: 'Пути' } }] }, note('Сохранила вид «Пути».')]);
+    const vs = JSON.parse(await (await app.op('views', { graph: DATA, owner: 'Вера' })).text());
+    const v = vs.find((x) => x.title === 'Пути');
+    check(v && v.recipe.length === 3 && v.recipe[2].step === 'path' && !v.pinned, 'saved on the server: the recipe of three steps, personal');
+    check(v && v.prompt === 'покажи Альфа\nпокажи соседей\nкак связаны Альфа и Эпсилон', 'its prompt: the requests that built it — ' + JSON.stringify(v && v.prompt));
+    check(/saved: .* — «Пути» \[personal\]/.test(cs[1]) && /#\/v\//.test(cs[1]), 'the model reads it was saved, with its address');
+    await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-open');
+    const listed = await page.$$eval('.views-menu li', (ls) => ls.map((l) => [l.querySelector('.view-open').textContent, !!l.querySelector('.view-ask')]));
+    check(listed.some(([tt, ask]) => tt === 'Пути' && ask), 'the Views menu lists it, with «Ask again»: ' + JSON.stringify(listed));
+    await page.click('.views-btn');
+
+    // (5) an ambiguous name → the candidates, nothing changes
+    const before = JSON.stringify((await scene()).recipe);
+    cs = await say('покажи Платёжный', [{ tools: [{ name: 'view-show', args: { nodes: ['Платёжный'] } }] }, note('Какой: шлюз или сервис?')]);
+    check(/«Платёжный» is ambiguous — ask the user which one/.test(cs[1]) && /p1 — Платёжный шлюз/.test(cs[1]) && /p2 — Платёжный сервис/.test(cs[1]),
+      'an ambiguous name: the tool answers with the candidates');
+    check(JSON.stringify((await scene()).recipe) === before, 'and the map is unchanged');
+
+    // (6) «найди всё про deployment» → view-find over the whole graph
+    cs = await say('найди всё про deployment', [{ tools: [{ name: 'view-home', args: {} }, { name: 'view-find', args: { query: 'deployment' } }] }, note('Нашлась Выкатка.')]);
+    await drawn();
+    s = await scene();
+    check(s.recipe.length === 1 && s.recipe[0].step === 'find' && s.ids.includes('k') && (await titles()).includes(T.k),
+      `view-home then view-find «deployment» → a scene of what it found (${await titles()})`);
+    check(/steps: найдено: deployment|steps: .*deployment/.test(cs[1]) && /1 found/.test(cs[1]), 'the result: what was found');
+
+    // (7) «Ask again» on the saved view re-sends its prompt to the assistant
+    await page.evaluate(() => { window.__calls = []; window.__script = [{ tools: [{ name: 'view-show', args: { nodes: ['Альфа'] } }] }, { concepts: [], note: 'Снова Альфа.' }]; });
+    await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-ask');
+    await page.click('.views-menu .view-ask'); await idle(2); await sleep(1200);
+    cs = await page.evaluate(() => window.__calls);
+    const users = await page.$$eval('.msg.msg-user', (ms) => ms.map((m) => m.textContent));
+    check(users[users.length - 1] === 'покажи Альфа\nпокажи соседей\nкак связаны Альфа и Эпсилон' && cs.length >= 1 && /как связаны Альфа и Эпсилон/.test(cs[0]),
+      'Ask again: the view\'s prompt is sent to the assistant again');
+    await drawn();
+    s = await scene();
+    check(s && s.recipe.length === 1 && s.ids.join() === 'a', 'and the draft is rebuilt from Home');
+  } finally {
+    await browser.close();
+    await app.stop();
+  }
+  console.log(failures ? `VIEWS ASSISTANT CHECK FAILED: ${failures}` : 'VIEWS ASSISTANT CHECK OK');
+  process.exit(failures ? 1 : 0);
+})();

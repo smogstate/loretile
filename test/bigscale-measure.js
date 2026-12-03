@@ -109,6 +109,23 @@ const du = (p) => { try { return fs.readdirSync(p).reduce((s, f) => s + fs.statS
     r = await call('api/graph/galaxy', { graph: G, id: gx.galaxies[0].id });
     const gv = r.json();
     row('one galaxy up close (/api/graph/galaxy)', `${r.ms} ms: ${gv.hubs.length} hubs, ${gv.links.length} links among them, ${gv.members.length} of ${gv.total} members, a border in ${gv.border.length} galaxies, ${mb(r.bytes)}`);
+    // a scene's steps (wiki/Views.md): expand and path, read in SQL over the whole graph
+    const scene = async (p, body) => { const x = await call(p, { graph: G, ...body }); const j = x.json();
+      return { ms: x.ms, ids: j.scene.ids.length, info: j.scene.steps[0], bytes: x.bytes }; };
+    let s = await scene('api/graph/expand', { id: gx.galaxies[0].id });
+    row('expand the top hub (depth 1, limit 50)', `${s.ms} ms: ${s.ids} topics, more: ${s.info.more}, ${mb(s.bytes)}`);
+    s = await scene('api/graph/expand', { id: 't' + Math.floor(N / 2), depth: 3, limit: 2000 });
+    row('expand a topic, depth 3, limit 2 000', `${s.ms} ms: ${s.ids} topics, more: ${s.info.more}, ${mb(s.bytes)}`);
+    const paths = [];
+    for (const [a, b] of [[N - 1, 0], [Math.floor(N / 2), Math.floor(N / 3)], [N - 7, N - 9000], [12345 % N, N - 3], [1, 2]]) {
+      s = await scene('api/graph/path', { from: 't' + a, to: 't' + b });
+      paths.push(`t${a}→t${b}: ${s.ms} ms, ${s.info.paths.length ? 'length ' + s.info.length + ', ' + s.info.paths.length + ' paths' : s.info.reason}, ${s.info.visited} visited`);
+    }
+    row('path between two topics (max-length 6)', paths.join('; '));
+    s = await scene('api/graph/path', { from: 't' + (N - 1), to: 't' + Math.floor(N / 2), 'max-length': 12 });
+    row('path, max-length 12', `${s.ms} ms, ${s.info.paths.length ? 'length ' + s.info.length : s.info.reason}, ${s.info.visited} visited`);
+    s = await scene('api/graph/path', { from: 't' + (N - 1), to: 't' + Math.floor(N / 2), 'max-length': 2 });
+    row('path not within max-length 2', `${s.ms} ms, ${s.info.reason}, ${s.info.visited} visited`);
     if (BROWSER) await browserRun(row);
     // guarded edits: a property on a node, then a new link (the cycle check)
     const edits = [];

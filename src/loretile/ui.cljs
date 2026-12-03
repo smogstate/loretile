@@ -21,6 +21,7 @@
             [loretile.profile :as profile]
             [loretile.typing :as typing]
             [loretile.changesets :as cs]
+            [loretile.scene :as scene]
             [loretile.schema :as schema]
             [loretile.store :as store]
             [loretile.sync :as sync]
@@ -68,6 +69,8 @@
               (= h "#/ontology") {:view :ontology}
               (= h "#/graphs") {:view :graphs}
               (str/starts-with? h "#/learn/") {:view :learn :id (js/decodeURIComponent (subs h 8))}
+              ;; a saved view (wiki/Views.md): replayed on the graph as it stands
+              (str/starts-with? h "#/v/") (do (scene/open-saved! (js/decodeURIComponent (subs h 4))) {:view :map})
               (str/starts-with? h "#/courses") {:view :catalog}
               ;; an address that names no screen says so rather than silently
               ;; opening the map (learning review 2026-11-20 B4: #/catalog)
@@ -91,6 +94,11 @@
 ;; --- ephemeral ui state -----------------------------------------------------
 
 (defonce link-mode (r/atom nil))   ; nil | {:from id}
+;; views (wiki/Views.md): the node menu open on a topic {:id :x :y}, and a
+;; path asked from a topic — the next topic tapped or found is its other end
+(defonce node-menu (r/atom nil))
+(defonce path-from (r/atom nil))
+(defn- open-node-menu! [id x y] (reset! node-menu {:id id :x x :y y}))
 (defonce link-draft (r/atom nil))  ; {:from :to} awaiting type choice
 (defonce show-new-concept (r/atom false))
 (defonce palette-open (r/atom false))
@@ -293,7 +301,7 @@
   [^js m k & [v]]
   (fn [el] (if el (.set m k (if v (to-array (cons el v)) el)) (.delete m k)) nil))
 
-(declare hood big? edges-among hood-layout edge-label mount-map!)
+(declare hood big? starry? scene-kg? scene-layout in-view? edges-among hood-layout edge-label mount-map! min-w)
 
 ;; a big graph's map as a star system: the arcs, orbits and sizes `build-hood!` laid out
 (defonce ^:private hood-marks (r/atom nil))
@@ -301,25 +309,55 @@
 
 (defn- degree [kg id] (count (remove #(= :grounded-in (:type %)) (fold/edges-at kg id))))
 
+;; a star opened from a galaxy: [id [x y]] — its system forms around that spot
+(defonce ^:private hood-anchor (atom nil))
+
+(defn- frame-around
+  "A view with world point [ax ay] where it is on screen now (kept off the
+   edges), wide enough to show every point of `pts` with `pad` around."
+  [[ax ay] pts pad]
+  (let [{:keys [cx cy w h]} @vb
+        aspect (/ w (max 1 h))
+        fx (-> (/ (- ax (- cx (/ w 2))) w) (max 0.2) (min 0.8))
+        fy (-> (/ (- ay (- cy (/ h 2))) h) (max 0.2) (min 0.8))
+        need (reduce (fn [m [x y]]
+                       (let [dx (- x ax) dy (* aspect (- y ay)) p (* aspect pad)]
+                         (max m (if (pos? dx) (/ (+ dx pad) (- 1 fx)) (/ (- pad dx) fx))
+                              (if (pos? dy) (/ (+ dy p) (- 1 fy)) (/ (- p dy) fy)))))
+                     (* 2 min-w) pts)]
+    {:cx (+ ax (* (- 0.5 fx) need)) :cy (+ ay (* (- 0.5 fy) (/ need aspect))) :w need :h (/ need aspect)}))
+
 (defn- build-hood!
   "A big graph's neighbourhood (`hood`), laid out by `hood-layout` — no
    forces: the sim only carries drags. The centre stays where it stands on
    screen; the rest moves to its new spots in a short tween written to the
    svg like `draw-live!` (kept nodes glide, new ones grow out of the centre,
-   leaving ones fade), or at once under prefers-reduced-motion."
+   leaving ones fade), or at once under prefers-reduced-motion. A star
+   opened from a galaxy (`hood-anchor`) stays where it was tapped: the
+   view frames its system around it and the system grows out of it."
   [kg ids sig]
-  (let [old @positions
+  (let [{:keys [centre depth] :as hd} (hood kg)
+        ;; a scene (loretile.scene) is laid out by its kind (`scene-layout`)
+        scene? (:kind hd)
+        [aid aat] @hood-anchor
+        anchor (when (= aid centre) (reset! hood-anchor nil) aat)
+        ;; from a galaxy nothing of the old system is on screen: all of it new
+        old (if anchor {} @positions)
         kept-at (fn [id] (some-> (get old id) live (dissoc :node)))
-        {:keys [centre depth] :as hd} (hood kg)
         ;; not on the map yet (search, a link, a graph opened): the viewport's middle
-        {ax :x ay :y} (or (kept-at centre) (let [{:keys [cx cy]} @vb] {:x cx :y cy}))
-        {:keys [at arcs orbits reach]} (hood-layout kg hd [ax ay] ids)
+        [ax ay] (or anchor (some-> (kept-at centre) ((juxt :x :y))) (let [{:keys [cx cy]} @vb] [cx cy]))
+        {:keys [at arcs orbits reach]} (if scene? (scene-layout kg hd [ax ay] ids kept-at) (hood-layout kg hd [ax ay] ids))
+        _ (when anchor (reset! vb (frame-around anchor (vals at) 90)))
+        ;; a scene's next step: the view moves only when its topics would leave
+        ;; it — then it widens, the anchor topic staying where it stands on screen
+        _ (when (and scene? (seq old) (seq at) (not (in-view? (vals at)))) (reset! vb (frame-around [ax ay] (vals at) 90)))
         in? (set ids)
         leaving (filter #(and (not (in? %)) (contains? (:concepts kg) %)) (keys old))
         mk (fn [id [x y] from kind] #js {:id id :x (:x from) :y (:y from) :x0 (:x from) :y0 (:y from) :fx x :fy y :kind kind})
         arr (into-array (concat (for [id ids :let [k (kept-at id)]]
                                   ;; put there by the author: stays there (not the centre: it IS where it stands)
-                                  (mk id (or (when (not= id centre) (place-of id)) (at id)) (or k {:x ax :y ay}) (if k "stay" "new")))
+                                  ;; a scene is laid out by its own kind: the author's places are the map's
+                                  (mk id (or (when (and (not scene?) (not= id centre)) (place-of id)) (at id)) (or k {:x ax :y ay}) (if k "stay" "new")))
                                 (for [id leaving :let [k (kept-at id)]] (mk id [(:x k) (:y k)] k "leave"))))
         by-id (into {} (map (fn [^js n] [(.-id n) n]) arr))
         sim (-> (d3f/forceSimulation arr) (.stop))
@@ -339,8 +377,8 @@
                         far (apply max 0 (for [^js n (.nodes sim)]
                                            (max (js/Math.abs (- (.-x n) cx)) (* aspect (js/Math.abs (- (.-y n) cy))))))]
                     (reset! zoom-max (max 8000 (* 2.4 (+ far (* 3 R))))))
-                  (when (empty? old) (fit-all! 90)))
-        dur (if (or (empty? old) (.-matches (js/matchMedia "(prefers-reduced-motion: reduce)"))) 0 350)
+                  (when (and (empty? old) (not anchor)) (fit-all! 90)))
+        dur (if (or (and (empty? old) (not anchor)) (.-matches (js/matchMedia "(prefers-reduced-motion: reduce)"))) 0 350)
         t0 (js/performance.now)]
     (reset! hood-marks {:centre [ax ay] :key centre :arcs arcs :orbits orbits
                         ;; the arcs' words readable when the whole system is in view
@@ -352,7 +390,8 @@
                                              deg))
                         :moon (set (filter #(> (get depth % 0) 1) ids))
                         ;; a planet's moons not on the map
-                        :more (into {} (keep (fn [id] (when (= 1 (get depth id))
+                        ;; (a scene's «+N» are the server's: links leading out of it)
+                        :more (into {} (keep (fn [id] (when (and (not scene?) (= 1 (get depth id)))
                                                         (let [n (- (deg id) (count (filter #(in? (if (= id (:from %)) (:to %) (:from %)))
                                                                                            (remove (fn [e] (= :grounded-in (:type e))) (fold/edges-at kg id)))))]
                                                           (when (pos? n) [id n]))))
@@ -386,26 +425,28 @@
    or level-of-detail culling is the next step."
   [kg w h]
   (let [ids (concat (or (:ids (hood kg)) (keys (:concepts kg)))
-                    (map key (filter #(= :concept (:of (val %))) (:proposals kg))))
+                    (when-not (scene-kg? kg) (map key (filter #(= :concept (:of (val %))) (:proposals kg)))))
         in? (set ids)
-        links (if (big? kg)
+        links (if (starry? kg)
                 (edges-among kg in?)
                 (->> (:edges kg)
                      (remove #(= :grounded-in (:type %)))
                      (filter #(and (in? (:from %)) (in? (:to %))))))
-        sig [(set ids) (set (map (juxt :from :to :type) links)) @layout-mode (boolean (some #(= (profile/ordering-relation (fold/profile kg)) (:type %)) (:edges kg)))]
+        sig [(set ids) (set (map (juxt :from :to :type) links)) @layout-mode (boolean (some #(= (profile/ordering-relation (fold/profile kg)) (:type %)) (:edges kg)))
+             ;; the same topics in another kind of scene are laid out anew
+             (when (scene-kg? kg) (scene/drawn-recipe))]
         ;; layers only where there is something to column by: a graph with no
         ;; ordering relation (any ontology graph, a fresh data graph) is free
         ;; physics — one column of piled nodes hid every link (UX 2026-11-19)
         ord (profile/ordering-relation (fold/profile kg))
         ;; a big graph's neighbourhood is never in columns (`hood-layout`)
-        layers? (and (= :layers @layout-mode) (not (big? kg)) (some #(= ord (:type %)) (:edges kg)))
+        layers? (and (= :layers @layout-mode) (not (starry? kg)) (some #(= ord (:type %)) (:edges kg)))
         dep (when layers? (depths kg (filter (:concepts kg) ids)))
         maxd (apply max 0 (vals dep))
         col-x (fn [id] (when-let [d (get dep id)] (+ (/ w 2) (* (- d (/ maxd 2)) col-w))))]
     (when (not= sig (:sig @sim-state))
       (some-> (:sim @sim-state) (.stop))
-      (if (big? kg)
+      (if (starry? kg)
         (build-hood! kg ids sig)
       (let [old @positions
             ;; where a kept node IS: its live spot, without `:node`, or each
@@ -607,6 +648,10 @@
   ;; hard»); a mouse double-click is the same thing twice, fast
   (let [double? (= id @graph-sel)]
     (cond
+      ;; «path to…»: this is the other end
+      @path-from
+      (let [from @path-from] (reset! path-from nil) (when (not= from id) (scene/path! from id)))
+
       (and @link-mode (nil? (:from @link-mode)))
       (reset! link-mode {:from id})
 
@@ -637,17 +682,40 @@
 ;; another graph opened: its map starts fresh. The old viewport and spots
 ;; stayed, so a new graph's first nodes landed where the LAST graph was
 ;; being looked at — half off a phone's screen (UX walk 2026-11-19)
+;; a big graph's map has three LEVELS (wiki/Big-Graphs.md § Galaxies): nil — the
+;; star system (`hood`); [:galaxy {:hub id}] — one galaxy, the one topic `hub`
+;; is in (a galaxy's id is its top hub's); [:universe] — every galaxy. Each is
+;; what a scene step will name (wiki/Views.md): `galaxy {hub}` is this picture.
+(defonce level (r/atom nil))
+;; where a level's picture stands: its `anchor` (a topic or a galaxy id) at
+;; world point `at`, the whole sized to the view `fit` [w h] it opened in —
+;; a level forms around what was there, and the view does not move
+(defonce ^:private level-at (atom nil))
+(defonce ^:private drawn-at (atom {}))     ; galaxy id → its world spot, as last drawn
+(defonce ^:private system-vb (atom nil))   ; the star system's view when the map went up
+(defonce ^:private push (atom 0))          ; how far a zoom pushed past its level's bound (log)
+(def ^:private push-at (js/Math.log 2.5))  ; … this far, and the map changes level
+(defonce ^:private tap-from (atom nil))    ; where a one-finger press on the map began
+
 (defonce ^:private view-reset
   (add-watch store/current ::view-reset
-             (fn [_ _ old new] (when (not= old new) (reset! vb nil) (reset! positions {})))))
+             (fn [_ _ old new] (when (not= old new) (reset! vb nil) (reset! positions {}) (reset! level nil)))))
 (defonce ^:private pointers (atom {}))   ; pointer-id -> [clientX clientY]
 (def ^:private min-w 200)
 ;; the farthest out: `zoom-max` (a big graph's neighbourhood can be wider than 8000)
 
+(defn- zoom-bounds
+  "[nearest farthest] width of the view: a star system's from its layout
+   (`zoom-max`); a galaxy's or the universe's from the view it opened in."
+  []
+  (if-let [[w] (and @level (:fit @level-at))]
+    [(/ w 8) (* 2.5 w)]
+    [min-w @zoom-max]))
+
 (defn- zoom-at
   "vb scaled by `factor` (>1 out, <1 in), the graph point (px,py) fixed."
   [{:keys [cx cy w h]} px py factor]
-  (let [new-w (max min-w (min @zoom-max (* w factor)))
+  (let [new-w (let [[lo hi] (zoom-bounds)] (max lo (min hi (* w factor))))
         scale (/ new-w w)
         new-h (* h scale)
         fx (/ (- px (- cx (/ w 2))) w)
@@ -659,6 +727,30 @@
   [^js svg-el]
   (/ (:w @vb) (max 1 (.-clientWidth svg-el))))
 
+(declare level-up! open-hit!)
+
+(defn- zoom!
+  "Zoom the view by `factor` about graph point (px,py). Pushed on past its
+   level's bound (by `push-at`), a big graph's map changes level: out — up
+   (star system → galaxy → universe); in — down into the galaxy or star
+   under the pointer (client point [x y], its `data-hit`)."
+  [px py factor [x y]]
+  (let [{:keys [w]} @vb
+        [lo hi] (zoom-bounds)
+        f (js/Math.log factor)
+        lv @level]
+    (if (or (and (pos? f) (>= w (* 0.999 hi))) (and (neg? f) (<= w (* 1.001 lo))))
+      (let [p (if (= (pos? f) (pos? @push)) (+ @push f) f)]
+        (if (< (js/Math.abs p) push-at)
+          (reset! push p)
+          (do (reset! push 0)
+              (if (pos? f)
+                (level-up!)
+                (some-> (js/document.elementFromPoint x y) (.closest "[data-hit]") open-hit!)))))
+      (reset! push 0))
+    ;; a new level opens sized to the view as it was: this turn's zoom is spent on it
+    (when (= lv @level) (swap! vb zoom-at px py factor))))
+
 (defn- wheel! [^js e]
   ;; a native listener ({passive false}), not React's — React marks wheel
   ;; passive and preventDefault is ignored, so the page scrolled instead
@@ -667,10 +759,13 @@
     (let [svg (.-currentTarget e)
           [px py] (svg-point svg e)
           factor (js/Math.pow 1.0015 (.-deltaY e))]
-      (swap! vb zoom-at px py factor))))
+      (zoom! px py factor [(.-clientX e) (.-clientY e)]))))
 
 (defn- bg-down! [^js e]
   (.setPointerCapture (.-currentTarget e) (.-pointerId e))
+  ;; a tap on a galaxy or a star is told at the end of the press (`bg-up!`):
+  ;; the map holds the pointer, so a click never reaches them
+  (reset! tap-from (when (empty? @pointers) [(.-clientX e) (.-clientY e)]))
   (swap! pointers assoc (.-pointerId e) [(.-clientX e) (.-clientY e)]))
 
 (defn- bg-move! [^js e]
@@ -692,12 +787,16 @@
                 [px py] (svg-point svg mid)
                 mdx (- (/ (+ ax1 bx1) 2) (/ (+ ax0 bx0) 2))
                 mdy (- (/ (+ ay1 by1) 2) (/ (+ ay0 by0) 2))]
-            (swap! vb #(-> % (zoom-at px py (/ d0 d1))
-                           (update :cx - (* k mdx)) (update :cy - (* k mdy)))))
+            (zoom! px py (/ d0 d1) [(.-clientX mid) (.-clientY mid)])
+            (swap! vb #(-> % (update :cx - (* k mdx)) (update :cy - (* k mdy)))))
         nil))))
 
 (defn- bg-up! [^js e]
-  (swap! pointers dissoc (.-pointerId e)))
+  (swap! pointers dissoc (.-pointerId e))
+  (let [[x0 y0] @tap-from x (.-clientX e) y (.-clientY e)]
+    (reset! tap-from nil)
+    (when (and @level x0 (empty? @pointers) (< (js/Math.hypot (- x x0) (- y y0)) 6))
+      (some-> (js/document.elementFromPoint x y) (.closest "[data-hit]") open-hit!))))
 
 (defn- glyph
   "Stroke icon inside the node, kintale style: drawn in the node's paper
@@ -816,6 +915,12 @@
 
 (defn- big? [kg] (> (count (:concepts kg)) big-at))
 
+;; a SCENE on the map (wiki/Views.md, loretile.scene): the map is handed the
+;; scene's graph — its topics and the links among them — and lays it out by
+;; the scene's kind, never by forces, whatever its size
+(defn- scene-kg? [kg] (scene/scene-kg? kg))
+(defn- starry? "Laid out without forces: a big graph's star system, or a scene." [kg] (or (scene-kg? kg) (big? kg)))
+
 (defonce ^:private top-hubs-cache (atom nil))
 
 (defn- top-hubs
@@ -883,10 +988,15 @@
 
 (defonce ^:private hood-cache (atom nil))
 
+(declare scene-hood)
+
 (defn- hood
   "{:centre id :ids [id …] :depth {id hops} :groups (ego-groups of the
-   centre)} of a big graph's map, or nil for a small one."
+   centre)} of a big graph's map, or nil for a small one; a scene's
+   (`scene-hood`, with its :kind) when `kg` is the scene's."
   [kg]
+  (if (scene-kg? kg)
+    (scene-hood kg)
   (when (big? kg)
     (let [known? #(contains? (:concepts kg) %)
           sel (focus-root)
@@ -928,7 +1038,47 @@
                       (recur (into out nxt) (into seen nxt) (into depth (map #(vector % (inc d)) nxt))
                              (into parent (select-keys par nxt)) nxt (inc d)))))]
           (reset! hood-cache [kg centre v])
-          v)))))
+          v))))))
+
+(defn- scene-hood
+  "The scene on as `hood`'s shape plus its :kind — how the map lays it out,
+   by the recipe's last step: :ego (an expand — the star system around that
+   topic; a scene of one topic), :path (the chains, left → right), :grid (a
+   select, a find, a galaxy — by relevance) or :keep (a hide, an add: what
+   is shown stays where it is). Once per scene graph and recipe."
+  [kg]
+  (let [rc (scene/drawn-recipe) [ck crc cv] @hood-cache]
+    (if (and (identical? ck kg) (= crc rc))
+      cv
+      (let [i (scene/info)
+            known? #(contains? (:concepts kg) %)
+            ids (filterv known? (get i "ids"))
+            st (peek rc)
+            paths (seq (filter seq (get (peek (get i "steps")) "paths")))
+            kind (cond (empty? ids) :keep
+                       (= "expand" (:step st)) :ego
+                       (= "path" (:step st)) (if paths :path :keep)
+                       (#{"select" "find" "galaxy"} (:step st)) :grid
+                       (and (= "show" (:step st)) (= 1 (count ids))) :ego
+                       :else :keep)
+            centre (let [c (case (:step st) "expand" (:id st) "path" (:from st) "galaxy" (:hub st) nil)]
+                     (if (known? c) c (first ids)))
+            v (case kind
+                :ego (let [adj (adjacency kg) in? (set ids)
+                           ;; breadth-first from the centre over the scene: rings and who each hangs off
+                           [depth parent] (loop [depth {centre 0} parent {} frontier [centre] d 1]
+                                            (let [nxt (reduce (fn [m a] (reduce (fn [m b] (if (or (depth b) (m b) (not (in? b))) m (assoc m b a)))
+                                                                                m (sort (get adj a #{}))))
+                                                              {} frontier)]
+                                              (if (empty? nxt)
+                                                [depth parent]
+                                                (recur (into depth (map #(vector % d) (keys nxt))) (merge parent nxt) (vec (sort (keys nxt))) (inc d)))))]
+                       {:depth depth :parent parent :groups (ego-groups kg centre)})
+                :path {:paths paths :tree (set (for [p paths [a b] (partition 2 1 p)] #{a b}))}
+                {})
+            v (assoc v :kind kind :centre centre :ids ids)]
+        (reset! hood-cache [kg rc v])
+        v))))
 
 ;; --- the neighbourhood's layout (Denis 2026-12-02 on 3 576 topics: «I click a
 ;; node and it teleports somewhere I can't even see», «we need better
@@ -1025,6 +1175,40 @@
      ;; the farthest any node stands from the centre, for the arcs' type size
      :reach (apply max 300 (map (fn [[x y]] (js/Math.hypot (- x ax) (- y ay))) (vals at)))}))
 
+(defn- in-view?
+  "Do world points `pts` all stand inside the view, clear of its edges?"
+  [pts]
+  (let [{:keys [cx cy w h]} @vb m (* 1.5 R)]
+    (every? (fn [[x y]] (and (< (+ (- cx (/ w 2)) m) x (- (+ cx (/ w 2)) m)) (< (+ (- cy (/ h 2)) m) y (- (+ cy (/ h 2)) m)))) pts)))
+
+(defn- scene-layout
+  "Where each of a scene's `ids` stands, the centre at `[ax ay]` (`hood-layout`'s
+   shape): :ego — the star system around it; :path — each chain a row, left
+   → right from the centre (its `from`), a topic on several chains once, at
+   their mean height; :grid — rows by relevance from the centre; :keep —
+   every topic shown stays where it is (`kept-at`). What the kind leaves
+   unplaced goes in rows below."
+  [kg {:keys [kind paths] :as hd} [ax ay] ids kept-at]
+  (if (= :ego kind)
+    (hood-layout kg hd [ax ay] ids)
+    (let [grid (fn [ids x0 y0] (let [cols (max 1 (js/Math.ceil (js/Math.sqrt (* 1.5 (count ids)))))]
+                                 (into {} (map-indexed (fn [i id] [id [(+ x0 (* 170 (mod i cols))) (+ y0 (* 140 (quot i cols)))]]) ids))))
+          at (case kind
+               :path (let [n (count paths)
+                           occ (reduce (fn [m [r p]] (reduce (fn [m [j id]] (update m id (fnil conj []) [j r])) m (map-indexed vector p)))
+                                       {} (map-indexed vector paths))]
+                       (into {} (for [[id os] occ]
+                                  [id [(+ ax (* 230 (apply min (map first os))))
+                                       (+ ay (* 160 (- (/ (reduce + (map second os)) (count os)) (/ (dec n) 2))))]])))
+               :grid (grid ids ax ay)
+               (into {} (keep (fn [id] (when-let [{:keys [x y]} (kept-at id)] [id [x y]]))) ids))
+          rest (remove at ids)
+          at (if (seq rest)
+               (let [ys (map second (vals at)) xs (map first (vals at))]
+                 (merge at (grid rest (if (seq xs) (apply min xs) ax) (if (seq ys) (+ 180 (apply max ys)) ay))))
+               at)]
+      {:at at :reach (apply max 300 (map (fn [[x y]] (js/Math.hypot (- x ax) (- y ay))) (vals at)))})))
+
 ;; the note «showing n of m topics near …» says once what the map shows, then
 ;; gets out of the way (Denis 2026-12-02: «it's permanent»): it comes when the
 ;; map is centred somewhere new, goes after a few seconds, or at once with ×
@@ -1042,6 +1226,469 @@
                            :on-pointer-down #(.stopPropagation %)
                            :on-click #(reset! hood-note-gone centre)}
       [icons/icon :close]]]))
+
+;; --- GALAXIES: a big graph's map has three levels (wiki/Big-Graphs.md §
+;; Galaxies; Denis 2026-12-02: «like galaxies»): the UNIVERSE (every galaxy —
+;; a group of densely linked topics the server found — as a disc), a GALAXY
+;; (its main stars and where it links out to) and the STAR SYSTEM (`hood`).
+;; Zooming out past a level's bound goes up, zooming in on a disc or a star
+;; (or tapping it) goes down; the breadcrumb names the three; Escape is back
+;; to the star system. Each level forms around what was on screen (`level-at`)
+;; — the view itself never jumps. Asked of the server only when shown
+;; (`sync/galaxies`, `sync/galaxy`, kept per head).
+
+(defn- show-level!
+  "Show level `lv` ([:galaxy {:hub id}] or [:universe]) formed around world
+   point `at` — `anchor` (a topic or a galaxy id) standing there — and
+   sized to the view as it is."
+  [lv anchor at]
+  (when-not @level (reset! system-vb @vb))
+  (let [{:keys [cx cy w h]} @vb]
+    (reset! level-at {:anchor anchor :at (or at [cx cy]) :fit [w h]})
+    (reset! push 0)
+    (reset! level lv)))
+
+(defn- here-at
+  "The star system's centre and its spot: [centre [x y]]."
+  [kg]
+  (let [{:keys [centre]} (hood kg) p (pos centre)]
+    [centre (if p [(:x p) (:y p)] (:centre @hood-marks))]))
+
+(defn- level-up!
+  "One level up: a star system → its galaxy (its centre stays where it
+   stands), a galaxy → the universe (its disc where the galaxy was)."
+  []
+  (let [kg (store/kg)]
+    ;; a scene has no levels: it is what it shows (Home has them)
+    (when (and (big? kg) (not (scene/on?)))
+      (case (first @level)
+        nil (let [[c at] (here-at kg)] (show-level! [:galaxy {:hub c}] c at))
+        :galaxy (let [id (:galaxy @drawn-at)] (show-level! [:universe] id (get @drawn-at id)))
+        nil))))
+
+(defn- to-universe! [kg]
+  (case (first @level)
+    :galaxy (level-up!)
+    nil (let [[c at] (here-at kg)] (show-level! [:universe] c at))
+    nil))
+
+(defn- to-system!
+  "Back to the star system, as it was left."
+  []
+  (when @level
+    (some->> @system-vb (reset! vb))
+    (reset! level nil)))
+
+(defn- open-system!
+  "Star `id`'s star system, formed around the spot `at` it stands on in its
+   galaxy (`hood-anchor`, `build-hood!`)."
+  [id at]
+  (reset! hood-anchor [id at])
+  (swap! sim-state assoc :sig nil)
+  (reset! level nil)
+  (reset! graph-sel id))
+
+(defn- open-hit!
+  "A galaxy (`data-hit` g) or a star (s) tapped, zoomed into or chosen with
+   Enter: its galaxy or its star system, formed where it stands (`data-x`,
+   `data-y`, world units)."
+  [^js el]
+  (let [d (.-dataset el) id (.-id d) at [(js/Number (.-x d)) (js/Number (.-y d))]]
+    (case (.-hit d)
+      "g" (show-level! [:galaxy {:hub id}] id at)
+      "s" (do (sync/here! @store/current id (:galaxy @drawn-at)) (open-system! id at))
+      nil)))
+
+;; a level reached, then a topic chosen (a hub in the list, the palette, an address): its star system
+(defonce ^:private level-watch
+  (do (add-watch graph-sel ::level (fn [_ _ o n] (when (and n (not= o n)) (to-system!))))
+      (add-watch route ::level (fn [_ _ o n] (when (and (= :concept (:view n)) (not= (:id o) (:id n))) (to-system!))))
+      true))
+
+;; a scene (wiki/Views.md) has no levels: one put on screen from a galaxy (the
+;; palette) leaves it. And an open saved view is its address, #/v/<id>, while
+;; it is what the scene is; a step taken from it (a draft now) or Home leaves it
+(defonce ^:private scene-watch
+  (add-watch scene/state ::map
+             (fn [_ _ o {:keys [recipe saved] :as n}]
+               (when (seq recipe) (to-system!))
+               ;; (nothing changed — a boot's reset — leaves a #/v/ link to be read)
+               (when (not= o n)
+               (let [h js/location.hash
+                     addr (when (and saved (= recipe (:recipe saved))) (str "#/v/" (js/encodeURIComponent (:id saved))))]
+                 (cond
+                   (and addr (not= h addr) (= :map (:view @route))) (.replaceState js/history nil "" addr)
+                   (and (str/starts-with? h "#/v/") (not= h addr)) (.replaceState js/history nil "" "#/")))))))
+
+(defn- hit
+  "What a tap, a zoom or Enter opens (`open-hit!`)."
+  [kind id [x y] label]
+  {:data-hit kind :data-id id :data-x x :data-y y :tab-index 0 :role "button" :aria-label label
+   :on-key-down #(when (= "Enter" (.-key %)) (open-hit! (.-currentTarget %)))})
+
+(defn- short-title [s n] (let [s (str s)] (if (> (count s) n) (str (subs s 0 (dec n)) "…") s)))
+
+(defn- run-layout!
+  "Run a force layout of `nodes` (#js, with `.id`) to its end at once and
+   read {id [x y]}. Deterministic: d3's own seeded random, the given order."
+  [^js sim nodes]
+  (.tick (.stop sim) 300)
+  (into {} (map (fn [^js n] [(.-id n) [(.-x n) (.-y n)]])) nodes))
+
+(defonce ^:private universe-memo (atom nil))
+
+(defn- universe-layout
+  "Where each galaxy stands, in the universe picture's own units: {:at {id
+   [x y]} :r {id r} :extent e} — discs sized by topics, pulled together by
+   their bridges, kept apart by their size. Once per answer (`gs` by identity)."
+  [gs bridges]
+  (let [[k v] @universe-memo]
+    (if (identical? k gs)
+      v
+      (let [r (into {} (map (fn [g] [(get g "id") (+ 20 (* 6 (js/Math.sqrt (get g "size"))))])) gs)
+            nodes (clj->js (map (fn [g] {:id (get g "id")}) gs))
+            top (apply max 1 (map #(nth % 2) bridges))
+            links (clj->js (for [[a b n] bridges :when (and (r a) (r b))] {:source a :target b :w (/ n top)}))
+            at (run-layout! (-> (d3f/forceSimulation nodes 2)
+                                (.force "link" (-> (d3f/forceLink links) (.id #(.-id ^js %))
+                                                   (.distance (fn [^js l] (+ (r (.. l -source -id)) (r (.. l -target -id)) 60)))
+                                                   (.strength (fn [^js l] (* 0.6 (.-w l))))))
+                                (.force "charge" (-> (d3f/forceManyBody) (.strength (fn [^js n] (* -8 (r (.-id n)))))))
+                                (.force "collide" (-> (d3f/forceCollide (fn [^js n] (+ 30 (r (.-id n))))) (.iterations 3)))
+                                (.force "x" (-> (d3f/forceX 0) (.strength 0.05)))
+                                (.force "y" (-> (d3f/forceY 0) (.strength 0.05))))
+                            nodes)
+            v {:at at :r r :extent (apply max 100 (for [[id [x y]] at] (+ (js/Math.hypot x y) (r id))))}]
+        (reset! universe-memo [gs v])
+        v))))
+
+(defonce ^:private galaxy-memo (atom nil))
+
+(defn- galaxy-layout
+  "A galaxy's main stars (`d`'s hubs) in its picture's own units, the top
+   hub in the middle, the links among them pulling: {:at :r :extent}. Once
+   per answer."
+  [d]
+  (let [[k v] @galaxy-memo]
+    (if (identical? k d)
+      v
+      (let [hubs (get d "hubs") top (ffirst hubs)
+            r (into {} (map (fn [[id _ deg]] [id (min 60 (+ 8 (* 4 (js/Math.sqrt deg))))])) hubs)
+            nodes (clj->js (map (fn [[id]] (cond-> {:id id} (= id top) (assoc :fx 0 :fy 0))) hubs))
+            links (clj->js (for [[a b] (get d "links") :when (and (r a) (r b))] {:source a :target b}))
+            at (run-layout! (-> (d3f/forceSimulation nodes 2)
+                                (.force "link" (-> (d3f/forceLink links) (.id #(.-id ^js %)) (.distance 140)))
+                                (.force "charge" (-> (d3f/forceManyBody) (.strength -260)))
+                                (.force "collide" (-> (d3f/forceCollide (fn [^js n] (+ 40 (r (.-id n))))) (.iterations 3)))
+                                (.force "x" (-> (d3f/forceX 0) (.strength 0.06)))
+                                (.force "y" (-> (d3f/forceY 0) (.strength 0.06))))
+                            nodes)
+            v {:at at :r r :extent (apply max 200 (for [[id [x y]] at] (+ (js/Math.hypot x y) (r id))))}]
+        (reset! galaxy-memo [d v])
+        v))))
+
+(defn- placed
+  "Where a level's picture of `extent` (its own units, `[ax ay]` the spot
+   of its anchor in them) stands in the world: [ox oy s] — the anchor at
+   `level-at`'s point, the whole about 90% of the view it opened in."
+  [extent [ax ay]]
+  (let [{[lx ly] :at [fw fh] :fit} @level-at
+        s (/ (* 0.45 (min fw fh)) extent)]
+    [(- lx (* s ax)) (- ly (* s ay)) s]))
+
+(defn- galaxy-picture
+  "One galaxy (`d`, `sync/galaxy`): its main stars sized by their links, the
+   links among them faint, and at its edge an arrow toward each neighbouring
+   galaxy — where the universe (`uni`) has it — «→ Billing · 14». The star
+   system's centre, when here, is marked. A scene's `galaxy {hub border}`
+   (wiki/Views.md) draws this picture plus `d`'s members and border (asked
+   with a limit: `sync/galaxy`)."
+  [d uni centre]
+  (let [{:keys [at r extent]} (galaxy-layout d)
+        gal (get d "id")
+        u (when uni (universe-layout (get uni "galaxies") (get uni "bridges")))
+        names (merge (into {} (map (juxt #(get % "galaxy") #(get % "name"))) (get d "border"))
+                     (into {} (map (juxt #(get % "id") #(get % "name"))) (get uni "galaxies")))
+        ;; ponytail: the 12 most linked neighbours get an arrow; «+N» if a real graph needs more
+        nb (take 12 (sort-by (comp - val) (get d "bridges")))
+        [ux uy] (get-in u [:at gal] [0 0])
+        wish (sort-by first (map-indexed (fn [i [g n]] [(if-let [[x y] (get-in u [:at g])]
+                                                          (js/Math.atan2 (- y uy) (- x ux))
+                                                          (* 2 js/Math.PI (/ i (max 1 (count nb)))))
+                                                        g n])
+                                         nb))
+        angles (when (seq wish) (pack-angles (mapv first wish) 0.3))
+        e (+ extent 30)
+        fs (/ e 20)
+        [ox oy s] (placed (+ e 60 (* 7 fs)) (get at (:anchor @level-at) [0 0]))
+        world (fn [[x y]] [(+ ox (* s x)) (+ oy (* s y))])]
+    (reset! drawn-at {:galaxy gal gal [ox oy]})
+    [:g.level.gx-galaxy {:transform (str "translate(" ox "," oy ") scale(" s ")") :style {:font-size fs}}
+     (for [[a b n] (get d "links") :let [[x1 y1] (at a) [x2 y2] (at b)] :when (and x1 x2)]
+       ^{:key (str a " " b)} [:line.gx-link {:x1 x1 :y1 y1 :x2 x2 :y2 y2 :stroke-width (+ 1 (js/Math.log n))}])
+     (for [[i [_ g n]] (map-indexed vector wish)
+           :let [a (nth angles i) c (js/Math.cos a) sn (js/Math.sin a)
+                 tip [(* c (+ e 50)) (* sn (+ e 50))]
+                 label (str "→ " (or (get names g) (t :ui/level-galaxy)) " · " n)]]
+       ^{:key g}
+       [:g.gx-bridge (hit "g" g (world tip) label)
+        [:line {:x1 (* c e) :y1 (* sn e) :x2 (first tip) :y2 (second tip)}]
+        [:text {:x (* c (+ e 60)) :y (* sn (+ e 60))
+                :text-anchor (cond (> c 0.3) "start" (< c -0.3) "end" :else "middle")} label]])
+     (for [[id title deg] (get d "hubs") :let [[x y] (at id) rr (r id)]]
+       ^{:key id}
+       [:g.gx-star (merge (hit "s" id (world [x y]) title)
+                          {:class (when (= id centre) "here") :transform (str "translate(" x "," y ")")})
+        [:circle {:r rr}]
+        [:text {:y (+ rr (* 0.8 fs))} (short-title title 24)]
+        [:title (str title " · " deg)]])]))
+
+(defn- universe-picture
+  "Every galaxy (`uni`, `sync/galaxies`) as a disc sized by its topics,
+   named by its top hub (the 30 biggest, and the one the star system is in
+   — «you are here»), the bridges between them as lines as thick as they
+   are many (the 400 thickest)."
+  [uni]
+  (let [gs (get uni "galaxies")
+        {:keys [at r extent]} (universe-layout gs (get uni "bridges"))
+        here (get uni "here")
+        fs (/ extent 22)
+        [ox oy s] (placed (+ extent (* 2 fs)) (or (get at (:anchor @level-at)) (get at here) [0 0]))
+        world (fn [[x y]] [(+ ox (* s x)) (+ oy (* s y))])
+        bridges (take 400 (sort-by #(- (nth % 2)) (get uni "bridges")))
+        top (apply max 1 (map #(nth % 2) bridges))
+        named (set (map #(get % "id") (take 30 (sort-by #(- (get % "size")) gs))))]
+    (reset! drawn-at (into {} (map (fn [[id p]] [id (world p)])) at))
+    [:g.level.gx-universe {:transform (str "translate(" ox "," oy ") scale(" s ")") :style {:font-size fs}}
+     (for [[a b n] bridges :let [[x1 y1] (at a) [x2 y2] (at b)] :when (and x1 x2)]
+       ^{:key (str a " " b)} [:line.gx-bridge-line {:x1 x1 :y1 y1 :x2 x2 :y2 y2 :stroke-width (+ 1 (* 7 (js/Math.sqrt (/ n top))))}])
+     (for [g gs :let [id (get g "id") [x y] (at id) rr (r id) nm (get g "name") size (get g "size") here? (= id here)]]
+       ^{:key id}
+       [:g.gx-disc (merge (hit "g" id (world [x y]) nm)
+                          {:class (when here? "here") :transform (str "translate(" x "," y ")")})
+        [:circle {:r rr}]
+        (when (or here? (named id))
+          [:<>
+           [:text.gx-name {:y (+ rr (* 0.8 fs))} (short-title nm 26)]
+           [:text.gx-size {:style {:font-size (min fs (* 0.6 rr))}} size]])
+        (when here? [:text.gx-here {:y (- 0 rr (* 0.7 fs))} (t :ui/level-here)])
+        [:title (str nm " · " (t :ui/galaxy-size {"{n}" size}))]])]))
+
+(defn- answered [x] (when (and x (not (:error x))) x))
+
+(defn- level-picture
+  "The galaxy or the universe on the map, once the server has answered."
+  [kg]
+  (let [[lv {:keys [hub]}] @level
+        gid @store/current
+        centre (:centre (hood kg))
+        ;; the universe at the galaxy level too: where its arrows point, its neighbours' names
+        uni (answered (sync/galaxies gid centre))]
+    (case lv
+      :universe (when uni [universe-picture uni])
+      :galaxy (when-let [d (answered (sync/galaxy gid hub))] [galaxy-picture d uni centre])
+      nil)))
+
+(defn- level-note
+  "What a galaxy or the universe shows — or that it is being computed, or why it failed."
+  [kg]
+  (let [[lv {:keys [hub]}] @level
+        gid @store/current
+        uni (sync/galaxies gid (:centre (hood kg)))
+        gal (when (= lv :galaxy) (sync/galaxy gid hub))
+        err (or (:error gal) (:error uni))]
+    [:div.hood-note.level-note
+     (cond
+       ;; a topic in no galaxy (too few links): the server has none for it
+       (= err "HTTP 404") (t :ui/galaxy-none)
+       err (t :ui/galaxies-failed {"{why}" err})
+       (or (nil? uni) (and (= lv :galaxy) (nil? gal))) (t :ui/galaxies-loading)
+       (= lv :universe) (t :ui/universe-note {"{n}" (count (get uni "galaxies")) "{unlinked}" (get uni "unlinked") "{other}" (get uni "other")})
+       :else (t :ui/galaxy-note {"{name}" (get gal "name") "{n}" (get gal "size")}))]))
+
+(defn- levels-crumb
+  "Where the map is: «Universe › Billing › Topic 8», the level shown not a
+   button, the others are. The galaxy is named once known (at the star
+   system level only peeked at — never asked for a name)."
+  [kg centre]
+  (let [[lv {:keys [hub]}] @level
+        gid @store/current
+        uni (sync/galaxies gid centre (nil? lv))
+        here (get uni "here")
+        gal (when (= lv :galaxy) (answered (sync/galaxy gid hub)))
+        shown (if (= lv :galaxy) (get gal "id") here)
+        ;; known to be in no galaxy (too few links): no middle part
+        no-galaxy? (and (answered uni) (contains? uni "here") (or (nil? here) (= "other" here)) (not= lv :galaxy))
+        nm (or (get gal "name") (some #(when (= here (get % "id")) (get % "name")) (get uni "galaxies")) (t :ui/level-galaxy))
+        part (fn [label on cur?]
+               (if cur?
+                 [:span.level-cur {:aria-current "location"} label]
+                 [:button {:on-click on} label]))]
+    [:nav.levels {:aria-label (t :ui/levels)}
+     (part (t :ui/level-universe) #(to-universe! kg) (= lv :universe))
+     (when-not no-galaxy?
+       [:<> [:span.level-sep "›"]
+        (part nm #(if (= lv :universe) (show-level! [:galaxy {:hub shown}] shown (get @drawn-at shown)) (level-up!))
+              (= lv :galaxy))])
+     ;; the star system — unless the galaxy shown is not the one it is in
+     (when (or (not= lv :galaxy) (nil? shown) (= shown here))
+       [:<> [:span.level-sep "›"]
+        (part (short-title (get-in kg [:concepts centre :title]) 32) to-system! (nil? lv))])]))
+
+;; --- VIEWS (wiki/Views.md): the bar over the map — what the scene shows in
+;; words, back / forward through the draft, Save, Home — the saved views'
+;; menu, and the node menu. The scene itself is loretile.scene.
+
+(declare focus!)
+(defonce ^:private views-open (r/atom false))
+(defonce ^:private save-open (r/atom false))
+
+(defn- title-of
+  "Topic `id`'s title: the scene's graph's, the open graph's, else the id."
+  [id]
+  (or (get-in (scene/kg) [:concepts id :title]) (get-in (store/kg) [:concepts id :title]) id))
+
+(defn step-words
+  "Recipe `rc` in words, «Topic 8 · neighbours · path → Topic 40»: a step about the
+   topic the step before was about does not name it again."
+  [rc]
+  (let [kg (store/kg)
+        subject (fn [{:keys [step id ids from]}] (case step "expand" id "path" from "show" (when (= 1 (count ids)) (first ids)) nil))]
+    (->> (map vector rc (cons nil (map subject rc)))
+         (mapcat (fn [[{:keys [step] :as st} prev]]
+                   (let [named #(when (not= % prev) (title-of %))]
+                     (case step
+                       "show" (if (= 1 (count (:ids st))) [(named (first (:ids st)))] [(t :ui/view-topics {"{n}" (count (:ids st))})])
+                       "expand" [(named (:id st)) (if-let [rel (:relation st)]
+                                                    (t :ui/view-neighbours-by {"{rel}" (edge-label kg (keyword rel))})
+                                                    (t :ui/view-neighbours))]
+                       "path" [(named (:from st)) (t :ui/view-path {"{to}" (title-of (:to st))})]
+                       "select" [(t :ui/view-select {"{type}" (profile/kind-label (fold/profile kg) (keyword (:type st)))})]
+                       "find" [(t :ui/view-find {"{q}" (:query st)})]
+                       "galaxy" [(t :ui/view-galaxy {"{name}" (title-of (:hub st))})]
+                       "hide" [(t :ui/view-hidden {"{n}" (count (:ids st))})]
+                       [step]))))
+         (remove nil?)
+         (str/join " · "))))
+
+(defn- scene-note
+  "What the scene's last step could not do — no path, topics not found, cut
+   at the window's size — or that it failed; nil when nothing to say."
+  [{:keys [steps error]}]
+  (let [{:strs [reason missing]} (peek steps) i (scene/info)]
+    (cond
+      error (t :ui/view-failed {"{why}" error})
+      reason (t :ui/view-no-path {"{why}" reason})
+      (seq missing) (t :ui/view-missing {"{ids}" (str/join ", " missing)})
+      (get i "truncated") (t :ui/view-truncated {"{n}" (count (get i "ids")) "{m}" (get i "truncated")})
+      (and i (empty? (get i "ids"))) (t :ui/view-empty))))
+
+(defn- open-view!
+  "Saved view `v` on the map, at its address."
+  [v]
+  (reset! views-open false)
+  (let [h (str "#/v/" (js/encodeURIComponent (:id v)))]
+    (if (= h js/location.hash) (scene/open! v) (goto! h))))
+
+(defn- views-menu
+  "The saved views of the open graph — this author's and the pinned ones —
+   to open, rename, pin or unpin, delete."
+  []
+  (let [vs (get @scene/listed @store/current) on (:id (:saved (scene/current)))]
+    [:div.views-wrap
+     [:button.vb-btn.views-btn {:aria-expanded (boolean @views-open)
+                                :on-click #(do (when-not @views-open (scene/views!)) (swap! views-open not))}
+      (t :ui/views) " ▾"]
+     (when @views-open
+       [:div.views-menu
+        (if (empty? vs)
+          [:p.muted (t :ui/views-none)]
+          [:ul
+           (for [{:keys [id title pinned] :as v} vs]
+             ^{:key id}
+             [:li {:class (when (= id on) "on")}
+              [:button.view-open {:on-click #(open-view! v)} (when pinned [icons/icon :pin "view-pinned"]) title]
+              ;; a view the assistant made keeps the request: asked again, it is rebuilt as a draft
+              (when (seq (:prompt v))
+                [:button.view-ask {:title (t :ui/view-ask-again-hint {"{prompt}" (:prompt v)}) :aria-label (t :ui/view-ask-again)
+                                   :on-click #(do (reset! views-open false) (scene/home!) (goto! "#/chat") (chat/send! (:prompt v)))}
+                 [icons/icon :chat]])
+              [:button.view-pin {:title (t (if pinned :ui/view-unpin :ui/view-pin)) :aria-label (t (if pinned :ui/view-unpin :ui/view-pin))
+                                 :class (when pinned "on") :on-click #(scene/pin! v (not pinned))}
+               [icons/icon :pin]]
+              [:button.view-rename {:title (t :ui/view-rename) :aria-label (t :ui/view-rename)
+                                    :on-click #(when-let [s (js/prompt (t :ui/view-rename) title)]
+                                                 (when-not (str/blank? s) (scene/rename! v (str/trim s))))}
+               [icons/icon :pencil]]
+              [:button.view-del {:title (t :ui/view-delete) :aria-label (t :ui/view-delete)
+                                 :on-click #(when (js/confirm (t :ui/view-delete-confirm {"{title}" title})) (scene/delete! v))}
+               [icons/icon :trash]]])])])]))
+
+(defn- save-view-form
+  "Save the scene on: its title (the steps in words to start with) and
+   whether it is pinned for everyone; in place when it came from a view."
+  [{:keys [saved recipe]}]
+  [:form.view-save {:on-submit (fn [^js e]
+                                 (.preventDefault e)
+                                 (let [els (.. e -target -elements)
+                                       title (str/trim (.-value (.namedItem els "title")))
+                                       pinned (.-checked (.namedItem els "pinned"))]
+                                   (when-not (str/blank? title)
+                                     (reset! save-open false)
+                                     (p/then (scene/save! title {:pinned pinned}) #(snack! (t :ui/view-saved {"{title}" (:title %)}))))))}
+   [:input {:name "title" :ref focus! :default-value (or (:title saved) (step-words recipe)) :aria-label (t :ui/view-title)
+            :placeholder (t :ui/view-title) :max-length 200}]
+   [:label.view-pinned-label [:input {:type "checkbox" :name "pinned" :default-checked (boolean (:pinned saved))}] (t :ui/view-pinned-label)]
+   [:button.primary {:type "submit"} (t :ui/view-save)]])
+
+(defn- view-bar
+  "Over the map, top-left: what the scene shows in words, back / forward,
+   Save, Home and the saved views; at a galaxy level, «save as view»."
+  []
+  (let [{:keys [saved dirty? recipe] :as cur} (scene/current)
+        gal (when (= :galaxy (first @level)) (:hub (second @level)))]
+    [:div.view-bar-wrap
+     [:div.view-bar {:role "toolbar" :aria-label (t :ui/views)}
+      (when (scene/can-back?) [:button.vb-btn.vb-back {:title (t :ui/view-back) :aria-label (t :ui/view-back) :on-click scene/back!} "←"])
+      (when (scene/can-forward?) [:button.vb-btn.vb-fwd {:title (t :ui/view-forward) :aria-label (t :ui/view-forward) :on-click scene/forward!} "→"])
+      (when cur
+        [:span.vb-words {:title (step-words recipe)}
+         (when (and saved (not dirty?)) [:b.vb-title (:title saved) " · "])
+         (step-words recipe)])
+      (when (and cur (or dirty? (nil? saved)))
+        [:button.vb-btn.vb-save {:on-click #(swap! save-open not)} (t :ui/view-save)])
+      (when cur
+        [:button.vb-btn.vb-home {:title (t :ui/view-home-hint) :on-click scene/home!} (t :ui/view-home)])
+      (when gal
+        [:button.vb-btn.vb-save-galaxy
+         {:on-click #(let [nm (or (get (answered (sync/galaxy @store/current gal)) "name") (title-of gal))]
+                       (p/then (scene/save-recipe! [{:step "galaxy" :hub gal :border true}] (t :ui/view-galaxy {"{name}" nm}))
+                               (fn [v] (snack! (t :ui/view-saved {"{title}" (:title v)})))))}
+         (t :ui/view-save-galaxy)])
+      [views-menu]]
+     (when (and cur @save-open) [save-view-form cur])
+     (when-let [n (and cur (scene-note cur))] [:div.vb-note n])]))
+
+(defn- node-menu-view
+  "The node menu (views): show only this topic, add its neighbours (by one
+   relation when it has several), a path to another, hide it from the scene."
+  [kg]
+  (when-let [{:keys [id x y]} @node-menu]
+    (let [skg (store/kg)
+          rels (->> (concat (fold/edges-at kg id) (fold/edges-at skg id)) (map :type) (remove #{:grounded-in}) distinct (sort-by name))
+          close! #(reset! node-menu nil)
+          item (fn [cls label f] [:button {:class cls :role "menuitem" :on-click #(do (close!) (f))} label])]
+      [:div.node-menu-scrim {:on-click close! :on-context-menu #(do (.preventDefault %) (close!))}
+       [:div.node-menu {:role "menu" :style {:left (max 8 (min x (- (.-innerWidth js/window) 250))) :top (max 8 (min y (- (.-innerHeight js/window) 280)))}
+                        :on-click #(.stopPropagation %)}
+        [:div.node-menu-t (title-of id)]
+        (item "nm-only" (t :ui/view-only-this) #(scene/show! [id]))
+        (item "nm-neighbours" (t :ui/view-add-neighbours) #(scene/expand! id))
+        (when (> (count rels) 1)
+          (for [r rels]
+            ^{:key r} (item "nm-rel" (t :ui/view-neighbours-by {"{rel}" (edge-label skg r)}) #(scene/expand! id {:relation (name r)}))))
+        (item "nm-path" (t :ui/view-path-to) #(reset! path-from id))
+        (when (scene/on?) (item "nm-hide" (t :ui/view-hide) #(scene/hide! [id])))]])))
 
 (defn- bfs-rings
   "id -> hop distance from root; unreachable ids get (inc max-found)."
@@ -1102,9 +1749,9 @@
    pulled them apart again — and REPLACE the places the author dragged nodes
    to: the rings are what this device remembers now."
   [kg]
-  (if (big? kg)
-    ;; a big graph's neighbourhood: its own layout again, the drags forgotten
-    (do (forget-places!) (swap! sim-state assoc :sig nil) (mount-map! kg))
+  (if (starry? kg)
+    ;; a big graph's neighbourhood (or a scene): its own layout again, the drags forgotten
+    (do (when-not (scene-kg? kg) (forget-places!)) (swap! sim-state assoc :sig nil) (mount-map! kg))
   (let [adj (adjacency kg)
         ids (keys (:concepts kg))
         root (or (focus-root)
@@ -1168,7 +1815,8 @@
                            (when-not (filter-passes? f c) " dim filtered-out")))
         map-prop (get-in kg [:graph :map-prop])
         ;; a big graph's map is a star system: size by links, moons small
-        hm (when (big? kg) @hood-marks)
+        hm (when (starry? kg) @hood-marks)
+        in-scene? (scene-kg? kg)
         rr (* R (get-in hm [:scale id] 1))]
     (when p
       [:g {:class (str "node " (status-class status) (when empty? " node-empty") focus-class
@@ -1181,6 +1829,8 @@
            :transform (str "translate(" (:x p) "," (:y p) ")")
            :ref (el-ref node-els id)
            :tab-index 0
+           ;; the node menu (views, wiki/Views.md) at the pointer
+           :on-context-menu (fn [^js e] (.preventDefault e) (reset! graph-sel id) (open-node-menu! id (.-clientX e) (.-clientY e)))
            :on-pointer-down (fn [^js e]
                               (.stopPropagation e)
                               (.setPointerCapture (.-currentTarget e) (.-pointerId e))
@@ -1228,7 +1878,8 @@
                                 ;; dropped: it stays where the author put it, remembered
                                 ;; on this device (Rearrange or a layout switch forgets it)
                                 (do (cool!)
-                                    (place! {id [(.-fx n) (.-fy n)]}))
+                                    ;; a scene is laid out anew each step: the map's places are Home's
+                                    (when-not in-scene? (place! {id [(.-fx n) (.-fy n)]})))
                                 (node-click id))))}
        ;; selection halo — kintale: a ring offset from the node, in the node's
        ;; own colour (Denis 2026-11-19: the accent brown looked foreign on a
@@ -1249,6 +1900,11 @@
            [:<>
             [orbit-chip "orbit-link" -35 rr (t :ui/link) #(reset! link-mode {:from id})
              [glyph :link "currentColor" 13]]
+            ;; views (wiki/Views.md): show only this, its neighbours, a path, hide
+            [orbit-chip "orbit-views" 145 rr (t :ui/view-menu)
+             #(let [b (some-> ^js (.get node-els id) .getBoundingClientRect)]
+                (open-node-menu! id (if b (.-left b) 0) (if b (.-bottom b) 0)))
+             [glyph :rows "currentColor" 13]]
             [orbit-chip (str "orbit-del" (when pending? " pending")) 35 rr
              (t (if pending? :ui/cancel :ui/remove))
              #(del-toggle! id (ops/discard-node id (fold/material-ids kg id)))
@@ -1271,10 +1927,16 @@
        ;; are not here; a tap on it is a tap on the node — opened, the window
        ;; re-centres on it (sync/recentre!). Top-left: the orbit chips are right.
        ;; …or, on a big graph's map, a planet's moons left off it (`build-hood!`)
-       (when-let [[cls n] (if-let [n (get-in (store/window-of) [:hidden id])] ["hidden-badge" n] (some->> (get-in hm [:more id]) (vector "moons-badge")))]
+       ;; …or, in a scene, its links leading out of the scene — a tap there adds those neighbours
+       (when-let [[cls n] (if-let [n (if in-scene? (get (scene/hidden) id) (get-in (store/window-of) [:hidden id]))]
+                            ["hidden-badge" n]
+                            (some->> (get-in hm [:more id]) (vector "moons-badge")))]
          (let [label (str "+" n) w (+ 10 (* 6 (count label)))]
-           [:g {:class cls :transform (str "translate(" (- (* 0.75 rr)) "," (- (* 0.75 rr)) ")")}
-            [:title (t :ui/hidden-links {"{n}" n})]
+           [:g (cond-> {:class cls :transform (str "translate(" (- (* 0.75 rr)) "," (- (* 0.75 rr)) ")")}
+                 in-scene? (assoc :on-pointer-down #(.stopPropagation %)
+                                  :on-pointer-up #(.stopPropagation %)
+                                  :on-click (fn [^js e] (.stopPropagation e) (scene/expand! id))))
+            [:title (t (if in-scene? :ui/view-hidden-links :ui/hidden-links) {"{n}" n})]
             [:rect {:x (- (/ w 2)) :y -8 :width w :height 16 :rx 8}]
             [:text {:y 0.5} label]]))
        [:text.node-label {:y (+ rr 16)}
@@ -1340,15 +2002,25 @@
        [:div.map-tools [legend-btn] [layout-btn] [fullscreen-btn] [asof-btn] [filter-btn] [changeset-badge]]
        ;; backend mode: the graph's seed is on its way from the server
        (when (store/loading?) [:div.hood-note.graph-loading (t :ui/server-graphs-loading)])
-       ;; a big graph says what part of it the map shows, and how to move
-       (when-let [{:keys [centre ids]} (hood kg)]
+       ;; a big graph says what part of it the map shows, and how to move;
+       ;; the view bar (wiki/Views.md) is over every map — a scene's in place of the levels
+       (let [{:keys [centre ids kind] :as h} (hood kg)
+             home-hood? (and h (not kind))]
          [:<>
-          [hood-note centre (count ids) (or (:total (store/window-of)) (count (:concepts kg)))
-           (get-in kg [:concepts centre :title])]
-          [hubs-list kg centre]])
+          (when home-hood?
+            (if @level
+              [level-note kg]
+              [hood-note centre (count ids) (or (:total (store/window-of)) (count (:concepts kg)))
+               (get-in kg [:concepts centre :title])]))
+          [:div.map-left
+           ;; (not over an empty graph, nor in the past view: a scene is of the graph as it stands)
+           (when (and (nil? @store/as-of) (or kind (seq (:concepts kg)))) [view-bar])
+           (when home-hood? [:<> [levels-crumb kg centre] [hubs-list kg centre]])]])
+       [node-menu-view kg]
        ;; the past is for looking at: no tools that write
        (when (nil? @store/as-of) [rail])
-       (if (and (empty? (:concepts kg)) (empty? (:proposals kg)))
+       ;; (an empty scene is an empty map: the bar says why)
+       (if (and (empty? (:concepts kg)) (empty? (:proposals kg)) (not (scene-kg? kg)))
          [:div.empty
           [icons/icon :graph "empty-ico"]
           ;; the ONLY screen with no tour (it needs a graph to point at), so
@@ -1386,6 +2058,9 @@
            [:marker#arrow {:viewBox "0 0 10 10" :refX 8 :refY 5
                            :markerWidth 7 :markerHeight 7 :orient "auto-start-reverse"}
             [:path {:d "M 0 1 L 9 5 L 0 9 z"}]]]
+          ;; a big graph's galaxy or universe instead of the star system
+          (if (and @level (big? kg))
+            [level-picture kg]
           (let [ps @positions   ; deref: a publish re-renders (a tick only moves elements — draw-live!)
                 focus (or (ego-focus kg) (course-focus kg))
                 lit (or (:ids focus) (some-> (:closure focus) set))
@@ -1412,7 +2087,8 @@
                      [:text.ego-more {:x mx :y my} [:title (t :ui/ego-more {"{n}" more})] (str "+" more)])])])
              ;; a star system: the links that hold it (star — planet — moon) drawn,
              ;; the ones across it faint — they crossed it every which way
-             (let [tree (when shown (set (map (fn [[k v]] #{k v}) (:parent (hood kg)))))]
+             (let [h (hood kg)
+                   tree (when shown (or (:tree h) (when-let [par (or (:parent h) (when-not (:kind h) {}))] (set (map (fn [[k v]] #{k v}) par)))))]
                (for [e edges]
                  ^{:key (str e)} [edge-line e (or (and lit (not (and (lit (:from e)) (lit (:to e)))))
                                                   (and tree (not (tree #{(:from e) (:to e)}))))
@@ -1433,9 +2109,10 @@
                  (let [dy (+ 16 (* R (get-in (when shown @hood-marks) [:scale sel] 1)))]
                  [:text.node-label.sel-label {:x (:x p) :y (+ (:y p) dy) :data-dy dy :pointer-events "none"
                                               :ref (el-ref edge-els :sel-label [sel sel "sel"])}
-                  (get-in kg [:concepts sel :title])])))])
-          (for [g (filter #(= :concept (:of (val %))) (:proposals kg))]
-            ^{:key (key g)} [ghost-node g])])])}))
+                  (get-in kg [:concepts sel :title])])))]))
+          (when-not (or @level (scene-kg? kg))
+            (for [g (filter #(= :concept (:of (val %))) (:proposals kg))]
+              ^{:key (key g)} [ghost-node g]))])])}))
 
 ;; --- forms ------------------------------------------------------------------
 
@@ -2804,8 +3481,14 @@
 ;; keystroke it cost seconds at 40k topics
 (defonce ^:private topic-rows-cache (atom [nil nil]))
 
-(defn- topic-rows [kg]
-  (let [[k v] @topic-rows-cache]
+;; …and a scene's topics, in a cache of their own (wiki/Views.md)
+(defonce ^:private scene-rows-cache (atom [nil nil]))
+;; the palette's scope per view: :view or :graph (default) — (or saved id :draft) → scope
+(defonce ^:private palette-scope (r/atom {}))
+
+(defn- topic-rows [kg & [cache]]
+  (let [cache (or cache topic-rows-cache)
+        [k v] @cache]
     (if (identical? k (:concepts kg))
       v
       (let [v (vec (for [[id c] (:concepts kg)
@@ -2814,7 +3497,7 @@
                       ;; a node is found by its properties too (2026-11-20)
                       :props props :lc (str/lower-case (str (:title c))) :lprops (mapv str/lower-case props)
                       :run #(goto! (str "#/c/" (js/encodeURIComponent id)))}))]
-        (reset! topic-rows-cache [(:concepts kg) v])
+        (reset! cache [(:concepts kg) v])
         v))))
 
 (defn- server-topic-rows
@@ -2846,26 +3529,50 @@
                                   200)))))]
     (fn [_]
       (let [lq (str/lower-case @q)
+            ;; a scene on the map (wiki/Views.md): its topics come first, marked
+            ;; «in view»; the scope is this view or the whole graph (Tab flips it)
+            in-view (some-> (scene/info) (get "ids") set)
+            scope-key (or (:id (:saved @scene/state)) :draft)
+            scope (if in-view (get @palette-scope scope-key :graph) :graph)
+            flip! #(swap! palette-scope assoc scope-key (if (= scope :view) :graph :view))
+            pool (if in-view
+                   (concat (topic-rows (scene/kg) scene-rows-cache) (when (= :graph scope) (palette-actions kg)))
+                   (palette-actions kg))
+            ;; one row per topic, at most the 12 shown: the scan stops once it has them
+            add (fn [out a] (cond (>= (count out) 12) (reduced out)
+                                  (and (:topic a) (some #(= (:topic a) (:topic %)) out)) out
+                                  :else (conj out a)))
             ;; a title match, else a property «key: value» that holds the query —
             ;; shown as the row's hint, so the person sees why it matched
-            ;; at most the 12 rows shown: the scan stops once it has them
-            acts (vec (take 12 (keep (fn [a]
-                                       (cond
-                                         (str/includes? (or (:lc a) (str/lower-case (:label a))) lq) a
-                                         (seq lq) (when-let [i (first (keep-indexed (fn [i p] (when (str/includes? p lq) i))
-                                                                                    (or (:lprops a) (map str/lower-case (:props a)))))]
-                                                    (assoc a :hint (nth (:props a) i)))))
-                                     (palette-actions kg))))
+            acts (reduce add [] (keep (fn [a]
+                                        (cond
+                                          (str/includes? (or (:lc a) (str/lower-case (:label a))) lq) a
+                                          (seq lq) (when-let [i (first (keep-indexed (fn [i p] (when (str/includes? p lq) i))
+                                                                                     (or (:lprops a) (map str/lower-case (:props a)))))]
+                                                     (assoc a :hint (nth (:props a) i)))))
+                                      pool))
             ;; a window's topics are found here; the rest of the graph by the server
             acts (let [{fq :q rows :rows} @found]
-                   (if (= fq @q)
-                     (reduce (fn [out r] (if (or (>= (count out) 12) (some #(= (:topic r) (:topic %)) out)) out (conj out r)))
-                             acts rows)
-                     acts))
-            run! (fn [a] (reset! palette-open false) ((:run a)))]
+                   (if (and (= fq @q) (= :graph scope)) (reduce add acts rows) acts))
+            acts (if in-view
+                   (vec (sort-by #(if (:in-view %) 0 1) (map #(cond-> % (in-view (:topic %)) (assoc :in-view true)) acts)))
+                   acts)
+            ;; a topic outside the scene: added to it (Enter), or a new draft of its own
+            ;; (Shift+Enter); «path to…» asked: it is the other end
+            run! (fn [a & [alone?]]
+                   (reset! palette-open false)
+                   (let [id (:topic a)]
+                     (cond
+                       (and id @path-from) (let [from @path-from] (reset! path-from nil) (scene/path! from id))
+                       (and id in-view (not (in-view id))) (if alone? (scene/open-alone! id) (scene/add! [id]))
+                       :else ((:run a)))))]
         [:div.cmd-scrim {:on-click #(reset! palette-open false)}
          [:div.cmd-palette {:on-click #(.stopPropagation %)}
-          [:div.cmd-title (t :ui/palette-title)]
+          [:div.cmd-title (t :ui/palette-title)
+           (when in-view
+             [:span.cmd-scope {:role "group" :aria-label (t :ui/view-scope-hint) :title (t :ui/view-scope-hint)}
+              [:button {:class (when (= :view scope) "on") :aria-pressed (= :view scope) :on-click #(when (not= :view scope) (flip!))} (t :ui/view-scope-view)]
+              [:button {:class (when (= :graph scope) "on") :aria-pressed (= :graph scope) :on-click #(when (not= :graph scope) (flip!))} (t :ui/view-scope-graph)]])]
           ;; semi-controlled (grow-textarea's reason): nothing else writes q,
           ;; and a controlled input here dropped fast keystrokes — a truncated
           ;; query then matched the wrong row (session-check, 2026-09-08)
@@ -2877,19 +3584,26 @@
               (case (.-key e)
                 "ArrowDown" (do (.preventDefault e) (swap! sel #(min (inc %) (max 0 (dec (count acts))))))
                 "ArrowUp" (do (.preventDefault e) (swap! sel #(max (dec %) 0)))
-                "Enter" (when-let [a (nth acts @sel nil)] (run! a))
+                "Enter" (when-let [a (nth acts @sel nil)] (run! a (.-shiftKey e)))
+                "Tab" (when in-view (.preventDefault e) (flip!) (reset! sel 0))
                 "Escape" (reset! palette-open false)
                 nil))}]
           (if (empty? acts)
             [:p.cmd-empty (t :ui/nothing-found)]
             [:ul.cmd-list
-             (for [[i a] (map-indexed vector (take 12 acts))]
+             (for [[i a] (map-indexed vector (take 12 acts))
+                   :let [outside? (and in-view (:topic a) (not (:in-view a)))]]
                ^{:key (str (:topic a) (:label a))}
-               [:li {:class (when (= i @sel) "sel")
+               [:li {:class (str (when (= i @sel) "sel") (when (:in-view a) " in-view"))
                      :on-click #(run! a)}
                 [icons/icon (:icon a) "cmd-ico"] [:span.cmd-label (:label a)]
+                (when (:in-view a) [:span.cmd-in-view (t :ui/view-in)])
                 (when (:group a) [:span.cmd-group (:group a)])
-                (when (:hint a) [:span.muted (str "  " (:hint a))])])])]]))))
+                (when (:hint a) [:span.muted (str "  " (:hint a))])
+                (when outside?
+                  [:span.cmd-choice
+                   [:button.cmd-add {:title "Enter" :on-click (fn [^js e] (.stopPropagation e) (run! a))} (t :ui/view-add)]
+                   [:button.cmd-alone {:title "Shift+Enter" :on-click (fn [^js e] (.stopPropagation e) (run! a true))} (t :ui/view-open-alone)]])])])]]))))
 
 ;; --- shell -------------------------------------------------------------------
 
@@ -2958,6 +3672,7 @@
        :bad-object-link (t :ui/error-bad-object-link)
        :past-view (t :ui/error-past-view)
        :not-loaded (t :ui/error-not-loaded)
+       :view-not-found (t :ui/error-view-not-found {"{id}" detail})
        ;; typed ontologies (loretile.typing): the first misfit or model problem, and how many
        :property-misfit (let [[id kind why] (first detail)]
                           (t :ui/error-property-misfit
@@ -3867,7 +4582,7 @@
         [:button.rbtn.nav-ego {:title (t :ui/ego) :class (when @ego-mode "on")
                                :on-click #(swap! ego-mode not)}
          [icons/icon :lineage]]
-        [:button.rbtn.nav-tidy {:title (t :ui/tidy) :on-click #(rearrange! (store/kg))}
+        [:button.rbtn.nav-tidy {:title (t :ui/tidy) :on-click #(rearrange! (or (scene/kg) (store/kg)))}
          [icons/icon :tidy]]
         (when (profile/learnable? (store/profile))
           [:a.rbtn.nav-course {:title (t :ui/course) :href "#/course/new"} [icons/icon :notes]])
@@ -3885,6 +4600,8 @@
 (defn- redo-asked! []
   (store/after! (store/redo!) #(if % (snack! (t :ui/redone)) (snack! (t :ui/nothing-to-redo)))))
 
+(defonce ^:private esc-at (atom 0))   ; when Escape was last pressed over a scene
+
 (defn global-keys! []
   (js/window.addEventListener
    "keydown"
@@ -3901,6 +4618,26 @@
             (not (#{"INPUT" "TEXTAREA" "SELECT"} (.. e -target -tagName))))
        (do (.preventDefault e)
            (if (or (= "KeyY" (.-code e)) (.-shiftKey e)) (redo-asked!) (undo-asked!)))
+
+       ;; a big graph's galaxy or universe on the map, nothing open over it:
+       ;; back to the star system (wiki/Big-Graphs.md § Galaxies)
+       (and (= "Escape" (.-key e)) @level
+            (not (or @palette-open @show-new-concept @drawer-open @link-mode @link-draft)))
+       (to-system!)
+
+       ;; views: a menu or a «path to…» is cancelled first
+       (and (= "Escape" (.-key e)) (or @node-menu @path-from))
+       (do (reset! node-menu nil) (reset! path-from nil))
+
+       ;; a scene on the map, nothing open over it: Escape twice is Home (wiki/Views.md)
+       ;; — the first press says so; at a galaxy level one press was already back
+       (and (= "Escape" (.-key e)) (scene/on?)
+            (not (or @palette-open @show-new-concept @drawer-open @link-mode @link-draft))
+            (not (#{"INPUT" "TEXTAREA" "SELECT"} (.. e -target -tagName))))
+       (let [now (js/Date.now)]
+         (if (< (- now @esc-at) 1500)
+           (do (reset! esc-at 0) (scene/home!))
+           (do (reset! esc-at now) (snack! (t :ui/view-esc-again)))))
 
        (= "Escape" (.-key e))
        (do (reset! palette-open false) (reset! show-new-concept false)
@@ -4016,7 +4753,10 @@
      [:a.hat {:class (when learner? "on") :href "#/courses"} [icons/icon :notes] (t :ui/hat-learn)]]))
 
 (defn app []
-  (let [kg (store/kg)]
+  (let [kg (store/kg)
+        ;; the map draws the scene on, when there is one (wiki/Views.md; the
+        ;; past view is the graph as it stood); everything else reads the graph
+        mkg (or (when (nil? @store/as-of) (scene/kg)) kg)]
     ;; .past: the as-of view — CSS removes every control that writes
     [:div.app {:class (when @store/as-of "past")}
      [:header
@@ -4045,16 +4785,18 @@
      (when @palette-open [palette kg])
      (when @link-mode
        [:div.hint (t :ui/link-mode-hint)])
+     (when-let [from @path-from]
+       [:div.hint.path-hint (t :ui/view-path-hint {"{title}" (title-of from)})])
      (let [view (:view @route)
            split {:class (str "win-" (name (if (= :chat view) @chat/size @win-size)))}]
        (case view
          ;; the concept is a WINDOW over the map (kintale gpopup), not a column
          :concept [:div.map-page
-                   [map-view kg]
+                   [map-view mkg]
                    [:div.gpopup split ^{:key (:id @route)} [concept-panel kg (:id @route)]]]
-         :course [:div.split split [map-view kg] [course-panel kg (:id @route)]]
-         :source [:div.split split [map-view kg] ^{:key (:id @route)} [source-panel kg (:id @route) (:anchor @route)]]
-         :chat [:div.split split [map-view kg] [chat/chat-view]]
+         :course [:div.split split [map-view mkg] [course-panel kg (:id @route)]]
+         :source [:div.split split [map-view mkg] ^{:key (:id @route)} [source-panel kg (:id @route) (:anchor @route)]]
+         :chat [:div.split split [map-view mkg] [chat/chat-view]]
          :settings [settings-page]
          :ontology [ontology-page kg]
          :graphs [graphs-page]
@@ -4062,6 +4804,6 @@
          ;; on the catalog, in learner mode, beside the courses
          :catalog [:div.split.catalog-split {:class "win-normal"} [catalog kg] [guide/view]]
          :learn [learn/view (:id @route)]
-         [map-view kg]))
+         [map-view mkg]))
      (when @snack [:div.snack @snack])
      [peer-pills]]))

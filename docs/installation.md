@@ -418,7 +418,10 @@ Agents (Claude Code, any MCP client) reach the server's graphs at
 
 - **Read tools:** `list-graphs`, then on a graph's URN `describe-ontology`,
   `search-nodes` (words, and meaning when an embedding model is set up),
-  `open-node`, `list-nodes`, `list-edges`, `check-cqs`.
+  `open-node`, `list-nodes`, `list-edges`, `check-cqs`; to traverse,
+  `expand-node`, `find-paths` (how two nodes are connected), `select-nodes`
+  (a type's nodes by their properties); the team's pinned views:
+  `list-views`, `open-view` (below).
 - **Write tools** (`:writes true`): `create-graph` (a URN, a title, an
   ontology) and `change` (a patch, as above: nodes, edges, removals). A write is judged by the graph's
   rules exactly like an author's edit in the app — refused as a whole with
@@ -426,6 +429,32 @@ Agents (Claude Code, any MCP client) reach the server's graphs at
   with the author `mcp`.
 - Anyone holding the token reads every graph (and, with writes, changes it):
   give it only to agents you trust, and keep the server behind HTTPS.
+
+## Traversing a graph, saved views
+
+The map's views read a graph in steps, and so can any other system — each a
+`POST` naming the graph in its JSON body, each answered with the topics it
+found as rows (a window's shape: `nodes`, the `edges` among them, `heads`)
+plus `scene`: `{ids, steps, hidden}` — `hidden` counts, per topic, the links
+leading out of what was found:
+
+| endpoint | body | finds |
+|---|---|---|
+| `/api/graph/expand` | `graph, id, relation?, direction? (out, in, both), depth? (1–3), limit? (50)` | a node and its neighbours |
+| `/api/graph/path` | `graph, from, to, max-length? (6), max-paths? (3), relation?, directed?` | the shortest chains between two nodes (`steps[0].paths`), or `reason` when none is within `max-length` |
+| `/api/graph/select` | `graph, type, where? {field: value \| [values] \| {min, max}}, limit? (200), from?` | a type's nodes whose properties match, by title, paged (`total`, `next`) |
+| `/api/graph/find` | `graph, query, limit? (20), mode? (hybrid, semantic, verbatim)` | the search's hits, each with why it matched (`words`, `meaning`, `both`) |
+| `/api/graph/scene` | `graph, recipe: [steps]` | steps in order — each `{"step": "expand", …}` as above, plus `show {ids}`, `hide {ids?, type?}`, `galaxy {hub, border?}` |
+
+At most 2 000 topics an answer. A **saved view** is a recipe with a title, kept
+beside the graph (not in its history): `/api/graph/views {graph, owner?}`
+lists every pinned view and the owner's; `/api/graph/view-save {graph, view:
+{id?, title, prompt?, recipe, pinned?, owner?}}` creates or updates one (a
+recipe whose steps do not check is refused, `400`); `/api/graph/view-delete
+{graph, id}`; `/api/saved-view {id}` reads one by its id. There is no sign-in:
+`owner` is the name a client states, and a personal view is only unlisted —
+anyone who has its id, or can reach the server, can read it. Deleting a graph
+deletes its views.
 
 ## Importing a log of events
 

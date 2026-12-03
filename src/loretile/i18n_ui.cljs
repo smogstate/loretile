@@ -757,6 +757,63 @@
    :ui/hubs {:ru "Самые связанные" :de "Am stärksten verbunden" :en "Most connected"}
    :ui/hubs-hint {:ru "Темы с наибольшим числом связей — нажмите, чтобы карта встала вокруг неё" :de "Die Themen mit den meisten Verbindungen — antippen, um die Karte darum aufzubauen" :en "The topics with the most links — tap one to build the map around it"}
    :ui/hood-note {:ru "Показаны {n} из {m} тем — рядом с «{title}». Нажмите тему, чтобы перейти к ней; Ctrl+K — найти любую" :de "{n} von {m} Themen — rund um „{title}“. Tippen Sie ein Thema an, um dorthin zu gehen; Strg+K findet jedes" :en "Showing {n} of {m} topics — around «{title}». Tap a topic to move there; Ctrl+K finds any"}
+   :ui/levels {:ru "Уровень карты" :de "Ebene der Karte" :en "Map level"}
+   :ui/level-universe {:ru "Вселенная" :de "Universum" :en "Universe"}
+   :ui/level-galaxy {:ru "Галактика" :de "Galaxie" :en "Galaxy"}
+   :ui/level-here {:ru "Вы здесь" :de "Sie sind hier" :en "You are here"}
+   :ui/galaxy-size {:ru "тем: {n}" :de "{n} Themen" :en "{n} topics"}
+   :ui/galaxies-loading {:ru "Ищем галактики — на большом графе в первый раз это займёт несколько секунд…" :de "Galaxien werden gesucht — bei einem großen Graphen dauert das beim ersten Mal einige Sekunden…" :en "Computing galaxies — on a big graph the first time takes a few seconds…"}
+   :ui/galaxies-failed {:ru "Галактики не получены ({why}). Esc — назад к звёздной системе" :de "Galaxien nicht erhalten ({why}). Esc — zurück zum Sternsystem" :en "Galaxies not received ({why}). Esc — back to the star system"}
+   :ui/galaxy-none {:ru "Эта тема не входит ни в одну галактику — у неё слишком мало связей. Esc — назад" :de "Dieses Thema gehört zu keiner Galaxie — es hat zu wenige Verbindungen. Esc — zurück" :en "This topic is in no galaxy — it has too few links. Esc — back"}
+   :ui/universe-note {:ru "Галактик: {n} · тем без связей: {unlinked} · в мелких группах: {other}. Нажмите галактику, чтобы открыть её; Esc — назад" :de "{n} Galaxien · {unlinked} Themen ohne Verbindung · {other} in kleinen Gruppen. Tippen Sie eine Galaxie an, um sie zu öffnen; Esc — zurück" :en "{n} galaxies · {unlinked} topics with no link · {other} in small groups. Tap a galaxy to open it; Esc — back"}
+   :ui/galaxy-note {:ru "Галактика «{name}»: тем {n}, показаны самые связанные. Нажмите звезду — откроется её звёздная система; стрелки ведут в соседние галактики" :de "Galaxie „{name}“: {n} Themen, die am stärksten verbundenen gezeigt. Tippen Sie einen Stern an für sein Sternsystem; die Pfeile führen zu den Nachbargalaxien" :en "Galaxy «{name}»: {n} topics, the most connected shown. Tap a star for its star system; the arrows lead to the neighbouring galaxies"}
+   ;; views (wiki/Views.md): the scene on the map, its bar, the node menu, the saved views
+   :ui/views {:ru "Виды" :de "Ansichten" :en "Views"}
+   :ui/views-none {:ru "Сохранённых видов нет — соберите вид и нажмите «Сохранить»" :de "Keine gespeicherten Ansichten — stellen Sie eine zusammen und drücken Sie „Speichern“" :en "No saved views — make one and press Save"}
+   :ui/view-menu {:ru "Вид: только эта, соседи, путь…" :de "Ansicht: nur dieses, Nachbarn, Pfad…" :en "View: only this, neighbours, path…"}
+   :ui/view-only-this {:ru "Только эта" :de "Nur dieses" :en "Show only this"}
+   :ui/view-add-neighbours {:ru "Добавить соседей" :de "Nachbarn hinzufügen" :en "Add neighbours"}
+   :ui/view-neighbours-by {:ru "соседи: {rel}" :de "Nachbarn: {rel}" :en "neighbours: {rel}"}
+   :ui/view-neighbours {:ru "соседи" :de "Nachbarn" :en "neighbours"}
+   :ui/view-path-to {:ru "Путь к…" :de "Pfad zu…" :en "Path to…"}
+   :ui/view-path-hint {:ru "Путь от «{title}»: нажмите вторую тему или найдите её (Ctrl+K). Esc — отмена" :de "Pfad von „{title}“: tippen Sie das zweite Thema an oder suchen Sie es (Strg+K). Esc — abbrechen" :en "Path from «{title}»: tap the other topic or find it (Ctrl+K). Esc — cancel"}
+   :ui/view-path {:ru "путь → {to}" :de "Pfad → {to}" :en "path → {to}"}
+   :ui/view-hide {:ru "Скрыть" :de "Ausblenden" :en "Hide"}
+   :ui/view-hidden {:ru "скрыто: {n}" :de "{n} ausgeblendet" :en "{n} hidden"}
+   :ui/view-topics {:ru "тем: {n}" :de "{n} Themen" :en "{n} topics"}
+   :ui/view-select {:ru "все «{type}»" :de "alle „{type}“" :en "every «{type}»"}
+   :ui/view-find {:ru "поиск «{q}»" :de "Suche „{q}“" :en "search «{q}»"}
+   :ui/view-galaxy {:ru "галактика «{name}»" :de "Galaxie „{name}“" :en "galaxy «{name}»"}
+   :ui/view-hidden-links {:ru "Ещё связей вне вида: {n} — нажмите, чтобы добавить этих соседей" :de "{n} weitere Verbindungen außerhalb der Ansicht — antippen, um diese Nachbarn hinzuzufügen" :en "{n} more links outside the view — tap to add those neighbours"}
+   :ui/view-back {:ru "Назад" :de "Zurück" :en "Back"}
+   :ui/view-forward {:ru "Вперёд" :de "Vorwärts" :en "Forward"}
+   :ui/view-save {:ru "Сохранить" :de "Speichern" :en "Save"}
+   :ui/view-title {:ru "Название вида" :de "Name der Ansicht" :en "The view's title"}
+   :ui/view-pinned-label {:ru "Закрепить для всех" :de "Für alle anheften" :en "Pin for everyone"}
+   :ui/view-saved {:ru "Вид «{title}» сохранён" :de "Ansicht „{title}“ gespeichert" :en "View «{title}» saved"}
+   :ui/view-home {:ru "Домой" :de "Start" :en "Home"}
+   :ui/view-home-hint {:ru "Обычная карта графа (Esc дважды); вид не пропадёт — «Назад» вернёт его" :de "Die normale Karte des Graphen (zweimal Esc); die Ansicht geht nicht verloren — „Zurück“ bringt sie wieder" :en "The graph's normal map (Escape twice); the view is not lost — Back returns to it"}
+   :ui/view-esc-again {:ru "Esc ещё раз — домой, к обычной карте" :de "Noch einmal Esc — zurück zur normalen Karte" :en "Escape again — Home, the normal map"}
+   :ui/view-save-galaxy {:ru "Сохранить как вид" :de "Als Ansicht speichern" :en "Save as view"}
+   :ui/view-pin {:ru "Закрепить для всех" :de "Für alle anheften" :en "Pin for everyone"}
+   :ui/view-unpin {:ru "Открепить" :de "Lösen" :en "Unpin"}
+   :ui/view-ask-again {:ru "Спросить снова" :de "Erneut fragen" :en "Ask again"}
+   :ui/view-ask-again-hint {:ru "Спросить помощника снова: «{prompt}»" :de "Den Assistenten erneut fragen: „{prompt}“" :en "Ask the assistant again: «{prompt}»"}
+   :ui/view-rename {:ru "Переименовать вид" :de "Ansicht umbenennen" :en "Rename the view"}
+   :ui/view-delete {:ru "Удалить вид" :de "Ansicht löschen" :en "Delete the view"}
+   :ui/view-delete-confirm {:ru "Удалить вид «{title}»? Граф не изменится." :de "Ansicht „{title}“ löschen? Der Graph bleibt unverändert." :en "Delete the view «{title}»? The graph stays as it is."}
+   :ui/view-failed {:ru "Вид не построен: {why}" :de "Ansicht nicht aufgebaut: {why}" :en "The view could not be built: {why}"}
+   :ui/view-no-path {:ru "Путь не найден ({why})" :de "Kein Pfad gefunden ({why})" :en "No path found ({why})"}
+   :ui/view-missing {:ru "Нет таких тем: {ids}" :de "Diese Themen gibt es nicht: {ids}" :en "No such topics: {ids}"}
+   :ui/view-truncated {:ru "Показаны первые {n} из {m} тем" :de "Die ersten {n} von {m} Themen" :en "The first {n} of {m} topics shown"}
+   :ui/view-empty {:ru "В этом виде нет тем" :de "Diese Ansicht enthält keine Themen" :en "Nothing in this view"}
+   :ui/view-in {:ru "в виде" :de "in der Ansicht" :en "in view"}
+   :ui/view-add {:ru "В вид" :de "In die Ansicht" :en "Add to this view"}
+   :ui/view-open-alone {:ru "Отдельно" :de "Für sich" :en "Open on its own"}
+   :ui/view-scope-hint {:ru "Где искать (Tab переключает)" :de "Wo suchen (Tab wechselt)" :en "Where to search (Tab switches)"}
+   :ui/view-scope-view {:ru "Этот вид" :de "Diese Ansicht" :en "This view"}
+   :ui/view-scope-graph {:ru "Весь граф" :de "Ganzer Graph" :en "Whole graph"}
+   :ui/error-view-not-found {:ru "Вид «{id}» не найден — его удалили или ссылка неверна" :de "Ansicht „{id}“ nicht gefunden — gelöscht oder der Link ist falsch" :en "View «{id}» not found — deleted, or the link is wrong"}
    :ui/error-store-refused {:ru "Правка не принята — граф уже другой: {why}" :de "Die Änderung wurde nicht angenommen — der Graph ist schon anders: {why}" :en "The edit was not accepted — the graph has changed: {why}"}
    :ui/error-storage-full {:ru "Хранилище браузера переполнено — последнее изменение не сохранилось. Экспортируйте граф или удалите старые беседы"
                            :de "Browser-Speicher voll — die letzte Änderung wurde nicht gespeichert. Graph exportieren oder alte Gespräche löschen"

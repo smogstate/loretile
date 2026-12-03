@@ -20,6 +20,7 @@
             [loretile.exercise :as ex]
             [loretile.session :as session]
             [loretile.tour :as tour]
+            [loretile.scene :as scene]
             [loretile.store :as store]
             [loretile.sync :as sync]
             [loretile.tools :as tools]
@@ -941,14 +942,42 @@
 ;; — and by profile: a graph with nothing learnable has no courses, learners
 ;; or exercises, so those are never offered there (business dogfood
 ;; 2026-10-15: the intake of a process map was told it could start a course)
+;; what the map shows (wiki/Views.md § The assistant): the map stands beside the chat
+(def ^:private view-reads
+  #{"view-show" "view-expand" "view-path" "view-select" "view-find" "view-galaxy" "view-hide" "view-back" "view-home"
+    "view-current" "view-save" "view-list" "view-open" "view-rename" "view-pin"})
 (defn- intake-reads []
-  (if (profile/learnable? (store/profile))
-    #{"search-nodes" "open-node" "list-courses" "learner-gaps" "list-graphs" "list-changesets"}
-    #{"search-nodes" "open-node" "check-cqs" "describe-ontology" "check-model" "list-graphs" "list-changesets"}))
+  (into view-reads
+        (if (profile/learnable? (store/profile))
+          #{"search-nodes" "open-node" "list-courses" "learner-gaps" "list-graphs" "list-changesets"}
+          #{"search-nodes" "open-node" "check-cqs" "describe-ontology" "check-model" "list-graphs" "list-changesets"})))
 (defn- intake-acts []
   (if (profile/learnable? (store/profile))
-    #{"go-to-node" "start-course" "draft-exercises" "create-graph" "open-graph" "apply-changeset"}
-    #{"go-to-node" "create-graph" "open-graph" "apply-changeset"}))
+    #{"go-to-node" "start-course" "draft-exercises" "create-graph" "open-graph" "apply-changeset" "view-delete"}
+    #{"go-to-node" "create-graph" "open-graph" "apply-changeset" "view-delete"}))
+
+(defn- views-instruction
+  "The assistant controls what the map shows (wiki/Views.md): a scene is a
+   DRAFT, saved only when the user asks."
+  []
+  (str
+   ;; i18n-ignore
+   "\n\nКАРТА. Ты управляешь тем, что показывает карта рядом с чатом, инструментами view-*: «покажи X» — view-show, «соседи» — view-expand,"
+   ;; i18n-ignore
+   " «как связаны X и Y» — view-path, «найди всё про X» — view-find (scope graph — весь граф; «здесь», «в этом виде» — scope view), узлы типа — view-select."
+   ;; i18n-ignore
+   " Узлы называй по id или названию; если инструмент вернул кандидатов — спроси пользователя, какой из них, сам не выбирай."
+   ;; i18n-ignore
+   " «Это», «эти», «его соседи» — то, что на карте (view-current)."
+   ;; i18n-ignore
+   " Вид на карте — ЧЕРНОВИК: сам его не сохраняй; view-save — только когда пользователь просит сохранить (pinned — «для всех», «для команды»)."
+   ;; i18n-ignore
+   " После шага скажи в note одной строкой, что теперь на карте; сохранить или закрепить предлагай, только когда пользователь, похоже, закончил."
+   ;; i18n-ignore
+   " Просьба про карту — не материал: concepts оставь пустыми."
+   (when-let [i (when (scene/on?) (scene/info))]
+     ;; i18n-ignore
+     (str " Сейчас на карте вид: " (count (get i "ids")) " узлов" (when-let [v (let [c (scene/current)] (when-not (:dirty? c) (:saved c)))] (str ", сохранённый «" (:title v) "»")) "."))))
 
 (defn- ask-with-tools!
   "An intake call in which the model may LOOK first (tools/converse!). The
@@ -1078,7 +1107,7 @@
   [home d material prior step!]
   (p/let [summary (existing-summary (store/kg) material)
           touched (when (:changeset? d) (changeset-block (store/kg) material))
-          ops (ask-with-tools! (str (ops-instruction) (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (content-language) (answer-language) (screen-context) "\n\n" summary touched
+          ops (ask-with-tools! (str (ops-instruction) (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction) (content-language) (answer-language) (screen-context) "\n\n" summary touched
                               (when (seq prior)
                                 ;; i18n-ignore
                                 (str "\nУже предложено из этого материала — эти узлы не повторяй; но если в этой части о них есть подробности"

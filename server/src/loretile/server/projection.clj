@@ -526,7 +526,7 @@
   "Up to `limit` topic ids around `centre` (nearest first, by edges either
    way, `grounded-in` aside), or around the topic changed last."
   [db graph centre limit]
-  (let [concept? (fn [ids] (set (map first (in-chunks db "SELECT id FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL AND id" [graph] ids))))
+  (let [concept? (fn [ids] (set (map first (in-chunks db "SELECT id FROM nodes WHERE graph=? AND +class='concepts' AND to_seq IS NULL AND id" [graph] ids))))
         centre (or (when (and centre (seq (concept? [centre]))) centre) (default-centre db graph))
         nbrs (fn [ids] (distinct (concat (map first (in-chunks db "SELECT \"to\" FROM edges WHERE graph=? AND to_seq IS NULL AND status='accepted' AND type<>'grounded-in' AND \"from\"" [graph] ids))
                                          (map first (in-chunks db "SELECT \"from\" FROM edges WHERE graph=? AND to_seq IS NULL AND status='accepted' AND type<>'grounded-in' AND \"to\"" [graph] ids)))))]
@@ -590,7 +590,9 @@
           far (remove (set ids) (distinct (mapcat (fn [[_ _ f t]] [f t]) edge-rows)))]
       {:nodes (vec (distinct (concat (in-chunks db "SELECT id, class, data FROM nodes WHERE graph=? AND to_seq IS NULL AND id" [graph] (concat ids far))
                                      (take part-cap (in-chunks db "SELECT id, class, data FROM nodes WHERE graph=? AND to_seq IS NULL AND parent" [graph] ids lim))
-                                     (rows db (str "SELECT id, class, data FROM nodes WHERE graph=? AND to_seq IS NULL AND class NOT IN ('concepts','objects','items')" lim) graph))))
+                                     ;; the small classes named (fold's `filed` but concepts, objects, items):
+                                     ;; through nodes_class — a NOT IN scanned every row (0.4 s at 100k topics)
+                                     (rows db (str "SELECT id, class, data FROM nodes WHERE graph=? AND to_seq IS NULL AND class IN ('proposals','sources','questions','courses','cqs')" lim) graph))))
        :edges (mapv (fn [[st d]] [st d]) edge-rows)
        :hidden hidden
        :discarded (map first (rows db "SELECT key FROM discarded WHERE graph=?" graph))
@@ -661,24 +663,92 @@
        :answered (apply value db (str "SELECT count(*) " base " AND " has) (concat [graph] kps [rel]))
        :gaps (mapv first (apply rows db (str "SELECT n.id " base " AND NOT " has " ORDER BY n.id LIMIT " (long cap)) (concat [graph] kps [rel])))})))
 
-(defn window-json
-  "The window of `graph` around topic ids `ids` (`window-rows`) in
-   `dump-json`'s shape plus \"window\": {centre, total, whole: false, ids,
-   hidden?} — hidden: {topic n} of the topics whose links were capped (`hub-cap`)."
-  [db graph {:keys [centre ids]}]
-  (let [{:keys [nodes edges discarded heads hidden]} (window-rows db graph ids hub-cap)
-        [n last-id] (locked db (first (rows db "SELECT seq, last_id FROM heads WHERE graph=?" graph)))
+(defn- part-json
+  "Rows of a part of `graph` (`window-rows`) in `dump-json`'s shape, plus
+   `extra` under key `k` (\"window\", \"scene\")."
+  [db graph {:keys [nodes edges discarded heads]} k extra]
+  (let [[n last-id] (locked db (first (rows db "SELECT seq, last_id FROM heads WHERE graph=?" graph)))
         arr (fn [xs f] (str "[" (str/join "," (map f xs)) "]"))]
     (str "{\"head\":" (or n 0) ",\"lastId\":" (json/write-str last-id)
          ",\"nodes\":" (arr nodes (fn [[id c d]] (str "[" (json/write-str id) "," (json/write-str c) "," d "]")))
          ",\"edges\":" (arr edges (fn [[st d]] (str "[" (json/write-str st) "," d "]")))
          ",\"discarded\":" (json/write-str (vec discarded))
          ",\"heads\":" (json/write-str (pr-str heads))
-         ;; ids: the topics walked, nearest first — the browser re-centres before
-         ;; its focus leaves the inner part
-         ",\"window\":" (json/write-str (cond-> {:centre centre :total (locked db (concept-count db graph)) :whole false :ids ids
-                                                 :hubs (hubs db graph)}
-                                          (seq hidden) (assoc :hidden hidden))) "}")))
+         ",\"" k "\":" (json/write-str extra) "}")))
+
+(defn window-json
+  "The window of `graph` around topic ids `ids` (`window-rows`) in
+   `dump-json`'s shape plus \"window\": {centre, total, whole: false, ids,
+   hidden?} — hidden: {topic n} of the topics whose links were capped (`hub-cap`)."
+  [db graph {:keys [centre ids]}]
+  (let [{:keys [hidden] :as r} (window-rows db graph ids hub-cap)]
+    ;; ids: the topics walked, nearest first — the browser re-centres before
+    ;; its focus leaves the inner part
+    (part-json db graph r "window" (cond-> {:centre centre :total (locked db (concept-count db graph)) :whole false :ids ids
+                                            :hubs (hubs db graph)}
+                                     (seq hidden) (assoc :hidden hidden)))))
+
+(defn scene-json
+  "A SCENE of `graph` (wiki/Views.md): topic ids `ids` as a window's rows —
+   those topics, their material, the links AMONG them, the small classes, the
+   heads — plus \"scene\": `extra` with :ids and :hidden {topic n}, how many
+   of its links lead out of the scene (not sent: a scene is what it shows)."
+  [db graph ids extra]
+  (let [{:keys [hidden] :as r} (window-rows db graph ids 0)]
+    (part-json db graph r "scene" (cond-> (assoc extra :ids ids) (seq hidden) (assoc :hidden hidden)))))
+
+;; --- the steps of a scene (wiki/Views.md; loretile.server.scenes) ---------------------
+
+(defn topics-of
+  "Those of `ids` that are current topics, as a set. `+class`: not through
+   nodes_class — SQLite took it over nodes_now and scanned every topic per
+   500 ids (an expand at 100k topics: 1 s; also `window-ids`, `of-kind`)."
+  [db graph ids]
+  (locked db (set (map first (in-chunks db "SELECT id FROM nodes WHERE graph=? AND +class='concepts' AND to_seq IS NULL AND id" [graph] ids)))))
+
+(defn links-from
+  "[[id neighbour] …] — the current accepted links of `ids`: `dir` \"out\"
+   (id → neighbour), \"in\" (neighbour → id) or \"both\"; of relation `rel`
+   (its id string) only, else every relation but grounded-in. Each query (500
+   ids) is cut at `cap` rows: a hub with a million links reads `cap`."
+  [db graph ids rel dir cap]
+  (let [q (fn [near far] (in-chunks db (str "SELECT \"" near "\", \"" far "\" FROM edges WHERE graph=? AND to_seq IS NULL AND status='accepted'"
+                                            (if rel " AND type=?" " AND type<>'grounded-in'") " AND \"" near "\"")
+                                    (if rel [graph rel] [graph]) ids (str " LIMIT " (long cap))))]
+    (locked db (vec (concat (when (#{"out" "both"} dir) (q "from" "to"))
+                            (when (#{"in" "both"} dir) (q "to" "from")))))))
+
+(defn of-kind
+  "Those of `ids` that are current topics of node type `kind` (its id string), as a set."
+  [db graph ids kind]
+  (locked db (set (map first (in-chunks db "SELECT id FROM nodes WHERE graph=? AND +class='concepts' AND to_seq IS NULL AND json_extract(data, '$.kind')=? AND id"
+                                        [graph (str ":" kind)] ids)))))
+
+(defn- select-where
+  "`select-page`'s WHERE and its params."
+  [graph kind where]
+  (let [conds (for [[f v] where]
+                (cond (map? v) [(str/join " AND " (concat (when (contains? v :min) [(str (key-expr f) " >= ?")])
+                                                          (when (contains? v :max) [(str (key-expr f) " <= ?")])))
+                                (keep #(when (contains? v %) (gs/encode (get v %))) [:min :max])]
+                      (sequential? v) [(str (key-expr f) " IN (" (str/join "," (repeat (count v) "?")) ")") (map gs/encode v)]
+                      :else [(str (key-expr f) " = ?") [(gs/encode v)]]))
+        conds (remove (comp str/blank? first) conds)
+        where-sql (str "graph=? AND json_extract(data, '$.kind')=? AND " (apply str (map #(str (first %) " AND ") conds))
+                       "to_seq IS NULL AND class='concepts'")]
+    [where-sql (concat [graph (str ":" kind)] (mapcat second conds))]))
+
+(defn select-page
+  "Current topics of node type `kind` (its id string) whose properties match
+   `where` — {field value | {:min :max} | [values]} — ordered by title, id:
+   {:ids — `limit` of them from offset `from` — :total n}. A property is read
+   as the identity index reads it (`key-expr`): a type's identity field is
+   looked up through its index."
+  [db graph kind where from limit]
+  (let [[where-sql params] (select-where graph kind where)]
+    (locked db
+      {:ids (mapv first (apply rows db (str "SELECT id FROM nodes WHERE " where-sql " ORDER BY title, id LIMIT " (long limit) " OFFSET " (long from)) params))
+       :total (apply value db (str "SELECT count(*) FROM nodes WHERE " where-sql) params)})))
 
 (defn kg->dump-json
   "A folded kg in `dump-json`'s shape (nodes [id class data], edges [status
@@ -940,19 +1010,22 @@
    best first. `mode`: \"verbatim\" — the text as written (an FTS phrase);
    \"semantic\" — cosine of `vec` against the vectors `model` made (nothing
    without `vec`); \"hybrid\" (default) — any of its words fused with the
-   semantic hits by reciprocal rank fusion, words only without `vec`."
+   semantic hits by reciprocal rank fusion, words only without `vec`. `why?`:
+   each row ends with why it matched — \"words\", \"meaning\" or \"both\"."
   ;; `qv`, never `vec`: a local named vec shadowed clojure.core/vec below
-  [db graph {:keys [text model mode limit] qv :vec :or {mode "hybrid" limit 20}}]
-  (let [rows (fn [scored] (let [info (into {} (map (juxt first identity)) (rows-of db graph (map first scored)))]
-                            (vec (for [[id score] scored :let [r (info id)] :when r] (conj r score)))))
+  [db graph {:keys [text model mode limit why?] qv :vec :or {mode "hybrid" limit 20}}]
+  (let [rows (fn [scored why] (let [info (into {} (map (juxt first identity)) (rows-of db graph (map first scored)))]
+                                (vec (for [[id score] scored :let [r (info id)] :when r] (cond-> (conj r score) why? (conj (why id)))))))
+        words-only (fn [hits] (cond->> (vec hits) why? (mapv #(conj % "words"))))
         near #(nearest-in (matrix db graph model) qv (* 2 limit))]
     (case mode
-      "verbatim" (vec (take limit (fts db graph text limit true)))
-      "semantic" (if (and qv model) (rows (map-indexed (fn [i id] [id (/ 1.0 (+ 61 i))]) (take limit (near)))) [])
+      "verbatim" (words-only (take limit (fts db graph text limit true)))
+      "semantic" (if (and qv model) (rows (map-indexed (fn [i id] [id (/ 1.0 (+ 61 i))]) (take limit (near))) (constantly "meaning")) [])
       (let [words (fts db graph text (* 2 limit))]
         (if (and qv model)
-          (rows (rrf [(map first words) (near)] limit))
-          (vec (take limit words)))))))
+          (let [w (set (map first words)) n (near) m (set n)]
+            (rows (rrf [(map first words) n] limit) #(cond (and (w %) (m %)) "both" (w %) "words" :else "meaning")))
+          (words-only (take limit words)))))))
 
 (defn spent [db day] (locked db (or (value db "SELECT tokens FROM spend WHERE day=?" day) 0)))
 (defn spend! [db day n]

@@ -172,6 +172,7 @@
    :chat/reversion-material {:ru "Изменился смысл" :de "Sinn geändert" :en "The meaning changed"}
    :chat/action-tag {:ru "Предлагаю" :de "Vorschlag" :en "Suggested"}
    :chat/action-hide {:ru "Скрыть" :de "Ausblenden" :en "Hide"}
+   :chat/action-delete-view {:ru "Удалить вид «{title}»" :de "Ansicht „{title}“ löschen" :en "Delete the view «{title}»"}
    :chat/action-go-topic {:ru "Открыть тему «{title}»" :de "Thema „{title}“ öffnen" :en "Open the topic “{title}”"}
    :chat/action-start-course {:ru "Открыть курс «{title}» как ученик" :de "Kurs „{title}“ als Lernende öffnen" :en "Open the course “{title}” as a learner"}
    :chat/action-create-graph {:ru "Создать граф «{title}» · {ontology}" :de "Graph „{title}“ anlegen · {ontology}" :en "Create the graph “{title}” · {ontology}"}

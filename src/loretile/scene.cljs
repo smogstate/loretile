@@ -1,0 +1,258 @@
+(ns loretile.scene
+  "Views (wiki/Views.md): what the map shows is a SCENE — a recipe of steps
+   the server replays against the graph as it stands (`POST /api/graph/scene
+   {graph recipe}`, loretile.server.scenes). Its answer is a window's rows of
+   the scene's topics and the links AMONG them, plus \"scene\" {ids steps
+   hidden truncated}; the map draws that graph instead of the open graph's
+   (ui/map-view) while a recipe is on. An empty recipe is HOME: the normal map.
+
+   The scene is a DRAFT while it is worked on: every step pushes the state
+   before it onto `:back` (back! / forward!); nothing is stored until save!.
+   Saved views live on the server beside the graph (views, view-save,
+   view-delete; one by its id: `POST /api/saved-view`), an open one is
+   `#/v/<id>`.
+
+   What the assistant's tools call (each step returns a promise of the
+   answer {:kg :scene}, or of {:error msg}): show! expand! path! select!
+   find! galaxy! hide! add! open-alone! · back! forward! home! · save!
+   rename! pin! delete! open! open-saved! · current (what is on screen)."
+  (:require [cljs.reader :as reader]
+            [promesa.core :as p]
+            [reagent.core :as r]
+            [loretile.graph-store :as gs]
+            [loretile.store :as store]
+            [loretile.sync :as sync]))
+
+;; {:gid :recipe [step …] :saved view-it-came-from :back [{:recipe :saved} …] :fwd […]}
+;; — steps are maps as the server's `scenes/step-schema` reads them ({:step "expand" :id …})
+(defonce state (r/atom nil))
+(defonce ^:private answers (r/atom {}))   ; [gid head recipe] → {:kg :scene} | {:error msg}
+(defonce ^:private asking (atom {}))      ; the same key → the promise of its answer
+(defonce ^:private shown (r/atom nil))    ; the last answer drawn: {:gid :kg :scene} (kept while the next is asked)
+
+(defonce ^:private reset-on-switch
+  (add-watch store/current ::scene (fn [_ _ o n] (when (not= o n) (reset! state nil) (reset! shown nil)))))
+
+(defn recipe
+  "The open graph's scene's steps, nil on Home."
+  []
+  (let [{:keys [gid recipe]} @state]
+    (when (= gid @store/current) (not-empty recipe))))
+
+(defn- ask!
+  "The answer for key `k` = [gid head recipe]: asked once, kept; the newest
+   becomes what the map draws when its recipe is still the one on."
+  [[gid head rc :as k]]
+  (or (get @asking k)
+      ;; kept (back / forward): the same answer, not asked again
+      (when-let [a (when (:kg (get @answers k)) (get @answers k))]
+        (when (and (:kg a) (= rc (recipe)) (= gid @store/current)) (reset! shown (assoc a :gid gid :recipe rc)))
+        (p/resolved a))
+      (let [pr (-> (sync/graph-op "scene" {:graph gid :recipe rc})
+                   (p/then (fn [text]
+                             ;; marked: the map tells the scene's graph by it (ui/scene-kg?)
+                             (let [v {:kg (with-meta (gs/kg-from-dump text) {::scene true})
+                                      :scene (js->clj (.-scene ^js (js/JSON.parse text)))}]
+                               ;; one head kept per graph: an older head's answers go
+                               (swap! answers #(assoc (into {} (remove (fn [[[g h]]] (and (= g gid) (not= h head)))) %) k v))
+                               (when (and (= rc (recipe)) (= gid @store/current)) (reset! shown (assoc v :gid gid :recipe rc)))
+                               v)))
+                   (p/catch (fn [e] (let [v {:error (ex-message e) :at (js/Date.now)}] (swap! answers assoc k v) v)))
+                   (p/finally #(swap! asking dissoc k)))]
+        (swap! asking assoc k pr)
+        pr)))
+
+(defn- key-of [rc] (let [gid @store/current] [gid (store/seed-head gid) rc]))
+
+(defn answer
+  "The server's answer for the scene on, at the graph's head — asked when
+   missing (an edit moves the head: the recipe is replayed). nil while asked."
+  []
+  (when-let [rc (recipe)]
+    (let [k (key-of rc) a (get @answers k)]
+      ;; a failed replay is asked again after 5 s, not on every render
+      (when (and (or (nil? a) (and (:error a) (> (- (js/Date.now) (:at a)) 5000))) (not (get @asking k)))
+        (js/setTimeout #(ask! k) 0))
+      a)))
+
+(defn- drawn
+  "What the map draws: this recipe's answer, else the last one drawn while it
+   is on its way (nil on Home, or before the first answer)."
+  []
+  (when-let [rc (recipe)]
+    (let [a (answer)]
+      (if (:kg a) (assoc a :gid @store/current :recipe rc) (let [s @shown] (when (= (:gid s) @store/current) s))))))
+
+(defn on? "Is a scene on (not Home)?" [] (some? (recipe)))
+(defn scene-kg? "Is `kg` a scene's graph (not the open graph's)?" [kg] (boolean (::scene (meta kg))))
+(defn kg "The scene's graph — its topics and the links among them — or nil." [] (:kg (drawn)))
+(defn info
+  "The server's \"scene\" of what is drawn: {\"ids\" [topic …] \"steps\" [{\"step\" …
+   what it found}] \"hidden\" {topic n} \"truncated\" n}, string keys."
+  []
+  (:scene (drawn)))
+(defn drawn-recipe "The recipe of what is drawn (the one on, once answered)." [] (:recipe (drawn)))
+(defn hidden "Topic → its links leading out of the scene." [] (get (info) "hidden"))
+(defn error "Why the scene on could not be replayed, or nil." [] (:error (answer)))
+
+(defn current
+  "What is on screen, for whoever acts on it (the bar, the assistant): nil on
+   Home, else {:gid :recipe :saved (the view it came from) :dirty? (changed
+   since saved) :ids :steps :hidden :error}."
+  []
+  (when-let [rc (recipe)]
+    (let [{:keys [saved]} @state i (info)]
+      {:gid @store/current :recipe rc :saved saved :dirty? (not= rc (:recipe saved))
+       :ids (get i "ids") :steps (get i "steps") :hidden (get i "hidden") :error (error)})))
+
+;; --- moving: every step a new state of the draft ------------------------------------
+
+(defn- go!
+  "The scene becomes recipe `rc` (from view `saved`, if any); the state
+   before goes onto `:back`. A promise of the answer (nil for Home)."
+  [rc saved]
+  (let [gid @store/current]
+    (swap! state (fn [s] {:gid gid :recipe (vec rc) :saved saved :fwd []
+                          ;; the first step of a graph's scene: Back is Home
+                          :back (if (= gid (:gid s)) (conj (:back s) (select-keys s [:recipe :saved])) [{:recipe [] :saved nil}])}))
+    (if (seq rc) (ask! (key-of (vec rc))) (do (reset! shown nil) (p/resolved nil)))))
+
+(defn step!
+  "Add step `st` to the scene on (from Home: a new draft of that step)."
+  [st]
+  (go! (conj (vec (recipe)) st) (:saved @state)))
+
+(defn show! "Only topics `ids`." [ids] (step! {:step "show" :ids (vec ids)}))
+(defn expand!
+  "Topic `id` and its neighbours; `opts` {:relation id :direction \"out\"|\"in\"|\"both\" :depth 1–3 :limit n}."
+  [id & [opts]]
+  (step! (merge {:step "expand" :id id} opts)))
+(defn path!
+  "The shortest chains between `from` and `to`; `opts` {:max-length :max-paths :relation :directed}."
+  [from to & [opts]]
+  (step! (merge {:step "path" :from from :to to} opts)))
+(defn select!
+  "Topics of `type`; `opts` {:where {field value|[values]|{:min :max}} :limit :from}."
+  [type & [opts]]
+  (step! (merge {:step "select" :type type} opts)))
+(defn find! "The search's hits for `query`; `opts` {:limit :mode}." [query & [opts]] (step! (merge {:step "find" :query query} opts)))
+(defn galaxy! "Topic `hub`'s galaxy with its border (unless {:border false})." [hub & [opts]] (step! (merge {:step "galaxy" :hub hub :border true} opts)))
+(defn hide! "The scene without topics `ids` (or `opts` {:type t})." [ids & [opts]] (step! (merge {:step "hide"} (when (seq ids) {:ids (vec ids)}) opts)))
+(defn add!
+  "Topics `ids` added to what is shown (with their links to it): a `show` of
+   the scene's topics and those."
+  [ids]
+  (show! (distinct (concat (get (info) "ids") ids))))
+(defn open-alone! "A new draft of topic `id` alone." [id] (go! [{:step "show" :ids [id]}] nil))
+
+(defn back!
+  "The state before (Home included). A promise of its answer."
+  []
+  (when-let [prev (peek (:back @state))]
+    (swap! state (fn [s] (merge s prev {:back (pop (:back s)) :fwd (conj (:fwd s) (select-keys s [:recipe :saved]))})))
+    (if-let [rc (recipe)] (ask! (key-of rc)) (do (reset! shown nil) (p/resolved nil)))))
+
+(defn forward!
+  "The state back! left. A promise of its answer."
+  []
+  (when-let [nxt (peek (:fwd @state))]
+    (swap! state (fn [s] (merge s nxt {:fwd (pop (:fwd s)) :back (conj (:back s) (select-keys s [:recipe :saved]))})))
+    (if-let [rc (recipe)] (ask! (key-of rc)) (do (reset! shown nil) (p/resolved nil)))))
+
+(defn can-back? [] (and (= (:gid @state) @store/current) (seq (:back @state))))
+(defn can-forward? [] (and (= (:gid @state) @store/current) (seq (:fwd @state))))
+
+(defn home!
+  "Home: the normal map. The draft is not lost — back! returns to it."
+  []
+  (when (on?) (go! [] nil)))
+
+;; --- saved views (on the server, beside the graph) -----------------------------------
+
+(defonce listed (r/atom {}))   ; gid → [view …] as last listed: the owner's and the pinned ones
+
+(defn- owner [] (not-empty (:name @store/author)))
+
+(defn- json
+  "A view (or views) as the server answers: keys keywordized — but a
+   `select`'s `where` names properties, strings as the recipe was sent."
+  [text]
+  (let [step (fn [st] (cond-> st (map? (:where st)) (update :where #(into {} (map (fn [[k v]] [(name k) v])) %))))
+        view (fn [v] (cond-> v (:recipe v) (update :recipe #(mapv step %))))
+        d (js->clj (js/JSON.parse text) :keywordize-keys true)]
+    (if (sequential? d) (mapv view d) (view d))))
+
+(defn views!
+  "List graph `gid`'s views this device's author sees (pinned + own). A promise of them."
+  ([] (views! @store/current))
+  ([gid]
+   (-> (sync/graph-op "views" (cond-> {:graph gid} (owner) (assoc :owner (owner))))
+       (p/then #(let [vs (json %)] (swap! listed assoc gid vs) vs)))))
+
+(defn- put!
+  "Store view `v` of the open graph (created, or updated by its :id). A promise of it."
+  [v]
+  (let [gid @store/current]
+    (-> (sync/graph-op "view-save" {:graph gid :view (cond-> v (owner) (assoc :owner (owner)))})
+        (p/then (fn [text]
+                  (let [saved (json text)]
+                    ;; the scene on came from it: it is that view now
+                    (when (and (= gid (:gid @state)) (or (= (:id saved) (:id (:saved @state))) (= (:recipe saved) (recipe))))
+                      (swap! state assoc :saved saved))
+                    (views! gid)
+                    saved))))))
+
+(defn save!
+  "Store the scene on as a view titled `title` — in place when it came from
+   one (`opts` {:pinned bool :as-new true :prompt what the user asked the
+   assistant for — «Ask again» re-sends it}). A promise of the view."
+  [title & [{:keys [pinned as-new prompt]}]]
+  (when-let [rc (recipe)]
+    (let [from (when-not as-new (:saved @state))]
+      (put! (cond-> {:title title :recipe rc}
+              from (assoc :id (:id from))
+              (seq prompt) (assoc :prompt prompt)
+              (some? pinned) (assoc :pinned (boolean pinned))
+              (and from (nil? pinned)) (assoc :pinned (:pinned from)))))))
+
+(defn save-recipe!
+  "Store recipe `rc` as a new view titled `title` (a galaxy's in one shot). A promise of it."
+  [rc title & [{:keys [pinned]}]]
+  (put! {:title title :recipe (vec rc) :pinned (boolean pinned)}))
+
+(defn rename! [view title] (put! (assoc (select-keys view [:id :recipe :pinned]) :title title)))
+(defn pin! [view pinned?] (put! (assoc (select-keys view [:id :title :recipe]) :pinned (boolean pinned?))))
+
+(defn delete!
+  "View `view` gone from the server. A promise."
+  [view]
+  (let [gid @store/current]
+    (-> (sync/graph-op "view-delete" {:graph gid :id (:id view)})
+        (p/then (fn [_]
+                  (when (= (:id view) (:id (:saved @state))) (swap! state assoc :saved nil))
+                  (views! gid))))))
+
+(defn open!
+  "Saved view `view` (of the open graph) on screen, replayed on the graph as it stands."
+  [view]
+  (go! (:recipe view) view))
+
+(defn open-saved!
+  "The view with id `id` (a #/v/<id> link names only it): fetched, its graph
+   opened (brought onto this device when it is not here), its recipe
+   replayed. A promise of the view, or nil when there is none."
+  [id]
+  (-> (js/fetch "api/saved-view" #js {:method "POST" :headers #js {"content-type" "application/edn"} :body (pr-str {:id id})})
+      (p/then (fn [^js r] (if (.-ok r) (.text r) (p/rejected (ex-info (str "HTTP " (.-status r)) {:status (.-status r)})))))
+      (p/then (fn [text]
+                (let [v (json text) gid (:graph v)]
+                  (p/let [_ (cond (= gid @store/current) nil
+                                  (store/graph-on-device? gid) (store/switch-graph! gid)
+                                  :else (sync/open-server-graph! (or (some #(when (= gid (:id %)) %) (when (sequential? @sync/listed) @sync/listed))
+                                                                     {:id gid})))]
+                    (when (= gid @store/current) (open! v) v)))))
+      (p/catch (fn [e] (reset! store/last-error {:error :view-not-found :detail id}) (js/console.warn "loretile: a view" id (ex-message e)) nil))))
+
+;; the checks drive a scene as the release build can be driven
+(set! (.-loretileScene js/window) (fn [] (clj->js (current))))
+(set! (.-loretileSceneStep js/window) (fn [edn] (step! (reader/read-string edn))))

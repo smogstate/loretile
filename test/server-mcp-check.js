@@ -61,6 +61,25 @@ const client = (base, token = 'secret') => {
     const none = await call('open-node', { graph: 'urn:test:nowhere', id: 'x' });
     check(none.error && /No graph urn:test:nowhere/.test(none.text), 'a graph the server does not hold: an error, said plainly');
 
+    // traversal (wiki/Views.md): the steps over MCP and as graph ops, a saved view
+    const near = await call('expand-node', { graph: SQL, id: 'join' });
+    check(!near.error && /topics in the scene/.test(near.text) && /Links among them/.test(near.text), 'expand-node: a node and its neighbours: ' + near.text.split('\n')[0]);
+    const chain = await call('find-paths', { graph: SQL, from: 'join', to: 'select' });
+    check(!chain.error && /shortest chains|no path within/.test(chain.text), 'find-paths answers: ' + chain.text.split('\n').filter((l) => l.startsWith('path:'))[0]);
+    const op = (o, body) => fetch(app.base + 'api/graph/' + o, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: SQL, ...body }) });
+    const sc = await (await op('expand', { id: 'join', limit: 3 })).json();
+    check(sc.scene.ids[0] === 'join' && sc.scene.ids.length <= 4 && sc.nodes.some(([id]) => id === 'join') && Array.isArray(sc.edges),
+      'POST /api/graph/expand: a window\'s rows and the scene');
+    check((await op('expand', { id: 'join', relaton: 'x' })).status === 400, 'a misspelt step argument: 400');
+    const saved = await (await op('view-save', { view: { title: 'Вокруг JOIN', recipe: [{ step: 'expand', id: 'join' }], pinned: true } })).json();
+    const back = await (await fetch(app.base + 'api/saved-view', { method: 'POST', body: JSON.stringify({ id: saved.id }) })).json();
+    check(back.graph === SQL && back.recipe[0].step === 'expand', 'view-save, and /api/saved-view reads it by its id');
+    check((await call('list-views', { graph: SQL })).text.includes(saved.id) && /topics in the scene/.test((await call('open-view', { id: saved.id })).text),
+      'list-views names the pinned view, open-view replays it');
+    check((await (await op('views', {})).json()).some((v) => v.id === saved.id), 'POST /api/graph/views lists it');
+    check((await op('view-delete', { id: saved.id })).status === 200 && (await fetch(app.base + 'api/saved-view', { method: 'POST', body: JSON.stringify({ id: saved.id }) })).status === 404,
+      'view-delete: gone');
+
     // writes: a graph, a change, a refusal
     const G = 'urn:test:agent';
     check(!(await call('create-graph', { graph: G, title: 'Из агента' })).error, 'create-graph makes a graph under its URN');

@@ -2,7 +2,9 @@
   "MCP for agents, over the server's graphs: POST /api/mcp, MCP's Streamable
    HTTP transport answering in plain JSON (no SSE stream: GET is 405). The
    read tools are `graph-tools/tools` — the ones the stdio server offers over
-   a log.edn — each taking the graph's URN, plus `list-graphs`;
+   a log.edn — each taking the graph's URN, plus `list-graphs`, traversal
+   (`expand-node`, `find-paths`, `select-nodes` — loretile.server.scenes) and
+   the pinned saved views (`list-views`, `open-view`);
    `search-nodes` is the server's own search (words and, with an embedding
    model, meaning). With [:mcp :writes] two write tools are offered: `change`
    (a patch: nodes, edges, removals — loretile.server.patch, as outside
@@ -19,7 +21,8 @@
             [loretile.schema :as schema]
             [loretile.server.config :as config]
             [loretile.server.graphs :as graphs]
-            [loretile.server.patch :as patch]))
+            [loretile.server.patch :as patch]
+            [loretile.server.scenes :as scenes]))
 
 (def versions "The protocol versions this server speaks, newest last." ["2025-03-26" "2025-06-18"])
 
@@ -154,9 +157,65 @@
              :else (answer graph (patch/apply! {:graph graph :id (str (random-uuid))
                                                           :create (cond-> {:title title :ontology ontology} search (assoc :search search) embed (assoc :embed embed))} *actor*))))}])
 
+;; --- traversal: a scene's steps, saved views (wiki/Views.md, loretile.server.scenes) ---
+
+(defn- replayed
+  "A recipe replayed on graph `gid` as a tool's [text error?]."
+  [gid recipe]
+  (let [[r problems] (scenes/checked recipe)]
+    (cond
+      problems [(str "Not a step: " (pr-str problems)) true]
+      (not (and (schema/graph-id? gid) (graphs/exists? gid))) [(str "No graph " gid " on this server (list-graphs).") true]
+      :else [(scenes/scene-text gid (scenes/replay gid r)) false])))
+
+(defn- step-tool [tname step description props required]
+  {:name tname :description description
+   :inputSchema {:type "object" :properties (assoc props :graph graph-arg) :required (vec (cons "graph" required))}
+   :run (fn [{:keys [graph] :as args}] (replayed graph [(-> args (dissoc :graph) (assoc :step step))]))})
+
+(def ^:private traversal-tools
+  [(step-tool "expand-node" "expand" "A node and its neighbours: of one relation, one direction, up to 3 links away; the links among them, and how many more lead out of each. Find the node first (search-nodes)."
+              {:id {:type "string" :description "the node's id"}
+               :relation {:type "string" :description "only this relation (an id from describe-ontology)"}
+               :direction {:type "string" :enum ["out" "in" "both"] :description "out: the node → others; in: others → the node; both (default)"}
+               :depth {:type "integer" :description "1 (default) to 3 links away"}
+               :limit {:type "integer" :description "at most this many neighbours (default 50, at most 2000)"}}
+              ["id"])
+   (step-tool "find-paths" "path" "How two nodes are connected: the shortest chains of relations between them (direction ignored unless directed; grounded-in left out), searched over the whole graph. Says so when there is none within max-length."
+              {:from {:type "string" :description "a node's id"} :to {:type "string" :description "another node's id"}
+               :max-length {:type "integer" :description "at most this many links (default 6, at most 12)"}
+               :max-paths {:type "integer" :description "at most this many chains of the shortest length (default 3, at most 10)"}
+               :relation {:type "string" :description "only through this relation"}
+               :directed {:type "boolean" :description "only along the relations' direction, from → to"}}
+              ["from" "to"])
+   (step-tool "select-nodes" "select" "Nodes of one type whose properties match: a value, one of several values ([…]) or a range ({\"min\", \"max\"}) per property, all of them at once; by title, paged."
+              {:type {:type "string" :description "a node type from describe-ontology"}
+               :where {:type "object" :description "{property: value | [values] | {\"min\": x, \"max\": y}}"}
+               :limit {:type "integer" :description "at most this many (default 200)"}
+               :from {:type "integer" :description "skip this many (the next page)"}}
+              ["type"])
+   {:name "list-views"
+    :description "A graph's pinned views: ways of looking at it the team saved (a title, the request it was made from, its steps). open-view replays one on the graph as it stands."
+    :inputSchema {:type "object" :properties {:graph graph-arg} :required ["graph"]}
+    :run (fn [{:keys [graph]}]
+           (let [vs (filter :pinned (scenes/views graph nil))]
+             [(if (empty? vs)
+                "No pinned views of this graph."
+                (str/join "\n" (for [{:keys [id title prompt recipe]} vs]
+                                 (str id " — " title (when (seq prompt) (str " («" prompt "»)")) " · " (str/join ", " (map :step recipe))))))
+              false]))}
+   {:name "open-view"
+    :description "Open a saved view by its id (list-views): its steps replayed on the graph as it stands now — the nodes it shows, the links among them, what each step found."
+    :inputSchema {:type "object" :properties {:id {:type "string" :description "the view's id"}} :required ["id"]}
+    :run (fn [{:keys [id]}]
+           (if-let [{:keys [graph title recipe]} (scenes/saved-view id)]
+             (let [[text error?] (replayed graph recipe)] [(str title " (" graph ")\n" text) error?])
+             [(str "No view " id ".") true]))}])
+
 (defn- tools
   "What this server offers now: list-graphs, the read tools on a graph (no
-   source documents here), the write tools with [:mcp :writes]."
+   source documents here), traversal and saved views, the write tools with
+   [:mcp :writes]."
   []
   (concat [{:name "list-graphs"
             :description "Every graph on this server: its URN, title, ontology, size. Call first; every other tool takes a graph's URN."
@@ -173,6 +232,7 @@
                                 :else
                                 (let [{kg :kg} (graphs/kg-of graph)]
                                   [((if (= "search-nodes" (:name t)) (search-run graph) (:run t)) kg (dissoc args :graph) {}) false]))))))
+          traversal-tools
           (when (writes?) write-tools)))
 
 ;; --- JSON-RPC -----------------------------------------------------------------------

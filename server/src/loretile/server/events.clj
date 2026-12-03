@@ -23,7 +23,7 @@
   (changeset-ids [s] "the ids of every stored changeset (wiki/Changesets.md)")
   (changeset [s id] "a changeset's text, or nil")
   (put-changeset! [s id text] "store a changeset; throws when the id is taken")
-  (delete-graph! [s gid changeset-ids] "a graph's batches and these changesets, gone for good; its id kept as deleted")
+  (delete-graph! [s gid changeset-ids] "a graph's batches, its saved views and these changesets, gone for good; its id kept as deleted")
   (deleted-ids [s] "the ids of every deleted graph — never stored again"))
 
 (defn- ->text [events] (str (str/join "\n" (map pr-str events)) "\n"))
@@ -73,6 +73,7 @@
                          (exec! db "DELETE FROM graph_summary WHERE graph=?" gid)
                          (exec! db "INSERT OR IGNORE INTO deleted (graph, at) VALUES (?,?)" gid (System/currentTimeMillis))
                          (doseq [id changeset-ids] (exec! db "DELETE FROM changesets WHERE id=?" id))
+                         (exec! db "DELETE FROM views WHERE graph=?" gid)
                          nil)))
   (deleted-ids [_] (set (map first (rows db "SELECT graph FROM deleted")))))
 
@@ -88,6 +89,11 @@
   (exec! db "CREATE TABLE IF NOT EXISTS deleted (graph TEXT PRIMARY KEY, at INTEGER)")
   (exec! db "CREATE TABLE IF NOT EXISTS event_ids (graph TEXT, id TEXT, batch INTEGER, request TEXT, PRIMARY KEY (graph, id))")
   (exec! db "CREATE TABLE IF NOT EXISTS graph_summary (graph TEXT PRIMARY KEY, seq INTEGER, meta TEXT)")
+  ;; saved views (wiki/Views.md, loretile.server.scenes): a way of looking, not
+  ;; knowledge — beside the graph, never in its events; gone with the graph
+  (exec! db "CREATE TABLE IF NOT EXISTS views (id TEXT PRIMARY KEY, graph TEXT, title TEXT, prompt TEXT, recipe TEXT,
+             owner TEXT, pinned INTEGER, created INTEGER, changed INTEGER)")
+  (exec! db "CREATE INDEX IF NOT EXISTS views_graph ON views (graph)")
   (when (and (seq (rows db "SELECT 1 FROM events LIMIT 1")) (empty? (rows db "SELECT 1 FROM event_ids LIMIT 1")))
     (proj/transact! db (fn []
                          (doseq [[gid n body] (rows db "SELECT graph, batch, body FROM events")

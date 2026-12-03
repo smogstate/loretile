@@ -27,6 +27,13 @@
      POST /api/graph/structure  {:graph} → {nodes, edges} (JSON; ETag = head, If-None-Match → 304)
      POST /api/graph/node       {:graph :id} → {node children out in} (JSON)
      POST /api/graph/changesets {:graph} → the graph's pending changesets
+     POST /api/graph/expand|path|select|find {:graph + the step's arguments} → a SCENE (wiki/Views.md,
+                                loretile.server.scenes): a window's rows of its topics + \"scene\" {ids steps hidden}
+     POST /api/graph/scene      {:graph :recipe [steps]} → the scene the steps make, in order
+     POST /api/graph/views      {:graph :owner?} → saved views: every pinned one and the owner's
+     POST /api/graph/view-save  {:graph :view {id? title prompt? recipe pinned? owner?}} → the view (created or updated)
+     POST /api/graph/view-delete {:graph :id} → {:deleted id}
+     POST /api/saved-view       {:id} → one saved view (a shared link names only the view)
      POST /api/changesets       (markdown, front matter `graph:`; Bearer [:changesets :token]) → 201
      POST /api/changeset        {:id} → {:id :graph :title :source :text}
      POST /api/mcp              → MCP for agents (loretile.server.mcp), Bearer [:mcp :token] once set; open before
@@ -49,6 +56,7 @@
             [loretile.server.log :refer [log]]
             [loretile.server.mcp :as mcp]
             [loretile.server.patch :as patch]
+            [loretile.server.scenes :as scenes]
             [loretile.server.token :as token]
             [loretile.schema :as schema]
             [loretile.fold :as fold]
@@ -265,7 +273,17 @@
             (if edn? (edn/read {:eof ::bad} (PushbackReader. r)) (json/read r :key-fn keyword)))
           (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
-(def ^:private graph-ops #{"events" "append" "delete" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"})
+(def ^:private graph-ops #{"events" "append" "delete" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"
+                             "expand" "path" "select" "find" "scene" "views" "view-save" "view-delete"})
+
+(defn- scene!
+  "A recipe (wiki/Views.md, loretile.server.scenes) replayed on graph `gid`:
+   the scene's rows as JSON, or 400 naming what is wrong with a step."
+  [ex gid recipe]
+  (let [[r problems] (scenes/checked recipe)]
+    (if problems
+      (send-json! ex 400 (json/write-str {:error "a recipe is a list of steps (wiki/Views.md)" :problems problems}))
+      (send-json! ex 200 (scenes/scene-json gid (scenes/replay gid r))))))
 
 (defn- graph-api!
   "POST /api/graph/<op> — the browser's graph endpoints. The body names the
@@ -322,7 +340,26 @@
         "node" (if-let [r (graphs/node gid (str (:id b)))]
                  (send-json! ex 200 (json/write-str r))
                  (send-text! ex 404 "no such node"))
-        "changesets" (send-edn! ex 200 (graphs/pending-changesets gid))))))
+        "changesets" (send-edn! ex 200 (graphs/pending-changesets gid))
+        ;; scenes (wiki/Views.md): one step, or a whole recipe, → a window's rows
+        ("expand" "path" "select" "find") (scene! ex gid [(-> b (dissoc :graph) (assoc :step op))])
+        "scene" (scene! ex gid (:recipe b))
+        ;; saved views: beside the graph, not in its events
+        "views" (send-json! ex 200 (json/write-str (scenes/views gid (:owner b))))
+        "view-save" (let [[status body] (scenes/save! gid (cond-> (:view b) (and (map? (:view b)) (:owner b)) (update :owner #(or % (:owner b)))))]
+                      (send-json! ex status (json/write-str body)))
+        "view-delete" (let [[status body] (scenes/delete! gid (:id b))] (send-json! ex status (json/write-str body)))))))
+
+(defn- saved-view-api!
+  "POST /api/saved-view — {:id …} → one saved view {id graph title prompt
+   recipe owner pinned created changed} — a shared link (#/v/<id>) names only
+   the view."
+  [^HttpExchange ex]
+  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))]
+    (cond
+      (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
+      (not (map? b)) (send-text! ex 400 "POST {:id …}")
+      :else (if-let [v (scenes/saved-view (:id b))] (send-json! ex 200 (json/write-str v)) (send-text! ex 404 "no such view")))))
 
 (defn- changeset-api!
   "POST /api/changeset — {:id …} (EDN or JSON) → one changeset {:id :graph :title :source :text}."
@@ -495,6 +532,7 @@
       (= path "/api/schema") (schema-api! ex)
       (= path "/api/changesets") (changesets-api! ex)
       (= path "/api/changeset") (changeset-api! ex)
+      (= path "/api/saved-view") (saved-view-api! ex)
       (= path "/api/graphs") (if (and (= "GET" (.getRequestMethod ex)) (graphs/configured?))
                                (send-edn! ex 200 (graphs/list-graphs))
                                (send-text! ex (if (graphs/configured?) 405 404) "GET the list of graphs"))

@@ -141,11 +141,18 @@ async function seed(app, gid, evs) {
     check([...kinds].every((k) => labels.some((l) => l.endsWith('· ' + count(k)))) && labels.length === kinds.size,
       'each arc is labelled with its relation and count: ' + JSON.stringify(labels));
 
-    // (c) zoomed all the way out, every shown topic is in view
+    // (c) zoomed all the way out, every shown topic is in view — out until the view
+    // stops growing: pushed on past that, the map goes up to the galaxy (galaxies-check)
     await page.mouse.move(svgRect.x + svgRect.w / 2, svgRect.y + svgRect.h / 2);
-    for (let i = 0; i < 25; i++) { await page.mouse.wheel({ deltaY: 400 }); await sleep(20); }
+    for (let i = 0, w = 0; i < 40; i++) {
+      await page.mouse.wheel({ deltaY: 400 }); await sleep(20);
+      const w2 = await page.evaluate(() => cljs.core.get(cljs.core.deref(loretile.ui.vb), cljs.core.keyword('w')));
+      if (w2 === w) break; w = w2;
+    }
     await sleep(300);
     const s3 = await page.evaluate(STATE);
+    check(await page.evaluate(() => cljs.core.deref(loretile.ui.level) === null) && Object.keys(s3.at).length > 30,
+      `zoomed out to the bound, still the star system (${Object.keys(s3.at).length} topics drawn)`);
     const out = Object.entries(s3.at).filter(([, p]) => p.sx < svgRect.x || p.sx > svgRect.x + svgRect.w || p.sy < svgRect.y || p.sy > svgRect.y + svgRect.h);
     check(out.length === 0, `zoomed out, all ${Object.keys(s3.at).length} shown topics are in view` + (out.length ? ` (${out.length} not: ${out[0][0]})` : ''));
     await shot('ego-3-zoomed-out');
