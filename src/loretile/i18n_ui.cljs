@@ -79,6 +79,40 @@
    :ui/fields-stray {:ru "Нет в типе" :de "Nicht im Typ" :en "Not in the type"}
    :ui/fields-stray-hint {:ru "Тип не объявляет эти свойства. Правки других полей их не трогают; удалите их — или объявите поле в онтологии." :de "Der Typ deklariert diese Eigenschaften nicht. Änderungen anderer Felder lassen sie stehen; entfernen Sie sie — oder deklarieren Sie das Feld in der Ontologie." :en "The type does not declare these properties. Edits to other fields leave them be; remove them — or declare the field in the ontology."}
    :ui/field-required {:ru "обязательное" :de "Pflichtfeld" :en "required"}
+   ;; an ontology graph's declarations, edited (fields/decls)
+   :ui/decl-fields {:ru "Поля" :de "Felder" :en "Fields"}
+   :ui/decl-none {:ru "Полей пока нет." :de "Noch keine Felder." :en "No fields yet."}
+   :ui/decl-name {:ru "имя поля" :de "Feldname" :en "field name"}
+   :ui/decl-type {:ru "тип значения" :de "Werttyp" :en "value type"}
+   :ui/decl-inherited {:ru "— как унаследовано —" :de "— wie geerbt —" :en "— as inherited —"}
+   :ui/decl-value-types {:ru "Типы значений" :de "Werttypen" :en "Value types"}
+   :ui/decl-enum {:ru "допустимые значения через запятую" :de "erlaubte Werte, durch Kommas getrennt" :en "allowed values, comma-separated"}
+   :ui/decl-label {:ru "подпись для «{v}»" :de "Beschriftung für „{v}“" :en "label for “{v}”"}
+   :ui/decl-items {:ru "элементы" :de "Elemente" :en "items"}
+   :ui/decl-values {:ru "значения" :de "Werte" :en "values"}
+   :ui/decl-nested {:ru "вложенные поля: {names}" :de "verschachtelte Felder: {names}" :en "nested fields: {names}"}
+   :ui/decl-length {:ru "длина" :de "Länge" :en "length"}
+   :ui/decl-range {:ru "значение" :de "Wert" :en "value"}
+   :ui/decl-count {:ru "элементов" :de "Elemente" :en "items"}
+   :ui/decl-min {:ru "не меньше" :de "mindestens" :en "at least"}
+   :ui/decl-max {:ru "не больше" :de "höchstens" :en "at most"}
+   :ui/decl-pattern {:ru "шаблон (регулярное выражение)" :de "Muster (regulärer Ausdruck)" :en "pattern (regular expression)"}
+   :ui/decl-description {:ru "описание" :de "Beschreibung" :en "description"}
+   :ui/decl-more {:ru "ещё…" :de "mehr…" :en "more…"}
+   :ui/decl-add {:ru "Добавить поле" :de "Feld hinzufügen" :en "Add a field"}
+   :ui/decl-name-taken {:ru "Поле «{name}» уже есть" :de "Das Feld „{name}“ gibt es schon" :en "There is already a field “{name}”"}
+   :ui/decl-from-interfaces {:ru "Из интерфейсов: {fields}" :de "Aus Schnittstellen: {fields}" :en "From interfaces: {fields}"}
+   :ui/decl-identity {:ru "Ключ" :de "Schlüssel" :en "Key"}
+   :ui/decl-identity-none {:ru "— нет —" :de "— keiner —" :en "— none —"}
+   :ui/decl-identity-hint {:ru "Поле, значение которого называет ровно один узел типа (обязательное, не пустое)" :de "Das Feld, dessen Wert genau einen Knoten des Typs benennt (Pflichtfeld, nicht leer)" :en "The field whose value names exactly one node of the type (required, not empty)"}
+   :ui/base-text {:ru "текст" :de "Text" :en "text"}
+   :ui/base-integer {:ru "целое число" :de "Ganzzahl" :en "integer"}
+   :ui/base-number {:ru "число" :de "Zahl" :en "number"}
+   :ui/base-boolean {:ru "да / нет" :de "ja / nein" :en "yes / no"}
+   :ui/base-date-time {:ru "дата и время" :de "Datum und Uhrzeit" :en "date and time"}
+   :ui/base-list {:ru "список" :de "Liste" :en "list"}
+   :ui/base-map {:ru "объект" :de "Objekt" :en "object"}
+   :ui/prop-json-bad {:ru "Это не JSON — не сохранено: {why}" :de "Das ist kein JSON — nicht gespeichert: {why}" :en "This is not JSON — not stored: {why}"}
    :ui/field-from {:ru "Объявлено в: {origin}" :de "Deklariert in: {origin}" :en "Declared in: {origin}"}
    :ui/cq-checked-in-graphs {:ru "проверяется в графах с этой онтологией" :de "wird in den Graphen mit dieser Ontologie geprüft" :en "checked in the graphs using this ontology"}
    :ui/cq-inherited {:ru "из онтологии" :de "aus der Ontologie" :en "from the ontology"}

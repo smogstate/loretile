@@ -5,18 +5,21 @@
   --accent: #7a5c3e; --accent-soft: #ede4d8; --line: #e5dccf;
   --ready: #4c8a4f; --ready-soft: #e7f0e4; --stale: #b8862e; --stale-soft: #f6ead2;
   --confuse: #a05a9e;
-  --panel: rgba(255,255,255,.92); --hover: rgba(0,0,0,.06); --danger: #d03b3b; }
+  --panel: rgba(255,255,255,.92); --hover: rgba(0,0,0,.06); --danger: #d03b3b;
+  --lvl-system: var(--bg); --lvl-galaxy: #ebe9f1; --lvl-universe: #dfe3ee; }
 :root[data-theme="dark"] {
   --bg: #171310; --fg: #ece5da; --muted: #a3988a; --card: #211c17;
   --accent: #d9b054; --accent-soft: #302a18; --line: #332c24;
   --ready: #7fb183; --ready-soft: #1e2a1e; --stale: #d9a854; --stale-soft: #2e2618;
-  --panel: rgba(33,28,23,.92); --hover: rgba(255,255,255,.08); --danger: #e5675a; }
+  --panel: rgba(33,28,23,.92); --hover: rgba(255,255,255,.08); --danger: #e5675a;
+  --lvl-system: var(--bg); --lvl-galaxy: #171826; --lvl-universe: #0d1120; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     --bg: #171310; --fg: #ece5da; --muted: #a3988a; --card: #211c17;
     --accent: #d9b054; --accent-soft: #302a18; --line: #332c24;
     --ready: #7fb183; --ready-soft: #1e2a1e; --stale: #d9a854; --stale-soft: #2e2618;
-    --panel: rgba(33,28,23,.92); --hover: rgba(255,255,255,.08); --danger: #e5675a; } }
+    --panel: rgba(33,28,23,.92); --hover: rgba(255,255,255,.08); --danger: #e5675a;
+  --lvl-system: var(--bg); --lvl-galaxy: #171826; --lvl-universe: #0d1120; } }
 
 * { box-sizing: border-box; }
 body { margin: 0; font-family: system-ui, sans-serif;
@@ -550,11 +553,14 @@ button .ico, .btn .ico { width: 16px; height: 16px; }
 /* editing a row: the trash would sit on top of its first field */
 .lo:has(.form.edit) .pt-rm, .item:has(.form.edit) .pt-rm { display: none; }
 .lo p, .item p { padding-right: 74px; }
-.chip-x { border: 0; background: none; padding: 0 0 0 6px; margin: 0; width: auto; height: auto;
-  color: var(--muted); cursor: pointer; vertical-align: middle; line-height: 0;
-  display: inline-flex; align-items: center; }
-.chip-x svg:not(.ico) { width: 14px; height: 14px; }
-.chip-x .ico { width: 11px; height: 11px; }
+/* a chip's × (and its countdown ring): a 24 px target in a fixed box — the
+   negative margins keep the chip its own height and the × where it was, so
+   neither the bigger target nor the ring that replaces the cross moves a thing */
+.chip-x { border: 0; background: none; padding: 0; margin: -3px -7px -3px 0; width: 24px; height: 24px; flex: none;
+  color: var(--muted); cursor: pointer; line-height: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center; }
+.chip-x svg:not(.ico) { width: 16px; height: 16px; }
+.chip-x .ico { width: 12px; height: 12px; }
 .chip-x:hover { color: #d03b3b; }
 /* intake: progress while a document is read, and the review pile's bar */
 .bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin: 4px 0 8px; }
@@ -774,20 +780,22 @@ select.node-type { margin-bottom: 8px; }
 .icon-pick { width: 32px; height: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; }
 .icon-pick.on { border-color: var(--accent); background: var(--accent-soft); }
 .icon-pick svg { width: 18px; height: 18px; }
-.relation-props .relation-head { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; }
-.relation-props .rel-delete { width: 26px; height: 26px; }
+.relation-props .relation-head { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+/* the relation's trash: the same 30 px square, in the same column, as a property's × */
+.relation-props .rel-delete { width: 30px; height: 30px; flex: none; }
 .type-styles h4 { margin: 6px 0; font-size: 13px; }
 .type-style-row { display: grid; grid-template-columns: 110px 1fr; gap: 8px; align-items: start; padding: 6px 0; border-top: 1px solid var(--line); }
 .type-style-name { font-size: 14px; padding-top: 4px; }
 .relation-props .relation-row { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 6px; align-items: center;
   padding: 8px 0; border-top: 1px solid var(--line); }
 .relation-props .relation-row code { font-size: 12px; color: var(--muted); }
-.relation-props .relation-row input[type=text], .relation-props .relation-row input:not([type]) { margin: 0; min-width: 0; }
+.relation-props .relation-row input[type=text], .relation-props .relation-row input:not([type]) { margin: 0; min-width: 0; padding: 6px 8px; font-size: 14px; }
 .relation-props .relation-row label { font-size: 12px; display: flex; gap: 4px; align-items: center; }
 .edit-on-map { background: color-mix(in srgb, var(--accent) 10%, var(--card)); border-radius: 10px; padding: 8px 12px; font-size: 14px; }
 
 /* an edge's own properties, opened from its chip (2026-11-19) */
-.chip .chip-props { border: 0; background: none; padding: 0 2px; margin-left: 4px; display: inline-flex; align-items: center; cursor: pointer; opacity: .6; }
+.chip .chip-props { border: 0; background: none; padding: 0; margin: -3px 0 -3px 2px; width: 24px; height: 24px; flex: none; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer; opacity: .6; }
 .chip .chip-props:hover, .chip.on .chip-props { opacity: 1; }
 .chip .chip-props svg { width: 13px; height: 13px; }
 .chip .chip-n { font-size: 11px; margin-left: 4px; padding: 0 5px; border-radius: 8px; background: var(--accent-soft); }
@@ -797,6 +805,44 @@ select.node-type { margin-bottom: 8px; }
 .edge-props .kv-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 30px; gap: 6px; align-items: center; }
 .edge-props .kv-row { display: contents; }
 .edge-props .kv-row input { margin: 0; min-width: 0; padding: 6px 8px; font-size: 14px; }
+/* a property holding an object or a list: pretty JSON that grows with its text */
+.kv-row textarea.prop-json { margin: 0; min-width: 0; min-height: 0; padding: 6px 8px;
+  font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; line-height: 1.4; white-space: pre; overflow-x: auto; }
+.kv-row .prop-json-bad { grid-column: 1 / -1; margin: -2px 0 2px; font-size: 12px; color: var(--danger); }
+/* an ontology graph's declarations (fields/decls): one row per field, what
+   its value type takes below it */
+.decl-head { font-size: 13px; margin: 14px 0 2px; color: var(--muted); }
+.decl-field { padding: 8px 0; border-top: 1px solid var(--line); }
+.decl-main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto 30px; gap: 6px; align-items: center; }
+.decls input:not([type=checkbox]), .decls select { margin: 0; min-width: 0; padding: 6px 8px; font-size: 14px; }
+.decls .decl-name, .decls .decl-new-name { font-family: var(--mono, ui-monospace, monospace); font-size: 13px; }
+.decl-required { font-size: 12px; display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+.decl-required input { width: auto; margin: 0; }
+.decl-more { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
+.decls .decl-more input:not([type=checkbox]), .decls .decl-more select { font-size: 13px; padding: 4px 8px; }
+.decl-more > input, .decl-labels, .decl-items, .decl-limits, .decl-nested, .decl-extra { flex: 1 1 100%; }
+.decl-more:empty { display: none; }
+.decl-extra > summary { font-size: 12px; color: var(--muted); cursor: pointer; width: fit-content; }
+.decl-extra > .decl-more { margin-top: 4px; }
+/* a field's guarded ×: the same 30 px square as a property's */
+.decl-main .chip-x { margin: 0; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--fg); }
+.decl-main .chip-x .ico { width: 16px; height: 16px; }
+.decls { container-type: inline-size; }
+@container (max-width: 360px) {
+  .decl-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px; }
+  .decl-required { grid-row: 2; grid-column: 1 / -1; } }
+.decl-enum.bad { border-color: var(--danger); }
+.decl-labels { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.decl-label { display: flex; align-items: center; gap: 6px; font-size: 12px; flex: 1 1 150px; min-width: 0; }
+.decl-label-value { font-family: var(--mono, ui-monospace, monospace); color: var(--muted); white-space: nowrap; }
+.decl-items, .decl-limits { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.decl-items select, .decl-limits input { flex: 1; width: 0; }
+.decl-nested { font-size: 12px; }
+.decl-inherited { font-size: 12px; margin: 6px 0 0; }
+.decl-problem { color: var(--danger); font-size: 12px; margin: 4px 0 0; }
+.decl-add { display: grid; grid-template-columns: minmax(0, 1fr) 30px; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+.decl-identity { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-top: 8px; }
+.decl-identity select { flex: 1; width: 0; }
 
 /* the one door's triage card (2026-11-19) */
 .card-triage .triage-opt { display: flex; align-items: center; gap: 8px; margin: 4px 0; cursor: pointer; }
@@ -844,7 +890,7 @@ select.node-type { margin-bottom: 8px; }
 .peer-pill-label { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @keyframes peer-in { from { opacity: 0; transform: translateX(12px); } }
 @media (max-width: 600px) { .peer-pills { right: 64px; bottom: 72px; } .peer-pill { width: 190px; } }
-.relation-props .rel-id { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px; margin: 0 8px 0 0; padding: 4px 8px; flex: 1; min-width: 0; }
+.relation-props .relation-head input.rel-id { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px; padding: 4px 8px; height: 30px; flex: 1; min-width: 0; }
 .chat-lead .row { margin-top: 12px; }
 
 /* the folded feed (learning review 2026-11-20 D1): a finished part of a run is one line */
@@ -1030,3 +1076,26 @@ select.node-type { margin-bottom: 8px; }
 
 /* a star or disc pressed with the mouse (a drag, a tap) wears no focus ring; the keyboard's still does */
 svg.graph [tabindex]:focus:not(:focus-visible) { outline: none; }
+
+/* Where the map is, by its ground (Denis 2026-12-03: «different colors for
+   universe and star system so user knows where he is»): the star system the
+   usual map, a galaxy a dusk tint, the universe a night sky with far dots and
+   darker edges. Node colours keep their meaning; labels halo in --map-bg, so
+   they stay readable on every ground (dark-check). A view is the star
+   system's ground. */
+svg.graph { transition: background-color .4s ease; }
+svg.graph.lvl-galaxy { --map-bg: var(--lvl-galaxy); background-color: var(--map-bg);
+  background-image: radial-gradient(ellipse at center, transparent 55%, color-mix(in srgb, var(--fg) 6%, transparent)); }
+svg.graph.lvl-universe { --map-bg: var(--lvl-universe); background-color: var(--map-bg);
+  background-image:
+    radial-gradient(ellipse at center, transparent 50%, color-mix(in srgb, var(--fg) 10%, transparent)),
+    radial-gradient(circle, color-mix(in srgb, var(--fg) 22%, transparent) 1px, transparent 1.6px),
+    radial-gradient(circle, color-mix(in srgb, var(--fg) 14%, transparent) 1px, transparent 1.6px);
+  background-size: 100% 100%, 97px 89px, 61px 73px; background-position: 0 0, 13px 29px, 41px 7px; }
+@media (prefers-reduced-motion: reduce) { svg.graph { transition: none; } }
+/* the breadcrumb's parts wear their level's colour */
+.levels .lvl-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: middle;
+  border: 1px solid color-mix(in srgb, var(--fg) 35%, transparent); }
+.levels .lvl-dot.universe { background: var(--lvl-universe); }
+.levels .lvl-dot.galaxy { background: var(--lvl-galaxy); }
+.levels .lvl-dot.system { background: var(--accent); }

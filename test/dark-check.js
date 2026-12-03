@@ -178,17 +178,23 @@ const LOOK = (sels) => {
         }, badge);
         check(c >= 4.5, `${theme} star system: a «+N» badge reads (contrast ${c.toFixed(2)})`);
       }
-      // the galaxy, then the universe
+      // the galaxy, then the universe — each on its own ground (where the map is, at a glance)
+      const ground = () => page.$eval('svg.graph', (e) => getComputedStyle(e).backgroundColor);
+      const grounds = { system: await ground() };
       const svg = await page.$eval('svg.graph', (e) => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
       await page.mouse.move(svg.x, svg.y);
       for (let i = 0; i < 80 && !(await page.$('.gx-star')); i++) { await page.mouse.wheel({ deltaY: 300 }); await sleep(15); }
       await page.waitForSelector('.gx-bridge', { timeout: 20000 }).catch(() => {}); await sleep(700);
       await shot('galaxy');
       await judge('galaxy', ['.levels', '.level-note'], ['.gx-star text', '.gx-bridge text', '.level-note', '.levels .level-cur']);
+      grounds.galaxy = await ground();
       for (let i = 0; i < 80 && !(await page.$('.gx-disc')); i++) { await page.mouse.wheel({ deltaY: 300 }); await sleep(15); }
       await page.waitForSelector('.gx-disc', { timeout: 20000 }).catch(() => {}); await sleep(700);
       await shot('universe');
       await judge('universe', ['.levels', '.level-note'], ['.gx-name', '.gx-size', '.gx-here', '.level-note']);
+      grounds.universe = await ground();
+      check(new Set(Object.values(grounds)).size === 3 && await page.$('svg.graph.lvl-universe') && await page.$('.levels .lvl-dot.universe'),
+        `${theme}: the star system, a galaxy and the universe each have their own ground, the breadcrumb a dot of each — ${JSON.stringify(grounds)}`);
       await page.close();
     }
     // no theme chosen: the system's dark is the dark tokens

@@ -7,8 +7,11 @@
    (ui) and the assistant's node card (chat) both use it: the app's property
    grid wrote text only, so a typed integer or boolean could not be set."
   (:require [clojure.string :as str]
+            [reagent.core :as r]
             [loretile.i18n :as i18n :refer [t]]
-            [loretile.icons :as icons]))
+            [loretile.icons :as icons]
+            [loretile.store :as store]
+            [loretile.typing :as typing]))
 
 (defn label
   "Enum value `x` as a reader sees it: its label in the app's locale, else
@@ -131,3 +134,206 @@
           [:button.icon-btn.stray-x {:title (t :ui/delete) :aria-label (t :ui/delete) :on-click #(put n nil)}
            [icons/icon :close]]])
        [:p.muted.fields-stray-hint (t :ui/fields-stray-hint)]])))
+
+;; --- declarations: an ontology graph's `fields` property, edited ---------------------
+;; (2026-12-03, «Fields property rendered as json»): a type's, an interface's
+;; or a relation's `fields` — {name {"value" …, "required" …, limits}}, string
+;; keys as the design assistant and the patch write them — as rows. Every
+;; edit writes the whole property back in one change; what a row does not
+;; show (nullable, distinct, nested fields …) is kept as it was.
+
+(def base-order "The bases in the order a choice offers them." ["text" "integer" "number" "boolean" "date-time" "list" "map"])
+
+(defn- base-of
+  "The base `v` (a base or a value type's id) comes down to through `vts`
+   {id its value}, or nil (unknown, or a cycle)."
+  [vts v]
+  (loop [v v n 0]
+    (cond (typing/base-types v) v
+          (or (> n 32) (not (contains? vts v))) nil
+          :else (recur (get vts v) (inc n)))))
+
+(defn- put-key "`d` with `k` set to `v`; nil, \"\" or an empty list removes it." [d k v]
+  (if (or (nil? v) (= "" v) (and (coll? v) (empty? v))) (dissoc d k) (assoc d k v)))
+
+(def ^:private enter-blurs #(when (= "Enter" (.-key %)) (.blur (.-target %))))
+
+(defn- text-in
+  "A semi-controlled input (the map redraws every tick): `commit!` gets the
+   trimmed text, nil when emptied, on blur or Enter — only when it changed."
+  [cls ph v commit! & [type]]
+  [:input {:class cls :placeholder ph :aria-label ph :title ph :default-value (if (nil? v) "" (str v))
+           :type (or type "text") :step (when (= "number" type) "any")
+           :on-key-down enter-blurs
+           :on-blur #(let [x (str/trim (.. % -target -value))]
+                       (when (not= x (if (nil? v) "" (str v))) (commit! (not-empty x))))}])
+
+(defn- type-select
+  "A declaration's value: a base, in words, or one of the graph's value
+   types (`vts` [{:id :label}]); `blank` labels the empty choice."
+  [cls v vts blank on-pick]
+  [:select {:class cls :value (or v "") :aria-label (t :ui/decl-type) :title (t :ui/decl-type)
+            :on-change #(on-pick (not-empty (.. % -target -value)))}
+   (when blank [:option {:value ""} blank])
+   (for [b base-order] ^{:key b} [:option {:value b} (i18n/enum-label "base" b)])
+   (when (seq vts)
+     [:optgroup {:label (t :ui/decl-value-types)}
+      (for [{:keys [id label]} vts] ^{:key id} [:option {:value id} label])])
+   ;; a value no base or value type names (yet): shown as written
+   (when (and v (not (typing/base-types v)) (not (some #(= v (:id %)) vts)))
+     [:option {:value v} v])])
+
+(defn- enum-of
+  "The enum input's text as values of `base` — numbers for a number base —
+   or ::bad."
+  [base s]
+  (let [xs (vec (distinct (remove str/blank? (map str/trim (str/split (str s) #",")))))]
+    (if (#{"integer" "number"} base)
+      (let [ns (mapv #(parse-number base %) xs)] (if (some #{::bad} ns) ::bad ns))
+      xs)))
+
+(defn- enum-controls
+  "Declaration `d`'s allowed values (a comma list) and a label for each in
+   the app's locale (a label given as one text stays one text)."
+  [d base save!]
+  (let [enum (get d "enum") labels (get d "labels") lc (name @i18n/locale)]
+    [:<>
+     [:input.decl-enum {:placeholder (t :ui/decl-enum) :aria-label (t :ui/decl-enum) :title (t :ui/decl-enum)
+                        :default-value (str/join ", " (map str enum))
+                        :on-key-down enter-blurs
+                        :on-input #(.toggle (.-classList (.-target %)) "bad" (= ::bad (enum-of base (.. % -target -value))))
+                        :on-blur #(let [xs (enum-of base (.. % -target -value))]
+                                    (when (and (not= ::bad xs) (not= xs (vec enum)))
+                                      ;; a value gone takes its label along
+                                      (save! (-> d (put-key "enum" xs)
+                                                (put-key "labels" (not-empty (select-keys labels (map str xs))))))))}]
+     (when (seq enum)
+       [:div.decl-labels
+        (for [x enum :let [l (get labels (str x)) shown (if (map? l) (get l lc) l)]]
+          ^{:key (str x)}
+          [:label.decl-label [:span.decl-label-value (str x)]
+           [text-in "decl-label-input" (t :ui/decl-label {"{v}" (str x)}) shown
+            (fn [w] (save! (put-key d "labels"
+                                   (not-empty (put-key labels (str x)
+                                                       (if (map? l) (not-empty (put-key l lc w)) w))))))]])])]))
+
+(defn- decl-body
+  "What a declaration of `base` takes beyond its value: allowed values with
+   their labels, a list's or a map's item type, limits, a pattern, a
+   description — what it states shown, the rest folded under «more».
+   `save!` gets the declaration changed."
+  [d base vts save!]
+  (let [num (fn [s] (when s (let [n (js/Number s)] (when-not (js/isNaN n) n))))
+        items-key (case base "list" "items" "map" (when-not (map? (get d "fields")) "values") nil)
+        items (when items-key (get d items-key))
+        item-v (if (map? items) (get items "value") items)
+        item-base (base-of vts item-v)
+        ;; [stated? control] — a control for each thing this base takes
+        parts (remove nil?
+                [(when (or (#{"text" "integer" "number"} base) (seq (get d "enum")))
+                   [(seq (get d "enum")) ^{:key "enum"} [enum-controls d base save!]])
+                 (when items-key
+                   [true ^{:key "items"}
+                    [:label.decl-items (t (if (= "list" base) :ui/decl-items :ui/decl-values))
+                     [type-select "decl-items-type" item-v vts (t :ui/field-unset)
+                      #(save! (put-key d items-key (cond (nil? %) (when (map? items) (not-empty (dissoc items "value")))
+                                                         (map? items) (assoc items "value" %)
+                                                         :else %)))]]])
+                 ;; a list of chosen values: the items' own allowed values
+                 (when (and items-key (#{"text" "integer" "number"} item-base))
+                   [(seq (get items "enum")) ^{:key "item-enum"}
+                    [enum-controls (if (map? items) items {}) item-base
+                     #(save! (assoc d items-key (if (and (not (map? items)) item-v) (assoc % "value" item-v) %)))]])
+                 (when-let [nested (and (= "map" base) (map? (get d "fields")) (keys (get d "fields")))]
+                   [true ^{:key "nested"} [:span.muted.decl-nested (t :ui/decl-nested {"{names}" (str/join ", " (sort nested))})]])
+                 (when (#{"text" "integer" "number" "list"} base)
+                   [(or (get d "min") (get d "max")) ^{:key "limits"}
+                    [:span.decl-limits
+                     (t (case base "text" :ui/decl-length "list" :ui/decl-count :ui/decl-range))
+                     [text-in "decl-min" (t :ui/decl-min) (get d "min") #(save! (put-key d "min" (num %))) "number"]
+                     [text-in "decl-max" (t :ui/decl-max) (get d "max") #(save! (put-key d "max" (num %))) "number"]]])
+                 (when (= "text" base)
+                   [(get d "pattern") ^{:key "pattern"} [text-in "decl-pattern" (t :ui/decl-pattern) (get d "pattern") #(save! (put-key d "pattern" %))]])
+                 [(get d "description") ^{:key "desc"} [text-in "decl-desc" (t :ui/decl-description) (get d "description") #(save! (put-key d "description" %))]]])
+        stated (keep #(when (first %) (second %)) parts)
+        unstated (keep #(when-not (first %) (second %)) parts)]
+    [:div.decl-more
+     stated
+     (when (seq unstated)
+       [:details.decl-extra
+        [:summary (t :ui/decl-more)]
+        [:div.decl-more unstated]])]))
+
+(defn decls
+  "The fields an ontology graph's type, interface or relation declares, as
+   rows: name, value type in words, required, then what its base takes —
+   editable; a type also names its key field (`identity`). `fields` is the
+   stored property (string keys), `eff` the calculated fields
+   (typing/describe's, for a narrowing's inherited base and the fields an
+   interface brings), `vts` the graph's value types [{:id :label}].
+   `put!` (fn [properties]) writes and returns the write's answer; a refusal
+   (the model check, in the error banner) puts the rows back as stored. `x`
+   (fn [name]) is a field's guarded removal."
+  [_]
+  (let [gen (r/atom 0) taken (r/atom nil) new-n (r/atom "")]
+    (fn [{:keys [fields eff vts identity? own put! x] idf :identity}]
+      (let [fields (if (map? fields) fields {})
+            vt-of (into {} (for [{:keys [id value]} vts] [id value]))
+            eff-of (into {} (for [f eff] [(:name f) f]))
+            ;; a refusal: the rows go back to what is stored
+            write! (fn [props ok] (store/after! (put! props) #(if (some? %) (swap! gen inc) (when ok (ok)))))
+            put-field! (fn [n d] (write! {"fields" (assoc fields n d)} nil))
+            add! #(let [nn (str/trim @new-n)]
+                    (cond (str/blank? nn) nil
+                          (contains? fields nn) (reset! taken nn)
+                          ;; the add row starts over either way (a refusal remounts it too)
+                          :else (do (reset! taken nil) (reset! new-n "")
+                                    (write! {"fields" (assoc fields nn {"value" "text"})} (fn [] (swap! gen inc))))))]
+        ^{:key @gen}
+        [:div.decls
+         (if (empty? fields)
+           [:p.muted.decl-none (t :ui/decl-none)]
+           (for [[n d] (sort-by key fields) :let [d (if (map? d) d {}) v (get d "value")
+                                                   base (or (base-of vt-of v) (:base (eff-of n)))]]
+             ^{:key (str n (hash d))}
+             [:div.decl-field
+              [:div.decl-main
+               [:input.decl-name {:default-value n :aria-label (t :ui/decl-name) :title (t :ui/decl-name) :spell-check false
+                                  :on-key-down enter-blurs
+                                  :on-blur #(let [nn (str/trim (.. % -target -value))]
+                                              (cond (or (str/blank? nn) (= nn n)) nil
+                                                    (contains? fields nn) (do (reset! taken nn) (set! (.. % -target -value) n))
+                                                    :else (do (reset! taken nil)
+                                                              (write! (cond-> {"fields" (-> fields (dissoc n) (assoc nn d))}
+                                                                        (= n idf) (assoc "identity" nn))
+                                                                      nil))))}]
+               [type-select "decl-type" v vts (t :ui/decl-inherited) #(put-field! n (put-key d "value" %))]
+               [:label.check.decl-required
+                [:input {:type "checkbox" :checked (true? (get d "required"))
+                         ;; unticked removes it: «required: false» would loosen an inherited field
+                         :on-change #(put-field! n (put-key d "required" (when (.. % -target -checked) true)))}]
+                " " (t :ui/field-required)]
+               [x n]]
+              [decl-body d base vts #(put-field! n %)]]))
+         ;; the fields its interfaces bring, which it does not narrow
+         (when-let [up (seq (remove #(or (contains? fields (:name %)) (= [own] (:origin %))) eff))]
+           [:p.muted.decl-inherited
+            (t :ui/decl-from-interfaces
+               {"{fields}" (str/join ", " (for [{:keys [name value base origin]} up]
+                                            (str name " — " (if (typing/base-types value) (i18n/enum-label "base" base) value)
+                                                 " (" (str/join ", " origin) ")")))})])
+         (when @taken [:p.decl-problem (t :ui/decl-name-taken {"{name}" @taken})])
+         [:div.decl-add
+          [:input.decl-new-name {:placeholder (t :ui/decl-name) :aria-label (t :ui/decl-name) :default-value "" :spell-check false
+                                 :on-change #(reset! new-n (.. % -target -value))
+                                 :on-key-down #(when (= "Enter" (.-key %)) (add!))}]
+          [:button.icon-btn.decl-add-btn {:title (t :ui/decl-add) :aria-label (t :ui/decl-add) :on-click add!}
+           [icons/icon :plus]]]
+         (when identity?
+           [:label.decl-identity {:title (t :ui/decl-identity-hint)}
+            [:span (t :ui/decl-identity)]
+            [:select.decl-identity-select {:value (or idf "")
+                                           :on-change #(write! {"identity" (not-empty (.. % -target -value))} nil)}
+             [:option {:value ""} (t :ui/decl-identity-none)]
+             (for [n (sort (distinct (concat (keys fields) (map :name eff) (when idf [idf]))))]
+               ^{:key n} [:option {:value n} n])]])]))))

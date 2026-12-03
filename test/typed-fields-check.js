@@ -132,6 +132,108 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
   const ontoHead = (await app.events(ONT)).match(/:ev\/id "([^"]+)"/g).pop().slice(8, -1);
   check((await app.events(DATA)).includes(`:ontology-version "${ontoHead}"`), 'and the bound graph took the new copy');
 
+  // an ontology graph's declarations (2026-12-03, «Fields property rendered as
+  // json»): a type's `fields` as rows — name, value type in words, required —
+  // editable, stored as the same property; a refusal of the model check in
+  // words; a free property holding an object as pretty JSON; a relation's
+  // fields alike. And the relation chips' × (same day, «needs better
+  // alignment»): centred on the chip, the chip's width kept by the ring.
+  {
+    const DEC = 'urn:test:decls';
+    check((await patch({ graph: DEC, id: 'x1', create: { title: 'Decls', ontology: 'ontology' },
+      nodes: [{ id: 'semver', type: 'value-type', title: 'SemVer', properties: { base: 'text', pattern: '^[0-9]+[.][0-9]+$' } },
+              { id: 'Named', type: 'interface', title: 'Named', properties: { fields: { name: { value: 'text', required: true } } } },
+              { id: 'Thing', title: 'Thing', properties: { identity: 'name', meta: { owner: 'ops', tags: ['a', 'b'] }, fields: {
+                env: { value: 'text', enum: ['dev', 'prod'], labels: { prod: 'Production' } },
+                size: { value: 'integer', min: 0 }, version: { value: 'semver' } } } },
+              { id: 'Place', title: 'Place' }],
+      edges: [{ from: 'Thing', relation: 'implements', to: 'Named' },
+              { from: 'Thing', relation: 'runs-in', to: 'Place', label: 'работает в', properties: { fields: { since: { value: 'date-time' } } } }] })).stored,
+      'an ontology graph with declared fields, a value type, an interface and a relation with a field');
+    const thing = async () => (await (await app.op('node', { graph: DEC, id: 'Thing' })).json());
+    // the projection's JSON marks a string with a leading «'» (a keyword with «:»)
+    const dec = (v) => typeof v === 'string' ? v.replace(/^'/, '') : Array.isArray(v) ? v.map(dec)
+      : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k.replace(/^'/, ''), dec(x)])) : v;
+    const props = async () => dec(JSON.parse((await thing()).node[1]).properties || {});
+    await page.evaluate((o) => {
+      localStorage.setItem('loretile-graphs', `[{:id "${o}" :title "Decls" :ontology "ontology"}]`);
+      localStorage.setItem('loretile-graph', `"${o}"`);
+    }, DEC);
+    await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+    await page.goto(app.base + '#/c/Thing', { waitUntil: 'networkidle0' }); await sleep(900);
+    const rows = () => page.$$eval('.node-props .decl-field', (fs) => fs.map((f) => {
+      const sel = f.querySelector('.decl-type');
+      return [f.querySelector('.decl-name').value, sel.options[sel.selectedIndex].textContent, f.querySelector('.decl-required input').checked];
+    }));
+    check(JSON.stringify(await rows()) === JSON.stringify([['env', 'текст', false], ['size', 'целое число', false], ['version', 'SemVer', false]]),
+      'the type popup lists its fields as rows, value types in words: ' + JSON.stringify(await rows()));
+    const raw = await page.$eval('.panel', (p) => {
+      const c = p.cloneNode(true); c.querySelectorAll('.prop-json').forEach((x) => x.remove());
+      return c.textContent + [...p.querySelectorAll('input:not(.prop-json), select')].map((i) => i.value).join(' ');
+    });
+    check(!/[{}]/.test(raw), 'no raw object text anywhere in the popup');
+    check(!(await page.$$eval('.node-props .prop-key', (ks) => ks.some((k) => ['fields', 'identity'].includes(k.value)))), 'fields and identity are out of the free grid');
+    check(await page.$eval('.node-props .decl-identity-select', (s) => s.value) === 'name', 'the key field is chosen from the fields, the inherited one included');
+    check(/name — текст \(Named\)/.test(await page.$eval('.node-props .decl-inherited', (e) => e.textContent)), 'the field its interface brings is named');
+    check((await page.$$eval('.node-props .decl-label-input', (is) => is.map((i) => i.value))).join() === ',Production', 'an enum lists its values with their labels');
+
+    // pretty JSON for a free property holding an object; edits round-trip
+    const json = () => page.$eval('.node-props textarea.prop-json', (t) => t.value);
+    check(await json() === JSON.stringify({ owner: 'ops', tags: ['a', 'b'] }, null, 2), 'a property holding an object is pretty JSON');
+    const blurWith = (sel, v) => page.$eval(sel, (t, v) => { t.focus(); t.value = v; t.blur(); }, v);
+    await blurWith('.node-props textarea.prop-json', '{"owner": "dev", "n": 2}'); await sleep(900);
+    check(JSON.stringify((await props()).meta) === JSON.stringify({ owner: 'dev', n: 2 }), 'an edited object is stored as an object: ' + JSON.stringify((await props()).meta));
+    await blurWith('.node-props textarea.prop-json', '{"owner": '); await sleep(600);
+    const badMsg = await page.$eval('.node-props .prop-json-bad', (e) => e.textContent).catch(() => 'none');
+    check(/не JSON/.test(badMsg) && (await props()).meta.owner === 'dev',
+      'text that is no JSON is said, nothing written');
+
+    // edits: a value type, required, a new field, a removal — each the same `fields` property
+    const row = (n) => page.evaluateHandle((n) => [...document.querySelectorAll('.node-props .decl-field')].find((f) => f.querySelector('.decl-name').value === n), n);
+    await (await row('size')).evaluate((f) => { const s = f.querySelector('.decl-type'); s.value = 'number'; s.dispatchEvent(new Event('change', { bubbles: true })); });
+    await sleep(900);
+    check(JSON.stringify((await props()).fields.size) === JSON.stringify({ value: 'number', min: 0 }), 'a field\'s value type is stored, its limits kept: ' + JSON.stringify((await props()).fields.size));
+    await (await row('env')).evaluate((f) => f.querySelector('.decl-required input').click()); await sleep(900);
+    check((await props()).fields.env.required === true && (await props()).fields.env.labels.prod === 'Production', 'required is stored, the rest of the declaration kept');
+    await page.type('.node-props .decl-new-name', 'owner'); await page.click('.node-props .decl-add-btn'); await sleep(900);
+    check(JSON.stringify((await props()).fields.owner) === JSON.stringify({ value: 'text' }) && (await rows()).some((r) => r[0] === 'owner'), 'a new field is added as text');
+    await (await row('version')).evaluate((f) => f.querySelector('.chip-x').click()); await sleep(300);
+    check(!!(await page.$('.node-props .decl-field .chip-x.pending')), 'a field\'s × is guarded: the ring first');
+    await sleep(6800);
+    const after = await props();
+    check(!('version' in after.fields) && 'owner' in after.fields && after.fields.env.required, 'when the ring closes the field is gone, the rest kept: ' + Object.keys(after.fields).join());
+
+    // a declaration the model check refuses: in words, nothing written, the row as stored
+    await page.evaluate(() => { const b = document.querySelector('.error button'); if (b) b.click(); });
+    await (await row('env')).evaluate((f) => { const d = f.querySelector('.decl-extra'); if (d) d.open = true; });
+    await blurWith('.node-props .decl-field .decl-pattern', '^(a+)+$'); await sleep(900);
+    const refused = await page.$eval('.error', (e) => e.textContent).catch(() => '');
+    check(/Онтология не сходится/.test(refused) && /groups/.test(refused) && !('pattern' in (await props()).fields.env),
+      'an unsafe pattern is refused with words, nothing written: ' + refused.slice(0, 140));
+    check(await (await row('env')).evaluate((f) => !f.querySelector('.decl-pattern') || f.querySelector('.decl-pattern').value === ''), 'and the row shows what is stored');
+    await page.evaluate(() => { const b = document.querySelector('.error button'); if (b) b.click(); });
+
+    // the relation chips' ×: centred, a 24 px target, no width change when the ring starts
+    const chips = () => page.$$eval('.panel .links .chip', (cs) => cs.map((c) => {
+      const r = c.getBoundingClientRect(), x = c.querySelector('.chip-x').getBoundingClientRect();
+      return { w: r.width, h: r.height, dy: Math.abs((r.top + r.height / 2) - (x.top + x.height / 2)), xw: x.width, xh: x.height };
+    }));
+    const c0 = await chips();
+    check(c0.length >= 2 && c0.every((c) => c.dy <= 1.5), 'every relation chip\'s × is centred on it: ' + JSON.stringify(c0.map((c) => c.dy)));
+    check(c0.every((c) => c.xw >= 24 && c.xh >= 24 && c.h < 30), 'a ≥ 24 px target that does not grow the chip: ' + JSON.stringify(c0.map((c) => [c.xw, c.xh, c.h])));
+    await page.click('.panel .links .chip .chip-x'); await sleep(300);
+    const c1 = await chips();
+    check(c1.every((c, i) => Math.abs(c.w - c0[i].w) < 0.5 && Math.abs(c.h - c0[i].h) < 0.5), 'the countdown ring changes no chip\'s size: ' + JSON.stringify([c0.map((c) => c.w), c1.map((c) => c.w)]));
+    await page.click('.panel .links .chip .chip-x.pending'); await sleep(200);
+
+    // a relation's fields: the same rows under its chip
+    await page.evaluate(() => [...document.querySelectorAll('.panel .links .chip')].find((c) => /Place/.test(c.textContent)).querySelector('.chip-props').click());
+    await sleep(500);
+    const erows = await page.$$eval('.edge-props .decl-field', (fs) => fs.map((f) => { const s = f.querySelector('.decl-type'); return [f.querySelector('.decl-name').value, s.options[s.selectedIndex].textContent]; }));
+    check(JSON.stringify(erows) === JSON.stringify([['since', 'дата и время']]), 'a relation\'s fields are rows too: ' + JSON.stringify(erows));
+    check(!(await page.$$eval('.edge-props .prop-key', (ks) => ks.some((k) => k.value === 'fields'))), 'and out of the edge\'s free grid');
+  }
+
   await browser.close();
   await app.stop();
   console.log(failures ? `TYPED FIELDS CHECK FAILED: ${failures}` : 'TYPED FIELDS CHECK OK');

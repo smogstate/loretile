@@ -931,11 +931,14 @@
 (defn- del-toggle!
   "Arm or cancel the removal `ev` under key `k`. A removal the guard would
    refuse (a course target) says so at once instead of after the ring.
-   `done` = the snack once written (default «removed»)."
+   `done` = the snack once written (default «removed»). `ev` may be a
+   function, called when it is armed and again when it fires: a removal
+   that rewrites a whole property (a declared field) is built from the
+   graph as it stands then, so an edit during the ring is kept."
   [k ev & [done]]
   (if-let [tid (get @del-pending k)]
     (do (js/clearTimeout tid) (swap! del-pending dissoc k))
-    (if-let [err (fold/guard (store/kg) (assoc ev :ev/id "probe" :ev/ns "" :ev/actor "" :ev/ts 0))]
+    (if-let [err (fold/guard (store/kg) (assoc (if (fn? ev) (ev) ev) :ev/id "probe" :ev/ns "" :ev/actor "" :ev/ts 0))]
       (reset! store/last-error err)
       (swap! del-pending assoc k
              (let [home @store/current]
@@ -945,10 +948,11 @@
                               ;; after a switch it removed the same id from the
                               ;; graph open by then (review 2026-10-16 A7)
                               (when (store/append-to? home)
+                                (let [ev (if (fn? ev) (ev) ev)]
                                 (store/after! (store/append! ev)
                                               #(when (nil? %)
                                                  (when (= (:id ev) @graph-sel) (reset! graph-sel nil))
-                                                 (snack! (t (or done :ui/removed)))))))
+                                                 (snack! (t (or done :ui/removed))))))))
                             del-ms))))))
 
 (defn- rm-btn
@@ -1835,20 +1839,21 @@
         ;; known to be in no galaxy (too few links): no middle part
         no-galaxy? (and (answered uni) (contains? uni "here") (or (nil? here) (= "other" here)) (not= lv :galaxy))
         nm (or (get gal "name") (some #(when (= here (get % "id")) (get % "name")) (get uni "galaxies")) (t :ui/level-galaxy))
-        part (fn [label on cur?]
-               (if cur?
-                 [:span.level-cur {:aria-current "location"} label]
-                 [:button {:on-click on} label]))]
+        part (fn [label on cur? kind]
+               (let [dot [:span.lvl-dot {:class kind :aria-hidden true}]]
+                 (if cur?
+                   [:span.level-cur {:aria-current "location"} dot label]
+                   [:button {:on-click on} dot label])))]
     [:nav.levels {:aria-label (t :ui/levels)}
-     (part (t :ui/level-universe) #(to-universe! kg) (= lv :universe))
+     (part (t :ui/level-universe) #(to-universe! kg) (= lv :universe) "universe")
      (when-not no-galaxy?
        [:<> [:span.level-sep "›"]
         (part nm #(if (= lv :universe) (show-level! [:galaxy {:hub shown}] shown (get @drawn-at shown)) (level-up!))
-              (= lv :galaxy))])
+              (= lv :galaxy) "galaxy")])
      ;; the star system — unless the galaxy shown is not the one it is in
      (when (or (not= lv :galaxy) (nil? shown) (= shown here))
        [:<> [:span.level-sep "›"]
-        (part (short-title (get-in kg [:concepts centre :title]) 32) to-system! (nil? lv))])]))
+        (part (short-title (get-in kg [:concepts centre :title]) 32) to-system! (nil? lv) "system")])]))
 
 ;; --- VIEWS (wiki/Views.md): the bar over the map — what the scene shows in
 ;; words, back / forward through the draft, Save, Home — the saved views'
@@ -2386,9 +2391,11 @@
          [:svg.graph {:width "100%" :height "calc(var(--vh) - 55px)"
                       ;; level of detail: counts only when zoomed in (or on hover /
                       ;; selection); far out, only the well-connected keep titles
-                      :class (when-let [{:keys [w]} @vb]
-                               (let [k (/ w (max 1 @canvas-w))]
-                                 (cond (> k 2.2) "lod-far" (> k 0.85) "lod-mid" :else "lod-near")))
+                      :class (str (when-let [{:keys [w]} @vb]
+                                    (let [k (/ w (max 1 @canvas-w))]
+                                      (cond (> k 2.2) "lod-far" (> k 0.85) "lod-mid" :else "lod-near")))
+                                  ;; the level's ground: where the map is, at a glance (a view: the system's)
+                                  (when-not (scene/on?) (case (first @level) :galaxy " lvl-galaxy" :universe " lvl-universe" nil)))
                       :viewBox (when-let [{:keys [cx cy w h]} @vb]
                                  (str (- cx (/ w 2)) " " (- cy (/ h 2)) " " w " " h))
                       :on-pointer-down bg-down! :on-pointer-move bg-move!
@@ -3225,9 +3232,10 @@
    removes (nil), a renamed key moves its value. Inputs are semi-controlled —
    the map redraws every tick and a controlled input drops keys there."
   [_ _ _]
-  (let [new-k (r/atom "") new-v (r/atom "") gen (r/atom 0)]
+  (let [new-k (r/atom "") new-v (r/atom "") gen (r/atom 0) bad-json (r/atom nil)]
     (fn [rkey props put!]
-      (let [add! (fn []
+      (let [bad @bad-json   ; deref'd here, never inside the lazy `for`
+            add! (fn []
                    (let [k (str/trim @new-k) v (str/trim @new-v)]
                      (when (and (seq k) (seq v) (nil? (put! {k v})))
                        (reset! new-k "") (reset! new-v "") (swap! gen inc))))
@@ -3241,12 +3249,27 @@
                               :on-blur #(let [nk (str/trim (.. % -target -value))]
                                           (when (and (seq nk) (not= nk k))
                                             (put! {k nil nk v})))}]
-            [:input.prop-value {:default-value (str v) :aria-label (t :ui/prop-value)
-                                :on-key-down enter-blurs
-                                :on-blur #(let [x (str/trim (.. % -target -value))]
-                                            (when (not= x (str v)) (put! {k (when (seq x) x)})))}]
+            (if (coll? v)
+              ;; an object or a list: pretty JSON, read back on blur — what
+              ;; does not parse is said and nothing is written
+              [:textarea.prop-value.prop-json {:default-value (js/JSON.stringify (clj->js v) nil 2) :aria-label (t :ui/prop-value)
+                                               :spell-check false :rows 1
+                                               :on-blur #(let [x (str/trim (.. % -target -value))]
+                                                           (if (str/blank? x)
+                                                             (put! {k nil})
+                                                             (let [parsed (try (js->clj (js/JSON.parse x)) (catch :default e {::bad (.-message e)}))]
+                                                               (if-let [why (and (map? parsed) (::bad parsed))]
+                                                                 (reset! bad-json [k why])
+                                                                 (do (reset! bad-json nil)
+                                                                     (when (not= parsed v) (put! {k parsed})))))))}]
+              [:input.prop-value {:default-value (str v) :aria-label (t :ui/prop-value)
+                                  :on-key-down enter-blurs
+                                  :on-blur #(let [x (str/trim (.. % -target -value))]
+                                              (when (not= x (str v)) (put! {k (when (seq x) x)})))}])
             [:button.icon-btn.prop-x {:title (t :ui/delete) :aria-label (t :ui/delete) :on-click #(put! {k nil})}
-             [icons/icon :close]]])
+             [icons/icon :close]]
+            (when (= k (first bad))
+              [:p.prop-json-bad (t :ui/prop-json-bad {"{why}" (second bad)})])])
          ^{:key (str "add-" rkey "-" @gen)}
          [:div.kv-row.prop-add
           [:input.prop-new-key {:placeholder (t :ui/prop-key) :default-value ""
@@ -3256,6 +3279,11 @@
                                   :on-key-down #(when (= "Enter" (.-key %)) (add!))}]
           [:button.icon-btn.prop-add-btn {:title (t :ui/add) :aria-label (t :ui/add) :on-click #(add!)}
            [icons/icon :plus]]]]))))
+
+(defn- value-types
+  "An ontology's value types for a declaration's choice: [{:id :label :value}]."
+  [p]
+  (vec (for [{:keys [id label decl]} (:value-types p)] {:id (name id) :label label :value (:value decl)})))
 
 (defn- node-props
   "A node's properties in the popup: style first — colour and icon,
@@ -3282,7 +3310,28 @@
            [:<>
             [fields/form fs (:properties c) put-prop! (typing/node-problem p c false)]
             [fields/stray fs (:properties c) put-prop!]])
-         [kv-editor id (fold/node-props c) #(put! {:properties %})]))]))
+         ;; an ontology graph's type or interface: its declarations as rows,
+         ;; out of the free grid (a `fields` that is no object stays there,
+         ;; as written, for the model check to name)
+         (let [props (fold/node-props c)
+               type? (not (#{:interface :value-type} (:kind c)))
+               decl? (and (:ontology-graph? kg) (not= :value-type (:kind c))
+                          (let [f (get (:properties c) "fields")] (or (nil? f) (map? f))))
+               own? #(or (= "fields" %) (and type? (= "identity" %)))]
+           [:<>
+            [kv-editor id (if decl? (remove (comp own? key) props) props) #(put! {:properties %})]
+            (when decl?
+              [:<>
+               [:h4.decl-head (t :ui/decl-fields)]
+               [fields/decls {:fields (get (:properties c) "fields") :identity (get (:properties c) "identity")
+                              :identity? type? :own id :vts (value-types p)
+                              :eff (try (:fields (typing/describe p (keyword id))) (catch :default _ nil))
+                              :put! #(put! {:properties %})
+                              :x (fn [n] [guarded-x [:field id n]
+                                          #(let [ps (get-in (store/kg) [:concepts id :properties])]
+                                             {:ev/type :change
+                                              :ops [[:node-set id {:properties (cond-> {"fields" (dissoc (get ps "fields") n)}
+                                                                                 (and type? (= n (get ps "identity"))) (assoc "identity" nil))}]]})])}]])])))]))
 
 ;; the edge whose properties are open in its source node's popup: [from type to]
 (defonce edge-open (r/atom nil))
@@ -3305,7 +3354,19 @@
         [fields/form [{:name "min" :base "integer" :value "integer" :min 0 :description (t :ui/link-min)}
                       {:name "max" :base "integer" :value "integer" :min 0 :description (t :ui/link-max)}]
          props (fn [n v] (put! {n v})) nil]
-        [kv-editor (str from type to) (sort-by key (dissoc props "min" "max")) put!]]
+        (let [f (get props "fields") decl? (or (nil? f) (map? f))]
+          [:<>
+           [kv-editor (str from type to) (sort-by key (apply dissoc props "min" "max" (when decl? ["fields"]))) put!]
+           (when decl?
+             [:<>
+              [:h4.decl-head (t :ui/decl-fields)]
+              [fields/decls {:fields f :own (name type) :vts (value-types p)
+                             :eff (try (:fields (typing/describe-relation p type)) (catch :default _ nil))
+                             :put! put!
+                             :x (fn [n] [guarded-x [:edge-field from type to n]
+                                         #(let [e (first (filter (fn [x] (and (= from (:from x)) (= type (:type x)) (= to (:to x)))) (:edges (store/kg))))]
+                                            {:ev/type :change
+                                             :ops [[:edge-set from type to {:properties {"fields" (dissoc (get-in e [:properties "fields"]) n)}}]]})])}]])])]
        ;; a relation that declares fields (typed ontologies): its form
        (typing/relation-checked? p type)
        [fields/form (:fields (typing/describe-relation p type)) props (fn [n v] (put! {n v})) (typing/edge-problem p e)]
