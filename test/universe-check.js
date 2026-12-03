@@ -4,7 +4,9 @@
 // universe level: no two discs overlap (clear by a margin), the whole
 // universe is in the view it opened in, no two names shown cross each other,
 // the largest galaxies are named, a big one is no more than ~4 times a small
-// one across, and the bridges drawn in full are a few per galaxy, the rest faint.
+// one across, and the bridges drawn in full are a few per galaxy, the rest faint;
+// a disc dragged onto another stays where it was dropped, none overlaps after,
+// and a tap on it still opens its galaxy.
 // Usage: node test/universe-check.js (it starts the server: test/lib/app.js);
 // SHOTS=<dir> also saves screenshots there (light and dark).
 const puppeteer = require('puppeteer-core');
@@ -104,6 +106,33 @@ const UNIVERSE = () => {
       const rs = u.discs.map((d) => d.r);
       check(Math.max(...rs) / Math.min(...rs) <= 4.2, `sizes kept within bounds: radii ${Math.min(...rs).toFixed(0)}…${Math.max(...rs).toFixed(0)}`);
       check(u.full <= 3 * u.discs.length && u.full < u.full + u.faint, `the strongest bridges in full (${u.full}), the rest faint (${u.faint})`);
+      // a disc dragged onto its neighbour: the discs round it give way (none overlaps
+      // after), it stays where it was dropped (this visit), and a tap still opens it
+      {
+        const ctr = (id) => page.evaluate((id) => { const b = document.querySelector(`.gx-disc[data-id="${id}"] circle`).getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; }, id);
+        const mx = (u.svg.l + u.svg.r) / 2, my = (u.svg.t + u.svg.b) / 2;
+        const a = [...u.discs].sort((p, q) => Math.hypot((p.box.l + p.box.r) / 2 - mx, (p.box.t + p.box.b) / 2 - my) - Math.hypot((q.box.l + q.box.r) / 2 - mx, (q.box.t + q.box.b) / 2 - my))[0];
+        const b = u.discs.filter((d) => d.id !== a.id).sort((p, q) => Math.hypot(p.x - a.x, p.y - a.y) - Math.hypot(q.x - a.x, q.y - a.y))[0];
+        const pa = await ctr(a.id), pb = await ctr(b.id);
+        await page.mouse.move(pa.x, pa.y); await page.mouse.down();
+        for (let i = 1; i <= 12; i++) { await page.mouse.move(pa.x + (pb.x - pa.x) * i / 12, pa.y + (pb.y - pa.y) * i / 12); await sleep(20); }
+        await page.mouse.up(); await sleep(500);
+        const u2 = await page.evaluate(UNIVERSE);
+        const clash2 = [];
+        for (let i = 0; i < u2.discs.length; i++) for (let j = i + 1; j < u2.discs.length; j++) {
+          const p = u2.discs[i], q = u2.discs[j];
+          if (Math.hypot(p.x - q.x, p.y - q.y) < p.r + q.r + MARGIN) clash2.push([p.id, q.id]);
+        }
+        const a2 = await ctr(a.id), b2 = await ctr(b.id);
+        check(Math.hypot(a2.x - pb.x, a2.y - pb.y) < 3, `a dragged disc stays where it was dropped (${Math.hypot(a2.x - pb.x, a2.y - pb.y).toFixed(1)} px off)`);
+        check(clash2.length === 0 && Math.hypot(b2.x - pb.x, b2.y - pb.y) > 5, `the disc it landed on gave way, none overlaps (${clash2.length} pairs too close)`);
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/light-universe-dragged.png` });
+        await page.mouse.click(a2.x, a2.y);
+        await page.waitForSelector('.gx-star', { timeout: 15000 }).catch(() => {});
+        const lv = await page.evaluate(() => cljs.core.clj__GT_js(cljs.core.deref(loretile.ui.level)));
+        check(lv && lv[0] === 'galaxy' && lv[1].hub === a.id, `a tap on it still opens its galaxy (${JSON.stringify(lv)})`);
+        await page.keyboard.press('Escape'); await sleep(300);
+      }
       // a disc with no name shows it on hover
       const anon = await page.evaluate(() => { const g = [...document.querySelectorAll('.gx-disc')].find((g) => g.querySelector('.gx-hover')); if (!g) return null; const b = g.querySelector('circle').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, id: g.dataset.id }; });
       if (anon) {

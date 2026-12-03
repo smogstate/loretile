@@ -6,7 +6,8 @@
 // are here» on the star system's); another galaxy tapped opens it, a star
 // tapped opens its star system around the spot it stood on; the breadcrumb
 // names the level and leads back; Escape is back to the star system; zooming
-// in on a disc opens its galaxy.
+// in on a disc opens its galaxy; a star dragged onto another stays where it
+// was dropped and the other gives way.
 // Usage: node test/galaxies-check.js (it starts the server: test/lib/app.js);
 // SHOTS=<dir> also saves screenshots there.
 const puppeteer = require('puppeteer-core');
@@ -127,6 +128,26 @@ const STATE = () => {
     check(s.level && s.level[0] === 'galaxy' && s.level[1].hub === other.id, `a galaxy tapped opens it (${JSON.stringify(s.level)})`);
     check(s.stars.length >= 10 && s.stars.every((x) => group(x.label) === group(other.label)), `its stars are of its group «${group(other.label)}»`);
     check(!s.crumb.includes(s.title), 'the star system is not in its breadcrumb (it is in another galaxy): ' + JSON.stringify(s.crumb));
+
+    // (3b) a star dragged onto another: the stars round it give way, none overlaps,
+    // it stays where it was dropped (this visit); a tap still opens (4)
+    {
+      const st = s.stars.filter((x) => Math.abs(x.x - mid.x) < 350 && Math.abs(x.y - mid.y) < 250);
+      const a = st[0], b = st.filter((x) => x.id !== a.id).sort((p, q) => Math.hypot(p.x - a.x, p.y - a.y) - Math.hypot(q.x - a.x, q.y - a.y))[0];
+      await page.mouse.move(a.x, a.y); await page.mouse.down();
+      for (let i = 1; i <= 12; i++) { await page.mouse.move(a.x + (b.x - a.x) * i / 12, a.y + (b.y - a.y) * i / 12); await sleep(20); }
+      await page.mouse.up(); await sleep(500);
+      const s2 = await page.evaluate(STATE);
+      const a2 = s2.stars.find((x) => x.id === a.id);
+      const clash = []; for (let i = 0; i < s2.stars.length; i++) for (let j = i + 1; j < s2.stars.length; j++) {
+        const p = s2.stars[i], q = s2.stars[j]; if (Math.hypot(p.x - q.x, p.y - q.y) < (p.w + q.w) / 2) clash.push(p.label + ' / ' + q.label);
+      }
+      check(s2.level && s2.level[0] === 'galaxy' && a2 && Math.hypot(a2.x - b.x, a2.y - b.y) < 3, `a dragged star stays where it was dropped, the galaxy still shown (${a2 && Math.hypot(a2.x - b.x, a2.y - b.y).toFixed(1)} px off)`);
+      check(clash.length === 0 && Math.hypot(s2.stars.find((x) => x.id === b.id).x - b.x, s2.stars.find((x) => x.id === b.id).y - b.y) > 5,
+        `the star it landed on gave way, no two overlap (${clash.length}${clash.length ? ': ' + clash[0] : ''})`);
+      await shot('galaxies-2b-star-dragged');
+      s = s2;
+    }
 
     // (4) a star tapped: its star system, around the spot it stood on
     const star = s.stars.filter((x) => !x.here && Math.abs(x.x - mid.x) < 300 && Math.abs(x.y - mid.y) < 220)[0] || s.stars[1];

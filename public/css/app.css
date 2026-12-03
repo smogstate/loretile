@@ -874,19 +874,22 @@ select.node-type { margin-bottom: 8px; }
 .hood-note-x { border: 0; background: none; padding: 2px; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--muted); flex: none; }
 .hood-note-x svg { width: 12px; height: 12px; }
 @keyframes hood-note-in { from { opacity: 0; } to { opacity: 1; } }
-/* a hub whose links a big graph's window capped: «+N» on its rim (tap = open it) */
+/* «+N» on a topic's rim: a planet's moons or a hub's links left off the map
+   (tap = open them beside it); «−» folds them back */
 .hidden-badge, .moons-badge { cursor: pointer; }
 .hidden-badge rect, .moons-badge rect { fill: var(--card); stroke: var(--line); stroke-width: 1.1; }
 .hidden-badge text, .moons-badge text { font-size: 10px; font-weight: 600; fill: var(--muted); text-anchor: middle; dominant-baseline: middle; }
 
 /* a big graph's map as a star system (ui/build-hood!): faint orbits, an arc
-   per relation with its count, «+M» where an arc ran out of room */
+   per relation with its count, «+M» where an arc ran out of room (tap = open
+   the rest, «−» folds back) */
 .ego { pointer-events: none; animation: hood-note-in .35s ease-out; }
 .ego-orbit { fill: none; stroke: var(--line); stroke-width: 1; opacity: .55; vector-effect: non-scaling-stroke; }
 .ego-arc path { fill: none; stroke: var(--accent); stroke-width: 3; opacity: .35; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .ego-arc-label, .ego-more { fill: var(--muted); font-weight: 600; text-anchor: middle; dominant-baseline: middle;
   paint-order: stroke; stroke: var(--map-bg, var(--bg)); stroke-width: 4px; }
-.ego-more { pointer-events: auto; cursor: help; }
+.ego-more { pointer-events: auto; cursor: pointer; }
+.ego-more:hover, .ego-more:focus-visible { fill: var(--accent); outline: none; }
 /* moons keep their titles for a hover, a selection or a close look */
 .graph:not(.lod-near) .node.moon:not(:hover):not(.selected) .node-label { display: none; }
 .node.star .node-label { font-size: 15px; }
@@ -1024,3 +1027,6 @@ select.node-type { margin-bottom: 8px; }
 @keyframes work-pulse { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.15); } }
 @media (prefers-reduced-motion: reduce) { .work-dot { animation: none; } }
 .msg-trace { align-self: flex-start; color: var(--muted); font-size: 12px; padding: 0 4px; background: none; font-style: normal; }
+
+/* a star or disc pressed with the mouse (a drag, a tap) wears no focus ring; the keyboard's still does */
+svg.graph [tabindex]:focus:not(:focus-visible) { outline: none; }

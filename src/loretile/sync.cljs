@@ -226,6 +226,17 @@
                               (swap! unknown update gid (fnil conj #{}) id))))
             (p/finally #(swap! wanted disj [gid id])))))))
 
+(defn expand!
+  "Hub `id` of the open graph, held as a window that capped its links
+   (`:hidden`): its neighbours, `n` past those held (`POST /api/graph/expand`,
+   a scene's step — the topics and the links among them), added to what this
+   browser holds (store/add-part!) — the window stays where it is. A promise."
+  [id n]
+  (let [gid @store/current
+        held (count (fold/edges-at (store/kg-of gid) id))]
+    (p/let [text (graph-op "expand" {:graph gid :id id :limit (min 2000 (+ held n))})]
+      (store/add-part! gid (gs/kg-from-dump text) id))))
+
 (defn- fetch-log!
   "Graph `gid`'s whole log: the server's, then this browser's unconfirmed events."
   [gid]

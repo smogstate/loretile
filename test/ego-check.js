@@ -7,8 +7,12 @@
 // sit in one arc per relation and direction, each labelled with its count;
 // zoomed all the way out the whole neighbourhood is in view; a topic opened
 // from its address lands in the middle of the view; a hub in the list
-// re-centres the map. And a long ordering chain in LAYERS mode is no longer
-// one row of nodes with edges running off into the void.
+// re-centres the map. «+N» opens and folds (Denis 2026-12-03: «allow user to
+// open and close those»): a planet's moons fan out beside it and nothing else
+// moves, what they land on gives way, «−» folds them back; an arc's «+M» opens
+// its planets; a window's hub «+N» fetches its links beside the window; a
+// dragged planet pulls its moons along. And a long ordering chain in LAYERS
+// mode is no longer one row of nodes with edges running off into the void.
 // Usage: node test/ego-check.js (it starts the server: test/lib/app.js);
 // SHOTS=<dir> also saves screenshots there.
 const puppeteer = require('puppeteer-core');
@@ -19,7 +23,12 @@ let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 const SHOTS = process.env.SHOTS;
 const N = 800;
-const G = 'urn:loretile:graph:demo', C = 'urn:test:chain';
+const G = 'urn:loretile:graph:demo', C = 'urn:test:chain', F = 'urn:test:fan', W = 'urn:test:wide';
+// one change of nodes and `requires` links: [[id title] …], [[from to] …]
+const change = (gid, id, title, nodes, links) => `{:ev/id "${id}" :ev/ns "${gid}" :ev/actor "gen" :ev/ts 1 :ev/type :change :ops [[:graph-set {:title "${title}"}] `
+  + nodes.map(([n, t]) => `[:node-set "${n}" {:title "${t}" :status :accepted}]`).join(' ') + ' '
+  + links.map(([a, b]) => `[:edge-set "${a}" :requires "${b}" {:provenance :authored}]`).join(' ') + ']}';
+const range = (n, f) => Array.from({ length: n }, (_, i) => f(i));
 
 // in the page: the map's state
 const STATE = () => {
@@ -54,6 +63,14 @@ async function seed(app, gid, evs) {
     + Array.from({ length: N }, (_, i) => `[:node-set "t${i}" {:title "Звено ${i}" :status :accepted}]`).join(' ') + ' '
     + Array.from({ length: N - 1 }, (_, i) => `[:edge-set "t${i + 1}" :requires "t${i}" {:provenance :authored}]`).join(' ') + ']}'];
   await seed(app, C, chain);
+  // a fan: hub h with 150 planets on one arc (more than its 60), planets a0 and
+  // a1 with 30 moons each (more than their 8), 400 topics elsewhere so it is a big graph
+  await seed(app, F, [change(F, 'f0', 'Веер', [['h', 'Ступица'], ...range(150, (i) => ['a' + i, 'Луч ' + i]), ...range(30, (i) => ['m' + i, 'Луна ' + i]), ...range(30, (i) => ['n' + i, 'Спутник ' + i]), ...range(400, (i) => ['f' + i, 'Прочее ' + i])],
+    [...range(150, (i) => ['a' + i, 'h']), ...range(30, (i) => ['m' + i, 'a0']), ...range(30, (i) => ['n' + i, 'a1']), ...range(399, (i) => ['f' + (i + 1), 'f' + i])])]);
+  // past 2 000 topics, a WINDOW: hub c with 2 050 planets fills it, planet p0's
+  // 200 moons are mostly left on the server (its links capped: «+N» hidden)
+  await seed(app, W, [change(W, 'w0', 'Окно', [['c', 'Центр'], ...range(2050, (i) => ['p' + i, 'Планета ' + i]), ...range(200, (i) => ['l' + i, 'Спутник ' + i])],
+    [...range(2050, (i) => ['p' + i, 'c']), ...range(200, (i) => ['l' + i, 'p0'])])]);
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   try {
     const page = await browser.newPage();
@@ -208,6 +225,111 @@ async function seed(app, gid, evs) {
     check((await page.evaluate(STATE)).centre === order[0], 'a tap on the first hub builds the map around it');
     await page.evaluate(() => loretile.ui.fit_all_BANG_(90)); await sleep(900);
     await shot('ego-4-star-system');
+
+    // «+N» opens and folds (Denis 2026-12-03: «allow user to open and close those,
+    // so user can shrink view or expand»): a planet's moons fan out beside it,
+    // nothing else moves; an arc's «+M» opens its planets; «−» folds either back
+    await open(F, 'Веер');
+    const kids = (s, p) => s.ids.filter((id) => s.parent[id] === p).length;
+    const nodeOf = (title) => page.evaluateHandle((t) => [...document.querySelectorAll('svg.graph .node')].find((n) => n.querySelector(':scope > title').textContent === t), title);
+    const tap = async (title, sel) => { const h = await (await nodeOf(title)).$(sel); await h.click(); };
+    const moved = (a, b, title) => { const p = a.at[title], q = b.at[title]; return p && q ? Math.hypot(p.sx - q.sx, p.sy - q.sy) : Infinity; };
+    // pairs of drawn topics whose discs overlap (world units, 1 of slack)
+    const overlaps = () => page.evaluate(() => {
+      const bad = [...document.querySelectorAll('svg.graph .node')].map((g) => g.getAttribute('transform')).filter((t) => !/translate\(([-\d.e]+),([-\d.e]+)\)/.test(t));
+      if (bad.length) return ['bad transforms: ' + bad.slice(0, 3).join(' | ')];
+      const ns = [...document.querySelectorAll('svg.graph .node')].map((g) => { const m = g.getAttribute('transform').match(/translate\(([-\d.e]+),([-\d.e]+)\)/); return [+m[1], +m[2], +g.querySelector('.node-body').getAttribute('r'), g.querySelector(':scope > title').textContent]; });
+      const out = []; for (let i = 0; i < ns.length; i++) for (let j = i + 1; j < ns.length; j++) if (Math.hypot(ns[i][0] - ns[j][0], ns[i][1] - ns[j][1]) < ns[i][2] + ns[j][2] - 1) out.push(ns[i][3] + ' / ' + ns[j][3]);
+      return out;
+    });
+    {
+      const f1 = await page.evaluate(STATE);
+      check(f1.centre === 'h' && kids(f1, 'a0') === 8, `the fan: centred on h, planet a0 shows its first 8 moons (${f1.centre}, ${kids(f1, 'a0')})`);
+      const badge = await page.evaluate(() => [...document.querySelectorAll('svg.graph .node')].find((n) => n.querySelector(':scope > title').textContent === 'Луч 0').querySelector('.moons-badge text').textContent);
+      check(badge === '+22', 'its «+N» says how many are left off: ' + badge);
+      await shot('ego-6-fan');
+      await tap('Луч 0', '.moons-badge'); await sleep(900);
+      const f2 = await page.evaluate(STATE);
+      const others = Object.keys(f1.at).filter((t) => f2.at[t]).map((t) => moved(f1, f2, t));
+      check(kids(f2, 'a0') === 30, `«+22» tapped: a0's moons open, ${kids(f2, 'a0')} of 30`);
+      check(f2.centre === 'h' && moved(f1, f2, 'Ступица') <= 3 && moved(f1, f2, 'Луч 0') <= 3,
+        `the centre and the planet stay (${moved(f1, f2, 'Ступица').toFixed(1)}, ${moved(f1, f2, 'Луч 0').toFixed(1)} px)`);
+      check(Math.max(...others) <= 3, `nothing else on the map moved (at most ${Math.max(...others).toFixed(1)} px)`);
+      const ov = await overlaps();
+      check(ov.length === 0, `no two topics overlap once the moons settled (${ov.length}${ov.length ? ': ' + ov[0] : ''})`);
+      check(f2.vb.cx === f1.vb.cx && f2.vb.cy === f1.vb.cy && f2.vb.w === f1.vb.w, 'the view did not move');
+      const t2 = await page.evaluate(() => [...[...document.querySelectorAll('svg.graph .node')].find((n) => n.querySelector(':scope > title').textContent === 'Луч 0').querySelectorAll('.moons-badge text')].map((t) => t.textContent));
+      check(t2.length === 1 && t2[0] === '−', 'the badge reads «−»: ' + JSON.stringify(t2));
+      await shot('ego-7-fan-moons-open');
+      // the planet beside it opened too: its fan lands on the first, which gives way
+      await tap('Луч 1', '.moons-badge'); await sleep(2000);
+      const g2 = await page.evaluate(STATE), ov2 = await overlaps();
+      check(kids(g2, 'a1') === 30 && kids(g2, 'a0') === 30 && moved(f1, g2, 'Ступица') <= 3, `a1's moons open beside a0's (${kids(g2, 'a1')}), the centre where it was`);
+      check(ov2.length === 0, `no two topics overlap after they gave way (${ov2.length}${ov2.length ? ': ' + ov2[0] : ''})`);
+      await shot('ego-7b-two-fans');
+      await tap('Луч 1', '.moons-badge.fold'); await sleep(900);
+      await tap('Луч 0', '.moons-badge'); await sleep(900);
+      const f3 = await page.evaluate(STATE);
+      check(kids(f3, 'a0') === 8 && f3.centre === 'h' && moved(f1, f3, 'Луч 0') <= 3, `«−» tapped: back to the first 8 moons (${kids(f3, 'a0')})`);
+      // an arc's «+M»
+      const ring = (s) => s.ids.filter((id) => s.depth[id] === 1).length;
+      const more = await page.$$eval('.ego-more', (ts) => ts.map((t) => t.lastChild.textContent));
+      check(ring(f3) === 60 && JSON.stringify(more) === '["+90"]', `the arc shows its first 60 and «+90» (${ring(f3)}, ${more})`);
+      await page.click('.ego-more'); await sleep(900);
+      const f4 = await page.evaluate(STATE);
+      check(ring(f4) === 150 && f4.centre === 'h' && moved(f1, f4, 'Ступица') <= 3, `«+90» tapped: all 150 planets on the arc, the centre where it was (${ring(f4)})`);
+      check(JSON.stringify(await page.$$eval('.ego-more', (ts) => ts.map((t) => t.lastChild.textContent))) === '["−"]', 'and it reads «−»');
+      await shot('ego-8-fan-arc-open');
+      // Enter on it works too (a button)
+      await page.$eval('.ego-less', (e) => e.focus()); await page.keyboard.press('Enter'); await sleep(900);
+      const f5 = await page.evaluate(STATE);
+      check(ring(f5) === 60 && f5.centre === 'h', `«−» (Enter): back to 60 (${ring(f5)})`);
+      // a planet dragged: its moons follow on springs and settle beside it; nothing else moves
+      {
+        const d0 = await page.evaluate(STATE);
+        const p0 = d0.at['Луч 0'], moonsOf = d0.ids.filter((id) => d0.parent[id] === 'a0').map((id) => d0.titles[id]);
+        await page.mouse.move(p0.sx, p0.sy); await page.mouse.down();
+        for (let i = 1; i <= 10; i++) { await page.mouse.move(p0.sx + 7 * i, p0.sy + 5 * i); await sleep(30); }
+        await page.mouse.up(); await sleep(2500);
+        const d1 = await page.evaluate(STATE);
+        const dx = d1.at['Луч 0'].sx - p0.sx, dy = d1.at['Луч 0'].sy - p0.sy;
+        const lag = moonsOf.map((t) => Math.hypot(d1.at[t].sx - d0.at[t].sx - dx, d1.at[t].sy - d0.at[t].sy - dy));
+        const rest = Object.keys(d0.at).filter((t) => t !== 'Луч 0' && !moonsOf.includes(t) && d1.at[t]).map((t) => moved(d0, d1, t));
+        check(Math.hypot(dx - 70, dy - 50) <= 3, `a dragged planet stays where it was dropped (${dx.toFixed(0)}, ${dy.toFixed(0)} px)`);
+        check(moonsOf.length === 8 && Math.max(...lag) <= 3, `its ${moonsOf.length} moons followed by the same offset (off by at most ${Math.max(...lag).toFixed(1)} px)`);
+        check(Math.max(...rest) <= 2 && d1.centre === 'h', `nothing else moved (at most ${Math.max(...rest).toFixed(1)} px)`);
+      }
+      // what is opened is forgotten when the centre changes
+      await tap('Луч 0', '.moons-badge'); await sleep(300);
+      await page.evaluate(() => { location.hash = '#/c/a0'; }); await sleep(900);
+      await page.evaluate(() => { location.hash = '#/c/h'; }); await sleep(900);
+      check(kids(await page.evaluate(STATE), 'a0') === 8, 'centred elsewhere and back: the moons are folded again');
+    }
+
+    // a graph held as a window: a hub's «+N» of links the server did not send
+    // fetches them (POST /api/graph/expand) beside the window and opens them
+    await open(W, 'Окно');
+    {
+      const w1 = await page.evaluate(STATE);
+      const win = await page.evaluate(() => cljs.core.clj__GT_js(loretile.store.window_of()));
+      check(win.whole === false && w1.centre === 'c' && win.hidden && win.hidden.p0 === 150, `a window round c; p0's links capped: ${win.hidden && win.hidden.p0} hidden`);
+      await tap('Планета 0', '.moons-badge'); await sleep(900);   // first the moons held here
+      const hb = await page.evaluate(() => [...document.querySelectorAll('svg.graph .node')].find((n) => n.querySelector(':scope > title').textContent === 'Планета 0').querySelector('.hidden-badge text').textContent);
+      check(hb === '+150', `the held moons opened, the badge offers the server's: ${hb}`);
+      await page.evaluate(() => { window.__w = 0; const f = window.fetch; window.fetch = (u, o) => { if (String(u).includes('api/graph/window')) window.__w++; return f(u, o); }; });
+      await tap('Планета 0', '.hidden-badge');
+      await page.waitForFunction(() => cljs.core.get_in(loretile.store.window_of(), cljs.core.vector(cljs.core.keyword('hidden'), 'p0')) == null, { timeout: 10000 }).catch(() => {});
+      await sleep(900);
+      const w2 = await page.evaluate(STATE);
+      const win2 = await page.evaluate(() => cljs.core.clj__GT_js(loretile.store.window_of()));
+      check(kids(w2, 'p0') === 200, `tapped: all 200 of p0's moons on the map (${kids(w2, 'p0')})`);
+      check(win2.centre === 'c' && win2.ids.length === win.ids.length && await page.evaluate(() => window.__w) === 0 && !(win2.hidden || {}).p0,
+        'the window stayed (not asked for again), p0 has nothing hidden left');
+      check(w2.centre === 'c' && moved(w1, w2, 'Центр') <= 3 && moved(w1, w2, 'Планета 0') <= 3, 'the centre and the planet stayed');
+      const ov = await overlaps();
+      check(ov.length === 0, `no two topics overlap once the 200 settled (${ov.length}${ov.length ? ': ' + ov[0] : ''})`);
+      await shot('ego-9-window-expanded');
+    }
 
     // a long ordering chain in LAYERS mode: not one row
     await open(C, 'Цепочка');

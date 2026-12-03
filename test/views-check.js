@@ -86,10 +86,12 @@ const STATE = () => {
     await sleep(2500);   // the force layout settles
     const shot = (name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.png` });
     const state = () => page.evaluate(STATE);
-    // the scene on screen once its answer is drawn and its tween has run
-    const drawn = async (n) => {
-      await page.waitForFunction((n) => { const s = window.loretileScene(); const k = document.querySelectorAll('svg.graph .node:not(.node-ghost)').length;
-        return s ? (s.ids && s.ids.length === k && (n == null || k === n)) : (n == null || k === n); }, { timeout: 30000 }, n).catch(() => {});
+    // the scene on screen once its answer is drawn and its tween has run;
+    // `on`: a scene is expected — a saved view opened by its address is
+    // fetched first (scene/open-saved!), and until then no scene is on
+    const drawn = async (n, on) => {
+      await page.waitForFunction((n, on) => { const s = window.loretileScene(); const k = document.querySelectorAll('svg.graph .node:not(.node-ghost)').length;
+        return s ? (s.ids && s.ids.length === k && (n == null || k === n)) : (!on && (n == null || k === n)); }, { timeout: 30000 }, n, on).catch(() => {});
       await sleep(600);
       return state();
     };
@@ -281,7 +283,7 @@ const STATE = () => {
       'saved in one shot: galaxy {hub, border: true} — ' + JSON.stringify(gv[0] && gv[0].recipe));
     await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-open');
     await page.click('.views-menu .view-open');
-    s = await drawn();
+    s = await drawn(null, true);
     const gs = s.scene && s.scene.steps[0];
     check(s.hash === '#/v/' + gv[0].id && gs && gs.step === 'galaxy' && gs.shown >= 150 && gs.border.length >= 1 && s.nodes.length === s.scene.ids.length,
       `opened: the galaxy's ${gs && gs.shown} members and ${gs && gs.border.reduce((n, b) => n + b.ids.length, 0)} border topics, all drawn (${s.nodes.length})`);

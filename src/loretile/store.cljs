@@ -461,6 +461,20 @@
       ;; an ontology graph's change flows into the graphs bound to it
       (when (:ontology-graph? after) (sync-bound! gid)))))
 
+(defn add-part!
+  "Topics and links of graph `gid` the server sent beside its window (a
+   hub's neighbours, sync/expand!) added to the seed — the window stays, a
+   later move of it drops them. `hub`'s count of links the window left out
+   (:hidden) drops by those now held."
+  [gid part hub]
+  (when-let [{before :kg w :window} (get @seeds gid)]
+    (let [links #(count (remove (fn [e] (= :grounded-in (:type e))) (fold/edges-at % hub)))
+          after (fold/apply-delta before {:nodes (into {} (for [[id n] (:concepts part) :when (nil? (fold/node-at before id))] [id [:concepts n]]))
+                                          :edges (into {} (map (fn [e] [[(:from e) (:to e) (:type e)] e])) (:edges part))})
+          left (- (+ (get-in w [:hidden hub] 0) (links before)) (links after))]
+      (swap! seeds update gid assoc :kg after
+             :window (if (pos? left) (assoc-in w [:hidden hub] left) (update w :hidden dissoc hub))))))
+
 (defn refused!
   "The server refused edit `id` of graph `gid` with `err`: it
    leaves the queue and its promise answers the refusal."
