@@ -7,6 +7,7 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [loretile.fold :as fold]
+            [loretile.graph-tools :as gt]
             [loretile.server.config :as config]
             [loretile.server.graphs :as graphs]
             [loretile.server.mcp :as mcp]
@@ -181,6 +182,54 @@
       (is (= 12 (count (:ids (step gid {:step "galaxy" :hub "a5" :border false}))))))
     (is (= ["solo"] (:missing (info (step gid {:step "galaxy" :hub "solo"})))))))
 
+;; --- cycles: the topics on a directed loop ------------------------------------------------
+
+;; a 5-cycle and a 3-cycle (generalizes), a DAG hanging off them, a 2-cycle of
+;; part-of, a topic that generalizes itself, a topic in no loop
+(def cyc "urn:test:scenes:cycles")
+(defonce cyc-made
+  (let [gen (fn [a b] [:edge-set a :generalizes b {}])]
+    (graphs/append! cyc [(apply e cyc "y1"
+                                (concat (map topic ["a1" "a2" "a3" "a4" "a5" "b1" "b2" "b3" "d1" "d2" "d3" "p1" "p2" "me" "lone"])
+                                        [(gen "a3" "a4") (gen "a1" "a2") (gen "a2" "a3") (gen "a4" "a5") (gen "a5" "a1") (gen "a2" "a4")
+                                         (gen "b2" "b3") (gen "b3" "b1") (gen "b1" "b2")
+                                         (gen "a1" "d1") (gen "d1" "d2") (gen "d1" "d3") (gen "d3" "d2") (gen "b1" "d3")
+                                         [:edge-set "p1" :part-of "p2" {}] [:edge-set "p2" :part-of "p1" {}]
+                                         (gen "me" "me")]))]
+                    0)))
+
+(deftest cycles-finds-exactly-the-looped-topics
+  (is (nil? (:error cyc-made)) (pr-str cyc-made))
+  (let [run (fn [m] (let [r (step cyc (merge {:step "cycles"} m))] [(:ids r) (info r)]))
+        [ids i] (run {})]
+    (testing "every component, biggest first, each in the order its links run from its smallest id"
+      (is (= [["a1" "a2" "a3" "a4" "a5"] ["b1" "b2" "b3"] ["p1" "p2"] ["me"]] (:cycles i)))
+      (is (= ["a1" "a2" "a3" "a4" "a5" "b1" "b2" "b3" "p1" "p2" "me"] ids) "the DAG part and the lone topic are not in it")
+      (is (= [4 11] [(:count i) (:topics i)])))
+    (testing "of one relation"
+      (is (= [["a1" "a2" "a3" "a4" "a5"] ["b1" "b2" "b3"] ["me"]] (:cycles (second (run {:relation "generalizes"})))))
+      (is (= [["p1" "p2"]] (:cycles (second (run {:relation "part-of"})))))
+      (is (= [] (first (run {:relation "requires"})))))
+    (testing "cut at the limit, the last component too"
+      (let [[ids i] (run {:limit 6})]
+        (is (= ["a1" "a2" "a3" "a4" "a5" "b1"] ids))
+        (is (true? (:truncated i)))
+        (is (= 4 (:count i)))))
+    (testing "deterministic: two runs, and the fold's graph (the stdio server) give the same answer"
+      (let [kg (:kg (graphs/kg-of cyc))]
+        (is (= (scenes/cycles-of cyc nil 2000) (scenes/cycles-of cyc nil 2000) (gt/kg-cycles kg nil 2000)))
+        (is (= (scenes/cycles-of cyc "part-of" 2000) (gt/kg-cycles kg :part-of 2000)))))
+    (testing "MCP: find-cycles, the same text on a small graph (the fold) and read in parts (SQL)"
+      (let [call #(get-in (mcp/handle {:id 1 :method "tools/call" :params {:name "find-cycles" :arguments (merge {:graph cyc} %)}}) [:result :content 0 :text])
+            small (call {})]
+        (is (str/includes? small "4 cycles") small)
+        (is (str/includes? small "1. 5 topics: Тема a1 (a1) → Тема a2 (a2) → Тема a3 (a3) → Тема a4 (a4) → Тема a5 (a5)") small)
+        (is (str/includes? small "4. 1 topic: Тема me (me)") small)
+        (with-redefs [graphs/big? (constantly true)]
+          (is (= small (call {})) "read in SQL parts: byte for byte"))
+        (is (str/includes? (call {:relation "nope"}) "no relation nope"))
+        (is (str/includes? (call {:relation "requires"}) "no cycles"))))))
+
 ;; --- a demo log: the steps agree with the folded graph ---------------------------------
 
 (defn- read-log [path]
@@ -288,7 +337,7 @@
   (let [listed (mcp/read-tools)
         via-mcp (fn [tool args] (get-in (mcp/handle {:id 1 :method "tools/call" :params {:name tool :arguments (assoc args :graph gen)}})
                                         [:result :content 0 :text]))]
-    (is (= #{"describe-ontology" "list-nodes" "search-nodes" "open-node" "list-edges" "check-model" "check-cqs"}
+    (is (= #{"describe-ontology" "list-nodes" "search-nodes" "open-node" "list-edges" "check-model" "check-cqs" "find-cycles" "validate-json"}
            (set (map :name listed))) "graph-tools' reads, no source tools, no traversal, no writes")
     (is (not-any? #(get-in % [:inputSchema :properties :graph]) listed) "the app names its open graph itself")
     (is (every? #(and (seq (:description %)) (= "object" (get-in % [:inputSchema :type]))) listed))

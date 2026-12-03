@@ -63,6 +63,15 @@ const text = (r) => (r.result && r.result.content && r.result.content[0].text) |
   const cqs = await call('tools/call', { name: 'check-cqs', arguments: {} });
   check(/no competency questions/.test(text(cqs)), 'check-cqs on a learning demo: none');
 
+  // validate-json: against the file's graph — an edge may reach its nodes — or its ontology alone
+  const v = JSON.parse(text(await call('tools/call', { name: 'validate-json', arguments: {
+    nodes: [{ id: 'x-new', type: 'procedure', title: 'X' }],
+    edges: [{ from: 'x-new', relation: 'requires', to: 'group-by' }, { from: 'x-new', relation: 'triggers', to: 'group-by' }] } })) || '{}');
+  check(v.ok === false && v.items && v.items[0].ok && v.items[1].ok && v.items[2].problems[0].rule === 'unknown-relation',
+    'validate-json against the file\'s graph: an edge to a node it holds is fine, an unknown relation is named (' + JSON.stringify(v).slice(0, 140) + ')');
+  const vo = JSON.parse(text(await call('tools/call', { name: 'validate-json', arguments: { ontology: 'its own',
+    edges: [{ from: 'x-new', relation: 'requires', to: 'group-by' }] } })) || '{}');
+  check(vo.items && vo.items[0].problems.map((p) => p.field).join() === 'from,to', 'against its ontology alone: only the nodes sent are there');
   const bad = await call('tools/call', { name: 'open-node', arguments: { id: 'nope' } });
   check(/no node with id nope/.test(text(bad)), 'a missing node is said in words');
   const unknown = await call('tools/call', { name: 'write-node', arguments: {} });

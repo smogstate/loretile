@@ -365,8 +365,13 @@
 
 (defn- step-note
   "What the last step found or could not do, in a line."
-  [{:strs [step reason missing paths hits meaning more total border]} tt]
+  [{:strs [step reason missing paths hits meaning more total border cycles topics] n "count"} tt]
   (cond
+    (= "cycles" step) (if (zero? (or n 0))
+                        "no cycles: no node can be reached back from itself along the links"
+                        (str n (if (= 1 n) " cycle" " cycles") ", " topics " nodes on them; biggest first, each in the order its links run: "
+                             (str/join "; " (for [c (take 5 cycles)] (str (str/join " → " (map tt (take 8 c))) (when (> (count c) 8) " …"))))
+                             (when (> (count cycles) 5) (str "; … " (- (count cycles) 5) " more"))))
     reason (str "it could not: " reason)
     (seq missing) (str "not found: " (str/join ", " missing))
     (seq paths) (str "chains (" (count paths) "): "
@@ -481,6 +486,13 @@
                                   (stepped false #(scene/show! ids)))))
                             "no view is on: the map shows the whole graph — use scope graph")
                           :else (stepped false #(scene/find! (str query) (cond-> {} (num limit 1 200) (assoc :limit (num limit 1 200))))))))})
+
+(tools/register!
+ {:name "view-cycles" :confirm :auto
+  :args {:relation "relation id (optional)"}
+  ;; i18n-ignore
+  :doc "показать узлы, лежащие на циклах (циклические связи: из узла можно по связям вернуться в него же) — новый вид, каждый цикл кольцом; можно только по одной связи"
+  :handler (view-step (fn [{:keys [relation]}] (stepped true #(scene/cycles! (not-empty (str relation))))))})
 
 (tools/register!
  {:name "view-galaxy" :confirm :auto

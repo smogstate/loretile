@@ -18,6 +18,7 @@
             [loretile.design :as design]
             [loretile.fold :as fold]
             [loretile.graph-tools :as gt]
+            [loretile.profile :as profile]
             [loretile.schema :as schema]
             [loretile.server.config :as config]
             [loretile.server.graphs :as graphs]
@@ -40,11 +41,14 @@
 (def ^:private graph-arg {:type "string" :description "the graph's URN (from list-graphs)"})
 
 (defn- on-graph
-  "A read tool of graph-tools, taking the graph's URN."
+  "A read tool of graph-tools, taking the graph's URN — validate-json the
+   graph's or an ontology's (`ontology`), neither required alone."
   [tool]
-  (-> tool
-      (assoc-in [:inputSchema :properties :graph] graph-arg)
-      (update-in [:inputSchema :required] #(vec (cons "graph" %)))))
+  (if (= "validate-json" (:name tool))
+    (assoc-in tool [:inputSchema :properties :graph] graph-arg)
+    (-> tool
+        (assoc-in [:inputSchema :properties :graph] graph-arg)
+        (update-in [:inputSchema :required] #(vec (cons "graph" %))))))
 
 (defn- search-run
   "search-nodes by the server's search (FTS, and vectors when a model makes
@@ -78,6 +82,13 @@
       "list-edges" (let [rel (some-> (:relation args) not-empty) node (some-> (:node args) not-empty)
                          {:keys [kg total]} (graphs/edge-part gid rel node part-cap)]
                      (str (gt/list-edges kg (some-> rel keyword) node part-cap) (more (count (:edges kg)) total "relations")))
+      "find-cycles" (let [rel (some-> (:relation args) not-empty)
+                          kg (part [])]
+                      (if (and rel (nil? (profile/relation (fold/profile kg) (keyword rel))))
+                        (run kg args {})   ; its own «no relation» answer
+                        (let [r (scenes/cycles-of gid rel 2000)
+                              named (part (distinct (mapcat #(take 20 %) (take 50 (:cycles r)))))]
+                          (gt/cycles-text #(gt/title named %) r))))
       "check-cqs" (let [kg (part [])
                         p (fold/profile kg)
                         title #(or (get-in (graphs/part-kg gid [%]) [:concepts % :title]) %)]
@@ -220,6 +231,8 @@
   "Read tool `t` (of `graph-reads`) on the graph its args name → [text error?]."
   [t {:keys [graph] :as args}]
   (cond
+    ;; the endpoint's own answer (POST /api/validate): a read of the rows, never the whole graph
+    (= "validate-json" (:name t)) (let [[status body] (patch/validate args)] [(json/write-str body) (not= 200 status)])
     (not (and (schema/graph-id? graph) (graphs/exists? graph)))
     [(str "No graph " graph " on this server (list-graphs).") true]
     ;; a big graph: each tool reads the part it needs from SQL
@@ -242,7 +255,9 @@
    [:mcp :writes] or not."
   [gid tname args]
   (when-let [t (first (filter #(= tname (:name %)) graph-reads))]
-    (try (run-read t (assoc (if (map? args) args {}) :graph gid))
+    (try (run-read t (let [args (if (map? args) args {})]
+                       ;; validate-json against an ontology names no graph
+                       (if (and (= "validate-json" tname) (contains? args :ontology)) args (assoc args :graph gid))))
          (catch Exception e [(str "tool failed: " (ex-message e)) true]))))
 
 (defn- tools

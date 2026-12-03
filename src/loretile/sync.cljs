@@ -57,6 +57,22 @@
 
 ;; --- talking to the server ---------------------------------------------------
 
+(defn- server-reason
+  "A failed answer's text in words: its JSON `error` and `problems`, else the
+   text itself (short), else nil."
+  [t]
+  (let [t (str/trim (str t))
+        d (try (js->clj (js/JSON.parse t)) (catch :default _ nil))]
+    (cond
+      ;; problems as «where: what» (malli's humanized shape: nested maps and vectors, nil for fine positions)
+      (map? d) (let [leaves (fn leaves [k x]
+                              (cond (string? x) [(if k (str k ": " x) x)]
+                                    (map? x) (mapcat (fn [[k2 v]] (leaves k2 v)) x)
+                                    (sequential? x) (mapcat #(leaves k %) (remove nil? x))))
+                     ps (distinct (leaves nil (get d "problems")))]
+                 (str (get d "error") (when (seq ps) (str ": " (str/join "; " (take 3 ps))))))
+      (seq t) (subs t 0 (min 300 (count t))))))
+
 (defn graph-op
   "POST api/graph/<op> with `body` — EDN naming the graph ({:graph urn …}):
    no id is ever in a URL. A promise of the answer's text; a 422 (the
@@ -67,7 +83,9 @@
                                             :body (pr-str body)})
       (p/then (fn [^js r] (cond (.-ok r) (.text r)
                                 (= 422 (.-status r)) (p/then (.text r) #(p/rejected (ex-info "refused" {:status 422 :body (reader/read-string %)})))
-                                :else (p/rejected (ex-info (str "HTTP " (.-status r)) {:status (.-status r)})))))))
+                                ;; the server's own words (its JSON {error, problems} or text), never a bare «HTTP 400»
+                                :else (p/then (.text r)
+                                              (fn [t] (p/rejected (ex-info (or (server-reason t) (str "HTTP " (.-status r))) {:status (.-status r)})))))))))
 
 (defn- graph-edn [op body] (p/then (graph-op op body) reader/read-string))
 

@@ -77,7 +77,7 @@
    :extends-cycle     [:kinds "interfaces may not extend each other in a circle"]
    :unknown-value     [:dry "name a base (text integer number boolean date-time list map) or a value type of this ontology"]
    :value-type-cycle  [:dry "value types may not be built on each other in a circle"]
-   :unknown-declaration-key [:dry "a declaration has value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description, labels"]
+   :unknown-declaration-key [:dry "a declaration has value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description, labels, example"]
    :bad-declaration   [:dry "a declaration's value has the wrong type"]
    :bad-pattern       [:dry "a pattern stays simple: no groups, at most 3 variable quantifiers, at most 2 unbounded"]
    :bad-identity      [:kinds "a type's identity is one of its fields, required and not null"]

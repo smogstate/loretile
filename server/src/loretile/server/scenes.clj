@@ -12,6 +12,7 @@
      select {type where? limit? from?}            + topics of a type whose properties match
      find {query limit? mode?}                    + the search's hits (words + meaning), why each matched
      galaxy {hub border?}                         + a galaxy's members and its border
+     cycles {relation? limit?}                    + the topics on a directed cycle, biggest first
      hide {ids? type?}                            − those topics, or those of a type
 
    A SAVED VIEW is a recipe with a title, kept in the `views` table beside the
@@ -62,8 +63,9 @@
    ["find" [:map {:closed true} [:step :string] [:query [:string {:min 1 :max 500}]] [:limit {:optional true} [:int {:min 1 :max 200}]]
             [:mode {:optional true} [:enum "hybrid" "semantic" "verbatim"]]]]
    ["galaxy" [:map {:closed true} [:step :string] [:hub id-s] [:border {:optional true} :boolean]]]
+   ["cycles" [:map {:closed true} [:step :string] [:relation {:optional true} id-s] [:limit {:optional true} lim]]]
    ["hide" [:map {:closed true} [:step :string] [:ids {:optional true} [:vector {:max scene-cap} id-s]] [:type {:optional true} id-s]]]
-   [::m/default [:map [:step [:enum "all" "show" "expand" "path" "select" "find" "galaxy" "hide"]]]]])
+   [::m/default [:map [:step [:enum "all" "show" "expand" "path" "select" "find" "galaxy" "cycles" "hide"]]]]])
 
 (def recipe-schema [:vector {:min 1 :max 50} step-schema])
 
@@ -201,6 +203,39 @@
               :border (mapv (fn [b] {:galaxy (:galaxy b) :name (:name b) :total (:total b) :links (:links b) :ids (mapv first (:topics b))}) bs)}})
     {:ids [] :info {:missing [hub]}}))
 
+(defn cycles-of
+  "`graph-tools/cycles` over graph `gid` as the projection holds it: its
+   topic ids (sorted here, as the fold's are), then its current accepted
+   links (grounded-in aside; `relation` only, when given) streamed in
+   (from, relation, to) order — no row kept, only the ids and int arrays.
+   The stdio server's answer over the same graph is the same, byte for byte."
+  [gid relation limit]
+  (reading gid
+           (fn [db]
+             (let [ids (java.util.ArrayList.)]
+               (proj/each-row! db (fn [^java.sql.ResultSet rs] (.add ids (.getString rs 1)))
+                               "SELECT id FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL" gid)
+               (gt/cycles (sort ids)
+                          (reify clojure.lang.IReduceInit
+                            (reduce [_ f init]
+                              (let [acc (volatile! init)]
+                                ;; ponytail: a reduced acc stops f, not the stream (past the 5M-link cap the rest is read and skipped)
+                                (apply proj/each-row! db (fn [^java.sql.ResultSet rs]
+                                                           (when-not (reduced? @acc) (vswap! acc f [(.getString rs 1) (.getString rs 2)])))
+                                       (str "SELECT \"from\", \"to\" FROM edges WHERE graph=? AND to_seq IS NULL AND status='accepted'"
+                                            (if relation " AND type=?" " AND type<>'grounded-in'") " ORDER BY \"from\", type, \"to\"")
+                                       (if relation [gid relation] [gid]))
+                                (unreduced @acc))))
+                          limit)))))
+
+(defn- cycles-step
+  "`cycles-of` as a step: the topics, component after component; :cycles each
+   component's topics (in the scene), :count components, :topics on them."
+  [gid {:keys [relation limit]}]
+  (let [{:keys [cycles truncated? partial?] :as r} (cycles-of gid relation (or limit scene-cap))]
+    {:ids (vec (apply concat cycles))
+     :info (cond-> (select-keys r [:cycles :count :topics]) truncated? (assoc :truncated true) partial? (assoc :partial true))}))
+
 (defn run-step
   "One step on graph `gid` with the scene so far (`scene`: topic ids) → {:ids :info}."
   [gid {:keys [step] :as st} scene]
@@ -214,6 +249,7 @@
     "select" (reading gid #(select % gid st))
     "find" (find-step gid st)
     "galaxy" (galaxy-step gid st)
+    "cycles" (cycles-step gid st)
     "hide" (let [gone (into (set (:ids st)) (when (:type st) (reading gid #(proj/of-kind % gid scene (:type st)))))]
              {:ids (filterv (complement gone) scene) :info {:hidden (- (count scene) (count (remove gone scene)))}})))
 
@@ -274,6 +310,7 @@
                                             (str/join ", " (for [[id why] (:hits s)] (str (named id) " — " why)))))
                                      (when (= "galaxy" step)
                                        (str (:name s) (when (seq (:border s)) (str "; border: " (str/join ", " (for [b (:border s)] (str (or (:name b) (:galaxy b)) " · " (:total b))))))))
+                                     (when (= "cycles" step) (gt/cycles-text title (assoc s :truncated? (:truncated s) :partial? (:partial s))))
                                      (when (:hidden s) (str (:hidden s) " hidden"))]))))))))
 
 ;; --- saved views -------------------------------------------------------------------------

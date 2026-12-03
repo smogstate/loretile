@@ -173,6 +173,18 @@ const N = 3000;
     const ont = await page.evaluate(() => document.body.innerText);
     check(await page.evaluate(() => loretile.store.windowed_QMARK_()), 'it is held as a window');
     check(/2099/.test(ont) && /2100/.test(ont), 'its ontology page counts the competency question over the whole graph: ' + ((ont.match(/[^\n]*2099[^\n]*/) || [''])[0]).slice(0, 80));
+
+    // Hide on Home, on a graph held as a window: a view of the window less it — the
+    // browser holds more than the window (its links' far ends), which passed the cap and was refused
+    await page.goto(app.base + '#/', { waitUntil: 'networkidle0' });
+    await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length > 0, { timeout: 30000 }); await sleep(800);
+    await page.evaluate(() => { const n = document.querySelector('svg.graph .node'); n.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 300 })); });
+    await page.waitForSelector('.node-menu .nm-hide', { timeout: 5000 }).catch(() => {});
+    await page.click('.node-menu .nm-hide').catch(() => {});
+    await page.waitForFunction(() => { const s = window.loretileScene(); return s && s.ids && s.ids.length > 0; }, { timeout: 20000 }).catch(() => {});
+    const hid = await page.evaluate(() => window.loretileScene());
+    check(hid && hid.recipe[0].ids.length <= 2000 && hid.ids.length > 1000 && !(await page.$('.vb-note')),
+      `Hide on a windowed graph: a view of the window less it, not refused (${hid && hid.recipe[0].ids.length} sent, ${hid && hid.ids && hid.ids.length} shown)`);
   } finally {
     await browser.close();
     await app.stop();

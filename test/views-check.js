@@ -176,6 +176,41 @@ const STATE = () => {
     await page.click('.vb-fwd'); s = await drawn(5);
     check(!s.titles.includes(T.g), 'Forward: gone again');
 
+    // (4b) a step the server refuses: taken back, the server's reason in the app's error
+    // banner (dismissible), no note left on the map, nothing re-asked
+    {
+      const before = JSON.stringify((await state()).scene.recipe);
+      let asked = 0; const onReq = (r) => { if (r.url().includes('api/graph/scene')) asked++; }; page.on('request', onReq);
+      await page.evaluate(() => loretile.scene.show_BANG_(Array.from({ length: 2001 }, (_, i) => 'x' + i)));
+      await page.waitForSelector('.error', { timeout: 10000 }).catch(() => {});
+      const banner = await page.$eval('.error', (e) => e.textContent).catch(() => '');
+      s = await drawn(5);
+      check(/Вид не построен/.test(banner) && /2000/.test(banner) && !/HTTP 400/.test(banner),
+        'a refused step: the server\'s reason in the error banner — ' + banner.slice(0, 140));
+      check(JSON.stringify(s.scene.recipe) === before && !(await page.$('.vb-note')), 'and the step is taken back, no note left on the map');
+      const n = asked; await sleep(6000);
+      check(asked === n, `not re-asked every 5 s (${asked - n} more asks)`);
+      page.off('request', onReq);
+      await page.click('.error button').catch(() => {}); await sleep(200);
+      check(!(await page.$('.error')), 'the banner closes');
+    }
+
+    // (4c) a long session never grows a recipe the server refuses (≤ 50 steps), and
+    // «show only this» starts the recipe anew
+    {
+      const was = JSON.stringify((await state()).scene.recipe);
+      for (let i = 0; i < 55; i++) await page.evaluate((i) => loretile.scene.hide_BANG_(['nope' + i]), i);
+      await sleep(1500);
+      const long = await page.evaluate(() => window.loretileScene());
+      check(long.recipe.length <= 50 && !(await page.$('.error')), `55 more steps: the recipe stays at ${long.recipe.length} ≤ 50, no refusal`);
+      await page.evaluate(() => loretile.scene.show_BANG_(['a']));
+      s = await drawn(1);
+      check(s.scene.recipe.length === 1 && s.scene.recipe[0].step === 'show', '«show only this» starts the recipe anew: ' + JSON.stringify(s.scene.recipe));
+      // back to where the session was (56 steps back), for the cases after
+      for (let i = 0; i < 60 && JSON.stringify((await page.evaluate(() => window.loretileScene())).recipe) !== was; i++) await page.evaluate(() => loretile.scene.back_BANG_());
+      s = await drawn(5);
+    }
+
     // (5) save → the Views menu, the address; reload → the same scene
     await page.click('.vb-save');
     await page.waitForSelector('.view-save input[name=title]');

@@ -45,6 +45,8 @@
      POST /api/changes          → {graph, since, limit?} → what changed after event `since`, as a patch would send it, and the head
                                 to read on from (a page: at most 10 000 changes, :more while there are more)
      POST /api/schema           → {graph, type?} → the JSON Schema of a type's properties (or every type's)
+     POST /api/validate         → {graph | ontology} + {nodes, edges} | {type, object} | {type, objects} → every problem
+                                the write would meet, per item ({ok, items, gaps?}); nothing stored (loretile.patch/validate)
 
    No authentication: it runs behind an auth proxy."
   (:gen-class)
@@ -278,7 +280,7 @@
           (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
 (def ^:private graph-ops #{"events" "append" "delete" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"
-                             "expand" "path" "select" "find" "scene" "views" "view-save" "view-delete" "tools"})
+                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "tools"})
 
 (defn- scene!
   "A recipe (wiki/Views.md, loretile.server.scenes) replayed on graph `gid`:
@@ -346,7 +348,7 @@
                  (send-text! ex 404 "no such node"))
         "changesets" (send-edn! ex 200 (graphs/pending-changesets gid))
         ;; scenes (wiki/Views.md): one step, or a whole recipe, → a window's rows
-        ("expand" "path" "select" "find") (scene! ex gid [(-> b (dissoc :graph) (assoc :step op))])
+        ("expand" "path" "select" "find" "cycles") (scene! ex gid [(-> b (dissoc :graph) (assoc :step op))])
         "scene" (scene! ex gid (:recipe b))
         ;; saved views: beside the graph, not in its events
         "views" (send-json! ex 200 (json/write-str (scenes/views gid (:owner b))))
@@ -469,6 +471,15 @@
                                     :relations (into (sorted-map) (for [r (:relations p) :when (not= :grounded-in (:id r))]
                                                                     [(name (:id r)) (typing/relation-json-schema p (:id r))]))}])))))
 
+(defn- validate-api!
+  "POST /api/validate — {graph | ontology} and {nodes, edges}, {type, object}
+   or {type, objects} → {ok, items: [{ref, id?, ok, problems: [{field?, rule,
+   value?, message}]}], gaps?}: every problem a write of it would meet, judged
+   by the write check itself (loretile.patch/validate); nothing is stored.
+   The same door as /api/patch."
+  [ex]
+  (client-api! ex (fn [_actor p] (patch/validate p))))
+
 (defn- changes-api!
   "POST /api/changes — {graph, since, limit?} → what changed in the graph after
    event `since`, in the patch's shape (`patch/feed`): nodes and edges as they
@@ -541,6 +552,7 @@
       (= path "/api/patch") (patch-api! ex)
       (= path "/api/changes") (changes-api! ex)
       (= path "/api/schema") (schema-api! ex)
+      (= path "/api/validate") (validate-api! ex)
       (= path "/api/changesets") (changesets-api! ex)
       (= path "/api/changeset") (changeset-api! ex)
       (= path "/api/saved-view") (saved-view-api! ex)

@@ -1939,3 +1939,25 @@ its processes and roles.'''@en .
       (is (re-find #"\[principle: kernel\]" out))
       (is (re-find #"move the field into ONE interface" out)))
     (is (re-find #"declares no fields" (gt/check-model (f/kg shop-ontology))) "an untyped ontology says so")))
+
+(deftest cycles-are-deterministic
+  ;; the graph of the server's scenes_test `cycles-finds-exactly-the-looped-topics`:
+  ;; the stdio server (here, cljs) answers what the server's SQL read answers, byte for byte
+  (let [gen (fn [a b] {:from a :type :generalizes :to b})
+        ids ["a1" "a2" "a3" "a4" "a5" "b1" "b2" "b3" "d1" "d2" "d3" "p1" "p2" "me" "lone"]
+        kg {:concepts (zipmap (reverse ids) (repeat {}))
+            :edges (into [(gen "a3" "a4") (gen "a1" "a2") (gen "a2" "a3") (gen "a4" "a5") (gen "a5" "a1") (gen "a2" "a4")
+                          (gen "b2" "b3") (gen "b3" "b1") (gen "b1" "b2")
+                          (gen "a1" "d1") (gen "d1" "d2") (gen "d1" "d3") (gen "d3" "d2") (gen "b1" "d3")
+                          {:from "p1" :type :part-of :to "p2"} {:from "p2" :type :part-of :to "p1"} (gen "me" "me")
+                          {:from "d2" :type :grounded-in :to "d1"} {:from "d1" :type :grounded-in :to "d2"}])}
+        all {:cycles [["a1" "a2" "a3" "a4" "a5"] ["b1" "b2" "b3"] ["p1" "p2"] ["me"]] :count 4 :topics 11 :truncated? false :partial? false}]
+    (is (= all (gt/kg-cycles kg nil 2000)) "grounded-in aside; biggest first, each from its smallest id along its links")
+    (is (= all (gt/kg-cycles (update kg :edges reverse) nil 2000)) "the links in another order: the same answer")
+    (is (= [["p1" "p2"]] (:cycles (gt/kg-cycles kg :part-of 2000))))
+    (is (= {:cycles [["a1" "a2" "a3" "a4" "a5"] ["b1"]] :count 4 :topics 11 :truncated? true :partial? false} (gt/kg-cycles kg nil 6)))
+    (testing "a long ring and a long chain: no recursion depth"
+      (let [n 20000 id #(str "t" (+ 100000 %))
+            ring {:concepts (zipmap (map id (range n)) (repeat {})) :edges (map (fn [i] {:from (id i) :type :requires :to (id (mod (inc i) n))}) (range n))}]
+        (is (= [n (id 0) (id 1) (id (dec n))] (let [c (first (:cycles (gt/kg-cycles ring nil n)))] [(count c) (first c) (second c) (last c)])))
+        (is (= 0 (:count (gt/kg-cycles (update ring :edges butlast) nil n))))))))

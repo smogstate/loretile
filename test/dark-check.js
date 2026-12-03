@@ -1,7 +1,8 @@
 // The big-graph map and the views UI in both colour themes (Settings' theme,
 // `loretile-theme`): the universe, a galaxy, the star system with its hubs
 // list, the breadcrumb and the notes, the view bar, the Views menu, the node
-// menu, the path hint, the filter card and a typed node's fields. For each
+// menu, the path hint, the filter card and a typed node's fields (a map
+// field's JSON tree among them). For each
 // panel: in dark its background is no near-white; for each label: contrast
 // against what is under it ≥ 4.5 (SVG text: its fill against the map).
 // Usage: node test/dark-check.js (it starts the server: test/lib/app.js);
@@ -74,11 +75,11 @@ const LOOK = (sels) => {
     body: JSON.stringify(body) }).then((r) => r.json());
   await patch({ graph: ONT, id: 'o1', create: { title: 'Сервисы', ontology: 'ontology' },
     nodes: [{ id: 'Service', title: 'Service', properties: { fields: {
-      env: { value: 'text', enum: ['dev', 'stage', 'prod'] }, replicas: { value: 'integer', min: 0 } } } }],
+      env: { value: 'text', enum: ['dev', 'stage', 'prod'] }, replicas: { value: 'integer', min: 0 }, meta: { value: 'map' } } } }],
     edges: [{ from: 'Service', relation: 'calls', to: 'Service', label: 'вызывает' }] });
   const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', e: 'Эпсилон' };
   check((await patch({ graph: DATA, id: 'd1', create: { title: 'Парк', ontology: ONT },
-    nodes: Object.keys(T).map((id, i) => ({ id, type: 'Service', title: T[id], properties: { env: ['dev', 'prod'][i % 2], replicas: i } })),
+    nodes: Object.keys(T).map((id, i) => ({ id, type: 'Service', title: T[id], properties: { env: ['dev', 'prod'][i % 2], replicas: i, ...(id === 'a' ? { meta: { name: 'ops', n: 3, on: true, gone: null } } : {}) } })),
     edges: [['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'e'], ['a', 'c']].map(([from, to]) => ({ from, relation: 'calls', to })) })).stored, 'a typed graph of five services');
   const r = await (await app.append(BIG, bigGraph(), 0)).text();
   if (/:error/.test(r)) throw new Error('seeding: ' + r.slice(0, 300));
@@ -154,6 +155,17 @@ const LOOK = (sels) => {
       await page.goto(app.base + '#/c/a', { waitUntil: 'networkidle0' }); await page.waitForSelector('.fields-form', { timeout: 5000 }).catch(() => {}); await sleep(500);
       await shot('fields');
       await judge('fields', ['.fields-form .field-input'], ['.fields-form .field-name']);
+      // a map field's JSON tree: keys and values in their kind's colour, the badge, «+ добавить ключ»
+      await judge('json tree', [], ['.fields-form .json-k', '.fields-form .json-v.str', '.fields-form .json-v.num', '.fields-form .json-v.bool',
+        '.fields-form .json-v.nul', '.fields-form .json-badge', '.fields-form .json-add', '.fields-form .json-summary']);
+      // a field's ⓘ tooltip (its rules in words) and the red line under an input that breaks them
+      await page.hover('.fields-form .field-info'); await sleep(250);
+      await shot('field-tip');
+      await judge('field tooltip', ['.fields-form .field-tip.on'], ['.fields-form .field-tip.on .tip-base', '.fields-form .field-tip.on .tip-lim']);
+      await page.mouse.move(2, 2);
+      await page.$eval('.fields-form input[type=number]', (e) => { e.focus(); e.select(); }); await page.keyboard.type('-1'); await sleep(400);
+      await shot('field-check');
+      await judge('field check', [], ['.fields-form .field-why']);
       await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(500);
 
       // a big graph: the star system, its hubs, the breadcrumb, the note
@@ -184,12 +196,12 @@ const LOOK = (sels) => {
       const svg = await page.$eval('svg.graph', (e) => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
       await page.mouse.move(svg.x, svg.y);
       for (let i = 0; i < 80 && !(await page.$('.gx-star')); i++) { await page.mouse.wheel({ deltaY: 300 }); await sleep(15); }
-      await page.waitForSelector('.gx-bridge', { timeout: 20000 }).catch(() => {}); await sleep(700);
+      await page.waitForSelector('.gx-nb', { timeout: 20000 }).catch(() => {}); await sleep(700);
       await shot('galaxy');
-      await judge('galaxy', ['.levels', '.level-note'], ['.gx-star text', '.gx-bridge text', '.level-note', '.levels .level-cur']);
+      await judge('galaxy', ['.levels', '.level-note'], ['.gx-star .gx-name', '.gx-nb .gx-name', '.gx-count', '.level-note', '.levels .level-cur']);
       grounds.galaxy = await ground();
-      for (let i = 0; i < 80 && !(await page.$('.gx-disc')); i++) { await page.mouse.wheel({ deltaY: 300 }); await sleep(15); }
-      await page.waitForSelector('.gx-disc', { timeout: 20000 }).catch(() => {}); await sleep(700);
+      for (let i = 0; i < 80 && !(await page.$('.gx-disc:not(.gx-nb)')); i++) { await page.mouse.wheel({ deltaY: 300 }); await sleep(15); }
+      await page.waitForSelector('.gx-disc:not(.gx-nb)', { timeout: 20000 }).catch(() => {}); await sleep(700);
       await shot('universe');
       await judge('universe', ['.levels', '.level-note'], ['.gx-name', '.gx-size', '.gx-here', '.level-note']);
       grounds.universe = await ground();

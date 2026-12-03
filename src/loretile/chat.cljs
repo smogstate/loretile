@@ -957,13 +957,13 @@
 ;; 2026-10-15: the intake of a process map was told it could start a course)
 ;; what the map shows (wiki/Views.md § The assistant): the map stands beside the chat
 (def ^:private view-reads
-  #{"view-show" "view-expand" "view-path" "view-select" "view-find" "view-galaxy" "view-hide" "view-back" "view-home"
+  #{"view-show" "view-expand" "view-path" "view-select" "view-find" "view-cycles" "view-galaxy" "view-hide" "view-back" "view-home"
     "view-current" "view-save" "view-list" "view-open" "view-rename" "view-pin"})
 (defn- intake-reads []
   (into view-reads
         (if (profile/learnable? (store/profile))
-          #{"search-nodes" "open-node" "list-courses" "learner-gaps" "list-graphs" "list-changesets"}
-          #{"search-nodes" "open-node" "list-nodes" "list-edges" "check-cqs" "describe-ontology" "check-model" "list-graphs" "list-changesets"})))
+          #{"search-nodes" "open-node" "find-cycles" "list-courses" "learner-gaps" "list-graphs" "list-changesets"}
+          #{"search-nodes" "open-node" "list-nodes" "list-edges" "find-cycles" "check-cqs" "describe-ontology" "check-model" "validate-json" "list-graphs" "list-changesets"})))
 (defn- intake-acts []
   (if (profile/learnable? (store/profile))
     #{"go-to-node" "start-course" "draft-exercises" "create-graph" "open-graph" "apply-changeset" "view-delete"}
@@ -978,6 +978,8 @@
    "\n\nКАРТА. Ты управляешь тем, что показывает карта рядом с чатом, инструментами view-*: «покажи X» — view-show, «соседи» — view-expand,"
    ;; i18n-ignore
    " «как связаны X и Y» — view-path, «найди всё про X» — view-find (scope graph — весь граф; «здесь», «в этом виде» — scope view), узлы типа — view-select."
+   ;; i18n-ignore
+   " «Узлы в циклах», «циклические связи», «где замкнутые круги» — view-cycles (каждый цикл кольцом на карте; по одной связи — relation)."
    ;; i18n-ignore
    " Узлы называй по id или названию; если инструмент вернул кандидатов — спроси пользователя, какой из них, сам не выбирай."
    ;; i18n-ignore
@@ -2643,7 +2645,7 @@
         problems (when typed (typing/node-problem p {:kind kind :properties props} false))
         missing (sort (for [f (:fields (when typed (typing/describe p kind)))
                             :when (and (:required f) (nil? (get props (:name f))))] (:name f)))
-        put-field! #(put-card-field! c %1 %2)]
+        put-field! #(do (put-card-field! c %1 %2) nil)]  ; no write answer: nothing to take back
   [:div.card
    [:span.card-tag (let [p (store/profile)]
                      (if (or (profile/learning? p) (nil? (:type data)))

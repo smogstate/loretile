@@ -73,12 +73,33 @@
    :ui/link-gaps {:ru "Не хватает связей" :de "Fehlende Verbindungen" :en "Missing links"}
    :ui/error-edge-misfit {:ru "Не сохранено: свойства связи не подходят под её поля ({n}) — {detail}" :de "Nicht gespeichert: Eigenschaften der Verbindung passen nicht zu ihren Feldern ({n}) — {detail}" :en "Not saved: a link's properties do not fit its fields ({n}) — {detail}"}
    :ui/error-too-many-links {:ru "Не сохранено: у {node} не больше {max} связей «{relation}» к типу {type}" :de "Nicht gespeichert: {node} hat höchstens {max} Verbindungen «{relation}» zum Typ {type}" :en "Not saved: {node} has at most {max} «{relation}» links to type {type}"}
-   :ui/field-list-hint {:ru "через запятую" :de "durch Kommas getrennt" :en "comma-separated"}
-   :ui/field-map-hint {:ru "объект JSON" :de "JSON-Objekt" :en "a JSON object"}
    :ui/field-unset {:ru "— не задано —" :de "— nicht gesetzt —" :en "— not set —"}
    :ui/fields-stray {:ru "Нет в типе" :de "Nicht im Typ" :en "Not in the type"}
    :ui/fields-stray-hint {:ru "Тип не объявляет эти свойства. Правки других полей их не трогают; удалите их — или объявите поле в онтологии." :de "Der Typ deklariert diese Eigenschaften nicht. Änderungen anderer Felder lassen sie stehen; entfernen Sie sie — oder deklarieren Sie das Feld in der Ontologie." :en "The type does not declare these properties. Edits to other fields leave them be; remove them — or declare the field in the ontology."}
    :ui/field-required {:ru "обязательное" :de "Pflichtfeld" :en "required"}
+   ;; a typed field's rules in words: its ⓘ (fields/about) and the line under it as one types (fields/check)
+   :ui/field-about {:ru "Что вводить в «{name}»" :de "Was in „{name}“ gehört" :en "What “{name}” takes"}
+   :ui/fc-required {:ru "обязательное поле" :de "Pflichtfeld — nicht leer lassen" :en "required — cannot be empty"}
+   :ui/fc-number {:ru "нужно число" :de "eine Zahl, bitte" :en "a number, please"}
+   :ui/fc-integer {:ru "целое число" :de "eine ganze Zahl" :en "a whole number"}
+   :ui/fc-at-least {:ru "не меньше {n}" :de "mindestens {n}" :en "at least {n}"}
+   :ui/fc-at-most {:ru "не больше {n}" :de "höchstens {n}" :en "at most {n}"}
+   :ui/fc-more-1 {:ru "ещё {n} символ" :de "noch {n} Zeichen" :en "{n} more character"}
+   :ui/fc-more-2 {:ru "ещё {n} символа" :de "noch {n} Zeichen" :en "{n} more characters"}
+   :ui/fc-more-5 {:ru "ещё {n} символов" :de "noch {n} Zeichen" :en "{n} more characters"}
+   :ui/fc-char-1 {:ru "символа" :de "Zeichen" :en "character"}
+   :ui/fc-char-n {:ru "символов" :de "Zeichen" :en "characters"}
+   :ui/fc-item-1 {:ru "элемента" :de "Element" :en "item"}
+   :ui/fc-item-n {:ru "элементов" :de "Elemente" :en "items"}
+   :ui/fc-range {:ru "от {min} до {max}" :de "von {min} bis {max}" :en "from {min} to {max}"}
+   :ui/fc-from {:ru "от {min}" :de "mindestens {min}" :en "at least {min}"}
+   :ui/fc-to {:ru "до {max}" :de "höchstens {max}" :en "at most {max}"}
+   :ui/fc-format {:ru "не подходит под формат {f}" :de "passt nicht zum Format {f}" :en "does not match the format {f}"}
+   :ui/fc-example {:ru "например: {v}" :de "zum Beispiel: {v}" :en "for example: {v}"}
+   :ui/fc-pattern {:ru "формат:" :de "Format:" :en "format:"}
+   :ui/fc-items-of {:ru "элементы: {base}" :de "Elemente: {base}" :en "items: {base}"}
+   :ui/fc-distinct {:ru "без повторов" :de "ohne Wiederholungen" :en "no repeats"}
+   :ui/fc-one-of {:ru "одно из: {vs}" :de "eines von: {vs}" :en "one of: {vs}"}
    ;; an ontology graph's declarations, edited (fields/decls)
    :ui/decl-fields {:ru "Поля" :de "Felder" :en "Fields"}
    :ui/decl-none {:ru "Полей пока нет." :de "Noch keine Felder." :en "No fields yet."}
@@ -98,6 +119,7 @@
    :ui/decl-max {:ru "не больше" :de "höchstens" :en "at most"}
    :ui/decl-pattern {:ru "шаблон (регулярное выражение)" :de "Muster (regulärer Ausdruck)" :en "pattern (regular expression)"}
    :ui/decl-description {:ru "описание" :de "Beschreibung" :en "description"}
+   :ui/decl-example {:ru "пример значения" :de "Beispielwert" :en "example value"}
    :ui/decl-more {:ru "ещё…" :de "mehr…" :en "more…"}
    :ui/decl-add {:ru "Добавить поле" :de "Feld hinzufügen" :en "Add a field"}
    :ui/decl-name-taken {:ru "Поле «{name}» уже есть" :de "Das Feld „{name}“ gibt es schon" :en "There is already a field “{name}”"}
@@ -126,8 +148,16 @@
    :ui/json-close {:ru "Свернуть" :de "Zuklappen" :en "Fold"}
    :ui/json-up {:ru "Выше" :de "Nach oben" :en "Move up"}
    :ui/json-down {:ru "Ниже" :de "Nach unten" :en "Move down"}
-   :ui/json-add-key {:ru "Добавить ключ" :de "Schlüssel hinzufügen" :en "Add a key"}
-   :ui/json-add-item {:ru "Добавить элемент" :de "Eintrag hinzufügen" :en "Add an item"}
+   :ui/json-add-key {:ru "добавить ключ" :de "Schlüssel hinzufügen" :en "add key"}
+   :ui/json-add-item {:ru "добавить элемент" :de "Eintrag hinzufügen" :en "add item"}
+   :ui/json-duplicate {:ru "Дублировать" :de "Duplizieren" :en "Duplicate"}
+   :ui/json-more {:ru "Переместить, дублировать" :de "Verschieben, duplizieren" :en "Move, duplicate"}
+   :ui/json-edit {:ru "Нажмите, чтобы изменить" :de "Zum Ändern klicken" :en "Click to edit"}
+   :ui/json-flip {:ru "Нажмите, чтобы переключить" :de "Zum Umschalten klicken" :en "Click to flip"}
+   :ui/json-in-text {:ru "JSON в тексте" :de "JSON im Text" :en "JSON in text"}
+   :ui/json-in-text-hint {:ru "Это текст, в котором записан JSON: правки сохраняются текстом" :de "Ein Text, der JSON enthält: Änderungen werden als Text gespeichert" :en "A text holding JSON: edits are stored as text"}
+   :ui/json-make-object {:ru "Сделать объектом" :de "Zum Objekt machen" :en "Make it an object"}
+   :ui/json-make-list {:ru "Сделать списком" :de "Zur Liste machen" :en "Make it a list"}
    :ui/json-key-taken {:ru "Ключ «{key}» уже есть" :de "Den Schlüssel „{key}“ gibt es schon" :en "The key «{key}» is already there"}
    :ui/json-as-text {:ru "Показать как JSON" :de "Als JSON zeigen" :en "Show as JSON"}
    :ui/json-as-tree {:ru "Показать как дерево" :de "Als Baum zeigen" :en "Show as a tree"}
@@ -833,7 +863,8 @@
    :ui/galaxies-failed {:ru "Галактики не получены ({why}). Esc — назад к звёздной системе" :de "Galaxien nicht erhalten ({why}). Esc — zurück zum Sternsystem" :en "Galaxies not received ({why}). Esc — back to the star system"}
    :ui/galaxy-none {:ru "Эта тема не входит ни в одну галактику — у неё слишком мало связей. Esc — назад" :de "Dieses Thema gehört zu keiner Galaxie — es hat zu wenige Verbindungen. Esc — zurück" :en "This topic is in no galaxy — it has too few links. Esc — back"}
    :ui/universe-note {:ru "Галактик: {n} · тем без связей: {unlinked} · в мелких группах: {other}. Нажмите галактику, чтобы открыть её; Esc — назад" :de "{n} Galaxien · {unlinked} Themen ohne Verbindung · {other} in kleinen Gruppen. Tippen Sie eine Galaxie an, um sie zu öffnen; Esc — zurück" :en "{n} galaxies · {unlinked} topics with no link · {other} in small groups. Tap a galaxy to open it; Esc — back"}
-   :ui/galaxy-note {:ru "Галактика «{name}»: тем {n}, показаны самые связанные. Нажмите звезду — откроется её звёздная система; стрелки ведут в соседние галактики" :de "Galaxie „{name}“: {n} Themen, die am stärksten verbundenen gezeigt. Tippen Sie einen Stern an für sein Sternsystem; die Pfeile führen zu den Nachbargalaxien" :en "Galaxy «{name}»: {n} topics, the most connected shown. Tap a star for its star system; the arrows lead to the neighbouring galaxies"}
+   :ui/galaxy-neighbour {:ru "Галактика «{name}» · связей с ней: {n}" :de "Galaxie „{name}“ · {n} Verbindungen dorthin" :en "Galaxy «{name}» · {n} links to it"}
+   :ui/galaxy-note {:ru "Галактика «{name}»: тем {n}, показаны самые связанные. Нажмите звезду — откроется её звёздная система; круги по краю — соседние галактики, число на линии — связей с ними; подписаны самые связанные звёзды, остальные — при наведении" :de "Galaxie „{name}“: {n} Themen, die am stärksten verbundenen gezeigt. Tippen Sie einen Stern an für sein Sternsystem; die Kreise am Rand sind die Nachbargalaxien, die Zahl auf der Linie die Verbindungen zu ihnen; beschriftet sind die am stärksten verbundenen Sterne, die übrigen beim Darüberfahren" :en "Galaxy «{name}»: {n} topics, the most connected shown. Tap a star for its star system; the discs at the edge are the neighbouring galaxies, the number on the line the links to them; the most connected stars are named, the rest on hover"}
    ;; views (wiki/Views.md): the scene on the map, its bar, the node menu, the saved views
    :ui/views {:ru "Виды" :de "Ansichten" :en "Views"}
    :ui/views-none {:ru "Сохранённых видов нет — соберите вид и нажмите «Сохранить»" :de "Keine gespeicherten Ansichten — stellen Sie eine zusammen und drücken Sie „Speichern“" :en "No saved views — make one and press Save"}
@@ -851,6 +882,8 @@
    :ui/view-all {:ru "весь граф" :de "ganzer Graph" :en "whole graph"}
    :ui/view-topics {:ru "тем: {n}" :de "{n} Themen" :en "{n} topics"}
    :ui/view-select {:ru "все «{type}»" :de "alle „{type}“" :en "every «{type}»"}
+   :ui/view-cycles {:ru "циклы" :de "Zyklen" :en "cycles"}
+   :ui/view-cycles-by {:ru "циклы по связи «{rel}»" :de "Zyklen über „{rel}“" :en "cycles of «{rel}»"}
    :ui/view-find {:ru "поиск «{q}»" :de "Suche „{q}“" :en "search «{q}»"}
    :ui/view-galaxy {:ru "галактика «{name}»" :de "Galaxie „{name}“" :en "galaxy «{name}»"}
    :ui/view-hidden-links {:ru "Ещё связей вне вида: {n} — нажмите, чтобы добавить этих соседей" :de "{n} weitere Verbindungen außerhalb der Ansicht — antippen, um diese Nachbarn hinzuzufügen" :en "{n} more links outside the view — tap to add those neighbours"}
@@ -968,6 +1001,8 @@
    :ui/tool-view-path {:ru "пути" :de "Pfade" :en "paths"}
    :ui/tool-view-select {:ru "отбор по типу" :de "Auswahl nach Typ" :en "select by type"}
    :ui/tool-view-find {:ru "поиск для карты" :de "Suche für die Karte" :en "find for the map"}
+   :ui/tool-view-cycles {:ru "циклы на карте" :de "Zyklen auf der Karte" :en "cycles on the map"}
+   :ui/tool-find-cycles {:ru "циклы" :de "Zyklen" :en "cycles"}
    :ui/tool-view-galaxy {:ru "галактика" :de "Galaxie" :en "galaxy"}
    :ui/tool-view-hide {:ru "скрыть" :de "ausblenden" :en "hide"}
    :ui/tool-view-back {:ru "шаг назад" :de "Schritt zurück" :en "step back"}

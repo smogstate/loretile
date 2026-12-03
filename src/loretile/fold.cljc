@@ -71,7 +71,7 @@
           (recur (into (pop stack) next) (into seen next))))
       false)))
 
-(declare map-reader)
+(declare map-reader gaps-of)
 
 (defn cycle?
   "Would adding an edge of `type` from->to create a cycle in that relation?"
@@ -759,12 +759,13 @@
    required fields wait for its acceptance (open decision 1). `judge`
    (fn [id at n why] → why or nil) keeps only what counts."
   ([p nodes] (misfits p nodes nil))
-  ([p nodes judge]
+  ([p nodes judge] (misfits p nodes judge typing/node-problem 50))
+  ([p nodes judge check cap]
    (let [bad (for [[id at n] nodes
-                   :let [why (typing/node-problem p n (= :proposals at))
+                   :let [why (check p n (= :proposals at))
                          why (if (and why judge) (judge id at n why) why)] :when why]
                [id (some-> (:kind n) name) why])]
-     (when (seq bad) {:error :property-misfit :detail (vec (take 50 bad))}))))
+     (when (seq bad) {:error :property-misfit :detail (vec (cond->> bad cap (take cap)))}))))
 
 (defn- broken
   "Of `why` (the misfits of node `id`, filed under `at`, as change `ops`
@@ -772,13 +773,14 @@
    node it makes, retypes or accepts; else the properties it writes and any
    misfit it adds. A misfit the node already held, in a property the change
    leaves alone, does not block an unrelated edit — the popup shows it to be
-   removed. Read through `r`, the graph before the change."
-  [r p ops id at n why]
+   removed. Read through `r`, the graph before the change; `check` judges
+   (`typing/node-problem`, or `node-problems` for every rule)."
+  [r p ops id at n why check]
   (let [[at0 n0] (node r id)]
     (if (or (nil? n0) (not= at at0) (not= (:kind n) (:kind n0)))
       why
       (let [touched (set (for [[op a b] ops :when (and (= :node-set op) (= id a)) k (keys (:properties b))] k))
-            before (typing/node-problem p n0 (= :proposals at0))]
+            before (check p n0 (= :proposals at0))]
         (not-empty (into {} (filter (fn [[f ms]] (or (touched f) (not= ms (get before f)))) why)))))))
 
 (defn- keys-of
@@ -803,121 +805,177 @@
    (read through `r`, the graph BEFORE the change — a stored node the change
    rewrites or removes counts as it leaves it). A proposal counts: accepted,
    it is the same node under the same id. {:error :identity-taken :detail
-   [[type field value [holder writer]]]}, or nil."
-  [r p d]
+   [[type field value [holder writer]]]} — the first, or `all?` every one —
+   or nil."
+  [r p d & [all?]]
   (let [dn (:nodes d)
         ks (vec (keys-of p (for [[id [at n]] dn :when (and n (#{:concepts :proposals} at))] [id n])))
-        hit (or (first (shared-keys ks))
-                (some (fn [[id kind f v]]
-                        (when-let [other (first (remove #(or (= id %) (contains? dn %)) (keyed r kind f v)))]
-                          [(name kind) f v [other id]]))
-                      ks))]
-    (when hit {:error :identity-taken :detail [hit]})))
+        stored (fn [[id kind f v]]
+                 (when-let [other (first (remove #(or (= id %) (contains? dn %)) (keyed r kind f v)))]
+                   [(name kind) f v [other id]]))
+        hits (if all?
+               (concat (shared-keys ks) (keep stored ks))
+               (some-> (or (first (shared-keys ks)) (some stored ks)) vector))]
+    (when (seq hits) {:error :identity-taken :detail (vec hits)})))
 
 (defn- link-excess
   "The first link rule with a max that node `from`'s edges of relation `rel`
    break, read through `r` under profile `p`:
-   {:error :too-many-links :detail [from rel to-type max n]}, or nil."
-  [r p from rel]
+   {:error :too-many-links :detail [from rel to-type max n]}, or nil;
+   `all?`: every rule it breaks, a seq."
+  [r p from rel & [all?]]
   (when-let [rules (seq (filter :max (:rules (profile/relation p rel))))]
     (let [kinds-of #(some->> (node r %) second :kind (profile/kinds-of p))
           mine (kinds-of from)
-          tos (map kinds-of (successors r rel from))]
-      (some (fn [{:keys [to max] :as rule}]
-              (when (contains? mine (:from rule))
-                (let [n (count (filter #(contains? % to) tos))]
-                  (when (> n max) {:error :too-many-links :detail [from (name rel) (name to) max n]}))))
-            rules))))
+          tos (map kinds-of (successors r rel from))
+          broke (fn [{:keys [to max] :as rule}]
+                  (when (contains? mine (:from rule))
+                    (let [n (count (filter #(contains? % to) tos))]
+                      (when (> n max) {:error :too-many-links :detail [from (name rel) (name to) max n]}))))]
+      (if all? (seq (keep broke rules)) (some broke rules)))))
 
 (defn- edge-misfits
   "The edges whose properties do not fit their relation's fields under `p`
    — {:error :edge-misfit :detail [[from rel to why] …]}, the first 50 — or nil."
-  [p edges]
-  (let [bad (for [e edges :let [why (typing/edge-problem p e)] :when why]
-              [(:from e) (name (:type e)) (:to e) why])]
-    (when (seq bad) {:error :edge-misfit :detail (vec (take 50 bad))})))
+  ([p edges] (edge-misfits p edges typing/edge-problem 50))
+  ([p edges check cap]
+   (let [bad (for [e edges :let [why (check p e)] :when why]
+               [(:from e) (name (:type e)) (:to e) why])]
+     (when (seq bad) {:error :edge-misfit :detail (vec (cond->> bad cap (take cap)))}))))
 
 (defn- typed-edges-problem
   "A typed data graph's edges `es` (as they stand after the change), read
-   through `r`: their fields, then every max their from-nodes break."
-  [r p es]
-  (or (edge-misfits p es)
-      (some (fn [[from rel]] (link-excess r p from rel)) (distinct (map (juxt :from :type) es)))))
+   through `r`: their fields, then every max their from-nodes break — the
+   first problem, or `all?` a seq of every one (`typing/edge-problems`)."
+  [r p es & [all?]]
+  (if all?
+    (concat (some-> (edge-misfits p es typing/edge-problems nil) vector)
+            (mapcat (fn [[from rel]] (link-excess r p from rel true)) (distinct (map (juxt :from :type) es))))
+    (or (edge-misfits p es)
+        (some (fn [[from rel]] (link-excess r p from rel)) (distinct (map (juxt :from :type) es))))))
 
-(defn- change-problem
-  "The first op that may not apply, or — in an ontology graph — a vocabulary
-   the result would leave unsound (a reserved id, a second ordering
-   relation): the copy into the graphs that use it could never be taken.
-   Ops are judged in order on the graph as it would stand: the delta built
-   so far, seen over `r`."
-  [r ops e]
+(defn- change-problems
+  "The problems of change `ops` read through `r`, in the order the guard
+   meets them, and the reader over the graph as the change would leave it:
+   [problems after]. Ops are judged in order on the graph as it would stand:
+   the delta built so far, seen over `r`; then the change as a whole. The
+   first problem stops it (`change-problem`) — unless `all?` (POST
+   /api/validate): then an op refused is noted with its index (:op) and
+   left out — a node still set, so what follows is judged with it there —
+   and every problem at the end is listed (a typed graph's misfits whole,
+   each identity taken, each rule broken)."
+  [r ops e all?]
   (let [migration? (and (not (:ontology-graph? (heads r)))
                         (some (fn [[op a]] (and (= :graph-set op) (contains? a :ontology-copy) (:ontology-copy a))) ops))
-        cycles (atom [])]
-    (loop [d {} [o & more] ops]
-      (if o
-        (or (binding [*cycles* cycles] (op-problem (over r d) o e migration?)) (recur (op-delta r d o e) more))
-        (let [after (over r d)
-              gone (for [[id [at n]] (:nodes d)
-                         :when (and (= :concepts (first (node r id))) (not (and n (= :concepts at))))]
-                     id)
-              cycle (some (fn [[type cands]] (new-edge-on-cycle after type cands)) (group-by #(nth % 2) @cycles))]
-          (cond
-            ;; the change's new edges of acyclic relations, checked together
-            cycle {:error :requires-cycle :detail cycle}
+        cycles (atom [])
+        [d op-errs]
+        (loop [d {} i 0 [o & more] ops errs []]
+          (if-not o
+            [d errs]
+            (if-let [x (or (when all? (some->> (schema/op-explain o) (hash-map :error :invalid-schema :detail)))
+                           (binding [*cycles* cycles] (op-problem (over r d) o e migration?)))]
+              (if all?
+                (recur (if (= :node-set (first o)) (or (try (op-delta r d o e) (catch #?(:clj Exception :cljs :default) _ nil)) d) d)
+                       (inc i) more (conj errs (assoc x :op i)))
+                [nil [x]])
+              (recur (op-delta r d o e) (inc i) more errs))))]
+    (if (and (not all?) (seq op-errs))
+      [op-errs nil]
+      (let [after (over r d)
+            gone (for [[id [at n]] (:nodes d)
+                       :when (and (= :concepts (first (node r id))) (not (and n (= :concepts at))))]
+                   id)
+            cycle (some (fn [[type cands]] (new-edge-on-cycle after type cands)) (group-by #(nth % 2) @cycles))
+            ends
+            (concat
+             ;; the change's new edges of acyclic relations, checked together
+             (when cycle [{:error :requires-cycle :detail cycle}])
+             (lazy-seq
+              (concat
+               ;; a topic removed takes its material with it, or hands it over (a
+               ;; split): no object or item is left about nothing
+               (when (and (seq gone) (some #(seq (children after %)) gone))
+                 [{:error :bad-split :detail :material-unassigned}])
+               (cond
+                 (:ontology-graph? (heads after))
+                 (some-> (let [v (vocabulary (materialize after))]
+                           (if-let [why (profile/draft-problems v)]
+                             {:error :bad-profile :detail why}
+                             ;; the model check (loretile.typing) while the model is WRITTEN: only
+                             ;; what can never become right is refused; the rest waits for the copy
+                             (when-let [why (typing/draft-problems v)]
+                               {:error :bad-model :detail (vec (take 20 why))})))
+                         vector)
+                 ;; a migration (2026-11-20): the new copy and the retyped data,
+                 ;; judged together — whole, nothing left without meaning, every
+                 ;; edge fitting its relation
+                 migration?
+                 ;; read through the reader — the topics, proposals and edges only: a big
+                 ;; graph is never built in memory with its material (Big-Graphs slice 6)
+                 (some-> (let [p (:profile (heads after))
+                               k {:concepts (into {} (all-of after :concepts)) :proposals (into {} (all-of after :proposals))
+                                  :edges (vec (all-edges after))}
+                               kind-of #(get-in k [:concepts % :kind])]
+                           (cond
+                             (profile/problems p) {:error :bad-profile :detail (profile/problems p)}
+                             (sync-breaks k p) {:error :ontology-breaks-data :detail (sync-breaks k p)}
+                             (typing/problems p) {:error :bad-model :detail (vec (take 20 (typing/problems p)))}
+                             :else (or (when-let [e (first (filter #(and (not= :grounded-in (:type %))
+                                                                         (not (profile/fits? p (:type %) (kind-of (:from %)) (kind-of (:to %)))))
+                                                                   (:edges k)))]
+                                         {:error :relation-misfit :detail [(:from e) (:to e) (:type e)]})
+                                       ;; every node against the new copy's schemas: the misfits listed
+                                       (misfits p (for [at [:concepts :proposals] [id n] (get k at)] [id at n]))
+                                       ;; a newly declared identity the data already shares: every pair named
+                                       (when-let [dup (seq (shared-keys (keys-of p (mapcat k [:concepts :proposals]))))]
+                                         {:error :identity-taken :detail (vec (take 50 dup))})
+                                       ;; every edge against its relation's fields and maxima
+                                       (when (typing/typed? p) (typed-edges-problem after p (remove #(= :grounded-in (:type %)) (:edges k)))))))
+                         vector)
 
-            ;; a topic removed takes its material with it, or hands it over (a
-            ;; split): no object or item is left about nothing
-            (and (seq gone) (some #(seq (children after %)) gone))
-            {:error :bad-split :detail :material-unassigned}
+                 ;; a typed data graph (loretile.typing): every node the change
+                 ;; touched, as it stands after it, against its type's schema —
+                 ;; refused for what the change breaks (`broken`)
+                 :else
+                 (let [p (:profile (heads after))]
+                   (when (and p (typing/typed? p))
+                     (let [check (if all? typing/node-problems typing/node-problem)
+                           nodes (for [[id [at n]] (:nodes d) :when (and n (#{:concepts :proposals} at))] [id at n])
+                           judge #(broken r p ops %1 %2 %3 %4 check)
+                           ;; the edges the change wrote; a node retyped counts its edges again
+                           es (concat (keep val (:edges d))
+                                      (for [[id [at n]] (:nodes d) :when (and n (= :concepts at))
+                                            e (edges-of after id) :when (= id (:from e))] e))]
+                       (if all?
+                         (concat (some-> (misfits p nodes judge check nil) vector)
+                                 (some-> (identity-taken r p d true) vector)
+                                 (typed-edges-problem after p es true))
+                         (some-> (or (misfits p nodes judge)
+                                     (identity-taken r p d)
+                                     (typed-edges-problem after p es))
+                                 vector)))))))))]
+        [(if all? (into op-errs ends) ends) after]))))
 
-            (:ontology-graph? (heads after))
-            (let [v (vocabulary (materialize after))]
-              (if-let [why (profile/draft-problems v)]
-                {:error :bad-profile :detail why}
-                ;; the model check (loretile.typing) while the model is WRITTEN: only
-                ;; what can never become right is refused; the rest waits for the copy
-                (when-let [why (typing/draft-problems v)]
-                  {:error :bad-model :detail (vec (take 20 why))})))
-            ;; a migration (2026-11-20): the new copy and the retyped data,
-            ;; judged together — whole, nothing left without meaning, every
-            ;; edge fitting its relation
-            migration?
-            ;; read through the reader — the topics, proposals and edges only: a big
-            ;; graph is never built in memory with its material (Big-Graphs slice 6)
-            (let [p (:profile (heads after))
-                  k {:concepts (into {} (all-of after :concepts)) :proposals (into {} (all-of after :proposals))
-                     :edges (vec (all-edges after))}
-                  kind-of #(get-in k [:concepts % :kind])]
-              (cond
-                (profile/problems p) {:error :bad-profile :detail (profile/problems p)}
-                (sync-breaks k p) {:error :ontology-breaks-data :detail (sync-breaks k p)}
-                (typing/problems p) {:error :bad-model :detail (vec (take 20 (typing/problems p)))}
-                :else (or (when-let [e (first (filter #(and (not= :grounded-in (:type %))
-                                                            (not (profile/fits? p (:type %) (kind-of (:from %)) (kind-of (:to %)))))
-                                                      (:edges k)))]
-                            {:error :relation-misfit :detail [(:from e) (:to e) (:type e)]})
-                          ;; every node against the new copy's schemas: the misfits listed
-                          (misfits p (for [at [:concepts :proposals] [id n] (get k at)] [id at n]))
-                          ;; a newly declared identity the data already shares: every pair named
-                          (when-let [dup (seq (shared-keys (keys-of p (mapcat k [:concepts :proposals]))))]
-                            {:error :identity-taken :detail (vec (take 50 dup))})
-                          ;; every edge against its relation's fields and maxima
-                          (when (typing/typed? p) (typed-edges-problem after p (remove #(= :grounded-in (:type %)) (:edges k)))))))
+(defn- change-problem
+  "The first problem of change `ops` read through `r` (`change-problems`), or nil."
+  [r ops e]
+  (first (first (change-problems r ops e false))))
 
-            ;; a typed data graph (loretile.typing): every node the change
-            ;; touched, as it stands after it, against its type's schema —
-            ;; refused for what the change breaks (`broken`)
-            :else
-            (let [p (:profile (heads after))]
-              (when (and p (typing/typed? p))
-                (or (misfits p (for [[id [at n]] (:nodes d) :when (and n (#{:concepts :proposals} at))] [id at n])
-                             #(broken r p ops %1 %2 %3 %4))
-                    (identity-taken r p d)
-                    ;; the edges the change wrote; a node retyped counts its edges again
-                    (typed-edges-problem after p (concat (keep val (:edges d))
-                                                         (for [[id [at n]] (:nodes d) :when (and n (= :concepts at))
-                                                               e (edges-of after id) :when (= id (:from e))] e))))))))))))
+(defn every-problem
+  "What `guard-with` would refuse of event `e` read through `r`, ALL of it
+   (POST /api/validate, MCP's validate-json): {:problems [{:error :detail
+   :op?}] — :op the index of an op refused on its own — :gaps {id [{:relation
+   :to :min :have}]}}: the link minima nodes `ids` fall short of as the
+   change's sound part leaves them (`link-gaps`' rule: a gap, never a
+   refusal). Nothing is written."
+  [r e ids]
+  (let [[ps after] (change-problems r (:ops e) e true)
+        p (:profile (heads after))]
+    {:problems (vec ps)
+     :gaps (if p
+             (gaps-of p #(let [[at n] (node after %)] (when (= :concepts at) (:kind n)))
+                      (fn [id rel] (successors after rel id)) ids)
+             {})}))
 
 (defn guard-with
   "nil when event may be appended, else {:error ...}, judged through reader
@@ -1194,23 +1252,32 @@
   [kg]
   (memo-kg link-gaps-memo [:concepts :edges :profile :graph :ontology-graph?] link-gaps* kg))
 
+(defn- gaps-of
+  "Of nodes `ids`, those short of a link rule's min under profile `p`: id →
+   [{:relation :to :min :have}]. `kind-of` id → a topic's type (nil for any
+   other node); `out` id rel → the `to` ends of its edges of that relation."
+  [p kind-of out ids]
+  (let [rels (filter #(some :min (:rules %)) (profile/relations p))
+        kinds (memoize #(some->> (kind-of %) (profile/kinds-of p)))]
+    (into {} (for [id ids
+                   :let [mine (kinds id)
+                         gaps (when mine
+                                (vec (for [r rels {:keys [from to min]} (:rules r)
+                                           :when (and min (pos? min) (contains? mine from))
+                                           :let [have (count (filter #(contains? (kinds %) to) (out id (:id r))))]
+                                           :when (< have min)]
+                                       {:relation (:id r) :to to :min min :have have})))]
+                   :when (seq gaps)]
+               [id gaps]))))
+
 (defn- link-gaps*
   [kg]
   (let [p (profile kg)
         rels (filter #(some :min (:rules %)) (profile/relations p))]
     (if (empty? rels)
       {}
-      (let [kinds (memoize #(when-let [k (get-in kg [:concepts % :kind])] (profile/kinds-of p k)))
-            out (group-by (juxt :from :type) (filter #(contains? (set (map :id rels)) (:type %)) (:edges kg)))]
-        (into {} (for [[id c] (:concepts kg)
-                       :let [mine (kinds id)
-                             gaps (vec (for [r rels {:keys [from to min]} (:rules r)
-                                             :when (and min (pos? min) (contains? mine from))
-                                             :let [have (count (filter #(contains? (kinds (:to %)) to) (get out [id (:id r)])))]
-                                             :when (< have min)]
-                                         {:relation (:id r) :to to :min min :have have}))]
-                       :when (seq gaps)]
-                   [id gaps]))))))
+      (let [out (group-by (juxt :from :type) (filter #(contains? (set (map :id rels)) (:type %)) (:edges kg)))]
+        (gaps-of p #(get-in kg [:concepts % :kind]) (fn [id rel] (map :to (get out [id rel]))) (keys (:concepts kg)))))))
 
 ;; --- publish and pin (wiki/Data-Model.md) ------------------------------------
 ;; A published version is a CUT in the log, never a copy: fold up to the

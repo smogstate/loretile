@@ -106,6 +106,11 @@
    [:tuple [:= :edge-set] :string :keyword :string [:map-of :keyword :any]]
    [:tuple [:= :edge-remove] :string :keyword :string]])
 
+(defn op-explain
+  "Why `op` is not one of a change's operations (humanized), or nil."
+  [op]
+  (when-not (m/validate change-op op) (me/humanize (m/explain change-op op))))
+
 (def course-payload
   [:map [:id :string] [:title :string]
    [:targets [:vector [:tuple :string level]]]

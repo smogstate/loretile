@@ -1,6 +1,6 @@
 // The assistant's read tools (wiki/Assistant.md, the kintale registry shape):
 // a reply asking for {"tools":[…]} gets the results appended and is asked
-// again — at most two rounds — and writes still arrive only as cards.
+// again — at most four rounds, the last ones told so — and writes still arrive only as cards.
 // The model is a scripted mock; the tools run against the real demo graph.
 // Usage: node test/tools-check.js (it starts the server: test/lib/app.js)
 const fs = require('fs');
@@ -125,10 +125,24 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   await say([{ tools: [{ name: 'delete-everything', args: {} }] }, { concepts: [], note: 'ок' }], 'удали всё');
   calls = await intakeCalls();
   check(/unknown tool: delete-everything/.test(calls[1].user), 'a tool that does not exist is refused, and the model is told so');
+  await say([
+    { tools: [{ name: 'search-nodes', args: { query: 'группировка' } }] },
+    { tools: [{ name: 'open-node', args: { id: 'group-by' } }] },
+    { tools: [{ name: 'open-node', args: { id: 'where' } }] },
+    { concepts: [], note: 'Три круга, и ответ: group-by опирается на WHERE.' },
+  ], 'посмотри внимательно, как связаны группировка и фильтр');
+  calls = await intakeCalls();
+  check(calls.length === 4, 'three rounds of lookups, then the answer: four model calls (' + calls.length + ')');
+  check(!calls.slice(0, 3).some((c) => /ПОСЛЕДНИЙ КРУГ|КРУГИ ПОИСКА ИСЧЕРПАНЫ/.test(c.system)) && /ПОСЛЕДНИЙ КРУГ ПОИСКА/.test(calls[3].system),
+    'the first three requests are not hurried; the fourth is told it is the last chance to look');
+  m = await msgs();
+  check(m.some((x) => /Три круга, и ответ/.test(x)) && !m.some((x) => /круга поиска — предел/.test(x)), 'the answer arrives, no limit notice');
   await say([{ tools: [{ name: 'search-nodes', args: { query: 'x' } }] }], 'ищи без конца');
   calls = await intakeCalls();
-  check(calls.length === 3, 'a model that never stops asking is cut off after two rounds (' + calls.length + ' calls)');
-  check((await msgs()).some((x) => /два круга поиска — предел/.test(x)), 'and the chat says so');
+  check(calls.length === 5, 'a model that never stops asking is cut off after four rounds (' + calls.length + ' calls)');
+  check(/ПОСЛЕДНИЙ КРУГ ПОИСКА/.test(calls[3].system) && /КРУГИ ПОИСКА ИСЧЕРПАНЫ/.test(calls[4].system) && !/КРУГИ ПОИСКА ИСЧЕРПАНЫ/.test(calls[3].system),
+    'the fourth request is told it is the last round, the fifth to answer now');
+  check((await msgs()).some((x) => /четыре круга поиска — предел/.test(x)), 'and, as it still asked, the chat says so');
 
   // --- actions: proposed as one-tap cards, never run by the model -------------
   await say([{ concepts: [], note: 'Вот куда стоит пойти.',

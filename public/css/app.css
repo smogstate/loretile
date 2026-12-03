@@ -6,12 +6,14 @@
   --ready: #4c8a4f; --ready-soft: #e7f0e4; --stale: #b8862e; --stale-soft: #f6ead2;
   --confuse: #a05a9e;
   --panel: rgba(255,255,255,.92); --hover: rgba(0,0,0,.06); --danger: #d03b3b;
+  --json-key: #5a4430; --json-str: #3a7337; --json-num: #2f5f9e; --json-bool: #8a4a9a; --json-nul: #72685d;
   --lvl-system: var(--bg); --lvl-galaxy: #ebe9f1; --lvl-universe: #dfe3ee; }
 :root[data-theme="dark"] {
   --bg: #171310; --fg: #ece5da; --muted: #a3988a; --card: #211c17;
   --accent: #d9b054; --accent-soft: #302a18; --line: #332c24;
   --ready: #7fb183; --ready-soft: #1e2a1e; --stale: #d9a854; --stale-soft: #2e2618;
   --panel: rgba(33,28,23,.92); --hover: rgba(255,255,255,.08); --danger: #e5675a;
+  --json-key: #e3c79a; --json-str: #8fc58a; --json-num: #7fb0ea; --json-bool: #d39be0; --json-nul: #9d9387;
   --lvl-system: var(--bg); --lvl-galaxy: #171826; --lvl-universe: #0d1120; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
@@ -19,6 +21,7 @@
     --accent: #d9b054; --accent-soft: #302a18; --line: #332c24;
     --ready: #7fb183; --ready-soft: #1e2a1e; --stale: #d9a854; --stale-soft: #2e2618;
     --panel: rgba(33,28,23,.92); --hover: rgba(255,255,255,.08); --danger: #e5675a;
+  --json-key: #e3c79a; --json-str: #8fc58a; --json-num: #7fb0ea; --json-bool: #d39be0; --json-nul: #9d9387;
   --lvl-system: var(--bg); --lvl-galaxy: #171826; --lvl-universe: #0d1120; } }
 
 * { box-sizing: border-box; }
@@ -752,12 +755,31 @@ select.node-type { margin-bottom: 8px; }
 /* a typed node's fields (loretile.fields): name, input by value type, the write check's words */
 .fields-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px 8px; align-items: center; }
 .field-row { display: contents; }
-.field-name { font-family: var(--mono, ui-monospace, monospace); font-size: 13px; overflow-wrap: anywhere; }
+.field-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.field-name { font-family: var(--mono, ui-monospace, monospace); font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
+/* the ⓘ: what a field asks, in words (fields/info) — a 24px target around an 16px ring */
+.field-info { flex: none; width: 24px; height: 24px; margin: -4px 0; padding: 0; border: 0; background: none;
+  display: inline-grid; place-items: center; color: var(--muted); cursor: help; font: italic 600 11px/1 Georgia, serif; }
+.field-info > span { width: 16px; height: 16px; border: 1.5px solid currentColor; border-radius: 50%;
+  display: grid; place-items: center; }
+.field-info:hover, .field-info[aria-expanded=true] { color: var(--accent); }
+.field-info:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; border-radius: 50%; }
+.field-tip { display: none; position: fixed; z-index: 300; max-width: 300px; width: max-content;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--fg);
+  box-shadow: 0 6px 20px rgba(0,0,0,.22); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.field-tip.on { display: flex; flex-direction: column; gap: 2px; }
+.field-tip .tip-base { font-weight: 600; }
+.field-tip .tip-vt, .field-tip .tip-desc { color: var(--muted); }
+.field-tip code { font-size: 12px; }
 .field-req { color: var(--danger); }
 .field-input { margin: 0; min-width: 0; padding: 6px 8px; font-size: 14px; }
 .field-input[type=checkbox] { justify-self: start; width: auto; }
 .field-input.bad, .field-row.has-problem .field-input { border-color: var(--danger); }
+.field-input[aria-invalid=true] { box-shadow: 0 0 0 1px var(--danger); }
+.field-input[aria-invalid=true]:focus-visible { outline-color: var(--danger); }
 .field-problem { grid-column: 1 / -1; font-size: 12px; color: var(--danger); margin-top: -2px; }
+/* the line under an input while what is typed breaks its rules (fields/check) */
+.field-why { grid-column: 2; font-size: 12px; line-height: 1.3; color: var(--danger); margin-top: -3px; }
 .field-choices { display: flex; flex-wrap: wrap; gap: 0 12px; padding: 0; }
 .field-choices label.check { margin: 2px 0; }
 .card .card-fields { margin: 6px 0; }
@@ -805,50 +827,72 @@ select.node-type { margin-bottom: 8px; }
 .edge-props .kv-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 30px; gap: 6px; align-items: center; }
 .edge-props .kv-row { display: contents; }
 .edge-props .kv-row input { margin: 0; min-width: 0; padding: 6px 8px; font-size: 14px; }
-/* a property holding an object or a list (fields/json-tree): its head (fold,
-   summary, «{ }») in the value cell, its rows under the whole row — keys or
-   numbered items, nested ones indented by --depth; «{ }» = pretty JSON */
-.kv-row .json-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.json-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; margin: 0; padding: 5px 8px; font-size: 13px;
-  text-align: left; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+/* a value holding an object or a list (fields/json-tree), read like JSON:
+   its head (fold + preview, «{ }») in the value cell, its rows under the
+   whole row — keys in the key colour, values coloured by kind, no input
+   until one is clicked; the kind a badge, a row's ⋯ and × on hover or focus
+   (always on touch); «{ }» = the raw JSON in a textarea */
+.json-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.json-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; margin: 0; padding: 4px 6px; border: 0; border-radius: 6px;
+  background: none; color: var(--muted); text-align: left; cursor: pointer; font: 13px var(--mono, ui-monospace, monospace); }
+.json-fold:hover { background: var(--hover); }
 .json-caret { flex: none; width: 1em; color: var(--muted); }
-.json-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
-.json-raw-toggle { flex: none; height: 30px; margin: 0; padding: 0 8px; border-radius: 8px;
+.json-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 13px var(--mono, ui-monospace, monospace); }
+.json-textmark { flex: none; font-size: 11px; line-height: 18px; padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); white-space: nowrap; }
+.json-raw-toggle { flex: none; height: 26px; margin: 0; padding: 0 7px; border-radius: 8px;
   font-family: var(--mono, ui-monospace, monospace); font-size: 12px; white-space: nowrap; }
 .json-raw-toggle.on { border-color: var(--accent); background: var(--accent-soft); }
-.kv-row .json-body { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; margin: 0 0 4px 6px; padding-left: 8px;
-  border-left: 2px solid var(--line); container-type: inline-size; }
-.json-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 88px 62px 30px; gap: 4px; align-items: center;
-  padding-left: calc(var(--depth, 0) * 14px); }
-.json-row.json-item { grid-template-columns: 24px minmax(0, 1fr) 88px 62px 30px; }
-.json-tools { display: contents; }
-.kv-row .json-row input:not([type=checkbox]), .json-row select { margin: 0; min-width: 0; padding: 4px 6px; font-size: 13px; }
-.json-row .json-kind { font-size: 12px; padding: 4px 2px 4px 6px; }
-.json-row .json-fold { padding: 4px 6px; }
-.json-row .json-key, .json-row .json-new-key { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px !important; }
-.json-index { font-size: 12px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
-.json-row .json-check { justify-self: start; width: auto; margin: 0 6px; }
-.json-empty { color: var(--muted); padding: 0 6px; }
-.json-value.bad { border-color: var(--danger); }
-.json-moves { display: grid; grid-template-columns: 30px 30px; gap: 2px; }
-.json-moves .json-down { grid-column: 2; }
-.json-moves .icon-btn, .json-add .icon-btn { width: 30px; height: 30px; font-size: 14px; }
+.kv-row .json-body { grid-column: 1 / -1; margin: -2px 0 6px; }
+.json-body { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
+.json-tree { font: 13px/1.85 var(--mono, ui-monospace, monospace); }
+.json-row { position: relative; display: flex; align-items: center; gap: 4px; min-height: 26px; border-radius: 6px;
+  padding: 0 4px 0 calc(var(--depth, 0) * 18px + 4px); }
+.json-row:hover, .json-row:focus-within { background: var(--hover); }
+.json-tree button { margin: 0; padding: 0 3px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit;
+  line-height: inherit; display: inline-block; text-align: left; cursor: pointer; }
+.json-tree .json-tw { flex: none; width: 16px; padding: 0; text-align: center; color: var(--muted); }
+.json-tree .json-k { flex: none; max-width: 50%; overflow-wrap: anywhere; color: var(--json-key); cursor: text; }
+.json-idx { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 3px; }
+.json-colon { flex: none; color: var(--muted); margin: 0 2px 0 -5px; }
+.json-tree .json-v { flex: 0 1 auto; min-width: 1ch; overflow-wrap: anywhere; cursor: text; }
+.json-v.str { color: var(--json-str); }
+.json-v.str::before, .json-v.str::after { content: '"'; color: var(--muted); }
+.json-v.num { color: var(--json-num); }
+.json-tree .json-v.bool { color: var(--json-bool); cursor: pointer; }
+.json-v.nul { color: var(--json-nul); font-style: italic; }
+.json-tree .json-sum { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.json-at { position: relative; flex: none; display: inline-flex; }
+.json-tree .json-badge { font-size: 10.5px; line-height: 16px; padding: 0 4px; border: 1px solid var(--line); border-radius: 5px; color: var(--muted); }
+.json-tree .json-badge:hover, .json-tree .json-badge[aria-expanded=true] { border-color: var(--accent); color: var(--fg); }
+.json-acts { flex: none; margin-left: auto; display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity .12s; }
+.json-row:hover .json-acts, .json-row:focus-within .json-acts, .json-row:has(.chip-x.pending) .json-acts { opacity: 1; }
+@media (hover: none) and (pointer: coarse) { .json-acts { opacity: 1; } }   /* touch */
+@media (prefers-reduced-motion: reduce) { .json-acts { transition: none; } }
 .json-x { display: flex; }
-.json-x .chip-x { margin: 0; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--fg); }
-.json-x .chip-x .ico { width: 16px; height: 16px; }
-.json-add .json-new-value { grid-column: span 3; }
-/* a narrow popup: key, value, × on the line; the kind and the moves under the value */
-@container (max-width: 380px) {
-  .json-row { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 30px; row-gap: 3px; }
-  .json-row.json-item { grid-template-columns: 24px minmax(0, 1fr) 30px; }
-  .json-row:not(.json-add) { padding-bottom: 5px; }
-  .json-tools { display: flex; gap: 2px; grid-row: 2; grid-column: 2; }
-  .json-tools .json-kind { flex: 1; min-width: 0; max-width: 120px; }
-  .json-x { grid-row: 1; grid-column: 3; }
-  .json-add .json-new-value { grid-column: auto; } }
-.kv-row textarea.json-raw { margin: 0; min-width: 0; min-height: 0; padding: 6px 8px;
+.json-tree .json-more, .json-tree .json-x .chip-x { width: 24px; height: 24px; margin: 0; padding: 0; display: grid; place-items: center;
+  border-radius: 6px; color: var(--muted); font: 14px/1 system-ui, sans-serif; }
+.json-tree .json-more:hover, .json-tree .json-x .chip-x:hover { background: var(--accent-soft); color: var(--fg); }
+.json-tree .json-x .chip-x:hover { color: var(--danger); }
+.json-tree .json-x .chip-x .ico { width: 13px; height: 13px; }
+.json-menu { position: absolute; z-index: 30; top: calc(100% + 2px); left: 0; min-width: 150px; display: flex; flex-direction: column;
+  padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18);
+  font: 13px/1.4 system-ui, sans-serif; }
+.json-acts .json-menu { left: auto; right: 0; }
+.json-tree .json-menu-item { display: flex; gap: 10px; width: 100%; padding: 5px 10px; border-radius: 6px; white-space: nowrap; color: var(--fg); }
+.json-tree .json-menu-item:hover, .json-tree .json-menu-item:focus-visible { background: var(--hover); outline: none; }
+.json-menu-g { width: 28px; flex: none; font-family: var(--mono, ui-monospace, monospace); color: var(--muted); }
+.json-tree input.json-ed, .kv-row .json-tree input.json-ed { flex: 1 1 8ch; width: 0; min-width: 6ch; margin: 0; padding: 1px 5px;
+  border: 1px solid var(--accent); border-radius: 5px; background: var(--bg); color: var(--fg); font: 13px var(--mono, ui-monospace, monospace); outline: none; }
+.json-add-row { padding-left: calc(var(--depth, 0) * 18px + 24px); min-height: 24px; display: flex; align-items: center; }
+.json-tree .json-add { color: var(--accent); font-size: 12px; padding: 0 3px; }
+.json-tree .json-add:hover { text-decoration: underline; }
+.json-make { align-self: flex-start; margin: 0; padding: 0 2px; border: 0; background: none; color: var(--accent); font-size: 12.5px; cursor: pointer; }
+.json-make:hover { text-decoration: underline; }
+textarea.json-raw, .kv-row textarea.json-raw { margin: 0; min-width: 0; min-height: 0; padding: 6px 8px;
   font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; line-height: 1.4; white-space: pre; overflow-x: auto; }
 .json-bad { margin: 0; font-size: 12px; color: var(--danger); }
+/* a typed field of base map or list: the tree is its input */
+.field-input.field-json { display: flex; flex-direction: column; gap: 2px; padding: 0; border: 0; min-width: 0; }
 /* an ontology graph's value type (fields/value-type): its base, then what it takes */
 .vt-form .vt-base { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .vt-form .vt-base select { flex: 1; width: 0; }
@@ -1007,26 +1051,28 @@ select.node-type { margin-bottom: 8px; }
 .levels .level-cur { font-weight: 600; color: var(--fg); }
 .levels .level-sep { color: var(--muted); }
 .level { animation: hood-note-in .35s ease-out; }
-.gx-link { stroke: var(--muted); opacity: .45; vector-effect: non-scaling-stroke; }
+.gx-link { stroke: var(--muted); opacity: .16; vector-effect: non-scaling-stroke; }
+.gx-link.strong { stroke: var(--accent); opacity: .5; }   /* a galaxy's strongest links among its stars */
+.gx-rim { fill: var(--accent); fill-opacity: .035; stroke: var(--accent); stroke-opacity: .18; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .gx-bridge-line { stroke: var(--accent); opacity: .3; stroke-linecap: round; vector-effect: non-scaling-stroke; }
-.gx-disc, .gx-star, .gx-bridge { cursor: pointer; outline: none; }
+.gx-disc, .gx-star { cursor: pointer; outline: none; }
 .gx-disc circle { fill: var(--accent); fill-opacity: .14; stroke: var(--accent); stroke-opacity: .55; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .gx-disc:hover circle, .gx-disc:focus-visible circle { fill-opacity: .26; }
 .gx-hover { display: none; }   /* a name no room was found for: on hover and focus */
-.gx-disc:hover .gx-hover, .gx-disc:focus-visible .gx-hover { display: inline; }
+.gx-disc:hover .gx-hover, .gx-disc:focus-visible .gx-hover, .gx-star:hover .gx-hover, .gx-star:focus-visible .gx-hover { display: inline; }
 .gx-bridge-line.weak { opacity: .08; }
 .gx-disc.here circle { fill-opacity: .32; stroke-opacity: 1; stroke-width: 3.5; }
 .gx-star circle { fill: var(--accent); fill-opacity: .75; stroke: var(--card); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .gx-star:hover circle, .gx-star:focus-visible circle { fill-opacity: 1; }
 .gx-star.here circle { stroke: var(--fg); stroke-width: 3; }
-.gx-bridge line { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
-.gx-name, .gx-here, .gx-size, .gx-star text, .gx-bridge text { fill: var(--fg); dominant-baseline: middle;
+.gx-name, .gx-here, .gx-size, .gx-count { fill: var(--fg); dominant-baseline: middle;
   paint-order: stroke; stroke: var(--map-bg, var(--bg)); stroke-width: .3em; }
-.gx-name, .gx-here, .gx-size, .gx-star text { text-anchor: middle; }   /* an arrow's words: its own anchor */
+.gx-name, .gx-here, .gx-size, .gx-count { text-anchor: middle; }   /* a name placed beside: its own anchor */
 .gx-size { fill: var(--muted); font-weight: 600; }
 .gx-here { fill: var(--accent); font-weight: 700; }
-.gx-bridge text { fill: var(--muted); font-weight: 700; font-size: 1.1em; }
-.gx-bridge:hover text, .gx-bridge:focus-visible text { fill: var(--accent); }
+/* a galaxy's neighbours: a disc on a band from its rim, the links counted on it */
+.gx-count { fill: var(--muted); font-weight: 700; }
+.gx-nb:hover .gx-name, .gx-nb:focus-visible .gx-name { fill: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .level { animation: none; } }
 
 /* views (wiki/Views.md, ui/view-bar): the bar over the map — the scene in

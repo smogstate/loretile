@@ -6,6 +6,7 @@
 // requests that built it; an ambiguous name → the candidates, the map
 // unchanged; «найди всё про deployment» → view-find; «Ask again» on the view
 // re-sends its prompt to the assistant. The prompt says the scene is a draft.
+// «покажи узлы в циклах» → view-cycles → the cycle topics, each cycle a ring.
 // Usage: node test/views-assistant-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
@@ -183,6 +184,38 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     check(/КАРТА/.test(cs[0]) && /view-show/.test(cs[0]), 'the ontology graph\'s prompt has the view tools');
     check(s && s.ids.join() === 'Service' && (await page.$$('.card-type, .card-relation')).length === 0 && await lastLlm() === 'На карте только Service.',
       `a view in the ontology graph: only its note, no cards (${s && s.ids}; «${await lastLlm()}»)`);
+
+    // (11) «покажи узлы в циклах» → view-cycles: a 5-cycle and a 3-cycle, a chain off them — each cycle a ring
+    const CYC = 'urn:test:va:loops', CT = { c1: 'Цикл 1', c2: 'Цикл 2', c3: 'Цикл 3', c4: 'Цикл 4', c5: 'Цикл 5', r1: 'Круг 1', r2: 'Круг 2', r3: 'Круг 3', z1: 'Хвост 1', z2: 'Хвост 2' };
+    check((await patch({ graph: CYC, id: 'l1', create: { title: 'Петли', ontology: ONT },
+      nodes: Object.keys(CT).map((id) => ({ id, type: 'Service', title: CT[id] })),
+      edges: [calls('c3', 'c4'), calls('c1', 'c2'), calls('c2', 'c3'), calls('c4', 'c5'), calls('c5', 'c1'), calls('c2', 'c4'),
+              calls('r2', 'r3'), calls('r3', 'r1'), calls('r1', 'r2'), calls('c1', 'z1'), calls('z1', 'z2'), calls('r1', 'z2')] })).stored,
+    'a graph with two cycles (5 and 3) and a chain off them');
+    await page.evaluate((c, d, o) => {
+      localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Парк" :ontology "${o}" :server? true} {:id "${o}" :title "Сервисы" :ontology "ontology" :server? true} {:id "${c}" :title "Петли" :ontology "${o}" :server? true}]`);
+      localStorage.setItem('loretile-graph', `"${c}"`);
+    }, CYC, DATA, ONT);
+    await page.goto(app.base + '#/chat', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+    await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length === 10, { timeout: 30000 });
+    cs = await say('покажи узлы в циклах', [{ tools: [{ name: 'view-cycles', args: {} }] }, note('Два цикла: из пяти и из трёх.')]);
+    await drawn(); await sleep(1500);
+    s = await scene();
+    check(/view-cycles/.test(cs[0]) && /циклах/.test(cs[0]), 'the prompt names view-cycles for «узлы в циклах»');
+    check(s && s.recipe.length === 1 && s.recipe[0].step === 'cycles' && s.ids.join() === 'c1,c2,c3,c4,c5,r1,r2,r3',
+      `view-cycles → exactly the topics on cycles, the 5-cycle first, each along its links (${s && s.ids})`);
+    check(/2 cycles, 8 nodes on them/.test(cs[1]) && /Цикл 1 → Цикл 2 → Цикл 3 → Цикл 4 → Цикл 5; Круг 1 → Круг 2 → Круг 3/.test(cs[1]),
+      'the result names the cycles in titles: ' + ((cs[1] || '').match(/\d+ cycles?[^\\"]*/) || [''])[0]);
+    const at = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('svg.graph .node:not(.node-ghost)')].map((g) => {
+      const m = (g.getAttribute('transform') || '').match(/translate\(([-\d.e]+),([-\d.e]+)\)/); return [g.querySelector(':scope > title').textContent, m ? [+m[1], +m[2]] : null]; })));
+    const ring = (ids) => { const ps = ids.map((id) => at[CT[id]]).filter(Boolean); const cx = ps.reduce((a, p) => a + p[0], 0) / ps.length, cy = ps.reduce((a, p) => a + p[1], 0) / ps.length;
+      const ds = ps.map((p) => Math.hypot(p[0] - cx, p[1] - cy)); return { n: ps.length, cx, cy, min: Math.min(...ds), max: Math.max(...ds) }; };
+    const big = ring(['c1', 'c2', 'c3', 'c4', 'c5']), small = ring(['r1', 'r2', 'r3']);
+    check(big.n === 5 && small.n === 3 && big.max - big.min < 3 && small.max - small.min < 3 && big.min > 50 && small.min > 50,
+      `two rings: each ring's topics equidistant from its centre (${[big, small].map((r) => Math.round(r.min) + '–' + Math.round(r.max)).join(', ')})`);
+    check(Math.hypot(big.cx - small.cx, big.cy - small.cy) > big.max + small.max && big.cx < small.cx,
+      `the rings do not overlap, the bigger first (centres ${Math.round(big.cx)},${Math.round(big.cy)} and ${Math.round(small.cx)},${Math.round(small.cy)})`);
+    if (process.env.SHOTS) await page.screenshot({ path: require('path').join(process.env.SHOTS, 'two-rings.png') });
   } finally {
     await browser.close();
     await app.stop();

@@ -1,8 +1,10 @@
 // A big graph's map has three levels — universe → galaxy → star system
 // (ui/level, wiki/Big-Graphs.md § Galaxies, wiki/Code.md § the map). On a
 // graph of 4 groups × 200 topics, dense inside and few links across: zoomed
-// out far, a star system goes up to its galaxy (its main stars, an arrow to
-// each neighbouring galaxy), further out to the universe (4 galaxies, «you
+// out far, a star system goes up to its galaxy (its main stars, the most
+// linked named and none of the names overlapping, the others named on hover,
+// each neighbouring galaxy a disc at its rim, named, its links counted; a tap
+// on one opens that galaxy where it stood), further out to the universe (4 galaxies, «you
 // are here» on the star system's); another galaxy tapped opens it, a star
 // tapped opens its star system around the spot it stood on; the breadcrumb
 // names the level and leads back; Escape is back to the star system; zooming
@@ -51,7 +53,11 @@ const STATE = () => {
     crumb: [...document.querySelectorAll('.levels button, .levels .level-cur')].map((e) => e.textContent),
     current: (document.querySelector('.levels .level-cur') || {}).textContent,
     note: (document.querySelector('.level-note') || {}).textContent,
-    stars: items('.gx-star'), bridges: items('.gx-bridge'), discs: items('.gx-disc'),
+    stars: items('.gx-star'), neighbours: items('.gx-nb'), discs: items('.gx-disc:not(.gx-nb)'),
+    // a neighbour's name shown (its box), the counts on the bands
+    nbNamed: [...document.querySelectorAll('.gx-nb')].filter((g) => [...g.querySelectorAll('.gx-name')].some((t) => t.getBoundingClientRect().width > 0)).length,
+    counts: [...document.querySelectorAll('.gx-count')].map((t) => +t.textContent),
+    starNames: [...document.querySelectorAll('.gx-star .gx-name')].map((t) => { const b = t.getBoundingClientRect(); return { id: t.closest('.gx-star').dataset.id, l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width }; }).filter((b) => b.w > 0),
     nodes: document.querySelectorAll('svg.graph .node').length,
   };
 };
@@ -101,14 +107,47 @@ const STATE = () => {
     const inGroup = s.stars.filter((x) => group(x.label) === homeGroup).length;
     check(s.stars.length >= 10 && s.stars.length <= 50 && inGroup === s.stars.length,
       `it shows the galaxy's main stars, all of its group (${inGroup} of ${s.stars.length} are «${homeGroup}»)`);
-    check(s.bridges.length >= 1 && s.bridges.length <= 3 && s.bridges.every((b) => /^→ \S+ \d+ · \d+$/.test(b.label) && group(b.label.slice(2)) !== homeGroup),
-      'and an arrow toward each neighbouring galaxy, named and counted: ' + JSON.stringify(s.bridges.map((b) => b.label)));
+    const nbWant = await page.evaluate((g, hub) => Math.min(12, cljs.core.count(cljs.core.get(loretile.sync.galaxy(g, hub), 'bridges'))), G, home);
+    check(s.neighbours.length === nbWant && nbWant >= 1 && s.neighbours.every((b) => /^Галактика «\S+ \d+» · связей с ней: \d+$/.test(b.label) && group(b.label.slice(11)) !== homeGroup),
+      `each neighbouring galaxy is a disc at the rim (${s.neighbours.length} of ${nbWant}): ` + JSON.stringify(s.neighbours.map((b) => b.label)));
+    check(s.nbNamed === s.neighbours.length && s.counts.length === s.neighbours.length && s.counts.every((n) => n >= 1),
+      `each named on the map (${s.nbNamed}), its links counted on its band (${JSON.stringify(s.counts)})`);
+    {
+      const clash = []; const n = s.starNames;
+      for (let i = 0; i < n.length; i++) for (let j = i + 1; j < n.length; j++)
+        if (n[i].l < n[j].r && n[j].l < n[i].r && n[i].t < n[j].b && n[j].t < n[i].b) clash.push(n[i].id + ' / ' + n[j].id);
+      check(n.length >= 5 && n.length <= 13 && clash.length === 0, `the most linked stars named (${n.length}, at most 13 with nothing hovered), no two names overlap (${clash.length}${clash.length ? ': ' + clash[0] : ''})`);
+      const anon = s.stars.find((x) => !n.some((b) => b.id === x.id));
+      await page.mouse.move(anon.x, anon.y); await sleep(200);
+      const shown = await page.evaluate((id) => { const t = document.querySelector(`.gx-star[data-id="${id}"] .gx-name`); return t && t.getBoundingClientRect().width > 0 ? t.textContent : null; }, anon.id);
+      check(shown === anon.label.slice(0, 24) || (shown && anon.label.startsWith(shown.replace('…', ''))), `an unnamed star shows its name on hover («${shown}»)`);
+      await page.mouse.move(svg.x + 5, svg.y + svg.h - 5); await sleep(200);
+    }
     check(s.stars.some((x) => x.id === home && x.here), 'the star system\'s centre is marked among the stars');
     check(s.crumb.length === 3 && s.current === s.stars[0].label && s.crumb[2] === s.title,
       `the breadcrumb: the galaxy named by its top hub, current, then the star system (${JSON.stringify(s.crumb)})`);
     check(/Галактика «/.test(s.note || ''), 'the note says which galaxy: ' + s.note);
     check(s.nodes === 0, 'the star system\'s topics are not drawn meanwhile');
     await shot('galaxies-2-galaxy');
+
+    // (1b) a tap on a neighbour's disc opens that galaxy, formed where the disc stood
+    {
+      const nb = s.neighbours[0];
+      await page.mouse.click(nb.x, nb.y);
+      const s2 = await settled((id) => { const l = cljs.core.clj__GT_js(cljs.core.deref(loretile.ui.level)); return l && l[1].hub === id && document.querySelector(`.gx-star[data-id="${id}"]`); }, nb.id);
+      const top = s2.stars.find((x) => x.id === nb.id);
+      check(s2.level && s2.level[0] === 'galaxy' && s2.level[1].hub === nb.id && s2.stars.every((x) => group(x.label) === group(nb.label.slice(11))),
+        `a tap on a neighbour's disc opens that galaxy (${JSON.stringify(s2.level)})`);
+      // where it stood — kept off the view's edges (`frame-around`: within its middle 60%)
+      const want = { x: Math.min(Math.max(nb.x, svg.x + 0.2 * svg.w), svg.x + 0.8 * svg.w), y: Math.min(Math.max(nb.y, svg.y + 0.2 * svg.h), svg.y + 0.8 * svg.h) };
+      check(top && Math.hypot(top.x - want.x, top.y - want.y) < 3, `it forms where the disc stood (kept off the edges): its top hub ${top && Math.hypot(top.x - want.x, top.y - want.y).toFixed(1)} px from there`);
+      await shot('galaxies-2c-neighbour-opened');
+      // back to the star system's galaxy: Escape, then up again
+      await page.keyboard.press('Escape');
+      await settled(() => document.querySelectorAll('svg.graph .node').length > 3);
+      await wheelTill(mid, 300);
+      s = await settled(() => document.querySelectorAll('.gx-star').length > 0);
+    }
 
     // (2) further out: the universe
     const turns2 = await wheelTill(mid, 300);

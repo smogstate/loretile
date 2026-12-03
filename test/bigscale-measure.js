@@ -126,6 +126,10 @@ const du = (p) => { try { return fs.readdirSync(p).reduce((s, f) => s + fs.statS
     row('path, max-length 12', `${s.ms} ms, ${s.info.paths.length ? 'length ' + s.info.length : s.info.reason}, ${s.info.visited} visited`);
     s = await scene('api/graph/path', { from: 't' + (N - 1), to: 't' + Math.floor(N / 2), 'max-length': 2 });
     row('path not within max-length 2', `${s.ms} ms, ${s.info.reason}, ${s.info.visited} visited`);
+    for (const k of [1, 2]) {   // every topic and link read (an acyclic graph is the whole O(topics + links) walk too)
+      s = await scene('api/graph/cycles', {});
+      row(`cycles over the whole graph (${k === 1 ? 'first' : 'again'})`, `${s.ms} ms: ${s.info.count} components, ${s.info.topics} topics on cycles, ${s.ids} shown; server RSS ${rssMB(server.pid)} MB`);
+    }
     if (BROWSER) await browserRun(row);
     // guarded edits: a property on a node, then a new link (the cycle check)
     const edits = [];

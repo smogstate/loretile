@@ -88,7 +88,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   check(c9 && c9.node[0] === 'proposals', 'and stays a proposal — not accepted into the graph');
   const fieldInput = (scope, name) => page.evaluateHandle((sc, n) => {
     const row = [...document.querySelectorAll(sc + ' .field-name')].find((l) => l.firstChild.textContent === n);
-    return row && row.nextElementSibling;
+    return row && row.closest('.field-head').nextElementSibling;
   }, scope, name);
   await (await fieldInput('.cards .card', 'environment')).type('DEV14');
   await page.keyboard.press('Enter'); await sleep(400);
@@ -109,11 +109,11 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   await (await fieldInput('.node-props', 'stable')).click(); await sleep(800);
   check(/"stable" true/.test(await app.events(DEL)), 'a boolean field is a checkbox, written as true');
   const bn2 = await fieldInput('.node-props', 'build_number');
-  await bn2.evaluate((e) => { e.value = ''; e.focus(); }); await bn2.type('0'); await page.keyboard.press('Enter'); await sleep(800);
-  const err = await page.$eval('.error', (e) => e.textContent).catch(() => '');
+  await bn2.evaluate((e) => { e.value = ''; e.focus(); }); await bn2.type('0'); await sleep(400); await page.keyboard.press('Enter'); await sleep(800);
+  const why = await page.$eval('.node-props .field-why', (e) => e.textContent).catch(() => '');
   const evs = await app.events(DEL);
-  check(!/"build_number" 0/.test(evs) && /build_number/.test(err),
-    'a value below min is refused by the write check: ' + err.slice(0, 100));
+  check(!/"build_number" 0/.test(evs) && why === 'не меньше 1' && await bn2.evaluate((e) => e.getAttribute('aria-invalid')) === 'true',
+    'a value below min is said under the field as it is typed, nothing written: ' + why);
 
   // relation rules: a link a node lacks is named in its popup; an edge's fields are a form
   const gaps = await page.$eval('.link-gaps', (e) => e.textContent).catch(() => '');

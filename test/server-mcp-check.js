@@ -109,6 +109,15 @@ const client = (base, token = 'secret') => {
     const desc = (await call('describe-ontology', { graph: O })).text;
     check(/interfaces/.test(desc) && /- role \(implements Named\)/.test(desc) && /name: text, required — from Named/.test(desc),
       'describe-ontology lists interfaces and each type\'s calculated fields: ' + desc.split('\n').filter((l) => /role|name:/.test(l)).join(' / '));
+    // validate-json: JSON checked against the ontology before a write, the same answer as POST /api/validate
+    const vargs = { ontology: O, type: 'role', objects: [{ name: 'кассир' }, { nmae: 'x' }] };
+    const vt = await call('validate-json', vargs);
+    const vbody = await (await fetch(app.base + 'api/validate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(vargs) })).json();
+    const vans = JSON.parse(vt.text);
+    check(!vt.error && vans.ok === false && vans.items[0].ok && vans.items[1].problems.map((p) => p.rule).sort().join() === 'required,unknown-field'
+          && JSON.stringify(vans) === JSON.stringify(vbody),
+      'validate-json: every problem of each object, the answer POST /api/validate gives (' + vt.text.slice(0, 160) + ')');
+    check(!tools.find((t) => t.name === 'validate-json').inputSchema.required, 'validate-json takes the graph or an ontology, neither required alone');
     check(/:ontology "urn:test:shop"/.test(await app.events('urn:test:shop-data')) && /process/.test((await call('describe-ontology', { graph: 'urn:test:shop-data' })).text),
       'the bound graph carries the ontology\'s copy and speaks its types');
     // one token per agent: its writes carry its name

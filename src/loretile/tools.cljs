@@ -63,8 +63,20 @@
        (t idle))]))
 
 (def max-hops
-  ;; look-don't-touch: at most two rounds of reads before the model must answer
-  2)
+  ;; look-don't-touch: at most four rounds of reads before the model must answer
+  ;; (two were too few: «show the nodes in cycles» looked twice and stopped)
+  4)
+
+(defn- hop-note
+  "What the model is told as its rounds run out: the request whose calls are
+   the last to run, and the one after it, which must answer."
+  [hop]
+  (cond
+    ;; i18n-ignore
+    (= hop (dec max-hops)) "\n\nПОСЛЕДНИЙ КРУГ ПОИСКА: это последняя возможность посмотреть — вызовы, сделанные сейчас, последние; получив их результаты, отвечай сразу тем, что найдено."
+    ;; i18n-ignore
+    (>= hop max-hops) "\n\nКРУГИ ПОИСКА ИСЧЕРПАНЫ: инструменты больше не вызываются. Ответь сейчас тем, что уже найдено, — не проси новых вызовов."
+    :else ""))
 
 (def max-calls
   ;; per round — a model asking for twenty lookups is not reading, it is crawling
@@ -239,7 +251,7 @@
            opts (cond-> {:max-tokens max-tokens} native? (assoc :tools (mapv #(select-keys % [:name :doc :schema]) offer)))]
      ;; `fixed?`: this round's reply was already asked again once
      (p/loop [turns [{:role :user :text user}] hop 0 fixed? false]
-       (p/let [{:keys [text calls]} (llm/ask! system turns opts)]
+       (p/let [{:keys [text calls]} (llm/ask! (str system (hop-note hop)) turns opts)]
          (if (seq calls)
            (if (< hop max-hops)
              (p/let [results (run-round! ctx calls on-call)]

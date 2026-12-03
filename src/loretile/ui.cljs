@@ -312,6 +312,24 @@
 ;; a star opened from a galaxy: [id [x y]] — its system forms around that spot
 (defonce ^:private hood-anchor (atom nil))
 
+(defn- framed-clear
+  "A view showing every world point of `pts` with `pad` around, centred in what
+   an open panel or the chat leaves of the map (beside it when wide); never
+   zoomed in past 1:1."
+  [pts pad]
+  (let [xs (map first pts) ys (map second pts)
+        {:keys [w h]} @vb aspect (/ w (max 1 h))
+        ^js svg (js/document.querySelector ".map-wrap svg.graph")
+        ^js pane (js/document.querySelector ".gpopup, .split > .panel, .split > .chat")
+        sr (some-> svg .getBoundingClientRect) pr (some-> pane .getBoundingClientRect)
+        ;; the share of the map's width the pane hides on the right (wide screens only)
+        hidden (if (and sr pr (> (.-innerWidth js/window) 700) (pos? (.-width sr)))
+                 (-> (/ (- (.-right sr) (.-left pr)) (.-width sr)) (max 0) (min 0.6)) 0)
+        x0 (- (apply min xs) pad) x1 (+ (apply max xs) pad)
+        y0 (- (apply min ys) pad) y1 (+ (apply max ys) pad)
+        fw (max (/ (- x1 x0) (- 1 hidden)) (* (- y1 y0) aspect) (or @canvas-w 0))]
+    {:cx (+ (/ (+ x0 x1) 2) (* hidden fw 0.5)) :cy (/ (+ y0 y1) 2) :w fw :h (/ fw aspect)}))
+
 (defn- frame-around
   "A view with world point [ax ay] where it is on screen now (kept off the
    edges), wide enough to show every point of `pts` with `pad` around."
@@ -412,6 +430,9 @@
         ;; a scene's next step: the view moves only when its topics would leave
         ;; it — then it widens, the anchor topic staying where it stands on screen
         _ (when (and scene? (seq old) (seq at) (not (in-view? (vals at)))) (reset! vb (frame-around [ax ay] (vals at) 90)))
+        ;; a cycles scene IS its rings: framed whole, in the part of the map an open
+        ;; panel or the chat leaves clear (2026-12-03: two small rings pushed against the chat)
+        _ (when (and (= :cycles scene?) (seq at)) (reset! vb (framed-clear (vals at) 120)))
         in? (set ids)
         leaving (filter #(and (not (in? %)) (contains? (:concepts kg) %)) (keys old))
         mk (fn [id [x y] from kind] #js {:id id :x (:x from) :y (:y from) :x0 (:x from) :y0 (:y from) :fx x :fy y :kind kind})
@@ -1202,7 +1223,8 @@
 (defn- scene-hood
   "The scene on as `hood`'s shape plus its :kind — how the map lays it out,
    by the recipe's last step: :ego (an expand — the star system around that
-   topic; a scene of one topic), :path (the chains, left → right), :grid (a
+   topic; a scene of one topic), :path (the chains, left → right), :cycles
+   (each cycle a ring, in the order the server walked it), :grid (a
    select, a find, a galaxy — by relevance) or :keep (a hide, an add: what
    is shown stays where it is). Once per scene graph and recipe."
   [kg]
@@ -1214,7 +1236,9 @@
             ids (filterv known? (get i "ids"))
             st (peek rc)
             paths (seq (filter seq (get (peek (get i "steps")) "paths")))
+            cycles (seq (filter seq (map #(filterv known? %) (get (peek (get i "steps")) "cycles"))))
             kind (cond (empty? ids) :keep
+                       (= "cycles" (:step st)) (if cycles :cycles :keep)
                        (= "expand" (:step st)) :ego
                        (= "path" (:step st)) (if paths :path :keep)
                        (#{"select" "find" "galaxy"} (:step st)) :grid
@@ -1234,6 +1258,12 @@
                                                 (recur (into depth (map #(vector % d) (keys nxt))) (merge parent nxt) (vec (sort (keys nxt))) (inc d)))))]
                        {:depth depth :parent parent :groups (ego-groups kg centre)})
                 :path {:paths paths :tree (set (for [p paths [a b] (partition 2 1 p)] #{a b}))}
+                ;; each cycle a ring; the links inside one drawn, the rest faint
+                :cycles (let [ring (into {} (for [[k c] (map-indexed vector cycles) id c] [id k]))]
+                          {:cycles (vec cycles)
+                           :tree (set (for [{:keys [from to type]} (:edges kg)
+                                            :when (and (not= :grounded-in type) (some? (ring from)) (= (ring from) (ring to)))]
+                                        #{from to}))})
                 {})
             v (assoc v :kind kind :centre centre :ids ids)]
         (reset! hood-cache [kg rc v])
@@ -1369,10 +1399,11 @@
   "Where each of a scene's `ids` stands, the centre at `[ax ay]` (`hood-layout`'s
    shape): :ego — the star system around it; :path — each chain a row, left
    → right from the centre (its `from`), a topic on several chains once, at
-   their mean height; :grid — rows by relevance from the centre; :keep —
+   their mean height; :cycles — each cycle a ring, the rings in rows, biggest
+   first; :grid — rows by relevance from the centre; :keep —
    every topic shown stays where it is (`kept-at`). What the kind leaves
    unplaced goes in rows below."
-  [kg {:keys [kind paths] :as hd} [ax ay] ids kept-at]
+  [kg {:keys [kind paths cycles] :as hd} [ax ay] ids kept-at]
   (if (= :ego kind)
     (hood-layout kg hd [ax ay] ids)
     (let [grid (fn [ids x0 y0] (let [cols (max 1 (js/Math.ceil (js/Math.sqrt (* 1.5 (count ids)))))]
@@ -1385,6 +1416,23 @@
                                   [id [(+ ax (* 230 (apply min (map first os))))
                                        (+ ay (* 160 (- (/ (reduce + (map second os)) (count os)) (/ (dec n) 2))))]])))
                :grid (grid ids ax ay)
+               ;; rings side by side in rows, biggest first (the server's order): each
+               ;; its topics round a circle sized to their count, from the top, clockwise;
+               ;; the scene's first topic (the first ring's top) stays where it stands
+               :cycles (let [gap 150
+                             rad (fn [n] (if (= 1 n) 0 (max 110 (/ (* n slot) (* 2 js/Math.PI)))))
+                             r0 (rad (count (first cycles)))
+                             x0 (- ax r0) width (max 1800 (* 2 r0))]
+                         (loop [cs cycles left x0 top ay row-h 0 at {}]
+                           (if-let [c (first cs)]
+                             (let [n (count c) r (rad n) d (* 2 r)
+                                   [left top row-h] (if (and (> left x0) (> (+ left d) (+ x0 width))) [x0 (+ top row-h gap) 0] [left top row-h])
+                                   cx (+ left r) cy (+ top r)]
+                               (recur (rest cs) (+ left d gap) top (max row-h d)
+                                      (into at (map-indexed (fn [i id] (let [a (+ (- (/ js/Math.PI 2)) (/ (* 2 js/Math.PI i) n))]
+                                                                         [id [(+ cx (* r (js/Math.cos a))) (+ cy (* r (js/Math.sin a)))]]))
+                                                            c))))
+                             at)))
                (into {} (keep (fn [id] (when-let [{:keys [x y]} (kept-at id)] [id [x y]]))) ids))
           rest (remove at ids)
           at (if (seq rest)
@@ -1428,7 +1476,8 @@
   [lv anchor at]
   (when-not @level (reset! system-vb @vb))
   (let [{:keys [cx cy w h]} @vb]
-    (reset! level-at {:anchor anchor :at (or at [cx cy]) :fit [w h]})
+    ;; :px — the map's width on screen, so a picture's names stay readable on a phone
+    (reset! level-at {:anchor anchor :at (or at [cx cy]) :fit [w h] :px (some-> (js/document.querySelector "svg.graph") .-clientWidth)})
     (reset! push 0)
     (reset! level lv)))
 
@@ -1624,26 +1673,29 @@
 (defonce ^:private galaxy-memo (atom nil))
 
 (defn- galaxy-layout
-  "A galaxy's main stars (`d`'s hubs) in its picture's own units, the top
-   hub in the middle, the links among them pulling: {:at :r :extent}. Once
-   per answer."
-  [d]
-  (let [[k v] @galaxy-memo]
-    (if (identical? k d)
+  "A galaxy's main stars (`d`'s hubs) in its picture's own units, star
+   `mid` in the middle — the one it formed around (the star system's
+   centre, so the galaxy opens all round where it was) when it is one of
+   them, else the top hub — the links among them pulling: {:at :r :extent}.
+   Once per answer and middle."
+  [d mid]
+  (let [[k m v] @galaxy-memo]
+    (if (and (identical? k d) (= m mid))
       v
-      (let [hubs (get d "hubs") top (ffirst hubs)
+      (let [hubs (get d "hubs") top (if (some #(= mid (first %)) hubs) mid (ffirst hubs))
             r (into {} (map (fn [[id _ deg]] [id (min 60 (+ 8 (* 4 (js/Math.sqrt deg))))])) hubs)
             nodes (clj->js (map (fn [[id]] (cond-> {:id id} (= id top) (assoc :fx 0 :fy 0))) hubs))
             links (clj->js (for [[a b] (get d "links") :when (and (r a) (r b))] {:source a :target b}))
             at (run-layout! (-> (d3f/forceSimulation nodes 2)
-                                (.force "link" (-> (d3f/forceLink links) (.id #(.-id ^js %)) (.distance 140)))
-                                (.force "charge" (-> (d3f/forceManyBody) (.strength -260)))
-                                (.force "collide" (-> (d3f/forceCollide (fn [^js n] (+ 40 (r (.-id n))))) (.iterations 3)))
+                                ;; spread so the knot opens: room between stars for a name (2026-12-03)
+                                (.force "link" (-> (d3f/forceLink links) (.id #(.-id ^js %)) (.distance 170)))
+                                (.force "charge" (-> (d3f/forceManyBody) (.strength -320)))
+                                (.force "collide" (-> (d3f/forceCollide (fn [^js n] (+ 55 (r (.-id n))))) (.iterations 3)))
                                 (.force "x" (-> (d3f/forceX 0) (.strength 0.06)))
                                 (.force "y" (-> (d3f/forceY 0) (.strength 0.06))))
                             nodes)
             v {:at at :r r :extent (apply max 200 (for [[id [x y]] at] (+ (js/Math.hypot x y) (r id))))}]
-        (reset! galaxy-memo [d v])
+        (reset! galaxy-memo [d mid v])
         v))))
 
 (defn- placed
@@ -1655,93 +1707,170 @@
         s (/ (* 0.45 (min fw fh)) extent)]
     [(- lx (* s ax)) (- ly (* s ay)) s]))
 
+(defonce ^:private framed (atom nil))   ; the `level-at` whose galaxy or universe the view was fitted to
+
+(defn- place-labels
+  "Where each of `items` ([id x y r name in? must?], in the order they claim room)
+   has its name: {id [:in] | [:out x y anchor]} — inside its disc when `in?`
+   and it fits there, else beside it (below, above, right, left: the first
+   then the four corners: the first spot clear of every disc of `discs`
+   ([[x y r]]) and of the boxes taken,
+   `boxes` first); past `most` names, or where no spot is clear, none (it
+   shows on hover and focus) — unless `must?`: then clear of the names only. Font size `fs`, the picture's units."
+  [items discs boxes fs most]
+  (let [hits-disc? (fn [[x0 y0 x1 y1]]
+                     (some (fn [[x y rr]] (let [dx (- x (max x0 (min x x1))) dy (- y (max y0 (min y y1)))]
+                                            (< (+ (* dx dx) (* dy dy)) (* rr rr))))
+                           discs))
+        meets? (fn [[a0 b0 a1 b1] [c0 d0 c1 d1]] (and (< a0 c1) (< c0 a1) (< b0 d1) (< d0 b1)))
+        h (* 1.4 fs)]   ; a line's box as the browser measures it
+    (loop [[[id x y rr nm in? must?] & more :as all] items boxes (vec boxes) out {}]
+      (if (or (empty? all) (>= (count out) most))
+        out
+        (let [w (text-w nm fs)]
+          (if (and in? (<= w (* 1.7 rr)) (>= rr (* 1.4 fs)))
+            (recur more boxes (assoc out id [:in]))
+            (let [d (+ (* 0.7 rr) (* 0.2 fs))
+                  spots [[x (+ y rr (* 0.8 fs)) "middle"] [x (- y rr (* 0.8 fs)) "middle"]
+                         [(+ x rr (* 0.4 fs)) y "start"] [(- x rr (* 0.4 fs)) y "end"]
+                         [(+ x d) (+ y d (* 0.5 fs)) "start"] [(- x d) (+ y d (* 0.5 fs)) "end"]
+                         [(+ x d) (- y d (* 0.5 fs)) "start"] [(- x d) (- y d (* 0.5 fs)) "end"]]
+                  box (fn [[sx sy anchor]] (let [x0 (case anchor "start" sx "end" (- sx w) (- sx (/ w 2)))]
+                                             [x0 (- sy (/ h 2)) (+ x0 w) (+ sy (/ h 2))]))
+                  ok (first (filter (fn [sp] (let [b (box sp)] (and (not (hits-disc? b)) (not-any? #(meets? b %) boxes)))) spots))]
+              (if-let [ok (or ok
+                              ;; a name that must show (`must?`): clear of the names at least
+                              (when must? (or (first (filter #(not-any? (partial meets? (box %)) boxes) spots)) (first spots))))]
+                (recur more (conj boxes (box ok)) (assoc out id (into [:out] ok)))
+                (recur more boxes out)))))))))
+
+(def ^:private star-names 12)   ; a galaxy's most linked stars, always named; the rest on hover and focus
+
 (defn- galaxy-picture
-  "One galaxy (`d`, `sync/galaxy`): its main stars sized by their links, the
-   links among them faint, and at its edge an arrow toward each neighbouring
-   galaxy — where the universe (`uni`) has it — «→ Billing · 14». The star
-   system's centre, when here, is marked. A scene's `galaxy {hub border}`
-   (wiki/Views.md) draws this picture plus `d`'s members and border (asked
-   with a limit: `sync/galaxy`)."
+  "One galaxy (`d`, `sync/galaxy`): its main stars sized by their links
+   inside a faint rim, the `star-names` most linked named (and the star
+   system's centre, marked), the rest on hover and focus — names clear of
+   each other and of the stars (`place-labels`); the links among them faint,
+   the strongest few drawn stronger; round the rim each of its 12 most linked
+   neighbouring galaxies as a small disc — where the universe (`uni`) has it,
+   kept apart by `pack-angles`, sized by its topics (`disc-r`), named by its
+   top hub — on a band from the rim as thick as √links, the count on it. A
+   tap on a disc opens that galaxy where it stood; a star or a disc may be
+   dragged. Entering it, the view fits it, the anchor staying where it
+   stands on screen. A scene's `galaxy {hub border}` (wiki/Views.md) draws
+   this picture plus `d`'s members and border (asked with a limit:
+   `sync/galaxy`)."
   [d uni centre]
-  (let [{laid :at :keys [r extent]} (galaxy-layout d)
-        ;; the stars dragged this visit where they were dropped (`level-moved`)
-        at (merge laid @level-moved)
+  (let [{laid :at :keys [r extent]} (galaxy-layout d (:anchor @level-at))
         gal (get d "id")
         u (when uni (universe-layout uni))
+        sizes (into {} (map (juxt #(get % "id") #(get % "size"))) (get uni "galaxies"))
         names (merge (into {} (map (juxt #(get % "galaxy") #(get % "name"))) (get d "border"))
                      (into {} (map (juxt #(get % "id") #(get % "name"))) (get uni "galaxies")))
-        ;; ponytail: the 12 most linked neighbours get an arrow; «+N» if a real graph needs more
+        ;; ponytail: the 12 most linked neighbours get a disc; «+N» if a real graph needs more
         nb (take 12 (sort-by (comp - val) (get d "bridges")))
+        top-nb (apply max 1 (map val nb))
         [ux uy] (get-in u [:at gal] [0 0])
         wish (sort-by first (map-indexed (fn [i [g n]] [(if-let [[x y] (get-in u [:at g])]
                                                           (js/Math.atan2 (- y uy) (- x ux))
                                                           (* 2 js/Math.PI (/ i (max 1 (count nb)))))
                                                         g n])
                                          nb))
-        angles (when (seq wish) (pack-angles (mapv first wish) 0.3))
-        e (+ extent 30)
+        e (+ extent 30)                       ; the rim
         fs (/ e 20)
-        [ox oy s] (placed (+ e 60 (* 7 fs)) (get laid (:anchor @level-at) [0 0]))
-        world (fn [[x y]] [(+ ox (* s x)) (+ oy (* s y))])]
-    (reset! drawn-at {:galaxy gal gal [ox oy]})
+        ;; a neighbour's disc: the universe's (`disc-r`), scaled to this picture's names,
+        ;; never under ~14 px on screen (a phone: still a target) — the picture spans
+        ;; about 1.45 e of the 45% of the view it opened in
+        least (let [{[fw fh] :fit px :px} @level-at]
+                (/ (* 14 1.45 e) (* 0.45 (min fw fh) (/ (or px fw) (max 1 fw)))))
+        nr (into {} (map (fn [[g]] [g (max least (* fs (/ (disc-r (get sizes g 0)) 50)))])) nb)
+        big (apply max 0 (vals nr))
+        ring (+ e (* 3 fs) big)               ; where the neighbours' discs stand
+        angles (when (seq wish) (pack-angles (mapv first wish) (max 0.3 (/ (* 2 (+ big (* 2 fs))) ring))))
+        laid (into laid (map-indexed (fn [i [_ g]] (let [a (nth angles i)] [g [(* ring (js/Math.cos a)) (* ring (js/Math.sin a))]]))) wish)
+        r (merge r nr)
+        ;; placed by the layout's spots: a drag does not move the picture
+        [ox oy s] (placed (+ ring big (* 4 fs)) (get laid (:anchor @level-at) [0 0]))
+        ;; the stars and discs dragged this visit where they were dropped (`level-moved`)
+        at (merge laid @level-moved)
+        world (fn [[x y]] [(+ ox (* s x)) (+ oy (* s y))])
+        ;; the names' size: `fs`, but never under 12 px as the view now stands —
+        ;; zoomed out, fewer names find room
+        lfs-at (fn [w] (let [{[fw] :fit px :px} @level-at] (max fs (/ (* 12 w) (* s (or px fw))))))
+        ;; entering it, the view fits the picture, the anchor where it is on screen
+        ;; (before the names are sized by the view)
+        _ (when (and (seq at) (not (identical? @framed @level-at)))
+            (reset! framed @level-at)
+            ;; twice: a neighbour's name below or above its disc, as wide as the first fit sets it
+            (let [box (fn [[x y] w h] [(world [(- x w) (- y h)]) (world [(+ x w) (+ y h)])])
+                  pts (into (vec (concat (box [0 0] e e) (mapcat (fn [[id p]] (box p (+ (r id) (* 2 fs)) (+ (r id) (* 2 fs)))) at))))
+                  fit #(reset! vb (frame-around (:at @level-at) % (* s fs)))
+                  lf (do (fit pts) (lfs-at (:w @vb)))]
+              (fit (into pts (mapcat (fn [[_ g]] (box (at g) (max (nr g) (/ (text-w (short-title (or (get names g) "") 24) lf) 2)) (+ (nr g) (* 1.6 lf)))) wish)))))
+        lfs (lfs-at (:w @vb))
+        hubs (get d "hubs")
+        named (set (cons centre (map first (take star-names (sort-by #(- (nth % 2)) hubs)))))
+        ;; a band from the rim toward its disc, the count half-way
+        bands (for [[_ g n] wish :let [[x y] (at g) dd (max 1 (js/Math.hypot x y)) ux (/ x dd) uy (/ y dd)
+                                       a (min e (- dd (nr g))) b (- dd (nr g)) m (/ (+ a b) 2)]]
+                {:g g :n n :x1 (* ux a) :y1 (* uy a) :x2 (* ux b) :y2 (* uy b) :mx (* ux m) :my (* uy m)})
+        cfs (* 0.9 lfs)
+        count-boxes (for [{:keys [n mx my]} bands :let [w (text-w (str n) cfs) h (* 1.4 cfs)]]
+                      [(- mx (/ w 2)) (- my (/ h 2)) (+ mx (/ w 2)) (+ my (/ h 2))])
+        labels (place-labels (concat (for [[id title] hubs :when (= id centre) :let [[x y] (at id)]] [id x y (r id) (short-title title 24) false true])
+                                     (for [[_ g] wish :let [[x y] (at g)]] [g x y (nr g) (short-title (or (get names g) (t :ui/level-galaxy)) 24) true])
+                                     (for [[id title] hubs :when (and (named id) (not= id centre)) :let [[x y] (at id)]] [id x y (r id) (short-title title 24) false]))
+                             (map (fn [[id p]] (conj p (r id))) at)
+                             count-boxes lfs 40)
+        ;; the strongest links among the stars drawn stronger: by count, then by how linked their ends are
+        deg (into {} (map (juxt first #(nth % 2))) hubs)
+        strong (set (map (fn [[a b]] #{a b}) (take 8 (sort-by (fn [[a b n]] [(- n) (- (+ (deg a 0) (deg b 0)))]) (get d "links")))))]
+    (reset! drawn-at (into {:galaxy gal gal [ox oy]} (map (fn [[_ g]] [g (world (at g))])) wish))
     (reset! level-shown {:at at :r r :e r :gap 30 :s s})
-    [:g.level.gx-galaxy {:transform (str "translate(" ox "," oy ") scale(" s ")") :style {:font-size fs}}
+    [:g.level.gx-galaxy {:transform (str "translate(" ox "," oy ") scale(" s ")") :style {:font-size lfs}}
+     [:circle.gx-rim {:r e}]
      (for [[a b n] (get d "links") :let [[x1 y1] (at a) [x2 y2] (at b)] :when (and x1 x2)]
-       ^{:key (str a " " b)} [:line.gx-link {:x1 x1 :y1 y1 :x2 x2 :y2 y2 :stroke-width (+ 1 (js/Math.log n))}])
-     (for [[i [_ g n]] (map-indexed vector wish)
-           :let [a (nth angles i) c (js/Math.cos a) sn (js/Math.sin a)
-                 tip [(* c (+ e 50)) (* sn (+ e 50))]
-                 label (str "→ " (or (get names g) (t :ui/level-galaxy)) " · " n)]]
+       ^{:key (str a " " b)} [:line.gx-link {:class (when (strong #{a b}) "strong") :x1 x1 :y1 y1 :x2 x2 :y2 y2
+                                             :stroke-width (if (strong #{a b}) (+ 1.5 (js/Math.log n)) 1)}])
+     (for [{:keys [g n x1 y1 x2 y2 mx my]} bands]
+       ^{:key (str "b" g)}
+       [:g.gx-band
+        [:line.gx-bridge-line {:x1 x1 :y1 y1 :x2 x2 :y2 y2 :stroke-width (+ 1 (* 5 (js/Math.sqrt (/ n top-nb))))}]
+        [:text.gx-count {:x mx :y my :style {:font-size cfs}} n]])
+     (for [[_ g n] wish :let [[x y] (at g) rr (nr g) nm (or (get names g) (t :ui/level-galaxy))
+                              [where lx ly anchor] (get labels g)]]
        ^{:key g}
-       [:g.gx-bridge (hit "g" g (world tip) label)
-        [:line {:x1 (* c e) :y1 (* sn e) :x2 (first tip) :y2 (second tip)}]
-        [:text {:x (* c (+ e 60)) :y (* sn (+ e 60))
-                :text-anchor (cond (> c 0.3) "start" (< c -0.3) "end" :else "middle")} label]])
-     (for [[id title deg] (get d "hubs") :let [[x y] (at id) rr (r id)]]
+       [:g.gx-disc.gx-nb (merge (hit "g" g (world [x y]) (t :ui/galaxy-neighbour {"{name}" nm "{n}" n}))
+                                {:transform (str "translate(" x "," y ")")})
+        [:circle {:r rr}]
+        (case where
+          :in [:text.gx-name (short-title nm 24)]
+          :out [:text.gx-name {:x (- lx x) :y (- ly y) :style {:text-anchor anchor}} (short-title nm 24)]
+          [:text.gx-name.gx-hover {:y (+ rr (* 0.8 lfs))} (short-title nm 24)])
+        [:title (if-let [size (sizes g)] (str nm " · " (t :ui/galaxy-size {"{n}" size})) nm)]])
+     (for [[id title deg] hubs :let [[x y] (at id) rr (r id) [where lx ly anchor] (get labels id)]]
        ^{:key id}
        [:g.gx-star (merge (hit "s" id (world [x y]) title)
                           {:class (when (= id centre) "here") :transform (str "translate(" x "," y ")")})
         [:circle {:r rr}]
-        [:text {:y (+ rr (* 0.8 fs))} (short-title title 24)]
+        (if (= where :out)
+          [:text.gx-name {:x (- lx x) :y (- ly y) :style {:text-anchor anchor}} (short-title title 24)]
+          [:text.gx-name.gx-hover {:y (+ rr (* 0.8 lfs))} (short-title title 24)])
         [:title (str title " · " deg)]])]))
 
 (defn- universe-labels
-  "Where each galaxy's name goes: {id [:in] | [:out x y anchor]} — inside its
-   disc when it fits there, else beside it (below, above, right, left: the
-   first spot clear of every disc and of the names already placed); the
-   one the star system is in first, then by size — so the `named` ones of
-   `universe-layout` find the room kept for them; past 40 names, or where
-   no spot is clear, none (it shows on hover and focus)."
+  "Where each galaxy's name goes (`place-labels`): the one the star system is
+   in first, then by size — so the `named` ones of `universe-layout` find the
+   room kept for them; «you are here» above its disc kept clear too."
   [gs at r fs here]
-  (let [discs (mapv (fn [g] (let [id (get g "id") [x y] (at id)] [x y (r id)])) gs)
-        hits-disc? (fn [[x0 y0 x1 y1]]
-                     (some (fn [[x y rr]] (let [dx (- x (max x0 (min x x1))) dy (- y (max y0 (min y y1)))]
-                                            (< (+ (* dx dx) (* dy dy)) (* rr rr))))
-                           discs))
-        meets? (fn [[a0 b0 a1 b1] [c0 d0 c1 d1]] (and (< a0 c1) (< c0 a1) (< b0 d1) (< d0 b1)))
-        h (* 1.4 fs)   ; a line's box as the browser measures it
-        ;; «you are here» above its disc: kept clear too
+  (let [h (* 1.4 fs)
         here-box (when-let [[x y] (at here)]
                    (let [w (text-w (t :ui/level-here) fs) yy (- y (r here) (* 0.7 fs))]
                      [(- x (/ w 2)) (- yy (/ h 2)) (+ x (/ w 2)) (+ yy (/ h 2))]))
         order (sort-by (fn [g] [(if (= here (get g "id")) 0 1) (- (get g "size"))]) gs)]
-    (loop [[g & more] order boxes (if here-box [here-box] []) out {}]
-      (if (or (nil? g) (>= (count out) 40))
-        out
-        (let [id (get g "id") [x y] (at id) rr (r id) nm (short-title (get g "name") 26)
-              w (text-w nm fs)]
-          (if (and (<= w (* 1.7 rr)) (>= rr (* 1.4 fs)))
-            (recur more boxes (assoc out id [:in]))
-            (let [spots [[x (+ y rr (* 0.8 fs)) "middle"] [x (- y rr (* 0.8 fs)) "middle"]
-                         [(+ x rr (* 0.4 fs)) y "start"] [(- x rr (* 0.4 fs)) y "end"]]
-                  box (fn [[sx sy anchor]] (let [x0 (case anchor "start" sx "end" (- sx w) (- sx (/ w 2)))]
-                                             [x0 (- sy (/ h 2)) (+ x0 w) (+ sy (/ h 2))]))
-                  ok (first (filter (fn [sp] (let [b (box sp)] (and (not (hits-disc? b)) (not-any? #(meets? b %) boxes)))) spots))]
-              (if ok
-                (recur more (conj boxes (box ok)) (assoc out id (into [:out] ok)))
-                (recur more boxes out)))))))))
-
-(defonce ^:private framed (atom nil))   ; the `level-at` whose universe the view was widened for
+    (place-labels (map (fn [g] (let [id (get g "id") [x y] (at id)] [id x y (r id) (short-title (get g "name") 26) true])) order)
+                  (mapv (fn [g] (let [id (get g "id") [x y] (at id)] [x y (r id)])) gs)
+                  (if here-box [here-box] []) fs 40)))
 
 (defn- universe-picture
   "Every galaxy (`uni`, `sync/galaxies`) as a disc sized by its topics, none
@@ -1801,7 +1930,7 @@
   (let [[lv {:keys [hub]}] @level
         gid @store/current
         centre (:centre (hood kg))
-        ;; the universe at the galaxy level too: where its arrows point, its neighbours' names
+        ;; the universe at the galaxy level too: where its neighbours' discs stand, their names and sizes
         uni (answered (sync/galaxies gid centre))]
     (case lv
       :universe (when uni [universe-picture uni])
@@ -1885,6 +2014,7 @@
                        "path" [(named (:from st)) (t :ui/view-path {"{to}" (title-of (:to st))})]
                        "select" [(t :ui/view-select {"{type}" (profile/kind-label (fold/profile kg) (keyword (:type st)))})]
                        "find" [(t :ui/view-find {"{q}" (:query st)})]
+                       "cycles" [(if-let [rel (:relation st)] (t :ui/view-cycles-by {"{rel}" (edge-label kg (keyword rel))}) (t :ui/view-cycles))]
                        "galaxy" [(t :ui/view-galaxy {"{name}" (title-of (:hub st))})]
                        "hide" [(t :ui/view-hidden {"{n}" (count (:ids st))})]
                        "all" [(t :ui/view-all)]
@@ -3230,9 +3360,10 @@
    Enter). `ev-of` builds the write from a property map — string names (free
    properties, any name: they live apart from the node's own fields) — an
    emptied value removes (nil), a renamed key moves its value. A value that
-   is an object or a list is a tree (fields/json-tree; «{ }» for its JSON);
-   its removals are guarded and built from `now` (fn [] the properties as
-   stored) when the ring closes. `scope` is the popup's node. Inputs are
+   is an object or a list is a tree (fields/json-tree; «{ }» for its JSON),
+   and so is a text holding JSON (fields/json-in-text), its edits written
+   back as text; its removals are guarded and built from `now` (fn [] the
+   properties as stored) when the ring closes. `scope` is the popup's node. Inputs are
    semi-controlled — the map redraws every tick and a controlled input drops
    keys there."
   [_ _ _]
@@ -3252,13 +3383,13 @@
             x-btn (fn [k] [:button.icon-btn.prop-x {:title (t :ui/delete) :aria-label (t :ui/delete) :on-click #(put! {k nil})}
                            [icons/icon :close]])]
         [:div.kv-grid
-         (for [[k v] props]
-           (if (coll? v)
+         (for [[k v] props :let [jt (fields/json-in-text v)]]
+           (if (or (coll? v) jt)
              ;; kept mounted across its own edits: the tree's folds and focus stay
              ^{:key (str rkey k)}
              [:div.kv-row.prop-row.prop-tree-row
               (key-in k v)
-              [fields/json-tree {:v v :scope scope :where [rkey k] :put! #(put! {k %}) :end (x-btn k)
+              [fields/json-tree {:v (or jt v) :text (when jt v) :scope scope :where [rkey k] :put! #(put! {k %}) :end (x-btn k)
                                  :x (fn [path rm] [guarded-x [:json rkey k path] #(ev-of {k (rm (get (now) k))})])}]]
              ^{:key (str rkey k v)}
              [:div.kv-row.prop-row
@@ -3306,7 +3437,12 @@
        (if (typing/checked? p (:kind c))
          (let [fs (:fields (typing/describe p (:kind c))) put-prop! (fn [n v] (put! {:properties {n v}}))]
            [:<>
-            [fields/form fs (:properties c) put-prop! (typing/node-problem p c false)]
+            [fields/form fs (:properties c) put-prop! (typing/node-problem p c false)
+             {:scope id
+              ;; a map or list field's key or item: guarded, built from the value as it stands
+              :x (fn [n path rm] [guarded-x [:json-field id n path]
+                                  (fn [] {:ev/type :change
+                                          :ops [[:node-set id {:properties {n (rm (get-in (store/kg) [:concepts id :properties n]))}}]]})])}]
             [fields/stray fs (:properties c) put-prop!]])
          ;; an ontology graph's type or interface: its declarations as rows,
          ;; out of the free grid (a `fields` that is no object stays there,
@@ -3381,7 +3517,8 @@
                                              :ops [[:edge-set from type to {:properties {"fields" (dissoc (get-in e [:properties "fields"]) n)}}]]})])}]])])]
        ;; a relation that declares fields (typed ontologies): its form
        (typing/relation-checked? p type)
-       [fields/form (:fields (typing/describe-relation p type)) props (fn [n v] (put! {n v})) (typing/edge-problem p e)]
+       [fields/form (:fields (typing/describe-relation p type)) props (fn [n v] (put! {n v})) (typing/edge-problem p e)
+        {:scope from :x (fn [n path rm] [guarded-x [:json-edge-field from type to n path] #(ev-of {n (rm (get ((:now kv)) n))})])}]
        :else [kv-editor (str from type to) (sort-by key props) kv]))])
 
 (defn- relation-props
@@ -4064,6 +4201,8 @@
        ;; in its own words; or the server was out of reach and the edits went back
        :server-refused (t :ui/error-server-refused {"{why}" (error-text detail)})
        :server-unreachable (t :ui/error-server-unreachable {"{n}" detail})
+       ;; a view step the server could not replay: taken back (scene/ask!)
+       :view-failed (t :ui/view-failed {"{why}" detail})
        :store-refused (t :ui/error-store-refused {"{why}" (error-text detail)})
        :requires-cycle (t :ui/error-cycle {"{detail}" (pr-str detail)})
        :was-discarded (t :ui/error-discarded)

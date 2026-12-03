@@ -173,6 +173,13 @@
       (let [g (loaded st gid)]
         (f (projected gid g) g)))))
 
+(defn with-reader
+  "(f reader) over graph `gid` as it stands — the fold's reader over its
+   projection's rows, under its lock: one read — or nil when the server
+   holds no such graph (POST /api/validate)."
+  [gid f]
+  (read-graph gid (fn [db g] (when (pos? (event-count g)) (f (proj/reader db gid))))))
+
 (defn structure "[head json]" [gid] (read-graph gid (fn [db g] [(event-count g) (proj/structure db gid)])))
 (defn node [gid id] (read-graph gid (fn [db _] (proj/node db gid id))))
 (def window-limit

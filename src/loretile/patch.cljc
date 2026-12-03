@@ -1,0 +1,419 @@
+(ns loretile.patch
+  "JSON nodes and edges → ONE `change` (Denis 2026-11-30: «client wants nodes
+   and edges appended without knowing the fold or events»): the translation
+   a PATCH goes through — POST /api/patch and MCP's `change`
+   (loretile.server.patch writes it) — and VALIDATION (Denis 2026-12-03: «I
+   want to validate json against ontology»): the same translation judged by
+   the same write check (`fold/every-problem`, the guard listing every
+   problem), nothing written — POST /api/validate and MCP's validate-json,
+   on the server and in the stdio server alike.
+
+   A node's own fields sit beside its id (`node-fields`); its free
+   properties in `properties` — a field of its own there is refused, and so
+   is any other field beside the id. A node or an edge end may be named by
+   its type's identity ({type, key}) instead of an id (`key-id`)."
+  (:require [clojure.string :as str]
+            [loretile.fold :as fold]
+            [loretile.profile :as profile]
+            [loretile.typing :as typing]))
+
+(def modes #{"merge" "replace" "snapshot"})
+
+(def node-fields
+  "A node's own fields in a patch, beside its id → the node's key. Values of
+   `type` and `status` are names (keywords in an op)."
+  {:type :kind :title :title :definition :definition :status :status :tags :tags
+   :evidence :evidence :source-id :source-id :color :color :icon :icon :learnable :learnable?})
+
+(def edge-fields
+  "An edge's own fields beside from / relation / to → the edge's key: its
+   status and the relation words an ontology edge carries."
+  {:status :status :label :label :inverse :inverse :description :description
+   :ordering :ordering? :acyclic :acyclic? :symmetric :symmetric?})
+
+(def ^:private name-fields #{:kind :status})
+
+(def ^:private keep-on-replace
+  "What `replace` leaves on a node or edge whatever the patch says: the
+   fold's own keys, the class, the identity."
+  #{:id :is :version :changed-by :changed-at :added-by :stale? :provenance :from :to :type
+    :concept-id :primary-concept-id :updated})
+
+(defn id? [x] (and (string? x) (not (str/blank? x))))
+(defn- names? [x] (or (nil? x) (and (sequential? x) (every? id? x))))
+
+(def ^:private settings
+  "A graph's settings a patch may give (`set`, `create`) → its graph property."
+  {:title :title :search :search-fields :embed :embed-fields})
+
+(defn- settings-problem [m what]
+  (cond
+    (nil? m) nil
+    (not (map? m)) (str what " is an object")
+    (seq (remove (set (concat (keys settings) [:ontology])) (keys m)))
+    (str "unknown " what " field " (name (first (remove (set (concat (keys settings) [:ontology])) (keys m)))))
+    (and (= what "set") (contains? m :ontology) (not= "latest" (:ontology m)))
+    "set.ontology is \"latest\": the graph takes its ontology graph's current copy"
+    (not (and (names? (:search m)) (names? (:embed m)))) (str what ".search and " what ".embed are lists of property names")
+    (and (contains? m :title) (not (id? (:title m)))) (str what ".title is a text")))
+
+(defn- settings-op
+  "`set` (or `create`'s settings) as a graph-set op, or nil."
+  [m]
+  (let [a (into {} (for [[k p] settings :when (contains? m k)] [p (get m k)]))]
+    (when (seq a) [:graph-set a])))
+(defn- keyed? [x] (and (map? x) (id? (:type x)) (some? (:key x)) (= #{:type :key} (set (keys x)))))
+(defn- end? [x] (or (id? x) (keyed? x)))
+(defn- edge? [e] (and (map? e) (end? (:from e)) (id? (:relation e)) (end? (:to e))))
+
+(defn- stray-fields
+  "The fields item `m` (a node or an edge) carries that it may not: `own` its
+   own fields, `ident` its identity. Its free properties may have any name:
+   they live apart from its own fields (:properties)."
+  [m own ident]
+  (remove (into ident (cons :properties (keys own))) (keys m)))
+
+(defn- field-problem
+  "Why item `m` carries a field it may not (`stray-fields`), or nil."
+  [m own ident what]
+  (let [props (:properties m)
+        stray (stray-fields m own ident)]
+    (cond
+      (seq stray) (str "unknown field " (name (first stray)) " on " what ": free properties go in \"properties\"")
+      (and (some? props) (not (map? props))) (str "\"properties\" of " what " is an object"))))
+
+(defn- shape-problem
+  "Why `nodes` and `edges` are not a patch's, or nil: lists, every node with
+   an id (or its type and identity), every edge with its ends and relation."
+  [{:keys [nodes edges mode]}]
+  (cond
+    (and mode (not (modes mode))) "\"mode\" is merge, replace or snapshot"
+    (not (and (or (nil? nodes) (sequential? nodes)) (or (nil? edges) (sequential? edges)))) "\"nodes\" and \"edges\" are lists"
+    (not (every? #(and (map? %) (or (id? (:id %)) (and (nil? (:id %)) (id? (:type %)) (map? (:properties %))))) nodes))
+    "every node needs an \"id\" — or its \"type\" and, in \"properties\", the field that identifies a node of it"
+    (not (every? edge? edges)) "every edge needs \"from\", \"relation\" and \"to\" — an end is a node id, or {\"type\": …, \"key\": …} naming it by its type's identity"))
+
+(defn problem
+  "Why `p` (keywordized JSON) is no patch, or nil."
+  [{:keys [nodes edges mode] rm :remove :as p}]
+  (or (shape-problem p)
+      (settings-problem (:set p) "set")
+      (settings-problem (:create p) "create")
+      (some #(field-problem % node-fields #{:id} (str "node " (or (:id %) (:type %)))) nodes)
+      (some #(field-problem % edge-fields #{:from :relation :to} "an edge") edges)
+      (cond
+        (not (every? id? (:nodes rm))) "remove.nodes holds node ids"
+        (not (every? edge? (:edges rm))) "every removed edge needs \"from\", \"relation\" and \"to\""
+        (and (= "snapshot" mode) (or (seq (:nodes rm)) (seq (:edges rm))))
+        "a snapshot removes what it does not name: no \"remove\" with it"
+        (and (empty? nodes) (empty? edges) (empty? (:nodes rm)) (empty? (:edges rm)) (nil? (:create p)) (nil? (:set p))
+             (not= "snapshot" mode))
+        "nothing to change: nodes, edges or remove")))
+
+(defn- own+props
+  "An item's own fields (`own`: patch name → key) and its free properties
+   under :properties, as the op's map."
+  [m own]
+  (cond-> (into {} (for [[k v] m :let [f (own k)] :when f]
+                     [f (if (and (name-fields f) (string? v)) (keyword v) v)]))
+    (contains? m :properties) (assoc :properties (typing/json-props (:properties m)))))
+
+(defn- replaced
+  "`props` made the WHOLE of `current` (a node or edge as it stands, or nil):
+   every own field and every property it has that `props` does not name,
+   removed (nil)."
+  [current props]
+  (let [own (merge (into {} (for [k (keys current) :when (not (or (keep-on-replace k) (= :properties k) (contains? props k)))] [k nil]))
+                   (dissoc props :properties))
+        ps (merge (into {} (for [k (keys (:properties current)) :when (not (contains? (:properties props) k))] [k nil]))
+                  (:properties props))]
+    (cond-> own (seq ps) (assoc :properties ps))))
+
+(defn- key-id
+  "The node of type `kind` whose identity field holds `value`: its id — found
+   through `keyed` — or, when there is none, the id it is given: «Type:value»,
+   the same for every patch naming it, so a resend or a second patch finds
+   it. {:error … :rule …} when the type has no identity, or two nodes share
+   the key (`rule`: POST /api/validate's code)."
+  [prof keyed kind value]
+  (let [t (some #(when (= kind (:id %)) %) (:node-types prof))
+        f (:identity t)]
+    (cond
+      (nil? t) {:error (str "no type " (name kind) " in the graph's ontology") :rule "unknown-type"}
+      (not (string? f)) {:error (str "type " (name kind) " declares no identity: name its nodes by \"id\"") :rule "no-identity"}
+      (nil? value) {:error (str "a " (name kind) " named by its key needs \"" f "\" in its properties") :rule "required"}
+      :else (let [ids (keyed kind f value)]
+              (cond (< 1 (count ids)) {:error (str "nodes " (str/join ", " (take 5 ids)) " all have " f " = " (pr-str value) ": name the one meant by its id")
+                                       :rule "identity-taken"}
+                    (seq ids) (first ids)
+                    :else (str (name kind) ":" (if (string? value) value (pr-str value))))))))
+
+(defn- resolve-ends
+  "The patch with every node and edge end named by its type's identity given
+   its id (`key-id`) — or, where none can be, `key-id`'s {:error …} in its
+   place."
+  [{:keys [nodes edges] rm :remove :as p} prof keyed]
+  (if-not (or (some #(nil? (:id %)) nodes) (some #(or (map? (:from %)) (map? (:to %))) (concat edges (:edges rm))))
+    p
+    (let [ident (fn [kind] (:identity (some #(when (= kind (:id %)) %) (:node-types prof))))
+          ;; a node this patch names by its id is found by its key here too: it is not stored yet
+          local (into {} (for [n nodes :when (:id n) :let [kind (some-> (:type n) keyword) f (ident kind)]
+                               :when (and f (some? (get-in n [:properties (keyword f)])))]
+                           [[kind (get (typing/json-props (:properties n)) f)] (:id n)]))
+          keyed (fn [kind f value] (if-let [id (local [kind value])] [id] (keyed kind f value)))
+          node-id (fn [n] (if (:id n) (:id n)
+                            (let [kind (keyword (:type n))]
+                              (key-id prof keyed kind (get (typing/json-props (:properties n)) (ident kind))))))
+          end (fn [x] (if (map? x) (key-id prof keyed (keyword (:type x)) (:key x)) x))
+          edge (fn [e] (let [f (end (:from e)) t (end (:to e))] (assoc e :from f :to t)))
+          ns (mapv #(assoc % :id (node-id %)) nodes)
+          es (mapv edge edges)
+          rs (mapv edge (:edges rm))]
+      (cond-> (assoc p :nodes ns :edges es) rm (assoc-in [:remove :edges] rs)))))
+
+(defn- resolved
+  "`resolve-ends`, or the first {:error …} of an end it could not find."
+  [p prof keyed]
+  (let [{:keys [nodes edges] rm :remove :as p} (resolve-ends p prof keyed)]
+    (or (some #(when (map? %) %) (concat (map :id nodes) (mapcat (juxt :from :to) (concat edges (:edges rm))))) p)))
+
+(defn- ->ops*
+  [{:keys [nodes edges propose mode] rm :remove set-graph :set} {:keys [node edge kg]}]
+  (let [status (if propose {:status :proposed :provenance :inferred-from-data} {:status :accepted})
+        whole? (#{"replace" "snapshot"} mode)
+        node-ops (for [{:keys [id] :as n} nodes
+                       :let [props (merge status (own+props n node-fields))]]
+                   [:node-set id (if whole? (replaced (node id) props) props)])
+        edge-ops (for [{:keys [from relation to] :as e} edges
+                       :let [rel (keyword relation)
+                             props (merge status (own+props e edge-fields))]]
+                   [:edge-set from rel to (if whole? (replaced (edge from rel to) props) props)])
+        ;; a snapshot: every topic and edge it does not name goes (a topic with its material)
+        [drop-edges drop-nodes]
+        (if (= "snapshot" mode)
+          (let [k @kg
+                named (set (map :id nodes))
+                named-edges (set (map (fn [{:keys [from relation to]}] [from (keyword relation) to]) edges))
+                gone (set (remove named (keys (:concepts k))))
+                material (for [[_ xs] (select-keys k [:objects :items]) [xid x] xs
+                               :when (gone (or (:concept-id x) (:primary-concept-id x)))]
+                           xid)]
+            [(for [{:keys [from type to]} (:edges k)
+                   :when (and (not= :grounded-in type) (not (named-edges [from type to])))]
+               [:edge-remove from type to])
+             (concat (for [x material] [:node-remove x]) (for [id (sort gone)] [:node-remove id]))])
+          [nil nil])]
+    (vec (concat
+          ;; the graph's settings first: the rows below are indexed under them
+          (some-> (settings-op set-graph) vector)
+          (for [{:keys [from relation to]} (:edges rm)] [:edge-remove from (keyword relation) to])
+          drop-edges
+          node-ops
+          edge-ops
+          drop-nodes
+          (for [id (:nodes rm)] [:node-remove id])))))
+
+(defn ->ops
+  "Patch `p`'s ops on the graph as it stands — `ctx` {:node (fn [id] node)
+   :edge (fn [from rel to] edge) :profile :keyed (fn [kind field value] ids)
+   :kg (delay folded-graph)}: edge removals, nodes, edges, then the material
+   and topics a snapshot drops, node removals. Nodes and edge ends named by
+   their type's identity are found (or given their id) first; {:error …}
+   when one cannot be."
+  [p {:keys [profile keyed] :as ctx}]
+  (let [p (resolved p profile (or keyed (constantly nil)))]
+    (if (:error p) p (->ops* p ctx))))
+
+
+;; --- validation: every problem, nothing written ----------------------------------------
+
+(def shapes
+  "What a validation takes — named in every refusal of its shape."
+  (str "validate takes {\"graph\": a data graph's URN — or \"ontology\": an ontology graph's URN} and one of: "
+       "{\"nodes\": […], \"edges\": […]} (as POST /api/patch sends them); "
+       "{\"type\": T, \"object\": {…}} (one object, its keys the fields of a T); "
+       "{\"type\": T, \"objects\": [{…}, …]}"))
+
+(def ^:private validation-keys
+  "A validation's fields; `id` and `mode` let a patch be checked as it will be sent."
+  #{:graph :ontology :nodes :edges :type :object :objects :id :mode :propose})
+
+(defn validation-problem
+  "Why `p` (keywordized JSON) is no validation, or nil — its shape only:
+   which graph or ontology it names is the caller's."
+  [p]
+  (let [has? #(contains? p %)]
+    (cond
+      (not (map? p)) shapes
+      (seq (remove validation-keys (keys p))) (str "unknown field " (typing/key-name (first (remove validation-keys (keys p)))) " — " shapes)
+      (and (has? :graph) (has? :ontology)) (str "name the graph or the ontology, not both — " shapes)
+      (has? :type)
+      (cond (or (has? :nodes) (has? :edges)) (str "\"type\" goes with \"object\" or \"objects\", never with nodes and edges — " shapes)
+            (not (id? (:type p))) "\"type\" names a node type of the ontology"
+            (= (has? :object) (has? :objects)) (str "with \"type\": \"object\" or \"objects\" — " shapes)
+            (and (has? :object) (not (map? (:object p)))) "\"object\" is a JSON object: its keys are its fields"
+            (and (has? :objects) (not (and (sequential? (:objects p)) (every? map? (:objects p))))) "\"objects\" is a list of JSON objects")
+      (or (has? :object) (has? :objects)) (str "\"object\" and \"objects\" need their \"type\" — " shapes)
+      (not (or (has? :nodes) (has? :edges))) shapes
+      (and (:mode p) (not (#{"merge" "replace"} (:mode p)))) "\"mode\" is merge or replace: validate checks nodes and edges, never removals"
+      :else (some-> (shape-problem p) (str " — " shapes)))))
+
+(defn reader-ctx
+  "What the translation reads of the graph (`->ops`' ctx), through reader `r`."
+  [r]
+  {:node (fn [id] (second (fold/node r id)))
+   :edge (fn [from type to] (fold/edge r from type to))
+   :profile (:profile (fold/heads r))
+   :keyed (fn [kind field value] (fold/keyed r kind field value))})
+
+(defn scratch
+  "A graph that holds nothing but the ontology of graph `kg` — an ontology
+   graph's vocabulary (`fold/ontology-copy-op`, named `oid` at `last-id`),
+   else the copy a data graph carries (none: the learning one) — to validate
+   against the ontology alone; {:error …} when it is no whole ontology yet."
+  [kg oid last-id]
+  (let [copy (if (:ontology-graph? kg)
+               (fold/ontology-copy-op kg oid last-id)
+               (when (get-in kg [:graph :ontology-copy])
+                 [:graph-set (select-keys (:graph kg) [:ontology :ontology-version :ontology-copy])]))]
+    (if (and (:ontology-graph? kg) (nil? copy))
+      {:error (str oid " is not a whole ontology yet: it needs at least one type, and no problems")}
+      (fold/kg [{:ev/id "scratch" :ev/ns "urn:loretile:scratch" :ev/actor "validate" :ev/ts 0 :ev/recorded 0 :ev/type :change
+                 :ops (cond-> [[:graph-set {:title "scratch"}]] copy (conj copy))}]))))
+
+(defn- field-name [f path] (str/join "." (map typing/key-name (cons f path))))
+
+(defn- field-problems
+  "A misfit's reasons ({field [{:rule :value :message :path?}]},
+   `typing/node-problems`) as the API's problems."
+  [why]
+  (for [[f ps] why {:keys [path] :as x} ps]
+    (merge {:field (field-name f path)} (select-keys x [:rule :value :message]))))
+
+(defn- op-problems
+  "An op refused on its own (`fold/every-problem` with :op) as the problems
+   of its item: `known?` whether an id names a node (stored or sent),
+   `kind-of` its type, `p` the profile."
+  [{:keys [error detail]} p known? kind-of]
+  (case error
+    :invalid-schema
+    (if (map? detail)
+      (for [[k ms] (sort-by (comp str key) detail) :let [f (typing/key-name k)]]
+        {:field f :rule (case f "title" "required" "status" "enum" "node" "unknown-field" "kind")
+         :message (str/join "; " (map str (flatten [ms])))})
+      [{:rule "kind" :message (str "not a node or an edge Loretile can write: " (pr-str detail))}])
+    :missing [{:field "title" :rule "required" :message "a new node needs a title"}]
+    :unknown-node-type
+    (if (nil? detail)
+      [{:field "type" :rule "required" :message "a node of this ontology names its type"}]
+      [{:field "type" :rule "unknown-type" :value (name detail) :message (str "no type " (name detail) " in the ontology")}])
+    :unknown-relation [{:field "relation" :rule "unknown-relation" :value (name detail) :message (str "no relation " (name detail) " in the ontology")}]
+    :relation-misfit
+    (let [[from to rel] detail r (profile/relation p rel)
+          ends #(if (seq %) (str/join " or " (sort (map name %))) "any type")
+          k #(or (some-> (kind-of %) name) "a node with no type")]
+      [{:field "relation" :rule "relation-not-allowed" :value (name rel)
+        :message (str (name rel) " joins " (ends (:from r)) " → " (ends (:to r)) "; this edge joins " (k from) " → " (k to))}])
+    :missing-endpoint
+    (let [[from to] detail
+          gone (for [[f id] [["from" from] ["to" to]] :when (not (known? id))]
+                 {:field f :rule "unknown-node" :value id :message (str "no node " id)})]
+      (or (seq gone) [{:rule "unknown-node" :message "an end of this edge is no node of the graph"}]))
+    :requires-cycle [{:rule "cycle" :message (str (name (nth detail 2)) " may not run in a circle: this edge closes one")}]
+    :duplicate [{:rule "duplicate" :message "proposed twice, or proposing what is already there"}]
+    :was-discarded [{:rule "was-rejected" :message "an author rejected this proposal before"}]
+    [{:rule (name error) :message (str (name error) (when (some? detail) (str ": " (pr-str detail))))}]))
+
+(defn validate
+  "Validation `p` (keywordized JSON; `validation-problem` nil) against the
+   graph read through `r` — `scratch`'s for an ontology, a stored graph's —
+   translated as a patch is (`resolve-ends`, `->ops*`) and judged as its
+   write would be (`fold/every-problem`), every problem collected:
+   {:ok :items [{:ref \"nodes[0]\"|\"edges[2]\"|\"object\"|\"objects[3]\" :id?
+   :ok :problems [{:field? :rule :value? :message}]}] :gaps? :problems?} —
+   `gaps` the link minima the nodes sent fall short of (never a refusal),
+   `problems` what belongs to no one item. Items in the request's order.
+   Nothing is written."
+  [p r]
+  (let [objects? (or (contains? p :object) (contains? p :objects))
+        objs (if (contains? p :object) [(:object p)] (:objects p))
+        oref (fn [i] (if (contains? p :object) "object" (str "objects[" i "]")))
+        nodes (if objects?
+                ;; an object is a NEW node of the type: its keys its fields, its identity free
+                (vec (map-indexed (fn [i o] {:id (str "validate:" (oref i)) :type (:type p) :title (oref i) :properties o}) objs))
+                (vec (:nodes p)))
+        edges (if objects? [] (vec (:edges p)))
+        nrefs (mapv #(if objects? (oref %) (str "nodes[" % "]")) (range (count nodes)))
+        erefs (mapv #(str "edges[" % "]") (range (count edges)))
+        ctx (reader-ctx r)
+        prof (:profile ctx)
+        {rn :nodes re :edges} (resolve-ends {:nodes nodes :edges edges} prof (:keyed ctx))
+        key-problem (fn [field {:keys [error rule]}] {:field field :rule (or rule "unknown-node") :message error})
+        ;; what an item breaks before any op: a field beside its own, an end not found by its key
+        pre (merge
+             (into {} (for [[ref n] (map vector nrefs rn)]
+                        [ref (concat (when-not objects?
+                                       (for [k (stray-fields n node-fields #{:id})]
+                                         {:field (typing/key-name k) :rule "unknown-field" :message "not a node's field: free properties go in \"properties\""}))
+                                     (when (map? (:id n))
+                                       [(key-problem (str "properties." (or (:identity (profile/node-type-of prof (keyword (:type n)))) "?")) (:id n))]))]))
+             (into {} (for [[ref e] (map vector erefs re)]
+                        [ref (concat (for [k (stray-fields e edge-fields #{:from :relation :to})]
+                                       {:field (typing/key-name k) :rule "unknown-field" :message "not an edge's field: free properties go in \"properties\""})
+                                     (for [f [:from :to] :when (map? (get e f))] (key-problem (name f) (get e f))))])))
+        kept-n (filterv (fn [[_ n]] (string? (:id n))) (map vector nrefs rn))
+        kept-e (filterv (fn [[_ e]] (and (string? (:from e)) (string? (:to e)))) (map vector erefs re))
+        ops (->ops* {:nodes (mapv second kept-n) :edges (mapv second kept-e) :mode (:mode p) :propose (:propose p)} ctx)
+        op-refs (into (mapv first kept-n) (map first kept-e))
+        sent (into {} (for [[_ n] kept-n] [(:id n) n]))
+        ref-of-id (reduce (fn [m [ref n]] (update m (:id n) (fnil conj []) ref)) {} kept-n)
+        ref-of-edge (reduce (fn [m [ref e]] (update m [(:from e) (keyword (:relation e)) (:to e)] (fnil conj []) ref)) {} kept-e)
+        ref-of-out (reduce (fn [m [ref e]] (update m [(:from e) (keyword (:relation e))] (fnil conj []) ref)) {} kept-e)
+        shown (fn [id] (or (first (ref-of-id id)) id))
+        known? #(or (contains? sent %) (some? (fold/node r %)))
+        kind-of #(if-let [n (sent %)] (some-> (:type n) keyword) (:kind (second (fold/node r %))))
+        now #?(:clj (System/currentTimeMillis) :cljs (.now js/Date))
+        e {:ev/id "validate" :ev/ns "urn:loretile:validate" :ev/actor "api" :ev/ts now :ev/recorded now :ev/type :change :ops ops}
+        {:keys [problems gaps]} (if (seq ops)
+                                  (fold/every-problem r e (if objects? [] (distinct (map (comp :id second) kept-n))))
+                                  {:problems [] :gaps {}})
+        ;; every problem to the items it belongs to: [ref problem], ref nil for none
+        placed
+        (mapcat
+         (fn [{:keys [error detail op] :as x}]
+           (if op
+             (let [ref (op-refs op)]
+               (for [y (op-problems x prof known? kind-of)] [ref y]))
+             (case error
+               :property-misfit (for [[id _ why] detail ref (ref-of-id id) y (field-problems why)] [ref y])
+               :edge-misfit (for [[from rel to why] detail ref (ref-of-edge [from (keyword rel) to]) y (field-problems why)] [ref y])
+               :identity-taken
+               (for [[type f v ids] detail id ids ref (ref-of-id id)]
+                 [ref {:field f :rule "identity-taken" :value v
+                       :message (str "another " type " has " f " = " (pr-str v) ": " (str/join ", " (map shown (remove #{id} ids))))}])
+               :too-many-links
+               (let [[from rel to max n] detail]
+                 (for [ref (or (ref-of-out [from (keyword rel)]) (ref-of-id from))]
+                   [ref {:field "relation" :rule "too-many-links" :value rel
+                         :message (str "a " (some-> (kind-of from) name) " has at most " max " " rel " link" (when (not= 1 max) "s")
+                                       " to a " to "; this makes " n)}]))
+               :requires-cycle
+               (let [[a b rel] detail]
+                 (for [ref (or (ref-of-edge [a rel b]) [nil])]
+                   [ref {:rule "cycle" :message (str (name rel) " may not run in a circle: " a " → " b " closes one")}]))
+               [[nil {:rule (name error) :message (str (name error) (when (some? detail) (str ": " (pr-str detail))))}]])))
+         problems)
+        by-ref (reduce (fn [m [ref y]] (update m ref (fnil conj []) y)) {} placed)
+        items (vec (for [ref (into nrefs erefs)
+                         :let [ps (vec (distinct (concat (get pre ref) (get by-ref ref))))
+                               n (when-not objects? (some (fn [[r x]] (when (= r ref) x)) kept-n))]]
+                     (-> (cond-> {:ref ref} (:id n) (assoc :id (:id n)))
+                         (assoc :ok (empty? ps) :problems ps))))
+        gap-list (vec (for [[ref n] kept-n g (get gaps (:id n))]
+                        {:ref ref :id (:id n) :relation (name (:relation g)) :to (name (:to g)) :min (:min g) :have (:have g)
+                         :message (str "at least " (:min g) " " (name (:relation g)) " link" (when (not= 1 (:min g)) "s")
+                                       " to a " (name (:to g)) "; it has " (:have g))}))
+        loose (vec (distinct (get by-ref nil)))]
+    (cond-> {:ok (and (every? :ok items) (empty? loose)) :items items}
+      (seq gap-list) (assoc :gaps gap-list)
+      (seq loose) (assoc :problems loose))))

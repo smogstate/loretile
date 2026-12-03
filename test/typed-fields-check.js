@@ -22,14 +22,21 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     nodes: [{ id: 'Service', title: 'Service', properties: { fields: {
       env: { value: 'text', enum: ['dev', 'stage', 'prod'], labels },
       regions: { value: 'list', distinct: true, max: 2, items: { value: 'text', enum: ['eu', 'us', 'asia'], labels: { eu: { ru: 'Европа', en: 'Europe' } } } },
-      replicas: { value: 'integer', min: 0 } } } }] })).stored, 'an ontology whose enums carry labels');
+      replicas: { value: 'integer', min: 0 }, ports: { value: 'list', items: { value: 'integer' } }, extra: { value: 'map' } } } },
+      // a field's rules in words (its ⓘ) and checked while typed
+      { id: 'semver', type: 'value-type', title: 'Версия', definition: 'Номер версии vX.Y.Z.',
+        properties: { base: 'text', pattern: '^v[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}$', example: 'v1.2.3' } },
+      { id: 'Release', title: 'Release', properties: { fields: {
+        name: { value: 'text', required: true, min: 3, max: 10, description: 'Короткое имя релиза' },
+        version: { value: 'semver' }, build: { value: 'integer', min: 1, max: 50 }, notes: { value: 'text' } } } }] })).stored, 'an ontology whose enums carry labels');
   const bad = await patch({ graph: ONT, id: 'o2', nodes: [{ id: 'Job', title: 'Job', properties: { fields: { kind: { value: 'text', enum: ['a'], labels: ['a'] } } } }] });
   check(!bad.stored, 'labels that are no object are refused in the ontology graph');
   check((await patch({ graph: DATA, id: 'd1', create: { title: 'Парк', ontology: ONT },
     nodes: [{ id: 's0', type: 'Service', title: 'Ноль' },
             { id: 's1', type: 'Service', title: 'Альфа', properties: { env: 'dev', replicas: 1 } },
             { id: 's2', type: 'Service', title: 'Бета', properties: { env: 'prod', replicas: 5 } },
-            { id: 's3', type: 'Service', title: 'Гамма', properties: { env: 'stage', replicas: 10 } }] })).stored, 'a data graph with four services');
+            { id: 's3', type: 'Service', title: 'Гамма', properties: { env: 'stage', replicas: 10 } },
+            { id: 'r1', type: 'Release', title: 'Релиз', properties: { name: 'alpha' } }] })).stored, 'a data graph with four services and a release');
   const schema = await fetch(app.base + 'api/schema', { method: 'POST', headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
     body: JSON.stringify({ graph: DATA, type: 'Service' }) }).then((r) => r.ok ? r.json() : null).catch(() => null);
   {
@@ -51,7 +58,7 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
   await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(500);
   const fieldInput = (name) => page.evaluateHandle((n) => {
     const row = [...document.querySelectorAll('.node-props .field-name')].find((l) => l.firstChild.textContent === n);
-    return row && row.nextElementSibling;
+    return row && row.closest('.field-head').nextElementSibling;
   }, name);
 
   // the enum's select: labels shown, the raw value written
@@ -76,9 +83,110 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
   check(!(await page.evaluate(() => [...document.querySelectorAll('.node-props .field-choices label')].find((x) => x.textContent.trim() === 'asia').querySelector('input').checked)),
     'and its box is unticked again');
 
+  // a typed field of base list or map: the JSON tree is its input (a list's new
+  // item takes the declared item kind: a number for a list of integers)
+  {
+    const fieldTree = (n) => `[...document.querySelectorAll('.node-props .field-name')].find((l) => l.firstChild.textContent === '${n}').closest('.field-head').nextElementSibling`;
+    check(await page.evaluate(`!!${fieldTree('ports')}.querySelector('.json-tree') && !${fieldTree('ports')}.querySelector('input')`), 'a list field is a tree, no input until clicked');
+    await page.evaluate(`${fieldTree('ports')}.querySelector('.json-add').click()`); await sleep(900);
+    check(/"s0" \{:properties \{"ports" \[0\]\}\}/.test(await app.events(DATA)) && await page.evaluate(() => document.activeElement.classList.contains('json-ed')),
+      '«+ добавить элемент» stores 0 (items are integers) and opens it');
+    await page.keyboard.type('8080'); await page.keyboard.press('Enter'); await sleep(900);
+    check(/"s0" \{:properties \{"ports" \[8080\]\}\}/.test(await app.events(DATA)), 'its value typed: stored [8080]');
+    await page.evaluate(`${fieldTree('extra')}.querySelector('.json-add').click()`); await sleep(900);
+    await page.keyboard.type('zone'); await page.keyboard.press('Enter'); await sleep(900);
+    check(/"s0" \{:properties \{"extra" \{"zone" ""\}\}\}/.test(await app.events(DATA)), 'a map field: a key added and named');
+  }
+
+  // a field's rules (2026-12-03): in words in its ⓘ tooltip — on hover, on focus,
+  // on a tap — «*» on a required one, an example as the placeholder (never the
+  // rules' notation), and checked while typed: a red line under the input,
+  // aria-invalid, nothing written until it fits
+  {
+    await page.goto(app.base + '#/c/r1', { waitUntil: 'networkidle0' }); await sleep(800);
+    const head = (n) => `[...document.querySelectorAll('.node-props .field-name')].find((l) => l.firstChild.textContent === '${n}').closest('.field-head')`;
+    const tipOf = (n) => page.evaluate(`(() => { const t = ${head(n)}.querySelector('.field-tip'); return t && getComputedStyle(t).display !== 'none' ? t.textContent : null; })()`);
+    const phs = await page.$$eval('.node-props .fields-form input', (is) => is.map((i) => i.placeholder));
+    check(phs.length >= 4 && !phs.some((p) => /[≥≤]|semver|non-empty/.test(p)), 'no placeholder carries ≥, ≤ or a value type id: ' + JSON.stringify(phs));
+    check(await (await fieldInput('version')).evaluate((e) => e.placeholder) === 'v1.2.3' && await (await fieldInput('name')).evaluate((e) => e.placeholder) === '',
+      'the placeholder is the value type\'s example, else empty');
+    check(await page.evaluate(`!${head('notes')}.querySelector('.field-info') && !!${head('name')}.querySelector('.field-info')`), 'a field with no rules has no ⓘ, one with rules has');
+    check(await page.evaluate(`!!${head('name')}.querySelector('.field-req')`) && await (await fieldInput('name')).evaluate((e) => e.getAttribute('aria-required')) === 'true',
+      '«*» after a required field\'s name, its input aria-required');
+    const info = await page.evaluateHandle(`${head('name')}.querySelector('.field-info')`);
+    check(await info.evaluate((b) => b.tagName === 'BUTTON' && !!b.getAttribute('aria-label') && document.getElementById(b.getAttribute('aria-describedby')).getAttribute('role') === 'tooltip'),
+      'the ⓘ is a button with a label, described by a role=tooltip');
+    check(await tipOf('name') === null, 'the tooltip is hidden at first');
+    await info.hover(); await sleep(200);
+    const t1 = await tipOf('name');
+    check(t1 && /обязательное/.test(t1) && /от 3 до 10 символов/.test(t1) && /Короткое имя релиза/.test(t1), 'hovered, it says the rules in words: ' + t1);
+    await page.mouse.move(2, 2); await sleep(400);
+    check(await tipOf('name') === null, 'and goes when the pointer leaves');
+    await page.evaluate(`${head('version')}.querySelector('.field-info').focus()`); await sleep(200);
+    const t2 = await tipOf('version');
+    check(t2 && /Версия — текст/.test(t2) && /Номер версии vX\.Y\.Z/.test(t2) && /например: v1\.2\.3/.test(t2), 'focused, the value type by its title, what it is, an example: ' + t2);
+    await page.keyboard.press('Escape'); await sleep(200);
+    check(await tipOf('version') === null && await page.$('.node-props'), 'Escape closes it (the popup stays)');
+    const tb = await tipOf('build');
+    check(tb === null && await page.evaluate(`!!${head('build')}.querySelector('.field-info')`), 'an integer with limits has its ⓘ too');
+
+    // checked while typed
+    const typeIn = async (n, text) => { const el = await fieldInput(n); await el.evaluate((e) => { e.focus(); e.select(); }); await page.keyboard.type(text); await sleep(400); return el; };
+    const why = (n) => page.evaluate(`(() => { const w = ${head(n)}.parentElement.querySelector('.field-why'); return w ? w.textContent : null; })()`);
+    const invalid = async (n) => (await fieldInput(n)).evaluate((e) => e.getAttribute('aria-invalid'));
+    const blur = async () => { await page.evaluate(() => document.activeElement.blur()); await sleep(800); };
+    await typeIn('name', 'ab');
+    check(await why('name') === 'ещё 1 символ' && await invalid('name') === 'true', 'too short: «ещё 1 символ», aria-invalid: ' + await why('name'));
+    await page.keyboard.press('Enter'); await sleep(800);
+    check(!/"r1" \{:properties \{"name" "ab"\}\}/.test(await app.events(DATA)) && await (await fieldInput('name')).evaluate((e) => e.value) === 'ab',
+      'Enter writes nothing while it is wrong, the text kept');
+    await typeIn('name', 'abcdefghijkl');
+    check(await why('name') === 'не больше 10 символов', 'too long: «не больше 10 символов»: ' + await why('name'));
+    await typeIn('name', '');
+    await page.keyboard.press('Backspace'); await sleep(400);
+    check(await why('name') === 'обязательное поле', 'emptied, a required field says so: ' + await why('name'));
+    await blur();
+    check(!/"r1" \{:properties \{"name" nil\}\}/.test(await app.events(DATA)), 'and is not removed');
+    await typeIn('name', 'gamma');
+    check(await why('name') === null && await invalid('name') === 'false', 'a valid value clears the line');
+    await blur();
+    check(/"r1" \{:properties \{"name" "gamma"\}\}/.test(await app.events(DATA)), 'and is stored on blur');
+    await typeIn('build', '2.5');
+    check(await why('build') === 'целое число', 'not an integer: «целое число»: ' + await why('build'));
+    await typeIn('build', '99');
+    check(await why('build') === 'не больше 50', 'above max: «не больше 50»: ' + await why('build'));
+    await blur();
+    check(!/"build" 99/.test(await app.events(DATA)), 'nothing stored');
+    await typeIn('version', 'x1');
+    check(await why('version') === 'не подходит под формат v1.2.3' && await invalid('version') === 'true', 'a pattern failed: said by its example: ' + await why('version'));
+    await blur();
+    check(!/"version" "x1"/.test(await app.events(DATA)), 'nothing stored');
+    await typeIn('version', 'v2.0.1'); await blur();
+    check(/"r1" \{:properties \{"version" "v2.0.1"\}\}/.test(await app.events(DATA)) && await why('version') === null, 'a value that fits is stored');
+
+    // a tap on a phone: toggles; a tap outside closes; the tooltip stays on the screen
+    const phone = await browser.newPage();
+    await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+    await phone.goto(app.base + '#/c/r1', { waitUntil: 'networkidle0' }); await app.loaded(phone); await sleep(900);
+    const tapOn = async (sel) => { const b = await phone.evaluate(`(() => { const r = ${sel}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`); await phone.touchscreen.tap(b[0], b[1]); await sleep(300); };
+    const phoneTip = () => phone.evaluate(`(() => { const t = ${head('build')}.querySelector('.field-tip'); if (getComputedStyle(t).display === 'none') return null; const r = t.getBoundingClientRect(); return { text: t.textContent, l: r.left, r: r.right, t: r.top, b: r.bottom }; })()`);
+    await phone.evaluate(`${head('build')}.scrollIntoView({ block: 'center' })`); await sleep(300);
+    await tapOn(`${head('build')}.querySelector('.field-info')`);
+    const pt = await phoneTip();
+    check(pt && /целое число/.test(pt.text) && /от 1 до 50/.test(pt.text), 'a tap shows it: ' + (pt && pt.text));
+    check(pt && pt.l >= 0 && pt.r <= 390 && pt.t >= 0 && pt.b <= 844, 'inside the 390 px screen: ' + JSON.stringify(pt));
+    await tapOn(`${head('build')}.querySelector('.field-info')`);
+    check(await phoneTip() === null, 'a tap again closes it');
+    await tapOn(`${head('build')}.querySelector('.field-info')`);
+    check(await phoneTip() !== null, 'and opens it again');
+    await tapOn(`document.querySelector('.panel-head')`);
+    check(await phoneTip() === null, 'a tap outside closes it');
+    await phone.close();
+  }
+
   // the map's filter: a declared number's range, an enum's values
   await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(900);
-  const dimmed = () => page.$$eval('.node', (ns) => ns.filter((n) => n.classList.contains('filtered-out')).map((n) => ['Ноль', 'Альфа', 'Бета', 'Гамма'].find((t) => n.textContent.includes(t))).sort().join(','));
+  const dimmed = () => page.$$eval('.node', (ns) => ns.filter((n) => n.classList.contains('filtered-out')).map((n) => ['Ноль', 'Альфа', 'Бета', 'Гамма'].find((t) => n.textContent.includes(t))).filter(Boolean).sort().join(','));
   await page.click('.nav-filter'); await sleep(200);
   await page.select('.filter-card .filter-key', 'replicas'); await sleep(200);
   await page.type('.filter-card .filter-lo', '4'); await sleep(300);
@@ -144,7 +252,7 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
       nodes: [{ id: 'semver', type: 'value-type', title: 'SemVer', properties: { base: 'text', pattern: '^[0-9]+[.][0-9]+$' } },
               { id: 'stage', type: 'value-type', title: 'Stage', properties: { base: 'text', enum: ['dev', 'prod'] } },
               { id: 'Named', type: 'interface', title: 'Named', properties: { fields: { name: { value: 'text', required: true } } } },
-              { id: 'Thing', title: 'Thing', properties: { identity: 'name', meta: { owner: 'ops', tags: ['a', 'b'] }, fields: {
+              { id: 'Thing', title: 'Thing', properties: { identity: 'name', meta: { owner: 'ops', tags: ['a', 'b'] }, cfg: '{"a":1,"b":[1,2]}', note: '{not json', fields: {
                 env: { value: 'text', enum: ['dev', 'prod'], labels: { prod: 'Production' } },
                 size: { value: 'integer', min: 0 }, version: { value: 'semver' } } } },
               { id: 'Place', title: 'Place' }],
@@ -169,10 +277,11 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     }));
     check(JSON.stringify(await rows()) === JSON.stringify([['env', 'текст', false], ['size', 'целое число', false], ['version', 'SemVer', false]]),
       'the type popup lists its fields as rows, value types in words: ' + JSON.stringify(await rows()));
-    // no raw object text in the popup: the tree's «{ }» toggle is a control, raw mode is off
+    // no raw object text in the popup: only the folded previews, the kind badges and «{ }» carry braces
     const rawText = () => page.$eval('.panel', (p) => {
-      const c = p.cloneNode(true); c.querySelectorAll('.json-raw-toggle, .json-raw').forEach((x) => x.remove());
-      return c.textContent + [...p.querySelectorAll('input, select')].map((i) => i.value).join(' ');
+      const c = p.cloneNode(true); c.querySelectorAll('.json-raw-toggle, .json-raw, .json-badge, .json-sum, .json-summary, .json-menu').forEach((x) => x.remove());
+      // (`note` holds «{not json»: a text that is no JSON, a plain value on purpose)
+      return c.textContent + [...p.querySelectorAll('input, select')].map((i) => i.value).filter((v) => v !== '{not json').join(' ');
     });
     check(!/[{}]/.test(await rawText()), 'no raw object text anywhere in the popup');
     check(!(await page.$$eval('.node-props .prop-key', (ks) => ks.some((k) => ['fields', 'identity'].includes(k.value)))), 'fields and identity are out of the free grid');
@@ -180,41 +289,89 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     check(/name — текст \(Named\)/.test(await page.$eval('.node-props .decl-inherited', (e) => e.textContent)), 'the field its interface brings is named');
     check((await page.$$eval('.node-props .decl-label-input', (is) => is.map((i) => i.value))).join() === ',Production', 'an enum lists its values with their labels');
 
-    // a free property holding an object is a tree (fields/json-tree): a row per
-    // key, a list folded under ▸; every edit stores the whole value
+    // a free property holding an object is a tree (fields/json-tree), read like
+    // JSON: a row per key, values coloured by kind, the kind a badge, no input
+    // until a value or a key is clicked; every edit stores the whole value
     const blurWith = (sel, v) => page.$eval(sel, (t, v) => { t.focus(); t.value = v; t.blur(); }, v);
     const meta = async () => (await props()).meta;
-    const jrow = (k) => page.evaluateHandle((k) => [...document.querySelectorAll('.node-props .json-row')].find((r) => r.querySelector('.json-key') && r.querySelector('.json-key').value === k), k);
-    const items = () => page.$$eval('.node-props .json-row.json-item:not(.json-add) .json-value', (is) => is.map((i) => i.value));
-    check(JSON.stringify(await page.$$eval('.node-props .json-row .json-key', (ks) => ks.map((k) => k.value))) === '["owner","tags"]'
-      && await (await jrow('owner')).evaluate((r) => r.querySelector('.json-value').value) === 'ops'
-      && /элементов: 2/.test(await (await jrow('tags')).evaluate((r) => r.querySelector('.json-fold').textContent)) && await (await jrow('tags')).evaluate((r) => r.querySelector('.json-kind').selectedOptions[0].textContent) === 'список',
-    'the tree shows owner (its text) and tags (a list of 2, folded)');
-    check(await (await jrow('owner')).evaluate((r) => r.querySelector('.json-kind').selectedOptions[0].textContent) === 'текст', 'each scalar shows its kind in words');
-    await (await jrow('owner')).evaluate((r) => { const i = r.querySelector('.json-value'); i.focus(); i.select(); });
-    await page.keyboard.type('dev'); await page.keyboard.press('Enter'); await sleep(900);
-    check(JSON.stringify(await meta()) === JSON.stringify({ owner: 'dev', tags: ['a', 'b'] }), 'a nested scalar edited (Enter commits): ' + JSON.stringify(await meta()));
-    await page.type('.node-props .json-add .json-new-key', 'n'); await page.type('.node-props .json-add .json-new-value', '2');
-    await page.keyboard.press('Enter'); await sleep(900);
-    check((await meta()).n === '2', 'a key added (as text): ' + JSON.stringify(await meta()));
-    await (await jrow('n')).evaluate((r) => { const s = r.querySelector('.json-kind'); s.value = 'number'; s.dispatchEvent(new Event('change', { bubbles: true })); });
-    await sleep(900);
-    check((await meta()).n === 2 && await (await jrow('n')).evaluate((r) => r.querySelector('.json-value').type) === 'number', 'its kind switched text → number: stored as 2, a number input');
-    await (await jrow('tags')).evaluate((r) => r.querySelector('.json-fold').click()); await sleep(300);
-    check(JSON.stringify(await items()) === '["a","b"]', 'the list opens in place, its items numbered: ' + JSON.stringify(await items()));
-    await page.type('.node-props .json-add.json-item .json-new-value', 'c'); await page.keyboard.press('Enter'); await sleep(900);
-    check(JSON.stringify((await meta()).tags) === '["a","b","c"]', 'an item added: ' + JSON.stringify((await meta()).tags));
-    await page.click('.node-props .json-row.json-item .json-down'); await sleep(900);
-    check(JSON.stringify((await meta()).tags) === '["b","a","c"]' && JSON.stringify(await items()) === '["b","a","c"]', 'the first item moved down: ' + JSON.stringify((await meta()).tags));
-    const xOf = (i) => page.evaluate((i) => [...document.querySelectorAll('.node-props .json-row.json-item:not(.json-add)')][i].querySelector('.chip-x').click(), i);
-    await xOf(2); await sleep(400);
-    check(!!(await page.$('.node-props .json-item .chip-x.pending')) && (await meta()).tags.length === 3, 'an item\'s × is guarded: the ring first, nothing written');
+    // in the page: the tree of property `p`, its row whose key reads `k`
+    const IN = `const tree = (p) => [...document.querySelectorAll('.node-props .prop-tree-row')].find((r) => r.querySelector('.prop-key').value === p);
+      const rowOf = (p, k) => [...tree(p).querySelectorAll('.json-row')].find((r) => { const e = r.querySelector('.json-k'); return e && e.textContent === k; });`;
+    const inTree = (body, ...args) => page.evaluate(new Function('args', IN + body), args);
+    const click = (p, k, sel) => inTree(`rowOf(args[0], args[1]).querySelector(args[2]).click()`, p, k, sel);
+    const enter = async (text) => { await page.keyboard.type(text); await page.keyboard.press('Enter'); await sleep(900); };
+    const items = () => inTree(`return [...tree('meta').querySelectorAll('.json-row[aria-level="2"] .json-v')].map((v) => v.textContent)`);
+    const look = await inTree(`const t = tree('meta'), o = rowOf('meta', 'owner'), g = rowOf('meta', 'tags');
+      return { keys: [...t.querySelectorAll('.json-row .json-k')].map((k) => k.textContent), inputs: t.querySelectorAll('.json-tree input').length,
+               owner: [o.querySelector('.json-v.str').textContent, o.querySelector('.json-badge').textContent, getComputedStyle(o.querySelector('.json-v')).color],
+               tags: [g.querySelector('.json-sum').textContent, g.querySelector('.json-badge').textContent, g.getAttribute('aria-expanded')],
+               key: getComputedStyle(o.querySelector('.json-k')).color, role: t.querySelector('.json-tree').getAttribute('role') }`);
+    check(JSON.stringify(look.keys) === '["owner","tags"]' && look.inputs === 0 && look.role === 'tree',
+      'the tree reads like JSON: keys owner, tags, no input until one is clicked: ' + JSON.stringify(look));
+    check(look.owner[0] === 'ops' && look.owner[1] === 'abc' && look.tags[0] === '[ элементов: 2 ]' && look.tags[1] === '[ ]' && look.tags[2] === 'false',
+      'a text value with its badge abc, the list folded «[ элементов: 2 ]» with [ ]');
+    check(look.owner[2] !== look.key, 'a text value and a key in their own colours: ' + look.owner[2] + ' / ' + look.key);
+    await click('meta', 'owner', '.json-v'); await sleep(200);
+    check(await inTree(`return !!rowOf('meta', 'owner').querySelector('input.json-ed') && document.activeElement.classList.contains('json-ed')`), 'a click on a value opens its input, focused');
+    await enter('dev');
+    check(JSON.stringify(await meta()) === JSON.stringify({ owner: 'dev', tags: ['a', 'b'] }) && await inTree(`return tree('meta').querySelectorAll('.json-tree input').length`) === 0,
+      'Enter stores the nested value and closes the input: ' + JSON.stringify(await meta()));
+    await click('meta', 'owner', '.json-v'); await sleep(200);
+    await page.keyboard.type('zzz'); await page.keyboard.press('Escape'); await sleep(700);
+    check((await meta()).owner === 'dev' && !(await page.$('.node-props .json-ed')), 'Escape cancels: nothing stored');
+    await click('meta', 'owner', '.json-k'); await sleep(200);
+    await enter('lead');
+    check((await meta()).lead === 'dev' && !('owner' in await meta()) && Object.keys(await meta()).length === 2, 'a key renamed: ' + JSON.stringify(await meta()));
+    await inTree(`[...tree('meta').querySelectorAll('.json-add')].pop().click()`); await sleep(900);
+    check((await meta()).key === '' && await page.evaluate(() => document.activeElement.classList.contains('json-ed') && document.activeElement.value === 'key'),
+      '«+ добавить ключ» stores an empty text and opens its key: ' + JSON.stringify(await meta()));
+    await enter('n');
+    check((await meta()).n === '' && !('key' in await meta()), 'the new key named');
+    await click('meta', 'n', '.json-v'); await sleep(200); await enter('2');
+    check((await meta()).n === '2', 'its value typed, as text: ' + JSON.stringify(await meta()));
+    await click('meta', 'n', '.json-badge'); await sleep(300);
+    const menuNow = await inTree(`const m = rowOf('meta', 'n').querySelector('[role=menu]');
+      return m && { items: [...m.querySelectorAll('[role=menuitem]')].map((b) => b.textContent), focused: document.activeElement === m.querySelector('[role=menuitem]') }`);
+    check(menuNow && menuNow.items.length === 5 && !menuNow.items.some((x) => /текст/.test(x)) && menuNow.focused,
+      'the badge opens a menu of the other kinds, its first item focused: ' + JSON.stringify(menuNow));
+    await page.keyboard.press('Escape'); await sleep(200);
+    check(!(await page.$('.node-props .json-menu')) && await page.evaluate(() => document.activeElement.classList.contains('json-badge')), 'Escape closes it, focus back on the badge');
+    await click('meta', 'n', '.json-badge'); await sleep(300);
+    await inTree(`[...rowOf('meta', 'n').querySelectorAll('[role=menuitem]')].find((b) => /число/.test(b.textContent)).click()`); await sleep(900);
+    check((await meta()).n === 2 && await inTree(`return rowOf('meta', 'n').querySelector('.json-v').classList.contains('num')`), 'kind text → number from the menu: stored as 2, shown as a number');
+    await click('meta', 'n', '.json-badge'); await sleep(300);
+    await inTree(`[...rowOf('meta', 'n').querySelectorAll('[role=menuitem]')].find((b) => /да/.test(b.textContent)).click()`); await sleep(900);
+    check((await meta()).n === true, 'number → yes / no: stored as true');
+    await click('meta', 'n', '.json-v.bool'); await sleep(900);
+    check((await meta()).n === false && await inTree(`return rowOf('meta', 'n').querySelector('.json-v').textContent`) === 'false', 'a click flips yes / no: stored as false');
+    // the row's actions: hidden until hover
+    await page.mouse.move(2, 2); await page.evaluate(() => document.activeElement && document.activeElement.blur()); await sleep(300);
+    const op0 = await inTree(`return getComputedStyle(rowOf('meta', 'lead').querySelector('.json-acts')).opacity`);
+    await (await page.evaluateHandle(new Function(IN + `return rowOf('meta', 'lead')`))).hover(); await sleep(300);
+    const op1 = await inTree(`return getComputedStyle(rowOf('meta', 'lead').querySelector('.json-acts')).opacity`);
+    check(op0 === '0' && op1 === '1', 'a row\'s ⋯ and × are hidden until it is hovered: ' + op0 + ' → ' + op1);
+    await click('meta', 'tags', '.json-tw'); await sleep(300);
+    check(JSON.stringify(await items()) === '["a","b"]' && await inTree(`return rowOf('meta', 'tags').getAttribute('aria-expanded')`) === 'true',
+      'the list opens in place, its items numbered: ' + JSON.stringify(await items()));
+    await inTree(`[...tree('meta').querySelectorAll('.json-add-row')].find((r) => r.style.getPropertyValue('--depth') === '1').querySelector('.json-add').click()`); await sleep(900);
+    await enter('c');
+    check(JSON.stringify((await meta()).tags) === '["a","b","c"]', '«+ добавить элемент» stores an item, its value typed: ' + JSON.stringify((await meta()).tags));
+    await click('meta', '1', '.json-more'); await sleep(300);
+    await inTree(`[...rowOf('meta', '1').querySelectorAll('[role=menuitem]')].find((b) => /Ниже/.test(b.textContent)).click()`); await sleep(900);
+    check(JSON.stringify((await meta()).tags) === '["b","a","c"]' && JSON.stringify(await items()) === '["b","a","c"]', '⋯ → move down: ' + JSON.stringify((await meta()).tags));
+    await click('meta', '3', '.json-more'); await sleep(300);
+    await inTree(`[...rowOf('meta', '3').querySelectorAll('[role=menuitem]')].find((b) => /Дублировать/.test(b.textContent)).click()`); await sleep(900);
+    check(JSON.stringify((await meta()).tags) === '["b","a","c","c"]', '⋯ → duplicate: ' + JSON.stringify((await meta()).tags));
+    await click('meta', '4', '.chip-x'); await sleep(400);
+    check(await inTree(`return !!rowOf('meta', '4').querySelector('.chip-x.pending')`) && (await meta()).tags.length === 4
+      && await inTree(`return getComputedStyle(rowOf('meta', '4').querySelector('.json-acts')).opacity`) === '1', 'an item\'s × is guarded: the ring first, shown, nothing written');
     await sleep(6800);
-    check(JSON.stringify((await meta()).tags) === '["b","a"]' && JSON.stringify(await items()) === '["b","a"]', 'when the ring closes the item is gone: ' + JSON.stringify((await meta()).tags));
-    check(!/[{}]/.test(await rawText()), 'still no raw object text with a list open');
+    check(JSON.stringify((await meta()).tags) === '["b","a","c"]' && JSON.stringify(await items()) === '["b","a","c"]', 'when the ring closes the item is gone: ' + JSON.stringify((await meta()).tags));
+    check(!/[{}]/.test(await rawText()), 'no raw object text with a list open');
 
     // «{ }»: the same value as pretty JSON, read back on blur; what does not parse is said
-    await page.click('.node-props .json-raw-toggle'); await sleep(300);
+    const rawOf = (p) => inTree(`tree(args[0]).querySelector('.json-raw-toggle').click()`, p);
+    await rawOf('meta'); await sleep(300);
     const json = () => page.$eval('.node-props textarea.json-raw', (t) => t.value);
     check(await json() === JSON.stringify(await meta(), null, 2), '«{ }» shows the value as pretty JSON');
     await blurWith('.node-props textarea.json-raw', '{"owner": "ops", "n": 3}'); await sleep(900);
@@ -222,9 +379,26 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     await blurWith('.node-props textarea.json-raw', '{"owner": '); await sleep(600);
     const badMsg = await page.$eval('.node-props .json-bad', (e) => e.textContent).catch(() => 'none');
     check(/не JSON/.test(badMsg) && (await meta()).owner === 'ops', 'text that is no JSON is said, nothing written');
-    await page.click('.node-props .json-raw-toggle'); await sleep(300);
-    check(!(await page.$('.node-props .json-bad')) && JSON.stringify(await page.$$eval('.node-props .json-row .json-key', (ks) => ks.map((k) => k.value))) === '["n","owner"]',
+    await rawOf('meta'); await sleep(300);
+    check(!(await page.$('.node-props .json-bad')) && JSON.stringify(await inTree(`return [...tree('meta').querySelectorAll('.json-row .json-k')].map((k) => k.textContent)`)) === '["n","owner"]',
       'and back to the tree, as stored');
+
+    // a text holding JSON: the tree, marked, its edits stored AS TEXT; «Сделать объектом» makes it one
+    const cfgLook = await inTree(`const t = tree('cfg'); return t && [t.querySelector('.json-textmark') && t.querySelector('.json-textmark').textContent, [...t.querySelectorAll('.json-row .json-k')].map((k) => k.textContent)]`);
+    check(cfgLook && cfgLook[0] === 'JSON в тексте' && JSON.stringify(cfgLook[1]) === '["a","b"]', 'a text holding JSON is a tree, marked «JSON в тексте»: ' + JSON.stringify(cfgLook));
+    await click('cfg', 'a', '.json-v'); await sleep(200); await enter('5');
+    const cfg = (await props()).cfg;
+    check(typeof cfg === 'string' && JSON.stringify(JSON.parse(cfg)) === '{"a":5,"b":[1,2]}', 'an edit is stored as text, the edited JSON: ' + JSON.stringify(cfg));
+    await rawOf('cfg'); await sleep(300);
+    check(await page.$eval('.node-props textarea.json-raw', (t) => t.value) === cfg, 'its raw mode edits the text itself');
+    await blurWith('.node-props textarea.json-raw', '{"a": 6, "b": [1, 2]}'); await sleep(900);
+    check((await props()).cfg === '{"a": 6, "b": [1, 2]}', 'stored as typed, still a text: ' + JSON.stringify((await props()).cfg));
+    await rawOf('cfg'); await sleep(300);
+    await inTree(`tree('cfg').querySelector('.json-make').click()`); await sleep(900);
+    check(JSON.stringify((await props()).cfg) === '{"a":6,"b":[1,2]}' && !(await inTree(`return !!tree('cfg').querySelector('.json-textmark')`)),
+      '«Сделать объектом» stores an object, the mark goes: ' + JSON.stringify((await props()).cfg));
+    const plain = await page.$$eval('.node-props .prop-value', (is) => is.map((i) => i.value));
+    check(plain.includes('{not json'), 'a text that fails to parse stays a plain text value: ' + JSON.stringify(plain));
 
     // edits: a value type, required, a new field, a removal — each the same `fields` property
     const row = (n) => page.evaluateHandle((n) => [...document.querySelectorAll('.node-props .decl-field')].find((f) => f.querySelector('.decl-name').value === n), n);

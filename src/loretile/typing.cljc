@@ -9,7 +9,7 @@
    Declarations are DATA Loretile compiles itself (never a Malli form from a
    request or a log): a field is {:value base-or-value-type, :required,
    :nullable, :enum, :pattern, :min, :max, :items, :values, :fields,
-   :distinct, :description, :labels}. :labels names enum values for a
+   :distinct, :description, :labels, :example}. :labels names enum values for a
    reader — {value label}, a label a text or {locale text} — never what is
    written: the value stays raw. Bases: text integer number boolean date-time
    list map. A field name means one thing in the whole ontology: the
@@ -33,7 +33,7 @@
 
 (def base-types #{"text" "integer" "number" "boolean" "date-time" "list" "map"})
 
-(def ^:private decl-keys #{:value :required :nullable :enum :pattern :min :max :items :values :fields :distinct :description :labels})
+(def ^:private decl-keys #{:value :required :nullable :enum :pattern :min :max :items :values :fields :distinct :description :labels :example})
 
 ;; --- JSON in: property names as sent ------------------------------------------------
 
@@ -87,6 +87,7 @@
 
 (defn- ctx [p]
   {:vts (into {} (for [v (:value-types p)] [(name (:id v)) (:decl v)]))
+   :vt-words (into {} (for [v (:value-types p)] [(name (:id v)) (select-keys v [:label :description])]))
    :ifaces (into {} (for [i (:interfaces p)] [(:id i) i]))
    :types (into {} (for [t (:node-types p)] [(:id t) t]))
    :rels (into {} (for [r (:relations p)] [(:id r) r]))})
@@ -308,6 +309,8 @@
    :values [map? "a value or a declaration"]
    :fields [map? "an object of field declarations"]
    :description [string? "text"]
+   ;; a value a reader is shown as a model (a form's placeholder, «for example»)
+   :example [#(or (string? %) (number? %)) "a text or a number"]
    :labels [#(and (map? %) (every? (fn [l] (or (string? l) (and (map? l) (seq l) (every? string? (vals l))))) (vals %)))
             "an object of value → label, a label a text or an object of language → text"]})
 
@@ -444,7 +447,7 @@
 
 ;; --- compiling a type's schema --------------------------------------------------------
 
-(def ^:private iso-date-time
+(def iso-date-time
   #"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$")
 
 (defn- ->malli
@@ -524,6 +527,53 @@
         (when-not (m/validate s v)
           (me/humanize (m/explain s v)))))))
 
+(defn- problem-of
+  "One Malli error of a field schema (`->malli` built it) → {:path :rule
+   :value :message}: `rule` a stable code (required, unknown-field, kind,
+   min, max, pattern, enum, distinct), read off the schema that failed."
+  [{:keys [in schema value type] :as err}]
+  (let [form (m/form schema)
+        [head props] (if (vector? form) [(first form) (when (map? (second form)) (second form))] [form nil])
+        n (when (or (and (= :string head) (string? value)) (and (= :vector head) (vector? value))) (count value))
+        rule (cond (= type ::m/missing-key) "required"
+                   (= type ::m/extra-key) "unknown-field"
+                   (= head :enum) "enum"
+                   (= head :>=) "min"
+                   (= head :<=) "max"
+                   (= head :fn) (if (str/starts-with? (str (:error/message props)) "should match") "pattern" "distinct")
+                   n (if (and (:min props) (< n (:min props))) "min" "max")
+                   :else "kind")]
+    (cond-> {:path (vec in) :rule rule
+             :message (cond (= rule "required") "a required field, missing"
+                            (= rule "unknown-field") "not a field of this type"
+                            (= head :re) "should be a date-time: YYYY-MM-DD, optionally THH:MM[:SS] and a zone"
+                            :else (me/error-message err))}
+      (not= type ::m/missing-key) (assoc :value value))))
+
+(defn- problems-of
+  "Why value `v` does not meet field schema `s`: {field [{:rule :value
+   :message :path?}]} (`path` inside a nested field), or nil."
+  [s v]
+  (when-not (m/validate s v)
+    (->> (:errors (m/explain s v))
+         ;; a nullable field's [:maybe …] reports its «should be nil» branch too
+         (remove #(= :nil (let [f (m/form (:schema %))] (if (vector? f) (first f) f))))
+         (map problem-of)
+         ;; a value of the wrong kind: its limits say nothing more
+         (group-by :path)
+         (mapcat (fn [[_ ps]] (if-let [k (seq (filter #(= "kind" (:rule %)) ps))] k ps)))
+         (group-by #(first (:path %)))
+         (map (fn [[f ps]] [f (mapv (fn [x] (let [p (vec (rest (:path x)))] (if (seq p) (assoc x :path p) (dissoc x :path)))) ps)]))
+         (into (sorted-map))
+         not-empty)))
+
+(defn node-problems
+  "`node-problem`, each reason with its rule: {name [{:rule :value :message
+   :path?}]} or nil — what POST /api/validate answers."
+  [p n lenient?]
+  (when (checked? p (:kind n))
+    (problems-of (validator p (:kind n) lenient?) (normal (or (:properties n) {})))))
+
 (defn relation-checked?
   "Are edges of relation `rel` checked under profile `p` (it declares fields)?"
   [p rel]
@@ -538,6 +588,12 @@
           v (normal (or (:properties e) {}))]
       (when-not (m/validate s v)
         (me/humanize (m/explain s v))))))
+
+(defn edge-problems
+  "`edge-problem`, each reason with its rule (`node-problems`)."
+  [p e]
+  (when (relation-checked? p (:type e))
+    (problems-of (validator p [:relation (:type e)] false) (normal (or (:properties e) {})))))
 
 ;; --- JSON Schema: what another system checks a record against ------------------------
 
@@ -577,6 +633,7 @@
             (:enum d) (assoc "enum" (vec (:enum d)))
             (and (:enum d) (seq (labels-of d))) (assoc "x-enum-labels" (labels-of d))
             (seq (:description d)) (assoc "description" (:description d))
+            (some? (:example d)) (assoc "examples" [(:example d)])
             (seq (:chain d)) (assoc "x-value-type" (first (:chain d))))]
     (if (:nullable d) {"anyOf" [s {"type" "null"}]} s)))
 
@@ -601,11 +658,16 @@
 
 ;; --- what a reader sees -------------------------------------------------------------
 
-(defn- describe-fields [fs]
-  (vec (for [[n {:keys [decl origin]}] (sort-by key fs)]
+(defn- describe-fields [c fs]
+  (vec (for [[n {:keys [decl origin]}] (sort-by key fs)
+             :let [vt (get (:vt-words c) (first (:chain decl)))]]
          (cond-> {:name n :value (or (first (:chain decl)) (:base decl)) :base (:base decl)
                   :required (boolean (:required decl)) :nullable (boolean (:nullable decl))
                   :origin (mapv name origin)}
+           ;; its value type in words: its title, what it is
+           (:label vt) (assoc :value-label (:label vt))
+           (:description vt) (assoc :value-description (:description vt))
+           (some? (:example decl)) (assoc :example (:example decl))
            (:enum decl) (assoc :enum (:enum decl))
            (:min decl) (assoc :min (:min decl))
            (:max decl) (assoc :max (:max decl))
@@ -621,7 +683,7 @@
   "Relation `rid`'s edge fields (as `describe`'s) and its link rules."
   [p rid]
   (let [c (ctx p)]
-    {:fields (describe-fields (relation-fields c rid))
+    {:fields (describe-fields c (relation-fields c rid))
      :rules (vec (:rules (get (:rels c) rid)))}))
 
 (defn rule-text
@@ -654,10 +716,12 @@
 (defn describe
   "Type `type-id`'s fields for a reader (MCP, forms): [{:name :value
    :required :nullable :enum :labels :min :max :patterns :items :item-enum
-   :item-labels :distinct :origin}] sorted by name,
+   :item-labels :distinct :origin :example :value-label :value-description}]
+   sorted by name (`:value-label` / `:value-description`: its value type's
+   title and what it is),
    and the interfaces it implements (at any depth)."
   [p type-id]
   (let [c (ctx p)
         ifs (interfaces-of c (:implements (get (:types c) type-id)))]
     {:interfaces (if (:cycle ifs) [] (vec (sort (map name ifs))))
-     :fields (describe-fields (fields-of c type-id))}))
+     :fields (describe-fields c (fields-of c type-id))}))

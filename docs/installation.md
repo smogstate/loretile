@@ -342,6 +342,44 @@ ontology — a relation's schema is for an edge's `properties`, with its link
 rules under `x-rules`. Validate a record
 with any JSON Schema library before it goes out, instead of meeting a 422.
 
+**Or let the server check it.** `POST /api/validate` (the same token as
+`/api/patch`) runs the very check a write meets — the patch's translation and
+the graph's rules — and answers EVERY problem of every item; nothing is
+stored. Name a data graph (`"graph"`: its ontology, and its nodes — an edge
+may reach them by id or `{"type", "key"}`, its links count toward a maximum,
+its identities are taken) or an ontology graph (`"ontology"`: that ontology
+alone — edges only among the nodes sent). Three shapes:
+
+    {"graph": "urn:acme:delivery", "nodes": [...], "edges": [...]}      nodes and edges as a patch sends them
+    {"ontology": "urn:acme:releases", "type": "Candidate",
+     "object": {"digest": "abc", "version": 0, "colour": "red"}}       one object: its keys are its fields
+    {"graph": "urn:acme:delivery", "type": "Candidate", "objects": [{…}, {…}]}
+
+An object is checked as a NEW node of the type (its identity must be free);
+a patch body may be sent as it is (`id` and `mode` merge or replace are
+taken; `remove`, `set`, `create` are not). The answer, in the request's
+order:
+
+    {"ok": false,
+     "items": [{"ref": "object", "ok": false, "problems": [
+        {"field": "colour",  "rule": "unknown-field", "value": "red", "message": "not a field of this type"},
+        {"field": "digest",  "rule": "pattern", "value": "abc", "message": "should match ^[a-f0-9]{64}$"},
+        {"field": "version", "rule": "min", "value": 0, "message": "should be at least 1"}]}],
+     "gaps": [{"ref": "nodes[3]", "id": "c9", "relation": "ships-in", "to": "Release", "min": 1, "have": 0,
+               "message": "at least 1 ships-in link to a Release; it has 0"}]}
+
+`ref` is `nodes[i]`, `edges[i]`, `object` or `objects[i]` (a node's item also
+has its `id`); `rule` is a stable code — `required`, `kind`, `min`, `max`,
+`pattern`, `enum`, `distinct`, `unknown-field`, `unknown-type`,
+`unknown-relation`, `relation-not-allowed` (the relation does not join those
+types), `unknown-node` (an edge's end), `too-many-links` (a link rule's max),
+`identity-taken`, `no-identity` (a node named by a key its type does not
+declare), `cycle`; `gaps` are link minima not met — never a refusal (a node
+is written before its edges); `problems` beside `items` holds what belongs
+to no one item. A malformed request is a `400` naming the shapes; `404` /
+`410` for a graph not held / deleted. MCP agents have the same check as the
+read tool `validate-json`.
+
 **From a queue.** A consumer posts each message's body to `/api/patch` as it
 is, and decides by the answer:
 
@@ -418,7 +456,9 @@ Agents (Claude Code, any MCP client) reach the server's graphs at
 
 - **Read tools:** `list-graphs`, then on a graph's URN `describe-ontology`,
   `search-nodes` (words, and meaning when an embedding model is set up),
-  `open-node`, `list-nodes`, `list-edges`, `check-cqs`; to traverse,
+  `open-node`, `list-nodes`, `list-edges`, `check-cqs`, `validate-json`
+  (JSON checked before a write, on a graph or an `ontology` — the answer of
+  `POST /api/validate`); to traverse,
   `expand-node`, `find-paths` (how two nodes are connected), `select-nodes`
   (a type's nodes by their properties); the team's pinned views:
   `list-views`, `open-view` (below).
@@ -451,6 +491,7 @@ leading out of what was found:
 | `/api/graph/path` | `graph, from, to, max-length? (6), max-paths? (3), relation?, directed?` | the shortest chains between two nodes (`steps[0].paths`), or `reason` when none is within `max-length` |
 | `/api/graph/select` | `graph, type, where? {field: value \| [values] \| {min, max}}, limit? (200), from?` | a type's nodes whose properties match, by title, paged (`total`, `next`) |
 | `/api/graph/find` | `graph, query, limit? (20), mode? (hybrid, semantic, verbatim)` | the search's hits, each with why it matched (`words`, `meaning`, `both`) |
+| `/api/graph/cycles` | `graph, relation?, limit? (2 000)` | the nodes on a directed cycle of links (`grounded-in` aside; one relation when given): `steps[0].cycles` each cycle's nodes, biggest first, each in the order its links run from its smallest id; `count` cycles, `topics` on them, `truncated` when cut — deterministic, the same graph gives the same answer |
 | `/api/graph/scene` | `graph, recipe: [steps]` | steps in order — each `{"step": "expand", …}` as above, plus `show {ids}`, `hide {ids?, type?}`, `galaxy {hub, border?}` |
 
 At most 2 000 topics an answer. A **saved view** is a recipe with a title, kept
@@ -507,7 +548,7 @@ graph already holds are skipped, so a chunk can be sent again:
 | `[:mcp :token]` | `MCP_TOKEN` | — | the token for MCP at `/api/mcp`; none: open (see `MCP_OPEN`) |
 | `[:mcp :writes]` | `MCP_WRITES` | `false` | offer MCP's write tools |
 | `[:mcp :open]` | `MCP_OPEN` | — | unset: open while no token is set; `true`: open always; `false`: a token always (absent without one) |
-| `[:api :token]` | `API_TOKEN` | — | one shared token for `/api/patch`, `/api/changes`, `/api/schema`; none: open (see `API_OPEN`) |
+| `[:api :token]` | `API_TOKEN` | — | one shared token for `/api/patch`, `/api/changes`, `/api/schema`, `/api/validate`; none: open (see `API_OPEN`) |
 | `[:api :clients]` | `API_CLIENTS` | — | one token per system, `{name token}`; writes carry the name |
 | `[:api :open]` | `API_OPEN` | — | unset: open while no token is set (writes as «api»); `true`: open always; `false`: a token always (absent without one) |
 | `[:mcp :clients]` | `MCP_CLIENTS` | — | one token per agent, `{name token}`; writes carry the name |

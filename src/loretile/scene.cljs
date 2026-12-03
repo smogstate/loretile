@@ -14,7 +14,7 @@
 
    What the assistant's tools call (each step returns a promise of the
    answer {:kg :scene}, or of {:error msg}): show! expand! path! select!
-   find! galaxy! hide! add! open-alone! · back! forward! home! · save!
+   find! cycles! galaxy! hide! add! open-alone! · back! forward! home! · save!
    rename! pin! delete! open! open-saved! · current (what is on screen)."
   (:require [cljs.reader :as reader]
             [promesa.core :as p]
@@ -39,6 +39,8 @@
   (let [{:keys [gid recipe]} @state]
     (when (= gid @store/current) (not-empty recipe))))
 
+(declare back!)
+
 (defn- ask!
   "The answer for key `k` = [gid head recipe]: asked once, kept; the newest
    becomes what the map draws when its recipe is still the one on."
@@ -57,7 +59,14 @@
                                (swap! answers #(assoc (into {} (remove (fn [[[g h]]] (and (= g gid) (not= h head)))) %) k v))
                                (when (and (= rc (recipe)) (= gid @store/current)) (reset! shown (assoc v :gid gid :recipe rc)))
                                v)))
-                   (p/catch (fn [e] (let [v {:error (ex-message e) :at (js/Date.now)}] (swap! answers assoc k v) v)))
+                   ;; refused or failed: the step is taken back (the draft as it was) and
+                   ;; the reason goes to the app's error banner — never a note left on the
+                   ;; map re-asking every 5 s (2026-12-03: «HTTP 400 still hanging on the ui»)
+                   (p/catch (fn [e] (let [v {:error (ex-message e) :at (js/Date.now)}]
+                                      (when (and (= rc (recipe)) (= gid @store/current))
+                                        (reset! store/last-error {:error :view-failed :detail (ex-message e)})
+                                        (back!))
+                                      v)))
                    (p/finally #(swap! asking dissoc k)))]
         (swap! asking assoc k pr)
         pr)))
@@ -70,8 +79,7 @@
   []
   (when-let [rc (recipe)]
     (let [k (key-of rc) a (get @answers k)]
-      ;; a failed replay is asked again after 5 s, not on every render
-      (when (and (or (nil? a) (and (:error a) (> (- (js/Date.now) (:at a)) 5000))) (not (get @asking k)))
+      (when (and (nil? a) (not (get @asking k)))
         (js/setTimeout #(ask! k) 0))
       a)))
 
@@ -117,10 +125,23 @@
                           :back (if (= gid (:gid s)) (conj (:back s) (select-keys s [:recipe :saved])) [{:recipe [] :saved nil}])}))
     (if (seq rc) (ask! (key-of (vec rc))) (do (reset! shown nil) (p/resolved nil)))))
 
+(def ^:private max-steps 50)   ; the server's recipe-schema: at most 50 steps
+
+(defn- grown
+  "Recipe `rc` with step `st`: a `show` or `all` makes the scene anew, so it
+   starts the recipe (what came before it no longer counts); past `max-steps`
+   the scene so far becomes one `show` of its topics (≤ 2 000) and `st` after it
+   — a long session never grows a recipe the server refuses."
+  [rc st]
+  (let [r (if (#{"show" "all"} (:step st)) [st] (conj (vec rc) st))]
+    (if (<= (count r) max-steps)
+      r
+      [{:step "show" :ids (vec (take 2000 (get (info) "ids")))} st])))
+
 (defn step!
   "Add step `st` to the scene on (from Home: a new draft of that step)."
   [st]
-  (go! (conj (vec (recipe)) st) (:saved @state)))
+  (go! (grown (recipe) st) (:saved @state)))
 
 (defn show! "Only topics `ids`." [ids] (step! {:step "show" :ids (vec ids)}))
 (defn expand!
@@ -136,6 +157,11 @@
   [type & [opts]]
   (step! (merge {:step "select" :type type} opts)))
 (defn find! "The search's hits for `query`; `opts` {:limit :mode}." [query & [opts]] (step! (merge {:step "find" :query query} opts)))
+(defn cycles!
+  "A new draft of the topics on directed cycles (of `relation` only, when
+   given), each cycle a ring on the map (ui/scene-layout)."
+  [& [relation]]
+  (go! [(cond-> {:step "cycles"} (seq relation) (assoc :relation relation))] nil))
 (defn galaxy! "Topic `hub`'s galaxy with its border (unless {:border false})." [hub & [opts]] (step! (merge {:step "galaxy" :hub hub :border true} opts)))
 (defn hide!
   "The scene without topics `ids` (or `opts` {:type t}). From Home, a new draft
@@ -146,7 +172,9 @@
   (let [h (merge {:step "hide"} (when (seq ids) {:ids (vec ids)}) opts)]
     (if (recipe)
       (step! h)
-      (go! [(if (store/windowed?) {:step "show" :ids (vec (keys (:concepts (store/kg))))} {:step "all"}) h] nil))))
+      ;; the window's own topics (≤ 2 000, a scene's cap) — not every topic held: the
+      ;; far ends of its links come along and passed the cap (2026-12-03: refused)
+      (go! [(if (store/windowed?) {:step "show" :ids (vec (take 2000 (:ids (store/window-of))))} {:step "all"}) h] nil))))
 (defn add!
   "Topics `ids` added to what is shown (with their links to it): a `show` of
    the scene's topics and those."

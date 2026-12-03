@@ -245,6 +245,21 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       'without a type: every type of the ontology, an undeclared one open');
     check((await post('api/schema', { graph: DEL, type: 'Nope' })).status === 404, 'an unknown type: 404');
 
+    // POST /api/validate: the same door, every problem of every item, nothing stored
+    const vhead = (await post('api/changes', { graph: DEL, since: 0 })).body.head;
+    r = await post('api/validate', { graph: DEL, type: 'Candidate', objects: [{ ...full, digest: 'b'.repeat(64) }, { digest: 'abc', version: 0, extra: 1 }] });
+    const vp = r.body && r.body.items && r.body.items[1].problems.map((p) => p.field + ':' + p.rule).sort().join(' ');
+    check(r.status === 200 && r.body.ok === false && r.body.items[0].ok && vp === 'digest:pattern environment:required extra:unknown-field manifest_ref:required version:min',
+      'POST /api/validate: each object against the type, every problem named (' + vp + ')');
+    r = await post('api/validate', { graph: DEL, nodes: [{ id: 'c99', type: 'Candidate', title: 'c99', properties: full }] });
+    check(r.status === 200 && r.body.items[0].problems[0].rule === 'identity-taken' && /c7/.test(r.body.items[0].problems[0].message),
+      'against the stored graph: its identities taken (' + JSON.stringify(r.body).slice(0, 160) + ')');
+    check((await post('api/changes', { graph: DEL, since: 0 })).body.head === vhead, 'and nothing stored');
+    check((await post('api/validate', { graph: DEL, nodes: [] }, { token: null })).status === 401, 'validate: no token, 401');
+    r = await post('api/validate', { graph: DEL, type: 'Candidate', nodes: [] });
+    check(r.status === 400 && /"objects"/.test(r.body.error), 'a bad shape: 400 naming the shapes');
+    check((await post('api/validate', { graph: DEL, nodes: [] }, { base: closed.base, token: null })).status === 404, 'API_OPEN=false: absent');
+
     // relation rules: an edge's fields, and how many edges a node has (max refused, min a gap)
     await send({ id: 'o-acct-back', nodes: [{ id: 'Candidate', properties: { fields: { ...candFields, notes: { value: 'text' } } } }] }, { gid: ONT });
     r = await send({ id: 'o-ships', edges: [{ from: 'Candidate', relation: 'ships-in', to: 'Release', label: 'ships in',

@@ -29,89 +29,244 @@
           (and (= "integer" base) (not (js/Number.isInteger n))) ::bad
           :else n)))
 
+(def ^:private date-example "A date-time a reader can copy." "2026-12-03T10:00")
+
+(defn- limits
+  "A field's min / max in words, read by its base: a text's characters, a
+   list's items, a number's value — «от 1 до 50 символов»; nil without either."
+  [{:keys [base min max]}]
+  (let [[u1 un] (case base "text" [:ui/fc-char-1 :ui/fc-char-n] "list" [:ui/fc-item-1 :ui/fc-item-n] nil)
+        unit (fn [n] (when u1 (str " " (t (i18n/plural n [u1 un un])))))]
+    (cond (and min max) (str (t :ui/fc-range {"{min}" min "{max}" max}) (unit max))
+          min (str (t :ui/fc-from {"{min}" min}) (unit min))
+          max (str (t :ui/fc-to {"{max}" max}) (unit max)))))
+
+(defn check
+  "What is wrong with the text `s` typed into field `f` (typing/describe's),
+   in a few words — its declaration's own rules, checked while one types:
+   required, a number or a whole one, min / max (a text's length, a number's
+   value), its patterns (checked safe by the model check), its allowed
+   values, a date's shape. nil when it fits. The server's write check stays
+   the final word."
+  [{:keys [base required min max patterns enum labels example]} s]
+  (let [s (str/trim (str s))
+        out (fn [ok?] (when-not ok? (t :ui/fc-one-of {"{vs}" (str/join ", " (map #(label labels %) enum))})))]
+    (cond
+      (str/blank? s) (when required (t :ui/fc-required))
+      (#{"integer" "number"} base)
+      (let [n (js/Number s)]
+        (cond (js/isNaN n) (t :ui/fc-number)
+              (and (= "integer" base) (not (js/Number.isInteger n))) (t :ui/fc-integer)
+              (and min (< n min)) (t :ui/fc-at-least {"{n}" min})
+              (and max (> n max)) (t :ui/fc-at-most {"{n}" max})
+              (seq enum) (out (some #{n} enum))))
+      (= "text" base)
+      (let [c (count s)
+            ;; a pattern never runs on a longer text (typing/pattern-text-max)
+            mx (if (seq patterns) (cljs.core/min (or max typing/pattern-text-max) typing/pattern-text-max) max)]
+        (cond (and min (< c min)) (i18n/tn (- min c) [:ui/fc-more-1 :ui/fc-more-2 :ui/fc-more-5])
+              (and mx (> c mx)) (str (t :ui/fc-at-most {"{n}" mx}) " " (t (i18n/plural mx [:ui/fc-char-1 :ui/fc-char-n :ui/fc-char-n])))
+              (some #(not (re-find (re-pattern %) s)) patterns)
+              (t :ui/fc-format {"{f}" (if (some? example) (str example) (first (remove #(re-find (re-pattern %) s) patterns)))})
+              (seq enum) (out (some #{s} enum))))
+      (= "date-time" base) (when-not (re-find typing/iso-date-time s) (t :ui/fc-format {"{f}" (or (some-> example str) date-example)})))))
+
 (defn value-of
   "The input's text as the field's value: nil when emptied (the property
-   goes), ::bad when it cannot be read as the field's base."
-  [{:keys [base items]} s]
+   goes), ::bad when it breaks the field's rules (`check`) — nothing is
+   written then."
+  [{:keys [base] :as f} s]
   (let [s (str/trim (str s))]
     (cond
+      (check f s) ::bad
       (str/blank? s) nil
       (#{"integer" "number"} base) (parse-number base s)
-      (= "list" base) (let [xs (vec (remove str/blank? (map str/trim (str/split s #","))))
-                            xs (if (#{"integer" "number"} items) (mapv #(parse-number items %) xs) xs)]
-                        (if (some #{::bad} xs) ::bad xs))
-      (= "map" base) (try (let [v (js->clj (js/JSON.parse s))] (if (map? v) v ::bad)) (catch :default _ ::bad))
       :else s)))
 
-(defn text-of
-  "A stored value as the input shows it."
-  [{:keys [base]} v]
-  (cond (nil? v) ""
-        (= "list" base) (str/join ", " (map str v))
-        (= "map" base) (js/JSON.stringify (clj->js v))
-        :else (str v)))
+(defn text-of "A stored value as the input shows it." [_ v] (if (nil? v) "" (str v)))
 
-(defn- hint [{:keys [base value enum labels min max patterns]}]
-  (str/join " · " (remove nil? [value
-                                (when (= "list" base) (t :ui/field-list-hint))
-                                (when (= "map" base) (t :ui/field-map-hint))
-                                (when min (str "≥ " min)) (when max (str "≤ " max))
-                                (when (seq patterns) (first patterns))
-                                (when (and (seq enum) (not= "text" base)) (str/join " | " (map #(label labels %) enum)))])))
+(defn about
+  "What field `f` (typing/describe's) asks of its value, in words, one line
+   each — [[class text-or-hiccup]]: its value type (a value type by its
+   title, with what it is), required, its limits by base, an example (else
+   its pattern, under «format»), its description. Allowed values are not
+   repeated: every field with them is a choice. Empty when it asks nothing
+   an input does not already show (a plain text, number, yes/no, list or
+   object): no ⓘ then."
+  [{:keys [base value value-label value-description required items distinct patterns example description] :as f}]
+  (let [vt? (not (typing/base-types value))
+        lim (limits f)
+        ex (or (some-> example str) (when (= "date-time" base) date-example))
+        own-desc (when (not= description value-description) description)]
+    (vec (remove nil?
+                [(when (or vt? required lim (seq patterns) ex own-desc value-description items distinct (= "integer" base))
+                   ["base" (str (when vt? (str (or value-label value) " — "))
+                                (i18n/enum-label "base" base)
+                                (when items (str ", " (t :ui/fc-items-of {"{base}" (i18n/enum-label "base" items)}))))])
+                 (when value-description ["vt" value-description])
+                 (when required ["req" (t :ui/field-required)])
+                 (when lim ["lim" lim])
+                 (when distinct ["lim" (t :ui/fc-distinct)])
+                 (cond ex ["ex" (t :ui/fc-example {"{v}" ex})]
+                       (seq patterns) ["pat" [:<> (t :ui/fc-pattern) " " [:code (str/join " · " patterns)]]])
+                 (when own-desc ["desc" own-desc])]))))
+
+(defn- info
+  "The ⓘ after a field's name and its tooltip (role=tooltip, the button's
+   aria-describedby): shown on hover (it stays while the pointer is over the
+   tooltip), on keyboard focus and on a tap — a tap again, a tap outside,
+   Escape or scrolling closes it. Placed fixed under the button (above when
+   there is no room), kept inside the popup (or card) across and the screen."
+  [tid _ _]
+  (let [open (r/atom false) btn (atom nil) tip (atom nil) timer (atom nil)
+        ptype (atom nil) was (atom false)
+        show! #(do (js/clearTimeout @timer) (reset! open true))
+        hide! #(do (js/clearTimeout @timer) (reset! open false))
+        soon! #(do (js/clearTimeout @timer) (reset! timer (js/setTimeout hide! 150)))
+        out (fn [^js e] (when (and @open (not (some-> @btn (.contains (.-target e)))) (not (some-> @tip (.contains (.-target e)))))
+                          (hide!)))
+        scrolled (fn [^js e] (when (and @open (not (some-> @tip (.contains (.-target e))))) (hide!)))
+        place! (fn []
+                 (when-let [^js t @tip]
+                   (when (and @open @btn)
+                     ;; across: inside the box that scrolls it (the popup, the chat) —
+                     ;; what lies beside that box (the map's rail) may paint over it
+                     (let [b (.getBoundingClientRect @btn)
+                           vw js/window.innerWidth vh js/window.innerHeight
+                           box (loop [e (.-parentElement @btn)]
+                                 (cond (nil? e) nil
+                                       (not= "visible" (.-overflowX (js/getComputedStyle e))) (.getBoundingClientRect e)
+                                       :else (recur (.-parentElement e))))
+                           lo (js/Math.max 8 (if box (+ (.-left box) 4) 0))
+                           hi (js/Math.min (- vw 8) (if box (- (.-right box) 4) vw))
+                           _ (set! (.. t -style -maxWidth) (str (js/Math.min 300 (- hi lo)) "px"))
+                           w (.-offsetWidth t) h (.-offsetHeight t)
+                           below (+ (.-bottom b) 6)]
+                       (set! (.. t -style -left) (str (js/Math.max lo (js/Math.min (.-left b) (- hi w))) "px"))
+                       (set! (.. t -style -top) (str (if (and (> (+ below h) (- vh 8)) (> (- (.-top b) h 6) 8)) (- (.-top b) h 6) below) "px"))))))]
+    (r/create-class
+     {:component-did-mount (fn []
+                             (js/document.addEventListener "pointerdown" out true)
+                             (js/document.addEventListener "scroll" scrolled true))
+      :component-will-unmount (fn []
+                                (js/clearTimeout @timer)
+                                (js/document.removeEventListener "pointerdown" out true)
+                                (js/document.removeEventListener "scroll" scrolled true))
+      :component-did-update place!
+      :reagent-render
+      (fn [tid label lines]
+        [:<>
+         [:button.field-info {:type "button" :ref #(reset! btn %) :aria-label label :aria-describedby tid
+                              :aria-expanded @open
+                              :on-pointer-enter #(when (= "mouse" (.-pointerType %)) (show!))
+                              :on-pointer-leave #(when (= "mouse" (.-pointerType %)) (soon!))
+                              :on-pointer-down #(do (reset! ptype (.-pointerType %)) (reset! was @open))
+                              :on-focus show!
+                              :on-blur hide!
+                              ;; a tap toggles (its focus opened it a moment before); a
+                              ;; click keeps it; a key (detail 0) toggles
+                              :on-click (fn [^js e]
+                                          (cond (zero? (.-detail e)) (swap! open not)
+                                                (= "mouse" @ptype) (show!)
+                                                :else (reset! open (not @was))))
+                              :on-key-down #(when (and (= "Escape" (.-key %)) @open)
+                                              (.preventDefault %) (.stopPropagation %) (hide!))}
+          [:span {:aria-hidden true} "i"]]
+         [:span.field-tip {:role "tooltip" :id tid :ref #(reset! tip %) :class (when @open "on")
+                           :on-pointer-enter #(when (= "mouse" (.-pointerType %)) (show!))
+                           :on-pointer-leave #(when (= "mouse" (.-pointerType %)) (soon!))}
+          (for [[i [cls text]] (map-indexed vector lines)]
+            ^{:key i} [:span {:class (str "tip-" cls)} text])]])})))
+
+(defonce ^:private row-n (atom 0))
+
+(defn- base-kind "A declared base as the kind of a new item." [b]
+  (case b ("integer" "number") "number" "boolean" "yes-no" "map" "object" "list" "list" "text"))
+
+(declare json-tree)
 
 (defn field-row
   "One field: `f` from typing/describe, its value `v`, `put` (fn [value-or-nil]),
-   `problem` — the write check's words for it, or nil. Semi-controlled (the
-   map redraws every tick): written on blur, Enter or a choice."
-  [f v put problem]
-  (let [{:keys [name base enum labels item-enum item-labels required origin description]} f
-        k (str name "=" (pr-str v))
-        commit! (fn [s] (let [x (value-of f s)]
-                          (when (and (not= ::bad x) (not= x v)) (put x))))
-        bad? (fn [s] (= ::bad (value-of f s)))]
-    [:div.field-row {:class (str (when required "required") (when problem " has-problem"))}
-     [:label.field-name {:title (str/join "\n" (remove nil? [description (t :ui/field-from {"{origin}" (str/join ", " origin)})]))}
-      name (when required [:span.field-req {:title (t :ui/field-required)} " *"])]
-     (cond
-       (= "boolean" base)
-       ^{:key k} [:input.field-input {:type "checkbox" :checked (true? v)
-                                      :on-change #(put (.. % -target -checked))}]
-       (seq enum)
-       ^{:key k} [:select.field-input {:value (if (nil? v) "" (str v))
-                                       :on-change #(let [s (.. % -target -value)]
-                                                     (put (when (seq s) (some (fn [x] (when (= s (str x)) x)) enum))))}
-                  [:option {:value ""} (t :ui/field-unset)]
-                  (for [x enum] ^{:key (str x)} [:option {:value (str x)} (label labels x)])]
-       ;; a list of enum values: one checkbox each, the list written in the
-       ;; declaration's order (the write check still judges min / max items)
-       (and (= "list" base) (seq item-enum))
-       (let [on (set v)]
-         ^{:key k} [:span.field-input.field-choices
-                    (for [x item-enum]
-                      ^{:key (str x)}
-                      [:label.check [:input {:type "checkbox" :checked (contains? on x)
-                                             :on-change #(let [now (if (.. % -target -checked) (conj on x) (disj on x))]
-                                                           (put (not-empty (filterv now item-enum))))}]
-                       " " (label item-labels x)])])
-       (= "map" base)
-       ^{:key k} [:textarea.field-input {:default-value (text-of f v) :rows 2 :placeholder (hint f)
-                                         :on-blur #(commit! (.. % -target -value))}]
-       :else
-       ^{:key k} [:input.field-input {:type (case base ("integer" "number") "number" "text")
-                                      :step (when (= "number" base) "any")
-                                      :default-value (text-of f v) :placeholder (hint f)
-                                      :on-key-down #(when (= "Enter" (.-key %)) (.blur (.-target %)))
-                                      :on-input #(.toggle (.-classList (.-target %)) "bad" (bad? (.. % -target -value)))
-                                      :on-blur #(commit! (.. % -target -value))}])
-     (when problem [:span.field-problem (str/join "; " (if (sequential? problem) problem [problem]))])]))
+   `problem` — the write check's words for it, or nil. Its name, «*» when
+   required, an ⓘ with what it asks in words (`about`; none when it asks
+   nothing). Semi-controlled (the map redraws every tick): written on blur,
+   Enter or a choice; checked while typed (`check`) — a red line under it
+   and nothing written while wrong. A map or a list (but a list of chosen
+   values) is edited as a JSON tree: `scope` its popup's node, `x` (fn [path
+   rm]) a guarded removal inside it."
+  [_ _ _ _ & _]
+  (let [id (str "fld-" (swap! row-n inc)) msg (r/atom nil) timer (atom nil)]
+    (fn [f v put problem & [{:keys [scope x]}]]
+      (let [{:keys [name base enum labels item-enum item-labels required origin items example]} f
+            k (str name "=" (pr-str v))
+            lines (about f)
+            ;; the red line belongs to the value it was typed over
+            why (let [[at w] @msg] (when (= at v) w))
+            judge (fn [^js el] (if (some-> el .-validity .-badInput) (t :ui/fc-number) (check f (.-value el))))
+            commit! (fn [^js el]
+                      (js/clearTimeout @timer)
+                      (let [w (judge el) x (value-of f (.-value el))]
+                        (reset! msg (when w [v w]))
+                        (when (and (not w) (not= ::bad x) (not= x v)) (put x))))]
+        [:div.field-row {:class (str (when required "required") (when problem " has-problem"))}
+         [:span.field-head
+          [:label.field-name {:for id :title (t :ui/field-from {"{origin}" (str/join ", " origin)})}
+           name (when required [:span.field-req {:aria-hidden true} " *"])]
+          (when (seq lines) [info (str id "-tip") (t :ui/field-about {"{name}" name}) lines])]
+         (cond
+           (= "boolean" base)
+           ^{:key k} [:input.field-input {:id id :type "checkbox" :checked (true? v)
+                                          :on-change #(put (.. % -target -checked))}]
+           (seq enum)
+           ^{:key k} [:select.field-input {:id id :value (if (nil? v) "" (str v)) :aria-required required
+                                           :on-change #(let [s (.. % -target -value)]
+                                                         (put (when (seq s) (some (fn [x] (when (= s (str x)) x)) enum))))}
+                      [:option {:value ""} (t :ui/field-unset)]
+                      (for [x enum] ^{:key (str x)} [:option {:value (str x)} (label labels x)])]
+           ;; a list of enum values: one checkbox each, the list written in the
+           ;; declaration's order (the write check still judges min / max items)
+           (and (= "list" base) (seq item-enum))
+           (let [on (set v)]
+             ^{:key k} [:span.field-input.field-choices {:id id :role "group" :aria-label name}
+                        (for [x item-enum]
+                          ^{:key (str x)}
+                          [:label.check [:input {:type "checkbox" :checked (contains? on x)
+                                                 :on-change #(let [now (if (.. % -target -checked) (conj on x) (disj on x))]
+                                                               (put (not-empty (filterv now item-enum))))}]
+                           " " (label item-labels x)])])
+           ;; kept mounted across its own edits: its folds and the edit in hand stay
+           (#{"map" "list"} base)
+           ^{:key name} [:div.field-input.field-json {:id id}
+                         [json-tree {:v (if (coll? v) v (if (= "list" base) [] {})) :put! put :x x
+                                     :scope scope :where [:field name] :item-kind (when (= "list" base) (base-kind items))}]]
+           :else
+           ^{:key k} [:input.field-input {:id id :type (case base ("integer" "number") "number" "text")
+                                          :step (when (= "number" base) "any")
+                                          :default-value (text-of f v)
+                                          ;; an example, never the rules' notation (those are in the ⓘ)
+                                          :placeholder (some-> example str)
+                                          :aria-required required
+                                          :aria-invalid (boolean why)
+                                          :aria-describedby (not-empty (str/join " " (remove nil? [(when (seq lines) (str id "-tip")) (when why (str id "-why"))])))
+                                          :class (when why "bad")
+                                          :on-key-down #(when (= "Enter" (.-key %)) (.blur (.-target %)))
+                                          :on-input (fn [^js e]
+                                                      (let [el (.-target e)]
+                                                        (js/clearTimeout @timer)
+                                                        (reset! timer (js/setTimeout #(reset! msg (when-let [w (judge el)] [v w])) 150))))
+                                          :on-blur #(commit! (.-target %))}])
+         (when why [:span.field-why {:id (str id "-why") :aria-live "polite"} why])
+         (when problem [:span.field-problem (str/join "; " (if (sequential? problem) problem [problem]))])]))))
 
 (defn form
   "Every field of `fields` (typing/describe's), values from `props`, `put`
-   (fn [name value-or-nil]), `problems` {name [why]} (typing/node-problem)."
-  [fields props put problems]
+   (fn [name value-or-nil]), `problems` {name [why]} (typing/node-problem).
+   `opts` {:scope the popup's node, :x (fn [name path rm]) a guarded removal
+   inside a map or list field}."
+  [fields props put problems & [{:keys [scope x]}]]
   [:div.fields-form
-   (for [f fields]
-     ^{:key (:name f)} [field-row f (get props (:name f)) #(put (:name f) %) (get problems (:name f))])])
+   (for [f fields :let [n (:name f)]]
+     ^{:key n} [field-row f (get props n) #(put n %) (get problems n) {:scope scope :x (when x (partial x n))}])])
 
 (defn stray
   "A typed node's free properties its type does NOT declare — written before
@@ -254,6 +409,11 @@
                      [text-in "decl-max" (t :ui/decl-max) (get d "max") #(save! (put-key d "max" (num %))) "number"]]])
                  (when (= "text" base)
                    [(get d "pattern") ^{:key "pattern"} [text-in "decl-pattern" (t :ui/decl-pattern) (get d "pattern") #(save! (put-key d "pattern" %))]])
+                 ;; shown as the form's placeholder and in its ⓘ (a number kept a number)
+                 (when (#{"text" "integer" "number" "date-time"} base)
+                   [(some? (get d "example")) ^{:key "example"}
+                    [text-in "decl-example" (t :ui/decl-example) (get d "example")
+                     #(save! (put-key d "example" (if (and % (#{"integer" "number"} base) (not (js/isNaN (js/Number %)))) (js/Number %) %)))]])
                  [(get d "description") ^{:key "desc"} [text-in "decl-desc" (t :ui/decl-description) (get d "description") #(save! (put-key d "description" %))]]])
         stated (keep #(when (first %) (second %)) parts)
         unstated (keep #(when-not (first %) (second %)) parts)]
@@ -350,6 +510,7 @@
     (or (#{"text" "integer" "number"} base) (seq (get props "enum"))) (conj "enum" "labels")
     (#{"text" "integer" "number" "list"} base) (conj "min" "max")
     (= "text" base) (conj "pattern")
+    (#{"text" "integer" "number" "date-time"} base) (conj "example")
     (= "list" base) (conj "items")
     (and (= "map" base) (not (map? (get props "fields")))) (conj "values")))
 
@@ -388,10 +549,11 @@
          [decl-body d base vts save!]]))))
 
 ;; --- any JSON value as a tree --------------------------------------------------------
-;; (2026-12-03) A free property holding an object or a list, in the property
-;; grid's look: an object one row per key, a list numbered rows with ↑↓, each
-;; scalar with its kind; nested values folded under ▸. Every edit writes the
-;; WHOLE value back in one change. «{ }» shows it as raw JSON instead.
+;; (2026-12-03, redrawn the same day) A value holding an object or a list —
+;; a free property, a JSON text, a typed field of base map or list — read
+;; like JSON: keys and values coloured by kind, no input until one is
+;; clicked, the kind a small badge with a menu, row actions on hover. Every
+;; edit writes the WHOLE value back in one change. «{ }» shows raw JSON.
 
 ;; the popup's node and the paths toggled in it ([where path] open, [where []]
 ;; folded, [where :raw]) — another node starts over
@@ -404,11 +566,25 @@
                   (let [on (if (= at scope) on #{})]
                     {:at scope :on (if (on k) (disj on k) (conj on k))}))))
 
+(defn- open! [scope k]
+  (swap! opened (fn [{:keys [at on]}] {:at scope :on (conj (if (= at scope) on #{}) k)})))
+
 (def json-kinds "The kinds a value can be switched to." ["text" "number" "yes-no" "empty" "object" "list"])
+
+(def ^:private glyph {"text" "abc" "number" "123" "yes-no" "✓" "empty" "∅" "object" "{}" "list" "[ ]"})
 
 (defn json-kind [v]
   (cond (map? v) "object" (sequential? v) "list" (string? v) "text"
         (number? v) "number" (boolean? v) "yes-no" :else "empty"))
+
+(defn json-in-text
+  "A text that holds a JSON object or list (trimmed, it starts with { or [
+   and parses), as that value; else nil — it stays a plain text."
+  [v]
+  (when (string? v)
+    (let [s (str/trim v)]
+      (when (re-find #"^[\[{]" s)
+        (try (let [x (js->clj (js/JSON.parse s))] (when (coll? x) x)) (catch :default _ nil))))))
 
 (defn json-convert
   "`v` as a value of `kind`, as near as it goes: a number parsed (else 0),
@@ -446,97 +622,146 @@
 (defn json-swap "`v` with the list items `i` and `j` under `path` swapped." [v path i j]
   (at v path #(let [xs (vec %)] (assoc xs i (xs j) j (xs i)))))
 
-(defn- summary
-  "An object's first keys or a list's length; `kind?` says its kind first
-   (the head, which has no kind select)."
-  [v kind?]
-  (str (when kind? (str (i18n/enum-label "json-kind" (json-kind v)) " · "))
-       (if (map? v)
-         (if (seq v) (let [ks (sort (keys v))] (str (str/join ", " (take 3 ks)) (when (> (count ks) 3) ", …")))
-             (t :ui/json-none))
-         (t :ui/json-items {"{n}" (count v)}))))
+(defn- preview "A folded object's first keys «{ a, b }», a list's length «[ items: 3 ]»." [v]
+  (if (map? v)
+    (str "{ " (if (seq v)
+                (let [ks (sort (keys v))] (str (str/join ", " (take 3 ks)) (when (> (count ks) 3) ", …")))
+                (t :ui/json-none)) " }")
+    (str "[ " (t :ui/json-items {"{n}" (count v)}) " ]")))
 
-(defn- scalar-in
-  "A scalar's input by its kind; `put-v` gets the new value. Semi-controlled,
-   keyed by the value: written on blur, Enter or a tick."
-  [v put-v]
-  (case (json-kind v)
-    "yes-no" [:input.json-check {:type "checkbox" :checked v :aria-label (t :ui/prop-value)
-                                 :on-change #(put-v (.. % -target -checked))}]
-    "number" [:input.json-value {:type "number" :step "any" :default-value (str v) :aria-label (t :ui/prop-value)
-                                 :on-key-down enter-blurs
-                                 :on-input #(.toggle (.-classList (.-target %)) "bad" (js/isNaN (js/parseFloat (.. % -target -value))))
-                                 :on-blur #(let [s (str/trim (.. % -target -value)) n (js/Number s)]
-                                             (when-not (or (str/blank? s) (js/isNaN n) (= n v)) (put-v n)))}]
-    "empty" [:span.json-empty "—"]
-    [:input.json-value {:default-value v :aria-label (t :ui/prop-value) :spell-check false
-                        :on-key-down enter-blurs
-                        :on-blur #(let [s (.. % -target -value)] (when (not= s v) (put-v s)))}]))
+(defn- menu
+  "A small menu under its button: `items` [[glyph label f]]. role=menu, the
+   first item focused, ↑↓ move, Escape (focus back to the button) or a press
+   outside closes (`close!`)."
+  [close! _]
+  (let [box (atom nil) back (atom nil)
+        out (fn [^js e] (let [x (.-target e)]
+                          (when-not (or (some-> @box (.contains x)) (some-> @back (.contains x))) (close!))))]
+    (r/create-class
+     {:component-did-mount (fn []
+                             (reset! back (some-> @box .-previousElementSibling))   ; its button
+                             (some-> @box (.querySelector "button") .focus)
+                             (js/document.addEventListener "pointerdown" out true))
+      :component-will-unmount #(js/document.removeEventListener "pointerdown" out true)
+      :reagent-render
+      (fn [close! items]
+        [:div.json-menu {:role "menu" :ref #(reset! box %)
+                         :on-key-down (fn [^js e]
+                                        (case (.-key e)
+                                          "Escape" (do (.preventDefault e) (.stopPropagation e) (close!) (some-> @back .focus))
+                                          ("ArrowDown" "ArrowUp")
+                                          (let [bs (vec (array-seq (.querySelectorAll @box "button")))
+                                                i (.indexOf bs js/document.activeElement)
+                                                j (mod (+ i (if (= "ArrowDown" (.-key e)) 1 -1)) (count bs))]
+                                            (.preventDefault e) (.focus (bs j)))
+                                          nil))}
+         (for [[g label f] items]
+           ^{:key label}
+           [:button.json-menu-item {:role "menuitem" :on-click #(do (close!) (f))}
+            [:span.json-menu-g {:aria-hidden true} g] [:span label]])])})))
 
-(defn- fold-btn [cx path v open?]
-  [:button.json-fold {:aria-expanded open? :title (t (if open? :ui/json-close :ui/json-open))
-                      :on-click #(toggle! (:scope cx) [(:where cx) path])}
-   [:span.json-caret {:aria-hidden true} (if open? "▾" "▸")] [:span.json-summary (summary v (empty? path))]])
+(defn- edit-in
+  "A key or a value being edited: focused, its text selected; Enter or blur
+   saves (`save!` gets the text), Escape cancels. `done!` ends the edit."
+  [text label save! done!]
+  [:input.json-ed {:default-value text :auto-focus true :spell-check false :aria-label label
+                   :on-focus #(.select (.-target %))
+                   :on-key-down (fn [^js e]
+                                  (case (.-key e)
+                                    "Enter" (do (.preventDefault e) (.blur (.-target e)))
+                                    "Escape" (do (.preventDefault e) (.stopPropagation e)
+                                                 (set! (.. e -target -dataset -cancel) "1") (.blur (.-target e)))
+                                    nil))
+                   :on-blur (fn [^js e] (let [el (.-target e)]
+                                          (done!)
+                                          (when-not (= "1" (.. el -dataset -cancel)) (save! (.-value el)))))}])
 
 (declare tree-rows)
 
 (defn- entry-row
   "One key or item at `path` holding `v`; `n` the list's length (nil in an object)."
-  [{:keys [o scope where root write! x taken!] :as cx} path v n]
+  [{:keys [o scope where root write! x taken! ed edit! mn menu!] :as cx} path v n]
   (let [k (peek path) up (pop path) depth (dec (count path))
-        open? (and (coll? v) (toggled? o scope [where path]))
-        set-v! #(write! (assoc-in root path %))]
+        kind (json-kind v) coll (coll? v)
+        open? (and coll (toggled? o scope [where path]))
+        set-v! #(write! (assoc-in root path %))
+        flip! #(toggle! scope [where path])
+        editing (when (= path (first ed)) (second ed))
+        done! #(edit! nil nil)
+        close! #(menu! nil)
+        kind-name (i18n/enum-label "json-kind" kind)
+        parent (get-in root up root)
+        more (if n
+               (cond-> []
+                 (pos? k) (conj ["↑" (t :ui/json-up) #(write! (json-swap root up k (dec k)))])
+                 (< k (dec n)) (conj ["↓" (t :ui/json-down) #(write! (json-swap root up k (inc k)))])
+                 true (conj ["⧉" (t :ui/json-duplicate)
+                             #(write! (at root up (fn [xs] (let [xs (vec xs)] (into (conj (subvec xs 0 (inc k)) v) (subvec xs (inc k)))))))]))
+               [["⧉" (t :ui/json-duplicate)
+                 #(let [nk (loop [nk (str k "_copy")] (if (contains? parent nk) (recur (str nk "_")) nk))]
+                    (write! (at root up (fn [m] (assoc m nk v)))))]])]
     [:<>
-     [:div.json-row {:class (if n "json-item" "json-entry") :style {"--depth" depth}}
-      (if n
-        [:span.json-index (str (inc k))]
-        [:input.json-key {:default-value k :aria-label (t :ui/json-key) :spell-check false
-                          :on-key-down enter-blurs
-                          :on-blur #(let [nk (str/trim (.. % -target -value)) parent (get-in root up root)]
-                                      (cond (or (str/blank? nk) (= nk k)) (set! (.. % -target -value) k)
-                                            (contains? parent nk) (do (set! (.. % -target -value) k) (taken! nk))
-                                            :else (write! (at root up (fn [m] (-> m (dissoc k) (assoc nk v)))))))}])
-      (if (coll? v)
-        [fold-btn cx path v open?]
-        ^{:key (pr-str v)} [scalar-in v set-v!])
-      ;; the kind and the moves: their own columns, a line under the value when narrow
-      [:span.json-tools
-       [:select.json-kind {:value (json-kind v) :aria-label (t :ui/json-kind) :title (t :ui/json-kind)
-                           :on-change #(set-v! (json-convert v (.. % -target -value)))}
-        (for [kd json-kinds] ^{:key kd} [:option {:value kd} (i18n/enum-label "json-kind" kd)])]
-       [:span.json-moves
-        (when (and n (pos? k))
-          [:button.icon-btn.json-up {:title (t :ui/json-up) :aria-label (t :ui/json-up)
-                                     :on-click #(write! (json-swap root up k (dec k)))} "↑"])
-        (when (and n (< k (dec n)))
-          [:button.icon-btn.json-down {:title (t :ui/json-down) :aria-label (t :ui/json-down)
-                                       :on-click #(write! (json-swap root up k (inc k)))} "↓"])]]
-      [:span.json-x (x path #(json-without-armed % path v))]]
+     [:div.json-row {:role "treeitem" :aria-level (inc depth) :aria-expanded (when coll open?) :style {"--depth" depth}}
+      (if coll
+        [:button.json-tw {:aria-label (t (if open? :ui/json-close :ui/json-open)) :title (t (if open? :ui/json-close :ui/json-open))
+                          :on-click flip!} (if open? "▾" "▸")]
+        [:span.json-tw])
+      (cond n [:span.json-k.json-idx (str (inc k))]
+            (= :key editing)
+            [edit-in k (t :ui/json-key) #(let [nk (str/trim %)]
+                                           (cond (or (str/blank? nk) (= nk k)) nil
+                                                 (contains? parent nk) (taken! nk)
+                                                 :else (write! (at root up (fn [m] (-> m (dissoc k) (assoc nk v)))))))
+             done!]
+            :else [:button.json-k {:title (t :ui/json-edit) :on-click #(edit! path :key)} k])
+      [:span.json-colon ":"]
+      (cond
+        coll [:button.json-sum {:tab-index -1 :on-click flip!} (preview v)]
+        (= :value editing)
+        [edit-in (if (nil? v) "" (str v)) (t :ui/prop-value)
+         (fn [s] (case kind
+                   "number" (let [s (str/trim s) x (js/Number s)] (when-not (or (str/blank? s) (js/isNaN x)) (set-v! x)))
+                   "empty" (when-not (str/blank? s) (set-v! s))
+                   (set-v! s)))
+         done!]
+        (= "yes-no" kind) [:button.json-v.bool {:title (t :ui/json-flip) :on-click #(set-v! (not v))} (str v)]
+        :else [:button.json-v {:class (case kind "number" "num" "empty" "nul" "str") :title (t :ui/json-edit)
+                               :on-click #(edit! path :value)}
+               (if (nil? v) (t :ui/json-kind-empty) (str v))])
+      [:span.json-at
+       [:button.json-badge {:title (str (t :ui/json-kind) ": " kind-name) :aria-label (str (t :ui/json-kind) ": " kind-name)
+                            :aria-haspopup "menu" :aria-expanded (= mn [path :kind])
+                            :on-click #(menu! (when-not (= mn [path :kind]) [path :kind]))} (glyph kind)]
+       (when (= mn [path :kind])
+         [menu close! (for [kd json-kinds :when (not= kd kind)]
+                        [(glyph kd) (i18n/enum-label "json-kind" kd)
+                         #(do (when (#{"object" "list"} kd) (open! scope [where path]))
+                              (set-v! (json-convert v kd)))])])]
+      [:span.json-acts
+       [:span.json-at
+        [:button.json-more {:title (t :ui/json-more) :aria-label (t :ui/json-more) :aria-haspopup "menu"
+                            :aria-expanded (= mn [path :more])
+                            :on-click #(menu! (when-not (= mn [path :more]) [path :more]))} "⋯"]
+        (when (= mn [path :more]) [menu close! more])]
+       (x path v)]]
      (when open? (tree-rows cx v path))]))
 
 (defn- add-row
-  "The row that adds a key (key and value) or an item to the object or list
-   `v` at `path`: + or Enter; the value is text, its kind switched after."
-  [{:keys [root write! taken!]} v path]
-  (let [obj? (map? v)
-        add! (fn [^js e]
-               (let [row (.closest (.-target e) ".json-add")
-                     ki (.querySelector row ".json-new-key") vi (.querySelector row ".json-new-value")
-                     nk (when ki (str/trim (.-value ki))) s (.-value vi)]
-                 (cond (and obj? (str/blank? nk)) (.focus ki)
-                       (and obj? (contains? v nk)) (taken! nk)
-                       :else (do (write! (at root path (constantly (if obj? (assoc v nk s) (conj (vec v) s)))))
-                                 (when ki (set! (.-value ki) "") (.focus ki))
-                                 (set! (.-value vi) "")))))
-        enter #(when (= "Enter" (.-key %)) (add! %))]
-    [:div.json-row.json-add {:class (if obj? "json-entry" "json-item") :style {"--depth" (count path)}}
-     (if obj?
-       [:input.json-new-key {:placeholder (t :ui/json-key) :aria-label (t :ui/json-key) :spell-check false :on-key-down enter}]
-       [:span.json-index "+"])
-     [:input.json-new-value {:placeholder (t :ui/prop-value) :aria-label (t :ui/prop-value) :on-key-down enter}]
-     [:button.icon-btn.json-add-btn {:title (t (if obj? :ui/json-add-key :ui/json-add-item))
-                                     :aria-label (t (if obj? :ui/json-add-key :ui/json-add-item)) :on-click add!}
-      [icons/icon :plus]]]))
+  "«+ add key» / «+ add item» under the object or list `v` at `path`: an
+   empty text (a typed list's item kind at the top) added, its key or value
+   opened for editing."
+  [{:keys [root write! edit! item-kind]} v path]
+  (let [obj? (map? v)]
+    [:div.json-add-row {:style {"--depth" (count path)}}
+     [:button.json-add
+      {:on-click #(if obj?
+                    (let [nk (loop [i 1] (let [nk (if (= 1 i) "key" (str "key" i))] (if (contains? v nk) (recur (inc i)) nk)))]
+                      (write! (at root path (fn [m] (assoc m nk ""))))
+                      (edit! (conj path nk) :key))
+                    (let [kd (if (empty? path) (or item-kind "text") "text")]
+                      (write! (at root path (fn [xs] (conj (vec xs) (json-convert "" kd)))))
+                      (when (#{"text" "number"} kd) (edit! (conj path (count v)) :value))))}
+      (str "+ " (t (if obj? :ui/json-add-key :ui/json-add-item)))]]))
 
 (defn- tree-rows "The rows of the object or list `v` at `path`, open ones' rows under them." [cx v path]
   [:<>
@@ -548,26 +773,47 @@
 (defn json-tree
   "Any JSON object or list `v` as an editable tree. `put!` (fn [value]) writes
    the WHOLE new value and returns the write's answer (a refusal puts the
-   tree back as stored; nil from the raw text removes). `x` (fn [path rm]) is
-   a guarded removal's button, `rm` (fn [value-now] value-without-it). `scope`
-   is the popup's node (open folds are kept while it stays), `where` names
-   the value within it. Renders the head (fold, summary, «{ }»), then `end`
-   (the property's own ×), then the body — three cells of the caller's grid."
+   tree back as stored; nil from the raw text removes). `text`: the stored
+   text when `v` is JSON held in a text — edits are written back as compact
+   JSON text, «make it an object» writes `v` itself. `x` (fn [path rm]) is a
+   guarded removal's button, `rm` (fn [value-now] value-without-it); without
+   one a × removes at once. `scope` is the popup's node (open folds are kept
+   while it stays), `where` names the value within it, `item-kind` a new
+   top item's kind (a typed list's). Renders the head (fold, preview,
+   «{ }»), then `end` (the property's own ×), then the body — three cells of
+   the caller's grid."
   [_]
-  (let [gen (r/atom 0) bad (r/atom nil)]
-    (fn [{:keys [v put! x scope where end]}]
-      (let [o @opened why @bad          ; deref'd here, never inside a lazy `for`
+  (let [gen (r/atom 0) bad (r/atom nil) ed (r/atom nil) mn (r/atom nil)]
+    (fn [{:keys [v text put! x scope where end item-kind]}]
+      (let [o @opened why @bad e @ed m @mn          ; deref'd here, never inside a lazy `for`
             raw? (toggled? o scope [where :raw])
             open? (not (toggled? o scope [where []]))
+            out #(if text (js/JSON.stringify (clj->js %)) %)
             write! (fn [nv] (reset! bad nil)
-                     (when (not= nv v) (store/after! (put! nv) #(when (some? %) (swap! gen inc)))))
-            cx {:o o :scope scope :where where :root v :write! write! :x x
+                     (when (not= nv v)
+                       (store/after! (put! (out nv)) #(when (some? %) (reset! ed nil) (swap! gen inc)))))
+            ;; the removal built from the value as it stands when the ring closes
+            rm-of (fn [path was] (fn [now] (if (string? now)
+                                             (if-let [p (json-in-text now)] (js/JSON.stringify (clj->js (json-without-armed p path was))) now)
+                                             (json-without-armed now path was))))
+            cx {:o o :scope scope :where where :root v :write! write! :ed e :mn m :item-kind item-kind
+                :edit! (fn [path part] (reset! ed (when path [path part])))
+                :menu! #(reset! mn %)
+                :x (fn [path was]
+                     [:span.json-x
+                      (if x
+                        (x path (rm-of path was))
+                        [:button.chip-x {:title (t :ui/delete) :aria-label (t :ui/delete)
+                                         :on-click #(write! (json-without v path))} [icons/icon :close]])])
                 :taken! #(reset! bad (t :ui/json-key-taken {"{key}" %}))}]
         [:<>
          [:div.json-head
           (if raw?
-            [:span.json-summary.muted (summary v true)]
-            [fold-btn cx [] v open?])
+            [:span.json-summary.muted (preview v)]
+            [:button.json-fold {:aria-expanded open? :title (t (if open? :ui/json-close :ui/json-open))
+                                :on-click #(toggle! scope [where []])}
+             [:span.json-caret {:aria-hidden true} (if open? "▾" "▸")] [:span.json-summary (preview v)]])
+          (when text [:span.json-textmark {:title (t :ui/json-in-text-hint)} (t :ui/json-in-text)])
           [:button.json-raw-toggle {:class (when raw? "on") :aria-pressed raw?
                                     :title (t (if raw? :ui/json-as-tree :ui/json-as-text))
                                     :aria-label (t (if raw? :ui/json-as-tree :ui/json-as-text))
@@ -576,16 +822,21 @@
          (when (or raw? open?)
            ^{:key @gen}
            [:div.json-body
+            (when text
+              [:button.json-make {:on-click #(store/after! (put! v) (fn [r] (when (some? r) (swap! gen inc))))}
+               (t (if (map? v) :ui/json-make-object :ui/json-make-list))])
             (if raw?
               ^{:key (pr-str v)}
-              [:textarea.json-raw {:default-value (js/JSON.stringify (clj->js v) nil 2) :aria-label (t :ui/prop-value)
+              [:textarea.json-raw {:default-value (or text (js/JSON.stringify (clj->js v) nil 2)) :aria-label (t :ui/prop-value)
                                    :spell-check false :rows 1
                                    :on-blur #(let [s (str/trim (.. % -target -value))]
                                                (if (str/blank? s)
                                                  (put! nil)
                                                  (let [p (try (js->clj (js/JSON.parse s)) (catch :default e {::bad (.-message e)}))]
-                                                   (if-let [w (and (map? p) (::bad p))]
-                                                     (reset! bad (t :ui/prop-json-bad {"{why}" w}))
-                                                     (write! p)))))}]
-              [tree-rows cx v []])
+                                                   (cond (and (map? p) (::bad p)) (reset! bad (t :ui/prop-json-bad {"{why}" (::bad p)}))
+                                                         ;; a JSON text stays a text, as typed
+                                                         text (do (reset! bad nil) (when (not= s (str/trim text)) (put! s)))
+                                                         :else (write! p)))))}]
+              [:div.json-tree {:role "tree" :aria-label (str (peek where))}
+               (tree-rows cx v [])])
             (when why [:p.json-bad why])])]))))

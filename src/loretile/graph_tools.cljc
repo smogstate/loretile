@@ -6,6 +6,7 @@
    own language. Nothing here writes."
   (:require [clojure.string :as str]
             [loretile.fold :as fold]
+            [loretile.patch :as patch]
             [loretile.profile :as profile]
             [loretile.design :as design]
             [loretile.typing :as typing]))
@@ -489,6 +490,142 @@
               (let [w (str/replace (str/trim text) #"\s+" " ")] (if (> (count w) 600) (str (subs w 0 600) "…") w))
               (when (seq from) (str "\n    nodes written from here: " (str/join ", " from)))))))))
 
+;; --- cycles: the topics that lie on a directed loop --------------------------------
+
+(def cycle-edge-cap
+  "`cycles` reads at most this many links (a work cap that counts, never a
+   clock): past it the answer is over the first ones, in (from, relation, to)
+   order, and says :partial."
+  5000000)
+
+(defn cycles
+  "The topics on a directed cycle: strongly connected components (Tarjan,
+   iterative — no recursion depth) of more than one topic, and a topic linked
+   to itself. `ids`: every topic id, SORTED (index order is id order);
+   `edges`: anything `reduce` walks, of [from to] (ends that are not topics
+   left out; read in (from, relation, to) order, which matters only past
+   `cycle-edge-cap`). DETERMINISTIC — the same graph, the same answer, byte
+   for byte: components biggest first, ties by their smallest id; each one's
+   topics in the order a walk along its links runs from its smallest id
+   (out-links, smallest id first) — a simple cycle reads as it goes round.
+   Cut at `limit` topics (the last component cut too). → {:cycles [[id …] …]
+   :count n-components :topics n-on-cycles :truncated? :partial?}."
+  [ids edges limit]
+  (let [ids (vec ids) n (count ids)
+        ix (persistent! (reduce-kv (fn [m i id] (assoc! m id i)) (transient {}) ids))
+        src (volatile! (transient [])) dst (volatile! (transient [])) partial? (volatile! false)
+        _ (reduce (fn [k [f t]]
+                    (if (>= k cycle-edge-cap)
+                      (do (vreset! partial? true) (reduced k))
+                      (let [a (get ix f) b (get ix t)]
+                        (if (and a b) (do (vswap! src conj! a) (vswap! dst conj! b) (inc k)) k))))
+                  0 edges)
+        src (persistent! @src) dst (persistent! @dst) m (count src)
+        ;; the links as adjacency lists: topic a's out-links are adj[off[a] .. off[a+1])
+        ^ints off (int-array (inc n)) ^ints adj (int-array m) ^ints self (int-array n)
+        _ (dotimes [e m] (let [a (int (nth src e))] (aset off (inc a) (inc (aget off (inc a))))))
+        _ (dotimes [i n] (aset off (inc i) (+ (aget off (inc i)) (aget off i))))
+        ^ints pos (aclone off)
+        _ (dotimes [e m] (let [a (int (nth src e)) b (int (nth dst e))]
+                           (when (== a b) (aset self a 1))
+                           (aset adj (aget pos a) b) (aset pos a (inc (aget pos a)))))
+        ^ints index (int-array n -1) ^ints low (int-array n) ^ints on (int-array n)
+        ^ints stk (int-array n) ^ints cs (int-array n) ^ints ce (int-array n)
+        comps (volatile! (transient []))]
+    ;; Tarjan with its own call stack: cs (the topic), ce (its next link); `push` a topic to enter, -1 none
+    (loop [r 0 idx 0]
+      (when (< r n)
+        (if (not= -1 (aget index r))
+          (recur (inc r) idx)
+          (recur (inc r)
+                 (long
+                  (loop [idx idx sp 0 csp 0 push r]
+                    (if (>= push 0)
+                      (do (aset index push idx) (aset low push idx) (aset stk sp push) (aset on push 1)
+                          (aset cs csp push) (aset ce csp (aget off push))
+                          (recur (inc idx) (inc sp) (inc csp) -1))
+                      (if (zero? csp)
+                        idx
+                        (let [v (aget cs (dec csp)) p (aget ce (dec csp))]
+                          (if (< p (aget off (inc v)))
+                            (let [w (aget adj p)]
+                              (aset ce (dec csp) (inc p))
+                              (if (== -1 (aget index w))
+                                (recur idx sp csp (long w))
+                                (do (when (== 1 (aget on w)) (aset low v (min (aget low v) (aget index w))))
+                                    (recur idx sp csp -1))))
+                            (let [csp (dec csp)]
+                              (when (pos? csp) (let [u (aget cs (dec csp))] (aset low u (min (aget low u) (aget low v)))))
+                              (if (== (aget low v) (aget index v))
+                                ;; v roots a component: it and what lies above it on the stack
+                                (let [base (long (loop [k (dec sp)] (aset on (aget stk k) 0) (if (== v (aget stk k)) k (recur (dec k)))))]
+                                  (when (or (> (- sp base) 1) (== 1 (aget self v)))
+                                    (vswap! comps conj! (mapv #(aget stk %) (range base sp))))
+                                  (recur idx base csp -1))
+                                (recur idx sp csp -1)))))))))))))
+    (let [comps (sort-by (fn [c] [(- (count c)) (apply min c)]) (persistent! @comps))
+          walk (fn [c room]   ; preorder along out-links inside c, from its smallest, smallest first; its first `room`
+                 (let [in (set c)]
+                   (loop [st [(apply min c)] seen #{} out []]
+                     (if-let [v (when (< (count out) room) (peek st))]
+                       (if (seen v)
+                         (recur (pop st) seen out)
+                         (let [nb (->> (range (aget off v) (aget off (inc v))) (map #(aget adj %))
+                                       (filter in) (remove seen) distinct sort)]
+                           (recur (into (pop st) (reverse nb)) (conj seen v) (conj out v))))
+                       out))))
+          total (reduce + (map count comps))
+          shown (loop [cs comps room limit out []]
+                  (if (or (empty? cs) (<= room 0))
+                    out
+                    (let [c (walk (first cs) room)]
+                      (recur (rest cs) (- room (count c)) (conj out (mapv ids c))))))]
+      {:cycles shown :count (count comps) :topics total
+       :truncated? (> total limit) :partial? @partial?})))
+
+(defn kg-cycles
+  "`cycles` over a folded graph: its current links (grounded-in aside; of
+   `relation` only, when given), in the order the server reads its rows."
+  [kg relation limit]
+  (cycles (sort (keys (:concepts kg)))
+          (->> (:edges kg)
+               (filter #(if relation (= relation (:type %)) (not= :grounded-in (:type %))))
+               (map (juxt :from (comp name :type) :to)) sort
+               (map (fn [[f _ t]] [f t])))
+          limit))
+
+(defn cycles-text
+  "`cycles`' answer for a model: each component in walk order (its first 20
+   topics), at most 50 components; `title-of` names a topic."
+  [title-of {:keys [cycles topics truncated? partial?] n :count}]
+  (if (zero? n)
+    (str "no cycles: no topic can be reached back from itself along the links" (when partial? " (only the first links were read)"))
+    (str/join "\n"
+              (concat
+               [(str n (if (= 1 n) " cycle" " cycles") " (strongly connected components; a topic linked to itself counts), "
+                     topics " topics on them; biggest first, each in the order its links run from its smallest id"
+                     (when truncated? (str "; the first " (reduce + (map count cycles)) " topics shown"))
+                     (when partial? "; only the first links were read"))]
+               (for [[i c] (map-indexed vector (take 50 cycles))]
+                 (str (inc i) ". " (count c) (if (= 1 (count c)) " topic" " topics") ": "
+                      (str/join " → " (map #(str (title-of %) " (" % ")") (take 20 c)))
+                      (when (> (count c) 20) " …")))
+               (when (> (count cycles) 50) [(str "… " (- (count cycles) 50) " more cycles")])))))
+
+(defn validate-json
+  "MCP's validate-json over a folded graph (the stdio server's file):
+   `args` checked against the graph — or, with `ontology` (any value), its
+   ontology alone (`patch/scratch`) — as `patch/validate` answers, in JSON."
+  [kg args]
+  (let [args (dissoc args :graph)
+        why (patch/validation-problem args)
+        r (when-not why (if (contains? args :ontology) (patch/scratch kg "file" nil) kg))
+        answer (cond why {:error why}
+                     (:error r) r
+                     :else (patch/validate args (fold/map-reader r)))]
+    ;; the server answers this tool itself (server/mcp.clj: the endpoint's JSON)
+    #?(:cljs (js/JSON.stringify (clj->js answer) nil 1) :clj (pr-str answer))))
+
 ;; --- the tools as MCP offers them --------------------------------------------------
 
 (def tools
@@ -522,6 +659,14 @@
     :inputSchema {:type "object" :properties {:relation {:type "string" :description "relation id (from describe-ontology)"}
                                               :node {:type "string" :description "node id"}}}
     :run (fn [kg {:keys [relation node]} _] (list-edges kg (some-> relation not-empty keyword) (not-empty node)))}
+   {:name "find-cycles"
+    :description "The topics that lie on a directed cycle of links (a can be reached back from itself): strongly connected components of more than one topic, and a topic linked to itself — over every relation (grounded-in aside) or one. Biggest first, each in the order its links run from its smallest id. Deterministic: the same graph, the same answer. No cycles: the links form no loop."
+    :inputSchema {:type "object" :properties {:relation {:type "string" :description "only this relation (an id from describe-ontology)"}}}
+    :run (fn [kg {:keys [relation]} _]
+           (let [rel (some-> relation not-empty keyword)]
+             (if (and rel (nil? (profile/relation (fold/profile kg) rel)))
+               (str "no relation " (name rel) " in this ontology (see describe-ontology)")
+               (cycles-text #(title kg %) (kg-cycles kg rel 2000)))))}
    {:name "check-model"
     :description "The ontology's model check: whether its value types, interfaces and types' field declarations calculate, and for each problem the design principle it breaks and how to fix it. Computed, never a model's opinion. Call it before and after changing an ontology."
     :inputSchema {:type "object" :properties {}}
@@ -542,4 +687,21 @@
     :sources? true
     :description "Search the full text of the graph's source documents (word endings loosely matched): the best passages, each with the nodes written from it. For details the nodes do not carry."
     :inputSchema {:type "object" :properties {:query {:type "string"}} :required ["query"]}
-    :run (fn [kg {:keys [query]} {:keys [texts]}] (search-sources kg texts query))}])
+    :run (fn [kg {:keys [query]} {:keys [texts]}] (search-sources kg texts query))}
+   {:name "validate-json"
+    :description (str "Check JSON against the graph's ontology BEFORE writing it — nodes and edges as a patch sends them, or objects of one type "
+                      "(an object's keys are the type's fields): every problem of every item, each with its field, a rule code (required, kind, "
+                      "min, max, pattern, enum, unknown-field, unknown-type, unknown-relation, relation-not-allowed, too-many-links, identity-taken, …) "
+                      "and why; link minima not met come back as gaps, never as problems. The same check a write meets; nothing is written. "
+                      "Against this graph, edges may reach its nodes (by id or {type, key}) and its links and identities count; "
+                      "with \"ontology\", against that ontology alone. Answers JSON: {ok, items: [{ref, id?, ok, problems}], gaps?}.")
+    :inputSchema {:type "object"
+                  :properties {:ontology {:type "string" :description "an ontology graph's URN: check against it alone, edges only among the nodes sent"}
+                               :nodes {:type "array" :description "nodes as a patch sends them: {\"id\" (or the type's identity in properties), \"type\", \"title\", \"properties\": {…}}"
+                                       :items {:type "object"}}
+                               :edges {:type "array" :description "edges as a patch sends them: {\"from\", \"relation\", \"to\", \"properties\"} — an end a node id or {\"type\", \"key\"}"
+                                       :items {:type "object"}}
+                               :type {:type "string" :description "with object or objects: the node type they are checked against"}
+                               :object {:type "object" :description "one object: its keys are the fields of a node of `type`"}
+                               :objects {:type "array" :items {:type "object"} :description "several objects of `type`"}}}
+    :run (fn [kg args _] (validate-json kg args))}])
