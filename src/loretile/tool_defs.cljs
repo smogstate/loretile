@@ -1,6 +1,10 @@
 (ns loretile.tool-defs
-  "The assistant's read tools (:auto — pure reads, look-don't-touch). Each is
-   one map; the prompt block and the dispatcher derive from loretile.tools.
+  "The assistant's browser tools (:auto — reads, look-don't-touch; :action —
+   one-tap cards). Each is one map; the prompt and the dispatcher derive from
+   loretile.tools. The graph's own reads (describe-ontology, check-model,
+   check-cqs, list-nodes, list-edges, search-nodes, open-node) are the
+   server's MCP tools (loretile.tools/offered); search-nodes and open-node
+   stay here for a tutor's fence and for a server that does not answer.
    Results are written for the MODEL: plain lines, English field labels, the
    graph's own content in its own language. Loaded at boot by core."
   (:require [clojure.string :as str]
@@ -27,18 +31,12 @@
   :args {:query "words" :mode "hybrid|semantic|verbatim"}
   ;; i18n-ignore — a tool description for the model
   :doc "найти узлы графа (темы — в учебном графе) в названии, определении и материалах; mode: hybrid (по умолчанию — слова и смысл вместе), semantic (по смыслу, даже другими словами), verbatim (точно эта фраза, как написано); вернёт id, название, начало определения"
-  ;; `fence` (the tutor's course): only topics inside it are found, and only
-  ;; the material a learner of that course reads is searched
-  ;; the server's projection (wiki/Graph-Store.md); words in memory inside a
-  ;; tutor's fence (what a learner of the course may read decides there) or
-  ;; when the server does not answer
-  :handler (fn [{:keys [kg fence locale graph-id]} {:keys [query mode]}]
-             (let [mode (#{"hybrid" "semantic" "verbatim"} (some-> mode str))
-                   lexical #(gt/search-nodes kg fence query (when fence (fn [id] (learn/objects-of kg id locale (fence id)))) mode)]
-               (cond
-                 (or (nil? graph-id) fence) (lexical)
-                 :else (-> (p/let [hits (sync/search graph-id query 40 mode)] (or (gt/format-hits kg nil hits) (lexical)))
-                           (p/catch (fn [_] (lexical)))))))})
+  ;; runs here only inside a tutor's `fence` (the course: only topics inside it
+  ;; are found, only the material a learner of it reads is searched) or when
+  ;; the server does not answer — else the server's search-nodes (loretile.tools)
+  :handler (fn [{:keys [kg fence locale]} {:keys [query mode]}]
+             (gt/search-nodes kg fence query (when fence (fn [id] (learn/objects-of kg id locale (fence id))))
+                              (#{"hybrid" "semantic" "verbatim"} (some-> mode str))))})
 
 (tools/register!
  {:name "open-node" :confirm :auto
@@ -65,29 +63,6 @@
       (str/join "\n" (for [[id c] (sort-by key (:courses kg))]
                        (str id " — " (:title c) " [" (or (:locale c) "any") "]: "
                             (str/join ", " (for [[t l] (:targets c)] (str (title kg t) " @" (name l)))))))))})
-
-(tools/register!
- {:name "check-cqs" :confirm :auto
-  :args {}
-  ;; i18n-ignore
-  :doc "вопросы компетенции этого графа и что на них НЕ отвечено: по каждому — сколько узлов спрошено, сколько ответили, какие молчат; связи, которых ни один вопрос не требует"
-  ;; computed by the fold, never judged by the model (wiki/Profiles.md)
-  :handler (fn [{:keys [kg]} _] (gt/check-cqs kg))})
-
-(tools/register!
- {:name "describe-ontology" :confirm :auto
-  :args {}
-  ;; i18n-ignore
-  :doc "онтология графа: типы узлов, связи (как читаются, от каких типов к каким), интерфейсы и поля каждого типа — тип значения, обязательность, откуда пришло; вопросы компетенции"
-  :handler (fn [{:keys [kg]} _] (gt/describe-ontology kg))})
-
-(tools/register!
- {:name "check-model" :confirm :auto
-  :args {}
-  ;; i18n-ignore
-  :doc "проверка модели онтологии: сходятся ли типы значений, интерфейсы и поля типов; по каждой проблеме — какой принцип она нарушает и как исправить. Вызывай до и после изменения онтологии"
-  ;; computed by loretile.typing, never judged by the model
-  :handler (fn [{:keys [kg]} _] (gt/check-model kg))})
 
 (tools/register!
  {:name "learner-gaps" :confirm :auto

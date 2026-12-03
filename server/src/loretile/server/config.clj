@@ -23,6 +23,7 @@
    [[:llm :shape] :keyword :openai-compat]
    [[:llm :model] :string nil]
    [[:llm :max-output] :int nil]
+   [[:llm :native-tools] :boolean true]         ; the assistant's reads as the provider's native tool calls; false: JSON in the reply's text
    [[:llm :embed-url] :string nil]
    [[:llm :embed-model] :string nil]
    [[:llm :embed-daily-tokens] :int 1000000]    ; the server embedder's cap (≈ chars/4), fails closed

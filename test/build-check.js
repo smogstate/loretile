@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { startApp } = require('./lib/app');
+const { fakeModel } = require('./lib/fake-model');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -75,6 +76,7 @@ const questionsFor = (user) => {
   page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
   page.on('dialog', (d) => d.accept());
   await page.setViewport({ width: 1280, height: 900 });
+  await page.evaluateOnNewDocument(fakeModel);
   await page.evaluateOnNewDocument((R, F) => {
     const orig = window.fetch.bind(window);
     window.fetch = (url, opts) => {
@@ -87,7 +89,7 @@ const questionsFor = (user) => {
         }
         const q = /помощник ученика/.test(sys) ? R.guide : /учебные концепты/.test(sys) ? R.intake : null;
         const reply = q ? (q.length > 1 ? q.shift() : q[0]) : { edges: [] };
-        return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(reply) }] }), { status: 200 }));
+        return window.__llm.respond(body, reply);
       }
       return orig(url, opts);
     };

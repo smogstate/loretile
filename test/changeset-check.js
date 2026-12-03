@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
+const { fakeModel } = require('./lib/fake-model');
 const ROOT = path.resolve(__dirname, '..');
 const PORT = 8298;
 const BASE = `http://localhost:${PORT}/`;
@@ -32,6 +33,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const page = await browser.newPage();
     page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
     await page.setViewport({ width: 1280, height: 900 });
+    await page.evaluateOnNewDocument(fakeModel);
     await page.evaluateOnNewDocument(() => {
       if (!sessionStorage.getItem('seeded')) {
         localStorage.clear(); sessionStorage.setItem('seeded', '1'); localStorage.setItem('loretile-locale', 'ru');
@@ -43,10 +45,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       window.fetch = (u, o) => {
         if (String(u).includes('api/llm')) {
           const body = JSON.parse(o.body); const sys = (body.messages.find((m) => m.role === 'system') || {}).content || '';
-          window.__calls.push({ system: sys });
+          window.__calls.push({ system: sys, tools: window.__llm.tools(body) });
           const reply = /Для КАЖДОЙ пары/.test(sys) ? { edges: [] } : (window.__script.length > 1 ? window.__script.shift() : window.__script[0]);
-          return Promise.resolve(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply) } }],
-                                                               usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } }), { status: 200 }));
+          return window.__llm.respond(body, reply, { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 });
         }
         return orig(u, o);
       };
@@ -115,7 +116,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       { concepts: [], note: 'Ждёт одно изменение.', actions: [{ name: 'apply-changeset', args: { id: 'STORY-2' } }, { name: 'apply-changeset', args: { id: 'NO-SUCH' } }] }]; window.__calls = []; });
     await page.type('.chat .composer textarea', 'что ждёт применения?'); await page.keyboard.press('Enter');
     for (let i = 0; i < 40 && !(await page.$('.card-action')); i++) await sleep(200);
-    const looked = await page.evaluate(() => window.__calls.map((c) => c.system).join('\n'));
+    const looked = await page.evaluate(() => window.__calls.map((c) => c.system + '\n' + c.tools.join('\n')).join('\n'));
     const acts = await page.$$eval('.card-action', (cs) => cs.map((c) => c.textContent));
     check(/list-changesets/.test(looked) && /apply-changeset/.test(looked), 'the assistant is offered list-changesets and apply-changeset');
     check(acts.length === 1 && /Взять изменение «Скидки для постоянных клиентов»/.test(acts[0]), 'a pending changeset becomes a one-tap card; an unknown id is dropped');

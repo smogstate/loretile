@@ -337,3 +337,255 @@
              [:option {:value ""} (t :ui/decl-identity-none)]
              (for [n (sort (distinct (concat (keys fields) (map :name eff) (when idf [idf]))))]
                ^{:key n} [:option {:value n} n])]])]))))
+
+;; --- a value type in an ontology graph, as a form ----------------------------------
+;; (2026-12-03) Its `base` and limits are plain properties of its node; the
+;; form is a declaration's (`decl-body`) with `base` in place of `value`.
+
+(defn- vt-shown
+  "The properties a value type's form shows for its base `base`, as
+   decl-body shows them — the rest stays in the free grid."
+  [base props]
+  (cond-> #{"base" "description"}
+    (or (#{"text" "integer" "number"} base) (seq (get props "enum"))) (conj "enum" "labels")
+    (#{"text" "integer" "number" "list"} base) (conj "min" "max")
+    (= "text" base) (conj "pattern")
+    (= "list" base) (conj "items")
+    (and (= "map" base) (not (map? (get props "fields")))) (conj "values")))
+
+(defn- vt-bases "`vts` [{:id :value}] as {id its value}." [vts]
+  (into {} (for [{:keys [id value]} vts] [id value])))
+
+(defn value-type-keys
+  "The properties of a value type node (`props`) its form shows, given the
+   graph's value types `vts` [{:id :value}]."
+  [props vts]
+  (vt-shown (base-of (vt-bases vts) (get props "base")) props))
+
+(defn value-type
+  "A value type's form: its base in words (a base, or another value type
+   `vts` [{:id :label :value}] but itself, `own`), then what that base takes —
+   allowed values with labels, limits, a pattern, a description. `put!`
+   (fn [properties]) gets the properties changed (nil removes) and returns
+   the write's answer; a refusal puts the form back as stored."
+  [_]
+  (let [gen (r/atom 0)]
+    (fn [{:keys [props vts own put!]}]
+      (let [base (base-of (vt-bases vts) (get props "base"))
+            ->d (fn [m] (let [b (get m "base")] (cond-> (dissoc m "base") b (assoc "value" b))))
+            d (->d (select-keys props (vt-shown base props)))
+            save! (fn [d2]
+                    (let [as-props #(let [v (get % "value")] (cond-> (dissoc % "value") v (assoc "base" v)))
+                          was (as-props d) now (as-props d2)
+                          ch (into {} (for [k (distinct (concat (keys was) (keys now))) :when (not= (get was k) (get now k))]
+                                        [k (get now k)]))]
+                      (when (seq ch) (store/after! (put! ch) #(when (some? %) (swap! gen inc))))))]
+        ^{:key (str @gen (hash d))}
+        [:div.decls.vt-form
+         [:label.vt-base [:span (t :ui/vt-base)]
+          [type-select "vt-base-select" (get props "base") (remove #(= own (:id %)) vts) (t :ui/field-unset)
+           #(save! (put-key d "value" %))]]
+         [decl-body d base vts save!]]))))
+
+;; --- any JSON value as a tree --------------------------------------------------------
+;; (2026-12-03) A free property holding an object or a list, in the property
+;; grid's look: an object one row per key, a list numbered rows with ↑↓, each
+;; scalar with its kind; nested values folded under ▸. Every edit writes the
+;; WHOLE value back in one change. «{ }» shows it as raw JSON instead.
+
+;; the popup's node and the paths toggled in it ([where path] open, [where []]
+;; folded, [where :raw]) — another node starts over
+(defonce ^:private opened (r/atom {:at nil :on #{}}))
+
+(defn- toggled? [o scope k] (and (= scope (:at o)) (contains? (:on o) k)))
+
+(defn- toggle! [scope k]
+  (swap! opened (fn [{:keys [at on]}]
+                  (let [on (if (= at scope) on #{})]
+                    {:at scope :on (if (on k) (disj on k) (conj on k))}))))
+
+(def json-kinds "The kinds a value can be switched to." ["text" "number" "yes-no" "empty" "object" "list"])
+
+(defn json-kind [v]
+  (cond (map? v) "object" (sequential? v) "list" (string? v) "text"
+        (number? v) "number" (boolean? v) "yes-no" :else "empty"))
+
+(defn json-convert
+  "`v` as a value of `kind`, as near as it goes: a number parsed (else 0),
+   \"true\" a yes, an object's values a list, a list's items an object by
+   position, anything as text its JSON."
+  [v kind]
+  (let [s (cond (string? v) (str/trim v) (coll? v) (js/JSON.stringify (clj->js v)) (nil? v) "" :else (str v))]
+    (case kind
+      "text" s
+      "number" (cond (number? v) v (true? v) 1 (false? v) 0
+                     :else (let [n (js/Number s)] (if (or (str/blank? s) (js/isNaN n)) 0 n)))
+      "yes-no" (cond (boolean? v) v (number? v) (not (zero? v)) :else (= "true" (str/lower-case s)))
+      "empty" nil
+      "object" (cond (map? v) v (sequential? v) (into {} (map-indexed (fn [i x] [(str i) x]) v)) :else {})
+      "list" (cond (sequential? v) (vec v) (map? v) (vec (vals v)) (nil? v) [] :else [v]))))
+
+(defn- at "`f` applied to `v` at `path` ([] is `v` itself)." [v path f]
+  (if (empty? path) (f v) (update-in v path f)))
+
+(defn json-without "`v` without what is at `path`." [v path]
+  (let [k (peek path)]
+    (at v (pop path) #(if (map? %) (dissoc % k) (let [xs (vec %)] (into (subvec xs 0 k) (subvec xs (inc k))))))))
+
+(defn json-without-armed
+  "`v` without the entry at `path` that held `was` when its removal was armed
+   (the ring closes seconds later): a list moved, or another removal closed
+   first, meanwhile — the item is found again by its value; gone — unchanged."
+  [v path was]
+  (let [up (pop path) parent (get-in v up)]
+    (cond
+      (= was (get parent (peek path))) (json-without v path)
+      (vector? parent) (if-let [i (first (keep-indexed #(when (= %2 was) %1) parent))] (json-without v (conj up i)) v)
+      :else v)))
+
+(defn json-swap "`v` with the list items `i` and `j` under `path` swapped." [v path i j]
+  (at v path #(let [xs (vec %)] (assoc xs i (xs j) j (xs i)))))
+
+(defn- summary
+  "An object's first keys or a list's length; `kind?` says its kind first
+   (the head, which has no kind select)."
+  [v kind?]
+  (str (when kind? (str (i18n/enum-label "json-kind" (json-kind v)) " · "))
+       (if (map? v)
+         (if (seq v) (let [ks (sort (keys v))] (str (str/join ", " (take 3 ks)) (when (> (count ks) 3) ", …")))
+             (t :ui/json-none))
+         (t :ui/json-items {"{n}" (count v)}))))
+
+(defn- scalar-in
+  "A scalar's input by its kind; `put-v` gets the new value. Semi-controlled,
+   keyed by the value: written on blur, Enter or a tick."
+  [v put-v]
+  (case (json-kind v)
+    "yes-no" [:input.json-check {:type "checkbox" :checked v :aria-label (t :ui/prop-value)
+                                 :on-change #(put-v (.. % -target -checked))}]
+    "number" [:input.json-value {:type "number" :step "any" :default-value (str v) :aria-label (t :ui/prop-value)
+                                 :on-key-down enter-blurs
+                                 :on-input #(.toggle (.-classList (.-target %)) "bad" (js/isNaN (js/parseFloat (.. % -target -value))))
+                                 :on-blur #(let [s (str/trim (.. % -target -value)) n (js/Number s)]
+                                             (when-not (or (str/blank? s) (js/isNaN n) (= n v)) (put-v n)))}]
+    "empty" [:span.json-empty "—"]
+    [:input.json-value {:default-value v :aria-label (t :ui/prop-value) :spell-check false
+                        :on-key-down enter-blurs
+                        :on-blur #(let [s (.. % -target -value)] (when (not= s v) (put-v s)))}]))
+
+(defn- fold-btn [cx path v open?]
+  [:button.json-fold {:aria-expanded open? :title (t (if open? :ui/json-close :ui/json-open))
+                      :on-click #(toggle! (:scope cx) [(:where cx) path])}
+   [:span.json-caret {:aria-hidden true} (if open? "▾" "▸")] [:span.json-summary (summary v (empty? path))]])
+
+(declare tree-rows)
+
+(defn- entry-row
+  "One key or item at `path` holding `v`; `n` the list's length (nil in an object)."
+  [{:keys [o scope where root write! x taken!] :as cx} path v n]
+  (let [k (peek path) up (pop path) depth (dec (count path))
+        open? (and (coll? v) (toggled? o scope [where path]))
+        set-v! #(write! (assoc-in root path %))]
+    [:<>
+     [:div.json-row {:class (if n "json-item" "json-entry") :style {"--depth" depth}}
+      (if n
+        [:span.json-index (str (inc k))]
+        [:input.json-key {:default-value k :aria-label (t :ui/json-key) :spell-check false
+                          :on-key-down enter-blurs
+                          :on-blur #(let [nk (str/trim (.. % -target -value)) parent (get-in root up root)]
+                                      (cond (or (str/blank? nk) (= nk k)) (set! (.. % -target -value) k)
+                                            (contains? parent nk) (do (set! (.. % -target -value) k) (taken! nk))
+                                            :else (write! (at root up (fn [m] (-> m (dissoc k) (assoc nk v)))))))}])
+      (if (coll? v)
+        [fold-btn cx path v open?]
+        ^{:key (pr-str v)} [scalar-in v set-v!])
+      ;; the kind and the moves: their own columns, a line under the value when narrow
+      [:span.json-tools
+       [:select.json-kind {:value (json-kind v) :aria-label (t :ui/json-kind) :title (t :ui/json-kind)
+                           :on-change #(set-v! (json-convert v (.. % -target -value)))}
+        (for [kd json-kinds] ^{:key kd} [:option {:value kd} (i18n/enum-label "json-kind" kd)])]
+       [:span.json-moves
+        (when (and n (pos? k))
+          [:button.icon-btn.json-up {:title (t :ui/json-up) :aria-label (t :ui/json-up)
+                                     :on-click #(write! (json-swap root up k (dec k)))} "↑"])
+        (when (and n (< k (dec n)))
+          [:button.icon-btn.json-down {:title (t :ui/json-down) :aria-label (t :ui/json-down)
+                                       :on-click #(write! (json-swap root up k (inc k)))} "↓"])]]
+      [:span.json-x (x path #(json-without-armed % path v))]]
+     (when open? (tree-rows cx v path))]))
+
+(defn- add-row
+  "The row that adds a key (key and value) or an item to the object or list
+   `v` at `path`: + or Enter; the value is text, its kind switched after."
+  [{:keys [root write! taken!]} v path]
+  (let [obj? (map? v)
+        add! (fn [^js e]
+               (let [row (.closest (.-target e) ".json-add")
+                     ki (.querySelector row ".json-new-key") vi (.querySelector row ".json-new-value")
+                     nk (when ki (str/trim (.-value ki))) s (.-value vi)]
+                 (cond (and obj? (str/blank? nk)) (.focus ki)
+                       (and obj? (contains? v nk)) (taken! nk)
+                       :else (do (write! (at root path (constantly (if obj? (assoc v nk s) (conj (vec v) s)))))
+                                 (when ki (set! (.-value ki) "") (.focus ki))
+                                 (set! (.-value vi) "")))))
+        enter #(when (= "Enter" (.-key %)) (add! %))]
+    [:div.json-row.json-add {:class (if obj? "json-entry" "json-item") :style {"--depth" (count path)}}
+     (if obj?
+       [:input.json-new-key {:placeholder (t :ui/json-key) :aria-label (t :ui/json-key) :spell-check false :on-key-down enter}]
+       [:span.json-index "+"])
+     [:input.json-new-value {:placeholder (t :ui/prop-value) :aria-label (t :ui/prop-value) :on-key-down enter}]
+     [:button.icon-btn.json-add-btn {:title (t (if obj? :ui/json-add-key :ui/json-add-item))
+                                     :aria-label (t (if obj? :ui/json-add-key :ui/json-add-item)) :on-click add!}
+      [icons/icon :plus]]]))
+
+(defn- tree-rows "The rows of the object or list `v` at `path`, open ones' rows under them." [cx v path]
+  [:<>
+   (if (map? v)
+     (for [[k x] (sort-by key v)] ^{:key k} [entry-row cx (conj path k) x nil])
+     (let [n (count v)] (for [[i x] (map-indexed vector v)] ^{:key i} [entry-row cx (conj path i) x n])))
+   [add-row cx v path]])
+
+(defn json-tree
+  "Any JSON object or list `v` as an editable tree. `put!` (fn [value]) writes
+   the WHOLE new value and returns the write's answer (a refusal puts the
+   tree back as stored; nil from the raw text removes). `x` (fn [path rm]) is
+   a guarded removal's button, `rm` (fn [value-now] value-without-it). `scope`
+   is the popup's node (open folds are kept while it stays), `where` names
+   the value within it. Renders the head (fold, summary, «{ }»), then `end`
+   (the property's own ×), then the body — three cells of the caller's grid."
+  [_]
+  (let [gen (r/atom 0) bad (r/atom nil)]
+    (fn [{:keys [v put! x scope where end]}]
+      (let [o @opened why @bad          ; deref'd here, never inside a lazy `for`
+            raw? (toggled? o scope [where :raw])
+            open? (not (toggled? o scope [where []]))
+            write! (fn [nv] (reset! bad nil)
+                     (when (not= nv v) (store/after! (put! nv) #(when (some? %) (swap! gen inc)))))
+            cx {:o o :scope scope :where where :root v :write! write! :x x
+                :taken! #(reset! bad (t :ui/json-key-taken {"{key}" %}))}]
+        [:<>
+         [:div.json-head
+          (if raw?
+            [:span.json-summary.muted (summary v true)]
+            [fold-btn cx [] v open?])
+          [:button.json-raw-toggle {:class (when raw? "on") :aria-pressed raw?
+                                    :title (t (if raw? :ui/json-as-tree :ui/json-as-text))
+                                    :aria-label (t (if raw? :ui/json-as-tree :ui/json-as-text))
+                                    :on-click #(do (reset! bad nil) (toggle! scope [where :raw]))} "{ }"]]
+         end
+         (when (or raw? open?)
+           ^{:key @gen}
+           [:div.json-body
+            (if raw?
+              ^{:key (pr-str v)}
+              [:textarea.json-raw {:default-value (js/JSON.stringify (clj->js v) nil 2) :aria-label (t :ui/prop-value)
+                                   :spell-check false :rows 1
+                                   :on-blur #(let [s (str/trim (.. % -target -value))]
+                                               (if (str/blank? s)
+                                                 (put! nil)
+                                                 (let [p (try (js->clj (js/JSON.parse s)) (catch :default e {::bad (.-message e)}))]
+                                                   (if-let [w (and (map? p) (::bad p))]
+                                                     (reset! bad (t :ui/prop-json-bad {"{why}" w}))
+                                                     (write! p)))))}]
+              [tree-rows cx v []])
+            (when why [:p.json-bad why])])]))))

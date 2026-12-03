@@ -5,6 +5,7 @@
 // Usage: node test/guide-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
+const { fakeModel } = require('./lib/fake-model');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -20,17 +21,18 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
   page.on('dialog', (d) => d.accept());
   await page.setViewport({ width: 1280, height: 900 });
+  await page.evaluateOnNewDocument(fakeModel);
   await page.evaluateOnNewDocument(() => {
     const orig = window.fetch.bind(window);
     window.__calls = []; window.__q = { guide: [], intake: [] };
     window.fetch = (url, opts) => {
       if (String(url).endsWith('api/llm')) {
         const body = JSON.parse(opts.body);
-        window.__calls.push({ system: body.system, user: body.messages[0].content });
+        window.__calls.push({ system: body.system, user: window.__llm.flat(body), tools: window.__llm.tools(body) });
         const q = /помощник ученика/.test(body.system) ? window.__q.guide
           : /учебные концепты/.test(body.system) ? window.__q.intake : null;
         const reply = q ? (q.length > 1 ? q.shift() : q[0]) : { edges: [] };
-        return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(reply) }] }), { status: 200 }));
+        return window.__llm.respond(body, reply);
       }
       return orig(url, opts);
     };
@@ -63,8 +65,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.keyboard.press('Enter'); await sleep(1500);
   const g = await calls('помощник ученика');
   check(g.length === 2, 'it searches once, then answers (' + g.length + ' calls)');
-  check(/- search-catalog/.test(g[0].system) && /- start-course/.test(g[0].system)
-    && !/- search-nodes|- open-node|- learner-gaps|- go-to-node|- draft-exercises/.test(g[0].system),
+  check(g[0].tools.join() === 'search-catalog' && /- start-course/.test(g[0].system)
+    && !/- go-to-node|- draft-exercises/.test(g[0].system),
     'learner mode offers catalog search and «start a course» — not the author\'s tools');
   check(/vineyard-season — Сезон на винограднике \[graph «[^»]+», ru\]: \d+ topics, already proven \d+/.test(g[1].user),
     'the search spans graphs: it finds the vineyard course while the SQL graph is open');

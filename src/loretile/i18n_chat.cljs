@@ -101,9 +101,9 @@
    :chat/tool-running {:ru "смотрю: {tools}" :de "sehe nach: {tools}" :en "looking up: {tools}"}
    :chat/pages-suffix {:ru " стр." :de " S." :en " pg."}
    :chat/remove-file {:ru "Убрать файл" :de "Datei entfernen" :en "Remove file"}
-   :chat/composer-placeholder {:ru "Материал или вопрос ассистенту…"
-                                :de "Material oder eine Frage an den Assistenten…"
-                                :en "Material or a question for the assistant…"}
+   :chat/composer-placeholder {:ru "Материал или вопрос ассистенту… (/ — команды, @ — тема)"
+                                :de "Material oder eine Frage an den Assistenten… (/ Befehle, @ ein Thema)"
+                                :en "Material or a question for the assistant… (/ commands, @ a topic)"}
    :chat/attach-title {:ru "Прикрепить файл (md/txt/pdf)" :de "Datei anhängen (md/txt/pdf)" :en "Attach a file (md/txt/pdf)"}
    :chat/part-pages {:ru "стр. {from}–{to}" :de "S. {from}–{to}" :en "pp. {from}–{to}"}
    :chat/part-n {:ru "часть {i} из {n}" :de "Teil {i} von {n}" :en "part {i} of {n}"}
@@ -243,6 +243,39 @@
    :chat/step-questions {:ru "составляю вопросы" :de "entwerfe Fragen" :en "drafting questions"}
    :chat/question-topic-gone {:ru "Темы этого вопроса больше нет в графе — вопрос не добавлен." :de "Das Thema dieser Frage gibt es im Graphen nicht mehr — die Frage wurde nicht hinzugefügt." :en "This question's topic is no longer in the graph — the question was not added."}
    :guide/build-empty {:ru "В файле «{name}» нет текста — курс не из чего собрать. Ничего не создано." :de "Die Datei „{name}“ enthält keinen Text — daraus lässt sich kein Kurs bauen. Nichts wurde angelegt." :en "The file “{name}” has no text — there is nothing to build a course from. Nothing was created."}
+   ;; slash commands and «@» mentions in the composer
+   :chat/cmd-new {:ru "Новый разговор (этот останется среди прошлых)" :de "Neues Gespräch (dieses bleibt bei den früheren)" :en "New conversation (this one stays among past ones)"}
+   :chat/cmd-sessions {:ru "Прошлые разговоры: найти и открыть" :de "Frühere Gespräche: finden und öffnen" :en "Past conversations: find and reopen"}
+   :chat/cmd-stop {:ru "Остановить чтение документа" :de "Lesen des Dokuments anhalten" :en "Stop reading the document"}
+   :chat/cmd-attach {:ru "Приложить файл" :de "Datei anhängen" :en "Attach a file"}
+   :chat/cmd-find {:ru "Вид на карте: что нашлось по словам" :de "Ansicht auf der Karte: was zu den Wörtern gefunden wird" :en "A view on the map: what matches the words"}
+   :chat/cmd-views {:ru "Сохранённые виды этого графа" :de "Gespeicherte Ansichten dieses Graphen" :en "This graph's saved views"}
+   :chat/cmd-view {:ru "Открыть сохранённый вид" :de "Gespeicherte Ansicht öffnen" :en "Open a saved view"}
+   :chat/cmd-save {:ru "Сохранить вид, который на карте" :de "Die Ansicht auf der Karte speichern" :en "Save the view on the map"}
+   :chat/cmd-home {:ru "Убрать вид — вся карта" :de "Ansicht verlassen — die ganze Karte" :en "Leave the view — the whole map"}
+   :chat/cmd-back {:ru "Шаг назад по виду" :de "Einen Schritt zurück in der Ansicht" :en "One step back in the view"}
+   :chat/cmd-graph {:ru "Открыть граф по названию" :de "Graph nach Titel öffnen" :en "Open a graph by its title"}
+   :chat/cmd-graphs {:ru "Страница графов" :de "Seite der Graphen" :en "The Graphs page"}
+   :chat/cmd-interview {:ru "Построить онтологию в разговоре" :de "Die Ontologie im Gespräch aufbauen" :en "Build the ontology by talking"}
+   :chat/cmd-budget {:ru "Сколько токенов израсходовано сегодня" :de "Wie viele Tokens heute verbraucht sind" :en "Tokens used today"}
+   :chat/cmd-help {:ru "Команды" :de "Befehle" :en "The commands"}
+   :chat/arg-words {:ru "слова" :de "Wörter" :en "words"}
+   :chat/arg-name {:ru "название" :de "Titel" :en "title"}
+   :chat/cmd-unknown {:ru "Нет команды {cmd}. Введите /, чтобы увидеть команды." :de "Keinen Befehl {cmd}. Geben Sie / ein, um die Befehle zu sehen." :en "No command {cmd}. Type / to see the commands."}
+   :chat/cmd-not-now {:ru "Команда {cmd} сейчас ни к чему не применима." :de "Der Befehl {cmd} passt gerade auf nichts." :en "The command {cmd} has nothing to act on right now."}
+   :chat/cmd-needs-arg {:ru "Не хватает аргумента: {usage}" :de "Es fehlt ein Argument: {usage}" :en "An argument is missing: {usage}"}
+   :chat/cmd-help-head {:ru "Команды — выполняются здесь, без модели и без токенов:" :de "Befehle — laufen hier, ohne Modell und ohne Tokens:" :en "Commands — run here, with no model and no tokens:"}
+   :chat/cmd-budget-line {:ru "Сегодня израсходовано {used} из {budget} токенов, осталось {left}." :de "Heute verbraucht: {used} von {budget} Tokens, übrig {left}." :en "Used today: {used} of {budget} tokens, {left} left."}
+   :chat/cmd-views-head {:ru "Сохранённые виды (открыть: /view название):" :de "Gespeicherte Ansichten (öffnen: /view Titel):" :en "Saved views (open one: /view title):"}
+   :chat/cmd-no-view {:ru "Нет сохранённого вида «{name}»." :de "Keine gespeicherte Ansicht „{name}“." :en "No saved view «{name}»."}
+   :chat/cmd-no-graph {:ru "Нет графа «{name}»." :de "Kein Graph „{name}“." :en "No graph «{name}»."}
+   :chat/cmd-graph-opened {:ru "Открыт граф «{title}»." :de "Graph „{title}“ geöffnet." :en "Graph «{title}» open."}
+   :chat/cmd-graph-open {:ru "открыт" :de "offen" :en "open"}
+   :chat/cmd-no-session {:ru "Нет прошлого разговора «{name}»." :de "Kein früheres Gespräch „{name}“." :en "No past conversation «{name}»."}
+   :chat/cmd-sessions-head {:ru "Прошлые разговоры (открыть: /sessions название):" :de "Frühere Gespräche (öffnen: /sessions Titel):" :en "Past conversations (reopen one: /sessions title):"}
+   :chat/cmd-sessions-none {:ru "Прошлых разговоров нет." :de "Keine früheren Gespräche." :en "No past conversations."}
+   :chat/cmd-found {:ru "На карте — что нашлось по «{q}»: {n}." :de "Auf der Karte — was zu „{q}“ gefunden wurde: {n}." :en "On the map — what matches «{q}»: {n}."}
+   :chat/complete-label {:ru "Подсказки" :de "Vorschläge" :en "Suggestions"}
    ;; cards that carry their own event (changesets, edits from the chat)
    :chat/item-tag {:ru "вопрос" :de "Frage" :en "question"}
    :chat/change-tag {:ru "изменение" :de "Änderung" :en "edit"}

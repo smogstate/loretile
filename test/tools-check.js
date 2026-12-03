@@ -6,6 +6,8 @@
 const fs = require('fs');
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
+const { fakeModel } = require('./lib/fake-model');
+const { bigGraph } = require('./lib/big-graph');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -38,19 +40,22 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   const page = await browser.newPage();
   page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
   await page.setViewport({ width: 1280, height: 900 });
+  // the model: {tools: […]} in the script is answered as native tool calls,
+  // and the server's read tools (api/graph/tools) are counted
+  await page.evaluateOnNewDocument(fakeModel);
   await page.evaluateOnNewDocument(() => {
     const orig = window.fetch.bind(window);
-    window.__calls = []; window.__script = [];
+    window.__calls = []; window.__script = []; window.__served = [];
     window.fetch = (url, opts) => {
+      if (String(url).endsWith('api/graph/tools')) window.__served.push(opts.body);
       if (String(url).endsWith('api/llm')) {
         const body = JSON.parse(opts.body);
-        window.__calls.push({ system: body.system, user: body.messages[0].content });
+        window.__calls.push({ system: window.__llm.system(body), user: window.__llm.flat(body), tools: window.__llm.tools(body) });
         // the link-judging step gets nothing to judge; everything else follows the script
-        const reply = /Для КАЖДОЙ пары/.test(body.system) ? { edges: [] }
+        const reply = /Для КАЖДОЙ пары/.test(window.__llm.system(body)) ? { edges: [] }
           : (window.__script.length > 1 ? window.__script.shift() : window.__script[0]);
         // a string is a plain-text answer (the tutor's), an object is JSON
-        const text = typeof reply === 'string' ? reply : JSON.stringify(reply);
-        return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'text', text }] }), { status: 200 }));
+        return window.__llm.respond(body, reply);
       }
       return orig(url, opts);
     };
@@ -91,9 +96,13 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   ], 'есть ли у нас что-то про группировку строк?');
   let calls = await intakeCalls();
   check(calls.length === 3, 'two rounds of lookups, then the answer: three model calls (' + calls.length + ')');
-  check(/ИНСТРУМЕНТЫ/.test(calls[0].system) && ['search-nodes', 'open-node', 'list-courses', 'learner-gaps'].every((n) => calls[0].system.includes(n)),
-    'the prompt lists the tools — derived from the registry');
-  check(/РЕЗУЛЬТАТЫ ИНСТРУМЕНТОВ/.test(calls[1].user) && /group-by — GROUP BY/.test(calls[1].user),
+  check(/ИНСТРУМЕНТЫ/.test(calls[0].system) && ['search-nodes', 'open-node', 'list-courses', 'learner-gaps'].every((n) => calls[0].tools.includes(n)),
+    'the call offers the read tools as native tools: ' + calls[0].tools.join(', '));
+  check(!calls[0].tools.some((n) => ['go-to-node', 'start-course', 'create-graph'].includes(n)), 'never an action: those are cards');
+  let served = await page.evaluate(() => window.__served);
+  check(served.some((b) => /:name "search-nodes"/.test(b)) && served.some((b) => /:name "open-node"/.test(b)) && !served.some((b) => /learner-gaps|list-courses/.test(b)),
+    'search-nodes and open-node ran on the server (api/graph/tools); the learner\'s tools did not: ' + served.length);
+  check(/group-by — GROUP BY/.test(calls[1].user),
     'the search result goes back to the model: it found group-by');
   check(/definition:/.test(calls[2].user) && /requires: .*WHERE/.test(calls[2].user) && /material \(\d+\)/.test(calls[2].user),
     'open-node hands over the definition, the links and the material');
@@ -151,7 +160,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   const firstGraph = await page.evaluate(() => cljs.core.deref(loretile.store.current));
   await say([{ tools: [{ name: 'list-graphs', args: {} }] }, { concepts: [], note: 'Вот ваши графы.' }], 'какие у меня есть графы?');
   calls = await intakeCalls();
-  check(calls[0].system.includes('list-graphs') && calls[0].system.includes('create-graph') && calls[0].system.includes('open-graph'),
+  check(calls[0].tools.includes('list-graphs') && calls[0].system.includes('create-graph') && calls[0].system.includes('open-graph'),
     'the author assistant is offered list-graphs, create-graph and open-graph');
   check(/on this device:/.test(calls[1].user) && new RegExp(firstGraph + ' — «[^»]+» \\[learning\\] \\(open now\\)').test(calls[1].user),
     'list-graphs names the graphs on this device, their ontology, and which is open');
@@ -204,15 +213,15 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   await page.evaluate(() => { window.__script = [
     { tools: [{ name: 'open-node', args: { id: 'where' } }, { name: 'open-node', args: { id: 'window' } },
               { name: 'learner-gaps', args: { course: 'sql-analyst' } }] },
-    'WHERE отбирает строки до группировки.']; window.__calls = []; });
+    'WHERE отбирает строки до группировки.']; window.__calls = []; window.__served = []; });
   await page.type('.learn .composer textarea', 'чем WHERE отличается от HAVING?');
   await page.keyboard.press('Enter'); await sleep(1200);
   const tcalls = await page.evaluate(() => window.__calls.filter((c) => /репетитор/.test(c.system)));
   check(tcalls.length === 2, 'the tutor looks once, then answers: two calls (' + tcalls.length + ')');
-  check(/ИНСТРУМЕНТЫ/.test(tcalls[0].system) && /- search-nodes/.test(tcalls[0].system) && /- open-node/.test(tcalls[0].system)
-    && !/- learner-gaps/.test(tcalls[0].system) && !/ДЕЙСТВИЯ/.test(tcalls[0].system),
-    'the tutor\'s prompt offers two lookups and no actions');
+  check(/ИНСТРУМЕНТЫ/.test(tcalls[0].system) && tcalls[0].tools.join() === 'open-node,search-nodes' && !/ДЕЙСТВИЯ/.test(tcalls[0].system),
+    'the tutor\'s call offers two lookups and no actions: ' + tcalls[0].tools.join());
   check(/definition:/.test(tcalls[1].user) && /requires:/.test(tcalls[1].user), 'it can open a topic of its course: definition and links');
+  check((await page.evaluate(() => window.__served.length)) === 0, 'fenced to its course, the tutor reads in the browser — nothing asked of the server\'s tools');
   check(whereStem && !tcalls[1].user.includes(whereStem), 'but never the text of its questions (counted, not shown)');
   check(/window is outside this course/.test(tcalls[1].user), 'a topic outside the course is refused');
   check(/material \(2\)/.test(tcalls[1].user) && !tcalls[1].user.includes('DEUTSCHES MATERIAL') && !tcalls[1].user.includes('ПРОФИ-МАТЕРИАЛ'),
@@ -238,8 +247,87 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   const lbl = await text('.guide .card-action .action-do');
   check(lbl && !lbl.includes('О'.repeat(61)) && lbl.includes('О'.repeat(60) + '…'), 'the build-from-material label caps the model\'s goal at 60 characters');
 
+  // --- a big graph: the browser holds a WINDOW, the server's search reads it all ---
+  const BIG = 'urn:test:big';
+  const evs = bigGraph(2100, BIG);
+  for (let i = 0; i < evs.length; i += 2000) await app.append(BIG, '[' + evs.slice(i, i + 2000).join(' ') + ']', i / 2000);
+  await page.evaluate((g) => { localStorage.setItem('loretile-graphs', `[{:id "${g}" :title "Большой" :server? true}]`); localStorage.setItem('loretile-graph', `"${g}"`); }, BIG);
+  await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+  await page.waitForFunction(() => loretile.store.windowed_QMARK_(), { timeout: 30000 }).catch(() => {});
+  const far = await page.evaluate(() => { const cs = cljs.core.get(loretile.store.kg(), cljs.core.keyword('concepts'));
+    for (let i = 2099; i >= 0; i--) if (!cljs.core.contains_QMARK_(cs, 't' + i)) return 't' + i; return null; });
+  check(await page.evaluate(() => loretile.store.windowed_QMARK_()) && far, 'a graph of 2 100 topics is held as a window; ' + far + ' is outside it');
+  // the server's tool answers slowly: the working line names the lookup meanwhile
+  await page.evaluate((n) => { window.__script = [{ tools: [{ name: 'search-nodes', args: { query: 'Тема ' + n, mode: 'verbatim' } }] }, { concepts: [], note: 'Нашлась.' }];
+    window.__calls = []; window.__served = []; window.__slow = 1500; }, far.slice(1));
+  const origFetch = await page.evaluate(() => { const f = window.fetch; window.fetch = (u, o) => (String(u).endsWith('api/graph/tools') && window.__slow
+    ? new Promise((r) => setTimeout(r, window.__slow)).then(() => f(u, o)) : f(u, o)); return true; });
+  await page.type('.chat .composer textarea', 'есть тема ' + far.slice(1) + '?');
+  await page.keyboard.press('Enter');
+  const working = await page.waitForFunction(() => { const w = document.querySelector('.chat .msg-work'); return w && /смотрю: поиск по графу · Тема/.test(w.textContent) && w.textContent; }, { timeout: 15000 })
+    .then((h) => h.jsonValue()).catch(() => '');
+  check(origFetch && !!working, 'while the server reads, the working line says what: ' + working);
+  for (let i = 0; i < 100 && (await page.$('.chat .msg-work')); i++) await sleep(100);
+  await page.evaluate(() => { window.__slow = 0; });
+  calls = await intakeCalls();
+  served = await page.evaluate(() => window.__served);
+  check(served.some((b) => /:name "search-nodes"/.test(b)) && served.some((b) => new RegExp(':graph "urn:test:big"').test(b)), 'the search ran on the server, on the big graph');
+  check(calls.length === 2 && new RegExp(far + ' — Тема ' + far.slice(1) + ' ').test(calls[1].user),
+    'and found a topic outside the browser\'s window: ' + ((calls[1] || { user: '' }).user.match(new RegExp(far + ' — [^\\n]*')) || [''])[0].slice(0, 60));
+  m = await msgs();
+  check(m.some((x) => /запрос: поиск по графу · Тема/.test(x)) && m.some((x) => /Нашлась/.test(x)), 'the chat shows the lookup, then the answer');
+
   await browser.close();
   await app.stop();
+
+  // --- a model without native tool calls ([:llm :native-tools] false): the
+  // reads are listed in the prompt and asked for as JSON in the reply's text
+  {
+    const app2 = await startApp({ nativeTools: false });
+    await app2.seed('demo', SEED);
+    const browser2 = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
+    const p2 = await browser2.newPage();
+    p2.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+    await p2.evaluateOnNewDocument(fakeModel);
+    await p2.evaluateOnNewDocument(() => {
+      const orig = window.fetch.bind(window);
+      window.__bodies = []; window.__served = [];
+      window.__script = [{ tools: [{ name: 'search-nodes', args: { query: 'GROUP BY' } }] }, { tools: [{ name: 'open-node', args: { id: 'group-by' } }] }, { concepts: [], note: 'Есть: group-by.' }];
+      window.fetch = (url, opts) => {
+        if (String(url).endsWith('api/graph/tools')) window.__served.push(opts.body);
+        if (String(url).endsWith('api/llm')) {
+          const body = JSON.parse(opts.body);
+          if (/учебные концепты/.test(body.system)) window.__bodies.push(body);
+          const reply = /Для КАЖДОЙ пары/.test(body.system) ? { edges: [] } : (window.__script.length > 1 ? window.__script.shift() : window.__script[0]);
+          return window.__llm.respond(body, reply);
+        }
+        return orig(url, opts);
+      };
+    });
+    await p2.goto(app2.base, { waitUntil: 'networkidle0' });
+    await p2.evaluate(() => {
+      localStorage.clear(); localStorage.setItem('loretile-graphs', '[{:id "urn:loretile:graph:demo" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', '"urn:loretile:graph:demo"'); localStorage.setItem('loretile-locale', 'ru');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
+    });
+    await p2.goto(app2.base + '#/chat', { waitUntil: 'networkidle0' }); await p2.reload({ waitUntil: 'networkidle0' }); await app2.loaded(p2);
+    await p2.type('.chat .composer textarea', 'есть ли что-то про группировку?');
+    await p2.keyboard.press('Enter');
+    await p2.waitForFunction(() => window.__bodies.length >= 3 && !document.querySelector('.chat .msg-work'), { timeout: 30000 }).catch(() => {});
+    await sleep(500);
+    const bs = await p2.evaluate(() => window.__bodies);
+    const flat = (b) => b.messages.map((x) => (typeof x.content === 'string' ? x.content : '')).join('\n');
+    check(bs.length === 3 && bs.every((b) => !b.tools), 'no native tools are sent: ' + bs.length + ' calls');
+    check(bs.length && /верни ТОЛЬКО \{"tools"/.test(bs[0].system) && /- search-nodes \{/.test(bs[0].system) && /- open-node \{/.test(bs[0].system),
+      'the prompt lists the read tools and the JSON way to ask for them');
+    check(bs.length > 2 && /РЕЗУЛЬТАТЫ ИНСТРУМЕНТОВ/.test(flat(bs[1])) && /group-by — GROUP BY/.test(flat(bs[1])) && /definition:/.test(flat(bs[2])),
+      'the results come back as text: the search found group-by, then open-node read it');
+    const served2 = await p2.evaluate(() => window.__served);
+    check(served2.some((b) => /:name "search-nodes"/.test(b)), 'the reads still run on the server');
+    const m2 = await p2.$$eval('.chat .msgs .msg', (els) => els.map((e) => e.textContent));
+    check(m2.filter((x) => /запрос: (поиск по графу|узел)/.test(x)).length === 2 && m2.some((x) => /Есть: group-by/.test(x)), 'the chat shows both lookups and the answer');
+    await browser2.close();
+    await app2.stop();
+  }
   console.log(failures ? 'TOOLS CHECK FAILED' : 'TOOLS CHECK OK');
   process.exit(failures ? 1 : 0);
 })().catch((e) => { console.error('CHECK CRASHED', e); process.exit(1); });

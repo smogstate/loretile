@@ -429,6 +429,13 @@ Agents (Claude Code, any MCP client) reach the server's graphs at
   with the author `mcp`.
 - Anyone holding the token reads every graph (and, with writes, changes it):
   give it only to agents you trust, and keep the server behind HTTPS.
+- **The in-app assistant reads through the same tools**, at the app's own
+  `POST /api/graph/tools`: `{graph}` lists the read tools above that take a
+  graph (names, descriptions, JSON schemas); `{graph, name, args}` runs one and
+  answers its text (`404` for a write tool or an unknown name). It needs no MCP
+  token — like every `/api/graph/…` route it is the app's, behind your auth
+  proxy — and it never writes, whatever `:writes` says. Map views, graph
+  switching and confirmation cards stay in the browser.
 
 ## Traversing a graph, saved views
 
@@ -484,6 +491,7 @@ graph already holds are skipped, so a chunk can be sent again:
 | `[:llm :shape]` | `LLM_SHAPE` | `:openai-compat` | `:openai-compat` or `:anthropic` |
 | `[:llm :model]` | `LLM_MODEL` | — | the model's name |
 | `[:llm :max-output]` | `LLM_MAX_OUTPUT` | — | the longest reply the model allows |
+| `[:llm :native-tools]` | `LLM_NATIVE_TOOLS` | `true` | the assistant's graph reads as the provider's native tool calls (Anthropic `tool_use`, OpenAI `tool_calls`); `false` for a model without them: it asks in its reply's text |
 | `[:llm :timeout-ms]` | `LLM_TIMEOUT_MS` | `300000` | one call's timeout |
 | `[:llm :token]` | `LLM_TOKEN` | — | a fixed token |
 | `[:llm :token-provider]` | `LLM_TOKEN_PROVIDER` | — | a function on the classpath returning the token |

@@ -3227,49 +3227,47 @@
 (defn- kv-editor
   "Properties as an aligned grid (Cloudscape's attribute-editor shape): key
    and value side by side, × at the row's end, the last row adds (+, or
-   Enter). `put!` takes a property map — string names (free properties, any
-   name: they live apart from the node's own fields) — an emptied value
-   removes (nil), a renamed key moves its value. Inputs are semi-controlled —
-   the map redraws every tick and a controlled input drops keys there."
+   Enter). `ev-of` builds the write from a property map — string names (free
+   properties, any name: they live apart from the node's own fields) — an
+   emptied value removes (nil), a renamed key moves its value. A value that
+   is an object or a list is a tree (fields/json-tree; «{ }» for its JSON);
+   its removals are guarded and built from `now` (fn [] the properties as
+   stored) when the ring closes. `scope` is the popup's node. Inputs are
+   semi-controlled — the map redraws every tick and a controlled input drops
+   keys there."
   [_ _ _]
-  (let [new-k (r/atom "") new-v (r/atom "") gen (r/atom 0) bad-json (r/atom nil)]
-    (fn [rkey props put!]
-      (let [bad @bad-json   ; deref'd here, never inside the lazy `for`
+  (let [new-k (r/atom "") new-v (r/atom "") gen (r/atom 0)]
+    (fn [rkey props {:keys [ev-of now scope]}]
+      (let [put! #(store/append! (ev-of %))
             add! (fn []
                    (let [k (str/trim @new-k) v (str/trim @new-v)]
-                     (when (and (seq k) (seq v) (nil? (put! {k v})))
-                       (reset! new-k "") (reset! new-v "") (swap! gen inc))))
-            enter-blurs #(when (= "Enter" (.-key %)) (.blur (.-target %)))]
+                     (when (and (seq k) (seq v))
+                       (store/after! (put! {k v}) #(when (nil? %) (reset! new-k "") (reset! new-v "") (swap! gen inc))))))
+            enter-blurs #(when (= "Enter" (.-key %)) (.blur (.-target %)))
+            key-in (fn [k v] [:input.prop-key {:default-value (name k) :aria-label (t :ui/prop-key)
+                                                :on-key-down enter-blurs
+                                                :on-blur #(let [nk (str/trim (.. % -target -value))]
+                                                            (when (and (seq nk) (not= nk k))
+                                                              (put! {k nil nk v})))}])
+            x-btn (fn [k] [:button.icon-btn.prop-x {:title (t :ui/delete) :aria-label (t :ui/delete) :on-click #(put! {k nil})}
+                           [icons/icon :close]])]
         [:div.kv-grid
          (for [[k v] props]
-           ^{:key (str rkey k v)}
-           [:div.kv-row.prop-row
-            [:input.prop-key {:default-value (name k) :aria-label (t :ui/prop-key)
-                              :on-key-down enter-blurs
-                              :on-blur #(let [nk (str/trim (.. % -target -value))]
-                                          (when (and (seq nk) (not= nk k))
-                                            (put! {k nil nk v})))}]
-            (if (coll? v)
-              ;; an object or a list: pretty JSON, read back on blur — what
-              ;; does not parse is said and nothing is written
-              [:textarea.prop-value.prop-json {:default-value (js/JSON.stringify (clj->js v) nil 2) :aria-label (t :ui/prop-value)
-                                               :spell-check false :rows 1
-                                               :on-blur #(let [x (str/trim (.. % -target -value))]
-                                                           (if (str/blank? x)
-                                                             (put! {k nil})
-                                                             (let [parsed (try (js->clj (js/JSON.parse x)) (catch :default e {::bad (.-message e)}))]
-                                                               (if-let [why (and (map? parsed) (::bad parsed))]
-                                                                 (reset! bad-json [k why])
-                                                                 (do (reset! bad-json nil)
-                                                                     (when (not= parsed v) (put! {k parsed})))))))}]
+           (if (coll? v)
+             ;; kept mounted across its own edits: the tree's folds and focus stay
+             ^{:key (str rkey k)}
+             [:div.kv-row.prop-row.prop-tree-row
+              (key-in k v)
+              [fields/json-tree {:v v :scope scope :where [rkey k] :put! #(put! {k %}) :end (x-btn k)
+                                 :x (fn [path rm] [guarded-x [:json rkey k path] #(ev-of {k (rm (get (now) k))})])}]]
+             ^{:key (str rkey k v)}
+             [:div.kv-row.prop-row
+              (key-in k v)
               [:input.prop-value {:default-value (str v) :aria-label (t :ui/prop-value)
                                   :on-key-down enter-blurs
                                   :on-blur #(let [x (str/trim (.. % -target -value))]
-                                              (when (not= x (str v)) (put! {k (when (seq x) x)})))}])
-            [:button.icon-btn.prop-x {:title (t :ui/delete) :aria-label (t :ui/delete) :on-click #(put! {k nil})}
-             [icons/icon :close]]
-            (when (= k (first bad))
-              [:p.prop-json-bad (t :ui/prop-json-bad {"{why}" (second bad)})])])
+                                              (when (not= x (str v)) (put! {k (when (seq x) x)})))}]
+              (x-btn k)]))
          ^{:key (str "add-" rkey "-" @gen)}
          [:div.kv-row.prop-add
           [:input.prop-new-key {:placeholder (t :ui/prop-key) :default-value ""
@@ -3317,9 +3315,19 @@
                type? (not (#{:interface :value-type} (:kind c)))
                decl? (and (:ontology-graph? kg) (not= :value-type (:kind c))
                           (let [f (get (:properties c) "fields")] (or (nil? f) (map? f))))
-               own? #(or (= "fields" %) (and type? (= "identity" %)))]
+               own? #(or (= "fields" %) (and type? (= "identity" %)))
+               ;; an ontology graph's value type: its base and limits as a form
+               vt? (and (:ontology-graph? kg) (= :value-type (:kind c)))
+               vts (value-types p)
+               shown (when vt? (fields/value-type-keys (:properties c) vts))]
            [:<>
-            [kv-editor id (if decl? (remove (comp own? key) props) props) #(put! {:properties %})]
+            (when vt?
+              [:<>
+               [:h4.decl-head (t :ui/vt-head)]
+               [fields/value-type {:props (:properties c) :vts vts :own id :put! #(put! {:properties %})}]])
+            [kv-editor id (cond decl? (remove (comp own? key) props) vt? (remove (comp shown key) props) :else props)
+             {:ev-of (fn [ps] {:ev/type :change :ops [[:node-set id {:properties ps}]]})
+              :now #(get-in (store/kg) [:concepts id :properties]) :scope id}]
             (when decl?
               [:<>
                [:h4.decl-head (t :ui/decl-fields)]
@@ -3343,9 +3351,13 @@
   [:div.edge-props
    [:p.muted.edge-props-head (str (get-in kg [:concepts from :title] from) " — " (edge-label kg type) " → "
                                   (get-in kg [:concepts to :title] to))]
-   (let [put! #(store/append! {:ev/type :change :ops [[:edge-set from type to {:properties %}]]})
+   (let [ev-of (fn [ps] {:ev/type :change :ops [[:edge-set from type to {:properties ps}]]})
+         put! #(store/append! (ev-of %))
          p (fold/defined kg)
-         props (into {} (fold/edge-props e))]
+         props (into {} (fold/edge-props e))
+         kv {:ev-of ev-of :scope from
+             :now #(into {} (some (fn [x] (when (and (= from (:from x)) (= type (:type x)) (= to (:to x))) (fold/edge-props x)))
+                                  (:edges (store/kg))))}]
      (cond
        ;; an ontology graph's edge: its link rule — how many edges of the relation
        ;; a node of the from type has to nodes of the to type — then the rest
@@ -3356,7 +3368,7 @@
          props (fn [n v] (put! {n v})) nil]
         (let [f (get props "fields") decl? (or (nil? f) (map? f))]
           [:<>
-           [kv-editor (str from type to) (sort-by key (apply dissoc props "min" "max" (when decl? ["fields"]))) put!]
+           [kv-editor (str from type to) (sort-by key (apply dissoc props "min" "max" (when decl? ["fields"]))) kv]
            (when decl?
              [:<>
               [:h4.decl-head (t :ui/decl-fields)]
@@ -3370,7 +3382,7 @@
        ;; a relation that declares fields (typed ontologies): its form
        (typing/relation-checked? p type)
        [fields/form (:fields (typing/describe-relation p type)) props (fn [n v] (put! {n v})) (typing/edge-problem p e)]
-       :else [kv-editor (str from type to) (sort-by key props) put!]))])
+       :else [kv-editor (str from type to) (sort-by key props) kv]))])
 
 (defn- relation-props
   "In an ontology graph, the relations touching this type, edited in place:

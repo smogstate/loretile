@@ -106,11 +106,6 @@
       (p/rejected (ex-info (t :ui/budget-spent {"{used}" used "{budget}" budget}) {:budget true}))
       :else (do (swap! reserved + worst) nil))))
 
-(defn- extract-text [shape resp]
-  (case shape
-    :anthropic (->> (:content resp) (filter #(= "text" (:type %))) (map :text) (apply str))
-    (-> resp :choices first :message :content)))
-
 (defn embeddings? [] (boolean (:embed-model backend)))
 
 (defn embed-model
@@ -155,29 +150,83 @@
   []
   (or (:max-output backend) max-reply-tokens))
 
-(defn chat!
-  "system+user → promise of raw text, through the server's api/llm in the
-   shape it names. Every reply is capped at `max-reply-tokens`; a call that
-   could cross today's budget is refused before it is sent. A call that
-   fails, is aborted or cannot be parsed still counts its prompt.
-   `max-tokens` lowers the cap for one call."
-  ([system user] (chat! system user nil))
-  ([system user {:keys [max-tokens]}]
+(defn native-tools?
+  "Does the server's model take native tool calls? Unless the operator says
+   it does not ([:llm :native-tools] false): then the assistant asks for its
+   reads in the reply's text (loretile.tools)."
+  []
+  (not (false? (:native-tools backend))))
+
+;; A conversation is a list of TURNS, provider-neutral:
+;;   {:role :user :text s}
+;;   {:role :assistant :text s :calls [{:id :name :args} …]}
+;;   {:role :results :results [{:id :result} …]}   — one answer per call
+;; `wire` writes them in the server's shape; a tool is {:name :doc :schema}.
+
+(defn- wire [shape system turns tools]
+  (case shape
+    :anthropic
+    (cond-> {:system system
+             :messages (for [{:keys [role text calls results]} turns]
+                         (case role
+                           :user {:role "user" :content text}
+                           :assistant {:role "assistant"
+                                       :content (concat (when (seq text) [{:type "text" :text text}])
+                                                        (for [{:keys [id name args]} calls]
+                                                          {:type "tool_use" :id id :name name :input (or args {})}))}
+                           :results {:role "user"
+                                     :content (for [{:keys [id result]} results]
+                                                {:type "tool_result" :tool_use_id id :content (str result)})}))}
+      (seq tools) (assoc :tools (for [{:keys [name doc schema]} tools] {:name name :description doc :input_schema schema})))
+    (cond-> {:messages (cons {:role "system" :content system}
+                             (mapcat (fn [{:keys [role text calls results]}]
+                                       (case role
+                                         :user [{:role "user" :content text}]
+                                         :assistant [(cond-> {:role "assistant" :content (when (seq text) text)}
+                                                       (seq calls) (assoc :tool_calls
+                                                                          (for [{:keys [id name args]} calls]
+                                                                            {:id id :type "function"
+                                                                             :function {:name name :arguments (js/JSON.stringify (clj->js (or args {})))}})))]
+                                         :results (for [{:keys [id result]} results]
+                                                    {:role "tool" :tool_call_id id :content (str result)})))
+                                     turns))}
+      (seq tools) (assoc :tools (for [{:keys [name doc schema]} tools]
+                                  {:type "function" :function {:name name :description doc :parameters schema}})))))
+
+(defn- answer
+  "The provider's reply → {:text :calls [{:id :name :args}]}."
+  [shape resp]
+  (case shape
+    :anthropic {:text (->> (:content resp) (filter #(= "text" (:type %))) (map :text) (apply str))
+                :calls (vec (for [b (:content resp) :when (= "tool_use" (:type b))]
+                              {:id (:id b) :name (:name b) :args (or (:input b) {})}))}
+    (let [m (-> resp :choices first :message)]
+      {:text (str (:content m))
+       :calls (vec (for [{:keys [id function]} (:tool_calls m)]
+                     {:id id :name (:name function)
+                      :args (or (try (js->clj (js/JSON.parse (:arguments function)) :keywordize-keys true)
+                                     (catch :default _ nil))
+                                {})}))})))
+
+(defn- turn-texts [{:keys [text calls results]}]
+  (concat [text] (map #(js/JSON.stringify (clj->js (:args %))) calls) (map :result results)))
+
+(defn ask!
+  "system + turns (+ `tools` the model may call natively) → promise of
+   {:text :calls}, through the server's api/llm in the shape it names. Every
+   reply is capped at `max-reply-tokens` (`max-tokens` lowers it for one
+   call); a call that could cross today's budget is refused before it is
+   sent; one that fails, is aborted or cannot be parsed still counts its
+   prompt."
+  [system turns {:keys [max-tokens tools]}]
   (let [cap (or max-tokens max-reply-tokens)
-        prompt (estimate system user) worst (+ prompt cap)]
+        texts (cons system (concat (mapcat turn-texts turns) (when (seq tools) [(js/JSON.stringify (clj->js tools))])))
+        prompt (apply estimate texts) worst (+ prompt cap)]
   (or (admit worst)
   (let [{:keys [shape url model]} (config)
         n (atom prompt)
-        [headers body]
-        (case shape
-          :anthropic
-          [{"content-type" "application/json" "anthropic-version" "2023-06-01"}
-           {:model model :max_tokens cap :system system
-            :messages [{:role "user" :content user}]}]
-          [{"content-type" "application/json"}
-           {:model model :max_tokens cap
-            :messages [{:role "system" :content system}
-                       {:role "user" :content user}]}])]
+        headers (cond-> {"content-type" "application/json"} (= :anthropic shape) (assoc "anthropic-version" "2023-06-01"))
+        body (merge {:model model :max_tokens cap} (wire shape system turns tools))]
     (-> (js/fetch url (clj->js {:method "POST"
                                 :headers headers
                                 :body (js/JSON.stringify (clj->js body))}))
@@ -186,11 +235,16 @@
                           (p/rejected (ex-info "LLM error" {:status (.-status r)})))))
         (p/then (fn [txt]
                   (let [resp (parse-json txt)
-                        text (extract-text shape resp)
+                        a (answer shape resp)
                         {:keys [input_tokens output_tokens prompt_tokens completion_tokens total_tokens]} (:usage resp)]
                     (reset! n (or total_tokens
                                   (when (or input_tokens output_tokens) (+ (or input_tokens 0) (or output_tokens 0)))
                                   (when (or prompt_tokens completion_tokens) (+ (or prompt_tokens 0) (or completion_tokens 0)))
-                                  (estimate system user text)))
-                    text)))
-        (p/finally (fn [_ _] (swap! reserved - worst) (spend! @n)))))))))
+                                  (apply estimate (concat texts (turn-texts a)))))
+                    a)))
+        (p/finally (fn [_ _] (swap! reserved - worst) (spend! @n))))))))
+
+(defn chat!
+  "system+user → promise of raw text (`ask!` with one user turn, no tools)."
+  ([system user] (chat! system user nil))
+  ([system user opts] (p/then (ask! system [{:role :user :text user}] opts) :text)))

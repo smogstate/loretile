@@ -7,6 +7,7 @@
 // The model is faked in the page. Usage: node test/design-assistant-check.js
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
+const { fakeModel } = require('./lib/fake-model');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -35,6 +36,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   const page = await browser.newPage();
   page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
   await page.setViewport({ width: 1280, height: 900 });
+  await page.evaluateOnNewDocument(fakeModel);
   await page.evaluateOnNewDocument(() => {
     const orig = window.fetch.bind(window);
     window.__calls = []; window.__script = [];
@@ -42,8 +44,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
       if (String(url).endsWith('api/llm')) {
         window.__calls.push(opts.body);
         const reply = window.__script.length > 1 ? window.__script.shift() : window.__script[0];
-        const text = typeof reply === 'string' ? reply : JSON.stringify(reply);
-        return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'text', text }] }), { status: 200 }));
+        return window.__llm.respond(JSON.parse(opts.body), reply);
       }
       return orig(url, opts);
     };

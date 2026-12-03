@@ -805,10 +805,53 @@ select.node-type { margin-bottom: 8px; }
 .edge-props .kv-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 30px; gap: 6px; align-items: center; }
 .edge-props .kv-row { display: contents; }
 .edge-props .kv-row input { margin: 0; min-width: 0; padding: 6px 8px; font-size: 14px; }
-/* a property holding an object or a list: pretty JSON that grows with its text */
-.kv-row textarea.prop-json { margin: 0; min-width: 0; min-height: 0; padding: 6px 8px;
+/* a property holding an object or a list (fields/json-tree): its head (fold,
+   summary, «{ }») in the value cell, its rows under the whole row — keys or
+   numbered items, nested ones indented by --depth; «{ }» = pretty JSON */
+.kv-row .json-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.json-fold { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; margin: 0; padding: 5px 8px; font-size: 13px;
+  text-align: left; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.json-caret { flex: none; width: 1em; color: var(--muted); }
+.json-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13px; }
+.json-raw-toggle { flex: none; height: 30px; margin: 0; padding: 0 8px; border-radius: 8px;
+  font-family: var(--mono, ui-monospace, monospace); font-size: 12px; white-space: nowrap; }
+.json-raw-toggle.on { border-color: var(--accent); background: var(--accent-soft); }
+.kv-row .json-body { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px; margin: 0 0 4px 6px; padding-left: 8px;
+  border-left: 2px solid var(--line); container-type: inline-size; }
+.json-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 88px 62px 30px; gap: 4px; align-items: center;
+  padding-left: calc(var(--depth, 0) * 14px); }
+.json-row.json-item { grid-template-columns: 24px minmax(0, 1fr) 88px 62px 30px; }
+.json-tools { display: contents; }
+.kv-row .json-row input:not([type=checkbox]), .json-row select { margin: 0; min-width: 0; padding: 4px 6px; font-size: 13px; }
+.json-row .json-kind { font-size: 12px; padding: 4px 2px 4px 6px; }
+.json-row .json-fold { padding: 4px 6px; }
+.json-row .json-key, .json-row .json-new-key { font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px !important; }
+.json-index { font-size: 12px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.json-row .json-check { justify-self: start; width: auto; margin: 0 6px; }
+.json-empty { color: var(--muted); padding: 0 6px; }
+.json-value.bad { border-color: var(--danger); }
+.json-moves { display: grid; grid-template-columns: 30px 30px; gap: 2px; }
+.json-moves .json-down { grid-column: 2; }
+.json-moves .icon-btn, .json-add .icon-btn { width: 30px; height: 30px; font-size: 14px; }
+.json-x { display: flex; }
+.json-x .chip-x { margin: 0; width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--fg); }
+.json-x .chip-x .ico { width: 16px; height: 16px; }
+.json-add .json-new-value { grid-column: span 3; }
+/* a narrow popup: key, value, × on the line; the kind and the moves under the value */
+@container (max-width: 380px) {
+  .json-row { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 30px; row-gap: 3px; }
+  .json-row.json-item { grid-template-columns: 24px minmax(0, 1fr) 30px; }
+  .json-row:not(.json-add) { padding-bottom: 5px; }
+  .json-tools { display: flex; gap: 2px; grid-row: 2; grid-column: 2; }
+  .json-tools .json-kind { flex: 1; min-width: 0; max-width: 120px; }
+  .json-x { grid-row: 1; grid-column: 3; }
+  .json-add .json-new-value { grid-column: auto; } }
+.kv-row textarea.json-raw { margin: 0; min-width: 0; min-height: 0; padding: 6px 8px;
   font-family: var(--mono, ui-monospace, monospace); font-size: 12.5px; line-height: 1.4; white-space: pre; overflow-x: auto; }
-.kv-row .prop-json-bad { grid-column: 1 / -1; margin: -2px 0 2px; font-size: 12px; color: var(--danger); }
+.json-bad { margin: 0; font-size: 12px; color: var(--danger); }
+/* an ontology graph's value type (fields/value-type): its base, then what it takes */
+.vt-form .vt-base { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.vt-form .vt-base select { flex: 1; width: 0; }
 /* an ontology graph's declarations (fields/decls): one row per field, what
    its value type takes below it */
 .decl-head { font-size: 13px; margin: 14px 0 2px; color: var(--muted); }
@@ -1099,3 +1142,15 @@ svg.graph.lvl-universe { --map-bg: var(--lvl-universe); background-color: var(--
 .levels .lvl-dot.universe { background: var(--lvl-universe); }
 .levels .lvl-dot.galaxy { background: var(--lvl-galaxy); }
 .levels .lvl-dot.system { background: var(--accent); }
+
+/* the chat composer's completion list (chat/composer): commands, their
+   arguments, topics after «@» — the palette's rows, above the field */
+.composer { position: relative; }
+.cmd-list.chat-complete { position: absolute; left: 0; right: 0; bottom: 100%; z-index: 30;
+  margin: 0 0 4px; padding: 4px; max-height: min(320px, 40vh);
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 8px 28px rgba(0,0,0,.18); }
+.chat-complete li { gap: 8px; font-size: 13px; }
+.chat-complete .cc-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.chat-complete .cc-hint { flex: none; color: var(--accent); font-size: 12px; }
+.chat-complete .cc-desc { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: 0; }

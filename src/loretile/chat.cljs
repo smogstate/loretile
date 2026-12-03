@@ -963,7 +963,7 @@
   (into view-reads
         (if (profile/learnable? (store/profile))
           #{"search-nodes" "open-node" "list-courses" "learner-gaps" "list-graphs" "list-changesets"}
-          #{"search-nodes" "open-node" "check-cqs" "describe-ontology" "check-model" "list-graphs" "list-changesets"})))
+          #{"search-nodes" "open-node" "list-nodes" "list-edges" "check-cqs" "describe-ontology" "check-model" "list-graphs" "list-changesets"})))
 (defn- intake-acts []
   (if (profile/learnable? (store/profile))
     #{"go-to-node" "start-course" "draft-exercises" "create-graph" "open-graph" "apply-changeset" "view-delete"}
@@ -1380,8 +1380,9 @@
 
 (defn- ontology-intake!
   "A document (or typed text) into the open ontology graph: a Turtle/edn file
-   is parsed; anything else is read by the model, part by part."
-  [home d text]
+   is parsed; anything else is read by the model, part by part. `said` as
+   in content-intake!."
+  [home d text & [said]]
   ;; nil text = the triage card already showed this drop
   (when (some? text)
     (swap! msgs conj {:who :user :text (cond-> text d (str (when (seq text) "\n") (t :chat/file-tag) (:name d)))}))
@@ -1395,7 +1396,7 @@
           (swap! cards into cs)
           (swap! msgs conj {:who :llm :text (t :chat/vocab-proposed {"{t}" (count (filter #(= :type (:card %)) cs))
                                                                    "{r}" (count (filter #(= :relation (:card %)) cs))})}))))
-    (let [parts (if d (fold/text-chunks (:text d) chunk-chars) [{:text text}])
+    (let [parts (if d (fold/text-chunks (:text d) chunk-chars) [{:text (or said text)}])
           known (fn [] (let [v (fold/defined (store/kg))]
                          ;; i18n-ignore
                          (str "\n\nУже в онтологии — типы:\n" (profile/node-type-lines v)
@@ -1418,7 +1419,7 @@
                                                           (when (seq types)
                                                             ;; i18n-ignore
                                                             (str "\nУже предложено из этого материала: " (str/join ", " (map :id types)))))
-                                                     (cond-> text
+                                                     (cond-> (or said text)
                                                        ;; i18n-ignore
                                                        d (str "\n\nМатериал из файла «" (:name d) "»" (when (> n 1) (str ", часть из " n)) ":\n" part))
                                                      (llm/long-reply-cap))]
@@ -1508,13 +1509,14 @@
 
 (defn- content-intake!
   "A document (or typed text) read into the open data graph as topic and
-   link cards — the two-step intake."
-  [home d text]
+   link cards — the two-step intake. `said` = what the model reads of the
+   typed text when it differs from what the chat shows (mentions' ids)."
+  [home d text & [said]]
   (let [parts (if d
               (fold/text-chunks (:text d) chunk-chars)
-              [{:text text}])
+              [{:text (or said text)}])
       material (fn [{part :text n :n}]
-                 (cond-> text
+                 (cond-> (or said text)
                    ;; i18n-ignore — the material's framing for the model, not shown
                    d (str "\n\nМатериал из файла «" (:name d) "»"
                           ;; i18n-ignore
@@ -1579,13 +1581,23 @@
                                                        (str (t :chat/error-prefix) (ex-message e)))})))
         (p/finally #(do (reset! busy false) (reset! progress nil)))))))
 
-(defn send! [text]
+(declare command? run-command! said-with)
+
+(defn send!
+  "A message (or the attached document) to the assistant. A message that
+   starts with «/» is a command, run here without the model (run-command!).
+   `mentions` [{:id :title}] = topics picked after «@»: the chat shows the
+   text as typed, the model reads their ids too (said-with)."
+  [text & [mentions]]
   (let [d @doc
         ;; the graph this conversation belongs to: an answer that arrives
         ;; after the author switched graphs must not land in the new one
         home @store/current
-        text (str/trim (or text ""))]
+        text (str/trim (or text ""))
+        said (said-with text mentions)]
     (cond
+      (command? text) (run-command! text)
+
       (or (not (or (seq text) d)) @busy) nil
 
       (foreign?)
@@ -1593,7 +1605,7 @@
 
       ;; an ontology graph takes a document as types and relations (slice 3)
       (:ontology-graph? (store/kg))
-      (ontology-intake! home d text)
+      (ontology-intake! home d text said)
 
       ;; nothing open (before the file refusal: an ontology file into an
       ;; empty graph is asked about, its guess «ontology»)
@@ -1610,9 +1622,9 @@
       @onto
       (do (reset! doc nil)
           (when d (swap! msgs conj {:who :sys :text (t :chat/onto-doc-later)}))
-          (when (seq text) (ontology-turn! home text)))
+          (when (seq text) (ontology-turn! home text said)))
 
-      :else (content-intake! home d text))))
+      :else (content-intake! home d text said))))
 
 ;; --- the drafting bench: the model drafts exercises, the runtime judges -------
 ;; wiki/Exercises.md «The bench». Every draft must pass the AUTHOR's gate
@@ -2107,7 +2119,7 @@
 
 (defn- transcript []
   (str/join "\n" (for [m @msgs :when (#{:user :llm} (:who m))]
-                   (str (if (= :user (:who m)) "user: " "assistant: ") (:text m)))))
+                   (str (if (= :user (:who m)) "user: " "assistant: ") (or (:said m) (:text m))))))
 
 (defn start-ontology-interview!
   "A fresh sitting in a graph with no ontology yet: the assistant opens."
@@ -2127,8 +2139,8 @@
                       (seq (:to relation)) (assoc :to #{(keyword (:to relation))}))
           :asks-from (some-> asks_from keyword)}})
 
-(defn- ontology-turn! [home text]
-  (swap! msgs conj {:who :user :text text})
+(defn- ontology-turn! [home text & [said]]
+  (swap! msgs conj (cond-> {:who :user :text text} (and said (not= said text)) (assoc :said said)))
   (reset! busy true)
   (-> (p/let [raw (llm/chat! (str (ontology-instruction (:asks @onto)) (answer-language))
                              ;; i18n-ignore
@@ -2892,15 +2904,18 @@
 
 (defn grow-textarea
   "One line tall, grows with its content (never scrolls inside), shrinks back on send;
-   Enter sends, Shift+Enter for a newline (the kintale composer verbatim)."
-  [_]
-  (let [!el (atom nil)
+   Enter sends, Shift+Enter for a newline (the kintale composer verbatim).
+   Optional: `:!el` an atom that gets the element, `:on-key` sees a key
+   first (true = it handled it), `:attrs` more attributes (the chat's
+   completion list: role, aria-*)."
+  [{:keys [!el]}]
+  (let [!el (or !el (atom nil))
         fit! (fn []
                (when-let [^js el @!el]
                  (set! (.. el -style -height) "auto")
                  (set! (.. el -style -height)
                        (str (.-scrollHeight el) "px"))))]
-    (fn [{:keys [value placeholder on-change on-submit]}]
+    (fn [{:keys [value placeholder on-change on-submit on-key attrs]}]
       ;; semi-controlled: the DOM owns the text while typing (a value fed
       ;; through parent props dropped fast keystrokes — reagent's known
       ;; controlled-input race); the parent only ever *clears* it on send
@@ -2909,13 +2924,314 @@
                           (when (and (= "" value) (not= "" (.-value el)))
                             (set! (.-value el) "")))
                         (fit!)))
-      [:textarea {:default-value "" :placeholder placeholder :rows 1
-                  :ref #(when % (reset! !el %))
-                  :on-change #(on-change (.. % -target -value))
-                  :on-key-down (fn [^js e]
-                                 (when (and (= "Enter" (.-key e)) (not (.-shiftKey e)))
-                                   (.preventDefault e)
-                                   (on-submit)))}])))
+      [:textarea (merge attrs
+                        {:default-value "" :placeholder placeholder :rows 1
+                         :ref #(when % (reset! !el %))
+                         :on-change #(on-change (.. % -target -value))
+                         :on-key-down (fn [^js e]
+                                        (when-not (and on-key (on-key e))
+                                          (when (and (= "Enter" (.-key e)) (not (.-shiftKey e)))
+                                            (.preventDefault e)
+                                            (on-submit))))})])))
+
+;; --- slash commands and «@» mentions ----------------------------------------
+;; A message that starts with «/» is a COMMAND: run here, no model call, no
+;; tokens. The composer completes the commands that apply now, their
+;; arguments (a graph, a saved view, a past conversation) and, after «@»,
+;; the graph's topics from the server's search. A mention reaches the model
+;; as its exact id (said-with); the chat shows the text as typed.
+
+(defonce ^:private confirm-new (r/atom false))   ; «new conversation» asked over undecided cards
+(defonce ^:private file-input (atom nil))        ; the attach button's hidden input
+
+(defn- say! [text] (swap! msgs conj {:who :sys :text text}) nil)
+
+(defn said-with
+  "What the model reads of `text`: the text, then the id of every topic
+   mentioned in it — a mention whose «@Title» was deleted is not."
+  [text mentions]
+  (let [ms (distinct (filter #(str/includes? text (str "@" (:title %))) mentions))]
+    (cond-> text
+      (seq ms) (str "\n\n"
+                    ;; i18n-ignore
+                    "Упомянутые узлы (id — название):\n"
+                    (str/join "\n" (for [{:keys [id title]} ms] (str id " — " title)))))))
+
+(defn command? [text] (str/starts-with? (str text) "/"))
+
+(defn- named
+  "The one of `xs` called `q`: an exact title (any case), else the only one
+   whose title holds it."
+  [xs q]
+  (let [l (str/lower-case (str/trim q)) low #(str/lower-case (str (:title %)))]
+    (or (first (filter #(= l (low %)) xs))
+        (let [hs (filter #(str/includes? (low %) l) xs)] (when (= 1 (count hs)) (first hs))))))
+
+(defn- graph-choices
+  "The graphs a title opens: this device's, then the server's not here yet
+   (the server's title wins); archived ones left out."
+  []
+  (let [srv (when (sequential? @sync/listed) @sync/listed)
+        by-id (into {} (map (juxt :id identity)) srv)
+        here (for [g @store/graphs :let [s (by-id (:id g))]]
+               (cond-> g (:title s) (assoc :title (:title s)) s (assoc :archived (:archived s))))
+        mine (set (map :id here))]
+    (->> (concat here (remove (comp mine :id) srv))
+         (remove :archived)
+         (map #(update % :title (fn [tt] (or (not-empty tt) (:id %))))))))
+
+(defn- open-graph! [q]
+  (if-let [{:keys [id title] :as g} (named (graph-choices) q)]
+    (store/after! (cond (= id @store/current) nil
+                        (store/graph-on-device? id) (store/switch-graph! id)
+                        :else (sync/open-server-graph! g))
+                  (fn [_] (when (= id @store/current) (say! (t :chat/cmd-graph-opened {"{title}" title})))))
+    (say! (t :chat/cmd-no-graph {"{name}" q}))))
+
+(defn- past-choices []
+  (for [s (reverse (past-sessions)) :when (not (:current? s))]
+    {:title (:title s) :at (:at s) :last (:last s)
+     :when (.toLocaleString (js/Date. (:at s)) @i18n/locale #js {:day "numeric" :month "short" :hour "2-digit" :minute "2-digit"})}))
+
+(defn- sessions! [q]
+  (let [ps (past-choices)]
+    (cond
+      (str/blank? q) (say! (if (seq ps)
+                             (str (t :chat/cmd-sessions-head) "\n" (str/join "\n" (for [s ps] (str "· " (:title s) " — " (:when s)))))
+                             (t :chat/cmd-sessions-none)))
+      :else (if-let [s (named ps q)] (open-past! s) (say! (t :chat/cmd-no-session {"{name}" q}))))))
+
+(defn- views! [] (p/catch (scene/views!) (fn [e] (say! (str (t :chat/error-prefix) (ex-message e))) nil)))
+
+(defn- list-views! []
+  (p/then (views!) (fn [vs] (when vs (say! (if (seq vs)
+                                              (str (t :chat/cmd-views-head) "\n" (str/join "\n" (map #(str "· " (:title %)) vs)))
+                                              (t :ui/views-none)))))))
+
+(defn- open-view! [q]
+  (p/then (views!) (fn [vs] (when vs (if-let [v (named vs q)] (scene/open! v) (say! (t :chat/cmd-no-view {"{name}" q})))))))
+
+(defn- find! [q]
+  (p/then (scene/find! q)
+          (fn [a] (say! (if (:error a)
+                          (str (t :chat/error-prefix) (:error a))
+                          (t :chat/cmd-found {"{q}" q "{n}" (count (get (:scene a) "ids"))}))))))
+
+(defn- budget! []
+  (let [{:keys [tokens corrupt]} (llm/usage) b (llm/daily-budget)]
+    (say! (if (or corrupt (nil? b))
+            (t :ui/budget-corrupt)
+            (t :chat/cmd-budget-line {"{used}" tokens "{budget}" b "{left}" (max 0 (- b tokens))})))))
+
+(declare help!)
+
+(defn- commands
+  "Every command: `:arg` its argument's hint (`:need?` it is required),
+   `:choices` what the argument completes to, `:when` whether it applies
+   now (absent = always), `:run` given the argument."
+  []
+  [{:cmd "new" :desc (t :chat/cmd-new)
+    ;; = the ✎ control: undecided cards are asked about first
+    :run #(if (seq @cards) (reset! confirm-new true) (new-conversation!))}
+   {:cmd "sessions" :desc (t :chat/cmd-sessions) :arg (t :chat/arg-words) :run sessions!
+    :choices #(for [s (past-choices)] {:label (:title s) :hint (:when s) :desc (:last s)})}
+   {:cmd "stop" :desc (t :chat/cmd-stop) :run stop!
+    :when #(and @busy (> (:n @progress 0) 1))}
+   {:cmd "attach" :desc (t :chat/cmd-attach) :run #(some-> ^js @file-input .click)}
+   {:cmd "find" :desc (t :chat/cmd-find) :arg (t :chat/arg-words) :need? true :run find!}
+   {:cmd "views" :desc (t :chat/cmd-views) :run list-views!}
+   {:cmd "view" :desc (t :chat/cmd-view) :arg (t :chat/arg-name) :need? true :run open-view!
+    :choices #(for [v (get @scene/listed @store/current)] {:label (:title v)})
+    :on-open #(views!)}
+   {:cmd "save" :desc (t :chat/cmd-save) :arg (t :chat/arg-name) :need? true :when scene/on?
+    :run #(p/then (scene/save! %) (fn [v] (say! (t :ui/view-saved {"{title}" (:title v)}))))}
+   {:cmd "home" :desc (t :chat/cmd-home) :when scene/on? :run scene/home!}
+   {:cmd "back" :desc (t :chat/cmd-back) :when scene/can-back? :run scene/back!}
+   {:cmd "graph" :desc (t :chat/cmd-graph) :arg (t :chat/arg-name) :need? true :run open-graph!
+    :choices #(for [g (graph-choices)] {:label (:title g) :hint (when (= (:id g) @store/current) (t :chat/cmd-graph-open))})
+    :on-open sync/refresh-list!}
+   {:cmd "graphs" :desc (t :chat/cmd-graphs) :run #(set! js/location.hash "#/graphs")}
+   {:cmd "interview" :desc (t :chat/cmd-interview) :run #(start-ontology-interview! @store/current)
+    :when #(and (nothing-open?) (llm/ready?) (not @onto))}
+   {:cmd "budget" :desc (t :chat/cmd-budget) :run budget!}
+   {:cmd "help" :desc (t :chat/cmd-help) :run help!}])
+
+(defn- applies? [c] ((or (:when c) (constantly true))))
+(defn- usage [{:keys [cmd arg]}] (str "/" cmd (when arg (str " <" arg ">"))))
+
+(defn- help! []
+  (say! (str (t :chat/cmd-help-head) "\n"
+             (str/join "\n" (for [c (commands) :when (applies? c)] (str (usage c) " — " (:desc c)))))))
+
+(defn- parse "«/graph  Park» → [\"graph\" \"Park\"]" [text]
+  (let [[_ c arg] (re-find #"^/(\S*)\s*([\s\S]*)$" (str/trim text))]
+    [(str/lower-case (str c)) (str/trim (str arg))]))
+
+(defn run-command! [text]
+  (let [[c arg] (parse text)
+        cmd (some #(when (= c (:cmd %)) %) (commands))]
+    (cond
+      (nil? cmd) (say! (t :chat/cmd-unknown {"{cmd}" (str "/" c)}))
+      (not (applies? cmd)) (say! (t :chat/cmd-not-now {"{cmd}" (str "/" c)}))
+      (and (:need? cmd) (str/blank? arg)) (say! (t :chat/cmd-needs-arg {"{usage}" (usage cmd)}))
+      (:arg cmd) ((:run cmd) arg)
+      :else ((:run cmd)))
+    true))
+
+(defn- mention-query
+  "After «@» (at the start or after a space), up to the caret on one line:
+   [where the @ is, the words typed] — nil when there is none, or the words
+   begin with a topic already picked."
+  [text caret picked]
+  (let [before (subs text 0 caret) i (.lastIndexOf before "@") q (subs before (inc i))]
+    (when (and (>= i 0) (or (zero? i) (re-find #"\s" (subs before (dec i) i)))
+               (not (str/blank? q)) (not (str/includes? q "\n")) (<= (count q) 60)
+               (not-any? #(str/starts-with? q (:title %)) picked))
+      [i q])))
+
+(defn- completion
+  "What the composer offers for `text` with the caret at `caret`:
+   {:kind :cmd|:arg|:mention :rows [{:label :hint :desc :text}] …} or nil.
+   A row's :text is the composer's whole text once it is picked (a mention's
+   is put in at the caret when picked)."
+  [text caret picked found]
+  (let [eol (let [i (.indexOf text "\n")] (if (neg? i) (count text) i))]
+    (if (and (command? text) (<= caret eol))
+      (let [[_ c sp arg] (re-find #"^/(\S*)(\s*)(.*)" text)
+            lc (str/lower-case c)
+            avail (filter applies? (commands))]
+        (if (empty? sp)
+          (let [rows (for [{:keys [cmd arg choices desc] :as x} avail]
+                       {:label (str "/" cmd) :hint (when arg (str "<" arg ">")) :desc desc :cmd x
+                        :text (str "/" cmd (when (or arg choices) " "))})]
+            {:kind :cmd
+             :rows (vec (concat (filter #(str/starts-with? (:label %) (str "/" lc)) rows)
+                                ;; «/нов» finds «new» by its description
+                                (when (seq lc) (filter #(and (not (str/starts-with? (:label %) (str "/" lc)))
+                                                             (str/includes? (str/lower-case (:desc %)) lc)) rows))))})
+          (when-let [{:keys [choices] :as x} (some #(when (= lc (:cmd %)) %) avail)]
+            (when choices
+              (let [la (str/lower-case (str/trim arg))]
+                {:kind :arg :cmd x
+                 :rows (vec (take 8 (for [r (choices) :when (str/includes? (str/lower-case (str (:label r))) la)]
+                                      (assoc r :text (str "/" lc " " (:label r))))))})))))
+      (when-let [[i q] (mention-query text caret picked)]
+        (when (= q (:q found))
+          {:kind :mention :from i :rows (:rows found)})))))
+
+(defn- topic-rows
+  "The server's search hits as mention rows: topics only, title and type."
+  [hits]
+  (let [kg (store/kg) p (fold/profile kg)]
+    (vec (for [{:keys [id class title]} hits :when (and (= "concepts" class) (seq title))]
+           {:id id :label title
+            :hint (let [k (get-in kg [:concepts id :kind])]
+                    (if (or (nil? k) (profile/learning? p)) (t :ui/topic-lower) (profile/kind-label p k)))}))))
+
+(defn- composer
+  "The chat's field — semi-controlled (grow-textarea) — with its completion
+   list above it: an ARIA combobox whose options are commands, arguments
+   or topics. `on-send` gets the text and the topics mentioned in it."
+  [_]
+  (let [draft (r/atom "") !el (atom nil)
+        at (r/atom {:text "" :caret 0})   ; what the list is computed from
+        dismissed (r/atom nil)            ; the text Esc closed the list on
+        sel (r/atom 0)
+        picked (r/atom [])                ; topics put in after «@»
+        found (r/atom nil)                ; {:q :rows} — the search's answer for q
+        timer (atom nil)
+        asked (atom nil)                  ; the command whose choices were last asked for
+        changed! (fn [v caret]
+                   (reset! draft v) (reset! at {:text v :caret caret}) (reset! sel 0)
+                   ;; an argument that lists what is on the server (views, graphs): asked
+                   ;; for once as its command is typed out
+                   (let [c (second (re-find #"^/(\S+)\s" v))]
+                     (when (not= c @asked)
+                       (reset! asked c)
+                       (some-> (some #(when (= c (:cmd %)) (:on-open %)) (commands)) (apply []))))
+                   (js/clearTimeout @timer)
+                   (when-let [[_ q] (mention-query v caret @picked)]
+                     (when (not= q (:q @found))
+                       (let [gid @store/current]
+                         (reset! timer (js/setTimeout #(-> (sync/search gid q 8)
+                                                           (p/then (fn [hits] (reset! found {:q q :rows (topic-rows hits)})))
+                                                           (p/catch (fn [_] nil)))
+                                                      150))))))
+        submit! (fn []
+                (let [txt @draft]
+                  (cond
+                    (command? (str/trim txt)) (do (send! txt) (reset! draft ""))
+                    @busy nil
+                    :else (do (send! txt @picked)
+                              (when-not (foreign?) (reset! draft "") (reset! picked []))))))
+        ;; what is offered NOW — read from the atoms, never from a render's
+        ;; closure: keys pressed faster than a render saw a stale list
+        offer (fn []
+                (let [{:keys [text caret]} @at
+                      cm (when (and (= text @draft) (not= text @dismissed)) (completion text caret @picked @found))
+                      rows (:rows cm)]
+                  (assoc cm :text text :caret caret :rows rows :i (min @sel (max 0 (dec (count rows)))))))
+        pick! (fn [{:keys [kind text caret from]} row]
+                (let [^js el @!el
+                      [v c] (if (= :mention kind)
+                              (let [ins (str "@" (:label row) " ")]
+                                (swap! picked conj {:id (:id row) :title (:label row)})
+                                [(str (subs text 0 from) ins (subs text caret)) (+ from (count ins))])
+                              [(:text row) (count (:text row))])]
+                  (set! (.-value el) v) (.focus el) (.setSelectionRange el c c)
+                  (changed! v c)))
+        on-key (fn [^js e]
+                 (let [{:keys [kind text rows i] :as o} (offer) n (count rows)]
+                   (when (pos? n)
+                     (case (.-key e)
+                       "ArrowDown" (do (.preventDefault e) (reset! sel (mod (inc i) n)) true)
+                       "ArrowUp" (do (.preventDefault e) (reset! sel (mod (dec i) n)) true)
+                       "Tab" (do (.preventDefault e) (pick! o (nth rows i)) true)
+                       ;; Enter completes; on a command already complete it runs (sends)
+                       "Enter" (when-not (or (.-shiftKey e) (and (not= :mention kind) (= text (:text (nth rows i)))))
+                                 (.preventDefault e) (pick! o (nth rows i)) true)
+                       "Escape" (do (.preventDefault e) (.stopPropagation e) (reset! dismissed text) true)
+                       nil))))]
+    (fn [{:keys [busy? ready?]}]
+      (let [{:keys [rows i] :as o} (offer)
+            open? (boolean (seq rows))]
+        [:div.composer
+         [:div.chat-field
+          [grow-textarea
+           {:value @draft :!el !el
+            :placeholder (t :chat/composer-placeholder)
+            :attrs {:role "combobox" :aria-autocomplete "list" :aria-expanded open?
+                    :aria-controls "chat-complete" :aria-activedescendant (when open? (str "chat-complete-" i))}
+            :on-change #(changed! % (or (some-> ^js @!el .-selectionStart) (count %)))
+            :on-key on-key
+            ;; what was typed survives Enter while a call runs (the send
+            ;; button is disabled then; Enter was not) — a command runs anyway
+            :on-submit submit!}]
+          [:label.chat-attach {:title (t :chat/attach-title)}
+           [icons/icon :clip]
+           [:input {:type "file" :accept accept-types :style {:display "none"}
+                    :ref #(reset! file-input %)
+                    :on-change (fn [ev]
+                                 (when-let [f (aget (.. ev -target -files) 0)]
+                                   (attach-file! f)
+                                   (set! (.. ev -target -value) "")))}]]
+          [:button.primary.chat-sendbtn
+           {:disabled (or busy? (not ready?))
+            :title (t :chat/send)
+            :on-click (fn [_] (submit!))}
+           [icons/icon :send]]]
+         ;; after the field in the DOM (drawn above it): a list put BEFORE it
+         ;; remounted the field as it opened — the text and the focus lost
+         (when open?
+           [:ul#chat-complete.cmd-list.chat-complete {:role "listbox" :aria-label (t :chat/complete-label)}
+            (for [[n row] (map-indexed vector rows)]
+              ^{:key (str n (:label row))}
+              [:li {:id (str "chat-complete-" n) :role "option" :aria-selected (= n i) :class (when (= n i) "sel")
+                    ;; a press must not take the focus off the field
+                    :on-mouse-down (fn [^js e] (.preventDefault e) (pick! o row))}
+               [:span.cc-label (:label row)]
+               (when (:hint row) [:span.cc-hint (:hint row)])
+               (when (seq (:desc row)) [:span.muted.cc-desc (:desc row)])])])]))))
 
 (def ^:private batch 5)
 
@@ -2994,8 +3310,7 @@
      [:div.bar [:div {:style {:width (str (* 100 (/ (+ i (if (= step :edges) 0.5 0)) n)) "%")}}]]]))
 
 (defn chat-view []
-  (let [draft (r/atom "") confirm-new (r/atom false)]
-    (fn []
+  (fn []
       [:div.chat
        [:div.chat-head
         [:h2 {:class (when (= :min @size) "restore")
@@ -3058,24 +3373,4 @@
           [:button.btn {:title (t :chat/remove-file) :on-click #(reset! doc nil)} "✕"]])
        ;; ONE rounded box holds the field and its controls, the way
        ;; kintale's composer does — attach beside send, inside the border
-       [:div.composer
-        [:div.chat-field
-         [grow-textarea
-          {:value @draft
-           :placeholder (t :chat/composer-placeholder)
-           :on-change #(reset! draft %)
-           ;; what was typed survives Enter while a call runs (the send
-           ;; button is disabled then; Enter was not)
-           :on-submit (fn [] (when-not @busy (send! @draft) (when-not (foreign?) (reset! draft ""))))}]
-         [:label.chat-attach {:title (t :chat/attach-title)}
-          [icons/icon :clip]
-          [:input {:type "file" :accept accept-types :style {:display "none"}
-                   :on-change (fn [ev]
-                                (when-let [f (aget (.. ev -target -files) 0)]
-                                  (attach-file! f)
-                                  (set! (.. ev -target -value) "")))}]]
-         [:button.primary.chat-sendbtn
-          {:disabled (or @busy (not (llm/ready?)))
-           :title (t :chat/send)
-           :on-click (fn [_] (send! @draft) (when-not (foreign?) (reset! draft "")))}
-          [icons/icon :send]]]]])))
+       [composer {:busy? @busy :ready? (llm/ready?)}]]))

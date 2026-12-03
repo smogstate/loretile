@@ -509,7 +509,7 @@
     :description "Find nodes by words in their title, definition and material (word endings are loosely matched; use the graph's own language — see describe-ontology); returns id, title, type, the start of the definition, and the matching words when only the material matched. Nothing found: try other words, or list-nodes to read every title."
     :inputSchema {:type "object" :properties {:query {:type "string"}
                                               :mode {:type "string" :enum ["hybrid" "semantic" "verbatim"]
-                                                     :description "verbatim: the query as written, a phrase; hybrid (default) and semantic search by words here — this server keeps no vectors"}}
+                                                     :description "verbatim: the query as written, a phrase; hybrid (default): words, and meaning where this server keeps vectors; semantic: by meaning (by words where it keeps none)"}}
                   :required ["query"]}
     :run (fn [kg {:keys [query mode]} _] (search-nodes kg nil query nil mode))}
    {:name "open-node"

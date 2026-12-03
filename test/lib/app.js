@@ -53,13 +53,15 @@ const edn = (v) => (typeof v === 'string' ? JSON.stringify(v) : String(v));
  * opts: shape ('anthropic' | 'openai-compat'), model, embedModel (the browser
  * asks api/embed under this name; none: no vectors), localModel (true: the
  * server's own embedding model), demos (seed the demo graphs at start),
- * config (more EDN merged into the server config), env.
+ * nativeTools (false: a model without native tool calls — the assistant
+ * asks in its text), config (more EDN merged into the server config), env.
  */
 async function startApp(opts = {}) {
   const port = opts.port || await freePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loretile-check-'));
   const llm = [`:url "http://127.0.0.1:9/never"`, `:shape :${opts.shape || 'anthropic'}`, `:model ${edn(opts.model || 'test')}`];
   if (opts.embedModel) llm.push(`:embed-url "http://127.0.0.1:9/never"`, `:embed-model ${edn(opts.embedModel)}`);
+  if (opts.nativeTools === false) llm.push(":native-tools false");
   fs.writeFileSync(path.join(dir, 'config.edn'),
     `{:server {:port ${port}} :app {:demos ${opts.demos ? 'true' : 'false'}} :llm {${llm.join(' ')}} ${opts.config || ''}}`);
   let log = '';

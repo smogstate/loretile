@@ -112,6 +112,27 @@
    :ui/base-date-time {:ru "дата и время" :de "Datum und Uhrzeit" :en "date and time"}
    :ui/base-list {:ru "список" :de "Liste" :en "list"}
    :ui/base-map {:ru "объект" :de "Objekt" :en "object"}
+   :ui/json-kind {:ru "Вид значения" :de "Art des Werts" :en "Kind of value"}
+   :ui/json-kind-text {:ru "текст" :de "Text" :en "text"}
+   :ui/json-kind-number {:ru "число" :de "Zahl" :en "number"}
+   :ui/json-kind-yes-no {:ru "да / нет" :de "ja / nein" :en "yes / no"}
+   :ui/json-kind-empty {:ru "пусто" :de "leer" :en "empty"}
+   :ui/json-kind-object {:ru "объект" :de "Objekt" :en "object"}
+   :ui/json-kind-list {:ru "список" :de "Liste" :en "list"}
+   :ui/json-key {:ru "ключ" :de "Schlüssel" :en "key"}
+   :ui/json-none {:ru "пусто" :de "leer" :en "empty"}
+   :ui/json-items {:ru "элементов: {n}" :de "Einträge: {n}" :en "items: {n}"}
+   :ui/json-open {:ru "Раскрыть" :de "Aufklappen" :en "Open"}
+   :ui/json-close {:ru "Свернуть" :de "Zuklappen" :en "Fold"}
+   :ui/json-up {:ru "Выше" :de "Nach oben" :en "Move up"}
+   :ui/json-down {:ru "Ниже" :de "Nach unten" :en "Move down"}
+   :ui/json-add-key {:ru "Добавить ключ" :de "Schlüssel hinzufügen" :en "Add a key"}
+   :ui/json-add-item {:ru "Добавить элемент" :de "Eintrag hinzufügen" :en "Add an item"}
+   :ui/json-key-taken {:ru "Ключ «{key}» уже есть" :de "Den Schlüssel „{key}“ gibt es schon" :en "The key «{key}» is already there"}
+   :ui/json-as-text {:ru "Показать как JSON" :de "Als JSON zeigen" :en "Show as JSON"}
+   :ui/json-as-tree {:ru "Показать как дерево" :de "Als Baum zeigen" :en "Show as a tree"}
+   :ui/vt-head {:ru "Тип значения" :de "Werttyp" :en "Value type"}
+   :ui/vt-base {:ru "Основа" :de "Basis" :en "Base"}
    :ui/prop-json-bad {:ru "Это не JSON — не сохранено: {why}" :de "Das ist kein JSON — nicht gespeichert: {why}" :en "This is not JSON — not stored: {why}"}
    :ui/field-from {:ru "Объявлено в: {origin}" :de "Deklariert in: {origin}" :en "Declared in: {origin}"}
    :ui/cq-checked-in-graphs {:ru "проверяется в графах с этой онтологией" :de "wird in den Graphen mit dieser Ontologie geprüft" :en "checked in the graphs using this ontology"}
@@ -932,6 +953,8 @@
    ;; the assistant's tools in words (tools/trace-text, i18n/enum-label "tool")
    :ui/tool-search-nodes {:ru "поиск по графу" :de "Suche im Graphen" :en "search the graph"}
    :ui/tool-open-node {:ru "узел" :de "Knoten" :en "node"}
+   :ui/tool-list-nodes {:ru "список узлов" :de "Knotenliste" :en "list of nodes"}
+   :ui/tool-list-edges {:ru "связи" :de "Beziehungen" :en "relations"}
    :ui/tool-describe-ontology {:ru "онтология" :de "Ontologie" :en "the ontology"}
    :ui/tool-check-cqs {:ru "вопросы онтологии" :de "Kompetenzfragen" :en "competency questions"}
    :ui/tool-check-model {:ru "проверка модели" :de "Modellprüfung" :en "model check"}

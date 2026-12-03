@@ -92,6 +92,9 @@
   "Every sitting reachable from the palette, the open one included and
    marked, newest last."
   []
-  (let [all (load!) cur (:current all)]
-    (cond-> (mapv #(select-keys % [:at :title]) (:archived all))
-      (seq (:msgs cur)) (conj {:at (:at cur) :title (title-of cur) :current? true}))))
+  (let [all (load!) cur (:current all)
+        ;; a peek: the sitting's last words, for a list that is chosen from
+        peek (fn [s] (some->> (:msgs s) (filter #(#{:user :llm} (:who %))) last :text str/trim
+                              (#(if (> (count %) 90) (str (subs % 0 90) "…") %))))]
+    (cond-> (mapv #(assoc (select-keys % [:at :title]) :last (peek %)) (:archived all))
+      (seq (:msgs cur)) (conj {:at (:at cur) :title (title-of cur) :last (peek cur) :current? true}))))

@@ -281,3 +281,25 @@
       (is (not (str/includes? text (:id mine))) "a personal view is not listed")
       (is (str/includes? (first (call "open-view" {:id (:id v)})) "shortest chains (2 links)"))
       (is (second (call "open-view" {:id "nope"}))))))
+
+;; --- the in-app assistant: MCP's read tools, same run (POST /api/graph/tools) --------------
+
+(deftest the-app-reads-through-the-mcp-read-tools
+  (let [listed (mcp/read-tools)
+        via-mcp (fn [tool args] (get-in (mcp/handle {:id 1 :method "tools/call" :params {:name tool :arguments (assoc args :graph gen)}})
+                                        [:result :content 0 :text]))]
+    (is (= #{"describe-ontology" "list-nodes" "search-nodes" "open-node" "list-edges" "check-model" "check-cqs"}
+           (set (map :name listed))) "graph-tools' reads, no source tools, no traversal, no writes")
+    (is (not-any? #(get-in % [:inputSchema :properties :graph]) listed) "the app names its open graph itself")
+    (is (every? #(and (seq (:description %)) (= "object" (get-in % [:inputSchema :type]))) listed))
+    (doseq [[tool args] [["open-node" {:id "h"}] ["search-nodes" {:query "Тема d1a"}] ["list-edges" {:node "d2"}] ["describe-ontology" {}]]]
+      (is (= [(via-mcp tool args) false] (mcp/run-read-tool gen tool args)) (str tool " answers as tools/call does")))
+    (is (str/includes? (first (mcp/run-read-tool gen "open-node" {:id "h"})) "Тема h"))
+    (is (= true (second (mcp/run-read-tool "urn:test:none" "open-node" {:id "h"}))) "an unknown graph is an error the model reads")
+    (let [before @config/current]
+      (try (swap! config/current assoc-in [:mcp :writes] true)
+           (is (some #{"change"} (map :name (get-in (mcp/handle {:id 1 :method "tools/list"}) [:result :tools]))) "agents have writes on")
+           (doseq [tool ["change" "create-graph" "list-graphs" "expand-node" "read-source" "nope"]]
+             (is (nil? (mcp/run-read-tool gen tool {:nodes [{:id "w" :title "W"}]})) (str tool " is refused to the app")))
+           (is (not (some #{"w"} (keys (:concepts (:kg (graphs/kg-of gen)))))) "nothing was written")
+           (finally (reset! config/current before))))))

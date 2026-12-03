@@ -142,6 +142,7 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     const DEC = 'urn:test:decls';
     check((await patch({ graph: DEC, id: 'x1', create: { title: 'Decls', ontology: 'ontology' },
       nodes: [{ id: 'semver', type: 'value-type', title: 'SemVer', properties: { base: 'text', pattern: '^[0-9]+[.][0-9]+$' } },
+              { id: 'stage', type: 'value-type', title: 'Stage', properties: { base: 'text', enum: ['dev', 'prod'] } },
               { id: 'Named', type: 'interface', title: 'Named', properties: { fields: { name: { value: 'text', required: true } } } },
               { id: 'Thing', title: 'Thing', properties: { identity: 'name', meta: { owner: 'ops', tags: ['a', 'b'] }, fields: {
                 env: { value: 'text', enum: ['dev', 'prod'], labels: { prod: 'Production' } },
@@ -150,11 +151,12 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
       edges: [{ from: 'Thing', relation: 'implements', to: 'Named' },
               { from: 'Thing', relation: 'runs-in', to: 'Place', label: 'работает в', properties: { fields: { since: { value: 'date-time' } } } }] })).stored,
       'an ontology graph with declared fields, a value type, an interface and a relation with a field');
-    const thing = async () => (await (await app.op('node', { graph: DEC, id: 'Thing' })).json());
+    const nodeOf = async (id) => (await (await app.op('node', { graph: DEC, id })).json());
+    const thing = () => nodeOf('Thing');
     // the projection's JSON marks a string with a leading «'» (a keyword with «:»)
     const dec = (v) => typeof v === 'string' ? v.replace(/^'/, '') : Array.isArray(v) ? v.map(dec)
       : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k.replace(/^'/, ''), dec(x)])) : v;
-    const props = async () => dec(JSON.parse((await thing()).node[1]).properties || {});
+    const props = async (id) => dec(JSON.parse((await nodeOf(id || 'Thing')).node[1]).properties || {});
     await page.evaluate((o) => {
       localStorage.setItem('loretile-graphs', `[{:id "${o}" :title "Decls" :ontology "ontology"}]`);
       localStorage.setItem('loretile-graph', `"${o}"`);
@@ -167,26 +169,62 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     }));
     check(JSON.stringify(await rows()) === JSON.stringify([['env', 'текст', false], ['size', 'целое число', false], ['version', 'SemVer', false]]),
       'the type popup lists its fields as rows, value types in words: ' + JSON.stringify(await rows()));
-    const raw = await page.$eval('.panel', (p) => {
-      const c = p.cloneNode(true); c.querySelectorAll('.prop-json').forEach((x) => x.remove());
-      return c.textContent + [...p.querySelectorAll('input:not(.prop-json), select')].map((i) => i.value).join(' ');
+    // no raw object text in the popup: the tree's «{ }» toggle is a control, raw mode is off
+    const rawText = () => page.$eval('.panel', (p) => {
+      const c = p.cloneNode(true); c.querySelectorAll('.json-raw-toggle, .json-raw').forEach((x) => x.remove());
+      return c.textContent + [...p.querySelectorAll('input, select')].map((i) => i.value).join(' ');
     });
-    check(!/[{}]/.test(raw), 'no raw object text anywhere in the popup');
+    check(!/[{}]/.test(await rawText()), 'no raw object text anywhere in the popup');
     check(!(await page.$$eval('.node-props .prop-key', (ks) => ks.some((k) => ['fields', 'identity'].includes(k.value)))), 'fields and identity are out of the free grid');
     check(await page.$eval('.node-props .decl-identity-select', (s) => s.value) === 'name', 'the key field is chosen from the fields, the inherited one included');
     check(/name — текст \(Named\)/.test(await page.$eval('.node-props .decl-inherited', (e) => e.textContent)), 'the field its interface brings is named');
     check((await page.$$eval('.node-props .decl-label-input', (is) => is.map((i) => i.value))).join() === ',Production', 'an enum lists its values with their labels');
 
-    // pretty JSON for a free property holding an object; edits round-trip
-    const json = () => page.$eval('.node-props textarea.prop-json', (t) => t.value);
-    check(await json() === JSON.stringify({ owner: 'ops', tags: ['a', 'b'] }, null, 2), 'a property holding an object is pretty JSON');
+    // a free property holding an object is a tree (fields/json-tree): a row per
+    // key, a list folded under ▸; every edit stores the whole value
     const blurWith = (sel, v) => page.$eval(sel, (t, v) => { t.focus(); t.value = v; t.blur(); }, v);
-    await blurWith('.node-props textarea.prop-json', '{"owner": "dev", "n": 2}'); await sleep(900);
-    check(JSON.stringify((await props()).meta) === JSON.stringify({ owner: 'dev', n: 2 }), 'an edited object is stored as an object: ' + JSON.stringify((await props()).meta));
-    await blurWith('.node-props textarea.prop-json', '{"owner": '); await sleep(600);
-    const badMsg = await page.$eval('.node-props .prop-json-bad', (e) => e.textContent).catch(() => 'none');
-    check(/не JSON/.test(badMsg) && (await props()).meta.owner === 'dev',
-      'text that is no JSON is said, nothing written');
+    const meta = async () => (await props()).meta;
+    const jrow = (k) => page.evaluateHandle((k) => [...document.querySelectorAll('.node-props .json-row')].find((r) => r.querySelector('.json-key') && r.querySelector('.json-key').value === k), k);
+    const items = () => page.$$eval('.node-props .json-row.json-item:not(.json-add) .json-value', (is) => is.map((i) => i.value));
+    check(JSON.stringify(await page.$$eval('.node-props .json-row .json-key', (ks) => ks.map((k) => k.value))) === '["owner","tags"]'
+      && await (await jrow('owner')).evaluate((r) => r.querySelector('.json-value').value) === 'ops'
+      && /элементов: 2/.test(await (await jrow('tags')).evaluate((r) => r.querySelector('.json-fold').textContent)) && await (await jrow('tags')).evaluate((r) => r.querySelector('.json-kind').selectedOptions[0].textContent) === 'список',
+    'the tree shows owner (its text) and tags (a list of 2, folded)');
+    check(await (await jrow('owner')).evaluate((r) => r.querySelector('.json-kind').selectedOptions[0].textContent) === 'текст', 'each scalar shows its kind in words');
+    await (await jrow('owner')).evaluate((r) => { const i = r.querySelector('.json-value'); i.focus(); i.select(); });
+    await page.keyboard.type('dev'); await page.keyboard.press('Enter'); await sleep(900);
+    check(JSON.stringify(await meta()) === JSON.stringify({ owner: 'dev', tags: ['a', 'b'] }), 'a nested scalar edited (Enter commits): ' + JSON.stringify(await meta()));
+    await page.type('.node-props .json-add .json-new-key', 'n'); await page.type('.node-props .json-add .json-new-value', '2');
+    await page.keyboard.press('Enter'); await sleep(900);
+    check((await meta()).n === '2', 'a key added (as text): ' + JSON.stringify(await meta()));
+    await (await jrow('n')).evaluate((r) => { const s = r.querySelector('.json-kind'); s.value = 'number'; s.dispatchEvent(new Event('change', { bubbles: true })); });
+    await sleep(900);
+    check((await meta()).n === 2 && await (await jrow('n')).evaluate((r) => r.querySelector('.json-value').type) === 'number', 'its kind switched text → number: stored as 2, a number input');
+    await (await jrow('tags')).evaluate((r) => r.querySelector('.json-fold').click()); await sleep(300);
+    check(JSON.stringify(await items()) === '["a","b"]', 'the list opens in place, its items numbered: ' + JSON.stringify(await items()));
+    await page.type('.node-props .json-add.json-item .json-new-value', 'c'); await page.keyboard.press('Enter'); await sleep(900);
+    check(JSON.stringify((await meta()).tags) === '["a","b","c"]', 'an item added: ' + JSON.stringify((await meta()).tags));
+    await page.click('.node-props .json-row.json-item .json-down'); await sleep(900);
+    check(JSON.stringify((await meta()).tags) === '["b","a","c"]' && JSON.stringify(await items()) === '["b","a","c"]', 'the first item moved down: ' + JSON.stringify((await meta()).tags));
+    const xOf = (i) => page.evaluate((i) => [...document.querySelectorAll('.node-props .json-row.json-item:not(.json-add)')][i].querySelector('.chip-x').click(), i);
+    await xOf(2); await sleep(400);
+    check(!!(await page.$('.node-props .json-item .chip-x.pending')) && (await meta()).tags.length === 3, 'an item\'s × is guarded: the ring first, nothing written');
+    await sleep(6800);
+    check(JSON.stringify((await meta()).tags) === '["b","a"]' && JSON.stringify(await items()) === '["b","a"]', 'when the ring closes the item is gone: ' + JSON.stringify((await meta()).tags));
+    check(!/[{}]/.test(await rawText()), 'still no raw object text with a list open');
+
+    // «{ }»: the same value as pretty JSON, read back on blur; what does not parse is said
+    await page.click('.node-props .json-raw-toggle'); await sleep(300);
+    const json = () => page.$eval('.node-props textarea.json-raw', (t) => t.value);
+    check(await json() === JSON.stringify(await meta(), null, 2), '«{ }» shows the value as pretty JSON');
+    await blurWith('.node-props textarea.json-raw', '{"owner": "ops", "n": 3}'); await sleep(900);
+    check(JSON.stringify(await meta()) === JSON.stringify({ owner: 'ops', n: 3 }), 'an edited object is stored as an object: ' + JSON.stringify(await meta()));
+    await blurWith('.node-props textarea.json-raw', '{"owner": '); await sleep(600);
+    const badMsg = await page.$eval('.node-props .json-bad', (e) => e.textContent).catch(() => 'none');
+    check(/не JSON/.test(badMsg) && (await meta()).owner === 'ops', 'text that is no JSON is said, nothing written');
+    await page.click('.node-props .json-raw-toggle'); await sleep(300);
+    check(!(await page.$('.node-props .json-bad')) && JSON.stringify(await page.$$eval('.node-props .json-row .json-key', (ks) => ks.map((k) => k.value))) === '["n","owner"]',
+      'and back to the tree, as stored');
 
     // edits: a value type, required, a new field, a removal — each the same `fields` property
     const row = (n) => page.evaluateHandle((n) => [...document.querySelectorAll('.node-props .decl-field')].find((f) => f.querySelector('.decl-name').value === n), n);
@@ -232,6 +270,32 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     const erows = await page.$$eval('.edge-props .decl-field', (fs) => fs.map((f) => { const s = f.querySelector('.decl-type'); return [f.querySelector('.decl-name').value, s.options[s.selectedIndex].textContent]; }));
     check(JSON.stringify(erows) === JSON.stringify([['since', 'дата и время']]), 'a relation\'s fields are rows too: ' + JSON.stringify(erows));
     check(!(await page.$$eval('.edge-props .prop-key', (ks) => ks.some((k) => k.value === 'fields'))), 'and out of the edge\'s free grid');
+
+    // a value type: its base in words and what it takes, out of the free grid
+    await page.goto(app.base + '#/c/stage', { waitUntil: 'networkidle0' }); await sleep(900);
+    check(await page.$eval('.node-props .vt-base-select', (s) => s.selectedOptions[0].textContent) === 'текст', 'a value type\'s base is shown in words');
+    check(await page.$eval('.node-props .vt-form .decl-enum', (i) => i.value) === 'dev, prod', 'and its allowed values');
+    check(!(await page.$$eval('.node-props .prop-key', (ks) => ks.some((k) => ['base', 'enum'].includes(k.value)))), 'base and enum are out of the free grid');
+    check(!/[{}]/.test(await rawText()), 'no raw object text in the value type\'s popup');
+    await blurWith('.node-props .vt-form .decl-enum', 'dev, stage, prod'); await sleep(900);
+    check(JSON.stringify((await props('stage')).enum) === '["dev","stage","prod"]' && (await props('stage')).base === 'text', 'an edit of its values is stored: ' + JSON.stringify(await props('stage')));
+    await page.$eval('.node-props .vt-base-select', (s) => { s.value = 'integer'; s.dispatchEvent(new Event('change', { bubbles: true })); }); await sleep(900);
+    const vtNow = await props('stage');
+    check(vtNow.base === 'integer' && vtNow.enum.length === 3 && await page.$eval('.node-props .vt-base-select', (s) => s.selectedOptions[0].textContent) === 'целое число',
+      'a base change is stored, the rest kept: ' + JSON.stringify(vtNow));
+  }
+
+  // an armed removal takes the item it was armed on, wherever it went meanwhile
+  {
+    const armed = await page.evaluate(() => {
+      const f = (v, path, was) => JSON.stringify(cljs.core.clj__GT_js(loretile.fields.json_without_armed(cljs.core.js__GT_clj(v), cljs.core.js__GT_clj(path), cljs.core.js__GT_clj(was))));
+      return [f({ t: ['a', 'b', 'c', 'd'] }, ['t', 2], 'c'),     // in place
+              f({ t: ['a', 'c', 'd'] }, ['t', 2], 'c'),          // another removal closed first: c moved to 1
+              f({ t: ['c', 'a', 'b'] }, ['t', 2], 'c'),          // reordered meanwhile
+              f({ t: ['a', 'b'] }, ['t', 1], 'c')];              // gone already
+    });
+    check(armed.join(' ') === '{"t":["a","b","d"]} {"t":["a","d"]} {"t":["a","b"]} {"t":["a","b"]}',
+      'an armed list removal takes its own item after a move or another removal: ' + armed.join(' '));
   }
 
   await browser.close();

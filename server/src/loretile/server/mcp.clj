@@ -212,6 +212,39 @@
              (let [[text error?] (replayed graph recipe)] [(str title " (" graph ")\n" text) error?])
              [(str "No view " id ".") true]))}])
 
+(def ^:private graph-reads
+  "graph-tools' read tools this server can run: no source documents here."
+  (remove :sources? gt/tools))
+
+(defn- run-read
+  "Read tool `t` (of `graph-reads`) on the graph its args name → [text error?]."
+  [t {:keys [graph] :as args}]
+  (cond
+    (not (and (schema/graph-id? graph) (graphs/exists? graph)))
+    [(str "No graph " graph " on this server (list-graphs).") true]
+    ;; a big graph: each tool reads the part it needs from SQL
+    (graphs/big? graph) [(big-run (:name t) graph (dissoc args :graph) (:run t)) false]
+    :else
+    (let [{kg :kg} (graphs/kg-of graph)]
+      [((if (= "search-nodes" (:name t)) (search-run graph) (:run t)) kg (dissoc args :graph) {}) false])))
+
+(defn read-tools
+  "The graph read tools the app's assistant may call (POST /api/graph/tools):
+   names, descriptions and schemas as tools/list gives them, without the
+   graph argument — the app names its open graph. Never a write tool."
+  []
+  (mapv #(select-keys % [:name :description :inputSchema]) graph-reads))
+
+(defn run-read-tool
+  "The app's assistant calls read tool `tname` on graph `gid` — the same run
+   as tools/call → [text error?], or nil when `tname` is no read tool (a
+   write tool, traversal, an unknown name): the assistant never writes here,
+   [:mcp :writes] or not."
+  [gid tname args]
+  (when-let [t (first (filter #(= tname (:name %)) graph-reads))]
+    (try (run-read t (assoc (if (map? args) args {}) :graph gid))
+         (catch Exception e [(str "tool failed: " (ex-message e)) true]))))
+
 (defn- tools
   "What this server offers now: list-graphs, the read tools on a graph (no
    source documents here), traversal and saved views, the write tools with
@@ -221,17 +254,7 @@
             :description "Every graph on this server: its URN, title, ontology, size. Call first; every other tool takes a graph's URN."
             :inputSchema {:type "object" :properties {}}
             :run (fn [_] [(list-graphs-text) false])}]
-          (for [t gt/tools :when (not (:sources? t))]
-            (let [t (on-graph t)]
-              (assoc t :run (fn [{:keys [graph] :as args}]
-                              (cond
-                                (not (and (schema/graph-id? graph) (graphs/exists? graph)))
-                                [(str "No graph " graph " on this server (list-graphs).") true]
-                                ;; a big graph: each tool reads the part it needs from SQL
-                                (graphs/big? graph) [(big-run (:name t) graph (dissoc args :graph) (:run t)) false]
-                                :else
-                                (let [{kg :kg} (graphs/kg-of graph)]
-                                  [((if (= "search-nodes" (:name t)) (search-run graph) (:run t)) kg (dissoc args :graph) {}) false]))))))
+          (for [t graph-reads] (assoc (on-graph t) :run #(run-read t %)))
           traversal-tools
           (when (writes?) write-tools)))
 

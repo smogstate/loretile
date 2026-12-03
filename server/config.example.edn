@@ -14,6 +14,7 @@
        :shape :openai-compat              ; or :anthropic (the gateway speaks /v1/messages)
        :model "qwen3-235b"
        ;; :max-output 16000               ; longest reply the model allows
+       ;; :native-tools false              ; a model without tool calling: the assistant asks for reads in its reply's text
        ;; :embed-url "https://llm-gateway.example/v1/embeddings"
        ;; :embed-model "text-embedding"
        ;; the server embeds graph texts itself (search by meaning) under this

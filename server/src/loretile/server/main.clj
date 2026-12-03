@@ -33,6 +33,9 @@
      POST /api/graph/views      {:graph :owner?} → saved views: every pinned one and the owner's
      POST /api/graph/view-save  {:graph :view {id? title prompt? recipe pinned? owner?}} → the view (created or updated)
      POST /api/graph/view-delete {:graph :id} → {:deleted id}
+     POST /api/graph/tools      {:graph} → the graph read tools MCP offers (names, descriptions, JSON schemas);
+                                {:graph :name :args} → one read tool's text, run as /api/mcp runs it (the in-app
+                                assistant's reads; never a write tool, whatever [:mcp :writes] says)
      POST /api/saved-view       {:id} → one saved view (a shared link names only the view)
      POST /api/changesets       (markdown, front matter `graph:`; Bearer [:changesets :token]) → 201
      POST /api/changeset        {:id} → {:id :graph :title :source :text}
@@ -121,11 +124,12 @@
 (defn browser-config
   "What the browser may know: no gateway url, no token."
   [cfg]
-  (let [{:keys [shape model max-output]} (:llm cfg)
+  (let [{:keys [shape model max-output native-tools]} (:llm cfg)
         em (embedder/model cfg)]
     (cond-> {:shape shape :model model
              :graphs? (boolean (get-in cfg [:graphs :url]))}
       max-output (assoc :max-output max-output)
+      (false? native-tools) (assoc :native-tools false)
       em (assoc :embed-model em))))
 
 (defn index-html [^String html cfg]
@@ -274,7 +278,7 @@
           (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
 (def ^:private graph-ops #{"events" "append" "delete" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"
-                             "expand" "path" "select" "find" "scene" "views" "view-save" "view-delete"})
+                             "expand" "path" "select" "find" "scene" "views" "view-save" "view-delete" "tools"})
 
 (defn- scene!
   "A recipe (wiki/Views.md, loretile.server.scenes) replayed on graph `gid`:
@@ -348,7 +352,14 @@
         "views" (send-json! ex 200 (json/write-str (scenes/views gid (:owner b))))
         "view-save" (let [[status body] (scenes/save! gid (cond-> (:view b) (and (map? (:view b)) (:owner b)) (update :owner #(or % (:owner b)))))]
                       (send-json! ex status (json/write-str body)))
-        "view-delete" (let [[status body] (scenes/delete! gid (:id b))] (send-json! ex status (json/write-str body)))))))
+        "view-delete" (let [[status body] (scenes/delete! gid (:id b))] (send-json! ex status (json/write-str body)))
+        ;; the in-app assistant's graph reads: MCP's read tools, the same run as
+        ;; tools/call (loretile.server.mcp) — no name lists them; never a write
+        "tools" (if (nil? (:name b))
+                  (send-json! ex 200 (json/write-str (mcp/read-tools)))
+                  (if-let [[text] (mcp/run-read-tool gid (str (:name b)) (:args b))]
+                    (send-text! ex 200 text)
+                    (send-text! ex 404 (str (:name b) " is not a read tool"))))))))
 
 (defn- saved-view-api!
   "POST /api/saved-view — {:id …} → one saved view {id graph title prompt

@@ -9,6 +9,7 @@
 // Usage: node test/views-assistant-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
+const { fakeModel } = require('./lib/fake-model');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -35,6 +36,9 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     const page = await browser.newPage();
     page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
     await page.setViewport({ width: 1280, height: 900 });
+    // the model answers the view tools as native calls; replies written as text
+    // (two objects, a broken one) take the JSON-in-text way
+    await page.evaluateOnNewDocument(fakeModel);
     await page.evaluateOnNewDocument(() => {
       const orig = window.fetch.bind(window);
       window.__calls = []; window.__script = [];
@@ -42,8 +46,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
         if (String(url).endsWith('api/llm')) {
           window.__calls.push(opts.body);
           const reply = window.__script.length > 1 ? window.__script.shift() : window.__script[0];
-          const text = typeof reply === 'string' ? reply : JSON.stringify(reply);
-          return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'text', text }] }), { status: 200 }));
+          return window.__llm.respond(JSON.parse(opts.body), reply);
         }
         return orig(url, opts);
       };
@@ -84,7 +87,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
       'the prompt: the assistant controls the map, a scene is a draft it does not save on its own');
     check(s && s.ids.join() === 'a' && (await titles()).join() === T.a, `view-show «Альфа» → only it on the map (${await titles()})`);
     check(cs.length === 2 && /the map now shows 1 node \(a draft, not saved\): Альфа \(a\)/.test(cs[1]) && /steps: Альфа/.test(cs[1]),
-      'the model reads what the map shows: ' + ((cs[1] || '').match(/the map now shows[^\\]*/) || [''])[0].slice(0, 120));
+      'the model reads what the map shows: ' + ((cs[1] || '').match(/the map now shows[^\\"]*/) || [''])[0].slice(0, 120));
     check(await lastLlm() === 'На карте только Альфа.', 'its one line in the chat');
 
     // (2) «покажи соседей» → view-expand
@@ -99,7 +102,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     s = await scene();
     check(s.recipe.length === 3 && s.recipe[2].step === 'path' && s.recipe[2].from === 'a' && s.recipe[2].to === 'e', 'names resolved to ids: path a → e');
     check((await titles()).includes(T.e) && /chains \(2\): Альфа → (Фи|Икс) → Эпсилон; Альфа → (Фи|Икс) → Эпсилон/.test(cs[1]),
-      'the chains, in titles: ' + ((cs[1] || '').match(/chains[^\\]*/) || [''])[0]);
+      'the chains, in titles: ' + ((cs[1] || '').match(/chains[^\\"]*/) || [''])[0]);
 
     // (4) «сохрани как Пути» → view-save, the requests kept as its prompt
     cs = await say('сохрани как Пути', [{ tools: [{ name: 'view-save', args: { title: 'Пути' } }] }, note('Сохранила вид «Пути».')]);
@@ -158,6 +161,17 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     s = await scene();
     check(cs.length === 3 && /не читается как JSON/.test(cs[1]) && s.ids.join() === 'a' && await errors() === e0,
       `a broken reply: asked again, then the step runs (${cs.length} calls)`);
+
+    // (9b) a colleague with no name in Settings: the view the assistant saves is in their Views menu
+    await page.evaluate(() => localStorage.removeItem('loretile-author'));
+    await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+    await page.goto(app.base + '#/chat', { waitUntil: 'networkidle0' });
+    await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length >= 1, { timeout: 30000 });
+    cs = await say('покажи Альфа и сохрани как Без имени', [{ tools: [{ name: 'view-show', args: { nodes: ['Альфа'] } }] }, { tools: [{ name: 'view-save', args: { title: 'Без имени' } }] }, note('Сохранила.')]);
+    await page.click('.views-btn'); await page.waitForSelector('.views-menu', { timeout: 5000 }).catch(() => {});
+    const anon = await page.$$eval('.views-menu .view-open', (bs) => bs.map((b) => b.textContent)).catch(() => []);
+    check(anon.includes('Без имени') && /saved: .*Без имени/.test(cs[2] || ''), 'no name set: the assistant saves the view and it is in the Views menu: ' + JSON.stringify(anon));
+    await page.click('.views-btn').catch(() => {});
 
     // (10) in the ONTOLOGY graph a map request is a view too — not type and relation cards
     await page.evaluate((o) => localStorage.setItem('loretile-graph', `"${o}"`), ONT);

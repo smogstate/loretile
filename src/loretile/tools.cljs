@@ -14,9 +14,13 @@
      :action — moves or runs something, behind a one-tap card: the model
                proposes it in \"actions\", the user taps, only then it runs
 
-   Calls are our own JSON in the reply ({\"tools\": [{\"name\" …}]}), not a
-   provider's native tool calling — so every provider, Yandex and DeepSeek
-   included, gets the same hands.
+   The graph's reads are the SERVER's: the read tools its MCP offers
+   (POST api/graph/tools — the whole graph, a big one read in SQL parts),
+   listed once per graph beside the browser's own (the map, the scene, the
+   learner, this device's graphs), one list for the model. Calls are the
+   provider's native tool calls; a model without them
+   ([:llm :native-tools] false) writes our JSON in its reply
+   ({\"tools\": [{\"name\" …}]}) and gets the same hands.
 
    Handlers are (fn [ctx args] -> string): ctx {:kg :graph-id}; the string
    is what the model reads. Tool definitions live in loretile.tool-defs,
@@ -25,7 +29,8 @@
             [promesa.core :as p]
             [reagent.core :as r]
             [loretile.i18n :refer [t] :as i18n]
-            [loretile.llm :as llm]))
+            [loretile.llm :as llm]
+            [loretile.sync :as sync]))
 
 (defonce ^:private registry (atom {}))
 
@@ -43,7 +48,7 @@
                 :else (some (fn [k] (let [v (get a k)]
                                       (cond (and (string? v) (seq v)) v
                                             (and (sequential? v) (seq v)) (str/join ", " (take 3 v)))))
-                            [:query :q :node :nodes :hub :view :title :type :id :topic]))]
+                            [:query :q :node :nodes :hub :view :title :type :id :topic :relation]))]
     (str (i18n/enum-label "tool" name) (when about (str " · " (cut about))))))
 
 (defn working
@@ -73,41 +78,107 @@
 (defn- reads [] (filter #(= :auto (:confirm %)) (tools)))
 (defn- actions [] (filter #(= :action (:confirm %)) (tools)))
 
+(defn- tool-lines [ts]
+  (str/join "\n" (for [{:keys [name args doc]} ts]
+                   (str "- " name " " (js/JSON.stringify (clj->js args)) " — " doc))))
+
 (defn prompt-block
-  "The tools as the model sees them — derived, never hand-written. `only` =
-   the read tools this caller may use; `acts` = the actions it may propose
-   (default: all actions when `only` is absent, none when it is given)."
+  "The ACTIONS this caller may propose, as the model sees them — derived,
+   never hand-written; the read tools are `converse!`'s (native tools, or
+   listed in the prompt). `acts` = the actions it may propose (default: all
+   when `only` — its reads — is absent, none when it is given)."
   [& [{:keys [only acts]}]]
-  (when (seq @registry)
+  (when-let [as (seq (cond->> (actions)
+                       (or only acts) (filter #((or acts #{}) (:name %)))))]
     (str
      ;; i18n-ignore
-     "\n\nИНСТРУМЕНТЫ (граф они не меняют). Если, чтобы ответить или не дублировать, нужно посмотреть в базу — "
+     "\n\nДЕЙСТВИЯ (пользователь подтверждает одним нажатием). Чтобы предложить перейти куда-то или запустить что-то, "
      ;; i18n-ignore
-     "верни ТОЛЬКО {\"tools\":[{\"name\":\"…\",\"args\":{…}}]} (не больше " max-calls " вызовов) и ничего больше: "
-     ;; i18n-ignore
-     "получишь результаты и ответишь. Не выдумывай того, что можно посмотреть.\n"
-     (str/join "\n" (for [{:keys [name args doc]} (cond->> (reads) only (filter #(only (:name %))))]
-                      (str "- " name " " (js/JSON.stringify (clj->js args)) " — " doc)))
-     (when-let [as (seq (cond->> (actions)
-                          (or only acts) (filter #((or acts #{}) (:name %)))))]
-       (str
-        ;; i18n-ignore
-        "\n\nДЕЙСТВИЯ (пользователь подтверждает одним нажатием). Чтобы предложить перейти куда-то или запустить что-то, "
-        ;; i18n-ignore
-        "добавь в ответ \"actions\":[{\"name\":\"…\",\"args\":{…}}]. Сам ничего не запускай.\n"
-        (str/join "\n" (for [{:keys [name args doc]} as]
-                         (str "- " name " " (js/JSON.stringify (clj->js args)) " — " doc))))))))
+     "добавь в ответ \"actions\":[{\"name\":\"…\",\"args\":{…}}]. Сам ничего не запускай.\n"
+     (tool-lines as))))
+
+;; --- the read tools: the server's graph reads, the browser's own ----------------------
+;; A read that only needs the graph runs on the server, through the tools its
+;; MCP offers (POST api/graph/tools — the whole graph, a big one read in SQL
+;; parts); a read of what only this browser knows (the map, the scene, the
+;; learner, this device's graphs) runs here.
+
+(defonce ^:private server-lists (atom {}))   ; gid → promise of the server's read tools
+
+(defn- server-reads
+  "The graph read tools the server runs for graph `gid`, listed once:
+   [{:name :doc :args :schema :server? true}], nil when it does not answer."
+  [gid]
+  (when gid
+    (or (get @server-lists gid)
+        (let [pr (-> (sync/graph-op "tools" {:graph gid})
+                     (p/then (fn [txt]
+                               (vec (for [{:keys [name description inputSchema]} (js->clj (js/JSON.parse txt) :keywordize-keys true)]
+                                      {:name name :doc description :schema inputSchema :server? true
+                                       :args (into {} (for [[k v] (:properties inputSchema)] [k (or (:description v) (:type v) "")]))}))))
+                     (p/catch (fn [_] (swap! server-lists dissoc gid) nil)))]
+          (swap! server-lists assoc gid pr)
+          pr))))
+
+(defn- schema-of
+  "A browser tool's example :args → the JSON schema a native call takes."
+  [args]
+  {:type "object"
+   :properties (into {} (for [[k v] args]
+                          [(name k) (cond
+                                      (string? v) {:type "string" :description v}
+                                      (number? v) {:type "number" :description (str "e.g. " v)}
+                                      (boolean? v) {:type "boolean"}
+                                      (sequential? v) {:type "array" :items {:type "string"} :description (str/join ", " v)}
+                                      :else {:type "object" :description (js/JSON.stringify (clj->js v))})]))})
+
+(defn- offered
+  "The read tools this call may use (`:allowed` in ctx), one list: the
+   server's graph reads, and the browser's for the rest. A tutor's `:fence`
+   keeps every read here — what a learner of its course may read is decided
+   by the browser."
+  [{:keys [allowed fence graph-id]}]
+  (p/let [srv (when-not fence (server-reads graph-id))]
+    (let [ok? #(or (nil? allowed) (allowed (:name %)))
+          srv (filter ok? srv)
+          here (set (map :name srv))]
+      (vec (sort-by :name (concat srv (for [t (reads) :when (and (ok? t) (not (here (:name t))))]
+                                        (assoc (select-keys t [:name :doc :args]) :schema (schema-of (:args t))))))))))
+
+(defn- reads-block
+  "The read tools in the prompt: a word on using them (native calls), or —
+   for a model without native calls — the whole list and our JSON way."
+  [offer native?]
+  (when (seq offer)
+    (if native?
+      ;; i18n-ignore
+      (str "\n\nИНСТРУМЕНТЫ (граф они не меняют). Если, чтобы ответить или не дублировать, нужно посмотреть в базу — вызови их (не больше " max-calls " за раз): получишь результаты и ответишь. Не выдумывай того, что можно посмотреть.")
+      (str
+       ;; i18n-ignore
+       "\n\nИНСТРУМЕНТЫ (граф они не меняют). Если, чтобы ответить или не дублировать, нужно посмотреть в базу — "
+       ;; i18n-ignore
+       "верни ТОЛЬКО {\"tools\":[{\"name\":\"…\",\"args\":{…}}]} (не больше " max-calls " вызовов) и ничего больше: "
+       ;; i18n-ignore
+       "получишь результаты и ответишь. Не выдумывай того, что можно посмотреть.\n"
+       (tool-lines offer)))))
 
 (defn run-call
-  "One requested call → {:name :args :result}. Only :auto tools run here;
-   anything else is refused in words the model can read."
+  "One requested call → {:name :args :result} (a result may be a promise).
+   A read the server offers (`:server` in ctx) runs there — the browser's own
+   handler, if it has one, when the server does not answer; only :auto tools
+   run here; anything else is refused in words the model can read."
   [ctx {:keys [name args]}]
-  (let [tool (get @registry (str name))]
-    {:name (str name) :args args
+  (let [name (str name) tool (get @registry name)]
+    {:name name :args args
      :result (cond
+               (contains? (:server ctx) name)
+               (-> (sync/graph-op "tools" {:graph (:graph-id ctx) :name name :args (or args {})})
+                   (p/catch (fn [e] (if tool
+                                      (:result (run-call (dissoc ctx :server) {:name name :args args}))
+                                      (str "the server did not answer: " (ex-message e))))))
                (nil? tool) (str "unknown tool: " name)
                (= :action (:confirm tool)) (str name " is an action, not a read: propose it in \"actions\" for the user to confirm")
-               (and (:allowed ctx) (not ((:allowed ctx) (str name)))) (str name " is not available here")
+               (and (:allowed ctx) (not ((:allowed ctx) name))) (str name " is not available here")
                (not= :auto (:confirm tool)) (str "tool " name " is not a read; propose it as a card instead")
                :else (try ((:handler tool) ctx (or args {}))
                           (catch :default e (str "tool failed: " (ex-message e)))))}))
@@ -128,7 +199,7 @@
     (when (= :action (:confirm tool)) ((:run tool) ctx args))))
 
 (defn results-block
-  "What the model reads back after a round of calls."
+  "What the model reads back after a round of calls asked for in its text."
   [results]
   (str
    ;; i18n-ignore
@@ -136,33 +207,57 @@
    (str/join "\n\n" (for [{:keys [name args result]} results]
                       (str "## " name " " (js/JSON.stringify (clj->js args)) "\n" result)))))
 
+(defn- run-round!
+  "A round of calls: the first `max-calls` run (the working line names them,
+   `on-call` sees each); the rest are answered «not run» — a native call
+   needs its answer. Promise of the calls with their :result."
+  [ctx calls on-call]
+  (let [now (vec (take max-calls calls))]
+    (reset! running now)
+    (p/let [done (p/all (map (fn [c] (p/let [r (:result (run-call ctx c))] (assoc c :result r))) now))]
+      (reset! running nil)
+      (doseq [r done] (when on-call (on-call r)))
+      (into (vec done) (for [c (drop max-calls calls)]
+                         (assoc c :result (str "not run: at most " max-calls " calls a round")))))))
+
 (defn converse!
   "The look-don't-touch loop every assistant mode shares: ask, and while the
-   reply asks for read tools (and rounds remain), run them, append the
-   results, ask again. `parse` turns the raw reply into a map (a plain-text
-   tutor answer becomes {:text …}); `on-call` sees each run; `on-limit` fires
-   when the model still wanted to look after the last round. Every round is a
-   model call, so the token budget covers it. Promise of the final map."
+   reply calls read tools (and rounds remain), run them, hand the results
+   back, ask again. The calls are the provider's native tool calls
+   (llm/native-tools?), or — for a model without them, or one that writes
+   them anyway — our {\"tools\": […]} in its text. Either way the FINAL
+   reply is text: `parse` turns it into a map (a plain-text tutor answer
+   becomes {:text …}); `on-call` sees each run; `on-limit` fires when the
+   model still wanted to look after the last round. Every round is a model
+   call, so the token budget covers it. Promise of the final map."
   [{:keys [system user ctx parse on-call on-limit max-tokens reparse?]}]
   (p/finally
-  (p/loop [user user hop 0]
-    (p/let [ask #(p/then (llm/chat! system % (when max-tokens {:max-tokens max-tokens})) parse)
-            ;; `reparse?`: a reply that is not valid JSON is asked once more, its error named
-            reply (cond-> (ask user)
-                    reparse? (p/catch (fn [e]
-                                        (if (instance? js/SyntaxError e)
-                                          ;; i18n-ignore
-                                          (ask (str user "\n\nТвой прошлый ответ не читается как JSON (" (ex-message e) "). Ответь заново ОДНИМ объектом JSON, коротко."))
-                                          (p/rejected e)))))]
-      (if (and (seq (:tools reply)) (< hop max-hops))
-        ;; a read may answer later (search reads the graph store's Worker)
-        (p/let [calls (vec (take max-calls (:tools reply)))
-                _ (reset! running calls)
-                results (p/all (map (fn [c] (p/let [r (:result c)] (assoc c :result r)))
-                                    (mapv #(run-call ctx %) calls)))]
-          (reset! running nil)
-          (doseq [r results] (when on-call (on-call r)))
-          (p/recur (str user "\n\n" (results-block results)) (inc hop)))
-        (do (when (and (seq (:tools reply)) on-limit) (on-limit))
-            reply))))
-  #(reset! running nil)))
+   (p/let [offer (offered ctx)
+           native? (and (llm/native-tools?) (seq offer))
+           system (str system (reads-block offer native?))
+           ctx (assoc ctx :server (set (keep #(when (:server? %) (:name %)) offer)))
+           opts (cond-> {:max-tokens max-tokens} native? (assoc :tools (mapv #(select-keys % [:name :doc :schema]) offer)))]
+     ;; `fixed?`: this round's reply was already asked again once
+     (p/loop [turns [{:role :user :text user}] hop 0 fixed? false]
+       (p/let [{:keys [text calls]} (llm/ask! system turns opts)]
+         (if (seq calls)
+           (if (< hop max-hops)
+             (p/let [results (run-round! ctx calls on-call)]
+               (p/recur (conj turns {:role :assistant :text text :calls calls} {:role :results :results results}) (inc hop) false))
+             (do (when on-limit (on-limit))
+                 (merge (when-not (str/blank? text) (try (parse text) (catch :default _ nil))) {:tools calls})))
+           (let [{reply :ok e :err} (try {:ok (parse text)} (catch :default e {:err e}))]
+             (cond
+               ;; `reparse?`: a reply that is not valid JSON is asked once more, its error named
+               (and (instance? js/SyntaxError e) reparse? (not fixed?))
+               (p/recur (conj turns {:role :assistant :text text}
+                              ;; i18n-ignore
+                              {:role :user :text (str "Твой прошлый ответ не читается как JSON (" (ex-message e) "). Ответь заново ОДНИМ объектом JSON, коротко.")})
+                        hop true)
+               e (p/rejected e)
+               (and (seq (:tools reply)) (< hop max-hops))
+               (p/let [results (run-round! ctx (vec (take max-calls (:tools reply))) on-call)]
+                 (p/recur (conj turns {:role :assistant :text text} {:role :user :text (results-block results)}) (inc hop) false))
+               :else (do (when (and (seq (:tools reply)) on-limit) (on-limit))
+                         reply)))))))
+   #(reset! running nil)))
