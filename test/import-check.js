@@ -1,4 +1,4 @@
-// An ontology from an ontology editor (Protégé, TopBraid, VocBench), saved
+// An ontology from an ontology editor, saved
 // as Turtle, starts a graph (2026-10-23 — the reverse of the RDF export):
 // classes become node types, object properties relations, and the
 // ontology page says what came in and what Loretile does not model.
@@ -65,7 +65,7 @@ fs.writeFileSync(BAD, '@prefix : <http://x#> .\n:a :b "unclosed .\n');
   check((await page.evaluate(() => localStorage.getItem('loretile-graphs') || '')) === graphsBefore, 'and no graph is made for it');
   await page.evaluate(() => { const b = document.querySelector('div.error button'); if (b) b.click(); });
 
-  // the Protégé-style file: a graph in its vocabulary, the page says what came in
+  // the editor's file: a graph in its vocabulary, the page says what came in
   await upload(TTL);
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(300);
   const tables = await page.$$eval('table.onto', (ts) => ts.map((t) => t.textContent));

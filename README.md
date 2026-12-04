@@ -51,8 +51,8 @@ checked against that copy.
   unanswered nodes are computed from the graph, never guessed by a model.
 - **Build it by talking.** The assistant interviews you about the domain and
   proposes the ontology and its competency questions as cards.
-- **Import Turtle** from ontology editors such as Protégé, TopBraid and
-  VocBench, and export a graph as RDF (Turtle).
+- **Import Turtle** from the ontology editor you already use, and export a
+  graph as RDF (Turtle).
 
 A typed node's popup is a form built from its type: a choice of labelled
 values for an enum, checkboxes for a list of them, number fields with their

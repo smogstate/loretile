@@ -1,6 +1,6 @@
 (ns loretile.turtle
-  "Turtle (RDF 1.1) IN: a team that already keeps its ontology in Protégé,
-   TopBraid or VocBench saves it as Turtle and starts a Loretile graph from
+  "Turtle (RDF 1.1) IN: a team that already keeps its ontology in an
+   ontology editor saves it as Turtle and starts a Loretile graph from
    it (2026-10-23 — the reverse of `loretile.rdf`). Two steps, both pure:
    `parse` reads Turtle into triples, `profile` maps OWL/RDFS onto a
    Loretile profile — classes become node types, object properties become

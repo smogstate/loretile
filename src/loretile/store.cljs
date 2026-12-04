@@ -280,8 +280,8 @@
 
 (defn read-profile
   "An author's ontology file → {:profile p :report r?} or {:error e}: EDN
-   in Loretile's own shape, or Turtle from an ontology editor (Protégé,
-   TopBraid, VocBench — OWL/RDFS classes and object properties,
+   in Loretile's own shape, or Turtle from an ontology editor (OWL/RDFS
+   classes and object properties,
    `loretile.turtle`; 2026-10-23). Validated here so the drawer can refuse
    before a graph is created for it."
   ([text] (read-profile text nil))

@@ -400,7 +400,7 @@ F = [
      'Every change carries a stable per-device author id; the name set in Settings is written into each graph as author-named; the panel, open-node, the markdown and RDF exports say who added and last changed each topic.',
      ['store', 'fold', 'ui', 'graph-tools'], ['author-check', 'g-fold-tests'], 'd-profiles', None),
     ('f-onto-import', 'Ontology import from Turtle',
-     'A Turtle file from an ontology editor (Protégé, TopBraid, VocBench) starts a graph: classes become node types, object properties relations; the order only when stated; what Loretile does not model is counted and shown.',
+     'A Turtle file from an ontology editor starts a graph: classes become node types, object properties relations; the order only when stated; what Loretile does not model is counted and shown.',
      ['turtle', 'store', 'ui'], ['import-check', 'g-fold-tests'], 'd-profiles', 'f-profiles'),
     ('f-settings', 'Settings page',
      '#/settings (ui/settings-page): kintale-shaped sections — Общие (language, theme), Ассистент (the model the server names), the token budget (ui/budget-section).',

@@ -1228,9 +1228,9 @@
         (is (= "no stale nodes: no source changed under what the graph says" (gt/list-nodes (f/kg shop-events) nil true)))
         (is (str/includes? (gt/open-node {:kg kg2} "tolerance") "quote from its source: «All invoices are subject to a 10% PO tolerance.»"))))))
 
-;; An ontology from Protégé, TopBraid or VocBench, saved as Turtle, becomes
+;; An ontology from an ontology editor, saved as Turtle, becomes
 ;; a graph's profile (2026-10-23 — the reverse of the RDF export).
-(def protege-ttl "
+(def editor-ttl "
 @prefix : <http://example.org/shop#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
@@ -1269,12 +1269,12 @@ its processes and roles.'''@en .
 
 (deftest an-ontology-comes-in-as-turtle
   (testing "the parser reads what a modelling tool writes"
-    (let [{:keys [triples]} (turtle/parse protege-ttl)]
+    (let [{:keys [triples]} (turtle/parse editor-ttl)]
       (is (some #(= % ["http://example.org/shop#Team" "http://www.w3.org/2000/01/rdf-schema#subClassOf" "http://example.org/shop#Role"]) triples))
       (is (some #(= (nth % 2) {:value "How the shop runs;\nits processes and roles." :lang "en"}) triples) "long strings keep their newline")
       (is (some #(= (nth % 2) {:value "12.5" :datatype "http://www.w3.org/2001/XMLSchema#decimal"}) triples))
       (is (= 2 (count (filter #(= "http://www.w3.org/1999/02/22-rdf-syntax-ns#first" (second %)) triples))) "the union is a collection")))
-  (let [{:keys [profile report error]} (turtle/profile (turtle/parse protege-ttl) {:lang "ru"})
+  (let [{:keys [profile report error]} (turtle/profile (turtle/parse editor-ttl) {:lang "ru"})
         rel (fn [id] (first (filter #(= id (:id %)) (:relations profile))))]
     (testing "classes become node types, labels in the graph's language first"
       (is (nil? error))
