@@ -90,6 +90,13 @@
       (is (= v1 (get (second (schema {:graph D})) "x-version")) "taken: the data graph's version is the ontology's")
       (is (= 99 (get-in (second (schema {:graph D})) ["types" "Candidate" "properties" "version" "maximum"]))))))
 
+(deftest the-version-is-the-same-on-the-jvm-and-in-js
+  ;; a whole-number double prints 10.0 on the JVM, 10 in JS: canonical first. The
+  ;; value is FNV-1a (two offset bases) of «{"max" 10, "min" 0.5}», worked out
+  ;; outside both; fold_test asserts the same value in JS
+  (is (= "251870d157e9eeeb" (#'loretile.patch/version-of {"min" 0.5 "max" 10.0})))
+  (is (= (#'loretile.patch/version-of {"max" 10.0}) (#'loretile.patch/version-of {"max" 10}))))
+
 (deftest bad-requests
   (setup!)
   (is (= 400 (first (schema {:graph D :ontology O}))))

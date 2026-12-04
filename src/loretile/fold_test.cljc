@@ -1981,4 +1981,6 @@ its processes and roles.'''@en .
     (is (not= (d "x-version") (get (lp/json-schema (assoc-in p [:node-types 2 :identity] "x")) "x-version")) "the ontology changed: a new version")
     (testing "the version's hash is FNV-1a over UTF-16 code units — the same on the JVM and in JS"
       (is (= "bf9cf968" (#'lp/fnv32 "foobar" 2166136261)))
-      (is (= "e0368010" (#'lp/fnv32 "Сборка é" 2166136261))))))
+      (is (= "e0368010" (#'lp/fnv32 "Сборка é" 2166136261)))
+      ;; the version is the same as the JVM's (schema_test: 10.0 there, 10 here)
+      (is (= "251870d157e9eeeb" (#'lp/version-of {"min" 0.5 "max" 10}))))))

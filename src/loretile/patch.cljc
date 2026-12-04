@@ -453,11 +453,24 @@
         (recur (inc i) (imul (bit-xor h #?(:clj (int (.charAt ^String s i)) :cljs (.charCodeAt s i))) 16777619))
         (hex h)))))
 
+(defn- canon
+  "`x` with every whole-number double as an integer: the JVM prints 10.0 where
+   JS prints 10 (a JSON or EDN number read on either side), and the version
+   must be the same on both."
+  [x]
+  (cond (map? x) (into (sorted-map) (for [[k v] x] [k (canon v)]))
+        (sequential? x) (mapv canon x)
+        #?(:clj (and (double? x) (== x (Math/rint x)) (< (Math/abs (double x)) 9.007199254740992E15))
+           :cljs false) (long x)
+        :else x))
+
 (defn- version-of
-  "The schema's version: 64 bits of hash over its text — it changes exactly
+  "The schema's version: two 32-bit FNV-1a hashes (different offset bases)
+   over its canonical text — the same on the JVM and in JS; it changes exactly
    when the schema does (the ontology, or how it is written out)."
   [doc]
-  (let [s (pr-str doc)] (str (fnv32 s 2166136261) (fnv32 s 84696351))))
+  ;; ponytail: numbers past 1e21 print differently on the two sides (1.0E21 / 1e+21); no limit is that big
+  (let [s (pr-str (canon doc))] (str (fnv32 s 2166136261) (fnv32 s 84696351))))
 
 (defn- with-null [s] (if (some #{{"type" "null"}} (get s "anyOf")) s {"anyOf" [s {"type" "null"}]}))
 
