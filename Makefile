@@ -134,6 +134,7 @@ deploy-landing: clean-tree check-landing
 	sed 's|@VERSION@|$(GIT_COMMIT)|' landing/index.html > .landing.html && \
 	$(call put,.landing.html,index.html,text/html; charset=utf-8,no-cache) && \
 	$(call put,public/icon.svg,icon.svg,image/svg+xml,max-age=86400) && \
+	for f in docs/img/*.png; do $(call put,$$f,img/$$(basename $$f),image/png,max-age=86400) || exit 1; done && \
 	rm -f .landing.html && \
 	echo "Deployed: https://loretile.com (v $(GIT_COMMIT))"
 
@@ -147,7 +148,7 @@ PUBLIC_REPO ?= https://github.com/smogstate/loretile.git
 publish: clean-tree
 	@rm -rf .publish && git clone -q $(PUBLIC_REPO) .publish && \
 	find .publish -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} + && \
-	git archive HEAD -- . ':(exclude)wiki' | tar -x -C .publish && \
+	git archive HEAD -- . ':(exclude)wiki' ':(exclude)CLAUDE.md' | tar -x -C .publish && \
 	cd .publish && git add -A && \
 	if git diff --cached --quiet; then echo "Nothing new to publish"; else \
 		git commit -qm "Snapshot $(GIT_COMMIT)" && git push -q origin HEAD:master && \

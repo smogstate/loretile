@@ -123,6 +123,10 @@ svg.graph { display: block; background: var(--map-bg, var(--bg)); touch-action: 
 .node { cursor: pointer; }
 .edge-text { font-size: 11px; fill: var(--muted-fg, var(--muted)); paint-order: stroke; stroke: var(--map-bg, var(--bg)); stroke-width: 3px; cursor: pointer; }
 .edge-text:hover { fill: var(--accent); }
+/* a name with no clear spot (ui/place-edge-labels) shows only on hover or
+   selection of an end or the edge — drawn above the nodes, it lets taps through */
+.edge-text.crowded { pointer-events: none; }
+.edge-text.crowded:not(.lit):not([data-hover]) { display: none; }
 .edge-loop { stroke-width: 1.5; }
 .node .node-body { fill: var(--muted); stroke: var(--card); stroke-width: 2;
   filter: drop-shadow(0 1px 3px rgba(0,0,0,.15)); }

@@ -164,6 +164,26 @@ const STATE = () => {
       'each chain its own row, the shared ends once between them');
     check(s.words === `${T.a} · соседи · путь → ${T.e}`, `the bar: «${s.words}»`);
     await shot('views-path');
+    // every arrow shows: an edge stops at its node's rim as drawn — a view's nodes are sized
+    // by their links, and an edge cut at the plain radius hid its arrow under the circle
+    {
+      const hidden = await page.evaluate(() => {
+        const out = []; const svg = document.querySelector('svg.graph');
+        const nodes = [...svg.querySelectorAll('.node:not(.node-ghost)')].map((g) => {
+          const m = g.getAttribute('transform').match(/translate\(([-\d.e]+),([-\d.e]+)\)/);
+          const c = g.querySelector('circle.node-body') || g.querySelector('circle:not(.halo)');
+          return { x: +m[1], y: +m[2], r: +(c.getAttribute('r') || 0) * (c.transform && c.getCTM && 1) };
+        });
+        for (const l of svg.querySelectorAll('line.edge[marker-start], line.edge[marker-end]')) {
+          const end = l.getAttribute('marker-start') ? [+l.getAttribute('x1'), +l.getAttribute('y1')] : [+l.getAttribute('x2'), +l.getAttribute('y2')];
+          const n = nodes.reduce((b, n) => (Math.hypot(n.x - end[0], n.y - end[1]) < Math.hypot(b.x - end[0], b.y - end[1]) ? n : b), nodes[0]);
+          const r = n.r * (n.scale || 1);
+          if (Math.hypot(n.x - end[0], n.y - end[1]) < r) out.push([Math.round(Math.hypot(n.x - end[0], n.y - end[1])), r]);
+        }
+        return { hidden: out, lines: svg.querySelectorAll('line.edge[marker-start], line.edge[marker-end]').length };
+      });
+      check(hidden.lines > 0 && hidden.hidden.length === 0, `every arrow stands outside its node's circle (${hidden.lines} arrows, under a circle: ${JSON.stringify(hidden.hidden)})`);
+    }
 
     // (4) hide, back, forward
     await menu(T.g, 'nm-hide');

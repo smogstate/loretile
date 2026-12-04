@@ -14,7 +14,7 @@ if (location.protocol === 'http:' && location.hostname !== 'localhost'
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Loretile</title>
-<meta name="description" content="Loretile — обучение без пробелов: граф знаний из маленьких проверяемых идей и модель того, что вы уже знаете. Learning with no gaps.">
+<meta name="description" content="Loretile — граф знаний на своём сервере: онтологию задаёте вы, люди и ИИ-ассистент наполняют граф, каждое изменение проверяется по модели. A self-hosted knowledge-graph tool: you define the ontology, people and an AI assistant fill the graph, every change is checked against the model.">
 <link rel="icon" type="image/svg+xml" href="/icon.svg">
 <style>
 /* same tokens as the app (public/css/app.css) and kintale's landing */
@@ -37,7 +37,7 @@ if (location.protocol === 'http:' && location.hostname !== 'localhost'
 body { margin: 0; background: var(--bg); color: var(--fg);
   font: 17px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
   transition: background .3s, color .3s; }
-.wrap { max-width: 980px; margin: 0 auto; padding: 20px 20px 60px; }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 20px 20px 60px; }
 .brand { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
   position: absolute; top: 12px; left: 14px; z-index: 60; height: 30px;
   font-size: 22px; font-weight: 700; color: var(--fg); text-decoration: none; }
@@ -71,7 +71,7 @@ body { margin: 0; background: var(--bg); color: var(--fg);
 .drawer nav a.app { font-weight: 700; color: var(--accent); }
 .drawer .dfoot { margin-top: auto; font-size: 13px; color: var(--muted); }
 
-.hero { text-align: center; padding: 84px 0 40px; }
+.hero { text-align: center; padding: 84px 0 20px; }
 .pill { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px;
   background: var(--pill); color: var(--pill-fg); white-space: nowrap; }
 .beta-card { margin: 0 auto 18px; width: fit-content; max-width: calc(100vw - 48px);
@@ -80,8 +80,8 @@ body { margin: 0; background: var(--bg); color: var(--fg);
   box-shadow: 0 2px 10px rgba(0,0,0,.06); }
 .beta-card .bnote { font-size: 13px; color: var(--muted); }
 h1.tagline { font-family: Georgia, "Times New Roman", serif; font-weight: 500;
-  font-size: clamp(34px, 6vw, 58px); line-height: 1.18; margin: 0 auto 22px; max-width: 21ch; }
-.sub { color: var(--muted); font-size: 19px; max-width: 60ch; margin: 0 auto; }
+  font-size: clamp(32px, 5.4vw, 54px); line-height: 1.18; margin: 0 auto 22px; max-width: 22ch; }
+.sub { color: var(--muted); font-size: 19px; max-width: 62ch; margin: 0 auto; }
 .cta { margin-top: 30px; display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; align-items: center; }
 .cta-btn { display: inline-block; background: var(--accent); color: var(--bg);
   text-decoration: none; font-size: 17px; font-weight: 600; padding: 14px 34px; border-radius: 12px; }
@@ -90,35 +90,59 @@ h1.tagline { font-family: Georgia, "Times New Roman", serif; font-weight: 500;
   font-weight: 600; padding: 14px 22px; border: 1px solid var(--accent); border-radius: 12px; }
 .cta-ghost:hover { background: var(--accent-soft); }
 
-/* the mosaic: the product promise as geometry — tiles laid, one gap left */
-.mosaic { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px;
-  max-width: 420px; margin: 44px auto 0; }
-.mosaic span { aspect-ratio: 1; border-radius: 8px; background: var(--accent); opacity: .85; }
-.mosaic span:nth-child(3n) { opacity: .55; }
-.mosaic span:nth-child(5n) { opacity: .7; }
-.mosaic span.gap { background: none; border: 2px dashed var(--accent); opacity: .6; }
-.mosaic span.shaky { background: var(--accent-soft); opacity: 1; }
+/* screenshots: framed like a window; the hero follows the theme */
+.shot { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line);
+  box-shadow: 0 10px 34px rgba(0,0,0,.12); background: var(--card); }
+.hero .shot { margin-top: 44px; }
+.only-dark { display: none; }
+:root[data-theme="dark"] .only-dark { display: block; }
+:root[data-theme="dark"] .only-light { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .only-dark { display: block; }
+  :root:not([data-theme]) .only-light { display: none; }
+}
+figure { margin: 0; }
+figcaption { color: var(--muted); font-size: 14px; margin-top: 10px; text-align: center; }
 
 h2.sec { font-family: Georgia, serif; font-size: clamp(26px, 4vw, 36px);
-  margin: 80px 0 24px; text-align: center; font-weight: 500; }
-.lead { text-align: center; color: var(--muted); font-size: 18px; max-width: 64ch; margin: -8px auto 26px; }
-.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 16px; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 26px 24px; }
+  margin: 88px 0 24px; text-align: center; font-weight: 500; }
+.lead { text-align: center; color: var(--muted); font-size: 18px; max-width: 66ch; margin: -8px auto 30px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 24px 22px; }
 .card .ico { width: 30px; height: 30px; color: var(--accent);
   stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.card h3 { margin: 12px 0 8px; font-size: 20px; }
+.card h3 { margin: 12px 0 8px; font-size: 19px; }
 .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
-.values { background: var(--accent-soft); border-radius: 20px; padding: 40px 30px; margin-top: 80px; }
+/* six cards: three a row, never four and two */
+.cards.six { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 900px) { .cards.six { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 560px) { .cards.six { grid-template-columns: 1fr; } }
+/* a section of text beside a screenshot */
+.split { display: grid; grid-template-columns: 1fr 1.25fr; gap: 34px; align-items: center; }
+.split.flip { grid-template-columns: 1.25fr 1fr; }
+.split.flip > .text { order: 2; }
+.ticks { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.ticks li { padding-left: 26px; position: relative; color: var(--muted); font-size: 16px; }
+.ticks li::before { content: ""; position: absolute; left: 2px; top: .5em; width: 12px; height: 12px;
+  border-radius: 3px; background: var(--accent); opacity: .85; }
+.ticks b { color: var(--fg); font-weight: 600; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 30px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-top: 30px; }
+.stat { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px 20px; }
+.stat .num { font-family: Georgia, serif; font-size: 30px; color: var(--accent); line-height: 1.2; }
+.stat .what { color: var(--muted); font-size: 14.5px; margin-top: 4px; }
+.fine { color: var(--muted); font-size: 13.5px; text-align: center; max-width: 72ch; margin: 14px auto 0; }
+.values { background: var(--accent-soft); border-radius: 20px; padding: 40px 30px; margin-top: 88px; }
 .values h2 { font-family: Georgia, serif; font-size: clamp(24px, 3.5vw, 32px); margin: 0 0 6px; text-align: center; font-weight: 500; }
-.values .vlead { text-align: center; color: var(--accent); font-size: 19px; font-weight: 600; margin: 0 0 28px; }
-.vgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 22px; }
+.values .vlead { text-align: center; color: var(--fg); font-size: 17px; max-width: 66ch; margin: 8px auto 28px; }
+.vgrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px 34px; max-width: 820px; margin: 0 auto; }
+@media (max-width: 640px) { .vgrid { grid-template-columns: 1fr; } }
 .vgrid h3 { margin: 0 0 6px; font-size: 17px; }
 .vgrid p { margin: 0; color: var(--muted); font-size: 15px; }
-.road { display: grid; gap: 14px; max-width: 720px; margin: 0 auto; }
+.road { display: grid; gap: 14px; max-width: 760px; margin: 0 auto; }
 .stage { background: var(--card); border: 1px solid var(--line); border-radius: 16px;
   padding: 22px 24px; display: flex; gap: 18px; align-items: baseline; }
-.stage .when { min-width: 86px; font-weight: 700; color: var(--accent); }
-.steps .when { min-width: 28px; }
+.stage .when { min-width: 96px; font-weight: 700; color: var(--accent); }
 .stage h3 { margin: 0 0 4px; font-size: 18px; }
 .stage p { margin: 0; color: var(--muted); font-size: 15.5px; }
 footer { margin-top: 90px; padding-top: 26px; border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
@@ -130,6 +154,10 @@ footer .fbrand img { width: 26px; height: 26px; border-radius: 6px; }
 footer a { color: var(--accent); text-decoration: none; }
 footer a:hover { text-decoration: underline; }
 footer .ver { font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .split, .split.flip, .pair { grid-template-columns: 1fr; }
+  .split.flip > .text { order: 0; }
+}
 @media (max-width: 640px) { .hero { padding-top: 44px; } .stage { flex-direction: column; gap: 4px; } }
 </style>
 </head>
@@ -165,10 +193,12 @@ footer .ver { font-variant-numeric: tabular-nums; }
   </div>
   <nav>
     <a class="app" href="https://github.com/smogstate/loretile#quick-start" data-i="cta_app"></a>
+    <a href="#features" data-i="nav_feat"></a>
+    <a href="#ontologies" data-i="nav_onto"></a>
+    <a href="#graphs" data-i="nav_graphs"></a>
     <a href="#cases" data-i="nav_cases"></a>
-    <a href="#what" data-i="nav_what"></a>
-    <a href="#how" data-i="nav_how"></a>
-    <a href="#values" data-i="nav_val"></a>
+    <a href="#llm" data-i="nav_llm"></a>
+    <a href="#guards" data-i="nav_guards"></a>
     <a href="#roadmap" data-i="nav_road"></a>
   </nav>
   <div class="dfoot"><span data-i="foot"></span> · <span class="ver"></span></div>
@@ -184,67 +214,130 @@ footer .ver { font-variant-numeric: tabular-nums; }
     <p class="sub" data-i="sub"></p>
     <div class="cta">
       <a class="cta-btn" href="https://github.com/smogstate/loretile#quick-start" data-i="cta_app"></a>
-      <a class="cta-ghost" href="#how" data-i="cta_how"></a>
+      <a class="cta-ghost" href="#features" data-i="cta_more"></a>
     </div>
-    <div class="mosaic" aria-hidden="true">
-      <span></span><span></span><span></span><span></span><span></span><span></span>
-      <span></span><span class="shaky"></span><span></span><span></span><span></span><span></span>
-      <span></span><span></span><span></span><span class="gap"></span><span></span><span></span>
+    <img class="shot only-light" src="img/hero-map.png" width="1600" height="1000" data-alt="alt_hero" alt="">
+    <img class="shot only-dark" src="img/hero-map-dark.png" width="1600" height="1000" data-alt="alt_hero" alt="">
+  </div>
+
+  <h2 class="sec" id="features" data-i="feat_t"></h2>
+  <p class="lead" data-i="feat_lead"></p>
+  <div class="cards six">
+    <div class="card">
+      <svg class="ico" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.8 7.8l3 7.4M16.2 7.8l-3 7.4M8.5 6h7"/></svg>
+      <h3 data-i="f1_t"></h3><p data-i="f1"></p></div>
+    <div class="card">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+      <h3 data-i="f2_t"></h3><p data-i="f2"></p></div>
+    <div class="card">
+      <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1"/></svg>
+      <h3 data-i="f3_t"></h3><p data-i="f3"></p></div>
+    <div class="card">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+      <h3 data-i="f4_t"></h3><p data-i="f4"></p></div>
+    <div class="card">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M21 11.5a7.5 7.5 0 0 1-7.5 7.5H8l-4 3.5V11.5A7.5 7.5 0 0 1 11.5 4h2a7.5 7.5 0 0 1 7.5 7.5z"/><path d="M9 10.5h6M9 13.5h4"/></svg>
+      <h3 data-i="f5_t"></h3><p data-i="f5"></p></div>
+    <div class="card">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg>
+      <h3 data-i="f6_t"></h3><p data-i="f6"></p></div>
+  </div>
+
+  <h2 class="sec" id="ontologies" data-i="onto_t"></h2>
+  <p class="lead" data-i="onto_lead"></p>
+  <div class="split">
+    <div class="text">
+      <ul class="ticks">
+        <li><b data-i="o1_t"></b> <span data-i="o1"></span></li>
+        <li><b data-i="o2_t"></b> <span data-i="o2"></span></li>
+        <li><b data-i="o3_t"></b> <span data-i="o3"></span></li>
+        <li><b data-i="o4_t"></b> <span data-i="o4"></span></li>
+        <li><b data-i="o5_t"></b> <span data-i="o5"></span></li>
+      </ul>
     </div>
+    <figure>
+      <img class="shot" src="img/typed-node.png" width="1600" height="1000" loading="lazy" data-alt="alt_typed" alt="">
+      <figcaption data-i="cap_typed"></figcaption>
+    </figure>
+  </div>
+
+  <h2 class="sec" id="graphs" data-i="graphs_t"></h2>
+  <p class="lead" data-i="graphs_lead"></p>
+  <div class="pair">
+    <figure>
+      <img class="shot" src="img/universe.png" width="1280" height="800" loading="lazy" data-alt="alt_universe" alt="">
+      <figcaption data-i="cap_universe"></figcaption>
+    </figure>
+    <figure>
+      <img class="shot" src="img/galaxy.png" width="1280" height="800" loading="lazy" data-alt="alt_galaxy" alt="">
+      <figcaption data-i="cap_galaxy"></figcaption>
+    </figure>
+  </div>
+  <div class="stats">
+    <div class="stat"><div class="num" data-i="s1_n"></div><div class="what" data-i="s1"></div></div>
+    <div class="stat"><div class="num" data-i="s2_n"></div><div class="what" data-i="s2"></div></div>
+    <div class="stat"><div class="num" data-i="s3_n"></div><div class="what" data-i="s3"></div></div>
+    <div class="stat"><div class="num" data-i="s4_n"></div><div class="what" data-i="s4"></div></div>
+  </div>
+  <p class="fine" data-i="stats_note"></p>
+  <div class="split flip" style="margin-top: 44px">
+    <div class="text">
+      <ul class="ticks">
+        <li><b data-i="g1_t"></b> <span data-i="g1"></span></li>
+        <li><b data-i="g2_t"></b> <span data-i="g2"></span></li>
+        <li><b data-i="g3_t"></b> <span data-i="g3"></span></li>
+        <li><b data-i="g4_t"></b> <span data-i="g4"></span></li>
+      </ul>
+    </div>
+    <figure>
+      <img class="shot" src="img/view-by-talking.png" width="1600" height="1000" loading="lazy" data-alt="alt_view" alt="">
+      <figcaption data-i="cap_view"></figcaption>
+    </figure>
   </div>
 
   <h2 class="sec" id="cases" data-i="cases_t"></h2>
   <p class="lead" data-i="cases_lead"></p>
-  <div class="cards">
+  <div class="cards six">
     <div class="card">
-      <svg class="ico" viewBox="0 0 24 24"><path d="M12 3l9 4.5-9 4.5-9-4.5z"/><path d="M3 12l9 4.5 9-4.5"/><path d="M3 16.5L12 21l9-4.5"/></svg>
+      <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><path d="M10 6.5h4M6.5 10v4M17.5 10v4"/></svg>
       <h3 data-i="u1_t"></h3><p data-i="u1"></p></div>
     <div class="card">
-      <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/><path d="M18 5l3 1-3 1"/><path d="M15 3.5l1 1.5-1 1.5"/></svg>
+      <svg class="ico" viewBox="0 0 24 24"><path d="M4 5h11a3 3 0 0 1 3 3v11H7a3 3 0 0 1-3-3z"/><path d="M8 9h6M8 12.5h6M8 16h4"/></svg>
       <h3 data-i="u2_t"></h3><p data-i="u2"></p></div>
     <div class="card">
-      <svg class="ico" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M12 7v5l3 2"/><path d="M17 3l4 4-4 4"/></svg>
+      <svg class="ico" viewBox="0 0 24 24"><path d="M12 3l9 4.5-9 4.5-9-4.5z"/><path d="M3 12l9 4.5 9-4.5"/><path d="M3 16.5L12 21l9-4.5"/></svg>
       <h3 data-i="u3_t"></h3><p data-i="u3"></p></div>
     <div class="card">
-      <svg class="ico" viewBox="0 0 24 24"><path d="M21 11.5a7.5 7.5 0 0 1-7.5 7.5H8l-4 3.5V11.5A7.5 7.5 0 0 1 11.5 4h2a7.5 7.5 0 0 1 7.5 7.5z"/><path d="M9 10.5h6M9 13.5h4"/></svg>
+      <svg class="ico" viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9.5 16h5"/></svg>
       <h3 data-i="u4_t"></h3><p data-i="u4"></p></div>
+    <div class="card">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M4 4h16l-6 8v6l-4 2v-8z"/></svg>
+      <h3 data-i="u5_t"></h3><p data-i="u5"></p></div>
+    <div class="card">
+      <svg class="ico" viewBox="0 0 24 24"><path d="M3 8l9-4 9 4-9 4z"/><path d="M7 10v5c0 1.5 2.2 3 5 3s5-1.5 5-3v-5"/></svg>
+      <h3 data-i="u6_t"></h3><p data-i="u6"></p></div>
   </div>
 
-  <h2 class="sec" id="what" data-i="what_t"></h2>
-  <p class="lead" data-i="what_lead"></p>
-  <div class="cards">
-    <div class="card">
-      <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5" stroke-dasharray="2 2"/></svg>
-      <h3 data-i="c1_t"></h3><p data-i="c1"></p></div>
-    <div class="card">
-      <svg class="ico" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M7.8 7.8l3 7.4M16.2 7.8l-3 7.4M8.5 6h7"/></svg>
-      <h3 data-i="c2_t"></h3><p data-i="c2"></p></div>
-    <div class="card">
-      <svg class="ico" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M12 7v5l3 2"/><path d="M17 3l4 4-4 4"/></svg>
-      <h3 data-i="c3_t"></h3><p data-i="c3"></p></div>
-    <div class="card">
-      <svg class="ico" viewBox="0 0 24 24"><path d="M4 5h11a3 3 0 0 1 3 3v11H7a3 3 0 0 1-3-3z"/><path d="M8 9h6M8 12.5h6M8 16h4"/></svg>
-      <h3 data-i="c4_t"></h3><p data-i="c4"></p></div>
-  </div>
-
-  <h2 class="sec" id="how" data-i="how_t"></h2>
-  <p class="lead" data-i="how_lead"></p>
-  <div class="road steps">
-    <div class="stage"><div class="when">1</div><div><h3 data-i="h1_t"></h3><p data-i="h1"></p></div></div>
-    <div class="stage"><div class="when">2</div><div><h3 data-i="h2_t"></h3><p data-i="h2"></p></div></div>
-    <div class="stage"><div class="when">3</div><div><h3 data-i="h3_t"></h3><p data-i="h3"></p></div></div>
-    <div class="stage"><div class="when">4</div><div><h3 data-i="h4_t"></h3><p data-i="h4"></p></div></div>
-  </div>
-
-  <div class="values" id="values">
-    <h2 data-i="val_t"></h2>
-    <p class="vlead" data-i="val_lead"></p>
+  <div class="values" id="llm">
+    <h2 data-i="llm_t"></h2>
+    <p class="vlead" data-i="llm_lead"></p>
     <div class="vgrid">
-      <div><h3 data-i="v1_t"></h3><p data-i="v1"></p></div>
-      <div><h3 data-i="v2_t"></h3><p data-i="v2"></p></div>
-      <div><h3 data-i="v3_t"></h3><p data-i="v3"></p></div>
-      <div><h3 data-i="v4_t"></h3><p data-i="v4"></p></div>
+      <div><h3 data-i="l1_t"></h3><p data-i="l1"></p></div>
+      <div><h3 data-i="l2_t"></h3><p data-i="l2"></p></div>
+      <div><h3 data-i="l3_t"></h3><p data-i="l3"></p></div>
+      <div><h3 data-i="l4_t"></h3><p data-i="l4"></p></div>
     </div>
+  </div>
+
+  <h2 class="sec" id="guards" data-i="guards_t"></h2>
+  <p class="lead" data-i="guards_lead"></p>
+  <div class="cards six">
+    <div class="card"><h3 data-i="r1g_t"></h3><p data-i="r1g"></p></div>
+    <div class="card"><h3 data-i="r2g_t"></h3><p data-i="r2g"></p></div>
+    <div class="card"><h3 data-i="r3g_t"></h3><p data-i="r3g"></p></div>
+    <div class="card"><h3 data-i="r4g_t"></h3><p data-i="r4g"></p></div>
+    <div class="card"><h3 data-i="r5g_t"></h3><p data-i="r5g"></p></div>
+    <div class="card"><h3 data-i="r6g_t"></h3><p data-i="r6g"></p></div>
   </div>
 
   <h2 class="sec" id="roadmap" data-i="road_t"></h2>
@@ -252,6 +345,10 @@ footer .ver { font-variant-numeric: tabular-nums; }
     <div class="stage"><div class="when" data-i="r1_w"></div><div><h3 data-i="r1_t"></h3><p data-i="r1"></p></div></div>
     <div class="stage"><div class="when" data-i="r2_w"></div><div><h3 data-i="r2_t"></h3><p data-i="r2"></p></div></div>
     <div class="stage"><div class="when" data-i="r3_w"></div><div><h3 data-i="r3_t"></h3><p data-i="r3"></p></div></div>
+  </div>
+  <div class="cta" style="margin-top: 40px">
+    <a class="cta-btn" href="https://github.com/smogstate/loretile#quick-start" data-i="cta_app"></a>
+    <a class="cta-ghost" href="https://github.com/smogstate/loretile" data-i="cta_src"></a>
   </div>
 
   <footer>
@@ -262,14 +359,17 @@ footer .ver { font-variant-numeric: tabular-nums; }
       </div>
       <div class="fcol">
         <a href="https://github.com/smogstate/loretile#quick-start" data-i="cta_app" style="font-weight:700"></a>
+        <a href="#features" data-i="nav_feat"></a>
+        <a href="#ontologies" data-i="nav_onto"></a>
+        <a href="#graphs" data-i="nav_graphs"></a>
         <a href="#cases" data-i="nav_cases"></a>
-        <a href="#what" data-i="nav_what"></a>
-        <a href="#how" data-i="nav_how"></a>
-        <a href="#values" data-i="nav_val"></a>
+        <a href="#llm" data-i="nav_llm"></a>
+        <a href="#guards" data-i="nav_guards"></a>
         <a href="#roadmap" data-i="nav_road"></a>
       </div>
       <div class="fcol">
         <a href="https://loretile.com">loretile.com</a>
+        <a href="https://github.com/smogstate/loretile">GitHub</a>
         <span class="ver" id="ver"></span>
       </div>
     </div>
@@ -281,161 +381,263 @@ const T = {
 ru: {
   menu_t: "Меню", menu_theme: "Тема", menu_lang: "Язык",
   th_light: "Светлая", th_dark: "Тёмная", th_auto: "Как в системе",
-  cta_app: "Запустить у себя", cta_how: "Как это работает →",
-  nav_cases: "Для чего", nav_what: "Что это", nav_how: "Как работает", nav_val: "Принципы", nav_road: "Дорожная карта",
-  pill: "ранний доступ", beta_note: "собрать граф, издать курс и пройти его — на своём сервере",
-  tagline: "Учиться без пробелов",
-  sub: "Loretile — платформа обучения на графе знаний: каждая тема — одна маленькая проверяемая идея, а система помнит, что вы уже знаете. Курс о чём угодно становится вашим — и короче.",
+  cta_app: "Запустить у себя", cta_more: "Что внутри →", cta_src: "Исходный код",
+  nav_feat: "Возможности", nav_onto: "Онтологии", nav_graphs: "Графы", nav_cases: "Для чего",
+  nav_llm: "Онтология и LLM", nav_guards: "Защита от ошибок модели", nav_road: "Дорожная карта",
+  pill: "открытый код", beta_note: "один контейнер, один файл SQLite, ваш сервер",
+  tagline: "Граф знаний, где модель задаёте вы",
+  sub: "Loretile — граф знаний на своём сервере. Онтологию задаёте вы, люди и ИИ-ассистент наполняют граф, а каждое изменение проверяется по модели ещё до того, как попадёт в граф.",
+  alt_hero: "Сервисы, хранилища, очереди, команды и релизы платформы на карте, связанные вызовами, чтением, записью и владением",
+  feat_t: "Возможности",
+  feat_lead: "Типизированный граф, который не принимает того, что противоречит модели, — от нескольких десятков узлов до миллиона.",
+  f1_t: "Онтология — тоже граф",
+  f1: "Типы — узлы, связи — рёбра, правите прямо на карте. Поля с типами, интерфейсы, перечисления с подписями, уникальные ключи, правила связей.",
+  f2_t: "Каждое изменение проверено",
+  f2: "Одна правка — одно событие, проверенное схемой и правилами графа до записи. Отказ объясняется словами. Отмена и граф на любой момент в прошлом.",
+  f3_t: "Большие графы",
+  f3: "Вселенная → галактики → звёздные системы. Браузер держит окно, сервер — весь граф в SQLite. Проверено на миллионе тем.",
+  f4_t: "Виды",
+  f4: "Только это, соседи, пути, циклы, поиск по словам и смыслу. Виды хранятся на сервере, открываются по ссылке и строятся в разговоре.",
+  f5_t: "Ассистент работает с графом",
+  f5: "Читает документы и предлагает карточки, которые принимаете вы. Отвечает по всему графу теми же инструментами, что доступны агентам.",
+  f6_t: "Для других систем",
+  f6: "MCP-сервер, JSON-патчи и лента изменений, проверка без записи и версионированная JSON Schema для проверки у себя.",
+  onto_t: "Онтологии",
+  onto_lead: "Онтология — это граф, как и данные: правьте её на карте, в разговоре с ассистентом или через API. Графы данных берут её копию, и каждая запись в них проверяется по ней.",
+  o1_t: "Поля с типами.", o1: "Типы значений, интерфейсы, перечисления с подписями на нескольких языках, уникальные ключи, обязательность, пределы, шаблоны, примеры.",
+  o2_t: "Правила связей.", o2: "Какие типы соединяет связь, поля на её рёбрах и сколько связей у узла может или должно быть.",
+  o3_t: "Проверка модели, которая объясняет.", o3: "У каждой проблемы — принцип проектирования, который она нарушает, и как её исправить.",
+  o4_t: "Вопросы компетентности.", o4: "Запишите, на что граф должен отвечать; узлы без ответа вычисляются по графу, а не угадываются моделью.",
+  o5_t: "Импорт Turtle.", o5: "Онтологии из Protégé, TopBraid и VocBench превращаются в граф; экспорт обратно в RDF.",
+  alt_typed: "Карточка сервиса: язык, дежурная смена, регионы флажками, число реплик и целевая доступность с подсказкой о её правилах",
+  cap_typed: "Карточка узла — форма по его типу; ⓘ объясняет правила поля словами.",
+  graphs_t: "Графы",
+  graphs_lead: "Граф свойств, истина в журнале изменений. Больше 500 тем — и у карты три уровня: вселенная, галактика, звёздная система.",
+  alt_universe: "Вселенная графа из 3 600 компонентов: 29 галактик кругами по числу тем, мосты между ними и «вы здесь»",
+  cap_universe: "Вселенная: группы плотно связанных тем (Louvain) и мосты между ними.",
+  alt_galaxy: "Одна галактика: самые связанные темы внутри обода, соседние галактики кругами вокруг с числом связей к каждой",
+  cap_galaxy: "Галактика: её главные темы и соседи по краю.",
+  s1_n: "1 000 000", s1: "тем в проверенном графе",
+  s2_n: "14–64 мс", s2: "правка с проверкой и записью при миллионе тем",
+  s3_n: "≈ 3 с", s3: "патч на 10 000 узлов",
+  s4_n: "< 50 МБ", s4: "памяти в браузере при графе из 100 000 тем",
+  stats_note: "Измерено на сгенерированных графах, одна машина: 16 ядер, 30 ГБ памяти, декабрь 2026.",
+  g1_t: "Одно событие на изменение.", g1: "Правка, принятая карточка, патч, запись через MCP — каждое проверяется до записи: типы, поля, концы связей, пределы, уникальность, циклы.",
+  g2_t: "Отмена без стирания.", g2: "Отмена — новое изменение, обратное прежнему. История остаётся.",
+  g3_t: "Граф на любой момент.", g3: "У каждого изменения два времени: когда сделано и когда принято. Отведите часы на карте назад.",
+  g4_t: "Виды в разговоре.", g4: "«Как оформление заказа доходит до уведомлений?» — и на карте два пути вызовов. Сохраните вид и поделитесь ссылкой.",
+  alt_view: "На вопрос «Как оформление заказа доходит до уведомлений?» ассистент показывает на карте вид с двумя цепочками вызовов и называет их в ответе",
+  cap_view: "Вид построен по просьбе; открытый снова, он пересобирается на графе как он есть сегодня.",
   cases_t: "Для чего это",
-  cases_lead: "Один граф знаний команды — и четыре вещи, которые он делает вместо четырёх отдельных инструментов.",
-  u1_t: "Курсы",
-  u1: "Курс — это цели в графе, а не плейлист. Диагностика вычитает известное, остаются только пробелы в правильном порядке, финал — без подсказок. Каждый следующий курс короче.",
-  u2_t: "Онбординг",
-  u2: "Обязательное обучение — это политика, указывающая на набор тем для роли. Новый человек в команде получает не «курс для всех», а ровно то, чего ему не хватает — и с первого дня.",
-  u3_t: "Непрерывное обучение",
-  u3: "Модель мастерства живёт между курсами. Знание не обнуляется при смене команды и не пропадает при смене курса: зачёт переносится, пробелы видны, поддержание — по мере забывания.",
-  u4_t: "Поддержка первой линии",
-  u4: "Ассистент отвечает на вопросы коллег из проверенных объектов графа — со ссылкой на источник и пониманием, что устарело. Вопрос без ответа — сигнал автору: темы не хватает.",
-  what_t: "Что такое Loretile",
-  what_lead: "Мозаика из маленьких плиток знания. Мастерство — когда в ней не осталось пропусков.",
-  c1_t: "Плитка — одна идея",
-  c1: "Не сорокаминутная лекция, а одна проверяемая мысль с объяснением, примером и вопросами. В нескольких форматах: если схема не зашла — попробуем разбор.",
-  c2_t: "Граф, а не плейлист",
-  c2: "Темы связаны зависимостями «нужно знать раньше». Ошибка внизу ведёт к настоящей причине наверху: вы не проваливаете интегралы — вы не знаете дроби.",
-  c3_t: "Память о том, что вы знаете",
-  c3: "Модель мастерства живёт между курсами и со временем угасает — как настоящая память. Каждый следующий курс короче, потому что известное вычитается.",
-  c4_t: "Курсы пишут люди",
-  c4: "ИИ помогает автору собрать граф из документов и предлагает карточки. Ничего не попадает к ученику без принятия человеком, и у каждого объекта видно, кто за ним стоит.",
-  how_t: "Как это работает",
-  how_lead: "Цель → диагностика → личный курс → проверка. И снова, пока пропусков не останется.",
-  h1_t: "Назовите цель", h1: "«Уверенно писать SQL-запросы с группировкой». Система находит нужные темы в графе и всё, что им предшествует.",
-  h2_t: "Короткая диагностика", h2: "Несколько вопросов — и понятно, что уже известно. Пробелы находятся по графу, а не угадываются.",
-  h3_t: "Курс только из пропусков", h3: "Оставшиеся темы в правильном порядке: каждая — плитка с объяснением и проверкой. Обычно это в разы короче любого готового курса.",
-  h4_t: "Честная проверка", h4: "Финальная оценка — без подсказок и без ИИ. Мастерство подтверждается тем, что вы сделали сами.",
-  val_t: "Принципы",
-  val_lead: "ИИ объясняет. Решает — не он.",
-  v1_t: "ИИ не выставляет оценок",
-  v1: "Что вы знаете, решает модель на ваших ответах — детерминированная, проверяемая. Языковая модель объясняет и спрашивает, но никогда не судит.",
-  v2_t: "Без ИИ-мусора",
-  v2: "Модель может черновик — принимает человек. У каждого объекта есть происхождение: написан, набросан, сгенерирован. Ученик видит, кто за ним стоит.",
-  v3_t: "Ваши данные — ваши",
-  v3: "История попыток и модель мастерства принадлежат вам: полный экспорт в открытых форматах, удаление — по одному запросу.",
-  v4_t: "Без псевдонауки",
-  v4: "Никаких «стилей обучения». Маршрут выбирается по тому, что сработало для вас на этой теме, — и только по этому.",
+  cases_lead: "Несколько сценариев — на одном и том же инструменте.",
+  u1_t: "Живая карта платформы",
+  u1: "Сервисы, хранилища, очереди, команды и релизы в типизированном графе. Системы, которые о них знают, держат граф в актуальном виде через патчи и читают ленту изменений.",
+  u2_t: "Документы — в граф, которому можно задавать вопросы",
+  u2: "Политики, регламенты и спецификации ассистент разбирает на связанные узлы, у каждого — фрагмент источника. Ответ может сослаться на источник и сказать, что тот изменился.",
+  u3_t: "Онтология новой предметной области",
+  u3: "Построенная в разговоре, импортированная из Turtle или написанная вручную — и проверенная на принципы проектирования.",
+  u4_t: "Курируемый источник для ИИ-агентов",
+  u4: "Агенты читают граф по MCP: словарь словами, поля с типами, сохранённые виды, вопросы компетентности с пробелами.",
+  u5_t: "Фильтр для входящих данных",
+  u5: "Другие системы проверяют свой JSON по модели до записи — у себя по версионированной схеме или на сервере через /api/validate.",
+  u6_t: "Курсы на графе",
+  u6: "Обучение — один из профилей: курсы как цели в графе, модель знаний ученика, ИИ-репетитор и исполняемые упражнения (SQL и Python в изолированной среде).",
+  llm_t: "Почему онтология важна для LLM",
+  llm_lead: "Модель читает граф по одному вызову инструмента, и каждый ответ должен нести смысл сам. Онтология даёт его: у каждого узла есть тип, у каждой связи — значение и направление, а describe-ontology отдаёт модели весь словарь словами.",
+  l1_t: "Точные значения, а не проза", l1: "Поля с типами делают ответ точным: значение из перечисления, число в пределах, уникальный ключ.",
+  l2_t: "Пробелы вычисляются", l2: "Вопросы компетентности говорят, на что граф должен отвечать; что ещё не отвечено, считает граф, а не мнение модели.",
+  l3_t: "Цитата или вывод", l3: "Связь, выведенная моделью, помечена «выведено». Узлы помнят источники и помечаются устаревшими, когда источник изменился.",
+  l4_t: "Описания и авторы", l4: "У типов и связей — описания в одно предложение, у узлов — кто их добавил и менял.",
+  guards_t: "Защита от ошибок модели",
+  guards_lead: "Модель предлагает, люди принимают, правила графа решают.",
+  r1g_t: "Только предложения", r1g: "Всё, что ассистент вычитал из документа, приходит карточками; в граф пишет только принятая карточка.",
+  r2g_t: "Каждая запись проверена", r2g: "Правка человека, карточка, патч и запись через MCP — одно изменение, проверенное схемой и правилами до записи. Отказ называет причину.",
+  r3g_t: "Никаких связей из воздуха", r3g: "Приём документа в два шага: сначала темы, потом движок предлагает пары-кандидаты, а модель только оценивает их.",
+  r4g_t: "Ассистент сам не пишет", r4g: "Его инструменты на сервере — только чтение. Запись через MCP выключена, пока её не включит администратор.",
+  r5g_t: "Расходы под замком", r5g: "Дневной бюджет токенов отказывает в вызове до того, как он сделан. Ключа модели в браузере нет — он на сервере.",
+  r6g_t: "Проверка до записи", r6g: "Проверка без записи и версионированная JSON Schema для других систем и агентов. У каждого изменения есть автор, а правка отменяется обратным изменением.",
   road_t: "Дорожная карта",
-  r1_w: "Сейчас", r1_t: "Весь цикл целиком",
-  r1: "Редактор графа и приём документов: ИИ предлагает темы и связи карточками, автор принимает. И цикл ученика: диагностика, личный курс только из пробелов, репетитор по теме, итоговая проверка без подсказок. Работает — три демо-графа внутри.",
-  r2_w: "Дальше", r2_t: "Первый настоящий курс",
-  r2: "Один живой предмет, собранный не нами, и зачёт между курсами: каждый следующий короче на то, что уже доказано.",
-  r3_w: "Потом", r3_t: "Команды и организации",
-  r3: "Общие графы знаний, онбординг как политика, поддержание знаний против забывания, поддержка первой линии на том же графе.",
-  foot: "© 2026 Loretile"
+  r1_w: "Сейчас", r1_t: "Работает",
+  r1: "Онтологии с полями и правилами связей, проверка модели, импорт Turtle. Графы с видами, путями и циклами, три уровня карты для больших графов. Ассистент с документами и видами в разговоре. MCP, патчи, лента изменений, проверка и JSON Schema.",
+  r2_w: "Дальше", r2_t: "Миллион тем — без ожидания",
+  r2: "Окно браузера на миллионе тем за секунды, а не за минуту; пересборка проекции потоком, без всех событий в памяти; индекс для поиска по смыслу на миллионах векторов.",
+  r3_w: "Потом", r3_t: "Вход и модули",
+  r3: "Вход в систему, чтобы личные виды стали закрытыми; модули и связи как узлы в типизированных онтологиях.",
+  foot: "© 2026 Loretile · AGPL-3.0"
 },
 de: {
   menu_t: "Menü", menu_theme: "Design", menu_lang: "Sprache",
   th_light: "Hell", th_dark: "Dunkel", th_auto: "Wie das System",
-  cta_app: "Selbst betreiben", cta_how: "So funktioniert es →",
-  nav_cases: "Wofür", nav_what: "Was es ist", nav_how: "So funktioniert es", nav_val: "Grundsätze", nav_road: "Fahrplan",
-  pill: "früher Zugang", beta_note: "Graph bauen, Kurs veröffentlichen, ihn absolvieren — auf dem eigenen Server",
-  tagline: "Lernen ohne Lücken",
-  sub: "Loretile ist eine Lernplattform auf einem Wissensgraphen: jedes Thema ist eine kleine, prüfbare Idee, und das System merkt sich, was Sie schon können. Ein Kurs über irgendetwas wird zu Ihrem — und kürzer.",
+  cta_app: "Selbst betreiben", cta_more: "Was drin ist →", cta_src: "Quellcode",
+  nav_feat: "Funktionen", nav_onto: "Ontologien", nav_graphs: "Graphen", nav_cases: "Wofür",
+  nav_llm: "Ontologie und LLMs", nav_guards: "Leitplanken für Modelle", nav_road: "Fahrplan",
+  pill: "Open Source", beta_note: "ein Container, eine SQLite-Datei, Ihr Server",
+  tagline: "Ein Wissensgraph, dessen Modell Sie bestimmen",
+  sub: "Loretile ist ein Wissensgraph auf Ihrem eigenen Server. Sie legen die Ontologie fest, Menschen und ein KI-Assistent füllen den Graphen, und jede Änderung wird gegen das Modell geprüft, bevor sie gespeichert wird.",
+  alt_hero: "Services, Datenspeicher, Queues, Teams und Releases einer Plattform auf der Karte, verbunden durch Aufrufe, Lesen, Schreiben und Zuständigkeit",
+  feat_t: "Funktionen",
+  feat_lead: "Ein typisierter Graph, der nichts annimmt, was dem Modell widerspricht — von ein paar Dutzend Knoten bis zu einer Million.",
+  f1_t: "Die Ontologie ist selbst ein Graph",
+  f1: "Typen sind Knoten, Relationen Kanten, bearbeitet direkt auf der Karte. Typisierte Felder, Interfaces, Aufzählungen mit Beschriftungen, eindeutige Schlüssel, Regeln für Verbindungen.",
+  f2_t: "Jede Änderung geprüft",
+  f2: "Eine Änderung, ein Ereignis — vor dem Speichern gegen Schema und Regeln des Graphen geprüft. Abgelehntes wird in Worten begründet. Rückgängig machen und der Graph zu jedem früheren Zeitpunkt.",
+  f3_t: "Große Graphen",
+  f3: "Universum → Galaxien → Sternsysteme. Der Browser hält ein Fenster, der Server den ganzen Graphen in SQLite. Gemessen mit einer Million Themen.",
+  f4_t: "Ansichten",
+  f4: "Nur dies, Nachbarn, Pfade, Zyklen, Suche nach Wörtern und Bedeutung. Auf dem Server gespeichert, per Link geteilt, im Gespräch gebaut.",
+  f5_t: "Ein Assistent, der mit dem Graphen arbeitet",
+  f5: "Liest Dokumente und schlägt Karten vor, die Sie annehmen. Antwortet aus dem ganzen Graphen mit denselben Werkzeugen, die auch Agenten haben.",
+  f6_t: "Für andere Systeme",
+  f6: "MCP-Server, JSON-Patches mit Änderungs-Feed, Prüfung ohne Speichern und ein versioniertes JSON Schema für die Prüfung bei Ihnen.",
+  onto_t: "Ontologien",
+  onto_lead: "Die Ontologie ist ein Graph wie die Daten: bearbeitet auf der Karte, im Gespräch mit dem Assistenten oder über die API. Datengraphen übernehmen eine Kopie, und jeder Schreibvorgang wird dagegen geprüft.",
+  o1_t: "Typisierte Felder.", o1: "Werttypen, Interfaces, Aufzählungen mit Beschriftungen in mehreren Sprachen, eindeutige Schlüssel, Pflichtfelder, Grenzen, Muster, Beispiele.",
+  o2_t: "Regeln für Relationen.", o2: "Welche Typen eine Relation verbindet, Felder auf ihren Kanten und wie viele Verbindungen ein Knoten haben darf oder muss.",
+  o3_t: "Eine Modellprüfung, die erklärt.", o3: "Zu jedem Problem das Entwurfsprinzip, gegen das es verstößt, und wie es sich beheben lässt.",
+  o4_t: "Kompetenzfragen.", o4: "Schreiben Sie auf, was der Graph beantworten muss; welche Knoten noch keine Antwort haben, berechnet der Graph — kein Modell rät.",
+  o5_t: "Turtle-Import.", o5: "Ontologien aus Protégé, TopBraid und VocBench werden zum Graphen; Export zurück nach RDF.",
+  alt_typed: "Das Popup eines Service: Sprache, Bereitschaft, Regionen als Kästchen, Replikas und ein Verfügbarkeitsziel mit einem Tooltip zu seinen Regeln",
+  cap_typed: "Das Popup eines Knotens ist ein Formular nach seinem Typ; ⓘ nennt die Regeln eines Felds in Worten.",
+  graphs_t: "Graphen",
+  graphs_lead: "Ein Property-Graph, die Wahrheit im Änderungsprotokoll. Ab 500 Themen hat die Karte drei Ebenen: Universum, Galaxie, Sternsystem.",
+  alt_universe: "Das Universum eines Graphen mit 3 600 Komponenten: 29 Galaxien als Kreise nach Themenzahl, die Brücken dazwischen und „Sie sind hier“",
+  cap_universe: "Universum: Gruppen dicht verbundener Themen (Louvain) und die Brücken dazwischen.",
+  alt_galaxy: "Eine Galaxie: ihre am stärksten verbundenen Themen in einem Ring, die benachbarten Galaxien als Kreise ringsum mit der Zahl der Verbindungen",
+  cap_galaxy: "Galaxie: ihre wichtigsten Themen und die Nachbarn am Rand.",
+  s1_n: "1 000 000", s1: "Themen im gemessenen Graphen",
+  s2_n: "14–64 ms", s2: "eine Änderung, geprüft und gespeichert, bei einer Million Themen",
+  s3_n: "≈ 3 s", s3: "ein Patch mit 10 000 Knoten",
+  s4_n: "< 50 MB", s4: "Speicher im Browser bei 100 000 Themen",
+  stats_note: "Gemessen auf generierten Graphen, eine Maschine mit 16 Kernen und 30 GB Speicher, Dezember 2026.",
+  g1_t: "Ein Ereignis pro Änderung.", g1: "Eine Bearbeitung, eine angenommene Karte, ein Patch, ein MCP-Schreibvorgang — alles wird vor dem Speichern geprüft: Typen, Felder, Enden der Relationen, Grenzen, Eindeutigkeit, Zyklen.",
+  g2_t: "Rückgängig, ohne zu löschen.", g2: "Rückgängig ist eine neue Änderung, die die alte umkehrt. Die Geschichte bleibt.",
+  g3_t: "Der Graph zu jedem Zeitpunkt.", g3: "Jede Änderung hat zwei Zeiten: wann sie gemacht und wann sie übernommen wurde. Drehen Sie die Uhr auf der Karte zurück.",
+  g4_t: "Ansichten im Gespräch.", g4: "„Wie erreicht der Checkout die Benachrichtigungen?“ — und auf der Karte stehen zwei Aufrufketten. Ansicht speichern, Link teilen.",
+  alt_view: "Auf die Frage „Wie erreicht der Checkout die Benachrichtigungen?“ zeigt der Assistent eine Pfad-Ansicht mit zwei Aufrufketten und nennt sie in seiner Antwort",
+  cap_view: "Eine Ansicht auf Zuruf; erneut geöffnet, wird sie auf dem heutigen Graphen neu aufgebaut.",
   cases_t: "Wofür es ist",
-  cases_lead: "Ein Wissensgraph des Teams — und vier Dinge, die er statt vier getrennter Werkzeuge erledigt.",
-  u1_t: "Kurse",
-  u1: "Ein Kurs ist ein Satz Ziele im Graphen, keine Playlist. Die Diagnose zieht Bekanntes ab, es bleiben nur Lücken in der richtigen Reihenfolge, die Prüfung kommt ohne Hinweise. Jeder nächste Kurs ist kürzer.",
-  u2_t: "Onboarding",
-  u2: "Pflichtschulung ist eine Richtlinie, die auf ein Themenset für eine Rolle zeigt. Wer neu ins Team kommt, bekommt keinen „Kurs für alle“, sondern genau das, was fehlt — ab dem ersten Tag.",
-  u3_t: "Kontinuierliches Lernen",
-  u3: "Das Meisterschaftsmodell lebt zwischen den Kursen. Wissen wird beim Teamwechsel nicht auf null gesetzt und geht beim Kurswechsel nicht verloren: Anrechnung wandert mit, Lücken bleiben sichtbar, Auffrischung folgt dem Vergessen.",
-  u4_t: "First-Level-Support",
-  u4: "Der Assistent beantwortet Fragen von Kolleginnen und Kollegen aus geprüften Objekten des Graphen — mit Quellenangabe und dem Wissen, was veraltet ist. Eine Frage ohne Antwort ist ein Signal an die Autoren: ein Thema fehlt.",
-  what_t: "Was Loretile ist",
-  what_lead: "Ein Mosaik aus kleinen Wissenskacheln. Meisterschaft heißt: keine Lücke mehr.",
-  c1_t: "Eine Kachel, eine Idee",
-  c1: "Keine 40-Minuten-Vorlesung, sondern ein prüfbarer Gedanke mit Erklärung, Beispiel und Fragen. In mehreren Formaten: wenn das Diagramm nicht zündet, kommt das Beispiel.",
-  c2_t: "Ein Graph, keine Playlist",
-  c2: "Themen hängen über „muss vorher bekannt sein“ zusammen. Ein Fehler unten führt zur echten Ursache oben: Sie scheitern nicht an Integralen — Sie kennen die Brüche nicht.",
-  c3_t: "Ein Gedächtnis für Ihr Wissen",
-  c3: "Das Meisterschaftsmodell lebt zwischen den Kursen und verblasst mit der Zeit — wie echtes Gedächtnis. Jeder nächste Kurs ist kürzer, weil Bekanntes abgezogen wird.",
-  c4_t: "Kurse schreiben Menschen",
-  c4: "Die KI hilft dem Autor, aus Dokumenten einen Graphen zu bauen, und schlägt Karten vor. Nichts erreicht Lernende ohne menschliche Freigabe, und jedes Objekt zeigt, wer dahintersteht.",
-  how_t: "So funktioniert es",
-  how_lead: "Ziel → Diagnose → persönlicher Kurs → Prüfung. Und wieder, bis keine Lücke bleibt.",
-  h1_t: "Nennen Sie ein Ziel", h1: "„SQL-Abfragen mit Gruppierung sicher schreiben.“ Das System findet die Zielthemen im Graphen und alles, was ihnen vorausgeht.",
-  h2_t: "Kurze Diagnose", h2: "Ein paar Fragen — und klar ist, was schon sitzt. Lücken werden über den Graphen gefunden, nicht geraten.",
-  h3_t: "Ein Kurs nur aus Lücken", h3: "Die verbleibenden Themen in der richtigen Reihenfolge: jedes eine Kachel mit Erklärung und Prüfung. Meist um ein Vielfaches kürzer als jeder fertige Kurs.",
-  h4_t: "Ehrliche Prüfung", h4: "Die Abschlussbewertung — ohne Hinweise, ohne KI. Meisterschaft wird durch das belegt, was Sie selbst geschafft haben.",
-  val_t: "Grundsätze",
-  val_lead: "Die KI erklärt. Entscheiden tut sie nicht.",
-  v1_t: "Die KI benotet nicht",
-  v1: "Was Sie wissen, entscheidet ein Modell über Ihren Antworten — deterministisch, nachprüfbar. Das Sprachmodell erklärt und fragt, urteilt aber nie.",
-  v2_t: "Kein KI-Schrott",
-  v2: "Das Modell darf entwerfen — ein Mensch nimmt an. Jedes Objekt hat eine Herkunft: geschrieben, entworfen, generiert. Lernende sehen, wer dahintersteht.",
-  v3_t: "Ihre Daten gehören Ihnen",
-  v3: "Versuchshistorie und Meisterschaftsmodell sind Ihre: vollständiger Export in offenen Formaten, Löschung auf eine Anfrage.",
-  v4_t: "Keine Pseudowissenschaft",
-  v4: "Keine „Lerntypen“. Die Route folgt dem, was bei Ihnen zu diesem Thema funktioniert hat — und nur dem.",
+  cases_lead: "Mehrere Einsätze — ein und dasselbe Werkzeug.",
+  u1_t: "Eine lebendige Karte der Plattform",
+  u1: "Services, Datenspeicher, Queues, Teams und Releases in einem typisierten Graphen. Die Systeme, die sie kennen, halten ihn per Patch aktuell und lesen den Änderungs-Feed.",
+  u2_t: "Dokumente als Graph, den man fragen kann",
+  u2: "Richtlinien, Runbooks und Spezifikationen zerlegt der Assistent in verknüpfte Knoten, jeder mit seiner Quellstelle. Eine Antwort kann die Quelle nennen und sagen, dass sie sich geändert hat.",
+  u3_t: "Eine Ontologie für ein neues Fachgebiet",
+  u3: "Im Gespräch gebaut, aus Turtle importiert oder von Hand geschrieben — und von der Modellprüfung an die Entwurfsprinzipien gehalten.",
+  u4_t: "Eine kuratierte Quelle für KI-Agenten",
+  u4: "Agenten lesen den Graphen per MCP: das Vokabular in Worten, typisierte Felder, gespeicherte Ansichten, Kompetenzfragen mit ihren Lücken.",
+  u5_t: "Ein Tor für eingehende Daten",
+  u5: "Andere Systeme prüfen ihr JSON gegen das Modell, bevor es ankommt — lokal mit dem versionierten Schema oder auf dem Server mit /api/validate.",
+  u6_t: "Kurse auf dem Graphen",
+  u6: "Lernen ist ein Profil unter mehreren: Kurse als Ziele im Graphen, ein Wissensmodell pro Lernendem, ein KI-Tutor und ausführbare Übungen (SQL und Python, abgeschottet).",
+  llm_t: "Warum Ontologie für LLMs zählt",
+  llm_lead: "Ein Modell liest einen Graphen Werkzeugaufruf für Werkzeugaufruf, also muss jede Antwort ihre Bedeutung selbst mitbringen. Die Ontologie liefert sie: Jeder Knoten hat einen Typ, jede Relation eine Bedeutung und Richtung, und describe-ontology gibt dem Modell das ganze Vokabular in Worten.",
+  l1_t: "Genaue Werte statt Prosa", l1: "Typisierte Felder machen eine Antwort genau: ein Wert aus der Aufzählung, eine Zahl in ihren Grenzen, ein eindeutiger Schlüssel.",
+  l2_t: "Lücken werden berechnet", l2: "Kompetenzfragen sagen, was der Graph beantworten muss; was noch offen ist, berechnet der Graph, nicht die Meinung eines Modells.",
+  l3_t: "Zitat oder Schluss", l3: "Eine vom Modell erschlossene Verbindung ist als „erschlossen“ markiert. Knoten kennen ihre Quellen und werden als veraltet markiert, wenn sich die Quelle ändert.",
+  l4_t: "Beschreibungen und Autoren", l4: "Typen und Relationen tragen eine Beschreibung in einem Satz, Knoten tragen, wer sie angelegt und geändert hat.",
+  guards_t: "Leitplanken für Modelle",
+  guards_lead: "Das Modell schlägt vor, Menschen nehmen an, die Regeln des Graphen entscheiden.",
+  r1g_t: "Nur Vorschläge", r1g: "Was der Assistent aus einem Dokument liest, kommt als Karten; in den Graphen schreibt nur eine angenommene Karte.",
+  r2g_t: "Jeder Schreibvorgang geprüft", r2g: "Eine Bearbeitung, eine Karte, ein Patch und ein MCP-Schreibvorgang sind je eine Änderung, vor dem Speichern gegen Schema und Regeln geprüft. Eine Ablehnung nennt den Grund.",
+  r3g_t: "Keine Kanten aus dem Nichts", r3g: "Die Aufnahme läuft in zwei Schritten: erst Themen, dann schlägt die Engine Kandidatenpaare vor, und das Modell bewertet nur diese.",
+  r4g_t: "Der Assistent schreibt nicht selbst", r4g: "Seine Werkzeuge auf dem Server lesen nur. Schreiben per MCP ist aus, bis der Betreiber es einschaltet.",
+  r5g_t: "Kosten mit Obergrenze", r5g: "Ein Tagesbudget an Tokens lehnt einen Aufruf ab, bevor er gemacht wird. Kein Modellschlüssel im Browser — er liegt auf dem Server.",
+  r6g_t: "Prüfen, bevor es ankommt", r6g: "Prüfung ohne Speichern und ein versioniertes JSON Schema für andere Systeme und Agenten. Jede Änderung hat einen Autor; eine Bearbeitung wird durch eine Gegenänderung zurückgenommen.",
   road_t: "Fahrplan",
-  r1_w: "Jetzt", r1_t: "Der ganze Zyklus",
-  r1: "Graph-Editor und Dokumenten-Aufnahme: die KI schlägt Themen und Kanten als Karten vor, der Autor nimmt an. Und der Lernzyklus: Diagnose, ein persönlicher Kurs nur aus Lücken, ein Tutor zum Thema, eine Abschlussprüfung ohne Hinweise. Läuft — mit drei Demo-Graphen.",
-  r2_w: "Als Nächstes", r2_t: "Der erste echte Kurs",
-  r2: "Ein lebendiges Fach, nicht von uns gebaut, und Anrechnung zwischen Kursen: jeder weitere Kurs kürzer um das, was schon bewiesen ist.",
-  r3_w: "Später", r3_t: "Teams und Organisationen",
-  r3: "Geteilte Wissensgraphen, Onboarding als Richtlinie, Erhalt gegen das Vergessen, First-Level-Support auf demselben Graphen.",
-  foot: "© 2026 Loretile"
+  r1_w: "Jetzt", r1_t: "Läuft",
+  r1: "Ontologien mit Feldern und Regeln für Relationen, Modellprüfung, Turtle-Import. Graphen mit Ansichten, Pfaden und Zyklen, drei Kartenebenen für große Graphen. Der Assistent mit Dokumenten und Ansichten im Gespräch. MCP, Patches, Änderungs-Feed, Prüfung und JSON Schema.",
+  r2_w: "Als Nächstes", r2_t: "Eine Million Themen ohne Warten",
+  r2: "Das Browserfenster bei einer Million Themen in Sekunden statt in einer Minute; die Projektion im Strom neu aufbauen, ohne alle Ereignisse im Speicher; ein Index für die Bedeutungssuche über Millionen Vektoren.",
+  r3_w: "Später", r3_t: "Anmeldung und Module",
+  r3: "Anmeldung, damit persönliche Ansichten privat werden; Module und Relationen als Knoten in typisierten Ontologien.",
+  foot: "© 2026 Loretile · AGPL-3.0"
 },
 en: {
   menu_t: "Menu", menu_theme: "Theme", menu_lang: "Language",
   th_light: "Light", th_dark: "Dark", th_auto: "System",
-  cta_app: "Run it yourself", cta_how: "How it works →",
-  nav_cases: "What for", nav_what: "What it is", nav_how: "How it works", nav_val: "Principles", nav_road: "Roadmap",
-  pill: "early access", beta_note: "build the graph, publish a course, take it — on your own server",
-  tagline: "Learning with no gaps",
-  sub: "Loretile is a learning platform built on a knowledge graph: every topic is one small testable idea, and the system remembers what you already know. A course about anything becomes yours — and shorter.",
-  cases_t: "What it is for",
-  cases_lead: "One knowledge graph per team — and four things it does instead of four separate tools.",
-  u1_t: "Courses",
-  u1: "A course is a set of targets in the graph, not a playlist. The diagnostic subtracts what you know, only the gaps remain in the right order, the final comes without hints. Every next course is shorter.",
-  u2_t: "Onboarding",
-  u2: "Mandatory training is a policy pointing at a topic set for a role. Someone joining the team gets not a course for everyone but exactly what they are missing — from day one.",
-  u3_t: "Continuous learning",
-  u3: "The mastery model lives between courses. Knowledge is not reset when you change teams and not lost when you change courses: credit carries over, gaps stay visible, maintenance follows forgetting.",
-  u4_t: "First-level support",
-  u4: "The assistant answers colleagues' questions from vetted objects in the graph — citing the source and knowing what is stale. A question with no answer is a signal to the authors: a topic is missing.",
-  what_t: "What Loretile is",
-  what_lead: "A mosaic of small tiles of knowledge. Mastery is when no gap is left.",
-  c1_t: "One tile, one idea",
-  c1: "Not a forty-minute lecture but one testable thought with an explanation, an example and questions. In several formats: if the diagram didn't land, try the worked example.",
-  c2_t: "A graph, not a playlist",
-  c2: "Topics are linked by “must know first”. A failure downstream leads to the real cause upstream: you don't fail integrals — you don't know fractions.",
-  c3_t: "A memory of what you know",
-  c3: "The mastery model lives between courses and fades over time — like real memory. Every next course is shorter, because what you know is subtracted.",
-  c4_t: "Courses are written by people",
-  c4: "The AI helps an author build the graph from documents and proposes cards. Nothing reaches a learner without a human accepting it, and every object shows who stands behind it.",
-  how_t: "How it works",
-  how_lead: "Goal → diagnosis → personal course → assessment. Then again, until no gap is left.",
-  h1_t: "Name a goal", h1: "“Write SQL queries with grouping confidently.” The system finds the target topics in the graph and everything that comes before them.",
-  h2_t: "A short diagnosis", h2: "A few questions — and it is clear what you already know. Gaps are found through the graph, not guessed.",
-  h3_t: "A course made only of gaps", h3: "The remaining topics in the right order, each a tile with an explanation and a check. Usually several times shorter than any published course.",
-  h4_t: "An honest assessment", h4: "The final check — no hints, no AI. Mastery is proven by what you did on your own.",
-  val_t: "Principles",
-  val_lead: "The AI explains. It does not decide.",
-  v1_t: "The AI never grades",
-  v1: "What you know is decided by a model fit to your answers — deterministic, auditable. The language model explains and asks, but never judges.",
-  v2_t: "No AI slop",
-  v2: "The model may draft; a human accepts. Every object carries its origin: authored, drafted, generated. Learners see who stands behind it.",
-  v3_t: "Your data is yours",
-  v3: "Your attempt history and mastery model belong to you: full export in open formats, deletion on a single request.",
-  v4_t: "No pseudoscience",
-  v4: "No “learning styles”. The route follows what actually worked for you on this topic — and nothing else.",
+  cta_app: "Run it yourself", cta_more: "See what's inside →", cta_src: "Source code",
+  nav_feat: "Key features", nav_onto: "Ontologies", nav_graphs: "Graphs", nav_cases: "Use cases",
+  nav_llm: "Ontology and LLMs", nav_guards: "Guard rails for LLMs", nav_road: "Roadmap",
+  pill: "open source", beta_note: "one container, one SQLite file, your server",
+  tagline: "A knowledge graph whose model you define",
+  sub: "Loretile is a self-hosted knowledge-graph tool. You define the ontology, people and an AI assistant fill the graph, and every change is checked against the model before it is stored.",
+  alt_hero: "A platform's services, data stores, queues, teams and releases on the map, linked by calls, reads, writes and ownership",
+  feat_t: "Key features",
+  feat_lead: "A typed graph that refuses what breaks its model — from a few dozen nodes to a million.",
+  f1_t: "Your ontology, as a graph",
+  f1: "Types are nodes, relations are edges, edited on the map. Typed fields, interfaces, enums with labels, unique keys, link rules.",
+  f2_t: "Every change judged",
+  f2: "One event per change, checked by schema and the graph's rules before it is stored. Refusals come in words. Undo, and the graph as it stood at any time.",
+  f3_t: "Big graphs you can navigate",
+  f3: "Universe → galaxies → star systems. The browser holds a window, the server holds the whole graph in SQLite. Measured with a million topics.",
+  f4_t: "Views",
+  f4: "Only this, neighbours, paths, cycles, find by words and meaning. Saved on the server, shared by link, built by talking.",
+  f5_t: "An assistant that works on the graph",
+  f5: "Reads documents into cards you accept. Answers from the whole graph with the same tools agents get.",
+  f6_t: "Built for other systems",
+  f6: "An MCP server, JSON patches with a change feed, dry-run validation, and a versioned JSON Schema to validate locally.",
+  onto_t: "Ontologies",
+  onto_lead: "An ontology is a graph like the data: edit it on the map, by talking to the assistant, or through the API. Data graphs take a copy of it, and every write is checked against that copy.",
+  o1_t: "Typed fields.", o1: "Value types, interfaces, enums with labels in several languages, unique identity keys, required fields, limits, patterns, examples.",
+  o2_t: "Relation rules.", o2: "Which types a relation joins, fields on its edges, and how many links a node may or must have.",
+  o3_t: "A model check that explains.", o3: "Each problem comes with the design principle it breaks and how to fix it.",
+  o4_t: "Competency questions.", o4: "Write down what the graph must answer; the nodes that don't yet are computed from the graph, never guessed by a model.",
+  o5_t: "Turtle import.", o5: "Ontologies from Protégé, TopBraid and VocBench become a graph; export back to RDF.",
+  alt_typed: "A service's popup: language, on-call rota, regions as checkboxes, replicas and an availability target, with a tooltip stating its rules",
+  cap_typed: "A node's popup is a form built from its type; the ⓘ says a field's rules in words.",
+  graphs_t: "Graphs",
+  graphs_lead: "A property graph whose truth is its log of changes. Past 500 topics the map has three levels: universe, galaxy, star system.",
+  alt_universe: "The universe of a graph of 3 600 components: 29 galaxies as discs sized by their topics, the bridges between them, and «you are here»",
+  cap_universe: "Universe: groups of densely linked topics (Louvain) and the bridges between them.",
+  alt_galaxy: "One galaxy: its most connected topics inside a rim, the neighbouring galaxies as discs around it with the number of links to each",
+  cap_galaxy: "Galaxy: its main topics, its neighbours at the rim.",
+  s1_n: "1 000 000", s1: "topics in the measured graph",
+  s2_n: "14–64 ms", s2: "an edit, checked and stored, at a million topics",
+  s3_n: "≈ 3 s", s3: "a patch of 10 000 nodes",
+  s4_n: "< 50 MB", s4: "browser memory with a graph of 100 000 topics",
+  stats_note: "Measured on generated graphs on one machine with 16 cores and 30 GB of RAM, December 2026.",
+  g1_t: "One event per change.", g1: "An edit, an accepted card, a patch, an MCP write — each is checked before it is stored: types, fields, relation ends, limits, unique keys, cycles.",
+  g2_t: "Undo without erasing.", g2: "An undo is a new change that reverses the old one. The history stays.",
+  g3_t: "The graph at any moment.", g3: "Every change has two clocks: when it was made and when it was taken in. Turn the clock on the map back.",
+  g4_t: "Views by talking.", g4: "«How does the checkout reach notifications?» — and the map shows two chains of calls. Save the view, share the link.",
+  alt_view: "Asked «How does the checkout reach notifications?», the assistant puts a path view with two chains of calls on the map and names them in its answer",
+  cap_view: "A view made on request; opened again, it is rebuilt on the graph as it is today.",
+  cases_t: "Use cases",
+  cases_lead: "Several jobs, one tool.",
+  u1_t: "A living map of a platform",
+  u1: "Services, stores, queues, teams and releases in a typed graph. The systems that know them keep it current through patches and read the change feed.",
+  u2_t: "Documents into a graph you can ask",
+  u2: "Policies, runbooks and specs read by the assistant into linked nodes, each grounded in its passage. An answer can cite its source and say when the source changed.",
+  u3_t: "An ontology for a new domain",
+  u3: "Built by talking, imported from Turtle or written by hand — and held to its design principles by the model check.",
+  u4_t: "A curated source for AI agents",
+  u4: "Agents read the graph over MCP: the vocabulary in words, typed fields, saved views, competency questions with their gaps.",
+  u5_t: "A gate for incoming data",
+  u5: "Other systems check their JSON against the model before it lands — locally with the versioned schema, or on the server with /api/validate.",
+  u6_t: "Courses on the graph",
+  u6: "Learning is one profile among others: courses as targets in the graph, a per-learner mastery model, an AI tutor, and executed exercises (SQL and Python, sandboxed).",
+  llm_t: "Why ontology matters for LLMs",
+  llm_lead: "A model reads a graph one tool call at a time, so every answer has to carry its own meaning. An ontology gives it that: each node has a type, each relation a meaning and a direction, and describe-ontology hands the model the whole vocabulary in words.",
+  l1_t: "Precise values, not prose", l1: "Typed fields make an answer exact: an enum value, a number within its limits, a unique key.",
+  l2_t: "Gaps are computed", l2: "Competency questions say what the graph must answer; what is still open is computed from the graph, not a model's opinion.",
+  l3_t: "Quoted or concluded", l3: "A link the model inferred is marked «inferred». Nodes keep their sources and are marked stale when a source changes.",
+  l4_t: "Descriptions and authors", l4: "Types and relations carry a one-sentence description; nodes carry who added and changed them.",
+  guards_t: "Guard rails for LLMs",
+  guards_lead: "The model proposes, people accept, the graph's rules decide.",
+  r1g_t: "Proposals only", r1g: "What the assistant reads out of a document arrives as cards; only an accepted card writes to the graph.",
+  r2g_t: "Every write judged", r2g: "A person's edit, a card, a patch and an MCP write are each one change, checked by schema and rules before it is stored. A refusal names the reason.",
+  r3g_t: "No edges out of thin air", r3g: "Intake is two steps: topics first, then the engine proposes candidate pairs and the model only judges them.",
+  r4g_t: "The assistant never writes on its own", r4g: "Its tools on the server only read. MCP writes stay off until the operator turns them on.",
+  r5g_t: "Spending fails closed", r5g: "A daily token budget refuses a call before it is made. No model key in the browser — the server holds it.",
+  r6g_t: "Check before it lands", r6g: "Dry-run validation and a versioned JSON Schema for other systems and agents. Every change has an author; an edit is undone by a change that reverses it.",
   road_t: "Roadmap",
-  r1_w: "Now", r1_t: "The whole loop",
-  r1: "Graph editor and document intake: the AI proposes topics and edges as cards, the author accepts. And the learner loop: a diagnostic, a personal course made only of your gaps, a tutor on the topic, a final check without hints. Working, with three demo graphs inside.",
-  r2_w: "Next", r2_t: "The first real course",
-  r2: "One living subject, not built by us, and credit across courses: every next course shorter by what you have already proven.",
-  r3_w: "Later", r3_t: "Teams and organisations",
-  r3: "Shared knowledge graphs, onboarding as a policy, maintenance against forgetting, first-level support on the same graph.",
-  foot: "© 2026 Loretile"
+  r1_w: "Now", r1_t: "Working",
+  r1: "Ontologies with typed fields and relation rules, the model check, Turtle import. Graphs with views, paths and cycles, three map levels for big graphs. The assistant with documents and views by talking. MCP, patches, the change feed, validation and the JSON Schema.",
+  r2_w: "Next", r2_t: "A million topics without the wait",
+  r2: "The browser's window on a million topics in seconds rather than a minute; the projection rebuilt as a stream, without every event in memory; an index for meaning search over millions of vectors.",
+  r3_w: "Later", r3_t: "Sign-in and modules",
+  r3: "Sign-in, so personal views become private; modules and relations as nodes in typed ontologies.",
+  foot: "© 2026 Loretile · AGPL-3.0"
 }};
 
 const LS_LOC = "loretile-locale", LS_THEME = "loretile-theme";
@@ -452,6 +654,7 @@ let loc = pick();
 const apply = () => {
   document.documentElement.lang = loc;
   document.querySelectorAll("[data-i]").forEach(el => { el.textContent = T[loc][el.dataset.i] || ""; });
+  document.querySelectorAll("[data-alt]").forEach(el => { el.alt = T[loc][el.dataset.alt] || ""; });
   document.querySelectorAll("[data-loc]").forEach(b => b.classList.toggle("on", b.dataset.loc === loc));
   const th = localStorage.getItem(LS_THEME) || "auto";
   document.querySelectorAll("[data-theme]").forEach(b => b.classList.toggle("on", b.dataset.theme === th));

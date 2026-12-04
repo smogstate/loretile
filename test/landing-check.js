@@ -11,11 +11,13 @@ const puppeteer = require('puppeteer-core');
 const ROOT = path.join(__dirname, '..', 'landing');
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
+  // the screenshots are the README's (docs/img), uploaded to img/ by make deploy-landing
   const file = url === '/icon.svg' ? path.join(__dirname, '..', 'public', 'icon.svg')
+             : url.startsWith('/img/') ? path.join(__dirname, '..', 'docs', 'img', path.basename(url))
              : path.join(ROOT, url === '/' ? '/index.html' : url);
   fs.readFile(file, (err, data) => {
     if (err) { res.writeHead(404); return res.end('not found'); }
-    res.writeHead(200, { 'Content-Type': file.endsWith('.svg') ? 'image/svg+xml' : 'text/html' });
+    res.writeHead(200, { 'Content-Type': file.endsWith('.svg') ? 'image/svg+xml' : file.endsWith('.png') ? 'image/png' : 'text/html' });
     res.end(data);
   });
 });

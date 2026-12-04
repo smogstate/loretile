@@ -254,11 +254,20 @@
                     (swap! memo assoc id v) v)))]
       (into {} (map (fn [id] [id (d id #{})]) ids)))))
 
+(declare hood-marks)
+
+(defn- rim
+  "Node `id`'s radius as drawn: a star system's and a scene's nodes are sized by
+   their links (`hood-marks` :scale) — an edge stops at THAT rim, or its arrow
+   hides under the circle (2026-12-04: «I don't see edge directions in a view»)."
+  [id]
+  (* R (get-in @hood-marks [:scale id] 1)))
+
 (defn- edge-geom
   "The shape of an edge between spots `p` (its `to`) and `q` (its `from`):
    {:d} for a loop (a type related to itself), else {:x1 :y1 :x2 :y2}
-   shortened to the node rims."
-  [p q loop?]
+   shortened to the node rims (`rp` / `rq` their radii, R by default)."
+  [p q loop? & [rp rq]]
   (if loop?
     (let [{:keys [x y]} p]
       {:d (str "M" (- x 7) "," (- y R) " C" (- x 28) "," (- y R 38) " "
@@ -266,12 +275,24 @@
     (let [dx (- (:x q) (:x p)) dy (- (:y q) (:y p))
           d (max 1 (js/Math.sqrt (+ (* dx dx) (* dy dy))))
           ux (/ dx d) uy (/ dy d)
-          r1 (+ R 2) r2 (+ R 6)]
+          r1 (+ (or rp R) 2) r2 (+ (or rq R) 6)]
       {:x1 (+ (:x p) (* ux r1)) :y1 (+ (:y p) (* uy r1))
        :x2 (- (:x q) (* ux r2)) :y2 (- (:y q) (* uy r2))})))
 
-(defn- text-spot [p q loop?]
-  (if loop? [(:x p) (- (:y p) R 34)] [(/ (+ (:x p) (:x q)) 2) (/ (+ (:y p) (:y q)) 2)]))
+(defn- text-spot
+  "Where a relation's name stands (its baseline's middle): `at` #js [t dx dy] —
+   `t` of the way from `p` (its `to`) to `q`, moved by dx dy; none: the
+   middle, just above the line. Above a loop."
+  [p q loop? & [^js at]]
+  (if loop?
+    [(:x p) (- (:y p) R 38)]
+    (let [t (if at (aget at 0) 0.5)]
+      [(+ (:x p) (* t (- (:x q) (:x p))) (if at (aget at 1) 0))
+       (+ (:y p) (* t (- (:y q) (:y p))) (if at (aget at 2) -4))])))
+
+;; where each relation's name was put (`place-edge-labels`): label key -> #js [t dx dy],
+;; read by the render and by `draw-live!` alike, so a tick and a render agree
+(defonce ^:private label-at (js/Map.))
 
 (defn- draw-live!
   "One tick: move the drawn nodes and edges to the sim's spots in the svg
@@ -288,10 +309,11 @@
                   (when (and p q)
                     (case kind
                       "sel" (do (.setAttribute el "x" (:x p)) (.setAttribute el "y" (+ (:y p) (js/Number (.getAttribute el "data-dy")))))
-                      "text" (let [[x y] (text-spot p q (= from to))]
-                               (.setAttribute el "x" x) (.setAttribute el "y" (- y 4)))
+                      "text" (let [^js at (.get label-at (aget v 4))
+                                   [x y] (text-spot p q (= from to) at)]
+                               (.setAttribute el "x" x) (.setAttribute el "y" y))
                       "loop" (.setAttribute el "d" (:d (edge-geom p q true)))
-                      (let [{:keys [x1 y1 x2 y2]} (edge-geom p q false)]
+                      (let [{:keys [x1 y1 x2 y2]} (edge-geom p q false (rim to) (rim from))]
                         (.setAttribute el "x1" x1) (.setAttribute el "y1" y1)
                         (.setAttribute el "x2" x2) (.setAttribute el "y2" y2)))))))))
 
@@ -518,6 +540,8 @@
    ponytail: one svg element per node and edge — past ~1000 nodes a canvas
    or level-of-detail culling is the next step."
   [kg w h]
+  ;; a small graph's nodes are all R: a big graph's sizes (`rim`) must not outlive it
+  (when-not (starry? kg) (reset! hood-marks nil))
   (let [ids (concat (or (:ids (hood kg)) (keys (:concepts kg)))
                     (when-not (scene-kg? kg) (map key (filter #(= :concept (:of (val %))) (:proposals kg)))))
         in? (set ids)
@@ -692,10 +716,12 @@
           [icons/icon :close]])
        (when @open? [icon-picker (:icon style) #(do (put! {:icon %}) (reset! open? false))])])))
 
+(declare edge-open hover-labels! label-key)   ; the edge whose properties are open (below, with the popup); relation names (below)
+
 (defn edge-line
   "Arrow points prerequisite → dependent (learning direction).
    from = dependent, to = prerequisite; shortened to the node rims."
-  [{:keys [from to type ghost?]} dim? & [reads?]]
+  [{:keys [from to type ghost?] :as e} dim? & [reads?]]
   (let [p (pos to) q (pos from)]
     (cond
       (not (and p q)) nil
@@ -704,30 +730,160 @@
       (= from to)
       [:path {:d (:d (edge-geom p q true))
               :ref (el-ref edge-els [from type to ghost?] [from to "loop"])
+              :on-pointer-enter #(hover-labels! (fn [v] (= (label-key e) (aget v 4))) true)
+              :on-pointer-leave #(hover-labels! (fn [v] (= (label-key e) (aget v 4))) false)
               :fill "none"
               :class (str "edge edge-loop edge-" (name type) (when dim? " dim"))}]
       :else
-      (let [{:keys [x1 y1 x2 y2]} (edge-geom p q false)]
+      (let [{:keys [x1 y1 x2 y2]} (edge-geom p q false (rim to) (rim from))]
         [:line {:x1 x1 :y1 y1 :x2 x2 :y2 y2
                 :ref (el-ref edge-els [from type to ghost?] [from to "line"])
+                ;; its name, if crowded off the map, shows while the pointer is on it
+                :on-pointer-enter #(hover-labels! (fn [v] (= (label-key e) (aget v 4))) true)
+                :on-pointer-leave #(hover-labels! (fn [v] (= (label-key e) (aget v 4))) false)
                 :class (str "edge edge-" (name type) (when dim? " dim") (when ghost? " edge-ghost"))
                 :marker-end (when (= :requires type) "url(#arrow)")
                 ;; outside learning an arrow shows the reading direction:
                 ;; role —performs→ process points at the process (the `to` end)
                 :marker-start (when reads? "url(#arrow)")}]))))
 
-(declare edge-open)   ; the edge whose properties are open (below, with the popup)
+
+;; --- relation names: placed where they cover no node -------------------------
+;; (Denis 2026-12-04: «broken edge labels … e.g. writes to» — drawn under the
+;; nodes at the edge's middle, a node standing there ate them: «ishes to»)
+
+(defn- label-key [{:keys [from type to]}] (str from "|" (name type) "|" to))
+
+(declare text-w)   ; with the galaxy pictures below: a label's width at a font size
+;; a label's width, measured once per text and size
+(defonce ^:private label-ws (js/Map.))
+(defn- label-w [s fs]
+  (let [k (str fs " " s)]
+    (or (.get label-ws k) (let [w (text-w s fs)] (.set label-ws k w) w))))
+
+;; a spatial grid: what a box may hit is looked up in the cells it covers, not
+;; among every node — a pass is ~O(labels × tries), not O(labels × nodes)
+(def ^:private cell 64)
+(defn- hits? [^js b ^js it]
+  (let [x1 (aget b 0) y1 (aget b 1) x2 (aget b 2) y2 (aget b 3)]
+    (if (= 3 (.-length it))
+      (let [cx (aget it 0) cy (aget it 1) r (aget it 2)
+            dx (- cx (max x1 (min cx x2))) dy (- cy (max y1 (min cy y2)))]
+        (< (+ (* dx dx) (* dy dy)) (* r r)))
+      (and (< x1 (aget it 2)) (< (aget it 0) x2) (< y1 (aget it 3)) (< (aget it 1) y2)))))
+(defn- grid-cells
+  "Each cell box `b` covers, to `f` with the cell's key; stops at the first truthy answer."
+  [^js b f]
+  (let [i0 (js/Math.floor (/ (aget b 0) cell)) i1 (js/Math.floor (/ (aget b 2) cell))
+        j0 (js/Math.floor (/ (aget b 1) cell)) j1 (js/Math.floor (/ (aget b 3) cell))]
+    (loop [i i0 j j0]
+      (cond (> i i1) false
+            (> j j1) (recur (inc i) j0)
+            :else (or (f (+ (* i 1048576) j)) (recur i (inc j)))))))
+(defn- grid-add!
+  "File `it` — #js [cx cy r] a circle, #js [x1 y1 x2 y2] a box — under the cells box `b` covers."
+  [^js g ^js it ^js b]
+  (grid-cells b (fn [k] (if-let [^js a (.get g k)] (.push a it) (.set g k #js [it])) false)))
+(defn- clear? [^js g ^js b]
+  (not (grid-cells b (fn [k] (when-let [^js a (.get g k)] (.some a #(hits? b %)))))))
+
+;; along the edge from its middle outwards: on it, then beside it — below a
+;; flat line, left or right of a steep one: [t side dy], side × (half width + 4)
+(def ^:private flat-tries
+  (vec (for [t [0.5 0.42 0.58 0.34 0.66 0.26 0.74 0.18 0.82] o [[0 -4] [0 13]]] (into [t] o))))
+(def ^:private steep-tries
+  (vec (for [t [0.5 0.42 0.58 0.34 0.66 0.26 0.74 0.18 0.82] o [[0 -4] [1 4] [-1 4]]] (into [t] o))))
+
+(defn- place-edge-labels
+  "Where each relation's name goes: the first spot along its edge (`flat-tries` /
+   `steep-tries`;
+   where it stood last time first, so names do not hop while the map moves)
+   whose box clears every node's circle and title (the selected one's orbit
+   chips, a star system's arc names) and every name placed before it (the selected topic's own
+   names first, then short edges — they have the fewest spots). None clear:
+   the middle, CROWDED — shown only on hover or selection of an end or the
+   edge (names are in graph units: zooming in never pulls two apart).
+   `labelled` [[edge name] …]; `hm` a star system's marks (sizes, the star).
+   Returns label key -> [#js [t dx dy] crowded?] and keeps it in `label-at` for ticks."
+  [kg ids labelled hm sel]
+  (let [nodes (js/Map.) placed (js/Map.)
+        prev (js/Map. label-at)
+        ;; every spot read once: `pos` subscribes the render each time
+        at (into {} (keep (fn [id] (when-let [p (pos id)] [id p]))) ids)]
+    (doseq [[id {:keys [x y]}] at]
+      (let [r (* R (get-in hm [:scale id] 1))
+            t (str (get-in kg [:concepts id :title]))
+            t (if (or (= id sel) (<= (count t) 20)) t (str (subs t 0 19) "…"))
+            fs (if (= id (:key hm)) 15 12.5)
+            hw (+ 3 (* 0.54 (label-w t fs)))   ; bold: a little wider
+            by (+ y r 16)
+            rr (+ r 3)
+            b #js [(- x hw) (- by (* 0.8 fs) 2) (+ x hw) (+ by (* 0.25 fs) 2)]]
+        (grid-add! nodes #js [x y rr] #js [(- x rr) (- y rr) (+ x rr) (+ y rr)])
+        (grid-add! nodes b b)
+        ;; the selected topic's orbit chips (`orbit-chip`: at r + 24, 44 px targets)
+        (when (= id sel)
+          (doseq [ang [-35 35 145] :let [a (* (/ js/Math.PI 180) ang) cx (+ x (* (+ r 24) (js/Math.cos a))) cy (+ y (* (+ r 24) (js/Math.sin a)))]]
+            (grid-add! nodes #js [cx cy 22] #js [(- cx 22) (- cy 22) (+ cx 22) (+ cy 22)])))))
+    ;; a star system's arc names and their «+M» (`hood-marks`, drawn at its own font size)
+    (doseq [{:keys [lx ly label n more mx my]} (:arcs hm)
+            :let [f (:font hm)
+                  w (+ (* 0.5 (label-w (str label " · " n) f)) 4)
+                  b #js [(- lx w) (- ly (* 0.7 f)) (+ lx w) (+ ly (* 0.7 f))]]]
+      (grid-add! nodes b b)
+      (when (pos? more)
+        (let [b #js [(- mx (* 1.5 f)) (- my (* 0.7 f)) (+ mx (* 1.5 f)) (+ my (* 2 f))]] (grid-add! nodes b b))))
+    (.clear label-at)
+    (reduce
+     (fn [m [{:keys [from to] :as e} label p q]]
+       (let [k (label-key e)
+             hw (+ 2 (/ (label-w label 11) 2))
+             px (:x p) py (:y p) qx (:x q) qy (:y q)
+             loop? (= from to)
+             ;; the box of the name at #js [t dx dy] (the arithmetic of `text-spot`), when clear
+             fits (fn [^js sp]
+                    (let [x (if loop? px (+ px (* (aget sp 0) (- qx px)) (aget sp 1)))
+                          y (if loop? (- py R 38) (+ py (* (aget sp 0) (- qy py)) (aget sp 2)))
+                          b #js [(- x hw) (- y 10.5) (+ x hw) (+ y 4.5)]]
+                      (when (and (clear? nodes b) (clear? placed b)) [sp b])))
+             side (+ hw 4)
+             ok (or (some-> (.get prev k) fits)
+                    (if loop?
+                      (fits #js [0.5 0 -4])   ; above its loop: one spot
+                      (some (fn [[t o dy]] (fits #js [t (* o side) dy]))
+                            (if (> (js/Math.abs (- qy py)) (js/Math.abs (- qx px))) steep-tries flat-tries))))
+             [^js sp b] (or ok [#js [0.5 0 -4]])]
+         (when b (grid-add! placed b b))
+         (.set label-at k sp)
+         (assoc m k [sp (not ok)])))
+     {}
+     ;; the selected topic's names first, then short edges: they have the fewest spots
+     (sort-by (fn [[{:keys [from to]} _ _ _ len]] (if (or (= sel from) (= sel to)) (- len 1e6) len))
+              (keep (fn [[{:keys [from to]} label :as el]]
+                      (let [p (at to) q (at from)]
+                        (when (and p q (seq label))
+                          (conj el p q (js/Math.hypot (- (:x q) (:x p)) (- (:y q) (:y p)))))))
+                    labelled)))))
+
+(defn- hover-labels!
+  "Show — or hide again — the crowded names of the relations `f` picks
+   (`f` gets an `edge-els` entry #js [el from to kind key])."
+  [f on?]
+  (.forEach edge-els (fn [^js v _]
+                       (when (and (= "text" (aget v 3)) (f v))
+                         (if on? (.setAttribute (aget v 0) "data-hover" "") (.removeAttribute (aget v 0) "data-hover"))))))
 
 (defn- edge-text
-  "A relation's name at the middle of its edge (above the loop of a type →
-   same type)."
-  [{:keys [from to type]} label]
+  "A relation's name where `place-edge-labels` put it ([#js [t dx dy] crowded?]); above
+   the loop of a type → same type. `lit?`: an end or the edge is selected."
+  [{:keys [from to type] :as e} label [at crowded?] lit?]
   (let [p (pos to) q (pos from)]
     (when (and p q (seq label))
-      (let [[x y] (text-spot p q (= from to))]
+      (let [[x y] (text-spot p q (= from to) at)]
         ;; tapping it opens the edge's properties in its source node's popup
-        [:text.edge-text {:x x :y (- y 4) :text-anchor "middle"
-                          :ref (el-ref edge-els [:text from type to] [from to "text"])
+        [:text.edge-text {:x x :y y :text-anchor "middle"
+                          :class (str (when crowded? "crowded") (when lit? " lit"))
+                          :ref (el-ref edge-els [:text from type to] [from to "text" (label-key e)])
                           :on-pointer-down #(.stopPropagation %)
                           :on-click #(do (reset! edge-open [from type to]) (goto! (str "#/c/" (js/encodeURIComponent from))))}
          label]))))
@@ -2283,6 +2439,9 @@
            :transform (str "translate(" (:x p) "," (:y p) ")")
            :ref (el-ref node-els id)
            :tab-index 0
+           ;; the names of its relations crowded off the map show while hovered
+           :on-pointer-enter #(hover-labels! (fn [v] (or (= id (aget v 1)) (= id (aget v 2)))) true)
+           :on-pointer-leave #(hover-labels! (fn [v] (or (= id (aget v 1)) (= id (aget v 2)))) false)
            ;; the node menu (views, wiki/Views.md) at the pointer
            :on-context-menu (fn [^js e] (.preventDefault e) (reset! graph-sel id) (open-node-menu! id (.-clientX e) (.-clientY e)))
            :on-pointer-down (fn [^js e]
@@ -2548,7 +2707,8 @@
                 hm (when shown @hood-marks)
                 edges (if shown
                         (edges-among kg shown)
-                        (remove #(= :grounded-in (:type %)) (:edges kg)))]
+                        (remove #(= :grounded-in (:type %)) (:edges kg)))
+                node-ids (if shown (filter drawn (keys (:concepts kg))) (keys (:concepts kg)))]
             [:<>
              ;; the star system: faint orbits, an arc per relation with its count
              (when-let [[cx cy] (:centre hm)]
@@ -2580,14 +2740,10 @@
                  ^{:key (str e)} [edge-line e (or (and lit (not (and (lit (:from e)) (lit (:to e)))))
                                                   (and tree (not (tree #{(:from e) (:to e)}))))
                                   (not (profile/learning? (fold/profile kg)))]))
-             ;; outside learning the relations ARE the content: name them on the map
-             (when-not (profile/learning? (fold/profile kg))
-               (for [e edges]
-                 ^{:key (str "lbl" e)} [edge-text e (edge-label kg (:type e))]))
              ;; a proposed link, dashed like a ghost topic (a merge file's or the chat's)
              (for [[k p] (:proposals kg) :when (= :edge (:of p))]
                ^{:key (str k)} [edge-line (assoc p :ghost? true) false])
-             (for [id (if shown (filter drawn (keys (:concepts kg))) (keys (:concepts kg)))] ^{:key id} [node kg id focus (get marks id)])
+             (for [id node-ids] ^{:key id} [node kg id focus (get marks id)])
              ;; the selected node's whole title, drawn on top of its neighbours'
              ;; labels — re-ordering the nodes instead moved the tapped one mid-tap
              ;; and swallowed the click that completes a link
@@ -2596,7 +2752,18 @@
                  (let [dy (+ 16 (* R (get-in (when shown @hood-marks) [:scale sel] 1)))]
                  [:text.node-label.sel-label {:x (:x p) :y (+ (:y p) dy) :data-dy dy :pointer-events "none"
                                               :ref (el-ref edge-els :sel-label [sel sel "sel"])}
-                  (get-in kg [:concepts sel :title])])))]))
+                  (get-in kg [:concepts sel :title])])))
+             ;; outside learning the relations ARE the content: name them on the map —
+             ;; the top layer, each where it covers no node or title (`place-edge-labels`;
+             ;; Denis 2026-12-04: under the nodes «publishes to» read «ishes to»)
+             (when-not (profile/learning? (fold/profile kg))
+               (let [sel (focus-root) eo @edge-open
+                     labelled (mapv (fn [e] [e (edge-label kg (:type e))]) edges)
+                     spots (place-edge-labels kg node-ids labelled hm sel)]
+                 [:g.edge-labels
+                  (for [[{:keys [from type to] :as e} label] labelled]
+                    ^{:key (str "lbl" e)} [edge-text e label (get spots (label-key e))
+                                           (or (= sel from) (= sel to) (= eo [from type to]))])]))]))
           (when-not (or @level (scene-kg? kg))
             (for [g (filter #(= :concept (:of (val %))) (:proposals kg))]
               ^{:key (key g)} [ghost-node g]))])])}))

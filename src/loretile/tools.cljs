@@ -63,9 +63,10 @@
        (t idle))]))
 
 (def max-hops
-  ;; look-don't-touch: at most four rounds of reads before the model must answer
-  ;; (two were too few: «show the nodes in cycles» looked twice and stopped)
-  4)
+  ;; look-don't-touch: at most 30 rounds of reads before the model must answer
+  ;; (two, then four, were too few for walks over a big graph — Denis 2026-12-04);
+  ;; every round is a model call: the daily token budget (llm/admit) bounds the cost
+  30)
 
 (defn- hop-note
   "What the model is told as its rounds run out: the request whose calls are

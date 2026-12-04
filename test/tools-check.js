@@ -1,6 +1,6 @@
 // The assistant's read tools (wiki/Assistant.md, the kintale registry shape):
 // a reply asking for {"tools":[…]} gets the results appended and is asked
-// again — at most four rounds, the last ones told so — and writes still arrive only as cards.
+// again — at most 30 rounds, the last ones told so — and writes still arrive only as cards.
 // The model is a scripted mock; the tools run against the real demo graph.
 // Usage: node test/tools-check.js (it starts the server: test/lib/app.js)
 const fs = require('fs');
@@ -133,16 +133,18 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   ], 'посмотри внимательно, как связаны группировка и фильтр');
   calls = await intakeCalls();
   check(calls.length === 4, 'three rounds of lookups, then the answer: four model calls (' + calls.length + ')');
-  check(!calls.slice(0, 3).some((c) => /ПОСЛЕДНИЙ КРУГ|КРУГИ ПОИСКА ИСЧЕРПАНЫ/.test(c.system)) && /ПОСЛЕДНИЙ КРУГ ПОИСКА/.test(calls[3].system),
-    'the first three requests are not hurried; the fourth is told it is the last chance to look');
+  check(!calls.some((c) => /ПОСЛЕДНИЙ КРУГ|КРУГИ ПОИСКА ИСЧЕРПАНЫ/.test(c.system)), 'three rounds are far from the limit: no request is hurried');
   m = await msgs();
   check(m.some((x) => /Три круга, и ответ/.test(x)) && !m.some((x) => /круга поиска — предел/.test(x)), 'the answer arrives, no limit notice');
   await say([{ tools: [{ name: 'search-nodes', args: { query: 'x' } }] }], 'ищи без конца');
+  // 30 rounds take a while: wait for the limit notice
+  await page.waitForFunction(() => [...document.querySelectorAll('.chat .msg')].some((m) => /30 кругов поиска — предел/.test(m.textContent)), { timeout: 120000 }).catch(() => {});
+  await sleep(500);
   calls = await intakeCalls();
-  check(calls.length === 5, 'a model that never stops asking is cut off after four rounds (' + calls.length + ' calls)');
-  check(/ПОСЛЕДНИЙ КРУГ ПОИСКА/.test(calls[3].system) && /КРУГИ ПОИСКА ИСЧЕРПАНЫ/.test(calls[4].system) && !/КРУГИ ПОИСКА ИСЧЕРПАНЫ/.test(calls[3].system),
-    'the fourth request is told it is the last round, the fifth to answer now');
-  check((await msgs()).some((x) => /четыре круга поиска — предел/.test(x)), 'and, as it still asked, the chat says so');
+  check(calls.length === 31, 'a model that never stops asking is cut off after 30 rounds (' + calls.length + ' calls)');
+  check(/ПОСЛЕДНИЙ КРУГ ПОИСКА/.test(calls[29].system) && /КРУГИ ПОИСКА ИСЧЕРПАНЫ/.test(calls[30].system) && !calls.slice(0, 29).some((c) => /ПОСЛЕДНИЙ КРУГ|ИСЧЕРПАНЫ/.test(c.system)),
+    'the 30th request is told it is the last round, the 31st to answer now, none before');
+  check((await msgs()).some((x) => /30 кругов поиска — предел/.test(x)), 'and, as it still asked, the chat says so');
 
   // --- actions: proposed as one-tap cards, never run by the model -------------
   await say([{ concepts: [], note: 'Вот куда стоит пойти.',
