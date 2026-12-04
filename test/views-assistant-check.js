@@ -114,7 +114,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     check(/saved: .* — «Пути» \[personal\]/.test(cs[1]) && /#\/v\//.test(cs[1]), 'the model reads it was saved, with its address');
     await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-open');
     const listed = await page.$$eval('.views-menu li', (ls) => ls.map((l) => [l.querySelector('.view-open').textContent, !!l.querySelector('.view-ask')]));
-    check(listed.some(([tt, ask]) => tt === 'Пути' && ask), 'the Views menu lists it, with «Ask again»: ' + JSON.stringify(listed));
+    check(listed.some(([tt, ask]) => tt === 'Пути' && ask), 'the Views drop-down lists it, with «Ask again»: ' + JSON.stringify(listed));
     await page.click('.views-btn');
 
     // (5) an ambiguous name → the candidates, nothing changes
@@ -169,13 +169,15 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     await page.goto(app.base + '#/chat', { waitUntil: 'networkidle0' });
     await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length >= 1, { timeout: 30000 });
     cs = await say('покажи Альфа и сохрани как Без имени', [{ tools: [{ name: 'view-show', args: { nodes: ['Альфа'] } }] }, { tools: [{ name: 'view-save', args: { title: 'Без имени' } }] }, note('Сохранила.')]);
-    await page.click('.views-btn'); await page.waitForSelector('.views-menu', { timeout: 5000 }).catch(() => {});
+    // (the drop-down's open or closed is remembered on this device: opened only when closed)
+    if (!(await page.$('.views-menu'))) await page.click('.views-btn');
+    await page.waitForSelector('.views-menu .view-open', { timeout: 5000 }).catch(() => {});
     const anon = await page.$$eval('.views-menu .view-open', (bs) => bs.map((b) => b.textContent)).catch(() => []);
-    check(anon.includes('Без имени') && /saved: .*Без имени/.test(cs[2] || ''), 'no name set: the assistant saves the view and it is in the Views menu: ' + JSON.stringify(anon));
+    check(anon.includes('Без имени') && /saved: .*Без имени/.test(cs[2] || ''), 'no name set: the assistant saves the view and it is in the Views drop-down: ' + JSON.stringify(anon));
     await page.click('.views-btn').catch(() => {});
 
     // (10) in the ONTOLOGY graph a map request is a view too — not type and relation cards
-    await page.evaluate((o) => localStorage.setItem('loretile-graph', `"${o}"`), ONT);
+    await page.evaluate((o) => { localStorage.setItem('loretile-graph', `"${o}"`); sessionStorage.setItem('loretile-graph', `"${o}"`); }, ONT);
     await page.goto(app.base + '#/chat', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
     await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length >= 1, { timeout: 30000 });
     cs = await say('покажи Service', [{ tools: [{ name: 'view-show', args: { nodes: ['Service'] } }] }, { types: [], relations: [], note: 'На карте только Service.' }]);
@@ -194,7 +196,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     'a graph with two cycles (5 and 3) and a chain off them');
     await page.evaluate((c, d, o) => {
       localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Парк" :ontology "${o}" :server? true} {:id "${o}" :title "Сервисы" :ontology "ontology" :server? true} {:id "${c}" :title "Петли" :ontology "${o}" :server? true}]`);
-      localStorage.setItem('loretile-graph', `"${c}"`);
+      localStorage.setItem('loretile-graph', `"${c}"`); sessionStorage.setItem('loretile-graph', `"${c}"`);   // the tab's own open graph
     }, CYC, DATA, ONT);
     await page.goto(app.base + '#/chat', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
     await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length === 10, { timeout: 30000 });

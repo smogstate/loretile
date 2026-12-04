@@ -5,7 +5,8 @@
 // owned by / publishes to / consumes), once the layout settles — the whole map,
 // then a scene: the names are the top layer; no shown name sits on a node's
 // circle or title; no two shown names overlap; every relation has its name,
-// shown or revealed by hovering one of its ends.
+// shown or revealed by hovering one of its ends; a topic selected, all its
+// names shown and none overlapping — two relations between one pair too.
 // Usage: node test/edge-labels-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
@@ -97,6 +98,23 @@ async function judge(page, where) {
   return s;
 }
 
+// a topic selected: its names are all shown — two relations of one pair too
+// («publishes to» and «consumes» from a service to a queue read «putconsumes»,
+// 2026-12-04): none of the shown names overlaps another
+async function selected(page, where, title, pair) {
+  const at = await page.evaluate((t) => { const g = [...document.querySelectorAll('svg.graph .node')].find((n) => n.querySelector(':scope > title').textContent === t);
+    const b = g.querySelector('.node-body').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }, title);
+  await page.mouse.click(at[0], at[1]); await sleep(600); await settle(page);
+  const s = await survey(page);
+  const shown = s.labels.filter((l) => l.shown).map((l) => ({ ...l, ...shrink(l) }));
+  const pairs = [];
+  shown.forEach((a, i) => shown.slice(i + 1).forEach((b) => { if (meets(a, b)) pairs.push(a.text + '/' + b.text); }));
+  check(pair.every((t) => shown.some((l) => l.text === t)) && pairs.length === 0,
+    `${where}, «${title}» selected: ${pair.join(' and ')} both shown, no two shown names overlap${pairs.length ? ' (' + pairs.join(', ') + ')' : ''}`);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/edge-labels-${title}.png` });
+  await page.mouse.click(5, 300); await sleep(300);
+}
+
 (async () => {
   const app = await startApp({});
   for (const p of [ontology, data]) {
@@ -122,11 +140,19 @@ async function judge(page, where) {
   if (sel) { await page.mouse.click(sel[0], sel[1]); await sleep(800); }
   check(sel && /#\/c\//.test(await page.evaluate(() => location.hash)), 'a shown name, tapped, opens its relation');
   await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(500);
+  await selected(page, 'the whole map', 'Order service', ['writes to', 'reads from']);
 
   // a scene: the order service and two steps around it
   await page.evaluate(() => window.loretileSceneStep('{:step "expand" :id "order" :depth 2}'));
   await sleep(1500); await settle(page);
   await judge(page, 'a scene');
+
+  // the ontology: Service → Queue by «publishes to» and «consumes», Service → Store by two more
+  await page.evaluate((ONT) => { localStorage.setItem('loretile-graphs', `[{:id "${ONT}" :title "Platform model" :ontology "ontology" :server? true}]`); localStorage.setItem('loretile-graph', `"${ONT}"`); sessionStorage.setItem('loretile-graph', `"${ONT}"`); }, ONT);
+  await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+  await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length >= 4, { timeout: 30000 }).catch(() => {});
+  await settle(page);
+  await selected(page, 'the ontology', 'Service', ['publishes to', 'consumes', 'writes to', 'reads from']);
 
   await browser.close();
   await app.stop();

@@ -22,12 +22,13 @@
 ;; graph's queue — its edits the server has not confirmed yet — and `shelf`
 ;; every other graph's.
 (def ^:private graphs-key "loretile-graphs")     ; [{:id :title}]
-(def ^:private current-key "loretile-graph")     ; id of the open graph
+(def ^:private current-key "loretile-graph")     ; id of the open graph: THIS tab's in sessionStorage,
+                                                 ; the last one opened in any tab in localStorage
 
 (defonce events (r/atom []))
 (defonce ^:private shelf (atom {}))   ; graph id -> its queue, every graph but the open one
 (defonce graphs (r/atom []))
-(defonce current (r/atom "demo"))
+(defonce current (r/atom nil))   ; the open graph's id — nil: none (a first visit, the last one deleted)
 (defonce last-error (r/atom nil))
 ;; called with [graph-id event] after every event stored HERE (an edit, an
 ;; undo, a copy into another graph) — loretile.sync notes it as pending
@@ -97,24 +98,32 @@
   []
   (or (fold/content-locale (kg)) (name @i18n/locale)))
 
-(defn- read-ls [k default]
-  (try (or (some-> (.getItem js/localStorage k) reader/read-string) default)
-       (catch :default _ default)))
+(defn- read-ls
+  ([k default] (read-ls js/localStorage k default))
+  ([^js storage k default]
+   (try (or (some-> (.getItem storage k) reader/read-string) default)
+        (catch :default _ default))))
 
 ;; Every write REPORTS. Swallowing a failed setItem is how a full quota
 ;; used to destroy a graph in silence: the shelf write failed, the working
 ;; copy was then replaced by the graph being switched to, and the drawer
 ;; still listed a graph whose log no longer existed anywhere.
 (defn write!
-  "true on success; false and a visible error when storage refuses."
-  [k v]
-  (try (js/localStorage.setItem k v) true
-       (catch :default _
-         (reset! last-error {:error :storage-full :detail k})
-         false)))
+  "true on success; false and a visible error when storage refuses.
+   localStorage unless `storage` is given (sessionStorage: this tab's own)."
+  ([k v] (write! js/localStorage k v))
+  ([^js storage k v]
+   (try (.setItem storage k v) true
+        (catch :default _
+          (reset! last-error {:error :storage-full :detail k})
+          false))))
 
-(defn- persist-registry! []
+(defn- persist-registry!
+  "The registry (shared by every tab), the open graph — this tab's own
+   (sessionStorage), and the last one opened, where a new tab starts."
+  []
   (and (write! graphs-key (pr-str @graphs))
+       (write! js/sessionStorage current-key (pr-str @current))
        (write! current-key (pr-str @current))))
 
 (defn- shelve! [id evs]
@@ -178,9 +187,6 @@
   (load-registry!)
   (js/Promise.resolve nil))
 
-(defonce ^{:doc "Is this the device's first visit (no registry yet)? The app then opens the Graphs view."}
-  first-visit? (atom false))
-
 (defn new-graph-id
   "A URN for a graph nobody named (graph ids are URNs, `schema/graph-id?`):
    the «new graph» form asks for one; the rest — the first graph, a learner's
@@ -189,39 +195,45 @@
   (str "urn:loretile:graph:" (.toString (js/Date.now) 36) "-" (subs (str (random-uuid)) 0 4)))
 
 (defn- load-registry! []
-  (let [reg (some->> (read-ls graphs-key nil) vec)
-        ;; the first graph's id is this device's own: a shared one put two
-        ;; devices' first graphs into one server graph
-        gs (or (not-empty reg) [{:id (new-graph-id) :title (i18n/t :ui/graph-first)}])
-        cur (read-ls current-key nil)]
+  ;; no graph is made for a first visit (Denis 2026-12-04): the device opens
+  ;; none — `current` nil — and the app shows the Graphs view (the demos, the
+  ;; «new graph» form) until one is opened or made. EACH TAB its own graph:
+  ;; this tab's (a reload), else the last one opened in any tab (a new tab)
+  (let [gs (vec (read-ls graphs-key nil))
+        listed? (fn [id] (some #(= id (:id %)) gs))
+        own (read-ls js/sessionStorage current-key nil)
+        cur (if (listed? own) own (read-ls current-key nil))]
     (reset! graphs gs)
-    (reset! current (if (some #(= cur (:id %)) gs) cur (:id (first gs))))
-    (when (empty? reg)
-      (reset! first-visit? true)
-      (persist-registry!))))
+    (reset! current (if (listed? cur) cur (:id (first gs))))
+    (when @current (write! js/sessionStorage current-key (pr-str @current)))))
+
+(declare switch-graph! new-graph! dropped! open!)
 
 (defn watch-other-tabs!
-  "Two tabs share one origin and one storage. Without this they overwrite
-   each other last-writer-wins: one tab's registry drops the other's new
-   graph, and a shelved log becomes unreachable. Re-read rather than fight."
-  []
+  "Tabs share one origin and one registry (localStorage), but EACH TAB KEEPS
+   ITS OWN OPEN GRAPH (sessionStorage; Denis 2026-12-04 — opening a graph in
+   one tab used to force every other tab onto it). Another tab's registry is
+   re-read rather than written over; when it no longer lists the graph open
+   here (deleted there), this tab leaves it — for another graph, as a delete
+   here would — and `on-gone` is called with its title (a neutral notice)."
+  [on-gone]
   (.addEventListener
    js/window "storage"
    (fn [^js e]
-     (let [k (.-key e)]
-       (cond
-         (= k graphs-key) (reset! graphs (read-ls graphs-key @graphs))
-         ;; the open graph changed in another tab: adopt it rather than
-         ;; keep writing over it from here
-         (= k current-key)
-         (let [other (read-ls current-key @current)]
-           (when (not= other @current)
-             (swap! shelf assoc @current @events)
-             (reset! current other)
-             (reset! events (get @shelf other []))
-             (when (nil? (get @seeds other)) (some-> @fetch-seed (apply [other])))
-             (reset! last-error {:error :graph-switched-elsewhere :detail other})))
-         :else nil)))))
+     (when (= graphs-key (.-key e))
+       (let [gid @current
+             title (graph-title gid)
+             had? (some #(= gid (:id %)) @graphs)]
+         (reset! graphs (read-ls graphs-key @graphs))
+         (when (and had? (not-any? #(= gid (:id %)) @graphs))
+           (dropped! gid (map :ev/id @events) {:error :graph-deleted :detail title})
+           (when (if-let [other (first @graphs)]
+                   (switch-graph! (:id other))
+                   ;; none left: none open — the Graphs view, as after a delete here
+                   (open! nil [] @graphs))
+             (swap! shelf dissoc gid)
+             (swap! seeds dissoc gid)
+             (some-> on-gone (apply [title])))))))))
 
 (defn- open!
   "Make graph `id` with log `evs` the open one, the registry becoming `gs`:
@@ -414,8 +426,22 @@
 ;; back are in the graph (`apply-rows!`) — or with the refusal.
 (defonce ^:private pending (atom {}))   ; ev-id → {:ok resolve :undo? :graph :ev}
 
+(defonce ^{:doc "Has an edit waited for the server's answer 600 ms or more (any
+  graph)? The «saving…» sign; a quick answer never shows it."}
+  saving (r/atom false))
+(defonce ^:private saving-timer (atom nil))
+
+(defonce ^{:doc "How many times edits were taken back (refused, or the server out of
+  reach). A semi-controlled input keeps what was typed in its DOM even when
+  the stored value did not change: what holds them (the node popup) is keyed
+  by this, so a take-back shows the stored value again."}
+  taken-back (r/atom 0))
+
 (defn- queue! [gid f]
-  (if (= gid @current) (swap! events f) (swap! shelf update gid (fnil f []))))
+  (if (= gid @current) (swap! events f) (swap! shelf update gid (fnil f [])))
+  (if (or (seq @events) (some seq (vals @shelf)))
+    (when-not @saving-timer (reset! saving-timer (js/setTimeout #(reset! saving true) 600)))
+    (do (some-> @saving-timer js/clearTimeout) (reset! saving-timer nil) (reset! saving false))))
 
 (defn- remote-append!
   [gid e]
@@ -480,14 +506,17 @@
    leaves the queue and its promise answers the refusal."
   [gid id err]
   (queue! gid (fn [q] (vec (remove #(= id (:ev/id %)) q))))
+  (swap! taken-back inc)
   (when-let [{:keys [ok]} (get @pending id)] (swap! pending dissoc id) (ok err)))
 
 (defn dropped!
-  "Edits `ids` of graph `gid` were taken back (the server out
-   of reach): out of the queue, their promises answering `err`."
+  "Edits `ids` of graph `gid` were taken back (the server out of reach, or
+   it did not answer in time — sync/sync!): out of the queue, their promises
+   answering `err`; the graph is the server's rows, which they never touched."
   [gid ids err]
   (let [gone (set ids)]
     (queue! gid (fn [q] (vec (remove (comp gone :ev/id) q))))
+    (when (seq ids) (swap! taken-back inc))
     (doseq [id ids] (when-let [{:keys [ok]} (get @pending id)] (swap! pending dissoc id) (ok err)))))
 
 (defn as-one!
@@ -896,14 +925,15 @@
    (sync/delete-graph!): its queue and its registry row. Refused
    for an ontology graph a graph here still uses (Denis 2026-11-19 — its
    delete is absent then). The open graph is left first — for another data
-   graph, else a fresh empty one — and a failed switch aborts. true when gone."
+   graph, else none is open — and a failed switch aborts. true when gone."
   [id]
   (cond
     (seq (ontology-users id)) (do (reset! last-error {:error :ontology-in-use :detail id}) false)
     (and (= id @current)
          (not (if-let [other (first (remove #(= id (:id %)) @graphs))]
                 (switch-graph! (:id other))
-                (new-graph! (i18n/t :ui/graph-first)))))
+                ;; the last one: no graph open (the Graphs view), none made
+                (open! nil [] @graphs))))
     false
     :else
     (do (swap! sync-refused dissoc id)

@@ -53,10 +53,9 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   const lastNodes = await page.evaluate(() => document.querySelectorAll('.node').length);
   check(lastNodes > 10 && lastNodes < sqlNodes + 10,
     `the map shows ONE graph at a time, not all three merged (${sqlNodes} then ${lastNodes})`);
-  // the personal starting graph plus one per demo — «Мой граф» is where
-  // bring-your-own-PDF begins, so it stays
+  // one graph per demo opened — a first visit makes no graph of its own
   const rows = await G.listRows(page, BASE);
-  check(rows.length === 4, 'the Graphs view lists the personal graph and all three demos');
+  check(rows.length === 3, 'the Graphs view lists the three demos opened, and no graph made behind the person\'s back');
   check(rows.filter((r) => r.startsWith('*')).length === 1, 'exactly one graph is open');
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(600);
 
@@ -166,7 +165,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   await sleep(1500);
   check(await page.evaluate(() => document.querySelectorAll('.node').length) === sqlNodes,
     're-picking a demo switches to its graph rather than duplicating it');
-  check((await G.listRows(page, BASE)).length === 4, 'and no extra graph appeared');
+  check((await G.listRows(page, BASE)).length === 3, 'and no extra graph appeared');
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(600);
 
   // the palette keeps the two kinds apart

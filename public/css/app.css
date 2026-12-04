@@ -159,6 +159,9 @@ a.chip { text-decoration: none; color: inherit; }
 .panel .row select { width: auto; margin: 0; }
 .course-intake .composer { margin-top: 0; padding-top: 0; }
 .tile-deprecated .node-body { fill: var(--line); }
+/* an ontology graph: an interface a dashed ring, a value type an outline (the legend's marks) */
+.node.kind-interface .node-body { stroke: var(--fg); stroke-width: 2; stroke-dasharray: 5 3; }
+.node.kind-value-type .node-body { fill: var(--card); stroke: var(--muted); stroke-width: 4; }
 .node-label { font-size: 12.5px; font-weight: 600; fill: var(--fg);
   text-anchor: middle; paint-order: stroke; stroke: var(--bg);
   stroke-width: 3px; stroke-linejoin: round; }
@@ -253,6 +256,13 @@ label.check input { width: auto; margin: 0; }
   animation: snack-in .2s ease-out; }
 @keyframes snack-in { from { transform: translate(-50%, 8px); opacity: 0; }
   to { transform: translate(-50%, 0); } }
+/* an edit the server has not answered yet (store/saving): calm, never an alarm */
+.saving-sign { position: fixed; left: 50%; transform: translateX(-50%); top: 62px; z-index: 150;
+  background: var(--card); color: var(--muted); border: 1px solid var(--line);
+  font-size: 12.5px; padding: 3px 12px 3px 22px; border-radius: 999px; pointer-events: none; }
+.saving-sign::before { content: ""; position: absolute; left: 9px; top: 50%; width: 7px; height: 7px;
+  margin-top: -3.5px; border-radius: 50%; background: var(--accent); animation: saving-pulse 1.2s ease-in-out infinite; }
+@keyframes saving-pulse { 50% { opacity: .3; } }
 
 /* chat */
 .chat { display: flex; flex-direction: column; gap: 10px; }
@@ -651,6 +661,10 @@ button.tracker { background: none; border: 0; padding: 4px 6px; cursor: pointer;
 .lo-link-form { flex-wrap: wrap; gap: 6px; width: 100%; }
 .lo-link-form select { min-width: 0; flex: 1 1 140px; }
 .lo-simpler { margin-top: 6px; font-size: 13px; padding: 4px 10px; }
+/* an object's text keeps its paragraphs and code indentation; its picture sits under it */
+.lo p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.lo-media { display: block; margin-top: 8px; }
+.lo-media img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
 .lo.lo-simple { margin-top: 6px; border-left: 3px solid var(--ready); }
 .lo.lo-example { margin-left: 18px; border-left: 3px solid var(--accent); }
 /* the generic `.panel .row select { width: auto }` sized the target to its long
@@ -661,6 +675,9 @@ button.tracker { background: none; border: 0; padding: 4px 6px; cursor: pointer;
 /* --- ontology profiles (wiki/Profiles.md) --- */
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: -1px; margin-right: 6px; }
 .legend-type { margin-right: 8px; white-space: nowrap; }
+.swatch.sw-interface { background: var(--muted); outline: 1.5px dashed var(--fg); outline-offset: 1px; }
+.swatch.sw-value-type { background: var(--card); box-shadow: inset 0 0 0 3px var(--muted); }
+.legend-onto .legend-type { display: block; }
 .badge.node-type-badge { background: var(--accent); color: var(--card); }
 table.onto { border-collapse: collapse; width: 100%; font-size: 14px; }
 table.onto th { text-align: left; font-weight: 500; color: var(--muted); padding: 4px 8px 4px 0; }
@@ -760,7 +777,9 @@ select.node-type { margin-bottom: 8px; }
 .fields-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px 8px; align-items: center; }
 .field-row { display: contents; }
 .field-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.field-name { font-family: var(--mono, ui-monospace, monospace); font-size: 13px; overflow-wrap: anywhere; min-width: 0; }
+/* a label in words (fields/field-label); the raw name is in the ⓘ, and a stray property keeps its name in mono */
+.field-name { font-size: 13.5px; overflow-wrap: anywhere; min-width: 0; }
+.stray-row .field-name { font-family: var(--mono, ui-monospace, monospace); font-size: 13px; }
 /* the ⓘ: what a field asks, in words (fields/info) — a 24px target around an 16px ring */
 .field-info { flex: none; width: 24px; height: 24px; margin: -4px 0; padding: 0; border: 0; background: none;
   display: inline-grid; place-items: center; color: var(--muted); cursor: help; font: italic 600 11px/1 Georgia, serif; }
@@ -1000,6 +1019,8 @@ textarea.json-raw, .kv-row textarea.json-raw { margin: 0; min-width: 0; min-heig
 .start-targets ul { margin: 0 0 10px; padding-left: 18px; }
 .start-targets li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; max-width: 560px; padding: 2px 0; }
 .start-targets .lvl { font-size: 13px; white-space: nowrap; }
+.start-targets .start-part { font-size: 13px; margin: 12px 0 4px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.topic-card .topic-part { margin: 0 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
 .restart-confirm { margin: 6px 0 10px; }
 
 /* a big graph's map shows a neighbourhood: say which (wiki/Graph-Store.md) */
@@ -1031,13 +1052,13 @@ textarea.json-raw, .kv-row textarea.json-raw { margin: 0; min-width: 0; min-heig
 .graph:not(.lod-near) .node.moon:not(:hover):not(.selected) .node-label { display: none; }
 .node.star .node-label { font-size: 15px; }
 @media (prefers-reduced-motion: reduce) { .ego { animation: none; } }
-/* the star map: the most connected topics, a tap re-centres the map */
+/* the map's left column: the view bar, a big graph's levels, the views drop-down */
 .map-left { position: absolute; top: 10px; left: 12px; z-index: 4; display: flex; flex-direction: column; gap: 6px;
   align-items: flex-start; max-width: min(320px, calc(100% - 90px)); }
-.hubs { max-width: 260px;
-  background: var(--panel); border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.12); font-size: 13px; }
-.hubs summary { cursor: pointer; padding: 6px 10px; color: var(--muted); font-weight: 600; }
-.hubs ol { margin: 0; padding: 0 6px 6px; list-style: none; max-height: 50vh; overflow: auto; }
+/* the most connected topics: the views drop-down's last section, a tap re-centres the map */
+.hubs { border-top: 1px solid var(--line); margin-top: 4px; }
+.hubs summary { cursor: pointer; padding: 6px 4px 4px; color: var(--muted); font-weight: 600; }
+.hubs ol { margin: 0; padding: 0; list-style: none; max-height: 40vh; overflow: auto; }
 .hubs button { display: flex; width: 100%; gap: 8px; justify-content: space-between; border: 0; background: none;
   padding: 3px 6px; border-radius: 6px; cursor: pointer; text-align: left; color: var(--fg); font: inherit; }
 .hubs button:hover, .hubs button.on { background: var(--hover); }
@@ -1090,13 +1111,19 @@ textarea.json-raw, .kv-row textarea.json-raw { margin: 0; min-width: 0; min-heig
 .vb-words { color: var(--fg); padding: 0 4px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vb-note { padding: 4px 10px; border-radius: 8px; background: var(--panel); color: var(--muted); font-size: 12.5px;
   box-shadow: 0 1px 4px rgba(0,0,0,.12); }
-.views-wrap { position: relative; }
-.views-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 7; min-width: 260px; max-width: min(360px, 80vw);
-  background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.18); }
-.views-menu p { margin: 6px; font-size: 13px; }
-.views-menu ul { list-style: none; margin: 0; padding: 0; max-height: 50vh; overflow: auto; }
-.views-menu li { display: flex; align-items: center; gap: 2px; border-radius: 8px; }
+/* the views drop-down (ui/views-dd): the saved views on every graph, «⋯» per row */
+.views-dd { width: min(300px, 100%); background: var(--panel); border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.12); font-size: 13px; }
+.views-dd > summary { cursor: pointer; padding: 6px 10px; color: var(--accent); font-weight: 600; }
+.views-menu { padding: 0 6px 6px; }
+.views-menu p { margin: 4px 6px; font-size: 13px; }
+.views-none p.muted { font-size: 12.5px; }
+.views-menu ul { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow: auto; }
+.views-menu li { border-radius: 8px; }
+.views-menu .view-row { display: flex; align-items: center; gap: 2px; }
 .views-menu li.on { background: var(--accent-soft); }
+.views-menu .view-more { color: var(--muted); font-weight: 700; }
+.view-acts { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 0 4px 6px; }
+.view-acts button { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; }
 .views-menu button { border: 0; background: none; cursor: pointer; font: inherit; color: var(--fg); border-radius: 6px; padding: 4px 6px; }
 .views-menu button:hover { background: var(--hover); }
 .views-menu .view-open { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -1111,7 +1138,7 @@ textarea.json-raw, .kv-row textarea.json-raw { margin: 0; min-width: 0; min-heig
 .view-pinned-label { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); }
 .view-save .primary { padding: 5px 12px; }
 .node-menu-scrim { position: fixed; inset: 0; z-index: 30; }
-.node-menu { position: fixed; z-index: 31; min-width: 200px; max-width: 280px; display: flex; flex-direction: column;
+.node-menu { position: fixed; z-index: 31; min-width: 200px; max-width: 280px; max-height: calc(100vh - 16px); overflow-y: auto; display: flex; flex-direction: column;
   background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.2); font-size: 13.5px; }
 .node-menu-t { font-weight: 600; padding: 4px 8px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node-menu button { border: 0; background: none; text-align: left; padding: 6px 8px; border-radius: 7px; cursor: pointer; font: inherit; color: var(--fg); }
@@ -1204,3 +1231,103 @@ svg.graph.lvl-universe { --map-bg: var(--lvl-universe); background-color: var(--
 .chat-complete .cc-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
 .chat-complete .cc-hint { flex: none; color: var(--accent); font-size: 12px; }
 .chat-complete .cc-desc { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: 0; }
+
+/* --- the popup's structure (2026-12-04): the head stays while the body
+   scrolls; what a node says first, its look folded; links grouped by
+   relation and direction; content capped when maximised; a bottom sheet on
+   a phone ------------------------------------------------------------------ */
+.gpopup .panel, .split > .panel { padding-top: 0; }
+.gpopup .panel-head, .split > .panel > .panel-head { position: sticky; top: 0; z-index: 3; background: var(--card);
+  margin: 0 -20px; padding: 16px 20px 8px; }
+.gpopup.win-min .panel-head { margin: 0; padding: 0; }
+/* the head is sticky: no fade over it, only at the bottom edge */
+@keyframes scroll-fade-bottom { 0% { --fade-bottom: 28px; } 92% { --fade-bottom: 28px; } 100% { --fade-bottom: 0px; } }
+@supports (animation-timeline: scroll()) { .gpopup .panel { animation-name: scroll-fade-bottom; } }
+/* maximised: the body capped at 720px, centred (the padding grows; the head's backdrop still spans it) */
+.gpopup.win-max .panel { padding-left: max(20px, calc((100% - 720px) / 2)); padding-right: max(20px, calc((100% - 720px) / 2)); }
+.problem-badge { background: var(--danger, #d03b3b) !important; color: #fff !important; text-decoration: none; }
+h3 .problem-badge { margin-left: 8px; font-size: 11px; vertical-align: middle; }
+.node-look { margin: 10px 0 4px; }
+.node-look > summary { font-size: 13px; color: var(--muted); cursor: pointer; width: fit-content; }
+.node-look[open] > summary { margin-bottom: 6px; }
+.rel-groups { flex-direction: column; flex-wrap: nowrap; gap: 4px; }
+.rel-group-head { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 3px 4px;
+  font: inherit; font-size: 13px; color: var(--fg); cursor: pointer; border-radius: 6px; width: fit-content; }
+.rel-group-head:hover { background: var(--hover); }
+.rel-group-n { font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--muted); }
+.rel-group-tw { color: var(--muted); font-size: 11px; }
+.rel-group-body { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 6px 10px; }
+.relation-row .rel-groups { margin-top: 6px; }
+@media (max-width: 600px) {
+  .gpopup { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: calc(var(--vh) * .85);
+    border-radius: 16px 16px 0 0; border-bottom: none; box-shadow: 0 -8px 30px rgba(0,0,0,.25); }
+  .gpopup::before { content: ''; display: block; flex: none; width: 36px; height: 4px; border-radius: 2px;
+    background: var(--line); margin: 8px auto 0; }
+  .gpopup.win-max::before { display: none; }
+  .gpopup.win-min { left: 12px; right: auto; bottom: 12px; border-radius: 14px; border-bottom: 1px solid var(--line); }
+  .gpopup.win-min::before { display: none; }
+  .gpopup .panel-head { padding-top: 8px; }
+}
+
+/* the ontology page: the model check, interfaces, value types; the question takes its row */
+.model-problems { list-style: none; margin: 6px 0 0; padding: 0; }
+.model-problem { padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.model-problem .mp-where { font-family: ui-monospace, monospace; font-size: 13px; }
+.model-problem .mp-rule { display: block; font-size: 12.5px; margin-top: 2px; }
+.cq-form .cq-q { flex: 1 1 100%; }
+.vt-words { overflow-wrap: anywhere; }
+
+/* an ontology graph's `fields` as the JSON tree: a field's model problems under its row */
+.decl-tree { display: flex; flex-direction: column; gap: 4px; }
+.json-under { display: flex; flex-direction: column; gap: 2px; padding: 0 6px 4px calc(26px + var(--depth, 0) * 16px); }
+.json-problem { color: var(--danger, #d03b3b); font-size: 12.5px; font-family: var(--sans, system-ui, sans-serif); line-height: 1.35; }
+.json-tree select.json-value-select { margin: 0; padding: 1px 4px; font-size: 13px; min-width: 0; flex: 0 1 auto; }
+.decl-cap-in { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; min-width: 0; font-size: 11.5px; color: var(--muted); }
+.decl-cap-in input { width: 100%; }
+.decl-cap-in.bad .decl-cap { color: var(--danger, #d03b3b); }
+.decls input.bad { border-color: var(--danger, #d03b3b); }
+.decl-limits { align-items: flex-end; }
+.decl-limits-of { flex: none; padding-bottom: 6px; }
+.field-tip .tip-id code { font-size: 11.5px; color: var(--muted); }
+
+/* the view bar: the words on one line, cut with «…»; the actions after them, a row of their own when narrow */
+.view-bar { flex-wrap: wrap; max-width: min(640px, calc(100vw - 92px)); }
+.vb-main { display: flex; align-items: center; gap: 2px; flex: 1 1 160px; min-width: 0; }
+.vb-main .vb-words { flex: 1 1 auto; min-width: 0; max-width: none; }
+.views-menu .view-open { white-space: normal; }
+.views-menu .view-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.views-menu .view-link { color: var(--muted); display: inline-flex; }
+.vb-link svg { width: 14px; height: 14px; vertical-align: -2px; }
+/* room for the bar's words and actions on one line where there is room (the column was 320px) */
+.map-left { max-width: min(480px, calc(100% - 90px)); }
+
+/* the app shell (2026-12-04): the open graph named in the top bar, its kind
+   as a tag, the recent graphs under it; the Graphs view's one list */
+.graph-switch { position: relative; flex: 1 1 0; min-width: 0; display: flex; }
+.graph-name { max-width: 100%; min-width: 0; border-color: transparent; background: transparent; padding: 4px 8px; gap: 8px; }
+.graph-name:hover { background: var(--hover); }
+.graph-name .graph-title { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.graph-name .caret { color: var(--muted); flex: none; }
+.kind-tag { flex: none; font-size: 11.5px; line-height: 1.6; padding: 0 7px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+.menu-scrim { position: fixed; inset: 0; z-index: 250; }
+.graph-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 251; min-width: 300px;
+  max-width: min(420px, calc(100vw - 32px)); padding: 6px; display: flex; flex-direction: column;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.18); }
+.graph-menu a { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; color: var(--fg); text-decoration: none; }
+.graph-menu a:hover, .graph-menu a:focus-visible { background: var(--hover); }
+.graph-menu .graph-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graph-menu .all-graphs { border-top: 1px solid var(--line); margin-top: 4px; color: var(--accent); }
+@media (max-width: 560px) { .graph-name .kind-tag { display: none; }
+  .graph-menu { position: fixed; top: 56px; left: 16px; right: 16px; min-width: 0; max-width: none; } }
+.entity-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.more-menu { position: relative; }
+.more-menu > summary { list-style: none; cursor: pointer; padding: 2px 9px; border: 1px solid var(--line); border-radius: 9px; font-size: 14px; }
+.more-menu > summary::-webkit-details-marker { display: none; }
+.more-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; display: flex; flex-direction: column; gap: 4px;
+  padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.15); white-space: nowrap; }
+.first-visit { margin: 8px 0 18px; }
+.first-visit .demo-pick { min-width: 0; margin: 8px 0 14px; }
+.first-visit .new-graph-form { border-top: 1px solid var(--line); padding-top: 12px; }
+.first-visit .new-graph-form h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 6px; }

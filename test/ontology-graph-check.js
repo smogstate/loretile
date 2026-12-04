@@ -30,7 +30,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.setViewport({ width: 1280, height: 900 });
   await page.goto(BASE, { waitUntil: 'networkidle0' });
   await page.evaluate(() => {
-    localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
+    localStorage.clear(); { const g = 'urn:loretile:graph:t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); localStorage.setItem('loretile-graphs', '[{:id "' + g + '" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); } localStorage.setItem('loretile-locale', 'ru');
     localStorage.setItem('loretile-tour-done', '1');
     localStorage.setItem('loretile-chat-tour-done', '1');
     localStorage.setItem('loretile-learn-tour-done', '1'); localStorage.setItem('loretile-views-tour-done', '1');
@@ -77,11 +77,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await page.$$eval('.edge', (es) => es.length).then((n) => n >= 8), 'and its relations as edges');
   check(await page.$('.edge-loop') !== null, 'a relation from a type to itself draws a loop');
   const rail = await page.evaluate(() => [...document.querySelectorAll('.rail .rbtn')].map((b) => b.title));
-  check(rail.includes('Тема') && rail.includes('Связь'), 'its rail adds and links like any graph');
+  check(rail.includes('Тип') && rail.includes('Связь'), 'its rail adds (a type, by name) and links like any graph');
 
   // add a type on its map, then draw a relation and name it as it is drawn
   const addNode = async (title, type) => {
-    await page.evaluate(() => [...document.querySelectorAll('.rail .rbtn')].find((e) => /Тема/.test(e.title)).click());
+    await page.evaluate(() => document.querySelector('.rail .nav-add').click());
     await page.waitForSelector('.modal input');
     if (type) await page.select('.modal select.node-type', type);
     await page.type('.modal input', title);
@@ -110,6 +110,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   // properties of a type, in its popup
   const sup = await idOf('Поставщик');
   await page.goto(BASE + '#/c/' + encodeURIComponent(sup), { waitUntil: 'networkidle0' }); await sleep(600);
+  // colour, icon and «learnable» are folded under «Оформление», after what the node says
+  check(await page.$eval('.node-props .node-look', (d) => !d.open && d.previousElementSibling !== null).catch(() => false),
+    'the look is folded, after the properties');
+  await page.click('.node-props .node-look > summary'); await sleep(200);
   check(await page.$('.node-props .prop-color') !== null && await page.$('.node-props .prop-learnable') !== null,
     'a type\'s popup edits its colour and learnable flag');
   // a colour chosen: the picker commits with the browser's change event
@@ -147,7 +151,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.evaluate(() => { const b = document.querySelector('div.error button'); if (b) b.click(); });
   // an edge's own properties: from its chip in the popup, or by tapping the relation's name on the map
   await page.goto(BASE + '#/c/' + encodeURIComponent(sup), { waitUntil: 'networkidle0' }); await sleep(500);
-  await page.evaluate(() => [...document.querySelectorAll('.links .chip')].find((c) => /снабжает/.test(c.textContent)).querySelector('.chip-props').click());
+  // the relation's links are under its words in the type's popup, once (no second list of chips)
+  check(await page.$$eval('.panel .links', (ls) => ls.every((l) => l.closest('.relation-row'))), 'a type\'s links are shown once: in its relation rows');
+  await page.evaluate(() => [...document.querySelectorAll('.relation-row')].find((x) => x.querySelector('.rel-id').value === 'поставляет-для').querySelector('.links .chip .chip-props').click());
   await sleep(300);
   check(await page.$('.edge-props .prop-new-key') !== null, 'a link chip opens the edge\'s own properties');
   await page.type('.edge-props .prop-new-key', 'срок');
@@ -298,7 +304,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.waitForSelector('.new-graph-form');
     if (ontology) await page.select('.new-graph-ontology', ontology);
     await page.type('.new-graph-title', title);
-    await page.type('.new-graph-id', 'urn:test:' + Date.now().toString(36));
+    await G.typeUrn(page, 'urn:test:' + Date.now().toString(36));
     await page.click('.new-graph-create'); await sleep(800);
   };
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
@@ -354,7 +360,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await page.$$eval('.graphs-page .entity-row', (es) => es.every((e) => e.querySelector('.export-log') && e.querySelector('.export-agent') && e.querySelector('.export-ttl'))),
     'each row exports (edn, md, ttl)');
   const rowText = (t) => page.evaluate((t) => { const r = [...document.querySelectorAll('.entity-row')].find((e) => e.querySelector('.entity-title').textContent === t); return r ? r.textContent + (r.querySelector('.delete') ? ' [delete]' : '') : ''; }, t);
-  check(/Онтология: Обучение \(встроенная\)/.test(await rowText('Мой граф')), 'each row names its ontology — learning by default');
+  const mine = await rowText('Мой граф');
+  check(/обучение/.test(mine), `each row names its kind — learning by default (${mine})`);
+  check(/данные · Онтология: Магазин/.test(await rowText('Магазин')), 'a data graph\'s row names its ontology');
   const used = await rowText('Онтология: Магазин');
   check(/графов с ней: 1/.test(used) && !/\[delete\]/.test(used), 'a graph others use as their ontology says how many, and has no delete');
   // rename and delete an unused one (the dialog is accepted)

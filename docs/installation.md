@@ -180,10 +180,13 @@ leave `:embed-url` unset and the local model makes the vectors.
 
 ## Demo graphs
 
-With `[:app :demos true]` (the default) the server seeds three demo graphs —
-SQL for analysts, information security, vineyard basics — once, on its first
-start, into an EMPTY database, as `urn:loretile:demo:sql`, `…:infosec` and
-`…:vineyard`. Everyone shares them.
+With `[:app :demos true]` (the default) the server seeds six demo graphs —
+three to learn from (SQL for analysts, information security, vineyard basics),
+an ontology with a data graph on it (the platform model, the platform in
+production) and «Loretile: the complete guide» (a course on Loretile itself,
+with screenshots) — once, on its first start, into an EMPTY database, as
+`urn:loretile:demo:sql`, `…:infosec`, `…:vineyard`, `…:platform-model`,
+`…:platform` and `…:guide`. Everyone shares them.
 
 - `[:app :demos-locale]` — their language: `"ru"` (default), `"de"` or `"en"`.
 - `[:app :demos false]` — no demo graphs, and the app offers none.

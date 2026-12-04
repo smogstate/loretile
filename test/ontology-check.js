@@ -39,7 +39,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const openDrawer = async () => { await page.click('.burger'); await sleep(350); };
   const railTitles = () => page.evaluate(() => [...document.querySelectorAll('.rail .rbtn')].map((b) => b.title));
   const addNode = async (title, type) => {
-    await page.evaluate(() => [...document.querySelectorAll('.rail .rbtn')].find((e) => /Тема/.test(e.title)).click());
+    await page.evaluate(() => document.querySelector('.rail .nav-add').click());
     await page.waitForSelector('.modal input');
     if (type) await page.select('.modal select.node-type', type);
     await page.type('.modal input', title);
@@ -94,7 +94,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await (await nodeByTitle(/Выставление/)).click(); await sleep(250);
   await (await nodeByTitle(/Выставление/)).click(); await sleep(600);
   const panel = await page.$eval('.gpopup .panel', (e) => e.textContent);
-  check(/выполняется ← Бухгалтер/.test(panel), 'the receiving end reads the inverse label');
+  check(/выполняется ←\s*1\s*▾\s*Бухгалтер/.test(panel), 'the receiving end reads the inverse label, links grouped: ' + panel.slice(0, 300));
   check(!/Вопросы/.test(panel) && !/вопрос/.test(panel), 'no questions section on a node that is not learnable');
   check(/процесс/.test(await page.$eval('.gpopup .node-type-badge', (e) => e.textContent)), 'the node type is on the panel head');
 

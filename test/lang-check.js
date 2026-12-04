@@ -35,7 +35,7 @@ const ENUMS = /\b(worked-example|single-choice|multi-choice|explain-back|apprent
     const what = loc === 'ru' ? 'no raw enum tokens' : 'no Cyrillic';
     await page.goto(BASE, { waitUntil: 'networkidle0' });
     await page.evaluate((l) => {
-      localStorage.clear();
+      localStorage.clear(); { const g = 'urn:loretile:graph:t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); localStorage.setItem('loretile-graphs', '[{:id "' + g + '" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); }
       localStorage.setItem('loretile-locale', l);
       localStorage.setItem('loretile-tour-done', '1');
       localStorage.setItem('loretile-chat-tour-done', '1');

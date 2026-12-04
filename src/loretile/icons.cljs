@@ -21,6 +21,8 @@
            "M19 7a1.9 1.9 0 1 0 0-3.8A1.9 1.9 0 0 0 19 7z"
            "M12 22a1.9 1.9 0 1 0 0-3.8 1.9 1.9 0 0 0 0 3.8z"
            "M10.4 10.2 6.3 6.4" "M13.6 10.2l4.1-3.8" "M12 14.1v4"]
+   ;; the Graphs view: a stack of graphs (the drawer's Map is :graph)
+   :graphs ["M12 3.5l8.5 4.5-8.5 4.5L3.5 8z" "M3.5 12l8.5 4.5 8.5-4.5" "M3.5 16l8.5 4.5 8.5-4.5"]
    :rows ["M9.5 6h11" "M9.5 12h11" "M9.5 18h11"
           "M4.5 6h0.01" "M4.5 12h0.01" "M4.5 18h0.01"]
    :mic ["M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"
@@ -52,6 +54,8 @@
    :minus ["M6 12h12"]
    :expand ["M8 3H3v5" "M16 3h5v5" "M3 16v5h5" "M21 16v5h-5"]
    :shrink ["M8 3v5H3" "M16 3v5h5" "M8 21v-5H3" "M16 21v-5h5"]
+   ;; «Fit»: the frame round what the map shows
+   :fit ["M8 3H3v5" "M16 3h5v5" "M3 16v5h5" "M21 16v5h-5" "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"]
    :back ["M15 5l-7 7 7 7"]
    :plus ["M12 5v14" "M5 12h14"]
    ;; the composer's send: an arrow, not the word «Отправить» — a full

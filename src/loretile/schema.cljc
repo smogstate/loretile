@@ -74,6 +74,12 @@
    ;; dependent's own level (review A1)
    [:min-level {:optional true} level]])
 
+;; a learning object's picture (2026-12-04, the guide demo): a SAME-ORIGIN
+;; path under the app's own static img/ or demo/ (public/, served beside the
+;; app) — no scheme, no host, no «..» or hidden segment — so no graph makes a
+;; reader's browser fetch from elsewhere. Checked by the guard with the shape.
+(def media-ref-re #"^(?:img|demo)/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.(?:png|jpe?g|webp|gif)$")
+
 (def object-payload
   [:map
    [:id :string] [:concept-id :string]
@@ -83,7 +89,7 @@
    ;; Orthogonal to :level (how deep) and :namespace (who wrote it)
    [:audience {:optional true} [:set :string]]
    [:text {:optional true} :string]
-   [:media-ref {:optional true} :string]
+   [:media-ref {:optional true} [:re media-ref-re]]
    [:grounded-in {:optional true} :string]     ; source id
    [:anchor {:optional true} :string]])        ; where in it: "p12" (page) or a heading slug
 

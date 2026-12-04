@@ -27,7 +27,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const namings = async () => (await evs()).filter((x) => /\[:graph-set \{:authors \{/.test(x));
   const addTopic = async (title) => {
     await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
-    await page.evaluate(() => [...document.querySelectorAll('.rail .rbtn')].find((e) => /Тема/.test(e.title)).click());
+    await page.evaluate(() => document.querySelector('.rail .nav-add').click());
     await page.waitForSelector('.modal input');
     await page.type('.modal input', title);
     await page.type('.modal textarea', title + ' — определение.');

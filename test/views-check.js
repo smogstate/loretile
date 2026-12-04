@@ -2,8 +2,9 @@
 // the map. On a typed graph: «show only this» → only it; «add neighbours» → it
 // and its neighbours, the bar's words; a path to a topic found in the palette →
 // chains left → right in the server's order; hide → gone; back / forward; save
-// → in the Views menu, its address, reload → the same scene; pin, rename,
-// delete; the palette's «in view» marker, its scope switch (Tab) and «add to
+// → in the Views drop-down (remembered open), its address, reload → the same
+// scene; pin, rename, delete behind a row's «⋯»; none left → how to make one;
+// another graph → its views, a big one's most connected as the last section; the palette's «in view» marker, its scope switch (Tab) and «add to
 // this view»; Escape twice → Home, the normal map. On a big graph (800
 // topics): a neighbours scene laid out as a star system around its topic, the
 // galaxy level's «save as view» in one shot (its members and border), Home
@@ -235,7 +236,8 @@ const STATE = () => {
     await page.click('.vb-save');
     await page.waitForSelector('.view-save input[name=title]');
     const preset = await page.$eval('.view-save input[name=title]', (e) => e.value);
-    check(preset === s.words, `the title starts as the steps in words («${preset}»)`);
+    check(preset.length <= 40 && s.words.startsWith(preset.replace(/…$/, '')) && preset !== s.words,
+      `the title starts short: the first step's words, not the whole recipe («${preset}» of «${s.words}»)`);
     await page.$eval('.view-save input[name=title]', (e) => { e.value = ''; });
     await page.type('.view-save input[name=title]', 'Пути к Эпсилону');
     await page.click('.view-save button[type=submit]');
@@ -245,15 +247,38 @@ const STATE = () => {
     check(/^#\/v\/\w+$/.test(s.hash) && s.scene.saved && s.scene.saved.title === 'Пути к Эпсилону' && !s.scene['dirty?'], `saved: its address is ${s.hash}`);
     const listed = JSON.parse(await (await app.op('views', { graph: DATA, owner: 'Вера' })).text());
     check(listed.length === 1 && listed[0].owner === 'Вера' && listed[0].recipe.length === 4 && !listed[0].pinned, 'the server keeps it, the Settings name its owner, not pinned');
-    await page.click('.views-btn'); await page.waitForSelector('.views-menu');
-    check(await page.$$eval('.views-menu .view-open', (bs) => bs.map((b) => b.textContent).join()) === 'Пути к Эпсилону', 'it is in the Views menu');
+    await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-open', { timeout: 5000 }).catch(() => {});
+    check(await page.$$eval('.views-menu .view-open', (bs) => bs.map((b) => b.textContent).join()) === 'Пути к Эпсилону', 'it is in the Views drop-down');
+    check(await page.evaluate(() => localStorage.getItem('loretile-views-open')) === '1', 'the drop-down open is remembered on this device');
     await shot('views-bar-menu');
+    // a phone: the words keep one line with ← (cut with «…»), the actions under them
+    await page.click('.views-btn');
+    await page.setViewport({ width: 390, height: 844 }); await sleep(500);
+    await page.click('.vb-back'); await sleep(900);
+    const bar = await page.evaluate(() => { const r = (s) => { const e = document.querySelector(s); return e && e.getBoundingClientRect(); };
+      const w = r('.vb-words'), b = r('.vb-back'), h = r('.vb-home'), bar = r('.view-bar');
+      return { one: !!(w && b && Math.abs((w.top + w.height / 2) - (b.top + b.height / 2)) < 4 && w.height < 24),
+               cut: getComputedStyle(document.querySelector('.vb-words')).textOverflow, inside: bar.right <= 390 - 60, actions: !!(h && h.top >= w.bottom - 2) }; });
+    check(bar.one && bar.cut === 'ellipsis' && bar.inside && bar.actions, 'at 390 px the bar keeps ← and the words on one line, the actions under them: ' + JSON.stringify(bar));
+    await shot('views-bar-phone');
+    await page.click('.vb-fwd'); await sleep(600);
+    await page.setViewport({ width: 1280, height: 900 }); await sleep(500);
+    await page.click('.views-btn'); await page.waitForSelector('.views-menu');
     await page.click('.views-btn');
     const before = s.titles.join();
     await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
     s = await drawn(5);
     check(s.hash === '#/v/' + vid && s.titles.join() === before && s.scene.saved && s.scene.saved.id === vid, 'reloaded at its address: the same scene, replayed');
-    check(/Пути к Эпсилону/.test(s.words || ''), `the bar names the saved view: «${s.words}»`);
+    check(s.words === 'Пути к Эпсилону', `the bar names the saved view, its title once: «${s.words}»`);
+    // «Copy link»: the view's address in the clipboard, a snack says so
+    await browser.defaultBrowserContext().overridePermissions(app.base.replace(/\/$/, ''), ['clipboard-read', 'clipboard-write', 'clipboard-sanitized-write']).catch(() => {});
+    await page.click('.vb-link'); await sleep(400);
+    const clip = await page.evaluate(() => navigator.clipboard.readText()).catch((e) => 'unread: ' + e.message);
+    check(clip === app.base.replace(/\/$/, '') + '/#/v/' + vid || clip.endsWith('#/v/' + vid), `«Copy link» puts the view's address in the clipboard: ${clip}`);
+    check(/Ссылка скопирована/.test(await page.$eval('.snack', (e) => e.textContent).catch(() => '')), 'and a snack says so');
+    await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-link', { timeout: 5000 }).catch(() => {});
+    check(!!(await page.$('.views-menu .view-link')), 'a saved view\'s row in the menu copies its link too');
+    await page.click('.views-btn');
     // a new tab with only the link
     const p2 = await browser.newPage();
     await p2.goto(app.base + '#/v/' + vid, { waitUntil: 'networkidle0' }); await app.loaded(p2);
@@ -261,8 +286,10 @@ const STATE = () => {
     check((await p2.evaluate(STATE)).titles.join() === before, 'the link opened elsewhere shows the same scene');
     await p2.close();
 
-    // (6) pin, rename from the menu
-    await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-pin');
+    // (6) pin, rename from the drop-down: behind the row's «⋯»
+    await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-more');
+    check(!(await page.$('.views-menu .view-pin')), 'pin, rename and delete wait behind the row\'s «⋯»');
+    await page.click('.views-menu .view-more'); await page.waitForSelector('.views-menu .view-pin');
     await page.click('.views-menu .view-pin'); await sleep(500);
     check(JSON.parse(await (await app.op('views', { graph: DATA })).text()).some((v) => v.id === vid && v.pinned),
       'pinned: listed for everyone (no owner asked)');
@@ -299,15 +326,44 @@ const STATE = () => {
     s = await drawn(9);
     check(s.scene === null && s.titles.length === 9 && s.back && !s.home, 'Escape twice: Home, the whole graph again — Back still leads to the draft');
 
-    // (9) delete from the menu
-    await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-del');
+    // (9) delete from the drop-down
+    await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-more');
+    if (!(await page.$('.views-menu .view-del'))) await page.click('.views-menu .view-more');
+    await page.waitForSelector('.views-menu .view-del');
     await page.click('.views-menu .view-del'); await sleep(600);
     check(JSON.parse(await (await app.op('views', { graph: DATA, owner: 'Вера' })).text()).length === 0 && !(await page.$('.views-menu .view-open')),
-      'deleted: gone from the server and the menu');
+      'deleted: gone from the server and the drop-down');
+    check(/Сохранённых видов пока нет/.test(await page.$eval('.views-none', (e) => e.textContent).catch(() => '')) &&
+      /меню темы/.test(await page.$eval('.views-none .muted', (e) => e.textContent).catch(() => '')),
+      'none left: «Сохранённых видов пока нет» and how to make one');
+    await shot('views-none');
     await page.click('.views-btn');
+
+    // (10) the node menu's last two: every node of its type, the graph's cycles
+    const its = await menu(T.a, 'nm-type');
+    check(its.some(([c, t]) => /nm-type/.test(c) && t === 'Все узлы типа «Service»') && its.some(([c, t]) => /nm-cycles/.test(c) && t === 'Найти циклы'),
+      'the node menu offers «every node of its type» and «find cycles»: ' + JSON.stringify(its.slice(-2)));
+    s = await drawn(7);
+    check(s.scene.recipe.slice(-1)[0].step === 'select' && s.scene.recipe.slice(-1)[0].type === 'Service' && s.titles.length === 7,
+      `«every node of its type» shows the seven services (${s.titles.length}; «${s.words}»)`);
+    await menu(T.a, 'nm-cycles');
+    s = await drawn(0);
+    check(s.scene.recipe.length === 1 && s.scene.recipe[0].step === 'cycles' && s.note === 'Циклов нет' && !(await page.$('.vb-save')),
+      `«find cycles» on a graph with none: the note «${s.note}», no Save for an empty scene`);
+    await shot('views-no-cycles');
+    await page.click('.vb-home'); await drawn(9);
+
+    // (11) open, the drop-down lists the next graph's views when another graph opens
+    await page.click('.views-btn'); await page.waitForSelector('.views-menu');
 
     // --- a big graph ---------------------------------------------------------------
     await page.evaluate((g) => loretile.store.switch_graph_BANG_(g), BIG);
+    await sleep(300);
+    await page.waitForSelector('.views-none', { timeout: 5000 }).catch(() => {});
+    check(!!(await page.$('.views-none')) && !(await page.$('.views-menu .view-open')), 'still open after the graph switch, it lists that graph\'s views (none)');
+    await page.waitForSelector('.views-dd.has-hubs .hubs', { timeout: 30000 }).catch(() => {});
+    check(!!(await page.$('.views-dd.has-hubs .hubs')), 'a big graph: the most connected are the drop-down\'s last section');
+    await page.click('.views-btn');
     await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length > 30, { timeout: 60000 });
     await sleep(1200);
     const hood = () => page.evaluate(() => { const h = loretile.ui.hood(loretile.store.kg()); return h && cljs.core.get(h, cljs.core.keyword('centre')); });

@@ -29,15 +29,24 @@ async function listRows(page, base) {
   return page.$$eval(deviceRow, (es) => es.map((e) => (e.classList.contains('on') ? '*' : '') + e.querySelector('.entity-title').textContent));
 }
 
+// the «new graph» form's URN field holds one offered from the title: replace it
+async function typeUrn(page, urn) {
+  await page.click('.new-graph-id');
+  await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control');
+  await page.keyboard.press('Backspace');
+  await page.type('.new-graph-id', urn);
+}
+
 // «Новый граф» in the Graphs view: the form takes a title and an ontology —
 // "learning" (default), "ontology" (the graph describes types) or a graph id
 async function newGraph(page, base, title, ontology = 'learning') {
   await page.goto(base + '#/graphs', { waitUntil: 'networkidle0' });
   await sleep(250);
-  await page.click('.graphs-page .new-graph');
+  // a device with no graph shows the form inline (the first visit), else it is a button away
+  if (await page.$('.graphs-page .new-graph')) await page.click('.graphs-page .new-graph');
   await page.waitForSelector('.new-graph-form');
   await page.type('.new-graph-title', title);
-  await page.type('.new-graph-id', 'urn:test:' + Date.now().toString(36));   // graph ids are URNs, named in the form
+  await typeUrn(page, 'urn:test:' + Date.now().toString(36));   // graph ids are URNs, named in the form
   await page.select('.new-graph-ontology', ontology);
   await page.click('.new-graph-create');
   await sleep(700);
@@ -96,4 +105,4 @@ async function graphFromOntologyFile(page, file, title) {
     return true;
   }, text, path.basename(file), title);
 }
-module.exports = { openGraph, listRows, newGraph, graphFromOntologyFile, passTriage, sleep };
+module.exports = { typeUrn, openGraph, listRows, newGraph, graphFromOntologyFile, passTriage, sleep };

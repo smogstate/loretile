@@ -1,6 +1,10 @@
 // The fourth use case (wiki/Continuous-Learning.md §9): several graphs side
 // by side, so a person can bring their own material into a graph of their
-// own. Plus publish-and-pin (wiki/Data-Model.md): a learner in flight keeps
+// own. The app shell (2026-12-04): a first visit makes no graph; the top bar
+// names the open graph and its kind and switches graphs; the Graphs view is
+// one list with kind tags; the «new graph» form offers the server's
+// ontologies and a URN from the title, checked as typed; a data graph shows
+// no learning chrome. Plus publish-and-pin (wiki/Data-Model.md): a learner in flight keeps
 // folding at the publication they started under, while the author edits on.
 // Usage: node test/graphs-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
@@ -35,22 +39,28 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
   const nodes = () => page.evaluate(() => document.querySelectorAll('.node').length);
 
-  // a fresh install has one graph, and it is the personal one
+  // a fresh install has no graph: none is made behind the person's back (2026-12-04)
   const rows0 = await G.listRows(page, BASE);
-  check(rows0.length === 1, 'a fresh install has exactly one graph');
-  check(/Мой граф/.test(rows0[0]), 'and it is the personal graph, where bring-your-own-material starts');
+  check(rows0.length === 0, 'a fresh install has no graph — none is made for a first visit');
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
+  check(await page.$('.graphs-page .first-visit .load-demo') !== null && await page.$('.first-visit .new-graph-form') !== null,
+    'the map of no graph is the Graphs view: the demos and the «new graph» form');
+  check(await page.$('.graph-switch') === null && await page.title() === 'Loretile', 'the top bar and the tab name no graph');
+  await page.type('.first-visit .new-graph-title', 'Мой граф');
+  check(await page.$eval('.first-visit .new-graph-id', (e) => e.value) === 'urn:local:moy-graf', 'its form offers a URN from the title: urn:local:<slug> by default');
 
-  // load a demo: it lands in a graph of its OWN, the personal one is untouched
+  // load a demo: it lands in a graph of its OWN
   await page.click('.load-demo');
   await sleep(2200);
   const demoNodes = await nodes();
   check(demoNodes > 10, 'the demo graph loaded');
-  check((await G.listRows(page, BASE)).length === 2, 'the demo did not land in the personal graph');
-  await G.openGraph(page, BASE, /Мой граф/);
-  await sleep(600);
-  check(await nodes() === 0, 'switching back, the personal graph is still empty');
-  check(await page.$('.load-demo') !== null, 'and it offers the empty-map start again');
+  check((await G.listRows(page, BASE)).length === 1, 'the demo is a graph of its own');
+  // a graph of the person's own, empty, beside it
+  await G.newGraph(page, BASE, 'Мой граф');
+  await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(600);
+  check(await nodes() === 0 && (await G.listRows(page, BASE)).length === 2, 'a new graph is empty, the demo untouched');
+  await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
+  check(await page.$('.load-demo') !== null, 'and its empty map offers the demos');
 
   // a graph of your own: create, author in it, and it stays separate
   await G.newGraph(page, BASE, 'Мой учебник');
@@ -58,7 +68,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(rows3.length === 3, 'a new graph was created');
   check(rows3.some((r) => /^\*Мой учебник/.test(r)), 'and it is the one now open');
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
-  await page.evaluate(() => [...document.querySelectorAll('.rail .rbtn')].find((e) => /Тема/.test(e.title)).click());
+  await page.evaluate(() => document.querySelector('.rail .nav-add').click());
   await page.waitForSelector('.modal input');
   await page.type('.modal input', 'Моя тема из PDF');
   await page.type('.modal textarea', 'Определение, которое я принял сам.');
@@ -199,6 +209,106 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(!/не найдена/.test(stranded) || await page.$('.learn button.primary') !== null,
     'a run written by an older version is recoverable, not a dead end');
 
+
+  // --- the app shell (2026-12-04) --------------------------------------------
+  const bar = () => page.evaluate(() => ({
+    title: (document.querySelector('.graph-name .graph-title') || {}).textContent,
+    tag: (document.querySelector('.graph-name .kind-tag') || {}).textContent,
+    tab: document.title,
+  }));
+  await G.openGraph(page, BASE, /SQL|аналитик/); await app.loaded(page);
+  let b = await bar();
+  check(b.title === 'SQL для аналитиков' && b.tag === 'обучение', `the top bar names the open graph and its kind (${b.title} · ${b.tag})`);
+  check(b.tab === 'SQL для аналитиков — Loretile', `so does the tab (${b.tab})`);
+  // the platform demo: data on an ontology the device never opened
+  await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
+  await page.click('.graphs-page .add-demo'); await sleep(300);
+  await page.evaluate(() => [...document.querySelectorAll('.modal .demo-row')].find((r) => /продакшен/.test(r.textContent)).click());
+  await app.loaded(page); await sleep(1200);
+  b = await bar();
+  check(b.title === 'Платформа — продакшен' && b.tag === 'данные · Модель платформы', `a data graph's tag names its ontology (${b.tag})`);
+  // the dropdown: the recent graphs, the latest first, and «All graphs…»
+  await page.click('.graph-name'); await sleep(250);
+  const menu = await page.$$eval('.graph-menu a', (as) => as.map((a) => a.textContent));
+  check(/^SQL для аналитиков/.test(menu[0]) && /Все графы/.test(menu[menu.length - 1]) && !menu.some((m) => /Платформа/.test(m)),
+    `the top bar lists the recent graphs, the latest first, and all graphs (${menu.join(' | ')})`);
+  await page.evaluate(() => document.querySelector('.graph-menu .graph-pick').click());
+  await app.loaded(page); await sleep(900);
+  check((await bar()).title === 'SQL для аналитиков' && await nodes() === demoNodes, 'picking one there opens it');
+  await page.click('.graph-name'); await sleep(250);
+  await page.evaluate(() => [...document.querySelectorAll('.graph-menu .graph-pick')].find((a) => /Платформа/.test(a.textContent)).click());
+  await app.loaded(page); await sleep(1500);
+
+  // a data graph shows no learning chrome
+  check(await page.$('.hats') === null && await page.$('.tracker') === null, 'a data graph: no author/learner hats, no publish count');
+  check(await page.$('.nav-layout') === null && await page.$('.nav-course') === null, 'no prerequisite layout, no course on the rail');
+  check(await page.$eval('.rail .nav-add', (e) => e.getAttribute('aria-label')).catch(() => '') === 'Узел'
+    && /узел/.test(await page.$eval('.rail .nav-search', (e) => e.getAttribute('aria-label')).catch(() => '')),
+    'the rail speaks of nodes, to a screen reader too');
+  check(await page.$$eval('.rail .rbtn', (bs) => bs.every((x) => x.getAttribute('aria-label'))), 'every rail button has an aria-label');
+  await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control'); await sleep(300);
+  const pal = await page.evaluate(() => ({ ph: document.querySelector('.cmd-input').placeholder, rows: [...document.querySelectorAll('.cmd-list li')].map((l) => l.textContent) }));
+  check(/узла/.test(pal.ph) && !pal.rows.some((r) => /Курсы|Новый курс|Новая тема/.test(r)) && pal.rows.some((r) => /Новый узел/.test(r)),
+    `the palette: no courses, a new node, a node placeholder (${pal.ph})`);
+  await page.type('.cmd-input', 'оформления'); await sleep(250);
+  check((await page.$$eval('.cmd-list li', (ls) => ls.map((l) => l.textContent))).some((r) => /Сервис/.test(r) && !/тема/.test(r)), 'a node found there says its type, not «topic»');
+  await page.keyboard.press('Escape'); await sleep(200);
+  await page.goto(BASE + '#/c/checkout-api', { waitUntil: 'networkidle0' }); await sleep(900);
+  check(await page.$('.panel .split-open') === null && await page.$('.panel .deprecate') === null && !/Учебные объекты/.test(await page.$eval('.panel', (e) => e.textContent)),
+    'its popup: no learning objects, no split, no deprecate');
+  check(await page.$eval('.pt-close', (e) => e.tagName) === 'BUTTON', 'the popup closes with a button, like min and max');
+  // a learning graph keeps them
+  await page.click('.graph-name'); await sleep(250);
+  await page.evaluate(() => [...document.querySelectorAll('.graph-menu .graph-pick')].find((a) => /SQL/.test(a.textContent)).click());
+  await app.loaded(page); await sleep(900);
+  check(await page.$('.hats') !== null && await page.$('.nav-layout') !== null, 'a learning graph keeps its hats and the prerequisite layout');
+  await page.goto(BASE + '#/c/group-by', { waitUntil: 'networkidle0' }); await sleep(900);
+  check(await page.$('.panel .split-open') !== null && await page.$('.panel .deprecate') !== null, 'and its popup keeps split and deprecate');
+
+  // ONE list: this device's graphs and the server's, the same row, a kind tag each
+  await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(800);
+  const listRow = (t) => page.evaluate((t) => {
+    const r = [...document.querySelectorAll('.graph-list .entity-row')].find((e) => e.querySelector('.entity-title').textContent === t);
+    return r && { server: r.classList.contains('server-row'), tag: r.querySelector('.kind-tag').textContent, meta: r.querySelector('.entity-meta').textContent,
+                  acts: ['.open-graph', '.rename', '.archive', '.more-menu'].filter((s) => r.querySelector(s)).length,
+                  hidden: !!r.querySelector('.more-menu .export-log') && !r.querySelector('.more-menu').open };
+  }, t);
+  const model = await listRow('Модель платформы');
+  check(model && model.server && model.tag === 'онтология' && /узлов: 8/.test(model.meta) && /графов с ней/.test(model.meta),
+    `a server graph never opened here is in the one list: its kind, its size, who uses it (${JSON.stringify(model)})`);
+  const prod = await listRow('Платформа — продакшен');
+  check(prod && !prod.server && prod.tag === 'данные · Модель платформы' && /узлов: 31/.test(prod.meta) && /изменён \d{4}-/.test(prod.meta),
+    `a device graph: its kind, size and last change (${JSON.stringify(prod)})`);
+  check(model.acts === 4 && prod.acts === 4 && prod.hidden, 'both rows have the same actions; the exports wait behind «⋯»');
+  check(await page.$('.server-graphs') === null, 'no separate «На сервере» block');
+
+  // the «new graph» form: the server's ontologies, a URN from the title, checked as typed
+  await page.click('.graphs-page .new-graph'); await page.waitForSelector('.new-graph-form');
+  for (let i = 0; i < 40 && !(await page.$('.new-graph-ontology option[value="urn:loretile:demo:platform-model"]')); i++) await sleep(150);
+  check(await page.$('.new-graph-ontology option[value="urn:loretile:demo:platform-model"]') !== null,
+    'the form offers an ontology graph the server holds and this device never opened');
+  await page.type('.new-graph-title', 'Карта сервисов');
+  check(await page.$eval('.new-graph-id', (e) => e.value) === 'urn:test:karta-servisov' && await page.$('.new-graph-form .form-problem') === null,
+    'the URN is offered from the title, under the org of the last URN typed (urn:test:<slug>)');
+  const setUrn = async (v) => { await G.typeUrn(page, v); await sleep(150); };
+  await setUrn('not a urn');
+  check(/URN|urn/.test(await page.$eval('.new-graph-form .form-problem', (e) => e.textContent).catch(() => '')), 'a malformed URN is named at once, before Create');
+  await setUrn('urn:loretile:demo:sql');
+  check(await page.$('.new-graph-form .form-problem') !== null, 'and one already taken');
+  await setUrn('urn:acme:services');
+  check(await page.$('.new-graph-form .form-problem') === null, 'a good one clears it');
+  await page.select('.new-graph-ontology', 'urn:loretile:demo:platform-model');
+  await page.click('.new-graph-create'); await sleep(2500); await app.loaded(page);
+  b = await bar();
+  check(b.title === 'Карта сервисов' && b.tag === 'данные · Модель платформы', `the new graph opens on that ontology (${b.title} · ${b.tag})`);
+  check(/:id "urn:acme:services"[^}]*:ontology "urn:loretile:demo:platform-model"|:ontology "urn:loretile:demo:platform-model"[^}]*:id "urn:acme:services"/.test(await page.evaluate(() => localStorage.getItem('loretile-graphs'))),
+    'under the URN typed, bound to the server\'s ontology');
+  await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
+  await page.click('.graphs-page .new-graph'); await page.waitForSelector('.new-graph-form');
+  await sleep(300); await page.type('.new-graph-title', 'Ещё'); await sleep(150);
+  const again = await page.$eval('.new-graph-id', (e) => e.value);
+  check(again === 'urn:acme:esche', `the org of the last URN typed is remembered (${again})`);
+  await page.click('.new-graph-form .row button:not(.primary)'); await sleep(200);
 
   // security review 2026-10-03: a log from another device is untrusted, so
   // import validates every event; this calls store internals, only on a dev build

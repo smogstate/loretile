@@ -4,7 +4,9 @@
    the server at once; here it is provisional until the server confirms it.
    The server's guard judges it on the graph as it stands there — a refusal
    takes the edit back at once and the banner says why; a server out of
-   reach takes back every provisional edit (no offline). Others' edits are
+   reach, or silent for `answer-ms` (frozen), takes back every provisional
+   edit (no offline) — and a request it reads after that is refused there
+   (`:deadline`), so nothing taken back lands later. Others' edits are
    pulled and laid BEFORE the provisional ones; nothing is rebased, nothing
    waits for a person.
 
@@ -73,21 +75,39 @@
                  (str (get d "error") (when (seq ps) (str ": " (str/join "; " (take 3 ps))))))
       (seq t) (subs t 0 (min 300 (count t))))))
 
+(defonce ^:private clock-skew (atom 0))   ; the server's clock minus this one's, ms (its answers' Date header)
+
+(defn- note-clock!
+  "The server's clock, read off answer `r` to a request sent at `t0`."
+  [^js r t0]
+  (let [d (js/Date.parse (.get (.-headers r) "date"))]
+    (when-not (js/isNaN d) (reset! clock-skew (- d (/ (+ t0 (js/Date.now)) 2))))))
+
 (defn graph-op
   "POST api/graph/<op> with `body` — EDN naming the graph ({:graph urn …}):
    no id is ever in a URL. A promise of the answer's text; a 422 (the
    server's guard refused) rejects with the reason read, any other failure
-   with its status."
-  [op body]
-  (-> (js/fetch (str "api/graph/" op) #js {:method "POST" :headers #js {"content-type" "application/edn"}
-                                            :body (pr-str body)})
+   with its status. `timeout` (ms): no answer by then rejects."
+  [op body & [{:keys [timeout]}]]
+  (-> (p/let [t0 (js/Date.now)
+              ^js r (js/fetch (str "api/graph/" op) (cond-> {:method "POST" :headers {"content-type" "application/edn"} :body (pr-str body)}
+                                                      timeout (assoc :signal (js/AbortSignal.timeout timeout))
+                                                      true clj->js))]
+        (note-clock! r t0)
+        r)
       (p/then (fn [^js r] (cond (.-ok r) (.text r)
                                 (= 422 (.-status r)) (p/then (.text r) #(p/rejected (ex-info "refused" {:status 422 :body (reader/read-string %)})))
                                 ;; the server's own words (its JSON {error, problems} or text), never a bare «HTTP 400»
                                 :else (p/then (.text r)
                                               (fn [t] (p/rejected (ex-info (or (server-reason t) (str "HTTP " (.-status r))) {:status (.-status r)})))))))))
 
-(defn- graph-edn [op body] (p/then (graph-op op body) reader/read-string))
+(defn- graph-edn [op body & [opts]] (p/then (graph-op op body opts) reader/read-string))
+
+(defn- answer-ms
+  "How long a sync request waits for the server (sending `n` events): no
+   answer by then takes the edits back (`sync!`), as a refusal does."
+  [n]
+  (+ 12000 (* 5 n)))
 
 (defn server-graphs
   "Promise of every graph the server keeps: [{:id :title :ontology …}]."
@@ -401,7 +421,9 @@
 (defn boot-kg!
   "Boot: the open graph's seed from the server's rows. A promise."
   []
-  (-> (fetch-seed! @store/current) (p/then #(reset! booted :rows)) (p/catch (fn [_] nil))))
+  (if-let [gid @store/current]
+    (-> (fetch-seed! gid) (p/then #(reset! booted :rows)) (p/catch (fn [_] nil)))
+    (p/resolved nil)))
 
 ;; the checks read how the graph was built at boot, the log as the server holds
 ;; it (plus what is unconfirmed here), and whether the open graph is the server's
@@ -441,12 +463,18 @@
         {known :seq} (entry gid)]
     (if (empty? tail)
       0
-      (p/let [{pushed-seq :seq events :events rows :rows}
+      (p/let [ms (answer-ms (count tail))
+              {pushed-seq :seq events :events rows :rows}
               (graph-edn "append"
                          ;; a graph made here (its seed at 0) is CREATED by this push: the
                          ;; server refuses it (409) when its URN is taken
-                         (cond-> {:graph gid :events tail :after known :since (store/seed-head gid)}
-                           (zero? (store/seed-head gid)) (assoc :create true)))]
+                         (cond-> {:graph gid :events tail :after known :since (store/seed-head gid)
+                                  ;; by the server's clock: a request it reads after this (it was
+                                  ;; frozen) is refused — the edits were taken back here by then;
+                                  ;; 2 s before this side gives up, so a late store is answered in time
+                                  :deadline (js/Math.round (+ (js/Date.now) @clock-skew ms -2000))}
+                           (zero? (store/seed-head gid)) (assoc :create true))
+                         {:timeout ms})]
         (let [sent (mapv :ev/id tail)
               others (remove (comp (set sent) :ev/id) events)
               before (store/kg-of gid)]
@@ -463,6 +491,8 @@
    already brings what others stored (wiki/Graph-Store.md § Backend mode)."
   [gid & [{:keys [push-only?]}]]
   (cond
+    ;; no graph open (a first visit): nothing to sync
+    (nil? gid) (p/resolved nil)
     ;; no seed yet: events pulled now would land before it — the seed comes first
     (nil? (get @store/seeds gid)) (do (fetch-seed! gid) (p/resolved nil))
     (@busy gid) (do (swap! again conj gid) (p/resolved nil))
@@ -472,7 +502,8 @@
       (swap! status assoc gid :syncing)
       (-> (p/let [pulled (if push-only?
                            0
-                           (p/let [answer (graph-edn "events" {:graph gid :after (:seq (entry gid)) :since (store/seed-head gid)})]
+                           (p/let [answer (graph-edn "events" {:graph gid :after (:seq (entry gid)) :since (store/seed-head gid)}
+                                                     {:timeout (answer-ms 0)})]
                              (lay-in! gid answer)))
                   pushed (push! gid)]
             (swap! status assoc gid :ok)
@@ -492,7 +523,9 @@
                              (reset! store/last-error err)
                              (swap! again conj gid)
                              (swap! status assoc gid :ok))
-                         ;; out of reach: nothing provisional may stay (no offline) —
+                         ;; out of reach, or no answer in time (`answer-ms`: a frozen server):
+                         ;; nothing provisional may stay (no offline), the graph stays the
+                         ;; server's rows and the popup shows them (store/taken-back) —
                          ;; but a graph never synced keeps its log for the next cycle;
                          ;; either way the author is told
                          :else

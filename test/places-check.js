@@ -15,6 +15,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const ops = [];
   for (let i = 0; i < 8; i++) ops.push(`[:node-set "n${i}" {:title "Узел ${i}"}]`);
   for (let i = 1; i < 8; i++) ops.push(`[:edge-set "n${i}" :see-also "n${Math.floor(i / 2)}" {}]`);
+  // one prerequisite: the layout switch is there only where layers can change something
+  ops.push('[:edge-set "n7" :requires "n6" {}]');
   await app.seed('demo', `[{:ev/id "e1" :ev/ns "demo" :ev/actor "t" :ev/ts 1 :ev/type :change :ops [${ops.join(' ')}]}]`);
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   try {

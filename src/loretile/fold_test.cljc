@@ -207,6 +207,17 @@
                                                  :object {:id "o-t" :concept-id "group-by" :kind :explanation
                                                           :level :apprentice :locale "ru" :origin :authored
                                                           :audience "trader" :text "…"}))))))
+    (testing "an object's picture is a same-origin path under img/ or demo/, never a URL or a way out"
+      (let [obj (fn [ref] (e :object-added :object {:id "o-m" :concept-id "group-by" :kind :explanation
+                                                   :level :apprentice :locale "ru" :origin :authored
+                                                   :text "…" :media-ref ref}))
+            kg0 (f/kg sql-events)]
+        (is (nil? (f/guard kg0 (obj "img/guide/ru/path.png"))))
+        (is (nil? (f/guard kg0 (obj "demo/x.webp"))))
+        (doseq [bad ["https://evil.example/x.png" "//evil.example/x.png" "/demo/img/x.png"
+                     "demo/../index.html" "demo/img/../../x.png" "demo/.hidden.png" "demo/img/x.svg"
+                     "javascript:alert(1)" "img/x.png?y=1" "data:image/png;base64,AAAA" "js/x.png" "img/../js/main.js"]]
+          (is (= :invalid-schema (:error (f/guard kg0 (obj bad)))) bad))))
     (testing "course config fields pass the schema"
       (is (schema/valid? (e :course-published
                             :course {:id "x" :title "X" :targets [["select" :novice]]
@@ -355,7 +366,7 @@
 #?(:cljs
    (deftest demo-log-is-sound
      (doseq [file (into ["kg/demo/log.edn"]
-                        (for [slug ["sql" "infosec" "vineyard"] loc ["ru" "de" "en"]]
+                        (for [slug ["sql" "infosec" "vineyard" "guide"] loc ["ru" "de" "en"]]
                           (str "kg/demo/" slug "." loc ".edn")))]
       (let [text (.readFileSync (js/require "fs") file "utf8")
            evs (reader/read-string (str "[" text "]"))
@@ -384,6 +395,33 @@
            (doseq [e (drop (quot (count evs) 2) evs)]
              (is (= (f/guard half e) (f/guard-with (f/map-reader half) e))))
            (is (= kg (reduce #(f/apply-delta %1 (f/delta (f/map-reader %1) %2)) half (drop (quot (count evs) 2) evs))))))))))
+
+;; the ontology + data demo (kg/demo/build_platform.py): the model replays as a
+;; whole typed ontology graph; the data graph, given the model's copy where its
+;; first op names it — as loretile.server.demos seeds it — replays with every
+;; node accepted against its type and no link rule left short
+#?(:cljs
+   (deftest platform-demo-is-sound
+     (doseq [loc ["ru" "de" "en"]]
+       (let [read-log #(reader/read-string (str "[" (.readFileSync (js/require "fs") (str "kg/demo/" % "." loc ".edn") "utf8") "]"))
+             replay (fn [file kg evs]
+                      (reduce (fn [kg e]
+                                (is (schema/valid? e) (str file " " loc " schema: " (:ev/id e) " " (schema/explain e)))
+                                (is (nil? (f/guard kg e)) (str file " " loc " guard: " (:ev/id e) " " (f/guard kg e)))
+                                (f/apply-event kg e))
+                              kg evs))
+             model-evs (read-log "platform-model")
+             model (replay "platform-model" (f/kg []) model-evs)
+             oid (schema/demo-id "platform-model")
+             copy (f/ontology-copy-op model oid (:ev/id (last model-evs)))
+             data-evs (update-in (read-log "platform") [0 :ops]
+                                 (fn [ops] (mapv #(if (= oid (:ontology (second %))) copy %) ops)))
+             data (replay "platform" (f/kg []) data-evs)]
+         (is (:ontology-graph? model) "the model is an ontology graph")
+         (is (some? copy) "and a whole one: a data graph can take it")
+         (is (= 31 (count (:concepts data))))
+         (is (= oid (get-in data [:ontology :graph])) "the data graph is bound to the model")
+         (is (empty? (f/link-gaps data)) "every service has its owner, every release ships")))))
 
 ;; --- publish and pin (wiki/Data-Model.md) ------------------------------------
 ;; A published version is a CUT in the log, not a copy: a learner pinned at
@@ -1828,7 +1866,38 @@ its processes and roles.'''@en .
     (is (= #{:bad-identity} (kinds (prof {:types {:T {:identity "x" :fields {"x" {"value" "text"}}}}}))) "an identity that is not required")
     (is (= #{:unknown-value} (kinds (prof {:types {:T {:fields {"x" {"value" "sha512"}}}}}))))
     (is (= #{:value-type-cycle} (kinds (prof {:types {} :vts {:a {"base" "b"} :b {"base" "a"}}}))))
-    (is (= #{:min-above-max} (kinds (prof {:types {:T {:fields {"x" {"value" "integer" "min" 5 "max" 2}}}}}))))))
+    (is (= #{:crossed-limits} (kinds (prof {:types {:T {:fields {"x" {"value" "integer" "min" 5 "max" 2}}}}}))) "min above max as written")
+    (is (= #{:min-above-max} (kinds (prof {:types {:T {:implements [:V] :fields {"version" {"max" 0}}}} :ifaces {:V versioned}})))
+        "min above max only once narrowed: kept while written, refused at a copy")))
+
+(deftest a-declaration-holds-of-itself
+  (let [k #(kinds (prof {:types {:T {:fields {"x" %}}}}))
+        draft #(set (map :error (typing/draft-problems (prof {:types {:T {:fields {"x" %}}}}))))]
+    (testing "min above max — a text's length, a list's items, a number's value — refused while the ontology is written"
+      (doseq [b ["text" "integer" "number" "list"]]
+        (is (= #{:crossed-limits} (draft {"value" b "min" 90 "max" 50})) b))
+      (is (= #{:crossed-limits} (set (map :error (typing/draft-problems (prof {:types {} :vts {:pct {"base" "number" "min" 90 "max" 50}}}))))) "a value type's own")
+      (is (nil? (typing/problems (prof {:types {:T {:fields {"x" {"value" "number" "min" 50 "max" 50}}}}}))) "min = max holds"))
+    (testing "an example fits its own declaration: kind, limits, pattern, allowed values"
+      (is (= #{:example-misfit} (k {"value" "integer" "example" "ten"})))
+      (is (= #{:example-misfit} (k {"value" "integer" "example" 2.5})))
+      (is (= #{:example-misfit} (k {"value" "number" "min" 90 "max" 100 "example" 50})))
+      (is (= #{:example-misfit} (k {"value" "text" "max" 3 "example" "abcd"})))
+      (is (= #{:example-misfit} (k {"value" "text" "pattern" "^[a-z]+$" "example" "ABC"})))
+      (is (= #{:example-misfit} (k {"value" "text" "enum" ["a" "b"] "example" "c"})))
+      (is (= #{:example-misfit} (k {"value" "date-time" "example" "tomorrow"})))
+      (is (= #{:example-misfit} (set (map :error (typing/draft-problems (prof {:types {} :vts {:slug {"base" "text" "pattern" "^[a-z-]+$" "example" "Not A Slug"}}}))))))
+      (is (nil? (typing/problems (prof {:types {:T {:fields {"x" {"value" "number" "min" 90 "max" 100 "example" 99.9}
+                                                             "y" {"value" "text" "pattern" "^[a-z]+$" "example" "abc"}
+                                                             "z" {"value" "date-time" "example" "2026-12-04T10:00"}}}}})))
+          "examples that fit"))
+    (testing "a label names only a value its own enum has"
+      (is (= #{:label-without-value} (draft {"value" "text" "enum" ["a"] "labels" {"a" "A" "b" "B"}}))))
+    (testing "every one of them explained: the principle it breaks and the fix, in Russian and English"
+      (doseq [kind [:crossed-limits :example-misfit :label-without-value]
+              lang [:ru :en]]
+        (is (seq (:fix (design/explain {:error kind :detail ["T.x"]} lang))) (str kind lang))
+        (is (= :sound (:principle (design/explain {:error kind :detail ["T.x"]} lang))))))))
 
 (deftest an-ontology-graph-refuses-an-unsound-model-and-a-copy-is-migrated
   (let [okg (f/kg release-ontology)]
@@ -1905,11 +1974,11 @@ its processes and roles.'''@en .
         (is (nil? (typing/node-problem p {:kind :T :properties {"env" "prod"}} false)))
         (is (some? (typing/node-problem p {:kind :T :properties {"env" "Production"}} false)) "a label is not a value")))
     (testing "a label for a value not in the enum, or not text, is refused"
-      (is (= #{:label-not-in-enum} (kinds (prof {:types {:T {:fields {"env" (assoc-in env ["labels" "qa"] "QA")}}}}))))
+      (is (= #{:label-without-value} (kinds (prof {:types {:T {:fields {"env" (assoc-in env ["labels" "qa"] "QA")}}}}))) "against its own enum: refused as written")
       (is (= #{:label-not-in-enum} (kinds (prof {:types {:T {:fields {"env" {"value" "text" "labels" {"dev" "Dev"}}}}}}))) "no enum, no labels")
       (is (= #{:bad-declaration} (kinds (prof {:types {:T {:fields {"env" (assoc env "labels" ["dev"])}}}}))))
       (is (= #{:bad-declaration} (kinds (prof {:types {:T {:fields {"env" (assoc env "labels" {"dev" 5})}}}}))))
-      (is (= #{:label-not-in-enum} (kinds (prof {:types {:T {:fields {"envs" {"value" "list" "items" {"value" "text" "enum" ["a"] "labels" {"b" "B"}}}}}}})))
+      (is (= #{:label-without-value} (kinds (prof {:types {:T {:fields {"envs" {"value" "list" "items" {"value" "text" "enum" ["a"] "labels" {"b" "B"}}}}}}})))
           "an item's labels too"))
     (testing "a narrowing merges its labels over the inherited ones, and drops those of values it drops"
       (let [p (prof {:types {:T {:implements [:E] :fields {"env" {"enum" ["dev" "prod"] "labels" {"dev" {"de" "Entwicklung"}}}}}}
@@ -1918,7 +1987,7 @@ its processes and roles.'''@en .
         (is (nil? (typing/problems p)))
         (is (= {"dev" {"de" "Entwicklung"} "prod" "Production"} (:labels f)))
         (is (= ["dev" "prod"] (:enum f))))
-      (is (= #{:label-not-in-enum} (kinds (prof {:types {:T {:implements [:E] :fields {"env" {"enum" ["dev"] "labels" {"prod" "P"}}}}}
+      (is (= #{:label-without-value} (kinds (prof {:types {:T {:implements [:E] :fields {"env" {"enum" ["dev"] "labels" {"prod" "P"}}}}}
                                                 :ifaces {:E {:fields {"env" env}}}})))
           "a narrowing's own label for a value it drops"))
     (testing "a list of enum values: describe names its items' values and labels"

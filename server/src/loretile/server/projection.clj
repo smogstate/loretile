@@ -486,6 +486,11 @@
                              (concat params chunk)))
           (partition-all 500 ids)))
 
+(defn concept-counts
+  "{graph topics} for every projected graph — one scan of the class index (the Graphs view's list)."
+  [db]
+  (locked db (into {} (rows db "SELECT graph, count(*) FROM nodes WHERE class='concepts' AND to_seq IS NULL GROUP BY graph"))))
+
 (defn concept-count [db graph]
   (or (value db "SELECT count(*) FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL" graph) 0))
 

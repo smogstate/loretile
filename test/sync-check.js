@@ -81,7 +81,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const A = await open();
     await G.newGraph(A, BASE, 'Общий граф');
     await A.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
-    await A.evaluate(() => [...document.querySelectorAll('.rail .rbtn')].find((e) => /Тема/.test(e.title)).click());
+    await A.evaluate(() => document.querySelector('.rail .nav-add').click());
     await A.waitForSelector('.modal input'); await A.type('.modal input', 'Икс'); await A.click('.modal button.primary');
     await sleep(1500);   // the edit goes to the server at once
     await syncNow(A);
@@ -94,9 +94,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // B opens it from «На сервере»
     const B = await open();
     await B.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(800);
-    const offered = await B.$$eval('.server-graphs .server-row', (rs) => rs.map((r) => r.textContent));
+    const offered = await B.$$eval('.graph-list .server-row', (rs) => rs.map((r) => r.textContent));
     check(offered.some((t) => /Общий граф/.test(t)), 'B sees it under «На сервере»');
-    await B.click('.server-graphs .open-server'); await sleep(1500);
+    await B.evaluate(() => [...document.querySelectorAll('.graph-list .server-row')].find((r) => /Общий граф/.test(r.textContent)).querySelector('.open-server').click()); await sleep(1500);
     check(await B.evaluate(() => document.querySelectorAll('.node').length) === 1 && /Икс/.test(await log(B)), 'B opens it and has A\'s node');
     check(await B.evaluate(() => window.loretileAppGraphIsServers()), 'B\'s graph is exactly the server\'s (its rows), and B keeps no log');
 
@@ -184,7 +184,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       window.fetch = (u, o) => String(u).includes('api/graph') ? Promise.reject(new TypeError('offline')) : window.__fetch(u, o); });
     await appendNoWait(B, `{:ev/type :change :ops [[:node-set "n-2" {:note "без сети"}]]}`);
     await sleep(800);
-    check(/Сервер недоступен/.test(await B.$eval('div.error', (e) => e.textContent).catch(() => '')), 'out of reach: the banner says the edit was not saved');
+    check(/Сервер не ответил/.test(await B.$eval('div.error', (e) => e.textContent).catch(() => '')), 'out of reach: the banner says the edit was taken back');
     check(!/без сети/.test(await log(B)), 'and the edit is taken back');
     await B.evaluate(() => { window.fetch = window.__fetch; cljs.core.reset_BANG_(loretile.store.last_error, null); });
 
@@ -229,8 +229,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(!!dgid, 'A binds a data graph to its ontology graph; both reach the server');
     const openOnB = async (title) => {
       await B.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' });
-      await B.waitForSelector('.server-graphs .server-row', { timeout: 8000 }).catch(() => {});
-      await B.evaluate((t) => { const r = [...document.querySelectorAll('.server-graphs .server-row')].find((x) => x.textContent.includes(t)); if (r) r.querySelector('.open-server').click(); }, title);
+      await B.waitForSelector('.graph-list .server-row', { timeout: 8000 }).catch(() => {});
+      await B.evaluate((t) => { const r = [...document.querySelectorAll('.graph-list .server-row')].find((x) => x.textContent.includes(t)); if (r) r.querySelector('.open-server').click(); }, title);
       await sleep(1200);
     };
     await openOnB('Общая онтология');

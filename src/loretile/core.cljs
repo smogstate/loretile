@@ -51,14 +51,18 @@
   (chat/restore!)
   (cs/refresh!)                     ; changesets the server holds for it (wiki/Changesets.md)
   (ui/apply-theme!)
-  (store/watch-other-tabs!)
+  ;; each tab keeps its own open graph; one deleted in another tab: a neutral
+  ;; notice — when this tab is looked at, not while hidden — and this tab
+  ;; lands on the Graphs view
+  (store/watch-other-tabs! (fn [title]
+                             (ui/goto! "#/graphs")
+                             (let [say! #(ui/snack! (i18n/t :ui/graph-gone-elsewhere {"{title}" title}))]
+                               (if js/document.hidden
+                                 (.addEventListener js/document "visibilitychange" say! #js {:once true})
+                                 (say!)))))
   (set! (.-lang js/document.documentElement) (name @i18n/locale))
   (ui/read-route!)
-  ;; a first visit lands on the Graphs view — the server's graphs (the demos) to
-  ;; pick from; the address stays as it is, so a reload is the map again
-  (when (and @store/first-visit? (nil? (js/localStorage.getItem "loretile-tour-done"))
-             (contains? #{"" "#" "#/"} js/location.hash))
-    (reset! ui/route {:view :graphs}))
+  ;; a first visit opens no graph: the app shows the Graphs view (ui/app)
   (js/window.addEventListener "hashchange" ui/read-route!)
   (ui/global-keys!)
   (reset! root (rdc/create-root (js/document.getElementById "app")))

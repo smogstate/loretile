@@ -96,7 +96,7 @@ const LOOK = (sels) => {
         localStorage.clear(); localStorage.setItem('loretile-locale', 'ru'); localStorage.setItem('loretile-theme', theme);
         for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
         localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Парк" :ontology "${o}" :server? true} {:id "${o}" :title "Сервисы" :ontology "ontology" :server? true} {:id "${b}" :title "Группы" :server? true}]`);
-        localStorage.setItem('loretile-graph', `"${d}"`);
+        localStorage.setItem('loretile-graph', `"${d}"`); sessionStorage.setItem('loretile-graph', `"${d}"`);
         localStorage.setItem('loretile-author', '{:id "a-test" :name "Вера"}');
       }, DATA, ONT, BIG, theme);
       await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
@@ -130,15 +130,17 @@ const LOOK = (sels) => {
       await shot('node-menu');
       await judge('node menu', ['.node-menu'], ['.node-menu-t', '.node-menu button']);
       await page.click('.node-menu .nm-only'); await sleep(900);
-      // the view bar, saved, the Views menu
+      // the view bar, saved, the views drop-down
       await page.click('.vb-save'); await page.waitForSelector('.view-save input[name=title]');
       await shot('view-save');
       await judge('save form', ['.view-save'], ['.view-pinned-label']);
       await page.click('.view-save button[type=submit]'); await sleep(800);
+      // the views drop-down: a row, its «⋯» opened
       await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-open');
+      await page.click('.views-menu .view-more'); await page.waitForSelector('.views-menu .view-pin');
       await page.hover('.views-menu .view-open'); await sleep(100);
       await shot('views-menu');
-      await judge('view bar', ['.view-bar', '.views-menu'], ['.vb-words', '.vb-btn', '.views-menu .view-open', '.views-menu .view-pin']);
+      await judge('view bar', ['.view-bar', '.views-dd'], ['.vb-words', '.vb-btn', '.views-dd > summary', '.views-menu .view-open', '.views-menu .view-more', '.views-menu .view-pin', '.views-menu .view-rename']);
       await page.click('.views-btn'); await sleep(150);
       // the path hint
       await menu(T.a); await page.click('.node-menu .nm-path'); await sleep(300);
@@ -159,7 +161,7 @@ const LOOK = (sels) => {
       await judge('json tree', [], ['.fields-form .json-k', '.fields-form .json-v.str', '.fields-form .json-v.num', '.fields-form .json-v.bool',
         '.fields-form .json-v.nul', '.fields-form .json-badge', '.fields-form .json-add', '.fields-form .json-summary']);
       // a field's ⓘ tooltip (its rules in words) and the red line under an input that breaks them
-      await page.hover('.fields-form .field-info'); await sleep(250);
+      await page.hover('.fields-form .field-row:has(input[type=number]) .field-info'); await sleep(250);
       await shot('field-tip');
       await judge('field tooltip', ['.fields-form .field-tip.on'], ['.fields-form .field-tip.on .tip-base', '.fields-form .field-tip.on .tip-lim']);
       await page.mouse.move(2, 2);
@@ -173,10 +175,12 @@ const LOOK = (sels) => {
       await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length > 30, { timeout: 60000 });
       await page.waitForSelector('.ego-arc-label', { timeout: 10000 }).catch(() => {});
       await sleep(1200);
+      // the most connected: the views drop-down's last section
+      await page.click('.views-btn'); await page.waitForSelector('.views-dd .hubs summary');
       await page.click('.hubs summary'); await sleep(200);
       await page.hover('.hubs li:nth-child(2) button'); await sleep(100);
       await shot('star-system');
-      await judge('star system', ['.levels', '.hubs', '.hood-note'],
+      await judge('star system', ['.levels', '.views-dd', '.hood-note'],
         ['.levels .level-cur', '.levels button', '.levels .level-sep', '.hubs summary', '.hubs .hub-t', '.hubs .hub-n', '.hood-note', '.ego-arc-label', 'svg.graph .node-label']);
       const badge = await page.evaluate(() => {
         const t = document.querySelector('.hidden-badge text, .moons-badge text'); if (!t) return null;

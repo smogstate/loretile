@@ -22,6 +22,7 @@
             [loretile.i18n :as i18n :refer [t tn]]
             [loretile.icons :as icons]
             [loretile.llm :as llm]
+            [loretile.schema :as schema]
             [loretile.store :as store]
             [loretile.sync :as sync]
             [loretile.tools :as tools]
@@ -187,16 +188,57 @@
   [kg objs]
   (first (fold/arranged-flat kg objs)))
 
-(defn- prereq-rank
-  "Longest prerequisite chain below a concept inside the closure — the
-   learning order: rank 0 first."
-  [kg closure]
-  (let [req (group-by :from (filter #(and (= :requires (:type %)) (closure (:from %)) (closure (:to %)))
-                                    (:edges kg)))
+(declare part-of)
+
+(defn- learning-order*
+  [kg closure targets]
+  (let [req (reduce (fn [m e] (if (and (= :requires (:type e)) (closure (:from e)) (closure (:to e)))
+                                (update m (:from e) (fnil conj #{}) (:to e))
+                                m))
+                    {} (:edges kg))
+        ;; memoized: the plain recursion walked every path, per render
+        memo (volatile! {})
         rank (fn rank [id seen]
-               (if (seen id) 0
-                   (inc (apply max -1 (map #(rank (:to %) (conj seen id)) (req id))))))]
-    (into {} (map (fn [id] [id (rank id #{})]) closure))))
+               (or (@memo id)
+                   (if (seen id) 0
+                       (let [r (inc (apply max -1 (map #(rank % (conj seen id)) (req id))))]
+                         (vswap! memo assoc id r) r))))
+        ;; a course in PARTS (targets `part-of` a part topic): the parts in the
+        ;; order the targets list them; a prerequisite goes with the part of
+        ;; the first target that needs it. Without parts every topic is in one
+        ;; and the order is the chain rank, then the id, as it always was
+        parts (zipmap (distinct (keep #(part-of kg %) targets)) (range))
+        prio (reduce (fn [p t]
+                       (let [i (get parts (part-of kg t) 0)]
+                         (loop [p p stack (list t)]
+                           (if-let [[x & more] (seq stack)]
+                             (if (contains? p x) (recur p more) (recur (assoc p x i) (into more (req x))))
+                             p))))
+                     {} (filter closure targets))
+        k (fn [id] [(get prio id 0) (rank id #{}) id])]
+    (loop [done [] placed #{} left (sort-by k closure)]
+      (if (empty? left)
+        done
+        ;; requires is acyclic (the guard); were it not, the first left goes
+        (let [x (or (first (filter #(every? placed (req %)) left)) (first left))]
+          (recur (conj done x) (conj placed x) (into [] (remove #{x}) left)))))))
+
+(defonce ^:private order-memo (atom nil))
+
+(defn- learning-order
+  "The closure in learning order: a topic after its prerequisites
+   (requires), and among the topics free to go next, the earlier PART first
+   (a course whose targets are `part-of` part topics — the guide demo — walks
+   part by part, in the order its targets list the parts), then the longest
+   chain below, then the id. The last answer is kept: every topic card of the
+   feed asks for the course's scope on each render."
+  [kg closure targets]
+  (let [[e c t o] @order-memo]
+    (if (and (identical? e (:edges kg)) (= c closure) (= t targets))
+      o
+      (let [o (learning-order* kg closure targets)]
+        (reset! order-memo [(:edges kg) closure targets o])
+        o))))
 
 (defn- course-scope
   "The course's reach, LEVEL-AWARE: {concept level} for every target and
@@ -207,7 +249,7 @@
         closure (set (keys levels))
         locale (:locale course)]
     {:targets targets :closure closure :levels levels :locale locale
-     :order (sort-by (juxt (prereq-rank kg closure) identity) closure)}))
+     :order (learning-order kg closure (map first (:targets course)))}))
 
 ;; --- mastery: a projection over the log --------------------------------------------
 
@@ -362,6 +404,22 @@
 
 (defn- title-of [kg cid] (get-in kg [:concepts cid :title]))
 
+(defn- part-of
+  "The topic `cid` is `part-of` (a course's part, as the guide demo groups
+   its topics), or nil."
+  [kg cid]
+  (some #(when (and (= cid (:from %)) (= :part-of (:type %))) (:to %)) (:edges kg)))
+
+(defn object-media
+  "A learning object's picture under its text (`:media-ref`, a same-origin
+   path the guard admitted — checked again here), lazy, a tap opens it full
+   size; nil without one."
+  [o alt]
+  (when-let [src (:media-ref o)]
+    (when (re-matches schema/media-ref-re src)
+      [:a.lo-media {:href src :target "_blank" :rel "noopener"}
+       [:img {:src src :alt (str alt) :loading "lazy"}]])))
+
 (defn- deal-next!
   "Pop the queue into a check card, or hand over to `done!` when empty."
   [ctx done!]
@@ -425,15 +483,33 @@
   (upd! assoc :stage :final-intro)
   (say! {:kind :final-intro :threshold (or (:pass-threshold course) 80)}))
 
+(defn- diagnostic-size
+  "How many questions the diagnostic asks: the course's `:diagnostic-items`,
+   else 12 — one question per topic of a 78-topic closure (the guide) was a
+   diagnostic nobody finishes."
+  [course]
+  (or (:diagnostic-items course) 12))
+
+(defn- spread-evenly
+  "At most `n` of `xs`, spread evenly over them: the learning order walks
+   part by part and chain by chain, so every part and depth is sampled.
+   Topics left out are not proven, so they stay in the plan."
+  ;; ponytail: an even sample, no inference — passing a hard topic does not
+  ;; yet skip its prerequisites (wiki/MVP.md «infer only via requires skips»)
+  [xs n]
+  (let [c (count xs)]
+    (if (<= c n) (vec xs) (mapv #(nth xs (quot (* % c) n)) (range n)))))
+
 (defn start! [kg course]
   (let [{:keys [order locale levels]} (course-scope kg course)
-        qs (keep #(some->> (deal kg (:graph-id course) (:id course) % locale (levels %)) :id (vector %)) order)]
+        qs (spread-evenly (vec (keep #(some->> (deal kg (:graph-id course) (:id course) % locale (levels %)) :id (vector %)) order))
+                   (diagnostic-size course))]
     (when (or (nil? @run) (shelve!))
     ;; pin the publication this run starts under: the author keeps editing
     ;; at HEAD, this run keeps folding at its cut (wiki «Publish and pin»)
     (reset! run {:id (str (random-uuid)) :course (:id course) :round 1 :stage :diagnostic
                  :graph (:graph-id course) :pin (:pin course)
-                 :queue (vec qs) :answered [] :feed [] :at (js/Date.now)})
+                 :queue qs :answered [] :feed [] :at (js/Date.now)})
     (say! {:kind :narration :text (t :learn/diagnostic-lead)})
     (deal-next! :diagnostic #(enter-plan! kg course))
     (tour/maybe-learn-tour!))))
@@ -829,9 +905,9 @@
   "A topic's material in reading order (fold/arrange-objects, 2026-10-07):
    each example right under what it illustrates, simpler versions behind
    «Объяснить проще» — offered, never forced on the learner."
-  [_]
+  [_ _]
   (let [shown (r/atom #{})]
-    (fn [entries]
+    (fn [entries alt]
       ;; deref HERE, not inside the lazy `for` below: a deref in a lazy seq is
       ;; not tracked, and the button never re-rendered the card
       (let [sh @shown mk @marks-on]
@@ -841,6 +917,7 @@
          [:div.lo-group
           [:div.lo [:span.lo-kind (i18n/enum-label "okind" (:kind object)) (origin-label object)]
            [:p (fold/marks->hiccup (:text object) mk)]
+           (object-media object alt)
            (when (seq simpler)
              (let [on? (contains? sh (:id object))]
                [:<>
@@ -852,7 +929,8 @@
           (for [x examples]
             ^{:key (:id x)}
             [:div.lo.lo-example [:span.lo-kind (i18n/enum-label "okind" (:kind x)) " · " (t :learn/example-tag) (origin-label x)]
-             [:p (fold/marks->hiccup (:text x) mk)]])])]))))
+             [:p (fold/marks->hiccup (:text x) mk)]
+             (object-media x alt)])])]))))
 
 (defn- entry-view [kg course entry live?]
   (case (:kind entry)
@@ -865,11 +943,13 @@
     :sys [:div.msg.msg-sys (:text entry)]
     :topic (let [c (get-in kg [:concepts (:concept entry)])]
              [:div.topic-card
+              (when-let [part (part-of kg (:concept entry))]
+                [:p.muted.topic-part (title-of kg part)])
               [:h2.qtopic (:title c)] [:p.def (:definition c)]
               (let [os (objects-of kg (:concept entry) (:locale course) (get (:levels (course-scope kg course)) (:concept entry)))]
                 [:<>
                  ;; reading order from the author's links (2026-10-07)
-                 [topic-material (fold/arrange-objects kg os)]
+                 [topic-material (fold/arrange-objects kg os) (:title c)]
                  (when (and @marks-on (some #(fold/marked? (:text %)) os))
                    [:p.marks-legend [:mark.mk-essence (t :learn/marks-essence)] " " [:mark.mk-example (t :learn/marks-example)]])])])
     :plan [:div.card.plan-card
@@ -899,7 +979,8 @@
     :check (if (= :exercise (get-in kg [:items (:item entry) :kind]))
              [exercise-card kg course entry live?]
              [check-card kg course entry live?])
-    :result (let [{:keys [ok n pct threshold passed? wrong]} entry]
+    :result (let [{:keys [ok n pct threshold passed? wrong]} entry
+                  mk @marks-on]   ; deref'd here, never inside the lazy `for` below
               [:div.card.result-card
                [:h3 (if passed? (t :learn/passed) (t :learn/failed))]
                [:p.score (t :learn/score {"{ok}" ok "{n}" n "{pct}" pct "{t}" threshold})]
@@ -925,7 +1006,7 @@
                      (if (= :exercise (:kind item))
                        [:<> [:p (t :learn/ex-solution-was)] [:pre.ex-code (correct-answer item)]]
                        [:p (t :learn/correct-was {"{a}" (correct-answer item)})])
-                     (when obj [:p.muted (fold/marks->hiccup (:text obj) @marks-on)])])])
+                     (when obj [:p.muted (fold/marks->hiccup (:text obj) mk)])])])
                (when live?
                  (if passed?
                    [:a.btn.primary {:href "#/courses"} (t :learn/done)]
@@ -1158,10 +1239,16 @@
        ;; what it covers, before it starts (learning review 2026-11-20 D5)
        [:div.start-targets
         [:h3 (t :learn/intro-targets)]
-        [:ul (for [[cid lvl] (:targets course)]
-               ^{:key cid} [:li [:span (title-of kg cid)] [:span.muted.lvl (i18n/enum-label "level" lvl)]])]]
-       ;; how long it takes, before it starts: one question per topic
-       [:p.muted.start-length (t :learn/intro-length {"{n}" (count (:closure (course-scope kg course)))})]
+        ;; a course in parts (its targets `part-of` a part topic): one list per part, under its title
+        (for [group (partition-by #(part-of kg (first %)) (:targets course))
+              :let [part (part-of kg (ffirst group))]]
+          ^{:key (or part (ffirst group))}
+          [:<>
+           (when part [:h4.start-part (title-of kg part)])
+           [:ul (for [[cid lvl] group]
+                  ^{:key cid} [:li [:span (title-of kg cid)] [:span.muted.lvl (i18n/enum-label "level" lvl)]])]])]
+       ;; how long it takes, before it starts: one question per topic, at most the course's diagnostic size
+       [:p.muted.start-length (t :learn/intro-length {"{n}" (min (count (:closure (course-scope kg course))) (diagnostic-size course))})]
        [:button.primary.start {:on-click #(start! kg course)} (t :learn/start)]]
       :else
       (let [feed (:feed @run)
@@ -1199,14 +1286,19 @@
           ;; (typed code, an answer) across a restart or a reopened run
           ;; @opened deref'd HERE, never inside the lazy `for` below (CLAUDE.md
           ;; gotcha: the render would not re-run, and a tap opened nothing)
+          ;; @run too: a deref inside the lazy `for` made dev reagent print a
+          ;; warning built by walking the whole hiccup — kg in every card — on
+          ;; every answer, ~250 ms more per answer (the guide's 78-question
+          ;; diagnostic reached 11 s an answer)
           (let [segs (segments feed)
                 last-seg (peek segs)
-                op @opened]
+                op @opened
+                rid (:id @run)]
             (for [{:keys [from to] :as sg} segs
-                  :let [k [(:id @run) from]
+                  :let [k [rid from]
                         entries (subvec feed from to)
                         open? (or (= sg last-seg) (contains? op k))]]
-              ^{:key (str (:id @run) "/seg/" from)}
+              ^{:key (str rid "/seg/" from)}
               [:div.feed-seg {:class (name (:kind sg))}
                (when (not= sg last-seg)
                  [:button.feed-fold {:class (when open? "open") :aria-expanded (boolean open?)
@@ -1215,7 +1307,7 @@
                (when open?
                  (for [[j e] (map-indexed vector entries)
                        :let [i (+ from j)]]
-                   ^{:key (str (:id @run) "/" i)} [entry-view kg course e (= i last-live)]))]))
+                   ^{:key (str rid "/" i)} [entry-view kg course e (= i last-live)]))]))
           (when (:busy? @run) [:div.msg.msg-sys (t :learn/tutor-thinking)])
           [:div.feed-end]]
          ;; keyed by course and topic: its code is saved under the course it

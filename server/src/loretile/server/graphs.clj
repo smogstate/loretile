@@ -487,12 +487,16 @@
 ;; --- the API -----------------------------------------------------------------------
 
 (defn list-graphs
-  "Every stored graph: {:id :title :ontology :archived :events :updated :seq}."
+  "Every stored graph: {:id :title :ontology :archived :events :updated :seq
+   :nodes} — :nodes as its projection counts them (absent before a graph is
+   first projected: rows are built when first read)."
   []
-  (let [st (event-store)]
+  (let [st (event-store)
+        counts (proj/concept-counts @db)]
     (vec (for [gid (events/graph-ids st)
-               :let [g (locking (lock-of gid) (loaded st gid))]]
-           (assoc (:meta g) :seq (:seq g))))))
+               :let [g (locking (lock-of gid) (loaded st gid))
+                     n (get counts gid)]]
+           (cond-> (assoc (:meta g) :seq (:seq g)) n (assoc :nodes n))))))
 
 ;; --- changesets (wiki/Changesets.md) ---------------------------------------------
 ;; TEXT that changes a graph, posted by CI or a tool with the graph's id in its

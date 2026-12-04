@@ -2,7 +2,8 @@
 // svg directly (ui/draw-live!) instead of re-rendering through React. What
 // must hold at 400 nodes: every node is drawn; a dragged node moves and its
 // links follow it (the direct writes keep nodes and edges together); after
-// the layout settles React's render agrees with them; a tap still selects.
+// the layout settles React's render agrees with them; a tap on a node in
+// view still selects.
 // Prints the frame rate (not asserted — the machine varies).
 // Usage: node test/scale-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
@@ -34,8 +35,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await page.evaluate(() => document.querySelectorAll('.node').length) === N, `all ${N} nodes are drawn`);
 
   // where a node is drawn (its transform) and how far its links' ends are from it
-  const probe = () => page.evaluate(() => {
-    const g = [...document.querySelectorAll('.node')].find((e) => /Узел 0$/.test(e.querySelector('.node-label')?.textContent || e.textContent));
+  let who = 'Узел 0';
+  const probe = () => page.evaluate((who) => {
+    const g = [...document.querySelectorAll('.node')].find((e) => (e.querySelector('.node-label')?.textContent || e.textContent).endsWith(who));
     const m = g.getAttribute('transform').match(/translate\(([-\d.e]+),([-\d.e]+)\)/);
     const x = +m[1], y = +m[2];
     // the line nearest to the node at one of its ends: within the rim when the links follow it
@@ -43,7 +45,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       Math.hypot(+l.getAttribute('x1') - x, +l.getAttribute('y1') - y), Math.hypot(+l.getAttribute('x2') - x, +l.getAttribute('y2') - y))));
     const r = g.getBoundingClientRect();
     return { x, y, gap, sx: r.x + r.width / 2, sy: r.y + r.height / 2 };
-  });
+  }, who);
   // grabbed once the layout has settled: at 1.5 s 400 nodes were still
   // spreading and node 0 was sometimes off screen or moved under the pointer
   // (a flaky FAIL, 2026-11-24). Settled = node 0 still over two polls 0.5 s
@@ -56,6 +58,15 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     still = Math.hypot(b.x - a.x, b.y - a.y) < 0.5 ? still + 1 : 0;
     a = b;
   }
+  // node 0 if it is in view, else a node that is: a first open frames
+  // readable, so much of a 400-node map lies outside the view
+  who = await page.evaluate((who) => {
+    const inView = (n) => { const r = (n.querySelector('.node-body') || n).getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.node') === n; };
+    const all = [...document.querySelectorAll('.node')], label = (n) => n.querySelector('.node-label')?.textContent || n.textContent;
+    const n = all.find((n) => label(n).endsWith(who) && inView(n)) || all.find(inView);
+    return label(n).match(/Узел \d+$/)[0];
+  }, who);
+  a = await probe();
   await page.mouse.move(a.sx, a.sy); await page.mouse.down();
   for (let i = 1; i <= 10; i++) { await page.mouse.move(a.sx + i * 15, a.sy + i * 8); await sleep(40); }
   const mid = await probe();
@@ -70,7 +81,15 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(end.gap < 45, `after the layout settles nodes and links still agree (${Math.round(end.gap)})`);
 
   const t0 = Date.now();
-  const c = await page.evaluate(() => { const r = [...document.querySelectorAll('.node')][20].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+  // a node in view: a first open frames READABLE (titles ≥ 11 px), so most of
+  // 400 nodes lie outside the view — the 20th in the DOM was at y −741 and the
+  // tap hit nothing (an 8 s «slow tap», 2026-12-04)
+  const c = await page.evaluate(() => {
+    for (const n of [...document.querySelectorAll('.node')].slice(20)) {
+      const r = (n.querySelector('.node-body') || n).getBoundingClientRect(); const x = r.x + r.width / 2, y = r.y + r.height / 2;
+      if (document.elementFromPoint(x, y)?.closest('.node') === n) return [x, y];
+    }
+  });
   await page.mouse.click(c[0], c[1]);
   await page.waitForSelector('.node.selected', { timeout: 8000 }).catch(() => {});
   check(await page.$('.node.selected') !== null, `a tap selects (${Date.now() - t0} ms)`);

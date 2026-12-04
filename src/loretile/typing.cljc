@@ -314,11 +314,57 @@
    :labels [#(and (map? %) (every? (fn [l] (or (string? l) (and (map? l) (seq l) (every? string? (vals l))))) (vals %)))
             "an object of value → label, a label a text or an object of language → text"]})
 
+(declare iso-date-time)
+
+(defn- written-base
+  "The base declaration `d` names as written (through its value types), or
+   nil — a narrowing names none, an unknown or cyclic value is named apart."
+  [c d]
+  (when (string? (:value d)) (let [ch (chain c (:value d))] (when-not (:error ch) (last ch)))))
+
+(defn- example-misfit?
+  "Does `ex` break declaration `d` as written — its base `base` (nil when it
+   names none), its own limits, pattern and allowed values?"
+  [d base ex]
+  (let [lo (when (number? (:min d)) (:min d)) hi (when (number? (:max d)) (:max d))
+        size (case base ("integer" "number") ex "text" (count ex) nil)
+        pat (when (and (string? (:pattern d)) (nil? (pattern-problem (:pattern d)))) (:pattern d))]
+    (boolean
+     (or (case base
+           "integer" (not (and (number? ex) (== ex (#?(:clj Math/floor :cljs js/Math.floor) ex))))
+           "number" (not (number? ex))
+           ("text" "date-time") (not (string? ex))
+           ("boolean" "list" "map") true
+           false)
+         (and (= "date-time" base) (string? ex) (not (re-find iso-date-time ex)))
+         (and (number? size) lo (< size lo))
+         (and (number? size) hi (> size hi))
+         (and pat (string? ex) (not (re-find (re-pattern pat) ex)))
+         (and (sequential? (:enum d)) (seq (:enum d)) (not (some #(= % ex) (:enum d))))))))
+
+(defn written-problems
+  "What declaration `d` breaks of itself, as written — whatever else the
+   ontology says (Denis 2026-12-04: a max of 50 under a min of 90 was kept
+   silently): min above max (a text's length, a list's items, a number's
+   value), an example its own declaration refuses, a label for a value its
+   own enum does not have. Malformed values are named apart (`value-checks`)."
+  [d base where]
+  (concat
+   (when (and (number? (:min d)) (number? (:max d)) (> (:min d) (:max d)))
+     [{:error :crossed-limits :detail [where (:min d) (:max d)]}])
+   (when (and (or (string? (:example d)) (number? (:example d))) (example-misfit? d base (:example d)))
+     [{:error :example-misfit :detail [where (:example d)]}])
+   (when (and (map? (:labels d)) (sequential? (:enum d)) (seq (:enum d)))
+     (for [x (sort (keys (:labels d))) :when (not (some #(= x (str %)) (:enum d)))]
+       {:error :label-without-value :detail [where x]}))))
+
 (defn- decl-problems
   "Problems in one declaration as written: unknown keys, a pattern outside
-   the subset, a value or base unknown or cyclic."
-  [c d where]
+   the subset, a value or base unknown or cyclic, what it breaks of itself
+   (`written-problems`; `base` when its value is held apart, a value type's)."
+  [c d where & [base]]
   (concat
+   (written-problems d (or base (written-base c d)) where)
    (for [k (keys d) :when (not (decl-keys k))] {:error :unknown-declaration-key :detail [where (name k)]})
    ;; a declaration's values have their types: "min": "5" made the check throw,
    ;; "required": "no" read as true
@@ -328,6 +374,17 @@
    (when (string? (:value d)) (let [ch (chain c (:value d))] (when (:error ch) [(assoc ch :detail [where (:detail ch)])])))
    (mapcat (fn [k] (when-let [x (get d k)] (when (map? x) (decl-problems c x (str where "." (name k)))))) [:items :values])
    (when (map? (:fields d)) (mapcat (fn [[n x]] (if (map? x) (decl-problems c x (str where "." n)) [{:error :bad-declaration :detail [(str where "." n) "a declaration is an object"]}])) (:fields d)))))
+
+(defn declaration-problems
+  "Declaration `d` (string keys, as an ontology graph stores it) judged as
+   written, in profile `p` (its value types): what `problems` reports of it
+   as `where` — unknown keys, wrong values, an unsafe pattern, an unknown
+   value, what it breaks of itself. The field editor shows them under the
+   field while it is edited."
+  [p d where]
+  (if (map? d)
+    (vec (decl-problems (ctx p) (->decl d) where))
+    [{:error :bad-declaration :detail [where "a declaration is an object"]}]))
 
 (defn- relation-fields
   "Relation `rid`'s fields: {name {:decl expanded :origin [rid]}} — declared
@@ -375,7 +432,7 @@
                (when-let [i (extends-cycle c)] [{:error :extends-cycle :detail [i]}])
                (for [[id vd] (:vts c) :let [ch (chain c (:value vd))] :when (:error ch)]
                  (assoc ch :detail [id (:detail ch)]))
-               (for [[id vd] (:vts c) pr (decl-problems c (dissoc vd :value) id)] pr)
+               (for [[id vd] (:vts c) pr (decl-problems c (dissoc vd :value) id (written-base c vd))] pr)
                (for [hid all-ids [n d] (:fields (holder c hid))
                      pr (if (map? d)
                           (decl-problems c d (str (name hid) "." n))
@@ -437,7 +494,8 @@
 (def draft-kinds
   "Model problems the ontology graph refuses at once: malformed as written."
   #{:bad-declaration :unknown-declaration-key :bad-pattern :value-type-cycle
-    :extends-cycle :implements-no-interface :extends-no-interface :bad-link-rule})
+    :extends-cycle :implements-no-interface :extends-no-interface :bad-link-rule
+    :crossed-limits :example-misfit :label-without-value})
 
 (defn draft-problems
   "The problems of profile `p` an ontology graph refuses while it is written

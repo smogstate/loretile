@@ -21,6 +21,9 @@
    {:id :narrowing
     :en "A type or interface that declares a field it inherits only NARROWS it: required, not nullable, a smaller enum, a higher min, a lower max, a stricter value type. It never loosens or retypes it — a type that would have to does not implement that interface."
     :ru "Тип или интерфейс, объявляя унаследованное поле, только СУЖАЕТ его: обязательное, не null, меньший enum, больший min, меньший max, более строгий тип значения. Никогда не ослабляет и не меняет тип — тип, которому это нужно, этот интерфейс не реализует."}
+   {:id :sound
+    :en "A declaration can be met by itself: min not above max (a text's length, a list's items, a number's value), an example that fits it (its kind, limits, pattern and allowed values), labels only for values it allows."
+    :ru "Объявление выполнимо само по себе: min не больше max (длины текста, числа элементов списка, значения числа), пример ему подходит (вид, границы, шаблон и допустимые значения), подписи — только у значений, которые оно допускает."}
    {:id :open-closed
     :en "Grow by ADDING: new types, interfaces, value types, optional fields, relations. Do not change a published declaration (an optional field made required breaks stored data): add a new interface or type and deprecate the old one."
     :ru "Расти ДОБАВЛЕНИЕМ: новые типы, интерфейсы, типы значений, необязательные поля, связи. Не меняй опубликованное объявление (необязательное поле, ставшее обязательным, ломает данные): добавь новый интерфейс или тип, а старый выведи из употребления."}
@@ -60,28 +63,67 @@
 ;; --- a model problem, explained ------------------------------------------------------
 
 (def ^:private advice-by-kind
-  {:two-owners        [:kernel "one meaning per name: move the field into ONE interface every type that has it implements — or give the two meanings two names"]
-   :narrows-nothing   [:dry "this declares a field nothing passes on: give it a value (it is then introduced here), or add the implements / extends edge it narrows"]
-   :loosens-required  [:narrowing "an inherited required field stays required: drop the narrowing, or stop implementing that interface"]
-   :loosens-nullable  [:narrowing "an inherited field that may not be null stays so"]
-   :widens-enum       [:narrowing "keep a SUBSET of the inherited values"]
-   :lowers-min        [:narrowing "a narrowing may raise min, never lower it"]
-   :raises-max        [:narrowing "a narrowing may lower max, never raise it"]
-   :retypes           [:narrowing "keep the inherited value type, or name one derived from it"]
-   :empty-enum        [:narrowing "the declarations together allow no value: their enums share nothing"]
-   :min-above-max     [:narrowing "min above max accepts no value"]
-   :enum-breaks-a-limit [:narrowing "an allowed value breaks the field's own limits or pattern"]
-   :label-not-in-enum [:narrowing "a label names a value the field allows, after its narrowing: name a value of its enum, or drop the label"]
-   :implements-no-interface [:kinds "implements goes from a type to an INTERFACE"]
-   :extends-no-interface    [:kinds "extends joins two INTERFACES; a type never extends a type"]
-   :extends-cycle     [:kinds "interfaces may not extend each other in a circle"]
-   :unknown-value     [:dry "name a base (text integer number boolean date-time list map) or a value type of this ontology"]
-   :value-type-cycle  [:dry "value types may not be built on each other in a circle"]
-   :unknown-declaration-key [:dry "a declaration has value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description, labels, example"]
-   :bad-declaration   [:dry "a declaration's value has the wrong type"]
-   :bad-pattern       [:dry "a pattern stays simple: no groups, at most 3 variable quantifiers, at most 2 unbounded"]
-   :bad-identity      [:kinds "a type's identity is one of its fields, required and not null"]
-   :bad-link-rule     [:relations "a link rule gives min and/or max, whole numbers, min not above max, on an edge from a type (or interface) to a type (or interface)"]})
+  "Each model problem kind: the principle it breaks and how to fix it — :en
+   for MCP agents, :ru for the app (its screens and prompts)."
+  {:two-owners        [:kernel "one meaning per name: move the field into ONE interface every type that has it implements — or give the two meanings two names"
+                       "одно имя — один смысл: перенеси поле в ОДИН интерфейс, который реализует каждый тип с этим полем, — или дай двум смыслам два имени"]
+   :narrows-nothing   [:dry "this declares a field nothing passes on: give it a value (it is then introduced here), or add the implements / extends edge it narrows"
+                       "поле сужает то, чего никто не передаёт: укажи его тип значения (тогда оно вводится здесь) или добавь связь implements / extends, которую оно сужает"]
+   :loosens-required  [:narrowing "an inherited required field stays required: drop the narrowing, or stop implementing that interface"
+                       "унаследованное обязательное поле остаётся обязательным: убери сужение или не реализуй этот интерфейс"]
+   :loosens-nullable  [:narrowing "an inherited field that may not be null stays so"
+                       "унаследованное поле, которое не может быть null, таким и остаётся"]
+   :widens-enum       [:narrowing "keep a SUBSET of the inherited values"
+                       "оставь ПОДМНОЖЕСТВО унаследованных значений"]
+   :lowers-min        [:narrowing "a narrowing may raise min, never lower it"
+                       "сужение может поднять min, но не опустить"]
+   :raises-max        [:narrowing "a narrowing may lower max, never raise it"
+                       "сужение может опустить max, но не поднять"]
+   :retypes           [:narrowing "keep the inherited value type, or name one derived from it"
+                       "оставь унаследованный тип значения или укажи производный от него"]
+   :empty-enum        [:narrowing "the declarations together allow no value: their enums share nothing"
+                       "объявления вместе не допускают ни одного значения: у их списков значений нет общих"]
+   :min-above-max     [:narrowing "min above max accepts no value: with what it inherits, the field's min is above its max — lower the min or raise the max where it is declared"
+                       "min выше max — ни одно значение не подходит: вместе с унаследованным min поля выше max — опусти min или подними max там, где они объявлены"]
+   :enum-breaks-a-limit [:narrowing "an allowed value breaks the field's own limits or pattern"
+                         "допустимое значение нарушает границы или шаблон самого поля"]
+   :label-not-in-enum [:narrowing "a label names a value the field allows, after its narrowing: name a value of its enum, or drop the label"
+                       "подпись — только у значения, которое поле допускает после сужения: назови значение из его списка или убери подпись"]
+   :crossed-limits    [:sound "min is above max, so no value fits: lower min or raise max"
+                       "min больше max — ни одно значение не подходит: уменьши min или увеличь max"]
+   :example-misfit    [:sound "the example breaks its own declaration (its kind, limits, pattern or allowed values): give an example that fits, or drop it"
+                       "пример нарушает своё же объявление (вид, границы, шаблон или допустимые значения): дай подходящий пример или убери его"]
+   :label-without-value [:sound "a label names a value the field's own enum does not have: add the value, or drop the label"
+                         "подпись у значения, которого нет в списке значений поля: добавь значение или убери подпись"]
+   :implements-no-interface [:kinds "implements goes from a type to an INTERFACE"
+                             "implements ведёт от типа к ИНТЕРФЕЙСУ"]
+   :extends-no-interface    [:kinds "extends joins two INTERFACES; a type never extends a type"
+                             "extends связывает два ИНТЕРФЕЙСА; тип не расширяет тип"]
+   :extends-cycle     [:kinds "interfaces may not extend each other in a circle"
+                       "интерфейсы не могут расширять друг друга по кругу"]
+   :unknown-value     [:dry "name a base (text integer number boolean date-time list map) or a value type of this ontology"
+                       "укажи базовый тип (text integer number boolean date-time list map) или тип значения этой онтологии"]
+   :value-type-cycle  [:dry "value types may not be built on each other in a circle"
+                       "типы значений не могут строиться друг на друге по кругу"]
+   :unknown-declaration-key [:dry "a declaration has value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description, labels, example"
+                             "у объявления бывают value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description, labels, example"]
+   :bad-declaration   [:dry "a declaration's value has the wrong type"
+                       "значение в объявлении не того вида"]
+   :bad-pattern       [:dry "a pattern stays simple: no groups, at most 3 variable quantifiers, at most 2 unbounded"
+                       "шаблон остаётся простым: без групп, не больше 3 переменных квантификаторов, из них не больше 2 неограниченных"]
+   :bad-identity      [:kinds "a type's identity is one of its fields, required and not null"
+                       "ключ типа — одно из его полей, обязательное и не null"]
+   :bad-link-rule     [:relations "a link rule gives min and/or max, whole numbers, min not above max, on an edge from a type (or interface) to a type (or interface)"
+                       "правило связи задаёт min и/или max — целые, min не больше max — на ребре от типа (или интерфейса) к типу (или интерфейсу)"]})
+
+(defn explain
+  "Model problem `pr` ({:error kind :detail […]}) for a reader in `lang` (:ru
+   or :en): {:principle id :rule its text :fix how to fix it}; nil for a kind
+   no principle covers."
+  [{:keys [error]} lang]
+  (when-let [[pid en ru] (get advice-by-kind error)]
+    (let [p (some #(when (= pid (:id %)) %) ontology)]
+      {:principle pid :rule (get p lang) :fix (if (= :ru lang) ru en)})))
 
 (defn advice
   "One model problem ({:error kind :detail […]}) as a line for a reader: what

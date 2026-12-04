@@ -320,12 +320,18 @@
         "events" (if (= "json" (:format b))
                    (send-json! ex 200 (graphs/events-after-json gid (n :after)))
                    (send-edn! ex 200 (graphs/events-after gid (n :after) (n :since))))
-        "append" (if (sequential? (:events b))
+        "append" (cond
+                   (not (sequential? (:events b)))
+                   (send-text! ex 400 "append takes {:graph urn :events [...] :after n [:create true] [:deadline ms]}")
+                   ;; read after the browser gave up on it (this process was frozen):
+                   ;; the browser has taken those edits back, so they are not stored
+                   (some-> (n :deadline) (< (System/currentTimeMillis)))
+                   (send-edn! ex 408 {:error "the request came after its deadline: the browser took these edits back"})
+                   :else
                    (let [r (graphs/append! gid (vec (:events b)) (n :after) (n :since) (:create b))]
                      ;; stored: the new texts are embedded now, not at the next poll
                      (when (pos? (or (:stored r) 0)) (embedder/nudge!))
-                     (send-edn! ex (or (:status r) (if (:error r) 422 200)) r))
-                   (send-text! ex 400 "append takes {:graph urn :events [...] :after n [:create true]}"))
+                     (send-edn! ex (or (:status r) (if (:error r) 422 200)) r)))
         "delete" (let [r (graphs/delete! gid)] (send-edn! ex (or (:status r) 200) r))
         "rows" (send-json! ex 200 (graphs/rows-json gid))
         ;; what a browser holds (wiki/Big-Graphs.md slice 3): the whole graph up to

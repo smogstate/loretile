@@ -2,8 +2,9 @@
 // Denis 2026-12-02 on 3 576 topics: «I click a node and it teleports», «we
 // need better grouping», «I can't scroll out», «find nodes with most
 // connections and build around them»). What must hold past 500 topics:
-// it opens on the most connected topic and lists the hubs; a tapped topic
-// stays where it was tapped and the map re-forms around it; its neighbours
+// it opens on the most connected topic and lists the hubs (the views drop-down's
+// last section; the palette, nothing typed); a tapped topic is
+// selected, «Центр здесь» re-forms the map round it, framed; its neighbours
 // sit in one arc per relation and direction, each labelled with its count;
 // zoomed all the way out the whole neighbourhood is in view; a topic opened
 // from its address lands in the middle of the view; a hub in the list
@@ -126,13 +127,20 @@ async function seed(app, gid, evs) {
     const order = Object.keys(deg).filter((id) => /^t\d+$/.test(id)).sort((a, b) => deg[b] - deg[a] || (a < b ? -1 : 1));
     let s = await page.evaluate(STATE);
     check(s.centre === order[0], `it opens on the most connected topic: ${s.centre} (${deg[s.centre]} links; the most: ${order[0]}, ${deg[order[0]]})`);
-    // collapsed until opened (it covered the map's left side), then remembered open
-    check(await page.$eval('details.hubs', (d) => !d.open), 'the hubs list starts collapsed');
+    // the most connected: the views drop-down's last section — collapsed until
+    // opened (it covered the map's left side), then remembered open
+    check(!!(await page.$('details.views-dd.has-hubs')) && !(await page.$('details.hubs')), 'the views drop-down starts closed, the most connected inside it');
+    await page.click('.views-dd > summary'); await page.waitForSelector('details.hubs');
+    check(await page.$eval('details.hubs', (d) => !d.open), 'its «Самые связанные» section starts collapsed');
     await page.click('details.hubs summary'); await sleep(200);
     check(await page.evaluate(() => localStorage.getItem('loretile-hubs-open')) === '1', 'opened, it is remembered open on this device');
     const hubs = await page.$$eval('.hubs li', (ls) => ls.map((l) => [l.querySelector('.hub-t').textContent, +l.querySelector('.hub-n').textContent]));
     check(hubs.length === 20 && hubs.every(([, n], i) => n === deg[order[i]]) && hubs[0][0] === s.titles[order[0]],
       'the hubs list shows the 20 most connected, most first: ' + JSON.stringify(hubs.slice(0, 3)));
+    // the section folded again: the drop-down stays open (the inner toggle reaches its handler too)
+    await page.click('details.hubs summary'); await sleep(200);
+    check(await page.$eval('details.views-dd', (d) => d.open) && await page.$eval('details.hubs', (d) => !d.open), 'folding the section leaves the drop-down open');
+    await page.click('details.hubs summary'); await sleep(200);
     const scaleOf = (id) => page.evaluate((id) => { const g = [...document.querySelectorAll('svg.graph .node')].find((n) => n.querySelector(':scope > title').textContent === id); return g && +g.querySelector('.node-body').getAttribute('r'); }, id);
     check(await scaleOf(s.titles[s.centre]) > 27 * 1.4, 'the centre is drawn as a star, bigger by its links');
     check(await page.$$eval('.ego-orbit', (o) => o.length) >= 1, 'with its orbits drawn');
@@ -146,7 +154,7 @@ async function seed(app, gid, evs) {
       check(off.length > 0 && med < 0.35, `moons sit beside their planet (median ${med && med.toFixed(2)} rad off it, of ${off.length})`);
     }
 
-    // (a) a topic tapped on the map stays where it was tapped; the view does not jump
+    // (a) a topic tapped on the map is only selected; «Центр здесь» frames its system
     const svgRect = await page.$eval('svg.graph', (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
     const inside = (p, m = 60) => p.sx > svgRect.x + 300 && p.sx < svgRect.x + svgRect.w - m && p.sy > svgRect.y + m && p.sy < svgRect.y + svgRect.h - 80;
     const pick = s.ids.find((id) => s.depth[id] === 2 && s.at[s.titles[id]] && inside(s.at[s.titles[id]]))
@@ -163,9 +171,13 @@ async function seed(app, gid, evs) {
     const s2 = await page.evaluate(STATE);
     const after = s2.at[s2.titles[pick]];
     check(s2.centre === pick, `«Центр здесь»: it is the new centre: ${s2.centre}`);
-    check(after && Math.hypot(after.sx - before.sx, after.sy - before.sy) < 3,
-      `and it stays where it stood (moved ${after && Math.hypot(after.sx - before.sx, after.sy - before.sy).toFixed(1)} px)`);
-    check(s2.vb.cx === s.vb.cx && s2.vb.cy === s.vb.cy && s2.vb.w === s.vb.w, 'the view did not jump');
+    // (2026-12-04 navigation review: it stayed where it stood, its system mostly off
+    // the top edge) — the view ends framed: the centre in its middle 60%, its inner ring in view
+    const mid60 = (p) => p.sx > svgRect.x + 0.2 * svgRect.w && p.sx < svgRect.x + 0.8 * svgRect.w && p.sy > svgRect.y + 0.2 * svgRect.h && p.sy < svgRect.y + 0.8 * svgRect.h;
+    const ring1 = s2.ids.filter((id) => s2.depth[id] === 1).map((id) => s2.at[s2.titles[id]]);
+    const seen = (p) => p && p.sx > svgRect.x && p.sx < svgRect.x + svgRect.w && p.sy > svgRect.y && p.sy < svgRect.y + svgRect.h;
+    check(after && mid60(after), `and the view frames it: in the middle 60% (${after && Math.round(after.sx)},${after && Math.round(after.sy)})`);
+    check(ring1.length > 0 && ring1.every(seen), `with its inner ring in view (${ring1.filter(seen).length} of ${ring1.length})`);
     await shot('ego-2-recentred');
 
     // (b) its neighbours in one arc per relation and direction, each labelled with its count
@@ -218,7 +230,13 @@ async function seed(app, gid, evs) {
     await page.evaluate(() => { location.hash = '#/'; });
     await sleep(300);
 
-    // a hub in the list re-centres the map
+    // a hub in the list re-centres the map — the palette offers them too (Ctrl+K, nothing typed)
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyK'); await page.keyboard.up('Control');
+    await page.waitForSelector('.cmd-input');
+    const pal = await page.$$eval('.cmd-list li', (ls) => ls.map((l) => [l.querySelector('.cmd-label').textContent, (l.querySelector('.cmd-group') || {}).textContent]));
+    check(pal.length >= 8 && pal.slice(0, 8).every(([, g]) => g === 'Самые связанные') && pal[0][0] === s.titles[order[0]],
+      'the palette, nothing typed: the most connected first: ' + JSON.stringify(pal.slice(0, 2)));
+    await page.keyboard.press('Escape'); await sleep(200);
     const [h2] = await page.$$('.hubs li button');
     await h2.click();
     await page.waitForFunction((id) => cljs.core.get(loretile.ui.hood(loretile.store.kg()), cljs.core.keyword('centre')) === id, { timeout: 10000 }, order[0]).catch(() => {});

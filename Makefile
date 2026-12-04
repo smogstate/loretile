@@ -94,7 +94,7 @@ docker:
 # version. There is no browser-only bundle: the app needs its server.
 VERSION ?= $(GIT_COMMIT)
 BUNDLE := dist/loretile-app
-DEMOS := sql infosec vineyard
+DEMOS := sql infosec vineyard platform-model platform guide
 LOCALES := ru de en
 bundle: release
 	@rm -rf $(BUNDLE) && mkdir -p $(BUNDLE)/css $(BUNDLE)/js $(BUNDLE)/demo $(BUNDLE)/models
@@ -108,6 +108,8 @@ bundle: release
 	@sed 's|<meta charset="utf-8">|<meta charset="utf-8">\n<meta name="loretile-version" content="$(VERSION)">|' public/index.html > $(BUNDLE)/index.html
 	@grep -q '<meta name="loretile-version" content="$(VERSION)">' $(BUNDLE)/index.html || { echo "index.html: the version was not written"; exit 1; }
 	@for d in $(DEMOS); do for l in $(LOCALES); do cp kg/demo/$$d.$$l.edn $(BUNDLE)/demo/ || exit 1; done; done
+	@# the app's own images: the guide's screenshots (kg/demo/shots-courses.js; its log names them img/guide/…)
+	@cp -R public/img $(BUNDLE)/
 	@echo "$(BUNDLE) ($$(du -sh $(BUNDLE) | cut -f1))"
 
 # boot the release bundle behind the server, headless: it renders, nothing

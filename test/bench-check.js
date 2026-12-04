@@ -57,7 +57,7 @@ const SQL_DRAFTS = { exercises: [
   const fresh = async () => {
     await page.goto(BASE + '#/', { waitUntil: 'networkidle0' });
     await page.evaluate(() => {
-      localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
+      localStorage.clear(); { const g = 'urn:loretile:graph:t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); localStorage.setItem('loretile-graphs', '[{:id "' + g + '" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); } localStorage.setItem('loretile-locale', 'ru');
       for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
     });
     await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);

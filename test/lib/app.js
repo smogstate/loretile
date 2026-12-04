@@ -65,7 +65,9 @@ async function startApp(opts = {}) {
   fs.writeFileSync(path.join(dir, 'config.edn'),
     `{:server {:port ${port}} :app {:demos ${opts.demos ? 'true' : 'false'}} :llm {${llm.join(' ')}} ${opts.config || ''}}`);
   let log = '';
-  const proc = spawn('java', ['--enable-native-access=ALL-UNNAMED', '-cp', `${path.join(ROOT, 'server/src')}:${cp()}`,
+  let proc;
+  const boot = async () => {
+  proc = spawn('java', ['--enable-native-access=ALL-UNNAMED', '-cp', `${path.join(ROOT, 'server/src')}:${cp()}`,
                               'clojure.main', '-m', 'loretile.server.main'], {
     env: { ...process.env, LORETILE_CONFIG: 'file://' + path.join(dir, 'config.edn'),
            SERVER_PUBLIC_DIR: path.join(ROOT, 'public'), GRAPHS_URL: 'sqlite://' + path.join(dir, 'loretile.sqlite3'),
@@ -75,18 +77,27 @@ async function startApp(opts = {}) {
   });
   // a check that crashes or is interrupted never reaches app.stop(): its server
   // went on running, a port and half a GB each — stopped when the check exits
-  running.add(proc); proc.once('exit', () => running.delete(proc));
-  proc.stdout.on('data', (d) => { log += d; });
-  proc.stderr.on('data', (d) => { log += d; });
-  const base = `http://localhost:${port}/`;
+  const p = proc;
+  running.add(p); p.once('exit', () => running.delete(p));
+  p.stdout.on('data', (d) => { log += d; });
+  p.stderr.on('data', (d) => { log += d; });
   for (let i = 0; ; i++) {
     if (await fetch(base + 'api/health').then((r) => r.ok, () => false)) break;
-    if (i > 240 || proc.exitCode !== null) throw new Error('the server did not start:\n' + log);
+    if (i > 240 || p.exitCode !== null) throw new Error('the server did not start:\n' + log);
     await sleep(250);
   }
+  };
+  const base = `http://localhost:${port}/`;
+  await boot();
   const app = {
     base, port, dir,
     log: () => log,
+    /** the server process (a check freezes it with SIGSTOP, thaws it with SIGCONT) */
+    proc: () => proc,
+    /** the server stopped — down, its database kept (`up` starts it again) */
+    async down() { if (proc.exitCode === null) { proc.kill(); await new Promise((ok) => proc.once('exit', ok)); } },
+    /** the server started again over the same database, on the same port */
+    up: boot,
     /** a graph on the server: its log (an EDN vector, as a string), posted as one batch */
     async seed(gid, logEdn) {
       gid = urn(gid);

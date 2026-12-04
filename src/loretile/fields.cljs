@@ -10,6 +10,7 @@
             [reagent.core :as r]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
+            [loretile.design :as design]
             [loretile.store :as store]
             [loretile.typing :as typing]))
 
@@ -85,21 +86,39 @@
 
 (defn text-of "A stored value as the input shows it." [_ v] (if (nil? v) "" (str v)))
 
+(defn humanize
+  "A field's name as words for its label: snake_case, kebab-case and
+   camelCase split, the first letter capital — «on_call_rota» → «On call
+   rota». The raw name stays in the ⓘ (it is what is written and exported)."
+  [n]
+  (let [w (-> (str n) (str/replace #"([a-z0-9])([A-Z])" "$1 $2") (str/replace #"[_\-]+" " ") str/trim)
+        w (if (re-find #"[a-z]" w) (str/lower-case w) w)]
+    (if (str/blank? w) (str n) (str (str/upper-case (subs w 0 1)) (subs w 1)))))
+
+(defn field-label
+  "What a field's label reads: its declaration's description when that is
+   short enough to be a label, else its name in words (`humanize`)."
+  [{:keys [name description]}]
+  (if (and (string? description) (<= 1 (count (str/trim description)) 40) (not (str/includes? description ".")))
+    (str/trim description)
+    (humanize name)))
+
 (defn about
   "What field `f` (typing/describe's) asks of its value, in words, one line
    each — [[class text-or-hiccup]]: its value type (a value type by its
    title, with what it is), required, its limits by base, an example (else
    its pattern, under «format»), its description. Allowed values are not
-   repeated: every field with them is a choice. Empty when it asks nothing
-   an input does not already show (a plain text, number, yes/no, list or
-   object): no ⓘ then."
+   repeated: every field with them is a choice. Its raw name always comes
+   first: the label reads it in words (`field-label`)."
   [{:keys [base value value-label value-description required items distinct patterns example description] :as f}]
   (let [vt? (not (typing/base-types value))
         lim (limits f)
         ex (or (some-> example str) (when (= "date-time" base) date-example))
-        own-desc (when (not= description value-description) description)]
+        own-desc (when (and (not= description value-description) (not= description (field-label f))) description)]
     (vec (remove nil?
-                [(when (or vt? required lim (seq patterns) ex own-desc value-description items distinct (= "integer" base))
+                [;; the name as written — what a write, an export and an agent use
+                 ["id" [:code (:name f)]]
+                 (when (or vt? required lim (seq patterns) ex own-desc value-description items distinct (= "integer" base))
                    ["base" (str (when vt? (str (or value-label value) " — "))
                                 (i18n/enum-label "base" base)
                                 (when items (str ", " (t :ui/fc-items-of {"{base}" (i18n/enum-label "base" items)}))))])
@@ -210,8 +229,8 @@
                         (when (and (not w) (not= ::bad x) (not= x v)) (put x))))]
         [:div.field-row {:class (str (when required "required") (when problem " has-problem"))}
          [:span.field-head
-          [:label.field-name {:for id :title (t :ui/field-from {"{origin}" (str/join ", " origin)})}
-           name (when required [:span.field-req {:aria-hidden true} " *"])]
+          [:label.field-name {:for id :data-field name :title (t :ui/field-from {"{origin}" (str/join ", " origin)})}
+           (field-label f) (when required [:span.field-req {:aria-hidden true} " *"])]
           (when (seq lines) [info (str id "-tip") (t :ui/field-about {"{name}" name}) lines])]
          (cond
            (= "boolean" base)
@@ -372,131 +391,211 @@
                                    (not-empty (put-key labels (str x)
                                                        (if (map? l) (not-empty (put-key l lc w)) w))))))]])])]))
 
+(def ^:private holder-field-kinds
+  "Model problems whose detail is [holder field] (typing/problems' second
+   and third rounds)."
+  #{:narrows-nothing :loosens-required :loosens-nullable :widens-enum :lowers-min :raises-max :retypes
+    :empty-enum :min-above-max :enum-breaks-a-limit :bad-identity :unknown-value :value-type-cycle})
+
+(defn problem-at
+  "Where model problem `pr` (typing/problems') is: [holder field-or-nil] —
+   the type, interface, value type or relation (its id as text) and the
+   field, read from its detail."
+  [{:keys [error detail]}]
+  (let [[a b] detail]
+    (cond (= :two-owners error) [(str (first b)) (str a)]
+          (and (string? a) (str/includes? a ".")) (let [[h f] (str/split a #"\." 2)] [h f])
+          (and (holder-field-kinds error) (string? b)) [(str a) b]
+          :else [(str a) nil])))
+
+(defn explained
+  "Model problem `pr` for a reader in the app's language: {:at [holder field]
+   :fix how to fix it :rule the principle it breaks :principle its id}
+   (loretile.design — Russian for ru, English otherwise)."
+  [pr]
+  (merge {:at (problem-at pr) :fix (str (some-> (:error pr) name) " " (str/join " · " (map str (:detail pr))))}
+         (design/explain pr (if (= :ru @i18n/locale) :ru :en))))
+
+(defn written-words
+  "What declaration `d` (string keys, as stored) breaks of itself, given its
+   base — min above max, an example its own rules refuse, a label for a value
+   it does not allow (typing/written-problems) — as the fix in words, each
+   with its kind; empty when it holds."
+  [d base]
+  (let [lang (if (= :ru @i18n/locale) :ru :en)]
+    (vec (for [pr (typing/written-problems (typing/->decl d) base "")]
+           [(:error pr) (:fix (design/explain pr lang))]))))
+
 (defn- decl-body
   "What a declaration of `base` takes beyond its value: allowed values with
    their labels, a list's or a map's item type, limits, a pattern, a
-   description — what it states shown, the rest folded under «more».
-   `save!` gets the declaration changed."
-  [d base vts save!]
-  (let [num (fn [s] (when s (let [n (js/Number s)] (when-not (js/isNaN n) n))))
-        items-key (case base "list" "items" "map" (when-not (map? (get d "fields")) "values") nil)
-        items (when items-key (get d items-key))
-        item-v (if (map? items) (get items "value") items)
-        item-base (base-of vts item-v)
-        ;; [stated? control] — a control for each thing this base takes
-        parts (remove nil?
-                [(when (or (#{"text" "integer" "number"} base) (seq (get d "enum")))
-                   [(seq (get d "enum")) ^{:key "enum"} [enum-controls d base save!]])
-                 (when items-key
-                   [true ^{:key "items"}
-                    [:label.decl-items (t (if (= "list" base) :ui/decl-items :ui/decl-values))
-                     [type-select "decl-items-type" item-v vts (t :ui/field-unset)
-                      #(save! (put-key d items-key (cond (nil? %) (when (map? items) (not-empty (dissoc items "value")))
-                                                         (map? items) (assoc items "value" %)
-                                                         :else %)))]]])
-                 ;; a list of chosen values: the items' own allowed values
-                 (when (and items-key (#{"text" "integer" "number"} item-base))
-                   [(seq (get items "enum")) ^{:key "item-enum"}
-                    [enum-controls (if (map? items) items {}) item-base
-                     #(save! (assoc d items-key (if (and (not (map? items)) item-v) (assoc % "value" item-v) %)))]])
-                 (when-let [nested (and (= "map" base) (map? (get d "fields")) (keys (get d "fields")))]
-                   [true ^{:key "nested"} [:span.muted.decl-nested (t :ui/decl-nested {"{names}" (str/join ", " (sort nested))})]])
-                 (when (#{"text" "integer" "number" "list"} base)
-                   [(or (get d "min") (get d "max")) ^{:key "limits"}
-                    [:span.decl-limits
-                     (t (case base "text" :ui/decl-length "list" :ui/decl-count :ui/decl-range))
-                     [text-in "decl-min" (t :ui/decl-min) (get d "min") #(save! (put-key d "min" (num %))) "number"]
-                     [text-in "decl-max" (t :ui/decl-max) (get d "max") #(save! (put-key d "max" (num %))) "number"]]])
-                 (when (= "text" base)
-                   [(get d "pattern") ^{:key "pattern"} [text-in "decl-pattern" (t :ui/decl-pattern) (get d "pattern") #(save! (put-key d "pattern" %))]])
-                 ;; shown as the form's placeholder and in its ⓘ (a number kept a number)
-                 (when (#{"text" "integer" "number" "date-time"} base)
-                   [(some? (get d "example")) ^{:key "example"}
-                    [text-in "decl-example" (t :ui/decl-example) (get d "example")
-                     #(save! (put-key d "example" (if (and % (#{"integer" "number"} base) (not (js/isNaN (js/Number %)))) (js/Number %) %)))]])
-                 [(get d "description") ^{:key "desc"} [text-in "decl-desc" (t :ui/decl-description) (get d "description") #(save! (put-key d "description" %))]]])
-        stated (keep #(when (first %) (second %)) parts)
-        unstated (keep #(when-not (first %) (second %)) parts)]
-    [:div.decl-more
-     stated
-     (when (seq unstated)
-       [:details.decl-extra
-        [:summary (t :ui/decl-more)]
-        [:div.decl-more unstated]])]))
+   description — what it states shown, the rest folded under «more»; each
+   input under its short label. Limits and the example are checked while
+   typed against the declaration as it would become (`written-words`, the
+   ontology's own rule: min not above max, an example that fits): a red line
+   says why and nothing is written until it holds — then what was typed is
+   written at once. `save!` gets the declaration changed."
+  [_ _ _ _]
+  (let [draft (r/atom {})]
+    (fn [d base vts save!]
+      (let [num (fn [s] (when s (let [n (js/Number s)] (when-not (js/isNaN n) n))))
+            ex-of #(if (and % (#{"integer" "number"} base) (not (js/isNaN (js/Number %)))) (js/Number %) %)
+            would (reduce-kv put-key d @draft)
+            why (written-words would base)
+            bad? (fn [k] (some (fn [[kind]] (case kind :crossed-limits (#{"min" "max"} k) :example-misfit (= "example" k) false)) why))
+            ;; typed: kept as a draft; on blur the whole draft is written once the declaration holds
+            commit! #(let [w (reduce-kv put-key d @draft)]
+                       (when (and (empty? (written-words w base)) (not= w d)) (save! w)))
+            live (fn [k cap ph conv & [type]]
+                   [:label.decl-cap-in {:class (when (bad? k) "bad")}
+                    [:span.decl-cap cap]
+                    [:input {:class (str "decl-" k (when (bad? k) " bad")) :placeholder ph :aria-label cap
+                             :aria-invalid (boolean (bad? k))
+                             :default-value (let [v (get d k)] (if (nil? v) "" (str v)))
+                             :type (or type "text") :step (when (= "number" type) "any")
+                             :on-key-down enter-blurs
+                             :on-input #(swap! draft assoc k (conv (not-empty (str/trim (.. % -target -value)))))
+                             :on-blur commit!}]])
+            items-key (case base "list" "items" "map" (when-not (map? (get d "fields")) "values") nil)
+            items (when items-key (get d items-key))
+            item-v (if (map? items) (get items "value") items)
+            item-base (base-of vts item-v)
+            ;; [stated? control] — a control for each thing this base takes
+            parts (remove nil?
+                    [(when (or (#{"text" "integer" "number"} base) (seq (get d "enum")))
+                       [(seq (get d "enum")) ^{:key "enum"} [enum-controls d base save!]])
+                     (when items-key
+                       [true ^{:key "items"}
+                        [:label.decl-items (t (if (= "list" base) :ui/decl-items :ui/decl-values))
+                         [type-select "decl-items-type" item-v vts (t :ui/field-unset)
+                          #(save! (put-key d items-key (cond (nil? %) (when (map? items) (not-empty (dissoc items "value")))
+                                                             (map? items) (assoc items "value" %)
+                                                             :else %)))]]])
+                     ;; a list of chosen values: the items' own allowed values
+                     (when (and items-key (#{"text" "integer" "number"} item-base))
+                       [(seq (get items "enum")) ^{:key "item-enum"}
+                        [enum-controls (if (map? items) items {}) item-base
+                         #(save! (assoc d items-key (if (and (not (map? items)) item-v) (assoc % "value" item-v) %)))]])
+                     (when-let [nested (and (= "map" base) (map? (get d "fields")) (keys (get d "fields")))]
+                       [true ^{:key "nested"} [:span.muted.decl-nested (t :ui/decl-nested {"{names}" (str/join ", " (sort nested))})]])
+                     ;; min / max: a text's length, a list's items, a number's value
+                     (when (#{"text" "integer" "number" "list"} base)
+                       [(or (get d "min") (get d "max")) ^{:key "limits"}
+                        [:div.decl-limits
+                         [:span.decl-limits-of (t (case base "text" :ui/decl-length "list" :ui/decl-count :ui/decl-range))]
+                         (live "min" (t :ui/decl-min) nil num "number")
+                         (live "max" (t :ui/decl-max) nil num "number")]])
+                     (when (= "text" base)
+                       [(get d "pattern") ^{:key "pattern"}
+                        [:label.decl-cap-in [:span.decl-cap (t :ui/decl-pattern-cap)]
+                         [text-in "decl-pattern" (t :ui/decl-pattern) (get d "pattern") #(save! (put-key d "pattern" %))]]])
+                     ;; shown as the form's placeholder and in its ⓘ (a number kept a number)
+                     (when (#{"text" "integer" "number" "date-time"} base)
+                       [(some? (get d "example")) ^{:key "example"}
+                        (live "example" (t :ui/decl-example-cap) (t :ui/decl-example) ex-of)])
+                     [(get d "description") ^{:key "desc"}
+                      [:label.decl-cap-in [:span.decl-cap (t :ui/decl-description)]
+                       [text-in "decl-desc" (t :ui/decl-description-ph) (get d "description") #(save! (put-key d "description" %))]]]])
+            stated (keep #(when (first %) (second %)) parts)
+            unstated (keep #(when-not (first %) (second %)) parts)]
+        [:div.decl-more
+         stated
+         (when (seq unstated)
+           [:details.decl-extra
+            [:summary (t :ui/decl-more)]
+            [:div.decl-more unstated]])
+         (when (seq why)
+           [:p.decl-problem.decl-live {:aria-live "polite"} (str/join "; " (map second why))])]))))
 
-(defn decls
-  "The fields an ontology graph's type, interface or relation declares, as
-   rows: name, value type in words, required, then what its base takes —
-   editable; a type also names its key field (`identity`). `fields` is the
-   stored property (string keys), `eff` the calculated fields
-   (typing/describe's, for a narrowing's inherited base and the fields an
-   interface brings), `vts` the graph's value types [{:id :label}].
-   `put!` (fn [properties]) writes and returns the write's answer; a refusal
-   (the model check, in the error banner) puts the rows back as stored. `x`
-   (fn [name]) is a field's guarded removal."
-  [_]
-  (let [gen (r/atom 0) taken (r/atom nil) new-n (r/atom "")]
-    (fn [{:keys [fields eff vts identity? own put! x] idf :identity}]
-      (let [fields (if (map? fields) fields {})
-            vt-of (into {} (for [{:keys [id value]} vts] [id value]))
-            eff-of (into {} (for [f eff] [(:name f) f]))
-            ;; a refusal: the rows go back to what is stored
-            write! (fn [props ok] (store/after! (put! props) #(if (some? %) (swap! gen inc) (when ok (ok)))))
-            put-field! (fn [n d] (write! {"fields" (assoc fields n d)} nil))
-            add! #(let [nn (str/trim @new-n)]
-                    (cond (str/blank? nn) nil
-                          (contains? fields nn) (reset! taken nn)
-                          ;; the add row starts over either way (a refusal remounts it too)
-                          :else (do (reset! taken nil) (reset! new-n "")
-                                    (write! {"fields" (assoc fields nn {"value" "text"})} (fn [] (swap! gen inc))))))]
-        ^{:key @gen}
-        [:div.decls
-         (if (empty? fields)
-           [:p.muted.decl-none (t :ui/decl-none)]
-           (for [[n d] (sort-by key fields) :let [d (if (map? d) d {}) v (get d "value")
-                                                   base (or (base-of vt-of v) (:base (eff-of n)))]]
-             ^{:key (str n (hash d))}
-             [:div.decl-field
-              [:div.decl-main
-               [:input.decl-name {:default-value n :aria-label (t :ui/decl-name) :title (t :ui/decl-name) :spell-check false
-                                  :on-key-down enter-blurs
-                                  :on-blur #(let [nn (str/trim (.. % -target -value))]
-                                              (cond (or (str/blank? nn) (= nn n)) nil
-                                                    (contains? fields nn) (do (reset! taken nn) (set! (.. % -target -value) n))
-                                                    :else (do (reset! taken nil)
-                                                              (write! (cond-> {"fields" (-> fields (dissoc n) (assoc nn d))}
-                                                                        (= n idf) (assoc "identity" nn))
-                                                                      nil))))}]
-               [type-select "decl-type" v vts (t :ui/decl-inherited) #(put-field! n (put-key d "value" %))]
-               [:label.check.decl-required
-                [:input {:type "checkbox" :checked (true? (get d "required"))
-                         ;; unticked removes it: «required: false» would loosen an inherited field
-                         :on-change #(put-field! n (put-key d "required" (when (.. % -target -checked) true)))}]
-                " " (t :ui/field-required)]
-               [x n]]
-              [decl-body d base vts #(put-field! n %)]]))
-         ;; the fields its interfaces bring, which it does not narrow
-         (when-let [up (seq (remove #(or (contains? fields (:name %)) (= [own] (:origin %))) eff))]
-           [:p.muted.decl-inherited
-            (t :ui/decl-from-interfaces
-               {"{fields}" (str/join ", " (for [{:keys [name value base origin]} up]
-                                            (str name " — " (if (typing/base-types value) (i18n/enum-label "base" base) value)
-                                                 " (" (str/join ", " origin) ")")))})])
-         (when @taken [:p.decl-problem (t :ui/decl-name-taken {"{name}" @taken})])
-         [:div.decl-add
-          [:input.decl-new-name {:placeholder (t :ui/decl-name) :aria-label (t :ui/decl-name) :default-value "" :spell-check false
-                                 :on-change #(reset! new-n (.. % -target -value))
-                                 :on-key-down #(when (= "Enter" (.-key %)) (add!))}]
-          [:button.icon-btn.decl-add-btn {:title (t :ui/decl-add) :aria-label (t :ui/decl-add) :on-click add!}
-           [icons/icon :plus]]]
-         (when identity?
-           [:label.decl-identity {:title (t :ui/decl-identity-hint)}
-            [:span (t :ui/decl-identity)]
-            [:select.decl-identity-select {:value (or idf "")
-                                           :on-change #(write! {"identity" (not-empty (.. % -target -value))} nil)}
-             [:option {:value ""} (t :ui/decl-identity-none)]
-             (for [n (sort (distinct (concat (keys fields) (map :name eff) (when idf [idf]))))]
-               ^{:key n} [:option {:value n} n])]])]))))
+(def decl-key-names
+  "The keys a declaration takes (typing's), in the order «+ add key» offers them."
+  ["value" "required" "nullable" "enum" "labels" "pattern" "min" "max" "items" "values" "fields" "distinct" "description" "example"])
+
+(defn- decl-path?
+  "Is the object at `path` of a `fields` value a declaration: a field's
+   ([name]), an item's or a value's (… items / values), a nested field's
+   (… fields name)?"
+  [path]
+  (let [n (count path)]
+    (or (= 1 n)
+        (and (> n 1) (#{"items" "values"} (peek path)))
+        (and (> n 2) (= "fields" (nth path (- n 2)))))))
+
+(defn- key-default
+  "A declaration key's first value when «+ add key» adds it to `d`: a flag
+   true, a limit that keeps min ≤ max, one allowed value of its base."
+  [d k]
+  (let [num? (#{"integer" "number"} (get d "value"))]
+    (case k
+      ("required" "nullable" "distinct") true
+      "min" (if (number? (get d "max")) (min 0 (get d "max")) 0)
+      "max" (if (number? (get d "min")) (max 0 (get d "min")) 0)
+      "enum" [(if num? 0 "")]
+      ("labels" "fields") {}
+      ("items" "values" "value") "text"
+      "")))
+
+(defn decl-tree
+  "The fields an ontology graph's type, interface or relation declares — its
+   `fields` property — as the JSON tree (`json-tree`; Denis 2026-12-04: «keep
+   the JSON editor»), schema-aware through its hook: a declaration's `value`
+   is a choice of the bases (in words) and the graph's value types `vts`
+   [{:id :label}]; «+ add key» in a declaration offers the keys it takes;
+   each field's model problems (typing/declaration-problems — min above max,
+   an example that does not fit, an unknown key … — and those `problems`,
+   the model check's, names for it) in words under its row. `put!` (fn
+   [properties]) writes and returns the write's answer: a refusal keeps the
+   tree as stored, the refused value's problems shown. `p` is the profile
+   (its value types), `own` the holder's id, `eff` the calculated fields (the
+   ones its interfaces bring are named under the tree), `x` (fn [path rm]) a
+   guarded removal; a type also chooses its key field (`identity`)."
+  [{:keys [fields eff vts identity? own put! x p problems] idf :identity}]
+  (let [fields (if (map? fields) fields {})
+        hook {:value-of (fn [path v set!]
+                          (when (and (= "value" (peek path)) (decl-path? (pop path)) (or (nil? v) (string? v)))
+                            [type-select "json-value-select" v vts nil set!]))
+              ;; the keys its base takes (a value type's, a narrowing's: all of them)
+              :keys-of (fn [path]
+                         (when (decl-path? path)
+                           (let [b (get (get-in fields path) "value")
+                                 off (case b
+                                       "text" #{"items" "values" "fields"}
+                                       ("integer" "number") #{"items" "values" "fields" "pattern"}
+                                       ("boolean" "date-time") #{"items" "values" "fields" "pattern" "min" "max" "enum" "labels"}
+                                       "list" #{"values" "fields" "pattern"}
+                                       "map" #{"items" "pattern" "enum" "labels"}
+                                       #{})]
+                             (remove off decl-key-names))))
+              :key-default (fn [path k] (key-default (get-in fields path) k))
+              ;; a new field (or a nested one) is a declaration from the start
+              :new-value (fn [path] (when (or (empty? path) (= "fields" (peek path))) {"value" "text"}))
+              :open-default (fn [path] (= 1 (count path)))
+              :under (fn [value path]
+                       (when (= 1 (count path))
+                         (let [n (first path)
+                               mine (typing/declaration-problems p (get value n) n)
+                               stored (filter #(= [own n] (problem-at %)) problems)]
+                           (for [pr (concat mine stored)
+                                 :let [{:keys [fix]} (explained pr) [_ k why] (:detail pr)]]
+                             (str fix (when (and (#{:bad-declaration :unknown-declaration-key} (:error pr)) (string? k))
+                                        (str " (" k (when (string? why) (str ": " why)) ")")))))))}]
+    [:div.decls.decl-tree
+     [json-tree {:v fields :put! #(put! {"fields" %}) :scope own :where [:decl own] :hook hook :x x}]
+     ;; the fields its interfaces bring, which it does not narrow
+     (when-let [up (seq (remove #(or (contains? fields (:name %)) (= [own] (:origin %))) eff))]
+       [:p.muted.decl-inherited
+        (t :ui/decl-from-interfaces
+           {"{fields}" (str/join ", " (for [{:keys [name value base origin]} up]
+                                        (str name " — " (if (typing/base-types value) (i18n/enum-label "base" base) value)
+                                             " (" (str/join ", " origin) ")")))})])
+     (when identity?
+       [:label.decl-identity {:title (t :ui/decl-identity-hint)}
+        [:span (t :ui/decl-identity)]
+        [:select.decl-identity-select {:value (or idf "")
+                                       :on-change #(put! {"identity" (not-empty (.. % -target -value))})}
+         [:option {:value ""} (t :ui/decl-identity-none)]
+         (for [n (sort (distinct (concat (keys fields) (map :name eff) (when idf [idf]))))]
+           ^{:key n} [:option {:value n} n])]])]))
 
 ;; --- a value type in an ontology graph, as a form ----------------------------------
 ;; (2026-12-03) Its `base` and limits are plain properties of its node; the
@@ -662,9 +761,14 @@
 
 (defn- edit-in
   "A key or a value being edited: focused, its text selected; Enter or blur
-   saves (`save!` gets the text), Escape cancels. `done!` ends the edit."
-  [text label save! done!]
+   saves (`save!` gets the text), Escape cancels. `done!` ends the edit.
+   `hints` (optional): words offered as it is typed (a datalist)."
+  [text label save! done! & [hints]]
+  [:<>
+  (when (seq hints)
+    [:datalist {:id "json-ed-hints"} (for [h hints] ^{:key h} [:option {:value h}])])
   [:input.json-ed {:default-value text :auto-focus true :spell-check false :aria-label label
+                   :list (when (seq hints) "json-ed-hints")
                    :on-focus #(.select (.-target %))
                    :on-key-down (fn [^js e]
                                   (case (.-key e)
@@ -674,16 +778,17 @@
                                     nil))
                    :on-blur (fn [^js e] (let [el (.-target e)]
                                           (done!)
-                                          (when-not (= "1" (.. el -dataset -cancel)) (save! (.-value el)))))}])
+                                          (when-not (= "1" (.. el -dataset -cancel)) (save! (.-value el)))))}]])
 
 (declare tree-rows)
 
 (defn- entry-row
   "One key or item at `path` holding `v`; `n` the list's length (nil in an object)."
-  [{:keys [o scope where root write! x taken! ed edit! mn menu!] :as cx} path v n]
+  [{:keys [o scope where root write! x taken! ed edit! mn menu! hook] :as cx} path v n]
   (let [k (peek path) up (pop path) depth (dec (count path))
         kind (json-kind v) coll (coll? v)
-        open? (and coll (toggled? o scope [where path]))
+        ;; a tap flips what the caller opens by default (a declaration: open)
+        open? (and coll (not= (boolean (some-> (:open-default hook) (apply [path]))) (toggled? o scope [where path])))
         set-v! #(write! (assoc-in root path %))
         flip! #(toggle! scope [where path])
         editing (when (= path (first ed)) (second ed))
@@ -712,11 +817,14 @@
                                            (cond (or (str/blank? nk) (= nk k)) nil
                                                  (contains? parent nk) (taken! nk)
                                                  :else (write! (at root up (fn [m] (-> m (dissoc k) (assoc nk v)))))))
-             done!]
+             done!
+             (when-let [kf (:keys-of hook)] (remove #(contains? parent %) (kf up)))]
             :else [:button.json-k {:title (t :ui/json-edit) :on-click #(edit! path :key)} k])
       [:span.json-colon ":"]
       (cond
         coll [:button.json-sum {:tab-index -1 :on-click flip!} (preview v)]
+        ;; the caller's own control for this value (a declaration's `value`: a choice)
+        (and (:value-of hook) ((:value-of hook) path v set-v!)) ((:value-of hook) path v set-v!)
         (= :value editing)
         [edit-in (if (nil? v) "" (str v)) (t :ui/prop-value)
          (fn [s] (case kind
@@ -744,24 +852,44 @@
                             :on-click #(menu! (when-not (= mn [path :more]) [path :more]))} "⋯"]
         (when (= mn [path :more]) [menu close! more])]
        (x path v)]]
+     ;; what the caller says of this entry (a declaration's model problems), in words
+     (when-let [ws (when-let [u (:under hook)] (seq (u path)))]
+       [:div.json-under {:style {"--depth" depth} :aria-live "polite"}
+        (for [w ws] ^{:key w} [:span.json-problem w])])
      (when open? (tree-rows cx v path))]))
 
 (defn- add-row
   "«+ add key» / «+ add item» under the object or list `v` at `path`: an
    empty text (a typed list's item kind at the top) added, its key or value
    opened for editing."
-  [{:keys [root write! edit! item-kind]} v path]
-  (let [obj? (map? v)]
+  [{:keys [root write! edit! item-kind hook mn menu!]} v path]
+  (let [obj? (map? v)
+        ;; the caller's known keys for this object (a declaration's): a menu of
+        ;; those it lacks, each added with its default, and «another key»
+        known (when-let [kf (and obj? (:keys-of hook))] (seq (remove #(contains? v %) (kf path))))
+        add-key! #(let [nk (loop [i 1] (let [nk (if (= 1 i) "key" (str "key" i))] (if (contains? v nk) (recur (inc i)) nk)))]
+                    (write! (at root path (fn [m] (assoc m nk (if-let [nv (:new-value hook)] (or (nv path) "") "")))))
+                    (edit! (conj path nk) :key))]
     [:div.json-add-row {:style {"--depth" (count path)}}
+     (when known
+       [:span.json-at
+        [:button.json-add.json-add-known {:aria-haspopup "menu" :aria-expanded (= mn [path :add])
+                                          :on-click #(menu! (when-not (= mn [path :add]) [path :add]))}
+         (str "+ " (t :ui/json-add-key))]
+        (when (= mn [path :add])
+          [menu #(menu! nil)
+           (concat (for [k known :let [dv ((:key-default hook) path k)]]
+                     ["+" k #(do (write! (at root path (fn [m] (assoc m k dv))))
+                                 (when (or (string? dv) (number? dv)) (edit! (conj path k) :value)))])
+                   [["…" (t :ui/json-other-key) add-key!]])])])
+     (when-not known
      [:button.json-add
       {:on-click #(if obj?
-                    (let [nk (loop [i 1] (let [nk (if (= 1 i) "key" (str "key" i))] (if (contains? v nk) (recur (inc i)) nk)))]
-                      (write! (at root path (fn [m] (assoc m nk ""))))
-                      (edit! (conj path nk) :key))
+                    (add-key!)
                     (let [kd (if (empty? path) (or item-kind "text") "text")]
                       (write! (at root path (fn [xs] (conj (vec xs) (json-convert "" kd)))))
                       (when (#{"text" "number"} kd) (edit! (conj path (count v)) :value))))}
-      (str "+ " (t (if obj? :ui/json-add-key :ui/json-add-item)))]]))
+      (str "+ " (t (if obj? :ui/json-add-key :ui/json-add-item)))])]))
 
 (defn- tree-rows "The rows of the object or list `v` at `path`, open ones' rows under them." [cx v path]
   [:<>
@@ -769,6 +897,11 @@
      (for [[k x] (sort-by key v)] ^{:key k} [entry-row cx (conj path k) x nil])
      (let [n (count v)] (for [[i x] (map-indexed vector v)] ^{:key i} [entry-row cx (conj path i) x n])))
    [add-row cx v path]])
+
+;; the last value refused per [node property] (`json-tree`'s :under shows its problems):
+;; outside the component — a refusal remounts the popup (store/taken-back) and the
+;; words must outlive that; cleared when a write goes through
+(defonce ^:private refused-vals (r/atom {}))
 
 (defn json-tree
   "Any JSON object or list `v` as an editable tree. `put!` (fn [value]) writes
@@ -781,22 +914,34 @@
    while it stays), `where` names the value within it, `item-kind` a new
    top item's kind (a typed list's). Renders the head (fold, preview,
    «{ }»), then `end` (the property's own ×), then the body — three cells of
-   the caller's grid."
+   the caller's grid. `hook` (optional, a schema-aware caller): {:value-of
+   (fn [path v set!]) its own control for a value, or nil; :keys-of (fn
+   [path]) the keys an object there is known to take, offered by «+ add key»,
+   and :key-default (fn [path k]) a new one's value; :new-value (fn [path])
+   what «+ add key» puts under a new key there (else an empty text);
+   :open-default (fn [path]) an object or list shown open; :under (fn [value path])
+   words to show under an entry — asked of the value as stored and of the
+   last one refused (kept until a write goes through)}."
   [_]
   (let [gen (r/atom 0) bad (r/atom nil) ed (r/atom nil) mn (r/atom nil)]
-    (fn [{:keys [v text put! x scope where end item-kind]}]
-      (let [o @opened why @bad e @ed m @mn          ; deref'd here, never inside a lazy `for`
+    (fn [{:keys [v text put! x scope where end item-kind hook]}]
+      (let [o @opened why @bad e @ed m @mn tr (get @refused-vals [scope where]) ; deref'd here, never inside a lazy `for`
             raw? (toggled? o scope [where :raw])
             open? (not (toggled? o scope [where []]))
             out #(if text (js/JSON.stringify (clj->js %)) %)
             write! (fn [nv] (reset! bad nil)
                      (when (not= nv v)
-                       (store/after! (put! (out nv)) #(when (some? %) (reset! ed nil) (swap! gen inc)))))
+                       (store/after! (put! (out nv)) #(if (some? %)
+                                                         (do (reset! ed nil) (swap! refused-vals assoc [scope where] nv) (swap! gen inc))
+                                                         (swap! refused-vals dissoc [scope where])))))
+            hook (when hook
+                   (cond-> hook
+                     (:under hook) (assoc :under (fn [path] (distinct (concat ((:under hook) v path) (when tr ((:under hook) tr path))))))))
             ;; the removal built from the value as it stands when the ring closes
             rm-of (fn [path was] (fn [now] (if (string? now)
                                              (if-let [p (json-in-text now)] (js/JSON.stringify (clj->js (json-without-armed p path was))) now)
                                              (json-without-armed now path was))))
-            cx {:o o :scope scope :where where :root v :write! write! :ed e :mn m :item-kind item-kind
+            cx {:o o :scope scope :where where :root v :write! write! :ed e :mn m :item-kind item-kind :hook hook
                 :edit! (fn [path part] (reset! ed (when path [path part])))
                 :menu! #(reset! mn %)
                 :x (fn [path was]

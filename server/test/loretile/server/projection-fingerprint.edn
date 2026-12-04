@@ -1,6 +1,12 @@
 {:projection-version 1,
  :logs
- {"../kg/demo/infosec.de.edn"
+ {"../kg/demo/guide.de.edn"
+  {:events "dbfb2c446b61af35", :rows "1bbe0c9a63ae204c"},
+  "../kg/demo/guide.en.edn"
+  {:events "99c381165666953b", :rows "573d72904ee3116d"},
+  "../kg/demo/guide.ru.edn"
+  {:events "996b3db2d7a984cd", :rows "8286443d44a3db72"},
+  "../kg/demo/infosec.de.edn"
   {:events "6c7e267a8f8be368", :rows "868b24946bff0ca7"},
   "../kg/demo/infosec.en.edn"
   {:events "074585064e7dfc51", :rows "9f81544e565e5fe4"},
@@ -14,6 +20,18 @@
   {:events "276e1bceb6d3b437", :rows "8d4f1a4ef4d4ff5b"},
   "../kg/demo/log.ru.edn"
   {:events "1fd8a826b5d875e8", :rows "fc7fd77dab169c67"},
+  "../kg/demo/platform-model.de.edn"
+  {:events "26739cc3adf76f50", :rows "a94bffed1db3921e"},
+  "../kg/demo/platform-model.en.edn"
+  {:events "51da26e9864db216", :rows "3ce510e41760d042"},
+  "../kg/demo/platform-model.ru.edn"
+  {:events "427af2a8a7e28bb3", :rows "6f2ce5fa6d7f03be"},
+  "../kg/demo/platform.de.edn"
+  {:events "03afe85c14fefd9a", :rows "4b3dd9b6da6d0f40"},
+  "../kg/demo/platform.en.edn"
+  {:events "8a97e20d905d22e8", :rows "01cef22c36dba351"},
+  "../kg/demo/platform.ru.edn"
+  {:events "5ba7fdc04e1ba05d", :rows "ff0b69e4cff12bf8"},
   "../kg/demo/sql.de.edn"
   {:events "9c4fdd92bca28c9d", :rows "11af4fdc25d18b8c"},
   "../kg/demo/sql.en.edn"

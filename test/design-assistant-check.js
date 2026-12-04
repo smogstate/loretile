@@ -87,7 +87,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   const c9 = await app.op('node', { graph: DEL, id: 'c9' }).then((r) => r.json()).catch(() => null);
   check(c9 && c9.node[0] === 'proposals', 'and stays a proposal — not accepted into the graph');
   const fieldInput = (scope, name) => page.evaluateHandle((sc, n) => {
-    const row = [...document.querySelectorAll(sc + ' .field-name')].find((l) => l.firstChild.textContent === n);
+    const row = [...document.querySelectorAll(sc + ' .field-name')].find((l) => l.dataset.field === n);
     return row && row.closest('.field-head').nextElementSibling;
   }, scope, name);
   await (await fieldInput('.cards .card', 'environment')).type('DEV14');
@@ -100,7 +100,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   // the node popup: a typed node's fields as a form — inputs by value type, values converted
   await page.goto(app.base + '#/c/c8', { waitUntil: 'networkidle0' }); await sleep(800);
   const form = await page.$eval('.node-props .fields-form', (e) => e.textContent).catch(() => '');
-  check(/build_number/.test(form) && /environment \*/.test(form) && await page.$('.node-props .prop-new-key') === null,
+  check(/Build number/.test(form) && /Environment \*/.test(form) && await page.$('.node-props .prop-new-key') === null,
     "a typed node's popup shows its type's fields, the required marked, no free grid");
   const bn = await fieldInput('.node-props', 'build_number');
   check(await bn.evaluate((e) => e.type) === 'number', 'an integer field is a number input');

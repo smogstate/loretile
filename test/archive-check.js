@@ -1,4 +1,5 @@
-// Graphs in the Graphs view, kept by the server: a first visit lands there;
+// Graphs in the Graphs view, kept by the server: a first visit lands there,
+// with no graph made for it (the demos and the «new graph» form offered);
 // archive hides a graph from the list (kept whole, listed under «Архив», still
 // archived after a reload — it is a graph property in its log) and brings it
 // back; delete removes it from the server for good — and it stays deleted (an
@@ -34,14 +35,20 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.waitForSelector('.graphs-page', { timeout: 10000 }).catch(() => null);
     check(await page.evaluate(() => !!document.querySelector('.graphs-page')), 'a first visit opens the Graphs view');
     await page.waitForSelector('.server-row', { timeout: 10000 }).catch(() => null);
-    check((await page.$$('.server-graphs .server-row')).length === 3, 'it lists the three demo graphs the server seeded');
+    check((await page.$$('.graph-list .server-row')).length === 6, 'it lists the six demo graphs the server seeded, in the one list');
+    check(await page.evaluate(() => localStorage.getItem('loretile-graphs')) === null && await page.$('.graph-switch') === null,
+      'no graph is made for a first visit: the registry is empty, the top bar names none');
+    check(await page.$('.first-visit .new-graph-form') !== null
+      && (await page.$$eval('.first-visit .demo-row', (rs) => rs.map((r) => r.textContent))).some((t) => /Платформа/.test(t)),
+      'it offers the demos — the platform one too — and the «new graph» form');
+    check(await page.title() === 'Loretile', 'the tab names no graph');
 
     // from here on, the tours seen
     await page.evaluate(() => { for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
     const listed = async () => {
       await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(500);
       return page.evaluate(() => ({
-        list: [...document.querySelectorAll('.graphs-page > .entity-list .entity-title, .server-graphs .entity-title')].map((e) => e.textContent),
+        list: [...document.querySelectorAll('.graph-list .entity-title')].map((e) => e.textContent),
         archived: [...document.querySelectorAll('.archived-graphs .entity-title')].map((e) => e.textContent),
       }));
     };
@@ -54,7 +61,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const onServer = async () => (await fetch(BASE + 'api/graphs').then((r) => r.text()));
 
     // archive: out of the list, under «Архив», still there after a reload
-    check(await click('.server-graphs', 'Основы виноградарства', 'button.archive'), 'a server graph can be archived from the list');
+    check(await click('.graph-list', 'Основы виноградарства', 'button.archive'), 'a server graph can be archived from the list');
     await sleep(1500);
     let l = await listed();
     check(!l.list.includes('Основы виноградарства') && l.archived.includes('Основы виноградарства'), 'archived: gone from the list, listed under «Архив» [' + l.archived + ']');
@@ -66,7 +73,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(l.list.includes('Основы виноградарства') && !l.archived.length, 'back in the list [' + l.list + ']');
 
     // delete: from the server, for good
-    check(await click('.server-graphs', 'Информационная безопасность', 'button.delete'), 'a graph can be deleted');
+    check(await click('.graph-list', 'Информационная безопасность', 'button.delete'), 'a graph can be deleted');
     await sleep(1500);
     l = await listed();
     check(!l.list.includes('Информационная безопасность') && !l.archived.includes('Информационная безопасность'), 'gone from the Graphs view');
@@ -74,8 +81,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const r = await fetch(BASE + 'api/graph/rows', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: 'urn:loretile:demo:infosec' }) });
     check(r.status !== 200 || !/"head":[1-9]/.test(await r.text()), 'its projection too');
 
-    // an ontology graph a graph uses as its ontology: the server keeps it
+    // a graph of this device the server never had (an old first visit's, kept here
+    // until its first edit), open
+    await page.evaluate(() => { const g = 'urn:loretile:graph:here-' + Math.random().toString(36).slice(2, 8);
+      localStorage.setItem('loretile-graphs', '[{:id "' + g + '" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); });
     await page.goto(BASE, { waitUntil: 'networkidle0' }); await app.loaded(page);
+    // an ontology graph a graph uses as its ontology: the server keeps it
     check(await G.graphFromOntologyFile(page, path.join(__dirname, '..', 'kg', 'ontologies', 'business.edn'), 'Магазин'), 'a graph bound to an ontology graph');
     await sleep(1500);
     const oid = await page.evaluate(() => cljs.core.get(cljs.core.first(loretile.store.ontology_graphs()), cljs.core.keyword('id')));
@@ -91,11 +102,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       else window.fetch = window.__f;
     }, on);
 
-    // a graph the server never had (the first visit's empty one) is deleted all the same
+    // a graph the server never had (the empty one above) is deleted all the same
     // its id is this device's own (store/new-graph-id): the registry's first row
     const first = await page.evaluate(() => cljs.core.get(cljs.core.first(cljs.core.deref(loretile.store.graphs)), cljs.core.keyword('id')));
     const firstRe = new RegExp(':id "' + first + '"');
-    check(/^urn:loretile:graph:/.test(first) && !firstRe.test(await onServer()), `the first visit's empty graph (${first}) is not on the server`);
+    check(/^urn:loretile:graph:/.test(first) && !firstRe.test(await onServer()), `the empty graph never written (${first}) is not on the server`);
     await page.evaluate((g) => loretile.sync.delete_graph_BANG_(g), first); await sleep(800);
     check(!firstRe.test(await registry(page)) && /nil/.test(await lastError(page)), 'it is deleted from this device, with no error');
 
@@ -123,7 +134,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(800);
     await page.click('.graphs-page .add-demo'); await sleep(400);
     const offered = await page.$$eval('.demo-row', (rs) => rs.map((r) => r.querySelector('b').textContent));
-    check(offered.length === 2 && !offered.includes('Информационная безопасность'), 'the demo picker offers only the demos the server holds [' + offered + ']');
+    check(offered.length === 5 && !offered.includes('Информационная безопасность'), 'the demo picker offers only the demos the server holds [' + offered + ']');
     await page.keyboard.press('Escape');
 
     // a new graph while the server is out of reach: the author is told

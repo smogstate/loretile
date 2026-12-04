@@ -34,7 +34,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   const text = (sel) => page.$eval(sel, (e) => e.textContent).catch(() => '');
   const log = () => page.evaluate(() => loretileLog() || '');
   await page.goto(BASE, { waitUntil: 'networkidle0' });
-  await page.evaluate(() => { localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
+  await page.evaluate(() => { localStorage.clear(); { const g = 'urn:loretile:graph:t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); localStorage.setItem('loretile-graphs', '[{:id "' + g + '" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); } localStorage.setItem('loretile-locale', 'ru');
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(300);
   await page.click('.load-demo'); await app.loaded(page); await sleep(500);

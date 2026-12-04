@@ -19,7 +19,7 @@
 (defn refresh!
   "The open graph's pending changesets, from the server."
   []
-  (let [gid @store/current]
+  (when-let [gid @store/current]
     (-> (sync/changesets gid)
         (p/then #(when (= gid @store/current) (reset! pending (vec %))))
         (p/catch (fn [_] nil)))))
