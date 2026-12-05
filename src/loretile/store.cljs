@@ -787,18 +787,6 @@
           ;; next may use what the ontology just gained (backend mode judges it there)
           (fn [err] (if err err (after-all! (sync-bound! oid) (constantly nil))))))
 
-(defn make-types-graph!
-  "The open graph becomes one that describes types (its ontology property
-   set to the built-in types one) — the one door's «this is an ontology» for
-   an empty graph. nil on success, else the guard error."
-  []
-  (after! (append! {:ev/type :change :ops [[:graph-set {:ontology fold/types-ontology}]]})
-   (fn [err]
-    (when (nil? err)
-      (reset! graphs (mapv #(cond-> % (= @current (:id %)) (assoc :ontology fold/types-ontology)) @graphs))
-      (persist-registry!))
-    err)))
-
 (defn bind!
   "Give graph `gid` the ontology graph `oid`: its copy goes into gid's log
    and the registry remembers the binding, so changes flow. nil on success,
@@ -912,6 +900,24 @@
   (when-let [oid (new-ontology-graph! model-title)]
     (when (new-graph! title {:id id :ontology oid})
       (when (switch-graph! oid) oid))))
+
+(defn model-for!
+  "«Свою модель» for the EMPTY graph `gid` that already exists (the
+   assistant's triage card, 2026-12-05 — the «new graph» form's default):
+   an ontology graph `model-title` made and opened, and gid named bound to
+   it in its log, as `create-model-and-data!` names its data graph — the
+   copy comes once the model has a type (`sync-bound!`). A promise of the
+   model's id, or nil (a graph could not be shelved, or the naming was
+   refused — then `last-error`)."
+  [gid model-title]
+  (when-let [oid (new-ontology-graph! model-title)]
+    (after! (append-to-log! gid (stamp gid {:ev/type :change :ops [[:graph-set {:ontology oid}]]}))
+            (fn [err]
+              (if err
+                (do (reset! last-error err) nil)
+                (do (reset! graphs (mapv #(cond-> % (= gid (:id %)) (assoc :ontology oid)) @graphs))
+                    (persist-registry!)
+                    oid))))))
 
 (defn- download! [text type fname]
   (let [a (js/document.createElement "a")]

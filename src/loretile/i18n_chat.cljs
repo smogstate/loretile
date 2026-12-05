@@ -5,11 +5,10 @@
   {;; documents into an ontology graph (wiki/Ontology-Graph.md slice 3)
    :chat/accept-all-types {:ru "Принять все типы ({n})" :de "Alle Typen annehmen ({n})" :en "Accept all types ({n})"}
    :chat/accept-all-relations {:ru "Принять все связи ({n})" :de "Alle Beziehungen annehmen ({n})" :en "Accept all relations ({n})"}
-   :chat/triage-derive {:ru "вывести онтологию из этого документа" :de "die Ontologie aus diesem Dokument ableiten" :en "derive the ontology from this document"}
    :chat/derive-tag {:ru "дальше" :de "weiter" :en "next"}
-   :chat/derive-lead {:ru "Когда типы и связи разобраны — прочитать «{doc}» как содержимое графа «{graph}» по этой онтологии." :de "Wenn Typen und Beziehungen entschieden sind — „{doc}“ als Inhalt des Graphen „{graph}“ nach dieser Ontologie lesen." :en "Once the types and relations are decided — read \"{doc}\" as the content of «{graph}» on this ontology."}
+   :chat/derive-lead {:ru "Когда виды вещей и связи модели разобраны — заполнить «{graph}» из «{doc}»: сами вещи и связи между ними." :de "Wenn die Arten von Dingen und Verbindungen des Modells entschieden sind — „{graph}“ aus „{doc}“ füllen: die Dinge selbst und ihre Verbindungen." :en "Once the model's kinds of things and links are decided — fill «{graph}» from \"{doc}\": the things themselves and how they connect."}
    :chat/derive-wait {:ru "Ещё не разобрано карточек: {n}." :de "Noch {n} Karten offen." :en "{n} cards still open."}
-   :chat/derive-go {:ru "Прочитать как содержимое" :de "Als Inhalt lesen" :en "Read as content"}
+   :chat/derive-go {:ru "Теперь заполнить «{graph}» из этого документа" :de "Jetzt „{graph}“ aus diesem Dokument füllen" :en "Now fill «{graph}» from this document"}
    :chat/type-draft-tag {:ru "нет такого типа" :de "Typ fehlt" :en "missing type"}
    :chat/type-draft-q {:ru "Документ называет вид «{type}», которого нет в онтологии «{onto}». Добавить?" :de "Das Dokument nennt die Art „{type}“, die in der Ontologie „{onto}“ fehlt. Hinzufügen?" :en "The document names a kind «{type}» the ontology «{onto}» lacks. Add it?"}
    :chat/type-draft-examples {:ru "например: {list}" :de "z. B.: {list}" :en "e.g.: {list}"}
@@ -18,12 +17,10 @@
    :chat/relation-draft-tag {:ru "нет такой связи" :de "Beziehung fehlt" :en "missing relation"}
    :chat/relation-draft-q {:ru "Документ называет связь «{rel}», которой нет в онтологии «{onto}». Добавить?" :de "Das Dokument nennt die Beziehung „{rel}“, die in der Ontologie „{onto}“ fehlt. Hinzufügen?" :en "The document names a relation «{rel}» the ontology «{onto}» lacks. Add it?"}
    :chat/relation-draft-waiting {:ru "Ждут этой связи: {n}" :de "Warten auf diese Beziehung: {n}" :en "Waiting for this relation: {n}"}
-   :chat/triage-tag {:ru "что это за документ?" :de "Was ist das für ein Dokument?" :en "what is this document?"}
-   :chat/triage-q {:ru "«{name}» — это…" :de "„{name}“ ist…" :en "\"{name}\" is…"}
-   :chat/triage-ontology {:ru "онтология — виды вещей и как они связаны" :de "eine Ontologie — Arten von Dingen und wie sie zusammenhängen" :en "an ontology — kinds of things and how they relate"}
-   :chat/triage-content {:ru "содержимое графа — сами вещи и факты" :de "Inhalt für einen Graphen — die Dinge selbst und Fakten" :en "content for a graph — the things themselves and facts"}
-   :chat/triage-which {:ru "по какой онтологии" :de "nach welcher Ontologie" :en "on which ontology"}
-   :chat/triage-learning {:ru "Обучение (встроенная)" :de "Lernen (eingebaut)" :en "Learning (built in)"}
+   :chat/triage-tag {:ru "новый документ" :de "neues Dokument" :en "new document"}
+   :chat/triage-q {:ru "Что построить из «{name}»?" :de "Was soll aus „{name}“ entstehen?" :en "What should \"{name}\" become?"}
+   :chat/triage-model {:ru "Свою модель из этого документа" :de "Ihr eigenes Modell aus diesem Dokument" :en "Your own model from this document"}
+   :chat/triage-model-hint {:ru "Какие бывают вещи и как они связаны — прочитаю в модель «{model}». Потом этим же документом заполним «{graph}»." :de "Welche Dinge es gibt und wie sie zusammenhängen — ins Modell „{model}“ gelesen. Danach füllt dasselbe Dokument „{graph}“." :en "What kinds of things there are and how they connect — read into the model «{model}». Then the same document fills «{graph}»."}
    :chat/triage-go {:ru "Продолжить" :de "Weiter" :en "Continue"}
    :chat/type-tag {:ru "тип" :de "Typ" :en "type"}
    :chat/relation-tag {:ru "связь онтологии" :de "Beziehung der Ontologie" :en "ontology relation"}

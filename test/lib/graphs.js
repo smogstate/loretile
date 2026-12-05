@@ -78,14 +78,15 @@ async function newGraph(page, base, title, ontology = 'learning') {
 }
 
 // THE ONE DOOR (2026-11-19): a document dropped while nothing is open (an
-// empty graph on no ontology) waits in a triage card. Answer it — graph
-// content on the built-in learning ontology unless told otherwise — so a
-// check about the intake itself goes on as before. No card: nothing to do.
-async function passTriage(page, what = 'content', ontology = 'learning') {
+// empty graph on no ontology) waits in a triage card. Answer it — a course
+// (learning) unless told otherwise — so a check about the intake itself goes
+// on as before. No card: nothing to do. `choice` as the card offers it
+// (2026-12-05, the «new graph» form's): 'model' (its default), 'learning' or
+// an ontology graph's id.
+async function passTriage(page, choice = 'learning') {
   for (let i = 0; i < 10 && !(await page.$('.card-triage')); i++) await sleep(100);
   if (!(await page.$('.card-triage'))) return false;
-  await page.click(what === 'ontology' ? '.card-triage .triage-ontology' : '.card-triage .triage-content');
-  if (what !== 'ontology') await page.select('.card-triage .triage-which', ontology).catch(() => {});
+  await page.click(`.card-triage .triage-choice[value="${choice}"]`);
   await page.click('.card-triage .triage-go');
   await sleep(300);
   return true;

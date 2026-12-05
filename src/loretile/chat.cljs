@@ -1554,49 +1554,53 @@
          (not (store/personal?)))))
 
 (defn- triage!
-  "The document waits in a card that asks what it is — its guess first."
+  "The document waits in a card that asks what to build from it — the
+   «new graph» form's choices, «Свою модель» first (never a course by
+   default: a team's document became one, 2026-12-05)."
   [home d]
   (reset! graph home) (reset! doc nil)
   (when (empty? @cards) (reset! decided 0))
   (swap! msgs conj {:who :user :text (str (t :chat/file-tag) (:name d))})
   (swap! cards (fn [cs] (vec (cons {:card :triage
-                                    :data {:id (str "triage-" (random-uuid)) :doc d
-                                           :what (if (ontology-file? d) :ontology :content)
-                                           :ontology "learning"}}
+                                    :data {:id (str "triage-" (random-uuid)) :doc d :choice "model"}}
                                    cs)))))
 
 (declare content-intake! resolve-card!)
 
-(defn- doc-title
-  "What a document calls itself: its first markdown heading, else its file
-   name without the extension («Онтология: priemka.md» named a derived
-   ontology after the file — real-model run 2026-11-20)."
-  [{:keys [name text]}]
-  (or (some->> (re-find #"(?m)^#{1,3}\s+(.+)$" (str text)) second str/trim not-empty)
-      (str/replace (str name) #"\.[A-Za-z0-9]{1,5}$" "")))
+(defn- ready-models
+  "The whole ontology graphs a graph can be put on — this device's and the
+   server's, as the «new graph» form offers them: [{:id :title}]."
+  []
+  (let [l @sync/listed]
+    (->> (concat (store/ontology-graphs)
+                 (when (sequential? l) (filter #(and (= fold/types-ontology (:ontology %)) (not (:archived %))) l)))
+         (filter #(store/whole-ontology? (:id %)))
+         (reduce (fn [acc r] (if (some #(= (:id r) (:id %)) acc) acc (conj acc r))) []))))
 
 (defn triage-go!
-  "The author's answer: the open (empty) graph becomes an ontology and the
-   document is read for types and relations — or the graph takes the chosen
-   ontology (built-in learning, or a graph of the set) and the document is
-   read as its content."
+  "The author's answer, as the «new graph» form asks it (2026-12-05).
+   \"model\": a model graph «<title> — модель» is made, this graph bound
+   to it (`store/model-for!`), the document read THERE as types and
+   relations (a vocabulary file parsed), and a pinned card fills this graph
+   from the same document once they are decided. An ontology graph's id:
+   this graph on that model, the document read as its content. \"learning\":
+   a course — the content intake."
   [{:keys [data] :as c}]
-  (let [{:keys [doc what ontology]} data
+  (let [{:keys [doc choice]} data
         home @store/current]
     (resolve-card! c)
-    (cond
-      (= :ontology what)
-      (store/after! (store/make-types-graph!) #(when (nil? %) (ontology-intake! home doc nil)))
-      ;; derive: an ontology graph is made and the document read there for its
-      ;; types and relations; a pinned card then reads it as THIS graph's content
-      (= "derive" ontology)
-      (when-let [oid (store/new-ontology-graph! (str (t :ui/ontology-of) " " (doc-title doc)))]
-        (ontology-intake! oid doc nil)
-        (swap! cards conj {:card :derive-next
-                           :data {:id (str "derive-" oid) :doc doc :graph home :ontology oid}}))
-      (= "learning" ontology) (content-intake! home doc nil)
-      :else (store/after! (store/bind! home ontology)
-                          #(if % (reset! store/last-error %) (content-intake! home doc nil))))))
+    (case choice
+      "model"
+      (store/after! (store/model-for! home (t :ui/model-title {"{title}" (store/graph-title home)}))
+                    (fn [oid]
+                      (when oid
+                        (ontology-intake! oid doc nil)
+                        (when-not (ontology-file? doc)
+                          (swap! cards conj {:card :derive-next
+                                             :data {:id (str "derive-" oid) :doc doc :graph home :ontology oid}})))))
+      "learning" (content-intake! home doc nil)
+      (store/after! (store/bind! home choice)
+                    #(if % (reset! store/last-error %) (content-intake! home doc nil))))))
 
 (defn- content-intake!
   "A document (or typed text) read into the open data graph as topic and
@@ -2660,7 +2664,7 @@
      (cond (pos? open) [:p.muted (t :chat/derive-wait {"{n}" open})]
            (not whole?) [:p.muted (t :ui/error-no-whole-ontology)])
      [:button.primary.derive-go {:disabled (or @busy (foreign?) (pos? open) (not whole?)) :on-click #(derive-next! c)}
-      (t :chat/derive-go)]]))
+      (t :chat/derive-go {"{graph}" (store/graph-title (:graph data))})]]))
 
 (defmethod card-view :relation-draft [{:keys [data] :as c}]
   (let [waiting (count (filter #(= (:id data) (:waits-relation %)) @cards))]
@@ -2685,21 +2689,22 @@
       [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :triage [{:keys [data] :as c}]
-  (let [{:keys [doc what ontology]} data
-        choose! (fn [k v] (swap! cards (fn [cs] (mapv #(if (= % c) (assoc-in % [:data k] v) %) cs))))
-        choices (concat ["learning"] (map :id (filter #(store/whole-ontology? (:id %)) (store/ontology-graphs))) ["derive"])]
+  (let [{:keys [doc choice]} data
+        title (store/graph-title @store/current)
+        choose! (fn [v] (swap! cards (fn [cs] (mapv #(if (= % c) (assoc-in % [:data :choice] v) %) cs))))
+        option (fn [v label hint]
+                 ^{:key v}
+                 [:label.kind-choice {:class (when (= v choice) "on")}
+                  [:input.triage-choice {:type "radio" :name (:id data) :value v :checked (= v choice) :on-change #(choose! v)}]
+                  [:span [:b label] [:span.muted hint]]])]
     [:div.card.card-triage
      [:span.card-tag (t :chat/triage-tag)]
      [:b (t :chat/triage-q {"{name}" (:name doc)})]
-     [:label.triage-opt [:input.triage-ontology {:type "radio" :checked (= :ontology what) :on-change #(choose! :what :ontology)}]
-      " " (t :chat/triage-ontology)]
-     [:label.triage-opt [:input.triage-content {:type "radio" :checked (= :content what) :on-change #(choose! :what :content)}]
-      " " (t :chat/triage-content)]
-     (when (= :content what)
-       [:label.triage-onto (t :chat/triage-which)
-        [:select.triage-which {:value ontology :on-change #(choose! :ontology (.. % -target -value))}
-         (for [o choices]
-           ^{:key o} [:option {:value o} (case o "learning" (t :chat/triage-learning) "derive" (t :chat/triage-derive) (store/graph-title o))])]])
+     [:div.kind-choices
+      (option "model" (t :chat/triage-model) (t :chat/triage-model-hint {"{model}" (t :ui/model-title {"{title}" title}) "{graph}" title}))
+      (for [{:keys [id] :as o} (ready-models)]
+        (option id (t :ui/new-graph-on-model {"{title}" (or (:title o) id)}) (t :ui/new-graph-on-model-hint)))
+      (option "learning" (t :ui/new-graph-learning) (t :ui/new-graph-learning-hint))]
      [:div.row
       [:button.primary.triage-go {:disabled (or @busy (foreign?)) :on-click #(triage-go! c)} (t :chat/triage-go)]
       [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))

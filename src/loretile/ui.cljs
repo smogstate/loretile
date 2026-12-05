@@ -3154,42 +3154,92 @@
         (profile/learning? (fold/profile kg)) {:heading :ui/new-topic-heading :name :ui/topic-name-placeholder :def :ui/definition-placeholder :button :ui/topic}
         :else {:heading :ui/new-node-heading :name :ui/node-name-placeholder :def :ui/node-def-placeholder :button :ui/node-word}))
 
-(defn new-concept-form []
-  (let [title (r/atom "") definition (r/atom "") kind (r/atom (default-kind)) need (r/atom false)]
+(defn- focus-field!
+  "The add dialog's input for field `n` focused (a list of choices: its first box)."
+  [n]
+  (when-let [el (some->> (js/document.querySelector (str ".modal .field-name[data-field=\"" (js/CSS.escape n) "\"]"))
+                         .-htmlFor (.getElementById js/document))]
+    (.focus (or (.querySelector el "input,select,button") el))))
+
+(defn new-concept-form
+  "The add dialog. A typed graph's node is created whole (novice walk
+   2026-12-05: a «Сервис» was refused for the slug and tier it never asked
+   for): once a type is chosen, its REQUIRED fields (inherited ones too,
+   `typing/describe`) as the popup's form, held here and written with the
+   title in ONE `node-set`. Add with one empty or wrong does not write: it
+   names the first and focuses it. The optional fields wait in the new node's
+   popup, which opens on success. Values are kept by field name across a type
+   switch and through a refusal."
+  []
+  (let [title (r/atom "") definition (r/atom "") kind (r/atom (default-kind)) need (r/atom false)
+        vals (r/atom {}) whys (r/atom {}) tried (r/atom nil)
+        ;; read from the atoms at the moment asked — a click comes right after the
+        ;; blur that put its field's value, before any re-render
+        now (fn []
+              (let [kg (store/kg) p (store/profile) k @kind
+                    typed? (not (or (profile/learning? p) (:ontology-graph? kg)))
+                    dp (fold/defined kg)
+                    req (when (and typed? k (typing/checked? dp k))
+                          (filterv :required (:fields (typing/describe dp k))))
+                    names (map :name req)
+                    props (select-keys @vals names)
+                    ;; a field typed into is judged by the live check (a wrong text
+                    ;; never reaches `props`, a right one only on blur): its words win
+                    typed (select-keys @whys names)
+                    live (into {} (filter val) typed)
+                    probs (when (seq req) (apply dissoc (typing/node-problems dp {:kind k :properties props} false) (keys typed)))]
+                {:kg kg :p p :k k :typed? typed? :req req :props props :probs probs
+                 :bad (some (fn [f] (let [n (:name f)]
+                                      (when-let [w (or (get live n) (some-> (first (get probs n)) (fields/why-text f)))] [f w])))
+                            req)}))]
+    ;; another type remounts the fields (keyed by it): they show the held values, judged afresh
+    (add-watch kind ::whys #(when (not= %3 %4) (reset! whys {})))
     (fn []
-      (let [p (store/profile)
-            typed? (not (or (profile/learning? p) (:ontology-graph? (store/kg))))]
+      (let [{:keys [kg p k typed? req props probs bad]} (now)
+            tried? (and (some? k) (= k @tried))]
       [:div.form
-       [:h3 [icons/icon :plus] (t (:heading (node-words (store/kg))))]
+       [:h3 [icons/icon :plus] (t (:heading (node-words kg)))]
        [error-banner true]
-       (when-not (:ontology-graph? (store/kg)) [node-type-select kind need])
+       (when-not (:ontology-graph? kg) [node-type-select kind need])
        (when @need [:p.need-type {:role "alert"} (t :ui/pick-type-first)])
        ;; semi-controlled (CLAUDE.md gotcha): the map redraws every physics tick,
        ;; and a controlled field dropped keystrokes («Фильтры WHERE» → «иe»);
        ;; the form unmounts on save, so a reopen starts empty
-       [:input {:placeholder (t (:name (node-words (store/kg)))) :default-value @title :ref focus!
+       [:input {:placeholder (t (:name (node-words kg))) :default-value @title :ref focus!
                 :on-change #(reset! title (.. % -target -value))}]
-       [:textarea {:placeholder (t (:def (node-words (store/kg)))) :default-value @definition
+       [:textarea {:placeholder (t (:def (node-words kg))) :default-value @definition
                    :on-change #(reset! definition (.. % -target -value))}]
+       (when (seq req)
+         ^{:key (str k)}
+         [fields/form req props
+          (fn [n v] (swap! vals #(if (nil? v) (dissoc % n) (assoc % n v))) nil) ; held, no write answer
+          (when tried? probs)
+          {:scope ::new-node :on-why (fn [n w] (swap! whys assoc n w))}])
+       (when (and tried? bad)
+         [:p.need-type {:role "alert"} (str (fields/field-label (first bad)) " — " (second bad))])
        [:div.row
         [:button.primary
          {:on-click (fn [_]
                       ;; «added» only when it was: a refused id or a full
                       ;; storage keeps the form and what was typed in it
+                      (let [{:keys [k typed? req props bad]} (now)]
                       (cond
-                        (and typed? (nil? @kind)) (do (reset! need true) (some-> (js/document.querySelector ".modal select.node-type") .focus))
+                        (and typed? (nil? k)) (do (reset! need true) (some-> (js/document.querySelector ".modal select.node-type") .focus))
+                        bad (do (reset! tried k) (focus-field! (:name (first bad))))
                         (seq @title)
-                        (let [tt @title k @kind]
-                          (store/after! (store/append! (ops/accept-node (cond-> {:id (fresh-id tt "t" #{}) :title tt
-                                                                                 :definition @definition}
-                                                                          k (assoc :kind k))))
+                        (let [tt @title id (fresh-id tt "t" #{})]
+                          (store/after! (store/append! (ops/accept-node (cond-> {:id id :title tt :definition @definition}
+                                                                          k (assoc :kind k)
+                                                                          (seq props) (assoc :properties props))))
                                         #(when (nil? %)
                                            (when typed? (remember-type! k))
                                            (snack! (t :ui/topic-added {"{title}" tt}))
-                                           (reset! show-new-concept false))))))}
+                                           (reset! show-new-concept false)
+                                           ;; the optional fields are in its popup
+                                           (when (seq req) (goto! (str "#/c/" (js/encodeURIComponent id))))))))))}
          ;; the button names the type it adds («Добавить сервис»)
-         (if (and typed? @kind)
-           (t :ui/add-of-type {"{type}" (type-word (profile/kind-label p @kind))})
+         (if (and typed? k)
+           (t :ui/add-of-type {"{type}" (type-word (profile/kind-label p k))})
            (t :ui/add))]
         [:button {:on-click #(reset! show-new-concept false)} (t :ui/cancel)]]]))))
 
@@ -5008,8 +5058,13 @@
                       (t :ui/error-edge-misfit
                          {"{n}" (count detail)
                           "{detail}" (str from " —" rel "→ " to ": " (fields/misfit-words coded why))}))
-       :identity-taken (let [[kind field v [holder]] (first detail)]
-                         (t :ui/error-identity-taken {"{type}" kind "{field}" field "{value}" (str v) "{node}" holder}))
+       ;; in words: the type's label, the field's, the holder's title (a refused add showed «Service с slug»)
+       :identity-taken (let [[kind field v [holder]] (first detail)
+                             kg (store/kg) dp (fold/defined kg)
+                             f (try (some #(when (= field (:name %)) %) (:fields (typing/describe dp (keyword kind)))) (catch :default _ nil))]
+                         (t :ui/error-identity-taken {"{type}" (profile/kind-label (store/profile) (keyword kind))
+                                                      "{field}" (if f (fields/field-label f) field) "{value}" (str v)
+                                                      "{node}" (or (get-in kg [:concepts holder :title]) holder)}))
        :too-many-links (let [[from rel to mx] detail]
                          (t :ui/error-too-many-links {"{node}" from "{relation}" rel "{type}" to "{max}" mx}))
        ;; in words: where, and how to fix it (loretile.design), e.g. min above max

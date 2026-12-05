@@ -124,7 +124,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   // the node popup: a typed node's fields as a form — inputs by value type, values converted
   await page.goto(app.base + '#/c/c8', { waitUntil: 'networkidle0' }); await sleep(800);
   const form = await page.$eval('.node-props .fields-form', (e) => e.textContent).catch(() => '');
-  check(/Build number/.test(form) && /Environment \*/.test(form) && await page.$('.node-props .prop-new-key') === null,
+  check(/Build number/.test(form) && /Environment\s\*/.test(form) && await page.$('.node-props .prop-new-key') === null,
     "a typed node's popup shows its type's fields, the required marked, no free grid");
   const bn = await fieldInput('.node-props', 'build_number');
   check(await bn.evaluate((e) => e.type) === 'number', 'an integer field is a number input');

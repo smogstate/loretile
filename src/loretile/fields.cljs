@@ -265,25 +265,28 @@
    Enter or a choice; checked while typed (`check`) — a red line under it
    and nothing written while wrong. A map or a list (but a list of chosen
    values) is edited as a JSON tree: `scope` its popup's node, `x` (fn [path
-   rm]) a guarded removal inside it."
+   rm]) a guarded removal inside it; `on-why` (fn [words-or-nil]) hears what
+   the live check says of the text typed (the add dialog holds its values
+   locally and must not take a stale one for a wrong text)."
   [_ _ _ _ & _]
   (let [id (str "fld-" (swap! row-n inc)) msg (r/atom nil) timer (atom nil)]
-    (fn [f v put problem & [{:keys [scope x unsaved?]}]]
+    (fn [f v put problem & [{:keys [scope x unsaved? on-why]}]]
       (let [{:keys [name base enum labels item-enum item-labels required origin example]} f
             k (str name "=" (pr-str v))
             lines (about f)
             ;; the red line belongs to the value it was typed over
             why (let [[at w] @msg] (when (= at v) w))
             judge (fn [^js el] (if (some-> el .-validity .-badInput) (t :ui/fc-number) (check f (.-value el))))
+            said! (fn [w] (reset! msg (when w [v w])) (when on-why (on-why w)))
             commit! (fn [^js el]
                       (js/clearTimeout @timer)
                       (let [w (judge el) x (value-of f (.-value el))]
-                        (reset! msg (when w [v w]))
+                        (said! w)
                         (when (and (not w) (not= ::bad x) (not= x v)) (put x))))]
         [:div.field-row {:class (str (when required "required") (when problem " has-problem"))}
          [:span.field-head
           [:label.field-name {:for id :data-field name :title (t :ui/field-from {"{origin}" (str/join ", " origin)})}
-           (field-label f) (when required [:span.field-req {:aria-hidden true} " *"])]
+           (field-label f) (when required [:span.field-req {:aria-hidden true} "\u00a0*"])]
           (when (seq lines) [info (str id "-tip") (t :ui/field-about {"{name}" name}) lines])]
          (cond
            (= "boolean" base)
@@ -294,18 +297,19 @@
                                            :on-change #(let [s (.. % -target -value)]
                                                          (put (when (seq s) (some (fn [x] (when (= s (str x)) x)) enum))))}
                       [:option {:value ""} (t :ui/field-unset)]
-                      (for [x enum] ^{:key (str x)} [:option {:value (str x)} (label labels x)])]
+                      (doall (for [x enum] ^{:key (str x)} [:option {:value (str x)} (label labels x)]))]
            ;; a list of enum values: one checkbox each, the list written in the
            ;; declaration's order (the write check still judges min / max items)
            (and (= "list" base) (seq item-enum))
            (let [on (set v)]
              ^{:key k} [:span.field-input.field-choices {:id id :role "group" :aria-label name}
-                        (for [x item-enum]
+                        (doall
+                         (for [x item-enum]
                           ^{:key (str x)}
                           [:label.check [:input {:type "checkbox" :checked (contains? on x)
                                                  :on-change #(let [now (if (.. % -target -checked) (conj on x) (disj on x))]
                                                                (put (not-empty (filterv now item-enum))))}]
-                           " " (label item-labels x)])])
+                           " " (label item-labels x)]))])
            ;; kept mounted across its own edits: its folds and the edit in hand stay
            (#{"map" "list"} base)
            ^{:key name} [:div.field-input.field-json {:id id}
@@ -325,7 +329,7 @@
                                           :on-input (fn [^js e]
                                                       (let [el (.-target e)]
                                                         (js/clearTimeout @timer)
-                                                        (reset! timer (js/setTimeout #(reset! msg (when-let [w (judge el)] [v w])) 150))))
+                                                        (reset! timer (js/setTimeout #(said! (judge el)) 150))))
                                           :on-blur #(commit! (.-target %))}])
          (when why [:span.field-why {:id (str id "-why") :aria-live "polite"} why])
          (when unsaved? [unsaved-mark])
@@ -335,11 +339,13 @@
   "Every field of `fields` (typing/describe's), values from `props`, `put`
    (fn [name value-or-nil]), `problems` {name [reason]} (typing/node-problems).
    `opts` {:scope the popup's node, :x (fn [name path rm]) a guarded removal
-   inside a map or list field, :unsaved the names held «not saved»}."
-  [fields props put problems & [{:keys [scope x unsaved]}]]
+   inside a map or list field, :unsaved the names held «not saved», :on-why
+   (fn [name words-or-nil]) what the live check says of a typed text}."
+  [fields props put problems & [{:keys [scope x unsaved on-why]}]]
   [:div.fields-form
    (for [f fields :let [n (:name f)]]
-     ^{:key n} [field-row f (get props n) #(put n %) (get problems n) {:scope scope :x (when x (partial x n)) :unsaved? (contains? unsaved n)}])])
+     ^{:key n} [field-row f (get props n) #(put n %) (get problems n)
+                {:scope scope :x (when x (partial x n)) :unsaved? (contains? unsaved n) :on-why (when on-why (partial on-why n))}])])
 
 (defn stray
   "A typed node's free properties its type does NOT declare — written before

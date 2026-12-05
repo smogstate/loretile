@@ -4,6 +4,8 @@
 // — a relation brings its two types along, so the order of accepts does not
 // matter; reserved ids never become cards; a Turtle/edn file is read by code
 // (no model call); an ontology file dropped into a data graph is refused in words.
+// THE ONE DOOR: a document into an empty graph asks what to build, as the «new
+// graph» form does — own model (default), a ready model, a course.
 // Usage: node test/vocab-intake-check.js (it starts the server: test/lib/app.js)
 const fs = require('fs');
 const os = require('os');
@@ -118,11 +120,14 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await drop(DOC, [{ concepts: [{ id: 'buh', title: 'Бухгалтер', type: 'role', definition: 'Ведёт счета.' }] }]);
   check(await page.$('.card-triage') !== null && (await page.evaluate(() => window.__calls.length)) === 0,
     'a document dropped while nothing is open is asked about first — no model call yet');
-  check(await page.$eval('.card-triage .triage-content', (e) => e.checked), 'its guess for a text document: graph content');
-  await page.click('.card-triage .triage-content');
+  const choices = await page.$$eval('.card-triage .triage-choice', (es) => es.map((e) => ({ v: e.value, on: e.checked, text: e.closest('label').textContent })));
+  check(choices.length >= 3 && choices[0].v === 'model' && choices[0].on && /Свою модель из этого документа/.test(choices[0].text)
+        && choices.filter((c) => c.on).length === 1,
+    'the card offers the «new graph» form\'s choices, «Свою модель из этого документа» first and chosen');
+  check(choices.some((c) => c.v === 'learning' && !c.on && /Учебный курс/.test(c.text)), 'a course is offered, never the default');
   const oid = (await page.evaluate(() => localStorage.getItem('loretile-graphs')).then((r) => r.match(/:id "([^"]+)", :title "Магазин: онтология — модель"/)) || [])[1];
-  await page.select('.card-triage .triage-which', oid);
-  await page.click('.card-triage .triage-go'); await sleep(1500);
+  check(choices.some((c) => c.v === oid && /По готовой модели: Магазин: онтология — модель/.test(c.text)), 'and each ready model by name');
+  await G.passTriage(page, oid); await sleep(1200);
   check(new RegExp(':title "Пустой"(?:, :server\\? true)?, :ontology "' + oid + '"').test(await page.evaluate(() => localStorage.getItem('loretile-graphs'))),
     'content on a chosen ontology: the graph takes that ontology');
   check((await page.evaluate(() => window.__calls.length)) >= 1 && await page.$('.card') !== null && /Бухгалтер/.test(await page.$eval('.cards', (e) => e.textContent).catch(() => '')),
@@ -179,37 +184,60 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await sleep(500);
   check(/:edge-set "acc2" :checks "tax2" \{[^}]*:status :accepted/.test(await log()), 'the waiting link is accepted once its relation and both nodes exist');
 
-  // DERIVE: the document makes an ontology first, then is read as this graph's content
+  // «СВОЯ МОДЕЛЬ» (the default, as the «new graph» form): a model graph made from
+  // the document, this graph bound to it at once; then the same document fills it
   await fresh('Пустой 3');
   await drop(DOC, [DREPLY, { concepts: [{ id: 'buh2', title: 'Бухгалтер', type: 'role', definition: 'Ведёт счета.' }] }]);
-  await page.click('.card-triage .triage-content');
-  await page.select('.card-triage .triage-which', 'derive');
   await page.click('.card-triage .triage-go'); await sleep(1500);
   const reg3 = await page.evaluate(() => localStorage.getItem('loretile-graphs'));
-  check(/:title "Онтология: Как работает магазин"(?:, :server\? true)?, :ontology "ontology"/.test(reg3), 'derive: an ontology graph is made from the document, named after its heading');
-  check((await page.$$('.card-type')).length >= 1 && await page.$('.card-derive-next .derive-go[disabled]') !== null,
-    'its types are cards, and the next step waits until they are decided');
+  const oid3 = (reg3.match(/:id "([^"]+)", :title "Пустой 3 — модель"(?:, :server\? true)?, :ontology "ontology"/) || [])[1];
+  const gid3 = (reg3.match(/:id "([^"]+)", :title "Пустой 3"/) || [])[1];
+  check(!!oid3, 'own model: a model graph «Пустой 3 — модель» is made from the document');
+  check(!!oid3 && new RegExp(':title "Пустой 3"(?:, :server\\? true)?, :ontology "' + oid3 + '"').test(reg3)
+        && new RegExp(':graph-set \\{:ontology "' + oid3 + '"\\}').test(await page.evaluate((id) => loretileLog(id) || '', gid3)),
+    'and the graph the document was dropped in is bound to it at once, in its log');
+  check(/ВИДЫ вещей/.test(((await page.evaluate(() => window.__calls))[0] || {}).system || ''), 'the document is read for kinds of things and how they relate');
+  check((await page.$$('.card-type')).length === 3 && await page.$('.card-derive-next .derive-go[disabled]') !== null,
+    'its types are cards, and the fill step waits until they are decided');
+  check(/Теперь заполнить «Пустой 3» из этого документа/.test(await page.$eval('.card-derive-next', (e) => e.textContent).catch(() => '')),
+    'the next step says so in plain words');
   await page.evaluate(() => { const b = document.querySelector('.accept-all-topics'); if (b) b.click(); }); await sleep(400);
   check(await page.$$eval('.card-relation', (cs) => cs.some((c) => /идёт после/.test(c.textContent) && /задаёт порядок шагов/.test(c.textContent))),
     'the relation the reply names as the order of steps says so on its card');
   await page.evaluate(() => { const b = document.querySelector('.accept-all-links'); if (b) b.click(); }); await sleep(400);
-  const oid3 = (reg3.match(/:id "([^"]+)", :title "Онтология: Как работает магазин"/) || [])[1];
   check(/:edge-set "process" :follows "process" \{[^}]*:ordering\? true/.test(await page.evaluate((id) => loretileLog(id) || '', oid3 || '')),
-    'and is written as the ontology\'s ordering relation');
-  await page.evaluate(() => { [...document.querySelectorAll('.relation-accept, .type-accept')].forEach((b) => b.click()); }); await sleep(500);
-  check(await page.$('.card-derive-next .derive-go:not([disabled])') !== null, 'decided: the next step can go');
+    'and is written as the model\'s ordering relation');
+  await page.evaluate(() => { [...document.querySelectorAll('.relation-accept, .type-accept')].forEach((b) => b.click()); }); await sleep(800);
+  check(/:ontology-copy/.test(await page.evaluate((id) => loretileLog(id) || '', gid3)), 'the bound graph follows the model: its copy came with the types');
+  check(await page.$('.card-derive-next .derive-go:not([disabled])') !== null, 'decided: the fill step can go');
   await page.click('.card-derive-next .derive-go'); await sleep(1500);
-  const reg4 = await page.evaluate(() => localStorage.getItem('loretile-graphs'));
-  check(/:title "Пустой 3"(?:, :server\? true)?, :ontology "urn:/.test(reg4), 'the graph the document was dropped in takes the derived ontology');
-  check(/Бухгалтер/.test(await pile()), 'and the document is read as its content');
+  check(await page.evaluate(() => loretile.store.current.state) === gid3, 'filling goes back to «Пустой 3»');
+  check(/Бухгалтер/.test(await pile()) && /роль/.test(await pile()),
+    'and the document is read as its content — a node card of the model\'s type');
+  await page.evaluate(() => [...document.querySelectorAll('.card')].find((c) => /Бухгалтер/.test(c.textContent) && c.querySelector('button.primary')).querySelector('button.primary').click());
+  await sleep(600);
+  check(((await log()).match(/:node-set "buh2" \{[^}]*\}/g) || []).some((x) => /:kind :role/.test(x) && /:status :accepted/.test(x)),
+    'accepted into the data graph, with the model\'s type');
 
+  // a vocabulary file: «Свою модель» reads it as the model directly — no model call, no fill step
   await fresh('Пустой 2');
   await drop(path.join(__dirname, '..', 'kg', 'ontologies', 'business.edn'), [REPLY]);
-  check(await page.$eval('.card-triage .triage-ontology', (e) => e.checked).catch(() => false), 'an ontology file\'s guess: an ontology');
+  check(await page.$eval('.card-triage .triage-choice[value="model"]', (e) => e.checked).catch(() => false), 'an ontology file\'s choice: own model');
   await page.click('.card-triage .triage-go'); await sleep(800);
-  check(/:title "Пустой 2"(?:, :server\? true)?, :ontology "ontology"/.test(await page.evaluate(() => localStorage.getItem('loretile-graphs')))
-        && /Предложено типов: 7, связей: 15/.test(await msgs()) && (await page.evaluate(() => window.__calls.length)) === 0,
-    '«it is an ontology»: the empty graph describes types now, and the file becomes cards without the model');
+  const reg2 = await page.evaluate(() => localStorage.getItem('loretile-graphs'));
+  const oid2 = (reg2.match(/:id "([^"]+)", :title "Пустой 2 — модель"/) || [])[1];
+  check(!!oid2 && new RegExp(':title "Пустой 2"(?:, :server\\? true)?, :ontology "' + oid2 + '"').test(reg2)
+        && /Предложено типов: 7, связей: 15/.test(await msgs()) && (await page.evaluate(() => window.__calls.length)) === 0
+        && await page.$('.card-derive-next') === null,
+    'the file becomes the model\'s cards without the model, the graph bound to it, no fill step');
+
+  // «Учебный курс» still reads the document as a course's topics
+  await fresh('Пустой 4');
+  await drop(DOC, [{ concepts: [{ id: 'pay4', title: 'Оплата счетов', definition: 'Бухгалтер платит по счетам.' }] }]);
+  await G.passTriage(page, 'learning'); await sleep(1200);
+  check(!/:title "Пустой 4"[^}]*:ontology/.test(await page.evaluate(() => localStorage.getItem('loretile-graphs')))
+        && /Оплата счетов/.test(await pile()),
+    'a course: the graph takes no model, the document becomes topic cards');
 
   await browser.close();
   await app.stop();
