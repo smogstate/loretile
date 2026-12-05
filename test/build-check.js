@@ -31,15 +31,15 @@ const REPLIES = {
   ],
   intake: [{
     concepts: [
-      { id: 'roast-levels', title: 'Степени обжарки', definition: 'Светлая, средняя и тёмная обжарка различаются временем и вкусом.' },
-      { id: 'first-crack', title: 'Первый крэк', definition: 'Щелчок зёрен около 196 °C — граница светлой обжарки.' }],
+      { type: 'Concept', id: 'roast-levels', title: 'Степени обжарки', definition: 'Светлая, средняя и тёмная обжарка различаются временем и вкусом.' },
+      { type: 'Concept', id: 'first-crack', title: 'Первый крэк', definition: 'Щелчок зёрен около 196 °C — граница светлой обжарки.' }],
     objects: [
       { concept: 'roast-levels', kind: 'explanation', level: 'novice', text: '==Чем дольше обжарка, тем меньше кислотности и больше горечи.==' },
       { concept: 'first-crack', kind: 'explanation', level: 'novice', text: '==Первый крэк — сигнал, что светлая обжарка готова.==' }],
     questions: [], note: 'Темы из ваших заметок.' }],
 };
 for (const t of EXTRA) {
-  REPLIES.intake[0].concepts.push({ id: t, title: 'Тема ' + t, definition: 'Определение темы ' + t + '.' });
+  REPLIES.intake[0].concepts.push({ type: 'Concept', id: t, title: 'Тема ' + t, definition: 'Определение темы ' + t + '.' });
   REPLIES.intake[0].objects.push({ concept: t, kind: 'explanation', level: 'novice', text: '==Суть темы ' + t + '.==' });
 }
 // the questions mock answers per batch: three per asked topic; the batch
@@ -87,7 +87,7 @@ const questionsFor = (user) => {
           window.__qcalls = (window.__qcalls || 0) + 1;
           return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'text', text: (0, eval)('(' + F + ')')(body.messages[0].content) }] }), { status: 200 }));
         }
-        const q = /помощник ученика/.test(sys) ? R.guide : /учебные концепты/.test(sys) ? R.intake : null;
+        const q = /помощник ученика/.test(sys) ? R.guide : /Онтология этой базы/.test(sys) ? R.intake : null;
         const reply = q ? (q.length > 1 ? q.shift() : q[0]) : { edges: [] };
         return window.__llm.respond(body, reply);
       }

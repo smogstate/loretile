@@ -35,16 +35,19 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     if (shift) await page.keyboard.up('Shift'); await page.keyboard.up('Control');
     await sleep(400);
   };
-  const addNode = async (title) => {
+  // a graph on the Learning model: its topic types declare fields and take no
+  // free property, so a node that gets free properties below is a Section
+  const addNode = async (title, type = 'Concept') => {
     await page.evaluate(() => document.querySelector('.rail .nav-add').click());
     await page.waitForSelector('.modal input');
+    await page.waitForSelector(`.modal select.node-type option[value="${type}"]`, { timeout: 10000 }); await page.select('.modal select.node-type', type);
     await page.type('.modal input', title);
     await page.click('.modal button.primary');
     await sleep(500);
   };
 
   await addNode('Первая');
-  await addNode('Вторая');
+  await addNode('Вторая', 'Section');
   check(await nodes() === 2, 'two nodes added');
   const id = (await log()).match(/:node-set "([^"]+)" \{:title "Вторая"/)[1];
 
@@ -86,10 +89,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await nodes() === 3 && /Нечего возвращать/.test(await page.$eval('.snack', (e) => e.textContent).catch(() => '')),
     'after a fresh edit there is nothing to redo');
   // the log only grew: every undo is an appended change
-  // three nodes made by hand, each creation still there; 9 changes = 3 creations + 1 property + 5 undo/redo
+  // three nodes made by hand, each creation still there; 10 changes = the graph
+  // put on the Learning model when the add dialog first opened + 3 creations
+  // + 1 property + 5 undo/redo
   const final = await log();
-  check((final.match(/:node-set "[^"]+" \{:title "(Первая|Вторая|Третья)", :definition "", :status :accepted\}/g) || []).length === 3
-    && (final.match(/:ev\/type :change/g) || []).length === 9, 'the log only grew — no edit was erased');
+  check((final.match(/:node-set "[^"]+" \{:title "(Первая|Вторая|Третья)", :definition "", :kind :\w+, :status :accepted\}/g) || []).length === 3
+    && (final.match(/:ev\/type :change/g) || []).length === 10, 'the log only grew — no edit was erased');
 
   // VISIBLE UNDO (2026-12-05): a snackbar after each edit, its «Отменить»
   // undoes, the undo's «Вернуть» redoes; the rail's ↶ only while there is
@@ -98,7 +103,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const undoBtn = () => page.$('.rail .nav-undo');
   const tap = async (sel) => { const el = await page.$(sel); if (!el) return false; await el.tap(); return true; };
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(400);
-  await addNode('Четвёртая');
+  await addNode('Четвёртая', 'Section');
   check(/Добавлено: «Четвёртая»/.test(await snack()) && /Отменить/.test(await snack()), 'after an edit: its words and «Отменить» in the snackbar: ' + await snack());
   check(!!(await undoBtn()), 'the rail offers ↶ when there is something to undo');
   const title = await page.$eval('.rail .nav-undo', (e) => e.getAttribute('title') + '|' + e.getAttribute('aria-label'));

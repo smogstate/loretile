@@ -191,8 +191,8 @@
 (declare part-of)
 
 (defn- learning-order*
-  [kg closure targets]
-  (let [req (reduce (fn [m e] (if (and (= :requires (:type e)) (closure (:from e)) (closure (:to e)))
+  [kg closure targets rel prel]
+  (let [req (reduce (fn [m e] (if (and rel (= rel (:type e)) (closure (:from e)) (closure (:to e)))
                                 (update m (:from e) (fnil conj #{}) (:to e))
                                 m))
                     {} (:edges kg))
@@ -203,13 +203,13 @@
                    (if (seen id) 0
                        (let [r (inc (apply max -1 (map #(rank % (conj seen id)) (req id))))]
                          (vswap! memo assoc id r) r))))
-        ;; a course in PARTS (targets `part-of` a part topic): the parts in the
+        ;; a course in PARTS (targets joined by its :part relation to a part): the parts in the
         ;; order the targets list them; a prerequisite goes with the part of
         ;; the first target that needs it. Without parts every topic is in one
         ;; and the order is the chain rank, then the id, as it always was
-        parts (zipmap (distinct (keep #(part-of kg %) targets)) (range))
+        parts (zipmap (distinct (keep #(part-of kg % prel) targets)) (range))
         prio (reduce (fn [p t]
-                       (let [i (get parts (part-of kg t) 0)]
+                       (let [i (get parts (part-of kg t prel) 0)]
                          (loop [p p stack (list t)]
                            (if-let [[x & more] (seq stack)]
                              (if (contains? p x) (recur p more) (recur (assoc p x i) (into more (req x))))
@@ -219,37 +219,39 @@
     (loop [done [] placed #{} left (sort-by k closure)]
       (if (empty? left)
         done
-        ;; requires is acyclic (the guard); were it not, the first left goes
+        ;; an order relation is acyclic (the model); were it not, the first left goes
         (let [x (or (first (filter #(every? placed (req %)) left)) (first left))]
           (recur (conj done x) (conj placed x) (into [] (remove #{x}) left)))))))
 
 (defonce ^:private order-memo (atom nil))
 
 (defn- learning-order
-  "The closure in learning order: a topic after its prerequisites
-   (requires), and among the topics free to go next, the earlier PART first
-   (a course whose targets are `part-of` part topics — the guide demo — walks
+  "The closure in learning order: a topic after its prerequisites (the
+   course's order relation `rel`), and among the topics free to go next, the
+   earlier PART first (a course whose targets its `prel` joins to parts — the guide demo — walks
    part by part, in the order its targets list the parts), then the longest
    chain below, then the id. The last answer is kept: every topic card of the
    feed asks for the course's scope on each render."
-  [kg closure targets]
-  (let [[e c t o] @order-memo]
-    (if (and (identical? e (:edges kg)) (= c closure) (= t targets))
+  [kg closure targets rel prel]
+  (let [[e c t r o] @order-memo]
+    (if (and (identical? e (:edges kg)) (= c closure) (= t targets) (= r [rel prel]))
       o
-      (let [o (learning-order* kg closure targets)]
-        (reset! order-memo [(:edges kg) closure targets o])
+      (let [o (learning-order* kg closure targets rel prel)]
+        (reset! order-memo [(:edges kg) closure targets [rel prel] o])
         o))))
 
 (defn- course-scope
   "The course's reach, LEVEL-AWARE: {concept level} for every target and
-   every prerequisite, at the depth that target needs it."
+   every prerequisite (by the course's own order relation, `fold/course-order`),
+   at the depth that target needs it."
   [kg course]
   (let [targets (set (map first (:targets course)))
-        levels (fold/requires-closure-levels kg (:targets course))
+        rel (fold/course-order kg course)
+        levels (fold/requires-closure-levels kg (:targets course) rel)
         closure (set (keys levels))
         locale (:locale course)]
-    {:targets targets :closure closure :levels levels :locale locale
-     :order (learning-order kg closure (map first (:targets course)))}))
+    {:targets targets :closure closure :levels levels :locale locale :rel rel
+     :order (learning-order kg closure (map first (:targets course)) rel (:part course))}))
 
 ;; --- mastery: a projection over the log --------------------------------------------
 
@@ -383,9 +385,10 @@
         best (last (sort-by #(or (:pct %) 0) (filter :passed? mine)))
         live (last (remove :passed? mine))
         targets (set (map first (:targets course)))
-        closure (fold/requires-closure kg targets)
+        rel (fold/course-order kg course)
+        closure (fold/requires-closure kg targets rel)
         locale (:locale course)
-        levels (fold/requires-closure-levels kg (:targets course))
+        levels (fold/requires-closure-levels kg (:targets course) rel)
         closed (count (filter #(known? kg (:graph-id course) cid % locale (levels %)) closure))]
     {:state (cond best :passed (seq mine) :in-progress :else :not-started)
      ;; `closed` on a course never taken IS the cross-course credit: those
@@ -405,10 +408,11 @@
 (defn- title-of [kg cid] (get-in kg [:concepts cid :title]))
 
 (defn- part-of
-  "The topic `cid` is `part-of` (a course's part, as the guide demo groups
-   its topics), or nil."
-  [kg cid]
-  (some #(when (and (= cid (:from %)) (= :part-of (:type %))) (:to %)) (:edges kg)))
+  "The part topic `cid` belongs to by relation `prel` (a course's `:part`, as
+   the guide demo groups its topics into Sections), or nil."
+  [kg cid prel]
+  (when prel
+    (some #(when (and (= cid (:from %)) (= prel (:type %))) (:to %)) (fold/edges-at kg cid))))
 
 (defn object-media
   "A learning object's picture under its text (`:media-ref`, a same-origin
@@ -513,8 +517,8 @@
    verdict and speaks for what lies beneath it. Assumed, never proven: no
    attempt is written (wiki/Data-Model.md `inferred` — re-testable), and the
    final still examines every target."
-  [kg course {:keys [closure levels]} cid]
-  (let [req (fold/requires-of kg)
+  [kg course {:keys [closure levels rel]} cid]
+  (let [req (fold/order-of kg rel)
         rank #(fold/level-rank % 0)
         silent? #(empty? (attempts-for kg (:graph-id course) (:id course) % (levels %)))]
     (loop [out #{} frontier [[cid (levels cid)]]]
@@ -976,7 +980,7 @@
     :sys [:div.msg.msg-sys (:text entry)]
     :topic (let [c (get-in kg [:concepts (:concept entry)])]
              [:div.topic-card
-              (when-let [part (part-of kg (:concept entry))]
+              (when-let [part (part-of kg (:concept entry) (:part course))]
                 [:p.muted.topic-part (title-of kg part)])
               [:h2.qtopic (:title c)] [:p.def (:definition c)]
               (let [os (objects-of kg (:concept entry) (:locale course) (get (:levels (course-scope kg course)) (:concept entry)))]
@@ -1275,9 +1279,9 @@
        ;; what it covers, before it starts (learning review 2026-11-20 D5)
        [:div.start-targets
         [:h3 (t :learn/intro-targets)]
-        ;; a course in parts (its targets `part-of` a part topic): one list per part, under its title
-        (for [group (partition-by #(part-of kg (first %)) (:targets course))
-              :let [part (part-of kg (ffirst group))]]
+        ;; a course in parts (its :part relation joins its targets to parts): one list per part, under its title
+        (for [group (partition-by #(part-of kg (first %) (:part course)) (:targets course))
+              :let [part (part-of kg (ffirst group) (:part course))]]
           ^{:key (or part (ffirst group))}
           [:<>
            (when part [:h4.start-part (title-of kg part)])

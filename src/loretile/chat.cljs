@@ -419,51 +419,9 @@
 ;; step 2 judges ENGINE-PROPOSED pairs (order of mention, definition
 ;; mentions) one by one — free-form edge drafting over a whole document
 ;; was the weak link; a yes/no with the evidence in front of it is not.
-;; The two prompt constants below are written as (str "line" "\n" ...)
-;; instead of one raw multi-line literal purely so each Cyrillic line can
-;; carry its own i18n-ignore marker; the resulting string is identical.
-(def ops-instruction-learning
-  (str
-   ;; i18n-ignore
-   "Ты помощник куратора базы знаний. Разбей присланный материал на маленькие" "\n"
-   ;; i18n-ignore
-   "учебные концепты (одна проверяемая идея, один повод ошибиться) и черновики" "\n"
-   ;; i18n-ignore
-   "учебных объектов. Связи между темами НЕ предлагай — их спросят отдельно." "\n"
-   ;; i18n-ignore
-   "Отвечай ТОЛЬКО валидным JSON без markdown:" "\n"
-   ;; i18n-ignore
-   "{\"concepts\":[{\"id\":\"slug\",\"title\":\"…\",\"definition\":\"…\",\"evidence\":\"короткая точная цитата-основание из материала, с [стр. N] если есть\"}]," "\n"
-   " \"objects\":[{\"concept\":\"slug\",\"kind\":\"explanation\",\"level\":\"novice|apprentice|professional\",\"text\":\"…\"}]," "\n"
-   ;; i18n-ignore
-   " \"questions\":[{\"concept\":\"slug\",\"question\":\"что уточнить у эксперта\"}]," "\n"
-   ;; i18n-ignore
-   " \"note\":\"короткий комментарий куратору\"}" "\n"
-   ;; i18n-ignore
-   "Не выдумывай фактов — только из материала; чего не хватает, спрашивай через questions." "\n"
-   ;; i18n-ignore
-   "Если пользователь не присылает материал, а СПРАШИВАЕТ — о базе, курсах, пробелах ученика, — ответь в note, concepts оставь пустыми." "\n"
-   ;; reader marks (Ideas 2026-10-02): one essence per draft, examples optional
-   ;; i18n-ignore
-   "В тексте каждого черновика объекта отметь ровно ОДНО главное предложение как ==так==, а пример, если он есть, как ++так++."))
-
-(def edges-instruction-learning
-  (str
-   ;; i18n-ignore
-   "Ты помощник куратора базы знаний. Для КАЖДОЙ пары тем ниже определи связь," "\n"
-   ;; i18n-ignore
-   "опираясь на цитаты и подсказки движка (порядок упоминания, термин в определении):" "\n"
-   ;; i18n-ignore
-   "requires — from нельзя понять без to (подсказка предлагает направление; если оно" "\n"
-   ;; i18n-ignore
-   "неверно — поменяй местами); is-confused-with — темы путают; none — связи нет." "\n"
-   ;; i18n-ignore
-   "Отвечай ТОЛЬКО валидным JSON без markdown:" "\n"
-   ;; i18n-ignore
-   "{\"edges\":[{\"from\":\"slug\",\"to\":\"slug\",\"type\":\"requires|is-confused-with\",\"why\":\"одна строка\"}]}" "\n"
-   ;; i18n-ignore
-   "Пары с type none не включай."))
-
+;; The prompts below are written as (str "line" "\n" ...) instead of one raw
+;; multi-line literal purely so each Cyrillic line can carry its own
+;; i18n-ignore marker; the resulting string is identical.
 (defn- design-block
   "How a graph is filled (loretile.design) where the graph's ontology is
    custom — and, when it is typed, every type's fields
@@ -482,14 +440,11 @@
        (str "ПОЛЯ ТИПОВ (запись, где не хватает обязательного поля, есть лишнее или значение не того вида, не сохранится):" typed "\n")))))
 
 (defn- ops-instruction
-  "Step 1 in the graph's vocabulary: the learning text, or — for a custom
-   ontology (wiki/Profiles.md) — the profile's node types, a `type` on
-   every node, prose instead of learning objects, no levels."
+  "Step 1 in the graph's vocabulary (wiki/Profiles.md): the model's node
+   types, a `type` on every node, material with its level."
   []
   (let [p (store/profile)]
-    (if (profile/learning? p)
-      ops-instruction-learning
-      (str
+    (str
        ;; i18n-ignore
        "Ты помощник куратора базы знаний. Онтология этой базы: " (:title p)
        (when (seq (:brief p)) (str ". " (:brief p))) "\n"
@@ -500,15 +455,18 @@
        ;; i18n-ignore
        "Связи между узлами НЕ предлагай — их спросят отдельно. Отвечай ТОЛЬКО валидным JSON без markdown:" "\n"
        ;; i18n-ignore
-       "{\"concepts\":[{\"id\":\"slug\",\"type\":\"" (name (:id (first (profile/node-types p)))) "\",\"title\":\"…\",\"definition\":\"…\",\"properties\":{\"поле\":\"значение\"},\"evidence\":\"короткая точная цитата-основание из материала, с [стр. N] если есть\"}]," "\n"
+       "{\"concepts\":[{\"id\":\"slug\",\"type\":\"" (or (some-> (first (profile/node-types p)) :id name) "type") "\",\"title\":\"…\",\"definition\":\"…\",\"properties\":{\"поле\":\"значение\"},\"evidence\":\"короткая точная цитата-основание из материала, с [стр. N] если есть\"}]," "\n"
        ;; i18n-ignore
-       " \"objects\":[{\"concept\":\"slug\",\"kind\":\"explanation\",\"text\":\"подробности узла, если материал даёт больше, чем определение: списки, пороги, сроки, шаги — полностью, каждый пункт, а не пересказом\"}]," "\n"
+       " \"objects\":[{\"concept\":\"slug\",\"kind\":\"explanation\",\"level\":\"novice|apprentice|professional\",\"text\":\"подробности узла, если материал даёт больше, чем определение: списки, пороги, сроки, шаги — полностью, каждый пункт, а не пересказом\"}]," "\n"
        ;; i18n-ignore
        " \"questions\":[{\"concept\":\"slug\",\"question\":\"что уточнить у владельца процесса\"}]," "\n"
        ;; i18n-ignore
        " \"note\":\"короткий комментарий куратору\"}" "\n"
        ;; i18n-ignore
        "Не выдумывай фактов — только из материала; чего не хватает, спрашивай через questions." "\n"
+       ;; reader marks (Ideas 2026-10-02): one essence per draft, examples optional
+       ;; i18n-ignore
+       "В тексте каждого черновика объекта отметь ровно ОДНО главное предложение как ==так==, а пример, если он есть, как ++так++." "\n"
        (design-block)
        ;; the ontology graph is on this device: a missing kind can be ADDED to
        ;; it (wiki/Ontology-Graph.md slice 4) — better than a wrong type
@@ -518,17 +476,14 @@
               ;; i18n-ignore
               " его предложат добавить в онтологию." "\n"))
        ;; i18n-ignore
-       "Если пользователь не присылает материал, а СПРАШИВАЕТ о базе — ответь в note, concepts оставь пустыми."))))
+       "Если пользователь не присылает материал, а СПРАШИВАЕТ — о базе, курсах, пробелах ученика, — ответь в note, concepts оставь пустыми.")))
 
 (defn- edges-instruction
   "Step 2 in the graph's vocabulary: the model picks a relation of the
-   profile for each engine-proposed pair (or none); the ordering relation
-   is explained like `requires` is for learning."
+   profile for each engine-proposed pair (or none)."
   []
   (let [p (store/profile)]
-    (if (profile/learning? p)
-      edges-instruction-learning
-      (str
+    (str
        ;; i18n-ignore
        "Ты помощник куратора базы знаний. Онтология: " (:title p) ". Для КАЖДОЙ пары узлов ниже определи связь" "\n"
        ;; i18n-ignore
@@ -548,13 +503,13 @@
          ;; i18n-ignore
          (str "\nЕсли материал явно называет связь, которой НЕТ в списке, — не подгоняй: дай новый type (slug),"
               ;; i18n-ignore
-              " \"label\" (как читается) и \"inverse\" (как читается обратно); её предложат добавить в онтологию."))))))
+              " \"label\" (как читается) и \"inverse\" (как читается обратно); её предложат добавить в онтологию.")))))
 
 (defn- default-relation
-  "What an edge without a type means: `requires`, or the ordering
-   relation of a custom ontology."
+  "What an edge without a type means: the model's ordering relation — nil
+   when it has none (such an edge is left out)."
   []
-  (name (profile/ordering-relation (store/profile))))
+  (some-> (profile/ordering-relation (store/profile)) name))
 
 (def ^:private pair-cap 40)   ; pairs per judging call — its reply stays under 4096 tokens
 (def ^:private pair-max 160)  ; pairs per part, at most
@@ -608,8 +563,7 @@
                       (when (seq (:evidence ca)) (str " — " (:evidence ca))) ")\n"
                       "  " b " («" (:title cb) "»: " (:definition cb)
                       (when (seq (:evidence cb)) (str " — " (:evidence cb))) ")\n"
-                      ;; a custom ontology names the relations the TYPES allow
-                      ;; (`fits`); learning keeps its one relation
+                      ;; the relations the TYPES allow (`fits`), else the ordering one
                       (let [rel (if (seq fits)
                                   ;; i18n-ignore
                                   (str/join " или " (map name fits))
@@ -624,9 +578,12 @@
                           (str "  подсказка: " (str/join "; " (map signal-ru why))
                                ;; i18n-ignore
                                " → ни одна связь из списка эти типы не соединяет: если материал называет связь — новый type с label и inverse, иначе none")
-                          (seq why)
+                          (and (seq why) rel)
                           ;; i18n-ignore
                           (str "  подсказка: " (str/join "; " (map signal-ru why)) " → вероятно " from " " rel " " to)
+                          (seq why)
+                          ;; i18n-ignore
+                          (str "  подсказка: " (str/join "; " (map signal-ru why)))
                           (seq fits)
                           ;; i18n-ignore
                           (str "  подсказка: сигналов нет; по типам возможно " from " " rel " " to)
@@ -690,7 +647,8 @@
               new-rel? #(and oid (store/graph-on-device? oid) (seq (str (:type %)))
                              (nil? (profile/relation p (keyword (:type %)))))
               {waiting true fits false} (group-by (comp boolean new-rel?) (apply concat found))
-              fits (vec fits)]
+              ;; no type and no ordering relation to read it as: no edge
+              fits (filterv #(or (seq (str (:type %))) (default-relation)) fits)]
           ;; each proposal goes through the guard (the server's, in backend mode):
           ;; only those it let in become cards
           (store/after-all!
@@ -936,7 +894,7 @@
 
 (defn- concept-payload [c]
   (cond-> {:id (:id c) :title (:title c) :definition (or (:definition c) "")}
-    ;; a custom ontology's node TYPE (the model's `type`); learning's kind tag
+    ;; the node's TYPE (the model's `type`)
     (or (:type c) (:kind c)) (assoc :kind (keyword (or (:type c) (:kind c))))
     (seq (:evidence c)) (assoc :evidence (:evidence c))
     (:source-id c) (assoc :source-id (:source-id c))
@@ -957,22 +915,22 @@
 
 ;; the author intake's hands — explicit, so a tool registered for another
 ;; mode (the guide's build-from-material) is never offered here
-;; — and by profile: a graph with nothing learnable has no courses, learners
-;; or exercises, so those are never offered there (business dogfood
-;; 2026-10-15: the intake of a process map was told it could start a course)
+;; — and by graph: courses and learners only where a course is, exercises on
+;; a data graph (business dogfood 2026-10-15: the intake of a process map was
+;; told it could start a course)
 ;; what the map shows (wiki/Views.md § The assistant): the map stands beside the chat
 (def ^:private view-reads
   #{"view-show" "view-expand" "view-path" "view-select" "view-find" "view-cycles" "view-galaxy" "view-hide" "view-back" "view-home"
     "view-current" "view-save" "view-list" "view-open" "view-rename" "view-pin"})
 (defn- intake-reads []
-  (into view-reads
-        (if (profile/learnable? (store/profile))
-          #{"search-nodes" "open-node" "find-cycles" "list-courses" "learner-gaps" "list-graphs" "list-changesets"}
-          #{"search-nodes" "open-node" "list-nodes" "list-edges" "find-cycles" "check-cqs" "describe-ontology" "check-model" "validate-json" "list-graphs" "list-changesets"})))
+  (cond-> (into view-reads #{"search-nodes" "open-node" "list-nodes" "list-edges" "find-cycles" "check-cqs" "describe-ontology"
+                             "check-model" "validate-json" "list-graphs" "list-changesets"})
+    (fold/coursed? (store/kg)) (into #{"list-courses" "learner-gaps"})))
 (defn- intake-acts []
-  (if (profile/learnable? (store/profile))
-    #{"go-to-node" "start-course" "draft-exercises" "create-graph" "open-graph" "apply-changeset" "view-delete"}
-    #{"go-to-node" "create-graph" "open-graph" "apply-changeset" "view-delete"}))
+  (let [kg (store/kg)]
+    (cond-> #{"go-to-node" "create-graph" "open-graph" "apply-changeset" "view-delete"}
+      (not (:ontology-graph? kg)) (conj "draft-exercises")
+      (fold/coursed? kg) (conj "start-course"))))
 
 (defn- views-instruction
   "The assistant controls what the map shows (wiki/Views.md): a scene is a
@@ -1097,12 +1055,12 @@
     :on-limit #(swap! msgs conj {:who :sys :text (t :chat/tool-limit)})}))
 
 (defn- step-node?
-  "Can this node be a step? A custom ontology: a kind its ordering relation
-   joins (a role or system quoted under a step heading is not the step)."
+  "Can this node be a step? A kind the ordering relation joins (a role or
+   system quoted under a step heading is not the step)."
   [c]
-  (let [p (store/profile) k (some-> (or (:kind c) (:type c)) keyword)]
-    (or (profile/learning? p) (nil? k)
-        (boolean (profile/fits? p (profile/ordering-relation p) k k)))))
+  (let [p (store/profile) k (some-> (or (:kind c) (:type c)) keyword) ord (profile/ordering-relation p)]
+    (or (nil? k)
+        (boolean (and ord (profile/fits? p ord k k))))))
 
 (defn- step-label [{:keys [n sub]}] (str n (when sub (str "." sub))))
 
@@ -1334,7 +1292,7 @@
    ;; i18n-ignore
    " \"note\":\"коротко: что это за материал\"}" "\n"
    ;; i18n-ignore
-   "Если тип или связь уже есть в онтологии — используй ТОТ ЖЕ id. Не используй id requires, generalizes, is-confused-with, part-of, see-also, implements, extends." "\n"
+   "Если тип или связь уже есть в онтологии — используй ТОТ ЖЕ id. Не используй id implements, extends." "\n"
    ;; the design principles (loretile.design): the assistant designs by them and says so
    ;; i18n-ignore
    "Принципы проектирования онтологии — следуй им и подскажи куратору в note, где материал им противоречит:" "\n"
@@ -1375,8 +1333,7 @@
                 (seq links) (assoc :links links :link-titles (mapv #(get titles % %) links))
                 (seq (:evidence t)) (assoc :evidence (:evidence t))
                 (:color t) (assoc :color (:color t))
-                (:icon t) (assoc :icon (:icon t))
-                (:learnable? t) (assoc :learnable? true))})
+                (:icon t) (assoc :icon (:icon t)))})
      (for [r relations
            :let [id (tid (:id r)) from (tid (:from r)) to (tid (:to r))]
            :when (and id from to (not (reserved id)) (not= "grounded-in" id))]
@@ -1421,7 +1378,7 @@
                 props (cond-> (:properties data) (seq old) (#(merged-declarations old %)))
                 rel (if (= :interface kind) :extends :implements)
                 missing (fn [n t] (when-not (or (get-in kg [:concepts n]) (incoming n)) [[:node-set n {:title (or t n) :kind :interface}]]))]
-            (vec (concat [[:node-set id (cond-> (select-keys data [:title :definition :color :icon :learnable? :kind])
+            (vec (concat [[:node-set id (cond-> (select-keys data [:title :definition :color :icon :kind])
                                           (seq props) (assoc :properties props))]]
                          (mapcat missing links link-titles)
                          (for [l links] [:edge-set id rel l {}]))))
@@ -1548,7 +1505,6 @@
   (let [kg (store/kg)]
     (and (empty? (:concepts kg)) (empty? (:proposals kg))
          (not (:ontology-graph? kg)) (nil? (:ontology kg))
-         (profile/learning? (fold/profile kg))
          ;; a learner's own graph is built FROM their material: content, by
          ;; the choice that made it (build-from-material) — never asked again
          (not (store/personal?)))))
@@ -1583,8 +1539,8 @@
    to it (`store/model-for!`), the document read THERE as types and
    relations (a vocabulary file parsed), and a pinned card fills this graph
    from the same document once they are decided. An ontology graph's id:
-   this graph on that model, the document read as its content. \"learning\":
-   a course — the content intake."
+   this graph on that model, the document read as its content («Обучение»,
+   the Learning model, is one of them)."
   [{:keys [data] :as c}]
   (let [{:keys [doc choice]} data
         home @store/current]
@@ -1598,7 +1554,6 @@
                         (when-not (ontology-file? doc)
                           (swap! cards conj {:card :derive-next
                                              :data {:id (str "derive-" oid) :doc doc :graph home :ontology oid}})))))
-      "learning" (content-intake! home doc nil)
       (store/after! (store/bind! home choice)
                     #(if % (reset! store/last-error %) (content-intake! home doc nil))))))
 
@@ -1681,6 +1636,17 @@
 
 (declare command? run-command! said-with)
 
+(defn when-typed!
+  "`f` once the open graph's model has its types (a graph just made, its
+   model's copy filled in by the server's answer) — at most 10 s, then `f`
+   all the same."
+  [f]
+  (let [t0 (js/Date.now)]
+    ((fn wait []
+       (if (or (seq (profile/node-types (store/profile))) (> (- (js/Date.now) t0) 10000))
+         (f)
+         (js/setTimeout wait 150))))))
+
 (defn send!
   "A message (or the attached document) to the assistant. A message that
    starts with «/» is a command, run here without the model (run-command!).
@@ -1721,6 +1687,12 @@
       (do (reset! doc nil)
           (when d (swap! msgs conj {:who :sys :text (t :chat/onto-doc-later)}))
           (when (seq text) (ontology-turn! home text said)))
+
+      ;; a graph on no model yet (never written, or its model's copy on its way):
+      ;; written on the Learning model first, read once its types are here
+      (empty? (profile/node-types (store/profile)))
+      (do (sync/start-unwritten! home)
+          (when-typed! #(when (= home @store/current) (content-intake! home d text said))))
 
       :else (content-intake! home d text said))))
 
@@ -2218,7 +2190,7 @@
    ;; i18n-ignore
    " \"note\":\"короткий комментарий\"}" "\n"
    ;; i18n-ignore
-   "Каждая связь должна отвечать хотя бы на один вопрос; 5–12 вопросов, 3–8 типов. Не используй id requires, generalizes, is-confused-with, part-of, see-also, implements, extends." "\n"
+   "Каждая связь должна отвечать хотя бы на один вопрос; 5–12 вопросов, 3–8 типов. Не используй id implements, extends." "\n"
    ;; i18n-ignore
    "Принципы проектирования — держись их и, задавая вопросы, помогай куратору их соблюсти:" "\n"
    (design/lines design/ontology :ru)
@@ -2343,11 +2315,9 @@
               (content-intake! home {:name (t :chat/interview-answers) :text answers} nil))))))))))))
 
 (defn- rel-label
-  "A relation named on a card: the dictionary's word in learning, the
-   profile's own in a custom ontology."
+  "A relation named on a card, in the model's own words."
   [type]
-  (let [p (store/profile)]
-    (if (profile/learning? p) (i18n/enum-label "ename" type) (profile/label p type))))
+  (profile/label (store/profile) type))
 
 ;; --- gaps the competency questions leave (wiki/Profiles.md §CQ, slice c) ---
 ;; The fold computes which nodes leave which questions unanswered; the
@@ -2467,12 +2437,12 @@
 (def ^:private gap-rows 6)
 
 (defn- gaps-card
-  "Pinned above the pile in a custom graph while any node leaves a question
+  "Pinned above the pile while any node leaves a question
    unanswered — computed by the fold at render, never stored."
   []
   (let [kg (store/kg)
         gaps (fold/cq-gaps kg)]
-    (when (and (seq gaps) (not (profile/learning? (fold/profile kg))))
+    (when (seq gaps)
       (let [rows (for [[nid qs] (sort-by (fn [[nid]] (get-in kg [:concepts nid :title])) gaps) q qs] [nid q])
             n-q (count (distinct (map (comp :id second) rows)))]
         [:div.card.card-build.card-gaps
@@ -2524,7 +2494,7 @@
      ;; i18n-ignore
      "обратно, от какого типа к какому; типы — только из списка). 2) назови ошибки моделирования, если видишь: тип, который на деле" "\n"
      ;; i18n-ignore
-     "другой тип; связь, которую используют в обе стороны; то, что лучше выразить иначе. Не предлагай id requires, generalizes, is-confused-with, part-of, see-also." "\n"
+     "другой тип; связь, которую используют в обе стороны; то, что лучше выразить иначе. Не предлагай id implements, extends." "\n"
      ;; i18n-ignore
      "Отвечай ТОЛЬКО валидным JSON без markdown:" "\n"
      ;; i18n-ignore
@@ -2541,7 +2511,7 @@
   (if (foreign?) (refuse-claim!)
   (when-not @busy
     (let [home @store/current kg (store/kg)]
-      (when-not (profile/learning? (fold/profile kg))
+      (do
         (reset! busy true)
         (reset! graph home)
         (swap! msgs conj {:who :user :text (t :chat/probe-ask)})
@@ -2703,8 +2673,7 @@
      [:div.kind-choices
       (option "model" (t :chat/triage-model) (t :chat/triage-model-hint {"{model}" (t :ui/model-title {"{title}" title}) "{graph}" title}))
       (for [{:keys [id] :as o} (ready-models)]
-        (option id (t :ui/new-graph-on-model {"{title}" (or (:title o) id)}) (t :ui/new-graph-on-model-hint)))
-      (option "learning" (t :ui/new-graph-learning) (t :ui/new-graph-learning-hint))]
+        (option id (t :ui/new-graph-on-model {"{title}" (or (:title o) id)}) (t :ui/new-graph-on-model-hint)))]
      [:div.row
       [:button.primary.triage-go {:disabled (or @busy (foreign?)) :on-click #(triage-go! c)} (t :chat/triage-go)]
       [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
@@ -2760,7 +2729,7 @@
         put-field! #(do (put-card-field! c %1 %2) nil)]  ; no write answer: nothing to take back
   [:div.card
    [:span.card-tag (let [p (store/profile)]
-                     (if (or (profile/learning? p) (nil? (:type data)))
+                     (if (nil? (:type data))
                        (t :chat/concept-tag)
                        (profile/kind-label p (keyword (:type data)))))]
    (when (false? (:stated data)) [:span.card-tag.tag-inferred (t :chat/inferred)])
@@ -2929,7 +2898,7 @@
           prior (filter #(= :concept (:of %)) (vals (:proposals kg)))
           p (store/profile)
           ord (profile/relation p (profile/ordering-relation p))
-          kinds (when-not (profile/learning? p) (seq (filter (set (:to ord)) (:from ord))))
+          kinds (seq (filter (set (:to ord)) (:from ord)))
           ;; the intake's «не повторяй» won over a plain «дай узел» (A9: the
           ;; model filed 2.B, 4.B and 5 as material on nodes of ANOTHER list,
           ;; and «Final buyer review» on the first buyer review) — a step of
@@ -3243,7 +3212,7 @@
     (vec (for [{:keys [id class title]} hits :when (and (= "concepts" class) (seq title))]
            {:id id :label title
             :hint (let [k (get-in kg [:concepts id :kind])]
-                    (if (or (nil? k) (profile/learning? p)) (t :ui/topic-lower) (profile/kind-label p k)))}))))
+                    (if (nil? k) (t :ui/topic-lower) (profile/kind-label p k)))}))))
 
 (defn- composer
   "The chat's field — semi-controlled (grow-textarea) — with its completion

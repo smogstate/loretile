@@ -56,8 +56,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   }));
   check(!/устройств|сервер/i.test(first.text), 'the first visit says nothing of a device or a server');
   check(!first.lead, 'no lead above a list that has graphs in it');
-  check(first.rows.length === 6 && first.rows.every((r) => r.ex && r.meta.length > 20)
-    && new Set(first.rows.map((r) => r.t)).size === 6 && (first.text.match(/SQL для аналитиков/g) || []).length === 1,
+  check(first.rows.length === 7 && first.rows.every((r) => r.ex && r.meta.length > 20)
+    && new Set(first.rows.map((r) => r.t)).size === 7 && (first.text.match(/SQL для аналитиков/g) || []).length === 1,
     `the demos are shown ONCE: rows of the one list, tagged «пример», each with its line (${first.rows.map((r) => r.t).join(' | ')})`);
   check(first.extra === 0, 'no demo cards, no «Демо-графы» button, no dialog');
   check(await page.$eval('.first-visit input.new-graph-kind:checked', (e) => e.value).catch(() => '') === 'model',
@@ -87,6 +87,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
   await page.evaluate(() => document.querySelector('.rail .nav-add').click());
   await page.waitForSelector('.modal input');
+  await page.waitForSelector('.modal select.node-type option[value="Concept"]', { timeout: 10000 }); await page.select('.modal select.node-type', 'Concept');   // a graph on the Learning model
   await page.type('.modal input', 'Моя тема из PDF');
   await page.type('.modal textarea', 'Определение, которое я принял сам.');
   await page.click('.modal button.primary');
@@ -259,17 +260,17 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.evaluate(() => [...document.querySelectorAll('.graph-menu .graph-pick')].find((a) => /Платформа/.test(a.textContent)).click());
   await app.loaded(page); await sleep(1500);
 
-  // a data graph shows no learning chrome
+  // a data graph shows no learner's chrome — but a course can be made on it (2026-12-05)
   check(await page.$('.hats') === null && await page.$('.tracker') === null, 'a data graph: no author/learner hats, no publish count');
-  check(await page.$('.nav-layout') === null && await page.$('.nav-course') === null, 'no prerequisite layout, no course on the rail');
+  check(await page.$('.nav-layout') === null && await page.$('.nav-course') !== null, 'no prerequisite layout; the course door on the rail');
   check(await page.$eval('.rail .nav-add', (e) => e.getAttribute('aria-label')).catch(() => '') === 'Узел'
     && /узел/.test(await page.$eval('.rail .nav-search', (e) => e.getAttribute('aria-label')).catch(() => '')),
     'the rail speaks of nodes, to a screen reader too');
   check(await page.$$eval('.rail .rbtn', (bs) => bs.every((x) => x.getAttribute('aria-label'))), 'every rail button has an aria-label');
   await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control'); await sleep(300);
   const pal = await page.evaluate(() => ({ ph: document.querySelector('.cmd-input').placeholder, rows: [...document.querySelectorAll('.cmd-list li')].map((l) => l.textContent) }));
-  check(/узла/.test(pal.ph) && !pal.rows.some((r) => /Курсы|Новый курс|Новая тема/.test(r)) && pal.rows.some((r) => /Новый узел/.test(r)),
-    `the palette: no courses, a new node, a node placeholder (${pal.ph})`);
+  check(/узла/.test(pal.ph) && !pal.rows.some((r) => /^Курсы|Новая тема/.test(r)) && pal.rows.some((r) => /Новый курс/.test(r)) && pal.rows.some((r) => /Новый узел/.test(r)),
+    `the palette: no courses yet, «Новый курс», a new node, a node placeholder (${pal.ph})`);
   await page.type('.cmd-input', 'оформления'); await sleep(250);
   check((await page.$$eval('.cmd-list li', (ls) => ls.map((l) => l.textContent))).some((r) => /Сервис/.test(r) && !/тема/.test(r)), 'a node found there says its type, not «topic»');
   await page.keyboard.press('Escape'); await sleep(200);
@@ -372,7 +373,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(/^urn:loretile:graph:/.test(copy) && (await bar()).title === 'Основы виноградарства — моя копия', `the vineyard demo opens as a copy of its own (${copy})`);
     check((await page.evaluate(() => localStorage.getItem('loretile-graphs'))).includes(`:copy-of "${V}"`), 'this browser remembers which demo it copies');
     const original = await app.events(V);
-    check(await page.evaluate(() => window.loretileAppend('{:ev/type :change :ops [[:node-set "vine-mine" {:title "Моя тема в копии"}]]}')) === null, 'an edit in it is stored');
+    check(await page.evaluate(() => window.loretileAppend('{:ev/type :change :ops [[:node-set "vine-mine" {:title "Моя тема в копии" :kind :Concept}]]}')) === null, 'an edit in it is stored');
     check(/Моя тема в копии/.test(await app.events(copy)), 'it lands in the copy');
     check(await app.events(V) === original && !/Моя тема в копии/.test(original), 'the original is unchanged on the server');
     await G.openGraph(page, BASE, /SQL|аналитик/); await app.loaded(page);
@@ -384,7 +385,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       'the list shows the copy as the person\'s graph, the demo still as «пример» ' + JSON.stringify(tags));
     // the original opened anyway (an old link): an edit is refused, in words
     await page.evaluate((v) => loretile.sync.open_server_graph_BANG_(cljs.reader.read_string(`{:id "${v}"}`)), V); await app.loaded(page); await sleep(500);
-    const refused = await page.evaluate(() => window.loretileAppend('{:ev/type :change :ops [[:node-set "vine-orig" {:title "В оригинал"}]]}'));
+    const refused = await page.evaluate(() => window.loretileAppend('{:ev/type :change :ops [[:node-set "vine-orig" {:title "В оригинал" :kind :Concept}]]}'));
     await sleep(300);
     check(/demo-read-only/.test(refused || '') && await app.events(V) === original, 'a change to the demo original is refused, nothing stored');
     check(/общий для всех/.test(await page.$eval('.error .error-text', (e) => e.textContent).catch(() => '')), 'and the banner says why, in words');

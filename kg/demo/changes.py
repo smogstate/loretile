@@ -2,7 +2,16 @@
 slice 2026-11-20). The demo builders describe their graphs in the words of
 what happens — a source added, a topic accepted, an item accepted — and
 this turns each into the ops of a `change`, as src/loretile/ops.cljc does
-in the app. A node's `is` names its class; absent = an ordinary node."""
+in the app. A node's `is` names its class; absent = an ordinary node.
+
+Every demo is written in «Обучение», the Learning model (build_learning_model.py):
+its first change names that graph (`bind_first`; the server fills in the copy),
+a topic's tag becomes its type, and a course orders by `requires`."""
+
+LEARNING_MODEL = "urn:loretile:demo:learning-model"   # schema/demo-id "learning-model"
+# a topic's tag (the builders' words) → its type in the Learning model
+TYPES = {":fact": ":Fact", ":definition": ":Concept", ":procedure": ":Procedure",
+         ":principle": ":Principle", ":judgment": ":Judgment"}
 
 
 def _rest(m, *drop):
@@ -16,7 +25,8 @@ def change_of(type_, kv):
         return [[":node-set", s["id"], {**_rest(s), "is": ":source"}]]
     if type_ == "concept-accepted":
         c = kv["concept"]
-        return [[":node-set", c["id"], {**_rest(c), "status": ":accepted"}]]
+        kind = c.get("kind")
+        return [[":node-set", c["id"], {**_rest(c), "kind": TYPES.get(kind, kind or ":Concept"), "status": ":accepted"}]]
     if type_ == "edge-accepted":
         e = kv["edge"]
         return [[":edge-set", e["from"], e["type"], e["to"], _rest(e, "from", "to", "type")]]
@@ -32,7 +42,7 @@ def change_of(type_, kv):
         return [[":node-set", kv["id"], {"is": ":question", "concept-id": kv["concept-id"], "question": kv["question"]}]]
     if type_ == "course-published":
         c = kv["course"]
-        return [[":node-set", c["id"], {**_rest(c), "is": ":course"}]]
+        return [[":node-set", c["id"], {"order": ":requires", **_rest(c), "is": ":course"}]]
     raise ValueError(f"no change for {type_!r}")
 
 
@@ -42,3 +52,9 @@ def as_change(e, type_, kv):
     e["ev/type"] = ":change"
     e["ops"] = change_of(type_, kv)
     return e
+
+
+def bind_first(events):
+    """The log's first change names the Learning model, before anything else."""
+    events[0]["ops"].insert(0, [":graph-set", {"ontology": LEARNING_MODEL}])
+    return events

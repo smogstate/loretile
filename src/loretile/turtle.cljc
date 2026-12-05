@@ -273,8 +273,8 @@
    owl:SymmetricProperty, acyclic from lt:acyclic or owl:TransitiveProperty.
    Exactly one relation is the ordering one: lt:ordering, else the one
    whose name says order between one type and itself, else the only
-   relation from a type to itself. Learning's reserved ids are renamed
-   (-x). What does not fit — data properties, individuals, SKOS concepts,
+   relation from a type to itself. The reserved ids (implements,
+   extends) are renamed (-x). What does not fit — data properties, individuals, SKOS concepts,
    restrictions — is counted in :report, never silently dropped."
   [{:keys [triples]} {:keys [lang id title]}]
   (let [ix (index triples)
@@ -300,7 +300,7 @@
                                               (objs ix s (str dcterms "description"))) lang))
         true? (fn [s p] (some #(= "true" (:value %)) (filter map? (objs ix s p))))
         reserved (profile/reserved-ids)
-        ;; ids: slugs of local names, unique, never a reserved learning id
+        ;; ids: slugs of local names, unique, never a reserved id
         id-for (let [taken (atom #{})]
                  (memoize (fn [iri]
                             (let [base (let [b (slug (local-name iri))] (if (str/blank? b) "x" b))

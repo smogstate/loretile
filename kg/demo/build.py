@@ -16,7 +16,7 @@ import json
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from changes import as_change  # noqa: E402
+from changes import as_change, bind_first  # noqa: E402
 
 T0 = 1756800000000  # 2025-09-02, one minute apart
 
@@ -756,7 +756,7 @@ def build(locale):
     # after the exercises — a publication is a cut, and learners fold up to it.
     add_items(EXERCISE_ITEMS)
     publish()
-    return events
+    return bind_first(events)
 
 
 events_ru = build("ru")

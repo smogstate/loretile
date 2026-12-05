@@ -100,12 +100,15 @@
                               (:total p) " topics, already proven " (:closed p) ", " (name (:state p))))))))})
 
 (defn- ontology-of
-  "A registry row's ontology as the model reads it: learning, the built-in
-   types ontology, or the ontology graph it is bound to."
-  [{:keys [ontology]}]
-  (cond (nil? ontology) "learning"
+  "A registry row's ontology as the model reads it — the server's list says it
+   when the row does not: none yet, the built-in types ontology, or the
+   ontology graph it is bound to."
+  [{:keys [id ontology]}]
+  (let [l @sync/listed
+        ontology (or ontology (when (sequential? l) (some #(when (= id (:id %)) (:ontology %)) l)))]
+  (cond (nil? ontology) "no model yet"
         (= fold/types-ontology ontology) "ontology (this graph describes types and relations)"
-        :else (str "bound to ontology graph " ontology " «" (store/graph-title ontology) "»")))
+        :else (str "bound to ontology graph " ontology " «" (store/graph-title ontology) "»"))))
 
 ;; the server graphs list-graphs last saw — open-graph's card is labelled
 ;; synchronously, and a server graph is known only by that listing
@@ -149,11 +152,11 @@
 
 (defn- ontology-choice
   "The ontology a new graph may take, normalized, or nil when there is no
-   such choice: learning (default), the types ontology, or a whole ontology
-   graph of this device."
+   such choice: the Learning model (default, `fold/learning-model-id`), the
+   types ontology, or a whole ontology graph of this device."
   [o]
   (let [o (some-> o str str/trim not-empty)]
-    (cond (or (nil? o) (= "learning" o)) "learning"
+    (cond (or (nil? o) (= fold/learning-model-id o)) fold/learning-model-id
           (#{fold/types-ontology "types"} o) fold/types-ontology
           (and (store/graph-on-device? o) (store/whole-ontology? o)) o)))
 
@@ -169,16 +172,16 @@
 
 (tools/register!
  {:name "create-graph" :confirm :action
-  :args {:title "the new graph's name" :ontology "learning | ontology | <ontology graph id from list-graphs>"}
+  :args {:title "the new graph's name" :ontology "urn:loretile:demo:learning-model | ontology | <ontology graph id from list-graphs>"}
   ;; i18n-ignore
-  :doc "создать новый граф и открыть его: ontology — learning (учебный, по умолчанию), ontology (граф, описывающий типы и связи) или id графа-онтологии этого устройства (данные по ней)"
+  :doc "создать новый граф и открыть его: ontology — urn:loretile:demo:learning-model (модель «Обучение», по умолчанию), ontology (граф, описывающий типы и связи) или id графа-онтологии этого устройства (данные по ней)"
   ;; the title is model text on a button: capped
   :label (fn [_ {:keys [title ontology]}]
            (let [tt (str/trim (str title)) o (ontology-choice ontology)]
              (when (and (seq tt) o)
                (t :chat/action-create-graph
                   {"{title}" (if (> (count tt) 60) (str (subs tt 0 60) "…") tt)
-                   "{ontology}" (cond (= "learning" o) (t :ui/ontology-learning-builtin)
+                   "{ontology}" (cond (= fold/learning-model-id o) (t :ui/demo-learning-model-t)
                                       (= fold/types-ontology o) (t :ui/ontology-types-builtin)
                                       :else (store/graph-title o))}))))
   :run (fn [_ {:keys [title ontology]}]
@@ -266,14 +269,16 @@
                                       (chat/blank-doc? d) (say! (t :guide/build-empty {"{name}" (.-name f)}))
                                       ;; never mid-intake: its cards would land in the new sitting
                                       @chat/busy (say! (t :chat/busy-wait))
-                                      (store/new-graph! goal {:personal? true})
+                                      (store/new-graph! goal {:personal? true :ontology fold/learning-model-id})
                                       (do (chat/new-conversation!)
                                           (set! js/location.hash "#/chat")
                                           (swap! chat/msgs conj {:who :sys :text (t :guide/building {"{goal}" goal})})
-                                          (-> (chat/attach-doc! (assoc d :file f))
-                                              (.then (fn [_] (chat/send! goal)))
-                                              (.then (fn [_] (chat/add-build-card! goal)))
-                                              (.catch (fn [e] (swap! chat/msgs conj {:who :sys :text (str (t :chat/error-prefix) (ex-message e))}))))))))
+                                          ;; read once the new graph has its model's types (the server's answer)
+                                          (chat/when-typed!
+                                           #(-> (chat/attach-doc! (assoc d :file f))
+                                                (.then (fn [_] (chat/send! goal)))
+                                                (.then (fn [_] (chat/add-build-card! goal)))
+                                                (.catch (fn [e] (swap! chat/msgs conj {:who :sys :text (str (t :chat/error-prefix) (ex-message e))})))))))))
                            (.catch (fn [e] (say! (t :guide/build-unreadable {"{name}" (.-name f) "{error}" (ex-message e)})))))))))
            (.click input)))})
 

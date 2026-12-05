@@ -12,7 +12,8 @@
             [loretile.server.graphs :as graphs]
             [loretile.server.mcp :as mcp]
             [loretile.server.projection :as proj]
-            [loretile.server.scenes :as scenes])
+            [loretile.server.scenes :as scenes]
+            [loretile.server.test-model :as tm])
   (:import (java.io PushbackReader)
            (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
@@ -26,7 +27,7 @@
                         {})))
 
 (defn- e [gid id & ops] {:ev/id id :ev/ns gid :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)})
-(defn- topic [id] [:node-set id {:title (str "Тема " id)}])
+(defn- topic [id] [:node-set id {:title (str "Тема " id) :kind :Concept}])
 (defn- req [a b] [:edge-set a :requires b {}])
 
 (defn- step [gid s] (let [[r p] (scenes/checked [s])] (is (nil? p) (pr-str p)) (scenes/replay gid r)))
@@ -37,7 +38,7 @@
 (def gen "urn:test:scenes:gen")
 (defonce gen-made
   (graphs/append! gen [(apply e gen "g1"
-                              (concat [[:graph-set {:title "Сцены"}]]
+                              (concat [tm/bind [:graph-set {:title "Сцены"}]]
                                       (map topic (concat (for [i (range 11)] (str "c" i)) ["d0" "d1a" "d1b" "d2" "h" "x" "lone"]
                                                          (for [i (range 120)] (str "s" i))))
                                       (for [i (range 10)] (req (str "c" (inc i)) (str "c" i)))
@@ -158,10 +159,10 @@
 
 (deftest find-says-why-each-matched
   (let [g "urn:test:scenes:find"]
-    (graphs/append! g [(e g "f1" [:node-set "dep" {:title "Deployment pipeline"}] [:node-set "roll" {:title "Rollout"}]
+    (graphs/append! g (tm/learning [(e g "f1" [:node-set "dep" {:title "Deployment pipeline"}] [:node-set "roll" {:title "Rollout"}]
                           [:node-set "other" {:title "Billing"}]
                           [:node-set "o1" {:concept-id "roll" :kind :explanation :level :novice :locale "en" :origin :authored
-                                           :text "a rollout is a staged deployment" :is :object}])]
+                                           :text "a rollout is a staged deployment" :is :object}])])
                     0)
     (let [r (step g {:step "find" :query "deployment"})
           info (info r)]
@@ -171,9 +172,9 @@
 
 (deftest galaxy-step-takes-members-and-border
   (let [gid "urn:test:scenes:galaxy"
-        topics (fn [p] (for [i (range 12)] [:node-set (str p i) {:title (str "Тема " p i) :kind :definition}]))
+        topics (fn [p] (for [i (range 12)] [:node-set (str p i) {:title (str "Тема " p i) :kind :Concept}]))
         clique (fn [p] (for [i (range 12) j (range i)] (req (str p i) (str p j))))]
-    (graphs/append! gid [(apply e gid "e1" (concat (topics "a") (topics "b") (clique "a") (clique "b") [(req "a11" "b0")]))] 0)
+    (graphs/append! gid (tm/learning [(apply e gid "e1" (concat (topics "a") (topics "b") (clique "a") (clique "b") [(req "a11" "b0")]))]) 0)
     (let [r (step gid {:step "galaxy" :hub "a5"})
           info (info r)]
       (is (= (set (concat (map #(str "a" %) (range 12)) ["b0"])) (set (:ids r))))
@@ -190,7 +191,7 @@
 (defonce cyc-made
   (let [gen (fn [a b] [:edge-set a :generalizes b {}])]
     (graphs/append! cyc [(apply e cyc "y1"
-                                (concat (map topic ["a1" "a2" "a3" "a4" "a5" "b1" "b2" "b3" "d1" "d2" "d3" "p1" "p2" "me" "lone"])
+                                (concat [tm/loose-bind] (map topic ["a1" "a2" "a3" "a4" "a5" "b1" "b2" "b3" "d1" "d2" "d3" "p1" "p2" "me" "lone"])
                                         [(gen "a3" "a4") (gen "a1" "a2") (gen "a2" "a3") (gen "a4" "a5") (gen "a5" "a1") (gen "a2" "a4")
                                          (gen "b2" "b3") (gen "b3" "b1") (gen "b1" "b2")
                                          (gen "a1" "d1") (gen "d1" "d2") (gen "d1" "d3") (gen "d3" "d2") (gen "b1" "d3")
@@ -238,7 +239,7 @@
 
 (deftest steps-on-a-demo-log-agree-with-the-fold
   (let [gid "urn:test:scenes:sql"
-        evs (read-log "../kg/demo/sql.en.edn")
+        evs (tm/bound (read-log "../kg/demo/sql.en.edn"))
         _ (graphs/append! gid evs 0)
         kg (fold/kg evs)
         links (for [{:keys [from to type]} (:edges kg) :when (not= :grounded-in type)] [from to])
@@ -299,7 +300,7 @@
       (is (= 404 (first (scenes/delete! gen (:id other))))))
     (testing "a deleted graph takes its views with it"
       (let [g "urn:test:scenes:doomed"]
-        (graphs/append! g [(e g "x1" (topic "a"))] 0)
+        (graphs/append! g (tm/learning [(e g "x1" (topic "a"))]) 0)
         (let [[_ v] (scenes/save! g {:title "Обречённый" :recipe [{:step "show" :ids ["a"]}] :pinned true})]
           (is (some? (scenes/saved-view (:id v))))
           (graphs/delete! g)
@@ -319,7 +320,7 @@
     (is (str/includes? (first (call "find-paths" {:graph gen :from "c0" :to "lone"})) "no path within 6 links"))
     (let [[text] (call "expand-node" {:graph gen :id "h" :limit 2})]
       (is (str/includes? text "3 topics in the scene") text)
-      (is (str/includes? text "Тема h (h) · 119 more links outside the scene") text)
+      (is (str/includes? text "Тема h (h) [Concept] · 119 more links outside the scene") text)
       (is (str/includes? text "more neighbours than shown")))
     (is (str/includes? (first (call "select-nodes" {:graph typed :type "Service" :where {:team "alpha"}})) "Сервис auth (auth) [Service]"))
     (is (second (call "expand-node" {:graph gen})) "a step missing its node is an error")

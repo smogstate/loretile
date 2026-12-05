@@ -117,7 +117,7 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
       const own = (id) => keep.has(id) || /^(o|i)-lt-(views-paths|use-first-visit)(-|$)/.test(id);
       return own(m[2]) && (!m[3] || own(m[3]));
     });
-    mini.push(`{:ev/id "mini-course" :ev/ns "demo" :ev/actor "demo-author" :ev/ts ${Date.now()} :ev/type :change :ops [[:node-set "mini" {:title "Mini" :targets [["views-paths" :apprentice] ["use-first-visit" :apprentice]] :locale "ru" :pass-threshold 80 :is :course}]]}`);
+    mini.push(`{:ev/id "mini-course" :ev/ns "demo" :ev/actor "demo-author" :ev/ts ${Date.now()} :ev/type :change :ops [[:node-set "mini" {:title "Mini" :targets [["views-paths" :apprentice] ["use-first-visit" :apprentice]] :locale "ru" :pass-threshold 80 :order :requires :part :part-of :is :course}]]}`);
     const MINI = 'urn:acme:guide:mini';
     await app.seed(MINI, '[' + mini.join('\n') + ']');
     await page.evaluate((gid) => {

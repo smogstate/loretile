@@ -12,13 +12,7 @@
    :ui/node-sub-counts {:ru "{n} матер. · {m} вопр." :de "{n} Mat. · {m} Fragen" :en "{n} mat. · {m} questions"}
    :ui/node-stale-suffix {:ru " · устарело" :de " · veraltet" :en " · stale"}
    :ui/ghost-hint {:ru "предложение — в чате" :de "Vorschlag — im Chat" :en "proposal — in chat"}
-   :ui/empty-title {:ru "Граф знаний — карта того, что нужно понять"
-                    :de "Ein Wissensgraph — die Karte dessen, was zu verstehen ist"
-                    :en "A knowledge graph — the map of what there is to understand"}
    :ui/empty-or {:ru "…или посмотрите на готовый:" :de "…oder sehen Sie sich einen fertigen an:" :en "…or look at a finished one:"}
-   :ui/empty-map-text {:ru "Каждая тема — одна проверяемая идея; связи говорят, что понадобится раньше. Напишите первую тему сами или отдайте документ ассистенту — он предложит темы карточками."
-                        :de "Noch leer. Legen Sie das erste Thema an oder übergeben Sie Material dem Assistenten."
-                        :en "Every topic is one testable idea; the links say what is needed first. Write the first topic yourself, or hand the assistant a document and it will propose topics as cards."}
    :ui/topic {:ru "Тема" :de "Thema" :en "Topic"}
    :ui/assistant {:ru "Ассистент" :de "Assistent" :en "Assistant"}
 
@@ -74,7 +68,6 @@
    :ui/empty-graph-text {:ru "Добавьте узел — его тип берётся из модели графа; или отдайте документ ассистенту — он предложит узлы и связи карточками." :de "Fügen Sie einen Knoten hinzu — sein Typ kommt aus dem Modell des Graphen; oder geben Sie dem Assistenten ein Dokument." :en "Add a node — its type comes from the graph's model; or give the assistant a document and it proposes nodes and links as cards."}
    :ui/ontology-graph-hint {:ru "Этот граф — модель: каждый узел здесь — тип, а линия между двумя типами — связь, которую графы на этой модели могут проводить между их узлами." :de "Dieser Graph ist ein Modell: jeder Knoten hier ist ein Typ, eine Linie zwischen zwei Typen eine Verknüpfung, die Graphen auf diesem Modell zwischen ihren Knoten ziehen können." :en "This graph is a model: each node here is a type, and a line between two types is a link the graphs on this model can draw between their nodes."}
    :ui/create {:ru "Создать" :de "Erstellen" :en "Create"}
-   :ui/ontology-learning-builtin {:ru "Обучение (встроенная)" :de "Lernen (eingebaut)" :en "Learning (built in)"}
    :ui/ontology-types-builtin {:ru "Типы и связи (встроенная)" :de "Typen und Beziehungen (eingebaut)" :en "Types and relations (built in)"}
    :ui/graph-props {:ru "Граф" :de "Graph" :en "Graph"}
    :ui/color-scheme {:ru "цветовая схема карты" :de "Farbschema der Karte" :en "map colour scheme"}
@@ -285,8 +278,6 @@
    :ui/new-graph-model-hint {:ru "Сервисы, люди, системы — какие бывают вещи и как они связаны. Будет два графа: модель и сами данные." :de "Dienste, Menschen, Systeme — welche Dinge es gibt und wie sie zusammenhängen. Es entstehen zwei Graphen: das Modell und die Daten." :en "Services, people, systems — what kinds of things there are and how they connect. Two graphs: the model and the data itself."}
    :ui/new-graph-on-model {:ru "По готовой модели: {title}" :de "Nach einem fertigen Modell: {title}" :en "On a ready model: {title}"}
    :ui/new-graph-on-model-hint {:ru "Какие бывают вещи и связи, уже описано — остаётся заполнить." :de "Welche Dinge und Verbindungen es gibt, ist schon beschrieben — es bleibt das Ausfüllen." :en "The kinds of things and links are already described — you fill it in."}
-   :ui/new-graph-learning {:ru "Учебный курс" :de "Ein Lernkurs" :en "A course"}
-   :ui/new-graph-learning-hint {:ru "Темы и что за чем изучать." :de "Themen und was vor was zu lernen ist." :en "Topics, and what to learn before what."}
    :ui/new-graph-more {:ru "Дополнительно" :de "Weitere Einstellungen" :en "More settings"}
    :ui/model-title {:ru "{title} — модель" :de "{title} — Modell" :en "{title} — model"}
    :ui/graph-id {:ru "Адрес (URN)" :de "Adresse (URN)" :en "Address (URN)"}
@@ -298,7 +289,6 @@
    :ui/new-graph-interview-prompt {:ru "Название нового графа — ассистент спросит, для чего он, и предложит модель" :de "Name des neuen Graphen — der Assistent fragt, wofür er ist, und schlägt ein Modell vor" :en "Name the new graph — the assistant will ask what it is for and propose a model"}
    :ui/ontology {:ru "Модель графа" :de "Modell des Graphen" :en "Graph model"}
    :ui/ontology-hint {:ru "Модель этого графа: типы узлов и связи, заданные файлом при создании. Ассистент и карта говорят на ней." :de "Das Modell dieses Graphen: Knotentypen und Verknüpfungen aus der Datei bei der Erstellung. Assistent und Karte sprechen es." :en "This graph's model: node types and links from the file it was created with. The assistant and the map speak it."}
-   :ui/ontology-learning-hint {:ru "Модель учебного графа: одна тема — одна проверяемая идея; порядок изучения задаёт только связь «требует»." :de "Das Modell eines Lerngraphen: ein Thema ist eine prüfbare Idee; die Lernreihenfolge bestimmt nur „erfordert“." :en "A course's model: a topic is one testable idea; only “requires” sets the order of study."}
    :ui/node-types {:ru "Типы узлов" :de "Knotentypen" :en "Node types"}
    :ui/relations {:ru "Связи" :de "Verknüpfungen" :en "Links"}
    :ui/bound-lead {:ru "Отсюда берутся типы узлов и связи. Модель правится в своём графе — изменения приходят сюда сами." :de "Von dort kommen die Knotentypen und Verknüpfungen. Das Modell wird in seinem eigenen Graphen bearbeitet — Änderungen kommen von selbst hierher." :en "The node types and links come from it. The model is edited in its own graph — changes arrive here by themselves."}
@@ -307,7 +297,6 @@
    :ui/vt-example {:ru "например: {x}" :de "z. B.: {x}" :en "e.g. {x}"}
    :ui/vt-pattern {:ru "по шаблону" :de "nach Muster" :en "by pattern"}
    :ui/vt-pattern-hint {:ru "Шаблон (регулярное выражение): {p}" :de "Muster (regulärer Ausdruck): {p}" :en "Pattern (regular expression): {p}"}
-   :ui/learnable {:ru "изучается" :de "lernbar" :en "learnable"}
    :ui/rel-label {:ru "читается" :de "liest sich" :en "reads"}
    :ui/rel-inverse {:ru "обратно" :de "umgekehrt" :en "inverse"}
    :ui/rel-from-to {:ru "от → к" :de "von → zu" :en "from → to"}
@@ -320,7 +309,6 @@
    :ui/edge-implemented-by {:ru "общие поля для" :de "gemeinsame Felder für" :en "shared fields for"}
    :ui/edge-extends {:ru "дополняет" :de "erweitert" :en "extends"}
    :ui/edge-extended-by {:ru "дополнено в" :de "erweitert durch" :en "extended by"}
-   :ui/edge-unlocks {:ru "открывает" :de "eröffnet" :en "unlocks"}
    :ui/no-relation-fits {:ru "Ни одна связь модели не соединяет узлы этих типов." :de "Keine Verknüpfung des Modells verbindet Knoten dieser Typen." :en "No link of the model joins nodes of these types."}
    :ui/error-unknown-relation {:ru "Такой связи нет в модели графа: {detail}" :de "Diese Verknüpfung kennt das Modell nicht: {detail}" :en "The graph's model has no such link: {detail}"}
    :ui/error-relation-misfit {:ru "Связь не соединяет узлы этих типов: {detail}" :de "Die Relation verbindet Knoten dieser Typen nicht: {detail}" :en "The relation does not join nodes of these types: {detail}"}
@@ -389,7 +377,7 @@
    :ui/onto-order-added {:ru "Файл не задаёт порядок, поэтому добавлена связь «comes after» — её можно описать или не использовать."
                          :de "Die Datei gibt keine Ordnung vor, daher wurde die Relation „comes after“ ergänzt — beschreiben oder ungenutzt lassen."
                          :en "The file sets no order, so a “comes after” relation was added — describe it or leave it unused."}
-   :ui/onto-renamed {:ru "Переименованы (эти идентификаторы заняты учебной моделью): {list}" :de "Umbenannt (diese Kennungen gehören dem Lernmodell): {list}" :en "Renamed (these ids belong to the course model): {list}"}
+   :ui/onto-renamed {:ru "Переименованы (эти идентификаторы строят типизированную модель): {list}" :de "Umbenannt (diese Kennungen bauen ein typisiertes Modell): {list}" :en "Renamed (these ids build a typed model): {list}"}
    :ui/onto-skipped {:ru "Не перенесено — Loretile хранит типы и связи, не значения:" :de "Nicht übernommen — Loretile hält Typen und Relationen, keine Werte:" :en "Not imported — Loretile keeps types and relations, not values:"}
    :ui/onto-skipped-data-properties {:ru "свойства-значения" :de "Dateneigenschaften" :en "data properties"}
    :ui/onto-skipped-individuals {:ru "экземпляры" :de "Individuen" :en "individuals"}
@@ -512,16 +500,6 @@
    :ui/exercise-setup-failed {:ru "Подготовка не выполняется: " :de "Die Vorbereitung läuft nicht: " :en "The setup does not run: "}
    :ui/exercise-solution-failed {:ru "Решение не выполняется: " :de "Die Lösung läuft nicht: " :en "The solution does not run: "}
    :ui/exercise-empty {:ru "Решение возвращает пустой результат — тогда засчитается любой запрос, который ничего не вернёт. Добавьте данные или измените задачу." :de "Die Lösung liefert kein Ergebnis — dann zählt jede Abfrage, die nichts liefert. Ergänzen Sie Daten oder ändern Sie die Aufgabe." :en "The solution returns no rows, so any query that returns nothing would pass. Add data or change the task."}
-   :ui/ename-requires {:ru "требует" :de "erfordert" :en "requires"}
-   :ui/ename-generalizes {:ru "обобщает" :de "verallgemeinert" :en "generalizes"}
-   :ui/ename-is-confused-with {:ru "путают с" :de "verwechselt mit" :en "confused with"}
-   :ui/ename-part-of {:ru "часть" :de "Teil von" :en "part of"}
-   :ui/ename-see-also {:ru "см. также" :de "siehe auch" :en "see also"}
-   :ui/ckind-fact {:ru "факт" :de "Fakt" :en "fact"}
-   :ui/ckind-definition {:ru "определение" :de "Definition" :en "definition"}
-   :ui/ckind-procedure {:ru "процедура" :de "Verfahren" :en "procedure"}
-   :ui/ckind-principle {:ru "принцип" :de "Prinzip" :en "principle"}
-   :ui/ckind-judgment {:ru "суждение" :de "Urteil" :en "judgment"}
    ;; --- tours (tour.cljs) ---
    :tour/next {:ru "Дальше" :de "Weiter" :en "Next"}
    :tour/prev {:ru "Назад" :de "Zurück" :en "Back"}
@@ -790,15 +768,6 @@
                         :en "Meaning changed — flag dependent topics for review"}
 
    ;; edge-type chooser
-   :ui/edge-requires {:ru "requires — нельзя понять без"
-                       :de "requires — kann ohne das nicht verstanden werden"
-                       :en "requires — can't be understood without"}
-   :ui/edge-generalizes {:ru "generalizes — обобщает" :de "generalizes — verallgemeinert" :en "generalizes — generalizes"}
-   :ui/edge-confused {:ru "is-confused-with — путают"
-                       :de "is-confused-with — wird verwechselt mit"
-                       :en "is-confused-with — often confused with"}
-   :ui/edge-part-of {:ru "part-of — раздел темы" :de "part-of — Abschnitt des Themas" :en "part-of — section of the topic"}
-   :ui/edge-see-also {:ru "see-also — смотри также" :de "see-also — siehe auch" :en "see-also — see also"}
    :ui/link-added {:ru "Связь добавлена" :de "Verknüpfung hinzugefügt" :en "Link added"}
 
    ;; add-object-form
@@ -1062,6 +1031,13 @@
    :ui/demo-vineyard {:ru "ремесло: сезон на винограднике" :de "Handwerk: eine Saison im Weinberg" :en "a craft: a season in the vineyard"}
    :ui/demo-platform-t {:ru "Платформа — продакшен" :de "Plattform — Produktion" :en "Platform — production"}
    :ui/demo-platform {:ru "данные: сервисы, хранилища, команды — на модели «Модель платформы»" :de "Daten: Dienste, Speicher, Teams — auf dem Modell «Plattformmodell»" :en "data: services, stores, teams — on the «Platform model» model"}
+   :ui/course-order-label {:ru "Порядок" :de "Reihenfolge" :en "Order"}
+   :ui/course-order-none {:ru "без порядка" :de "ohne Reihenfolge" :en "no order"}
+   :ui/course-parts-label {:ru "Части" :de "Teile" :en "Parts"}
+   :ui/course-parts-none {:ru "без частей" :de "ohne Teile" :en "no parts"}
+   :ui/course-order-gone {:ru "Связи «{rel}», по которой курс выстраивал порядок, в модели больше нет — темы идут в порядке целей. Выберите связь и переопубликуйте курс." :de "Die Beziehung „{rel}“, nach der der Kurs seine Reihenfolge bildete, gibt es im Modell nicht mehr — die Themen folgen der Reihenfolge der Ziele. Wählen Sie eine Beziehung und veröffentlichen Sie den Kurs erneut." :en "The relation “{rel}” the course ordered its topics by is no longer in the model — topics follow the order of the goals. Choose a relation and republish the course."}
+   :ui/demo-learning-model-t {:ru "Обучение" :de "Lernen" :en "Learning"}
+   :ui/demo-learning-model {:ru "модель для курсов: факты, понятия, процедуры, принципы, решения, разделы и заблуждения" :de "Modell für Kurse: Fakten, Begriffe, Verfahren, Prinzipien, Urteile, Abschnitte und Fehlvorstellungen" :en "a model for courses: facts, concepts, procedures, principles, judgments, sections and misconceptions"}
    :ui/demo-platform-model-t {:ru "Модель платформы" :de "Plattformmodell" :en "Platform model"}
    :ui/demo-platform-model {:ru "модель: типы, поля, форматы значений, правила связей" :de "Modell: Typen, Felder, Werteformate, Verknüpfungsregeln" :en "a model: types, fields, value formats, link rules"}
    :ui/load-demo {:ru "Загрузить демо-граф" :de "Demo-Graph laden" :en "Load the demo graph"}

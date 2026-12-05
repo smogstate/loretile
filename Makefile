@@ -94,7 +94,7 @@ docker:
 # version. There is no browser-only bundle: the app needs its server.
 VERSION ?= $(GIT_COMMIT)
 BUNDLE := dist/loretile-app
-DEMOS := sql infosec vineyard platform-model platform guide
+DEMOS := learning-model sql infosec vineyard platform-model platform guide
 LOCALES := ru de en
 bundle: release
 	@rm -rf $(BUNDLE) && mkdir -p $(BUNDLE)/css $(BUNDLE)/js $(BUNDLE)/demo $(BUNDLE)/models

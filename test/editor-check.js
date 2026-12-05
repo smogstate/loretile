@@ -45,8 +45,10 @@ const check = (ok, name) => {
 
   // -- create concept via form
   const addConcept = async (title, def) => {
-    await clickTool('Тема');
+    await clickTool('Узел');
     await page.waitForSelector('.modal input', { timeout: 3000 });
+    // a new graph is on the Learning model: a topic is one of its types
+    await page.waitForSelector('.modal select.node-type option[value="Concept"]', { timeout: 10000 }); await page.select('.modal select.node-type', 'Concept');
     await page.type('.modal input', title);
     await page.type('.modal textarea', def);
     await page.click('.modal button.primary');
@@ -61,7 +63,7 @@ const check = (ok, name) => {
 
   // -- link WHERE -> requires -> SELECT
   await clickTool('Связь');
-  check(/кликните тему-источник/.test(await page.$eval('.link-hint', (e) => e.textContent).catch(() => '')), 'learning keeps its link hint (тему-источник, тему-требование)');
+  check(/выберите первый узел, затем второй/.test(await page.$eval('.link-hint', (e) => e.textContent).catch(() => '')), 'a graph with no course speaks of nodes in its link hint');
   const tiles2 = await nodes();
   await tiles2[1].click();
   await sleep(120);
@@ -134,7 +136,7 @@ const check = (ok, name) => {
   await page.click('.nav-legend'); await sleep(200);
   check(/Цвета и значки/.test(await page.$eval('.legend-card', (e) => e.textContent).catch(() => '')), 'the map legend is one tap away, not only in the tour');
   await page.click('.nav-legend'); await sleep(150);
-  const badge = await page.$eval('.panel .badge', (el) => el.textContent);
+  const badge = await page.$eval('.panel .badge:not(.node-type-badge)', (el) => el.textContent);
   check(/готова к публикации/.test(badge), 'concept reached minimum-viable: ' + badge);
 
   const tracker = await page.$eval('.tracker', (el) => el.textContent);

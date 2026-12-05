@@ -133,8 +133,8 @@
 
 (defn open-node
   "One node for the model: definition, every relation both ways (the
-   learning three by name, a custom ontology in its own words), material,
-   question COUNTS (never stems), open expert questions. `fence` = the
+   the model's own words), material with its levels, question COUNTS
+   (never stems) when it has some, open expert questions. `fence` = the
    tutor's course: nothing outside it is named; `objects-of` (optional) =
    what a learner of that course reads instead of every object;
    `material-chars` = how much of each piece of material to show (160 for
@@ -145,7 +145,6 @@
   (if-let [c (when (or (nil? fence) (fence id)) (get-in kg [:concepts id]))]
     (let [es (:edges kg)
           p (fold/profile kg)
-          learning? (profile/learning? p)
           ;; a link the model inferred (the source does not state it) says so,
           ;; with its reason — an agent must tell a quote from a guess
           rel (fn [pred f] (->> es (filter pred) (filter #(or (nil? fence) (fence (f %))))
@@ -160,9 +159,8 @@
                 (remove nil?
                         (concat
                          [(str id " — " (:title c) (when (fold/stale? kg id) " [STALE]")
-                               (when-not learning?
-                                 (let [k (name (or (:kind c) "node")) l (profile/kind-label p (:kind c))]
-                                   (str " [" k (when (and l (not= l k)) (str ": " l)) "]"))))
+                               (let [k (name (or (:kind c) "node")) l (profile/kind-label p (:kind c))]
+                                 (str " [" k (when (and l (not= l k)) (str ": " l)) "]")))
                           (str "definition: " (:definition c))
                           ;; what a person set on the node (2026-11-19)
                           (when-let [ps (seq (fold/node-props c))]
@@ -171,26 +169,19 @@
                           ;; update, set it beside read-source to see what changed
                           (when (seq (:evidence c)) (str "quote from its source: «" (clip (:evidence c) 400) "»"))
                           (authorship kg c)]
-                         (if learning?
-                           [(str "requires: " (or (not-empty (rel #(and (= :requires (:type %)) (= id (:from %))) :to)) "—"))
-                            (str "required by: " (or (not-empty (rel #(and (= :requires (:type %)) (= id (:to %))) :from)) "—"))
-                            (when-let [x (not-empty (rel #(and (= :is-confused-with (:type %)) (#{(:from %) (:to %)} id))
-                                                         #(if (= id (:from %)) (:to %) (:from %))))]
-                              (str "confused with: " x))]
-                           ;; a custom ontology: every relation, both ways, in its own words
-                           (for [r (profile/relations p) :when (not= :grounded-in (:id r))
-                                 :let [out (not-empty (rel #(and (= (:id r) (:type %)) (= id (:from %))) :to))
-                                       in (not-empty (rel #(and (= (:id r) (:type %)) (= id (:to %))) :from))]
-                                 :when (or out in)]
-                             (str (when out (str (:label r) ": " out))
-                                  (when (and out in) "; ")
-                                  (when in (str (or (:inverse r) (:label r)) " ← " in)))))
+                         ;; every relation, both ways, in the model's own words
+                         (for [r (profile/relations p) :when (not= :grounded-in (:id r))
+                               :let [out (not-empty (rel #(and (= (:id r) (:type %)) (= id (:from %))) :to))
+                                     in (not-empty (rel #(and (= (:id r) (:type %)) (= id (:to %))) :from))]
+                               :when (or out in)]
+                           (str (when out (str (:label r) ": " out))
+                                (when (and out in) "; ")
+                                (when in (str (or (:inverse r) (:label r)) " ← " in))))
                          [(when (seq srcs) (str "sources: " (str/join "; " srcs)))
                           (str "material (" (count objs) "):")
-                          ;; levels are the learning engine's word — a business node has none
-                          (str/join "\n" (for [o objs] (str "  - [" (name (:kind o)) (when learning? (str ", " (name (:level o)))) ", " (:locale o)
+                          (str/join "\n" (for [o objs] (str "  - [" (name (:kind o)) (when (:level o) (str ", " (name (:level o)))) ", " (:locale o)
                                                            (when (:origin o) (str ", " (name (:origin o)))) "] " (clip (:text o) material-chars))))
-                          (when learning?
+                          (when (seq items)
                             (str "questions: " (count items)
                                  (when (seq items)
                                    (str " (" (str/join ", " (for [[k n] (frequencies (map #(str (name (:kind %)) "@" (name (:level %))) items))]

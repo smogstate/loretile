@@ -51,13 +51,16 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
     // a graph started by a patch, nodes and edges in it
     const first = { id: 'p1', create: { title: 'Синхронизация' },
-                    nodes: [{ id: 'select', type: 'definition', title: 'SELECT', definition: 'Выбирает столбцы.' },
-                            { id: 'join', type: 'procedure', title: 'JOIN', definition: 'Склеивает строки двух таблиц.' }],
+                    // types are the Learning model's (a patch's create binds it); free properties go on the Section,
+                    // whose type declares nothing (a topic's type implements LearningTopic and is closed)
+                    nodes: [{ id: 'select', type: 'Concept', title: 'SELECT', definition: 'Выбирает столбцы.' },
+                            { id: 'join', type: 'Procedure', title: 'JOIN', definition: 'Склеивает строки двух таблиц.' },
+                            { id: 'ops', type: 'Section', title: 'Операторы', definition: 'Выбирают и склеивают строки.' }],
                     edges: [{ from: 'join', relation: 'requires', to: 'select' }] };
     let r = await send(first);
     check(r.status === 200 && r.body.stored === true && r.body.head === 1, 'create + nodes + edges: ONE event, stored (' + JSON.stringify(r.body) + ')');
     const log = await app.events(G);
-    check(/:ev\/id "p1"/.test(log) && /:ev\/actor "api"/.test(log) && /:kind :procedure/.test(log) && /:status :accepted/.test(log),
+    check(/:ev\/id "p1"/.test(log) && /:ev\/actor "api"/.test(log) && /:kind :Procedure/.test(log) && /:status :accepted/.test(log),
       'the request id is the event id; "type" became :kind, a name; nodes are in the graph (accepted)');
 
     // safe retries
@@ -80,9 +83,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check((await ver(off.base, { method: 'POST' })).status === 405, 'POST /api/version: 405');
     {
       const anon = (path, body) => fetch(opened.base + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-      check((await anon('api/patch', { graph: 'urn:test:open', id: 'o1', create: { title: 'Открыт' }, nodes: [{ id: 'a', title: 'A' }] })).status === 200
+      check((await anon('api/patch', { graph: 'urn:test:open', id: 'o1', create: { title: 'Открыт' }, nodes: [{ id: 'a', type: 'Concept', title: 'A' }] })).status === 200
             && /:ev\/actor "api"/.test(await opened.events('urn:test:open')), 'API_OPEN: a patch with no token is stored, as «api»');
-      const mcp = await anon('api/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'change', arguments: { graph: 'urn:test:open', nodes: [{ id: 'b', title: 'B' }] } } });
+      const mcp = await anon('api/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'change', arguments: { graph: 'urn:test:open', nodes: [{ id: 'b', type: 'Concept', title: 'B' }] } } });
       check(mcp.status === 200 && /:ev\/actor "mcp"/.test(await opened.events('urn:test:open')), 'MCP_OPEN: an agent with no token writes, as «mcp»');
       check((await post('api/patch', { graph: 'urn:test:x', id: 'x1', create: { title: 'X' } }, { token: null })).status === 401, 'without the switch a token is still asked: 401');
     }
@@ -110,14 +113,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check((await post('api/patch', { id: 'nograph', nodes: [{ id: 'a', title: 'A' }] })).status === 400, 'a patch naming no graph: 400');
 
     // properties: free ones in "properties"; a stray field or a reserved name is refused
-    r = await send({ id: 'pr1', nodes: [{ id: 'select', properties: { owner: 'аналитики', sla: 99.9 } }] });
+    r = await send({ id: 'pr1', nodes: [{ id: 'ops', properties: { owner: 'аналитики', sla: 99.9 } }] });
     check(r.status === 200 && /:properties \{[^}]*"owner" "аналитики"/.test(await app.events(G)) && /"sla" 99\.9/.test(await app.events(G)), 'properties go in "properties" and land in the node\'s own properties map');
     r = await send({ id: 'pr2', nodes: [{ id: 'select', owner: 'x' }] });
     check(r.status === 400 && /unknown field owner/.test(r.body.error), 'a stray field beside the id: 400, pointing to "properties"');
-    r = await send({ id: 'pr3', nodes: [{ id: 'select', properties: { title: 'свойство', version: 7, 'Display Name': 'Выборка', 'a/b': 1 } }] });
+    r = await send({ id: 'pr3', nodes: [{ id: 'ops', properties: { title: 'свойство', version: 7, 'Display Name': 'Выборка', 'a/b': 1 } }] });
     {
-      const n = untag(JSON.parse((await app.op('node', { graph: G, id: 'select' }).then((x) => x.json())).node[1]));
-      check(r.status === 200 && n.title === 'SELECT' && n.version !== 7 && n.properties.title === 'свойство' && n.properties.version === 7
+      const n = untag(JSON.parse((await app.op('node', { graph: G, id: 'ops' }).then((x) => x.json())).node[1]));
+      check(r.status === 200 && n.title === 'Операторы' && n.version !== 7 && n.properties.title === 'свойство' && n.properties.version === 7
             && n.properties['Display Name'] === 'Выборка' && n.properties['a/b'] === 1,
         'a property may be named like an own field, or with spaces and «/»: stored as sent, the own fields untouched (' + r.status + ')');
     }
@@ -125,18 +128,18 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(r.status === 200 && /"weight" 2/.test(await app.events(G)), 'edges carry properties too');
 
     // modes
-    r = await send({ id: 'm1', nodes: [{ id: 'select', title: 'SELECT', properties: { team: 'core' } }] });
+    r = await send({ id: 'm1', nodes: [{ id: 'ops', title: 'Операторы', properties: { team: 'core' } }] });
     const nodeOf = async (id) => untag(JSON.parse((await app.op('node', { graph: G, id }).then((x) => x.json())).node[1]));
-    let node = await nodeOf('select');
-    check(node.properties.owner && node.properties.team === 'core' && /Выбирает/.test(node.definition), 'merge (the default): what is sent is set, the rest stays');
-    r = await send({ id: 'm2', mode: 'replace', nodes: [{ id: 'select', type: 'definition', title: 'SELECT', properties: { team: 'core' } }] });
-    node = await nodeOf('select');
+    let node = await nodeOf('ops');
+    check(node.properties.owner && node.properties.team === 'core' && /Выбирают/.test(node.definition), 'merge (the default): what is sent is set, the rest stays');
+    r = await send({ id: 'm2', mode: 'replace', nodes: [{ id: 'ops', type: 'Section', title: 'Операторы', properties: { team: 'core' } }] });
+    node = await nodeOf('ops');
     check(r.status === 200 && !('owner' in node.properties) && !('sla' in node.properties) && !('definition' in node) && node.properties.team === 'core',
       'replace: the node is exactly what is sent — properties and fields it does not name are gone (' + r.status + ')');
     r = await send({ id: 'm3', mode: 'replace', edges: [{ from: 'join', relation: 'requires', to: 'select' }] });
     check(r.status === 200 && !/"weight"/.test(JSON.stringify((await app.op('node', { graph: G, id: 'join' }).then((x) => x.json())).out)),
       'replace on an edge: its properties it does not name are gone');
-    r = await send({ id: 'm1', nodes: [{ id: 'select', title: 'SELECT', properties: { team: 'core' } }] });
+    r = await send({ id: 'm1', nodes: [{ id: 'ops', title: 'Операторы', properties: { team: 'core' } }] });
     check(r.status === 200 && r.body.stored === false, 'a resend is still told (by the request\'s hash), whatever the graph became since');
 
     // the graph's rules
@@ -159,17 +162,17 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(r.status === 422 && r.body.error === 'unknown-node-type', 'a type the ontology lacks: 422 (' + JSON.stringify(r.body) + ')');
 
     // removals, proposals
-    r = await send({ id: 'p6', nodes: [{ id: 'where', type: 'definition', title: 'WHERE' }], edges: [{ from: 'where', relation: 'requires', to: 'select' }] });
+    r = await send({ id: 'p6', nodes: [{ id: 'where', type: 'Concept', title: 'WHERE' }], edges: [{ from: 'where', relation: 'requires', to: 'select' }] });
     r = await send({ id: 'p7', remove: { edges: [{ from: 'where', relation: 'requires', to: 'select' }], nodes: ['where'] } });
     check(r.status === 200 && r.body.stored, 'removals: an edge, then its node');
-    r = await send({ id: 'p8', propose: true, nodes: [{ id: 'having', type: 'definition', title: 'HAVING' }] });
+    r = await send({ id: 'p8', propose: true, nodes: [{ id: 'having', type: 'Concept', title: 'HAVING' }] });
     check(r.status === 200 && /:status :proposed/.test(await app.events(G)), 'propose: the nodes wait for an author, as proposals');
 
     // snapshot: the patch is the whole graph — what it does not name goes
     const S = 'urn:test:snap';
-    await send({ id: 's0', create: { title: 'Снимок' }, nodes: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B' }, { id: 'c', title: 'C' }],
+    await send({ id: 's0', create: { title: 'Снимок' }, nodes: [{ id: 'a', type: 'Concept', title: 'A' }, { id: 'b', type: 'Concept', title: 'B' }, { id: 'c', type: 'Concept', title: 'C' }],
                 edges: [{ from: 'b', relation: 'requires', to: 'a' }, { from: 'c', relation: 'requires', to: 'b' }] }, { gid: S });
-    r = await send({ id: 's1', mode: 'snapshot', nodes: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B2' }], edges: [{ from: 'b', relation: 'requires', to: 'a' }] }, { gid: S });
+    r = await send({ id: 's1', mode: 'snapshot', nodes: [{ id: 'a', type: 'Concept', title: 'A' }, { id: 'b', type: 'Concept', title: 'B2' }], edges: [{ from: 'b', relation: 'requires', to: 'a' }] }, { gid: S });
     const snap = await app.op('structure', { graph: S }).then((x) => x.json());
     check(r.status === 200 && snap.nodes.length === 2 && !JSON.stringify(snap).includes('"c"') && snap.edges.length === 1,
       'snapshot: the node and edge it does not name are removed (' + JSON.stringify(r.body) + ')');
@@ -180,7 +183,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // search fields: named at create or by "set"; a change re-indexes the graph at once
     const F = 'urn:test:fields';
     r = await send({ id: 'f0', create: { title: 'Сервисы', search: ['owner'] },
-                     nodes: [{ id: 'pay', title: 'Платежи', properties: { owner: 'команда-гамма', about: 'принимает оплату' } }] }, { gid: F });
+                     nodes: [{ id: 'pay', type: 'Section', title: 'Платежи', properties: { owner: 'команда-гамма', about: 'принимает оплату' } }] }, { gid: F });
     const hits = async (q) => (await app.op('search', { graph: F, q, mode: 'verbatim' }).then((x) => x.json())).map((h) => h[0]);
     check(r.status === 200 && (await hits('гамма')).includes('pay') && !(await hits('оплату')).includes('pay'),
       'create.search: a named property is searchable, another is not');
@@ -314,14 +317,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const gz = (body) => fetch(app.base + 'api/patch', { method: 'POST',
       headers: { authorization: 'Bearer secret', 'content-type': 'application/json', 'content-encoding': 'gzip' },
       body: zlib.gzipSync(Buffer.from(JSON.stringify(body))) });
-    r = await gz({ graph: G, id: 'gz1', nodes: [{ id: 'zipped', title: 'Пришёл в gzip' }] });
+    r = await gz({ graph: G, id: 'gz1', nodes: [{ id: 'zipped', type: 'Concept', title: 'Пришёл в gzip' }] });
     check(r.status === 200 && (await r.json()).stored === true, 'a gzipped patch (Content-Encoding: gzip) is read');
     const big = await fetch(app.base + 'api/schema', { method: 'POST', headers: { authorization: 'Bearer secret', 'content-type': 'application/json', 'accept-encoding': 'gzip' },
       body: JSON.stringify({ graph: DEL }) });
     const bigBody = await big.text();
     check(big.headers.get('content-encoding') === 'gzip' && JSON.parse(bigBody).types, 'answers go gzipped to a client that takes it');
     const many = (n) => ({ graph: 'urn:test:small', id: 'big' + n, create: { title: 'Мал' },
-      nodes: Array.from({ length: n }, (_, i) => ({ id: 'n' + i, title: 'Узел номер ' + i, definition: 'x'.repeat(200) })) });
+      nodes: Array.from({ length: n }, (_, i) => ({ id: 'n' + i, type: 'Concept', title: 'Узел номер ' + i, definition: 'x'.repeat(200) })) });
     const toSmall = (body, zip) => fetch(small.base + 'api/patch', { method: 'POST',
       headers: { authorization: 'Bearer secret', 'content-type': 'application/json', ...(zip ? { 'content-encoding': 'gzip' } : {}) },
       body: zip ? zlib.gzipSync(Buffer.from(JSON.stringify(body))) : JSON.stringify(body) });
@@ -336,9 +339,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // one token per client: its writes carry its name; an unknown token is refused
     {
       const as = (token, body) => fetch(clients.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-      check((await as('tok-billing', { graph: 'urn:test:who', id: 'w1', create: { title: 'Кто' }, nodes: [{ id: 'a', title: 'A' }] })).status === 200
-            && (await as('tok-crm', { graph: 'urn:test:who', id: 'w2', nodes: [{ id: 'b', title: 'B' }] })).status === 200
-            && (await as('secret', { graph: 'urn:test:who', id: 'w3', nodes: [{ id: 'c', title: 'C' }] })).status === 200,
+      check((await as('tok-billing', { graph: 'urn:test:who', id: 'w1', create: { title: 'Кто' }, nodes: [{ id: 'a', type: 'Concept', title: 'A' }] })).status === 200
+            && (await as('tok-crm', { graph: 'urn:test:who', id: 'w2', nodes: [{ id: 'b', type: 'Concept', title: 'B' }] })).status === 200
+            && (await as('secret', { graph: 'urn:test:who', id: 'w3', nodes: [{ id: 'c', type: 'Concept', title: 'C' }] })).status === 200,
         'two clients and the single token write');
       const who = await clients.events('urn:test:who');
       check(/:ev\/id "w1"[^}]*:ev\/actor "billing"/.test(who) && /:ev\/id "w2"[^}]*:ev\/actor "crm"/.test(who) && /:ev\/id "w3"[^}]*:ev\/actor "api"/.test(who),

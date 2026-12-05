@@ -7,7 +7,7 @@ import json
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from changes import as_change  # noqa: E402
+from changes import as_change, bind_first  # noqa: E402
 
 T0 = 1757100000000
 LOCS = ("ru", "en", "de")
@@ -435,7 +435,7 @@ def build(loc):
     # republished: a publication is a cut, learners fold up to it
     add_items(EXERCISES)
     publish()
-    return events
+    return bind_first(events)
 
 
 out = {loc: build(loc) for loc in LOCS}

@@ -77,12 +77,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     };
     const onServer = async (gid) => (await fetch(BASE + 'api/graph/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: gid }) }).then((r) => r.text()));
 
-    // A makes a graph and a node: it reaches the server
+    // A makes a graph and a node: it reaches the server. The node is a Section:
+    // a Learning-model topic type declares fields and takes no free property,
+    // and the steps below set free properties on this node
     const A = await open();
     await G.newGraph(A, BASE, 'Общий граф');
     await A.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
     await A.evaluate(() => document.querySelector('.rail .nav-add').click());
-    await A.waitForSelector('.modal input'); await A.type('.modal input', 'Икс'); await A.click('.modal button.primary');
+    await A.waitForSelector('.modal input'); await A.waitForSelector('.modal select.node-type option[value="Section"]', { timeout: 10000 }); await A.select('.modal select.node-type', 'Section'); await A.type('.modal input', 'Икс'); await A.click('.modal button.primary');
     await sleep(1500);   // the edit goes to the server at once
     await syncNow(A);
     const gid = await A.evaluate(() => cljs.core.deref(loretile.store.current));
@@ -131,7 +133,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // phase C: what the other did, as pills
     const pills = async (p) => { await sleep(400); return p.$$eval('.peer-pill', (ps) => ps.map((x) => x.textContent)).catch(() => []); };
     check((await pills(A)).some((t) => /1\s*свойство изменено/.test(t)), 'A is shown what B did: «1 свойство изменено»');
-    const refused = await append(B, `{:ev/type :change :ops [[:node-set "n-2" {:title "Второй"}] [:node-set "n-3" {:title "Третий"}] [:edge-set "n-2" :see-also "${nid}" {}]]}`);
+    const refused = await append(B, `{:ev/type :change :ops [[:node-set "n-2" {:kind :Concept :title "Второй"}] [:node-set "n-3" {:kind :Concept :title "Третий"}] [:edge-set "n-2" :part-of "${nid}" {}]]}`);
     check(!refused, 'B adds two nodes and a link' + (refused ? ': ' + refused : ''));
     await syncNow(B); await syncNow(A);
     const more = await pills(A);
@@ -202,7 +204,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await B.evaluate(() => { window.__fetch = window.fetch;
       window.fetch = (u, o) => String(u).includes('api/graph') ? Promise.reject(new TypeError('offline')) : window.__fetch(u, o); });
     const local = await B.evaluate(() => loretile.store.new_graph_BANG_('Местный граф'));
-    await appendNoWait(B, `{:ev/type :change :ops [[:node-set "loc-1" {:title "Своё"}]]}`);
+    await appendNoWait(B, `{:ev/type :change :ops [[:node-set "loc-1" {:kind :Concept :title "Своё"}]]}`);
     await sleep(800);
     check(/Своё/.test(await log(B)), 'a never-synced graph keeps its log when its first push cannot reach the server');
     await B.evaluate(() => { window.fetch = window.__fetch; cljs.core.reset_BANG_(loretile.store.last_error, null); });
@@ -254,14 +256,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await sleep(800);
     const has = (p, id) => p.evaluate((x) => cljs.core.contains_QMARK_(cljs.core.get(loretile.store.kg(), cljs.core.keyword('concepts')), x), id);
     // undo: this session's edit is reversed from the seed and the suffix
-    await append(B, `{:ev/type :change :ops [[:node-set "u-1" {:title "Отменить"}]]}`);
+    await append(B, `{:ev/type :change :ops [[:node-set "u-1" {:kind :Concept :title "Отменить"}]]}`);
     await sleep(800);
     const undone = await B.evaluate(() => loretile.store.undo_BANG_());
     await sleep(1000);
     check(undone && !(await has(B, 'u-1')) && /:node-remove "u-1"/.test(await onServer(gid)), 'undo works with no log here: the node goes, and the server holds the reversal');
     // the past view: the server folds the log as it stood
     const t0 = Date.now(); await sleep(50);
-    await append(B, `{:ev/type :change :ops [[:node-set "p-1" {:title "Позже"}]]}`);
+    await append(B, `{:ev/type :change :ops [[:node-set "p-1" {:kind :Concept :title "Позже"}]]}`);
     await sleep(800);
     await B.evaluate((t) => cljs.core.reset_BANG_(loretile.store.as_of, cljs.reader.read_string(`{:valid ${t}}`)), t0);
     for (let i = 0; i < 40 && await B.evaluate(() => loretile.store.view_pending_QMARK_()); i++) await sleep(100);
@@ -275,7 +277,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const exported = await B.evaluate(() => window.__blob ? window.__blob.text() : '');
     check(/Икс/.test(exported) && /Позже/.test(exported), 'export downloads the log the server holds (A\'s first node is in it, and B\'s latest)');
     // a learner opens a published course: the server folds what a learner sees
-    await append(B, `{:ev/type :change :ops [[:node-set "c-topic" {:title "Тема курса"}]]}`);
+    await append(B, `{:ev/type :change :ops [[:node-set "c-topic" {:kind :Concept :title "Тема курса"}]]}`);
     await B.evaluate(() => loretile.store.append_BANG_(loretile.ops.publish_course(cljs.reader.read_string('{:id "c-sync" :title "Курс синхронизации" :targets [["c-topic" :novice]] :locale "ru"}'))));
     await sleep(1000);
     await B.goto(BASE + '#/learn/c-sync', { waitUntil: 'networkidle0' });

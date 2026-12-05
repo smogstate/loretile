@@ -54,11 +54,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     });
     await page.goto(BASE, { waitUntil: 'networkidle0' });
     const append = (edn) => page.evaluate(async (s) => { const r = await loretile.store.append_BANG_(cljs.reader.read_string(s)); return r ? cljs.core.pr_str(r) : null; }, edn);
-    // a graph on the server with two topics the story will change
+    // a graph on the server with two topics the story will change (a topic names
+    // its type: the server puts the new graph on the Learning model)
     const gid = await page.evaluate(() => loretile.store.new_graph_BANG_('Возвраты'));
     await sleep(800);
-    await append('{:ev/type :change :ops [[:node-set "refund-window" {:title "Окно возврата" :definition "Возврат возможен в течение 14 дней."}]]}');
-    await append('{:ev/type :change :ops [[:node-set "manual-approval" {:title "Ручное одобрение" :definition "Каждый возврат одобряет менеджер."}]]}');
+    await append('{:ev/type :change :ops [[:node-set "refund-window" {:kind :Concept :title "Окно возврата" :definition "Возврат возможен в течение 14 дней."}]]}');
+    await append('{:ev/type :change :ops [[:node-set "manual-approval" {:kind :Concept :title "Ручное одобрение" :definition "Каждый возврат одобряет менеджер."}]]}');
     await sleep(500);
 
     // --- posting: the header's graph id is mandatory ---------------------------
@@ -80,7 +81,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.reload({ waitUntil: 'networkidle0' }); await sleep(800);
     check(/Изменений: 1/.test(await page.$eval('.changeset-badge', (e) => e.textContent).catch(() => '')), 'the map says one changeset waits');
     await page.evaluate(() => { window.__script = [{
-      concepts: [{ id: 'auto-refund', title: 'Автовозврат', definition: 'Возврат до 5000 рублей проходит без одобрения.', evidence: 'возврат до 5000 рублей проходит автоматически' }],
+      concepts: [{ type: 'Concept', id: 'auto-refund', title: 'Автовозврат', definition: 'Возврат до 5000 рублей проходит без одобрения.', evidence: 'возврат до 5000 рублей проходит автоматически' }],
       changes: [{ id: 'refund-window', definition: 'Возврат возможен в течение 30 дней.', why: 'Окно возврата теперь 30 дней.' }],
       removals: [{ id: 'manual-approval', why: 'Ручное одобрение больше не нужно' }, { id: 'no-such-node', why: 'выдумка' }],
       note: 'Окно возврата длиннее, одобрение ушло.' }]; window.__calls = []; });

@@ -13,7 +13,8 @@
             [loretile.fold :as fold]
             [loretile.graph-store :as gs]
             [loretile.graph-rows :as rows]
-            [loretile.server.projection :as proj])
+            [loretile.server.projection :as proj]
+            [loretile.server.test-model :as tm])
   (:import (java.io File PushbackReader)))
 
 (def logs
@@ -47,7 +48,7 @@
 
 (deftest the-tables-judge-like-the-fold
   (let [db (temp-db)
-        evs (read-log "../kg/demo/sql.ru.edn")
+        evs (tm/bound (read-log "../kg/demo/sql.ru.edn"))
         g "sql"
         _ (proj/rebuild! db g evs)
         kg (fold/kg evs)
@@ -74,7 +75,7 @@
     ;; the cycle check's relation cache (in memory) never outlives a rollback
     (testing "a refused batch leaves no edge behind in the cycle check's cache"
       (let [n (inc (count evs))
-            nodes [[:node-set "n1" {:title "Эн один"}] [:node-set "n2" {:title "Эн два"}]]
+            nodes [[:node-set "n1" {:title "Эн один" :kind :Concept}] [:node-set "n2" {:title "Эн два" :kind :Concept}]]
             e1 (ev "r1" (conj nodes [:edge-set "n1" :requires "n2" {}]))
             e2 (ev "r2" [[:edge-set "n2" :requires "n1" {}]])
             e3 (ev "r3" (conj nodes [:edge-set "n2" :requires "n1" {}]))

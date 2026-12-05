@@ -20,10 +20,8 @@
 (defn demo-id "The demo graph of `slug` (sql, infosec, vineyard)." [slug] (str "urn:loretile:demo:" slug))
 
 (def level [:enum :novice :apprentice :professional])
-(def concept-kind [:enum :fact :definition :procedure :principle :judgment])
-;; the learning vocabulary (concept-kind, edge-type) is one PROFILE since
-;; 2026-10-14 (wiki/Profiles.md): a graph may carry its own ontology, so the
-;; shape here is open (:keyword) and the GUARD checks ids against the
+;; node types and relations come from the graph's model (wiki/Profiles.md):
+;; the shape here is open (:keyword) and the GUARD checks ids against the
 ;; graph's profile — `loretile.profile` holds the schema of a profile
 (def edge-type :keyword)
 (def node-kind :keyword)
@@ -124,7 +122,13 @@
    [:pass-threshold {:optional true} :int]      ; overall %, wiki/MVP.md
    [:diagnostic-items {:optional true} :int]
    [:final-items {:optional true} :int]
-   [:series {:optional true} :string]])
+   [:series {:optional true} :string]
+   ;; the relation the course orders its topics by (prerequisites first;
+   ;; :none — chosen without one) and the one its parts are read from —
+   ;; stored at publish; absent = the graph's ordering relation, and no
+   ;; parts (fold/course-order)
+   [:order {:optional true} :keyword]
+   [:part {:optional true} :keyword]])
 
 ;; a COMPETENCY QUESTION: what the graph must be able to answer. Its :pattern
 ;; is the query that answers it — a relation from a node type — so the fold
@@ -158,8 +162,8 @@
   {;; THE PROPERTY-GRAPH CORE (wiki/Property-Graph.md): the ONE event, a list
    ;; of operations applied atomically and guarded together. Meaning lives in
    ;; properties; a node's `:is` names its class (absent = an ordinary node).
-   ;; Every graph names its ontology in `:ontology`: absent = the built-in
-   ;; learning one, "ontology" = the built-in one for describing vocabularies,
+   ;; Every graph names its ontology in `:ontology`: absent = none yet (no
+   ;; node accepted), "ontology" = the built-in one for describing vocabularies,
    ;; any other = a graph of the set, carried as `:ontology-copy` at
    ;; `:ontology-version`. A nil value removes a property. `:edit` marks an
    ;; edit's level for publish and pin.

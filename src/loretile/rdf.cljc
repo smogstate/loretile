@@ -73,8 +73,7 @@
         source (fn [id] (iri (str base "source/" (enc id))))
         es (:edges kg)
         owner (not-empty (:owner kg))
-        ;; the learning profile's own words are English, whatever the graph's language
-        plang (if (profile/learning? p) "en" lang)]
+        plang lang]
     (str
      "@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .\n"
      "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
@@ -104,8 +103,7 @@
         (block (term base (:id t))
                [["a" "owl:Class"]
                 ["rdfs:label" (lit (:label t) plang)]
-                (when (seq (:description t)) ["rdfs:comment" (lit (:description t) plang)])
-                (when (:learnable? t) ["lt:learnable" "true"])])))
+                (when (seq (:description t)) ["rdfs:comment" (lit (:description t) plang)])])))
      (str/join
       (for [r (profile/relations p) :when (not= :grounded-in (:id r))]
         (block (term base (:id r))
@@ -139,15 +137,12 @@
      "\n# --- nodes: every one accepted by a person ---\n"
      (str/join
       (for [[id c] (sort-by key (:concepts kg))
-            :let [learning? (profile/learning? p)
-                  srcs (for [e es :when (and (= id (:from e)) (= :grounded-in (:type e)))] (:to e))]]
+            :let [srcs (for [e es :when (and (= id (:from e)) (= :grounded-in (:type e)))] (:to e))]]
         (block (node id)
                (concat
-                [["a" (term base (if learning? :concept (or (:kind c) :node)))]
+                [["a" (term base (or (:kind c) :node))]
                  ["rdfs:label" (lit (:title c) lang)]
                  (when (seq (:definition c)) ["skos:definition" (lit (fold/plain-text (:definition c)) lang)])
-                 ;; in learning the kind (fact, definition…) is a tag, not a class
-                 (when (and learning? (:kind c)) ["lt:kind" (lit (name (:kind c)))])
                  (when (fold/stale? kg id) ["lt:stale" "true"])
                  (when-let [a (:added-by c)] ["dcterms:creator" (lit (fold/author-name kg a))])
                  (when-let [b (:changed-by c)] ["lt:lastChangedBy" (lit (fold/author-name kg b))])

@@ -11,8 +11,10 @@
             [loretile.server.events :as events]
             [loretile.server.galaxies :as galaxies]
             [loretile.server.graphs :as graphs]
+            [loretile.server.migrate :as migrate]
             [loretile.server.patch :as patch]
-            [loretile.server.projection :as proj])
+            [loretile.server.projection :as proj]
+            [loretile.server.test-model :as tm])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -22,9 +24,10 @@
                                           "/loretile.sqlite3")}}
                       {}))
 
+;; every event binds its graph to the Learning model (a copy: the same each time)
 (defn- ev [id & [ns]]
   {:ev/id id :ev/ns (or ns "g") :ev/actor "t" :ev/ts 1 :ev/type :change
-   :ops [[:node-set id {:title (str "Узел " id)}]]})
+   :ops [tm/bind [:node-set id {:title (str "Узел " id) :kind :Concept}]]})
 
 (deftest a-deleted-graph-is-not-brought-back-by-an-edit-in-flight
   ;; the route checks `deleted?` before the lock; an edit that passed it while
@@ -45,10 +48,12 @@
 
 (deftest search-fields-are-indexed-and-a-change-reindexes
   (let [g "urn:test:fields"
-        ev (fn [id & ops] {:ev/id id :ev/ns g :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)})
+        ;; Sections: a type that declares no field takes any property
+        ev (fn [id & ops] (update (tm/kinded {:ev/id id :ev/ns g :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)}) :ops
+                                  (partial mapv (fn [[op _ b :as o]] (if (= :Concept (:kind b)) (assoc-in o [2 :kind] :Section) o)))))
         text-of (fn [id] (ffirst (proj/rows @graphs/db "SELECT text FROM nodes WHERE graph=? AND id=? AND to_seq IS NULL" g id)))
         found (fn [q] (set (map first (graphs/search g q 20 "verbatim"))))]
-    (is (= 1 (:seq (graphs/append! g [(ev "e1" [:graph-set {:title "Поля" :search-fields ["owner"] :embed-fields ["about"]}]
+    (is (= 1 (:seq (graphs/append! g [(ev "e1" tm/bind [:graph-set {:title "Поля" :search-fields ["owner"] :embed-fields ["about"]}]
                                          [:node-set "svc" {:title "Платежи" :properties {"owner" "команда-альфа" "about" "принимает оплату картой"}}])]
                                    0))))
     (is (contains? (found "команда") "svc") "a search field is found by its words")
@@ -90,7 +95,7 @@
         comparable #(into {} (remove (fn [[k v]] (or (nil? v) (#{:loretile.fold/eidx :loretile.fold/nbr} k)))) %)]
     (graphs/append! gid [(ev "a" gid) (ev "b" gid)] 0)
     (graphs/kg-of gid)                                   ; built whole, kept
-    (graphs/append! gid [(assoc (ev "c" gid) :ops [[:node-set "c" {:title "C"}] [:edge-set "c" :requires "a" {}]])] 1)
+    (graphs/append! gid [(assoc (ev "c" gid) :ops [[:node-set "c" {:title "C" :kind :Concept}] [:edge-set "c" :requires "a" {}]])] 1)
     (graphs/append! gid [(assoc (ev "d" gid) :ops [[:node-remove "b"]])] 2)
     (let [k (:kg (graphs/kg-of gid))
           whole (loretile.fold/kg (mapcat second (events/batches (graphs/event-store) gid)))]
@@ -187,10 +192,10 @@
   ;; every cache under the budget holds only what the tables hold: dropped, the
   ;; next use builds the same answer
   (let [gid "urn:test:evicted"
-        e (fn [id & ops] {:ev/id id :ev/ns gid :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)})
+        e (fn [id & ops] (tm/kinded {:ev/id id :ev/ns gid :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)}))
         comparable #(into {} (remove (fn [[k v]] (or (nil? v) (#{:loretile.fold/eidx :loretile.fold/nbr} k)))) %)
         db @graphs/db]
-    (graphs/append! gid [(e "e1" [:node-set "a" {:title "Альфа"}] [:node-set "b" {:title "Бета"}] [:edge-set "b" :requires "a" {}])] 0)
+    (graphs/append! gid [(e "e1" tm/bind [:node-set "a" {:title "Альфа"}] [:node-set "b" {:title "Бета"}] [:edge-set "b" :requires "a" {}])] 0)
     (proj/put-vectors! db "m" (for [[h i] (map vector (map first (proj/rows db "SELECT text_hash FROM nodes WHERE graph=? AND to_seq IS NULL ORDER BY id" gid)) (range))]
                                 [h (if (zero? i) [1.0 0.0] [0.0 1.0])]))
     (let [semantic #(proj/search db gid {:vec [1.0 0.1] :model "m" :mode "semantic" :limit 2})
@@ -211,8 +216,8 @@
   ;; rows as they stood after the event it reached — applied in order, they are
   ;; the graph as it stands
   (let [gid "urn:test:feed"
-        e (fn [id & ops] {:ev/id id :ev/ns gid :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)})
-        evs [(e "f1" [:node-set "a" {:title "A"}] [:node-set "b" {:title "B"}] [:node-set "c" {:title "C"}] [:edge-set "b" :requires "a" {}])
+        e (fn [id & ops] (tm/kinded {:ev/id id :ev/ns gid :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)}))
+        evs [(e "f1" tm/bind [:node-set "a" {:title "A"}] [:node-set "b" {:title "B"}] [:node-set "c" {:title "C"}] [:edge-set "b" :requires "a" {}])
              (e "f2" [:node-set "d" {:title "D"}] [:node-set "a" {:title "A2"}])
              (e "f3" [:edge-remove "b" :requires "a"] [:node-remove "b"])
              (e "f4" [:node-set "e" {:title "E"}])
@@ -290,11 +295,11 @@
 
 (deftest galaxies-through-the-api
   (let [gid "urn:test:galaxies"
-        e (fn [id & ops] {:ev/id id :ev/ns gid :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)})
-        topics (fn [p] (for [i (range 12)] [:node-set (str p i) {:title (str "Тема " p i) :kind :definition}]))
+        e (fn [id & ops] (tm/kinded {:ev/id id :ev/ns gid :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)}))
+        topics (fn [p] (for [i (range 12)] [:node-set (str p i) {:title (str "Тема " p i) :kind :Procedure}]))
         ;; requires from the later to the earlier: no cycle
         clique (fn [p] (for [i (range 12) j (range i)] [:edge-set (str p i) :requires (str p j) {}]))]
-    (is (= 1 (:seq (graphs/append! gid [(apply e "e1" (concat [[:node-set "solo" {:title "Один"}]] (topics "a") (topics "b") (clique "a") (clique "b")
+    (is (= 1 (:seq (graphs/append! gid [(apply e "e1" (concat [tm/bind [:node-set "solo" {:title "Один"}]] (topics "a") (topics "b") (clique "a") (clique "b")
                                                               [[:edge-set "a11" :requires "b0" {}]]))] 0))))
     (let [r (graphs/galaxies gid "a5")
           state (second (#'graphs/galaxy-state gid))
@@ -306,7 +311,7 @@
       (is (= 1 (:unlinked r)) "solo")
       (is (= #{:id :name :size :hubs :kinds} (set (keys (first (:galaxies r))))))
       (is (= 10 (count (:hubs (first (:galaxies r))))) "ten hubs a galaxy")
-      (is (= {"definition" 12} (:kinds (first (:galaxies r)))) "the types as the browser names them")
+      (is (= {"Procedure" 12} (:kinds (first (:galaxies r)))) "the types as the browser names them")
       (is (= [ga gb 1] (let [[x y c] (first (:bridges r))] (if (= x ga) [x y c] [y x c]))))
       (is (string? (json/write-str r)) "the answer goes out as JSON")
       (let [g (graphs/galaxy gid {:id ga})]
@@ -354,9 +359,9 @@
           (is (= (:members v) (vec (mapcat :members pages))) "pages of 7 add up to the members"))))))
 
 (deftest a-demo-is-read-only-and-opens-as-a-copy
-  ;; the platform demo: an ontology graph and a data graph bound to it (demos/bound)
+  ;; the platform demo: an ontology graph and a data graph bound to it (the append fills in the copy, fold/bound)
   (let [model "urn:loretile:demo:platform-model" data "urn:loretile:demo:platform"
-        demo-log (fn [slug] (#'loretile.server.demos/bound (#'loretile.server.demos/read-log (str "../kg/demo/" slug ".ru.edn"))))
+        demo-log (fn [slug] (#'loretile.server.demos/read-log (str "../kg/demo/" slug ".ru.edn")))
         node-rows (fn [gid] (set (proj/rows @graphs/db "SELECT id, class, title, data FROM nodes WHERE graph=? AND to_seq IS NULL" gid)))
         edge-rows (fn [gid] (set (proj/rows @graphs/db "SELECT \"from\", type, \"to\", data FROM edges WHERE graph=? AND to_seq IS NULL" gid)))
         size (fn [gid] (get-in (:kg (graphs/kg-of gid)) [:concepts "team-payments" :properties "size"]))
@@ -395,3 +400,58 @@
           (is (= 409 (:status (graphs/copy! data "urn:test:my-model" {}))))
           (is (= 400 (:status (graphs/copy! data "urn:loretile:demo:mine" {}))))
           (is (= 404 (:status (graphs/copy! "urn:test:nothing" "urn:test:x" {})))))))))
+
+;; «Обучение» (the Learning model) is on every server: seeded when absent —
+;; demos off, the database already holding graphs — and never deleted
+(deftest the-learning-model-is-seeded-always-and-kept
+  (let [model loretile.fold/learning-model-id]
+    (graphs/append! "urn:test:before-the-model" [(ev "x1")] 0)
+    (let [was @config/current]
+      (swap! config/current #(-> % (assoc-in [:app :demos] false) (assoc-in [:server :public-dir] "../public")))
+      (try
+        (is (= (if (graphs/exists? model) [] [model]) (loretile.server.demos/seed!)) "seeded with demos off, into a database with graphs")
+        (is (graphs/exists? model))
+        (is (= [] (loretile.server.demos/seed!)) "once")
+        (finally (reset! config/current was))))
+    (is (:ontology-graph? (:kg (graphs/kg-of model))))
+    (testing "a graph naming it gets its copy as it stands"
+      (let [r (graphs/append! "urn:test:on-the-model" [{:ev/id "b1" :ev/ns "t" :ev/actor "t" :ev/ts 1 :ev/type :change
+                                                         :ops [[:graph-set {:title "Курс" :ontology model}]
+                                                               [:node-set "a" {:title "A" :kind :Fact}]]}] 0)
+            k (:kg (graphs/kg-of "urn:test:on-the-model"))]
+        (is (nil? (:error r)))
+        (is (= {:graph model :version (:last-id (graphs/kg-of model))} (:ontology k)))
+        (is (= "Курс" (get-in k [:graph :title])) "the graph-set's other properties kept")))
+    (testing "read-only, never removed"
+      (is (= :demo-read-only (get-in (graphs/append! model [(ev "w1" model)] 1) [:error :error])))
+      (is (= 409 (:status (graphs/delete! model)))))))
+
+;; a site's graph from before models existed — stored unbound, its topics
+;; tagged — binds to the Learning model at start, once; one the model cannot
+;; take stays as it was (after the model is seeded: the test above)
+(deftest an-unbound-graph-is-migrated-at-start
+  (let [old "urn:test:old-learning" odd "urn:test:old-odd"
+        st (graphs/event-store)
+        e (fn [gid id & ops] {:ev/id id :ev/ns gid :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)})
+        log-of (fn [gid] [(e gid "o1" [:graph-set {:title "Старый курс"}]
+                             [:node-set "a" {:title "A" :definition "d" :kind :definition :status :accepted}]
+                             [:node-set "b" {:title "B" :definition "d" :kind :procedure :status :accepted}]
+                             [:node-set "c" {:title "C" :definition "d" :status :accepted}]
+                             [:edge-set "b" :requires "a" {}])
+                          (e gid "o2" [:node-set "k" {:is :course :title "K" :targets [["b" :novice]]}])])]
+    (events/write-batch! st old 1 (log-of old))
+    (events/write-batch! st odd 1 (conj (log-of odd) (e odd "o3" [:edge-set "c" :depends-on "a" {}])))
+    (let [r (migrate/migrate!)
+          k (:kg (graphs/kg-of old))]
+      (is (= :bound (get r old)))
+      (is (= loretile.fold/learning-model-id (get-in k [:ontology :graph])))
+      (is (= {"a" :Concept "b" :Procedure "c" :Concept} (into {} (for [[id c] (:concepts k)] [id (:kind c)]))))
+      (is (= [["b" "novice"]] (mapv (fn [[t l]] [t (name l)]) (get-in k [:courses "k" :targets]))) "the course untouched")
+      (is (nil? (get-in k [:courses "k" :order])) "it orders by the model's ordering relation")
+      (is (= :ontology-breaks-data (:error (get r odd))) "a relation the model lacks: refused whole")
+      (is (nil? (:ontology (graphs/heads odd))) "and left unbound")
+      (is (not (contains? r "urn:loretile:demo:learning-model")) "never the model itself"))
+    (testing "a second start stores nothing"
+      (let [n (:events (graphs/kg-of old))]
+        (is (not (contains? (migrate/migrate!) old)))
+        (is (= n (:events (graphs/kg-of old))))))))

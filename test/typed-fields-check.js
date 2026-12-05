@@ -240,7 +240,14 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
   await page.evaluate((o) => { localStorage.setItem('loretile-graph', `"${o}"`); sessionStorage.setItem('loretile-graph', `"${o}"`); }, ONT);
   await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
   await page.goto(app.base + '#/c/Service', { waitUntil: 'networkidle0' }); await sleep(800);
-  await page.click('.node-props .prop-learnable'); await sleep(2000);
+  // the type's colour (the «learnable» flag this used to toggle is gone)
+  await page.click('.node-props .node-look > summary'); await sleep(200);
+  await page.evaluate(() => {
+    const i = document.querySelector('.node-props .prop-color');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '#ff8800');
+    i.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await sleep(2000);
   const banner = await page.$eval('.error', (e) => e.textContent).catch(() => '');
   check(!banner, 'an edit of the ontology raises no banner: ' + banner);
   const ontoHead = (await app.events(ONT)).match(/:ev\/id "([^"]+)"/g).pop().slice(8, -1);

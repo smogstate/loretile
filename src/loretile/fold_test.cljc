@@ -6,7 +6,7 @@
    Plus the guards: cycle rejection, discard dedup, schema at the door."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            #?(:cljs [cljs.reader :as reader])
+            #?(:cljs [cljs.reader :as reader] :clj [clojure.edn :as reader])
             [loretile.agent-md :as export]
             [loretile.design :as design]
             [loretile.fold :as f]
@@ -67,11 +67,21 @@
   (update p (if (= :relation of) :relations :node-types)
           (fn [xs] (mapv #(if (= id (:id %)) (assoc % :description d) %) xs))))
 
-(defn concept [id title] {:id id :title title :definition (str title " — определение")})
+(defn concept [id title] {:id id :title title :definition (str title " — определение") :kind :Concept})
+
+;; «Обучение», the starter model (kg/demo/build_learning_model.py): a learning
+;; log binds to it first, as a graph the server migrated or a demo does
+(defn read-log [file]
+  (reader/read-string (str "[" #?(:cljs (.readFileSync (js/require "fs") file "utf8") :clj (slurp file)) "]")))
+(def learning-model-evs (read-log "kg/demo/learning-model.en.edn"))
+(def learning-model (f/kg learning-model-evs))
+(def learning-copy (f/ontology-copy-op learning-model f/learning-model-id (:ev/id (last learning-model-evs))))
+(def bind-learning (e :change :ops [learning-copy] :ev/id "bind-learning-model"))
 
 ;; «SQL для аналитиков»: select ← where ← group-by; join requires keys (outside course)
 (def sql-events
-  [(e :source-added :source {:id "src-sql-book" :title "Учебник SQL"})
+  [bind-learning
+   (e :source-added :source {:id "src-sql-book" :title "Учебник SQL"})
    (e :concept-accepted :concept (concept "select" "SELECT: выборка"))
    (e :concept-accepted :concept (concept "where" "Фильтры WHERE"))
    (e :concept-accepted :concept (concept "group-by" "GROUP BY"))
@@ -159,7 +169,7 @@
     (testing "same page, no mention → no signal"
       (is (nil? (f/pair-signals hv wf))))
     (testing "candidates: signalled pairs first, unsignalled in-batch pairs still offered, capped"
-      (let [c (f/edge-candidates f/empty-kg [gb hv wf] 10)]
+      (let [c (f/edge-candidates (f/kg [bind-learning]) [gb hv wf] 10)]
         (is (= 3 (count c)))
         (is (:signalled? (first c)))
         (is (= ["having" "group-by"] [(:from (first c)) (:to (first c))]))
@@ -226,26 +236,26 @@
 (deftest sim-b-closure-reaches-outside-course
   (let [kg (f/kg sql-events)
         targets (map first (get-in kg [:courses "sql-analyst" :targets]))
-        closure (f/requires-closure kg targets)]
+        closure (f/requires-closure kg targets :requires)]
     (testing "Pavel's foreign keys: closure pulls in a concept no target names"
       (is (contains? closure "keys")))
     (testing "certificate scope stays targets-only"
       (is (not (some #{"keys"} targets))))
     (testing "level-aware closure: prerequisite inherits the dependent's level…"
-      (let [need (f/requires-closure-levels kg (get-in kg [:courses "sql-analyst" :targets]))]
+      (let [need (f/requires-closure-levels kg (get-in kg [:courses "sql-analyst" :targets]) :requires)]
         (is (= :apprentice (need "keys")))
         (is (= :apprentice (need "select")))))
     (testing "…unless the edge sets :min-level; the higher demand wins across paths"
       (let [kg2 (f/kg (conj sql-events
                             (e :edge-accepted :edge {:from "agg" :to "keys" :type :requires
                                                      :provenance :authored :min-level :novice})))
-            need (f/requires-closure-levels kg2 [["agg" :professional]])]
+            need (f/requires-closure-levels kg2 [["agg" :professional]] :requires)]
         (is (= :novice (need "keys")))                      ; via the min-level edge only
         (is (= :professional (need "group-by")))            ; inherited
-        (let [need2 (f/requires-closure-levels kg2 [["agg" :professional] ["join" :apprentice]])]
+        (let [need2 (f/requires-closure-levels kg2 [["agg" :professional] ["join" :apprentice]] :requires)]
           (is (= :apprentice (need2 "keys"))))))            ; join@apprentice outranks novice
     (testing "topo puts prerequisites before dependents"
-      (let [order (f/topo-order kg closure)
+      (let [order (f/topo-order kg closure :requires)
             pos (zipmap order (range))]
         (is (< (pos "select") (pos "where")))
         (is (< (pos "where") (pos "group-by")))
@@ -368,8 +378,9 @@
      (doseq [file (into ["kg/demo/log.edn"]
                         (for [slug ["sql" "infosec" "vineyard" "guide"] loc ["ru" "de" "en"]]
                           (str "kg/demo/" slug "." loc ".edn")))]
-      (let [text (.readFileSync (js/require "fs") file "utf8")
-           evs (reader/read-string (str "[" text "]"))
+      ;; its first op names the Learning model; the copy is filled in as the server seeds it
+      (let [evs (f/bound (read-log file) (fn [oid] (when (= oid f/learning-model-id)
+                                                     {:kg learning-model :last-id (:ev/id (last learning-model-evs))})))
            kg (reduce (fn [kg e]
                         (is (schema/valid? e) (str file " schema: " (:ev/id e) " " (schema/explain e)))
                         (is (nil? (f/guard kg e)) (str file " guard: " (:ev/id e) " " (f/guard kg e)))
@@ -508,9 +519,9 @@
 (deftest an-import-replays-the-guard
   ;; security review 2026-10-03 #3, review 2026-10-16 A3
   (let [bad-profile {:id "x" :title "X" :node-types [{:id :thing :label "thing"}]
-                     :relations [{:id :requires :label "requires" :ordering? true}]}
+                     :relations [{:id :implements :label "implements" :ordering? true}]}
         r (f/replay f/empty-kg [(e :profile-set :profile bad-profile)])]
-    (is (= :bad-profile (get-in r [:error :error])) "a custom profile cannot take a learning id"))
+    (is (= :bad-profile (get-in r [:error :error])) "no model takes a reserved id"))
   (let [r (f/replay f/empty-kg (conj (vec sql-events) (e :edge-accepted :edge {:from "group-by" :to "nowhere" :type :requires :provenance :authored})))]
     (is (= :missing-endpoint (get-in r [:error :error]))))
   (is (some? (:kg (f/replay f/empty-kg sql-events))) "a sound log folds"))
@@ -844,7 +855,6 @@
     (testing "the profile folded, grounded-in joined it"
       (is (= "shop" (:id p)))
       (is (some #(= :grounded-in (:id %)) (:relations p)))
-      (is (not (profile/learnable? p)))
       (is (= :triggers (profile/ordering-relation p))))
     (testing "the guard speaks the profile's vocabulary"
       (is (= :unknown-relation (:error (f/guard kg (e :edge-accepted :edge {:from "invoice" :to "checkout" :type :requires :provenance :authored})))))
@@ -858,23 +868,100 @@
       (is (= :ontology-breaks-data
              (:error (f/guard kg (e :profile-set :profile (update shop-profile :relations #(vec (remove (comp #{:triggers} :id) %)))))))))
     (testing "reserved relations are refused; an ontology without an ordering relation stands (2026-11-19)"
-      (is (= :bad-profile (:error (f/guard f/empty-kg (e :profile-set :profile (update shop-profile :relations conj {:id :requires :label "x"}))))))
+      (is (= :bad-profile (:error (f/guard f/empty-kg (e :profile-set :profile (update shop-profile :relations conj {:id :implements :label "x"}))))))
+      (is (nil? (f/guard f/empty-kg (e :profile-set :profile (update shop-profile :relations conj {:id :requires :label "x"}))))
+          "a model may use `requires` with any meaning")
       (is (nil? (f/guard f/empty-kg (e :profile-set :profile (update shop-profile :relations #(mapv (fn [r] (dissoc r :ordering?)) %)))))))
     (testing "labels read in both directions"
       (is (= "запускается после" (profile/label p :triggers)))
       (is (= "запускает" (profile/label p :triggers true))))
-    (testing "the learning engine is untouched: no requires edges, no closure"
-      (is (= #{"invoice"} (set (f/requires-closure kg #{"invoice"})))))))
+    (testing "a course's closure follows its own relation: the graph's ordering one by default"
+      (is (= #{"invoice" "checkout"} (set (f/requires-closure kg #{"invoice"} (f/course-order kg {}))))))))
 
-(deftest learning-graphs-fold-exactly-as-before
+(deftest a-learning-graph-is-an-ordinary-model
   (let [kg (f/kg sql-events)]
-    (is (profile/learning? (:profile kg)))
-    (is (= "learning" (:id (f/profile kg))))
-    (is (profile/learnable? (f/profile kg)))
+    (is (= f/learning-model-id (:id (f/profile kg))))
     (is (= :requires (profile/ordering-relation (f/profile kg))))
-    (testing "a learning topic may carry a kind tag or none"
-      (is (nil? (f/guard kg (e :concept-accepted :concept (typed "cte" "CTE" :procedure)))))
-      (is (nil? (f/guard kg (e :concept-accepted :concept (concept "cte2" "CTE 2"))))))))
+    (is (= :learning (f/graph-kind kg)) "course words: it has a course")
+    (testing "a topic is one of the model's types; a tag is no type"
+      (is (nil? (f/guard kg (e :concept-accepted :concept (typed "cte" "CTE" :Procedure)))))
+      (is (= :unknown-node-type (:error (f/guard kg (e :concept-accepted :concept (typed "cte2" "CTE 2" :procedure)))))))
+    (testing "a graph bound to no model accepts no node"
+      (is (= :unknown-node-type (:error (f/guard f/empty-kg (e :concept-accepted :concept (concept "x" "X")))))))))
+
+;; a course carries its own order (2026-12-05): the relation stored at publish,
+;; else the graph's ordering one; none — the targets as listed
+(deftest a-course-orders-by-its-own-relation
+  (let [kg (f/kg sql-events)
+        plan (fn [c] (set (map :concept (f/plan-readiness kg (merge {:targets [["agg" :apprentice]]} c)))))]
+    (is (= :requires (f/course-order kg {})) "no :order: the model's ordering relation")
+    (is (= :generalizes (f/course-order kg {:order :generalizes})))
+    (is (nil? (f/course-order kg {:order :none})) ":none — published without an order")
+    (testing "the warning: the course's relation has left the model"
+      (is (nil? (f/course-order-gone kg {})))
+      (is (nil? (f/course-order-gone kg {:order :none})))
+      (is (= :gone (f/course-order-gone kg {:order :gone}))))
+    (is (= #{"agg" "group-by" "where" "select"} (plan {})))
+    (is (= #{"agg" "group-by" "where" "select"} (plan {:order :requires})))
+    (is (= #{"agg"} (plan {:order :part-of})) "a relation with no edges from it: the targets alone")
+    (is (nil? (f/guard kg (e :course-published :course {:id "c2" :title "C" :targets [["agg" :apprentice]]
+                                                        :order :requires :part :part-of}))))
+    (testing "a graph whose model has no ordering relation: no prerequisites"
+      (let [flat (f/kg [(e :profile-set :profile (update shop-profile :relations #(mapv (fn [r] (dissoc r :ordering?)) %)))
+                        (e :concept-accepted :concept (typed "a" "A" :process))])]
+        (is (nil? (f/course-order flat {})))
+        (is (= :requires (f/course-order-gone flat {})) "an old course on a model with no ordering relation is told so")
+        (is (= #{"a"} (f/requires-closure flat ["a"] (f/course-order flat {}))))))))
+
+(deftest material-on-any-type
+  (let [kg (f/kg shop-events)
+        obj (e :object-added :object {:id "o-inv" :concept-id "invoice" :kind :explanation :level :novice :locale "ru"
+                                      :origin :authored :text "Счёт выставляют после оформления."})
+        item (e :item-added :item {:id "i-inv" :primary-concept-id "invoice" :level :novice :kind :single-choice
+                                   :locale "ru" :spec {:stem "?" :options ["A" "B"] :key 0}})
+        kg2 (f/kg (into shop-events [obj item]))]
+    (is (= :data (f/graph-kind kg)) "no course, no questions: data words")
+    (is (f/courseable? kg))
+    (is (not (f/coursed? kg)))
+    (is (not (f/courseable? (f/kg [(e :change :ops [[:graph-set {:ontology "ontology"}] [:node-set "t" {:title "t"}]])]))) "never an ontology graph")
+    (is (nil? (f/guard kg obj)) "material on a process")
+    (is (nil? (f/guard (f/apply-event kg obj) item)) "and a question")
+    (is (f/material? kg2 "invoice"))
+    (is (not (f/material? kg2 "checkout")))
+    (is (= :learning (f/graph-kind kg2)) "questions bring the course words")
+    (let [pub (e :course-published :course {:id "c" :title "Счета" :targets [["invoice" :novice]] :order :triggers})]
+      (is (nil? (f/guard kg2 pub)) "a course on any data graph")
+      (is (f/coursed? (f/apply-event kg2 pub)))
+      (is (= #{"invoice" "checkout"} (set (map :concept (f/plan-readiness kg2 {:targets [["invoice" :novice]] :order :triggers}))))))))
+
+;; a graph written before models existed (no :ontology) binds to the Learning
+;; model at server start: one change — the copy, each topic typed by its tag
+(deftest a-learning-graph-is-migrated
+  (let [old [(e :source-added :source {:id "s" :title "S"})
+             (e :concept-accepted :concept {:id "a" :title "A" :definition "d" :kind :definition :source-id "s"})
+             (e :concept-accepted :concept {:id "b" :title "B" :definition "d" :kind :procedure})
+             (e :concept-accepted :concept {:id "c" :title "C" :definition "d"})
+             (e :concept-proposed :concept {:id "p" :title "P" :definition "d" :kind :fact} :provenance :llm-drafted)
+             (e :edge-accepted :edge {:from "b" :to "a" :type :requires :provenance :authored})
+             (e :edge-accepted :edge {:from "c" :to "a" :type :is-confused-with :provenance :authored})
+             (e :edge-proposed :edge {:from "p" :to "a" :type :see-also :provenance :llm-drafted})
+             (e :course-published :course {:id "k" :title "K" :targets [["b" :novice]]})]
+        kg (f/kg old)
+        ops (f/learning-migration-ops kg learning-copy)
+        mig (e :change :ops ops :ev/id "bind-learning-model" :ev/actor "loretile")
+        after (f/apply-event kg mig)]
+    (is (= learning-copy (first ops)) "the copy first")
+    (is (= {"a" :Concept "b" :Procedure "c" :Concept "p" :Fact}
+           (into {} (for [[_ id m] (rest ops)] [id (:kind m)]))) "each topic and proposal typed by its tag")
+    (is (nil? (f/guard kg mig)) "judged whole, accepted")
+    (is (= f/learning-model-id (get-in after [:ontology :graph])))
+    (is (= :Procedure (get-in after [:concepts "b" :kind])))
+    (is (= (get-in kg [:courses "k"]) (get-in after [:courses "k"])) "no course touched")
+    (is (= :requires (f/course-order after (get-in after [:courses "k"]))) "an old course orders by the model's requires")
+    (is (= [learning-copy] (f/learning-migration-ops f/empty-kg learning-copy)) "an empty graph: the copy alone")
+    (testing "a graph using a relation the model lacks is refused whole and stays unbound"
+      (let [odd (f/kg (conj old (e :edge-accepted :edge {:from "b" :to "c" :type :depends-on :provenance :authored})))]
+        (is (= :ontology-breaks-data (:error (f/guard odd (e :change :ops (f/learning-migration-ops odd learning-copy))))))))))
 
 (deftest markdown-for-the-agent
   (let [kg (f/kg shop-events)
@@ -926,7 +1013,7 @@
 
 (def shop-ontology
   [(ch [:graph-set {:ontology "ontology" :title "Магазин"}]
-       [:node-set "process" {:title "процесс" :definition "Шаг работы." :color "#2fa36b" :learnable? true}]
+       [:node-set "process" {:title "процесс" :definition "Шаг работы." :color "#2fa36b"}]
        [:node-set "role" {:title "роль"}]
        [:node-set "rule" {:title "правило"}]
        [:edge-set "process" :triggers "process" {:label "запускается после" :inverse "запускает" :ordering? true}]
@@ -942,7 +1029,7 @@
       (is (= 3 (count (:edges onto)))))
     (testing "its vocabulary is read out of them, properties and all"
       (is (= [:process :role :rule] (mapv :id (:node-types v))))
-      (is (= {:id :process :label "процесс" :description "Шаг работы." :color "#2fa36b" :learnable? true}
+      (is (= {:id :process :label "процесс" :description "Шаг работы." :color "#2fa36b"}
              (first (:node-types v))))
       (let [perf (profile/relation v :performs)]
         (is (= {:label "выполняет" :inverse "выполняется" :from #{:role} :to #{:process}}
@@ -952,12 +1039,12 @@
     (testing "the same events edit it: properties merge, nil removes, a second pair widens a relation"
       (let [k (f/kg (conj shop-ontology
                           (ch [:node-set "role" {:title "исполнитель" :color "#c94f7c"}]
-                              [:node-set "process" {:learnable? nil}]
+                              [:node-set "process" {:color nil}]
                               [:node-set "system" {:title "система"}]
                               [:edge-set "system" :performs "process" {}])))
             v (f/vocabulary k)]
         (is (= "исполнитель" (:label (profile/node-type-of v :role))))
-        (is (not (:learnable? (profile/node-type-of v :process))))
+        (is (nil? (:color (profile/node-type-of v :process))))
         (is (= #{:role :system} (:from (profile/relation v :performs))))))
     (testing "removing a type takes its relations' edges with it"
       (let [v (f/vocabulary (f/kg (conj shop-ontology (ch [:node-remove "rule"]))))]
@@ -967,7 +1054,6 @@
       (is (nil? (f/guard onto (ch [:edge-set "rule" :mentions "role" {:label "упоминает"}]))))
       (is (nil? (f/guard onto (ch [:node-remove "process"])))))
     (testing "the vocabulary it would leave stays sound: no reserved id, one ordering relation at most"
-      (is (= :bad-profile (:error (f/guard onto (ch [:edge-set "role" :requires "process" {}])))))
       (is (= :bad-profile (:error (f/guard onto (ch [:edge-set "role" :performs "process" {:ordering? true}]))))))
     (testing "the structural rules hold everywhere"
       (is (= :missing-endpoint (:error (f/guard onto (ch [:edge-set "process" :x "nowhere" {}])))))
@@ -975,8 +1061,7 @@
       (is (= :invalid-schema (:error (f/guard onto (ch [:node-set "role" {:version 9}])))) "the fold's own keys are not set by ops")
       (is (= :missing-endpoint (:error (f/guard onto (ch [:node-set "a" {:title "A"}] [:edge-set "a" :x "b" {}]))))
           "a change is refused whole at its first bad op"))
-    (testing "an ontology graph's own nodes are never learnable"
-      (is (not (profile/learnable? (f/profile onto))))
+    (testing "an ontology graph's edges read by their relation's name"
       (is (= "выполняет" (profile/label (f/profile onto) :performs)) "its edges read by their relation's name"))
     (testing "a data graph binds by a copy, reads it, and keeps vocabulary edits out"
       (let [bind (ch [:graph-set {:ontology "o-shop" :ontology-version "v1" :ontology-copy (assoc v :id "o-shop")}])
@@ -1035,7 +1120,7 @@
 (deftest a-graph-waits-for-its-model
   (let [k (f/kg [(ch [:graph-set {:title "Системы" :ontology "urn:test:model"}])])]
     (is (= "urn:test:model" (get-in k [:ontology :graph])) "bound to the model, no version yet")
-    (is (not (profile/learning? (f/profile k))) "an empty vocabulary, never the learning one")
+    (is (empty? (profile/node-types (f/profile k))) "an empty vocabulary")
     (is (= :unknown-node-type (:error (f/guard k (ch [:node-set "ivan" {:title "Иван" :kind :person}])))) "no node before the model has its type")
     (let [p (assoc (f/vocabulary (f/kg shop-ontology)) :id "urn:test:model")
           k2 (f/apply-event k (ch [:graph-set {:ontology "urn:test:model" :ontology-version "v1" :ontology-copy p}]))]
@@ -1129,8 +1214,7 @@
       (is (= ["lonely"] (map :detail (filter #(= :isolated (:kind %)) pits))))
       (is (= #{:role :rule} (set (map :detail (filter #(= :unused-type (:kind %)) pits)))))
       (is (= #{:triggers :performs :governed-by} (set (map :detail (filter #(= :unused-relation (:kind %)) pits))))))
-    (testing "a learning graph reports none; an empty custom graph reports none"
-      (is (empty? (f/ontology-pitfalls (f/kg sql-events))))
+    (testing "an empty graph reports none"
       (is (empty? (f/ontology-pitfalls (f/kg [(e :profile-set :profile shop-profile)])))))))
 
 (deftest the-read-tools-speak-any-ontology
@@ -1143,8 +1227,8 @@
         (is (str/includes? s "запускается после: Оформление заказа"))
         (is (str/includes? s "выполняется ← Бухгалтер"))
         (is (str/includes? s "регулируется: НДС на цифровые товары"))
-        (is (not (str/includes? s "questions:")) "no question counts outside learning")))
-    (testing "material: clipped for a prompt, whole for an agent, no learning level on a business node"
+        (is (not (str/includes? s "questions:")) "no question counts where it has none")))
+    (testing "material: clipped for a prompt, whole for an agent, with its level"
       (let [long-list (str "Exceptions: " (str/join "; " (map #(str "case " %) (range 1 40))))
             kg2 (f/kg (conj shop-events (e :object-added :object {:id "o-ex" :concept-id "invoice" :kind :explanation
                                                                    :level :novice :locale "ru" :text long-list})))
@@ -1152,8 +1236,7 @@
             agent-view (gt/open-node {:kg kg2 :material-chars 4000} "invoice")]
         (is (not (str/includes? short-view "case 39")))
         (is (str/includes? agent-view "case 39"))
-        (is (str/includes? agent-view "[explanation, ru]"))
-        (is (not (str/includes? agent-view "novice")))))
+        (is (str/includes? agent-view "[explanation, novice, ru]"))))
     (testing "the node's unanswered competency questions ride along"
       (is (str/includes? (gt/open-node {:kg kg} "checkout") "unanswered competency questions: Кто выполняет процесс?"))
       (is (not (str/includes? (gt/open-node {:kg kg} "invoice") "unanswered"))))
@@ -1167,10 +1250,11 @@
       (is (= "Бухгалтер (accountant) —выполняет→ Выставление счёта (invoice)" (gt/list-edges kg :performs nil)))
       (is (= 3 (count (str/split-lines (gt/list-edges kg nil "invoice")))) "every relation around one node")
       (is (str/includes? (gt/list-edges kg nil nil 1) "… and 2 more")))
-    (testing "a learning graph reads as before"
+    (testing "a learning graph reads in its model's words"
       (let [s (gt/open-node {:kg (f/kg sql-events)} "group-by")]
+        (is (str/includes? s "[Concept]"))
         (is (str/includes? s "requires: Фильтры WHERE"))
-        (is (str/includes? s "required by: Агрегатные функции"))
+        (is (str/includes? s "unlocks ← Агрегатные функции"))
         (is (str/includes? s "questions: 3"))))))
 
 ;; What a MODEL reads (2026-10-21, after Netflix's UDA): what each type and
@@ -1239,11 +1323,11 @@
         (is (str/includes? ttl "rdf:subject <urn:loretile:shop/node/accountant> ;\n    rdf:predicate v:performs ;\n    rdf:object <urn:loretile:shop/node/checkout> ;\n    lt:inferred true"))
         (is (str/includes? ttl "lt:owner [ a lt:Owner ; lt:team \"Финансы\" ; lt:contact \"fin@example.com\" ]"))
         (is (= 1 (count (re-seq #"rdf:Statement" ttl))) "only the inferred link is reified")))
-    (testing "RDF of a learning graph: concepts, English vocabulary, kinds as tags, escaped text"
+    (testing "RDF of a learning graph: its model's types and words, escaped text"
       (let [ttl (rdf/turtle (f/kg (conj sql-events (e :concept-accepted :concept {:id "q\"t" :title "Кавычка \" и\nстрока" :definition "d"})))
                             {:title "SQL" :base "urn:loretile:sql/" :lang "ru"})]
-        (is (str/includes? ttl "v:requires a owl:ObjectProperty ;\n    rdfs:label \"requires\"@en"))
-        (is (str/includes? ttl "a v:concept ;"))
+        (is (str/includes? ttl "v:requires a owl:ObjectProperty ;\n    rdfs:label \"requires\"@ru"))
+        (is (str/includes? ttl "a v:Concept ;"))
         (is (str/includes? ttl "<urn:loretile:sql/node/q%22t>"))
         (is (str/includes? ttl "rdfs:label \"Кавычка \\\" и\\nстрока\"@ru"))))))
 
@@ -1308,7 +1392,7 @@ its processes and roles.'''@en .
     owl:inverseOf :performedBy .
 :performedBy a owl:ObjectProperty ; rdfs:label \"is performed by\" .
 :governedBy a owl:ObjectProperty ; rdfs:range :BusinessRule ; rdfs:comment \"X must follow the rule.\" .
-:partOf a owl:ObjectProperty , owl:TransitiveProperty ; rdfs:domain :Process ; rdfs:range :Process .
+:extends a owl:ObjectProperty , owl:TransitiveProperty ; rdfs:domain :Process ; rdfs:range :Process .
 :relatedTo a owl:ObjectProperty , owl:SymmetricProperty .
 
 # what Loretile does not model
@@ -1341,14 +1425,14 @@ its processes and roles.'''@en .
       (is (nil? (:from (rel :governed-by))) "no domain: any type")
       (is (= "X must follow the rule." (:description (rel :governed-by))))
       (is (:symmetric? (rel :related-to)))
-      (is (:acyclic? (rel :part-of-x)) "transitive → acyclic"))
+      (is (:acyclic? (rel :extends-x)) "transitive → acyclic"))
     (testing "the order: a relation from a type to itself whose name reads later → earlier"
       (is (:ordering? (rel :comes-after)))
       (is (= 1 (count (filter :ordering? (:relations profile)))))
       (is (= "comes-after" (:ordering report))))
-    (testing "learning's reserved ids are renamed, and the report says so"
-      (is (rel :part-of-x))
-      (is (= ["part-of → part-of-x"] (:renamed report))))
+    (testing "the reserved ids are renamed, and the report says so"
+      (is (rel :extends-x))
+      (is (= ["extends → extends-x"] (:renamed report))))
     (testing "what Loretile does not model is counted, never silently dropped"
       (is (= {:data-properties 1 :individuals 1 :restrictions 1} (:skipped report))))
     (testing "the profile is sound and folds into a graph"
@@ -1555,7 +1639,7 @@ its processes and roles.'''@en .
       (is (not= (:sentence move) (:sentence topup)))
       (is (:weak? (f/pair-signals move barrel)))
       (is (nil? (f/pair-signals barrel topup)))
-      (let [cs (f/edge-candidates f/empty-kg [move barrel strong] 10)]
+      (let [cs (f/edge-candidates (f/kg [bind-learning]) [move barrel strong] 10)]
         (is (= #{"move" "t2"} (set [(:a (first cs)) (:b (first cs))])) "the strong pair first")
         (is (= #{"move" "barrel"} (set [(:a (second cs)) (:b (second cs))])) "then the weak one")))))
 
@@ -1576,27 +1660,28 @@ its processes and roles.'''@en .
   ;; a change's new edges of an acyclic relation are checked together at its
   ;; end (fold/new-edge-on-cycle): one walk, not one per edge
   (let [n 3000
-        topics (for [i (range n)] [:node-set (str "t" i) {:title (str "Тема " i) :kind :definition :status :accepted}])
+        topics (for [i (range n)] [:node-set (str "t" i) {:title (str "Тема " i) :kind :Concept :status :accepted}])
+        k0 (f/kg [bind-learning])
         chain (for [i (range 1 n)] [:edge-set (str "t" i) :requires (str "t" (dec i)) {:status :accepted}])
         t0 #?(:clj (System/currentTimeMillis) :cljs (js/Date.now))
-        ok (f/guard f/empty-kg (ch-ops (concat topics chain)))
+        ok (f/guard k0 (ch-ops (concat topics chain)))
         ms (- #?(:clj (System/currentTimeMillis) :cljs (js/Date.now)) t0)]
     (is (nil? ok) "a 3 000-topic prerequisite chain in one change is accepted")
     (is (< ms 15000) (str "and judged in linear time, not per edge (" ms " ms)"))
     (testing "a cycle among the change's own new edges is refused, naming one of them"
-      (let [err (f/guard f/empty-kg (ch-ops (concat (take 4 topics)
+      (let [err (f/guard k0 (ch-ops (concat (take 4 topics)
                                                      [[:edge-set "t1" :requires "t0" {:status :accepted}]
                                                       [:edge-set "t2" :requires "t1" {:status :accepted}]
                                                       [:edge-set "t0" :requires "t2" {:status :accepted}]])))]
         (is (= :requires-cycle (:error err)))
         (is (contains? #{["t1" "t0" :requires] ["t2" "t1" :requires] ["t0" "t2" :requires]} (:detail err)))))
     (testing "a cycle closed onto edges already in the graph is refused too"
-      (let [kg (f/kg [(ch-ops (concat (take 3 topics) [[:edge-set "t1" :requires "t0" {:status :accepted}]
+      (let [kg (f/kg [bind-learning (ch-ops (concat (take 3 topics) [[:edge-set "t1" :requires "t0" {:status :accepted}]
                                                        [:edge-set "t2" :requires "t1" {:status :accepted}]]))])
             err (f/guard kg (ch [:edge-set "t0" :requires "t2" {:status :accepted}]))]
         (is (= {:error :requires-cycle :detail ["t0" "t2" :requires]} err))))
     (testing "an edge set and removed again in the same change makes no cycle"
-      (is (nil? (f/guard f/empty-kg (ch-ops (concat (take 2 topics)
+      (is (nil? (f/guard k0 (ch-ops (concat (take 2 topics)
                                                      [[:edge-set "t1" :requires "t0" {:status :accepted}]
                                                       [:edge-set "t0" :requires "t1" {:status :accepted}]
                                                       [:edge-remove "t0" :requires "t1"]]))))))))

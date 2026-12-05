@@ -13,8 +13,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
 const MOCK_OPS = {
   concepts: [
-    { id: 'group-by', title: 'GROUP BY', definition: 'Складывает строки в корзины по ключу' },
-    { id: 'having', title: 'HAVING', definition: 'Фильтр уже по корзинам, не по строкам' },
+    { type: 'Concept', id: 'group-by', title: 'GROUP BY', definition: 'Складывает строки в корзины по ключу' },
+    { type: 'Concept', id: 'having', title: 'HAVING', definition: 'Фильтр уже по корзинам, не по строкам' },
   ],
   edges: [{ from: 'having', to: 'group-by', type: 'requires', why: 'HAVING без GROUP BY не имеет смысла' }],
   objects: [{ concept: 'group-by', kind: 'explanation', level: 'apprentice', text: 'Представьте корзины…' }],
@@ -47,7 +47,11 @@ const MOCK_OPS = {
   }, MOCK_OPS);
 
   await page.goto(BASE, { waitUntil: 'networkidle0' });
-  await page.evaluate(() => { localStorage.clear(); { const g = 'urn:loretile:graph:t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); localStorage.setItem('loretile-graphs', '[{:id "' + g + '" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); } localStorage.setItem('loretile-locale', 'ru'); localStorage.setItem('loretile-tour-done','1'); localStorage.setItem('loretile-chat-tour-done','1'); localStorage.setItem('loretile-learn-tour-done','1'); localStorage.setItem('loretile-views-tour-done', '1'); });
+  // an empty graph on the Learning model (a graph with no model takes no node,
+  // and the intake reads its types from the model)
+  const G = 'urn:loretile:graph:chat';
+  await app.seed(G, `[{:ev/id "c0" :ev/ns "${G}" :ev/actor "t" :ev/ts 1 :ev/type :change :ops [[:graph-set {:title "Мой граф"}]]}]`);
+  await page.evaluate((g) => { localStorage.clear(); { localStorage.setItem('loretile-graphs', '[{:id "' + g + '" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); } localStorage.setItem('loretile-locale', 'ru'); localStorage.setItem('loretile-tour-done','1'); localStorage.setItem('loretile-chat-tour-done','1'); localStorage.setItem('loretile-learn-tour-done','1'); localStorage.setItem('loretile-views-tour-done', '1'); }, G);
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' });
   await page.reload({ waitUntil: 'networkidle0' });
   await app.loaded(page);

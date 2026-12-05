@@ -120,7 +120,8 @@ const N = 3000;
     check(/500 of 3000/.test(ln), 'MCP list-nodes is capped and says how many there are: ' + ln.split('\n').pop());
     const le = await mcp('list-edges', { relation: 'grounded-in' });
     check(/src/.test(le) && !/no such edges/.test(le), 'MCP list-edges lists grounded-in when asked for');
-    const ap = await (await app.append(G, `[{:ev/id "cq1" :ev/ns "${G}" :ev/actor "t" :ev/ts 9 :ev/type :change :ops [[:node-set "cq-req" {:is :cq :question "Что нужно до темы?" :pattern {:relation :requires}}] [:node-set "cq-none" {:is :cq :question "Кто это делает?" :pattern {:relation :requires :from-type :concept}}]]}]`,
+    // cq-none asks about a model type no topic here has (every topic is a Concept)
+    const ap = await (await app.append(G, `[{:ev/id "cq1" :ev/ns "${G}" :ev/actor "t" :ev/ts 9 :ev/type :change :ops [[:node-set "cq-req" {:is :cq :question "Что нужно до темы?" :pattern {:relation :requires}}] [:node-set "cq-none" {:is :cq :question "Кто это делает?" :pattern {:relation :requires :from-type :Judgment}}]]}]`,
       await (await fetch(app.base + 'api/graphs')).text().then((t) => +(t.match(/:id "urn:loretile:graph:demo"[^}]*:seq (\d+)/) || [0, 0])[1]))).text();
     check(!/:error/.test(ap), 'two competency questions are added' + (/:error/.test(ap) ? ': ' + ap.slice(0, 120) : ''));
     const cq = await mcp('check-cqs', {});

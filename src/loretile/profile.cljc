@@ -1,21 +1,14 @@
 (ns loretile.profile
   "An ONTOLOGY PROFILE: the vocabulary a graph is written in (wiki/Profiles.md).
-   A graph = a profile + its event log. `learning` is today's closed
-   ontology, verbatim; any other profile is READ OUT of an ontology graph
-   (`fold/vocabulary`) and carried by the graphs that use it as a copy in
-   their log (the graph property `:ontology-copy`), so it versions and
-   exports with the graph.
-
-   The learning engine reads its relations BY NAME (`:requires`,
-   `:is-confused-with`, `:grounded-in`): those ids are reserved — a custom
-   profile may not redefine them, so no custom relation can ever reach the
-   scheduler, the closure or mastery."
+   A graph = a profile + its event log. Every profile is READ OUT of an
+   ontology graph (`fold/vocabulary`) and carried by the graphs that use it
+   as a copy in their log (the graph property `:ontology-copy`), so it
+   versions and exports with the graph. «Обучение» (Learning) is one such
+   model, a starter graph (urn:loretile:demo:learning-model); a course sits
+   on any data graph and follows the relation it stored (`:order`, `:part`)."
   (:require [clojure.string :as str]
             [malli.core :as m]
             [malli.error :as me]))
-
-(def learning-kinds [:fact :definition :procedure :principle :judgment])
-(def learning-relations [:requires :generalizes :is-confused-with :part-of :see-also :grounded-in])
 
 ;; `grounded-in` joins any node to a source in EVERY profile: staleness
 ;; rides on it, and that is why a business graph beats a wiki page
@@ -23,25 +16,10 @@
   {:id :grounded-in :label "grounded in" :inverse "grounds" :from #{} :to #{} :reserved? true
    :description "node → source: the document the node was written from; the node goes STALE when it changes."})
 
-(def learning
-  "Today's ontology as a profile. One node type; `:kind` on a concept stays
-   the Data Model's TAG (fact | definition | …), not a node type."
-  {:id "learning" :title "Learning" :brief ""
-   :node-types [{:id :concept :label "topic" :learnable? true
-                 :description "One small thing a learner can master: a fact, definition, procedure, principle or judgment."}]
-   :relations [{:id :requires :label "requires" :inverse "unlocks" :from #{:concept} :to #{:concept}
-                :acyclic? true :ordering? true :reserved? true
-                :description "A → B: A cannot be learned before B; B is a prerequisite of A."}
-               {:id :generalizes :label "generalizes" :inverse "specializes" :from #{:concept} :to #{:concept} :reserved? true
-                :description "A → B: A is the general case, B a special case of it."}
-               {:id :is-confused-with :label "confused with" :inverse "confused with" :from #{:concept} :to #{:concept}
-                :symmetric? true :reserved? true
-                :description "A ↔ B: learners mistake one for the other; worth contrasting."}
-               {:id :part-of :label "part of" :inverse "contains" :from #{:concept} :to #{:concept} :reserved? true
-                :description "A → B: A is a component of B. Grouping only — not a prerequisite."}
-               {:id :see-also :label "see also" :inverse "see also" :from #{:concept} :to #{:concept} :symmetric? true :reserved? true
-                :description "A ↔ B: related reading, no order and no dependency."}
-               grounded-in]})
+(def none
+  "The vocabulary of a graph bound to no whole model: no type, `grounded-in`
+   only — it accepts no node, as a graph whose model is not whole yet."
+  {:id "none" :title "" :node-types [] :relations [grounded-in]})
 
 (def node-type-schema
   [:map
@@ -50,7 +28,6 @@
    [:color {:optional true} :string]
    ;; a name from the app's icon set, drawn in the node (2026-11-19)
    [:icon {:optional true} :string]
-   [:learnable? {:optional true} :boolean]
    ;; one sentence a MODEL reads: what a node of this type is (2026-10-21 —
    ;; a label alone is how `triggers` came to be read backwards)
    [:description {:optional true} :string]
@@ -107,23 +84,16 @@
    [:interfaces {:optional true} [:vector interface-schema]]
    [:value-types {:optional true} [:vector value-type-schema]]])
 
-(defn learning? [p] (or (nil? p) (= "learning" (:id p))))
-
-(defn relations [p] (if (learning? p) (:relations learning) (:relations p)))
-(defn node-types [p] (if (learning? p) (:node-types learning) (:node-types p)))
+(defn relations [p] (:relations p))
+(defn node-types [p] (:node-types p))
 (defn relation [p type] (first (filter #(= type (:id %)) (relations p))))
 (defn node-type-of [p kind] (first (filter #(= kind (:id %)) (node-types p))))
 
-(defn learnable?
-  "May this graph carry courses, questions and mastery? The learning
-   profile always; a custom one only when a node type says so."
-  [p]
-  (boolean (some :learnable? (node-types p))))
-
 (defn ordering-relation
-  "The relation the layers layout columns by — `requires` for learning."
+  "The relation the layers layout columns by, and a course's order where the
+   course names none — nil when the profile has no ordering relation."
   [p]
-  (or (:id (first (filter :ordering? (relations p)))) :requires))
+  (:id (first (filter :ordering? (relations p)))))
 
 (defn acyclic?
   "Must this relation stay a DAG? An ordering relation always must."
@@ -163,10 +133,10 @@
   (or (:label (node-type-of p kind)) (some-> kind name)))
 
 (defn reserved-ids
-  "Relation ids no custom profile may use: the learning engine's, and the two
-   that build a typed ontology (`implements`, `extends`)."
+  "Relation ids no profile may use: the two that build a typed ontology. A
+   course follows its own stored relation (`:order`, `:part`), never one by id."
   []
-  (into #{:implements :extends} (map :id (:relations learning))))
+  #{:implements :extends})
 
 (def draft-schema
   "An ontology while it is written in its own graph (wiki/Ontology-Graph.md):
@@ -181,8 +151,8 @@
    [:value-types {:optional true} [:vector value-type-schema]]])
 
 (defn- reserved-problem [p]
-  (when (some #(and (contains? (reserved-ids) (:id %)) (not= :grounded-in (:id %))) (:relations p))
-    {:relations ["requires, generalizes, is-confused-with, part-of and see-also are reserved for the learning engine; implements and extends build a typed ontology"]}))
+  (when (some #(contains? (reserved-ids) (:id %)) (:relations p))
+    {:relations ["implements and extends build a typed ontology: no relation takes those ids"]}))
 
 (defn- shape-problem [p]
   (cond
@@ -197,12 +167,11 @@
 
 (defn problems
   "nil when `p` is a sound custom profile, else a humanized explanation.
-   Reserved ids keep the learning engine honest; exactly one ordering
+   Reserved ids keep a typed ontology's own words; at most one ordering
    relation at most keeps the layout decidable; from/to must name node types."
   [p]
   (cond
     (not (m/validate schema p)) (me/humanize (m/explain schema p))
-    (= "learning" (:id p)) {:id ["\"learning\" is the built-in profile"]}
     (reserved-problem p) (reserved-problem p)
     ;; at most one (2026-11-19: an ontology drawn on its map need not pick
     ;; one; without it the layers layout has nothing to column by and the
@@ -219,7 +188,6 @@
   [p]
   (cond
     (not (m/validate draft-schema p)) (me/humanize (m/explain draft-schema p))
-    (= "learning" (:id p)) {:id ["\"learning\" is the built-in profile"]}
     (reserved-problem p) (reserved-problem p)
     (< 1 (count (filter :ordering? (:relations p))))
     {:relations ["at most one relation may be the ordering one (:ordering? true)"]}

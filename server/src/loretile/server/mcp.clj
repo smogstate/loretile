@@ -153,10 +153,10 @@
              [(str "No graph " graph " on this server (list-graphs).") true]
              (answer graph (patch/apply! (-> args (dissoc :create) (assoc :id (str (random-uuid)))) *actor*))))}
    {:name "create-graph"
-    :description "Create a graph: its URN (urn:<namespace>:<name>[:<name>…], e.g. urn:acme:architecture:prod — not taken), a title, and its ontology: \"learning\" (the default: topics, prerequisites, material), \"ontology\" (the graph describes types and relations for other graphs), or the URN of an ontology graph on this server (the new graph takes a copy of its types and relations)."
+    :description "Create a graph: its URN (urn:<namespace>:<name>[:<name>…], e.g. urn:acme:architecture:prod — not taken), a title, and its ontology: the URN of an ontology graph on this server (the new graph takes a copy of its types and relations; the default is urn:loretile:demo:learning-model, «Learning»: topics, prerequisites, misconceptions), or \"ontology\" (the graph describes types and relations for other graphs)."
     :inputSchema {:type "object" :properties {:graph {:type "string" :description "the new graph's URN"}
                                               :title {:type "string"}
-                                              :ontology {:type "string" :description "\"learning\", \"ontology\" or an ontology graph's URN"}
+                                              :ontology {:type "string" :description "an ontology graph's URN (default: urn:loretile:demo:learning-model) or \"ontology\""}
                                               :search {:type "array" :items {:type "string"} :description "property names full-text search indexes beside the nodes' own words"}
                                               :embed {:type "array" :items {:type "string"} :description "property names that go into the nodes' vectors too (prose, not codes)"}}
                   :required ["graph" "title"]}

@@ -9,7 +9,7 @@ import json
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from changes import as_change  # noqa: E402
+from changes import as_change, bind_first  # noqa: E402
 
 T0 = 1757000000000
 LOCS = ("ru", "en", "de")
@@ -388,7 +388,7 @@ def build(loc):
                                    "targets": [[t, ":apprentice"] for t in COURSE["targets"]],
                                    "locale": loc, "pass-threshold": 80,
                                    "diagnostic-items": 12, "final-items": 18})
-    return events
+    return bind_first(events)
 
 
 out = {loc: build(loc) for loc in LOCS}

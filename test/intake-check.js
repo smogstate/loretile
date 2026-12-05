@@ -43,12 +43,12 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
       if (!String(url).endsWith('api/llm')) return orig(url, opts);
       const body = JSON.parse(opts.body);
       const user = body.messages[0].content;
-      window.__calls.push(body.system.includes('Разбей') ? 'topics' : 'links');
+      window.__calls.push(body.system.includes('Выдели из присланного') ? 'topics' : 'links');
       let reply;
-      if (body.system.includes('Разбей')) {
+      if (body.system.includes('Выдели из присланного')) {
         const pages = [...user.matchAll(/\[стр\. (\d+)\]/g)].map((m) => m[1]);
         reply = {
-          concepts: pages.map((p) => ({ id: 't-' + p, title: 'Тема ' + p, definition: 'Определение ' + p,
+          concepts: pages.map((p) => ({ id: 't-' + p, type: 'Concept', title: 'Тема ' + p, definition: 'Определение ' + p,
             evidence: '[стр. ' + p + '] Topic ' + p })),
           objects: pages.map((p) => ({ concept: 't-' + p, kind: 'explanation', level: 'novice', text: 'Черновик ' + p })),
           questions: pages.map((p) => ({ concept: 't-' + p, question: 'Вопрос ' + p })),
@@ -84,8 +84,9 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
 
   const prog = await page.$eval('.intake-progress', (e) => e.textContent).catch(() => '');
   // either step of part 1: on a loaded machine (make checks, 8 at a time) the
-  // triage takes longer and the 700 ms topics answer is already in (2026-11-25)
-  check(/стр\. 1–\d+ · (ищу темы|оцениваю связи) · 1\/2/.test(prog), 'progress names the pages, the step and the part: ' + prog);
+  // triage takes longer and the 700 ms topics answer is already in (2026-11-25);
+  // under load it may already be on part 2 (стр. 8–12 · 2/2)
+  check(/стр\. \d+–\d+ · (ищу темы|оцениваю связи) · [12]\/2/.test(prog), 'progress names the pages, the step and the part: ' + prog);
   check(await page.$('.intake-progress .bar') !== null && await page.$('.intake-progress .stop') !== null,
     'progress bar and stop button while reading');
   await page.screenshot({ path: 'test/shot-intake-progress.png' });
@@ -138,7 +139,8 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
 
   // accept every topic → the held-back links become reviewable
   for (let i = 0; i < 11; i++) {
-    const topic = await page.$$eval('.cards .card', (cs) => cs.findIndex((c) => /концепт/.test(c.textContent)));
+    // a topic card is tagged with its type, «Понятие» (the Learning model's Concept)
+    const topic = await page.$$eval('.cards .card', (cs) => cs.findIndex((c) => /^Понятие/.test(c.textContent)));
     if (topic < 0) break;
     await (await page.$$('.cards .card'))[topic].$('button.primary').then((b) => b.click());
     await sleep(150);

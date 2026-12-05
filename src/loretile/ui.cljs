@@ -704,12 +704,11 @@
    by its place in the vocabulary — the same in the ontology and in every
    graph that uses it) and `:icon`."
   [p kind]
-  (when-not (profile/learning? p)
-    (let [ts (profile/node-types p)
-          i (first (keep-indexed #(when (= kind (:id %2)) %1) ts))]
-      (when i
-        (let [t (nth ts i)]
-          {:color (or (:color t) (nth type-palette (mod i (count type-palette)))) :icon (:icon t)})))))
+  (let [ts (profile/node-types p)
+        i (first (keep-indexed #(when (= kind (:id %2)) %1) ts))]
+    (when i
+      (let [t (nth ts i)]
+        {:color (or (:color t) (nth type-palette (mod i (count type-palette)))) :icon (:icon t)}))))
 
 (defn graph-type-style
   "A type's style in this graph: the graph's own `:type-style` overrides
@@ -777,10 +776,12 @@
 (declare edge-open hover-labels! label-key)   ; the edge whose properties are open (below, with the popup); relation names (below)
 
 (defn edge-line
-  "Arrow points prerequisite → dependent (learning direction).
-   from = dependent, to = prerequisite; shortened to the node rims."
-  [{:keys [from to type ghost?] :as e} dim? & [reads?]]
-  (let [p (pos to) q (pos from)]
+  "On the model's ordering relation the arrow points prerequisite →
+   dependent (from = dependent, to = prerequisite); on any other the reading
+   direction, at its `to` end. Shortened to the node rims."
+  [{:keys [from to type ghost?] :as e} dim?]
+  (let [p (pos to) q (pos from)
+        ord? (= type (profile/ordering-relation (store/profile)))]
     (cond
       (not (and p q)) nil
       ;; a relation from a type to itself (an ontology graph: process
@@ -800,10 +801,10 @@
                 :on-pointer-enter #(hover-labels! (fn [v] (= (label-key e) (aget v 4))) true)
                 :on-pointer-leave #(hover-labels! (fn [v] (= (label-key e) (aget v 4))) false)
                 :class (str "edge edge-" (name type) (when dim? " dim") (when ghost? " edge-ghost"))
-                :marker-end (when (= :requires type) "url(#arrow)")
-                ;; outside learning an arrow shows the reading direction:
+                :marker-end (when ord? "url(#arrow)")
+                ;; any other relation: the reading direction —
                 ;; role —performs→ process points at the process (the `to` end)
-                :marker-start (when reads? "url(#arrow)")}]))))
+                :marker-start (when-not ord? "url(#arrow)")}]))))
 
 
 ;; --- relation names: placed where they cover no node -------------------------
@@ -2589,7 +2590,7 @@
         (item "nm-hide" (t :ui/view-hide) #(scene/hide! [id]))
         ;; the whole graph's loops, and every node of this one's type
         (item "nm-cycles" (t :ui/view-find-cycles) #(scene/cycles!))
-        (when-let [kind (and (not (profile/learning? (fold/profile skg))) (get-in skg [:concepts id :kind]))]
+        (when-let [kind (get-in skg [:concepts id :kind])]
           (item "nm-type" (t :ui/view-all-of-type {"{type}" (profile/kind-label (fold/profile skg) kind)}) #(scene/select! (name kind))))]])))
 
 (defn- bfs-rings
@@ -2695,19 +2696,35 @@
   [kg]
   (when-let [c (and (= :course (:view @route)) (get-in kg [:courses (:id @route)]))]
     (let [targets (set (map first (:targets c)))]
-      {:targets targets :closure (fold/requires-closure kg targets)})))
+      {:targets targets :closure (fold/requires-closure kg targets (fold/course-order kg c))})))
+
+(defonce ^:private in-courses-memo (atom nil))   ; [courses edges ids]
+
+(defn- in-courses
+  "Every node some course of the graph deals (its targets and their
+   prerequisites by the course's own order) — remembered per graph state:
+   every node of the map asks on every frame."
+  [kg]
+  (let [[c e ids] @in-courses-memo]
+    (if (and (identical? c (:courses kg)) (identical? e (:edges kg)))
+      ids
+      (let [ids (reduce (fn [acc crs] (into acc (fold/requires-closure kg (map first (:targets crs)) (fold/course-order kg crs))))
+                        #{} (vals (:courses kg)))]
+        (reset! in-courses-memo [(:courses kg) (:edges kg) ids])
+        ids))))
 
 (defn node [kg id focus & [mark]]
   ;; `mark` = :edit | :remove | :other — a merge-file change waiting on its card
   (let [c (get-in kg [:concepts id])
         p (pos id)
-        ;; status, glyph and material counts are LEARNING marks: a type or a
-        ;; business node is just a node (UX 2026-11-19)
-        learnable? (profile/learnable? (fold/profile kg))
-        status (if learnable? (fold/concept-status kg id) :plain)
+        ;; status, glyph and material counts are LEARNING marks: on a node with
+        ;; material or in a course's reach; any other node is just a node (UX 2026-11-19)
         n-lo (count (fold/concept-objects kg id))
         n-it (count (fold/concept-items kg id))
-        empty? (and learnable? (= :accepted status) (zero? n-lo) (zero? n-it))
+        in-course? (contains? (in-courses kg) id)
+        learnable? (and (not (:ontology-graph? kg)) (or (pos? n-lo) (pos? n-it) in-course?))
+        status (if learnable? (fold/concept-status kg id) :plain)
+        empty? (and in-course? (= :accepted status) (zero? n-lo) (zero? n-it))
         selected? (or (= id @graph-sel) (= id (:id @route)))
         linking? (= id (:from @link-mode))
         focus-class (str (when focus
@@ -2817,7 +2834,9 @@
          [:circle.halo {:r (+ rr 8) :fill "none" :stroke (or (:color (node-style kg c)) "var(--accent)")
                    :stroke-width 2 :opacity 0.7
                    :stroke-dasharray (when linking? "6 4")}])
-       [:circle.node-body (if-let [color (:color (node-style kg c))]
+       ;; a taught node's readiness (ready, stale, nothing yet) is its fill; else its type's colour
+       [:circle.node-body (if-let [color (and (not (and learnable? (or empty? (#{:minimum-viable :stale} status))))
+                                              (:color (node-style kg c)))]
                             {:r rr :style {:fill color}}
                             {:r rr})]
        ;; a merge-file edit or removal waiting on its card: a dashed halo,
@@ -2996,7 +3015,6 @@
           ;; it has to explain itself in a sentence
           (cond
             (:ontology-graph? kg) [:<> [:h2.empty-t (t :ui/empty-onto-title)] [:p (t :ui/empty-onto-text)]]
-            (profile/learning? (fold/profile kg)) [:<> [:h2.empty-t (t :ui/empty-title)] [:p (t :ui/empty-map-text)]]
             :else [:<> [:h2.empty-t (t :ui/empty-graph-title)] [:p (t :ui/empty-graph-text)]])
           [:div.btnrow
            [:button.primary {:on-click #(reset! show-new-concept true)}
@@ -3076,8 +3094,7 @@
                    tree (when shown (or (:tree h) (when-let [par (or (:parent h) (when-not (:kind h) {}))] (set (map (fn [[k v]] #{k v}) par)))))]
                (for [e edges]
                  ^{:key (str e)} [edge-line e (or (and lit (not (and (lit (:from e)) (lit (:to e)))))
-                                                  (and tree (not (tree #{(:from e) (:to e)}))))
-                                  (not (profile/learning? (fold/profile kg)))]))
+                                                  (and tree (not (tree #{(:from e) (:to e)}))))]))
              ;; a proposed link, dashed like a ghost topic (a merge file's or the chat's)
              (for [[k p] (:proposals kg) :when (= :edge (:of p))]
                ^{:key (str k)} [edge-line (assoc p :ghost? true) false])
@@ -3091,10 +3108,10 @@
                  [:text.node-label.sel-label {:x (:x p) :y (+ (:y p) dy) :data-dy dy :pointer-events "none"
                                               :ref (el-ref edge-els :sel-label [sel sel "sel"])}
                   (get-in kg [:concepts sel :title])])))
-             ;; outside learning the relations ARE the content: name them on the map —
+             ;; the relations ARE the content: name them on the map —
              ;; the top layer, each where it covers no node or title (`place-edge-labels`;
              ;; Denis 2026-12-04: under the nodes «publishes to» read «ishes to»)
-             (when-not (profile/learning? (fold/profile kg))
+             (do
                (let [sel (focus-root) eo @edge-open
                      labelled (mapv (fn [e] [e (edge-label kg (:type e))]) edges)
                      spots (place-edge-labels kg node-ids labelled hm sel)
@@ -3130,19 +3147,17 @@
 (defn- focus! [el] (when el (.focus el)))
 
 (defn- node-type-select
-  "A custom ontology names its node types: the author picks one (the
-   learning profile has one type and no select). Nothing is picked for her
+  "The model names its node types: the author picks one. Nothing is picked for her
    (novice walk 2026-12-05: on a phone her service silently became the first
    type, a queue): «Choose a type…» until she does; `need` — she pressed Add
    without one."
   [kind need]
   (let [p (store/profile)]
-    (when-not (profile/learning? p)
-      [:select.node-type {:value (if @kind (name @kind) "") :class (when @need "need") :aria-label (t :ui/type-word)
-                          :on-change #(do (reset! need false) (reset! kind (keyword (.. % -target -value))))}
-       (when-not @kind [:option {:value "" :disabled true} (t :ui/pick-type)])
-       (for [nt (profile/node-types p)]
-         ^{:key (:id nt)} [:option {:value (name (:id nt))} (:label nt)])])))
+    [:select.node-type {:value (if @kind (name @kind) "") :class (when @need "need") :aria-label (t :ui/type-word)
+                        :on-change #(do (reset! need false) (reset! kind (keyword (.. % -target -value))))}
+     (when-not @kind [:option {:value "" :disabled true} (t :ui/pick-type)])
+     (for [nt (profile/node-types p)]
+       ^{:key (:id nt)} [:option {:value (name (:id nt))} (:label nt)])]))
 
 ;; the type last added in each graph, on this device — the add dialog starts on it
 (def ^:private last-type-key "loretile-last-type")
@@ -3153,13 +3168,12 @@
   (store/write! last-type-key (js/JSON.stringify (clj->js @last-types))))
 
 (defn- default-kind
-  "The kind a new node starts with: none in learning (the Data Model's
-   optional tag); an ontology graph's one kind (a type); in a data graph the
-   type last added there, if the ontology still has it — else none, to be chosen."
+  "The kind a new node starts with: an ontology graph's one kind (a type);
+   in a data graph the type last added there, if the model still has it —
+   else none, to be chosen."
   []
   (let [p (store/profile)]
-    (cond (profile/learning? p) nil
-          (:ontology-graph? (store/kg)) (:id (first (profile/node-types p)))
+    (cond (:ontology-graph? (store/kg)) (:id (first (profile/node-types p)))
           :else (let [k (get @last-types @store/current)]
                   (some #(when (= k (name (:id %))) (:id %)) (profile/node-types p))))))
 
@@ -3182,10 +3196,10 @@
 
 (defn- node-words
   "The add dialog speaks the graph's language: a type in an ontology graph,
-   a node in a graph on a custom ontology, a topic in learning."
+   a topic where the graph has a course or questions, else a node."
   [kg]
   (cond (:ontology-graph? kg) {:heading :ui/new-type-heading :name :ui/type-name-placeholder :def :ui/type-def-placeholder :button :ui/type-word}
-        (profile/learning? (fold/profile kg)) {:heading :ui/new-topic-heading :name :ui/topic-name-placeholder :def :ui/definition-placeholder :button :ui/topic}
+        (= :learning (fold/graph-kind kg)) {:heading :ui/new-topic-heading :name :ui/topic-name-placeholder :def :ui/definition-placeholder :button :ui/topic}
         :else {:heading :ui/new-node-heading :name :ui/node-name-placeholder :def :ui/node-def-placeholder :button :ui/node-word}))
 
 (defn- focus-field!
@@ -3206,13 +3220,15 @@
    popup, which opens on success. Values are kept by field name across a type
    switch and through a refusal."
   []
+  ;; a graph never written, on no model, is written now: on the Learning model
+  (sync/start-unwritten! @store/current)
   (let [title (r/atom "") definition (r/atom "") kind (r/atom (default-kind)) need (r/atom false)
         vals (r/atom {}) whys (r/atom {}) tried (r/atom nil)
         ;; read from the atoms at the moment asked — a click comes right after the
         ;; blur that put its field's value, before any re-render
         now (fn []
               (let [kg (store/kg) p (store/profile) k @kind
-                    typed? (not (or (profile/learning? p) (:ontology-graph? kg)))
+                    typed? (not (:ontology-graph? kg))
                     dp (fold/defined kg)
                     req (when (and typed? k (typing/checked? dp k))
                           (filterv :required (:fields (typing/describe dp k))))
@@ -3318,18 +3334,13 @@
        [:textarea {:default-value (:definition @d) :placeholder (t (:def (node-words (store/kg))))
                    :on-change #(swap! d assoc :definition (.. % -target -value))}]
        (let [p (store/profile)]
-         (if (profile/learning? p)
-           [:select {:value (name (or (:kind @d) :definition))
-                     :on-change #(swap! d assoc :kind (keyword (.. % -target -value)))}
-            (for [k [:fact :definition :procedure :principle :judgment]]
-              ^{:key k} [:option {:value (name k)} (i18n/enum-label "ckind" k)])]
-           [:select.node-type {:value (name (or (:kind @d) (:id (first (profile/node-types p)))))
-                               :on-change #(swap! d assoc :kind (keyword (.. % -target -value)))}
-            (for [nt (profile/node-types p)]
-              ^{:key (:id nt)} [:option {:value (name (:id nt))} (:label nt)])]))
+         [:select.node-type {:value (name (or (:kind @d) (:id (first (profile/node-types p)))))
+                             :on-change #(swap! d assoc :kind (keyword (.. % -target -value)))}
+          (for [nt (profile/node-types p)]
+            ^{:key (:id nt)} [:option {:value (name (:id nt))} (:label nt)])])
        ;; the compliance payoff: a change of MEANING flags the topic for
        ;; review downstream; a typo does not — a course's notion, absent elsewhere
-       (when (profile/learnable? (store/profile))
+       (when (let [kg (store/kg)] (or (fold/material? kg (:id c)) (fold/coursed? kg)))
          [:label.check [:input {:type "checkbox" :checked @material
                                 :on-change #(reset! material (.. % -target -checked))}]
           " " (t :ui/material-change)])
@@ -3486,20 +3497,9 @@
             (when-not @open
               (conj (vec body) [edit-btn open]))))))
 
-(defn edge-labels
-  ;; a fn, not a def: a def froze the labels in the load-time locale, and
-  ;; switching the language left the chooser half-translated
-  []
-  {:requires (t :ui/edge-requires)
-   :generalizes (t :ui/edge-generalizes)
-   :is-confused-with (t :ui/edge-confused)
-   :part-of (t :ui/edge-part-of)
-   :see-also (t :ui/edge-see-also)})
-
 (defn edge-label
-  "A relation's label in the UI: the dictionary for the learning profile,
-   the profile's own words for a custom ontology; `inverse?` = read from
-   the receiving end."
+  "A relation's label in the UI: the model's own words; `inverse?` = read
+   from the receiving end."
   ([kg type] (edge-label kg type false))
   ([kg type inverse?]
    (let [p (fold/profile kg)]
@@ -3509,21 +3509,20 @@
        ;; the two that build a model's shared fields: words, never their ids
        (= :implements type) (t (if inverse? :ui/edge-implemented-by :ui/edge-implements))
        (= :extends type) (t (if inverse? :ui/edge-extended-by :ui/edge-extends))
-       (profile/learning? p) (if (and inverse? (= :requires type)) (t :ui/edge-unlocks) (i18n/enum-label "ename" type))
        :else (profile/label p type inverse?)))))
 
 (defn- offered-relations
-  "What the chooser lists for from → to: the learning five, or the custom
-   relations whose node types fit these two endpoints."
+  "What the chooser lists for from → to: the relations whose node types fit
+   these two endpoints, the ordering one first."
   [kg from to]
-  (let [p (fold/profile kg)]
-    (if (profile/learning? p)
-      [:requires :generalizes :is-confused-with :part-of :see-also]
-      (let [kind-of #(get-in kg [:concepts % :kind])]
-        (for [r (profile/relations p)
-              :when (and (not= :grounded-in (:id r))
-                         (profile/fits? p (:id r) (kind-of from) (kind-of to)))]
-          (:id r))))))
+  (let [p (fold/profile kg)
+        ord (profile/ordering-relation p)
+        kind-of #(get-in kg [:concepts % :kind])]
+    (sort-by #(if (= ord %) 0 1)
+             (for [r (profile/relations p)
+                   :when (and (not= :grounded-in (:id r))
+                              (profile/fits? p (:id r) (kind-of from) (kind-of to)))]
+               (:id r)))))
 
 (defn- new-relation-row
   "In an ontology graph: draw type A → type B and name a new relation; its
@@ -3573,7 +3572,7 @@
           [:button.edge-btn
            {:on-click (fn [_]
                         (link-written! #(store/append! (ops/accept-edge {:from from :to to :type edge-t :provenance :authored}))))}
-           (if (profile/learning? (fold/profile kg)) ((edge-labels) edge-t) (edge-label kg edge-t))])
+           (edge-label kg edge-t)])
         [:button {:on-click #(reset! link-draft nil)} (t :ui/cancel)]]])))
 
 (defn- parse-tags [s]
@@ -4053,8 +4052,8 @@
 (defn- node-props
   "A node's properties in the popup: its own properties first (a typed
    node's form), then how it is drawn — colour and icon, overriding its
-   graph's and ontology's (in an ontology graph the type's defaults, plus
-   «learnable») — folded under «look». Every edit is one `node-set` op."
+   graph's and ontology's (in an ontology graph the type's defaults) —
+   folded under «look». Every edit is one `node-set` op."
   [kg c]
   (let [id (:id c)
         ;; edits of these fields that found no connection: their values shown, marked «not saved»
@@ -4113,15 +4112,10 @@
                                            :ops [[:node-set id {:properties (cond-> {"fields" (rm (get ps "fields"))}
                                                                               (and type? (= [(get ps "identity")] path)) (assoc "identity" nil))}]]})])}]])])))
      ;; how it is drawn — colour and icon over its graph's and ontology's (in an
-     ;; ontology graph the type's defaults, and «learnable») — after what it says
+     ;; ontology graph the type's defaults) — after what it says
      [:details.node-look {:open (look-open?) :on-toggle #(look-open! (.. % -target -open))}
       [:summary (t :ui/node-look)]
-      [style-controls (node-style kg c) (select-keys c [:color :icon]) put!]
-      (when (:ontology-graph? kg)
-        [:label.check.learnable-flag
-         [:input.prop-learnable {:type "checkbox" :checked (true? (:learnable? c))
-                                 :on-change #(put! {:learnable? (when (.. % -target -checked) true)})}]
-         " " (t :ui/learnable)])]]))
+      [style-controls (node-style kg c) (select-keys c [:color :icon]) put!]]]))
 
 ;; the edge whose properties are open in its source node's popup: [from type to]
 (defonce edge-open (r/atom nil))
@@ -4176,12 +4170,11 @@
    one group a fold (open by default up to 5 links), each target a chip that
    opens its popup, with its ☰ (the edge's own properties) and its guarded ×.
    `only` (a relation id) limits it to one relation (an ontology graph's
-   relation row). Learning reads back only `requires` (what a topic unlocks)."
+   relation row)."
   [kg id & [only]]
-  (let [p (fold/profile kg)
-        es (remove #(= :grounded-in (:type %)) (fold/edges-at kg id))
+  (let [es (remove #(= :grounded-in (:type %)) (fold/edges-at kg id))
         outs (filter #(= id (:from %)) es)
-        ins (filter #(and (= id (:to %)) (if (profile/learning? p) (= :requires (:type %)) true)) es)
+        ins (filter #(= id (:to %)) es)
         groups (for [[dir xs] [[:out outs] [:in ins]]
                      [rel g] (sort-by (comp str key) (group-by :type xs))
                      :when (or (nil? only) (= only rel))]
@@ -4272,16 +4265,20 @@
         [:div.panel [:p (i18n/tk (fold/graph-kind kg) :ui/topic-not-found)] [:a {:href "#/"} (t :ui/back-to-map)]])
       (let [status (fold/concept-status kg id)
             p (fold/profile kg)
-            learnable? (profile/learnable? p)]
+            data? (not (:ontology-graph? kg))
+            objs (fold/concept-objects kg id)
+            items (fold/concept-items kg id)
+            ;; a node taught: it has material or questions, or the graph has a course
+            taught? (and data? (or (seq objs) (seq items) (fold/coursed? kg)))]
         [:div.panel
          [:div.panel-head
           [win-title win-size (:title c)]
-          ;; a custom ontology names the node's type where learning shows status
-          (cond
-            (:ontology-graph? kg) [:span.badge.node-type-badge (t :ui/ontology-type)]
-            (not (profile/learning? p)) [:span.badge.node-type-badge (profile/kind-label p (:kind c))])
-          ;; a status means something in learning only; elsewhere «accepted» is every node
-          (when (or (profile/learning? p) (#{:stale :deprecated} status))
+          ;; the node's type
+          (if (:ontology-graph? kg)
+            [:span.badge.node-type-badge (t :ui/ontology-type)]
+            [:span.badge.node-type-badge (profile/kind-label p (:kind c))])
+          ;; a status means something on a taught node only; elsewhere «accepted» is every node
+          (when (or taught? (#{:stale :deprecated} status))
             [:span.badge {:class (status-class status)}
              (t ({:minimum-viable :ui/status-ready :accepted :ui/status-accepted
                   :stale :ui/status-stale :deprecated :ui/status-deprecated :draft :ui/status-draft} status))])
@@ -4317,13 +4314,12 @@
          (when-let [[f ty to] @edge-open]
            (when-let [e (first (filter #(= [f ty to] [(:from %) (:type %) (:to %)]) (:edges kg)))]
              (when (#{f to} id) ^{:key (str "ep" f ty to)} [edge-props-panel kg e])))
-         ;; learning material where there is something to learn: never on a type
-         ;; of an ontology graph, nor on a node of a non-learnable ontology — unless
-         ;; it already has some (absence, never a hidden object)
-         (when (and (not (:ontology-graph? kg)) (or learnable? (seq (fold/concept-objects kg id))))
+         ;; material on any node of a data graph — never on a type of an ontology
+         ;; graph: its section when it has some, «add» always (absence, never disabled)
+         (when data?
           [:<>
-         [:h3 [icons/icon :notes] (t :ui/lo-heading {"{n}" (count (fold/concept-objects kg id))})]
-         (for [o (fold/concept-objects kg id)]
+         (when (seq objs) [:h3 [icons/icon :notes] (t :ui/lo-heading {"{n}" (count objs)})])
+         (for [o objs]
            ^{:key (:id o)}
            [:div.lo
             [editable object-edit-form o
@@ -4352,12 +4348,12 @@
               (for [sid (distinct srcs)]
                 ^{:key sid} [:a.chip {:href (src-href sid (:anchor (get-in kg [:concepts id])))}
                              (get-in kg [:sources sid :title] sid)])]))
-         ;; questions and the bench exist for LEARNABLE nodes only — a
-         ;; business graph has nothing to examine (wiki/Profiles.md)
-         (when learnable?
+         ;; questions on any node of a data graph: the section when it has some,
+         ;; «add» always; the bench where the node is taught
+         (when data?
            [:<>
-            [:h3 [icons/icon :question] (t :ui/questions-heading {"{n}" (count (fold/concept-items kg id))})]
-            (for [i (fold/concept-items kg id)]
+            (when (seq items) [:h3 [icons/icon :question] (t :ui/questions-heading {"{n}" (count items)})])
+            (for [i items]
               ^{:key (:id i)}
               [:div.item
                [editable item-edit-form i
@@ -4365,10 +4361,10 @@
                 [:p (or (get-in i [:spec :stem]) (get-in i [:spec :text]))]]
                [rm-btn (:id i) (ops/item-status (:id i) :retired)]])
             ^{:key (str "item-" id)} [add-item-form kg id]
-            ^{:key (str "bench-" id)} [draft-exercises-row kg id]])
+            (when taught? ^{:key (str "bench-" id)} [draft-exercises-row kg id])])
          ^{:key (str "expert-" id)} [expert-questions kg id]
          ;; split and deprecate are the learning events (wiki/Data-Model.md)
-         (when learnable? ^{:key (str "actions-" id)} [topic-actions kg c])]))))
+         (when taught? ^{:key (str "actions-" id)} [topic-actions kg c])]))))
 
 ;; --- source viewer: the stored extraction, page-marked, plus who cites it ----
 
@@ -4441,10 +4437,48 @@
   [:span.badge {:class (cond ready? "tile-ready" stale? "tile-stale" :else "tile-empty")}
    (cond ready? (t :ui/ready) stale? (t :ui/status-stale) :else (t :ui/not-ready))])
 
+(defn- order-choices
+  "The relations a course may order by or read its parts from: the model's
+   directed ones (a symmetric relation has no before and after)."
+  [kg]
+  (for [r (profile/relations (fold/profile kg)) :when (and (not= :grounded-in (:id r)) (not (:symmetric? r)))] r))
+
+(defn- course-relations
+  "A course's «Порядок» and «Части»: its order relation (`order`, a name or
+   \"none\") and the one its parts are read from (`part`, a name or \"\")."
+  [kg order part]
+  (let [rels (order-choices kg)
+        opt (fn [r] ^{:key (:id r)} [:option {:value (name (:id r))} (:label r)])]
+    [:div.row.course-relations
+     [:label.pair [:span.muted (t :ui/course-order-label)]
+      [:select.course-order {:value @order :on-change #(reset! order (.. % -target -value))}
+       (map opt rels)
+       [:option {:value "none"} (t :ui/course-order-none)]]]
+     [:label.pair [:span.muted (t :ui/course-parts-label)]
+      [:select.course-part {:value @part :on-change #(reset! part (.. % -target -value))}
+       [:option {:value ""} (t :ui/course-parts-none)]
+       (map opt rels)]]]))
+
+(defn- with-relations
+  "Course `c` with the order and parts chosen (`order-value`, `part-value`)."
+  [c order-value part-value]
+  (cond-> (assoc c :order (keyword order-value))
+    (seq part-value) (assoc :part (keyword part-value))
+    (empty? part-value) (dissoc :part)))
+
+(defn- order-gone-note
+  "Said when the relation the course ordered by has left the model."
+  [kg course]
+  (when-let [rel (fold/course-order-gone kg course)]
+    [:p.course-order-gone (t :ui/course-order-gone {"{rel}" (name rel)})]))
+
 (defn new-course-form [kg]
   ;; the course's language defaults to the graph's: a course deals only items
   ;; in its own language, so "ru" on an English graph dealt nothing
   (let [title (r/atom "") threshold (r/atom 80) locale (r/atom (store/locale-for-new))
+        ;; the model's ordering relation preselected; none in the model: «без порядка»
+        order (r/atom (or (some-> (profile/ordering-relation (fold/profile kg)) name) "none"))
+        part (r/atom "")
         picked chat/course-draft]                   ; concept-id -> level, shared with the intake
     (fn [kg]
       (let [concepts (sort-by (comp :title val) (:concepts kg))]
@@ -4466,6 +4500,7 @@
            (for [l (distinct (concat (sort (distinct (keep :locale (concat (vals (:items kg)) (vals (:objects kg)) (vals (:courses kg))))))
                                      (map name i18n/locales)))]
              ^{:key l} [:option {:value l} (i18n/lang-name l)])]]]
+         [course-relations kg order part]
          ;; the assistant door: describe the course, accept target cards
          [chat/course-composer kg]
          [:h3 [icons/icon :notes] (t :ui/course-goals-heading)]
@@ -4487,7 +4522,7 @@
          ;; outlives a graph switch or a removed topic, and an invisible pick
          ;; (no row to untick) blocked publishing (review 2026-10-16)
          (let [targets (vec (for [[id lvl] @picked :when (contains? (:concepts kg) id)] [id lvl]))
-               plan (fold/plan-readiness kg {:targets targets :locale @locale})
+               plan (fold/plan-readiness kg (with-relations {:targets targets :locale @locale} @order @part))
                ready (count (filter :ready? (filter :target? plan)))
                prereqs (remove :target? plan)]
            [:div.course-summary
@@ -4521,8 +4556,9 @@
                            ;; with everyone's runs and progress (review 2026-10-16 A6)
                            (let [id (fresh-id @title "c" (set (keys (:courses kg)))) tt @title]
                              (store/after! (store/append!
-                                            (ops/publish-course {:id id :title tt :targets targets
-                                                                 :locale @locale :pass-threshold @threshold}))
+                                            (ops/publish-course (with-relations {:id id :title tt :targets targets
+                                                                                 :locale @locale :pass-threshold @threshold}
+                                                                                @order @part)))
                                            #(when-not %
                                               (snack! (t :ui/course-published {"{title}" tt}))
                                               (reset! picked {})
@@ -4531,11 +4567,17 @@
               (t :ui/publish-course)]
              [:a.btn {:href "#/"} (t :ui/cancel)]]])]))))
 
-(defn course-panel [kg id]
-  (if (nil? id)
-    [new-course-form kg]
-    (if-let [course (get-in kg [:courses id])]
-      (let [plan (fold/plan-readiness kg course)
+(defn- course-view
+  "A published course: its order and parts (changed, they go out with a
+   republish), its targets and the prerequisites they pull in."
+  [kg course]
+  (let [order (r/atom (if-let [o (:order course)] (name o) (or (some-> (fold/course-order kg course) name) "none")))
+        part (r/atom (or (some-> (:part course) name) ""))]
+    (fn [kg course]
+      (let [id (:id course)
+            chosen (with-relations course @order @part)
+            moved? (or (not= (fold/course-order kg chosen) (fold/course-order kg course)) (not= (:part chosen) (:part course)))
+            plan (fold/plan-readiness kg chosen)
             targets (filter :target? plan)
             prereqs (remove :target? plan)
             ready (count (filter :ready? targets))
@@ -4552,6 +4594,7 @@
           [:span.badge {:class (if (= ready (count targets)) "tile-ready" "tile-empty")}
            (t :ui/course-ready-count {"{n}" ready "{m}" (count targets)})]
           [win-tools win-size]]
+         (order-gone-note kg course)
          ;; the learner's door — the course is only real once someone can take it
          [:div.row
           [:a.btn.primary.take-course {:href (str "#/learn/" id)} [icons/icon :graph] (t :ui/take-course)]
@@ -4560,27 +4603,34 @@
           ;; the server counts them (no log here); 0 while it answers
           (let [changed (or (:changes (sync/view @store/current {:course id})) 0)]
             [:button.btn.republish
-             {:disabled (or (zero? changed) (not (every? :ready? targets)) (some :deprecated? prereqs))
+             {:disabled (or (and (zero? changed) (not moved?)) (not (every? :ready? targets)) (some :deprecated? prereqs))
               :title (if (and (every? :ready? targets) (not-any? :deprecated? prereqs))
                        (t :ui/republish-hint {"{n}" changed})
                        (t :ui/republish-blocked))
               :on-click (fn [_]
                           (store/after! (store/append!
-                                         (ops/publish-course (select-keys course [:id :title :targets :locale
+                                         (ops/publish-course (select-keys chosen [:id :title :targets :locale
                                                                                   :pass-threshold :diagnostic-items
-                                                                                  :final-items :series])))
+                                                                                  :final-items :series :order :part])))
                                         #(when (nil? %) (snack! (t :ui/republished {"{n}" changed})))))}
              [icons/icon :open-ext]
-             (if (zero? changed) (t :ui/republish-none) (t :ui/republish {"{n}" changed}))])]
+             (if (and (zero? changed) (not moved?)) (t :ui/republish-none) (t :ui/republish {"{n}" changed}))])]
          [:p.muted (t :ui/course-meta {"{n}" (or (:pass-threshold course) "—")
                                         "{lang}" (if (:locale course) (i18n/lang-name (:locale course)) (t :ui/any))})]
+         [course-relations kg order part]
          [:h3 [icons/icon :notes] (t :ui/goals-heading)]
          (map row targets)
          (when (seq prereqs)
            [:<>
             [:h3 [icons/icon :link] (t :ui/prereqs-heading {"{n}" (count prereqs)})]
             [:p.muted (t :ui/prereqs-note)]
-            (map row prereqs)])])
+            (map row prereqs)])]))))
+
+(defn course-panel [kg id]
+  (if (nil? id)
+    [new-course-form kg]
+    (if-let [course (get-in kg [:courses id])]
+      ^{:key id} [course-view kg course]
       [:div.panel [:p (t :ui/course-not-found)] [:a {:href "#/"} (t :ui/back-to-map)]])))
 
 ;; --- command palette (kintale cmd-*) -----------------------------------------
@@ -4619,10 +4669,10 @@
 
 (defn- kind-tag
   "What kind of graph a graph on `ontology` is: an ontology (it describes
-   types), data on <its ontology>, or learning."
+   types), or data on <its model>."
   [ontology]
   (cond (= fold/types-ontology ontology) (t :ui/kind-ontology)
-        (or (nil? ontology) (= "learning" ontology)) (t :ui/kind-learning)
+        (nil? ontology) (t :ui/kind-data {"{o}" "—"})
         :else (t :ui/kind-data {"{o}" (graph-name ontology)})))
 
 (defn- graph-kind
@@ -4673,10 +4723,11 @@
   "The «new graph» form (novice walk 2026-12-05): a title, then WHAT the
    graph describes — your own model (TWO graphs: the model, an ontology
    graph, and the data graph bound to it; the model opens), a ready model
-   (any whole ontology graph here or on the server: a data graph on it), or
-   a course (learning). The URN waits under «Дополнительно», offered from
-   the title and checked as it is typed. `form` holds {:ontology} — \"model\",
-   \"learning\" or an ontology graph's id; `close!` (the modal) adds Cancel."
+   (any whole ontology graph here or on the server: a data graph on it —
+   «Обучение», the Learning model, is one). The URN waits under
+   «Дополнительно», offered from the title and checked as it is typed. `form`
+   holds {:ontology} — \"model\" or an ontology graph's id; `close!` (the
+   modal) adds Cancel."
   [form close!]
   (let [title (r/atom "")
         urn (r/atom "")
@@ -4707,8 +4758,7 @@
          [:fieldset.kind-choices
           [:legend (t :ui/new-graph-what)]
           (choice "model" (t :ui/new-graph-model) (t :ui/new-graph-model-hint))
-          (for [o models] (choice o (t :ui/new-graph-on-model {"{title}" (graph-name o)}) (t :ui/new-graph-on-model-hint)))
-          (choice "learning" (t :ui/new-graph-learning) (t :ui/new-graph-learning-hint))]
+          (for [o models] (choice o (t :ui/new-graph-on-model {"{title}" (graph-name o)}) (t :ui/new-graph-on-model-hint)))]
          ;; graph ids are URNs, named by whoever makes the graph (Denis 2026-11-30) —
          ;; offered, so a novice never has to read one
          [:details.new-graph-more
@@ -4772,16 +4822,16 @@
 
 (defn- author-palette [kg]
   (concat
-   ;; courses only where there is something to learn (wiki/Profiles.md); the
-   ;; new node is named as the add dialog names it (`node-words`)
-   (let [learnable? (profile/learnable? (fold/profile kg))]
+   ;; «Курсы» where a course is, «Новый курс» where one can be made; the new
+   ;; node is named as the add dialog names it (`node-words`)
+   (let [coursed? (fold/coursed? kg) courseable? (fold/courseable? kg)]
      (keep #(some-> % (assoc :cmd true))
              [{:label (t :ui/map) :icon :graph :run #(goto! "#/")}
-              (when learnable? {:label (t :ui/courses) :icon :notes :run #(goto! "#/courses")})
+              (when coursed? {:label (t :ui/courses) :icon :notes :run #(goto! "#/courses")})
               {:label (t :ui/assistant-intake) :icon :chat :run #(goto! "#/chat")}
               {:label (str/trim (t (:heading (node-words kg)))) :icon :plus :run #(reset! show-new-concept true)}
               {:label (t :ui/new-link) :icon :link :run #(reset! link-mode {:from nil})}
-              (when learnable? {:label (t :ui/new-course) :icon :plus :run #(goto! "#/course/new")})]))
+              (when courseable? {:label (t :ui/new-course) :icon :plus :run #(goto! "#/course/new")})]))
    (map #(assoc % :cmd true)
         (remove nil?
                 [{:label (t :ui/graphs) :icon :graphs :run #(goto! "#/graphs")}
@@ -4835,7 +4885,6 @@
       (let [p (fold/profile kg)
             ;; a row says what the node is: a topic, a type, or its type's name
             hint (cond (:ontology-graph? kg) (constantly (t :ui/type-lower))
-                       (profile/learning? p) (constantly (t :ui/topic-lower))
                        :else #(or (some->> (:kind %) (profile/kind-label p)) (t :ui/node-lower)))
             v (vec (for [[id c] (:concepts kg)
                          :let [props (vec (for [[pk pv] (fold/node-props c)] (str (name pk) ": " pv)))]]
@@ -5292,8 +5341,6 @@
        (let [p (store/profile) kg (store/kg)]
          [:div.legend-card {:on-click #(reset! open false)}
           (cond
-            (profile/learning? p)
-            [:<> [:b (t :tour/legend-t)] [:p (t :tour/legend)]]
             ;; an ontology graph: its nodes are types (each coloured as the map does),
             ;; interfaces and value types — told by the marks the map draws
             (:ontology-graph? kg)
@@ -5312,7 +5359,10 @@
                    ^{:key (:id nt)}
                    [:span.legend-type [:i.swatch {:style {:background (or (:color (graph-type-style kg (:id nt))) "var(--muted)")}}] (:label nt) " "])]
              [:p (str/join " · " (for [r (profile/relations p) :when (not= :grounded-in (:id r))]
-                                   (str (:label r) (when (:ordering? r) " →"))))]])]))]))
+                                   (str (:label r) (when (:ordering? r) " →"))))]
+             ;; where the graph teaches, the readiness colours and glyphs too
+             (when (= :learning (fold/graph-kind kg))
+               [:<> [:b (t :tour/legend-t)] [:p (t :tour/legend)]])])]))]))
 
 (defn- fullscreen-btn []
   ;; the DOCUMENT, not .map-wrap: fullscreening a container hides every
@@ -5345,6 +5395,8 @@
    ;; an ontology and a data graph on it, not learning (kg/demo/build_platform.py)
    [:platform :ui/demo-platform-t :ui/demo-platform]
    [:platform-model :ui/demo-platform-model-t :ui/demo-platform-model]
+   ;; «Обучение», the starter model every course demo is on (kg/demo/build_learning_model.py)
+   [:learning-model :ui/demo-learning-model-t :ui/demo-learning-model]
    [:guide :ui/demo-guide-t :ui/demo-guide]])
 
 (defn- demo-title
@@ -5587,7 +5639,7 @@
                (let [m (into {} (remove (comp nil? val)) (merge (get styles kind) props))]
                  (store/append! {:ev/type :change
                                  :ops [[:graph-set {:type-style (if (seq m) (assoc styles kind m) (dissoc styles kind))}]]})))]
-    (when (and (not (:ontology-graph? kg)) (not (profile/learning? p)))
+    (when-not (:ontology-graph? kg)
       [:div.type-styles
        [:h4 (t :ui/type-styles)]
        (for [nt (profile/node-types p)]
@@ -5797,18 +5849,14 @@
 (defn ontology-page
   "The graph's vocabulary, read like Settings (sections, no modals): node
    types and relations with their inverse, endpoints, and how many nodes
-   and edges use each; the competency questions it must answer, checked.
-   A custom ontology grows here (additively); learning's reserved
-   vocabulary shows the same way, read-only."
+   and edges use each; the competency questions it must answer, checked."
   [kg]
   (let [p (fold/defined kg)
-        learning? (profile/learning? p)
         onto? (:ontology-graph? kg)
         bound (get-in kg [:ontology :graph])
         ;; a bound graph's vocabulary is edited in its ontology graph
-        ;; (wiki/Ontology-Graph.md); learning's is built in
-        ;; an ontology graph is edited on its map (wiki/Property-Graph.md)
-        fixed? (or learning? bound onto?)
+        ;; (wiki/Ontology-Graph.md); an ontology graph on its map (wiki/Property-Graph.md)
+        fixed? (or bound onto?)
         loose (set (fold/unjustified-relations kg))
         n-kind (frequencies (map :kind (vals (:concepts kg))))
         n-rel (frequencies (map :type (:edges kg)))]
@@ -5823,9 +5871,7 @@
         [:p.muted (t :ui/bound-lead)]
         (when-let [{:keys [error detail]} (get @store/sync-refused @store/current)]
           [:p.sync-refused (t :ui/sync-refused {"{detail}" (if (= :ontology-breaks-data error) (pr-str detail) (name error))})])]
-       [:p.muted (cond learning? (t :ui/ontology-learning-hint)
-                       onto? (t :ui/ontology-graph-hint)
-                       :else (t :ui/ontology-hint))])
+       [:p.muted (if onto? (t :ui/ontology-graph-hint) (t :ui/ontology-hint))])
      (when bound [migration-section])
      (when onto? [:p.edit-on-map (t :ui/ontology-edit-on-map)])
      (when onto? [ontology-users-section])
@@ -5841,15 +5887,14 @@
         (for [nt (profile/node-types p)]
           ^{:key (:id nt)}
           [:<>
-           [:tr {:class (when-not learning? "has-desc")}
+           [:tr.has-desc
             [:td [:i.swatch {:style {:background (or (:color (graph-type-style kg (:id nt))) "var(--muted)")}}]]
-            [:td.onto-name (if learning? (t :ui/topic) (:label nt)) (onto-id (:id nt) (if learning? (t :ui/topic) (:label nt)))]
-            [:td.muted (when (:learnable? nt) (t :ui/learnable))]
-            [:td.muted.n (cond learning? (count (:concepts kg)) onto? "" :else (get n-kind (:id nt) 0))]]
+            [:td.onto-name (:label nt) (onto-id (:id nt) (:label nt))]
+            [:td.muted.n (if onto? "" (get n-kind (:id nt) 0))]]
            ;; what it means, on its own full-width line (a column was cut off) —
            ;; read-only: words are edited in the ontology graph
-           (when (and (not learning?) (seq (:description nt)))
-             [:tr.desc-row [:td] [:td.desc-cell {:col-span 3} [:span.describe [:span.desc (:description nt)]]]])])]]]
+           (when (seq (:description nt))
+             [:tr.desc-row [:td] [:td.desc-cell {:col-span 2} [:span.describe [:span.desc (:description nt)]]]])])]]]
      [:section
       [:h3 (t :ui/relations)]
       [:table.onto
@@ -5857,13 +5902,13 @@
        [:tbody
         ;; «based on the document» is every graph's own link, never the model's
         (for [r (profile/relations p) :when (not= :grounded-in (:id r))
-              :let [label (if (or learning? (:reserved? r)) (edge-label kg (:id r)) (:label r))
+              :let [label (if (:reserved? r) (edge-label kg (:id r)) (:label r))
                     kinds #(str/join " | " (for [k %] (or (:label (profile/node-type-of p k)) (some (fn [i] (when (= k (:id i)) (:label i))) (:interfaces p)) (name k))))]]
           ^{:key (:id r)}
           [:<>
-          [:tr {:class (when (and (not learning?) (not (:reserved? r))) "has-desc")}
+          [:tr {:class (when-not (:reserved? r) "has-desc")}
            [:td.onto-name label (onto-id (:id r) label)]
-           [:td (if (or learning? (:reserved? r)) (edge-label kg (:id r) true) (or (:inverse r) "—"))]
+           [:td (if (:reserved? r) (edge-label kg (:id r) true) (or (:inverse r) "—"))]
            [:td.muted (if (and (seq (:from r)) (seq (:to r)))
                         (str (kinds (:from r)) " → " (kinds (:to r)))
                         "—")]
@@ -5873,14 +5918,14 @@
                                                     ;; the «no relation without a reader» rule, mechanical
                                                     (when (and (loose (:id r)) (seq (:cqs kg))) (t :ui/rel-unjustified))]))]
            [:td.muted.n (if onto? "" (get n-rel (:id r) 0))]]
-          (when (and (not learning?) (seq (:description r)) (not (:reserved? r)))
+          (when (and (seq (:description r)) (not (:reserved? r)))
             [:tr.desc-row [:td.desc-cell {:col-span 5} [:span.describe [:span.desc (:description r)]]]])])]]
       ]
      [interfaces-section kg p]
      [value-types-section kg p]
      ;; questions and pitfalls are checked over DATA — in the graphs that use it
-     (when-not learning? [cq-section kg])
-     (when-not (or learning? onto?) [pitfalls-section kg])]))
+     [cq-section kg]
+     (when-not onto? [pitfalls-section kg])]))
 
 ;; --- graphs and ontologies, managed (Denis 2026-11-19) -------------------------
 ;; The drawer only navigates; the Graphs view is where a graph is opened,
@@ -5911,9 +5956,10 @@
              (concat here (remove (comp mine :id) (vals srv))))))
 
 (defn- demo-slug
-  "The demo graph `id` is, as its slug (:sql …), or nil."
+  "The demo graph `id` is, as its slug (:sql …), or nil — none on a server
+   without demos (the Learning model it holds anyway is a plain model there)."
   [id]
-  (some (fn [[slug]] (when (= id (schema/demo-id (name slug))) slug)) demos))
+  (when demos-on? (some (fn [[slug]] (when (= id (schema/demo-id (name slug))) slug)) demos)))
 
 (defn- graph-row
   "One graph: title, kind (a demo tagged «example», with its line), size,
@@ -6086,7 +6132,7 @@
          ;; what needs an open graph is absent while none is (a first visit)
          (when open?
            [:a {:role "button" :tab-index 0 :on-click #(go "#/")} [icons/icon :graph] (t :ui/map)])
-         (when (and open? (profile/learnable? (store/profile)))
+         (when (and open? (fold/coursed? (store/kg)))
            [:a {:role "button" :tab-index 0 :on-click #(go "#/courses")} [icons/icon :notes] (t :ui/courses)])
          ;; graphs and ontologies are managed in their own views (Denis
          ;; 2026-11-19): open, rename, export, delete — the drawer only navigates
@@ -6104,7 +6150,7 @@
          (when open?
            [:<>
             [:a {:role "button" :tab-index 0 :on-click #(go "#/chat")} [icons/icon :chat] (t :ui/assistant)]
-            (when (profile/learnable? (store/profile))
+            (when (fold/courseable? (store/kg))
               [:a {:role "button" :tab-index 0 :on-click #(go "#/course/new")} [icons/icon :notes] (t :ui/new-course)])
             [:a.nav-ontology {:role "button" :tab-index 0 :on-click #(go "#/ontology")} [icons/icon :lineage] (t :ui/ontology)]
             [:a {:role "button" :tab-index 0
@@ -6280,7 +6326,7 @@
          [icons/icon :lineage]]
         [:button.rbtn.nav-tidy (assoc (named :ui/tidy) :on-click #(rearrange! (or (scene/kg) (store/kg))))
          [icons/icon :tidy]]
-        (when (profile/learnable? (store/profile))
+        (when (fold/courseable? kg)
           [:a.rbtn.nav-course (assoc (named :ui/course) :href "#/course/new") [icons/icon :notes]])
         [:button.rbtn.nav-search (assoc (named (case (graph-kind kg) :learning :ui/search :ontology :ui/search-type :ui/search-node))
                                         :on-click #(reset! palette-open true))
@@ -6548,12 +6594,12 @@
        [icons/icon :burger]]
       [:h1 {:on-click #(goto! "#/")} "Loretile"]
       [graph-switch kg]
-      ;; a graph with nothing to learn has no learner's hat and nothing to
-      ;; count toward a course (wiki/Profiles.md) — absent, never disabled
-      (when (and @store/current (profile/learnable? (fold/profile kg))) [hats])
+      ;; a graph with no course has no learner's hat and nothing to count
+      ;; toward one (wiki/Profiles.md) — absent, never disabled
+      (when (and @store/current (fold/coursed? kg)) [hats])
       ;; nothing to count on an empty graph, and "0 / 0" is noise on the one
       ;; screen that should read as an invitation
-      (when (and (seq (:concepts kg)) (profile/learnable? (fold/profile kg))
+      (when (and (seq (:concepts kg)) (= :learning (fold/graph-kind kg))
                  (not (#{:catalog :learn} (:view @route)))
                  ;; a window's count would be the window's, not the graph's
                  (not (store/windowed?)))

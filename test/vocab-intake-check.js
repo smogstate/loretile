@@ -27,7 +27,7 @@ const REPLY = {
           { id: 'system', label: 'система', description: 'Программа.', evidence: '1С' }],
   relations: [{ id: 'performs', label: 'выполняет', inverse: 'выполняется', from: 'role', to: 'process', evidence: 'Бухгалтер выполняет' },
               { id: 'runs-in', label: 'идёт в', from: 'process', to: 'system', evidence: 'Оплата идёт в 1С' },
-              { id: 'requires', label: 'требует', from: 'process', to: 'process' }],
+              { id: 'implements', label: 'реализует', from: 'process', to: 'process' }],
   note: 'Описание процессов магазина.',
 };
 // a derive reply naming the relation that orders the steps (real-model run 2026-11-20)
@@ -82,7 +82,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
     'the model is asked for kinds of things and how they relate, with the document');
   check((await page.$$('.card-type')).length === 3 && (await page.$$('.card-relation')).length === 2,
     'three type cards and two relation cards');
-  check(!(await page.$$eval('.card-relation', (cs) => cs.some((c) => /требует/.test(c.textContent)))), 'a reserved id never becomes a card');
+  check(!(await page.$$eval('.card-relation', (cs) => cs.some((c) => /реализует/.test(c.textContent)))), 'a reserved id never becomes a card');
   check(/Предложено типов: 3, связей: 2/.test(await msgs()), 'the assistant says what it proposed');
 
   // a relation first: it brings its two types along
@@ -114,7 +114,15 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
     await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(300);
     if (await page.$('.chat-head .pt-new')) { await page.click('.chat-head .pt-new'); await sleep(200);
       await page.evaluate(() => { const b = document.querySelector('.keep'); if (b) b.click(); }); await sleep(200); }
-    await G.newGraph(page, BASE, title);
+    // an empty graph in this device's registry, never written: it stays on no model
+    // (a graph made by the «new graph» form is on a model from the start)
+    await page.evaluate((title) => {
+      const g = 'urn:test:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const reg = localStorage.getItem('loretile-graphs') || '[]';
+      localStorage.setItem('loretile-graphs', reg.replace(/\]\s*$/, ' {:id "' + g + '" :title "' + title + '"}]'));
+      localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g));
+    }, title);
+    await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
   };
   await fresh('Пустой');
   await drop(DOC, [{ concepts: [{ id: 'buh', title: 'Бухгалтер', type: 'role', definition: 'Ведёт счета.' }] }]);
@@ -124,7 +132,8 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check(choices.length >= 3 && choices[0].v === 'model' && choices[0].on && /Свою модель из этого документа/.test(choices[0].text)
         && choices.filter((c) => c.on).length === 1,
     'the card offers the «new graph» form\'s choices, «Свою модель из этого документа» first and chosen');
-  check(choices.some((c) => c.v === 'learning' && !c.on && /Учебный курс/.test(c.text)), 'a course is offered, never the default');
+  // a course is a graph on the Learning model, «Обучение», one of the ready models every server holds
+  check(choices.some((c) => c.v === 'urn:loretile:demo:learning-model' && !c.on && /Обучение/.test(c.text)), 'a course is offered, never the default');
   const oid = (await page.evaluate(() => localStorage.getItem('loretile-graphs')).then((r) => r.match(/:id "([^"]+)", :title "Магазин: онтология — модель"/)) || [])[1];
   check(choices.some((c) => c.v === oid && /По готовой модели: Магазин: онтология — модель/.test(c.text)), 'and each ready model by name');
   await G.passTriage(page, oid); await sleep(1200);
@@ -231,13 +240,13 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
         && await page.$('.card-derive-next') === null,
     'the file becomes the model\'s cards without the model, the graph bound to it, no fill step');
 
-  // «Учебный курс» still reads the document as a course's topics
+  // «Обучение» (the Learning model) reads the document as a course's topics
   await fresh('Пустой 4');
-  await drop(DOC, [{ concepts: [{ id: 'pay4', title: 'Оплата счетов', definition: 'Бухгалтер платит по счетам.' }] }]);
+  await drop(DOC, [{ concepts: [{ type: 'Concept', id: 'pay4', title: 'Оплата счетов', definition: 'Бухгалтер платит по счетам.' }] }]);
   await G.passTriage(page, 'learning'); await sleep(1200);
-  check(!/:title "Пустой 4"[^}]*:ontology/.test(await page.evaluate(() => localStorage.getItem('loretile-graphs')))
+  check(/:title "Пустой 4"[^}]*:ontology "urn:loretile:demo:learning-model"/.test(await page.evaluate(() => localStorage.getItem('loretile-graphs')))
         && /Оплата счетов/.test(await pile()),
-    'a course: the graph takes no model, the document becomes topic cards');
+    'a course: the graph takes the Learning model, the document becomes topic cards');
 
   await browser.close();
   await app.stop();

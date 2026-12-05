@@ -1,25 +1,31 @@
-{:projection-version 2,
+{:projection-version 3,
  :logs
  {"../kg/demo/guide.de.edn"
-  {:events "5e77d2a7b2302a0a", :rows "2ab43bbb710f028d"},
+  {:events "7a90a076c787babe", :rows "dadf040d64dc030f"},
   "../kg/demo/guide.en.edn"
-  {:events "ce632abfb6c117e7", :rows "3f49ce133b84f815"},
+  {:events "ae6ddc55347eaae7", :rows "fabcdfc8fe7d10b9"},
   "../kg/demo/guide.ru.edn"
-  {:events "91c01e6fbf6448c5", :rows "ae0709b916796262"},
+  {:events "9d3282d13f8490a3", :rows "f62fdd32d1c1613b"},
   "../kg/demo/infosec.de.edn"
-  {:events "6c7e267a8f8be368", :rows "868b24946bff0ca7"},
+  {:events "5607234696cbc04d", :rows "847ba052272106dd"},
   "../kg/demo/infosec.en.edn"
-  {:events "074585064e7dfc51", :rows "9f81544e565e5fe4"},
+  {:events "5d12e6c2204bf4f6", :rows "d1a556b73590ef35"},
   "../kg/demo/infosec.ru.edn"
-  {:events "d65c7ac7cdbc7877", :rows "0b8e45e8065c7c52"},
+  {:events "4d99fa02297e11e5", :rows "83d1b1bf8900703a"},
+  "../kg/demo/learning-model.de.edn"
+  {:events "51425a1d64553ba6", :rows "656140d47c6e9f33"},
+  "../kg/demo/learning-model.en.edn"
+  {:events "0950327661d10b7e", :rows "29ac9926a3448107"},
+  "../kg/demo/learning-model.ru.edn"
+  {:events "681a171c15a0bbc1", :rows "93e9c129bba4c1e0"},
   "../kg/demo/log.de.edn"
-  {:events "9c4fdd92bca28c9d", :rows "11af4fdc25d18b8c"},
+  {:events "7d3cefd54055f007", :rows "afd8627e346b0822"},
   "../kg/demo/log.edn"
-  {:events "1fd8a826b5d875e8", :rows "fc7fd77dab169c67"},
+  {:events "d0d5a44e612fd1a4", :rows "55a1eaf5f587ff9e"},
   "../kg/demo/log.en.edn"
-  {:events "276e1bceb6d3b437", :rows "8d4f1a4ef4d4ff5b"},
+  {:events "0e1c9e80f0ebbf10", :rows "2c442ebf8ca65962"},
   "../kg/demo/log.ru.edn"
-  {:events "1fd8a826b5d875e8", :rows "fc7fd77dab169c67"},
+  {:events "d0d5a44e612fd1a4", :rows "55a1eaf5f587ff9e"},
   "../kg/demo/platform-model.de.edn"
   {:events "d290b28232476707", :rows "0e8642718d1fa4e4"},
   "../kg/demo/platform-model.en.edn"
@@ -33,16 +39,16 @@
   "../kg/demo/platform.ru.edn"
   {:events "5ba7fdc04e1ba05d", :rows "74e9379f73f19605"},
   "../kg/demo/sql.de.edn"
-  {:events "9c4fdd92bca28c9d", :rows "11af4fdc25d18b8c"},
+  {:events "7d3cefd54055f007", :rows "afd8627e346b0822"},
   "../kg/demo/sql.en.edn"
-  {:events "276e1bceb6d3b437", :rows "8d4f1a4ef4d4ff5b"},
+  {:events "0e1c9e80f0ebbf10", :rows "2c442ebf8ca65962"},
   "../kg/demo/sql.ru.edn"
-  {:events "1fd8a826b5d875e8", :rows "fc7fd77dab169c67"},
+  {:events "d0d5a44e612fd1a4", :rows "55a1eaf5f587ff9e"},
   "../kg/demo/vineyard.de.edn"
-  {:events "b04e795db58542de", :rows "d6d8429ce00edbb3"},
+  {:events "1afa8f6e366825c5", :rows "04401293b983d479"},
   "../kg/demo/vineyard.en.edn"
-  {:events "586d802e391fccc3", :rows "10db0eb4d5a8017d"},
+  {:events "ca7e0dd13e65be00", :rows "cff73b89be63636a"},
   "../kg/demo/vineyard.ru.edn"
-  {:events "ada0e6b59c060a58", :rows "8b6467f483b17065"},
+  {:events "b03b4bb7644e7b35", :rows "27c64ca0da4f3142"},
   "../kg/ontologies/business.edn"
   {:events "6f01f533e0805584", :rows "e94da8833aa440a8"}}}

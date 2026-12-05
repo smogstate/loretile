@@ -54,13 +54,18 @@ async function typeUrn(page, urn) {
   await page.type('.new-graph-id', urn);
 }
 
-// what the form describes (novice walk 2026-12-05): "learning" (a course),
-// "model" — also "ontology" — (your own model: TWO graphs, the model
-// «{title} — модель» opened and the data graph {title} bound to it) or an
-// ontology graph's id (a data graph on it)
+// «Обучение», the Learning model every server holds: what "learning" names here
+const LEARNING_MODEL = 'urn:loretile:demo:learning-model';
+const kindValue = (kind) => (kind === 'ontology' ? 'model' : kind === 'learning' ? LEARNING_MODEL : kind);
+
+// what the form describes (novice walk 2026-12-05): "model" — also "ontology"
+// — (your own model: TWO graphs, the model «{title} — модель» opened and the
+// data graph {title} bound to it) or an ontology graph's id (a data graph on
+// it; "learning": the Learning model's)
 async function pickKind(page, kind) {
-  await page.waitForSelector('.new-graph-form input.new-graph-kind', { timeout: 10000 });
-  await page.click(`.new-graph-form input.new-graph-kind[value="${kind === 'ontology' ? 'model' : kind}"]`);
+  const sel = `.new-graph-form input.new-graph-kind[value="${kindValue(kind)}"]`;
+  await page.waitForSelector(sel, { timeout: 10000 });
+  await page.click(sel);
 }
 
 // «Новый граф» in the Graphs view: a title and what it describes (`pickKind`)
@@ -86,7 +91,9 @@ async function newGraph(page, base, title, ontology = 'learning') {
 async function passTriage(page, choice = 'learning') {
   for (let i = 0; i < 10 && !(await page.$('.card-triage')); i++) await sleep(100);
   if (!(await page.$('.card-triage'))) return false;
-  await page.click(`.card-triage .triage-choice[value="${choice}"]`);
+  const sel = `.card-triage .triage-choice[value="${kindValue(choice)}"]`;
+  for (let i = 0; i < 50 && !(await page.$(sel)); i++) await sleep(100);
+  await page.click(sel);
   await page.click('.card-triage .triage-go');
   await sleep(300);
   return true;

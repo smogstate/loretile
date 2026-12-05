@@ -7,8 +7,8 @@ list per module, translations inline, written natively per language); a
 missing translation, a dangling `requires`, a cycle or a malformed question
 fails the build. The three locales share event ids and timestamps.
 
-Each part is a topic of its own — a hub on the map that its topics are
-`part-of`, not a course target; the course's targets run part by part, and the
+Each part is a Section (the Learning model's type) — a hub on the map that its
+topics are `part-of` (the course's `:part`), not a course target; the course's targets run part by part, and the
 learner feed takes them in that order wherever `requires` allows
 (learn/course-scope). `requires` also runs ACROSS parts (CROSS): the manual's
 basics come before the deep dives that build on them.
@@ -25,7 +25,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from changes import as_change  # noqa: E402
+from changes import as_change, bind_first  # noqa: E402
 
 LOCS = ("ru", "en", "de")
 KINDS = {":fact", ":definition", ":procedure", ":principle", ":judgment"}
@@ -193,7 +193,7 @@ def build(loc, parted):
         ev("source-added", source={"id": sid, "title": title[loc], "ref": ref})
     for pid, _, title, intro in PARTS:
         ev("concept-accepted", concept={"id": pid, "title": title[loc], "definition": intro[loc],
-                                        "kind": ":fact", "source-id": "src-readme"})
+                                        "kind": ":Section", "source-id": "src-readme"})
     for t in topics:
         ev("concept-accepted", concept={"id": t["id"], "title": t["title"][loc], "definition": t["definition"][loc],
                                         "kind": t["kind"], "source-id": t["source"]})
@@ -227,9 +227,9 @@ def build(loc, parted):
     n = len(topics)
     ev("course-published", course={"id": COURSE["id"], "title": COURSE["title"][loc],
                                    "targets": [[t["id"], ":apprentice"] for t in topics],
-                                   "locale": loc, "pass-threshold": 80,
+                                   "locale": loc, "pass-threshold": 80, "part": ":part-of",
                                    "diagnostic-items": min(n, 24), "final-items": min(2 * n, 36)})
-    return events
+    return bind_first(events)
 
 
 def main():

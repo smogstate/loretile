@@ -1,7 +1,8 @@
 // Ontology profiles (wiki/Profiles.md): a graph created from an ontology
 // file speaks its own vocabulary — typed nodes, the chooser offers only the
 // relations that fit two endpoints, the ontology page lists the vocabulary,
-// the learning chrome (course button, hats, questions) is ABSENT, and the
+// the learner's chrome (hats) is ABSENT until a course is made (the course door
+// and an «add question» are on any data graph), and the
 // markdown export for an agent carries typed relations both ways.
 // Usage: node test/ontology-check.js (it starts the server: test/lib/app.js)
 const path = require('path');
@@ -68,7 +69,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await addNode('Выставление счёта', 'process');
   await addNode('Бухгалтер', 'role');
   check(await nodes() === 3, 'three typed nodes');
-  check(!(await railTitles()).includes('Курс'), 'the course button is absent (never disabled)');
+  check((await railTitles()).includes('Курс'), 'a course can be made on any data graph: the course door is on the rail');
   check(/:kind :role/.test(await page.evaluate(async () => await loretileLog())),
     'the node carries its type');
 
@@ -95,7 +96,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await (await nodeByTitle(/Выставление/)).click(); await sleep(600);
   const panel = await page.$eval('.gpopup .panel', (e) => e.textContent);
   check(/выполняется ←\s*1\s*▾\s*Бухгалтер/.test(panel), 'the receiving end reads the inverse label, links grouped: ' + panel.slice(0, 300));
-  check(!/Вопросы/.test(panel) && !/вопрос/.test(panel), 'no questions section on a node that is not learnable');
+  check(!/Вопросы \(/.test(panel), 'no questions section on a node with none');
+  check(await page.$('.gpopup .panel .addbtn') !== null, 'but material and questions can be added to any node');
   check(/процесс/.test(await page.$eval('.gpopup .node-type-badge', (e) => e.textContent)), 'the node type is on the panel head');
 
   // the ontology page

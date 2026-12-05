@@ -22,7 +22,7 @@
    :questions {}     ; id -> {:concept-id :question :answer}
    :proposals {}     ; id -> pending proposal (concept/edge), by id or edge-key
    :discarded #{}    ; keys of things a curator rejected — never re-propose
-   :profile  nil     ; the graph's ontology (wiki/Profiles.md); nil = learning
+   :profile  nil     ; the graph's ontology (wiki/Profiles.md); nil = none yet
    :cqs      {}})    ; id -> competency question {:question :pattern}
 
 (defn- edge-key [{:keys [from to type]}] [from to type])
@@ -78,11 +78,6 @@
   [kg type from to]
   (reaches? (map-reader kg) type to from))
 
-(defn requires-cycle?
-  "Would adding a :requires edge from->to create a cycle?"
-  [kg from to]
-  (cycle? kg :requires from to))
-
 (defn- bad-edge-for-profile
   "The profile's say on an edge: an unknown relation, or endpoints whose
    node types it does not join. nil when fine. A proposal's endpoints may
@@ -91,8 +86,7 @@
   (let [kind-of (fn [id] (let [[at n] (node r id)] (when (#{:concepts :proposals} at) (:kind n))))]
     (cond
       (nil? (profile/relation p type)) {:error :unknown-relation :detail type}
-      (and (not (profile/learning? p)) (not= :grounded-in type)
-           (not (profile/fits? p type (kind-of from) (kind-of to))))
+      (and (not= :grounded-in type) (not (profile/fits? p type (kind-of from) (kind-of to))))
       {:error :relation-misfit :detail [from to type]}
       :else nil)))
 
@@ -118,7 +112,7 @@
 ;; --- the property-graph core (wiki/Property-Graph.md) -----------------------
 
 ;; Every graph has an ontology, named by its `:ontology` graph property:
-;; absent = the built-in LEARNING one; `types-ontology` = the built-in one
+;; absent = none yet (`profile/none`: no node accepted); `types-ontology` = the built-in one
 ;; for describing vocabularies (a graph using it has types for nodes and
 ;; relations for edges — what other graphs then use as their ontology); any
 ;; other value = a graph of the set, whose vocabulary the graph carries as
@@ -449,9 +443,9 @@
                   drop-inherited)
               (:ontology-cqs g))
       ;; bound to an ontology graph that is not whole yet (a model made with
-      ;; its data graph, 2026-12-05): an EMPTY vocabulary — never the learning
-      ;; one — until the first copy comes (`store/sync-bound!`)
-      (and (string? (:ontology g)) (not (#{"learning" types-ontology} (:ontology g))))
+      ;; its data graph, 2026-12-05): an EMPTY vocabulary until the first
+      ;; copy comes (`store/sync-bound!`)
+      (and (string? (:ontology g)) (not= types-ontology (:ontology g)))
       (-> d (d-heads {:profile (profile/normalize {:id (:ontology g) :title "" :node-types [] :relations []})
                       :ontology {:graph (:ontology g)}})
           drop-inherited)
@@ -582,8 +576,7 @@
         ;; a MIGRATION (a change carrying a new ontology copy) is judged whole,
         ;; at its end — op by op only structure counts
         onto? (or (:ontology-graph? h) migration?)
-        p (:profile h)
-        custom? (and p (not (profile/learning? p)))
+        p (or (:profile h) profile/none)
         [at n] (when (#{:node-set :node-remove} op) (node r a))
         filed-as (fn [k id] (= k (first (node r id))))]
     (case op
@@ -633,8 +626,8 @@
           (and (= :proposed (:status b)) (#{:concepts :proposals} at)) {:error :duplicate :detail a}
           (and (= :proposed (:status b)) (discarded? r a)) {:error :was-discarded :detail a}
           (and (nil? at) (nil? cls) (str/blank? (str (:title b)))) {:error :invalid-schema :detail {:title ["a new node is named"]}}
-          ;; a custom ontology names its node types: a node of the graph is one of them
-          (and (nil? cls) (not onto?) custom? (nil? (profile/node-type-of p kind))) {:error :unknown-node-type :detail kind}
+          ;; the model names its node types: a node of the graph is one of them
+          (and (nil? cls) (not onto?) (nil? (profile/node-type-of p kind))) {:error :unknown-node-type :detail kind}
           ;; learning material keeps its shape (an object about one topic, an item's spec…)
           (and cls (schema/node-problem cls (assoc merged :id a))) {:error :invalid-schema :detail (schema/node-problem cls (assoc merged :id a))}
           ;; a competency question asks of the vocabulary — an ontology graph of its OWN
@@ -1039,7 +1032,7 @@
   "Fold `events` onto `base` (a kg) through the guard, event by event, the
    way they would have been appended: {:kg} or {:bad e :error err} at the
    first refusal. An imported log is untrusted — the schema alone let a
-   crafted file declare `requires` in a custom profile, a cycle or a
+   crafted file declare `implements` as a relation, a cycle or a
    dangling edge (security review 2026-10-03 #3; review 2026-10-16 A3)."
   [base events]
   (reduce (fn [acc e]
@@ -1051,7 +1044,7 @@
 (defn- vocabulary*
   "An ontology graph's vocabulary, READ OUT of its nodes and edges
    (wiki/Property-Graph.md): each node a type (title = its name, definition
-   = what it is, `:color`, `:icon`, `:learnable?`) — unless its kind says
+   = what it is, `:color`, `:icon`) — unless its kind says
    `interface` or `value-type` (typed ontologies, wiki/Typed-Ontology.md);
    each edge type a relation whose from/to are the types and interfaces its
    edges join and whose words and flags are its edges' properties (`:label`
@@ -1073,7 +1066,6 @@
                      (cond-> (words c)
                        (string? (:color c)) (assoc :color (:color c))
                        (string? (:icon c)) (assoc :icon (:icon c))
-                       (true? (:learnable? c)) (assoc :learnable? true)
                        ;; a declaration that is no object reaches the checks, never vanishes
                        (some? (ps c "fields")) (assoc :fields (or (typing/->fields (ps c "fields")) (ps c "fields")))
                        (seq (links :implements (:id c))) (assoc :implements (links :implements (:id c)))
@@ -1137,6 +1129,50 @@
     (when (and (seq (:node-types p)) (not (profile/problems p)) (not (typing/problems p)))
       [:graph-set {:ontology oid :ontology-version last-id :ontology-copy p :ontology-cqs cqs}])))
 
+;; a graph-set naming a whole ontology graph without its copy gets the copy
+;; filled in — the demos as seeded, and any POST that names its model
+(defn bound
+  "`events` with the copy of the ontology graph a graph-set names
+   (`ontology-copy-op`, as that graph stands) wherever it names one without
+   it; the op unchanged when that graph is not whole (the graph then waits
+   for its model). `kg-of`: graph id → {:kg :last-id} or nil."
+  [events kg-of]
+  (mapv (fn [e]
+          (if-not (and (map? e) (vector? (:ops e)))
+            e
+            (update e :ops
+                    (fn [ops]
+                      (mapv (fn [[op a :as o]]
+                              (let [oid (when (map? a) (:ontology a))]
+                                (or (when (and (= :graph-set op) (schema/graph-id? oid) (not (contains? a :ontology-copy)))
+                                      (when-let [{:keys [kg last-id]} (kg-of oid)]
+                                        (some-> (ontology-copy-op kg oid last-id) (update 1 #(merge a %)))))
+                                    o)))
+                            ops)))))
+        events))
+
+(def learning-model-id
+  "The starter model «Обучение» (kg/demo/build_learning_model.py), seeded on
+   every server: the graphs that were written before models existed bind to it."
+  (schema/demo-id "learning-model"))
+
+(def ^:private learning-kind-types
+  "An old topic's tag → its type in the Learning model (no tag: a Concept)."
+  {:fact :Fact :definition :Concept :procedure :Procedure :principle :Principle :judgment :Judgment})
+
+(defn learning-migration-ops
+  "The ops that bind a graph with no model to the Learning model: its copy
+   (`copy-op`, `ontology-copy-op` of the seeded model), then each topic and
+   proposed topic given its type by its old tag. Judged whole as a
+   migration; no course is touched."
+  [kg copy-op]
+  (into [copy-op]
+        (for [at [:concepts :proposals]
+              [id n] (sort-by key (filter #(and (string? (key %)) (not= :edge (:of (val %)))) (get kg at)))]
+          [:node-set id {:kind (or (learning-kind-types (:kind n))
+                                   (#{:Fact :Concept :Procedure :Principle :Judgment :Section :Misconception} (:kind n))
+                                   :Concept)}])))
+
 (defn- onto-profile
   "An ontology graph's own profile from its vocabulary `v`: its relations, read
    by name, over one node kind (type, interface, value type)."
@@ -1153,15 +1189,15 @@
 (defonce ^:private onto-profile-memo (atom nil))   ; [vocabulary profile]
 
 (defn profile
-  "The graph's ontology — the learning profile unless its log set one. An
+  "The graph's ontology — `profile/none` until its log binds one. An
    ontology graph is described by its OWN vocabulary's relations (so its
-   edges read by name) over one node kind, never learnable: courses live in
-   the graphs that use it (remembered with its vocabulary)."
+   edges read by name) over one node kind: courses live in the graphs that
+   use it (remembered with its vocabulary)."
   [kg]
   (if (:ontology-graph? kg)
     (let [v (vocabulary kg) [v0 p0] @onto-profile-memo]
       (if (identical? v v0) p0 (let [p (onto-profile v)] (reset! onto-profile-memo [v p]) p)))
-    (or (:profile kg) profile/learning)))
+    (or (:profile kg) profile/none)))
 
 (defn defined
   "The vocabulary as written — an ontology graph's own, read out of it;
@@ -1169,13 +1205,51 @@
   [kg]
   (if (:ontology-graph? kg) (vocabulary kg) (profile kg)))
 
+(defn coursed?
+  "Does the graph carry a course?"
+  [kg]
+  (boolean (seq (:courses kg))))
+
+(defn courseable?
+  "Can a course be made on this graph: a data graph (not an ontology graph)
+   with at least one node."
+  [kg]
+  (boolean (and (not (:ontology-graph? kg)) (seq (:concepts kg)))))
+
+(defn material?
+  "Has node `id` objects or items (questions) about it?"
+  [kg id]
+  (boolean (or (some #(= id (:concept-id %)) (vals (:objects kg)))
+               (some #(= id (:primary-concept-id %)) (vals (:items kg))))))
+
 (defn graph-kind
   "The graph's kind, for the words the UI speaks: :ontology (its nodes are
-   types), :learning (topics) or :data (nodes of a custom ontology's types)."
+   types), :learning (it has a course or questions — course words then) or
+   :data."
   [kg]
   (cond (:ontology-graph? kg) :ontology
-        (profile/learning? (profile kg)) :learning
+        (or (seq (:courses kg)) (seq (:items kg))) :learning
         :else :data))
+
+(defn course-order
+  "The relation course `c` orders its topics by: its own `:order` (`:none`:
+   chosen without one), else the graph's ordering relation; nil = no
+   prerequisites (the targets as listed)."
+  [kg c]
+  (let [o (:order c)]
+    (cond (= :none o) nil
+          o o
+          :else (profile/ordering-relation (profile kg)))))
+
+(defn course-order-gone
+  "The relation course `c` was meant to order by when the model no longer
+   has it (or has none, and the course chose none): its id (:requires when
+   it named none) — nil while the course orders as published."
+  [kg c]
+  (when-not (= :none (:order c))
+    (let [rel (course-order kg c)]
+      (when (or (nil? rel) (nil? (profile/relation (profile kg) rel)))
+        (or (:order c) :requires)))))
 
 ;; --- competency questions (wiki/Profiles.md): what the graph must answer ---
 ;; A CQ with a pattern is CHECKED here, mechanically — a model's opinion on
@@ -1211,10 +1285,10 @@
 
 (defn unjustified-relations
   "Relations no competency question needs — the «no edge type without a
-   reader» rule in mechanical form. Reserved ones are the engine's."
+   reader» rule in mechanical form; only once the graph asks questions."
   [kg]
   (let [asked (set (keep (comp :relation :pattern) (vals (:cqs kg))))]
-    (for [r (profile/relations (profile kg))
+    (for [r (when (seq (:cqs kg)) (profile/relations (profile kg)))
           :when (and (not (:reserved? r)) (not= :grounded-in (:id r)) (not (asked (:id r))))]
       (:id r))))
 
@@ -1223,30 +1297,27 @@
 ;; two nodes, nodes with no edge at all, node types and relations nobody
 ;; uses. The model's adversarial questions come on top (chat/probe-ontology!).
 (defn ontology-pitfalls
-  "[{:kind :symmetric-use|:isolated|:unused-type|:unused-relation :detail …}]
-   for a custom profile; empty for learning."
+  "[{:kind :symmetric-use|:isolated|:unused-type|:unused-relation :detail …}]."
   [kg]
-  (let [p (profile kg)]
-    (if (profile/learning? p)
-      []
-      (let [es (remove #(= :grounded-in (:type %)) (:edges kg))
-            ekeys (set (map (juxt :from :to :type) es))
-            both-ways (for [{:keys [from to type]} es
-                            :let [r (profile/relation p type)]
-                            :when (and (not (:symmetric? r)) (pos? (compare from to))
-                                       (ekeys [to from type]))]
-                        {:kind :symmetric-use :detail [from to type]})
-            touched (set (mapcat (juxt :from :to) es))
-            isolated (for [id (sort (keys (:concepts kg))) :when (not (touched id))]
-                       {:kind :isolated :detail id})
-            kinds (set (map :kind (vals (:concepts kg))))
-            unused-types (for [t (profile/node-types p) :when (and (seq (:concepts kg)) (not (kinds (:id t))))]
-                           {:kind :unused-type :detail (:id t)})
-            used-rels (set (map :type es))
-            unused-rels (for [r (profile/relations p)
-                              :when (and (seq es) (not= :grounded-in (:id r)) (not (used-rels (:id r))))]
-                          {:kind :unused-relation :detail (:id r)})]
-        (vec (concat both-ways isolated unused-types unused-rels))))))
+  (let [p (profile kg)
+        es (remove #(= :grounded-in (:type %)) (:edges kg))
+        ekeys (set (map (juxt :from :to :type) es))
+        both-ways (for [{:keys [from to type]} es
+                        :let [r (profile/relation p type)]
+                        :when (and (not (:symmetric? r)) (pos? (compare from to))
+                                   (ekeys [to from type]))]
+                    {:kind :symmetric-use :detail [from to type]})
+        touched (set (mapcat (juxt :from :to) es))
+        isolated (for [id (sort (keys (:concepts kg))) :when (not (touched id))]
+                   {:kind :isolated :detail id})
+        kinds (set (map :kind (vals (:concepts kg))))
+        unused-types (for [t (profile/node-types p) :when (and (seq (:concepts kg)) (not (kinds (:id t))))]
+                       {:kind :unused-type :detail (:id t)})
+        used-rels (set (map :type es))
+        unused-rels (for [r (profile/relations p)
+                          :when (and (seq es) (not= :grounded-in (:id r)) (not (used-rels (:id r))))]
+                      {:kind :unused-relation :detail (:id r)})]
+    (vec (concat both-ways isolated unused-types unused-rels))))
 
 (defn- memo-kg
   "`f` of `kg`, remembered in `cache` for as long as the parts `ks` of the
@@ -1329,13 +1400,13 @@
 
 (defn course-changes
   "How many events after the course's publication `cut` change what the
-   course deals: its targets and their prerequisites (by `requires`, read
-   on the graph as it stands now), their objects and items, or a link
+   course deals: its targets and their prerequisites (by the course's order
+   relation, read on the graph as it stands now), their objects and items, or a link
    between two of them. Another course's publication or an edit elsewhere
    is not a change of this course (learning review 2026-11-20 B1: every
    event after the cut was counted)."
   [kg events cut course]
-  (let [topics (requires-closure kg (map first (:targets course)))
+  (let [topics (requires-closure kg (map first (:targets course)) (course-order kg course))
         of-topic (fn [id] (or (topics id)
                               (topics (get-in kg [:objects id :concept-id]))
                               (topics (get-in kg [:items id :primary-concept-id]))))
@@ -1576,19 +1647,22 @@
       (publishable? kg id) :minimum-viable
       :else :accepted)))
 
-(defn requires-of
-  "fn: node id → its :requires edges out, off the per-node edge index (built
-   once here when the kg has none) — grouping every edge per call held a
-   course over a 40k graph 0.65 s a render."
-  [kg]
-  (let [idx (edge-index kg) nbr (neighbour-index kg)]
-    (fn [id] (filter #(and (= :requires (:type %)) (= id (:from %))) (keep idx (get nbr id))))))
+(defn order-of
+  "fn: node id → its edges of relation `rel` out (none when `rel` is nil),
+   off the per-node edge index (built once here when the kg has none) —
+   grouping every edge per call held a course over a 40k graph 0.65 s a render."
+  [kg rel]
+  (if (nil? rel)
+    (constantly nil)
+    (let [idx (edge-index kg) nbr (neighbour-index kg)]
+      (fn [id] (filter #(and (= rel (:type %)) (= id (:from %))) (keep idx (get nbr id)))))))
 
 (defn requires-closure
-  "All concepts reachable upstream from targets via :requires (incl. targets).
-   The plan's scope (simulation B, wiki/Data-Model.md)."
-  [kg targets]
-  (let [req (requires-of kg)]
+  "All nodes reachable upstream from targets via the order relation `rel`
+   (incl. targets) — a course's (`course-order`). The plan's scope
+   (simulation B, wiki/Data-Model.md)."
+  [kg targets rel]
+  (let [req (order-of kg rel)]
     (loop [seen (set targets) frontier (vec targets)]
       (if-let [n (peek frontier)]
         (let [ups (remove seen (map :to (req n)))]
@@ -1600,9 +1674,9 @@
 (defn requires-closure-levels
   "Level-aware closure (review A1): {concept-id level}. A prerequisite is
    needed at the dependent's level unless the edge sets :min-level; when
-   two paths disagree the higher level wins."
-  [kg targets]
-  (let [req (requires-of kg)
+   two paths disagree the higher level wins. `rel` the order relation."
+  [kg targets rel]
+  (let [req (order-of kg rel)
         rank #(level-rank % 0)]
     (loop [need (into {} targets) frontier (vec targets)]
       (if-let [[n lvl] (peek frontier)]
@@ -1616,9 +1690,9 @@
 (defn plan-readiness
   "Readiness over the whole levelled closure — targets plus the
    prerequisites the plan pulls in, each at its derived level. Targets first."
-  [kg {:keys [targets locale]}]
+  [kg {:keys [targets locale] :as course}]
   (let [tset (set (map first targets))]
-    (->> (requires-closure-levels kg targets)
+    (->> (requires-closure-levels kg targets (course-order kg course))
          (map (fn [[cid lvl]] (assoc (target-readiness kg cid lvl locale) :target? (contains? tset cid))))
          (sort-by (juxt (complement :target?) :concept)))))
 
@@ -2012,7 +2086,7 @@
    pairs joined types no relation connects, and every hint named the
    ordering relation) a pair whose node types fit no relation either way is
    never asked, the direction is turned to one a relation fits, and :fits
-   names those relations; a learning graph is untouched.
+   names those relations.
    Step order is a signal only where the ORDERING relation fits: a role or
    a system quoted under «#### 2.A. Buyer Review» sits in that step too,
    and its «step 1 → step 2» hints filled the budget (A7). Adjacent steps
@@ -2024,7 +2098,6 @@
   ([kg batch limit] (edge-candidates kg batch limit nil))
   ([kg batch limit {:keys [open?]}]
   (let [p (profile kg)
-        typed? (not (profile/learning? p))
         ordering (profile/ordering-relation p)
         kind (fn [id] (or (some #(when (= id (:id %)) (:kind %)) batch) (get-in kg [:concepts id :kind])))
         no-step (fn [c] (let [why (vec (remove #(= :step-after (:sig %)) (:why c)))]
@@ -2050,14 +2123,13 @@
                  (if-let [s (pair-signals a b)]
                    (assoc s :a (:id a) :b (:id b) :signalled? true)
                    {:a (:id a) :b (:id b) :from (:id a) :to (:id b) :why [] :signalled? false}))]
-    (->> (if typed? (keep typed scored) scored)
+    (->> (keep typed scored)
          (sort-by #(cond (not (:signalled? %)) 2 (:weak? %) 1 :else 0)) (take limit) vec))))
 
 (defn topo-order
   "Prerequisites first. Deterministic (sorted tie-break). `type` = the
-   ordering relation (`:requires` unless a profile names another)."
-  ([kg ids] (topo-order kg ids :requires))
-  ([kg ids type]
+   ordering relation (nil: sorted ids)."
+  [kg ids type]
   (let [ids (set ids)
         deps (fn [n] (->> (:edges kg)
                           (filter #(and (= type (:type %)) (= n (:from %)) (ids (:to %))))
@@ -2068,4 +2140,4 @@
         (let [ready (filter #(every? (set order) (deps %)) left)]
           (if (empty? ready)
             (into order left)                    ; cycle shouldn't happen (guard) — degrade
-            (recur (into order ready) (remove (set ready) left)))))))))
+            (recur (into order ready) (remove (set ready) left))))))))

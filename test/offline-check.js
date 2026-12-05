@@ -26,8 +26,8 @@ const ONT = 'urn:test:services', DATA = 'urn:test:fleet';
     nodes: [{ id: 'Service', title: 'Service', properties: { fields: { replicas: { value: 'integer', min: 0 } } } }] })).stored, 'an ontology with a number field');
   check((await patch({ graph: DATA, id: 'd1', create: { title: 'Парк', ontology: ONT },
     nodes: [{ id: 's1', type: 'Service', title: 'Альфа', properties: { replicas: 4 } }] })).stored, 'a graph with a service of 4 replicas');
-  check((await patch({ graph: 'urn:test:other', id: 'x1', create: { title: 'Другой', ontology: 'learning' },
-    nodes: [{ id: 'x', title: 'Икс' }] })).stored, 'a third graph, never opened in the browser');
+  check((await patch({ graph: 'urn:test:other', id: 'x1', create: { title: 'Другой' },
+    nodes: [{ id: 'x', type: 'Concept', title: 'Икс' }] })).stored, 'a third graph, never opened in the browser');
   const date = (await fetch(app.base + 'api/health')).headers.get('date');
   check(!!date, 'the server\'s answers carry its clock (Date): ' + date);
 
@@ -44,10 +44,11 @@ const ONT = 'urn:test:services', DATA = 'urn:test:fleet';
       localStorage.setItem('loretile-graph', `"${d}"`);
     }, DATA, ONT);
     await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
-    // the Graphs list while the server answers: three (one never opened here)
+    // the Graphs list while the server answers: three (one never opened here),
+    // and the Learning model every server holds
     await page.goto(app.base + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(800);
     const listedUp = await page.$$eval('.graph-list li', (ls) => ls.length);
-    check(listedUp === 3, 'the Graphs list shows the server\'s three graphs: ' + listedUp);
+    check(listedUp === 4, 'the Graphs list shows the server\'s three graphs and the Learning model: ' + listedUp);
     await page.goto(app.base + '#/c/s1', { waitUntil: 'networkidle0' }); await sleep(800);
 
     const field = () => page.evaluateHandle(() => {
@@ -109,6 +110,7 @@ const ONT = 'urn:test:services', DATA = 'urn:test:fleet';
     await page.goto(app.base + '#/', { waitUntil: 'domcontentloaded' }); await sleep(500);
     await page.evaluate(() => document.querySelector('.rail .nav-add').click());
     await page.waitForSelector('.modal input');
+    await page.waitForSelector('.modal select.node-type option[value="Service"]', { timeout: 10000 }); await page.select('.modal select.node-type', 'Service');   // the open graph is on the Services model
     await page.type('.modal input', 'Бета');
     await page.click('.modal button.primary'); await sleep(1500);
     check(!!(await page.$('.modal .form .error')) && /Нет связи/.test(await page.$eval('.modal .form .error', (e) => e.textContent)),

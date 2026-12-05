@@ -41,12 +41,12 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
       const body = JSON.parse(opts.body);
       const user = body.messages[0].content;
       let text;
-      if (body.system.includes('Разбей')) {
+      if (body.system.includes('Выдели из присланного')) {
         const pages = [...user.matchAll(/\[стр\. (\d+)\]/g)].map((m) => m[1]);
         window.__topicCalls.push(pages.length);
         window.__caps = (window.__caps || []).concat([['topics', body.max_tokens]]);
         text = JSON.stringify({
-          concepts: pages.map((p) => ({ id: 't-' + p, title: 'Тема ' + p, definition: 'Определение ' + p, evidence: '[стр. ' + p + '] Topic ' + p })),
+          concepts: pages.map((p) => ({ id: 't-' + p, type: 'Concept', title: 'Тема ' + p, definition: 'Определение ' + p, evidence: '[стр. ' + p + '] Topic ' + p })),
           note: 'ok',
         });
         if (pages.length > 4) text = text.slice(0, Math.floor(text.length / 2));   // the output cap

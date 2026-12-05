@@ -602,6 +602,7 @@
     (cond
       (not (some #{gid} (events/graph-ids st))) {:status 404 :error (str "no graph " gid)}
       (seq users) {:status 409 :error (str "graphs use " gid " as their ontology: " (str/join ", " users))}
+      (= gid fold/learning-model-id) {:status 409 :error "the Learning model is kept: courses and older graphs bind to it"}
       :else
       (locking (lock-of gid)
         (events/delete-graph! st gid (keep #(when (= gid (:graph %)) (:id %)) (vals (headers st))))
@@ -677,6 +678,7 @@
   {:error :demo-read-only
    :detail "a demo graph is read-only, shared by everyone: copy it (POST /api/graph/copy {graph, to?, title?}) and edit the copy"})
 
+
 (defn append!
   "Judge, project and store the events of a POST as one batch (those already
    known skipped) and answer {:seq :stored :events :head}: the new batch
@@ -697,6 +699,20 @@
               ids (keep #(when (map? %) (:ev/id %)) events)
               seen (events/known st gid ids)
               fresh (vec (distinct (filter #(and (map? %) (string? (:ev/id %)) (not (contains? seen (:ev/id %)))) events)))
+              ;; a graph on no model that writes its first topic, naming no model, is
+              ;; put on the Learning model (as a patch's create is): a graph with no
+              ;; model takes no node. A source alone leaves it unbound — a document
+              ;; dropped on «nothing open» is asked about first (chat/triage!)
+              fresh (if (and (vector? (:ops (first fresh)))
+                             (some (fn [e] (some (fn [[op _ b]] (and (= :node-set op) (map? b) (not (contains? b :is)) (contains? b :title))) (:ops e))) fresh)
+                             (not-any? (fn [e] (some (fn [[op a]] (and (= :graph-set op) (map? a) (contains? a :ontology))) (:ops e))) fresh)
+                             (let [h (when (pos? (event-count g)) (heads gid))]
+                               (or (nil? h) (and (nil? (:ontology h)) (not (:ontology-graph? h))))))
+                      (update-in fresh [0 :ops] #(into [[:graph-set {:ontology fold/learning-model-id}]] %))
+                      fresh)
+              ;; a graph-set naming a whole ontology graph without its copy gets
+              ;; the copy as that graph stands (a demo as seeded, a check's fixture)
+              fresh (fold/bound fresh kg-of)
               n (inc (:seq g))
               meta (when (seq fresh) (meta-of (:meta g) fresh))
               refused (cond

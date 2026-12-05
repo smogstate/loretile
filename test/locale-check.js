@@ -24,7 +24,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const orig = window.fetch.bind(window);
     window.__llmCalls = [];
     const reply = {
-      concepts: [{ id: 'bud-load', title: 'Bud load', definition: 'How many buds a vine keeps after pruning.' }],
+      concepts: [{ type: 'Concept', id: 'bud-load', title: 'Bud load', definition: 'How many buds a vine keeps after pruning.' }],
       objects: [{ concept: 'bud-load', kind: 'explanation', level: 'apprentice', text: 'Keep about eight to twelve buds per square metre of canopy.' }],
       questions: [], edges: [],
       exercises: [{ stem: 'Print two plus two.', check: 'output', setup: '', solution: 'print(2 + 2)', wrong: ['print(5)'] }],
@@ -128,8 +128,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(500);
   await page.type('.chat .composer textarea', 'Bud load basics');
   await page.keyboard.press('Enter');
-  for (let i = 0; i < 100 && !(await page.$('.cards .card')); i++) await sleep(100);
-  const intakeSys = await page.evaluate(() => window.__llmCalls.find((c) => /учебные концепты/.test(c.system || '')).system);
+  // wait for the topic card itself: the bench's card may still be in the pile
+  for (let i = 0; i < 100 && !/Bud load/.test(await text('.cards')); i++) await sleep(100);
+  const intakeSys = await page.evaluate(() => window.__llmCalls.find((c) => /Онтология этой базы/.test(c.system || '')).system);
   check(/черновики объектов и вопросы пиши на языке: en/.test(intakeSys) && /evidence приводи дословно/.test(intakeSys),
     'the intake asks for drafts in the graph\'s language, evidence verbatim');
   await page.evaluate(() => [...document.querySelectorAll('.cards .card')].find((c) => /Bud load/.test(c.textContent)).querySelector('button.primary').click());

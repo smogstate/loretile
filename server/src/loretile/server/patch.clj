@@ -9,7 +9,7 @@
                                                queue message is a whole request
       \"id\": \"…\",                              the request id = the event id: a resend is skipped
       \"mode\": \"merge\",                        merge (default) · replace · snapshot
-      \"nodes\":  [{\"id\": \"join\", \"type\": \"concept\", \"title\": \"JOIN\", \"definition\": \"…\",
+      \"nodes\":  [{\"id\": \"join\", \"type\": \"Concept\", \"title\": \"JOIN\", \"definition\": \"…\",
                   \"properties\": {\"owner\": \"platform\"}}],
       \"edges\":  [{\"from\": \"group-by\", \"relation\": \"requires\", \"to\": \"join\",
                   \"properties\": {\"weight\": 2}}],
@@ -17,7 +17,7 @@
       \"base\":   1240,                           optional: refused (409) when the graph moved past it
       \"propose\": true,                          optional: as proposals for an author to review
       \"set\":    {\"title\": \"…\", \"search\": [\"owner\"], \"embed\": [\"description\"]},   optional: graph settings
-      \"create\": {\"title\": \"…\", \"ontology\": \"learning\", \"search\": […], \"embed\": […]}}   optional: the graph is new
+      \"create\": {\"title\": \"…\", \"ontology\": \"urn:…\", \"search\": […], \"embed\": […]}}   optional: the graph is new
 
    A node's own fields sit beside its id (`node-fields`); its free
    properties in `properties` — a field of its own there is refused, and so
@@ -49,18 +49,19 @@
            (java.security MessageDigest)))
 
 (defn creation
-  "The ops that start a graph titled `title` on `ontology` — \"learning\"
-   (default), \"ontology\" (it describes types), or an ontology graph's URN
-   (a copy of its vocabulary, `fold/ontology-copy-op`) — with its search
+  "The ops that start a graph titled `title` on `ontology` — an ontology
+   graph's URN (a copy of its vocabulary, `fold/ontology-copy-op`; default
+   the Learning model, `fold/learning-model-id`) or \"ontology\" (it
+   describes types) — with its search
    settings (`search`, `embed`), or {:error …}. Read BEFORE the new graph's
    lock: it reads the ontology graph."
   [{:keys [title ontology search embed]}]
-  (let [ontology (if (str/blank? ontology) "learning" ontology)
-        o (when-not (#{"learning" fold/types-ontology} ontology) (graphs/kg-of ontology))
+  (let [ontology (if (str/blank? ontology) fold/learning-model-id ontology)
+        o (when-not (= fold/types-ontology ontology) (graphs/kg-of ontology))
         copy (when o (fold/ontology-copy-op (:kg o) ontology (:last-id o)))]
     (cond
       (str/blank? title) {:error "a new graph needs a title"}
-      (and (not (#{"learning" fold/types-ontology} ontology)) (nil? o)) {:error (str "no graph " ontology " on this server")}
+      (and (not= fold/types-ontology ontology) (nil? o)) {:error (str "no graph " ontology " on this server")}
       (and o (nil? copy)) {:error (str ontology " is not a whole ontology yet: it needs at least one type, and no problems")}
       :else (cond-> [[:graph-set (cond-> {:title title}
                                    (= fold/types-ontology ontology) (assoc :ontology ontology)

@@ -4,7 +4,8 @@
 //  - the sample ontology's descriptions arrive with the file
 //  - #/ontology: set the owner (a graph-set op)
 //  - the agent export (.md) and the RDF export (.ttl) carry both
-//  - a learning graph shows no description cells (its words are built in)
+//  - a learning graph shows its model's descriptions (the Learning model is an
+//    ordinary ontology graph now, its types and relations described)
 // Usage: node test/meaning-check.js (it starts the server: test/lib/app.js)
 const path = require('path');
 const puppeteer = require('puppeteer-core');
@@ -53,11 +54,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
 
-  // --- a learning graph: built-in words, no description cells -------------------
+  // --- a learning graph: its model's types and relations, described -----------
   await page.click('.load-demo'); await app.loaded(page);
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(300);
   check(await page.$('.ontology-page .owner-form') !== null, 'every graph can name its owner, a learning one too');
-  check(await page.$('.ontology-page .desc-cell') === null, 'a learning graph shows no description cells');
+  check((await page.$$eval('.ontology-page .desc-cell', (cs) => cs.map((c) => c.textContent).join(' '))).includes('Вид вещей'),
+    'a learning graph shows its model\'s descriptions (Concept: «Вид вещей…»)');
 
   // --- a business graph from the sample ontology --------------------------------
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);

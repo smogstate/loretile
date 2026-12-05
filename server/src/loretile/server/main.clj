@@ -64,6 +64,7 @@
             [loretile.server.graphs :as graphs]
             [loretile.server.log :refer [log]]
             [loretile.server.mcp :as mcp]
+            [loretile.server.migrate :as migrate]
             [loretile.server.patch :as patch]
             [loretile.server.scenes :as scenes]
             [loretile.server.token :as token]
@@ -613,5 +614,7 @@
     (demos/seed!)
     ;; a release that changed the fold: every graph rebuilt aside, its old rows answering meanwhile
     (graphs/rebuild-stale!)
+    ;; graphs written before models existed bind to the Learning model
+    (migrate/migrate!)
     (embedder/start! graphs/db))
   (start!))

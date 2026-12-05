@@ -23,7 +23,7 @@
   "A node's own fields in a patch, beside its id → the node's key. Values of
    `type` and `status` are names (keywords in an op)."
   {:type :kind :title :title :definition :definition :status :status :tags :tags
-   :evidence :evidence :source-id :source-id :color :color :icon :icon :learnable :learnable?})
+   :evidence :evidence :source-id :source-id :color :color :icon :icon})
 
 (def edge-fields
   "An edge's own fields beside from / relation / to → the edge's key: its
@@ -269,7 +269,7 @@
 (defn scratch
   "A graph that holds nothing but the ontology of graph `kg` — an ontology
    graph's vocabulary (`fold/ontology-copy-op`, named `oid` at `last-id`),
-   else the copy a data graph carries (none: the learning one) — to validate
+   else the copy a data graph carries (none: no type) — to validate
    against the ontology alone; {:error …} when it is no whole ontology yet."
   [kg oid last-id]
   (let [copy (if (:ontology-graph? kg)
@@ -426,7 +426,7 @@
   "What the patch-document schema checks, and what only POST /api/validate
    does — the schema's description and the docs say the same."
   (str "A patch's nodes and edges as POST /api/patch takes them. Checked here, item by item: a node carries only its own fields "
-       "(id, type, title, definition, status, tags, evidence, source-id, color, icon, learnable, properties); its type is one of the "
+       "(id, type, title, definition, status, tags, evidence, source-id, color, icon, properties); its type is one of the "
        "ontology's; its properties fit that type's fields (kinds, limits, patterns, enums; no undeclared name) as a merge meets them — "
        "nothing is required, null removes a property; a node with no id names a type with an identity and holds that field. An edge "
        "carries only its own fields; its relation is one of the ontology's; its properties fit the relation's fields (as a node's); an end "
@@ -500,8 +500,7 @@
    own text (`x-version`, `$id` urn:loretile:schema:<version>). Sorted all
    the way down."
   [p]
-  (let [custom? (not (profile/learning? p))
-        types (sort-by (comp name :id) (profile/node-types p))
+  (let [types (sort-by (comp name :id) (profile/node-types p))
         rels (sort-by (comp name :id) (profile/relations p))
         keyed (vec (sort (for [t types :when (string? (:identity t))] (name (:id t)))))
         id-schema {"type" "string" "pattern" "\\S"}
@@ -517,7 +516,7 @@
                              {"required" ["id"]}))}))
         rel-branch
         (fn [r]
-          (let [ends? (and custom? (not= :grounded-in (:id r)))
+          (let [ends? (not= :grounded-in (:id r))
                 dom (when ends? (concrete p (:from r)))
                 rng (when ends? (concrete p (:to r)))
                 ;; a keyed end's type; plain ids pass (`properties` reads objects only)
@@ -536,7 +535,7 @@
                       "properties" (into {"id" id-schema "properties" {"type" "object"}
                                           "status" {"enum" ["accepted" "deprecated" "proposed"]}}
                                          (concat (remove #(#{"status"} (first %)) (own node-fields))
-                                                 [["type" (if custom? {"enum" (mapv (comp name :id) types)} {"type" "string"})]]))
+                                                 [["type" {"enum" (mapv (comp name :id) types)}]]))
                       "additionalProperties" false
                       "anyOf" (cond-> [{"required" ["id"]}]
                                 (seq keyed) (conj {"required" ["type" "properties"] "properties" {"type" {"enum" keyed}}}))}

@@ -73,15 +73,17 @@
             (pop* ".nav-legend" :tour/data-legend-t :tour/data-legend)]
      [(pop* "svg.graph" :tour/map-t :tour/map)
       (pop* "svg.graph" :tour/legend-t :tour/legend)])
+   (remove nil?
    [
     ;; five steps, not thirteen (UX review 2026-10-02 #7): what the map is,
     ;; what it shows, the flagship, where it leads, the two hats. The rail
     ;; tools explain themselves by tooltip when the author reaches for them
     ;; the assistant is the flagship — kintale learned to never skip it
     (pop* ".rail .nav-chat" :tour/chat-t :tour/chat kind)
-    (pop* ".rail .nav-course" :tour/course-t :tour/course)
-    (pop* ".hats" :tour/hats-t :tour/hats)]
-   ;; (a step whose element is absent — the course and the hats outside learning — is left out)
+    ;; the course door is on every data graph; its step speaks where a course is
+    (when (= :learning kind) (pop* ".rail .nav-course" :tour/course-t :tour/course))
+    (pop* ".hats" :tour/hats-t :tour/hats)])
+   ;; (a step whose element is absent — the hats where no course is — is left out)
    ;; the views steps ride along for a first visit (its flag set with this one's)
    (views-steps kind))))
 

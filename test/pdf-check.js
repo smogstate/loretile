@@ -44,11 +44,11 @@ fs.writeFileSync(FIXTURE, makePdf(['GROUP BY puts rows into buckets', 'HAVING fi
 
 const MOCK_OPS = {
   concepts: [
-    { id: 'group-by', title: 'GROUP BY', definition: 'Складывает строки в корзины',
+    { type: 'Concept', id: 'group-by', title: 'GROUP BY', definition: 'Складывает строки в корзины',
       evidence: '[стр. 1] GROUP BY puts rows into buckets' },
-    { id: 'having', title: 'HAVING', definition: 'Фильтр по корзинам' },
+    { type: 'Concept', id: 'having', title: 'HAVING', definition: 'Фильтр по корзинам' },
     // duplicate id in the same response — the guard must drop it
-    { id: 'group-by', title: 'GROUP BY (дубль)', definition: 'Дубль' },
+    { type: 'Concept', id: 'group-by', title: 'GROUP BY (дубль)', definition: 'Дубль' },
   ],
   edges: [{ from: 'having', to: 'group-by', type: 'requires', why: 'HAVING без GROUP BY не имеет смысла' }],
   objects: [], questions: [],
@@ -141,7 +141,8 @@ const MOCK_OPS = {
   check((await page.$$('.srcpage')).length === 2, 'viewer splits the extraction into 2 pages');
   check(await page.$('.srcpage.hit#src-p2') !== null, 'anchor p2 highlighted');
   check(await page.$('a[download]') !== null, 'original downloadable');
-  check(/Темы на этом источнике/.test(await page.$eval('.panel', (e) => e.textContent)), 'viewer lists grounded concepts');
+  // a graph with no course or questions speaks of nodes, not topics (words by the graph's kind)
+  check(/Узлы на этом источнике/.test(await page.$eval('.panel', (e) => e.textContent)), 'viewer lists grounded concepts');
   await page.screenshot({ path: 'test/shot-source.png' });
 
   // concept page links back to the source

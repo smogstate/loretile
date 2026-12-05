@@ -1,7 +1,7 @@
 // The integrity block of review 2026-10-16, as a person meets it:
 //  A3  an imported log is replayed through the guard: a file whose graph
-//      takes an ontology copy that declares a learning relation id is
-//      refused, the graph unchanged
+//      takes an ontology copy that declares a reserved relation id
+//      (`implements`, which builds a typed ontology) is refused, the graph unchanged
 //  A5  the topic editor belongs to its topic: going to another topic with
 //      the form open does not carry the first topic's text along
 //  A6  a new course never takes an existing course's id
@@ -20,7 +20,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-'));
 const CRAFTED = path.join(dir, 'log.edn');
 // a well-formed `change` (the schema takes it): only the guard can refuse it
-fs.writeFileSync(CRAFTED, '{:ev/id "x1" :ev/ns "g" :ev/actor "a" :ev/ts 1 :ev/type :change :ops [[:graph-set {:ontology "evil" :ontology-copy {:id "evil" :title "Evil" :node-types [{:id :thing :label "thing"}] :relations [{:id :requires :label "requires" :from #{:thing} :to #{:thing} :ordering? true}]}}]]}\n');
+fs.writeFileSync(CRAFTED, '{:ev/id "x1" :ev/ns "g" :ev/actor "a" :ev/ts 1 :ev/type :change :ops [[:graph-set {:ontology "evil" :ontology-copy {:id "evil" :title "Evil" :node-types [{:id :thing :label "thing"}] :relations [{:id :implements :label "implements" :from #{:thing} :to #{:thing}}]}}]]}\n');
 
 (async () => {
   const app = await startApp({ shape: 'anthropic', demos: true });
@@ -55,7 +55,7 @@ fs.writeFileSync(CRAFTED, '{:ev/id "x1" :ev/ns "g" :ev/actor "a" :ev/ts 1 :ev/ty
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
   await (await page.$('.import-graph input[type=file]')).uploadFile(CRAFTED); await sleep(800);
   const a3 = await text('div.error');
-  check(/не импортирован/.test(a3), 'A3: a log whose ontology copy takes «requires» is refused, in words');
+  check(/не импортирован/.test(a3), 'A3: a log whose ontology copy takes «implements» is refused, in words');
   // the guard's refusal said in words (ui/error-text of the refusal), never the validator's EDN
   check(/Файл модели не принят/.test(a3) && !/\{:/.test(a3.split('Подробности')[0]), 'A3: refused by the guard (an unsound vocabulary), not by the schema: ' + a3.slice(0, 240));
   check((await page.evaluate(async () => await loretileLog())) === log0, 'A3: and the open graph is unchanged');

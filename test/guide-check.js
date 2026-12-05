@@ -30,7 +30,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
         const body = JSON.parse(opts.body);
         window.__calls.push({ system: body.system, user: window.__llm.flat(body), tools: window.__llm.tools(body) });
         const q = /помощник ученика/.test(body.system) ? window.__q.guide
-          : /учебные концепты/.test(body.system) ? window.__q.intake : null;
+          : /Онтология этой базы/.test(body.system) ? window.__q.intake : null;
         const reply = q ? (q.length > 1 ? q.shift() : q[0]) : { edges: [] };
         return window.__llm.respond(body, reply);
       }
@@ -89,7 +89,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.evaluate(() => { window.__q.intake = [{ concepts: [], note: 'Про эту тему: всё на месте.' }]; window.__calls = []; });
   await page.type('.chat .composer textarea', 'что тут не хватает?');
   await page.keyboard.press('Enter'); await sleep(1200);
-  const a = await calls('учебные концепты');
+  const a = await calls('Онтология этой базы');
   check(a.length && /Сейчас перед пользователем тема group-by/.test(a[0].system), 'it is told the topic last in view, so «this topic» needs no repeating');
 
   await browser.close();

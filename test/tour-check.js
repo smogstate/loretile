@@ -155,6 +155,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(500);
   await page.click('.rail .nav-add');
   await page.waitForSelector('.modal input');
+  await page.waitForSelector('.modal select.node-type option[value="Concept"]', { timeout: 10000 }); await page.select('.modal select.node-type', 'Concept');   // a graph on the Learning model
   await page.type('.modal input', 'Первый');
   await page.click('.modal button.primary');
   await page.waitForFunction(() => !document.querySelector('.modal input'), { timeout: 10000, polling: 50 });

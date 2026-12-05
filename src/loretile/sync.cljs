@@ -461,14 +461,17 @@
    (POST /api/graph/copy) titled `(title-of demo)`. A data demo on a demo
    ontology gets THAT demo's copy first and is bound to it: the person may
    change the model, and their data follows their model, never the shared
-   one. A promise of the copy's id."
+   one — but the Learning model, the starter every course demo is on. A
+   promise of the copy's id."
   [demo title-of]
   (if-let [c (store/copy-of demo)]
     (p/resolved c)
     (or (get @copying demo)
         (let [pr (-> (p/let [l (if (sequential? @listed) @listed (p/then (refresh-list!) (fn [_] @listed)))
                              onto (when (sequential? l) (:ontology (some #(when (= demo (:id %)) %) l)))
-                             oc (when (str/starts-with? (str onto) (schema/demo-id "")) (demo-copy! onto title-of))
+                             ;; the Learning model stays the shared one: every course demo is on it
+                             oc (when (and (str/starts-with? (str onto) (schema/demo-id "")) (not= onto fold/learning-model-id))
+                                  (demo-copy! onto title-of))
                              id (store/new-graph-id)
                              title (title-of demo)
                              _ (graph-edn "copy" (cond-> {:graph demo :to id :title title} oc (assoc :ontology oc)))]
@@ -493,6 +496,24 @@
       (p/finally #(reset! store/opening nil))))
 
 (defonce ^:private booted (atom nil))   ; how this boot built the graph: :rows | nil
+
+(defn start-unwritten!
+  "Graph `gid` on no model yet (never written — an old first visit's graph, a
+   check's empty one — or holding only sources: a document dropped on
+   «nothing open»), as it is about to take a node: put on the model its
+   registry row names, else the Learning model — so the add dialog
+   (`ui/new-concept-form`) has the model's types before the first node, and
+   typed text is read in them (`chat/send!`). Its title too when it was
+   never written. A document dropped on it is asked about first instead (the
+   triage card)."
+  [gid]
+  (let [kg (store/kg)
+        row (some #(when (= gid (:id %)) %) @store/graphs)]
+    (when (and (= gid @store/current) (nil? (:ontology kg))
+               (not (:ontology-graph? kg)) (empty? (store/graph-events gid)))
+      (store/append! {:ev/type :change
+                      :ops [[:graph-set (cond-> {:ontology (or (:ontology row) fold/learning-model-id)}
+                                          (zero? (or (store/seed-head gid) 0)) (assoc :title (store/graph-title gid)))]]}))))
 
 (defn boot-kg!
   "Boot: the open graph's seed from the server's rows. A promise."

@@ -30,9 +30,11 @@ const COURSE = {
   await page.setViewport({ width: 1280, height: 800 });
   const shot = async (name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
   const tap = async (sel) => { await page.evaluate((s) => { const e = document.querySelector(s); if (e) e.click(); }, sel); await sleep(350); };
-  // every word a person can meet: the text, and titles, labels and placeholders
+  // every word a person can meet: the text, and titles, labels and placeholders —
+  // but the course door (a course can be made on any data graph, 2026-12-05)
   const words = () => page.evaluate(() => [document.body.innerText,
-    ...[...document.querySelectorAll('[title],[aria-label],[placeholder]')].map((e) => [e.title, e.getAttribute('aria-label'), e.placeholder].filter(Boolean).join('\n'))].join('\n'));
+    ...[...document.querySelectorAll('[title],[aria-label],[placeholder]')].filter((e) => !e.closest('.nav-course'))
+      .map((e) => [e.title, e.getAttribute('aria-label'), e.placeholder].filter(Boolean).join('\n'))].join('\n'));
   const open = async (loc, demo) => {
     await page.goto(app.base, { waitUntil: 'networkidle0' });
     await page.evaluate((loc) => { localStorage.clear(); localStorage.setItem('loretile-locale', loc); for (const k of ['tour', 'chat-tour', 'learn-tour', 'views-tour']) localStorage.setItem(`loretile-${k}-done`, '1'); }, loc);

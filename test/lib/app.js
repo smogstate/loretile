@@ -49,6 +49,53 @@ const appendEdn = (base, gid, mapEdn) => fetch(`${base}api/graph/append`, {
 
 const edn = (v) => (typeof v === 'string' ? JSON.stringify(v) : String(v));
 
+// A graph needs a model before it takes a node: a check's hand-written log of
+// topics is written in «Обучение», the Learning model the server always holds
+// (kg/demo/build_learning_model.py). `learning(logEdn)`: its first change names
+// the model (the server fills in the copy), an old tag becomes its type and a
+// topic with none is a Concept. A log that names an ontology is left as it is.
+const LEARNING_MODEL = 'urn:loretile:demo:learning-model';
+const TYPES = { fact: 'Fact', definition: 'Concept', procedure: 'Procedure', principle: 'Principle', judgment: 'Judgment' };
+// the end of the map that opens at `i` (a «{»), strings skipped
+const mapEnd = (s, i) => {
+  for (let d = 0, str = false; i < s.length; i++) {
+    const c = s[i];
+    if (str) { if (c === '\\') i++; else if (c === '"') str = false; }
+    else if (c === '"') str = true;
+    else if (c === '{' || c === '[') d++;
+    else if (c === '}' || c === ']') { d--; if (d === 0) return i; }
+  }
+  return -1;
+};
+// a map's top-level keys
+const topKeys = (m) => {
+  const keys = new Set();
+  for (let i = 1, d = 0, str = false; i < m.length - 1; i++) {
+    const c = m[i];
+    if (str) { if (c === '\\') i++; else if (c === '"') str = false; }
+    else if (c === '"') str = true;
+    else if ('{[('.includes(c)) d++;
+    else if ('}])'.includes(c)) d--;
+    else if (d === 0 && c === ':' && /[\s{]/.test(m[i - 1])) keys.add(m.slice(i).match(/^:[\w?-]+/)[0]);
+  }
+  return keys;
+};
+const kinded = (log) => {
+  let out = log.replace(/:kind :(fact|definition|procedure|principle|judgment)\b/g, (_, k) => ':kind :' + TYPES[k]);
+  const re = /\[:node-set\s+"(?:[^"\\]|\\.)*"\s+\{/g;
+  let m; const at = [];
+  while ((m = re.exec(out))) {
+    const open = m.index + m[0].length - 1;
+    const close = mapEnd(out, open);
+    const ks = topKeys(out.slice(open, close + 1));
+    if (ks.has(':title') && !ks.has(':is') && !ks.has(':kind')) at.push(open + 1);
+  }
+  for (const i of at.reverse()) out = out.slice(0, i) + ':kind :Concept ' + out.slice(i);
+  return out;
+};
+const learning = (log) => (/:ontology /.test(log) ? log
+  : kinded(log).replace(':ops [', `:ops [[:graph-set {:ontology "${LEARNING_MODEL}"}] `));
+
 /**
  * opts: shape ('anthropic' | 'openai-compat'), model, embedModel (the browser
  * asks api/embed under this name; none: no vectors), localModel (true: the
@@ -102,7 +149,7 @@ async function startApp(opts = {}) {
     async seed(gid, logEdn) {
       gid = urn(gid);
       const r = await fetch(`${base}api/graph/append`, {
-        method: 'POST', headers: { 'content-type': 'application/edn' }, body: `{:graph "${gid}" :after 0 :events ${logEdn}}`,
+        method: 'POST', headers: { 'content-type': 'application/edn' }, body: `{:graph "${gid}" :after 0 :events ${learning(logEdn)}}`,
       });
       const text = await r.text();
       if (!r.ok || /:error/.test(text)) throw new Error(`seeding ${gid} failed: ${r.status} ${text.slice(0, 400)}`);
@@ -115,8 +162,8 @@ async function startApp(opts = {}) {
     events: (gid) => graphOp(base, 'events', { graph: urn(gid) }).then((r) => r.text()),
     /** POST api/graph/<name> with a JSON body naming the graph — no id in a URL */
     op: (name, body) => graphOp(base, name, body),
-    /** events (an EDN vector, as a string) appended to graph `gid` after batch `after` */
-    append: (gid, eventsEdn, after = 0) => appendEdn(base, urn(gid), `{:after ${after} :events ${eventsEdn}}`),
+    /** events (an EDN vector, as a string) appended to graph `gid` after batch `after` (a new topic a Concept) */
+    append: (gid, eventsEdn, after = 0) => appendEdn(base, urn(gid), `{:after ${after} :events ${kinded(eventsEdn)}}`),
     async stop() {
       if (proc.exitCode === null) { proc.kill(); await new Promise((ok) => proc.once('exit', ok)); }
       fs.rmSync(dir, { recursive: true, force: true });
@@ -129,4 +176,4 @@ async function startApp(opts = {}) {
 const demoLog = (name) => '[' + fs.readFileSync(path.join(ROOT, 'kg/demo', name + '.edn'), 'utf8')
   .split('\n').filter((l) => l.trim() && !l.startsWith(';')).join('\n') + ']';
 
-module.exports = { startApp, demoLog, urn, FIRST, graphOp, appendEdn };
+module.exports = { startApp, demoLog, urn, FIRST, graphOp, appendEdn, learning, kinded, LEARNING_MODEL };

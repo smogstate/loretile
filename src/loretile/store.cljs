@@ -289,7 +289,7 @@
       id)))
 
 (defn profile
-  "The open graph's ontology (the learning profile unless its log set one)."
+  "The open graph's ontology (`profile/none` until its log binds one)."
   []
   (fold/profile (kg)))
 
@@ -870,8 +870,7 @@
      [:node-set (name (:id t)) (cond-> {:title (:label t)}
                                  (seq (:description t)) (assoc :definition (:description t))
                                  (:color t) (assoc :color (:color t))
-                                 (:icon t) (assoc :icon (:icon t))
-                                 (:learnable? t) (assoc :learnable? true))])
+                                 (:icon t) (assoc :icon (:icon t)))])
    (for [r (:relations p) :when (not= :grounded-in (:id r)) f (:from r) to (:to r)]
      [:edge-set (name f) (:id r) (name to)
       (select-keys r [:label :inverse :description :ordering? :acyclic? :symmetric?])])))
@@ -893,15 +892,16 @@
       id)))
 
 (defn create-graph!
-  "A new graph titled `title`, opened: on the built-in learning ontology
-   (\"learning\"), as an ontology graph (`fold/types-ontology`), or bound to
-   an ontology graph of this device (its id). Its id, or nil (the open graph
+  "A new graph titled `title`, opened: on the Learning model (nil — named
+   in its first event, the server fills in the copy), as an ontology graph
+   (`fold/types-ontology`), or bound to an ontology graph of this device (its id). Its id, or nil (the open graph
    could not be shelved, or the binding was refused — then `last-error`).
    The Graphs view's form and the assistant's create-graph both make graphs
    here; `id` is the URN the form asked for (none: one is made)."
   [title ontology & [id]]
   (cond
-    (or (nil? ontology) (= "learning" ontology)) (new-graph! title {:id id})
+    (or (nil? ontology) (and (= fold/learning-model-id ontology) (not (whole-ontology? ontology))))
+    (new-graph! title {:id id :ontology fold/learning-model-id})
     (= fold/types-ontology ontology) (new-ontology-graph! title nil id)
     :else (when-let [gid (new-graph! title {:id id})]
             (after! (bind! gid ontology)
@@ -1066,7 +1066,7 @@
    untrusted (security review 2026-10-03): every event must pass the
    schema AND the guard, replayed in order onto `base` (default: an empty
    graph) as if appended — the schema alone let a crafted file declare
-   `requires` in a custom profile, a cycle or a dangling edge (review
+   `implements` as a relation, a cycle or a dangling edge (review
    2026-10-16 A3). `skip` = ids already in the graph, not replayed."
   [text & [base skip]]
   (try

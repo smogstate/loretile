@@ -54,16 +54,31 @@
     {}
     (into {} (keep (fn [[sid s]] (when-let [t (source-file dir [(:title s) (:ref s)])] [sid t]))) (:sources kg))))
 
+(defn- read-log [path] (vec (reader/read-string (str "[" (.readFileSync fs path "utf8") "]"))))
+
+(defn- sibling-model
+  "A demo log names its model graph by its demo id (urn:loretile:demo:<slug>)
+   and the server fills in the copy: here, the model's log beside the file
+   (<slug>.<locale>.edn, the locale of `path`'s name) folded — {:kg :last-id}
+   or nil."
+  [path oid]
+  (let [slug (when (str/starts-with? (str oid) (schema/demo-id "")) (subs oid (count (schema/demo-id ""))))
+        loc (second (re-find #"\.([a-z]{2})\.edn$" path))
+        f (when (and slug loc) (str (.dirname (js/require "path") path) "/" slug "." loc ".edn"))]
+    (when (and f (.existsSync fs f))
+      (let [evs (read-log f)] {:kg (fold/kg evs) :last-id (:ev/id (last evs))}))))
+
 (defn- load-log!
   "Fold the file into `state` when it is new or changed. Every event must
    pass the schema and the guard (a log from elsewhere is untrusted, as in
-   the app's import); a bad file keeps the previous graph and reports."
+   the app's import); a bad file keeps the previous graph and reports. A
+   model named without its copy is filled in from beside it (`sibling-model`)."
   []
   (let [{:keys [path mtime]} @state
         now (try (.-mtimeMs (.statSync fs path)) (catch :default _ nil))]
     (when (and now (not= now mtime))
       (try
-        (let [evs (vec (reader/read-string (str "[" (.readFileSync fs path "utf8") "]")))
+        (let [evs (fold/bound (read-log path) #(sibling-model path %))
               bad (first (remove schema/valid? evs))
               ;; and the guard, replayed in order, as the app's import does
               r (when-not bad (fold/replay fold/empty-kg evs))]

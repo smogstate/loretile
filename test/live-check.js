@@ -16,7 +16,8 @@ const G = 'urn:test:live';
   const app = await startApp();
   const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
   check((await patch({ graph: G, id: 'c1', create: { title: 'Живой граф' },
-    nodes: [{ id: 'n1', title: 'Сервис', properties: { owner: 'альфа', size: '3' } }] })).stored, 'the graph is on the server');
+    // on the Learning model (a new graph's default): a Section declares no field, so it takes any property
+    nodes: [{ id: 'n1', type: 'Section', title: 'Сервис', properties: { owner: 'альфа', size: '3' } }] })).stored, 'the graph is on the server');
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   const open = async (hash) => {
     const ctx = await browser.createBrowserContext();
@@ -48,7 +49,7 @@ const G = 'urn:test:live';
 
     // B changes a property and adds a topic: A, untouched, shows both
     check(await append(B, '{:ev/type :change :ops [[:node-set "n1" {:properties {"size" "10"}}]]}') === null, 'B changes a property');
-    check(await append(B, '{:ev/type :change :ops [[:node-set "n2" {:title "Новый узел"}]]}') === null, 'B adds a topic');
+    check(await append(B, '{:ev/type :change :ops [[:node-set "n2" {:title "Новый узел" :kind :Section}]]}') === null, 'B adds a topic');
     const t0 = Date.now();
     check(await waitFor(async () => await value(A, 'size') === '10', 20000), `A's popup shows the new value without a reload (${Math.round((Date.now() - t0) / 1000)} s)`);
     check(await waitFor(() => A.evaluate(() => [...document.querySelectorAll('svg.graph .node')].some((n) => /Новый узел/.test(n.textContent))), 5000),

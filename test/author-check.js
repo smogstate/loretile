@@ -29,6 +29,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
     await page.evaluate(() => document.querySelector('.rail .nav-add').click());
     await page.waitForSelector('.modal input');
+    await page.waitForSelector('.modal select.node-type option[value="Concept"]', { timeout: 10000 }); await page.select('.modal select.node-type', 'Concept');   // a graph on the Learning model
     await page.type('.modal input', title);
     await page.type('.modal textarea', title + ' — определение.');
     await page.click('.modal button.primary'); await sleep(400);
@@ -81,7 +82,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
   await page.evaluate(() => document.querySelector('.entity-row.on .export-agent').click()); await sleep(300);
   const md = await page.evaluate(() => (window.__blob ? window.__blob.text() : ''));
-  check(/## Ещё одна `[^`]+`\n- type: concept\n- added by Анна К\.; last changed by Анна К\. on \d{4}-\d\d-\d\d/.test(md), 'the agent export names the author of each topic');
+  check(/## Ещё одна `[^`]+`\n- type: Concept\n- added by Анна К\.; last changed by Анна К\. on \d{4}-\d\d-\d\d/.test(md), 'the agent export names the author of each topic');
 
   // undo passes over a naming: its reverse names others, which the guard
   // refuses — undo stuck there for the session (code review 2026-11-25)

@@ -114,12 +114,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   // properties of a type, in its popup
   const sup = await idOf('Поставщик');
   await page.goto(BASE + '#/c/' + encodeURIComponent(sup), { waitUntil: 'networkidle0' }); await sleep(600);
-  // colour, icon and «learnable» are folded under «Оформление», after what the node says
+  // colour and icon are folded under «Оформление», after what the node says
+  // (the «learnable» flag is gone: a type is a topic by implementing the
+  // Learning model's interface, not by a flag)
   check(await page.$eval('.node-props .node-look', (d) => !d.open && d.previousElementSibling !== null).catch(() => false),
     'the look is folded, after the properties');
   await page.click('.node-props .node-look > summary'); await sleep(200);
-  check(await page.$('.node-props .prop-color') !== null && await page.$('.node-props .prop-learnable') !== null,
-    'a type\'s popup edits its colour and learnable flag');
+  check(await page.$('.node-props .prop-color') !== null && await page.$('.node-props .prop-learnable') === null,
+    'a type\'s popup edits its colour (no learnable flag)');
   // a colour chosen: the picker commits with the browser's change event
   await page.evaluate(() => {
     const i = document.querySelector('.prop-color');
@@ -127,13 +129,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     i.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await sleep(300);
-  await page.click('.prop-learnable'); await sleep(300);
   await page.type('.prop-new-key', 'пример');
   await page.type('.prop-new-value', 'ООО Ромашка');
   await page.click('.prop-add-btn'); await sleep(400);
   const l1 = await log();
-  check(/:color "#ff8800"/.test(l1) && /:learnable\? true/.test(l1) && /:properties \{"пример" "ООО Ромашка"\}/.test(l1),
-    'colour, flag and a free property are node-set ops in the log');
+  check(/:color "#ff8800"/.test(l1) && /:properties \{"пример" "ООО Ромашка"\}/.test(l1),
+    'colour and a free property are node-set ops in the log');
   check(await page.$eval('.prop-row .prop-value', (e) => e.value).catch(() => '') === 'ООО Ромашка', 'the free property shows as a row');
   await page.click('.node-props .icon-current'); await sleep(200);
   await page.click('.icon-picker .icon-pick[title="person"]'); await sleep(400);
@@ -315,9 +316,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
   await page.click('.graphs-page .new-graph');
   await page.waitForSelector('.new-graph-form');
-  const opts = await page.$$eval('.new-graph-form label.kind-choice', (ls) => ls.map((l) => l.querySelector('input').value + '=' + l.textContent));
-  check(opts.some((o) => /^model=Свою модель/.test(o)) && opts.some((o) => /^learning=Учебный курс/.test(o)) && opts.some((o) => /^urn:loretile:graph:.*=По готовой модели: Онтология: Магазин/.test(o)),
-    `the form offers your own model, a course and the graphs that describe types (${opts.length})`);
+  // the Learning model is the server's: offered once its rows have come
+  await page.waitForSelector('.new-graph-form input.new-graph-kind[value="urn:loretile:demo:learning-model"]', { timeout: 10000 }).catch(() => {});
+  const opts =await page.$$eval('.new-graph-form label.kind-choice', (ls) => ls.map((l) => l.querySelector('input').value + '=' + l.textContent));
+  check(opts.some((o) => /^model=Свою модель/.test(o)) && opts.some((o) => /^urn:loretile:demo:learning-model=По готовой модели: Обучение/.test(o)) && opts.some((o) => /^urn:loretile:graph:.*=По готовой модели: Онтология: Магазин/.test(o)),
+    `the form offers your own model, the Learning model (a course) and the graphs that describe types (${opts.join(" | ")})`);
   // your own model: the model (an ontology graph) and its data graph; a fresh model needs a type before data
   await formCreate('Склад', 'model');
   check(await page.evaluate(() => location.hash) === '#/', 'the model opens on its map');
@@ -366,11 +369,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const rows = await G.listRows(page, BASE);
   check(['Магазин', 'Онтология: Магазин', 'Склад — модель', 'Склад', 'Склад: данные'].every((t) => rows.some((r) => r.replace('*', '') === t)),
     `the Graphs view lists every graph, ontologies included (${rows.join(' | ')})`);
-  check(await page.$$eval('.graphs-page .entity-row', (es) => es.every((e) => e.querySelector('.export-log') && e.querySelector('.export-agent') && e.querySelector('.export-ttl'))),
+  // rows opened here (the Learning model every server holds is a server row:
+  // its md and Turtle come once it is opened)
+  check(await page.$$eval('.graphs-page .entity-row:not(.server-row)', (es) => es.every((e) => e.querySelector('.export-log') && e.querySelector('.export-agent') && e.querySelector('.export-ttl'))),
     'each row exports (edn, md, ttl)');
   const rowText = (t) => page.evaluate((t) => { const r = [...document.querySelectorAll('.entity-row')].find((e) => e.querySelector('.entity-title').textContent === t); return r ? r.textContent + (r.querySelector('.delete') ? ' [delete]' : '') : ''; }, t);
   const mine = await rowText('Мой граф');
-  check(/обучение/.test(mine), `each row names its kind — learning by default (${mine})`);
+  // never written, it is on no model yet: a data graph, no model named
+  check(/данные · —/.test(mine), `each row names its kind — a graph on no model yet (${mine})`);
   check(/данные · Онтология: Магазин/.test(await rowText('Магазин')), 'a data graph\'s row names its ontology');
   const used = await rowText('Онтология: Магазин');
   check(/графов с ней: 1/.test(used) && !/\[delete\]/.test(used), 'a graph others use as their ontology says how many, and has no delete');

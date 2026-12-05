@@ -4,8 +4,8 @@
 // the model: Маша adds the types «Сервис» and «Человек» and the relation
 // «владеет», follows the top bar's «Заполнить» to the data graph, adds «Иван»
 // and «Сервис оплаты» and links them, without a reload; a type added to the
-// model later reaches the data graph by itself. «Учебный курс» makes a
-// learning graph. The palette shows what it FOUND before its commands (under
+// model later reaches the data graph by itself. «Обучение» is one of the
+// ready models: a graph on it. The palette shows what it FOUND before its commands (under
 // «Действия») and Enter opens the first found; «Справка» — in the drawer and
 // the palette — opens the guide course on its map.
 // Usage: node test/new-graph-check.js (it starts the server: test/lib/app.js)
@@ -64,8 +64,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       urnHidden: !f.querySelector('.new-graph-more').open,
     }));
     check(/Системы нашей команды/.test(form.ph) && !/учебник/.test(form.ph), `the title's example is a team's systems (${form.ph})`);
-    check(form.kinds[0] === 'model*' && form.kinds.includes('learning') && form.kinds.includes('urn:loretile:demo:platform-model'),
-      `«Свою модель» chosen, «По готовой модели» per model the server holds, «Учебный курс» (${form.kinds.join(' ')})`);
+    check(form.kinds[0] === 'model*' && form.kinds.includes('urn:loretile:demo:learning-model') && form.kinds.includes('urn:loretile:demo:platform-model')
+          && !form.kinds.includes('learning'),
+      `«Свою модель» chosen, «По готовой модели» per model the server holds — «Обучение» one of them, no «Учебный курс» (${form.kinds.join(' ')})`);
     check(/Что будете описывать\?/.test(form.text) && !/Онтология|встроенная/.test(form.text), 'it asks what you will describe, in plain words');
     check(form.urnHidden, 'the URN waits under «Дополнительно»');
 
@@ -144,10 +145,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.click('.drawer .nav-help'); await sleep(1200); await app.loaded(page);
     check((await bar()).title === 'Loretile: полное руководство' && await page.$('.drawer') === null, 'and it opens the guide too');
 
-    // «Учебный курс»: a learning graph, as before
+    // «Обучение»: a graph on the Learning model, a ready model like any other
     await G.newGraph(page, BASE, 'Курс по SQL', 'learning'); await app.loaded(page); await sleep(500);
     b = await bar();
-    check(b.title === 'Курс по SQL' && b.tag === 'обучение' && /Курс по SQL", :server\? true\}/.test(await registry()), `«Учебный курс» makes a learning graph (${b.tag})`);
+    check(b.title === 'Курс по SQL' && /Обучение/.test(b.tag) && /Курс по SQL"[^}]*:ontology "urn:loretile:demo:learning-model"/.test(await registry()),
+      `«Обучение» makes a graph on the Learning model (${b.tag})`);
   } finally {
     await browser.close();
     await app.stop();

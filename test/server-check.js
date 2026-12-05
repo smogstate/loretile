@@ -116,7 +116,11 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
         .then((r) => r.status));
     if (reply !== 200) fail('api/llm answered ' + reply);
     const chat = seen.filter((x) => x.url === '/v1/chat');
-    if (chat.map((x) => x.auth).join(',') !== 'Bearer tok-1,Bearer tok-2') fail('token refresh on 401: ' + JSON.stringify(chat.map((x) => x.auth)));
+    // the first call to the gateway — an embedding of the Learning model every server
+    // holds, or this chat — carries tok-1, is refused, and the token is refreshed once
+    const auths = seen.map((x) => x.auth);
+    if (auths[0] !== 'Bearer tok-1' || auths.slice(1).some((a) => a !== 'Bearer tok-2') || !chat.length || chat[chat.length - 1].auth !== 'Bearer tok-2')
+      fail('token refresh on 401: ' + JSON.stringify(auths));
     if (errors.length) fail('page errors: ' + errors.join('; '));
 
     // graphs kept by the server (wiki/Graph-Sync.md): list, load, store
@@ -130,14 +134,15 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
     const post = (id, body) => fetch(`http://localhost:${PORT}/api/graph/append`,
       { method: 'POST', headers: { 'content-type': 'application/edn' }, body: `{:graph "${id}" ` + body.slice(1) }).then(answer);
     let r = await list();
-    if (r.status !== 200 || r.text.trim() !== '[]') fail('an empty store lists no graphs: ' + r.status + ' ' + r.text);
+    // every server holds «Обучение», the Learning model, and nothing else to begin with
+    if (r.status !== 200 || !/^\[\{:id "urn:loretile:demo:learning-model"[^{}]*\}\]$/.test(r.text.trim())) fail('an empty store lists only the Learning model: ' + r.status + ' ' + r.text);
     const ev = (id, ts, ops) => `{:ev/id "${id}" :ev/ns "urn:test:g-1" :ev/actor "a" :ev/ts ${ts} :ev/type :change :ops ${ops}}`;
-    r = await post('urn:test:g-1', `{:after 0 :events [${ev('e1', 1, '[[:graph-set {:title "Магазин"}]]')} ${ev('e2', 2, '[[:node-set "x" {:title "Икс"}]]')}]}`);
+    r = await post('urn:test:g-1', `{:after 0 :events [${ev('e1', 1, '[[:graph-set {:title "Магазин"}]]')} ${ev('e2', 2, '[[:node-set "x" {:title "Икс" :kind :Concept}]]')}]}`);
     if (!/:seq 1/.test(r.text) || !/:stored 2/.test(r.text) || !/:events \[\]/.test(r.text)) fail('a first batch is stored as seq 1: ' + r.text);
-    r = await post('urn:test:g-1', `{:after 1 :events [${ev('e2', 2, '[[:node-set "x" {:title "Икс"}]]')}]}`);
+    r = await post('urn:test:g-1', `{:after 1 :events [${ev('e2', 2, '[[:node-set "x" {:title "Икс" :kind :Concept}]]')}]}`);
     if (!/:seq 1/.test(r.text) || !/:stored 0/.test(r.text)) fail('a resent event is skipped, no new batch: ' + r.text);
     // a second browser, behind, sends its own and gets the first one's
-    r = await post('urn:test:g-1', `{:after 0 :events [${ev('b1', 3, '[[:node-set "y" {:title "Игрек"}]]')}]}`);
+    r = await post('urn:test:g-1', `{:after 0 :events [${ev('b1', 3, '[[:node-set "y" {:title "Игрек" :kind :Concept}]]')}]}`);
     if (!/:seq 2/.test(r.text) || !/"e1"/.test(r.text) || !/"e2"/.test(r.text) || /"b1"/.test(r.text))
       fail('a second client gets what it lacked, not its own: ' + r.text);
     r = await op('events', { graph: 'urn:test:g-1', after: 1 });
@@ -204,7 +209,7 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
     const arrived = (text) => [...embeddedAt.keys()].find((k) => k.includes(text));
     for (let i = 1; i <= 3; i++) {
       const text = `Свежий текст ${i}`, t0 = Date.now();
-      r = await post('urn:test:fresh', `{:after ${i - 1} :events [{:ev/id "f-${i}" :ev/ns "urn:test:fresh" :ev/actor "a" :ev/ts 9 :ev/type :change :ops [[:node-set "n-${i}" {:title "${text}"}]]}]}`);
+      r = await post('urn:test:fresh', `{:after ${i - 1} :events [{:ev/id "f-${i}" :ev/ns "urn:test:fresh" :ev/actor "a" :ev/ts 9 :ev/type :change :ops [[:node-set "n-${i}" {:title "${text}" :kind :Concept}]]}]}`);
       for (let k = 0; k < 30 && !arrived(text); k++) await sleep(100);
       const ms = arrived(text) ? embeddedAt.get(arrived(text)) - t0 : null;
       if (r.status !== 200 || ms === null || ms > 1000) fail(`an edit's new text is embedded right after its commit (edit ${i}: ${ms === null ? 'not within 3 s' : ms + ' ms'})`);

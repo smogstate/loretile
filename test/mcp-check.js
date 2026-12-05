@@ -44,20 +44,20 @@ const text = (r) => (r.result && r.result.content && r.result.content[0].text) |
   check(list.result.tools.every((t) => t.inputSchema && t.inputSchema.type === 'object'), 'each with a JSON schema');
 
   const onto = await call('tools/call', { name: 'describe-ontology', arguments: {} });
-  check(/ontology: Learning/.test(text(onto)) && /requires/.test(text(onto)), 'describe-ontology names the learning vocabulary');
+  check(/ontology: Обучение/.test(text(onto)) && /requires/.test(text(onto)), 'describe-ontology names the learning vocabulary');
 
   const found = await call('tools/call', { name: 'search-nodes', arguments: { query: 'GROUP BY' } });
   check(/group-by — /.test(text(found)), `search-nodes finds GROUP BY (${text(found).split('\n')[0]})`);
 
   const node = await call('tools/call', { name: 'open-node', arguments: { id: 'group-by' } });
-  check(/definition: /.test(text(node)) && /requires: /.test(text(node)) && /material \(/.test(text(node)), 'open-node gives definition, relations and material');
+  check(/definition: /.test(text(node)) && /требует: /.test(text(node)) && /material \(/.test(text(node)), 'open-node gives definition, relations and material');
   check(!/options|key:/.test(text(node)), 'and never a question stem or key');
 
   const all = await call('tools/call', { name: 'list-nodes', arguments: {} });
   check(text(all).split('\n').length > 10 && text(all).indexOf('select') < text(all).indexOf('group-by'), 'list-nodes puts foundations first');
 
   const req = await call('tools/call', { name: 'list-edges', arguments: { relation: 'requires', node: 'group-by' } });
-  check(/GROUP BY[^\n]*—requires→ /.test(text(req)) && !/grounded/.test(text(req)), `list-edges lists one relation around one node (${text(req).split('\n')[0]})`);
+  check(/GROUP BY[^\n]*—требует→ /.test(text(req)) && !/grounded/.test(text(req)), `list-edges lists one relation around one node (${text(req).split('\n')[0]})`);
   const nope = await call('tools/call', { name: 'list-edges', arguments: { relation: 'triggers' } });
   check(/no relation triggers/.test(text(nope)), 'an unknown relation is said in words');
   const cqs = await call('tools/call', { name: 'check-cqs', arguments: {} });
@@ -65,7 +65,7 @@ const text = (r) => (r.result && r.result.content && r.result.content[0].text) |
 
   // validate-json: against the file's graph — an edge may reach its nodes — or its ontology alone
   const v = JSON.parse(text(await call('tools/call', { name: 'validate-json', arguments: {
-    nodes: [{ id: 'x-new', type: 'procedure', title: 'X' }],
+    nodes: [{ id: 'x-new', type: 'Procedure', title: 'X' }],
     edges: [{ from: 'x-new', relation: 'requires', to: 'group-by' }, { from: 'x-new', relation: 'triggers', to: 'group-by' }] } })) || '{}');
   check(v.ok === false && v.items && v.items[0].ok && v.items[1].ok && v.items[2].problems[0].rule === 'unknown-relation',
     'validate-json against the file\'s graph: an edge to a node it holds is fine, an unknown relation is named (' + JSON.stringify(v).slice(0, 140) + ')');
@@ -90,15 +90,17 @@ const text = (r) => (r.result && r.result.content && r.result.content[0].text) |
   fs.writeFileSync(path.join(docs, 'blob.md'), 'binary\u0000data');
   fs.symlinkSync(path.join(dir, 'secret.md'), path.join(docs, 'link.md'));
   const ev = (id, rest) => `{:ev/id "${id}" :ev/ns "t" :ev/actor "t" :ev/ts 1 ${rest}}`;
+  // a graph takes a node only on a model: a one-type model, carried as its copy
   fs.writeFileSync(path.join(dir, 'log.edn'), [
+    ev('0', ':ev/type :change :ops [[:graph-set {:ontology "urn:test:m" :ontology-copy {:id "urn:test:m" :title "T" :node-types [{:id :node :label "node"}] :relations []}}]]'),
     ev('1', ':ev/type :change :ops [[:node-set "s-ap" {:is :source :title "ap.md" :ref "x.md"}]]'),
     ev('2', ':ev/type :change :ops [[:node-set "s-out" {:is :source :title "../secret.md" :ref "../secret.md"}]]'),
     ev('3', ':ev/type :change :ops [[:node-set "s-bin" {:is :source :title "blob.md" :ref "blob.md"}]]'),
-    ev('4', ':ev/type :change :ops [[:node-set "pay-run" {:title "Payment run" :definition "weekly" :source-id "s-ap" :evidence "Payment runs happen every Thursday" :status :accepted}]]'),
-    ev('5', ':ev/type :change :ops [[:node-set "leak" {:title "Leak" :definition "x" :source-id "s-out" :evidence "TOP SECRET" :status :accepted}]]'),
-    ev('6', ':ev/type :change :ops [[:node-set "bin" {:title "Bin" :definition "x" :source-id "s-bin" :evidence "binary" :status :accepted}]]'),
+    ev('4', ':ev/type :change :ops [[:node-set "pay-run" {:title "Payment run" :definition "weekly" :source-id "s-ap" :evidence "Payment runs happen every Thursday" :status :accepted :kind :node}]]'),
+    ev('5', ':ev/type :change :ops [[:node-set "leak" {:title "Leak" :definition "x" :source-id "s-out" :evidence "TOP SECRET" :status :accepted :kind :node}]]'),
+    ev('6', ':ev/type :change :ops [[:node-set "bin" {:title "Bin" :definition "x" :source-id "s-bin" :evidence "binary" :status :accepted :kind :node}]]'),
     ev('7', ':ev/type :change :ops [[:node-set "s-link" {:is :source :title "link.md" :ref "link.md"}]]'),
-    ev('8', ':ev/type :change :ops [[:node-set "via-link" {:title "Via link" :definition "x" :source-id "s-link" :evidence "TOP SECRET" :status :accepted}]]'),
+    ev('8', ':ev/type :change :ops [[:node-set "via-link" {:title "Via link" :definition "x" :source-id "s-link" :evidence "TOP SECRET" :status :accepted :kind :node}]]'),
   ].join('\n'));
   const srv2 = spawn('node', [SERVER, path.join(dir, 'log.edn'), '--sources', docs]);
   let buf2 = ''; const pend2 = new Map(); let n2 = 0;

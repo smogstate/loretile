@@ -62,7 +62,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   });
   const text = (sel) => page.$eval(sel, (e) => e.textContent).catch(() => '');
   const msgs = () => page.$$eval('.chat .msgs .msg', (els) => els.map((e) => e.textContent));
-  const intakeCalls = () => page.evaluate(() => window.__calls.filter((c) => /учебные концепты/.test(c.system)));
+  const intakeCalls = () => page.evaluate(() => window.__calls.filter((c) => /Онтология этой базы/.test(c.system)));
   const say = async (script, q) => {
     await page.evaluate((s) => { window.__script = s; window.__calls = []; }, script);
     await page.type('.chat .composer textarea', q);
@@ -81,7 +81,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
 
   await page.goto(BASE, { waitUntil: 'networkidle0' });
   await page.evaluate(() => {
-    localStorage.clear(); localStorage.setItem('loretile-graphs', '[{:id "urn:loretile:graph:demo" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', '"urn:loretile:graph:demo"'); localStorage.setItem('loretile-locale', 'ru');
+    localStorage.clear(); localStorage.setItem('loretile-graphs', '[{:id "urn:loretile:graph:demo" :title "Мой граф" :ontology "urn:loretile:demo:learning-model"}]'); localStorage.setItem('loretile-graph', '"urn:loretile:graph:demo"'); localStorage.setItem('loretile-locale', 'ru');
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
   });
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' });
@@ -104,7 +104,8 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
     'search-nodes and open-node ran on the server (api/graph/tools); the learner\'s tools did not: ' + served.length);
   check(/group-by — GROUP BY/.test(calls[1].user),
     'the search result goes back to the model: it found group-by');
-  check(/definition:/.test(calls[2].user) && /requires: .*WHERE/.test(calls[2].user) && /material \(\d+\)/.test(calls[2].user),
+  // a link is named by the model's own word (ru: «требует»)
+  check(/definition:/.test(calls[2].user) && /требует: .*WHERE/.test(calls[2].user) && /material \(\d+\)/.test(calls[2].user),
     'open-node hands over the definition, the links and the material');
   let m = await msgs();
   check(m.filter((x) => /запрос: (поиск по графу|узел)/.test(x)).length === 2, 'the chat shows what was looked up');
@@ -178,10 +179,10 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   calls = await intakeCalls();
   check(calls[0].tools.includes('list-graphs') && calls[0].system.includes('create-graph') && calls[0].system.includes('open-graph'),
     'the author assistant is offered list-graphs, create-graph and open-graph');
-  check(/on this device:/.test(calls[1].user) && new RegExp(firstGraph + ' — «[^»]+» \\[learning\\] \\(open now\\)').test(calls[1].user),
+  check(/on this device:/.test(calls[1].user) && new RegExp(firstGraph + ' — «[^»]+» \\[bound to ontology graph urn:loretile:demo:learning-model[^\\]]*\\] \\(open now\\)').test(calls[1].user),
     'list-graphs names the graphs on this device, their ontology, and which is open');
   await say([{ concepts: [], note: 'Создам граф.',
-               actions: [{ name: 'create-graph', args: { title: 'Процессы склада', ontology: 'learning' } },
+               actions: [{ name: 'create-graph', args: { title: 'Процессы склада', ontology: 'urn:loretile:demo:learning-model' } },
                          { name: 'create-graph', args: { title: 'Чужой', ontology: 'no-such-ontology' } },
                          { name: 'open-graph', args: { id: firstGraph } }] }], 'создай граф «Процессы склада»');
   // (a course card from the actions above is still on the pile: graph cards are told by their words)
@@ -236,7 +237,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   check(tcalls.length === 2, 'the tutor looks once, then answers: two calls (' + tcalls.length + ')');
   check(/ИНСТРУМЕНТЫ/.test(tcalls[0].system) && tcalls[0].tools.join() === 'open-node,search-nodes' && !/ДЕЙСТВИЯ/.test(tcalls[0].system),
     'the tutor\'s call offers two lookups and no actions: ' + tcalls[0].tools.join());
-  check(/definition:/.test(tcalls[1].user) && /requires:/.test(tcalls[1].user), 'it can open a topic of its course: definition and links');
+  check(/definition:/.test(tcalls[1].user) && /(требует|открывает)/.test(tcalls[1].user), 'it can open a topic of its course: definition and links');
   check((await page.evaluate(() => window.__served.length)) === 0, 'fenced to its course, the tutor reads in the browser — nothing asked of the server\'s tools');
   check(whereStem && !tcalls[1].user.includes(whereStem), 'but never the text of its questions (counted, not shown)');
   check(/window is outside this course/.test(tcalls[1].user), 'a topic outside the course is refused');
@@ -313,7 +314,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
         if (String(url).endsWith('api/graph/tools')) window.__served.push(opts.body);
         if (String(url).endsWith('api/llm')) {
           const body = JSON.parse(opts.body);
-          if (/учебные концепты/.test(body.system)) window.__bodies.push(body);
+          if (/Онтология этой базы/.test(body.system)) window.__bodies.push(body);
           const reply = /Для КАЖДОЙ пары/.test(body.system) ? { edges: [] } : (window.__script.length > 1 ? window.__script.shift() : window.__script[0]);
           return window.__llm.respond(body, reply);
         }
@@ -322,7 +323,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
     });
     await p2.goto(app2.base, { waitUntil: 'networkidle0' });
     await p2.evaluate(() => {
-      localStorage.clear(); localStorage.setItem('loretile-graphs', '[{:id "urn:loretile:graph:demo" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', '"urn:loretile:graph:demo"'); localStorage.setItem('loretile-locale', 'ru');
+      localStorage.clear(); localStorage.setItem('loretile-graphs', '[{:id "urn:loretile:graph:demo" :title "Мой граф" :ontology "urn:loretile:demo:learning-model"}]'); localStorage.setItem('loretile-graph', '"urn:loretile:graph:demo"'); localStorage.setItem('loretile-locale', 'ru');
       for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
     });
     await p2.goto(app2.base + '#/chat', { waitUntil: 'networkidle0' }); await p2.reload({ waitUntil: 'networkidle0' }); await app2.loaded(p2);
