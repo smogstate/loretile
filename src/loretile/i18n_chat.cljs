@@ -153,6 +153,7 @@
    :chat/check-rows {:ru "сверка строк" :de "Zeilenvergleich" :en "row comparison"}
    :chat/exercise-verified {:ru "Проверено запуском: решение проходит свою проверку, неверных ответов отвергнуто — {n}." :de "Durch Ausführen geprüft: die Lösung besteht ihre Prüfung, abgelehnte falsche Antworten: {n}." :en "Checked by running it: the solution passes its own check, wrong answers rejected: {n}."}
    :chat/tool-used {:ru "запрос: {tool}" :de "Abfrage: {tool}" :en "looked up: {tool}"}
+   :chat/ui-invalid {:ru "Интерактивную часть ответа показать не удалось." :de "Der interaktive Teil der Antwort ließ sich nicht anzeigen." :en "The interactive part of this answer could not be shown."}
    :chat/tool-limit {:ru "Ассистент хотел смотреть дальше, но 30 кругов поиска — предел; ответ собран из того, что найдено." :de "Der Assistent wollte weiter suchen, aber 30 Suchrunden sind die Grenze; die Antwort beruht auf dem Gefundenen." :en "The assistant wanted to keep looking, but 30 rounds of lookups is the limit; the answer uses what was found."}
    :chat/version-tag {:ru "Новая версия?" :de "Neue Version?" :en "A new version?"}
    :chat/version-q {:ru "«{new}» — новая версия «{old}», который уже в базе?" :de "Ist „{new}“ eine neue Version von „{old}“, das schon im Graphen ist?" :en "Is “{new}” a new version of “{old}”, already in the graph?"}

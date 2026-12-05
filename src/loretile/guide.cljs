@@ -9,6 +9,7 @@
   (:require [clojure.string :as str]
             [promesa.core :as p]
             [reagent.core :as r]
+            [loretile.a2ui :as a2ui]
             [loretile.chat :as chat]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
@@ -19,6 +20,7 @@
 (defonce msgs (r/atom []))     ; {:who :user|:llm|:sys :text}
 (defonce cards (r/atom []))    ; one-tap action cards
 (defonce busy (r/atom false))
+(defonce surfaces (r/atom {})) ; its answers' A2UI surfaces (loretile.a2ui)
 
 (def reads #{"search-catalog"})
 (def acts #{"start-course" "build-from-material"})
@@ -35,30 +37,44 @@
    "Отвечай ТОЛЬКО валидным JSON без markdown: {\"note\":\"ответ ученику\",\"actions\":[…]} или запрос инструментов." "\n"
    ;; i18n-ignore
    "Поле note пиши на языке ученика: " (name @i18n/locale) "."
-   (tools/prompt-block {:only reads :acts acts})))
+   (tools/prompt-block {:only reads :acts acts})
+   ;; no map beside the catalog: no node chips, no view buttons
+   (chat/ui-instruction false @surfaces)))
 
 (defn- parse [raw]
   (let [s (-> (str/trim (str raw)) (str/replace #"(?s)^```(json)?" "") (str/replace #"```\s*$" "") str/trim)]
     (try (let [m (js->clj (js/JSON.parse s) :keywordize-keys true)] (if (map? m) m {:note s}))
          (catch :default _ {:note s}))))
 
-(defn send! [text]
-  (let [text (str/trim (or text ""))]
-    (when (and (seq text) (not @busy))
-      (swap! msgs conj {:who :user :text text})
+(defn- ask!
+  "`shown` into the conversation, `said` to the model; its answer back."
+  [shown said]
+  (when-not @busy
+      (swap! msgs conj shown)
       (reset! busy true)
       (-> (tools/converse!
-           {:system (system) :user text :parse parse
+           {:system (system) :user said :parse parse
             :ctx {:kg (store/kg) :graph-id @store/current :allowed reads}
             :on-call (fn [{:keys [name args]}]
                        (swap! msgs conj {:who :trace :text (t :chat/tool-used {"{tool}" (tools/trace-text name args)})}))
             :on-limit #(swap! msgs conj {:who :sys :text (t :chat/tool-limit)})})
           (p/then (fn [reply]
-                    (when (seq (:note reply)) (swap! msgs conj {:who :llm :text (:note reply)}))
+                    (when (or (seq (:note reply)) (some? (:ui reply)))
+                      (swap! msgs conj (merge {:who :llm :text (str (:note reply))} (a2ui/take! surfaces (:ui reply)))))
                     (let [ctx {:kg (store/kg) :graph-id @store/current}]
                       (swap! cards into (keep #(when (acts (str (:name %))) (tools/action-card ctx %)) (:actions reply))))))
           (p/catch (fn [e] (swap! msgs conj {:who :sys :text (str (t :chat/error-prefix) (ex-message e))})))
-          (p/finally #(reset! busy false))))))
+          (p/finally #(reset! busy false)))))
+
+(defn send! [text]
+  (let [text (str/trim (or text ""))]
+    (when (seq text) (ask! {:who :user :text text} text))))
+
+(defn- act!
+  "A Button of an answer's surface: «→ label» here, the action to the model."
+  [action label]
+  (ask! {:who :act :text (str "\u2192 " label)}
+        (chat/action-turn action (get @surfaces (get-in action ["action" "surfaceId"])))))
 
 (defn- drop-card! [c] (swap! cards (fn [cs] (vec (remove #(= % c) cs)))))
 
@@ -71,8 +87,9 @@
         [:span.mode-badge.learner (t :guide/mode)]]
        [:div.msgs
         (when (empty? @msgs) [:div.msg.msg-llm (t :guide/lead)])
-        (for [[i m] (map-indexed vector @msgs)]
-          ^{:key i} [:div {:class (str "msg msg-" (name (:who m)))} (:text m)])
+        (let [ctx (chat/surface-ctx surfaces act! false)]
+          (for [[i m] (map-indexed vector @msgs)]
+            ^{:key i} [chat/msg-view ctx m]))
         (when @busy [tools/working :chat/thinking])]
        (when (seq @cards)
          [:div.cards

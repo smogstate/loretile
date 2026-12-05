@@ -137,6 +137,10 @@ next things being worked on.
   offers: search, open a node, list edges, find cycles, check the model,
   check the competency questions. Native tool calling where the model
   supports it.
+- **Answers with small interactive views.** A list of the nodes found, a
+  comparison, a short form for missing values, rendered in the chat from
+  A2UI; a button there sends your choice back to the assistant, and nothing
+  in it writes to the graph.
 - **Slash commands and @-mentions.** `/find`, `/save`, `/view`, `/graph`,
   `/budget` run without a model call; `@` completes a topic by name.
 - **Your model, behind your server.** Any chat-completions or messages

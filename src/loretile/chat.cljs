@@ -7,6 +7,7 @@
   (:require [clojure.string :as str]
             [promesa.core :as p]
             [reagent.core :as r]
+            [loretile.a2ui :as a2ui]
             [loretile.design :as design]
             [loretile.graph-tools :as gt]
             [loretile.typing :as typing]
@@ -31,6 +32,9 @@
 (defonce cards (r/atom []))       ; proposal cards awaiting decision
 (defonce busy (r/atom false))
 (defonce doc (r/atom nil))        ; attached document {:name :pages :text}
+;; the A2UI surfaces of this sitting's answers (loretile.a2ui): rebuilt from
+;; the stored messages (their :ui) whenever a sitting is loaded
+(defonce surfaces (r/atom {}))
 ;; the graph this sitting's cards belong to — accepting them into another
 ;; graph attached drafts to topics that do not exist there
 (defonce graph (r/atom nil))
@@ -76,6 +80,7 @@
   (reset! restoring? true)
   (reset! msgs (vec (:msgs s))) (reset! cards (vec (:cards s))) (reset! doc (:doc s))
   (reset! graph (:graph s)) (reset! decided (or (:decided s) 0)) (reset! onto (:onto s))
+  (reset! surfaces (a2ui/replay (:msgs s)))
   (reset! restoring? false))
 
 (defn restore!
@@ -996,6 +1001,86 @@
      ;; i18n-ignore
      (str " Сейчас на карте вид: " (count (get i "ids")) " узлов" (when-let [v (let [c (scene/current)] (when-not (:dirty? c) (:saved c)))] (str ", сохранённый «" (:title v) "»")) "."))))
 
+(defn ui-instruction
+  "How an ANSWER may carry a small interface (A2UI v1.0, loretile.a2ui): for
+   answers only — the author's questions, the guide — never inside a proposal
+   flow. `map?` = a map stands beside the chat (node chips, view buttons);
+   `taken` = the surfaces this conversation has, so a new one gets a new id."
+  [map? taken]
+  (let [sid (first (remove #(contains? taken %) (map #(str "s" %) (iterate inc 1))))]
+    (str
+     ;; i18n-ignore
+     "\n\nИНТЕРФЕЙС В ОТВЕТЕ (A2UI v1.0). Когда ответу помогает структура — таблица или список найденных узлов, сравнение, маленькая форма, чтобы собрать недостающие значения, чек-лист, —"
+     ;; i18n-ignore
+     " добавь в ответ поле \"ui\": список сообщений A2UI для ОДНОЙ поверхности. Текст ответа всё равно в note. Поверхность маленькая (до 30 компонентов); без нужды ui не добавляй; узлы для графа — не в ui, а как обычно."
+     ;; i18n-ignore
+     "\nНовая поверхность: [{\"version\":\"1.0\",\"createSurface\":{\"surfaceId\":\"" sid "\",\"catalogId\":\"" a2ui/catalog "\",\"components\":[…],\"dataModel\":{…}}}]."
+     ;; i18n-ignore
+     " Компоненты — плоский список {\"id\":\"латиница_цифры\",\"component\":\"…\",…}; дети — по id (child, children:[id…] или шаблон {\"path\":\"/список\",\"componentId\":\"id\"}); корень — id \"root\", глубина до 8."
+     ;; i18n-ignore
+     " Значение — литерал, {\"@path\":\"/x\"} (JSON Pointer в dataModel; в шаблоне — путь без / от элемента) или {\"@call\":\"formatString\",\"args\":{\"value\":\"Всего: ${/n}\"}}."
+     ;; i18n-ignore
+     "\nКомпоненты: Card{child} Row/Column/List{children} Tabs{tabs:[{title,child}]} Divider Text{text, variant: body|caption} Icon{name}"
+     ;; i18n-ignore
+     " Button{child: id Text, variant: default|primary|borderless, action:{event:{name, context:{ключ: литерал или {\"@path\"}}}}}"
+     ;; i18n-ignore
+     " TextField{label, value:{\"@path\"}, variant: shortText|longText|number} CheckBox{label, value} ChoicePicker{label, options:[{label,value}], value:{\"@path\" к списку строк}, variant: mutuallyExclusive|multipleSelection}"
+     ;; i18n-ignore
+     " Slider{label, min, max, value} DateTimeInput{label, value, enableDate, enableTime}"
+     (when map?
+       ;; i18n-ignore
+       (str " NodeChip{node: id узла} — чип узла графа (нажатие открывает узел) ViewButton{label, recipe:[шаги вида: {\"step\":\"show\",\"ids\":[…]}, {\"step\":\"expand\",\"id\":…}, {\"step\":\"path\",\"from\":…,\"to\":…},"
+            ;; i18n-ignore
+            " {\"step\":\"select\",\"type\":…}, {\"step\":\"find\",\"query\":…}]} — строит этот вид на карте (не сохраняет)"))
+     ;; i18n-ignore
+     ". Функции (@call): formatString formatNumber formatCurrency formatDate pluralize required regex length numeric email and or not; проверки полей — \"@checks\":[{condition, message}]."
+     ;; i18n-ignore
+     " Нет Image, Video, AudioPlayer, Modal, openUrl."
+     ;; i18n-ignore
+     "\nПоля ввода пишут в dataModel у пользователя; тебе ничего не приходит, пока он не нажмёт Button — тогда получишь сообщение action с context. Поверхность ничего не меняет в графе."
+     ;; i18n-ignore
+     " Чтобы изменить уже показанную поверхность — updateDataModel {surfaceId, path, value} (null удаляет) или updateComponents {surfaceId, components} с её surfaceId.")))
+
+(defn action-turn
+  "What the model reads when a Button of an answer's surface was pressed: the
+   A2UI action, and the surface as it stands (the intake keeps no history)."
+  [action s]
+  (let [json #(js/JSON.stringify (clj->js %))
+        comps (json (vals (:components s)))]
+    (str
+     ;; i18n-ignore
+     "Пользователь нажал кнопку в интерфейсе твоего ответа (A2UI v1.0). Сообщение action:\n" (json action)
+     (when s
+       ;; i18n-ignore
+       (str "\nПоверхность " (get-in action ["action" "surfaceId"]) " сейчас — компоненты: " (if (> (count comps) 24000) "…" comps)
+            ;; i18n-ignore
+            "\nданные: " (json (:data s))))
+     ;; i18n-ignore
+     "\nОтветь на это действие в note. Поверхность можно обновить в ui (updateDataModel или updateComponents с её surfaceId) или показать новую."
+     ;; i18n-ignore
+     " Материала тут нет: concepts пустые, если действие не просит предложить узлы.")))
+
+(defn surface-ctx
+  "What a conversation's surfaces render and act through: its surfaces atom,
+   `on-action` (fn [action label]) its own send path; `map?` = a map stands
+   beside it — node chips open nodes, view buttons build views (else absent)."
+  [store on-action map?]
+  (cond-> {:store store :locale (name @i18n/locale) :on-action on-action}
+    map? (assoc :node-info (fn [id] (when-let [c (get-in (store/kg) [:concepts id])]
+                                      {:title (or (:title c) id) :type (profile/kind-label (store/profile) (:kind c))}))
+                :open-node #(set! js/location.hash (str "#/c/" (js/encodeURIComponent %)))
+                ;; a draft on the map, never saved (wiki/Views.md)
+                :build-view #(scene/draft! (mapv (fn [st] (into {} (map (fn [[k v]] [(keyword k) v])) st)) %)))))
+
+(defn msg-view
+  "One message of a conversation: its text, the surface its answer created,
+   or the muted note that its interface could not be shown."
+  [ctx m]
+  [:div {:class (str "msg msg-" (name (:who m)))}
+   (:text m)
+   (when-let [sid (:surface m)] [a2ui/surface (assoc ctx :sid sid)])
+   (when (:ui-invalid m) [:div.muted.a2ui-invalid (t :chat/ui-invalid)])])
+
 (defn- ask-with-tools!
   "An intake call in which the model may LOOK first (tools/converse!). The
    chat shows each lookup and a notice when the rounds run out. `max-tokens`
@@ -1127,7 +1212,10 @@
   [home d material prior step!]
   (p/let [summary (existing-summary (store/kg) material)
           touched (when (:changeset? d) (changeset-block (store/kg) material))
-          ops (ask-with-tools! (str (ops-instruction) (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction) (content-language) (answer-language) (screen-context) "\n\n" summary touched
+          ops (ask-with-tools! (str (ops-instruction) (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction)
+                                    ;; typed text is a question or a request: its answer may carry an interface
+                                    (when-not d (ui-instruction true @surfaces))
+                                    (content-language) (answer-language) (screen-context) "\n\n" summary touched
                               (when (seq prior)
                                 ;; i18n-ignore
                                 (str "\nУже предложено из этого материала — эти узлы не повторяй; но если в этой части о них есть подробности"
@@ -1196,7 +1284,8 @@
                                   batch home)]
           {:concepts batch
            :dropped (- (count (:concepts ops)) (count ok-c) (count waiting))
-           :note (:note ops)}))))))))
+           :note (:note ops)
+           :ui (when-not d (:ui ops))}))))))))
 
 (defn- part-label [{:keys [i n from to]}]
   (if from
@@ -1539,6 +1628,7 @@
   ;; output cap (no valid JSON) is read again in halves — a dense
   ;; process document answered 7.5–9.3k tokens per 20k-char part
   ;; against a 4096 cap and lost every part (business dogfood 2026-10-15)
+  (let [ui (atom nil)]   ; a typed answer's interface (one part: no document)
   (letfn [(run [queue done prior dropped notes]
             (if (or (empty? queue) @stop?)
               (p/resolved {:i done :n (+ done (count queue)) :prior prior :dropped dropped :notes notes})
@@ -1547,7 +1637,8 @@
                 (reset! progress (assoc part :step :concepts))
                 (-> (intake-part! home d (material part) prior
                                   #(swap! progress assoc :step %))
-                    (p/then (fn [r] (run (subvec queue 1) (inc done) (into prior (:concepts r))
+                    (p/then (fn [r] (when (some? (:ui r)) (reset! ui (:ui r)))
+                                    (run (subvec queue 1) (inc done) (into prior (:concepts r))
                                          (+ dropped (:dropped r)) (conj notes (:note r)))))
                     (p/catch (fn [e]
                                (cond
@@ -1569,11 +1660,12 @@
     (-> (run (vec parts) 0 [] 0 [])
         (p/then (fn [{:keys [i n prior dropped notes]}]
                   (swap! msgs conj
-                         {:who :llm
-                          :text (cond
-                                  (< i n) (t :chat/parts-stopped {"{i}" i "{n}" n "{c}" (count prior)})
-                                  (> n 1) (t :chat/parts-done {"{n}" n "{c}" (count prior)})
-                                  :else (or (some not-empty notes) (t :chat/proposals-note)))})
+                         (merge {:who :llm
+                                 :text (cond
+                                         (< i n) (t :chat/parts-stopped {"{i}" i "{n}" n "{c}" (count prior)})
+                                         (> n 1) (t :chat/parts-done {"{n}" n "{c}" (count prior)})
+                                         :else (or (some not-empty notes) (if @ui "" (t :chat/proposals-note))))}
+                                (a2ui/take! surfaces @ui)))
                   (when (pos? dropped)
                     (swap! msgs conj {:who :sys :text (str (t :chat/dropped-prefix) dropped)}))
                   (when (and d (= i n) (store/append-to? home)) (add-missing-steps! d prior))))
@@ -1581,7 +1673,7 @@
                    (swap! msgs conj {:who :sys :text (if (:wrong-graph (ex-data e))
                                                        (t :chat/wrong-graph)
                                                        (str (t :chat/error-prefix) (ex-message e)))})))
-        (p/finally #(do (reset! busy false) (reset! progress nil)))))))
+        (p/finally #(do (reset! busy false) (reset! progress nil))))))))
 
 (declare command? run-command! said-with)
 
@@ -1627,6 +1719,21 @@
           (when (seq text) (ontology-turn! home text said)))
 
       :else (content-intake! home d text said))))
+
+(defn act!
+  "A Button of an answer's surface pressed: a quiet line «→ label», and the
+   A2UI action to the model as a turn — the normal send path (budget, tools);
+   its answer may update the surface, show a new one or propose cards."
+  [action label]
+  (cond
+    @busy nil
+    (foreign?) (swap! msgs conj {:who :sys :text (t :chat/cards-other-graph {"{title}" (store/graph-title @graph)})})
+    :else (let [home @store/current
+                said (action-turn action (get @surfaces (get-in action ["action" "surfaceId"])))]
+            (swap! msgs conj {:who :act :text (str "\u2192 " label)})
+            (if (:ontology-graph? (store/kg))
+              (ontology-intake! home nil nil said)
+              (content-intake! home nil nil said)))))
 
 ;; --- the drafting bench: the model drafts exercises, the runtime judges -------
 ;; wiki/Exercises.md «The bench». Every draft must pass the AUTHOR's gate
@@ -3362,8 +3469,9 @@
              [:div.row
               [:button.primary.interview-door {:on-click #(start-ontology-interview! @store/current)}
                [icons/icon :chat] (t :chat/interview-door)]])])
-        (for [[i m] (map-indexed vector @msgs)]
-          ^{:key i} [:div {:class (str "msg msg-" (name (:who m)))} (:text m)])
+        (let [ctx (surface-ctx surfaces act! true)]
+          (for [[i m] (map-indexed vector @msgs)]
+            ^{:key i} [msg-view ctx m]))
         (when @busy
           ;; a document's parts get the bar; a message, the working line
           (if (let [{:keys [n from]} @progress] (or from (> n 1))) [intake-progress] [tools/working :chat/thinking]))]

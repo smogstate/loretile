@@ -181,6 +181,7 @@
   [ids]
   (show! (distinct (concat (get (info) "ids") ids))))
 (defn open-alone! "A new draft of topic `id` alone." [id] (go! [{:step "show" :ids [id]}] nil))
+(defn draft! "A new draft of recipe `rc` (an answer's ViewButton) — never saved." [rc] (go! rc nil))
 
 (defn back!
   "The state before (Home included). A promise of its answer."

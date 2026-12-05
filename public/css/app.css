@@ -1331,3 +1331,38 @@ h3 .problem-badge { margin-left: 8px; font-size: 11px; vertical-align: middle; }
 .first-visit .demo-pick { min-width: 0; margin: 8px 0 14px; }
 .first-visit .new-graph-form { border-top: 1px solid var(--line); padding-top: 12px; }
 .first-visit .new-graph-form h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+
+/* An answer's interface (A2UI v1.0, loretile.a2ui): inside its bubble, in the
+   app's own look — tokens only, both themes, 390 px wide */
+.msg-act { align-self: flex-end; color: var(--muted); font-size: 13px; padding: 0 4px; background: none; }
+.a2ui { white-space: normal; margin-top: 8px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.a2ui-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--card); }
+.a2ui-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.a2ui-column { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.a2ui-list.a2ui-row { flex-wrap: nowrap; overflow-x: auto; }
+.a2ui-list.a2ui-column { gap: 4px; }
+.a2ui-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.a2ui-caption { color: var(--muted); font-size: 12px; }
+.a2ui-divider { border: 0; border-top: 1px solid var(--line); margin: 2px 0; width: 100%; }
+.a2ui-divider.vertical { border-top: 0; border-left: 1px solid var(--line); width: auto; align-self: stretch; margin: 0 2px; }
+.a2ui-icon { width: 16px; height: 16px; flex: none; color: var(--muted); }
+.a2ui-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.a2ui-field input, .a2ui-field textarea { margin: 0; font-size: 14px; padding: 7px 10px; }
+.a2ui-label { color: var(--muted); font-size: 12px; }
+.a2ui-check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.a2ui-check input { width: auto; margin: 0; accent-color: var(--accent); }
+.a2ui-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.a2ui-slider { display: flex; align-items: center; gap: 8px; }
+.a2ui-slider input { accent-color: var(--accent); padding: 0; border: 0; background: none; }
+.a2ui-error { color: var(--danger); font-size: 12px; }
+.a2ui-button { align-self: flex-start; }
+.a2ui-borderless { border-color: transparent; background: none; color: var(--accent); padding-left: 4px; padding-right: 4px; }
+.a2ui-node { gap: 6px; max-width: 100%; align-self: flex-start; }
+.a2ui-node span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.a2ui-node .muted { font-size: 11px; }
+.a2ui-view .ico { width: 15px; height: 15px; }
+.a2ui-tabbar { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 8px; overflow-x: auto; }
+.a2ui-tabbar button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 4px 10px; }
+.a2ui-tabbar button.on { border-bottom-color: var(--accent); color: var(--accent); }
+.a2ui-wait { color: var(--muted); }
+.a2ui-invalid { font-size: 12px; margin-top: 4px; font-style: italic; }
