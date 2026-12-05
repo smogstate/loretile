@@ -79,6 +79,8 @@
                        "сужение может поднять min, но не опустить"]
    :raises-max        [:narrowing "a narrowing may lower max, never raise it"
                        "сужение может опустить max, но не поднять"]
+   :adds-field        [:narrowing "an inherited record is closed: a narrowing may not add a field to it — declare the field where the record is introduced"
+                       "унаследованная запись закрыта: сужение не может добавить в неё поле — объяви поле там, где запись вводится"]
    :retypes           [:narrowing "keep the inherited value type, or name one derived from it"
                        "оставь унаследованный тип значения или укажи производный от него"]
    :empty-enum        [:narrowing "the declarations together allow no value: their enums share nothing"

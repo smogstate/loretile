@@ -62,13 +62,13 @@
               (and max (> n max)) (t :ui/fc-at-most {"{n}" max})
               (seq enum) (out (some #{n} enum))))
       (= "text" base)
-      (let [c (count s)
+      (let [c (typing/text-length s)
             ;; a pattern never runs on a longer text (typing/pattern-text-max)
             mx (if (seq patterns) (cljs.core/min (or max typing/pattern-text-max) typing/pattern-text-max) max)]
         (cond (and min (< c min)) (i18n/tn (- min c) [:ui/fc-more-1 :ui/fc-more-2 :ui/fc-more-5])
               (and mx (> c mx)) (str (t :ui/fc-at-most {"{n}" mx}) " " (t (i18n/plural mx [:ui/fc-char-1 :ui/fc-char-n :ui/fc-char-n])))
-              (some #(not (re-find (re-pattern %) s)) patterns)
-              (t :ui/fc-format {"{f}" (if (some? example) (str example) (first (remove #(re-find (re-pattern %) s) patterns)))})
+              (some #(not (re-find (typing/compile-pattern %) s)) patterns)
+              (t :ui/fc-format {"{f}" (if (some? example) (str example) (first (remove #(re-find (typing/compile-pattern %) s) patterns)))})
               (seq enum) (out (some #{s} enum))))
       (= "date-time" base) (when-not (re-find typing/iso-date-time s) (t :ui/fc-format {"{f}" (or (some-> example str) date-example)})))))
 
@@ -394,7 +394,7 @@
 (def ^:private holder-field-kinds
   "Model problems whose detail is [holder field] (typing/problems' second
    and third rounds)."
-  #{:narrows-nothing :loosens-required :loosens-nullable :widens-enum :lowers-min :raises-max :retypes
+  #{:narrows-nothing :loosens-required :loosens-nullable :widens-enum :lowers-min :raises-max :retypes :adds-field
     :empty-enum :min-above-max :enum-breaks-a-limit :bad-identity :unknown-value :value-type-cycle})
 
 (defn problem-at

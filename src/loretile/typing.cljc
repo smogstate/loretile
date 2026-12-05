@@ -33,6 +33,47 @@
 
 (def base-types #{"text" "integer" "number" "boolean" "date-time" "list" "map"})
 
+(defn text-length
+  "A text's length as JSON Schema counts it (minLength, maxLength): its code
+   points — an emoji is one character, not two UTF-16 units. The write
+   check, the app's live check and the schema count alike."
+  [s]
+  #?(:clj (.codePointCount ^String s 0 (count s)) :cljs (.-length (js/Array.from s))))
+
+#?(:clj
+   (def ^:private js-space
+     "What JS (and so JSON Schema, and the app's live check) counts as \\s
+      beyond Java's ASCII whitespace."
+     "\\s\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff"))
+
+#?(:clj
+   (defn- as-js
+     "Pattern `p` rewritten so Java reads it as JS does: `$` (outside a
+      class) is the end of the text — Java's also matches before a final
+      line break, so \"AB-1\\n\" passed «^[A-Z]{2}-\\d$» on the server and
+      failed in the app and in JSON Schema — and \\s / \\S take JS's
+      Unicode spaces (a no-break space)."
+     [p]
+     (loop [cs (seq p) in-class? false out (StringBuilder.)]
+       (if-let [c (first cs)]
+         (cond
+           (= c \\) (let [n (second cs)]
+                       (cond (= n \s) (recur (nnext cs) in-class? (.append out (if in-class? js-space (str "[" js-space "]"))))
+                             (and (= n \S) (not in-class?)) (recur (nnext cs) in-class? (.append out (str "[^" js-space "]")))
+                             :else (recur (nnext cs) in-class? (cond-> (.append out c) n (.append n)))))
+           in-class? (recur (next cs) (not= c \]) (.append out c))
+           (= c \[) (recur (next cs) true (.append out c))
+           (= c \$) (recur (next cs) false (.append out "\\z"))
+           :else (recur (next cs) false (.append out c)))
+         (str out)))))
+
+(defn compile-pattern
+  "A declared pattern (or Loretile's own) compiled to match as JS matches
+   it — the app's live check, JSON Schema's validators and the write check
+   give one verdict."
+  [p]
+  #?(:clj (re-pattern (as-js p)) :cljs (re-pattern p)))
+
 (def ^:private decl-keys #{:value :required :nullable :enum :pattern :min :max :items :values :fields :distinct :description :labels :example})
 
 ;; --- JSON in: property names as sent ------------------------------------------------
@@ -47,10 +88,14 @@
 (defn json-props
   "Free properties from keywordized JSON: string names all the way down, so
    «Display Name» or «a/b» round-trip — the patch's, MCP's and the in-app
-   assistant's node proposals alike."
+   assistant's node proposals alike. A whole number sent as 7.0 is stored as
+   7 (the JVM reads it as a double): one value whichever way a client writes
+   it — an identity of 7 is the same key as 7.0, an integer field holds an
+   integer."
   [v]
   (cond (map? v) (into {} (for [[k x] v] [(key-name k) (json-props x)]))
         (sequential? v) (mapv json-props v)
+        #?@(:clj [(and (double? v) (Double/isFinite v) (== v (Math/rint v)) (< (Math/abs (double v)) 9.0E15)) (long v)])
         :else v))
 
 ;; --- declarations as an ontology graph's nodes hold them (JSON, string keys) -----
@@ -188,16 +233,46 @@
 
 (defn- loosening
   "Why declaration `d` (as its holder wrote it, expanded) would loosen or
-   retype `inherited` (expanded), or nil."
-  [d inherited]
-  (cond
-    (and (:base d) (:base inherited) (not= (:base d) (:base inherited))) :retypes
-    (and (:base d) (seq (:chain inherited)) (not (some #{(first (:chain inherited))} (:chain d)))) :retypes
-    (and (false? (:required d)) (:required inherited)) :loosens-required
-    (and (true? (:nullable d)) (false? (:nullable inherited))) :loosens-nullable
-    (and (:enum d) (:enum inherited) (not (set/subset? (set (:enum d)) (set (:enum inherited))))) :widens-enum
-    (and (:min d) (:min inherited) (< (:min d) (:min inherited))) :lowers-min
-    (and (:max d) (:max inherited) (> (:max d) (:max inherited))) :raises-max))
+   retype `inherited` (expanded): [kind path] — `path` \"\" or the nested
+   place, «.items», «.fields-name» … — or nil. Nested declarations alike:
+   a nested field the inherited record does not declare is :adds-field (the
+   record is closed: a node of the type would break the interface), and
+   null stays refused where the inherited nested field says nothing (its
+   default)."
+  ([d inherited] (loosening d inherited true))
+  ([d inherited top?]
+   (or (some-> (cond
+                 (and (:base d) (:base inherited) (not= (:base d) (:base inherited))) :retypes
+                 (and (:base d) (seq (:chain inherited)) (not (some #{(first (:chain inherited))} (:chain d)))) :retypes
+                 (and (false? (:required d)) (:required inherited)) :loosens-required
+                 ;; top level: fields-of states false; nested: unstated is false
+                 (and (true? (:nullable d)) (if top? (false? (:nullable inherited)) (not (:nullable inherited)))) :loosens-nullable
+                 (and (:enum d) (:enum inherited) (not (set/subset? (set (:enum d)) (set (:enum inherited))))) :widens-enum
+                 (and (:min d) (:min inherited) (< (:min d) (:min inherited))) :lowers-min
+                 (and (:max d) (:max inherited) (> (:max d) (:max inherited))) :raises-max)
+               (vector ""))
+       (some (fn [k] (when (and (map? (get d k)) (map? (get inherited k)))
+                       (when-let [[why at] (loosening (get d k) (get inherited k) false)] [why (str "." (name k) at)])))
+             [:items :values])
+       (when (map? (:fields d))
+         (some (fn [[n x]]
+                 (cond (and (map? (:fields inherited)) (not (contains? (:fields inherited) n))) [:adds-field (str "." n)]
+                       (and (map? x) (map? (get-in inherited [:fields n])))
+                       (when-let [[why at] (loosening x (get-in inherited [:fields n]) false)] [why (str "." n at)])))
+               (sort-by key (:fields d)))))))
+
+(defn- vt-loosenings
+  "Where declaration `d` (as written) loosens the value type it names — a
+   limit the value type already holds tighter, which its expansion would
+   drop silently (a max of 200 on a percent of max 100): [[kind path]];
+   nested declarations alike. A declaration over a value type narrows it."
+  [c d]
+  (concat
+   (when (and (string? (:value d)) (not (base-types (:value d))) (not (:error (chain c (:value d)))))
+     (some-> (loosening (expand c (dissoc d :value)) (expand c {:value (:value d)})) vector))
+   (mapcat (fn [k] (when (map? (get d k)) (for [[why at] (vt-loosenings c (get d k))] [why (str "." (name k) at)]))) [:items :values])
+   (when (map? (:fields d))
+     (mapcat (fn [[n x]] (when (map? x) (for [[why at] (vt-loosenings c x)] [why (str "." n at)]))) (sort-by key (:fields d))))))
 
 (defn- contradiction
   "Why an effective declaration accepts no value, or nil."
@@ -207,8 +282,8 @@
     (and (:min d) (:max d) (> (:min d) (:max d))) :min-above-max
     (and (:enum d) (:base d) (#{"text" "integer" "number" "boolean"} (:base d))
          (not-every? (fn [v] (case (:base d)
-                               "text" (and (string? v) (every? #(re-find (re-pattern %) v) (:patterns d))
-                                           (or (nil? (:min d)) (>= (count v) (:min d))) (or (nil? (:max d)) (<= (count v) (:max d))))
+                               "text" (and (string? v) (every? #(re-find (compile-pattern %) v) (:patterns d))
+                                           (or (nil? (:min d)) (>= (text-length v) (:min d))) (or (nil? (:max d)) (<= (text-length v) (:max d))))
                                ("integer" "number") (and (number? v) (or (nil? (:min d)) (>= v (:min d))) (or (nil? (:max d)) (<= v (:max d))))
                                "boolean" (boolean? v)))
                      (:enum d)))
@@ -293,7 +368,7 @@
       (re-find #"\\[1-9bBpPkQE]" p) "a pattern uses no backreferences, \\b, \\p or quoting"
       (> (count qs) 3) "a pattern has at most 3 variable quantifiers (* + ? {n,m})"
       (> (count (filter #{:unbounded} qs)) 2) "a pattern has at most 2 unbounded quantifiers (* + {n,} or a wide {n,m})"
-      :else (try (re-pattern p) nil (catch #?(:clj Exception :cljs :default) _ "a pattern that does not compile")))))
+      :else (try (compile-pattern p) nil (catch #?(:clj Exception :cljs :default) _ "a pattern that does not compile")))))
 
 (def ^:private value-checks
   "What each declaration key's value must be."
@@ -327,7 +402,7 @@
    names none), its own limits, pattern and allowed values?"
   [d base ex]
   (let [lo (when (number? (:min d)) (:min d)) hi (when (number? (:max d)) (:max d))
-        size (case base ("integer" "number") ex "text" (count ex) nil)
+        size (case base ("integer" "number") ex "text" (text-length ex) nil)
         pat (when (and (string? (:pattern d)) (nil? (pattern-problem (:pattern d)))) (:pattern d))]
     (boolean
      (or (case base
@@ -339,7 +414,7 @@
          (and (= "date-time" base) (string? ex) (not (re-find iso-date-time ex)))
          (and (number? size) lo (< size lo))
          (and (number? size) hi (> size hi))
-         (and pat (string? ex) (not (re-find (re-pattern pat) ex)))
+         (and pat (string? ex) (not (re-find (compile-pattern pat) ex)))
          (and (sequential? (:enum d)) (seq (:enum d)) (not (some #(= % ex) (:enum d))))))))
 
 (defn written-problems
@@ -460,8 +535,15 @@
                      {:error :narrows-nothing :detail [(name hid) n]})
                    (for [hid all-ids [n d] (:fields (holder c hid))
                          :let [up (get (inherited hid) n)] :when up
-                         :let [why (loosening (expand c d) (:decl up))] :when why]
-                     {:error why :detail [(name hid) n]})
+                         :let [[why at] (loosening (expand c d) (:decl up))] :when why]
+                     {:error why :detail [(name hid) (str n at)]})
+                   ;; a declaration over a value type narrows it: never a looser limit
+                   (for [hid (concat all-ids (keys (:rels c)))
+                         [n d] (:fields (or (holder c hid) (get (:rels c) hid))) :when (map? d)
+                         [why at] (vt-loosenings c d)]
+                     {:error why :detail [(name hid) (str n at)]})
+                   (for [[id vd] (:vts c) [why at] (vt-loosenings c vd)]
+                     {:error why :detail (cond-> [id] (seq at) (conj (subs at 1)))})
                    ;; a relation's field is declared there, once: it names its value
                    (for [[rid r] (:rels c) [n d] (:fields r) :when (not (:value d))]
                      {:error :narrows-nothing :detail [(name rid) n]}))]
@@ -505,28 +587,36 @@
 
 ;; --- compiling a type's schema --------------------------------------------------------
 
-(def iso-date-time
-  #"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$")
+(def iso-date-time-source
+  "A date-time's shape, as JSON Schema's pattern says it."
+  "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(Z|[+-]\\d{2}:\\d{2})?)?$")
+
+(def iso-date-time (compile-pattern iso-date-time-source))
 
 (defn- ->malli
   "One expanded declaration → a Malli form, built by Loretile (no form from data)."
   [d]
   (let [lim (fn [base] (cond-> base (:min d) (conj [:>= (:min d)]) (:max d) (conj [:<= (:max d)])))
         s (case (:base d)
-            "text" (into [:and [:string (cond-> {} (:min d) (assoc :min (:min d)) (:max d) (assoc :max (:max d)))]]
-                         (when (seq (:patterns d))
-                           ;; a pattern never runs on more than pattern-text-max characters
-                           (cons [:string {:max pattern-text-max}]
-                                 (for [p (:patterns d) :let [re (re-pattern p)]]
-                                   [:fn {:error/message (str "should match " p)}
-                                    (fn [v] (and (string? v) (<= (count v) pattern-text-max) (boolean (re-find re v))))]))))
+            "text" (let [chars (fn [n] (str n " character" (when (not= 1 n) "s")))
+                         ;; a length in code points (`text-length`), as JSON Schema counts it
+                         len (fn [rule n ok?] [:fn {:error/message (str "should be at " (if (= "min" rule) "least " "most ") (chars n)) :rule rule}
+                                               (fn [v] (or (not (string? v)) (ok? (text-length v) n)))])
+                         mx (if (seq (:patterns d)) (min (or (:max d) pattern-text-max) pattern-text-max) (:max d))]
+                     (into [:and :string]
+                           (concat (when (:min d) [(len "min" (:min d) >=)])
+                                   (when mx [(len "max" mx <=)])
+                                   ;; a pattern never runs on more than pattern-text-max characters
+                                   (for [p (:patterns d) :let [re (compile-pattern p)]]
+                                     [:fn {:error/message (str "should match " p) :rule "pattern"}
+                                      (fn [v] (or (not (string? v)) (and (<= (text-length v) pattern-text-max) (boolean (re-find re v)))))]))))
             "integer" (lim [:and :int])
             "number" (lim [:and number?])
             "boolean" :boolean
             "date-time" [:and :string [:re iso-date-time]]
             "list" (cond-> [:and [:vector (cond-> {} (:min d) (assoc :min (:min d)) (:max d) (assoc :max (:max d)))
                                   (if (:items d) (->malli (:items d)) :any)]]
-                     (:distinct d) (conj [:fn {:error/message "should not repeat a value"} #(or (empty? %) (apply distinct? %))]))
+                     (:distinct d) (conj [:fn {:error/message "should not repeat a value" :rule "distinct"} #(or (empty? %) (apply distinct? %))]))
             "map" (cond
                     (:fields d) (into [:map {:closed true}]
                                       (for [[n f] (sort-by key (:fields d))]
@@ -549,7 +639,9 @@
    required — a proposal's), cached per profile and type; `[:relation id]`
    for a relation's edges."
   [p type-id lenient?]
-  (let [k [(hash p) type-id lenient?]]
+  ;; the profile itself in the key, not its hash: two copies colliding on a
+  ;; hash must never share a schema
+  (let [k [p type-id lenient?]]
     (or (get @compiled k)
         (let [c (ctx p)
               s (fields-schema (if (vector? type-id) (relation-fields c (second type-id)) (fields-of c type-id)) lenient?)]
@@ -598,7 +690,7 @@
                    (= head :enum) "enum"
                    (= head :>=) "min"
                    (= head :<=) "max"
-                   (= head :fn) (if (str/starts-with? (str (:error/message props)) "should match") "pattern" "distinct")
+                   (= head :fn) (:rule props)
                    n (if (and (:min props) (< n (:min props))) "min" "max")
                    :else "kind")]
     (cond-> {:path (vec in) :rule rule
@@ -674,7 +766,7 @@
             "integer" (cond-> {"type" "integer"} (:min d) (assoc "minimum" (:min d)) (:max d) (assoc "maximum" (:max d)))
             "number" (cond-> {"type" "number"} (:min d) (assoc "minimum" (:min d)) (:max d) (assoc "maximum" (:max d)))
             "boolean" {"type" "boolean"}
-            "date-time" {"type" "string" "pattern" #?(:clj (str iso-date-time) :cljs (.-source iso-date-time))}
+            "date-time" {"type" "string" "pattern" iso-date-time-source}
             "list" (cond-> {"type" "array"}
                      (:items d) (assoc "items" (->json-schema (:items d)))
                      (:min d) (assoc "minItems" (:min d)) (:max d) (assoc "maxItems" (:max d))
@@ -695,6 +787,16 @@
             (seq (:chain d)) (assoc "x-value-type" (first (:chain d))))]
     (if (:nullable d) {"anyOf" [s {"type" "null"}]} s)))
 
+(defn- top-json-schema
+  "A node's or an edge's own field → JSON Schema as a write meets it: a null
+   at the top REMOVES the property (fold/merge-props), so a required field
+   never takes null, `nullable` or not — the write check refuses it as
+   missing. Nested fields keep their `nullable`: a null there is stored. (An
+   optional field's null — a removal — stays refused unless it is nullable:
+   a record has no use for it; the patch document's `$defs/node` takes it.)"
+  [d]
+  (->json-schema (cond-> d (:required d) (assoc :nullable false))))
+
 (defn json-schema
   "Type `type-id`'s schema for a node's `properties` under profile `p`, as
    JSON Schema (draft 2020-12) — what another system checks a record against
@@ -710,7 +812,7 @@
              {"type" "object"}
              (let [fs (fields-of (ctx p) type-id)]
                {"type" "object"
-                "properties" (into (sorted-map) (for [[n {:keys [decl]}] fs] [n (->json-schema decl)]))
+                "properties" (into (sorted-map) (for [[n {:keys [decl]}] fs] [n (top-json-schema decl)]))
                 "required" (vec (sort (for [[n {:keys [decl]}] fs :when (:required decl)] n)))
                 "additionalProperties" false})))))
 
@@ -767,7 +869,7 @@
              {"type" "object"}
              (let [fs (relation-fields (ctx p) rid)]
                {"type" "object"
-                "properties" (into (sorted-map) (for [[n {:keys [decl]}] fs] [n (->json-schema decl)]))
+                "properties" (into (sorted-map) (for [[n {:keys [decl]}] fs] [n (top-json-schema decl)]))
                 "required" (vec (sort (for [[n {:keys [decl]}] fs :when (:required decl)] n)))
                 "additionalProperties" false})))))
 
