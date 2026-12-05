@@ -251,7 +251,8 @@ async function seed(app, gid, evs) {
     const kids = (s, p) => s.ids.filter((id) => s.parent[id] === p).length;
     const nodeOf = (title) => page.evaluateHandle((t) => [...document.querySelectorAll('svg.graph .node')].find((n) => n.querySelector(':scope > title').textContent === t), title);
     const tap = async (title, sel) => { const h = await (await nodeOf(title)).$(sel); await h.click(); };
-    const moved = (a, b, title) => { const p = a.at[title], q = b.at[title]; return p && q ? Math.hypot(p.sx - q.sx, p.sy - q.sy) : Infinity; };
+    // on the MAP (graph units): a «+N» whose arrivals land off screen pans the view to them
+    const moved = (a, b, title) => { const p = a.at[title], q = b.at[title]; return p && q ? Math.hypot(p.x - q.x, p.y - q.y) : Infinity; };
     // pairs of drawn topics whose discs overlap (world units, 1 of slack)
     const overlaps = () => page.evaluate(() => {
       const bad = [...document.querySelectorAll('svg.graph .node')].map((g) => g.getAttribute('transform')).filter((t) => !/translate\(([-\d.e]+),([-\d.e]+)\)/.test(t));
@@ -267,7 +268,9 @@ async function seed(app, gid, evs) {
       check(badge === '+22', 'its «+N» says how many are left off: ' + badge);
       await shot('ego-6-fan');
       await tap('Луч 0', '.moons-badge'); await sleep(900);
+      const pulsing = await page.$$eval('svg.graph .node.arrived', (ns) => ns.length);
       const f2 = await page.evaluate(STATE);
+      check(pulsing === 22, `the 22 that arrived pulse once (${pulsing} marked)`);
       const others = Object.keys(f1.at).filter((t) => f2.at[t]).map((t) => moved(f1, f2, t));
       check(kids(f2, 'a0') === 30, `«+22» tapped: a0's moons open, ${kids(f2, 'a0')} of 30`);
       check(f2.centre === 'h' && moved(f1, f2, 'Ступица') <= 3 && moved(f1, f2, 'Луч 0') <= 3,
@@ -275,7 +278,12 @@ async function seed(app, gid, evs) {
       check(Math.max(...others) <= 3, `nothing else on the map moved (at most ${Math.max(...others).toFixed(1)} px)`);
       const ov = await overlaps();
       check(ov.length === 0, `no two topics overlap once the moons settled (${ov.length}${ov.length ? ': ' + ov[0] : ''})`);
-      check(f2.vb.cx === f1.vb.cx && f2.vb.cy === f1.vb.cy && f2.vb.w === f1.vb.w, 'the view did not move');
+      {
+        const box = await page.$eval('svg.graph', (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom }; });
+        const arrived = f2.ids.filter((id) => f2.parent[id] === 'a0').map((id) => f2.at[f2.titles[id]]).filter(Boolean);
+        const out = arrived.filter((p) => p.sx < box.l || p.sx > box.r || p.sy < box.t || p.sy > box.b).length;
+        check(f2.vb.w >= f1.vb.w - 1 && out === 0, `the moons it opened are all in view (${out} of ${arrived.length} off), never zoomed in (w ${f1.vb.w.toFixed(0)} → ${f2.vb.w.toFixed(0)})`);
+      }
       const t2 = await page.evaluate(() => [...[...document.querySelectorAll('svg.graph .node')].find((n) => n.querySelector(':scope > title').textContent === 'Луч 0').querySelectorAll('.moons-badge text')].map((t) => t.textContent));
       check(t2.length === 1 && t2[0] === '−', 'the badge reads «−»: ' + JSON.stringify(t2));
       await shot('ego-7-fan-moons-open');

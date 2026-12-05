@@ -456,7 +456,7 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     await page.evaluate(() => [...document.querySelectorAll('.node-props .decl-tree [role=menuitem]')].find((b) => /pattern/.test(b.textContent)).click()); await sleep(900);
     await page.keyboard.type('^(a+)+$'); await page.keyboard.press('Enter'); await sleep(900);
     const refused = await page.$eval('.error', (e) => e.textContent).catch(() => '');
-    check(/Онтология не сходится/.test(refused) && /без групп/.test(refused) && !(await props()).fields.env.pattern,
+    check(/Модель не сходится/.test(refused) && /без групп/.test(refused) && !(await props()).fields.env.pattern,
       'an unsafe pattern is refused with words, nothing written: ' + refused.slice(0, 160));
     check(/без групп/.test(await inDecl(`const u = subs('env').find((r) => r.classList.contains('json-under')); return u ? u.textContent : ''`)), 'and said under its field');
     await page.evaluate(() => { const b = document.querySelector('.error button'); if (b) b.click(); });

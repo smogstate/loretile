@@ -53,7 +53,9 @@ const MOCK_OPS = {
   await app.loaded(page);
 
   check(await page.$('.chat') !== null, 'chat view opens');
-  check(/claude-test/.test(await page.$eval('.chat-head', (e) => e.textContent)), "the server's model is shown");
+  { const head = await page.$eval('.chat-head', (e) => e.textContent);
+    check(!/claude-test|модель:|режим автора/.test(head) && await page.$('.chat-head .mode-badge') === null,
+      "the header names neither the model (an operator setting) nor an author's mode: " + head); }
   check(/прикрепите PDF/.test(await page.$eval('.chat .msgs', (e) => e.textContent).catch(() => '')), 'an empty sitting says what it is for');
 
   // send material

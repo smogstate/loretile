@@ -659,13 +659,33 @@
   (let [{s :seq evs :events} (events-after gid after)]
     (str "{\"seq\":" s ",\"events\":" (json/write-str (mapv gs/encode evs)) "}")))
 
+(def ^:dynamic *seeding*
+  "True while the server seeds its demo graphs (loretile.server.demos): the
+   one writer a demo original takes."
+  false)
+
+(defn demo?
+  "Is `gid` a demo original (`schema/demo-id`)? Read-only: everyone shares it
+   (a novice's edits landed in the shared demo, 2026-12-05) — a person edits
+   their COPY of it (`copy!`)."
+  [gid]
+  (str/starts-with? (str gid) (schema/demo-id "")))
+
+(def demo-refusal
+  "Why a change to a demo original is refused, for a client: the error the
+   app says in its own words, and the way out in English for the API."
+  {:error :demo-read-only
+   :detail "a demo graph is read-only, shared by everyone: copy it (POST /api/graph/copy {graph, to?, title?}) and edit the copy"})
+
 (defn append!
   "Judge, project and store the events of a POST as one batch (those already
    known skipped) and answer {:seq :stored :events :head}: the new batch
    seq, how many were stored, every OTHER event after the client's batch
    `after` — what it has not seen — and the graph's event count. The first
-   refused event stores nothing: {:error … :event id}. `create?`: the
-   browser made this graph — refused (409) when the id is already taken."
+   refused event stores nothing: {:error … :event id} — a demo original
+   refuses every new event (`demo?`) but while the server seeds it.
+   `create?`: the browser made this graph — refused (409) when the id is
+   already taken."
   [gid events after & [since create?]]
   (let [st (event-store)]
     (locking (lock-of gid)
@@ -680,6 +700,8 @@
               n (inc (:seq g))
               meta (when (seq fresh) (meta-of (:meta g) fresh))
               refused (cond
+                        (and (seq fresh) (demo? gid) (not *seeding*))
+                        {:error demo-refusal :event (:ev/id (first fresh))}
                         ;; a graph made in a browser: its URN may not be taken — but a
                         ;; resend of its own first edits (the answer lost) goes through
                         (and create? (pos? (:seq g)) (empty? seen))
@@ -696,3 +718,44 @@
                          :head (event-count g)}
                   ;; the rows the client applies instead of folding (backend mode, step 3)
                   since (assoc :rows (proj/delta-since (projected gid g) gid since))))))))))
+
+;; --- a copy (POST /api/graph/copy): a demo opened is the person's own copy ---------
+
+(def ^:private copy-batch "Events per stored batch of a copy: one transaction each." 5000)
+
+(defn copy!
+  "Graph `gid` as it stands into a NEW graph `to` (a URN nobody holds):
+   its LOG — every event, its id kept, :ev/ns the new graph's — judged,
+   projected and stored like any POST (schema + guard), `copy-batch` events
+   a batch; then one change by `actor` titling it `title` and, with
+   `ontology` (the copy of the demo's model a data demo's copy uses), binding
+   it to that graph with its copy as it stands (`fold/ontology-copy-op`, as
+   loretile.server.demos/bound). The ids kept, a course's pins and the graph
+   as it stood read the same in the copy; the original is only read.
+   → {:id :title? :ontology? :head} or {:status n :error …}.
+   ponytail: the source log read whole into memory once (as `rebuild-aside!`
+   does) — read it batch by batch if a copy of a 1M-topic graph ever matters."
+  [gid to {:keys [title ontology actor]}]
+  (let [st (event-store)
+        evs (read-graph gid (fn [_ _] (vec (mapcat second (events/batches st gid)))))
+        bind (when ontology (when-let [{:keys [kg last-id]} (kg-of ontology)] (fold/ontology-copy-op kg ontology last-id)))
+        props (cond-> (or (second bind) {}) (not (str/blank? title)) (assoc :title title))]
+    (cond
+      (empty? evs) {:status 404 :error (str "no graph " gid)}
+      (not (schema/graph-id? to)) {:status 400 :error ":to names the new graph by its URN"}
+      (demo? to) {:status 400 :error "a copy is never a demo graph"}
+      (or (deleted? to) (exists? to)) {:status 409 :error (str "graph " to " exists")}
+      (and ontology (nil? bind)) {:status 400 :error (str "no whole ontology graph " ontology)}
+      :else
+      (let [now (System/currentTimeMillis)
+            last-ev (when (seq props) {:ev/id (str (random-uuid)) :ev/ns to :ev/actor (or actor "copy") :ev/ts now :ev/recorded now
+                                       :ev/type :change :ops [[:graph-set props]]})
+            chunks (partition-all copy-batch (cond-> (mapv #(assoc % :ev/ns to) evs) last-ev (conj last-ev)))]
+        (loop [[c & more] chunks after 0 first? true]
+          (let [r (append! to (vec c) after nil first?)]
+            (cond
+              (:error r) r
+              more (recur more (:seq r) false)
+              :else (cond-> {:id to :head (:head r)}
+                      (seq title) (assoc :title title)
+                      ontology (assoc :ontology ontology)))))))))

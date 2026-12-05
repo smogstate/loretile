@@ -135,7 +135,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
 
   // an ontology file dropped into a data graph that has its ontology is refused in words
   await drop(path.join(__dirname, '..', 'kg', 'ontologies', 'business.edn'), [REPLY]);
-  check(/файл онтологии/.test(await msgs()) && await page.$('.card-triage') === null,
+  check(/файл модели/.test(await msgs()) && await page.$('.card-triage') === null,
     'an ontology file in a data graph that has its ontology is refused in words');
 
   // SLICE 4: a kind the ontology lacks — its nodes wait, a card offers to add the type to the ontology graph

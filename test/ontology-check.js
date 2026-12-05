@@ -103,7 +103,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await sleep(300);
   const onto = await page.$eval('.ontology-page', (e) => e.textContent);
   check(/Типы узлов/.test(onto) && /процесс/.test(onto) && /роль/.test(onto), 'the ontology page lists node types');
-  check(/triggers/.test(onto) && /запускает/.test(onto) && /порядок слоёв/.test(onto), 'and the relations with the ordering one marked');
+  check(/triggers/.test(onto) && /запускает/.test(onto) && /слоями/.test(onto), 'and the relations with the ordering one marked');
   check(!/[a-z]+-[a-z]+ \{/.test(onto), 'no raw EDN on the page');
 
   // competency questions: raised here, CHECKED by the fold — the process

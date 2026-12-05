@@ -83,7 +83,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
   await page.evaluate(() => localStorage.setItem('loretile-llm-budget', String(650 + 4096 + 100)));
   await ask('а ещё?');
   check((await calls()) === 1, 'the next call could cross the budget — it is NOT sent');
-  check(/Дневной лимит токенов исчерпан/.test(await text('.feed')) && /не отправлен/.test(await text('.feed')),
+  check(/Дневной лимит ассистента исчерпан/.test(await text('.feed')) && /не отправлен/.test(await text('.feed')),
     'and the learner is told why, with the way out');
 
   // Settings shows the day and edits the budget

@@ -302,8 +302,9 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
     await fresh();
     await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
     await app.loaded(page); await sleep(300);
-    if (personal) await page.evaluate(() => localStorage.setItem('loretile-graphs',
-      localStorage.getItem('loretile-graphs').replace('{:id "urn:loretile:demo:vineyard"', '{:personal? true :id "urn:loretile:demo:vineyard"')));
+    // the demo opened is this browser's copy of it: that graph is marked the learner's own
+    if (personal) await page.evaluate(() => { const g = cljs.core.deref(loretile.store.current); localStorage.setItem('loretile-graphs',
+      localStorage.getItem('loretile-graphs').replace('{:id "' + g + '"', '{:personal? true :id "' + g + '"')); });
     await inject([
       ev('t-g1', `:ev/type :change :ops [[:node-set "i-aaa-gen" {:is :item :primary-concept-id "ripeness" :level :apprentice :kind :single-choice :origin :generated :locale "ru" :spec {:stem "${GEN}" :options ["да" "нет"] :key 0} :status :active}]]`),
     ]);

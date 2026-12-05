@@ -58,14 +58,16 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(/:ontology-copy/.test(await log()), 'the data graph carries a copy of its ontology, as a graph property');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' });
   await sleep(300);
-  check(await page.$('.bound-note a') !== null, 'its ontology page names the ontology graph');
+  check(await page.$('.bound-note button.open-model') !== null, 'its ontology page names the ontology graph, with «Открыть модель»');
   check(await page.$('.node-type-form') === null && await page.$('.relation-form') === null,
     'and offers no vocabulary forms there: they live in the ontology graph');
 
   // the ontology graph is an ordinary graph: types are nodes, relations edges
-  await page.click('.bound-note a');
+  await page.click('.bound-note button.open-model');
   await sleep(900);
-  check(/#\/ontology$/.test(await page.evaluate(() => location.hash)), 'the link opened the ontology graph on its ontology page');
+  check(/#\/$/.test(await page.evaluate(() => location.hash)),
+    'the button opened the ontology graph on its map');
+  await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(300);
   check(await page.$('.ontology-users li') !== null, 'which lists the graph that uses it');
   check(await page.$('.edit-on-map') !== null && await page.$('.node-type-form') === null, 'and sends editing to its map');
   check(/:ev\/type :change/.test(await log()) && !/ontology-graph-started|ontology-synced/.test(await log()),
@@ -148,7 +150,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(/:поставляет-для "[^"]+" \{:label "снабжает"\}/.test(await log()), 'renaming a relation writes its edges');
   await page.evaluate(() => [...document.querySelectorAll('.relation-row')].find((x) => x.querySelector('.rel-id').value === 'поставляет-для').querySelector('.rel-ordering').click());
   await sleep(400);
-  check(/порядк|ordering|bad-profile|Онтология/i.test(await page.$eval('.error', (e) => e.textContent).catch(() => '')),
+  check(/порядк|ordering|bad-profile|Модель/i.test(await page.$eval('.error', (e) => e.textContent).catch(() => '')),
     'a second ordering relation is refused, in words');
   await page.evaluate(() => { const b = document.querySelector('div.error button'); if (b) b.click(); });
   // an edge's own properties: from its chip in the popup, or by tapping the relation's name on the map
@@ -198,7 +200,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const tables = await page.$eval('.ontology-page', (e) => e.textContent);
   check(/Поставщик/.test(tables) && /снабжает/.test(tables), 'the bound graph took the new copy: the type and the renamed relation');
   const cqRow = await page.$eval('.cq-row', (e) => e.textContent).catch(() => '');
-  check(/Кто выполняет процесс/.test(cqRow) && /из онтологии/.test(cqRow) && /отвечено/.test(cqRow),
+  check(/Кто выполняет процесс/.test(cqRow) && /из модели/.test(cqRow) && /отвечено/.test(cqRow),
     `the graph using it inherits the question and checks it over its data (${cqRow.slice(0, 80)})`);
   check(/:ontology-copy \{[^}]*:icon "person"/.test(await log()) || /:icon "person"/.test((await log()).split(':ontology-copy').pop()),
     'the type\'s icon travels in the copy to the graph using it');

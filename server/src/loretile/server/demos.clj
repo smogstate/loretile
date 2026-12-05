@@ -2,7 +2,9 @@
   "The demo graphs (kg/demo, served as public/demo/), seeded ONCE: when
    [:app :demos] is on and the database never held a graph, each demo log in
    [:app :demos-locale] becomes a server graph urn:loretile:demo:<slug>, appended like any
-   POST — judged by the guard, projected. Everyone shares them. Their titles
+   POST — judged by the guard, projected. Everyone shares them, READ-ONLY
+   (graphs/demo?: only this seeding writes them); a person opening one gets
+   their own copy (POST /api/graph/copy, the browser's sync/open-demo!). Their titles
    are the UI's own (:ui/demo-*-t): the log stays as the generator wrote it.
    A data demo names its ontology graph in its first op ([:graph-set
    {:ontology <a demo id>}]) and gets that graph's copy here, as seeded
@@ -52,7 +54,7 @@
                  :let [f (io/file dir (str slug "." loc ".edn"))
                        gid (schema/demo-id slug)]
                  :when (.isFile f)]
-             (let [r (graphs/append! gid (bound (read-log f)) 0)]
+             (let [r (binding [graphs/*seeding* true] (graphs/append! gid (bound (read-log f)) 0))]
                (if (:error r)
                  (throw (ex-info (str "demo " gid " was refused: " (pr-str r)) {}))
                  (do (log "demo graph" gid "seeded:" (:stored r) "events") gid))))))))

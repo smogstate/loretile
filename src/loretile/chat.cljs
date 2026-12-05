@@ -3432,14 +3432,13 @@
        [:div.chat-head
         [:h2 {:class (when (= :min @size) "restore")
               :on-click (when (= :min @size) #(reset! size :normal))} (t :chat/title)]
-        ;; a learner's own graph (build from my material): no author's chair
+        ;; a badge only where the assistant is not the author's own: the
+        ;; interview, a learner's own graph. The model's name is an operator
+        ;; setting (#/settings), not the header's (novice walk 2026-12-05)
         (cond
           @onto [:span.mode-badge.ontology (t :chat/mode-ontology)]
-          (store/personal?) [:span.mode-badge.learner (t :guide/mode)]
-          :else [:span.mode-badge.author (t :chat/mode-author)])
-        [:span.muted (if (llm/ready?)
-                       (str (t :chat/model-prefix) (:model (llm/config)))
-                       (t :chat/no-key))]
+          (store/personal?) [:span.mode-badge.learner (t :guide/mode)])
+        (when-not (llm/ready?) [:span.muted (t :chat/no-key)])
         ;; kintale .ptools: new / model / max / close, icon-only
         [:span.ptools
          (when (seq @msgs)

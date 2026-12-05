@@ -43,6 +43,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       'it offers the demos — the platform one too — and the «new graph» form');
     check(await page.title() === 'Loretile', 'the tab names no graph');
 
+    // the demos are everyone's and read-only (no archive, rename or delete in their rows):
+    // the graphs archived and deleted below are copies of them, made by the server
+    for (const [demo, to, title] of [['vineyard', 'urn:test:vineyard', 'Мой виноградник'], ['infosec', 'urn:test:infosec', 'Моя безопасность'], ['sql', 'urn:test:sql', 'Мой SQL']]) {
+      check((await app.op('copy', { graph: 'urn:loretile:demo:' + demo, to, title })).ok, 'a copy of the ' + demo + ' demo: ' + title);
+    }
+
     // from here on, the tours seen
     await page.evaluate(() => { for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
     const listed = async () => {
@@ -61,26 +67,27 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const onServer = async () => (await fetch(BASE + 'api/graphs').then((r) => r.text()));
 
     // archive: out of the list, under «Архив», still there after a reload
-    check(await click('.graph-list', 'Основы виноградарства', 'button.archive'), 'a server graph can be archived from the list');
+    await page.reload({ waitUntil: 'networkidle0' }); await listed();   // the copies listed
+    check(await click('.graph-list', 'Мой виноградник', 'button.archive'), 'a server graph can be archived from the list');
     await sleep(1500);
     let l = await listed();
-    check(!l.list.includes('Основы виноградарства') && l.archived.includes('Основы виноградарства'), 'archived: gone from the list, listed under «Архив» [' + l.archived + ']');
-    check(/:id "urn:loretile:demo:vineyard"[^}]*:archived true/.test(await onServer()), 'the server lists it archived');
+    check(!l.list.includes('Мой виноградник') && l.archived.includes('Мой виноградник'), 'archived: gone from the list, listed under «Архив» [' + l.archived + ']');
+    check(/:id "urn:test:vineyard"[^}]*:archived true/.test(await onServer()), 'the server lists it archived');
     // back
-    check(await click('.archived-graphs', 'Основы виноградарства', 'button.archive'), 'and brought back from the archive');
+    check(await click('.archived-graphs', 'Мой виноградник', 'button.archive'), 'and brought back from the archive');
     await sleep(1500);
     l = await listed();
-    check(l.list.includes('Основы виноградарства') && !l.archived.length, 'back in the list [' + l.list + ']');
+    check(l.list.includes('Мой виноградник') && !l.archived.length, 'back in the list [' + l.list + ']');
 
     // delete: from the server, for good
-    check(await click('.graph-list', 'Информационная безопасность', 'button.delete'), 'a graph can be deleted');
+    check(await click('.graph-list', 'Моя безопасность', 'button.delete'), 'a graph can be deleted');
     await sleep(200);
-    check(await click('.graph-list', 'Информационная безопасность', 'button.delete-yes'), 'once asked in its row');
+    check(await click('.graph-list', 'Моя безопасность', 'button.delete-yes'), 'once asked in its row');
     await sleep(1500);
     l = await listed();
-    check(!l.list.includes('Информационная безопасность') && !l.archived.includes('Информационная безопасность'), 'gone from the Graphs view');
-    check(!/urn:loretile:demo:infosec/.test(await onServer()), 'gone from the server');
-    const r = await fetch(BASE + 'api/graph/rows', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: 'urn:loretile:demo:infosec' }) });
+    check(!l.list.includes('Моя безопасность') && !l.archived.includes('Моя безопасность'), 'gone from the Graphs view');
+    check(!/urn:test:infosec/.test(await onServer()), 'gone from the server');
+    const r = await fetch(BASE + 'api/graph/rows', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: 'urn:test:infosec' }) });
     check(r.status !== 200 || !/"head":[1-9]/.test(await r.text()), 'its projection too');
 
     // a graph of this device the server never had (an old first visit's, kept here
@@ -113,29 +120,32 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(!firstRe.test(await registry(page)) && /nil/.test(await lastError(page)), 'it is deleted from this device, with no error');
 
     // a rename the server cannot take: the list keeps the old name, and says why
-    await page.evaluate(() => loretile.sync.open_server_graph_BANG_(cljs.reader.read_string('{:id "urn:loretile:demo:vineyard"}'))); await sleep(1500);
+    await page.evaluate(() => loretile.sync.open_server_graph_BANG_(cljs.reader.read_string('{:id "urn:test:vineyard"}'))); await sleep(1500);
     await offline(page, true);
-    await page.evaluate(() => loretile.store.rename_graph_BANG_('urn:loretile:demo:vineyard', 'НЕ ДОЙДЁТ')); await sleep(1500);
+    await page.evaluate(() => loretile.store.rename_graph_BANG_('urn:test:vineyard', 'НЕ ДОЙДЁТ')); await sleep(1500);
     await offline(page, false);
     check(!/НЕ ДОЙДЁТ/.test(await registry(page)), 'a rename the server never got is taken back');
     check(/server-unreachable/.test(await lastError(page)), 'and the banner says the server was out of reach');
     await clearError(page);
 
     // archived here, brought back on another device: the server's word wins
-    await page.evaluate(() => loretile.store.archive_graph_BANG_('urn:loretile:demo:vineyard', true)); await sleep(1500);
+    await page.evaluate(() => loretile.store.archive_graph_BANG_('urn:test:vineyard', true)); await sleep(1500);
     const other = await (await browser.createBrowserContext()).newPage();
     await other.goto(BASE, { waitUntil: 'networkidle0' });
     await other.evaluate(() => { localStorage.setItem('loretile-locale', 'ru'); for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
     await other.reload({ waitUntil: 'networkidle0' });
-    await other.evaluate(() => loretile.sync.open_server_graph_BANG_(cljs.reader.read_string('{:id "urn:loretile:demo:vineyard"}'))); await sleep(1500);
-    await other.evaluate(() => loretile.store.archive_graph_BANG_('urn:loretile:demo:vineyard', false)); await sleep(1500);
+    await other.evaluate(() => loretile.sync.open_server_graph_BANG_(cljs.reader.read_string('{:id "urn:test:vineyard"}'))); await sleep(1500);
+    await other.evaluate(() => loretile.store.archive_graph_BANG_('urn:test:vineyard', false)); await sleep(1500);
     l = await listed();
-    check(l.list.includes('Основы виноградарства') && !l.archived.includes('Основы виноградарства'), 'un-archived elsewhere: back in this device\'s list');
+    check(l.list.includes('Мой виноградник') && !l.archived.includes('Мой виноградник'), 'un-archived elsewhere: back in this device\'s list');
 
-    // only the demos the server holds are offered (infosec was deleted above)
-    await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(800);
+    // only the demos the server holds are offered (the operator deletes the infosec demo)
+    check((await app.op('delete', { graph: 'urn:loretile:demo:infosec' })).ok, 'the infosec demo deleted on the server');
+    await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await sleep(800);
     const offered = await page.$$eval('.graph-list .demo-graph .entity-title', (rs) => rs.map((r) => r.textContent));
     check(offered.length === 5 && !offered.includes('Информационная безопасность'), 'the list offers only the demos the server holds [' + offered + ']');
+    check(await page.$$eval('.graph-list .demo-graph', (rs) => rs.length && rs.every((r) => !r.querySelector('button.archive, button.delete, button.rename'))),
+      'a demo is everyone\'s: its row offers no rename, archive or delete');
 
     // a new graph while the server is out of reach: the author is told
     await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await app.loaded(page);
@@ -147,18 +157,18 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await clearError(page);
 
     // a deleted graph stays deleted: an edit still on its way does not bring it back
-    await page.evaluate(() => loretile.sync.open_server_graph_BANG_(cljs.reader.read_string('{:id "urn:loretile:demo:sql"}'))); await sleep(1500);
+    await page.evaluate(() => loretile.sync.open_server_graph_BANG_(cljs.reader.read_string('{:id "urn:test:sql"}'))); await sleep(1500);
     await page.evaluate(() => { window.__f = window.fetch; window.__held = [];
       window.fetch = (u, o) => (o && o.method === 'POST' && String(u).includes('api/graph')) ? new Promise((ok, no) => window.__held.push(() => window.__f(u, o).then(ok, no))) : window.__f(u, o); });
     await page.evaluate(() => { loretile.store.append_BANG_(loretile.ops.accept_node(cljs.reader.read_string('{:id "t7" :title "Правка в пути" :definition "x"}'))); });
     await sleep(500);
-    check((await fetch(BASE + 'api/graph/delete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: 'urn:loretile:demo:sql' }) })).status === 200, 'deleted while an edit is on its way');
+    check((await fetch(BASE + 'api/graph/delete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: 'urn:test:sql' }) })).status === 200, 'deleted while an edit is on its way');
     await page.evaluate(() => { window.fetch = window.__f; window.__held.forEach((go) => go()); }); await sleep(2500);
-    check(!/urn:loretile:demo:sql/.test(await onServer()), 'the edit that lands after does not bring it back');
+    check(!/urn:test:sql/.test(await onServer()), 'the edit that lands after does not bring it back');
     check((await fetch(BASE + 'api/graph/append', { method: 'POST', headers: { 'content-type': 'application/edn' },
-      body: '{:graph "urn:loretile:demo:sql" :after 0 :events [{:ev/id "late" :ev/ns "urn:loretile:demo:sql" :ev/actor "a" :ev/ts 1 :ev/type :change :ops [[:graph-set {:title "x"}]]}]}' })).status === 410,
+      body: '{:graph "urn:test:sql" :after 0 :events [{:ev/id "late" :ev/ns "urn:test:sql" :ev/actor "a" :ev/ts 1 :ev/type :change :ops [[:graph-set {:title "x"}]]}]}' })).status === 410,
       'any later write to it is refused: 410');
-    check(/graph-deleted/.test(await lastError(page)) && !/urn:loretile:demo:sql/.test(await registry(page)), 'the page that sent it is told, and lets the graph go');
+    check(/graph-deleted/.test(await lastError(page)) && !/urn:test:sql/.test(await registry(page)), 'the page that sent it is told, and lets the graph go');
   } finally {
     await browser.close();
     await app.stop();

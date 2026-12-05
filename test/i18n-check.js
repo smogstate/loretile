@@ -46,6 +46,14 @@ const whereAllowed = new Set([]);
 const where = [...entries].filter(([k, v]) => !whereAllowed.has(k) && /устройств|device|Gerät/i.test(v.body)).map(([k]) => k);
 check(where.length === 0, `no string says «this device»${where.length ? ': ' + where.join(', ') : ''}`);
 
+// 6. plain words (novice walk 2026-12-05, glossary in wiki/Code.md § Words): the
+//    UI says «модель», «общие поля», «формат значения»; a term a user meets in
+//    the docs stays only in brackets after the plain one, in the allowed keys
+const jargon = /движок|Engine\b|grounded-in|grounded in|тип(а|ы|ов)? значени|онтолог|Ontologie|\bontology\b|интерфейс|Schnittstelle|\binterfaces?\b|компетенци|Kompetenzfrage|competency|порядок слоёв|Schichtordnung|layer order|Лимит токенов|Token-Limit/i;
+const jargonAllowed = new Set([':ui/interfaces', ':ui/value-types', ':ui/cqs', ':ui/onto-id-hint']);
+const jargonHits = [...entries].filter(([k, v]) => !jargonAllowed.has(k) && jargon.test(v.body.replace(/\{[a-z-]+\}/g, ""))).map(([k]) => k);
+check(jargonHits.length === 0, `no jargon in user-facing strings${jargonHits.length ? ': ' + jargonHits.join(', ') : ''}`);
+
 const used = new Set();
 const cyr = [];
 for (const f of ['ui.cljs', 'chat.cljs', 'learn.cljs', 'tour.cljs', 'fold.cljc', 'session.cljs', 'store.cljs', 'llm.cljs', 'guide.cljs', 'tools.cljs', 'tool_defs.cljs']) {

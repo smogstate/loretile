@@ -174,10 +174,16 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
     await page.goto(BASE + '#/c/views-paths', { waitUntil: 'networkidle0' }); await sleep(1200);
     check(await page.$('.panel .lo .lo-media img') !== null, 'the author\'s popup shows the object\'s picture');
 
-    // the guard: a picture from elsewhere, or a way out of demo/, is refused on the server
+    // the guide is learned on the ORIGINAL above (attempts stay on the device):
+    // the original itself is read-only — a change to it is refused in words
+    const ro = await (await app.append(GID, '[{:ev/id "ev-ro" :ev/ns "t" :ev/actor "t" :ev/ts 1 :ev/type :change :ops [[:node-set "use-popup" {:title "x"}]]}]', 0)).text();
+    check(/:demo-read-only/.test(ro) && !/:stored 1/.test(ro), 'the guide original is read-only: a change to it is refused');
+    // the guard: a picture from elsewhere, or a way out of demo/, is refused on the server (in a copy of the guide)
+    const COPY = 'urn:test:guide-copy';
+    check((await app.op('copy', { graph: GID, to: COPY })).ok, 'the guide is copied into a graph of its own');
     for (const ref of ['https://evil.example/x.png', 'demo/../index.html']) {
       const ev = `{:ev/id "ev-media-${ref.length}" :ev/ns "t" :ev/actor "t" :ev/ts 1 :ev/type :change :ops [[:node-set "o-evil" {:is :object :concept-id "use-popup" :kind :explanation :level :apprentice :locale "ru" :origin :authored :text "x" :media-ref ${JSON.stringify(ref)}}]]}`;
-      const t = await (await app.append(GID, `[${ev}]`, 0)).text();
+      const t = await (await app.append(COPY, `[${ev}]`, 0)).text();
       check(/:error :invalid-schema/.test(t) && !/:stored 1/.test(t), `the guard refuses :media-ref ${ref}`);
     }
   } finally {

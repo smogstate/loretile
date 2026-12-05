@@ -85,7 +85,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   // --- author mode: the chat knows which topic was in view --------------------
   await page.goto(BASE + '#/c/group-by', { waitUntil: 'networkidle0' }); await sleep(600);
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(400);
-  check(/режим автора/.test(await text('.chat .mode-badge')), 'the author\'s chat wears its own badge');
+  check(await page.$('.chat .mode-badge') === null, 'the author\'s chat wears no badge: it is just «Ассистент»');
   await page.evaluate(() => { window.__q.intake = [{ concepts: [], note: 'Про эту тему: всё на месте.' }]; window.__calls = []; });
   await page.type('.chat .composer textarea', 'что тут не хватает?');
   await page.keyboard.press('Enter'); await sleep(1200);

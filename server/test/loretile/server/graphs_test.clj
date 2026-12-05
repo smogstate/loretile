@@ -7,6 +7,7 @@
             [loretile.graph-store]
             [loretile.server.cache :as cache]
             [loretile.server.config :as config]
+            [loretile.server.demos]
             [loretile.server.events :as events]
             [loretile.server.galaxies :as galaxies]
             [loretile.server.graphs :as graphs]
@@ -351,3 +352,46 @@
         (let [pages (take-while some? (iterate (fn [p] (when-let [nx (:next p)] (galaxies/view b gid nx 7 (fn [ids] (zipmap ids ids)))))
                                                (galaxies/view b gid 0 7 (fn [ids] (zipmap ids ids)))))]
           (is (= (:members v) (vec (mapcat :members pages))) "pages of 7 add up to the members"))))))
+
+(deftest a-demo-is-read-only-and-opens-as-a-copy
+  ;; the platform demo: an ontology graph and a data graph bound to it (demos/bound)
+  (let [model "urn:loretile:demo:platform-model" data "urn:loretile:demo:platform"
+        demo-log (fn [slug] (#'loretile.server.demos/bound (#'loretile.server.demos/read-log (str "../kg/demo/" slug ".ru.edn"))))
+        node-rows (fn [gid] (set (proj/rows @graphs/db "SELECT id, class, title, data FROM nodes WHERE graph=? AND to_seq IS NULL" gid)))
+        edge-rows (fn [gid] (set (proj/rows @graphs/db "SELECT \"from\", type, \"to\", data FROM edges WHERE graph=? AND to_seq IS NULL" gid)))
+        size (fn [gid] (get-in (:kg (graphs/kg-of gid)) [:concepts "team-payments" :properties "size"]))
+        a-change (fn [gid id] {:ev/id id :ev/ns gid :ev/actor "t" :ev/ts 1 :ev/type :change :ops [[:node-set "team-payments" {:properties {"size" 10}}]]})]
+    (binding [graphs/*seeding* true]
+      (is (nil? (:error (graphs/append! model (demo-log "platform-model") 0))))
+      (is (nil? (:error (graphs/append! data (demo-log "platform") 0)))))
+    (testing "a change to a demo original is refused in words — a POST, a patch, MCP: all through append!"
+      (let [r (graphs/append! data [(a-change data "w1")] 1)]
+        (is (= :demo-read-only (get-in r [:error :error])))
+        (is (re-find #"copy" (get-in r [:error :detail]))))
+      (is (= 422 (first (patch/apply! {:graph data :id "p1" :nodes [{:id "team-payments" :properties {"size" 10}}]} "t"))))
+      (is (= 1 (count (events/batches (graphs/event-store) data))) "nothing stored"))
+    (testing "the model copied as its own graph, the data copied and bound to THAT copy"
+      (let [mc (graphs/copy! model "urn:test:my-model" {:title "Модель — моя копия"})
+            dc (graphs/copy! data "urn:test:my-platform" {:title "Платформа — моя копия" :ontology "urn:test:my-model"})
+            dkg (:kg (graphs/kg-of "urn:test:my-platform"))]
+        (is (= "urn:test:my-model" (:id mc)))
+        (is (= {:id "urn:test:my-platform" :title "Платформа — моя копия" :ontology "urn:test:my-model"} (dissoc dc :head)))
+        (is (seq (node-rows data)))
+        (is (= (node-rows data) (node-rows "urn:test:my-platform")) "the same nodes")
+        (is (= (edge-rows data) (edge-rows "urn:test:my-platform")) "the same edges")
+        (is (= (node-rows model) (node-rows "urn:test:my-model")))
+        (is (= (get-in (:kg (graphs/kg-of data)) [:concepts "team-payments" :properties])
+               (get-in dkg [:concepts "team-payments" :properties])) "the same properties")
+        (is (= "urn:test:my-model" (get-in dkg [:ontology :graph])) "bound to the copy of the model")
+        (is (= (:last-id (graphs/kg-of "urn:test:my-model")) (get-in dkg [:ontology :version]))
+            "at the copy's version: a browser does not copy it again")
+        (is (= {:id "urn:test:my-platform" :title "Платформа — моя копия" :ontology "urn:test:my-model"}
+               (select-keys (some #(when (= "urn:test:my-platform" (:id %)) %) (graphs/list-graphs)) [:id :title :ontology])))
+        (testing "the copy is the person's to edit; the original does not move"
+          (is (nil? (:error (graphs/append! "urn:test:my-platform" [(a-change "urn:test:my-platform" "w2")] 0))))
+          (is (= 10 (size "urn:test:my-platform")))
+          (is (= 7 (size data))))
+        (testing "a URN in use, or a demo URN, is never a copy's"
+          (is (= 409 (:status (graphs/copy! data "urn:test:my-model" {}))))
+          (is (= 400 (:status (graphs/copy! data "urn:loretile:demo:mine" {}))))
+          (is (= 404 (:status (graphs/copy! "urn:test:nothing" "urn:test:x" {})))))))))

@@ -82,7 +82,9 @@ const SHOTS = process.env.SHOTS;
   const before = await count();
   await add();
   check(await count() === before, '«Добавить сервис» with them empty writes nothing');
-  check(/^Слаг — обязательное поле$/.test(await alert() || ''), 'the first missing field says so: ' + await alert());
+  check(/^Заполните: Слаг, Насколько плох простой\.$/.test(await alert() || ''), 'the alert sums up what is missing, in words: ' + await alert());
+  check(!/обязательное поле/.test(await alert() || '') && await page.$$eval('.modal .field-problem', (p) => p.some((e) => /обязательное поле/.test(e.textContent))),
+    'each field\'s own message stays under it, never repeated in the alert');
   check(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('field-input')
     && document.querySelector(`.modal label[for="${document.activeElement.id}"]`).dataset.field === 'slug'), 'and it is focused');
   check(await page.$$eval('.modal .field-problem', (p) => p.length) === 2, 'both empty fields marked');
@@ -94,7 +96,7 @@ const SHOTS = process.env.SHOTS;
   await page.select(`.modal select#${await (await fieldEl('tier')).evaluate((e) => e.id)}`, 'standard'); await sleep(300);
   await add();
   check(await count() === before, 'Add with the wrong slug writes nothing');
-  check(/^Слаг — не подходит под формат/.test(await alert() || ''), 'and names it: ' + await alert());
+  check(/^Исправьте: Слаг\.$/.test(await alert() || ''), 'and names it: ' + await alert());
 
   // a switch of type keeps the same-named value (tier is Operated's, Store's too)
   await page.select('.modal select.node-type', 'Store'); await sleep(300);

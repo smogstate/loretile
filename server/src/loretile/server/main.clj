@@ -282,7 +282,7 @@
             (if edn? (edn/read {:eof ::bad} (PushbackReader. r)) (json/read r :key-fn keyword)))
           (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
-(def ^:private graph-ops #{"events" "append" "delete" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"
+(def ^:private graph-ops #{"events" "append" "delete" "copy" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"
                              "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "tools"})
 
 (defn- scene!
@@ -333,6 +333,11 @@
                      (when (pos? (or (:stored r) 0)) (embedder/nudge!))
                      (send-edn! ex (or (:status r) (if (:error r) 422 200)) r)))
         "delete" (let [r (graphs/delete! gid)] (send-edn! ex (or (:status r) 200) r))
+        ;; the graph as it stands into a new one (its log, judged): a demo opened is the person's copy
+        "copy" (let [to (or (:to b) (str "urn:loretile:graph:" (Long/toString (System/currentTimeMillis) 36) "-" (subs (str (random-uuid)) 0 4)))
+                     r (graphs/copy! gid to {:title (some-> (:title b) str) :ontology (:ontology b) :actor (some-> (:actor b) str)})]
+                 (when (:head r) (embedder/nudge!))
+                 (send-edn! ex (or (:status r) (if (:error r) 422 200)) r))
         "rows" (send-json! ex 200 (graphs/rows-json gid))
         ;; what a browser holds (wiki/Big-Graphs.md slice 3): the whole graph up to
         ;; 2 000 topics, else the window around :centre

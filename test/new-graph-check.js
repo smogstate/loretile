@@ -73,7 +73,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.type('.first-visit .new-graph-title', 'Системы нашей команды');
     await page.click('.first-visit .new-graph-create'); await sleep(1500); await app.loaded(page);
     let b = await bar();
-    check(b.title === 'Системы нашей команды — модель' && b.tag === 'онтология' && await page.evaluate(() => location.hash) === '#/',
+    check(b.title === 'Системы нашей команды — модель' && b.tag === 'модель' && await page.evaluate(() => location.hash) === '#/',
       `the model opens on its map (${b.title} · ${b.tag})`);
     const reg = await registry();
     const oid = ((reg.match(/\{[^}]*Системы нашей команды — модель[^}]*\}/) || [''])[0].match(/:id "([^"]+)"/) || [])[1];

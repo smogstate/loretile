@@ -119,7 +119,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   // (the graph chosen in storage, opened by the reload: an address would open it in the
   // page before, whose tour, scheduled then, marks itself seen — the reload would lose it)
   const openGraph = async (g, fresh) => {
-    await page.evaluate((g) => { localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); }, g);
+    await page.evaluate((g) => {
+      // a demo picked in the app opens as a copy: the original (read-only, the tour only reads) is listed here by hand
+      const reg = localStorage.getItem('loretile-graphs') || '[]';
+      if (!reg.includes(`:id "${g}"`)) localStorage.setItem('loretile-graphs', reg.replace(/\]\s*$/, ` {:id "${g}" :title "${g}" :server? true}]`));
+      localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); }, g);
     if (fresh) await unseen();
     await page.goto(BASE + '#/', { waitUntil: 'networkidle0' });
     await page.reload({ waitUntil: 'load' }); await app.loaded(page);

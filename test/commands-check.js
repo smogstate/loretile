@@ -91,7 +91,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', p1: 'Платёжн
     check(await value() === '/help', 'Tab completes «/help»');
     await page.keyboard.press('Enter'); await sleep(400);   // complete, no argument: Enter runs it
     let s = await lastSys();
-    check(/\/help — /.test(s) && /\/find <слова> — /.test(s) && /\/graph <название> — /.test(s) && /без модели/.test(s), '/help lists the commands, one line each');
+    check(/\/help — /.test(s) && /\/find <слова> — /.test(s) && /\/graph <название> — /.test(s) && /без ИИ-модели/.test(s), '/help lists the commands, one line each');
     check(await value() === '', 'the composer is cleared after a command');
 
     // (2) unknown → the sys line

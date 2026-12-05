@@ -324,6 +324,7 @@ h2.restore { cursor: pointer; }
 .gpopup.win-max { left: 12px; width: auto; max-height: none; bottom: 12px; }
 .gpopup.win-max .panel { flex: 1; }
 .gpopup.win-min { width: fit-content; max-width: min(360px, calc(100vw - 76px)); }
+.gpopup .remote-note { padding: 6px 12px; font-size: 13px; background: var(--accent-soft, rgba(80,120,200,.12)); display: flex; gap: 8px; align-items: center; }
 .gpopup.win-min .panel > :not(.panel-head) { display: none; }
 .gpopup.win-min .panel-head .badge { display: none; }
 .gpopup.win-min .panel { padding: 10px 14px; }
@@ -758,15 +759,21 @@ select.node-type { margin-bottom: 8px; }
 .card-change .chg-line ins { text-decoration: none; font-weight: 600; }
 
 /* the graph as it stood (store/as-of): a clock in the map tools, a popover
-   with two native datetime inputs; while set, the app wears .past and every
-   control that writes is absent (the rail is not rendered at all) */
+   with ONE date question (the second clock under «More»); while set, a banner
+   over the map says so, the app wears .past and every control that writes is
+   absent (the rail is not rendered at all) */
 .asof-wrap { position: relative; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-.asof-chip { font-size: 12px; background: var(--accent); color: var(--bg); border-radius: 12px; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
+.asof-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-radius: 10px;
+  background: var(--card); border: 1px solid var(--accent); box-shadow: 0 1px 4px rgba(0,0,0,.12); font-size: 13px; }
+.asof-banner button { padding: 4px 10px; }
 .asof-pop { position: absolute; top: 44px; right: 0; z-index: 7; width: min(300px, calc(100vw - 32px));
   background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
   box-shadow: 0 8px 24px rgba(0,0,0,.12); display: grid; gap: 8px; font-size: 13px; }
 .asof-pop label { display: grid; gap: 3px; }
 .asof-pop input { width: 100%; }
+.asof-more { display: grid; gap: 6px; }
+.asof-more summary { cursor: pointer; color: var(--muted); }
+.asof-more p { margin: 6px 0; }
 .app.past .panel :not(.panel-head) button, .app.past .panel :not(.panel-head) input,
 .app.past .panel :not(.panel-head) select, .app.past .panel :not(.panel-head) textarea,
 .app.past .panel .pt-rm, .app.past .panel .chip-x, .app.past .panel .pt-edit { display: none; }
@@ -1064,8 +1071,16 @@ textarea.json-raw, .kv-row textarea.json-raw { margin: 0; min-width: 0; min-heig
 /* «+N» on a topic's rim: a planet's moons or a hub's links left off the map
    (tap = open them beside it); «−» folds them back */
 .hidden-badge, .moons-badge { cursor: pointer; }
-.hidden-badge rect, .moons-badge rect { fill: var(--card); stroke: var(--line); stroke-width: 1.1; }
-.hidden-badge text, .moons-badge text { font-size: 10px; font-weight: 600; fill: var(--muted); text-anchor: middle; dominant-baseline: middle; }
+.hidden-badge rect, .moons-badge rect { fill: var(--card); stroke: var(--accent); stroke-width: 1.2; }
+.hidden-badge text, .moons-badge text { font-size: 12px; font-weight: 700; fill: var(--accent); text-anchor: middle; dominant-baseline: middle; }
+.hidden-badge rect.chip-hit, .moons-badge rect.chip-hit { fill: transparent; stroke: none; }
+.hidden-badge:hover rect:not(.chip-hit), .moons-badge:hover rect:not(.chip-hit),
+.hidden-badge:focus-visible rect:not(.chip-hit), .moons-badge:focus-visible rect:not(.chip-hit) { fill: var(--accent-soft); stroke-width: 2; }
+.hidden-badge:focus-visible, .moons-badge:focus-visible { outline: none; }
+/* topics a «+N» just opened: a ring pulses round each, then fades */
+.node.arrived .node-body { animation: arrived 1.6s ease-out; }
+@keyframes arrived { 0%, 40% { stroke: var(--accent); stroke-width: 6; } 100% { stroke-width: 0; } }
+@media (prefers-reduced-motion: reduce) { .node.arrived .node-body { animation: none; stroke: var(--accent); stroke-width: 4; } }
 
 /* a big graph's map as a star system (ui/build-hood!): faint orbits, an arc
    per relation with its count, «+M» where an arc ran out of room (tap = open
@@ -1099,7 +1114,7 @@ textarea.json-raw, .kv-row textarea.json-raw { margin: 0; min-width: 0; min-heig
 .levels { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding: 4px 8px; border-radius: 10px;
   background: var(--panel); box-shadow: 0 1px 4px rgba(0,0,0,.12); font-size: 13px; max-width: 100%; }
 .levels button, .levels .level-cur { border: 0; background: none; padding: 2px 4px; border-radius: 6px; font: inherit;
-  max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .levels button { cursor: pointer; color: var(--accent); }
 .levels button:hover { background: var(--hover); }
 .levels .level-cur { font-weight: 600; color: var(--fg); }
@@ -1417,3 +1432,8 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); tex
 .a2ui-tabbar button.on { border-bottom-color: var(--accent); color: var(--accent); }
 .a2ui-wait { color: var(--muted); }
 .a2ui-invalid { font-size: 12px; margin-top: 4px; font-style: italic; }
+/* the ontology page: a label first, its id a muted second line (novice walk 2026-12-05) */
+table.onto td.onto-name .onto-id { display: block; color: var(--muted); font-size: 12px; }
+.vt-pattern { cursor: help; color: var(--muted); }
+.bound-note p { margin: 4px 0; }
+.bound-note .open-model { margin-left: 4px; }

@@ -131,10 +131,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await sleep(600);
   const firstTopic = await page.$eval('.qcard:not(.done) .qtopic', (e) => e.textContent);
   check(firstTopic.length > 0, `a run is in flight on «${firstTopic}»`);
-  const pinned = await page.evaluate(() => {
+  // the demo opened is this browser's copy of it (sqlId)
+  const pinned = await page.evaluate((g) => {
     const s = localStorage.getItem('loretile-learn-sessions') || '';
-    return /:pin "/.test(s) && /:graph "urn:loretile:demo:sql"/.test(s);
-  });
+    return /:pin "/.test(s) && s.includes(':graph "' + g + '"');
+  }, sqlId);
   check(pinned, 'the run recorded its pin and its graph');
 
   // the author renames that very topic at HEAD (a MATERIAL change). The
@@ -235,14 +236,15 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   }));
   await G.openGraph(page, BASE, /SQL|аналитик/); await app.loaded(page);
   let b = await bar();
-  check(b.title === 'SQL для аналитиков' && b.tag === 'обучение', `the top bar names the open graph and its kind (${b.title} · ${b.tag})`);
-  check(b.tab === 'SQL для аналитиков — Loretile', `so does the tab (${b.tab})`);
+  check(b.title === 'SQL для аналитиков — моя копия' && b.tag === 'обучение', `the top bar names the open graph and its kind (${b.title} · ${b.tag})`);
+  check(b.tab === 'SQL для аналитиков — моя копия — Loretile', `so does the tab (${b.tab})`);
   // the platform demo: data on an ontology the device never opened
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
   await page.evaluate(() => [...document.querySelectorAll('.graph-list .demo-row')].find((r) => /продакшен/.test(r.textContent)).click());
   await app.loaded(page); await sleep(1200);
   b = await bar();
-  check(b.title === 'Платформа — продакшен' && b.tag === 'данные · Модель платформы', `a data graph's tag names its ontology (${b.tag})`);
+  // a demo opens as this browser's copy — the data's copy bound to a copy of its model
+  check(b.title === 'Платформа — продакшен — моя копия' && b.tag === 'данные · Модель платформы — моя копия', `a data graph's tag names its ontology (${b.tag})`);
   // the dropdown: the recent graphs, the latest first, and «All graphs…»
   await page.click('.graph-name'); await sleep(250);
   const menu = await page.$$eval('.graph-menu a', (as) => as.map((a) => a.textContent));
@@ -252,7 +254,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     'under «Недавние» — the graphs opened in this browser, not all of them');
   await page.evaluate(() => document.querySelector('.graph-menu .graph-pick').click());
   await app.loaded(page); await sleep(900);
-  check((await bar()).title === 'SQL для аналитиков' && await nodes() === demoNodes, 'picking one there opens it');
+  check((await bar()).title === 'SQL для аналитиков — моя копия' && await nodes() === demoNodes, 'picking one there opens it');
   await page.click('.graph-name'); await sleep(250);
   await page.evaluate(() => [...document.querySelectorAll('.graph-menu .graph-pick')].find((a) => /Платформа/.test(a.textContent)).click());
   await app.loaded(page); await sleep(1500);
@@ -292,12 +294,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
                   hidden: !!r.querySelector('.more-menu .export-log') && !r.querySelector('.more-menu').open };
   }, t);
   const model = await listRow('Модель платформы');
-  check(model && model.server && model.tag === 'онтология' && /узлов: 8/.test(model.meta) && /графов с ней/.test(model.meta),
+  check(model && model.server && model.tag === 'модель' && /узлов: 8/.test(model.meta) && /графов с ней/.test(model.meta),
     `a server graph never opened here is in the one list: its kind, its size, who uses it (${JSON.stringify(model)})`);
-  const prod = await listRow('Платформа — продакшен');
-  check(prod && !prod.server && prod.tag === 'данные · Модель платформы' && /узлов: 31/.test(prod.meta) && /изменён \d{4}-/.test(prod.meta),
-    `a device graph: its kind, size and last change (${JSON.stringify(prod)})`);
-  check(model.acts === 4 && prod.acts === 4 && prod.hidden, 'both rows have the same actions; the exports wait behind «⋯»');
+  const prod = await listRow('Платформа — продакшен — моя копия');
+  check(prod && !prod.server && prod.tag === 'данные · Модель платформы — моя копия' && /узлов: 31/.test(prod.meta) && /изменён \d{4}-/.test(prod.meta),
+    `a device graph (a demo's copy): its kind, size and last change (${JSON.stringify(prod)})`);
+  check(model.acts === 2 && prod.acts === 4 && prod.hidden, 'a demo row opens and downloads only (it is everyone\'s); a graph of one\'s own has every action; the exports wait behind «⋯»');
   check(await page.$('.server-graphs') === null, 'no separate «На сервере» block');
   const downloads = await page.evaluate(() => {
     const r = [...document.querySelectorAll('.graph-list .entity-row')].find((e) => /продакшен/.test(e.querySelector('.entity-title').textContent));
@@ -355,6 +357,38 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const again = await page.$eval('.new-graph-id', (e) => e.value);
   check(again === 'urn:acme:esche', `the org of the last URN typed is remembered (${again})`);
   await page.click('.new-graph-form .row button:not(.primary)'); await sleep(200);
+
+  // --- a demo opens as the person's OWN COPY (novice walk 2026-12-05: trying a
+  // demo edited the shared one for everyone); the original is read-only
+  {
+    const openDemo = async () => {
+      await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(600);
+      await page.evaluate(() => [...document.querySelectorAll('.graph-list .demo-row')].find((r) => /виноград/i.test(r.textContent)).click());
+      await app.loaded(page); await sleep(600);
+      return page.evaluate(() => cljs.core.deref(loretile.store.current));
+    };
+    const V = 'urn:loretile:demo:vineyard';
+    const copy = await openDemo();
+    check(/^urn:loretile:graph:/.test(copy) && (await bar()).title === 'Основы виноградарства — моя копия', `the vineyard demo opens as a copy of its own (${copy})`);
+    check((await page.evaluate(() => localStorage.getItem('loretile-graphs'))).includes(`:copy-of "${V}"`), 'this browser remembers which demo it copies');
+    const original = await app.events(V);
+    check(await page.evaluate(() => window.loretileAppend('{:ev/type :change :ops [[:node-set "vine-mine" {:title "Моя тема в копии"}]]}')) === null, 'an edit in it is stored');
+    check(/Моя тема в копии/.test(await app.events(copy)), 'it lands in the copy');
+    check(await app.events(V) === original && !/Моя тема в копии/.test(original), 'the original is unchanged on the server');
+    await G.openGraph(page, BASE, /SQL|аналитик/); await app.loaded(page);
+    check(await openDemo() === copy, 'opening the demo again opens the same copy');
+    await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(600);
+    const tags = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.graph-list .entity-row')]
+      .map((r) => [r.querySelector('.entity-title').textContent, !!r.querySelector('.example-tag')])));
+    check(tags['Основы виноградарства — моя копия'] === false && tags['Основы виноградарства'] === true,
+      'the list shows the copy as the person\'s graph, the demo still as «пример» ' + JSON.stringify(tags));
+    // the original opened anyway (an old link): an edit is refused, in words
+    await page.evaluate((v) => loretile.sync.open_server_graph_BANG_(cljs.reader.read_string(`{:id "${v}"}`)), V); await app.loaded(page); await sleep(500);
+    const refused = await page.evaluate(() => window.loretileAppend('{:ev/type :change :ops [[:node-set "vine-orig" {:title "В оригинал"}]]}'));
+    await sleep(300);
+    check(/demo-read-only/.test(refused || '') && await app.events(V) === original, 'a change to the demo original is refused, nothing stored');
+    check(/общий для всех/.test(await page.$eval('.error .error-text', (e) => e.textContent).catch(() => '')), 'and the banner says why, in words');
+  }
 
   // security review 2026-10-03: a log from another device is untrusted, so
   // import validates every event; this calls store internals, only on a dev build

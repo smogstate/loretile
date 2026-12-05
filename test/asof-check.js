@@ -1,8 +1,8 @@
 // THE GRAPH AS IT STOOD (wiki/Data-Model.md § Bitemporal): a clock in the map
-// tools opens two datetime inputs — «as of» cuts by the changes' own clock
-// (:ev/ts), «as known by» by when this log took them in (:ev/recorded). While
+// tools asks ONE question (a datetime input) — «as of» cuts by the changes' own
+// clock (:ev/ts); under «More», «known by» by when this log took them in (:ev/recorded). While
 // a time is set every reader shows the past, the rail and the pencils are
-// absent, a write is refused, and «Now» brings HEAD back. The SQL demo's whole
+// absent, a write is refused, a banner says so, and «Back to now» brings HEAD back. The SQL demo's whole
 // history is one morning (2025-09-02, 08:00–10:35 UTC), so the cut lands
 // inside it; a late event is given a foreign clock to prove the second axis.
 // Usage: node test/asof-check.js (it starts the server: test/lib/app.js)
@@ -64,7 +64,10 @@ const TZ = 'UTC';
   const past = await nodes();
   check(past > 0 && past < head, `as of 08:10 the graph is smaller: ${past} < ${head}`);
   check(await page.$('.rail') === null, 'the rail is absent in the past');
-  check(await page.$('.asof-chip') !== null, 'a chip says which moment is shown');
+  check(await page.$('.asof-pop details.asof-more:not([open])') !== null && /Каким граф был на дату/.test(await page.$eval('.asof-pop', (e) => e.textContent)),
+    'ONE plain question; the second date waits under a closed «Дополнительно»');
+  check(/^Вы смотрите граф на 2 сентября 2025 г\.,? (в )?08:10 — правки выключены\./.test(await page.$eval('.asof-banner', (e) => e.textContent).catch(() => '')),
+    'a banner says which moment is shown, in words: ' + await page.$eval('.asof-banner', (e) => e.textContent).catch(() => ''));
   check(await count('.app.past') === 1, 'the app wears .past');
   await page.screenshot({ path: 'test/shot-asof.png' });
 
@@ -95,6 +98,7 @@ const TZ = 'UTC';
   await page.click('.nav-asof'); await sleep(200);
   await setInput('.asof-valid', '2025-09-02T10:00');
   const byMade = await nodes();
+  await page.click('.asof-more summary'); await sleep(150);
   await setInput('.asof-recorded', '2025-09-02T10:00');
   const byKnown = await nodes();
   check(byKnown === byMade - 1, `as known by 10:00 lacks exactly the topic taken in at 10:30: ${byKnown} = ${byMade} - 1`);
@@ -102,8 +106,8 @@ const TZ = 'UTC';
   await page.screenshot({ path: 'test/shot-asof-mobile.png' });
   await page.setViewport({ width: 1280, height: 900 }); await sleep(400);
 
-  // Now: HEAD again, rail back
-  await page.click('.asof-now');
+  // «Back to now» on the banner: HEAD again, rail back
+  await page.click('.asof-banner button');
   await sleep(800);
   check(await nodes() === head, 'Now brings HEAD back');
   check(await page.$('.rail') !== null, 'and the rail');

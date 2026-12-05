@@ -82,10 +82,14 @@
         head (or (:kg (get @seeds gid)) fold/empty-kg)]
     (if at (or (get @views [gid at]) head) head)))
 
+;; the demo whose copy is being made to be opened (sync/open-demo!), or nil
+(defonce opening (r/atom nil))
+
 (defn loading?
-  "Is the open graph's seed still on its way?"
+  "Is the open graph's seed still on its way — or the graph to open still
+   being made (a demo's copy)?"
   []
-  (nil? (get @seeds @current)))
+  (or (some? @opening) (nil? (get @seeds @current))))
 
 (defn view-pending?
   "Is the past view asked of the server and not yet here?"
@@ -682,6 +686,19 @@
     (reset! graphs (conj (vec (remove #(= id (:id %)) @graphs))
                          (cond-> {:id id :title (or title id) :server? true} ontology (assoc :ontology ontology))))
     (when (open! id (vec evs) @graphs) id)))
+
+(defn copy-of
+  "This device's copy of demo `demo` (its registry row's :copy-of), or nil."
+  [demo]
+  (some #(when (= demo (:copy-of %)) (:id %)) @graphs))
+
+(defn add-copy!
+  "A copy the server made of demo `copy-of` (sync/open-demo!): a registry
+   row remembering which demo it copies — the demo opens it from then on.
+   Not opened. true when kept."
+  [{:keys [id] :as row}]
+  (swap! graphs #(conj (vec (remove (fn [g] (= id (:id g))) %)) (assoc row :server? true)))
+  (persist-registry!))
 
 (defn ontology-graphs
   "The graphs on this device that describe a vocabulary (their ontology is

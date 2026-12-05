@@ -40,9 +40,32 @@
 ;; {:key :items [{:kind :n}]} — vintry's peer pills, gone after 8 s
 (defonce activity (r/atom nil))
 
+(defonce ^{:doc "Bumped when others' edits were laid into the open graph: what keys
+  the node popup — its fields are semi-controlled (they keep what is in their
+  DOM), so a remount shows the new values."}
+  remote-rev (r/atom 0))
+(defonce ^{:doc "Others changed the open graph while a field of the popup was being
+  typed in: not remounted under the person's hands — a note offers «Обновить»
+  (`take-remote!`)."}
+  remote-note (r/atom false))
+
+(defn- typing?
+  "Is a field of the node popup focused (an edit in progress)?"
+  []
+  (let [^js a js/document.activeElement]
+    (boolean (and a (.closest a ".gpopup") (or (#{"INPUT" "TEXTAREA" "SELECT"} (.-tagName a)) (.-isContentEditable a))))))
+
+(defn take-remote!
+  "Show others' edits in the popup now (its «Обновить»): remounted, what was
+   being typed there let go."
+  []
+  (reset! remote-note false)
+  (swap! remote-rev inc))
+
 (defn- show-activity!
   "Others' events `remote` arrived on graph `kg` (as it stood before them)."
   [kg remote]
+  (if (typing?) (reset! remote-note true) (take-remote!))
   (let [items (m/summary kg remote)
         k (random-uuid)]
     (when (seq items)
@@ -426,6 +449,49 @@
                    (reset! store/last-error {:error :server-unreachable :detail 0}))
                  nil))))
 
+;; --- a demo opens as the person's own copy (novice walk 2026-12-05: her edits
+;; landed in the shared demo, for everyone). The originals are read-only on the
+;; server (graphs/demo?); the copy is an ordinary graph, made once per device.
+
+(defonce ^:private copying (atom {}))   ; demo id → the making of its copy, in flight
+
+(defn- demo-copy!
+  "This device's copy of demo `demo`: the one made before (`store/copy-of`),
+   else a new one — the server copies the demo's log into a new graph
+   (POST /api/graph/copy) titled `(title-of demo)`. A data demo on a demo
+   ontology gets THAT demo's copy first and is bound to it: the person may
+   change the model, and their data follows their model, never the shared
+   one. A promise of the copy's id."
+  [demo title-of]
+  (if-let [c (store/copy-of demo)]
+    (p/resolved c)
+    (or (get @copying demo)
+        (let [pr (-> (p/let [l (if (sequential? @listed) @listed (p/then (refresh-list!) (fn [_] @listed)))
+                             onto (when (sequential? l) (:ontology (some #(when (= demo (:id %)) %) l)))
+                             oc (when (str/starts-with? (str onto) (schema/demo-id "")) (demo-copy! onto title-of))
+                             id (store/new-graph-id)
+                             title (title-of demo)
+                             _ (graph-edn "copy" (cond-> {:graph demo :to id :title title} oc (assoc :ontology oc)))]
+                       (store/add-copy! (cond-> {:id id :title title :copy-of demo} oc (assoc :ontology oc)))
+                       id)
+                     (p/finally #(swap! copying dissoc demo)))]
+          (swap! copying assoc demo pr)
+          pr))))
+
+(defn open-demo!
+  "Open demo `demo` as this device's own copy (`demo-copy!`), never the
+   shared original. A promise of the copy's id; nil when it could not be
+   made (the banner says why)."
+  [demo title-of]
+  (reset! store/opening demo)   ; the map says «loading» meanwhile
+  (-> (p/let [id (demo-copy! demo title-of)]
+        (refresh-list!)
+        (when (or (= id @store/current) (store/switch-graph! id)) id))
+      (p/catch (fn [e]
+                 (reset! store/last-error (if (:status (ex-data e)) {:error :demo-unavailable} {:error :server-unreachable :detail 0}))
+                 nil))
+      (p/finally #(reset! store/opening nil))))
+
 (defonce ^:private booted (atom nil))   ; how this boot built the graph: :rows | nil
 
 (defn boot-kg!
@@ -572,7 +638,11 @@
                          (p/catch (fn [e] (js/console.warn "loretile: the past view failed:" (ex-message e))))))))))
   ;; every edit, in any graph, goes to the server now
   (reset! store/on-append (fn [gid _] (sync! gid {:push-only? true})))
-  (js/setInterval #(sync! @store/current) 15000)
+  ;; others' edits show without a reload (2026-12-05): the open graph's new rows
+  ;; pulled every 10 s while the tab is visible — none while hidden, one at once
+  ;; when it shows again — and laid in quietly (`show-activity!`)
+  (js/setInterval #(when-not js/document.hidden (sync! @store/current)) 10000)
+  (.addEventListener js/document "visibilitychange" #(when-not js/document.hidden (sync! @store/current)))
   (.addEventListener js/window "focus" #(sync! @store/current))
   (add-watch store/current ::open (fn [_ _ o n] (when (not= o n) (sync! n))))
   (sync! @store/current))

@@ -186,7 +186,13 @@ an ontology with a data graph on it (the platform model, the platform in
 production) and «Loretile: the complete guide» (a course on Loretile itself,
 with screenshots) — once, on its first start, into an EMPTY database, as
 `urn:loretile:demo:sql`, `…:infosec`, `…:vineyard`, `…:platform-model`,
-`…:platform` and `…:guide`. Everyone shares them.
+`…:platform` and `…:guide`. Everyone shares them, READ-ONLY: only this
+seeding writes them — a change to a demo (from the app, `/api/patch`, MCP or
+`/api/graph/append`) is refused (`422`, `demo-read-only`). A person opening a
+demo in the app gets their own copy of it, made the first time (titled «… —
+моя копия»; the platform data demo's copy is bound to a copy of the platform
+model), opened again after. An operator can still delete a demo
+(`/api/graph/delete`).
 
 - `[:app :demos-locale]` — their language: `"ru"` (default), `"de"` or `"en"`.
 - `[:app :demos false]` — no demo graphs, and the app offers none.
@@ -583,6 +589,19 @@ graph already holds are skipped, so a chunk can be sent again:
       --data-binary '{:graph "urn:acme:architecture:prod" :after 0 :create true :events [ … ]}'
 
 `:create true` on the first chunk refuses a URN already taken (`409`).
+
+## Copying a graph
+
+`POST /api/graph/copy` `{graph, to?, title?, ontology?, actor?}` copies the
+graph as it stands into a NEW graph `to` (a URN nobody holds; omitted, the
+server makes `urn:loretile:graph:<time>-<random>`): its log — every event,
+its id kept, so a course's pins and the graph as it stood read the same —
+judged and stored like any append, 5 000 events a batch; then one change
+titling it `title` and, with `ontology` (an ontology graph), binding it to
+that graph with its copy as it stands. The original is only read. → `200
+{id, title?, ontology?, head}`; `404` no such graph, `409` `to` is taken,
+`400` a bad `to`, a demo URN, or no whole ontology graph `ontology`. The app
+opens a demo this way (one copy per browser).
 
 ## All settings
 

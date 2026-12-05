@@ -61,7 +61,7 @@ fs.writeFileSync(BAD, '@prefix : <http://x#> .\n:a :b "unclosed .\n');
   // a broken file: refused in words, no graph made
   const graphsBefore = await page.evaluate(() => localStorage.getItem('loretile-graphs') || '');
   await upload(BAD);
-  check(/Онтология не прочитана: unclosed string/.test(await text('div.error')), 'a broken file is refused in words');
+  check(/Модель не прочитана: unclosed string/.test(await text('div.error')), 'a broken file is refused in words');
   check((await page.evaluate(() => localStorage.getItem('loretile-graphs') || '')) === graphsBefore, 'and no graph is made for it');
   await page.evaluate(() => { const b = document.querySelector('div.error button'); if (b) b.click(); });
 
@@ -70,7 +70,7 @@ fs.writeFileSync(BAD, '@prefix : <http://x#> .\n:a :b "unclosed .\n');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(300);
   const tables = await page.$$eval('table.onto', (ts) => ts.map((t) => t.textContent));
   check(/процесс/.test(tables[0]) && /Последовательность работы\./.test(tables[0]) && /роль/.test(tables[0]), 'node types in the graph\'s language, with their descriptions');
-  check(/выполняет/.test(tables[1]) && /выполняется/.test(tables[1]) && /role → process/.test(tables[1]), 'a relation with its inverse and endpoints — one, not two');
+  check(/выполняет/.test(tables[1]) && /выполняется/.test(tables[1]) && /роль → процесс/.test(tables[1]), 'a relation with its inverse and endpoints — one, not two');
   const log = await page.evaluate(() => loretileLog());
   // the bound graph's log carries its ontology as a copy (2026-11-20): the
   // inverse folded into one relation, not imported as a second

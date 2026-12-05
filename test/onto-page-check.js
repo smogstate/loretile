@@ -31,6 +31,7 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
     nodes: [{ id: 'Service', title: 'Service', properties: { fields: { ...fields, tier: { required: true } } } },
             { id: 'Operated', type: 'interface', title: 'Operated', properties: { fields: { oncall: { value: 'text' } } } },
             { id: 'pct', type: 'value-type', title: 'Процент', properties: { base: 'number', min: 0, max: 100 } },
+            { id: 'semver', type: 'value-type', title: 'Версия', properties: { base: 'text', pattern: '^v[0-9]+[.][0-9]+$', example: 'v1.2' } },
             { id: 'Team', title: 'Team' }],
     edges: [{ from: 'Service', relation: 'implements', to: 'Operated' }, { from: 'Service', relation: 'owned-by', to: 'Team', label: 'принадлежит' }] })).stored,
   'an ontology graph with an interface, a value type and one model problem');
@@ -82,6 +83,17 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
   check(/Operated/.test(ifc) && /Service/.test(ifc) && /oncall/.test(ifc), 'interfaces are listed with their members and fields: ' + ifc);
   const vts = await page.$eval('.onto-value-types', (s) => s.textContent).catch(() => '');
   check(/pct/.test(vts) && /Процент/.test(vts) && /число · 0–100/.test(vts), 'value types are listed with their base and limits: ' + vts);
+  // plain words (novice walk 2026-12-05): a pattern by its example, the regex only behind its ⓘ;
+  // each technical term once, in brackets after the plain one
+  const plain = await page.$eval('.ontology-page', (p) => ({ text: p.innerText, h2: p.querySelector('h2').textContent,
+    info: [...p.querySelectorAll('.onto-value-types .vt-pattern')].map((e) => e.getAttribute('title')) }));
+  check(/например: v1\.2/.test(vts) && !plain.text.includes('^v[0-9]') && plain.info.some((x) => x.includes('^v[0-9]+[.][0-9]+$')),
+    'a pattern shows as its example, the regex only in its ⓘ: ' + JSON.stringify(plain.info));
+  const once = (s) => plain.text.split(s).length - 1;
+  check(plain.h2 === 'Модель графа' && once('(интерфейсы)') === 1 && once('(типы значений)') === 1 && once('(вопросы компетенции)') === 1
+    && /Общие поля для нескольких типов/.test(plain.text) && /Форматы значений/.test(plain.text) && /Вопросы, на которые граф должен отвечать/.test(plain.text),
+    'plain headings, each technical term once in brackets: ' + plain.h2);
+  check(!/движок|grounded-in/i.test(plain.text), 'no «движок», no grounded-in on the page');
   const mp = await page.$$eval('.graph-props .map-prop option', (os) => os.map((o) => o.value));
   check(!mp.some((v) => ['fields', 'identity', 'base', 'min', 'max', 'example', 'pattern'].includes(v)), 'no declaration key is offered as the property under titles: ' + mp.join());
   check(!(await page.$('.cq-form .cq-add')), '«+ question» is absent while there is no question');
@@ -112,13 +124,26 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
     '{:ev/type :change :ops [[:node-set "Service" {:properties {"fields" {"x" {"value" "text" "pattern" "^(a+)+$"}}}}]]}')));
   await sleep(1500);
   const banner = await page.$eval('.error', (e) => e.textContent).catch(() => '');
-  check(/Die Ontologie geht nicht auf/.test(banner) && /keine Gruppen/.test(banner) && !kw.test(banner),
+  check(/Das Modell geht nicht auf/.test(banner) && /keine Gruppen/.test(banner) && !kw.test(banner),
     'the refusal banner on a German page says why in German: ' + banner.slice(0, 200));
 
   // the problem fixed: the section goes
   check((await patch({ graph: ONT, id: 'm4', nodes: [{ id: 'Service', title: 'Service', properties: { fields } }] })).stored, 'the problem fixed over the API');
   await open(ONT, '#/ontology');
   check(!(await page.$('.model-check')), 'a clean model: no model check section');
+
+  // --- a data graph's page: its model by name, never its URN; labels first, ids a muted line
+  await open(DATA, '#/ontology');
+  const dp = await page.$eval('.ontology-page', (p) => ({ text: p.innerText, bound: (p.querySelector('.bound-note') || {}).textContent,
+    tip: (p.querySelector('.bound-note .bound-title') || {}).title, open: !!p.querySelector('.bound-note button.open-model'),
+    names: [...p.querySelectorAll('table.onto td.onto-name')].map((td) => [td.firstChild.textContent, (td.querySelector('.onto-id') || {}).textContent || null]) }));
+  check(/Модель этого графа: «Сервисы»/.test(dp.bound) && dp.open && !/urn:/.test(dp.text) && dp.tip === ONT2,
+    'the head names the model in words with «Открыть модель», the URN only in its tooltip: ' + dp.bound);
+  check(dp.names.some(([l, id]) => l === 'вызывает' && id === 'calls') && dp.names.some(([l, id]) => l === 'Service' && id === null),
+    'a relation by its words, its id a second line; an id equal to its label not repeated: ' + JSON.stringify(dp.names));
+  check(!/движок|grounded-in|онтолог|Словарь/i.test(dp.text), 'no «движок», «онтология», «словарь» or grounded-in on a data graph\'s page');
+  await page.click('.bound-note button.open-model'); await sleep(1200);
+  check(await page.evaluate(() => loretile.store.current.state) === ONT2, '«Открыть модель» opens the model graph');
 
   // --- the popup on a data node ---------------------------------------------------------
   await open(DATA, '#/c/s0');

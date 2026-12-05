@@ -97,6 +97,8 @@ const STATE = () => {
     const home = s.centre, homeGroup = group(s.title);
     check(s.level === null && s.crumb.length === 3 && s.current === s.title,
       `a star system: the breadcrumb ends on its centre, the current level (${JSON.stringify(s.crumb)})`);
+    check(s.crumb[1] === `Группа вокруг «${s.title}»`, `before any galaxy is asked, the middle part is the group around the centre — never a bare «Галактика», never the centre's own words (${s.crumb[1]})`);
+    const vbStart = s.vb;
     const asked = await page.evaluate(() => performance.getEntriesByType('resource').filter((e) => /api\/graph\/galax/.test(e.name)).length);
     check(asked === 0, 'nothing is asked about galaxies while the star system is all that is shown');
 
@@ -124,8 +126,8 @@ const STATE = () => {
       await page.mouse.move(svg.x + 5, svg.y + svg.h - 5); await sleep(200);
     }
     check(s.stars.some((x) => x.id === home && x.here), 'the star system\'s centre is marked among the stars');
-    check(s.crumb.length === 3 && s.current === s.stars[0].label && s.crumb[2] === s.title,
-      `the breadcrumb: the galaxy named by its top hub, current, then the star system (${JSON.stringify(s.crumb)})`);
+    check(s.crumb.length === 3 && s.current === `Группа «${s.stars[0].label}»` && s.crumb[2] === s.title && s.crumb[1] !== s.crumb[2],
+      `the breadcrumb: the group named by its top hub, current, then the star system — never the same words twice (${JSON.stringify(s.crumb)})`);
     check(/Галактика «/.test(s.note || ''), 'the note says which galaxy: ' + s.note);
     check(s.nodes === 0, 'the star system\'s topics are not drawn meanwhile');
     await shot('galaxies-2-galaxy');
@@ -144,7 +146,9 @@ const STATE = () => {
       await shot('galaxies-2c-neighbour-opened');
       // back to the star system's galaxy: Escape, then up again
       await page.keyboard.press('Escape');
-      await settled(() => document.querySelectorAll('svg.graph .node').length > 3);
+      const back = await settled(() => document.querySelectorAll('svg.graph .node').length > 3);
+      check(back.level === null && Math.abs(back.vb.w - vbStart.w) < 1 && Math.abs(back.vb.cx - vbStart.cx) < 1,
+        `Escape after zooming out: the star system framed as it was before the zoom (w ${back.vb.w.toFixed(0)} = ${vbStart.w.toFixed(0)})`);
       await wheelTill(mid, 300);
       s = await settled(() => document.querySelectorAll('.gx-star').length > 0);
     }
@@ -195,7 +199,7 @@ const STATE = () => {
     check(s.level === null && s.centre === star.id, `a star tapped opens its star system (${s.centre})`);
     check(s.centreAt && Math.hypot(s.centreAt.x - star.x, s.centreAt.y - star.y) < 3,
       `the star stays where it was tapped (moved ${s.centreAt && Math.hypot(s.centreAt.x - star.x, s.centreAt.y - star.y).toFixed(1)} px)`);
-    check(s.crumb.length === 3 && s.current === s.title && s.crumb[1] === other.label,
+    check(s.crumb.length === 3 && s.current === s.title && s.crumb[1] === `Группа «${other.label}»`,
       'the breadcrumb: ' + JSON.stringify(s.crumb));
     await shot('galaxies-1-star-system');
 
@@ -216,7 +220,7 @@ const STATE = () => {
     s = await settled(() => document.querySelectorAll('.gx-star').length > 0);
     check(turns3 > 0 && s.level && s.level[0] === 'galaxy' && s.level[1].hub === target.id, `zooming in on a disc opens its galaxy (${turns3} turns)`);
     // … and its middle part of the breadcrumb is current
-    check(s.current === target.label, `the breadcrumb's current part is the galaxy: «${s.current}»`);
+    check(s.current === `Группа «${target.label}»`, `the breadcrumb's current part is the galaxy: «${s.current}»`);
   } finally {
     await browser.close();
     await app.stop();
