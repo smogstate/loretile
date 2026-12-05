@@ -2,7 +2,7 @@
 // behind the server, booted headless twice — with the demo graphs (the server
 // seeds them; picking the SQL one opens it, the map draws its topics) and
 // without (`:app :demos false`: no demo control on the empty map or in the
-// Graphs view, no demo file asked for). Nothing may error. Exits non-zero.
+// Graphs view a first visit lands on, no demo file asked for). Nothing may error. Exits non-zero.
 // The release build has no readable internals: it waits on the page itself.
 // Usage: node test/smoke.js
 
@@ -49,11 +49,13 @@ async function withoutDemos(browser) {
   try {
     const { page, errors, demoRequests } = await boot(browser, app.base);
     await sleep(500);
-    const onMap = await page.evaluate(() => ({ empty: !!document.querySelector('.empty'), demos: document.querySelectorAll('.demo-row, .demo-pick, .empty-or, .load-demo').length }));
+    // a first visit opens no graph (2026-12-04): the app shows the Graphs view — its
+    // «new graph» form — and, without demos, offers none
+    const first = await page.evaluate(() => ({ graphs: !!document.querySelector('.graphs-page'), demos: document.querySelectorAll('.demo-row, .demo-pick, .empty-or, .load-demo, .add-demo').length }));
     await page.evaluate(() => { location.hash = '#/graphs'; }); await sleep(400);
     const inGraphs = await page.evaluate(() => !!document.querySelector('.graphs-page') && !document.querySelector('.graphs-page .add-demo'));
-    if (!onMap.empty) errors.push('no demos: the empty map did not render');
-    if (onMap.demos) errors.push('no demos: the empty map offers demo graphs (' + onMap.demos + ' controls)');
+    if (!first.graphs) errors.push('no demos: a first visit did not land on the Graphs view');
+    if (first.demos) errors.push('no demos: a first visit offers demo graphs (' + first.demos + ' controls)');
     if (!inGraphs) errors.push('no demos: the Graphs view offers demo graphs (or did not open)');
     if (demoRequests.length) errors.push('no demos: demo files requested: ' + demoRequests.join(', '));
     await page.close();
