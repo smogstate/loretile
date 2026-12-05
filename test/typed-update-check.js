@@ -164,6 +164,12 @@ const ontology = {
   const banner = () => page.$eval('.error', (e) => e.textContent).catch(() => '');
   const dismiss = () => page.evaluate(() => { const b = document.querySelector('.error button'); if (b) b.click(); });
 
+  // a session's FIRST edit refused: its banner stays (the author's naming rides along
+  // with a session's first edit, and its confirmation used to clear the banner at once)
+  await typeIn('code', 'OPS-1'); await blur(); await sleep(2000);
+  check(/OPS-1/.test(await banner()), 'the first edit of a session refused: the banner is still there 2 s later: ' + (await banner()).slice(0, 80));
+  await dismiss();
+
   // the composed level: Service's max 4 over Strict's 5, said while typed, nothing written
   check(await page.evaluate(`!!${head('level')}.querySelector('.field-req')`), 'level is required (Strict), «*»');
   await typeIn('level', '5');

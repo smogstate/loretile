@@ -78,7 +78,7 @@ COURSE = {"id": "loretile-guide",
 PLANNED = set("""
 onto-is-graph relation-reading typed-fields field-bases value-types field-flags enums-labels identity
 interfaces narrowing relation-rules
-model-check principle-kernel principle-kinds principle-dry principle-narrowing principle-open-closed
+model-check principle-kernel principle-kinds principle-dry principle-narrowing principle-sound principle-open-closed
 principle-relations principle-references principle-questions principle-names
 data-one-node data-fields data-edges data-search
 competency-questions data-graphs ontology-versions write-judged live-checks api-validate json-schema

@@ -1250,7 +1250,7 @@
         (when (seq waiting) (add-type-drafts! oid waiting))
         ;; drops are expected here and reported in-chat — not in the banner
         (reset! store/last-error nil)
-        (when (seq ok-c) (tour/maybe-chat-tour!))
+        (when (seq ok-c) (tour/maybe-chat-tour! (fold/graph-kind (store/kg))))
         ;; proposed ACTIONS become one-tap cards; ones that point at nothing
         ;; are dropped — nothing runs until the user taps
         (let [ctx {:kg (store/kg) :graph-id @store/current}]
@@ -3311,7 +3311,7 @@
          [:div.chat-field
           [grow-textarea
            {:value @draft :!el !el
-            :placeholder (t :chat/composer-placeholder)
+            :placeholder (i18n/tk (fold/graph-kind (store/kg)) :chat/composer-placeholder)
             :attrs {:role "combobox" :aria-autocomplete "list" :aria-expanded open?
                     :aria-controls "chat-complete" :aria-activedescendant (when open? (str "chat-complete-" i))}
             :on-change #(changed! % (or (some-> ^js @!el .-selectionStart) (count %)))
@@ -3465,7 +3465,7 @@
        [:div.msgs
         ;; an empty sitting says what it is for (UX review 2026-10-02 #8)
         (when (and (empty? @msgs) (empty? @cards) (not @busy))
-          [:div.msg.msg-llm.chat-lead (t :chat/lead)
+          [:div.msg.msg-llm.chat-lead (i18n/tk (fold/graph-kind (store/kg)) :chat/lead)
            ;; the interview door (2026-11-20): nothing open, no document yet —
            ;; the graph can be built by talking (types, then content)
            (when (and (nothing-open?) (llm/ready?) (not @onto))

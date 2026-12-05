@@ -469,13 +469,19 @@
         ;; question at the level the course needs. An untested topic used to
         ;; vanish into "the rest you have already shown", which told the
         ;; learner they had demonstrated something nobody ever asked.
-        untested (filterv #(and (not (askable? kg (:graph-id course) (:id course) % locale (levels %)))
+        ;; INFERRED: a right diagnostic answer on a harder topic (`inferred-by`) —
+        ;; out of the plan, named apart, never counted as proven; evidence since wins
+        inferred (set (remove #(seq (attempts-for kg (:graph-id course) (:id course) % (levels %))) (:inferred @run)))
+        g (filterv (complement inferred) g)
+        untested (filterv #(and (not (inferred %))
+                                (not (askable? kg (:graph-id course) (:id course) % locale (levels %)))
                                 (not (known? kg (:graph-id course) (:id course) % locale (levels %))))
                           closure)
         known (filterv #(known? kg (:graph-id course) (:id course) % locale (levels %)) closure)]
     (upd! assoc :gaps g :learn-at 0)
     (if (seq g)
-      (do (say! {:kind :plan :gaps g :known known :untested untested :total (count closure)})
+      (do (say! {:kind :plan :gaps g :known known :untested untested :total (count closure)
+                 :inferred (filterv inferred (:order scope))})
           (upd! assoc :stage :plan))
       (offer-final! kg course))))
 
@@ -493,12 +499,32 @@
 (defn- spread-evenly
   "At most `n` of `xs`, spread evenly over them: the learning order walks
    part by part and chain by chain, so every part and depth is sampled.
-   Topics left out are not proven, so they stay in the plan."
-  ;; ponytail: an even sample, no inference — passing a hard topic does not
-  ;; yet skip its prerequisites (wiki/MVP.md «infer only via requires skips»)
+   Topics left out are not proven: they stay in the plan unless a passed
+   harder topic lets it skip them (`inferred-by`)."
   [xs n]
   (let [c (count xs)]
     (if (<= c n) (vec xs) (mapv #(nth xs (quot (* % c) n)) (range n)))))
+
+(defn- inferred-by
+  "What a RIGHT diagnostic answer on `cid` lets the plan skip (wiki/MVP.md
+   «infer only via requires skips»): the topics it requires, transitively
+   within the course, at a level its own level covers — through topics with
+   no evidence of their own only: an answer, right or wrong, keeps its
+   verdict and speaks for what lies beneath it. Assumed, never proven: no
+   attempt is written (wiki/Data-Model.md `inferred` — re-testable), and the
+   final still examines every target."
+  [kg course {:keys [closure levels]} cid]
+  (let [req (fold/requires-of kg)
+        rank #(fold/level-rank % 0)
+        silent? #(empty? (attempts-for kg (:graph-id course) (:id course) % (levels %)))]
+    (loop [out #{} frontier [[cid (levels cid)]]]
+      (if-let [[n lvl] (peek frontier)]
+        (let [ups (for [e (req n) :let [p (:to e) l (or (:min-level e) lvl)]
+                        :when (and (contains? closure p) (not (out p)) (silent? p)
+                                   (>= (rank l) (rank (levels p))))]
+                    [p l])]
+          (recur (into out (map first ups)) (into (pop frontier) ups)))
+        out))))
 
 (defn start! [kg course]
   (let [{:keys [order locale levels]} (course-scope kg course)
@@ -590,6 +616,13 @@
     (upd! update :feed (fn [f] (mapv #(if (= % entry) (assoc % :answered correct? :choice choice) %) f)))
     (case ctx
       :diagnostic (do (upd! update :answered conj [concept correct?])
+                      ;; a right answer skips what it requires: not planned, never asked later
+                      ;; (the queue runs in learning order, prerequisites first — so mostly the
+                      ;; plan: the topics the even sample left out); a wrong one infers nothing
+                      (when correct?
+                        (let [inf (inferred-by kg course (course-scope kg course) concept)]
+                          (upd! update :inferred (fnil into #{}) inf)
+                          (upd! update :queue #(filterv (comp not inf first) %))))
                       (deal-next! :diagnostic #(enter-plan! kg course)))
       :final (do (upd! update :answered conj [concept correct? item])
                  (deal-next! :final #(finish! kg course)))
@@ -957,6 +990,9 @@
            [:p.muted (t :learn/plan-lead)]
            (when (seq (:known entry))
              [:p.muted (t :learn/known-list {"{list}" (str/join ", " (map #(title-of kg %) (:known entry)))})])
+           ;; assumed from a harder topic answered right: said apart, never «known»
+           (when (seq (:inferred entry))
+             [:p.muted.inferred (t :learn/inferred-list {"{list}" (str/join ", " (map #(title-of kg %) (:inferred entry)))})])
            ;; never let an untested topic pass for a proven one
            (when (seq (:untested entry))
              [:p.muted.untested (t :learn/untested-list

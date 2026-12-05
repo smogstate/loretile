@@ -18,7 +18,7 @@
    :ui/empty-or {:ru "…или посмотрите на готовый:" :de "…oder sehen Sie sich einen fertigen an:" :en "…or look at a finished one:"}
    :ui/empty-map-text {:ru "Каждая тема — одна проверяемая идея; связи говорят, что понадобится раньше. Напишите первую тему сами или отдайте документ ассистенту — он предложит темы карточками."
                         :de "Noch leer. Legen Sie das erste Thema an oder übergeben Sie Material dem Assistenten."
-                        :en "Every topic is one testable idea; the edges say what is needed first. Write the first topic yourself, or hand the assistant a document and it will propose topics as cards."}
+                        :en "Every topic is one testable idea; the links say what is needed first. Write the first topic yourself, or hand the assistant a document and it will propose topics as cards."}
    :ui/topic {:ru "Тема" :de "Thema" :en "Topic"}
    :ui/assistant {:ru "Ассистент" :de "Assistent" :en "Assistant"}
 
@@ -28,7 +28,7 @@
    :ui/definition-placeholder {:ru "Определение (одна проверяемая идея)"
                                 :de "Definition (eine prüfbare Idee)"
                                 :en "Definition (one testable idea)"}
-   :ui/topic-added {:ru "«{title}» добавлена" :de "„{title}“ hinzugefügt" :en "“{title}” added"}
+   :ui/topic-added {:ru "Добавлено: «{title}»" :de "Hinzugefügt: „{title}“" :en "Added: “{title}”"}
    :ui/add {:ru "Добавить" :de "Hinzufügen" :en "Add"}
    :ui/cancel {:ru "Отмена" :de "Abbrechen" :en "Cancel"}
    :ui/save {:ru "Сохранить" :de "Speichern" :en "Save"}
@@ -41,12 +41,20 @@
    :ui/kind-learning {:ru "обучение" :de "Lernen" :en "learning"}
    :ui/kind-data {:ru "данные · {o}" :de "Daten · {o}" :en "data · {o}"}
    :ui/all-graphs {:ru "Все графы…" :de "Alle Graphen…" :en "All graphs…"}
+   :ui/recent {:ru "Недавние" :de "Zuletzt" :en "Recent"}
+   :ui/to-data {:ru "Заполнить: {title} →" :de "Ausfüllen: {title} →" :en "Fill in: {title} →"}
+   :ui/example {:ru "пример" :de "Beispiel" :en "example"}
+   :ui/delete-forever {:ru "Удалить навсегда" :de "Endgültig löschen" :en "Delete for good"}
+   :ui/help {:ru "Справка" :de "Hilfe" :en "Help"}
+   :ui/palette-actions {:ru "Действия" :de "Aktionen" :en "Actions"}
+   ;; 7. downloads in plain words (novice walk 2026-12-05)
+   :ui/export-copy {:ru "Скачать копию (можно загрузить обратно)" :de "Kopie herunterladen (lässt sich wieder laden)" :en "Download a copy (can be loaded back)"}
+   :ui/export-text {:ru "Скачать текстом (Markdown)" :de "Als Text herunterladen (Markdown)" :en "Download as text (Markdown)"}
+   :ui/export-rdf {:ru "Для других программ (RDF/Turtle)" :de "Für andere Programme (RDF/Turtle)" :en "For other programs (RDF/Turtle)"}
    :ui/graph-nodes {:ru "узлов: {n}" :de "Knoten: {n}" :en "nodes: {n}"}
    :ui/graph-changed {:ru "изменён {d}" :de "geändert {d}" :en "changed {d}"}
    :ui/more {:ru "Ещё" :de "Mehr" :en "More"}
-   :ui/first-visit-lead {:ru "На этом устройстве ещё нет графов. Откройте демо-граф или заведите свой."
-                         :de "Auf diesem Gerät gibt es noch keine Graphen. Öffnen Sie einen Demo-Graphen oder legen Sie einen eigenen an."
-                         :en "There are no graphs on this device yet. Open a demo graph or start one of your own."}
+   :ui/first-visit-lead {:ru "Графов пока нет — начните свой." :de "Noch keine Graphen — legen Sie Ihren ersten an." :en "No graphs yet — start your own."}
    :ui/new-graph {:ru "Новый граф" :de "Neuer Graph" :en "New graph"}
    ;; the ontology as its own graph (wiki/Ontology-Graph.md)
    ;; graphs and ontologies managed in their own views (2026-11-19)
@@ -69,7 +77,6 @@
    :ui/create {:ru "Создать" :de "Erstellen" :en "Create"}
    :ui/ontology-learning-builtin {:ru "Обучение (встроенная)" :de "Lernen (eingebaut)" :en "Learning (built in)"}
    :ui/ontology-types-builtin {:ru "Типы и связи (встроенная)" :de "Typen und Beziehungen (eingebaut)" :en "Types and relations (built in)"}
-   :ui/ontology-types-choice {:ru "Типы и связи (встроенная) — граф станет онтологией" :de "Typen und Beziehungen (eingebaut) — der Graph wird eine Ontologie" :en "Types and relations (built in) — the graph becomes an ontology"}
    :ui/graph-props {:ru "Граф" :de "Graph" :en "Graph"}
    :ui/color-scheme {:ru "цветовая схема карты" :de "Farbschema der Karte" :en "map colour scheme"}
    :ui/scheme-default {:ru "обычная" :de "Standard" :en "default"}
@@ -78,8 +85,8 @@
    :ui/properties {:ru "Свойства" :de "Eigenschaften" :en "Properties"}
    :ui/prop-key {:ru "свойство" :de "Eigenschaft" :en "property"}
    :ui/prop-value {:ru "значение" :de "Wert" :en "value"}
-   :ui/link-min {:ru "Сколько рёбер этой связи узел исходного типа должен иметь к узлам целевого (не меньше)" :de "Wie viele Kanten dieser Beziehung ein Knoten des Quelltyps zu Knoten des Zieltyps mindestens hat" :en "How many edges of this relation a node of the from type has to nodes of the to type, at least"}
-   :ui/link-max {:ru "Сколько рёбер этой связи узел исходного типа может иметь к узлам целевого (не больше)" :de "Wie viele Kanten dieser Beziehung ein Knoten des Quelltyps zu Knoten des Zieltyps höchstens hat" :en "How many edges of this relation a node of the from type has to nodes of the to type, at most"}
+   :ui/link-min {:ru "Сколько таких связей узел исходного типа должен иметь к узлам целевого (не меньше)" :de "Wie viele solche Verknüpfungen ein Knoten des Quelltyps zu Knoten des Zieltyps mindestens hat" :en "How many such links a node of the from type has to nodes of the to type, at least"}
+   :ui/link-max {:ru "Сколько таких связей узел исходного типа может иметь к узлам целевого (не больше)" :de "Wie viele solche Verknüpfungen ein Knoten des Quelltyps zu Knoten des Zieltyps höchstens hat" :en "How many such links a node of the from type has to nodes of the to type, at most"}
    :ui/link-gaps {:ru "Не хватает связей" :de "Fehlende Verbindungen" :en "Missing links"}
    :ui/error-edge-misfit {:ru "Не сохранено: свойства связи не подходят под её поля ({n}) — {detail}" :de "Nicht gespeichert: Eigenschaften der Verbindung passen nicht zu ihren Feldern ({n}) — {detail}" :en "Not saved: a link's properties do not fit its fields ({n}) — {detail}"}
    :ui/error-too-many-links {:ru "Не сохранено: у {node} не больше {max} связей «{relation}» к типу {type}" :de "Nicht gespeichert: {node} hat höchstens {max} Verbindungen «{relation}» zum Typ {type}" :en "Not saved: {node} has at most {max} «{relation}» links to type {type}"}
@@ -118,7 +125,7 @@
    ;; the JSON tree's draft row: a new key or item, written once committed
    :ui/json-draft-add {:ru "Добавить" :de "Hinzufügen" :en "Add"}
    :ui/json-key-needed {:ru "нужен ключ" :de "ein Schlüssel fehlt" :en "a key is needed"}
-   :ui/json-draft-refused {:ru "не сохранено: сервер не принял это значение" :de "nicht gespeichert: der Server hat den Wert abgelehnt" :en "not saved: the server refused this value"}
+   :ui/json-draft-refused {:ru "не сохранено: это значение не подходит" :de "nicht gespeichert: dieser Wert passt nicht" :en "not saved: this value does not fit"}
    ;; an ontology graph's declarations, edited (fields/decls)
    :ui/decl-fields {:ru "Поля" :de "Felder" :en "Fields"}
    :ui/decl-none {:ru "Полей пока нет." :de "Noch keine Felder." :en "No fields yet."}
@@ -193,8 +200,8 @@
    :ui/migration-heading {:ru "Новая версия онтологии ждёт" :de "Eine neue Version der Ontologie wartet" :en "A new ontology version is waiting"}
    :ui/migration-lead {:ru "В новой версии «{onto}» нет того, чем пользуются данные этого графа. Выберите, чем это станет, — граф перейдёт на новую версию одним изменением." :de "Der neuen Version von „{onto}“ fehlt, was die Daten dieses Graphen verwenden. Wählen Sie, was daraus wird — der Graph wechselt in einer Änderung." :en "The new version of «{onto}» lacks what this graph's data uses. Choose what it becomes — the graph moves over in one change."}
    :ui/migration-type {:ru "тип «{type}» — узлов: {n} → станет" :de "Typ „{type}“ — Knoten: {n} → wird" :en "type «{type}» — {n} nodes → becomes"}
-   :ui/migration-relation {:ru "связь «{rel}» — связей: {n} → станет" :de "Beziehung „{rel}“ — Kanten: {n} → wird" :en "relation «{rel}» — {n} links → becomes"}
-   :ui/migration-remove-links {:ru "удалить эти связи" :de "diese Kanten entfernen" :en "remove these links"}
+   :ui/migration-relation {:ru "связь «{rel}» — связей: {n} → станет" :de "Beziehung „{rel}“ — Verknüpfungen: {n} → wird" :en "relation «{rel}» — {n} links → becomes"}
+   :ui/migration-remove-links {:ru "удалить эти связи" :de "diese Verknüpfungen entfernen" :en "remove these links"}
    :ui/migration-go {:ru "Перейти на новую версию" :de "Zur neuen Version wechseln" :en "Move to the new version"}
    :ui/migration-done {:ru "Граф на новой версии онтологии" :de "Der Graph ist auf der neuen Version" :en "The graph is on the new version"}
    :ui/prop-filter {:ru "Фильтр по свойству" :de "Nach Eigenschaft filtern" :en "Filter by property"}
@@ -213,9 +220,14 @@
    :ui/redone {:ru "Возвращено" :de "Wiederhergestellt" :en "Redone"}
    :ui/nothing-to-undo {:ru "Нечего отменять" :de "Nichts rückgängig zu machen" :en "Nothing to undo"}
    :ui/nothing-to-redo {:ru "Нечего возвращать" :de "Nichts wiederherzustellen" :en "Nothing to redo"}
+   :ui/edited {:ru "Изменено" :de "Geändert" :en "Changed"}
+   :ui/undo-short {:ru "Отменить" :de "Rückgängig" :en "Undo"}
+   :ui/redo-short {:ru "Вернуть" :de "Wiederherstellen" :en "Redo"}
+   :ui/retry {:ru "Повторить" :de "Erneut versuchen" :en "Retry"}
+   :ui/unsaved {:ru "не сохранено" :de "nicht gespeichert" :en "not saved"}
    :ui/needs-server {:ru "Loretile работает со своим сервером: эту страницу должен отдавать он (Docker-образ ghcr.io/smogstate/loretile)." :de "Loretile läuft mit seinem Server: Diese Seite muss von ihm ausgeliefert werden (Docker-Image ghcr.io/smogstate/loretile)." :en "Loretile runs with its server: this page has to be served by it (the Docker image ghcr.io/smogstate/loretile)."}
-   :ui/server-graphs-loading {:ru "Смотрю, что есть на сервере…" :de "Frage den Server…" :en "Asking the server…"}
-   :ui/server-graphs-offline {:ru "Сервер сейчас не отвечает — графы на этом устройстве работают как обычно." :de "Der Server antwortet nicht — die Graphen auf diesem Gerät funktionieren wie immer." :en "The server is not answering — the graphs on this device work as usual."}
+   :ui/server-graphs-loading {:ru "Загружаю список…" :de "Lade die Liste…" :en "Loading the list…"}
+   :ui/server-graphs-offline {:ru "Список может быть не самым свежим." :de "Die Liste ist womöglich nicht aktuell." :en "This list may be out of date."}
    :ui/open {:ru "Открыть" :de "Öffnen" :en "Open"}
    :ui/peer-nodes-1 {:ru "новый узел" :de "neuer Knoten" :en "new node"}
    :ui/peer-nodes-2 {:ru "новых узла" :de "neue Knoten" :en "new nodes"}
@@ -233,7 +245,7 @@
    :ui/icon-none {:ru "без значка" :de "ohne Symbol" :en "no icon"}
    :ui/style-reset {:ru "вернуть унаследованный" :de "auf geerbt zurücksetzen" :en "back to inherited"}
    :ui/type-styles {:ru "Вид типов в этом графе" :de "Aussehen der Typen in diesem Graphen" :en "How types look in this graph"}
-   :ui/rel-delete-confirm {:ru "Удалить связь «{label}» целиком — все её рёбра в онтологии?" :de "Die Beziehung «{label}» ganz löschen — alle ihre Kanten in der Ontologie?" :en "Delete the relation «{label}» entirely — all its edges in the ontology?"}
+   :ui/rel-delete-confirm {:ru "Удалить связь «{label}» целиком — все такие связи в онтологии?" :de "Die Beziehung «{label}» ganz löschen — alle solchen Verknüpfungen in der Ontologie?" :en "Delete the relation «{label}» entirely — all such links in the ontology?"}
    :ui/prop-color {:ru "цвет" :de "Farbe" :en "colour"}
    :ui/ontology-type {:ru "тип" :de "Typ" :en "type"}
    :ui/new-relation {:ru "Новая связь" :de "Neue Beziehung" :en "New relation"}
@@ -244,34 +256,40 @@
    :ui/used-by {:ru "графов с ней: {n}" :de "Graphen damit: {n}" :en "graphs using it: {n}"}
    :ui/open-now {:ru "открыт" :de "geöffnet" :en "open"}
    :ui/rename {:ru "Переименовать" :de "Umbenennen" :en "Rename"}
-   :ui/rename-prompt {:ru "Новое название:" :de "Neuer Name:" :en "New name:"}
    :ui/delete {:ru "Удалить" :de "Löschen" :en "Delete"}
-   :ui/error-graph-deleted {:ru "Граф «{title}» удалён на сервере — его больше нет." :de "Der Graph «{title}» wurde auf dem Server gelöscht — es gibt ihn nicht mehr." :en "The graph «{title}» was deleted on the server — it is gone."}
+   :ui/error-graph-deleted {:ru "Граф «{title}» удалили — его больше нет." :de "Der Graph «{title}» wurde gelöscht — es gibt ihn nicht mehr." :en "The graph «{title}» was deleted — it is gone."}
    :ui/error-graph-id-taken {:ru "Адрес {id} уже занят другим графом — этот граф не создан. Создайте его заново с другим адресом." :de "Die Adresse {id} gehört schon einem anderen Graphen — dieser Graph wurde nicht angelegt. Legen Sie ihn mit einer anderen Adresse neu an." :en "{id} is already another graph's address — this graph was not created. Create it again with another address."}
    :ui/error-property-misfit {:ru "Не сохранено: узлов, не подходящих к своему типу, — {n}. Первый: {detail}" :de "Nicht gespeichert: {n} Knoten passen nicht zu ihrem Typ. Der erste: {detail}" :en "Not stored: {n} nodes do not fit their type. The first: {detail}"}
    :ui/error-identity-taken {:ru "Не сохранено: {type} с {field} = {value} уже есть — {node}. Ключ типа называет один узел." :de "Nicht gespeichert: {type} mit {field} = {value} gibt es schon — {node}. Der Schlüssel eines Typs benennt einen Knoten." :en "Not stored: a {type} with {field} = {value} already exists — {node}. A type's key names one node."}
-   :ui/error-bad-model {:ru "Онтология не сходится — проблем: {n}. Первая: {detail}" :de "Die Ontologie geht nicht auf — {n} Probleme. Das erste: {detail}" :en "The ontology does not add up — {n} problems. The first: {detail}"}
+   :ui/error-bad-model {:ru "Онтология не сходится — проблем: {n}. Первая: {detail}" :de "Die Ontologie geht nicht auf — Probleme: {n}. Das erste: {detail}" :en "The ontology does not add up — problems: {n}. The first: {detail}"}
    :ui/archive {:ru "В архив" :de "Archivieren" :en "Archive"}
    :ui/unarchive {:ru "Из архива" :de "Wiederherstellen" :en "Unarchive"}
    :ui/archived-graphs {:ru "Архив" :de "Archiv" :en "Archived"}
-   :ui/delete-confirm {:ru "Удалить «{title}» навсегда — с сервера, для всех? Это не отменить: сначала экспортируйте, если он нужен, или уберите в архив." :de "«{title}» endgültig löschen — vom Server, für alle? Das lässt sich nicht rückgängig machen: vorher exportieren, wenn Sie ihn brauchen, oder archivieren." :en "Delete «{title}» for good — from the server, for everyone? This cannot be undone: export it first if you need it, or archive it instead."}
-   :ui/error-ontology-in-use {:ru "Эту онтологию используют графы на этом устройстве." :de "Diese Ontologie wird von Graphen auf diesem Gerät verwendet." :en "Graphs on this device use this ontology."}
+   :ui/delete-confirm {:ru "Удалить «{title}» навсегда? Он пропадёт у всех, кто с ним работает. Отменить нельзя — можно сначала скачать копию или убрать в архив." :de "«{title}» endgültig löschen? Er verschwindet für alle, die damit arbeiten. Das lässt sich nicht rückgängig machen — laden Sie vorher eine Kopie herunter oder archivieren Sie ihn." :en "Delete «{title}» for good? It disappears for everyone who works with it. This cannot be undone — download a copy first, or archive it instead."}
+   :ui/error-ontology-in-use {:ru "Её используют графы: {graphs} — сначала переведите их на другую модель." :de "Diese Graphen verwenden sie: {graphs} — stellen Sie sie zuerst auf ein anderes Modell um." :en "These graphs use it: {graphs} — move them to another model first."}
    :ui/ontology-graph {:ru "онтология" :de "Ontologie" :en "ontology"}
    :ui/ontology-of {:ru "Онтология:" :de "Ontologie:" :en "Ontology:"}
-   :ui/new-ontology {:ru "Новая онтология" :de "Neue Ontologie" :en "New ontology"}
    :ui/new-ontology-prompt {:ru "Название онтологии:" :de "Name der Ontologie:" :en "Ontology name:"}
    :ui/bound-to {:ru "Онтология этого графа живёт в своём графе:" :de "Die Ontologie dieses Graphen lebt in einem eigenen Graphen:" :en "This graph's ontology lives in its own graph:"}
    :ui/sync-refused {:ru "Последнюю версию онтологии граф не принял — она сломала бы данные: {detail}" :de "Die neueste Version der Ontologie hat dieser Graph nicht übernommen — sie würde Daten brechen: {detail}" :en "This graph did not take the newest version of the ontology — it would break data: {detail}"}
    :ui/ontology-users {:ru "Графы с этой онтологией" :de "Graphen mit dieser Ontologie" :en "Graphs using this ontology"}
-   :ui/ontology-users-none {:ru "На этом устройстве её пока не использует ни один граф." :de "Auf diesem Gerät verwendet sie noch kein Graph." :en "No graph on this device uses it yet."}
+   :ui/ontology-users-none {:ru "Её пока не использует ни один граф." :de "Noch verwendet kein Graph sie." :en "No graph uses it yet."}
    :ui/new-graph-from-ontology {:ru "Новый граф с этой онтологией" :de "Neuer Graph mit dieser Ontologie" :en "New graph with this ontology"}
    :ui/error-ontology-graph-only {:ru "В графе онтологии живут только типы и связи." :de "Ein Ontologie-Graph enthält nur Typen und Beziehungen." :en "An ontology graph holds only types and relations."}
    :ui/error-ontology-elsewhere {:ru "Онтология этого графа правится в графе «{title}»." :de "Die Ontologie dieses Graphen wird im Graphen «{title}» bearbeitet." :en "This graph's ontology is edited in the graph «{title}»."}
    :ui/error-ontology-breaks-data {:ru "Эта версия онтологии убрала бы то, чем пользуются данные: {detail}" :de "Diese Version der Ontologie entfernte, was die Daten verwenden: {detail}" :en "This version of the ontology would remove what the data uses: {detail}"}
    :ui/error-no-whole-ontology {:ru "Онтология ещё не готова: нужен хотя бы один тип." :de "Die Ontologie ist noch nicht fertig: mindestens ein Typ nötig." :en "The ontology is not ready yet: it needs at least one type."}
-   :ui/new-graph-prompt {:ru "Название нового графа — например, тема учебника, который вы загрузите"
-                         :de "Name des neuen Graphen, etwa das Thema des Dokuments, das Sie hochladen"
-                         :en "Name the new graph, for instance the subject of the document you will upload"}
+   :ui/new-graph-prompt {:ru "Название — например, «Системы нашей команды»" :de "Name — z. B. «Systeme unseres Teams»" :en "Name — e.g. «Our team's systems»"}
+   :ui/new-graph-name {:ru "Название графа" :de "Name des Graphen" :en "Graph name"}
+   :ui/new-graph-what {:ru "Что будете описывать?" :de "Was möchten Sie beschreiben?" :en "What will you describe?"}
+   :ui/new-graph-model {:ru "Свою модель" :de "Ihr eigenes Modell" :en "Your own model"}
+   :ui/new-graph-model-hint {:ru "Сервисы, люди, системы — какие бывают вещи и как они связаны. Будет два графа: модель и сами данные." :de "Dienste, Menschen, Systeme — welche Dinge es gibt und wie sie zusammenhängen. Es entstehen zwei Graphen: das Modell und die Daten." :en "Services, people, systems — what kinds of things there are and how they connect. Two graphs: the model and the data itself."}
+   :ui/new-graph-on-model {:ru "По готовой модели: {title}" :de "Nach einem fertigen Modell: {title}" :en "On a ready model: {title}"}
+   :ui/new-graph-on-model-hint {:ru "Какие бывают вещи и связи, уже описано — остаётся заполнить." :de "Welche Dinge und Verbindungen es gibt, ist schon beschrieben — es bleibt das Ausfüllen." :en "The kinds of things and links are already described — you fill it in."}
+   :ui/new-graph-learning {:ru "Учебный курс" :de "Ein Lernkurs" :en "A course"}
+   :ui/new-graph-learning-hint {:ru "Темы и что за чем изучать." :de "Themen und was vor was zu lernen ist." :en "Topics, and what to learn before what."}
+   :ui/new-graph-more {:ru "Дополнительно" :de "Weitere Einstellungen" :en "More settings"}
+   :ui/model-title {:ru "{title} — модель" :de "{title} — Modell" :en "{title} — model"}
    :ui/graph-id {:ru "Адрес (URN)" :de "Adresse (URN)" :en "Address (URN)"}
    :ui/graph-id-bad {:ru "Адрес графа — URN: urn:пространство:имя[:имя…], например urn:acme:architecture:prod. Латиница, цифры и . _ ~ -, без «/»." :de "Die Adresse eines Graphen ist ein URN: urn:namensraum:name[:name…], z. B. urn:acme:architecture:prod. Lateinische Buchstaben, Ziffern und . _ ~ -, kein «/»." :en "A graph's address is a URN: urn:namespace:name[:name…], e.g. urn:acme:architecture:prod. Latin letters, digits and . _ ~ -, no «/»."}
    :ui/graph-id-in-use {:ru "Адрес {id} уже занят — выберите другой." :de "Die Adresse {id} ist schon vergeben — wählen Sie eine andere." :en "{id} is already taken — choose another."}
@@ -302,18 +320,17 @@
    :ui/edge-grounds {:ru "основание для" :de "Grundlage für" :en "grounds"}
    :ui/edge-unlocks {:ru "открывает" :de "eröffnet" :en "unlocks"}
    :ui/no-relation-fits {:ru "Ни одна связь онтологии не соединяет узлы этих типов." :de "Keine Relation der Ontologie verbindet Knoten dieser Typen." :en "No relation of the ontology joins nodes of these types."}
-   :ui/export-agent {:ru "Экспорт для агента (.md)" :de "Export für den Agenten (.md)" :en "Export for an agent (.md)"}
    :ui/error-unknown-relation {:ru "Такой связи нет в онтологии графа: {detail}" :de "Diese Relation kennt die Ontologie nicht: {detail}" :en "The graph's ontology has no such relation: {detail}"}
    :ui/error-relation-misfit {:ru "Связь не соединяет узлы этих типов: {detail}" :de "Die Relation verbindet Knoten dieser Typen nicht: {detail}" :en "The relation does not join nodes of these types: {detail}"}
    :ui/error-unknown-node-type {:ru "Такого типа узла нет в онтологии: {detail}" :de "Diesen Knotentyp kennt die Ontologie nicht: {detail}" :en "The ontology has no such node type: {detail}"}
    :ui/error-profile-locked {:ru "Онтология задаётся один раз, для пустого графа." :de "Die Ontologie wird einmal festgelegt, für einen leeren Graphen." :en "The ontology is set once, for an empty graph."}
    :ui/error-bad-profile {:ru "Файл онтологии не принят: {detail}" :de "Ontologie-Datei abgelehnt: {detail}" :en "Ontology file refused: {detail}"}
    :ui/pitfalls {:ru "Проверка" :de "Prüfung" :en "Checks"}
-   :ui/pitfalls-none {:ru "Движок ничего подозрительного не видит: нет узлов без связей, нет связей в обе стороны, каждый тип и каждая связь в деле." :de "Die Engine sieht nichts Verdächtiges: keine Knoten ohne Relationen, keine Relation in beide Richtungen, jeder Typ und jede Relation in Gebrauch." :en "The engine sees nothing suspicious: no node without edges, no relation used both ways, every type and relation in use."}
+   :ui/pitfalls-none {:ru "Движок ничего подозрительного не видит: нет узлов без связей, нет связей в обе стороны, каждый тип и каждая связь в деле." :de "Die Engine sieht nichts Verdächtiges: keine Knoten ohne Verknüpfungen, keine Relation in beide Richtungen, jeder Typ und jede Relation in Gebrauch." :en "The engine sees nothing suspicious: no node without links, no relation used both ways, every type and relation in use."}
    :ui/pit-symmetric {:ru "«{a}» и «{b}» связаны «{rel}» в обе стороны — направление неясно" :de "„{a}“ und „{b}“ sind über „{rel}“ in beide Richtungen verbunden — die Richtung ist unklar" :en "“{a}” and “{b}” are linked by “{rel}” both ways — the direction is unclear"}
-   :ui/pit-isolated {:ru "Узел без единой связи:" :de "Knoten ohne eine einzige Relation:" :en "A node with no edge at all:"}
-   :ui/pit-isolated-more {:ru "… и ещё {n} узлов без связей" :de "… und {n} weitere Knoten ohne Relation" :en "… and {n} more nodes with no edge"}
-   :ui/report-failed {:ru "Сервер не смог посчитать это по всему графу." :de "Der Server konnte das nicht über den ganzen Graphen zählen." :en "The server could not count this over the whole graph."}
+   :ui/pit-isolated {:ru "Узел без единой связи:" :de "Knoten ohne eine einzige Verknüpfung:" :en "A node with no link at all:"}
+   :ui/pit-isolated-more {:ru "… и ещё {n} узлов без связей" :de "… und {n} weitere Knoten ohne Verknüpfung" :en "… and {n} more nodes with no link"}
+   :ui/report-failed {:ru "Не получилось посчитать это по всему графу — попробуйте ещё раз." :de "Das ließ sich nicht über den ganzen Graphen zählen — bitte noch einmal versuchen." :en "Could not count this over the whole graph — please try again."}
    :ui/pit-unused-type {:ru "Тип «{t}» не используется ни одним узлом" :de "Typ „{t}“ wird von keinem Knoten verwendet" :en "Type “{t}” is used by no node"}
    :ui/pit-unused-relation {:ru "Связь «{rel}» не используется ни одной парой узлов" :de "Relation „{rel}“ wird von keinem Knotenpaar verwendet" :en "Relation “{rel}” is used by no pair of nodes"}
    :ui/probe-ontology {:ru "Спросить ассистента: чего словарь не отвечает (ИИ)" :de "Den Assistenten fragen: was das Vokabular nicht beantwortet (KI)" :en "Ask the assistant: what the vocabulary cannot answer (AI)"}
@@ -367,7 +384,7 @@
                    :en "Who answers for the graph and how to reach them. An agent reading the graph sees this first."}
    :ui/owner-team-placeholder {:ru "команда" :de "Team" :en "team"}
    :ui/owner-contact-placeholder {:ru "почта, канал или телефон" :de "E-Mail, Kanal oder Telefon" :en "email, channel or phone"}
-   :ui/owner-save {:ru "Записать" :de "Speichern" :en "Save"}
+   :ui/owner-save {:ru "Сохранить" :de "Speichern" :en "Save"}
    :ui/owner-saved {:ru "Владелец записан" :de "Verantwortliche gespeichert" :en "Owner saved"}
    :ui/error-bad-ontology {:ru "Онтология не прочитана: {detail}" :de "Ontologie nicht gelesen: {detail}" :en "Ontology not read: {detail}"}
    :ui/onto-imported {:ru "Онтология перенесена: типов узлов — {t}, связей — {r}; порядок слоёв — «{o}»."
@@ -385,12 +402,9 @@
    :ui/onto-skipped-enumerations {:ru "перечисления" :de "Aufzählungen" :en "enumerations"}
    :ui/authorship {:ru "Добавлено: {a} · изменено: {b}, {d}" :de "Hinzugefügt von {a} · zuletzt geändert von {b} am {d}" :en "Added by {a} · last changed by {b} on {d}"}
    :ui/author-heading {:ru "Автор" :de "Autor·in" :en "Author"}
-   :ui/author-lead {:ru "Ваше имя на каждом изменении с этого устройства. Оно записывается в граф, который вы меняете, — экспорт и агент видят, кто что добавил."
-                    :de "Ihr Name an jeder Änderung von diesem Gerät. Er wird in den Graphen geschrieben, den Sie ändern — Export und Agent sehen, wer was hinzugefügt hat."
-                    :en "Your name on every change from this device. It is written into each graph you change, so the export and an agent see who added what."}
+   :ui/author-lead {:ru "Ваше имя стоит на каждом вашем изменении — видно, кто что добавил." :de "Ihr Name steht an jeder Ihrer Änderungen — man sieht, wer was hinzugefügt hat." :en "Your name is on every change you make — everyone sees who added what."}
    :ui/author-placeholder {:ru "имя" :de "Name" :en "name"}
    :ui/author-saved {:ru "Имя записано" :de "Name gespeichert" :en "Name saved"}
-   :ui/export-turtle {:ru "Экспорт в RDF (.ttl)" :de "Export als RDF (.ttl)" :en "Export as RDF (.ttl)"}
    ;; --- the topic's structural moves and the expert's answers (2026-10-14) ---
    :ui/removed-material {:ru "Убранные материалы ({n})" :de "Entfernte Materialien ({n})" :en "Removed material ({n})"}
    :ui/restore-material {:ru "вернуть" :de "zurückholen" :en "restore"}
@@ -490,7 +504,7 @@
    :ui/exercise-accepts-wrong {:ru "Принимает неверный ответ: " :de "Akzeptiert eine falsche Antwort: " :en "Accepts a wrong answer: "}
    :ui/budget-spent {:ru "Дневной лимит токенов исчерпан ({used} из {budget}) — запрос не отправлен. Поднимите лимит в Настройках или продолжите завтра." :de "Das Tageslimit an Tokens ist erreicht ({used} von {budget}) — die Anfrage wurde nicht gesendet. Erhöhen Sie das Limit in den Einstellungen oder machen Sie morgen weiter." :en "Today's token budget is spent ({used} of {budget}) — the request was not sent. Raise the budget in Settings or continue tomorrow."}
    :ui/budget-unrecorded {:ru "Расход не удаётся записать — хранилище браузера заполнено. Освободите место (удалите ненужный граф) — до тех пор вызовы модели остановлены." :de "Der Verbrauch lässt sich nicht speichern — der Browserspeicher ist voll. Schaffen Sie Platz (löschen Sie einen nicht benötigten Graphen) — bis dahin sind Modellaufrufe gestoppt." :en "Usage cannot be recorded — the browser storage is full. Free some space (delete a graph you do not need); until then model calls are stopped."}
-   :ui/budget-corrupt {:ru "Запись лимита токенов на этом устройстве повреждена, поэтому лимит считается исчерпанным — запрос не отправлен. Сохраните лимит в Настройках; повреждённый счёт дня также обнулится в следующие сутки UTC." :de "Der Token-Limit-Eintrag auf diesem Gerät ist beschädigt, daher gilt das Limit als erreicht — die Anfrage wurde nicht gesendet. Speichern Sie ein Limit in den Einstellungen; ein beschädigter Tageszähler setzt sich außerdem am nächsten UTC-Tag zurück." :en "The token budget record on this device is damaged, so the budget counts as spent — the request was not sent. Save a budget in Settings; a damaged day's count also clears at the next UTC day."}
+   :ui/budget-corrupt {:ru "Запись лимита токенов повреждена, поэтому лимит считается исчерпанным — запрос не отправлен. Сохраните лимит в Настройках; повреждённый счёт дня также обнулится в следующие сутки UTC." :de "Der Token-Limit-Eintrag ist beschädigt, daher gilt das Limit als erreicht — die Anfrage wurde nicht gesendet. Speichern Sie ein Limit in den Einstellungen; ein beschädigter Tageszähler setzt sich außerdem am nächsten UTC-Tag zurück." :en "The token budget record is damaged, so the budget counts as spent — the request was not sent. Save a budget in Settings; a damaged day's count also clears at the next UTC day."}
    :ui/budget-heading {:ru "Лимит токенов в день" :de "Token-Limit pro Tag" :en "Tokens per day"}
    :ui/budget-usage {:ru "Сегодня: {used} из {budget} токенов · запросов: {calls}" :de "Heute: {used} von {budget} Tokens · Anfragen: {calls}" :en "Today: {used} of {budget} tokens · requests: {calls}"}
    :ui/exercise-empty-passes {:ru "Пустой ответ уже даёт ожидаемый вывод — его печатает подготовка. Тогда засчитается что угодно: пусть результат печатает решение." :de "Eine leere Antwort ergibt schon die erwartete Ausgabe — die Vorbereitung druckt sie. Dann zählt alles: Lassen Sie die Lösung das Ergebnis ausgeben." :en "An empty answer already produces the expected output — the setup prints it. Then anything would pass: let the solution print the result."}
@@ -553,17 +567,17 @@
    :tour/levels {:ru "Звёздная система, галактика, вселенная: отдаляйте колесом — карта поднимается на уровень, Escape — обратно." :de "Sternsystem, Galaxie, Universum: mit dem Mausrad herauszoomen wechselt die Ebene, Escape geht zurück." :en "Star system, galaxy, universe: zoom out with the wheel to go up a level, Escape to come back."}
    ;; the map tour outside learning: a data graph on an ontology, an ontology graph
    :tour/data-map-t {:ru "Граф" :de "Der Graph" :en "The graph"}
-   :tour/data-map {:ru "Каждый круг — узел какого-то типа, цвет — его тип. Стрелка — связь, подписанная её отношением, читается от начала к концу. Тяните узлы, колесо и щипок — масштаб, пустое место — панорама. Один тап выделяет узел, второй — открывает его: поля, связи, свойства."
-                   :de "Jeder Kreis ist ein Knoten eines Typs, die Farbe ist sein Typ. Ein Pfeil ist eine Verknüpfung, beschriftet mit ihrer Relation, gelesen vom Anfang zum Ende. Knoten ziehen, Mausrad und Zwei-Finger-Zoom skalieren, leere Fläche verschiebt. Ein Tipp wählt einen Knoten, ein zweiter öffnet ihn: Felder, Verknüpfungen, Eigenschaften."
-                   :en "Every circle is a node of some type; its colour is its type. An arrow is a link, labelled with its relation, read from its start to its end. Drag nodes; wheel and pinch zoom, empty space pans. One tap selects a node, a second opens it: fields, links, properties."}
+   :tour/data-map {:ru "Каждый круг — узел какого-то типа, цвет — его тип. Стрелка — связь, подпись говорит, какая; читается от начала к концу. Тяните узлы, колесо и щипок — масштаб, пустое место — панорама. Один тап выделяет узел, второй — открывает его: поля, связи, свойства."
+                   :de "Jeder Kreis ist ein Knoten eines Typs, die Farbe ist sein Typ. Ein Pfeil ist eine Verknüpfung, ihre Beschriftung sagt, welche; gelesen vom Anfang zum Ende. Knoten ziehen, Mausrad und Zwei-Finger-Zoom skalieren, leere Fläche verschiebt. Ein Tipp wählt einen Knoten, ein zweiter öffnet ihn: Felder, Verknüpfungen, Eigenschaften."
+                   :en "Every circle is a node of some type; its colour is its type. An arrow is a link, its label says which; read from its start to its end. Drag nodes; wheel and pinch zoom, empty space pans. One tap selects a node, a second opens it: fields, links, properties."}
    :tour/data-legend-t {:ru "Легенда" :de "Legende" :en "The legend"}
-   :tour/data-legend {:ru "Какой цвет у какого типа и какие отношения есть в онтологии графа — здесь, одним нажатием."
-                      :de "Welche Farbe zu welchem Typ gehört und welche Relationen die Ontologie des Graphen kennt — hier, mit einem Tipp."
-                      :en "Which colour is which type, and which relations the graph's ontology has — here, one tap away."}
+   :tour/data-legend {:ru "Какой цвет у какого типа и какие связи есть в онтологии графа — здесь, одним нажатием."
+                      :de "Welche Farbe zu welchem Typ gehört und welche Verknüpfungen die Ontologie des Graphen kennt — hier, mit einem Tipp."
+                      :en "Which colour is which type, and which links the graph's ontology has — here, one tap away."}
    :tour/onto-map-t {:ru "Онтология" :de "Die Ontologie" :en "The ontology"}
-   :tour/onto-map {:ru "Это онтология: каждый круг — тип, ребро между двумя типами — отношение, которое может их связывать. Графы на этой онтологии берут из неё свои типы и отношения."
-                   :de "Das ist eine Ontologie: Jeder Kreis ist ein Typ, eine Kante zwischen zwei Typen eine Relation, die sie verbinden kann. Graphen auf dieser Ontologie übernehmen ihre Typen und Relationen."
-                   :en "This is an ontology: every circle is a type, an edge between two types a relation that may link them. Graphs on this ontology take their types and relations from it."}
+   :tour/onto-map {:ru "Это онтология: каждый круг — тип, связь между двумя типами — та, что может соединять их узлы. Графы на этой онтологии берут из неё свои типы и связи."
+                   :de "Das ist eine Ontologie: Jeder Kreis ist ein Typ, eine Verknüpfung zwischen zwei Typen eine, die ihre Knoten verbinden kann. Graphen auf dieser Ontologie übernehmen ihre Typen und Verknüpfungen."
+                   :en "This is an ontology: every circle is a type, a link between two types one that may join their nodes. Graphs on this ontology take their types and links from it."}
    :tour/onto-legend-t {:ru "Поля типа" :de "Felder eines Typs" :en "A type's fields"}
    :tour/onto-legend {:ru "Откройте тип — в его окне поля, которые есть у каждого узла этого типа, их значения и обязательность, и правила его связей."
                       :de "Öffnen Sie einen Typ — in seinem Fenster stehen die Felder jedes Knotens dieses Typs, ihre Werte und Pflichtangaben und die Regeln seiner Verknüpfungen."
@@ -695,6 +709,9 @@
                            :de "Neue Runde: nur das, was in der Prüfung nicht saß."
                            :en "New round: only what did not hold in the final."}
    :learn/known-list {:ru "Уже знаете: {list}" :de "Sie können schon: {list}" :en "Already known: {list}"}
+   :learn/inferred-list {:ru "Не спрашивали — вы ответили на тему сложнее, которая их требует: {list}. Считаем знакомыми, но не проверенными."
+                         :de "Nicht gefragt — Sie haben ein schwierigeres Thema beantwortet, das sie voraussetzt: {list}. Wir nehmen sie als bekannt an, geprüft sind sie nicht."
+                         :en "Not asked — you answered a harder topic that requires them: {list}. Assumed known, not checked."}
    :learn/start-learning {:ru "Учиться" :de "Lernen" :en "Learn"}
    :learn/learn-t {:ru "Тема {n} из {m}" :de "Thema {n} von {m}" :en "Topic {n} of {m}"}
    :learn/check-t {:ru "Проверка" :de "Prüfung" :en "Check"}
@@ -738,6 +755,37 @@
    :learn/next-round {:ru "Раунд {n}: закрыть пробелы" :de "Runde {n}: Lücken schließen" :en "Round {n}: close the gaps"}
    :ui/ego {:ru "Окружение выбранной темы" :de "Umfeld des gewählten Themas" :en "Neighbourhood of the selected topic"}
    :ui/tidy {:ru "Разложить по кругам от выбранной темы" :de "Ringförmig um das gewählte Thema anordnen" :en "Rearrange in rings around the selected topic"}
+   ;; the same words in a data graph (-data) and an ontology graph (-onto): i18n/tk picks them
+   :ui/ego-data {:ru "Окружение выбранного узла" :de "Umfeld des gewählten Knotens" :en "Neighbourhood of the selected node"}
+   :ui/ego-onto {:ru "Окружение выбранного типа" :de "Umfeld des gewählten Typs" :en "Neighbourhood of the selected type"}
+   :ui/tidy-data {:ru "Разложить по кругам от выбранного узла" :de "Ringförmig um den gewählten Knoten anordnen" :en "Rearrange in rings around the selected node"}
+   :ui/tidy-onto {:ru "Разложить по кругам от выбранного типа" :de "Ringförmig um den gewählten Typ anordnen" :en "Rearrange in rings around the selected type"}
+   :ui/link-mode-hint-data {:ru "Режим связи: выберите первый узел, затем второй." :de "Verknüpfungsmodus: Wählen Sie den ersten Knoten, dann den zweiten." :en "Link mode: pick the first node, then the second."}
+   :ui/link-mode-hint-onto {:ru "Режим связи: выберите первый тип, затем второй." :de "Verknüpfungsmodus: Wählen Sie den ersten Typ, dann den zweiten." :en "Link mode: pick the first type, then the second."}
+   :ui/view-path-hint-data {:ru "Путь от «{title}»: нажмите второй узел или найдите его (Ctrl+K). Esc — отмена" :de "Pfad von „{title}“: tippen Sie den zweiten Knoten an oder suchen Sie ihn (Strg+K). Esc — abbrechen" :en "Path from «{title}»: tap the other node or find it (Ctrl+K). Esc — cancel"}
+   :ui/view-path-hint-onto {:ru "Путь от «{title}»: нажмите второй тип или найдите его (Ctrl+K). Esc — отмена" :de "Pfad von „{title}“: tippen Sie den zweiten Typ an oder suchen Sie ihn (Strg+K). Esc — abbrechen" :en "Path from «{title}»: tap the other type or find it (Ctrl+K). Esc — cancel"}
+   :ui/view-topics-data {:ru "на карте: {n}" :de "auf der Karte: {n}" :en "on the map: {n}"}
+   :ui/hubs-hint-data {:ru "Узлы с наибольшим числом связей — нажмите, чтобы карта встала вокруг него" :de "Die Knoten mit den meisten Verknüpfungen — antippen, um die Karte darum aufzubauen" :en "The nodes with the most links — tap one to build the map around it"}
+   :ui/hood-note-data {:ru "Показаны {n} из {m} узлов — рядом с «{title}». «+N» раскрывает скрытое; «Центр здесь» в меню узла — перейти к нему; Ctrl+K — найти любой" :de "{n} von {m} Knoten — rund um „{title}“. „+N“ klappt Verborgenes auf; „Hier zentrieren“ im Menü eines Knotens geht dorthin; Strg+K findet jeden" :en "Showing {n} of {m} nodes — around «{title}». «+N» opens what is hidden; «Centre here» in a node's menu moves there; Ctrl+K finds any"}
+   :ui/galaxy-note-data {:ru "Галактика «{name}»: узлов {n}, показаны самые связанные. Нажмите звезду — откроется её звёздная система; круги по краю — соседние галактики, число на линии — связей с ними; подписаны самые связанные звёзды, остальные — при наведении" :de "Galaxie „{name}“: {n} Knoten, die am stärksten verbundenen gezeigt. Tippen Sie einen Stern an für sein Sternsystem; die Kreise am Rand sind die Nachbargalaxien, die Zahl auf der Linie die Verknüpfungen zu ihnen; beschriftet sind die am stärksten verbundenen Sterne, die übrigen beim Darüberfahren" :en "Galaxy «{name}»: {n} nodes, the most connected shown. Tap a star for its star system; the discs at the edge are the neighbouring galaxies, the number on the line the links to them; the most connected stars are named, the rest on hover"}
+   :ui/galaxy-none-data {:ru "Этот узел не входит ни в одну галактику — у него слишком мало связей. Esc — назад" :de "Dieser Knoten gehört zu keiner Galaxie — er hat zu wenige Verknüpfungen. Esc — zurück" :en "This node is in no galaxy — it has too few links. Esc — back"}
+   :ui/views-none-hint-data {:ru "Соберите вид из меню узла (правый щелчок) или попросите ассистента — и нажмите «Сохранить»." :de "Stellen Sie eine Ansicht über das Menü eines Knotens (Rechtsklick) zusammen oder bitten Sie den Assistenten — dann „Speichern“." :en "Make one from a node's menu (right-click) or ask the assistant — then press Save."}
+   :ui/topic-not-found-data {:ru "Узел не найден." :de "Knoten nicht gefunden." :en "Node not found."}
+   :ui/topic-not-found-onto {:ru "Тип не найден." :de "Typ nicht gefunden." :en "Type not found."}
+   :ui/error-discarded-data {:ru "Этот узел уже был отклонён" :de "Dieser Knoten wurde bereits abgelehnt" :en "This node was already discarded"}
+   :ui/error-missing-endpoint-data {:ru "Связь между несуществующими узлами — сначала примите оба" :de "Verknüpfung zwischen nicht existierenden Knoten — zuerst beide annehmen" :en "Link between nodes that don't exist — accept both first"}
+   :ui/error-exists-data {:ru "«{detail}» уже есть — правки идут через новую версию" :de "„{detail}“ gibt es schon — Änderungen laufen über eine neue Version" :en "“{detail}” already exists — edits go through a new version"}
+   :ui/topics-on-source-heading-data {:ru " Узлы на этом источнике" :de " Knoten zu dieser Quelle" :en " Nodes on this source"}
+   :ui/layout-to-layers-data {:ru "Раскладка слоями: начала цепочек слева" :de "In Schichten: die Anfänge der Ketten links" :en "Layered layout: where chains start, on the left"}
+   :tour/chat-data {:ru "Бросьте текст или PDF — ассистент предложит узлы и связи карточками. Ничего не попадает в граф без вашего принятия." :de "Text oder PDF hineingeben — der Assistent schlägt Knoten und Verknüpfungen als Karten vor. Nichts landet ohne Ihre Annahme im Graphen." :en "Drop text or a PDF — the assistant proposes nodes and links as cards. Nothing enters the graph without your accept."}
+   :tour/chat-onto {:ru "Бросьте текст или PDF — ассистент предложит типы и связи карточками. Ничего не попадает в онтологию без вашего принятия." :de "Text oder PDF hineingeben — der Assistent schlägt Typen und Verknüpfungen als Karten vor. Nichts landet ohne Ihre Annahme in der Ontologie." :en "Drop text or a PDF — the assistant proposes types and links as cards. Nothing enters the ontology without your accept."}
+   :tour/hubs-data {:ru "Внизу списка видов — «Самые связанные», центры большого графа. Щелчок — звёздная система вокруг узла. На карте щелчок только выделяет; «Центр здесь» в меню узла строит систему вокруг него. «+N» раскрывает скрытое рядом, «−» сворачивает обратно." :de "Unten in der Liste der Ansichten: „Am stärksten verbunden“, die Zentren eines großen Graphen. Ein Klick baut das Sternsystem um den Knoten. Auf der Karte wählt ein Klick nur aus; „Hier zentrieren“ im Menü eines Knotens baut das System darum. „+N“ klappt Verborgenes daneben auf, „−“ klappt es wieder zu." :en "At the bottom of the views list: «Most connected», the centres of a big graph. A click builds the star system round a node. On the map a click only selects; «Centre here» in a node's menu builds the system round it. «+N» opens what is hidden beside it, «−» folds it back."}
+   :ctour/cards-data {:ru "Ассистент ничего не добавляет сам: каждый узел и каждая связь — карточка. На карте они видны пунктирными призраками." :de "Der Assistent fügt nichts selbst hinzu: jeder Knoten, jede Verknüpfung ist eine Karte. Auf der Karte erscheinen sie als gestrichelte Geister." :en "The assistant adds nothing itself: every node and link is a card. On the map they appear as dashed ghosts."}
+   :ctour/cards-onto {:ru "Ассистент ничего не добавляет сам: каждый тип и каждая связь — карточка. На карте они видны пунктирными призраками." :de "Der Assistent fügt nichts selbst hinzu: jeder Typ, jede Verknüpfung ist eine Karte. Auf der Karte erscheinen sie als gestrichelte Geister." :en "The assistant adds nothing itself: every type and link is a card. On the map they appear as dashed ghosts."}
+   ;; the add dialog's type: chosen, never preselected (novice walk 2026-12-05)
+   :ui/pick-type {:ru "Выберите тип…" :de "Typ wählen…" :en "Choose a type…"}
+   :ui/pick-type-first {:ru "Сначала выберите тип" :de "Zuerst einen Typ wählen" :en "Choose a type first"}
+   :ui/add-of-type {:ru "Добавить {type}" :de "{type} hinzufügen" :en "Add {type}"}
    :ui/view-open-system {:ru "Открыть звёздную систему" :de "Sein Sternsystem öffnen" :en "Open its star system"}
    :ui/fit {:ru "Показать всё (0)" :de "Alles zeigen (0)" :en "Fit everything (0)"}
    :ui/legend-onto-type {:ru "тип — у каждого свой цвет" :de "Typ — jeder in seiner Farbe" :en "type — each its own colour"}
@@ -900,8 +948,8 @@
    :ui/cat-ask-guide {:ru "Спросить помощника" :de "Den Helfer fragen" :en "Ask the helper"}
    :ui/palette-to-author {:ru "Карта графа (автор)" :de "Graphkarte (Autor)" :en "Graph map (author)"}
    :ui/error-unknown-route {:ru "Нет такой страницы: {route} — открыта карта." :de "Diese Seite gibt es nicht: {route} — die Karte ist geöffnet." :en "No such page: {route} — the map is open."}
-   :ui/error-server-refused {:ru "Сервер не принял правку: {why}" :de "Der Server hat die Änderung abgelehnt: {why}" :en "The server refused this edit: {why}"}
-   :ui/error-server-unreachable {:ru "Сервер не ответил — правки отменены ({n}): здесь то, что хранит сервер. Проверьте соединение и повторите" :de "Der Server hat nicht geantwortet — Änderungen zurückgenommen ({n}): hier steht, was der Server hält. Verbindung prüfen und erneut versuchen" :en "The server did not answer — edits taken back ({n}): what you see is what the server holds. Check the connection and try again"}
+   :ui/error-server-refused {:ru "Правка не сохранена: {why}" :de "Änderung nicht gespeichert: {why}" :en "Edit not saved: {why}"}
+   :ui/error-server-unreachable {:ru "Нет связи — изменения сейчас не сохранятся." :de "Keine Verbindung — Änderungen werden gerade nicht gespeichert." :en "No connection — changes will not be saved right now."}
    :ui/saving {:ru "Сохраняется…" :de "Wird gespeichert…" :en "Saving…"}
    :ui/hidden-links {:ru "Не показано связей: {n} — нажмите, чтобы раскрыть их рядом" :de "{n} weitere Verbindungen nicht gezeigt — antippen, um sie daneben aufzuklappen" :en "{n} more links not shown — tap to open them beside it"}
    :ui/moons-more {:ru "Ещё {n} — нажмите, чтобы раскрыть рядом" :de "{n} weitere — antippen, um sie daneben aufzuklappen" :en "{n} more — tap to open them beside it"}
@@ -985,10 +1033,22 @@
    :ui/remove {:ru "Удалить" :de "Entfernen" :en "Remove"}
    :ui/removed {:ru "Удалено" :de "Entfernt" :en "Removed"}
    :ui/error-duplicate {:ru "Уже предложено или уже есть" :de "Bereits vorgeschlagen oder schon vorhanden" :en "Already proposed or already exists"}
-   :ui/error-invalid-schema {:ru "Событие не прошло схему: {detail}"
-                              :de "Ereignis hat das Schema nicht bestanden: {detail}"
-                              :en "Event failed schema validation: {detail}"}
-   :ui/import {:ru "Импорт" :de "Import" :en "Import"}
+   :ui/error-invalid-schema {:ru "Изменение отклонено — его форма неверна: {detail}"
+                              :de "Änderung abgelehnt — ihre Form stimmt nicht: {detail}"
+                              :en "Change refused — its shape is wrong: {detail}"}
+   ;; a broken shape in words (ui/schema-words): where, and what is wrong
+   :ui/schema-missing-key {:ru "нет обязательного поля" :de "Pflichtfeld fehlt" :en "a required field is missing"}
+   :ui/schema-extra-key {:ru "лишнее поле" :de "Feld, das nicht dazugehört" :en "a field that does not belong"}
+   :ui/schema-unknown-event {:ru "неизвестный вид события" :de "unbekannte Ereignisart" :en "an unknown kind of event"}
+   :ui/schema-too-few {:ru "слишком мало элементов" :de "zu wenige Elemente" :en "too few items"}
+   :ui/schema-wrong-shape {:ru "не та форма (не операция, которую пишет Loretile)" :de "falsche Form (keine Operation, die Loretile schreibt)" :en "the wrong shape (not an operation Loretile writes)"}
+   :ui/schema-wrong-kind {:ru "значение не того вида" :de "Wert der falschen Art" :en "a value of the wrong kind"}
+   :ui/schema-invalid {:ru "значение не подходит" :de "Wert passt nicht" :en "the value does not fit"}
+   :ui/schema-nth {:ru "№ {n}" :de "Nr. {n}" :en "#{n}"}
+   :ui/schema-whole {:ru "событие целиком" :de "das ganze Ereignis" :en "the whole event"}
+   :ui/schema-event {:ru "событие {id}" :de "Ereignis {id}" :en "event {id}"}
+   :ui/error-details {:ru "Подробности" :de "Details" :en "Details"}
+   :ui/import {:ru "Загрузить из файла" :de "Aus Datei laden" :en "Load from a file"}
    :ui/fullscreen {:ru "Во весь экран" :de "Vollbild" :en "Fullscreen"}
 
    ;; settings page
@@ -996,7 +1056,6 @@
    :ui/general {:ru "Общие" :de "Allgemein" :en "General"}
    :ui/color-theme {:ru "Тема" :de "Design" :en "Theme"}
    :ui/language {:ru "Язык" :de "Sprache" :en "Language"}
-   :ui/demos-title {:ru "Демо-графы" :de "Demo-Graphen" :en "Demo graphs"}
    :ui/demo-sql-t {:ru "SQL для аналитиков" :de "SQL für Analysten" :en "SQL for analysts"}
    :ui/demo-sql {:ru "навык: отчёты из одной базы" :de "Skill: Berichte aus einer Datenbank" :en "a skill: reports from one database"}
    :ui/demo-infosec-t {:ru "Информационная безопасность" :de "Informationssicherheit" :en "Information security"}
@@ -1025,15 +1084,14 @@
    :ui/assistant-heading {:ru " Ассистент" :de " Assistent" :en " Assistant"}
 
    ;; drawer
-   :ui/export {:ru "Экспорт" :de "Export" :en "Export"}
    :ui/theme-title {:ru "Тема оформления" :de "Design-Thema" :en "Color theme"}
 
    ;; rail
    :ui/link {:ru "Связь" :de "Verknüpfung" :en "Link"}
    :ui/course {:ru "Курс" :de "Kurs" :en "Course"}
    :ui/search {:ru "Найти тему, курс или команду (Ctrl+K)" :de "Thema, Kurs oder Befehl finden (Strg+K)" :en "Find a topic, course or command (Ctrl+K)"}
-   :ui/search-node {:ru "Найти узел или команду (Ctrl+K)" :de "Knoten oder Befehl finden (Strg+K)" :en "Find a node or a command (Ctrl+K)"}
-   :ui/search-type {:ru "Найти тип или команду (Ctrl+K)" :de "Typ oder Befehl finden (Strg+K)" :en "Find a type or a command (Ctrl+K)"}
+   :ui/search-node {:ru "Найти узел или действие (Ctrl+K)" :de "Knoten oder Befehl finden (Strg+K)" :en "Find a node or a command (Ctrl+K)"}
+   :ui/search-type {:ru "Найти тип или действие (Ctrl+K)" :de "Typ oder Befehl finden (Strg+K)" :en "Find a type or a command (Ctrl+K)"}
    :ui/menu {:ru "Меню" :de "Menü" :en "Menu"}
 
    ;; changesets (wiki/Changesets.md)
@@ -1048,7 +1106,7 @@
    :ui/asof-valid {:ru "Состояние на" :de "Stand am" :en "As of"}
    :ui/asof-recorded {:ru "Известно к" :de "Bekannt bis" :en "As known by"}
    :ui/asof-now {:ru "Сейчас" :de "Jetzt" :en "Now"}
-   :ui/error-not-loaded {:ru "Граф ещё загружается с сервера — повторите через мгновение." :de "Der Graph wird noch vom Server geladen — gleich noch einmal versuchen." :en "The graph is still loading from the server — try again in a moment."}
+   :ui/error-not-loaded {:ru "Граф ещё загружается — секунду." :de "Der Graph lädt noch — einen Moment." :en "The graph is still loading — one moment."}
    :ui/error-past-view {:ru "Вы смотрите прошлое состояние графа — изменения отключены. Нажмите «Сейчас»."
                         :de "Sie sehen einen früheren Stand des Graphen — Bearbeiten ist aus. Drücken Sie „Jetzt“."
                         :en "You are looking at a past state of the graph — editing is off. Press “Now”."}

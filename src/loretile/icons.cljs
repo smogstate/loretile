@@ -57,6 +57,8 @@
    ;; «Fit»: the frame round what the map shows
    :fit ["M8 3H3v5" "M16 3h5v5" "M3 16v5h5" "M21 16v5h-5" "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"]
    :back ["M15 5l-7 7 7 7"]
+   ;; undo: a hooked arrow back (the rail's, beside the map)
+   :undo ["M9 14L4 9l5-5" "M4 9h10.5a5.5 5.5 0 0 1 0 11H11"]
    :plus ["M12 5v14" "M5 12h14"]
    ;; the composer's send: an arrow, not the word «Отправить» — a full
    ;; word button ate composer width on a phone (Denis 2026-08-01)

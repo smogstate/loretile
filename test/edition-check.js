@@ -35,7 +35,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       add: !!document.querySelector('.empty button.primary') }));
     // demos and import live in the Graphs view (2026-11-19); a hash change keeps the served page
     await page.evaluate(() => { location.hash = '#/graphs'; }); await sleep(400);
-    const graphs = await page.evaluate(() => ({ demos: !!document.querySelector('.graphs-page .add-demo'),
+    const graphs = await page.evaluate(() => ({ demos: !!document.querySelector('.graphs-page .demo-graph'),
       import: !!document.querySelector('.graphs-page input[type=file][accept=".edn"]') }));
     return { map, graphs };
   };

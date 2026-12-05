@@ -58,14 +58,14 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
   page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
   await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
   await page.goto(app.base, { waitUntil: 'networkidle0' });
-  const open = async (g, hash, theme) => {
-    await page.evaluate((g, d, o, o2, theme) => {
-      localStorage.clear(); sessionStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
+  const open = async (g, hash, theme, locale) => {
+    await page.evaluate((g, d, o, o2, theme, locale) => {
+      localStorage.clear(); sessionStorage.clear(); localStorage.setItem('loretile-locale', locale || 'ru');
       for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
       if (theme) localStorage.setItem('loretile-theme', theme);
       localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Парк" :ontology "${o2}"} {:id "${o}" :title "Модель" :ontology "ontology"} {:id "${o2}" :title "Сервисы" :ontology "ontology"}]`);
       localStorage.setItem('loretile-graph', `"${g}"`); sessionStorage.setItem('loretile-graph', `"${g}"`);
-    }, g, DATA, ONT, ONT2, theme);
+    }, g, DATA, ONT, ONT2, theme, locale);
     await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
     await page.goto(app.base + hash, { waitUntil: 'networkidle0' }); await sleep(900);
   };
@@ -97,6 +97,23 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
   check(!(await page.$('.gpopup .links:not(.relation-row .links)')), 'a type\'s links are not listed twice (only in its relation rows)');
   await shot('type-popup-tree');
   check(warnings.length === 0, 'no «value should not be null» warning: ' + warnings.slice(0, 2).join(' | '));
+  // an id is shown by its name, never as a keyword («:Service»)
+  const kw = /(^|[\s(«"\[,])\:[A-Za-z]/;
+  check(mc && !kw.test(mc.text), 'no «:id» in the model check: ' + (mc && mc.text.slice(0, 160)));
+
+  // a German page: the advice and the principle in German (loretile.design's :de)
+  await open(ONT, '#/ontology', null, 'de');
+  const de = await page.$eval('.model-check', (s) => s.textContent).catch(() => '');
+  check(/gib ihm einen Werttyp/.test(de) && /Deklariere jedes Feld EINMAL/.test(de) && !/give it a value/.test(de),
+    'a German page shows the model check\'s advice in German: ' + de.slice(0, 200));
+  check(!kw.test(de), 'no «:id» there either');
+  // and the refusal banner too: an unsafe pattern, written through the page's store
+  await page.evaluate(() => loretile.store.append_BANG_(cljs.reader.read_string(
+    '{:ev/type :change :ops [[:node-set "Service" {:properties {"fields" {"x" {"value" "text" "pattern" "^(a+)+$"}}}}]]}')));
+  await sleep(1500);
+  const banner = await page.$eval('.error', (e) => e.textContent).catch(() => '');
+  check(/Die Ontologie geht nicht auf/.test(banner) && /keine Gruppen/.test(banner) && !kw.test(banner),
+    'the refusal banner on a German page says why in German: ' + banner.slice(0, 200));
 
   // the problem fixed: the section goes
   check((await patch({ graph: ONT, id: 'm4', nodes: [{ id: 'Service', title: 'Service', properties: { fields } }] })).stored, 'the problem fixed over the API');

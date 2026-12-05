@@ -1030,6 +1030,18 @@
           (is (nil? (f/guard bound (ch [:graph-set {:ontology-version "v2"
                                                     :ontology-copy (update (assoc v :id "o-shop") :node-types conj {:id :metric :label "метрика"})}])))))))))
 
+;; «Свою модель» (2026-12-05): a model and its data graph made together — the
+;; data graph names the model before the model has a type to copy
+(deftest a-graph-waits-for-its-model
+  (let [k (f/kg [(ch [:graph-set {:title "Системы" :ontology "urn:test:model"}])])]
+    (is (= "urn:test:model" (get-in k [:ontology :graph])) "bound to the model, no version yet")
+    (is (not (profile/learning? (f/profile k))) "an empty vocabulary, never the learning one")
+    (is (= :unknown-node-type (:error (f/guard k (ch [:node-set "ivan" {:title "Иван" :kind :person}])))) "no node before the model has its type")
+    (let [p (assoc (f/vocabulary (f/kg shop-ontology)) :id "urn:test:model")
+          k2 (f/apply-event k (ch [:graph-set {:ontology "urn:test:model" :ontology-version "v1" :ontology-copy p}]))]
+      (is (= "v1" (get-in k2 [:ontology :version])) "the first copy binds it whole")
+      (is (nil? (f/guard k2 (ch [:node-set "pay" {:title "Оплата" :kind :process}])))))))
+
 (deftest an-edit-is-reversed-not-erased
   ;; undo (2026-11-20): a new change whose ops put back what an event did
   (let [base (f/kg shop-events)
@@ -1893,9 +1905,9 @@ its processes and roles.'''@en .
           "examples that fit"))
     (testing "a label names only a value its own enum has"
       (is (= #{:label-without-value} (draft {"value" "text" "enum" ["a"] "labels" {"a" "A" "b" "B"}}))))
-    (testing "every one of them explained: the principle it breaks and the fix, in Russian and English"
+    (testing "every one of them explained: the principle it breaks and the fix, in Russian, German and English"
       (doseq [kind [:crossed-limits :example-misfit :label-without-value]
-              lang [:ru :en]]
+              lang [:ru :de :en]]
         (is (seq (:fix (design/explain {:error kind :detail ["T.x"]} lang))) (str kind lang))
         (is (= :sound (:principle (design/explain {:error kind :detail ["T.x"]} lang))))))))
 
@@ -1929,6 +1941,15 @@ its processes and roles.'''@en .
         (let [r (f/guard data (ch (f/ontology-copy-op okg3 "urn:test:releases" "v3")))]
           (is (= :property-misfit (:error r)))
           (is (= "c1" (ffirst (:detail r)))))))))
+
+(deftest a-pattern-reads-spaces-as-js-does
+  ;; the same table in server/test/…/typed_update_test.clj: the JVM agrees
+  (doseq [[pat v ok] [
+     ["^[\\s\\S]+$" "a\u00a0b" true] ["^[\\s\\S]+$" "a b" true]
+     ["^[^\\s]+$" "a\u00a0b" false] ["^[^\\s]+$" "a b" false] ["^[^\\s]+$" "ab" true]
+     ["^[a\\S]+$" "a\u00a0b" false] ["^[a\\S]+$" "a b" false] ["^[a\\S]+$" "ab" true]
+     ["^[^\\S]+$" "\u00a0" true] ["^[^\\S]+$" " " true] ["^[^\\S]+$" "ab" false]]]
+    (is (= ok (boolean (re-find (typing/compile-pattern pat) v))) (pr-str pat v))))
 
 (deftest typed-checks-are-bounded-and-declarations-checked
   (testing "a pattern that backtracks is refused; one that may runs on bounded text"
@@ -2008,7 +2029,12 @@ its processes and roles.'''@en .
 (deftest the-assistant-designs-by-the-principles
   (testing "one list, in both languages"
     (is (every? #(and (seq (:ru %)) (seq (:en %))) (concat design/ontology design/data)))
-    (is (= (count design/ontology) (count (re-seq #"\n- " (str "\n" (design/lines design/ontology :en)))))))
+    (is (= (count design/ontology) (count (re-seq #"\n- " (str "\n" (design/lines design/ontology :en))))))
+  (testing "the app's screens in German too: every principle and every model problem's fix"
+    (is (every? #(seq (:de %)) design/ontology))
+    (doseq [kind (keys @#'design/advice-by-kind)]
+      (is (seq (:fix (design/explain {:error kind} :de))) kind)
+      (is (not= (:fix (design/explain {:error kind} :de)) (:fix (design/explain {:error kind} :en))) kind))))
   (testing "check-model: a sound model calculates; a broken one names the principle it breaks and how to fix it"
     (is (re-find #"The model calculates" (gt/check-model (f/kg release-ontology))))
     (let [broken (f/kg (conj release-ontology (ch [:node-set "Build" {:title "Build" :properties {"fields" {"digest" {"value" "text"}}}}])))

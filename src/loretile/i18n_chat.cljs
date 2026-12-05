@@ -86,6 +86,14 @@
    :chat/lead {:ru "Вставьте текст или прикрепите PDF, Word, веб-страницу, .md или .txt — я предложу темы, связи между ними и черновики материалов карточками; ничего не попадёт в граф без вашего «Принять». Можно и спросить: «чего не хватает в этой теме?»"
                :de "Fügen Sie Text ein oder hängen Sie PDF, Word, eine Webseite, .md oder .txt an — ich schlage Themen, ihre Verknüpfungen und Materialentwürfe als Karten vor; nichts landet ohne Ihr «Annehmen» im Graphen. Sie können auch fragen: «Was fehlt in diesem Thema?»"
                :en "Paste text or attach a PDF, Word file, web page, .md or .txt — I'll propose topics, the links between them and draft material as cards; nothing enters the graph until you accept it. You can also ask: “what is missing in this topic?”"}
+   :chat/lead-data {:ru "Вставьте текст или прикрепите PDF, Word, веб-страницу, .md или .txt — я предложу узлы и связи между ними карточками; ничего не попадёт в граф без вашего «Принять». Можно и спросить: «чего не хватает в этом графе?»"
+                    :de "Fügen Sie Text ein oder hängen Sie PDF, Word, eine Webseite, .md oder .txt an — ich schlage Knoten und ihre Verknüpfungen als Karten vor; nichts landet ohne Ihr «Annehmen» im Graphen. Sie können auch fragen: «Was fehlt in diesem Graphen?»"
+                    :en "Paste text or attach a PDF, Word file, web page, .md or .txt — I'll propose nodes and the links between them as cards; nothing enters the graph until you accept it. You can also ask: “what is missing in this graph?”"}
+   :chat/lead-onto {:ru "Вставьте текст или прикрепите PDF, Word, веб-страницу, .md или .txt — я предложу типы и связи между ними карточками; ничего не попадёт в онтологию без вашего «Принять». Можно и спросить: «каких типов не хватает?»"
+                    :de "Fügen Sie Text ein oder hängen Sie PDF, Word, eine Webseite, .md oder .txt an — ich schlage Typen und ihre Verknüpfungen als Karten vor; nichts landet ohne Ihr «Annehmen» in der Ontologie. Sie können auch fragen: «Welche Typen fehlen?»"
+                    :en "Paste text or attach a PDF, Word file, web page, .md or .txt — I'll propose types and the links between them as cards; nothing enters the ontology until you accept it. You can also ask: “which types are missing?”"}
+   :chat/composer-placeholder-data {:ru "Материал или вопрос ассистенту… (/ — действия, @ — узел)" :de "Material oder eine Frage an den Assistenten… (/ Befehle, @ ein Knoten)" :en "Material or a question for the assistant… (/ commands, @ a node)"}
+   :chat/composer-placeholder-onto {:ru "Материал или вопрос ассистенту… (/ — действия, @ — тип)" :de "Material oder eine Frage an den Assistenten… (/ Befehle, @ ein Typ)" :en "Material or a question for the assistant… (/ commands, @ a type)"}
    :chat/enqueue {:ru "В очередь" :de "In die Warteschlange" :en "To the queue"}
    :chat/hide {:ru "Скрыть" :de "Ausblenden" :en "Hide"}
    :chat/title {:ru "Ассистент" :de "Assistent" :en "Assistant"}
@@ -101,7 +109,7 @@
    :chat/tool-running {:ru "смотрю: {tools}" :de "sehe nach: {tools}" :en "looking up: {tools}"}
    :chat/pages-suffix {:ru " стр." :de " S." :en " pg."}
    :chat/remove-file {:ru "Убрать файл" :de "Datei entfernen" :en "Remove file"}
-   :chat/composer-placeholder {:ru "Материал или вопрос ассистенту… (/ — команды, @ — тема)"
+   :chat/composer-placeholder {:ru "Материал или вопрос ассистенту… (/ — действия, @ — тема)"
                                 :de "Material oder eine Frage an den Assistenten… (/ Befehle, @ ein Thema)"
                                 :en "Material or a question for the assistant… (/ commands, @ a topic)"}
    :chat/attach-title {:ru "Прикрепить файл (md/txt/pdf)" :de "Datei anhängen (md/txt/pdf)" :en "Attach a file (md/txt/pdf)"}
@@ -198,7 +206,7 @@
    :chat/relation-ordering {:ru "задаёт порядок шагов" :de "ordnet die Schritte" :en "orders the steps"}
    :chat/sig-sentence {:ru "оба названы в одном предложении" :de "beide im selben Satz genannt" :en "both named in one sentence"}
    :chat/onto-decide-rest {:ru "Осталось решить вопросов: {n} — примите или отклоните их, тогда онтологию можно записать." :de "Noch offene Fragen: {n} — übernehmen oder verwerfen Sie sie, dann lässt sich die Ontologie festlegen." :en "Questions still to decide: {n} — accept or discard them, then the ontology can be written."}
-   :chat/compose-profile {:ru "Записать онтологию" :de "Ontologie festlegen" :en "Write the ontology"}
+   :chat/compose-profile {:ru "Сохранить онтологию" :de "Ontologie festlegen" :en "Write the ontology"}
    :chat/onto-accept-first {:ru "Сначала примите хотя бы один вопрос." :de "Nehmen Sie zuerst mindestens eine Frage an." :en "Accept at least one question first."}
    :chat/onto-problems {:ru "Онтология пока не сходится: " :de "Die Ontologie geht noch nicht auf: " :en "The ontology does not hold together yet: "}
    :chat/onto-done {:ru "Онтология «{title}» создана: типов узлов — {t}, связей — {r}, вопросов компетенции — {q}. Граф теперь на ней; ваши ответы читаю как его содержимое — узлы и связи придут карточками."
@@ -222,7 +230,7 @@
    :chat/mode-author {:ru "режим автора" :de "Autorenmodus" :en "author mode"}
    :guide/title {:ru "Помощник" :de "Assistent" :en "Assistant"}
    :guide/mode {:ru "режим ученика" :de "Lernmodus" :en "learner mode"}
-   :guide/lead {:ru "Расскажите, чему хотите научиться, — найду курс среди всех графов на этом устройстве." :de "Sagen Sie, was Sie lernen möchten — ich suche einen Kurs in allen Graphen auf diesem Gerät." :en "Tell me what you want to learn — I'll look for a course across every graph on this device."}
+   :guide/lead {:ru "Расскажите, чему хотите научиться, — найду курс среди ваших графов." :de "Sagen Sie, was Sie lernen möchten — ich suche einen Kurs in Ihren Graphen." :en "Tell me what you want to learn — I'll look for a course across your graphs."}
    :guide/placeholder {:ru "Хочу научиться…" :de "Ich möchte lernen…" :en "I want to learn…"}
    :guide/nokey {:ru "Помощник работает с вашим ключом модели — задайте его в настройках:" :de "Der Assistent arbeitet mit Ihrem Modellschlüssel — legen Sie ihn in den Einstellungen fest:" :en "The assistant works with your model key — set it in Settings:"}
    :chat/questions-drafted {:ru "Составлено вопросов: {n} (отброшено с ошибкой формы: {bad}). Примите подходящие." :de "{n} Fragen entworfen ({bad} mit Formfehlern verworfen). Nehmen Sie die passenden an." :en "{n} questions drafted ({bad} dropped as malformed). Accept the ones that fit."}
@@ -259,13 +267,13 @@
    :chat/cmd-graphs {:ru "Страница графов" :de "Seite der Graphen" :en "The Graphs page"}
    :chat/cmd-interview {:ru "Построить онтологию в разговоре" :de "Die Ontologie im Gespräch aufbauen" :en "Build the ontology by talking"}
    :chat/cmd-budget {:ru "Сколько токенов израсходовано сегодня" :de "Wie viele Tokens heute verbraucht sind" :en "Tokens used today"}
-   :chat/cmd-help {:ru "Команды" :de "Befehle" :en "The commands"}
+   :chat/cmd-help {:ru "Действия" :de "Befehle" :en "The commands"}
    :chat/arg-words {:ru "слова" :de "Wörter" :en "words"}
    :chat/arg-name {:ru "название" :de "Titel" :en "title"}
-   :chat/cmd-unknown {:ru "Нет команды {cmd}. Введите /, чтобы увидеть команды." :de "Keinen Befehl {cmd}. Geben Sie / ein, um die Befehle zu sehen." :en "No command {cmd}. Type / to see the commands."}
-   :chat/cmd-not-now {:ru "Команда {cmd} сейчас ни к чему не применима." :de "Der Befehl {cmd} passt gerade auf nichts." :en "The command {cmd} has nothing to act on right now."}
+   :chat/cmd-unknown {:ru "Нет действия {cmd}. Введите /, чтобы увидеть действия." :de "Keinen Befehl {cmd}. Geben Sie / ein, um die Befehle zu sehen." :en "No command {cmd}. Type / to see the commands."}
+   :chat/cmd-not-now {:ru "Действие {cmd} сейчас ни к чему не применимо." :de "Der Befehl {cmd} passt gerade auf nichts." :en "The command {cmd} has nothing to act on right now."}
    :chat/cmd-needs-arg {:ru "Не хватает аргумента: {usage}" :de "Es fehlt ein Argument: {usage}" :en "An argument is missing: {usage}"}
-   :chat/cmd-help-head {:ru "Команды — выполняются здесь, без модели и без токенов:" :de "Befehle — laufen hier, ohne Modell und ohne Tokens:" :en "Commands — run here, with no model and no tokens:"}
+   :chat/cmd-help-head {:ru "Действия — выполняются здесь, без модели и без токенов:" :de "Befehle — laufen hier, ohne Modell und ohne Tokens:" :en "Commands — run here, with no model and no tokens:"}
    :chat/cmd-budget-line {:ru "Сегодня израсходовано {used} из {budget} токенов, осталось {left}." :de "Heute verbraucht: {used} von {budget} Tokens, übrig {left}." :en "Used today: {used} of {budget} tokens, {left} left."}
    :chat/cmd-views-head {:ru "Сохранённые виды (открыть: /view название):" :de "Gespeicherte Ansichten (öffnen: /view Titel):" :en "Saved views (open one: /view title):"}
    :chat/cmd-no-view {:ru "Нет сохранённого вида «{name}»." :de "Keine gespeicherte Ansicht „{name}“." :en "No saved view «{name}»."}

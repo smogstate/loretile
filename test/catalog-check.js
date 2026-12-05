@@ -44,10 +44,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   // each demo is its OWN graph: the map shows one at a time, the catalog spans all
   const sqlNodes = await page.evaluate(() => document.querySelectorAll('.node').length);
   for (const name of ['Информационная', 'виноградар']) {
-    await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
-    await page.click('.graphs-page .add-demo');
-    await sleep(300);
-    await page.evaluate((n) => [...document.querySelectorAll('.modal .demo-row')].find((b) => b.textContent.includes(n)).click(), name);
+    await G.openDemo(page, BASE, new RegExp(name));
     await app.loaded(page); await sleep(800);
   }
   const lastNodes = await page.evaluate(() => document.querySelectorAll('.node').length);
@@ -158,10 +155,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   // re-picking a loaded demo SWITCHES to its graph, never duplicates it
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' });
   await sleep(600);
-  await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
-  await page.click('.graphs-page .add-demo');
-  await sleep(300);
-  await page.evaluate(() => [...document.querySelectorAll('.modal .demo-row')].find((b) => b.textContent.includes('SQL')).click());
+  await G.openDemo(page, BASE, /SQL/);
   await sleep(1500);
   check(await page.evaluate(() => document.querySelectorAll('.node').length) === sqlNodes,
     're-picking a demo switches to its graph rather than duplicating it');

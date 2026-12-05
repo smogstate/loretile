@@ -42,6 +42,15 @@
       (reduce (fn [acc [from to]] (str/replace acc from (str to))) s replacements)
       s)))
 
+(defn tk
+  "t in the words of a graph's `kind` (:learning, :data, :ontology —
+   `fold/graph-kind`): `k` with -data or -onto appended when the dictionary
+   has it (an ontology falls back to the data words), else `k` itself —
+   learning's words are the base keys."
+  [kind k & [replacements]]
+  (let [v #(let [kk (keyword (namespace k) (str (name k) %))] (when (contains? dict kk) kk))]
+    (t (or (case kind :ontology (or (v "-onto") (v "-data")) :data (v "-data") nil) k) replacements)))
+
 (defn lang-name
   "A content language code (\"ru\", \"fr\" …) named in the interface
    language, by the browser's own Intl.DisplayNames; the code itself when

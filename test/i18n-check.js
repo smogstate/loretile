@@ -5,7 +5,10 @@
 //   2. every entry carries ru, de AND en;
 //   3. no entry is defined twice (the later one silently wins);
 //   4. no Cyrillic string literal is left in ui.cljs / chat.cljs outside the
-//      LLM prompts (marked ;; i18n-ignore on the line before).
+//      LLM prompts (marked ;; i18n-ignore on the line before);
+//   5. no string tells where a graph is kept (novice walk 2026-12-05: «this
+//      device» — everything lives on the server, and that is never the
+//      person's concern), but the operator's own few.
 const fs = require('fs');
 const path = require('path');
 const SRC = path.join(__dirname, '..', 'src', 'loretile');
@@ -29,7 +32,7 @@ for (const f of ['i18n_ui.cljs', 'i18n_chat.cljs']) {
     const body = src.slice(from, end + 1);
     const langs = new Set([...body.matchAll(/:(ru|de|en)\s+"/g)].map((x) => x[1]));
     const prev = entries.get(key);
-    entries.set(key, { langs, count: (prev ? prev.count : 0) + 1 });
+    entries.set(key, { langs, count: (prev ? prev.count : 0) + 1, body });
   }
 }
 check(entries.size > 0, `dictionary parsed: ${entries.size} entries`);
@@ -38,12 +41,19 @@ check(dupes.length === 0, `no duplicate entries${dupes.length ? ': ' + dupes.joi
 const half = [...entries].filter(([, v]) => v.langs.size < 3).map(([k]) => k);
 check(half.length === 0, `every entry has ru+de+en${half.length ? ' — missing: ' + half.join(', ') : ''}`);
 
+// the operator's own strings may name the server, never a device: none allowed here
+const whereAllowed = new Set([]);
+const where = [...entries].filter(([k, v]) => !whereAllowed.has(k) && /устройств|device|Gerät/i.test(v.body)).map(([k]) => k);
+check(where.length === 0, `no string says «this device»${where.length ? ': ' + where.join(', ') : ''}`);
+
 const used = new Set();
 const cyr = [];
 for (const f of ['ui.cljs', 'chat.cljs', 'learn.cljs', 'tour.cljs', 'fold.cljc', 'session.cljs', 'store.cljs', 'llm.cljs', 'guide.cljs', 'tools.cljs', 'tool_defs.cljs']) {
   const src = read(f);
   for (const m of src.matchAll(/\((?:i18n\/)?tn?\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)/g)) used.add(m[1]);
-  for (const m of src.matchAll(/\(pop\*\s+"[^"]*"\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)\)/g)) { used.add(m[1]); used.add(m[2]); }
+  for (const m of src.matchAll(/\(pop\*\s+"[^"]*"\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)(?:\s+[^\s()]+)?\)/g)) { used.add(m[1]); used.add(m[2]); }
+  // i18n/tk: the kind first — a symbol or a call — then the key (its -data/-onto variants are optional)
+  for (const m of src.matchAll(/\((?:i18n\/)?tk\s+(?:\([^()]*(?:\([^()]*\)[^()]*)*\)|[^\s()]+)\s+(?:\(if\s+\S+\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)\s+)?(:[a-z]+\/[a-z0-9?!*<>=+-]+)/g)) { if (m[1]) used.add(m[1]); used.add(m[2]); }
   for (const m of src.matchAll(/\[(:[a-z]+\/[a-z0-9?!*<>=+-]+)\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)(?:\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+))?\]/g)) {
     for (const k of m.slice(1)) if (k) used.add(k);
   }

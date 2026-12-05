@@ -91,6 +91,57 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check((final.match(/:node-set "[^"]+" \{:title "(Первая|Вторая|Третья)", :definition "", :status :accepted\}/g) || []).length === 3
     && (final.match(/:ev\/type :change/g) || []).length === 9, 'the log only grew — no edit was erased');
 
+  // VISIBLE UNDO (2026-12-05): a snackbar after each edit, its «Отменить»
+  // undoes, the undo's «Вернуть» redoes; the rail's ↶ only while there is
+  // something to undo — at 390 px on a touch screen too
+  const snack = () => page.$eval('.snack', (e) => e.textContent).catch(() => '');
+  const undoBtn = () => page.$('.rail .nav-undo');
+  const tap = async (sel) => { const el = await page.$(sel); if (!el) return false; await el.tap(); return true; };
+  await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(400);
+  await addNode('Четвёртая');
+  check(/Добавлено: «Четвёртая»/.test(await snack()) && /Отменить/.test(await snack()), 'after an edit: its words and «Отменить» in the snackbar: ' + await snack());
+  check(!!(await undoBtn()), 'the rail offers ↶ when there is something to undo');
+  const title = await page.$eval('.rail .nav-undo', (e) => e.getAttribute('title') + '|' + e.getAttribute('aria-label'));
+  check(/Ctrl\+Z/.test(title) && /Отменить/.test(title), 'the rail\'s ↶ names itself and its shortcut: ' + title);
+  await page.click('.snack .snack-act'); await sleep(600);
+  check(await nodes() === 3 && /Отменено/.test(await snack()) && /Вернуть/.test(await snack()), 'the snackbar\'s «Отменить» undoes, then offers «Вернуть»: ' + await snack());
+  await page.click('.snack .snack-act'); await sleep(600);
+  check(await nodes() === 4 && /Возвращено/.test(await snack()), '«Вернуть» redoes it');
+
+  // a field edit in the popup: one edit, one snackbar
+  const id4 = (await log()).match(/:node-set "([^"]+)" \{:title "Четвёртая"/)[1];
+  await page.goto(BASE + '#/c/' + encodeURIComponent(id4), { waitUntil: 'networkidle0' }); await sleep(400);
+  await page.type('.prop-new-key', 'цвет'); await page.type('.prop-new-value', 'синий'); await page.keyboard.press('Enter'); await sleep(500);
+  check(/Изменено/.test(await snack()) && /Отменить/.test(await snack()), 'a popup field\'s edit: «Изменено · Отменить»: ' + await snack());
+  const before = ((await log()).match(/:ev\/type :change/g) || []).length;
+  await page.click('.prop-value'); await page.keyboard.type(' и тёмный'); await page.keyboard.press('Enter'); await sleep(500);
+  check(((await log()).match(/:ev\/type :change/g) || []).length === before + 1, 'a burst of keystrokes in one field is ONE edit');
+  await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
+
+  // a removal by the countdown, once written, is undone the same way
+  await page.goto(BASE + '#/c/' + encodeURIComponent(id4), { waitUntil: 'networkidle0' }); await sleep(400);
+  await page.click('.prop-x'); await sleep(500);
+  check(/Отменить/.test(await snack()), 'a removed property: undoable from the snackbar too: ' + await snack());
+
+  // the rail's ↶ is absent when nothing is left to undo
+  await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
+  for (let i = 0; i < 30 && await undoBtn(); i++) { await page.click('.rail .nav-undo'); await sleep(450); }
+  check(!(await undoBtn()), 'nothing left to undo: no ↶ on the rail (absence, never disabled)');
+
+  // a phone: 390 px, touch — the rail's ↶ and the snackbar's buttons by tap
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
+  await page.reload({ waitUntil: 'networkidle0' }); await sleep(500);
+  check(!(await undoBtn()), 'a reload: this session\'s stack is gone, so is ↶');
+  await addNode('С телефона');
+  const n5 = await nodes();
+  check(!!(await undoBtn()), 'on a phone the rail offers ↶ after an edit');
+  const box = await page.$eval('.snack', (e) => { const r = e.getBoundingClientRect(); return [r.left, r.right, innerWidth]; }).catch(() => [0, 0, 0]);
+  check(box[0] >= 0 && box[1] <= box[2], 'the snackbar fits the phone\'s width ' + JSON.stringify(box));
+  await tap('.rail .nav-undo'); await sleep(700);
+  check(await nodes() === n5 - 1 && /Вернуть/.test(await snack()), 'a tap on ↶ undoes it');
+  await tap('.snack .snack-act'); await sleep(700);
+  check(await nodes() === n5, 'a tap on «Вернуть» redoes it');
+
   await browser.close();
   await app.stop();
   console.log(failures ? 'UNDO CHECK FAILED' : 'UNDO CHECK OK');

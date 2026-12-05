@@ -22,6 +22,21 @@ async function openGraph(page, base, re) {
   return ok;
 }
 
+// a demo graph by its title (`re`), from its row in the Graphs view — the demos
+// are rows of the one list, tagged «пример» (novice walk 2026-12-05): one not
+// opened yet is a button there (.demo-row), one opened here a link
+async function openDemo(page, base, re) {
+  await page.goto(base + '#/graphs', { waitUntil: 'networkidle0' });
+  await sleep(300);
+  const ok = await page.evaluate((src) => {
+    const t = [...document.querySelectorAll('.graph-list .demo-graph .entity-title')].find((e) => new RegExp(src).test(e.textContent));
+    if (t) t.click();
+    return !!t;
+  }, re.source);
+  await sleep(700);
+  return ok;
+}
+
 // titles of the rows in the Graphs view; the open one is marked with «*»
 async function listRows(page, base) {
   await page.goto(base + '#/graphs', { waitUntil: 'networkidle0' });
@@ -29,16 +44,26 @@ async function listRows(page, base) {
   return page.$$eval(deviceRow, (es) => es.map((e) => (e.classList.contains('on') ? '*' : '') + e.querySelector('.entity-title').textContent));
 }
 
-// the «new graph» form's URN field holds one offered from the title: replace it
+// the «new graph» form's URN field holds one offered from the title, under
+// «Дополнительно» (a closed <details>): open it, replace the URN
 async function typeUrn(page, urn) {
+  await page.evaluate(() => { const d = document.querySelector('.new-graph-form .new-graph-more'); if (d) d.open = true; });
   await page.click('.new-graph-id');
   await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control');
   await page.keyboard.press('Backspace');
   await page.type('.new-graph-id', urn);
 }
 
-// «Новый граф» in the Graphs view: the form takes a title and an ontology —
-// "learning" (default), "ontology" (the graph describes types) or a graph id
+// what the form describes (novice walk 2026-12-05): "learning" (a course),
+// "model" — also "ontology" — (your own model: TWO graphs, the model
+// «{title} — модель» opened and the data graph {title} bound to it) or an
+// ontology graph's id (a data graph on it)
+async function pickKind(page, kind) {
+  await page.waitForSelector('.new-graph-form input.new-graph-kind', { timeout: 10000 });
+  await page.click(`.new-graph-form input.new-graph-kind[value="${kind === 'ontology' ? 'model' : kind}"]`);
+}
+
+// «Новый граф» in the Graphs view: a title and what it describes (`pickKind`)
 async function newGraph(page, base, title, ontology = 'learning') {
   await page.goto(base + '#/graphs', { waitUntil: 'networkidle0' });
   await sleep(250);
@@ -47,7 +72,7 @@ async function newGraph(page, base, title, ontology = 'learning') {
   await page.waitForSelector('.new-graph-form');
   await page.type('.new-graph-title', title);
   await typeUrn(page, 'urn:test:' + Date.now().toString(36));   // graph ids are URNs, named in the form
-  await page.select('.new-graph-ontology', ontology);
+  await pickKind(page, ontology);
   await page.click('.new-graph-create');
   await sleep(700);
 }
@@ -105,4 +130,4 @@ async function graphFromOntologyFile(page, file, title) {
     return true;
   }, text, path.basename(file), title);
 }
-module.exports = { typeUrn, openGraph, listRows, newGraph, graphFromOntologyFile, passTriage, sleep };
+module.exports = { typeUrn, pickKind, openDemo, openGraph, listRows, newGraph, graphFromOntologyFile, passTriage, sleep };

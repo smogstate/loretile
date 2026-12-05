@@ -96,7 +96,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', p1: 'Платёжн
 
     // (2) unknown → the sys line
     await run('/xyz');
-    check(await lastSys() === 'Нет команды /xyz. Введите /, чтобы увидеть команды.', 'an unknown command: ' + await lastSys());
+    check(await lastSys() === 'Нет действия /xyz. Введите /, чтобы увидеть действия.', 'an unknown command: ' + await lastSys());
 
     // (3) /budget
     await run('/budget');

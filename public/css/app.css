@@ -105,6 +105,14 @@ header h1 { font-size: 19px; margin: 0; letter-spacing: .4px; cursor: pointer; }
 .error { background: #b3402e; color: #fff; padding: 8px 18px; display: flex;
   justify-content: space-between; align-items: center; }
 .error button { background: transparent; border: none; color: #fff; }
+.error button.retry { border: 1px solid rgba(255,255,255,.7); border-radius: 8px; padding: 4px 12px; margin-left: auto; margin-right: 6px; white-space: nowrap; }
+.modal .form .error { border-radius: 8px; margin: 6px 0 10px; padding: 8px 12px; }
+/* an edit of a field that found no connection: kept as typed, said so (store/unsaved) */
+.unsaved-mark { grid-column: 1 / -1; justify-self: end; display: inline-flex; align-items: center; gap: 8px;
+  font-size: 12px; color: var(--danger, #b3402e); margin-top: -3px; }
+.unsaved-mark button { font-size: 12px; padding: 1px 8px; border-radius: 6px; }
+.error-raw summary { cursor: pointer; font-size: 13px; opacity: .85; }
+.error-raw pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; margin: 4px 0 0; max-height: 30vh; overflow: auto; }
 .hint { padding: 8px 18px; color: var(--muted); font-style: italic; font-size: 14px; }
 
 /* map — physics graph, kintale visual language */
@@ -254,6 +262,16 @@ label.check input { width: auto; margin: 0; }
   font-size: 13.5px; padding: 10px 16px; border-radius: 10px;
   max-width: min(340px, 80vw); box-shadow: 0 6px 24px rgba(0,0,0,.25);
   animation: snack-in .2s ease-out; }
+.snack { display: flex; align-items: center; gap: 14px; }
+.snack .snack-act { background: transparent; border: none; color: var(--accent); font-weight: 600;
+  padding: 4px 2px; margin: -4px 0; font-size: 13.5px; cursor: pointer; white-space: nowrap; }
+/* a phone: the snack keeps clear of the rail */
+@media (max-width: 600px) {
+  .snack { left: 12px; right: 68px; transform: none; max-width: none; animation: none; }
+  /* a topic open as a bottom sheet: the snack goes up, under the header (and the banner) */
+  .app:has(.gpopup) .snack { bottom: auto; top: 62px; right: 12px; }
+  .app:has(> .error):has(.gpopup) .snack { top: 136px; }
+}
 @keyframes snack-in { from { transform: translate(-50%, 8px); opacity: 0; }
   to { transform: translate(-50%, 0); } }
 /* an edit the server has not answered yet (store/saving): calm, never an alarm */
@@ -526,7 +544,6 @@ button.primary.chat-sendbtn:hover:not(:disabled) { filter: brightness(1.08); }
 .demo-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
   text-align: left; padding: 10px 14px; width: 100%; }
 .demo-row .muted, .demo-pick .demo-row span { font-size: 12.5px; font-weight: 400; }
-.modal .demo-row { margin: 6px 0; }
 
 /* driver.js tour popover — default skin is hardcoded light; repaint onto
    theme vars so dark mode matches (kintale) */
@@ -631,7 +648,7 @@ label.pair { display: inline-flex; align-items: center; gap: 6px; white-space: n
 .nav-legend { font-weight: 700; font-size: 16px; }
 .legend-card { position: absolute; right: 48px; top: 0; width: min(300px, 70vw); z-index: 6;
   background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px;
-  box-shadow: 0 8px 28px rgba(0,0,0,.18); font-size: 13px; }
+  box-shadow: 0 8px 28px rgba(0,0,0,.18); font-size: 13px; max-height: 70vh; overflow: auto; overflow-wrap: anywhere; }
 .legend-card p { margin: 4px 0 0; color: var(--muted); }
 /* polish (C) */
 .learn .start { align-self: flex-start; text-align: center; padding: 8px 22px; }   /* .learn is a flex column: it stretched */
@@ -674,7 +691,8 @@ button.tracker { background: none; border: 0; padding: 4px 6px; cursor: pointer;
 
 /* --- ontology profiles (wiki/Profiles.md) --- */
 .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: -1px; margin-right: 6px; }
-.legend-type { margin-right: 8px; white-space: nowrap; }
+/* inline-block: each type stays whole, and the line wraps BETWEEN types (inline nowrap spans never wrapped: the last type ran off the card) */
+.legend-type { display: inline-block; margin-right: 8px; white-space: nowrap; }
 .swatch.sw-interface { background: var(--muted); outline: 1.5px dashed var(--fg); outline-offset: 1px; }
 .swatch.sw-value-type { background: var(--card); box-shadow: inset 0 0 0 3px var(--muted); }
 .legend-onto .legend-type { display: block; }
@@ -720,6 +738,9 @@ select.node-type { margin-bottom: 8px; }
 .split-piece { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 3px 0; font-size: 13px; }
 .split-piece .split-to { margin-left: auto; }
 .error-inline { color: var(--danger); font-size: 13px; }
+/* the add dialog asked for a type before it adds (novice walk 2026-12-05) */
+.form select.node-type.need { border-color: var(--danger); box-shadow: 0 0 0 2px var(--danger); }
+.form .need-type { color: var(--danger); font-size: 13px; margin: -4px 0 0; }
 /* cards waiting on the map: a proposed link is dashed like a ghost topic;
    a topic with an edit or removal waiting on its card wears a dashed ring */
 .edge-ghost { stroke: var(--accent); stroke-dasharray: 5 4; opacity: .55; }
@@ -1335,10 +1356,32 @@ h3 .problem-badge { margin-left: 8px; font-size: 11px; vertical-align: middle; }
 .more-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; display: flex; flex-direction: column; gap: 4px;
   padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
   box-shadow: 0 6px 20px rgba(0,0,0,.15); white-space: nowrap; }
-.first-visit { margin: 8px 0 18px; }
-.first-visit .demo-pick { min-width: 0; margin: 8px 0 14px; }
-.first-visit .new-graph-form { border-top: 1px solid var(--line); padding-top: 12px; }
+.first-visit { margin: 18px 0; }
 .first-visit .new-graph-form h3 { margin: 0; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+/* the novice walk (2026-12-05): examples are rows, the form asks what you describe */
+.example-tag { background: var(--ready-soft); color: var(--ready); }
+.entity-head .kind-tag { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.entity-row button.entity-title { display: inline; width: auto; border: 0; background: none; padding: 0; font: inherit; color: var(--fg); font-weight: 600; text-align: left; cursor: pointer; }
+.entity-row .rename-input { flex: 1 1 220px; padding: 4px 8px; font-weight: 600; }
+.entity-row .delete-confirm { grid-column: 1 / -1; margin: 4px 0 0; }
+.entity-row .delete-confirm p { margin: 0; }
+button.danger { border-color: var(--danger); color: var(--danger); }
+button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
+.to-data { flex: 0 1 auto; margin-left: 8px; align-self: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px;
+  padding: 3px 10px; border: 1px solid var(--accent); border-radius: 999px; text-decoration: none; }
+.to-data:hover { background: var(--accent-soft); }
+.graph-menu-head { padding: 4px 10px 2px; font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.cmd-head { padding: 10px 8px 0; font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.kind-choices { border: 0; padding: 0; margin: 4px 0 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.kind-choices legend { padding: 0; margin-bottom: 4px; font-size: 14px; font-weight: 600; }
+.new-graph-form label.kind-choice { flex-direction: row; align-items: flex-start; gap: 10px; padding: 9px 12px; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg); font-size: 14px; }
+.new-graph-form label.kind-choice.on { border-color: var(--accent); background: var(--accent-soft); }
+.kind-choice input { width: auto; margin: 3px 0 0; flex: none; accent-color: var(--accent); }
+.kind-choice > span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.kind-choice .muted { font-size: 12.5px; }
+.new-graph-more summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.new-graph-more label { margin-top: 6px; }
 
 /* An answer's interface (A2UI v1.0, loretile.a2ui): inside its bubble, in the
    app's own look — tokens only, both themes, 390 px wide */

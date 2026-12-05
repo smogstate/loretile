@@ -245,7 +245,9 @@
   [id evs gs]
   (let [old-id @current old-evs @events old-gs @graphs]
     (reset! current id) (reset! events evs) (reset! graphs gs)
-    (or (persist-registry!)
+    ;; its queue lives in `events` now: a copy left on the shelf kept «saving…»
+    ;; on for good once its edits were stored (2026-12-05)
+    (or (and (persist-registry!) (do (swap! shelf dissoc id) true))
         (let [err @last-error]
           (reset! current old-id) (reset! events old-evs) (reset! graphs old-gs)
           (persist-registry!)
@@ -268,15 +270,18 @@
    the open graph could not be shelved. `personal?` marks a learner's own
    graph (built from their material): what they accept there is `generated`
    (ruling 2026-10-02) and it stays private (decision #1)."
-  [title & [{:keys [personal? id]}]]
+  [title & [{:keys [personal? id ontology]}]]
   (let [id (or id (new-graph-id))]
     (seed-new! id)
     (when (and (shelve! @current @events)
                ;; :server? — its first write goes now: a graph the server holds (sync/prune!)
-               (open! id [] (conj @graphs (cond-> {:id id :title title :server? true} personal? (assoc :personal? true)))))
+               (open! id [] (conj @graphs (cond-> {:id id :title title :server? true}
+                                            personal? (assoc :personal? true)
+                                            ontology (assoc :ontology ontology)))))
       ;; the title is a graph property too, so it travels with the log (a
-      ;; server lists graphs by it — wiki/Graph-Sync.md)
-      (append! {:ev/type :change :ops [[:graph-set {:title title}]]})
+      ;; server lists graphs by it — wiki/Graph-Sync.md); `ontology`: an
+      ;; ontology graph not whole yet, named now, copied once it is (`sync-bound!`)
+      (append! {:ev/type :change :ops [[:graph-set (cond-> {:title title} ontology (assoc :ontology ontology))]]})
       id)))
 
 (defn profile
@@ -402,10 +407,19 @@
   [e]
   (some (fn [[op a]] (and (= :graph-set op) (contains? a :authors))) (:ops e)))
 
+(defn- copy?
+  "Is `e` an ontology's copy written into a data graph (the app's own write,
+   not the author's edit: no «Undo» for it)?"
+  [e]
+  (some (fn [[op a]] (and (= :graph-set op) (contains? a :ontology-copy))) (:ops e)))
+
 ;; undo / redo (2026-11-20): this session's own edits, per graph, newest
 ;; last. An undo is a NEW change (fold/undo-ops) — the log stays append-only.
-(defonce ^:private undo-stack (atom {}))   ; graph id -> [ev-id …]
-(defonce ^:private redo-stack (atom {}))   ; graph id -> [ev-id of an undo …]
+;; reactive: the rail's undo button is there only while there is something to undo
+(defonce ^:private undo-stack (r/atom {}))   ; graph id -> [ev-id …]
+(defonce ^:private redo-stack (r/atom {}))   ; graph id -> [ev-id of an undo …]
+;; (fn [gid ev]) — an undoable edit of the open graph was stored: the snackbar offers its undo
+(defonce on-edit (atom nil))
 (defonce ^:private replaying? (atom false))
 
 (declare remote-append!)
@@ -437,6 +451,54 @@
   by this, so a take-back shows the stored value again."}
   taken-back (r/atom 0))
 
+(defonce ^{:doc "Edits of a field — properties of a node or a link that exist —
+  the server could not be reached for (2026-12-05): gid → [event …]. Out of
+  the queue, so never sent again by themselves; the popup shows their values
+  marked «not saved» (`unsaved-props`) until `retry!` sends them, or a newer
+  edit of the same properties is stored."}
+  unsaved (r/atom {}))
+
+(defn- prop-touches
+  "The [target name] pairs a change sets when it only sets properties —
+   target a node id or [from type to] — else nil."
+  [e]
+  (when (every? (fn [[op & args]] (and (#{:node-set :edge-set} op) (map? (last args)) (= [:properties] (keys (last args))))) (:ops e))
+    (not-empty (set (for [[op & args] (:ops e) k (keys (:properties (last args)))]
+                      [(if (= :node-set op) (first args) (vec (butlast args))) k])))))
+
+(defn- holdable?
+  "Is `e` an edit of fields of what graph `gid` already holds (no creation)?"
+  [gid e]
+  (let [kg (:kg (get @seeds gid))]
+    (and (prop-touches e)
+         (every? (fn [[op a b c]] (if (= :node-set op)
+                                    (some? (fold/node-at kg a))
+                                    (some #(and (= a (:from %)) (= b (:type %)) (= c (:to %))) (:edges kg))))
+                 (:ops e)))))
+
+(defn- unhold
+  "Held edits `held` without those `evs` replace: the same ids, or every
+   property they set set again by `evs`."
+  [held evs]
+  (let [ids (set (map :ev/id evs)) cover (reduce into #{} (keep prop-touches evs))]
+    (vec (remove #(or (ids (:ev/id %)) (every? cover (prop-touches %))) held))))
+
+(defn unsaved-props
+  "The properties held edits of the open graph set on `target` (a node id,
+   or [from type to]): {name value-or-nil}, nil when none."
+  [target]
+  (reduce (fn [m e] (reduce (fn [m [op & args]]
+                              (if (= target (if (= :node-set op) (first args) (vec (butlast args))))
+                                (merge (or m {}) (:properties (last args)))
+                                m))
+                            m (:ops e)))
+          nil (get @unsaved @current)))
+
+(defn with-props
+  "`props` (a :properties map) with `over` laid on it — a nil value removes."
+  [props over]
+  (reduce-kv (fn [m k v] (if (nil? v) (dissoc m k) (assoc m k v))) (or props {}) over))
+
 (defn- queue! [gid f]
   (if (= gid @current) (swap! events f) (swap! shelf update gid (fnil f [])))
   (if (or (seq @events) (some seq (vals @shelf)))
@@ -455,7 +517,7 @@
       (p/create (fn [ok _]
                   (swap! pending assoc (:ev/id e)
                          {:ok ok :graph gid :ev e
-                          :undo? (and (not @replaying?) (fold/undoable? e) (not (naming? e)))})
+                          :undo? (and (not @replaying?) (fold/undoable? e) (not (naming? e)) (not (copy? e)))})
                   (queue! gid #(conj % e))
                   (appended! gid e))))))
 
@@ -477,13 +539,20 @@
       (when (seq mine)
         (swap! befores (fn [m] {:graph gid
                                 :by (vec (take-last 50 (into (if (= (:graph m) gid) (:by m) []) (map (fn [x] [(:ev x) before]) mine))))})))
-      (doseq [{:keys [ev undo? ok]} mine]
+      ;; a stored edit replaces a held one of the same fields
+      (when (and (seq mine) (seq (get @unsaved gid))) (swap! unsaved update gid unhold (map :ev mine)))
+      (doseq [{:keys [ev undo?]} mine]
         (swap! pending dissoc (:ev/id ev))
         (when undo?
           (swap! undo-stack update gid (fnil conj []) (:ev/id ev))
-          (swap! redo-stack dissoc gid))
-        (ok nil))
-      (when (seq mine) (reset! last-error nil))
+          (swap! redo-stack dissoc gid)))
+      ;; the snackbar's «Undo» first: the writer's own words, on the answer, follow it
+      (when-let [e (when (= gid @current) (:ev (last (filter :undo? mine))))]
+        (some-> @on-edit (apply [gid e])))
+      (doseq [{:keys [ok]} mine] (ok nil))
+      ;; a confirmed edit of the user's clears the banner — not the author's naming,
+      ;; which rides along with a session's first edit and wiped its refusal at once
+      (when (some #(not (naming? (:ev %))) mine) (reset! last-error nil))
       ;; an ontology graph's change flows into the graphs bound to it
       (when (:ontology-graph? after) (sync-bound! gid)))))
 
@@ -514,10 +583,29 @@
    it did not answer in time — sync/sync!): out of the queue, their promises
    answering `err`; the graph is the server's rows, which they never touched."
   [gid ids err]
-  (let [gone (set ids)]
+  (let [gone (set ids)
+        ;; no connection: an edit of a field is held, its value kept in the popup
+        ;; marked «not saved» (2026-12-05) — never resent but by `retry!`
+        kept (when (= :server-unreachable (:error err))
+               (filter #(and (gone (:ev/id %)) (holdable? gid %)) (graph-events gid)))
+        held? (set (map :ev/id kept))]
     (queue! gid (fn [q] (vec (remove (comp gone :ev/id) q))))
+    (when (seq kept) (swap! unsaved update gid #(into (unhold % kept) kept)))
     (when (seq ids) (swap! taken-back inc))
-    (doseq [id ids] (when-let [{:keys [ok]} (get @pending id)] (swap! pending dissoc id) (ok err)))))
+    (doseq [id ids] (when-let [{:keys [ok]} (get @pending id)]
+                      (swap! pending dissoc id)
+                      (ok (cond-> err (held? id) (assoc :held? true)))))))
+
+(defn retry!
+  "Send again the edits held for want of a connection (`unsaved`) — only
+   when asked (the banner's or a field's «Retry»): nothing goes by itself."
+  []
+  (let [all @unsaved]
+    (reset! unsaved {})
+    (doseq [[gid evs] all :when (seq evs)]
+      (doseq [e evs] (swap! pending assoc (:ev/id e) {:ok identity :graph gid :ev e :undo? (fold/undoable? e)}))
+      (queue! gid #(into % evs))
+      (appended! gid nil))))
 
 (defn as-one!
   "Run `f`, one unit of work (a card: a topic with its material and
@@ -814,6 +902,17 @@
             (after! (bind! gid ontology)
                     (fn [err] (if err (do (reset! last-error err) nil) gid))))))
 
+(defn create-model-and-data!
+  "«Свою модель» (2026-12-05): an ontology graph titled `model-title` and the
+   data graph `title` (URN `id`) bound to it — named in its first event, its
+   copy taken when the model gets its first type and every change after
+   (`sync-bound!`, as for any graph bound here). The model is left open. Its
+   id, or nil when a graph could not be shelved."
+  [title model-title id]
+  (when-let [oid (new-ontology-graph! model-title)]
+    (when (new-graph! title {:id id :ontology oid})
+      (when (switch-graph! oid) oid))))
+
 (defn- download! [text type fname]
   (let [a (js/document.createElement "a")]
     (set! (.-href a) (js/URL.createObjectURL (js/Blob. #js [text] #js {:type type})))
@@ -950,11 +1049,11 @@
   (try
     (let [evs (vec (reader/read-string (str "[" text "]")))]
       (if-let [bad (first (remove schema/valid? evs))]
-        {:error {:error :bad-import :detail (schema/explain bad)}}
+        {:error {:error :bad-import :detail {:event (:ev/id bad) :why (schema/explain bad)}}}
         (let [fresh (vec (remove #(contains? (or skip #{}) (:ev/id %)) evs))
               r (fold/replay (or base fold/empty-kg) fresh)]
           (if-let [err (:error r)]
-            {:error {:error :bad-import :detail {:event (:ev/id (:bad r)) :refused (:error err)}}}
+            {:error {:error :bad-import :detail {:event (:ev/id (:bad r)) :refused err}}}
             {:events fresh}))))
     (catch :default e {:error {:error :bad-edn :detail (str e)}})))
 

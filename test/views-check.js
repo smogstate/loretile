@@ -334,7 +334,7 @@ const STATE = () => {
     check(JSON.parse(await (await app.op('views', { graph: DATA, owner: 'Вера' })).text()).length === 0 && !(await page.$('.views-menu .view-open')),
       'deleted: gone from the server and the drop-down');
     check(/Сохранённых видов пока нет/.test(await page.$eval('.views-none', (e) => e.textContent).catch(() => '')) &&
-      /меню темы/.test(await page.$eval('.views-none .muted', (e) => e.textContent).catch(() => '')),
+      /меню узла/.test(await page.$eval('.views-none .muted', (e) => e.textContent).catch(() => '')),
       'none left: «Сохранённых видов пока нет» and how to make one');
     await shot('views-none');
     await page.click('.views-btn');

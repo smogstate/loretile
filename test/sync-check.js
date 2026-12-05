@@ -175,7 +175,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const answer = await append(B, `{:ev/type :change :ops [[:node-set "${nid}" {:properties {"priority" "высокий"}}]]}`);
     check(/server-refused/.test(answer || ''), 'B does not judge it here: the edit goes to the server, and the answer is its refusal (' + answer + ')');
     await syncNow(B); await sleep(300);
-    check(/Сервер не принял/.test(await B.$eval('div.error', (e) => e.textContent).catch(() => '')), 'the server refuses it, and B\'s banner says so');
+    check(/Правка не сохранена/.test(await B.$eval('div.error', (e) => e.textContent).catch(() => '')), 'the server refuses it, and B\'s banner says so');
     check(!/"priority" "высокий"/.test(await log(B)) && !/"priority" "высокий"/.test(await onServer(gid)), 'the refused edit is gone from B, and never reached the server');
     await B.evaluate(() => { window.fetch = window.__pullFetch; cljs.core.reset_BANG_(loretile.store.last_error, null); });
 
@@ -184,7 +184,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       window.fetch = (u, o) => String(u).includes('api/graph') ? Promise.reject(new TypeError('offline')) : window.__fetch(u, o); });
     await appendNoWait(B, `{:ev/type :change :ops [[:node-set "n-2" {:note "без сети"}]]}`);
     await sleep(800);
-    check(/Сервер не ответил/.test(await B.$eval('div.error', (e) => e.textContent).catch(() => '')), 'out of reach: the banner says the edit was taken back');
+    check(/Нет связи/.test(await B.$eval('div.error', (e) => e.textContent).catch(() => '')), 'out of reach: the banner says there is no connection');
     check(!/без сети/.test(await log(B)), 'and the edit is taken back');
     await B.evaluate(() => { window.fetch = window.__fetch; cljs.core.reset_BANG_(loretile.store.last_error, null); });
 

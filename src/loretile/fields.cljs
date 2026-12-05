@@ -248,6 +248,14 @@
 
 (declare json-tree)
 
+(defn unsaved-mark
+  "Beside a field whose edit found no connection (store/unsaved): its value
+   stays as typed, «not saved», and «Retry» sends what is held (2026-12-05 —
+   it used to snap back to the stored value)."
+  []
+  [:span.unsaved-mark {:role "status"} (t :ui/unsaved)
+   [:button.unsaved-retry {:on-click #(store/retry!)} (t :ui/retry)]])
+
 (defn field-row
   "One field: `f` from typing/describe, its value `v`, `put` (fn [value-or-nil]),
    `problem` — the write check's reasons for it (typing/node-problems',
@@ -260,7 +268,7 @@
    rm]) a guarded removal inside it."
   [_ _ _ _ & _]
   (let [id (str "fld-" (swap! row-n inc)) msg (r/atom nil) timer (atom nil)]
-    (fn [f v put problem & [{:keys [scope x]}]]
+    (fn [f v put problem & [{:keys [scope x unsaved?]}]]
       (let [{:keys [name base enum labels item-enum item-labels required origin example]} f
             k (str name "=" (pr-str v))
             lines (about f)
@@ -320,17 +328,18 @@
                                                         (reset! timer (js/setTimeout #(reset! msg (when-let [w (judge el)] [v w])) 150))))
                                           :on-blur #(commit! (.-target %))}])
          (when why [:span.field-why {:id (str id "-why") :aria-live "polite"} why])
+         (when unsaved? [unsaved-mark])
          (when problem [:span.field-problem (str/join "; " (map #(why-text % f) problem))])]))))
 
 (defn form
   "Every field of `fields` (typing/describe's), values from `props`, `put`
    (fn [name value-or-nil]), `problems` {name [reason]} (typing/node-problems).
    `opts` {:scope the popup's node, :x (fn [name path rm]) a guarded removal
-   inside a map or list field}."
-  [fields props put problems & [{:keys [scope x]}]]
+   inside a map or list field, :unsaved the names held «not saved»}."
+  [fields props put problems & [{:keys [scope x unsaved]}]]
   [:div.fields-form
    (for [f fields :let [n (:name f)]]
-     ^{:key n} [field-row f (get props n) #(put n %) (get problems n) {:scope scope :x (when x (partial x n))}])])
+     ^{:key n} [field-row f (get props n) #(put n %) (get problems n) {:scope scope :x (when x (partial x n)) :unsaved? (contains? unsaved n)}])])
 
 (defn stray
   "A typed node's free properties its type does NOT declare — written before
@@ -456,10 +465,10 @@
 (defn explained
   "Model problem `pr` for a reader in the app's language: {:at [holder field]
    :fix how to fix it :rule the principle it breaks :principle its id}
-   (loretile.design — Russian for ru, English otherwise)."
+   (loretile.design, in the page's language)."
   [pr]
   (merge {:at (problem-at pr) :fix (str (some-> (:error pr) name) " " (str/join " · " (map str (:detail pr))))}
-         (design/explain pr (if (= :ru @i18n/locale) :ru :en))))
+         (design/explain pr @i18n/locale)))
 
 (defn written-words
   "What declaration `d` (string keys, as stored) breaks of itself, given its
@@ -467,9 +476,8 @@
    it does not allow (typing/written-problems) — as the fix in words, each
    with its kind; empty when it holds."
   [d base]
-  (let [lang (if (= :ru @i18n/locale) :ru :en)]
-    (vec (for [pr (typing/written-problems (typing/->decl d) base "")]
-           [(:error pr) (:fix (design/explain pr lang))]))))
+  (vec (for [pr (typing/written-problems (typing/->decl d) base "")]
+         [(:error pr) (:fix (design/explain pr @i18n/locale))])))
 
 (defn- decl-body
   "What a declaration of `base` takes beyond its value: allowed values with

@@ -4,6 +4,7 @@
 // Usage: node test/tour-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
+const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -83,9 +84,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await page.$('.driver-popover') === null, 'and Done on the last one ends it');
 
   // a data graph (the platform demo) tours in its own words: nodes of types, relations, the legend
-  await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
-  await page.click('.graphs-page .add-demo'); await sleep(300);
-  await page.evaluate(() => [...document.querySelectorAll('.modal .demo-row')].find((b) => /продакшен/.test(b.textContent)).click());
+  await G.openDemo(page, BASE, /продакшен/);
   await app.loaded(page); await sleep(1500);
   await replay();
   const dataFirst = await page.$eval('.driver-popover', (e) => e.textContent).catch(() => '');
@@ -95,15 +94,110 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await page.$('.hats') === null, 'and it has no learner\'s hat to tour');
 
   // an ontology graph: each circle is a type
-  await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
-  await page.click('.graphs-page .add-demo'); await sleep(300);
-  await page.evaluate(() => [...document.querySelectorAll('.modal .demo-row')].find((b) => /Модель платформы/.test(b.querySelector('b').textContent)).click());
+  await G.openDemo(page, BASE, /^Модель платформы$/);
   await app.loaded(page); await sleep(1500);
   await replay();
   check(/каждый круг — тип/.test(await page.$eval('.driver-popover', (e) => e.textContent).catch(() => '')), 'an ontology graph\'s tour: each circle is a type');
   await page.keyboard.press('Escape'); await sleep(300);
   // back to the SQL demo for the learn tour
   await page.goto(BASE + '#/g/urn%3Aloretile%3Ademo%3Asql/', { waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(500);
+
+  // --- novice walk 2026-12-05 ------------------------------------------------------------------
+  const COURSE = /(^|[^а-яё])(тем[аыуеой]?|курс[а-яё]*|пререквизит[а-яё]*|объект[а-яё]*)(?![а-яё])|Две роли/i;
+  const tourTexts = async () => {
+    const seen = [];
+    for (let i = 0; i < 15; i++) {
+      const p = await page.$eval('.driver-popover', (e) => e.innerText).catch(() => null);
+      if (!p) break;
+      seen.push(p);
+      await page.click('.driver-popover-next-btn'); await sleep(350);
+    }
+    return seen;
+  };
+  const registry = await page.evaluate(() => localStorage.getItem('loretile-graphs')); // put back at the end
+  const unseen = () => page.evaluate(() => { localStorage.removeItem('loretile-tour-done'); localStorage.removeItem('loretile-views-tour-done'); });
+  // (the graph chosen in storage, opened by the reload: an address would open it in the
+  // page before, whose tour, scheduled then, marks itself seen — the reload would lose it)
+  const openGraph = async (g, fresh) => {
+    await page.evaluate((g) => { localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); }, g);
+    if (fresh) await unseen();
+    await page.goto(BASE + '#/', { waitUntil: 'networkidle0' });
+    await page.reload({ waitUntil: 'load' }); await app.loaded(page);
+  };
+  // a tour never rises over an open dialog: it waits until the dialog closes
+  await openGraph('urn:loretile:demo:platform');
+  await page.click('.rail .nav-add'); await sleep(300);
+  // a tour asked for now (as the 1.5 s timer after a map opens does) waits for the dialog
+  await page.evaluate(() => loretile.tour.start_map_tour_BANG_(cljs.core.keyword('data')));
+  await sleep(2000);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/tour-waits.png` });
+  check(await page.$('.modal') !== null && await page.$('.driver-popover') === null, 'no tour while the add dialog is open');
+  await page.evaluate(() => [...document.querySelectorAll('.modal button')].find((b) => /Отмена/.test(b.textContent)).click());
+  await sleep(1300);
+  check(await page.$('.driver-popover') !== null, 'the map tour starts once the dialog is closed');
+  const dataTour = await tourTexts();
+  check(dataTour.length >= 2 && dataTour.every((s) => !COURSE.test(s)), `a data graph's tour has no course words (${dataTour.filter((s) => COURSE.test(s)).map((s) => s.slice(0, 60)).join(' | ')})`);
+  if (process.env.SHOTS) { await replay(); await page.screenshot({ path: `${process.env.SHOTS}/tour-data-ru.png` }); await page.keyboard.press('Escape'); await sleep(300); }
+
+  // an ontology graph's tour too
+  await openGraph('urn:loretile:demo:platform-model');
+  await replay();
+  const ontoTour = await tourTexts();
+  check(ontoTour.length >= 2 && ontoTour.every((s) => !COURSE.test(s)), `an ontology graph's tour has no course words (${ontoTour.filter((s) => COURSE.test(s)).map((s) => s.slice(0, 60)).join(' | ')})`);
+
+  // the first node added to an empty graph sets no tour off (it rose over her next dialog)
+  await page.evaluate(() => { const g = 'urn:loretile:graph:empty' + Date.now().toString(36); localStorage.setItem('loretile-graphs', '[{:id "' + g + '" :title "Пустой"}]'); localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); });
+  await unseen();
+  await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(500);
+  await page.click('.rail .nav-add');
+  await page.waitForSelector('.modal input');
+  await page.type('.modal input', 'Первый');
+  await page.click('.modal button.primary');
+  await page.waitForFunction(() => !document.querySelector('.modal input'), { timeout: 10000, polling: 50 });
+  await sleep(3000);
+  check(await page.$$eval('svg.graph .node', (n) => n.length) === 1 && await page.$('.driver-popover') === null, 'the first node of an empty graph sets no tour off');
+
+  // a big data graph tours in its own words too (no prerequisites, «1 object + 3 questions», courses, two hats)
+  {
+    const G = 'urn:loretile:graph:bigdata';
+    // through api/patch: a graph made on an ontology carries a copy of its vocabulary
+    const nodes = [], edges = [];
+    for (let i = 0; i < 620; i++) nodes.push({ id: 's' + i, type: 'Service', title: 'Сервис ' + i, properties: { slug: 's-' + i, tier: 'standard' } });
+    for (let i = 1; i < 620; i++) edges.push({ from: 's' + i, relation: 'calls', to: 's' + Math.floor(i / 3) });
+    const res = await fetch(BASE + 'api/patch', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ graph: G, id: 'big1', create: { title: 'Большие данные', ontology: 'urn:loretile:demo:platform-model' }, nodes, edges }) });
+    const r = await res.text();
+    check(res.ok && !/error/.test(r), 'a big data graph is seeded' + (res.ok ? '' : ': ' + r.slice(0, 200)));
+    await page.evaluate((g) => { localStorage.setItem('loretile-graphs', `[{:id "${g}" :title "Большие данные" :server? true}]`); localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); }, G);
+    await unseen();
+    await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+    await sleep(3500);
+    const bigTour = await tourTexts();
+    check(bigTour.length >= 3 && bigTour.every((s) => !COURSE.test(s)), `a big data graph's tour has no course words (${bigTour.length} steps${bigTour.filter((s) => COURSE.test(s)).map((s) => ' | ' + s.slice(0, 60)).join('')})`);
+    check(bigTour.some((s) => /вокруг узла/.test(s)), 'its «most connected» step speaks of nodes');
+  }
+
+  await page.evaluate((r) => localStorage.setItem('loretile-graphs', r), registry);
+  // the legend stays on screen: the types wrap to lines, none cut at the right edge
+  const legendFits = () => page.evaluate(() => {
+    const c = document.querySelector('.legend-card'); if (!c) return 'no legend';
+    const W = window.innerWidth, H = window.innerHeight, b = c.getBoundingClientRect();
+    if (b.left < 0 || b.right > W || b.top < 0) return `card ${Math.round(b.left)}–${Math.round(b.right)} of ${W}`;
+    const out = [...c.querySelectorAll('.legend-type')].filter((t) => { const r = t.getBoundingClientRect(); return r.right > b.right + 0.5 || r.left < b.left - 0.5; });
+    return out.length ? 'cut: ' + out.map((t) => t.textContent).join(', ') : 'ok';
+  });
+  for (const [w, h] of [[1280, 800], [390, 844]]) {
+    await page.setViewport({ width: w, height: h });
+    await page.evaluate(() => { for (const k of ['loretile-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
+    await openGraph('urn:loretile:demo:platform'); await sleep(600);
+    await page.click('.nav-legend'); await sleep(300);
+    const fit = await legendFits();
+    check(fit === 'ok', `the legend stays within the viewport at ${w} px (${fit})`);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/legend-${w}.png` });
+    await page.click('.nav-legend'); await sleep(200);
+  }
+  await page.setViewport({ width: 1280, height: 800 });
+  await openGraph('urn:loretile:demo:sql'); await sleep(500);
 
   // learn tour on the first session
   await page.goto(BASE + '#/learn/sql-analyst', { waitUntil: 'networkidle0' });

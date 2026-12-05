@@ -56,7 +56,8 @@ fs.writeFileSync(CRAFTED, '{:ev/id "x1" :ev/ns "g" :ev/actor "a" :ev/ts 1 :ev/ty
   await (await page.$('.import-graph input[type=file]')).uploadFile(CRAFTED); await sleep(800);
   const a3 = await text('div.error');
   check(/не импортирован/.test(a3), 'A3: a log whose ontology copy takes «requires» is refused, in words');
-  check(/:refused :bad-profile/.test(a3), 'A3: refused by the guard (an unsound vocabulary), not by the schema');
+  // the guard's refusal said in words (ui/error-text of the refusal), never the validator's EDN
+  check(/Файл онтологии не принят/.test(a3) && !/\{:/.test(a3.split('Подробности')[0]), 'A3: refused by the guard (an unsound vocabulary), not by the schema: ' + a3.slice(0, 240));
   check((await page.evaluate(async () => await loretileLog())) === log0, 'A3: and the open graph is unchanged');
   await page.evaluate(() => { const b = document.querySelector('div.error button'); if (b) b.click(); });
 

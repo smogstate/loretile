@@ -187,6 +187,15 @@
 
 (defn- upd [id m] (verdict [{:id id :properties m}]))
 
+(deftest a-pattern-reads-spaces-as-js-does
+  ;; \s and \S inside a class too: the same table as fold_test (run in JS)
+  (doseq [[pat v ok] [
+     ["^[\\s\\S]+$" "a\u00a0b" true] ["^[\\s\\S]+$" "a b" true]
+     ["^[^\\s]+$" "a\u00a0b" false] ["^[^\\s]+$" "a b" false] ["^[^\\s]+$" "ab" true]
+     ["^[a\\S]+$" "a\u00a0b" false] ["^[a\\S]+$" "a b" false] ["^[a\\S]+$" "ab" true]
+     ["^[^\\S]+$" "\u00a0" true] ["^[^\\S]+$" " " true] ["^[^\\S]+$" "ab" false]]]
+    (is (= ok (boolean (re-find (typing/compile-pattern pat) v))) (pr-str pat v))))
+
 (deftest one-property-at-a-time
   (setup!)
   (doseq [[what id m ok rules]

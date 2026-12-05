@@ -4,7 +4,9 @@
 // names the open graph and its kind and switches graphs; the Graphs view is
 // one list with kind tags; the «new graph» form offers the server's
 // ontologies and a URN from the title, checked as typed; a data graph shows
-// no learning chrome. Plus publish-and-pin (wiki/Data-Model.md): a learner in flight keeps
+// no learning chrome. The novice walk (2026-12-05): no word of where a graph
+// is kept, the demos ONCE (rows tagged «пример»), the switcher's «Недавние»,
+// rename in place, delete asked in the row, downloads in plain words. Plus publish-and-pin (wiki/Data-Model.md): a learner in flight keeps
 // folding at the publication they started under, while the author edits on.
 // Usage: node test/graphs-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
@@ -23,9 +25,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   });
   const page = await browser.newPage();
   page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
-  // one handler for every dialog: prompts answer with the graph name,
-  // confirms just accept
-  page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? 'Мой учебник' : undefined));
+  // the Graphs view asks nothing through the browser's dialogs any more
+  const dialogs = [];
+  page.on('dialog', (d) => { dialogs.push(d.message()); d.accept(); });
   await page.setViewport({ width: 1280, height: 900 });
   await page.goto(BASE, { waitUntil: 'networkidle0' });
   await page.evaluate(() => {
@@ -42,9 +44,24 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   // a fresh install has no graph: none is made behind the person's back (2026-12-04)
   const rows0 = await G.listRows(page, BASE);
   check(rows0.length === 0, 'a fresh install has no graph — none is made for a first visit');
-  await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
-  check(await page.$('.graphs-page .first-visit .load-demo') !== null && await page.$('.first-visit .new-graph-form') !== null,
+  await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(600);
+  check(await page.$('.graphs-page .graph-list .load-demo') !== null && await page.$('.first-visit .new-graph-form') !== null,
     'the map of no graph is the Graphs view: the demos and the «new graph» form');
+  const first = await page.evaluate(() => ({
+    text: document.querySelector('.graphs-page').innerText,
+    lead: !!document.querySelector('.first-visit-lead'),
+    rows: [...document.querySelectorAll('.graph-list .entity-row')].map((r) => ({ t: r.querySelector('.entity-title').textContent,
+      ex: !!r.querySelector('.example-tag'), meta: r.querySelector('.entity-meta').textContent })),
+    extra: document.querySelectorAll('.graphs-page .demo-pick, .graphs-page .add-demo, .modal').length,
+  }));
+  check(!/устройств|сервер/i.test(first.text), 'the first visit says nothing of a device or a server');
+  check(!first.lead, 'no lead above a list that has graphs in it');
+  check(first.rows.length === 6 && first.rows.every((r) => r.ex && r.meta.length > 20)
+    && new Set(first.rows.map((r) => r.t)).size === 6 && (first.text.match(/SQL для аналитиков/g) || []).length === 1,
+    `the demos are shown ONCE: rows of the one list, tagged «пример», each with its line (${first.rows.map((r) => r.t).join(' | ')})`);
+  check(first.extra === 0, 'no demo cards, no «Демо-графы» button, no dialog');
+  check(await page.$eval('.first-visit input.new-graph-kind:checked', (e) => e.value).catch(() => '') === 'model',
+    'the form starts on «Свою модель», never on a course');
   check(await page.$('.graph-switch') === null && await page.title() === 'Loretile', 'the top bar and the tab name no graph');
   await page.type('.first-visit .new-graph-title', 'Мой граф');
   check(await page.$eval('.first-visit .new-graph-id', (e) => e.value) === 'urn:local:moy-graf', 'its form offers a URN from the title: urn:local:<slug> by default');
@@ -222,8 +239,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(b.tab === 'SQL для аналитиков — Loretile', `so does the tab (${b.tab})`);
   // the platform demo: data on an ontology the device never opened
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
-  await page.click('.graphs-page .add-demo'); await sleep(300);
-  await page.evaluate(() => [...document.querySelectorAll('.modal .demo-row')].find((r) => /продакшен/.test(r.textContent)).click());
+  await page.evaluate(() => [...document.querySelectorAll('.graph-list .demo-row')].find((r) => /продакшен/.test(r.textContent)).click());
   await app.loaded(page); await sleep(1200);
   b = await bar();
   check(b.title === 'Платформа — продакшен' && b.tag === 'данные · Модель платформы', `a data graph's tag names its ontology (${b.tag})`);
@@ -232,6 +248,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const menu = await page.$$eval('.graph-menu a', (as) => as.map((a) => a.textContent));
   check(/^SQL для аналитиков/.test(menu[0]) && /Все графы/.test(menu[menu.length - 1]) && !menu.some((m) => /Платформа/.test(m)),
     `the top bar lists the recent graphs, the latest first, and all graphs (${menu.join(' | ')})`);
+  check(await page.$eval('.graph-menu .graph-menu-head', (e) => e.textContent).catch(() => '') === 'Недавние',
+    'under «Недавние» — the graphs opened in this browser, not all of them');
   await page.evaluate(() => document.querySelector('.graph-menu .graph-pick').click());
   await app.loaded(page); await sleep(900);
   check((await bar()).title === 'SQL для аналитиков' && await nodes() === demoNodes, 'picking one there opens it');
@@ -281,13 +299,41 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     `a device graph: its kind, size and last change (${JSON.stringify(prod)})`);
   check(model.acts === 4 && prod.acts === 4 && prod.hidden, 'both rows have the same actions; the exports wait behind «⋯»');
   check(await page.$('.server-graphs') === null, 'no separate «На сервере» block');
+  const downloads = await page.evaluate(() => {
+    const r = [...document.querySelectorAll('.graph-list .entity-row')].find((e) => /продакшен/.test(e.querySelector('.entity-title').textContent));
+    return ['.export-log', '.export-agent', '.export-ttl'].map((x) => r.querySelector(x).textContent).concat(document.querySelector('.import-graph').textContent);
+  });
+  check(downloads.join(' | ') === 'Скачать копию (можно загрузить обратно) | Скачать текстом (Markdown) | Для других программ (RDF/Turtle) | Загрузить из файла',
+    `downloads and the upload in plain words (${downloads.join(' | ')})`);
+
+  // rename in place (it was window.prompt): Enter keeps it, Escape leaves it
+  const rowOf = (t) => `[...document.querySelectorAll('.graph-list .entity-row')].find((e) => (e.querySelector('.entity-title') || {}).textContent === '${t}')`;
+  await page.evaluate((js) => eval(js).querySelector('.rename').click(), rowOf('Мой граф')); await sleep(200);
+  check(await page.$eval('.graph-list .rename-input', (e) => e.value).catch(() => '') === 'Мой граф' && dialogs.length === 0,
+    'the pencil turns the title into a field holding it — no browser prompt');
+  await page.evaluate(() => { const i = document.querySelector('.graph-list .rename-input'); i.select(); });
+  await page.keyboard.type('Карта команды'); await page.keyboard.press('Escape'); await sleep(200);
+  check(!(await page.$('.graph-list .rename-input')) && await page.evaluate((js) => !!eval(js), rowOf('Мой граф')), 'Escape leaves the title as it was');
+  await page.evaluate((js) => eval(js).querySelector('.rename').click(), rowOf('Мой граф')); await sleep(200);
+  await page.evaluate(() => { const i = document.querySelector('.graph-list .rename-input'); i.select(); });
+  await page.keyboard.type('Карта команды'); await page.keyboard.press('Enter'); await sleep(900);
+  check(await page.evaluate((js) => !!eval(js), rowOf('Карта команды')) && !(await page.evaluate((js) => !!eval(js), rowOf('Мой граф'))),
+    'Enter renames it');
+  // delete is asked in the row: it says what happens, in words of people, not storage
+  await page.evaluate((js) => eval(js).querySelector('.delete').click(), rowOf('Карта команды')); await sleep(200);
+  const ask = await page.$eval('.graph-list .delete-confirm', (e) => e.textContent).catch(() => '');
+  check(/Удалить «Карта команды» навсегда\? Он пропадёт у всех, кто с ним работает/.test(ask) && /скачать копию/.test(ask) && !/сервер|устройств/.test(ask) && dialogs.length === 0,
+    `deleting asks in the row, in plain words (${ask.slice(0, 90)}…)`);
+  await page.click('.graph-list .delete-no'); await sleep(200);
+  check(!(await page.$('.graph-list .delete-confirm')) && await page.evaluate((js) => !!eval(js), rowOf('Карта команды')), 'Cancel keeps it');
 
   // the «new graph» form: the server's ontologies, a URN from the title, checked as typed
   await page.click('.graphs-page .new-graph'); await page.waitForSelector('.new-graph-form');
-  for (let i = 0; i < 40 && !(await page.$('.new-graph-ontology option[value="urn:loretile:demo:platform-model"]')); i++) await sleep(150);
-  check(await page.$('.new-graph-ontology option[value="urn:loretile:demo:platform-model"]') !== null,
-    'the form offers an ontology graph the server holds and this device never opened');
-  await page.type('.new-graph-title', 'Карта сервисов');
+  const kindOpt = '.new-graph-form input.new-graph-kind[value="urn:loretile:demo:platform-model"]';
+  for (let i = 0; i < 40 && !(await page.$(kindOpt)); i++) await sleep(150);
+  check(await page.$(kindOpt) !== null && /По готовой модели: Модель платформы/.test(await page.$eval('.new-graph-form', (e) => e.textContent)),
+    'the form offers «По готовой модели» for an ontology graph the server holds and this browser never opened');
+  await page.type('.new-graph-title', 'Карта сервисов'); await sleep(200);
   check(await page.$eval('.new-graph-id', (e) => e.value) === 'urn:test:karta-servisov' && await page.$('.new-graph-form .form-problem') === null,
     'the URN is offered from the title, under the org of the last URN typed (urn:test:<slug>)');
   const setUrn = async (v) => { await G.typeUrn(page, v); await sleep(150); };
@@ -297,7 +343,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await page.$('.new-graph-form .form-problem') !== null, 'and one already taken');
   await setUrn('urn:acme:services');
   check(await page.$('.new-graph-form .form-problem') === null, 'a good one clears it');
-  await page.select('.new-graph-ontology', 'urn:loretile:demo:platform-model');
+  await G.pickKind(page, 'urn:loretile:demo:platform-model');
   await page.click('.new-graph-create'); await sleep(2500); await app.loaded(page);
   b = await bar();
   check(b.title === 'Карта сервисов' && b.tag === 'данные · Модель платформы', `the new graph opens on that ontology (${b.title} · ${b.tag})`);
@@ -325,6 +371,20 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await sleep(200);
   check(/bad-import/.test(err), 'an import with a malformed event is refused (' + err + ')');
   check(await nodes() === before, 'and nothing from that file was written, not even its valid events');
+  // the banner says it in words — which event, where, what — never the validator's EDN
+  // (the raw text only under «Подробности»)
+  const words = await page.$eval('.error .error-text', (e) => e.firstChild.textContent).catch(() => '');
+  check(/Файл не импортирован/.test(words) && /неизвестный вид события/.test(words) && !/\{:/.test(words) && !/unknown event type/.test(words),
+    'the refusal is in words, no EDN: ' + words);
+  await page.evaluate(() => {
+    loretile.store.import_edn_BANG_('{:ev/id "e-7" :ev/ns "x" :ev/actor "a" :ev/ts 0 :ev/type :change :ops [[:node-set "a" {:title "A"}] [:node-set "b" "oops"]]}', true);
+  });
+  await sleep(300);
+  const op = await page.$eval('.error .error-text', (e) => e.firstChild.textContent).catch(() => '');
+  check(/событие e-7/.test(op) && /ops › № 2/.test(op) && /не та форма/.test(op) && !/\{:|invalid tuple/.test(op),
+    'a malformed operation is named by its event, its place and what is wrong: ' + op);
+  const raw = await page.$eval('.error details.error-raw', (d) => [d.open, d.querySelector('pre').textContent]).catch(() => null);
+  check(raw && !raw[0] && /invalid tuple size/.test(raw[1]), 'the validator\'s own text kept, folded under details: ' + JSON.stringify(raw));
   } else console.log('SKIP import validation: release build');
 
   await browser.close();

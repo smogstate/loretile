@@ -334,6 +334,49 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/log.edn', 'utf8').sp
     'and the verdict carries the caveat, naming the target' + (/Не проверено/.test(verdict) ? '' : ' — got ' + verdict.slice(0, 160)));
   check(/^Пока не сдано/.test(await lastText('.result-card h3')), 'and an unexamined target blocks the pass');
 
+  // --- INFERENCE (wiki/MVP.md «infer only via requires skips»): a right diagnostic
+  // answer on a harder topic takes what it requires out of the plan — named apart,
+  // never written as an attempt; a wrong answer infers nothing. A fresh learner on
+  // a course of HAVING (its closure: GROUP BY ← agg, WHERE ← SELECT, operators),
+  // three questions spread over it.
+  {
+    const ev = '{:ev/id "inf-course" :ev/ns "urn:loretile:demo:sql" :ev/actor "import" :ev/ts 2 '
+      + ':ev/type :change :ops [[:node-set "inf" {:is :course :title "Группировка" '
+      + ':targets [["having" :apprentice]] :locale "ru" :pass-threshold 80 :diagnostic-items 3}]]}';
+    const r = await fetch(BASE + 'api/graph/append', { method: 'POST', headers: { 'content-type': 'application/edn' },
+      body: '{:graph "urn:loretile:demo:sql" :after 0 :events [' + ev + ']}' }).then((x) => x.text());
+    check(!/:error/.test(r), 'a three-question course on HAVING reaches the server' + (/:error/.test(r) ? ': ' + r.slice(0, 200) : ''));
+    const fresh = async () => {
+      await page.evaluate(() => { localStorage.removeItem('loretile-attempts'); localStorage.removeItem('loretile-learn-sessions'); });
+      await page.goto(BASE + '#/learn/inf', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await sleep(900);
+      await page.click('.learn .start'); await sleep(500);
+    };
+    const diagnose = async (right) => {
+      const asked = [];
+      for (let i = 0; i < 10 && (await stage()) === 'diagnostic'; i++) { const tp = await liveTopic(); asked.push(tp); await answer(right(tp)); }
+      return asked;
+    };
+    await fresh();
+    const asked = await diagnose((tp) => /GROUP BY/.test(tp));
+    const plan = await page.$$eval('.plan-card ol.plan li', (els) => els.map((e) => e.textContent));
+    const inferred = await text('.plan-card .inferred');
+    const attempts = await page.evaluate(() => cljs.core.pr_str(cljs.core.deref(loretile.learn.attempts)));
+    check(asked.length === 3 && asked.some((tp) => /GROUP BY/.test(tp)) && (await stage()) === 'plan', 'the diagnostic asks its three, GROUP BY among them: ' + asked.join(' | '));
+    // the sample: operators, agg, GROUP BY — the operators answered wrong keep their verdict
+    check(!plan.some((x) => /WHERE|SELECT/.test(x)) && plan.some((x) => /HAVING/.test(x)) && plan.some((x) => /Операторы/.test(x)),
+      'GROUP BY answered right: WHERE and SELECT it requires are out of the plan; HAVING (not asked) and a topic answered wrong stay: ' + plan.join(' | '));
+    check(/Не спрашивали/.test(inferred) && /WHERE/.test(inferred) && /SELECT/.test(inferred) && !/GROUP BY|Операторы/.test(inferred),
+      'and named apart as assumed, not checked: ' + inferred);
+    check(!/Таблицы/.test(await text('.plan-card .untested')), 'a topic inferred is not also called untested');
+    check(/:concept "group-by"/.test(attempts) && !/:concept "where"/.test(attempts) && !/:concept "select"/.test(attempts),
+      'inferred is not answered: no attempt is written for them');
+    await fresh();
+    const asked2 = await diagnose(() => false);
+    const plan2 = await page.$$eval('.plan-card ol.plan li', (els) => els.map((e) => e.textContent));
+    check(asked2.length === 3 && plan2.some((x) => /WHERE/.test(x)) && plan2.some((x) => /SELECT/.test(x)) && !(await page.$('.plan-card .inferred')),
+      'GROUP BY missed: nothing inferred, WHERE and SELECT stay in the plan: ' + plan2.join(' | '));
+  }
+
   // --- on a phone: a tap leaves no answer looking chosen (learning review 2026-11-20 B2:
   // :hover stuck to the first option under the finger after tapping «Начать») ---
   {

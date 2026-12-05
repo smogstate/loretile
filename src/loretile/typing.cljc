@@ -52,14 +52,16 @@
       class) is the end of the text — Java's also matches before a final
       line break, so \"AB-1\\n\" passed «^[A-Z]{2}-\\d$» on the server and
       failed in the app and in JSON Schema — and \\s / \\S take JS's
-      Unicode spaces (a no-break space)."
+      Unicode spaces (a no-break space), inside a class as well ([^\\s],
+      [\\s\\S], [a\\S])."
      [p]
      (loop [cs (seq p) in-class? false out (StringBuilder.)]
        (if-let [c (first cs)]
          (cond
            (= c \\) (let [n (second cs)]
                        (cond (= n \s) (recur (nnext cs) in-class? (.append out (if in-class? js-space (str "[" js-space "]"))))
-                             (and (= n \S) (not in-class?)) (recur (nnext cs) in-class? (.append out (str "[^" js-space "]")))
+                             ;; in a class too: Java nests a class there as a union, [a[^…]]
+                             (= n \S) (recur (nnext cs) in-class? (.append out (str "[^" js-space "]")))
                              :else (recur (nnext cs) in-class? (cond-> (.append out c) n (.append n)))))
            in-class? (recur (next cs) (not= c \]) (.append out c))
            (= c \[) (recur (next cs) true (.append out c))
@@ -501,10 +503,10 @@
         all-ids (set (concat (keys types) (keys ifaces)))
         shape (concat
                (for [[t h] types i (:implements h) :when (not (contains? ifaces i))]
-                 {:error :implements-no-interface :detail [t i]})
+                 {:error :implements-no-interface :detail [(name t) (name i)]})
                (for [[i h] ifaces x (:extends h) :when (not (contains? ifaces x))]
-                 {:error :extends-no-interface :detail [i x]})
-               (when-let [i (extends-cycle c)] [{:error :extends-cycle :detail [i]}])
+                 {:error :extends-no-interface :detail [(name i) (name x)]})
+               (when-let [i (extends-cycle c)] [{:error :extends-cycle :detail [(name i)]}])
                (for [[id vd] (:vts c) :let [ch (chain c (:value vd))] :when (:error ch)]
                  (assoc ch :detail [id (:detail ch)]))
                (for [[id vd] (:vts c) pr (decl-problems c (dissoc vd :value) id (written-base c vd))] pr)

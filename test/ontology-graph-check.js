@@ -100,8 +100,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await page.$('.error') === null && await nodes() === typeCount + 1, 'a type is added on the ontology map');
   const procTitle = await page.evaluate(() => [...document.querySelectorAll('.node')].map((n) => n.textContent).find((t) => /процесс/i.test(t)) || '');
   await page.evaluate(() => [...document.querySelectorAll('.rail .rbtn')].find((e) => /Связь/.test(e.title)).click());
+  check(/выберите первый тип, затем второй/.test(await page.$eval('.link-hint', (e) => e.textContent).catch(() => '')), 'the link hint speaks of types: «выберите первый тип, затем второй»');
   await tapNode('Поставщик'); await tapNode(procTitle.trim().slice(0, 7));
   check(await page.$('.modal .new-relation') !== null, 'drawing between two types offers a new relation');
+  check(await page.$eval('.new-relation-add', (b) => b.textContent) === 'Добавить', 'a dialog that adds says «Добавить»');
   await page.type('.new-relation-label', 'поставляет для');
   await page.type('.new-relation-inverse', 'получает от');
   await page.click('.new-relation-add'); await sleep(600);
@@ -299,10 +301,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.click('.filter-card .filter-clear'); await sleep(200);
   check(!(await page.$('.node.filtered-out')), 'and clearing it brings them back');
 
-  // the one form makes any graph: a title and its ontology (Denis 2026-11-19: no kind of graph is special)
+  // the one form makes any graph: a title and what it describes (Denis 2026-11-19: no kind of graph
+  // is special; the novice walk 2026-12-05: your own model — two graphs —, a ready model, a course)
   const formCreate = async (title, ontology) => {
     await page.waitForSelector('.new-graph-form');
-    if (ontology) await page.select('.new-graph-ontology', ontology);
+    if (ontology) await G.pickKind(page, ontology);
     await page.type('.new-graph-title', title);
     await G.typeUrn(page, 'urn:test:' + Date.now().toString(36));
     await page.click('.new-graph-create'); await sleep(800);
@@ -310,14 +313,18 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
   await page.click('.graphs-page .new-graph');
   await page.waitForSelector('.new-graph-form');
-  const opts = await page.$$eval('.new-graph-ontology option', (os) => os.map((o) => o.value + '=' + o.textContent));
-  check(opts.some((o) => /^learning=Обучение/.test(o)) && opts.some((o) => /^ontology=Типы и связи/.test(o)) && opts.some((o) => /^urn:loretile:graph:/.test(o)),
-    `the form offers the two built-in ontologies and the graphs that describe types (${opts.length})`);
-  // a fresh ontology needs a type before a graph can use it
-  await formCreate('Склад', 'ontology');
-  check(/#\/ontology$/.test(await page.evaluate(() => location.hash)), 'a graph on the types ontology opens on its page');
-  check(/Склад"(?:, :server\? true)?, :ontology "ontology"/.test(await registry()), 'its ontology is the built-in types one — a property, not a kind');
+  const opts = await page.$$eval('.new-graph-form label.kind-choice', (ls) => ls.map((l) => l.querySelector('input').value + '=' + l.textContent));
+  check(opts.some((o) => /^model=Свою модель/.test(o)) && opts.some((o) => /^learning=Учебный курс/.test(o)) && opts.some((o) => /^urn:loretile:graph:.*=По готовой модели: Онтология: Магазин/.test(o)),
+    `the form offers your own model, a course and the graphs that describe types (${opts.length})`);
+  // your own model: the model (an ontology graph) and its data graph; a fresh model needs a type before data
+  await formCreate('Склад', 'model');
+  check(await page.evaluate(() => location.hash) === '#/', 'the model opens on its map');
+  const reg0 = await registry();
+  check(/Склад — модель"(?:, :server\? true)?, :ontology "ontology"/.test(reg0), 'its ontology is the built-in types one — a property, not a kind');
+  check(/:title "Склад", :server\? true, :ontology "urn:/.test(reg0), 'and the data graph made with it names it');
   check(await nodes() === 0, 'and it is empty');
+  await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(300);
+  check(/Склад/.test(await page.$eval('.ontology-users', (e) => e.textContent).catch(() => '')), 'its page lists the data graph as a user');
   await page.click('.new-graph-from-ontology');
   await sleep(500);
   check(/не готова/.test(await page.$eval('.error', (e) => e.textContent).catch(() => '')) && await page.$('.new-graph-form') === null,
@@ -327,8 +334,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await addNode('Товар');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(300);
   await page.click('.new-graph-from-ontology');
-  await page.waitForSelector('.new-graph-ontology', { timeout: 5000 }).catch(() => {});
-  check(await page.$eval('.new-graph-ontology', (e) => e.value).catch(() => '') !== 'learning', 'with a type, the form opens with this ontology chosen');
+  await page.waitForSelector('.new-graph-form input.new-graph-kind:checked', { timeout: 5000 }).catch(() => {});
+  check(/^urn:/.test(await page.$eval('.new-graph-form input.new-graph-kind:checked', (e) => e.value).catch(() => '')), 'with a type, the form opens with this ontology chosen');
   await formCreate('Склад: данные');
   check(/Склад: данные"(?:, :server\? true)?, :ontology "urn:/.test(await registry()), 'and the new graph takes it');
 
@@ -355,7 +362,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     'and no longer lists graphs, makes them, imports or exports');
   await page.keyboard.press('Escape'); await sleep(200);
   const rows = await G.listRows(page, BASE);
-  check(['Магазин', 'Онтология: Магазин', 'Склад', 'Склад: данные'].every((t) => rows.some((r) => r.replace('*', '') === t)),
+  check(['Магазин', 'Онтология: Магазин', 'Склад — модель', 'Склад', 'Склад: данные'].every((t) => rows.some((r) => r.replace('*', '') === t)),
     `the Graphs view lists every graph, ontologies included (${rows.join(' | ')})`);
   check(await page.$$eval('.graphs-page .entity-row', (es) => es.every((e) => e.querySelector('.export-log') && e.querySelector('.export-agent') && e.querySelector('.export-ttl'))),
     'each row exports (edn, md, ttl)');
@@ -365,17 +372,21 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(/данные · Онтология: Магазин/.test(await rowText('Магазин')), 'a data graph\'s row names its ontology');
   const used = await rowText('Онтология: Магазин');
   check(/графов с ней: 1/.test(used) && !/\[delete\]/.test(used), 'a graph others use as their ontology says how many, and has no delete');
-  // rename and delete an unused one (the dialog is accepted)
-  await page.click('.graphs-page .new-graph'); await formCreate('Черновик', 'ontology');
+  // rename (in place) and delete (asked in the row) an unused one
+  await page.click('.graphs-page .new-graph'); await formCreate('Черновик', 'learning');
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
-  answer = 'Черновик (переименован)';
   await page.evaluate(() => [...document.querySelectorAll('.entity-row')].find((e) => /^Черновик$/.test(e.querySelector('.entity-title').textContent)).querySelector('.rename').click());
-  await sleep(300);
+  await sleep(200);
+  await page.evaluate(() => document.querySelector('.rename-input').select());
+  await page.keyboard.type('Черновик (переименован)'); await page.keyboard.press('Enter');
+  await sleep(600);
   check(/Черновик \(переименован\)/.test(await registry()), 'rename changes the title');
   // this device's rows: in backend mode a deleted graph stays on the server and is listed under «На сервере»
   const deviceRows = async () => (await G.listRows(page, BASE), page.$$eval('.entity-row:not(.server-row)', (es) => es.length));
   const nRows = await deviceRows();
   await page.evaluate(() => [...document.querySelectorAll('.entity-row')].find((e) => /переименован/.test(e.querySelector('.entity-title').textContent)).querySelector('.delete').click());
+  await sleep(200);
+  await page.click('.delete-confirm .delete-yes');
   await sleep(400);
   check(!/переименован/.test(await registry()) && (await deviceRows()) === nRows - 1,
     'an unused graph is deleted, its row and log gone');
@@ -391,13 +402,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await formCreate(title);
   };
   const before = (await registry()).match(/:id "/g).length;
-  await fromPalette('Новая онтология', 'Из палитры: онтология');
-  check(/Из палитры: онтология",? :ontology "ontology"/.test(await registry()) && /#\/ontology$/.test(await page.evaluate(() => location.hash)),
-    'the palette\'s «new ontology» opens the form with the types ontology chosen');
   await fromPalette('Новый граф', 'Из палитры: граф');
   const reg2 = await registry();
-  check(/Из палитры: граф"/.test(reg2) && reg2.match(/:id "/g).length === before + 2 && await nodes() === 0,
-    'the palette starts a new empty graph');
+  check(/Из палитры: граф — модель"/.test(reg2) && /Из палитры: граф"/.test(reg2) && reg2.match(/:id "/g).length === before + 2 && await nodes() === 0,
+    'the palette\'s «new graph» opens the form on «your own model»: a model and its data graph');
 
   await browser.close();
 

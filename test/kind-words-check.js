@@ -1,0 +1,147 @@
+// Words follow the graph's kind (novice walk 2026-12-05): a data graph and an
+// ontology graph never speak of topics, courses or prerequisites — not on the
+// map, in the popup and its pencil, the link mode, the view bar, the assistant's
+// intro or a toast — and learning keeps its words. The add dialog in a typed
+// graph preselects no type: «Choose a type…» until one is picked, Add without
+// one asks for it, the button names the type («Добавить очередь»), and the type
+// last added is remembered per graph.
+// Usage: node test/kind-words-check.js (it starts the server: test/lib/app.js);
+// SHOTS=<dir> saves screenshots there.
+const puppeteer = require('puppeteer-core');
+const { startApp } = require('./lib/app');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
+const SHOTS = process.env.SHOTS;
+// course words, by locale (\b does not see Cyrillic letters)
+const COURSE = {
+  ru: /(^|[^а-яё])(тем[аыуеой]?|курс[а-яё]*|пререквизит[а-яё]*)(?![а-яё])/i,
+  en: /\b(topics?|courses?|prerequisites?)\b/i,
+};
+
+(async () => {
+  const app = await startApp({ demos: true });
+  const browser = await puppeteer.launch({
+    executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome',
+    headless: 'new', args: ['--no-sandbox', '--disable-gpu'],
+  });
+  const page = await browser.newPage();
+  page.on('pageerror', (e) => console.log('PAGE ERROR', e.message, process.env.DBG ? e.stack : ''));
+  await page.setViewport({ width: 1280, height: 800 });
+  const shot = async (name) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` }); };
+  const tap = async (sel) => { await page.evaluate((s) => { const e = document.querySelector(s); if (e) e.click(); }, sel); await sleep(350); };
+  // every word a person can meet: the text, and titles, labels and placeholders
+  const words = () => page.evaluate(() => [document.body.innerText,
+    ...[...document.querySelectorAll('[title],[aria-label],[placeholder]')].map((e) => [e.title, e.getAttribute('aria-label'), e.placeholder].filter(Boolean).join('\n'))].join('\n'));
+  const open = async (loc, demo) => {
+    await page.goto(app.base, { waitUntil: 'networkidle0' });
+    await page.evaluate((loc) => { localStorage.clear(); localStorage.setItem('loretile-locale', loc); for (const k of ['tour', 'chat-tour', 'learn-tour', 'views-tour']) localStorage.setItem(`loretile-${k}-done`, '1'); }, loc);
+    await page.goto(app.base + '#/graphs', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
+    await page.evaluate((re) => [...document.querySelectorAll('.demo-row')].find((b) => new RegExp(re, 'i').test((b.querySelector('b') || b).textContent)).click(), demo);
+    await app.loaded(page); await sleep(900);
+  };
+  const showTwo = (a, b) => page.evaluate((a, b) => loretile.scene.show_BANG_(cljs.core.vector(a, b)), a, b);
+
+  // walks a graph's surfaces and returns what was said on them
+  const walk = async (loc, node, pair, tag) => {
+    const seen = [];
+    const grab = async (where) => seen.push([where, await words()]);
+    await grab('map');
+    await tap('.rail .nav-add'); await grab('add dialog'); await tap('.modal'); // the scrim closes it
+    await tap('.rail .nav-link'); await sleep(200); await grab('link mode');
+    if (SHOTS && tag) await shot(`${tag}-link-mode`);
+    await tap('.rail .nav-link');
+    await page.goto(app.base + '#/c/' + node, { waitUntil: 'networkidle0' }); await sleep(700);
+    await grab('popup');
+    await tap('.def-row .pt-edit'); await grab('pencil');
+    if (SHOTS && tag) await shot(`${tag}-pencil`);
+    await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(500);
+    await showTwo(...pair); await sleep(1200); await grab('view bar');
+    await page.goto(app.base + '#/chat', { waitUntil: 'networkidle0' }); await sleep(700); await grab('assistant');
+    await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(500);
+    return seen;
+  };
+  const clean = (seen, loc, kind) => {
+    const bad = seen.flatMap(([where, text]) => text.split('\n').filter((l) => COURSE[loc].test(l)).map((l) => `${where}: ${l.trim().slice(0, 90)}`));
+    check(bad.length === 0, `${kind} graph (${loc}): no course words on the map, popup, pencil, link mode, view bar, assistant${bad.length ? ' — ' + [...new Set(bad)].join(' | ') : ''}`);
+  };
+
+  // --- a data graph: the platform in production -------------------------------------------------
+  await open('ru', 'продакшен');
+  // the add dialog: no type preselected
+  await tap('.rail .nav-add');
+  check(await page.$eval('.modal select.node-type', (s) => s.value) === '', 'the add dialog preselects no type');
+  check(await page.$eval('.modal select.node-type option:checked', (o) => o.textContent) === 'Выберите тип…', 'it says «Выберите тип…»');
+  await page.type('.modal input', 'Очередь поиска');
+  const before = await page.$$eval('svg.graph .node', (n) => n.length);
+  await page.click('.modal button.primary'); await sleep(500);
+  check(await page.$('.modal .need-type') !== null && await page.$('.modal select.node-type.need') !== null, '«Добавить» without a type asks for one');
+  check(await page.$$eval('svg.graph .node', (n) => n.length) === before, 'and adds nothing');
+  if (SHOTS) await shot('add-dialog-need-type');
+  await page.select('.modal select.node-type', 'Queue'); await sleep(200);
+  check(await page.$eval('.modal button.primary', (b) => b.textContent) === 'Добавить очередь', 'the button names the chosen type: «Добавить очередь»');
+  check(await page.$('.modal .need-type') === null, 'the ask goes once a type is chosen');
+  await page.select('.modal select.node-type', 'Team'); await sleep(200);
+  check(await page.$eval('.modal button.primary', (b) => b.textContent) === 'Добавить команду', 'a type in -а is named in the accusative: «Добавить команду»');
+  await page.select('.modal select.node-type', 'Queue'); await sleep(200);
+  if (SHOTS) await shot('add-dialog-ru');
+  await page.click('.modal button.primary');
+  if (process.env.DBG) { await sleep(2000); console.log('DBG', await page.evaluate(() => document.body.innerText.slice(0, 600))); await shot('dbg'); }
+  await page.waitForFunction(() => !document.querySelector('.modal input'), { timeout: 10000, polling: 50 });
+  check(/^Добавлено: «Очередь поиска»/.test(await page.$eval('.snack', (e) => e.textContent).catch(() => '')), 'the toast: «Добавлено: «Очередь поиска»» (no gender of «тема»)');
+  await tap('.rail .nav-add');
+  check(await page.$eval('.modal select.node-type', (s) => s.value) === 'Queue', 'the type last added in this graph is remembered');
+  check(await page.$eval('.modal button.primary', (b) => b.textContent) === 'Добавить очередь', 'and the button names it');
+  await tap('.modal');
+  check(await page.evaluate(() => { const d = cljs.core.first(loretile.icons.icon_paths(cljs.core.keyword('plus'))); return [...document.querySelectorAll('svg.graph .node path')].filter((p) => p.getAttribute('d') === d).length; }) === 0,
+    'no node of a data graph wears learning\'s «+» glyph');
+  const dataRu = await walk('ru', 'payment-service', ['payment-service', 'fraud-scoring'], 'data-ru');
+  clean(dataRu, 'ru', 'a data');
+  const said = (where) => dataRu.find(([w]) => w === where)[1];
+  check(/Режим связи: выберите первый узел, затем второй\./.test(said('link mode')), 'the link hint: «выберите первый узел, затем второй»');
+  check(/на карте: 2/.test(said('view bar')), 'the view bar: «на карте: 2»');
+  check(/предложу узлы и связи/.test(said('assistant')) && /чего не хватает в этом графе/.test(said('assistant')), 'the assistant\'s intro: nodes and links, «чего не хватает в этом графе?»');
+  check(!/Смысл изменился/.test(said('pencil')), 'the pencil has no «meaning changed» checkbox outside a course');
+  check(/Окружение выбранного узла/.test(said('map')), 'the rail: «Окружение выбранного узла»');
+
+  await open('en', 'production');
+  const dataEn = await walk('en', 'payment-service', ['payment-service', 'fraud-scoring'], 'data-en');
+  clean(dataEn, 'en', 'a data');
+  check(/pick the first node, then the second/.test(dataEn.find(([w]) => w === 'link mode')[1]), 'en: the link hint picks the first node, then the second');
+  await tap('.rail .nav-add'); await page.select('.modal select.node-type', 'Queue'); await sleep(200);
+  check(/^Add \S/.test(await page.$eval('.modal button.primary', (b) => b.textContent)), 'en: the button reads «Add <type>»');
+  if (SHOTS) await shot('add-dialog-en');
+  await tap('.modal');
+
+  // the data graph's tour, in English: no topics, courses or prerequisites either
+  await page.evaluate(() => loretile.tour.start_map_tour_BANG_(cljs.core.keyword('data'))); await sleep(800);
+  if (SHOTS) await shot('tour-data-en');
+  const tourEn = [];
+  for (let i = 0; i < 12 && await page.$('.driver-popover'); i++) { tourEn.push(await page.$eval('.driver-popover', (e) => e.innerText)); await page.click('.driver-popover-next-btn'); await sleep(350); }
+  check(tourEn.length >= 2 && tourEn.every((x) => !COURSE.en.test(x)), `en: the data graph's tour has no course words (${tourEn.length} steps)`);
+
+  // --- an ontology graph: the platform model --------------------------------------------------
+  await open('ru', 'Модель платформы');
+  const ontoRu = await walk('ru', 'Service', ['Service', 'Team'], 'onto-ru');
+  clean(ontoRu, 'ru', 'an ontology');
+  check(/выберите первый тип, затем второй/.test(ontoRu.find(([w]) => w === 'link mode')[1]), 'an ontology\'s link hint: «первый тип, затем второй»');
+  check(/предложу типы и связи/.test(ontoRu.find(([w]) => w === 'assistant')[1]), 'its assistant proposes types and links');
+  check(/Название типа/.test(ontoRu.find(([w]) => w === 'pencil')[1]), 'its pencil names a type');
+
+  // --- learning keeps its words -----------------------------------------------------------------
+  await open('ru', 'SQL');
+  await tap('.rail .nav-link'); await sleep(200);
+  check(/тему-источник/.test(await words()), 'learning\'s link hint keeps its words');
+  await tap('.rail .nav-link');
+  await page.goto(app.base + '#/c/group-by', { waitUntil: 'networkidle0' }); await sleep(700);
+  await tap('.def-row .pt-edit');
+  const pencil = await words();
+  check(/Название темы/.test(pencil) && /Смысл изменился/.test(pencil), 'learning\'s pencil keeps «Название темы» and «Смысл изменился»');
+  await page.goto(app.base + '#/chat', { waitUntil: 'networkidle0' }); await sleep(600);
+  check(/предложу темы/.test(await words()), 'learning\'s assistant still proposes topics');
+
+  await browser.close();
+  await app.stop();
+  console.log(failures ? 'KIND WORDS CHECK FAILED' : 'KIND WORDS CHECK OK');
+  process.exit(failures ? 1 : 0);
+})().catch((e) => { console.error('CHECK CRASHED', e); process.exit(1); });

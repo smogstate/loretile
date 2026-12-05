@@ -448,6 +448,13 @@
                             :ontology {:graph (:ontology g) :version (:ontology-version g)}})
                   drop-inherited)
               (:ontology-cqs g))
+      ;; bound to an ontology graph that is not whole yet (a model made with
+      ;; its data graph, 2026-12-05): an EMPTY vocabulary — never the learning
+      ;; one — until the first copy comes (`store/sync-bound!`)
+      (and (string? (:ontology g)) (not (#{"learning" types-ontology} (:ontology g))))
+      (-> d (d-heads {:profile (profile/normalize {:id (:ontology g) :title "" :node-types [] :relations []})
+                      :ontology {:graph (:ontology g)}})
+          drop-inherited)
       :else (-> d (d-heads {:profile nil :ontology nil}) drop-inherited))))
 
 (defn- node-remove [r d a]
@@ -1162,6 +1169,14 @@
   [kg]
   (if (:ontology-graph? kg) (vocabulary kg) (profile kg)))
 
+(defn graph-kind
+  "The graph's kind, for the words the UI speaks: :ontology (its nodes are
+   types), :learning (topics) or :data (nodes of a custom ontology's types)."
+  [kg]
+  (cond (:ontology-graph? kg) :ontology
+        (profile/learning? (profile kg)) :learning
+        :else :data))
+
 ;; --- competency questions (wiki/Profiles.md): what the graph must answer ---
 ;; A CQ with a pattern is CHECKED here, mechanically — a model's opinion on
 ;; completeness misleads as often as it helps (OE-Assist, arXiv 2507.14552).
@@ -1561,7 +1576,7 @@
       (publishable? kg id) :minimum-viable
       :else :accepted)))
 
-(defn- requires-of
+(defn requires-of
   "fn: node id → its :requires edges out, off the per-node edge index (built
    once here when the kg has none) — grouping every edge per call held a
    course over a 40k graph 0.65 s a render."

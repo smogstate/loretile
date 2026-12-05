@@ -203,6 +203,23 @@ const SCENES = {
   // a team's links, grouped: «owns ← 5» (the relation's inverse words)
   'popup-links': (c) => panel(c, d.DATA, 'team-payments', (p) => scrollSel(p, '.rel-groups', 'center')),
   'onto-service-tree': (c) => panel(c, d.ONT, 'Service', (p) => scrollSel(p, '.decl-tree', 'start')),
+  // a declaration that contradicts itself, refused at once (principle «sound»): Service's
+  // slo written with min 99.9 above its max 90 — the banner says why, nothing is written
+  'onto-sound': (c) => panel(c, d.ONT, 'Service', async (p) => {
+    await scrollSel(p, '.decl-tree', 'start');
+    // twice: the first edit of a session also names its author, and that confirmation clears the banner
+    for (let k = 0; k < 2; k++) {
+      await p.evaluate(() => {
+        const v = (...xs) => cljs.core.PersistentVector.fromArray(xs, true);
+        const fields = cljs.core.get_in(loretile.store.kg(), v(cljs.core.keyword('concepts'), 'Service', cljs.core.keyword('properties'), 'fields'));
+        // the declaration the topic shows: {"value": "number", "min": 99.9, "max": 90}
+        const crossed = cljs.core.assoc(fields, 'slo', cljs.reader.read_string('{"value" "number" "min" 99.9 "max" 90}'));
+        loretile.store.append_BANG_(cljs.reader.read_string(
+          `{:ev/type :change :ops [[:node-set "Service" {:properties {"fields" ${cljs.core.pr_str(crossed)}}}]]}`));
+      });
+      await sleep(1500);
+    }
+  }),
   'onto-model-check': async (c) => {
     await c.seedDraft();
     const p = await open(c.browser, c.base, d.DRAFT, c.loc, { hash: '#/ontology' });
@@ -291,7 +308,7 @@ const SHOT = {
   'value-types': 'onto-slug', 'field-flags': 'popup-info', 'enums-labels': 'popup-enum', 'identity': 'onto-service-tree',
   'interfaces': 'onto-operated', 'narrowing': 'onto-model-check', 'relation-rules': 'onto-team', 'model-check': 'onto-model-check',
   'principle-kernel': 'onto-operated', 'principle-kinds': 'ontology-map', 'principle-dry': 'onto-slug',
-  'principle-narrowing': 'onto-operated', 'principle-open-closed': 'ontology-page', 'principle-relations': 'onto-team',
+  'principle-narrowing': 'onto-operated', 'principle-sound': 'onto-sound', 'principle-open-closed': 'ontology-page', 'principle-relations': 'onto-team',
   'principle-references': 'popup-links', 'principle-questions': 'onto-ontology-page', 'principle-names': 'onto-release',
   'data-one-node': 'popup', 'data-fields': 'popup-info', 'data-edges': 'popup-links', 'data-search': 'find',
   'competency-questions': 'onto-ontology-page', 'data-graphs': 'ontology-page', 'ontology-versions': 'ontology-page',

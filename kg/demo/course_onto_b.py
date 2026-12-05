@@ -528,6 +528,110 @@ TOPICS += [
     ),
 ]
 
+# --- 5b. sound: a declaration holds of itself -------------------------------------------
+
+TOPICS += [
+    dict(
+        id="principle-sound",
+        kind=":principle",
+        requires=["model-check", "enums-labels"],
+        source="src-design",
+        title={"ru": "Объявление выполнимо само по себе", "de": "Eine Deklaration ist für sich erfüllbar", "en": "A declaration holds of itself"},
+        definition={
+            "ru": "Объявление выполнимо само по себе: min не больше max (длины текста, числа элементов списка, значения числа), пример ему подходит (вид, границы, шаблон и допустимые значения), подписи — только у значений, которые оно допускает. Что это нарушает, отклоняется сразу — даже в графе онтологии, который ещё пишется.",
+            "de": "Eine Deklaration ist für sich erfüllbar: min nicht über max (Länge eines Texts, Elemente einer Liste, Wert einer Zahl), ein Beispiel, das zu ihr passt (Art, Grenzen, Muster und erlaubte Werte), Beschriftungen nur für Werte, die sie erlaubt. Was das bricht, wird sofort abgelehnt — auch in einem Ontologie-Graphen, der noch geschrieben wird.",
+            "en": "A declaration can be met by itself: min not above max (a text's length, a list's items, a number's value), an example that fits it (its kind, limits, pattern and allowed values), labels only for values it allows. What breaks this is refused at once — even in an ontology graph still being written.",
+        },
+        explain={
+            "ru": p(
+                "Большинство проблем модели хранится, пока онтология пишется: сужение, которое ослабляет, поле, введённое двумя интерфейсами, — они могут стать верными, когда дописано остальное, и только не дают графу данных взять копию. Объявление, противоречащее самому себе, верным не станет, что ни пиши в других местах: `\"slo\": {\"value\": \"number\", \"min\": 99.9, \"max\": 90}` не примет ни одного числа, что бы ни объявили другие типы. ==Поэтому три таких проблемы отклоняются в момент записи, и ничего не пишется==: crossed-limits (min больше max), example-misfit (пример, который не пропускают правила самого объявления), label-without-value (подпись к значению, которого нет в его же enum).",
+                "Приложение говорит это на языке страницы. Сервер не принимает правку, и баннер называет место и способ исправить: «Сервер не принял правку: Онтология не сходится — проблем: 1. Первая: Service · slo: min больше max — ни одно значение не подходит: уменьши min или увеличь max». Для остальных двух: «пример нарушает своё же объявление (вид, границы, шаблон или допустимые значения): дай подходящий пример или убери его» и «подпись у значения, которого нет в списке значений поля: добавь значение или убери подпись».",
+                "Форма типа значения проверяет пределы и пример уже при вводе — против объявления, каким оно станет: поле краснеет, строка под формой говорит то же самое, и ничего не пишется, пока объявление не станет выполнимым. Пример проверяется по всему, что объявление требует: вид (`\"ten\"` у integer), пределы (50 при min 90), шаблон, enum, дата у date-time.",
+                "Принцип касается одного объявления. Противоречие, которое появляется только вместе с унаследованным — min интерфейса выше max сужения, — это min-above-max проверки модели (тема «Только сужать»): оно хранится и блокирует копию.",
+            ),
+            "de": p(
+                "Die meisten Modellprobleme bleiben erhalten, solange die Ontologie geschrieben wird: eine Verengung, die lockert, ein Feld, das zwei Schnittstellen einführen — sie können richtig werden, wenn der Rest geschrieben ist, und verhindern nur die Kopie in einen Datengraphen. Eine Deklaration, die sich selbst widerspricht, wird nie richtig, was immer man anderswo schreibt: `\"slo\": {\"value\": \"number\", \"min\": 99.9, \"max\": 90}` nimmt keine Zahl an, was die anderen Typen auch deklarieren. ==Darum werden drei solche Probleme im Moment des Schreibens abgelehnt, und nichts wird geschrieben==: crossed-limits (min über max), example-misfit (ein Beispiel, das die Regeln der Deklaration selbst ablehnen), label-without-value (eine Beschriftung für einen Wert, den ihr eigenes enum nicht hat).",
+                "Die App sagt es in der Sprache der Seite. Der Server nimmt die Änderung nicht an, und das Banner nennt Ort und Abhilfe: «Der Server hat die Änderung abgelehnt: Die Ontologie geht nicht auf — Probleme: 1. Das erste: Service · slo: min ist größer als max, also passt kein Wert: senke min oder hebe max an». Für die anderen beiden: «das Beispiel verletzt seine eigene Deklaration (Art, Grenzen, Muster oder erlaubte Werte): gib ein passendes Beispiel oder entferne es» und «eine Beschriftung für einen Wert, den die eigene Werteliste des Felds nicht hat: füge den Wert hinzu oder entferne die Beschriftung».",
+                "Das Formular eines Werttyps prüft Grenzen und Beispiel schon beim Tippen — gegen die Deklaration, wie sie würde: Das Feld wird rot, eine Zeile unter dem Formular sagt dasselbe, und nichts wird geschrieben, bis die Deklaration erfüllbar ist. Das Beispiel wird gegen alles geprüft, was die Deklaration verlangt: Art (`\"ten\"` bei integer), Grenzen (50 bei min 90), Muster, enum, ein Datum bei date-time.",
+                "Das Prinzip betrifft eine Deklaration. Ein Widerspruch, der erst zusammen mit dem Geerbten entsteht — das min einer Schnittstelle über dem max einer Verengung —, ist das min-above-max der Modellprüfung (Thema «Nur verengen»): Er bleibt erhalten und blockiert die Kopie.",
+            ),
+            "en": p(
+                "Most model problems are kept while the ontology is written: a narrowing that loosens, a field two interfaces introduce — they may become right once the rest is written, and only stop a data graph from taking a copy. A declaration that contradicts itself never becomes right, whatever is written elsewhere: `\"slo\": {\"value\": \"number\", \"min\": 99.9, \"max\": 90}` accepts no number whatever the other types declare. ==So three such problems are refused the moment they are written, and nothing is written==: crossed-limits (min above max), example-misfit (an example the declaration's own rules refuse), label-without-value (a label for a value its own enum lacks).",
+                "The app says so in the page's language. The server refuses the edit, and the banner names the place and the fix: “The server refused this edit: The ontology does not add up — problems: 1. The first: Service · slo: min is above max, so no value fits: lower min or raise max”. For the other two: “the example breaks its own declaration (its kind, limits, pattern or allowed values): give an example that fits, or drop it” and “a label names a value the field's own enum does not have: add the value, or drop the label”.",
+                "A value type's form checks limits and the example while you type — against the declaration as it would become: the field turns red, a line under the form says the same, and nothing is written until the declaration holds. The example is checked against everything the declaration asks: its kind (`\"ten\"` for an integer), limits (50 with min 90), pattern, enum, a date for date-time.",
+                "The principle is about one declaration. A contradiction that appears only together with what is inherited — an interface's min above a narrowing's max — is the model check's min-above-max (the topic “Narrow, never loosen”): it is kept and blocks the copy.",
+            ),
+        },
+        example={
+            "ru": p(
+                "1. Автор поднимает цель доступности сервисов и пишет у «Сервиса» `\"slo\": {\"value\": \"number\", \"min\": 99.9, \"max\": 90}` — max забыл. Отказ: «Service · slo: min больше max — ни одно значение не подходит: уменьши min или увеличь max». Исправление: `\"min\": 99.9, \"max\": 100`.",
+                "2. Тип значения `slug` (шаблон `^[a-z0-9-]+$`) получает пример `\"Payments API\"`. Отказ: «slug: пример нарушает своё же объявление (вид, границы, шаблон или допустимые значения): дай подходящий пример или убери его». Исправление: `\"example\": \"payments-api\"`.",
+                "3. «Эксплуатируемое» объявляет `tier` с enum critical/standard/experimental и подписями, среди которых `\"legacy\": \"Legacy\"`. Отказ: «Operated · tier: подпись у значения, которого нет в списке значений поля: добавь значение или убери подпись». Исправление: убрать подпись — или, если legacy действительно нужен, добавить его в enum.",
+                "4. Во всех трёх случаях граф онтологии не изменился: в журнале нет ни одного события с невыполнимым объявлением.",
+            ),
+            "de": p(
+                "1. Der Autor hebt das Verfügbarkeitsziel der Dienste an und schreibt an «Dienst» `\"slo\": {\"value\": \"number\", \"min\": 99.9, \"max\": 90}` — das max vergessen. Abgelehnt: «Service · slo: min ist größer als max, also passt kein Wert: senke min oder hebe max an». Die Korrektur: `\"min\": 99.9, \"max\": 100`.",
+                "2. Der Werttyp `slug` (Muster `^[a-z0-9-]+$`) bekommt das Beispiel `\"Payments API\"`. Abgelehnt: «slug: das Beispiel verletzt seine eigene Deklaration (Art, Grenzen, Muster oder erlaubte Werte): gib ein passendes Beispiel oder entferne es». Die Korrektur: `\"example\": \"payments-api\"`.",
+                "3. «Betrieben» deklariert `tier` mit dem enum critical/standard/experimental und Beschriftungen, darunter `\"legacy\": \"Legacy\"`. Abgelehnt: «Operated · tier: eine Beschriftung für einen Wert, den die eigene Werteliste des Felds nicht hat: füge den Wert hinzu oder entferne die Beschriftung». Die Korrektur: die Beschriftung entfernen — oder, wenn legacy wirklich gebraucht wird, es ins enum aufnehmen.",
+                "4. In allen drei Fällen ist der Ontologie-Graph unverändert: Im Protokoll steht kein Ereignis mit einer unerfüllbaren Deklaration.",
+            ),
+            "en": p(
+                "1. The author raises the services' availability target and writes `\"slo\": {\"value\": \"number\", \"min\": 99.9, \"max\": 90}` on Service — forgetting the max. Refused: “Service · slo: min is above max, so no value fits: lower min or raise max”. The fix: `\"min\": 99.9, \"max\": 100`.",
+                "2. The value type `slug` (pattern `^[a-z0-9-]+$`) gets the example `\"Payments API\"`. Refused: “slug: the example breaks its own declaration (its kind, limits, pattern or allowed values): give an example that fits, or drop it”. The fix: `\"example\": \"payments-api\"`.",
+                "3. `Operated` declares `tier` with the enum critical/standard/experimental and labels, among them `\"legacy\": \"Legacy\"`. Refused: “Operated · tier: a label names a value the field's own enum does not have: add the value, or drop the label”. The fix: drop the label — or, if legacy is really needed, add it to the enum.",
+                "4. In all three cases the ontology graph is unchanged: its log holds no event with a declaration that cannot be met.",
+            ),
+        },
+        items=[
+            sc(ru=("В графе онтологии пишут `\"replicas\": {\"value\": \"integer\", \"min\": 10, \"max\": 5}`. Что произойдёт?",
+                   ["Сохранится; проверка модели покажет проблему, копии не будет",
+                    "Сразу отказ: crossed-limits — ничего не записано",
+                    "Победит min: replicas станет «от 10» без верхнего предела",
+                    "Сервер поменяет min и max местами"], 1),
+               de=("Im Ontologie-Graphen wird `\"replicas\": {\"value\": \"integer\", \"min\": 10, \"max\": 5}` geschrieben. Was passiert?",
+                   ["Gespeichert; die Modellprüfung zeigt das Problem, keine Kopie",
+                    "Sofort abgelehnt: crossed-limits — nichts geschrieben",
+                    "min gewinnt: replicas heißt dann «ab 10» ohne Obergrenze",
+                    "Der Server vertauscht min und max"], 1),
+               en=("In an ontology graph someone writes `\"replicas\": {\"value\": \"integer\", \"min\": 10, \"max\": 5}`. What happens?",
+                   ["Kept; the model check shows the problem, no copy",
+                    "Refused at once: crossed-limits — nothing written",
+                    "min wins: replicas becomes “from 10” with no upper limit",
+                    "The server swaps min and max"], 1)),
+            sc(ru=("Тип значения `slug` с шаблоном `^[a-z0-9-]+$` получает `\"example\": \"Payments API\"`. Что скажет приложение?",
+                   ["Пример нарушает своё же объявление: дай подходящий пример или убери его — правка отклонена",
+                    "Ничего: пример — только документация",
+                    "bad-pattern: шаблон слишком сложный",
+                    "Сохранится, но граф данных не возьмёт копию"], 0),
+               de=("Der Werttyp `slug` mit dem Muster `^[a-z0-9-]+$` bekommt `\"example\": \"Payments API\"`. Was sagt die App?",
+                   ["Das Beispiel verletzt seine eigene Deklaration: gib ein passendes Beispiel oder entferne es — die Änderung abgelehnt",
+                    "Nichts: ein Beispiel ist nur Dokumentation",
+                    "bad-pattern: das Muster ist zu komplex",
+                    "Gespeichert, aber ein Datengraph übernimmt keine Kopie"], 0),
+               en=("The value type `slug` with the pattern `^[a-z0-9-]+$` gets `\"example\": \"Payments API\"`. What does the app say?",
+                   ["The example breaks its own declaration: give an example that fits, or drop it — the edit refused",
+                    "Nothing: an example is only documentation",
+                    "bad-pattern: the pattern is too complex",
+                    "Kept, but a data graph will not take the copy"], 0)),
+            sc(ru=("Почему crossed-limits отклоняется сразу, а widens-enum хранится, пока онтология пишется?",
+                   ["Так дешевле считать",
+                    "Агенты MCP не видят проверку модели",
+                    "Противоречие внутри одного объявления не исправит никакая другая правка; сужение может стать верным, когда дописано остальное",
+                    "Не так: обе проблемы отклоняются сразу"], 2),
+               de=("Warum wird crossed-limits sofort abgelehnt, widens-enum aber beim Schreiben der Ontologie erhalten?",
+                   ["Es ist billiger zu berechnen",
+                    "MCP-Agenten sehen die Modellprüfung nicht",
+                    "Einen Widerspruch in einer Deklaration behebt keine andere Änderung; eine Verengung kann richtig werden, wenn der Rest geschrieben ist",
+                    "Stimmt nicht: beide werden sofort abgelehnt"], 2),
+               en=("Why is crossed-limits refused at once while widens-enum is kept while the ontology is written?",
+                   ["It is cheaper to compute",
+                    "MCP agents cannot see the model check",
+                    "No other edit can fix a contradiction inside one declaration; a narrowing may become right once the rest is written",
+                    "It is not: both are refused at once"], 2)),
+        ],
+    ),
+]
+
 # --- 6. open-closed: grow by adding ----------------------------------------------------
 
 TOPICS += [

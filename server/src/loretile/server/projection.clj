@@ -56,7 +56,7 @@
    guards or read-only helpers. Forgotten, `projection_test`'s fingerprint
    fails (the rows of the logs in kg/demo and kg/ontologies, hashed:
    server/test/loretile/server/projection-fingerprint.edn)."
-  1)
+  2)   ; 2: a graph naming an ontology graph with no copy yet reads an empty vocabulary (2026-12-05)
 
 (def ^:private version (str projection-version))   ; as `heads.fold` holds it
 

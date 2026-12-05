@@ -39,7 +39,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(await page.evaluate(() => localStorage.getItem('loretile-graphs')) === null && await page.$('.graph-switch') === null,
       'no graph is made for a first visit: the registry is empty, the top bar names none');
     check(await page.$('.first-visit .new-graph-form') !== null
-      && (await page.$$eval('.first-visit .demo-row', (rs) => rs.map((r) => r.textContent))).some((t) => /Платформа/.test(t)),
+      && (await page.$$eval('.graph-list .demo-row', (rs) => rs.map((r) => r.textContent))).some((t) => /Платформа/.test(t)),
       'it offers the demos — the platform one too — and the «new graph» form');
     check(await page.title() === 'Loretile', 'the tab names no graph');
 
@@ -74,6 +74,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
     // delete: from the server, for good
     check(await click('.graph-list', 'Информационная безопасность', 'button.delete'), 'a graph can be deleted');
+    await sleep(200);
+    check(await click('.graph-list', 'Информационная безопасность', 'button.delete-yes'), 'once asked in its row');
     await sleep(1500);
     l = await listed();
     check(!l.list.includes('Информационная безопасность') && !l.archived.includes('Информационная безопасность'), 'gone from the Graphs view');
@@ -132,10 +134,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
     // only the demos the server holds are offered (infosec was deleted above)
     await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(800);
-    await page.click('.graphs-page .add-demo'); await sleep(400);
-    const offered = await page.$$eval('.demo-row', (rs) => rs.map((r) => r.querySelector('b').textContent));
-    check(offered.length === 5 && !offered.includes('Информационная безопасность'), 'the demo picker offers only the demos the server holds [' + offered + ']');
-    await page.keyboard.press('Escape');
+    const offered = await page.$$eval('.graph-list .demo-graph .entity-title', (rs) => rs.map((r) => r.textContent));
+    check(offered.length === 5 && !offered.includes('Информационная безопасность'), 'the list offers only the demos the server holds [' + offered + ']');
 
     // a new graph while the server is out of reach: the author is told
     await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await app.loaded(page);

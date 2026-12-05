@@ -72,7 +72,7 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
     await page.click('.learn .start'); await sleep(400);
     const stage = () => page.$eval('.learn', (e) => e.dataset.stage).catch(() => '');
     const LIVE = '.qcard:not(.done)';
-    // the course sets :diagnostic-items (24 of the closure's 78 topics): the
+    // the course sets :diagnostic-items (24 of the closure's 79 topics): the
     // first few answered from here, each checked against the log
         let n = 0, keyed = 0;
     while ((await stage()) === 'diagnostic' && n < 6) {
@@ -102,7 +102,7 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
       return out;
     }, LIVE);
     check(n + times.length === 24 && (await stage()) === 'plan',
-      `the diagnostic asks the course's :diagnostic-items (24 of 78 topics), then the plan: ${n + times.length}`);
+      `the diagnostic asks the course's :diagnostic-items (24 of 79 topics), then the plan: ${n + times.length}`);
     const med = (xs) => xs.slice().sort((a, b) => a - b)[xs.length >> 1];
     const head = med(times.slice(0, 3)), tail = med(times.slice(-4, -1));   // the very last answer also builds the plan
     check(tail < 2 * head + 100 && tail < 1500, `an answer costs about the same late in the diagnostic as early (ms: ${times.join(' ')})`);

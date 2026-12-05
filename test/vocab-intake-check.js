@@ -73,7 +73,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   };
 
   // an ontology graph, then a document dropped into its assistant
-  await G.newGraph(page, BASE, 'Магазин: онтология', 'ontology');
+  await G.newGraph(page, BASE, 'Магазин: онтология', 'model');   // the model «… — модель» opens, its data graph beside it
   await drop(DOC, [REPLY]);
   const calls = await page.evaluate(() => window.__calls);
   check(calls.length === 1 && /ВИДЫ вещей/.test(calls[0].system) && /Бухгалтер выполняет/.test(calls[0].user),
@@ -120,7 +120,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
     'a document dropped while nothing is open is asked about first — no model call yet');
   check(await page.$eval('.card-triage .triage-content', (e) => e.checked), 'its guess for a text document: graph content');
   await page.click('.card-triage .triage-content');
-  const oid = (await page.evaluate(() => localStorage.getItem('loretile-graphs')).then((r) => r.match(/:id "([^"]+)", :title "Магазин: онтология"/)) || [])[1];
+  const oid = (await page.evaluate(() => localStorage.getItem('loretile-graphs')).then((r) => r.match(/:id "([^"]+)", :title "Магазин: онтология — модель"/)) || [])[1];
   await page.select('.card-triage .triage-which', oid);
   await page.click('.card-triage .triage-go'); await sleep(1500);
   check(new RegExp(':title "Пустой"(?:, :server\\? true)?, :ontology "' + oid + '"').test(await page.evaluate(() => localStorage.getItem('loretile-graphs'))),

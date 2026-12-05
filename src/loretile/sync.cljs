@@ -138,14 +138,24 @@
                        (idle id) (not (ids id)) (empty? (store/graph-events id)))]
       (store/delete-graph! id))))
 
+(defn- online!
+  "The server answered: a «no connection» banner goes (what it held back
+   stays held — `store/retry!` is asked for, never automatic)."
+  []
+  (when (= :server-unreachable (:error @store/last-error)) (reset! store/last-error nil)))
+
 (defn refresh-list!
   "List the server's graphs again — and forget those this device lists that
    the server no longer holds (`prune!`). A promise, settled either way."
   []
   (let [idle (set (for [{:keys [id]} @store/graphs :when (empty? (store/graph-events id))] id))]
     (-> (server-graphs)
-        (p/then #(do (reset! listed (vec %)) (prune! % idle)))
-        (p/catch (fn [_] (reset! listed :error))))))
+        (p/then #(do (reset! listed (vec %)) (prune! % idle) (online!)))
+        ;; no connection: the list as last loaded stays, marked stale (2026-12-05:
+        ;; it shrank to the graphs opened here, as if the others were gone)
+        (p/catch (fn [_]
+                   (swap! listed #(if (sequential? %) (vary-meta % assoc :stale true) :error))
+                   (reset! store/last-error {:error :server-unreachable}))))))
 
 (defn- gone!
   "Graph `gid` cannot be written: deleted on the server (`kind`
@@ -507,6 +517,7 @@
                              (lay-in! gid answer)))
                   pushed (push! gid)]
             (swap! status assoc gid :ok)
+            (online!)
             {:pulled pulled :pushed pushed})
           (p/catch (fn [e]
                      (let [{code :status body :body} (ex-data e)]
@@ -524,17 +535,17 @@
                              (swap! again conj gid)
                              (swap! status assoc gid :ok))
                          ;; out of reach, or no answer in time (`answer-ms`: a frozen server):
-                         ;; nothing provisional may stay (no offline), the graph stays the
-                         ;; server's rows and the popup shows them (store/taken-back) —
-                         ;; but a graph never synced keeps its log for the next cycle;
-                         ;; either way the author is told
+                         ;; nothing provisional may stay in the queue (no offline), the graph
+                         ;; stays the server's rows; an edit of a field is HELD, its value kept
+                         ;; marked «not saved» until Retry (store/dropped!), anything else taken
+                         ;; back (store/taken-back) — but a graph never synced keeps its log for
+                         ;; the next cycle; either way ONE banner says there is no connection
                          :else
-                         (let [q (store/graph-events gid)
-                               n (count q)]
+                         (let [q (store/graph-events gid)]
                            (js/console.warn "loretile sync" gid (ex-message e))
                            (when (contains? @sync-state gid)
-                             (store/dropped! gid (map :ev/id q) {:error :server-unreachable :detail n}))
-                           (when (pos? n) (reset! store/last-error {:error :server-unreachable :detail n}))
+                             (store/dropped! gid (map :ev/id q) {:error :server-unreachable :detail (count q)}))
+                           (reset! store/last-error {:error :server-unreachable})
                            (swap! status assoc gid :offline)))
                        nil)))
           (p/finally (fn []

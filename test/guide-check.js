@@ -49,10 +49,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   // two graphs: vineyard, then SQL (left open) — the catalog must span both
   await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
   await app.loaded(page); await sleep(300);
-  await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
-  await page.click('.graphs-page .add-demo');
-  await sleep(300);
-  await page.evaluate(() => [...document.querySelectorAll('.modal .demo-row')].find((b) => b.textContent.includes('SQL')).click());
+  await require('./lib/graphs').openDemo(page, BASE, /SQL/);
   await app.loaded(page); await sleep(300);
 
   // --- learner mode on the catalog -------------------------------------------
