@@ -3893,7 +3893,7 @@
        (if (typing/checked? p (:kind c))
          (let [fs (:fields (typing/describe p (:kind c))) put-prop! (fn [n v] (put! {:properties {n v}}))]
            [:<>
-            [fields/form fs (:properties c) put-prop! (typing/node-problem p c false)
+            [fields/form fs (:properties c) put-prop! (typing/node-problems p c false)
              {:scope id
               ;; a map or list field's key or item: guarded, built from the value as it stands
               :x (fn [n path rm] [guarded-x [:json-field id n path]
@@ -3987,7 +3987,7 @@
                                            :ops [[:edge-set from type to {:properties {"fields" (rm (get-in e [:properties "fields"]))}}]]})])}]])])]
        ;; a relation that declares fields (typed ontologies): its form
        (typing/relation-checked? p type)
-       [fields/form (:fields (typing/describe-relation p type)) props (fn [n v] (put! {n v})) (typing/edge-problem p e)
+       [fields/form (:fields (typing/describe-relation p type)) props (fn [n v] (put! {n v})) (typing/edge-problems p e)
         {:scope from :x (fn [n path rm] [guarded-x [:json-edge-field from type to n path] #(ev-of {n (rm (get ((:now kv)) n))})])}]
        :else [kv-editor (str from type to) (sort-by key props) kv]))])
 
@@ -4833,16 +4833,15 @@
        :not-loaded (t :ui/error-not-loaded)
        :view-not-found (t :ui/error-view-not-found {"{id}" detail})
        ;; typed ontologies (loretile.typing): the first misfit or model problem, and how many
-       :property-misfit (let [[id kind why] (first detail)]
+       ;; the reasons in the app's words (their rule codes), never malli's English
+       :property-misfit (let [[id kind why coded] (first detail)]
                           (t :ui/error-property-misfit
                              {"{n}" (count detail)
-                              "{detail}" (str id (when kind (str " (" kind ")")) ": "
-                                              (str/join "; " (for [[f ms] why] (str f " — " (str/join ", " (if (sequential? ms) ms [ms]))))))}))
-       :edge-misfit (let [[from rel to why] (first detail)]
+                              "{detail}" (str id (when kind (str " (" kind ")")) ": " (fields/misfit-words coded why))}))
+       :edge-misfit (let [[from rel to why coded] (first detail)]
                       (t :ui/error-edge-misfit
                          {"{n}" (count detail)
-                          "{detail}" (str from " —" rel "→ " to ": "
-                                          (str/join "; " (for [[f ms] why] (str f " — " (str/join ", " (if (sequential? ms) ms [ms]))))))}))
+                          "{detail}" (str from " —" rel "→ " to ": " (fields/misfit-words coded why))}))
        :identity-taken (let [[kind field v [holder]] (first detail)]
                          (t :ui/error-identity-taken {"{type}" kind "{field}" field "{value}" (str v) "{node}" holder}))
        :too-many-links (let [[from rel to mx] detail]

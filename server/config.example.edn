@@ -38,8 +38,9 @@
  :embed {:local-model "Xenova/paraphrase-multilingual-MiniLM-L12-v2"}
 
  ;; changesets (wiki/Changesets.md): text that changes a graph, POSTed to
- ;; /api/changesets with this token as a Bearer; absent → posting is off
+ ;; /api/changesets with this token as a Bearer; none → open to anyone
  ;; :changesets {:token "…"}                     ; env: CHANGESETS_TOKEN
+ ;; :changesets {:open false}                    ; env: CHANGESETS_OPEN — unset: open while no token; true: open always; false: a token always
 
  ;; MCP for agents (POST /api/mcp, loretile.server.mcp): this token as a Bearer;
  ;; none → open to anyone (MCP_OPEN=false: absent). :writes true offers change / create-graph

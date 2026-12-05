@@ -37,7 +37,7 @@
                                 {:graph :name :args} → one read tool's text, run as /api/mcp runs it (the in-app
                                 assistant's reads; never a write tool, whatever [:mcp :writes] says)
      POST /api/saved-view       {:id} → one saved view (a shared link names only the view)
-     POST /api/changesets       (markdown, front matter `graph:`; Bearer [:changesets :token]) → 201
+     POST /api/changesets       (markdown, front matter `graph:`) → 201; Bearer [:changesets :token] once set; open before
      POST /api/changeset        {:id} → {:id :graph :title :source :text}
      POST /api/mcp              → MCP for agents (loretile.server.mcp), Bearer [:mcp :token] once set; open before
      POST /api/patch            → {graph, id, nodes, edges, remove, …} in JSON → one change event
@@ -400,14 +400,14 @@
                                                              (.getBytes ^String given StandardCharsets/UTF_8))))))
 
 (defn- open-to-all?
-  "Is `section` (:api, :mcp) open without a token: [section :open] true, or
+  "Is `section` (:api, :mcp, :changesets) open without a token: [section :open] true, or
    unset with no token configured (the default)?"
   [section]
   (let [{:keys [token clients open]} (config/get-in-config [section])]
     (if (some? open) (true? open) (not (or (seq token) (seq clients))))))
 
 (defn- client
-  "Who the request's Bearer token names in config `section` (:api, :mcp): a
+  "Who the request's Bearer token names in config `section` (:api, :mcp, :changesets): a
    name of its [section :clients] map (one token per system or agent — its
    writes are recorded under that name; removing the entry revokes it, the
    config is re-read every few seconds), or `fallback` for the section's
@@ -525,21 +525,30 @@
           (let [[status body] (binding [mcp/*actor* actor] (mcp/respond msg))]
             (if body (send-json! ex status body) (send! ex status nil (byte-array 0)))))))))
 
+(defn- changeset-refusal
+  "Why POST /api/changesets may not go on — [status text] — or nil. The
+   same rule as the patch API and MCP (`open?`, `client`): open while no
+   [:changesets :token] is set; a set token is then required;
+   [:changesets :open] false asks for it always (off without one), true
+   opens even with one."
+  [^HttpExchange ex]
+  (cond
+    (not (open? :changesets)) [404 "changesets are off: [:changesets :open] is false and no [:changesets :token] is set"]
+    (nil? (client ex :changesets "changesets")) [401 "a changeset needs the server's token: Authorization: Bearer …"]))
+
 (defn- changesets-api!
   "wiki/Changesets.md: POST /api/changesets (markdown, the graph's id in its
-   front matter; the server's [:changesets :token] as a Bearer) → 201 {:id
-   :graph :title}. One changeset is read with POST /api/changeset."
+   front matter; the server's [:changesets :token] as a Bearer once one is
+   set — open before, `changeset-refusal`) → 201 {:id :graph :title}. One
+   changeset is read with POST /api/changeset."
   [^HttpExchange ex]
-  (let [method (.getRequestMethod ex)
-        token (config/get-in-config [:changesets :token])]
+  (let [method (.getRequestMethod ex)]
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (= "POST" method)
-      (cond
-        (str/blank? token) (send-text! ex 404 "changesets are off: no [:changesets :token] configured")
-        (not (bearer? ex token))
-        (send-text! ex 401 "a changeset needs the server's token: Authorization: Bearer …")
-        :else
+      (if-let [[status why] (changeset-refusal ex)]
+        (do (when (= 401 status) (.set (.getResponseHeaders ex) "WWW-Authenticate" "Bearer"))
+            (send-text! ex status why))
         (let [bytes (.readNBytes (.getRequestBody ex) (inc graphs/changeset-max))
               r (graphs/post-changeset! (String. bytes StandardCharsets/UTF_8))]
           (if (:error r)

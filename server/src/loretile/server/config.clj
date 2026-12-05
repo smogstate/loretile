@@ -35,7 +35,8 @@
    [[:llm :token-ttl-ms] :int 3600000]
    [[:llm :auth-header] :string "Authorization"]
    [[:llm :auth-prefix] :string "Bearer "]
-   [[:changesets :token] :string nil]            ; Bearer token to POST /api/changesets; none: posting is off (wiki/Changesets.md)
+   [[:changesets :token] :string nil]            ; Bearer token to POST /api/changesets (wiki/Changesets.md); none: open (see :open)
+   [[:changesets :open] :boolean nil]           ; unset: open while no token is configured; false: a token always (off without one); true: open even with a token
    [[:mcp :token] :string nil]                  ; Bearer token for POST /api/mcp (agents); none: the endpoint is absent
    [[:mcp :clients] :clients nil]               ; one token per agent: {name token} — its writes are recorded under its name
    [[:mcp :writes] :boolean false]              ; offer the write tools (change, create-graph)

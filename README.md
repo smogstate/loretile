@@ -9,8 +9,8 @@ an AI assistant feed it, and nothing is stored that the model does not allow.
 It is built for big graphs too, and measured with up to a million topics.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/hero-map-dark.png">
-  <img src="docs/img/hero-map.png" alt="A platform's services, data stores, queues, teams and releases on the map, linked by calls, reads, writes, ownership and releases">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/smogstate/loretile/master/docs/img/hero-map-dark.png">
+  <img src="https://raw.githubusercontent.com/smogstate/loretile/master/docs/img/hero-map.png" alt="A platform's services, data stores, queues, teams and releases on the map, linked by calls, reads, writes, ownership and releases">
 </picture>
 
 Website: [loretile.com](https://loretile.com) · run it yourself: [Quick start](#quick-start)

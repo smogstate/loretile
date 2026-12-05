@@ -5,19 +5,34 @@ from build_courses import sc
 
 # --- copy-paste snippets: code is the same in every language ---------------
 
-CS_FILE = """  ---
+# the changeset a team's CI posts — written in the graph's language, as its team would
+CS_TITLE = {"ru": "Оформление заказа проверяет мошенничество до списания",
+            "de": "Der Checkout prüft auf Betrug, bevor er abbucht",
+            "en": "Checkout asks fraud scoring before it charges"}
+CS_BODY = {"ru": """  API оформления заказа теперь само вызывает Скоринг мошенничества, прежде чем принять оплату.
+  Скоринг мошенничества теперь оценивает каждое оформление до списания, а не каждый платёж.""",
+           "de": """  Die Checkout-API ruft die Betrugsbewertung jetzt selbst auf, bevor sie die Zahlung annimmt.
+  Die Betrugsbewertung bewertet jetzt jeden Checkout vor der Abbuchung, nicht jede Zahlung.""",
+           "en": """  Checkout API now calls Fraud scoring itself before it takes the payment.
+  Fraud scoring now scores each checkout before the charge, not each payment."""}
+
+
+def CS_FILE(loc):
+    return f"""  ---
   graph: urn:acme:platform:prod
   id: PLAT-311
-  title: Checkout asks fraud scoring before it charges
+  title: {CS_TITLE[loc]}
   source: https://git.example.com/acme/checkout/pull/311
   ---
-  Checkout API now calls Fraud scoring itself before it takes the payment.
-  Fraud scoring now scores each checkout before the charge, not each payment."""
+{CS_BODY[loc]}"""
 
-CS_CURL = """  curl -X POST https://your-host/api/changesets \\
+
+def CS_CURL(loc):
+    return f"""  curl -X POST https://your-host/api/changesets \\
     -H 'Authorization: Bearer <changesets-token>' \\
     --data-binary @PLAT-311.md
-  → 201 {:id "PLAT-311", :graph "urn:acme:platform:prod", :title "Checkout asks fraud scoring before it charges"}"""
+  → 201 {{:id "PLAT-311", :graph "urn:acme:platform:prod", :title "{CS_TITLE[loc]}"}}"""
+
 
 DOCKER = """  docker run -d --name loretile -p 8080:8080 \\
     -v loretile:/var/lib/loretile \\
@@ -193,26 +208,27 @@ TOPICS = [
                   "“Graphs”, topic “Documents into cards”.",
         },
         example={
-            "ru": "«Platform — production» открыт. У вас заметка о новом сервисе: «Search indexer читает catalog-db и "
-                  "получает события из catalog-changes».\n"
-                  "1. Скрепка → заметка.md → отправить. Приходят три карточки, на карте пунктиром — Search indexer и две связи.\n"
-                  "2. Карточка Service «Search indexer»: форма полей, внизу «Не хватает обязательных полей: slug, tier — "
-                  "заполните, чтобы принять.» Вписываете slug search-indexer, выбираете tier «Обычный» — появилась "
-                  "«Принять». Нажимаете: в графе новый узел.\n"
-                  "3. «Search indexer —reads from→ Catalog database», под ней «движок: оба названы в одном предложении». "
+            "ru": "«Платформа — продакшен» открыта. У вас заметка о новом сервисе: «Индексатор поиска читает catalog-db "
+                  "и получает события из catalog-changes».\n"
+                  "1. Скрепка → заметка.md → отправить. Приходят три карточки, на карте пунктиром — Индексатор поиска и "
+                  "две связи.\n"
+                  "2. Карточка «Сервис» «Индексатор поиска»: форма полей, внизу «Не хватает обязательных полей: slug, tier — "
+                  "заполните, чтобы принять.» Вписываете в «Слаг» search-indexer, в поле «Насколько плох простой» "
+                  "выбираете «Обычный» — появилась «Принять». Нажимаете: в графе новый узел.\n"
+                  "3. «Индексатор поиска —читает из→ База каталога», под ней «движок: оба названы в одном предложении». "
                   "«Принять».\n"
-                  "4. «Search indexer —consumes→ Catalog changes» — «Принять».\n"
+                  "4. «Индексатор поиска —читает очередь→ Изменения каталога» — «Принять».\n"
                   "5. Ничего лишнего: отклонённая карточка уносит свой призрак, и узлом он так и не становится.",
-            "de": "«Platform — production» ist offen. Sie haben eine Notiz zu einem neuen Dienst: „Search indexer liest "
+            "de": "«Plattform — Produktion» ist offen. Sie haben eine Notiz zu einem neuen Dienst: „Der Suchindexer liest "
                   "catalog-db und bekommt Ereignisse aus catalog-changes.“\n"
-                  "1. Büroklammer → notiz.md → senden. Drei Karten kommen, gestrichelt auf der Karte: Search indexer und zwei "
+                  "1. Büroklammer → notiz.md → senden. Drei Karten kommen, gestrichelt auf der Karte: Suchindexer und zwei "
                   "Verknüpfungen.\n"
-                  "2. Karte Service «Search indexer»: das Formular, darunter «Es fehlen Pflichtfelder: slug, tier — "
-                  "ausfüllen, um anzunehmen.» Sie tragen slug search-indexer ein und wählen tier «Standard» — «Annehmen» "
-                  "erscheint. Ein Klick: der Knoten steht im Graphen.\n"
-                  "3. «Search indexer —reads from→ Catalog database», darunter «Engine: beide im selben Satz genannt». "
+                  "2. Karte «Dienst» «Suchindexer»: das Formular, darunter «Es fehlen Pflichtfelder: slug, tier — "
+                  "ausfüllen, um anzunehmen.» Sie tragen unter «Slug» search-indexer ein und wählen bei «Wie schlimm ein "
+                  "Ausfall ist» «Standard» — «Annehmen» erscheint. Ein Klick: der Knoten steht im Graphen.\n"
+                  "3. «Suchindexer —liest aus→ Katalogdatenbank», darunter «Engine: beide im selben Satz genannt». "
                   "«Annehmen».\n"
-                  "4. «Search indexer —consumes→ Catalog changes» — «Annehmen».\n"
+                  "4. «Suchindexer —konsumiert→ Katalogänderungen» — «Annehmen».\n"
                   "5. Nichts Überflüssiges: eine verworfene Karte nimmt ihren Geist mit, ein Knoten wird daraus nie.",
             "en": "“Platform — production” is open. You have a note about a new service: “Search indexer reads "
                   "catalog-db and gets events from catalog-changes.”\n"
@@ -243,13 +259,13 @@ TOPICS = [
                     "All 12 nodes: closing the tab accepts the cards",
                     "Nothing: proposals live only in the browser",
                     "Only the nodes the model was sure about, already accepted"], 0)),
-            sc(ru=("На карточке Service написано «Не хватает обязательных полей: slug, tier — заполните, чтобы принять.», "
+            sc(ru=("На карточке «Сервис» написано «Не хватает обязательных полей: slug, tier — заполните, чтобы принять.», "
                    "кнопки «Принять» нет. Что делать?",
                    ["Нажать «Принять все темы» — пачка обходит проверку полей",
                     "Отклонить и завести сервис вручную — иначе никак",
                     "Заполнить slug и tier в карточке",
                     "Принять, а поля дописать потом на карте"], 2),
-               de=("Auf einer Service-Karte steht «Es fehlen Pflichtfelder: slug, tier — ausfüllen, um anzunehmen.», "
+               de=("Auf einer Dienst-Karte steht «Es fehlen Pflichtfelder: slug, tier — ausfüllen, um anzunehmen.», "
                    "«Annehmen» fehlt. Was tun Sie?",
                    ["«Alle Themen annehmen» drücken — der Stapel umgeht die Feldprüfung",
                     "Verwerfen und den Dienst von Hand anlegen — anders geht es nicht",
@@ -316,8 +332,8 @@ TOPICS = [
                   "5. Наберите «@» и начало названия — сервер найдёт узлы. Выберите стрелками и Tab. В чате текст "
                   "останется как набран, а модель получит точный id узла."
                   "\n\n"
-                  "Совет: ==спрашивайте с «@», когда названия похожи== — «@Payment service» не перепутается с «Payment "
-                  "events». Подробнее — в части «Графы», темы «Команды и @-упоминания» и «Виды в разговоре».",
+                  "Совет: ==спрашивайте с «@», когда названия похожи== — «@Платёжный сервис» не перепутается с «События "
+                  "платежей». Подробнее — в части «Графы», темы «Команды и @-упоминания» и «Виды в разговоре».",
             "de": "Der Assistent antwortet über den ganzen Graphen: Er sieht mit denselben Lesewerkzeugen hinein wie MCP, "
                   "auf dem Server. Jeder solche Blick steht im Chat als Zeile «Abfrage: …». Pro Antwort höchstens 30 "
                   "Suchrunden; danach antwortet er mit dem Gefundenen."
@@ -335,8 +351,8 @@ TOPICS = [
                   "5. Tippen Sie «@» und den Anfang eines Titels — der Server findet Knoten. Wählen Sie mit den Pfeilen "
                   "und Tab. Im Chat bleibt der Text wie getippt, das Modell bekommt die genaue id des Knotens."
                   "\n\n"
-                  "Tipp: ==Fragen Sie mit «@», wenn Titel einander ähneln== — «@Payment service» wird nicht mit "
-                  "«Payment events» verwechselt. Mehr im Teil «Graphen», Themen «Befehle und @-Erwähnungen» und "
+                  "Tipp: ==Fragen Sie mit «@», wenn Titel einander ähneln== — «@Zahlungsdienst» wird nicht mit "
+                  "«Zahlungsereignisse» verwechselt. Mehr im Teil «Graphen», Themen «Befehle und @-Erwähnungen» und "
                   "«Ansichten im Gespräch».",
             "en": "The assistant answers over the whole graph: it looks things up with the same read tools as MCP, on "
                   "the server. Each lookup shows in the chat as a “looked up: …” line. At most 30 rounds of lookups per "
@@ -359,15 +375,15 @@ TOPICS = [
                   "events”. More in the part “Graphs”, topics “Commands and @mentions” and “Views by talking”.",
         },
         example={
-            "ru": "В «Platform — production»:\n"
-                  "1. «Кто владеет @Fraud scoring и что он вызывает?» — две строки «запрос: …», ответ: Payments team, "
-                  "вызывает identity-service.\n"
+            "ru": "В «Платформе — продакшен»:\n"
+                  "1. «Кто владеет @Скоринг мошенничества и что он вызывает?» — две строки «запрос: …», ответ: "
+                  "Команда платежей, вызывает identity-service.\n"
                   "2. «Покажи payment-service и его соседей» — на карте черновик вида.\n"
                   "3. /save Платежи — «Вид «Платежи» сохранён». Модель не вызывалась, токены не потрачены.\n"
                   "4. /home — снова вся карта. /view Платежи — вид вернулся.",
-            "de": "In «Platform — production»:\n"
-                  "1. „Wem gehört @Fraud scoring und was ruft er auf?“ — zwei Zeilen «Abfrage: …», die Antwort: "
-                  "Payments team, ruft identity-service auf.\n"
+            "de": "In «Plattform — Produktion»:\n"
+                  "1. „Wem gehört @Betrugsbewertung und was ruft sie auf?“ — zwei Zeilen «Abfrage: …», die Antwort: "
+                  "dem Payments-Team, sie ruft identity-service auf.\n"
                   "2. „Zeig payment-service und seine Nachbarn“ — ein Entwurf einer Ansicht auf der Karte.\n"
                   "3. /save Zahlungen — «Ansicht „Zahlungen“ gespeichert». Kein Modellaufruf, keine Tokens.\n"
                   "4. /home — wieder die ganze Karte. /view Zahlungen — die Ansicht ist zurück.",
@@ -615,7 +631,7 @@ TOPICS = [
                   "человек."
                   "\n\n"
                   "1. Система публикует текст. Нужен токен [:changesets :token] (CHANGESETS_TOKEN); без него приём "
-                  "выключен. В начале — шапка, обязателен только graph:\n\n" + CS_FILE + "\n\n" + CS_CURL + "\n\n"
+                  "выключен. В начале — шапка, обязателен только graph:\n\n" + CS_FILE("ru") + "\n\n" + CS_CURL("ru") + "\n\n"
                   "2. Откройте этот граф. На карте появится кнопка «Изменений: 1»; она открывает меню, где в разделе "
                   "«Изменения» стоят ожидающие.\n"
                   "3. Нажмите на changeset. Начнётся новый разговор, а в граф запишется источник changeset:PLAT-311 — с "
@@ -636,7 +652,7 @@ TOPICS = [
                   "entscheidet ein Mensch."
                   "\n\n"
                   "1. Das System veröffentlicht den Text. Es braucht das Token [:changesets :token] (CHANGESETS_TOKEN); "
-                  "ohne ist die Annahme aus. Vorn steht ein Kopf, Pflicht ist nur graph:\n\n" + CS_FILE + "\n\n" + CS_CURL +
+                  "ohne ist die Annahme aus. Vorn steht ein Kopf, Pflicht ist nur graph:\n\n" + CS_FILE("de") + "\n\n" + CS_CURL("de") +
                   "\n\n"
                   "2. Öffnen Sie diesen Graphen. Auf der Karte erscheint die Schaltfläche «Änderungen: 1»; sie öffnet das "
                   "Menü, wo im Abschnitt «Änderungen» die wartenden stehen.\n"
@@ -658,8 +674,8 @@ TOPICS = [
                   "change."
                   "\n\n"
                   "1. The system posts the text. It needs the token [:changesets :token] (CHANGESETS_TOKEN); without "
-                  "one, posting is off. A front matter opens it; only graph: is required:\n\n" + CS_FILE + "\n\n" +
-                  CS_CURL + "\n\n"
+                  "one, posting is off. A front matter opens it; only graph: is required:\n\n" + CS_FILE("en") + "\n\n" +
+                  CS_CURL("en") + "\n\n"
                   "2. Open that graph. The map shows a “Changesets: 1” button; it opens the menu, where the "
                   "“Changesets” section lists the pending ones.\n"
                   "3. Press the changeset. A new conversation starts, and the source changeset:PLAT-311 is written "
@@ -679,19 +695,19 @@ TOPICS = [
         },
         example={
             "ru": "CI после слияния PR 311 отправляет PLAT-311 (выше). Сервер отвечает 201.\n"
-                  "1. Вы открываете «Platform — production»: на карте «Изменений: 1».\n"
-                  "2. Меню → «Изменения» → «Checkout asks fraud scoring before it charges». Новый разговор, источник "
+                  "1. Вы открываете «Платформу — продакшен»: на карте «Изменений: 1».\n"
+                  "2. Меню → «Изменения» → «Оформление заказа проверяет мошенничество до списания». Новый разговор, источник "
                   "changeset:PLAT-311 записан.\n"
-                  "3. Карточки: связь «Checkout API —calls→ Fraud scoring» — «Принять». Карточка «изменение» у Fraud "
-                  "scoring: старое определение зачёркнуто, новое — про оценку каждого оформления заказа, с цитатой из "
+                  "3. Карточки: связь «API оформления заказа —вызывает→ Скоринг мошенничества» — «Принять». Карточка "
+                  "«изменение» у «Скоринга мошенничества»: старое определение зачёркнуто, новое — про оценку каждого оформления заказа, с цитатой из "
                   "текста — «Применить».\n"
                   "4. Кнопка «Изменений» исчезла: ждущих нет. В источниках графа видно, откуда пришла правка.",
             "de": "Nach dem Merge von PR 311 schickt die CI PLAT-311 (oben). Der Server antwortet 201.\n"
-                  "1. Sie öffnen «Platform — production»: auf der Karte «Änderungen: 1».\n"
-                  "2. Menü → «Änderungen» → «Checkout asks fraud scoring before it charges». Ein neues Gespräch, die "
+                  "1. Sie öffnen «Plattform — Produktion»: auf der Karte «Änderungen: 1».\n"
+                  "2. Menü → «Änderungen» → «Der Checkout prüft auf Betrug, bevor er abbucht». Ein neues Gespräch, die "
                   "Quelle changeset:PLAT-311 ist geschrieben.\n"
-                  "3. Die Karten: Verknüpfung «Checkout API —calls→ Fraud scoring» — «Annehmen». Eine Karte «Änderung» an "
-                  "Fraud scoring: die alte Definition durchgestrichen, die neue — jeder Checkout wird bewertet —, mit "
+                  "3. Die Karten: Verknüpfung «Checkout-API —ruft auf→ Betrugsbewertung» — «Annehmen». Eine Karte "
+                  "«Änderung» an der Betrugsbewertung: die alte Definition durchgestrichen, die neue — jeder Checkout wird bewertet —, mit "
                   "dem Zitat aus dem Text — «Anwenden».\n"
                   "4. Die Schaltfläche «Änderungen» ist weg: nichts wartet. Unter den Quellen des Graphen steht, woher "
                   "die Korrektur kam.",
@@ -739,12 +755,12 @@ TOPICS = [
                    ["Стереть узел и все его связи",
                     "Карточку «удаление» для этого узла",
                     "Ничего: удалять может только API",
-                    "Новую версию онтологии без типа Service"], 1),
+                    "Новую версию онтологии без типа «Сервис»"], 1),
                de=("Im Changeset steht, dass der Dienst invoice-renderer außer Betrieb ist. Was schlägt der Assistent vor?",
                    ["Den Knoten mit allen Verknüpfungen löschen",
                     "Eine Karte «Entfernung» für den Knoten",
                     "Nichts: entfernen kann nur die API",
-                    "Eine neue Ontologie-Version ohne den Typ Service"], 1),
+                    "Eine neue Ontologie-Version ohne den Typ «Dienst»"], 1),
                en=("A changeset says the invoice-renderer service has been retired. What does the assistant propose?",
                    ["Erasing the node and all its links",
                     "A “removal” card: the node will be deprecated",
@@ -837,12 +853,12 @@ TOPICS = [
         },
         example=None,
         items=[
-            sc(ru=("Вы открыли граф «Platform — production» (своя онтология) и ищете переключатель «Обучение». Его нет. Почему?",
+            sc(ru=("Вы открыли граф «Платформа — продакшен» (своя онтология) и ищете переключатель «Обучение». Его нет. Почему?",
                    ["Курсы выключены в Настройках этого браузера",
                     "Курсы есть только в учебных графах",
                     "Сначала нужно опубликовать курс",
                     "У вас нет прав ученика"], 1),
-               de=("Sie öffnen den Graphen «Platform — production» (eigene Ontologie) und suchen den Umschalter «Lernen». "
+               de=("Sie öffnen den Graphen «Plattform — Produktion» (eigene Ontologie) und suchen den Umschalter «Lernen». "
                    "Er fehlt. Warum?",
                    ["Kurse sind in den Einstellungen ausgeschaltet",
                     "Kurse gibt es nur in Lerngraphen",
@@ -961,16 +977,16 @@ TOPICS = [
         },
         example={
             "ru": "Новая коллега из платёжной команды открывает Loretile впервые.\n"
-                  "1. Меню → «Настройки». «Язык»: DE — интерфейс на немецком. Граф «Platform — production» остаётся "
-                  "английским: её новые узлы получат его язык.\n"
+                  "1. Меню → «Настройки». «Язык»: DE — интерфейс на немецком. Граф «Платформа — продакшен» остаётся "
+                  "русским: её новые узлы получат его язык.\n"
                   "2. «Тема» — «Тёмная».\n"
                   "3. «Ассистент»: «модель: your-model» — менять тут нечего.\n"
                   "4. «Лимит токенов в день»: 400000 → 200000.\n"
                   "5. «Автор»: «Lena (payments)» → «Записать». Её первая правка replicas у payment-service в истории "
                   "узла подписана этим именем.",
             "de": "Eine neue Kollegin aus dem Payments-Team öffnet Loretile zum ersten Mal.\n"
-                  "1. Menü → «Einstellungen». «Sprache»: DE — die Oberfläche ist deutsch. Der Graph «Platform — "
-                  "production» bleibt englisch: ihre neuen Knoten tragen seine Sprache.\n"
+                  "1. Menü → «Einstellungen». «Sprache»: EN — die Oberfläche ist englisch. Der Graph «Plattform — "
+                  "Produktion» bleibt deutsch: ihre neuen Knoten tragen seine Sprache.\n"
                   "2. «Design» — «Dunkel».\n"
                   "3. «Assistent»: «Modell: your-model» — hier ist nichts zu ändern.\n"
                   "4. «Token-Limit pro Tag»: 400000 → 200000.\n"
@@ -1001,16 +1017,16 @@ TOPICS = [
                     "In Settings, by pasting your own key",
                     "In the server's configuration",
                     "With the /model command in the chat"], 2)),
-            sc(ru=("Интерфейс у вас на русском, граф «Platform — production» — на английском. Вы добавили узел. Каким "
+            sc(ru=("Интерфейс у вас на немецком, граф «Платформа — продакшен» — на русском. Вы добавили узел. Каким "
                    "языком он помечен?",
-                   ["На русском — языке интерфейса",
-                    "На английском — языке графа",
+                   ["На немецком — языке интерфейса",
+                    "На русском — языке графа",
                     "На обоих сразу",
                     "Без языка, пока не выберете"], 1),
-               de=("Ihre Oberfläche ist russisch, der Graph «Platform — production» englisch. Sie fügen einen Knoten "
+               de=("Ihre Oberfläche ist englisch, der Graph «Plattform — Produktion» deutsch. Sie fügen einen Knoten "
                    "hinzu. Welche Sprache trägt er?",
-                   ["Russisch — die Sprache der Oberfläche",
-                    "Englisch — die Sprache des Graphen",
+                   ["Englisch — die Sprache der Oberfläche",
+                    "Deutsch — die Sprache des Graphen",
                     "In beiden zugleich",
                     "Ohne Sprache, bis Sie eine wählen"], 1),
                en=("Your interface is in Russian, the graph “Platform — production” in English. You add a node. Which "
@@ -1109,7 +1125,7 @@ TOPICS = [
                   "1. docker run как выше, с APP_DEMOS_LOCALE=en. В журнале — строки о заведённых демо-графах.\n"
                   "2. curl http://localhost:8080/api/health → ok.\n"
                   "3. Открывают приложение — первым открывается страница «Графы»: демо-графы на английском, рядом "
-                  "заводят «Platform model» и «Platform — production».\n"
+                  "заводят «Модель платформы» и «Платформу — продакшен».\n"
                   "4. Через неделю решают, что демо нужны на немецком, и перезапускают с APP_DEMOS_LOCALE=de. Ничего не "
                   "меняется: база уже не пуста, демо заводятся только один раз.\n"
                   "5. Снаружи сервер закрыт прокси с входом через корпоративный каталог.",
@@ -1117,7 +1133,7 @@ TOPICS = [
                   "1. docker run wie oben, mit APP_DEMOS_LOCALE=en. Im Log stehen Zeilen zu den angelegten Demo-Graphen.\n"
                   "2. curl http://localhost:8080/api/health → ok.\n"
                   "3. Die App öffnet sich mit der Seite «Graphen»: die Demo-Graphen auf Englisch; daneben legt das Team "
-                  "«Platform model» und «Platform — production» an.\n"
+                  "«Plattformmodell» und «Plattform — Produktion» an.\n"
                   "4. Eine Woche später sollen die Demos deutsch sein: Neustart mit APP_DEMOS_LOCALE=de. Nichts ändert "
                   "sich: die Datenbank ist nicht mehr leer, Demos werden nur einmal angelegt.\n"
                   "5. Von außen steht der Server hinter einem Proxy mit Anmeldung über das Firmenverzeichnis.",
@@ -1562,13 +1578,13 @@ TOPICS = [
                   "— your proxy guards those.",
         },
         example={
-            "ru": "Две системы и один агент пишут в «Platform — production».\n"
+            "ru": "Две системы и один агент пишут в «Платформу — продакшен».\n"
                   "1. В config.edn :api {:token \"tok-shared\" :clients {\"catalog-sync\" \"tok-catalog\"}} — каталог сервисов шлёт патчи с "
                   "Bearer tok-catalog; в истории узлов автор — catalog-sync.\n"
                   "2. Скрипт без заголовка теперь получает 401: токен настроен, дверь закрыта.\n"
                   "3. :mcp {:token \"tok-agents\" :writes true} — агент видит change. Его запись подписана «mcp».\n"
                   "4. Каталог списали: строку catalog-sync удалили. Через 10 секунд его запросы получают 401.",
-            "de": "Zwei Systeme und ein Agent schreiben in «Platform — production».\n"
+            "de": "Zwei Systeme und ein Agent schreiben in «Plattform — Produktion».\n"
                   "1. In config.edn :api {:token \"tok-shared\" :clients {\"catalog-sync\" \"tok-catalog\"}} — der Dienstkatalog schickt "
                   "Patches mit Bearer tok-catalog; in der Historie der Knoten steht catalog-sync als Autor.\n"
                   "2. Ein Skript ohne Kopf bekommt jetzt 401: ein Token ist konfiguriert, die Tür ist zu.\n"
@@ -1654,7 +1670,7 @@ TOPICS = [
             "ru": "Готовые к копированию шаги: новый граф по онтологии, повтор, чтение ленты."
                   "\n\n"
                   "1. Создайте граф по онтологии и сразу положите узлы и рёбра — одним патчем:\n\n" + PATCH + "\n\n"
-                  "create.ontology — URN графа-онтологии: новый граф берёт копию её типов. У Service identity — slug, "
+                  "create.ontology — URN графа-онтологии: новый граф берёт копию её типов. У «Сервиса» (Service) identity — slug, "
                   "поэтому узел без id получает id Service:edge-gateway, а конец ребра можно назвать "
                   "{\"type\", \"key\"}. id патча обязателен — это id вашего запроса. Патч к графу, которого нет, без "
                   "create — 404 «send \"create\" to start it».\n"
@@ -1675,7 +1691,7 @@ TOPICS = [
                   "1. Legen Sie den Graphen nach der Ontologie an und schreiben Sie gleich Knoten und Kanten — in einem "
                   "Patch:\n\n" + PATCH + "\n\n"
                   "create.ontology ist die URN eines Ontologie-Graphen: der neue Graph nimmt eine Kopie seiner Typen. "
-                  "Service hat identity slug, deshalb bekommt ein Knoten ohne id die id Service:edge-gateway, und ein "
+                  "«Dienst» (Service) hat identity slug, deshalb bekommt ein Knoten ohne id die id Service:edge-gateway, und ein "
                   "Kantenende lässt sich als {\"type\", \"key\"} nennen. Die id des Patches ist Pflicht — die id Ihrer "
                   "Anfrage. Ein Patch an einen Graphen, den es nicht gibt, ohne create — 404 „send \"create\" to start "
                   "it“.\n"
@@ -1870,7 +1886,7 @@ TOPICS = [
                   "1. Утром один раз: /api/schema для urn:acme:platform:prod, x-version сохранён.\n"
                   "2. Каждую ночь: {\"graph\": …, \"version\": …} → {\"unchanged\": true}, схема та же.\n"
                   "3. Локальная проверка ловит \"tier\": \"gold\" и ребро owned-by, конец to которого назван "
-                  "{\"type\": \"Service\", \"key\": \"edge-gateway\"} — owned-by ведёт к Team. Исправили, не тратя ни одного "
+                  "{\"type\": \"Service\", \"key\": \"edge-gateway\"} — а «принадлежит» (owned-by) ведёт к «Команде». Исправили, не тратя ни одного "
                   "запроса на запись.\n"
                   "4. /api/validate на остатке: узел со своим id и slug search-indexer, а этот slug уже у другого узла — identity-taken. Схема "
                   "этого видеть не могла.\n"
@@ -1879,7 +1895,7 @@ TOPICS = [
                   "1. Einmal am Morgen: /api/schema für urn:acme:platform:prod, x-version gespeichert.\n"
                   "2. Jede Nacht: {\"graph\": …, \"version\": …} → {\"unchanged\": true}, das Schema ist dasselbe.\n"
                   "3. Die lokale Prüfung fängt \"tier\": \"gold\" und eine Kante owned-by, deren Ende to als "
-                  "{\"type\": \"Service\", \"key\": \"edge-gateway\"} genannt ist — owned-by führt zu einem Team. Korrigiert, "
+                  "{\"type\": \"Service\", \"key\": \"edge-gateway\"} genannt ist — doch «gehört zu» (owned-by) führt zu einem Team. Korrigiert, "
                   "ohne einen einzigen Schreibversuch.\n"
                   "4. /api/validate auf den Rest: ein Knoten mit eigener id und slug search-indexer, doch diesen slug hat "
                   "schon ein anderer Knoten — identity-taken. Das konnte das Schema nicht sehen.\n"

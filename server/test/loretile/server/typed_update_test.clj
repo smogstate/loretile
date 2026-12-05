@@ -354,7 +354,9 @@
       (is (:stored (upd "s2" {:level 4})))
       (let [r (append [[:node-set "s2" {:properties {"level" 5}}]])]
         (is (= :property-misfit (get-in r [:error :error])))
-        (is (= ["s2" "Service" {"level" ["should be at most 4"]}] (first (get-in r [:error :detail])))))
+        (is (= ["s2" "Service" {"level" ["should be at most 4"]}] (subvec (first (get-in r [:error :detail])) 0 3)))
+        (is (= {"level" [{:rule "max" :value 5 :limit 4 :message "should be at most 4"}]} (get (first (get-in r [:error :detail])) 3))
+            "beside the words, the reasons with their rule and limit: what the app says in its own language"))
       (is (= :property-misfit (get-in (append [[:node-set "s2" {:properties {"status" "retired"}}]]) [:error :error])))
       (is (= :property-misfit (get-in (append [[:node-set "s2" {:properties {"level" nil}}]]) [:error :error])) "a required one removed")
       (is (nil? (:error (append [[:node-set "s2" {:properties {"ratio" 0.25}}]]))))

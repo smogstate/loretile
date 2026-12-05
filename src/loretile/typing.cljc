@@ -600,7 +600,7 @@
         s (case (:base d)
             "text" (let [chars (fn [n] (str n " character" (when (not= 1 n) "s")))
                          ;; a length in code points (`text-length`), as JSON Schema counts it
-                         len (fn [rule n ok?] [:fn {:error/message (str "should be at " (if (= "min" rule) "least " "most ") (chars n)) :rule rule}
+                         len (fn [rule n ok?] [:fn {:error/message (str "should be at " (if (= "min" rule) "least " "most ") (chars n)) :rule rule :limit n}
                                                (fn [v] (or (not (string? v)) (ok? (text-length v) n)))])
                          mx (if (seq (:patterns d)) (min (or (:max d) pattern-text-max) pattern-text-max) (:max d))]
                      (into [:and :string]
@@ -608,7 +608,7 @@
                                    (when mx [(len "max" mx <=)])
                                    ;; a pattern never runs on more than pattern-text-max characters
                                    (for [p (:patterns d) :let [re (compile-pattern p)]]
-                                     [:fn {:error/message (str "should match " p) :rule "pattern"}
+                                     [:fn {:error/message (str "should match " p) :rule "pattern" :limit p}
                                       (fn [v] (or (not (string? v)) (and (<= (text-length v) pattern-text-max) (boolean (re-find re v)))))]))))
             "integer" (lim [:and :int])
             "number" (lim [:and number?])
@@ -677,10 +677,18 @@
         (when-not (m/validate s v)
           (me/humanize (m/explain s v)))))))
 
+(def ^:private kind-of-head
+  "The base a schema's head expects (a `kind` problem's :limit)."
+  {:int "integer" 'number? "number" :string "text" :boolean "boolean" :vector "list"
+   :map "map" :map-of "map" :re "date-time"})
+
 (defn- problem-of
   "One Malli error of a field schema (`->malli` built it) → {:path :rule
-   :value :message}: `rule` a stable code (required, unknown-field, kind,
-   min, max, pattern, enum, distinct), read off the schema that failed."
+   :value :message :limit?}: `rule` a stable code (required, unknown-field,
+   kind, min, max, pattern, enum, distinct), read off the schema that
+   failed; `limit` what the rule asks — a min's or max's number, a pattern,
+   the allowed values, the base a `kind` expects — so the app says it in
+   its own words (loretile.fields/why-text)."
   [{:keys [in schema value type] :as err}]
   (let [form (m/form schema)
         [head props] (if (vector? form) [(first form) (when (map? (second form)) (second form))] [form nil])
@@ -692,13 +700,19 @@
                    (= head :<=) "max"
                    (= head :fn) (:rule props)
                    n (if (and (:min props) (< n (:min props))) "min" "max")
-                   :else "kind")]
+                   :else "kind")
+        limit (cond (= head :enum) (vec (rest form))
+                    (#{:>= :<=} head) (second form)
+                    (= head :fn) (:limit props)
+                    n (get props (keyword rule))
+                    (= rule "kind") (kind-of-head head))]
     (cond-> {:path (vec in) :rule rule
              :message (cond (= rule "required") "a required field, missing"
                             (= rule "unknown-field") "not a field of this type"
                             (= head :re) "should be a date-time: YYYY-MM-DD, optionally THH:MM[:SS] and a zone"
                             :else (me/error-message err))}
-      (not= type ::m/missing-key) (assoc :value value))))
+      (not= type ::m/missing-key) (assoc :value value)
+      (some? limit) (assoc :limit limit))))
 
 (defn- problems-of
   "Why value `v` does not meet field schema `s`: {field [{:rule :value
@@ -818,26 +832,36 @@
 
 ;; --- what a reader sees -------------------------------------------------------------
 
+(defn- describe-decl
+  "One expanded declaration as a reader sees it (`describe`'s field without
+   its origin); a list's item (:item), a map's values (:entry) and a
+   record's nested fields (:nested {name field}) described alike — what the
+   app's JSON tree checks a new item or key against."
+  [c n decl]
+  (let [vt (get (:vt-words c) (first (:chain decl)))]
+    (cond-> {:name n :value (or (first (:chain decl)) (:base decl)) :base (:base decl)
+             :required (boolean (:required decl)) :nullable (boolean (:nullable decl))}
+      ;; its value type in words: its title, what it is
+      (:label vt) (assoc :value-label (:label vt))
+      (:description vt) (assoc :value-description (:description vt))
+      (some? (:example decl)) (assoc :example (:example decl))
+      (:enum decl) (assoc :enum (:enum decl))
+      (:min decl) (assoc :min (:min decl))
+      (:max decl) (assoc :max (:max decl))
+      (seq (:patterns decl)) (assoc :patterns (:patterns decl))
+      (:description decl) (assoc :description (:description decl))
+      (labels-of decl) (assoc :labels (labels-of decl))
+      (:items decl) (assoc :items (:base (:items decl)))
+      (:enum (:items decl)) (assoc :item-enum (:enum (:items decl)))
+      (labels-of (:items decl)) (assoc :item-labels (labels-of (:items decl)))
+      (:distinct decl) (assoc :distinct true)
+      (map? (:items decl)) (assoc :item (describe-decl c "" (:items decl)))
+      (map? (:values decl)) (assoc :entry (describe-decl c "" (:values decl)))
+      (map? (:fields decl)) (assoc :nested (into {} (for [[k d] (:fields decl) :when (map? d)] [k (describe-decl c k d)]))))))
+
 (defn- describe-fields [c fs]
-  (vec (for [[n {:keys [decl origin]}] (sort-by key fs)
-             :let [vt (get (:vt-words c) (first (:chain decl)))]]
-         (cond-> {:name n :value (or (first (:chain decl)) (:base decl)) :base (:base decl)
-                  :required (boolean (:required decl)) :nullable (boolean (:nullable decl))
-                  :origin (mapv name origin)}
-           ;; its value type in words: its title, what it is
-           (:label vt) (assoc :value-label (:label vt))
-           (:description vt) (assoc :value-description (:description vt))
-           (some? (:example decl)) (assoc :example (:example decl))
-           (:enum decl) (assoc :enum (:enum decl))
-           (:min decl) (assoc :min (:min decl))
-           (:max decl) (assoc :max (:max decl))
-           (seq (:patterns decl)) (assoc :patterns (:patterns decl))
-           (:description decl) (assoc :description (:description decl))
-           (labels-of decl) (assoc :labels (labels-of decl))
-           (:items decl) (assoc :items (:base (:items decl)))
-           (:enum (:items decl)) (assoc :item-enum (:enum (:items decl)))
-           (labels-of (:items decl)) (assoc :item-labels (labels-of (:items decl)))
-           (:distinct decl) (assoc :distinct true)))))
+  (vec (for [[n {:keys [decl origin]}] (sort-by key fs)]
+         (assoc (describe-decl c n decl) :origin (mapv name origin)))))
 
 (defn describe-relation
   "Relation `rid`'s edge fields (as `describe`'s) and its link rules."

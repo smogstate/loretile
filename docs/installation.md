@@ -198,10 +198,14 @@ its front matter — waits in the graph until an author picks it up.
 
 ```edn
 :changesets {:token "…"}   ; CHANGESETS_TOKEN
+:changesets {:open false}  ; CHANGESETS_OPEN
 ```
 
-`POST /api/changesets` with `Authorization: Bearer <token>`; without a token
-posting is off. The front matter names the graph by its URN:
+`POST /api/changesets` — like the patch API and MCP, open to anyone while no
+token is set. Once `[:changesets :token]` is set, a post needs
+`Authorization: Bearer <token>`. `[:changesets :open]` overrides that:
+`false` asks for the token always (posting is off without one), `true` keeps
+posting open even with a token. The front matter names the graph by its URN:
 
 ```
 ---
@@ -607,7 +611,8 @@ graph already holds are skipped, so a chunk can be sent again:
 | `[:llm :embed-model]` | `LLM_EMBED_MODEL` | — | its model's name |
 | `[:llm :embed-daily-tokens]` | `LLM_EMBED_DAILY_TOKENS` | `1000000` | the server's daily embedding cap |
 | `[:embed :local-model]` | `EMBED_LOCAL_MODEL` | `"Xenova/paraphrase-multilingual-MiniLM-L12-v2"` | the local model; `""` turns it off |
-| `[:changesets :token]` | `CHANGESETS_TOKEN` | — | the token to post changesets |
+| `[:changesets :token]` | `CHANGESETS_TOKEN` | — | the token to post changesets; none: open (see `CHANGESETS_OPEN`) |
+| `[:changesets :open]` | `CHANGESETS_OPEN` | — | unset: open while no token is set; `true`: open always; `false`: a token always (off without one) |
 | `[:mcp :token]` | `MCP_TOKEN` | — | the token for MCP at `/api/mcp`; none: open (see `MCP_OPEN`) |
 | `[:mcp :writes]` | `MCP_WRITES` | `false` | offer MCP's write tools |
 | `[:mcp :open]` | `MCP_OPEN` | — | unset: open while no token is set; `true`: open always; `false`: a token always (absent without one) |

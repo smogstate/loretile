@@ -19,16 +19,16 @@ TOPICS = [
                   "A tap selects a node; a tap on the selected node opens its popup.",
         },
         explain={
-            "ru": "Карта показывает граф, который сейчас открыт, — например, «Platform — production» (urn:acme:platform:prod). "
+            "ru": "Карта показывает граф, который сейчас открыт, — например, «Платформа — продакшен» (urn:acme:platform:prod). "
                   "Узел — кружок с названием, ребро — линия со стрелкой. В графе своей онтологии на ребре написана подпись связи: "
-                  "checkout-api «calls» payment-service, order-service «writes to» orders-db. Подписи лежат поверх узлов и "
+                  "checkout-api «вызывает» payment-service, order-service «пишет в» orders-db. Подписи лежат поверх узлов и "
                   "ставятся туда, где не закрывают ни узел, ни название. Если все рёбра на карте — одна связь или их больше 80, "
                   "подписи видны только при наведении и выделении, а связи называет легенда."
                   "\n\n"
                   "Выделить и открыть — разные нажатия. Первое выделяет: вокруг узла появляется ореол, рядом — его действия "
                   "(провести связь, меню вида, удалить). ==Второе нажатие на уже выделенный узел открывает карточку==: тип, "
-                  "определение, «Свойства» (поля узла) и связи, собранные по отношению и направлению: «calls → 4», под ним чипы "
-                  "целей — Cart service, Order service, Payment service, Pricing engine; входящие — со стрелкой «←»; чип открывает свой узел. Правый клик "
+                  "определение, «Свойства» (поля узла) и связи, собранные по отношению и направлению: «вызывает → 4», под ним чипы "
+                  "целей — Движок цен, Платёжный сервис, Сервис заказов, Сервис корзины; входящие — со стрелкой «←»; чип открывает свой узел. Правый клик "
                   "или палец, задержанный на полсекунды, открывает меню узла, ничего не выделяя. Нажатие на подпись ребра открывает карточку узла, из которого оно выходит, сразу со свойствами "
                   "этого ребра. Если палец или мышь сдвинулись больше чем на несколько пикселей — это перетаскивание, а не нажатие."
                   "\n\n"
@@ -40,17 +40,17 @@ TOPICS = [
                   "\n\n"
                   "Карта всегда показывает один граф. Все графы сервера — на странице «Графы»: открыть, переименовать, "
                   "экспортировать, убрать в архив, удалить или завести новый со своей онтологией.",
-            "de": "Die Karte zeigt den Graphen, der gerade offen ist — etwa «Platform — production» (urn:acme:platform:prod). "
+            "de": "Die Karte zeigt den Graphen, der gerade offen ist — etwa «Plattform — Produktion» (urn:acme:platform:prod). "
                   "Ein Knoten ist ein Kreis mit Titel, eine Kante eine Linie mit Pfeil. In einem Graphen Ihrer eigenen Ontologie "
-                  "steht auf der Kante der Name der Relation: checkout-api «calls» payment-service, order-service «writes to» "
+                  "steht auf der Kante der Name der Relation: checkout-api «ruft auf» payment-service, order-service «schreibt in» "
                   "orders-db. Die Namen liegen über den Knoten, dort, wo sie weder Knoten noch Titel verdecken. Sind alle Kanten der Karte eine Relation oder mehr als 80, "
                   "erscheinen die Namen nur beim Darüberfahren und bei der Auswahl, und die Legende nennt die Relationen."
                   "\n\n"
                   "Auswählen und Öffnen sind zwei verschiedene Tipps. Der erste wählt aus: ein Ring um den Knoten und seine "
                   "Aktionen daneben (Verbindung ziehen, Menü der Ansicht, entfernen). ==Ein zweiter Tipp auf den schon "
                   "ausgewählten Knoten öffnet sein Popup==: Typ, Definition, «Eigenschaften» (die Felder) und die Verbindungen, "
-                  "nach Relation und Richtung gruppiert: «calls → 4», darunter die Ziele als Chips — Cart service, Order "
-                  "service, Payment service, Pricing engine; eingehende mit «←»; ein Chip öffnet seinen Knoten. Ein Rechtsklick oder ein eine halbe Sekunde "
+                  "nach Relation und Richtung gruppiert: «ruft auf → 4», darunter die Ziele als Chips — Bestelldienst, "
+                  "Preis-Engine, Warenkorb-Dienst, Zahlungsdienst; eingehende mit «←»; ein Chip öffnet seinen Knoten. Ein Rechtsklick oder ein eine halbe Sekunde "
                   "gehaltener Finger öffnet das Knotenmenü, ohne etwas auszuwählen. Ein Tipp auf den Namen einer Kante öffnet "
                   "das Popup des Knotens, von dem sie ausgeht, gleich mit den Eigenschaften dieser Kante. Bewegt sich der Zeiger "
                   "mehr als ein paar Pixel, ist es ein Ziehen, kein Tippen."
@@ -87,23 +87,23 @@ TOPICS = [
                   "export, archive, delete, or make a new one with its ontology.",
         },
         example={
-            "ru": "1. Откройте «Platform — production». Нажмите на checkout-api один раз: вокруг ореол, рядом действия, "
+            "ru": "1. Откройте «Платформа — продакшен». Нажмите на checkout-api один раз: вокруг ореол, рядом действия, "
                   "ничего не открылось.\n"
-                  "2. Нажмите на него ещё раз — открылась карточка: тип Service, «Turns a cart into an order and takes the "
-                  "payment.», в «Свойствах» поля Service, подписанные словами (tier — «Насколько плох простой»), ниже группа "
-                  "«calls →» с чипами Payment service, Order service и другими.\n"
-                  "3. Нажмите на подпись «writes to» у ребра order-service → orders-db: откроется карточка order-service со "
+                  "2. Нажмите на него ещё раз — открылась карточка: тип «Сервис», «Превращает корзину в заказ и принимает "
+                  "оплату.», в «Свойствах» поля типа «Сервис», подписанные словами (tier — «Насколько плох простой»), ниже группа "
+                  "«вызывает →» с чипами «Платёжный сервис», «Сервис заказов» и другими.\n"
+                  "3. Нажмите на подпись «пишет в» у ребра order-service → orders-db: откроется карточка order-service со "
                   "свойствами этого ребра.\n"
                   "4. Перетащите payment-service к краю и перезагрузите страницу — он там же. На ноутбуке коллеги он стоит, "
                   "где его поставила раскладка.\n"
                   "5. Выделите checkout-api и нажмите «Разложить по кругам от выбранной темы»: круги от checkout-api; "
                   "запомненное место payment-service заменено новым.",
-            "de": "1. Öffnen Sie «Platform — production». Tippen Sie einmal auf checkout-api: ein Ring, die Aktionen "
+            "de": "1. Öffnen Sie «Plattform — Produktion». Tippen Sie einmal auf checkout-api: ein Ring, die Aktionen "
                   "daneben, nichts öffnet sich.\n"
-                  "2. Tippen Sie noch einmal — das Popup ist offen: Typ Service, «Turns a cart into an order and takes the "
-                  "payment.», unter «Eigenschaften» die Felder von Service, in Worten beschriftet (tier — «Wie schlimm ein "
-                  "Ausfall ist»), darunter die Gruppe «calls →» mit den Chips Payment service, Order service und weiteren.\n"
-                  "3. Tippen Sie auf den Namen «writes to» der Kante order-service → orders-db: das Popup von order-service "
+                  "2. Tippen Sie noch einmal — das Popup ist offen: Typ «Dienst», «Macht aus einem Warenkorb eine Bestellung "
+                  "und nimmt die Zahlung an.», unter «Eigenschaften» die Felder des Typs «Dienst», in Worten beschriftet (tier — «Wie schlimm ein "
+                  "Ausfall ist»), darunter die Gruppe «ruft auf →» mit den Chips «Zahlungsdienst», «Bestelldienst» und weiteren.\n"
+                  "3. Tippen Sie auf den Namen «schreibt in» der Kante order-service → orders-db: das Popup von order-service "
                   "öffnet sich mit den Eigenschaften dieser Kante.\n"
                   "4. Ziehen Sie payment-service an den Rand und laden Sie die Seite neu — er steht noch dort. Auf dem Laptop "
                   "Ihrer Kollegin steht er, wo die Anordnung ihn hinsetzt.\n"
@@ -188,14 +188,14 @@ TOPICS = [
                   "required ones marked, limits checked as you type. A type without fields gets a free grid of properties.",
         },
         explain={
-            "ru": "Форма не хранится — она вычисляется из онтологии: поля самого Service плюс поля интерфейса, который он "
-                  "реализует, — Operated. Каждое поле получает ввод по своей основе. Перечисление — выбор из подписанных "
+            "ru": "Форма не хранится — она вычисляется из онтологии: поля самого типа «Сервис» (`Service`) плюс поля интерфейса, который он "
+                  "реализует, — «Эксплуатируемое» (`Operated`). Каждое поле получает ввод по своей основе. Перечисление — выбор из подписанных "
                   "значений: tier показывает «Критичный», «Обычный», «Экспериментальный» на языке приложения, а записывается "
                   "critical. Список значений перечисления — флажки: regions даёт EU West, US East, AP South. integer и number — "
                   "числовые поля, boolean — флажок, text и date-time — текстовое поле (пример из объявления, если он есть, виден в пустом поле)."
                   "\n\n"
                   "Поле подписано словами: кратким описанием из объявления, а без него — своим именем (tier — «Насколько "
-                  "плох простой», language — «Language»). Обязательное отмечено «*». Подсказка на подписи говорит, где поле "
+                  "плох простой», language — «Язык»). Обязательное отмечено «*». Подсказка на подписи говорит, где поле "
                   "объявлено: «Объявлено в: Operated»; ⓘ рядом начинается с имени, как оно пишется, и перечисляет словами, "
                   "что поле требует: тип значения, «обязательное», границы, пример "
                   "или формат, описание. Проверка идёт прямо при вводе: replicas = 500 — под полем «не больше 200», и ничего "
@@ -211,15 +211,15 @@ TOPICS = [
                   "строка добавляет. Свойства, которые у типизированного узла есть, а тип их не объявляет, стоят отдельно, "
                   "под «Нет в типе», каждое со своей кнопкой удаления. Название, определение и тип правятся карандашом у "
                   "определения.",
-            "de": "Das Formular wird nicht gespeichert, sondern aus der Ontologie berechnet: die Felder von Service selbst "
-                  "plus die der Schnittstelle, die er implementiert — Operated. Jedes Feld bekommt die Eingabe seiner Basis. "
+            "de": "Das Formular wird nicht gespeichert, sondern aus der Ontologie berechnet: die Felder des Typs «Dienst» (`Service`) selbst "
+                  "plus die der Schnittstelle, die er implementiert — «Betrieben» (`Operated`). Jedes Feld bekommt die Eingabe seiner Basis. "
                   "Eine Aufzählung ist eine Auswahl beschrifteter Werte: tier zeigt «Kritisch», «Standard», «Experimentell» "
                   "in der Sprache der App, gespeichert wird critical. Eine Liste von Aufzählungswerten sind Kästchen: regions "
                   "zeigt EU West, US East, AP South. integer und number sind Zahlenfelder, boolean ein Kästchen, text und "
                   "date-time ein Textfeld (ein Beispiel aus der Deklaration steht, wenn vorhanden, als Platzhalter darin)."
                   "\n\n"
                   "Ein Feld ist in Worten beschriftet: mit der kurzen Beschreibung aus der Deklaration, sonst mit seinem "
-                  "Namen (tier — «Wie schlimm ein Ausfall ist», language — «Language»). Ein Pflichtfeld trägt «*». Der "
+                  "Namen (tier — «Wie schlimm ein Ausfall ist», language — «Sprache»). Ein Pflichtfeld trägt «*». Der "
                   "Tooltip an der Beschriftung sagt, wo das Feld deklariert ist: «Deklariert in: Operated»; das ⓘ daneben "
                   "beginnt mit dem Namen, wie er geschrieben wird, und nennt in Worten, was es verlangt: Werttyp, «Pflichtfeld», Grenzen, ein Beispiel "
                   "oder das Format, die Beschreibung. Geprüft wird beim Tippen: replicas = 500 zeigt «höchstens 200» unter "
@@ -264,19 +264,19 @@ TOPICS = [
                   "next to the definition.",
         },
         example={
-            "ru": "1. Откройте карточку payment-service. Поля идут по алфавиту имён: «Language» — Java, «Дежурная "
-                  "смена, которую будят» (oncall) — payments-primary, «Regions» — отмечены EU West и US East, «Экземпляров в "
-                  "продакшене» (replicas) — 8, «Цель доступности, в процентах» (slo) — 99.95, «Slug» — payment-service, "
+            "ru": "1. Откройте карточку payment-service. Поля идут по алфавиту имён: «Язык» — Java, «Дежурная "
+                  "смена, которую будят» (oncall) — payments-primary, «Регионы» — отмечены EU West и US East, «Экземпляров в "
+                  "продакшене» (replicas) — 8, «Цель доступности, в процентах» (slo) — 99.95, «Слаг» * — payment-service, "
                   "«Насколько плох простой» * (tier) — «Критичный».\n"
                   "2. Введите в replicas 300: под полем «не больше 200», в граф ничего не ушло.\n"
                   "3. Введите 12 и нажмите Enter: одна правка, node-set с {\"properties\": {\"replicas\": 12}}.\n"
                   "4. Отметьте AP South: regions записан как [\"eu-west\", \"us-east\", \"ap-south\"] — в порядке объявления.\n"
                   "5. Выберите в tier «— не задано —»: поле обязательное, сервер правку не принимает, и она откатывается — "
                   "tier остаётся critical.",
-            "de": "1. Öffnen Sie das Popup von payment-service. Die Felder stehen alphabetisch nach Namen: «Language» — Java, "
-                  "«Die Bereitschaft, die alarmiert wird» (oncall) — payments-primary, «Regions» — EU West und US East "
+            "de": "1. Öffnen Sie das Popup von payment-service. Die Felder stehen alphabetisch nach Namen: «Sprache» — Java, "
+                  "«Die Bereitschaft, die alarmiert wird» (oncall) — payments-primary, «Regionen» — EU West und US East "
                   "angekreuzt, «Instanzen in Produktion» (replicas) — 8, «Verfügbarkeitsziel in Prozent» (slo) — 99.95, "
-                  "«Slug» — payment-service, «Wie schlimm ein Ausfall ist» * (tier) — «Kritisch».\n"
+                  "«Slug» * — payment-service, «Wie schlimm ein Ausfall ist» * (tier) — «Kritisch».\n"
                   "2. Tippen Sie 300 in replicas: darunter «höchstens 200», in den Graphen geht nichts.\n"
                   "3. Tippen Sie 12 und Enter: eine Änderung, node-set mit {\"properties\": {\"replicas\": 12}}.\n"
                   "4. Kreuzen Sie AP South an: regions wird als [\"eu-west\", \"us-east\", \"ap-south\"] geschrieben — in "
@@ -295,13 +295,13 @@ TOPICS = [
                   "tier stays critical.",
         },
         items=[
-            sc(ru=("Service объявляет regions: list, distinct, элементы — text с enum eu-west / us-east / ap-south и "
+            sc(ru=("«Сервис» объявляет regions: list, distinct, элементы — text с enum eu-west / us-east / ap-south и "
                    "подписями. Как карточка даёт его править?",
                    ["Деревом JSON, где элементы добавляются кнопкой",
                     "Текстовым полем со списком через запятую",
                     "Одним выпадающим выбором из трёх значений",
                     "Флажком на каждое значение, с подписями EU West, US East, AP South"], 3),
-               de=("Service deklariert regions: list, distinct, Einträge text mit enum eu-west / us-east / ap-south und "
+               de=("«Dienst» deklariert regions: list, distinct, Einträge text mit enum eu-west / us-east / ap-south und "
                    "Beschriftungen. Wie lässt das Popup es bearbeiten?",
                    ["Als JSON-Baum, Einträge per Knopf hinzugefügt",
                     "Als Textfeld mit einer kommagetrennten Liste",
@@ -328,14 +328,14 @@ TOPICS = [
                     "Nothing: “at most 200” under the field, no write",
                     "200 — the value is clamped to the limit",
                     "The text \"250\", flagged as a problem"], 1)),
-            sc(ru=("У order-service есть свойство owner_email — оно появилось до того, как Service объявил поля, и Service "
+            sc(ru=("У order-service есть свойство owner_email — оно появилось до того, как «Сервис» объявил поля, и «Сервис» "
                    "его не объявляет. Вы меняете replicas. Что будет?",
                    ["Правку отклонят, пока не удалите owner_email",
                     "Правка удалит owner_email заодно",
                     "Правка сохранится; owner_email так и стоит под «Нет в типе»",
                     "owner_email переедет в свободную таблицу формы"], 2),
-               de=("order-service hat eine Eigenschaft owner_email — sie entstand, bevor Service Felder deklarierte, und "
-                   "Service deklariert sie nicht. Sie ändern replicas. Was passiert?",
+               de=("order-service hat eine Eigenschaft owner_email — sie entstand, bevor «Dienst» Felder deklarierte, und "
+                   "«Dienst» deklariert sie nicht. Sie ändern replicas. Was passiert?",
                    ["Die Änderung wird abgelehnt, bis owner_email entfernt ist",
                     "Die Änderung entfernt owner_email gleich mit",
                     "Die Änderung wird gespeichert; owner_email steht weiter unter «Nicht im Typ»",
@@ -414,22 +414,22 @@ TOPICS = [
                   "redo stack. Inside a text field Ctrl+Z is the browser's own text undo.",
         },
         example={
-            "ru": "1. В карточке fraud-scoring, в группе «calls →», нажмите × на чипе Identity service: кольцо пошло. Через три "
+            "ru": "1. В карточке fraud-scoring, в группе «вызывает →», нажмите × на чипе «Сервис учётных записей»: кольцо пошло. Через три "
                   "секунды нажмите ↺ — в журнале ничего нового.\n"
                   "2. Снова ×, и подождите: кольцо замкнулось, сохранена одна правка, убравшая ребро, — «Удалено».\n"
                   "3. Ctrl+Z: добавлена вторая правка, она возвращает ребро; «Отменено». Ctrl+Shift+Z: третья правка снова "
                   "его убирает; «Возвращено».\n"
-                  "4. Уберите у checkout-api связь owned-by → team-payments (у owned-by min 1). Отсчёт идёт как обычно: min "
+                  "4. Уберите у checkout-api связь «принадлежит» → team-payments (у owned-by min 1). Отсчёт идёт как обычно: min "
                   "не запрещает удаление, а отмечает пробел. После кольца в карточке checkout-api — «Не хватает связей: "
-                  "owned by → Team (0/1)».",
-            "de": "1. Drücken Sie im Popup von fraud-scoring, Gruppe «calls →», das × auf dem Chip Identity service: der Ring läuft. "
+                  "принадлежит → Команда (0/1)».",
+            "de": "1. Drücken Sie im Popup von fraud-scoring, Gruppe «ruft auf →», das × auf dem Chip «Identitätsdienst»: der Ring läuft. "
                   "Nach drei Sekunden ↺ — im Protokoll steht nichts Neues.\n"
                   "2. Wieder ×, und warten: der Ring schließt sich, eine Änderung entfernt die Kante — «Entfernt».\n"
                   "3. Strg+Z: eine zweite Änderung bringt die Kante zurück; «Rückgängig gemacht». Strg+Umschalt+Z: eine "
                   "dritte entfernt sie wieder; «Wiederhergestellt».\n"
-                  "4. Entfernen Sie bei checkout-api die Relation owned-by → team-payments (owned-by hat min 1). Der "
+                  "4. Entfernen Sie bei checkout-api die Relation «gehört zu» → team-payments (owned-by hat min 1). Der "
                   "Countdown läuft wie immer: min verbietet das Entfernen nicht, es markiert eine Lücke. Danach steht im "
-                  "Popup von checkout-api «Fehlende Verbindungen: owned by → Team (0/1)».",
+                  "Popup von checkout-api «Fehlende Verbindungen: gehört zu → Team (0/1)».",
             "en": "1. In fraud-scoring's popup, group “calls →”, press × on the chip Identity service: the ring starts. Three "
                   "seconds later press ↺ — nothing new in the log.\n"
                   "2. × again, and wait: the ring closes, one change removes the edge — “Removed”.\n"
@@ -440,12 +440,12 @@ TOPICS = [
                   "owned by → Team (0/1)”.",
         },
         items=[
-            sc(ru=("В карточке fraud-scoring вы нажали × на чипе Identity service в группе «calls →» и через три секунды нажали ↺. Что "
+            sc(ru=("В карточке fraud-scoring вы нажали × на чипе «Сервис учётных записей» в группе «вызывает →» и через три секунды нажали ↺. Что "
                    "добавилось в журнал графа?",
                    ["Две правки: удаление и его отмена",
                     "Удаление с пометкой «отменено»",
                     "Ничего: до конца кольца ничего не пишется"], 2),
-               de=("Sie drücken im Popup von fraud-scoring × auf dem Chip Identity service in der Gruppe «calls →» und nach drei Sekunden ↺. Was "
+               de=("Sie drücken im Popup von fraud-scoring × auf dem Chip «Identitätsdienst» in der Gruppe «ruft auf →» und nach drei Sekunden ↺. Was "
                    "steht danach neu im Protokoll des Graphen?",
                    ["Zwei Änderungen: das Entfernen und seine Umkehrung",
                     "Ein Entfernen, als «abgebrochen» markiert",
@@ -517,13 +517,13 @@ TOPICS = [
                   "\n\n"
                   "Начинают с меню узла — правый клик, палец, задержанный на полсекунды, Shift+F10 на узле в фокусе или "
                   "значок у выделенного: «Только эта», «Добавить соседей» (а если связей у узла несколько — ещё пункт на "
-                  "каждую: «соседи: calls»), «Путь к…», «Скрыть», «Найти циклы», «Все узлы типа «Service»»; на большом графе "
+                  "каждую: «соседи: вызывает»), «Путь к…», «Скрыть», «Найти циклы», «Все узлы типа «Сервис»»; на большом графе "
                   "первым стоит «Центр здесь». С обычной карты шаг начинает черновик, в сцене — добавляется к ней; «Только "
                   "эта» начинает рецепт заново. «Добавить соседей» из меню идёт на одну связь "
                   "(до 50 соседей); помощник и API умеют глубину до 3, одно направление и предел до 2 000. «+N» на узле в "
                   "сцене — сколько его связей ведёт за пределы сцены; нажатие добавляет этих соседей."
                   "\n\n"
-                  "Полоса над картой говорит рецепт словами — «Payment service · соседи: calls» — и даёт ← / → по шагам "
+                  "Полоса над картой говорит рецепт словами — «Платёжный сервис · соседи: вызывает» — и даёт ← / → по шагам "
                   "черновика, «Сохранить» и «Домой» (у сохранённого вида — ещё значок ссылки); сохранённые виды — в "
                   "выпадающем списке «Виды» слева на карте. ==«Домой» — обычная карта, и черновик не пропадает: «Назад» "
                   "вернёт его.== Esc дважды подряд (в пределах полутора секунд) — тоже «Домой»; «Назад» и «Вперёд» браузера "
@@ -541,14 +541,14 @@ TOPICS = [
                   "\n\n"
                   "Sie beginnen im Knotenmenü — Rechtsklick, ein eine halbe Sekunde gehaltener Finger, Umschalt+F10 auf dem "
                   "fokussierten Knoten oder das Symbol am ausgewählten: «Nur dieses», «Nachbarn hinzufügen» (hat der Knoten "
-                  "mehrere Relationen, zusätzlich ein Eintrag je Relation: «Nachbarn: calls»), «Pfad zu…», «Ausblenden», "
-                  "«Zyklen finden», «Alle Knoten vom Typ „Service“»; auf einem großen Graphen steht «Hier zentrieren» "
+                  "mehrere Relationen, zusätzlich ein Eintrag je Relation: «Nachbarn: ruft auf»), «Pfad zu…», «Ausblenden», "
+                  "«Zyklen finden», «Alle Knoten vom Typ „Dienst“»; auf einem großen Graphen steht «Hier zentrieren» "
                   "zuoberst. Von der normalen Karte aus beginnt ein Schritt einen Entwurf, in einer Szene kommt er hinzu; "
                   "«Nur dieses» beginnt das Rezept neu. «Nachbarn hinzufügen» im Menü geht eine Verbindung weit (bis 50 Nachbarn); der "
                   "Assistent und die API können Tiefe bis 3, eine Richtung und ein Limit bis 2 000. «+N» an einem Knoten "
                   "einer Szene zählt seine Verbindungen aus der Szene hinaus; ein Tipp holt diese Nachbarn dazu."
                   "\n\n"
-                  "Die Leiste über der Karte sagt das Rezept in Worten — «Payment service · Nachbarn: calls» — mit ← / → "
+                  "Die Leiste über der Karte sagt das Rezept in Worten — «Zahlungsdienst · Nachbarn: ruft auf» — mit ← / → "
                   "durch die Schritte des Entwurfs, «Speichern» und «Start» (bei einer gespeicherten Ansicht dazu das "
                   "Link-Symbol); die gespeicherten Ansichten stehen in der Ausklappliste «Ansichten» links auf der Karte. "
                   "==«Start» ist die normale Karte, und der Entwurf geht nicht verloren: «Zurück» bringt ihn wieder.== "
@@ -584,21 +584,21 @@ TOPICS = [
         example={
             "ru": "1. На обычной карте щёлкните правой кнопкой по payment-service → «Только эта». Рецепт: [show]; на карте "
                   "один узел с «+9» — у него девять связей.\n"
-                  "2. Снова меню → «соседи: calls». Рецепт: [show, expand calls]; вокруг payment-service звёздной системой "
+                  "2. Снова меню → «соседи: вызывает». Рецепт: [show, expand calls]; вокруг payment-service звёздной системой "
                   "checkout-api, fraud-scoring, ledger-service, notification-service, order-service.\n"
                   "3. Меню fraud-scoring → «Скрыть»: он исчез, остальные не сдвинулись.\n"
                   "4. ← — снова видно fraud-scoring; → — опять скрыт.\n"
                   "5. «Домой»: обычная карта. ← возвращает черновик целиком.\n"
-                  "6. Появится ребро payment-service «calls» к новому сервису — при следующем проигрывании рецепта он тоже "
+                  "6. Появится ребро payment-service «вызывает» к новому сервису — при следующем проигрывании рецепта он тоже "
                   "встанет в сцену.",
             "de": "1. Auf der normalen Karte Rechtsklick auf payment-service → «Nur dieses». Rezept: [show]; auf der Karte "
                   "ein Knoten mit «+9» — er hat neun Verbindungen.\n"
-                  "2. Wieder das Menü → «Nachbarn: calls». Rezept: [show, expand calls]; um payment-service als "
+                  "2. Wieder das Menü → «Nachbarn: ruft auf». Rezept: [show, expand calls]; um payment-service als "
                   "Sternsystem checkout-api, fraud-scoring, ledger-service, notification-service, order-service.\n"
                   "3. Menü von fraud-scoring → «Ausblenden»: er verschwindet, die anderen bleiben stehen.\n"
                   "4. ← — fraud-scoring ist wieder da; → — wieder ausgeblendet.\n"
                   "5. «Start»: die normale Karte. ← bringt den ganzen Entwurf zurück.\n"
-                  "6. Kommt eine Kante payment-service «calls» zu einem neuen Dienst hinzu, steht er beim nächsten "
+                  "6. Kommt eine Kante payment-service «ruft auf» zu einem neuen Dienst hinzu, steht er beim nächsten "
                   "Abspielen des Rezepts mit in der Szene.",
             "en": "1. On the normal map, right-click payment-service → “Show only this”. Recipe: [show]; one node on the "
                   "map with “+9” — it has nine links.\n"
@@ -684,7 +684,7 @@ TOPICS = [
                   "цепочек, рисуется один раз."
                   "\n\n"
                   "Направление решает, о чём вы спросили. Без направления edge-gateway доходит до ledger-service за три "
-                  "связи двумя путями: через checkout-api и payment-service (calls) — и через checkout-api и team-payments, "
+                  "связи двумя путями: через checkout-api и payment-service («вызывает») — и через checkout-api и team-payments, "
                   "потому что оба сервиса принадлежат одной команде. Ограничьте одной связью (relation: calls) или идите "
                   "по стрелкам (directed: true) — останется только цепочка вызовов. Меню берёт значения по умолчанию; "
                   "инструмент помощника view-path принимает relation и max_length, API — все четыре."
@@ -697,7 +697,7 @@ TOPICS = [
                   "из нескольких узлов, где по стрелкам можно вернуться в начало==, и узел со связью на себя; "
                   "детерминированно: тот же граф — тот же ответ. «Найти циклы» есть в меню любого узла: новый черновик с "
                   "циклами всего графа по всем связям — с какого узла начали, не важно. Нет циклов — полоса говорит «Циклов "
-                  "нет», и «Сохранить» нет. Циклы одной связи — через помощника («покажи циклы по calls», инструмент "
+                  "нет», и «Сохранить» нет. Циклы одной связи — через помощника («покажи циклы по «вызывает»», инструмент "
                   "view-cycles), POST /api/graph/cycles или MCP find-cycles.",
             "de": "Wählen Sie «Pfad zu…» im Menü des ersten Knotens und tippen Sie dann den zweiten an — oder suchen Sie ihn "
                   "mit Strg+K; Esc bricht ab. Der Server sucht in die Breite, von beiden Enden zugleich, über die aktuellen "
@@ -706,7 +706,7 @@ TOPICS = [
                   "Zeile von links nach rechts ab dem Start; ein Knoten auf mehreren Ketten steht nur einmal da."
                   "\n\n"
                   "Die Richtung entscheidet, was Sie fragen. Ohne Richtung erreicht edge-gateway den ledger-service in drei "
-                  "Verbindungen auf zwei Wegen: über checkout-api und payment-service (calls) — und über checkout-api und "
+                  "Verbindungen auf zwei Wegen: über checkout-api und payment-service («ruft auf») — und über checkout-api und "
                   "team-payments, weil beide Dienste demselben Team gehören. Beschränken Sie auf eine Relation (relation: "
                   "calls) oder folgen Sie den Pfeilen (directed: true), und nur die Aufrufkette bleibt. Das Menü nimmt die "
                   "Standardwerte; das Werkzeug view-path des Assistenten nimmt relation und max_length, die API alle vier."
@@ -721,7 +721,7 @@ TOPICS = [
                   "dieselbe Antwort. «Zyklen finden» steht im Menü jedes Knotens: ein neuer Entwurf mit den Zyklen des "
                   "ganzen Graphen über alle Relationen — von welchem Knoten aus, ist gleich. Gibt es keine, sagt die Leiste "
                   "«Keine Zyklen», und «Speichern» fehlt. Zyklen einer Relation — über den Assistenten («zeig die Zyklen "
-                  "über calls», Werkzeug view-cycles), POST /api/graph/cycles oder MCP find-cycles.",
+                  "über „ruft auf“», Werkzeug view-cycles), POST /api/graph/cycles oder MCP find-cycles.",
             "en": "Pick “Path to…” in the first node's menu, then tap the other node — or find it with Ctrl+K; Escape "
                   "cancels. The server searches breadth-first from both ends at once over the current links (grounded-in "
                   "aside): by default in both directions and no longer than 6 links (max-length, at most 12), and returns "
@@ -750,21 +750,21 @@ TOPICS = [
                   "через payment-service и через order-service.\n"
                   "2. Меню любого узла → «Найти циклы»: в полосе «Циклов нет» — payment-service вызывает order-service, "
                   "но обратно ничего не ведёт.\n"
-                  "3. Разработчик добавляет order-service «calls» payment-service (узнавать статус платежа). Связь calls "
-                  "не объявлена ацикличной — правка принята.\n"
+                  "3. Разработчик добавляет order-service «вызывает» payment-service (узнавать статус платежа). Связь «вызывает» "
+                  "(`calls`) не объявлена ацикличной — правка принята.\n"
                   "4. Снова «Найти циклы»: новый черновик, одно кольцо из двух узлов — payment-service и order-service, в "
                   "полосе «циклы».\n"
-                  "5. Помощнику «покажи циклы по owned-by» (view-cycles с relation): «Циклов нет» — по принадлежности "
+                  "5. Помощнику «покажи циклы по «принадлежит»» (view-cycles с relation): «Циклов нет» — по принадлежности "
                   "командам циклов нет.",
             "de": "1. Menü von checkout-api → «Pfad zu…», notification-service antippen. Zwei Ketten mit je zwei "
                   "Verbindungen, zwei Zeilen: über payment-service und über order-service.\n"
                   "2. Menü eines beliebigen Knotens → «Zyklen finden»: die Leiste sagt «Keine Zyklen» — payment-service "
                   "ruft order-service auf, aber nichts führt zurück.\n"
-                  "3. Eine Entwicklerin fügt order-service «calls» payment-service hinzu (um den Zahlungsstatus abzufragen). "
-                  "calls ist nicht als azyklisch deklariert — die Änderung wird angenommen.\n"
+                  "3. Eine Entwicklerin fügt order-service «ruft auf» payment-service hinzu (um den Zahlungsstatus abzufragen). "
+                  "«ruft auf» (`calls`) ist nicht als azyklisch deklariert — die Änderung wird angenommen.\n"
                   "4. Wieder «Zyklen finden»: ein neuer Entwurf, ein Ring aus zwei Knoten — payment-service und "
                   "order-service, in der Leiste «Zyklen».\n"
-                  "5. An den Assistenten «zeig die Zyklen über owned-by» (view-cycles mit relation): «Keine Zyklen» — über "
+                  "5. An den Assistenten «zeig die Zyklen über „gehört zu“» (view-cycles mit relation): «Keine Zyklen» — über "
                   "die Zugehörigkeit zu Teams gibt es keinen Zyklus.",
             "en": "1. checkout-api's menu → “Path to…”, tap notification-service. Two chains of two links, two rows: "
                   "through payment-service and through order-service.\n"
@@ -794,11 +794,11 @@ TOPICS = [
                     "One shortest chain, picked at random",
                     "None: edge-gateway does not call ledger-service directly",
                     "Two: through checkout-api → payment-service and through checkout-api → team-payments"], 3)),
-            sc(ru=("Вам нужны только маршруты, которыми реально идёт запрос: по calls и в их направлении. Что изменить?",
+            sc(ru=("Вам нужны только маршруты, которыми реально идёт запрос: по «вызывает» и в направлении стрелок. Что изменить?",
                    ["Задать relation calls (помощнику или в API) и directed true (только в API)",
                     "Поднять max-length до 12",
                     "Сначала скрыть team-payments, потом «Путь к…»"], 0),
-               de=("Sie wollen nur Wege, die eine Anfrage wirklich nimmt: über calls und in deren Richtung. Was ändern Sie?",
+               de=("Sie wollen nur Wege, die eine Anfrage wirklich nimmt: über «ruft auf» und in Pfeilrichtung. Was ändern Sie?",
                    ["relation calls setzen (Assistent oder API) und directed true (nur API)",
                     "max-length auf 12 erhöhen",
                     "Erst team-payments ausblenden, dann «Pfad zu…»"], 0),
@@ -844,9 +844,9 @@ TOPICS = [
                   "залит) ищутся одни слова, и ответ это говорит. В чате наберите /find card payments — находки встанут на "
                   "карту без помощника — или попросите помощника: «найди всё про возвраты»."
                   "\n\n"
-                  "select берёт тип и значения полей: все Service с tier critical, или replicas от 8. В where — значение, "
+                  "select берёт тип и значения полей: все узлы типа «Сервис» с tier critical, или replicas от 8. В where — значение, "
                   "список значений или {min, max}; находки по названию, по 200 за раз (limit, from). В меню узла "
-                  "«Все узлы типа «Service»» — тот же шаг без условий: все узлы его типа (в графе обучения пункта нет); с "
+                  "«Все узлы типа «Сервис»» — тот же шаг без условий: все узлы его типа (в графе обучения пункта нет); с "
                   "условиями — через помощника (view-select) или POST /api/graph/select."
                   "\n\n"
                   '  {"step":"select","type":"Service",\n'
@@ -868,9 +868,9 @@ TOPICS = [
                   "sagt es. Tippen Sie im Chat /find card payments — die Treffer kommen ohne den Assistenten auf die Karte — "
                   "oder bitten Sie den Assistenten: «finde alles über Erstattungen»."
                   "\n\n"
-                  "select nimmt einen Typ und Feldwerte: jeder Service mit tier critical oder replicas ab 8. where nimmt "
+                  "select nimmt einen Typ und Feldwerte: jeder Knoten vom Typ «Dienst» mit tier critical oder replicas ab 8. where nimmt "
                   "einen Wert, eine Liste von Werten oder {min, max}; die Treffer nach Titel, 200 auf einmal (limit, from). "
-                  "Im Knotenmenü ist «Alle Knoten vom Typ „Service“» derselbe Schritt ohne Bedingung: alle Knoten seines "
+                  "Im Knotenmenü ist «Alle Knoten vom Typ „Dienst“» derselbe Schritt ohne Bedingung: alle Knoten seines "
                   "Typs (in einem Lerngraphen fehlt der Eintrag); mit Bedingungen über den Assistenten (view-select) oder "
                   "POST /api/graph/select."
                   "\n\n"
@@ -915,19 +915,19 @@ TOPICS = [
         },
         example={
             "ru": "1. Помощнику: «покажи критичные сервисы, у которых не меньше 8 реплик». Он вызывает view-select; сетка "
-                  "из пяти, по названию: Catalog API, Checkout API, Edge gateway, Identity service, Payment service.\n"
-                  "2. Меню Edge gateway → «Скрыть». Рецепт: [select, hide]. Сохранённый, он через месяц покажет и новый "
-                  "критичный сервис, а Edge gateway останется скрытым.\n"
-                  "3. Ctrl+K, «ledger»: ledger-service вне вида. Enter («В вид») — он встал рядом со связью к Payment "
-                  "service; рецепт теперь один show из пяти узлов, в полосе «тем: 5».\n"
+                  "из пяти, по названию: API каталога, API оформления заказа, Входной шлюз, Платёжный сервис, Сервис учётных записей.\n"
+                  "2. Меню узла «Входной шлюз» → «Скрыть». Рецепт: [select, hide]. Сохранённый, он через месяц покажет и новый "
+                  "критичный сервис, а «Входной шлюз» останется скрытым.\n"
+                  "3. Ctrl+K, «книги»: «Сервис главной книги» вне вида. Enter («В вид») — он встал рядом со связью к узлу «Платёжный "
+                  "сервис»; рецепт теперь один show из пяти узлов, в полосе «тем: 5».\n"
                   "4. «Фильтр по свойству» language = java приглушает узлы на карте, рецепт не трогает.",
             "de": "1. An den Assistenten: «zeig die kritischen Dienste mit mindestens 8 Replikas». Er ruft view-select; "
-                  "ein Raster aus fünf, nach Titel: Catalog API, Checkout API, Edge gateway, Identity service, Payment "
-                  "service.\n"
-                  "2. Menü von Edge gateway → «Ausblenden». Rezept: [select, hide]. Gespeichert zeigt es in einem Monat auch "
-                  "einen neuen kritischen Dienst, Edge gateway bleibt ausgeblendet.\n"
-                  "3. Strg+K, «ledger»: ledger-service liegt außerhalb. Enter («In die Ansicht») — er steht da, mit seiner "
-                  "Verbindung zu Payment service; das Rezept ist jetzt ein show aus fünf Knoten, die Leiste sagt «5 Themen».\n"
+                  "ein Raster aus fünf, nach Titel: Checkout-API, Edge-Gateway, Identitätsdienst, Katalog-API, "
+                  "Zahlungsdienst.\n"
+                  "2. Menü von «Edge-Gateway» → «Ausblenden». Rezept: [select, hide]. Gespeichert zeigt es in einem Monat auch "
+                  "einen neuen kritischen Dienst, «Edge-Gateway» bleibt ausgeblendet.\n"
+                  "3. Strg+K, «Hauptbuch»: «Hauptbuch-Dienst» liegt außerhalb. Enter («In die Ansicht») — er steht da, mit seiner "
+                  "Verbindung zum «Zahlungsdienst»; das Rezept ist jetzt ein show aus fünf Knoten, die Leiste sagt «5 Themen».\n"
                   "4. «Nach Eigenschaft filtern» language = java blendet Knoten auf der Karte ab, das Rezept bleibt.",
             "en": "1. To the assistant: “show the critical services with at least 8 replicas”. It calls view-select; a "
                   "grid of five, by title: Catalog API, Checkout API, Edge gateway, Identity service, Payment service.\n"
@@ -1011,7 +1011,7 @@ TOPICS = [
                   "удаление графа удаляет и его виды."
                   "\n\n"
                   '  POST /api/graph/view-save {"graph":"urn:acme:platform:prod",\n'
-                  '    "view":{"title":"Payments team services","pinned":true,\n'
+                  '    "view":{"title":"Всё, чем владеет команда платежей","pinned":true,\n'
                   '      "recipe":[{"step":"expand","id":"team-payments","relation":"owned-by"}]}}'
                   "\n\n"
                   "Открытие проигрывает рецепт — миллисекунды, без вызова модели. Рецепт из expand, select, find или path "
@@ -1036,7 +1036,7 @@ TOPICS = [
                   "löscht seine Ansichten mit."
                   "\n\n"
                   '  POST /api/graph/view-save {"graph":"urn:acme:platform:prod",\n'
-                  '    "view":{"title":"Payments team services","pinned":true,\n'
+                  '    "view":{"title":"Alles, was dem Payments-Team gehört","pinned":true,\n'
                   '      "recipe":[{"step":"expand","id":"team-payments","relation":"owned-by"}]}}'
                   "\n\n"
                   "Öffnen spielt das Rezept ab — Millisekunden, ohne Modellaufruf. Ein Rezept aus expand, select, find oder "
@@ -1081,23 +1081,23 @@ TOPICS = [
                   "MCP, list-views gives the pinned ones and open-view replays one.",
         },
         example={
-            "ru": "1. «Только эта» на team-payments, затем «Добавить соседей» (у команды одна связь — owned-by). В полосе: "
-                  "«Payments team · соседи»; на карте команда и пять её сервисов.\n"
-                  "2. «Сохранить»: название «Payments team services», флажок «Закрепить для всех». «Вид «Payments team "
-                  "services» сохранён», в адресе #/v/<id>.\n"
+            "ru": "1. «Только эта» на team-payments, затем «Добавить соседей» (у команды одна связь — «принадлежит»). В полосе: "
+                  "«Команда платежей · соседи»; на карте команда и пять её сервисов.\n"
+                  "2. «Сохранить»: название «Всё, чем владеет команда платежей», флажок «Закрепить для всех». «Вид «Всё, чем "
+                  "владеет команда платежей» сохранён», в адресе #/v/<id>.\n"
                   "3. Значок ссылки в полосе («Копировать ссылку») — и отправьте коллеге: у неё тот же вид, проигранный "
                   "на её экране.\n"
                   "4. Через неделю refund-worker получает owned-by → team-payments: при открытии вида сервисов уже шесть.\n"
-                  "5. «Виды» → «⋯» у вида → «Удалить вид»: «Удалить вид «Payments team services»? Граф не изменится.»",
-            "de": "1. «Nur dieses» auf team-payments, dann «Nachbarn hinzufügen» (das Team hat nur die Relation owned-by). Die "
-                  "Leiste sagt «Payments team · Nachbarn»; auf der Karte das Team und seine fünf Dienste.\n"
-                  "2. «Speichern»: Titel «Payments team services», Kästchen «Für alle anheften». «Ansicht „Payments team "
-                  "services“ gespeichert», in der Adresse #/v/<id>.\n"
+                  "5. «Виды» → «⋯» у вида → «Удалить вид»: «Удалить вид «Всё, чем владеет команда платежей»? Граф не изменится.»",
+            "de": "1. «Nur dieses» auf team-payments, dann «Nachbarn hinzufügen» (das Team hat nur die Relation «gehört zu»). Die "
+                  "Leiste sagt «Payments-Team · Nachbarn»; auf der Karte das Team und seine fünf Dienste.\n"
+                  "2. «Speichern»: Titel «Alles, was dem Payments-Team gehört», Kästchen «Für alle anheften». «Ansicht „Alles, "
+                  "was dem Payments-Team gehört“ gespeichert», in der Adresse #/v/<id>.\n"
                   "3. Das Link-Symbol in der Leiste («Link kopieren») — und an eine Kollegin schicken: sie sieht dieselbe "
                   "Ansicht, auf ihrem Bildschirm abgespielt.\n"
                   "4. Eine Woche später bekommt refund-worker owned-by → team-payments: beim Öffnen sind es sechs Dienste.\n"
-                  "5. «Ansichten» → «⋯» an der Ansicht → «Ansicht löschen»: «Ansicht „Payments team services“ löschen? Der "
-                  "Graph bleibt unverändert.»",
+                  "5. «Ansichten» → «⋯» an der Ansicht → «Ansicht löschen»: «Ansicht „Alles, was dem Payments-Team gehört“ löschen? "
+                  "Der Graph bleibt unverändert.»",
             "en": "1. “Show only this” on team-payments, then “Add neighbours” (a team has one relation, owned-by). The bar "
                   "says “Payments team · neighbours”; the map shows the team and its five services.\n"
                   "2. Save: title “Payments team services”, tick “Pin for everyone”. “View «Payments team services» "
@@ -1109,12 +1109,12 @@ TOPICS = [
                   "stays as it is.”",
         },
         items=[
-            sc(ru=("Вы сохранили и закрепили «Payments team services». Где этот вид хранится?",
+            sc(ru=("Вы сохранили и закрепили «Всё, чем владеет команда платежей». Где этот вид хранится?",
                    ["Событием в журнале графа, как любая правка",
                     "В таблице видов рядом с графом: список «Виды» у всех, MCP list-views — не в истории графа",
                     "В хранилище вашего браузера, а ссылка передаёт его другим",
                     "В экспорте графа, узлом типа view"], 1),
-               de=("Sie haben «Payments team services» gespeichert und angeheftet. Wo liegt diese Ansicht?",
+               de=("Sie haben «Alles, was dem Payments-Team gehört» gespeichert und angeheftet. Wo liegt diese Ansicht?",
                    ["Als Ereignis im Protokoll des Graphen, wie jede Änderung",
                     "In der Tabelle der Ansichten neben dem Graphen: Liste «Ansichten» bei allen, MCP list-views — nicht im Verlauf",
                     "Im Speicher Ihres Browsers, der Link gibt sie weiter",
@@ -1239,19 +1239,19 @@ TOPICS = [
                   "property” says so itself — “The filter sees only the loaded part of the graph.”",
         },
         example={
-            "ru": "1. Откройте граф landscape. Сервер отдаёт окно вокруг самого связанного компонента — 2 000 из примерно "
-                  "3 600; карта рисует его звёздную систему с дугами «depends on» внутрь и наружу.\n"
-                  "2. Ctrl+K, слово из названия компонента Billing: поиск идёт на сервере и находит компонент вне окна. "
-                  "Откройте его — окно переезжает к нему.\n"
+            "ru": "1. Откройте граф «Ландшафт компонентов». Сервер отдаёт окно вокруг самого связанного компонента — 2 000 из примерно "
+                  "3 600; карта рисует его звёздную систему с дугами «зависит от» наружу и «нужен для» внутрь.\n"
+                  "2. Ctrl+K, слово «биллинг»: поиск идёт на сервере и находит компонент вне окна — например, «Биллинг: "
+                  "адаптер токенов». Откройте его — окно переезжает к нему.\n"
                   "3. На узле «+12»: нажмите — двенадцать соседей раскрылись рядом; «−» их сворачивает.\n"
                   "4. Нажмите другой компонент один раз: он выделен, система не перестроилась. Меню → «Центр здесь»: теперь "
                   "перестроилась.\n"
                   "5. «Фильтр по свойству» kind = cache приглушает только загруженные темы и предупреждает об этом.",
-            "de": "1. Öffnen Sie den Graphen landscape. Der Server schickt das Fenster um die am stärksten verbundene "
-                  "Komponente — 2 000 von rund 3 600; die Karte zeichnet ihr Sternsystem mit Bögen «depends on» nach innen "
-                  "und außen.\n"
-                  "2. Strg+K, ein Wort aus dem Titel einer Billing-Komponente: die Suche läuft auf dem Server und findet sie "
-                  "außerhalb des Fensters. Öffnen Sie sie — das Fenster zieht zu ihr um.\n"
+            "de": "1. Öffnen Sie den Graphen «Komponentenlandschaft». Der Server schickt das Fenster um die am stärksten verbundene "
+                  "Komponente — 2 000 von rund 3 600; die Karte zeichnet ihr Sternsystem mit Bögen «hängt ab von» nach außen "
+                  "und «wird gebraucht von» nach innen.\n"
+                  "2. Strg+K, das Wort «Abrechnung»: die Suche läuft auf dem Server und findet eine Komponente außerhalb "
+                  "des Fensters, etwa «Abrechnung: Token-Adapter». Öffnen Sie sie — das Fenster zieht zu ihr um.\n"
                   "3. An einem Knoten «+12»: tippen — zwölf Nachbarn klappen daneben auf; «−» klappt sie zu.\n"
                   "4. Tippen Sie einmal auf eine andere Komponente: sie ist ausgewählt, das System bleibt. Menü → «Hier "
                   "zentrieren»: jetzt baut es sich um.\n"
@@ -1266,12 +1266,12 @@ TOPICS = [
                   "5. “Filter by property” kind = cache dims only the loaded topics, and warns that it does.",
         },
         items=[
-            sc(ru=("В графе landscape около 3 600 тем. Что держит браузер сразу после открытия?",
+            sc(ru=("В графе «Ландшафт компонентов» около 3 600 тем. Что держит браузер сразу после открытия?",
                    ["Все 3 600 тем, нарисованные звёздной системой",
                     "Окно: до 2 000 тем, ближайших к центру, с их рёбрами",
                     "Только те три сотни тем, которые рисует звёздная система",
                     "Ничего, пока вы не начнёте искать"], 1),
-               de=("Der Graph landscape hat rund 3 600 Themen. Was hält der Browser direkt nach dem Öffnen?",
+               de=("Der Graph «Komponentenlandschaft» hat rund 3 600 Themen. Was hält der Browser direkt nach dem Öffnen?",
                    ["Alle 3 600 Themen, als Sternsystem gezeichnet",
                     "Ein Fenster: bis 2 000 Themen nahe dem Zentrum, mit ihren Kanten",
                     "Nur die rund dreihundert Themen, die das Sternsystem zeichnet",
@@ -1281,11 +1281,11 @@ TOPICS = [
                     "A window: up to 2 000 topics nearest the centre, with their edges",
                     "Only the three hundred or so topics the star system draws",
                     "Nothing until you search"], 1)),
-            sc(ru=("В landscape вы включаете «Фильтр по свойству» kind = cache. Какие темы он оценивает?",
+            sc(ru=("В графе «Ландшафт компонентов» вы включаете «Фильтр по свойству» kind = cache. Какие темы он оценивает?",
                    ["Все темы: фильтр выполняется в SQL на сервере",
                     "Только соседей выделенной темы",
                     "Только темы окна — и сам об этом пишет"], 2),
-               de=("In landscape schalten Sie «Nach Eigenschaft filtern» kind = cache ein. Welche Themen beurteilt er?",
+               de=("Im Graphen «Komponentenlandschaft» schalten Sie «Nach Eigenschaft filtern» kind = cache ein. Welche Themen beurteilt er?",
                    ["Alle Themen: der Filter läuft in SQL auf dem Server",
                     "Nur die Nachbarn des ausgewählten Themas",
                     "Nur die Themen des Fensters — und sagt das selbst"], 2),
@@ -1293,12 +1293,12 @@ TOPICS = [
                    ["Every topic: the filter runs in SQL on the server",
                     "Only the selected topic's neighbours",
                     "Only the window's topics — and it says so"], 2)),
-            sc(ru=("В звёздной системе landscape вы один раз нажали на компонент. Что с картой?",
+            sc(ru=("В звёздной системе графа «Ландшафт компонентов» вы один раз нажали на компонент. Что с картой?",
                    ["Звёздная система перестроилась вокруг него",
                     "Окно перезагрузилось вокруг него",
                     "Открылась его карточка",
                     "Он выделен, система та же — перестроит её «Центр здесь» в меню"], 3),
-               de=("Im Sternsystem von landscape tippen Sie einmal auf eine Komponente. Was passiert mit der Karte?",
+               de=("Im Sternsystem des Graphen «Komponentenlandschaft» tippen Sie einmal auf eine Komponente. Was passiert mit der Karte?",
                    ["Das Sternsystem baut sich um sie herum neu",
                     "Das Fenster wird um sie herum neu geladen",
                     "Ihr Popup öffnet sich",
@@ -1402,20 +1402,20 @@ TOPICS = [
                   "map has them.",
         },
         example={
-            "ru": "1. В landscape, в звёздной системе компонента Billing, крутите колесо на отдаление. За границей карта "
+            "ru": "1. В графе «Ландшафт компонентов», в звёздной системе компонента «Биллинг: адаптер токенов», крутите колесо на отдаление. За границей карта "
                   "становится его галактикой — она названа по своему самому связанному компоненту.\n"
                   "2. Дальше: вселенная — диски примерно по одному на домен (на картинке в README их 29), «Вы здесь» на "
-                  "галактике Billing.\n"
-                  "3. Нажмите диск, названный по компоненту Payments: его галактика встаёт там, где был диск.\n"
+                  "галактике этого компонента.\n"
+                  "3. Нажмите диск, названный по компоненту «Платежи: …»: его галактика встаёт там, где был диск.\n"
                   "4. Нажмите звезду — её звёздная система вырастает из неё.\n"
                   "5. Вернитесь на уровень галактики и нажмите «Сохранить как вид»: сохранён galaxy {hub, border: true} с "
                   "названием галактики.\n"
                   "6. Esc на уровне галактики или вселенной — снова звёздная система, как вы её оставили.",
-            "de": "1. In landscape, im Sternsystem einer Billing-Komponente, drehen Sie das Mausrad zum Herauszoomen. Hinter "
+            "de": "1. Im Graphen «Komponentenlandschaft», im Sternsystem der Komponente «Abrechnung: Token-Adapter», drehen Sie das Mausrad zum Herauszoomen. Hinter "
                   "der Grenze wird die Karte zu ihrer Galaxie — benannt nach ihrer am stärksten verbundenen Komponente.\n"
                   "2. Weiter: das Universum — Scheiben, etwa eine je Domäne (im Bild im README sind es 29), «Sie sind hier» "
-                  "auf der Galaxie von Billing.\n"
-                  "3. Tippen Sie die Scheibe an, die nach einer Payments-Komponente heißt: ihre Galaxie entsteht dort, wo "
+                  "auf der Galaxie dieser Komponente.\n"
+                  "3. Tippen Sie die Scheibe an, die nach einer Komponente «Zahlungen: …» heißt: ihre Galaxie entsteht dort, wo "
                   "die Scheibe war.\n"
                   "4. Tippen Sie einen Stern an — sein Sternsystem wächst aus ihm heraus.\n"
                   "5. Zurück auf der Ebene der Galaxie: «Als Ansicht speichern» speichert galaxy {hub, border: true} unter "

@@ -200,13 +200,68 @@ const ontology = {
   await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control');
   await enter('150');
   const nested = await banner();
-  check((await props('s1')).limits.cpu === 50 && /limits/.test(nested), 'limits.cpu 150 (percent: max 100) is refused, said: ' + nested.slice(0, 160));
+  check((await props('s1')).limits.cpu === 50 && /limits — cpu: не больше 100/.test(nested) && !/should|at most/.test(nested),
+    'limits.cpu 150 (percent: max 100) is refused, said in Russian (the rule\'s code, never malli\'s English): ' + nested.slice(0, 160));
   check(await page.evaluate(`${rowOf('limits', 'cpu')}.querySelector('.json-v').textContent`) === '50', 'and the tree shows 50 again');
   await dismiss();
   await page.evaluate(`${rowOf('limits', 'cpu')}.querySelector('.json-v').click()`); await sleep(200);
   await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control');
   await enter('60');
   check(JSON.stringify((await props('s1')).limits) === '{"cpu":60,"mem":2}', 'limits.cpu 60 is stored, mem kept: ' + JSON.stringify((await props('s1')).limits));
+
+  // a new item or key in the tree is a DRAFT (2026-12-05): nothing is written until it
+  // is committed, checked against the item's or the nested field's declaration live;
+  // the server's refusal keeps it, its words under it; Escape drops it
+  {
+    const addIn = (n) => page.evaluate(`[...${tree(n)}.querySelectorAll('.json-add-row')].filter((r) => r.style.getPropertyValue('--depth') === '0').pop().querySelector('.json-add').click()`);
+    const draft = (n) => page.evaluate(`(() => { const d = ${tree(n)}.querySelector('.json-draft'); if (!d) return null;
+      const w = ${tree(n)}.querySelector('.json-draft-why'); const k = d.querySelector('.json-draft-kind');
+      return { why: w ? w.textContent : null, kind: k && k.value, focused: d.contains(document.activeElement) && document.activeElement.className }; })()`);
+    const retype = async (text) => { await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.type(text); await sleep(300); };
+    // a list of a constrained value type: tag — min 1, max 8, ^[a-z]+$; tags distinct, 1..3
+    await addIn('tags'); await sleep(300);
+    let d = await draft('tags');
+    check(d && d.kind === 'text' && /json-draft-value/.test(d.focused) && !('tags' in await props('s1')),
+      '«+ добавить элемент» opens a draft, its value focused, the kind the item\'s (text) — nothing written: ' + JSON.stringify(d));
+    await page.keyboard.press('Enter'); await sleep(700);
+    check(!(await draft('tags')) && !('tags' in await props('s1')), 'Enter on an empty draft drops it: nothing written');
+    await addIn('tags'); await sleep(300);
+    await page.keyboard.type('Bad Tag'); await sleep(300);
+    d = await draft('tags');
+    check(d && /формат \^\[a-z\]\+\$/.test(d.why), 'a value its item type refuses is said under the draft as it is typed: ' + JSON.stringify(d));
+    await page.keyboard.press('Enter'); await sleep(900);
+    check(await draft('tags') && !('tags' in await props('s1')), 'and Enter writes nothing, the draft kept');
+    await retype('ops'); await page.keyboard.press('Enter'); await sleep(900);
+    check(JSON.stringify((await props('s1')).tags) === '["ops"]' && !(await draft('tags')), 'a valid value is stored, the whole list once: ' + JSON.stringify((await props('s1')).tags));
+    // what only the write check sees (the list is distinct): refused, the draft kept with the words
+    await addIn('tags'); await sleep(300);
+    await page.keyboard.type('ops'); await page.keyboard.press('Enter'); await sleep(1200);
+    d = await draft('tags');
+    check(d && /повторяться/.test(d.why) && JSON.stringify((await props('s1')).tags) === '["ops"]',
+      'a repeated tag is refused by the server; the draft stays, the refusal in words under it: ' + JSON.stringify(d));
+    check(/повторяться/.test(await banner()) && !/should|repeat/.test(await banner()), 'the banner says it in Russian too: ' + (await banner()).slice(0, 140));
+    await dismiss();
+    await page.evaluate(`${tree('tags')}.querySelector('.json-draft-value').focus()`);
+    await page.keyboard.press('Escape'); await sleep(700);
+    check(!(await draft('tags')) && JSON.stringify((await props('s1')).tags) === '["ops"]' && await page.$('.node-props'),
+      'Escape drops the draft, nothing written, the popup stays');
+    // a closed nested record: a declared key stored, an undeclared one refused with words
+    await addIn('limits'); await sleep(300);
+    d = await draft('limits');
+    check(d && /json-draft-key/.test(d.focused), 'a map\'s draft opens on its key: ' + JSON.stringify(d));
+    await page.keyboard.type('note'); await page.keyboard.press('Tab'); await page.keyboard.type('quiet'); await sleep(200);
+    check((await draft('limits')).kind === 'text', 'the kind follows the declared nested field (note: text)');
+    await page.keyboard.press('Enter'); await sleep(900);
+    check(JSON.stringify((await props('s1')).limits) === '{"cpu":60,"mem":2,"note":"quiet"}' && !(await draft('limits')),
+      'a declared key of the closed record is stored: ' + JSON.stringify((await props('s1')).limits));
+    await addIn('limits'); await sleep(300);
+    await page.keyboard.type('disk'); await page.keyboard.press('Tab'); await page.keyboard.type('1'); await page.keyboard.press('Enter'); await sleep(900);
+    d = await draft('limits');
+    check(d && d.why === 'такого поля нет в типе' && !('disk' in (await props('s1')).limits),
+      'an undeclared key is refused with words, the draft kept, nothing written: ' + JSON.stringify(d));
+    await page.keyboard.press('Escape'); await sleep(600);
+    check(!(await draft('limits')) && JSON.stringify((await props('s1')).limits) === '{"cpu":60,"mem":2,"note":"quiet"}', 'Escape drops it');
+  }
 
   // a misfit stored under older rules (the projection replays a log guard-less): shown,
   // an unrelated edit stored, the misfit fixed; an undeclared property «not in the type»
@@ -220,7 +275,7 @@ const ontology = {
   await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
   await page.goto(app.base + '#/c/s3', { waitUntil: 'networkidle0' }); await sleep(800);
   const underLevel = await page.evaluate(`(() => { const w = ${head('level')}.parentElement.querySelector('.field-problem'); return w ? w.textContent : ''; })()`);
-  check(/at most 4/.test(underLevel), 'the stored misfit is said under its field: ' + underLevel);
+  check(underLevel === 'не больше 4', 'the stored misfit is said under its field, in Russian: ' + underLevel);
   check(/legacy/.test(await page.$eval('.node-props .fields-stray', (e) => e.textContent).catch(() => '')), 'the undeclared property is listed «not in the type»');
   await typeIn('email', 'mail@acme.io'); await blur();
   check((await props('s3')).email === 'mail@acme.io' && !(await banner()), 'an unrelated edit is stored beside both: ' + (await banner()).slice(0, 120));

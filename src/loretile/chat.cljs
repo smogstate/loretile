@@ -2749,7 +2749,7 @@
   (let [p (fold/defined (store/kg)) kind (some-> (:type data) keyword)
         typed (and kind (typing/checked? p kind))
         props (typing/json-props (or (:properties data) {}))
-        problems (when typed (typing/node-problem p {:kind kind :properties props} false))
+        problems (when typed (typing/node-problems p {:kind kind :properties props} false))
         missing (sort (for [f (:fields (when typed (typing/describe p kind)))
                             :when (and (:required f) (nil? (get props (:name f))))] (:name f)))
         put-field! #(do (put-card-field! c %1 %2) nil)]  ; no write answer: nothing to take back
@@ -2766,7 +2766,10 @@
    (when typed [:div.card-fields
                 [fields/form (:fields (typing/describe p kind)) props put-field! problems]
                 [fields/stray (:fields (typing/describe p kind)) props put-field!]
-                (when (seq missing) [:p.card-missing (t :chat/card-missing {"{fields}" (str/join ", " missing)})])])
+                (when (seq missing)
+                  ;; the fields by their labels, as the form above shows them (not raw ids)
+                  (let [by-name (into {} (map (juxt (comp str :name) identity)) (:fields (typing/describe p kind)))]
+                    [:p.card-missing (t :chat/card-missing {"{fields}" (str/join ", " (map #(if-let [f (by-name (str %))] (fields/field-label f) (str %)) missing))})]))])
    (when (or (seq (:objects c)) (seq (:questions c)))
      [:div.card-drafts
       (for [[k tag text] [[:objects #(str (t :chat/object-tag) " · " (i18n/enum-label "okind" (keyword (or (:kind %) "explanation")))) :text]

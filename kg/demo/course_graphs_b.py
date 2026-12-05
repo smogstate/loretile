@@ -29,15 +29,15 @@ TOPICS = [
                    "\n\nIn a typed graph the cards follow the ontology. A node card shows its type's fields as a form; while a required field is missing it says “Required fields missing: … — fill them in to accept”, and “Accept” is not there. With an ontology graph open, the same door reads the document as type and relation cards; a Turtle file or a Loretile .edn is read with no model at all. With nothing open, the document waits in a “what is this document?” card."),
         },
         example={
-            "ru": ("Открыт граф «Platform — production». Вы прикладываете runbook команды платежей. Там сказано: «refund-worker пишет возвраты в payments-db».\n\n"
-                   "1. Модель предлагает узел типа Service «Refund worker». На карточке — форма полей Service и строка «Не хватает обязательных полей: slug, tier — заполните, чтобы принять». Кнопки «Принять» нет.\n"
+            "ru": ("Открыт граф «Платформа — продакшен». Вы прикладываете runbook команды платежей. Там сказано: «refund-worker пишет возвраты в payments-db».\n\n"
+                   "1. Модель предлагает узел типа «Сервис» — «Обработчик возвратов». На карточке — форма полей «Сервиса» и строка «Не хватает обязательных полей: slug, tier — заполните, чтобы принять». Кнопки «Принять» нет.\n"
                    "2. Вы вписываете slug `refund-worker` и выбираете tier «Критичный». Карточка подходит типу — «Принять» появилась. Нажали: в граф ушла одна запись `change`.\n"
-                   "3. Движок видит, что оба узла названы в одном предложении, и спрашивает модель про эту пару. Приходит карточка «Refund worker —writes to→ Payments database», внизу «движок: оба названы в одном предложении».\n"
+                   "3. Движок видит, что оба узла названы в одном предложении, и спрашивает модель про эту пару. Приходит карточка «Обработчик возвратов —пишет в→ База платежей», внизу «движок: оба названы в одном предложении».\n"
                    "4. Вы принимаете и её. Пару «refund-worker — order-events» движок не предложил: в тексте нет сигнала, а модель сама связей не придумывает."),
-            "de": ("Offen ist der Graph «Platform — production». Sie hängen das Runbook des Payments-Teams an. Darin steht: „refund-worker schreibt Erstattungen in payments-db“.\n\n"
-                   "1. Das Modell schlägt einen Knoten vom Typ Service «Refund worker» vor. Die Karte zeigt das Formular der Service-Felder und «Es fehlen Pflichtfelder: slug, tier — ausfüllen, um anzunehmen». «Annehmen» fehlt.\n"
+            "de": ("Offen ist der Graph «Plattform — Produktion». Sie hängen das Runbook des Payments-Teams an. Darin steht: „refund-worker schreibt Erstattungen in payments-db“.\n\n"
+                   "1. Das Modell schlägt einen Knoten vom Typ «Dienst» vor: «Erstattungs-Worker». Die Karte zeigt das Formular der Dienst-Felder und «Es fehlen Pflichtfelder: slug, tier — ausfüllen, um anzunehmen». «Annehmen» fehlt.\n"
                    "2. Sie tragen slug `refund-worker` ein und wählen bei tier «Kritisch». Jetzt passt die Karte zum Typ — «Annehmen» erscheint. Ein Klick, und eine `change`-Änderung geht in den Graphen.\n"
-                   "3. Die Engine sieht beide Knoten im selben Satz und fragt das Modell nach diesem Paar. Es kommt die Karte «Refund worker —writes to→ Payments database», darunter «Engine: beide im selben Satz genannt».\n"
+                   "3. Die Engine sieht beide Knoten im selben Satz und fragt das Modell nach diesem Paar. Es kommt die Karte «Erstattungs-Worker —schreibt in→ Zahlungsdatenbank», darunter «Engine: beide im selben Satz genannt».\n"
                    "4. Sie nehmen auch sie an. Das Paar refund-worker — order-events schlägt die Engine nicht vor: im Text gibt es kein Signal, und das Modell erfindet keine Verknüpfungen."),
             "en": ("“Platform — production” is open. You attach the payments team's runbook. It says: “refund-worker writes refunds to payments-db”.\n\n"
                    "1. The model proposes a Service node “Refund worker”. The card shows the Service fields as a form and “Required fields missing: slug, tier — fill them in to accept”. There is no “Accept”.\n"
@@ -46,12 +46,12 @@ TOPICS = [
                    "4. You accept it too. The engine never offered refund-worker — order-events: the text gives no signal for it, and the model does not invent links."),
         },
         items=[
-            sc(ru=("Вы приложили 40-страничный документ к «Platform — production». Ассистент выдал 25 карточек узлов и 30 карточек связей. Вы закрыли браузер, не тронув ни одной. Что изменилось в графе?",
+            sc(ru=("Вы приложили 40-страничный документ к графу «Платформа — продакшен». Ассистент выдал 25 карточек узлов и 30 карточек связей. Вы закрыли браузер, не тронув ни одной. Что изменилось в графе?",
                    ["Ничего: в граф пишет только принятая карточка",
                     "Появились 25 узлов со статусом предложения",
                     "Узлы и связи сохранены как черновики графа",
                     "Узлы записаны, связи ждут подтверждения"], 0),
-               de=("Sie haben ein 40-seitiges Dokument an «Platform — production» angehängt. Der Assistent liefert 25 Knotenkarten und 30 Verknüpfungskarten. Sie schließen den Browser, ohne eine anzurühren. Was hat sich im Graphen geändert?",
+               de=("Sie haben ein 40-seitiges Dokument an «Plattform — Produktion» angehängt. Der Assistent liefert 25 Knotenkarten und 30 Verknüpfungskarten. Sie schließen den Browser, ohne eine anzurühren. Was hat sich im Graphen geändert?",
                    ["Nichts: nur eine angenommene Karte schreibt etwas",
                     "25 Knoten sind als Vorschläge hinzugekommen",
                     "Knoten und Verknüpfungen liegen als Entwürfe im Graphen",
@@ -76,12 +76,12 @@ TOPICS = [
                     "The ontology lists the allowed pairs, and all of them are written",
                     "The engine picks pairs from text signals; the model judges them",
                     "The author first draws each link on the map by hand"], 2)),
-            sc(ru=("На карточке узла типа Service написано «Не хватает обязательных полей: tier — заполните, чтобы принять». Как довести её до графа?",
+            sc(ru=("На карточке узла типа «Сервис» написано «Не хватает обязательных полей: tier — заполните, чтобы принять». Как довести её до графа?",
                    ["Нажать «Принять»: сервер подставит tier по умолчанию",
                     "Заполнить tier в форме карточки — появится «Принять»",
                     "Принять как есть: узел ляжет предложением без tier",
                     "Отклонить и сделать tier необязательным в этой карточке"], 1),
-               de=("Auf einer Service-Knotenkarte steht «Es fehlen Pflichtfelder: tier — ausfüllen, um anzunehmen». Wie kommt sie in den Graphen?",
+               de=("Auf einer Knotenkarte vom Typ «Dienst» steht «Es fehlen Pflichtfelder: tier — ausfüllen, um anzunehmen». Wie kommt sie in den Graphen?",
                    ["«Annehmen» drücken: der Server setzt tier auf einen Standardwert",
                     "tier im Formular der Karte ausfüllen — dann erscheint «Annehmen»",
                     "So annehmen: der Knoten wird ohne tier als Vorschlag gespeichert",
@@ -123,16 +123,16 @@ TOPICS = [
                    "\n\n“@” at the start or after a space searches the graph's nodes on the server (up to 8, with their type). The text stays as typed; the model also gets the exact id of each node mentioned — as long as “@Title” is still in the text. ↑↓ move, Tab completes, Esc closes the list."),
         },
         example={
-            "ru": ("В «Platform — production»:\n\n"
-                   "1. `/find checkout` — на карте вид с найденным, в чате «На карте — что нашлось по «checkout»: …» и число. Модель не вызывалась.\n"
+            "ru": ("В графе «Платформа — продакшен»:\n\n"
+                   "1. `/find оформлен` — на карте вид с найденным, в чате «На карте — что нашлось по «оформлен»: …» и число. Модель не вызывалась.\n"
                    "2. `/save Путь оформления заказа` — вид сохранён. Без включённого вида та же команда ответила бы «Команда /save сейчас ни к чему не применима.»\n"
                    "3. `/budget` — «Сегодня израсходовано 18240 из 400000 токенов, осталось 381760.»\n"
-                   "4. «Кого вызывает @Checkout API?» — вы выбрали узел из списка. В чате текст как есть, а модель после вопроса видит строку `checkout-api — Checkout API` и ищет связи именно этого узла, не угадывая по названию."),
-            "de": ("In «Platform — production»:\n\n"
+                   "4. «Кого вызывает @API оформления заказа?» — вы выбрали узел из списка. В чате текст как есть, а модель после вопроса видит строку `checkout-api — API оформления заказа` и ищет связи именно этого узла, не угадывая по названию."),
+            "de": ("In «Plattform — Produktion»:\n\n"
                    "1. `/find checkout` — die Karte zeigt eine Ansicht mit den Treffern, im Chat «Auf der Karte — was zu „checkout“ gefunden wurde: …» mit der Zahl. Kein Modellaufruf.\n"
                    "2. `/save Checkout-Pfad` — die Ansicht ist gespeichert. Ohne aktive Ansicht hätte derselbe Befehl «Der Befehl /save passt gerade auf nichts.» geantwortet.\n"
                    "3. `/budget` — «Heute verbraucht: 18240 von 400000 Tokens, übrig 381760.»\n"
-                   "4. „Wen ruft @Checkout API auf?“ — Sie haben den Knoten aus der Liste gewählt. Im Chat steht der Text wie getippt; das Modell sieht nach der Frage die Zeile `checkout-api — Checkout API` und sucht die Verknüpfungen genau dieses Knotens, ohne am Titel zu raten."),
+                   "4. „Wen ruft @Checkout-API auf?“ — Sie haben den Knoten aus der Liste gewählt. Im Chat steht der Text wie getippt; das Modell sieht nach der Frage die Zeile `checkout-api — Checkout-API` und sucht die Verknüpfungen genau dieses Knotens, ohne am Titel zu raten."),
             "en": ("In “Platform — production”:\n\n"
                    "1. `/find checkout` — the map shows a view of the matches; the chat says “On the map — what matches «checkout»: …” with the count. No model call.\n"
                    "2. `/save Checkout path` — the view is saved. With no view on, the same command would answer “The command /save has nothing to act on right now.”\n"
@@ -170,12 +170,12 @@ TOPICS = [
                     "It saves an empty view and suggests filling it",
                     "It asks the model to build a view first",
                     "“The command /save has nothing to act on right now.”"], 3)),
-            sc(ru=("Вы написали «Что читает @Orders database?», выбрав узел из списка, потом стёрли «@Orders database» и вписали «базу заказов». Что получит модель?",
+            sc(ru=("Вы написали «Что читает @База заказов?», выбрав узел из списка, потом стёрли «@База заказов» и вписали «хранилище заказов». Что получит модель?",
                    ["Текст и id orders-db: выбранный узел запомнен",
                     "Только текст: «@Название» стёрто, id не уходит",
                     "Ошибку: упоминание нельзя редактировать",
                     "id ближайшего по смыслу узла из поиска"], 1),
-               de=("Sie schreiben „Was liest @Orders database?“ und wählen den Knoten aus der Liste, löschen dann „@Orders database“ und schreiben „die Bestelldatenbank“. Was bekommt das Modell?",
+               de=("Sie schreiben „Was liest @Bestelldatenbank?“ und wählen den Knoten aus der Liste, löschen dann „@Bestelldatenbank“ und schreiben „den Speicher der Bestellungen“. Was bekommt das Modell?",
                    ["Den Text und die id orders-db: der gewählte Knoten bleibt gemerkt",
                     "Nur den Text: «@Titel» ist gelöscht, also keine id",
                     "Einen Fehler: eine Erwähnung lässt sich nicht bearbeiten",
@@ -217,13 +217,13 @@ TOPICS = [
                    "\n\nEach round is a model call, and the conversation so far is sent again. So the daily token budget bounds the cost (the “Tokens per day” section of Settings, 400000 per device by default)."),
         },
         example={
-            "ru": ("Вопрос в «Platform — production»: «Есть ли петля вызовов между сервисами?»\n\n"
-                   "1. Круг 1: модель вызывает `describe-ontology` — узнаёт, что связь вызова называется `calls`.\n"
+            "ru": ("Вопрос в графе «Платформа — продакшен»: «Есть ли петля вызовов между сервисами?»\n\n"
+                   "1. Круг 1: модель вызывает `describe-ontology` — узнаёт, что у связи «вызывает» id `calls`.\n"
                    "2. Круг 2: `find-cycles` с `relation: \"calls\"`. Сервер считает по всему графу и отвечает: один цикл, order-service и payment-service. Ответ детерминирован — тот же граф, тот же ответ.\n"
                    "3. Круг 3: инструментов больше не нужно, модель отвечает: payment-service вызывает order-service, а order-service — payment-service.\n\n"
                    "В чате две строки «запрос: …» и ответ. Три вызова модели, все — внутри дневного лимита. Ничего не записано."),
-            "de": ("Frage in «Platform — production»: „Gibt es eine Aufrufschleife zwischen den Services?“\n\n"
-                   "1. Runde 1: das Modell ruft `describe-ontology` auf und erfährt, dass die Aufrufbeziehung `calls` heißt.\n"
+            "de": ("Frage in «Plattform — Produktion»: „Gibt es eine Aufrufschleife zwischen den Diensten?“\n\n"
+                   "1. Runde 1: das Modell ruft `describe-ontology` auf und erfährt, dass die Beziehung «ruft auf» die id `calls` hat.\n"
                    "2. Runde 2: `find-cycles` mit `relation: \"calls\"`. Der Server rechnet über den ganzen Graphen: ein Zyklus, order-service und payment-service. Die Antwort ist deterministisch — gleicher Graph, gleiche Antwort.\n"
                    "3. Runde 3: kein Werkzeug mehr nötig, das Modell antwortet: payment-service ruft order-service auf und order-service wiederum payment-service.\n\n"
                    "Im Chat stehen zwei Zeilen «Abfrage: …» und die Antwort. Drei Modellaufrufe, alle im Tageslimit. Nichts wurde geschrieben."),
@@ -315,7 +315,7 @@ TOPICS = [
             "de": ("1. „Zeig checkout-api und alles, was es aufruft, zwei Schritte tief.“ → `view-expand` mit `node: checkout-api`, `relation: calls`, `direction: out`, `depth: 2`. Auf der Karte: ein Entwurf.\n"
                    "2. „Nimm notification-service raus.“ → `view-hide`. Der Entwurf wird enger; `view-back` holte den Schritt zurück.\n"
                    "3. „Speichere das als «Checkout-Aufrufbaum» für das Team.“ → `view-save` mit `pinned: true`. Die Ansicht ist gespeichert und kennt beide Bitten.\n"
-                   "4. Einen Monat später ruft checkout-api einen neuen Service auf. Eine Kollegin öffnet «Ansichten» und drückt bei dieser Ansicht «Erneut fragen»: beide Bitten gehen an den Assistenten, er baut die Ansicht neu — der neue Service ist auf der Karte. Einfaches Öffnen hätte die gespeicherten Schritte wiederholt, ebenfalls auf dem aktuellen Graphen."),
+                   "4. Einen Monat später ruft checkout-api einen neuen Dienst auf. Eine Kollegin öffnet «Ansichten» und drückt bei dieser Ansicht «Erneut fragen»: beide Bitten gehen an den Assistenten, er baut die Ansicht neu — der neue Dienst ist auf der Karte. Einfaches Öffnen hätte die gespeicherten Schritte wiederholt, ebenfalls auf dem aktuellen Graphen."),
             "en": ("1. “Show checkout-api and everything it calls, two steps deep.” → `view-expand` with `node: checkout-api`, `relation: calls`, `direction: out`, `depth: 2`. The map shows a draft.\n"
                    "2. “Take notification-service out.” → `view-hide`. The draft narrows; `view-back` would undo the step.\n"
                    "3. “Save it as “Checkout call tree” for the team.” → `view-save` with `pinned: true`. The view is saved and keeps both requests.\n"
@@ -414,12 +414,12 @@ TOPICS = [
                    "• In the learning profile, tools show the model how many questions a topic has — never the stems, the options or the keys."),
         },
         example={
-            "ru": ("Один вечер в «Platform — production»:\n\n"
-                   "1. Ассистент прочитал архитектурную записку и предложил связь «payment-service —owned-by→ team-shop». У payment-service уже есть владелец, а `owned-by` допускает не больше одной связи. Карточку приняли — guard отказал (`too-many-links`), карточка помечена отказом, граф не изменился.\n"
+            "ru": ("Один вечер в графе «Платформа — продакшен»:\n\n"
+                   "1. Ассистент прочитал архитектурную записку и предложил связь «Платёжный сервис —принадлежит→ Команда витрины». У «Платёжного сервиса» уже есть владелец, а «принадлежит» (`owned-by`) допускает не больше одной связи. Карточку приняли — guard отказал (`too-many-links`), карточка помечена отказом, граф не изменился.\n"
                    "2. Агент с MCP-токеном пытается вызвать `change`. Запись на сервере не включена — такого инструмента в его списке просто нет.\n"
                    "3. Вечером лимит кончился. Следующий вопрос ассистенту не уходит к провайдеру: «Дневной лимит токенов исчерпан (…) — запрос не отправлен. Поднимите лимит в Настройках или продолжите завтра.» Команды вроде `/budget` при этом работают."),
-            "de": ("Ein Abend in «Platform — production»:\n\n"
-                   "1. Der Assistent hat eine Architekturnotiz gelesen und schlägt „payment-service —owned-by→ team-shop“ vor. payment-service hat schon ein Team, und `owned-by` erlaubt höchstens eine Verknüpfung. Die Karte wird angenommen — der Guard lehnt ab (`too-many-links`), die Karte ist als abgelehnt markiert, der Graph unverändert.\n"
+            "de": ("Ein Abend in «Plattform — Produktion»:\n\n"
+                   "1. Der Assistent hat eine Architekturnotiz gelesen und schlägt „Zahlungsdienst —gehört zu→ Storefront-Team“ vor. Der Zahlungsdienst hat schon ein Team, und «gehört zu» (`owned-by`) erlaubt höchstens eine Verknüpfung. Die Karte wird angenommen — der Guard lehnt ab (`too-many-links`), die Karte ist als abgelehnt markiert, der Graph unverändert.\n"
                    "2. Ein Agent mit MCP-Token versucht `change`. Schreiben ist auf dem Server nicht eingeschaltet — das Werkzeug steht gar nicht in seiner Liste.\n"
                    "3. Abends ist das Limit aufgebraucht. Die nächste Frage geht nicht zum Anbieter: «Das Tageslimit an Tokens ist erreicht (…) — die Anfrage wurde nicht gesendet. Erhöhen Sie das Limit in den Einstellungen oder machen Sie morgen weiter.» Befehle wie `/budget` gehen weiter."),
             "en": ("One evening in “Platform — production”:\n\n"
@@ -443,12 +443,12 @@ TOPICS = [
                     "The budget quietly resets to the default 400000 and calls go on as usual",
                     "Spent: every call refused until a budget is saved or a new UTC day",
                     "The server takes over the counting"], 2)),
-            sc(ru=("Агент с включённой записью MCP отправляет `change`, где у Service checkout-api `replicas: 500` (поле объявлено от 1 до 200). Что произойдёт?",
+            sc(ru=("Агент с включённой записью MCP отправляет `change`, где у сервиса checkout-api `replicas: 500` (поле объявлено от 1 до 200). Что произойдёт?",
                    ["Сохранится: агенту с токеном доверяют",
                     "Отказ целиком, `property-misfit`, ничего не сохранено",
                     "Узел сохранится предложением, которое примет автор",
                     "Сохранится, а во всплывающем окне узла появится пометка о несоответствии"], 1),
-               de=("Ein Agent mit eingeschaltetem MCP-Schreiben sendet `change` mit `replicas: 500` für den Service checkout-api (das Feld ist mit 1 bis 200 deklariert). Was passiert?",
+               de=("Ein Agent mit eingeschaltetem MCP-Schreiben sendet `change` mit `replicas: 500` für den Dienst checkout-api (das Feld ist mit 1 bis 200 deklariert). Was passiert?",
                    ["Gespeichert: einem Agenten mit Token wird vertraut",
                     "Ganz abgelehnt, `property-misfit`, nichts gespeichert",
                     "Als Vorschlag gespeichert, den eine Autorin annimmt",
@@ -561,12 +561,12 @@ TOPICS = [
                     "“api”",
                     "The server operator's name",
                     "“mcp”"], 0)),
-            sc(ru=("Вы переименовали узел: «Checkout API» → «Checkout service». Какая операция в событии?",
+            sc(ru=("Вы переименовали узел: «API оформления заказа» → «Сервис оформления заказа». Какая операция в событии?",
                    ["`node-remove` старого и `node-set` нового узла",
                     "`graph-set` с новым названием",
                     "`node-set` с новым `title` у того же id",
                     "`edge-set` к узлу с новым названием"], 2),
-               de=("Sie benennen einen Knoten um: «Checkout API» → «Checkout service». Welche Operation steht im Ereignis?",
+               de=("Sie benennen einen Knoten um: «Checkout-API» → «Checkout-Dienst». Welche Operation steht im Ereignis?",
                    ["`node-remove` des alten und `node-set` eines neuen Knotens",
                     "`graph-set` mit dem neuen Titel",
                     "`node-set` mit neuem `title` bei derselben id",
@@ -605,11 +605,11 @@ TOPICS = [
                    "\n\n==While a time is set, editing is off:== the editing controls are absent, and an attempt to write answers “You are looking at a past state of the graph — editing is off. Press “Now”.” The guard still judges every event against the current graph; a change dated before what it touches simply folds to nothing in an earlier cut."),
         },
         example={
-            "ru": ("В журнале «Platform — production» есть событие, которое меняет у payment-service `replicas` на 10: `:ev/ts` — 20 ноября (сделано в копии другой команды), `:ev/recorded` — 3 декабря (принято сюда).\n\n"
+            "ru": ("В журнале графа «Платформа — продакшен» есть событие, которое меняет у payment-service `replicas` на 10: `:ev/ts` — 20 ноября (сделано в копии другой команды), `:ev/recorded` — 3 декабря (принято сюда).\n\n"
                    "1. «Состояние на» 25 ноября: на карте `replicas` 10 — изменение к тому дню уже было сделано.\n"
                    "2. «Известно к» 25 ноября: `replicas` старое — граф об изменении ещё не знал.\n"
                    "3. Вы пробуете поправить узел в этом срезе — правка отключена. «Сейчас» — и граф снова текущий, можно править."),
-            "de": ("Im Protokoll von «Platform — production» steht ein Ereignis, das bei payment-service `replicas` auf 10 setzt: `:ev/ts` 20. November (in der Kopie eines anderen Teams gemacht), `:ev/recorded` 3. Dezember (hier aufgenommen).\n\n"
+            "de": ("Im Protokoll von «Plattform — Produktion» steht ein Ereignis, das bei payment-service `replicas` auf 10 setzt: `:ev/ts` 20. November (in der Kopie eines anderen Teams gemacht), `:ev/recorded` 3. Dezember (hier aufgenommen).\n\n"
                    "1. «Stand am» 25. November: die Karte zeigt `replicas` 10 — die Änderung war an dem Tag schon gemacht.\n"
                    "2. «Bekannt bis» 25. November: der alte Wert — der Graph wusste noch nichts davon.\n"
                    "3. Sie versuchen, den Knoten in diesem Schnitt zu bearbeiten — Bearbeiten ist aus. «Jetzt», und der Graph ist wieder aktuell und bearbeitbar."),
@@ -689,7 +689,7 @@ TOPICS = [
                    '              "properties": {"slug": "refund-worker", "tier": "standard"}}],\n'
                    '   "edges": [{"from": {"type": "Service", "key": "refund-worker"}, "relation": "writes", "to": "payments-db"}]}'
                    "\n\nОдин патч — ОДНО изменение `change`: его судят правила графа, как правку автора, и сохраняют целиком или целиком отклоняют (`422` с причиной: `property-misfit`, `too-many-links`…). `id` обязателен — это id вашего запроса; он становится id события, а рядом хранится хэш запроса (`:ev/request`). Тот же патч ещё раз отвечает `{\"stored\": false}` — дважды ничего не пишется; тот же id с другим содержимым — `409 id-reused`."
-                   "\n\nУ Service объявлено `identity: slug`, поэтому узел может прийти без `id`: обновится Service, у которого slug `refund-worker`, а если такого нет — он создастся с id `Service:refund-worker`. Конец ребра называет узел так же: `{\"type\": \"Service\", \"key\": \"…\"}`."
+                   "\n\nУ типа «Сервис» (`Service`) объявлено `identity: slug`, поэтому узел может прийти без `id`: обновится сервис, у которого slug `refund-worker`, а если такого нет — он создастся с id `Service:refund-worker`. Конец ребра называет узел так же: `{\"type\": \"Service\", \"key\": \"…\"}`."
                    "\n\n`mode`: `merge` (по умолчанию: присланные поля заменяют прежние, `null` удаляет), `replace` (узел или ребро становится ровно тем, что прислано), `snapshot` (как replace, и всё неприсланное удаляется). `base` — число событий, которое вы прочли: если граф ушёл дальше, `409 graph-moved` с `head`. Токен — `Authorization: Bearer` с `[:api :token]` или токеном из `[:api :clients]`; пока ни одного нет, вход открыт."),
             "de": ("Jedes System schreibt Knoten und Kanten als einfaches JSON in einen Graphen, ohne etwas über Ereignisse zu wissen. Der Body nennt alles, auch den Graphen: ==eine id steht nie in einer URL==, darum ist eine Nachricht aus einer Queue eine ganze Anfrage."
                    "\n\n"
@@ -698,7 +698,7 @@ TOPICS = [
                    '              "properties": {"slug": "refund-worker", "tier": "standard"}}],\n'
                    '   "edges": [{"from": {"type": "Service", "key": "refund-worker"}, "relation": "writes", "to": "payments-db"}]}'
                    "\n\nEin Patch ist EINE `change`-Änderung: die Regeln des Graphen beurteilen ihn wie eine Bearbeitung durch eine Autorin, er wird ganz gespeichert oder ganz abgelehnt (`422` mit Grund: `property-misfit`, `too-many-links` …). `id` ist Pflicht — die id Ihrer Anfrage; sie wird die id des Ereignisses, daneben steht ein Hash der Anfrage (`:ev/request`). Derselbe Patch noch einmal antwortet `{\"stored\": false}` — nichts wird doppelt geschrieben; dieselbe id mit anderem Inhalt ergibt `409 id-reused`."
-                   "\n\nService deklariert `identity: slug`, also darf ein Knoten ohne `id` kommen: aktualisiert wird der Service mit slug `refund-worker`, gibt es keinen, entsteht er mit der id `Service:refund-worker`. Ein Kantenende nennt einen Knoten genauso: `{\"type\": \"Service\", \"key\": \"…\"}`."
+                   "\n\nDer Typ «Dienst» (`Service`) deklariert `identity: slug`, also darf ein Knoten ohne `id` kommen: aktualisiert wird der Dienst mit slug `refund-worker`, gibt es keinen, entsteht er mit der id `Service:refund-worker`. Ein Kantenende nennt einen Knoten genauso: `{\"type\": \"Service\", \"key\": \"…\"}`."
                    "\n\n`mode`: `merge` (Standard: gesendete Felder ersetzen die bisherigen, `null` entfernt eines), `replace` (Knoten oder Kante wird genau das Gesendete), `snapshot` (wie replace, und alles nicht Gesendete wird entfernt). `base` — die Zahl der Ereignisse, die Sie gelesen haben: ist der Graph weiter, `409 graph-moved` mit `head`. Token: `Authorization: Bearer` mit `[:api :token]` oder einem Token aus `[:api :clients]`; solange keiner gesetzt ist, ist der Eingang offen."),
             "en": ("Any system writes nodes and edges in plain JSON, with no knowledge of events. The body names everything, the graph too: ==no id is ever in a URL==, so a message taken from a queue is a whole request."
                    "\n\n"
@@ -711,13 +711,13 @@ TOPICS = [
                    "\n\n`mode`: `merge` (default: the fields you send replace those, `null` removes one), `replace` (each node or edge becomes exactly what you send), `snapshot` (replace, and everything not sent is removed). `base` — the event count you last read: if the graph moved past it, `409 graph-moved` with `head`. Token: `Authorization: Bearer` with `[:api :token]` or a token from `[:api :clients]`; while none is set, the endpoint is open."),
         },
         example={
-            "ru": ("Каталог сервисов синхронизирует «Platform — production» патчами.\n\n"
+            "ru": ("Каталог сервисов синхронизирует граф «Платформа — продакшен» патчами.\n\n"
                    "1. Шлёт патч выше с `id: deploy-2026-12-04-0042` → `200 {\"stored\": true, \"head\": 1241, …}`. Узел `Service:refund-worker` и ребро `writes` легли одним событием.\n"
                    "2. Ответ потерялся по таймауту; очередь доставила то же сообщение снова → `200 {\"stored\": false}`. Ничего не записано дважды.\n"
                    "3. Ошибка в коде: следующая синхронизация ушла с тем же id, но с `replicas: 3` → `409 id-reused`.\n"
                    "4. С `base: 1241` каталог шлёт новый патч, но за это время кто-то поправил граф на карте (head 1243) → `409 graph-moved` с `head: 1243`. Каталог перечитывает граф и решает заново.\n"
                    "5. Патч, где у одного из трёх узлов `replicas: 500`, отклонён целиком: `422 property-misfit`, два других узла тоже не записаны."),
-            "de": ("Ein Service-Katalog gleicht «Platform — production» per Patch ab.\n\n"
+            "de": ("Ein Dienstkatalog gleicht «Plattform — Produktion» per Patch ab.\n\n"
                    "1. Er sendet den Patch oben mit `id: deploy-2026-12-04-0042` → `200 {\"stored\": true, \"head\": 1241, …}`. Knoten `Service:refund-worker` und Kante `writes` sind ein Ereignis.\n"
                    "2. Die Antwort geht per Timeout verloren; die Queue liefert dieselbe Nachricht erneut → `200 {\"stored\": false}`. Nichts ist doppelt.\n"
                    "3. Ein Bug: der nächste Abgleich geht mit derselben id, aber `replicas: 3` hinaus → `409 id-reused`.\n"
@@ -746,12 +746,12 @@ TOPICS = [
                     "`200 {\"stored\": true}`, and the nodes are written a second time",
                     "`200 {\"stored\": false}`: recognised, nothing written",
                     "`422`: those nodes already exist"], 2)),
-            sc(ru=("В патче три узла Service; у одного `replicas: 500` при объявленном максимуме 200. Что сохранится?",
+            sc(ru=("В патче три узла типа «Сервис»; у одного `replicas: 500` при объявленном максимуме 200. Что сохранится?",
                    ["Ничего: отказ целиком, `422 property-misfit`",
                     "Два верных узла; третий отклонён",
                     "Все три, а неверное значение будет помечено",
                     "Все три, но `replicas` у третьего отброшено"], 0),
-               de=("Ein Patch hat drei Service-Knoten; einer hat `replicas: 500` bei deklariertem Maximum 200. Was wird gespeichert?",
+               de=("Ein Patch hat drei Knoten vom Typ «Dienst»; einer hat `replicas: 500` bei deklariertem Maximum 200. Was wird gespeichert?",
                    ["Nichts: ganz abgelehnt, `422 property-misfit`",
                     "Die zwei richtigen Knoten; der dritte wird abgelehnt",
                     "Alle drei, der falsche Wert wird markiert",
@@ -762,14 +762,14 @@ TOPICS = [
                     "All three, with the bad value marked for review",
                     "All three, but the third one's `replicas` is dropped"], 0)),
             sc(ru=("Что значит конец ребра `{\"type\": \"Service\", \"key\": \"checkout-api\"}`?",
-                   ["Узел типа Service с названием «checkout-api»",
-                    "Service, чей slug (идентичность) — checkout-api",
-                    "Всегда новый узел Service с id checkout-api",
+                   ["Узел типа «Сервис» с названием «checkout-api»",
+                    "Сервис, чей slug (идентичность) — checkout-api",
+                    "Всегда новый узел типа «Сервис» с id checkout-api",
                     "Ничего: конец ребра — только id узла, такой откажут"], 1),
                de=("Was bedeutet das Kantenende `{\"type\": \"Service\", \"key\": \"checkout-api\"}`?",
-                   ["Den Knoten vom Typ Service mit dem Titel „checkout-api“",
-                    "Den Service, dessen slug (seine Identität) checkout-api ist",
-                    "Immer einen neuen Service-Knoten mit der id checkout-api",
+                   ["Den Knoten vom Typ «Dienst» mit dem Titel „checkout-api“",
+                    "Den Dienst, dessen slug (seine Identität) checkout-api ist",
+                    "Immer einen neuen Dienst-Knoten mit der id checkout-api",
                     "Nichts: ein Kantenende muss eine Knoten-id sein, also Ablehnung"], 1),
                en=("What does the edge end `{\"type\": \"Service\", \"key\": \"checkout-api\"}` mean?",
                    ["The Service node whose title is “checkout-api”",
@@ -798,7 +798,7 @@ TOPICS = [
                    "\n\n"
                    '  {"graph": "urn:acme:platform:prod", "since": 1241}\n'
                    '  → {"graph": "urn:acme:platform:prod", "since": 1241, "head": 1250, "more": false, "lastId": "…",\n'
-                   '     "nodes": [{"id": "checkout-api", "type": "Service", "title": "Checkout API", "status": "accepted", "properties": {…}}],\n'
+                   '     "nodes": [{"id": "checkout-api", "type": "Service", "title": "API оформления заказа", "status": "accepted", "properties": {…}}],\n'
                    '     "edges": [{"from": "checkout-api", "relation": "calls", "to": "fraud-scoring", "status": "accepted"}],\n'
                    '     "removed": {"nodes": [], "edges": [{"from": "checkout-api", "relation": "calls", "to": "pricing-engine"}]}}'
                    "\n\nКаждый узел и ребро приходит один раз — таким, каков он сейчас, сколько бы раз ни менялся. В ленте узлы и связи между ними; материал и источники остаются делом приложения. `since: 0` читает весь граф."
@@ -807,7 +807,7 @@ TOPICS = [
                    "\n\n"
                    '  {"graph": "urn:acme:platform:prod", "since": 1241}\n'
                    '  → {"graph": "urn:acme:platform:prod", "since": 1241, "head": 1250, "more": false, "lastId": "…",\n'
-                   '     "nodes": [{"id": "checkout-api", "type": "Service", "title": "Checkout API", "status": "accepted", "properties": {…}}],\n'
+                   '     "nodes": [{"id": "checkout-api", "type": "Service", "title": "Checkout-API", "status": "accepted", "properties": {…}}],\n'
                    '     "edges": [{"from": "checkout-api", "relation": "calls", "to": "fraud-scoring", "status": "accepted"}],\n'
                    '     "removed": {"nodes": [], "edges": [{"from": "checkout-api", "relation": "calls", "to": "pricing-engine"}]}}'
                    "\n\nJeder Knoten und jede Kante kommt einmal — so, wie sie jetzt sind, egal wie oft sie sich änderten. Im Feed stehen Knoten und die Verknüpfungen zwischen ihnen; Material und Quellen bleiben Sache der App. `since: 0` liest den ganzen Graphen."
@@ -823,13 +823,13 @@ TOPICS = [
                    "\n\n==The cursor is `head`.== Apply the page, store `head`, and ask again from it. One answer carries at most 10 000 changed nodes and edges (`limit` asks for fewer). On a bigger change `more` is `true`: ask again from that `head` until it is `false`; `lastId`, the last event's id, comes on that last page. An event is never split across pages. The token is `/api/patch`'s; a deleted graph answers `410`."),
         },
         example={
-            "ru": ("Внутренний портал держит копию «Platform — production» и опрашивает ленту раз в минуту.\n\n"
+            "ru": ("Внутренний портал держит копию графа «Платформа — продакшен» и опрашивает ленту раз в минуту.\n\n"
                    "1. Первый запуск: `since: 0`. Приходит `more: true`, `head: 870` — портал применяет страницу, сохраняет 870, спрашивает с `since: 870`, и так до `more: false` на `head: 1241`.\n"
-                   "2. Через минуту: `since: 1241` → `head: 1250`. checkout-api за это время меняли трижды — в ответе он один раз, с текущими `replicas`. Ребро «checkout-api calls pricing-engine» — в `removed.edges`.\n"
+                   "2. Через минуту: `since: 1241` → `head: 1250`. checkout-api за это время меняли трижды — в ответе он один раз, с текущими `replicas`. Ребро «вызывает» от checkout-api к pricing-engine — в `removed.edges`.\n"
                    "3. Портал упал, применив страницу, но не сохранив 1250. После перезапуска он снова спрашивает с 1241 и получает те же записи такими, каковы они сейчас. Если он записывает их как upsert, ничего не потеряно и не задвоено."),
-            "de": ("Ein internes Portal hält eine Kopie von «Platform — production» und fragt den Feed jede Minute ab.\n\n"
+            "de": ("Ein internes Portal hält eine Kopie von «Plattform — Produktion» und fragt den Feed jede Minute ab.\n\n"
                    "1. Erster Lauf: `since: 0`. Es kommt `more: true`, `head: 870` — das Portal wendet die Seite an, speichert 870, fragt mit `since: 870` und so weiter bis `more: false` bei `head: 1241`.\n"
-                   "2. Eine Minute später: `since: 1241` → `head: 1250`. checkout-api wurde dreimal geändert — in der Antwort steht es einmal, mit den aktuellen `replicas`. Die Kante „checkout-api calls pricing-engine“ steht in `removed.edges`.\n"
+                   "2. Eine Minute später: `since: 1241` → `head: 1250`. checkout-api wurde dreimal geändert — in der Antwort steht es einmal, mit den aktuellen `replicas`. Die Kante „ruft auf“ von checkout-api zu pricing-engine steht in `removed.edges`.\n"
                    "3. Das Portal stürzt ab, nachdem es die Seite angewandt, aber 1250 noch nicht gespeichert hat. Nach dem Neustart fragt es wieder ab 1241 und bekommt dieselben Datensätze, wie sie jetzt sind. Schreibt es sie als Upsert, geht nichts verloren und nichts doppelt."),
             "en": ("An internal portal keeps a copy of “Platform — production” and polls the feed every minute.\n\n"
                    "1. First run: `since: 0`. It gets `more: true`, `head: 870` — the portal applies the page, stores 870, asks with `since: 870`, and so on until `more: false` at `head: 1241`.\n"
@@ -921,15 +921,15 @@ TOPICS = [
         },
         example={
             "ru": ("Агент разработчика подключён к серверу, `[:mcp :writes] true`.\n\n"
-                   "1. `list-graphs` → среди прочих `urn:acme:platform:prod — Platform — production [ontology: urn:acme:ontology:platform]`.\n"
-                   "2. `describe-ontology` на этом URN: Service опознаётся по slug, tier обязателен и бывает critical, standard или experimental.\n"
-                   "3. `search-nodes` «payments», потом `open-node` payment-service.\n"
+                   "1. `list-graphs` → среди прочих `urn:acme:platform:prod — Платформа — продакшен [ontology: urn:acme:ontology:platform]`.\n"
+                   "2. `describe-ontology` на этом URN: «Сервис» (`Service`) опознаётся по slug, tier обязателен и бывает critical, standard или experimental.\n"
+                   "3. `search-nodes` «плат», потом `open-node` payment-service.\n"
                    "4. `change`: payment-service, `replicas: 10` → «Stored in urn:acme:platform:prod: the graph has … events.» Автор события — «mcp».\n"
                    "5. `change`: payment-service, `tier: \"gold\"` → «Refused, nothing stored: property-misfit …» — значения нет в enum, граф не изменился."),
             "de": ("Ein Entwickler-Agent ist mit dem Server verbunden, `[:mcp :writes] true`.\n\n"
-                   "1. `list-graphs` → unter anderem `urn:acme:platform:prod — Platform — production [ontology: urn:acme:ontology:platform]`.\n"
-                   "2. `describe-ontology` auf dieser URN: ein Service wird über slug identifiziert, tier ist Pflicht und ist critical, standard oder experimental.\n"
-                   "3. `search-nodes` „payments“, dann `open-node` payment-service.\n"
+                   "1. `list-graphs` → unter anderem `urn:acme:platform:prod — Plattform — Produktion [ontology: urn:acme:ontology:platform]`.\n"
+                   "2. `describe-ontology` auf dieser URN: ein «Dienst» (`Service`) wird über slug identifiziert, tier ist Pflicht und ist critical, standard oder experimental.\n"
+                   "3. `search-nodes` „zahl“, dann `open-node` payment-service.\n"
                    "4. `change`: payment-service, `replicas: 10` → «Stored in urn:acme:platform:prod: the graph has … events.» Autor des Ereignisses: «mcp».\n"
                    "5. `change`: payment-service, `tier: \"gold\"` → «Refused, nothing stored: property-misfit …» — der Wert steht nicht im Enum, der Graph bleibt unverändert."),
             "en": ("A developer's agent is connected to the server, `[:mcp :writes] true`.\n\n"

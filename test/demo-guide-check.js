@@ -27,6 +27,13 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome',
     headless: 'new', args: ['--no-sandbox', '--disable-gpu'], protocolTimeout: 900000 });
   try {
+    // every locale's guide names the example world as its pictures do (kg/demo/shots-data.js seeds
+    // it per locale in the platform demo's names): ru «Платёжный сервис», de «Zahlungsdienst»
+    for (const [loc, name, graph] of [['ru', 'Платёжный сервис', 'Платформа — продакшен'], ['de', 'Zahlungsdienst', 'Plattform — Produktion']]) {
+      const log = fs.readFileSync(`${__dirname}/../kg/demo/guide.${loc}.edn`, 'utf8');
+      check(log.includes(name) && log.includes(graph) && !/Payment service|Checkout API|Platform — production/.test(log),
+        `the ${loc} guide uses the ${loc} example names (${name}, ${graph}), not the English ones`);
+    }
     const listed = await (await fetch(BASE + 'api/graphs')).text();
     check(listed.includes(GID), 'the server seeded the guide with the other demos');
 
@@ -138,6 +145,10 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
     await page.click('.plan-card button.primary'); await sleep(800);
     check(/Часть 3/.test(await page.$eval('.topic-card .topic-part', (e) => e.textContent).catch(() => '')), 'the topic card names its part');
     check((await page.$$('.topic-card .lo')).length >= 1, 'the topic card shows its explanation');
+    // the example world in the reader's language: the platform demo's Russian names, never the English ones
+    const card = await page.$eval('.topic-card', (e) => e.textContent).catch(() => '');
+    check(/«вызывает»/.test(card) && !/Payment service|Checkout API|Edge gateway|Platform — production/.test(card),
+      'the topic card quotes the example in Russian names («вызывает», not «calls»)');
     const img = await page.waitForSelector('.topic-card .lo-media img', { timeout: 5000 }).catch(() => null);
     check(img !== null, 'and its screenshot under the text');
     if (img) {

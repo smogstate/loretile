@@ -752,14 +752,29 @@
         (recur (apply-delta k (op-delta (map-reader k) {} o e)) more (concat (inverse-op k o) inv))
         (not-empty (vec inv))))))
 
+(defn- coded
+  "A misfit's `why` ({field [words]}) beside the same fields' reasons with
+   their rule codes and limits (`typing/node-problems` / `edge-problems`
+   for `x`): what the app says in its own language, never malli's English
+   (loretile.fields/misfit-words)."
+  [why reasons]
+  (not-empty (select-keys reasons (keys why))))
+
 (defn- misfits
   "The nodes ([id filed-key node]) whose free properties do not fit their
-   type under profile `p` — {:error :property-misfit :detail [[id type why] …]},
-   the first 50, so a big patch is fixed in one round — or nil. A proposal's
-   required fields wait for its acceptance (open decision 1). `judge`
-   (fn [id at n why] → why or nil) keeps only what counts."
+   type under profile `p` — {:error :property-misfit :detail [[id type why
+   coded] …]}, the first 50, so a big patch is fixed in one round — or nil
+   (`coded`: the reasons with their rules, for the app's words). A
+   proposal's required fields wait for its acceptance (open decision 1).
+   `judge` (fn [id at n why] → why or nil) keeps only what counts."
   ([p nodes] (misfits p nodes nil))
-  ([p nodes judge] (misfits p nodes judge typing/node-problem 50))
+  ([p nodes judge]
+   (let [by-id (into {} (for [[id at n] nodes] [id [at n]]))]
+     (some-> (misfits p nodes judge typing/node-problem 50)
+             (update :detail (fn [d] (mapv (fn [[id _ why :as x]]
+                                             (let [[at n] (by-id id)]
+                                               (conj x (coded why (typing/node-problems p n (= :proposals at))))))
+                                           d))))))
   ([p nodes judge check cap]
    (let [bad (for [[id at n] nodes
                    :let [why (check p n (= :proposals at))
@@ -836,8 +851,11 @@
 
 (defn- edge-misfits
   "The edges whose properties do not fit their relation's fields under `p`
-   — {:error :edge-misfit :detail [[from rel to why] …]}, the first 50 — or nil."
-  ([p edges] (edge-misfits p edges typing/edge-problem 50))
+   — {:error :edge-misfit :detail [[from rel to why coded] …]}, the first 50
+   — or nil (`coded` as `misfits`')."
+  ([p edges] (some-> (edge-misfits p edges typing/edge-problem 50)
+                     (update :detail (fn [d] (let [by (into {} (for [e edges] [[(:from e) (name (:type e)) (:to e)] e]))]
+                                               (mapv (fn [[from rel to why :as x]] (conj x (coded why (typing/edge-problems p (by [from rel to]))))) d))))))
   ([p edges check cap]
    (let [bad (for [e edges :let [why (check p e)] :when why]
                [(:from e) (name (:type e)) (:to e) why])]

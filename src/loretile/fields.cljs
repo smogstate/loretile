@@ -72,6 +72,50 @@
               (seq enum) (out (some #{s} enum))))
       (= "date-time" base) (when-not (re-find typing/iso-date-time s) (t :ui/fc-format {"{f}" (or (some-> example str) date-example)})))))
 
+(defn why-text
+  "One reason a value does not fit — typing/node-problems' {:rule :limit
+   :value :path} — in the app's language, never malli's English: «обязательное
+   поле», «не больше 30 символов», «одно из: …», after its place inside the
+   field when it has one. `f` (optional, typing/describe's) gives an enum's
+   labels and a pattern's example."
+  [{:keys [rule limit value path]} & [f]]
+  (let [unit (fn [n] (cond (string? value) (str " " (t (i18n/plural n [:ui/fc-char-1 :ui/fc-char-n :ui/fc-char-n])))
+                           (sequential? value) (str " " (t (i18n/plural n [:ui/fc-item-1 :ui/fc-item-n :ui/fc-item-n])))))
+        w (case rule
+            "required" (t :ui/fc-required)
+            "unknown-field" (t :ui/fc-unknown-field)
+            "min" (str (t :ui/fc-at-least {"{n}" limit}) (unit limit))
+            "max" (str (t :ui/fc-at-most {"{n}" limit}) (unit limit))
+            "pattern" (t :ui/fc-format {"{f}" (if (and (empty? path) (some? (:example f))) (str (:example f)) limit)})
+            "enum" (t :ui/fc-one-of {"{vs}" (str/join ", " (map #(if (empty? path) (label (:labels f) %) (str %)) limit))})
+            "distinct" (t :ui/fc-no-repeats)
+            "kind" (if limit (t :ui/fc-kind {"{base}" (i18n/enum-label "base" limit)}) (t :ui/fc-invalid))
+            (t :ui/fc-invalid))]
+    (if (seq path) (str (str/join "." (map #(if (number? %) (inc %) %) path)) ": " w) w)))
+
+(defn misfit-words
+  "A refused node's or edge's reasons — fold/misfits' `coded` {field
+   [reason]} — in words, «field — why; …»; only the field names (`why`'s
+   keys) when no reasons came."
+  [coded why]
+  (str/join "; " (if (seq coded)
+                   (for [[f xs] coded] (str f " — " (str/join ", " (map why-text xs))))
+                   (map key why))))
+
+(declare explained)
+
+(defn refusal-words
+  "What a write's refusal `err` (the guard's, or the server's around it) says
+   of the value refused, in words: a misfit's reasons, a model problem's
+   fix, else that the server did not take it."
+  [err]
+  (let [{:keys [error detail]} (if (= :server-refused (:error err)) (:detail err) err)]
+    (case error
+      :property-misfit (str/join "; " (for [[_ _ why coded] detail] (misfit-words coded why)))
+      :edge-misfit (str/join "; " (for [[_ _ _ why coded] detail] (misfit-words coded why)))
+      :bad-model (str/join "; " (map (comp :fix explained) detail))
+      (t :ui/json-draft-refused))))
+
 (defn value-of
   "The input's text as the field's value: nil when emptied (the property
    goes), ::bad when it breaks the field's rules (`check`) — nothing is
@@ -206,7 +250,8 @@
 
 (defn field-row
   "One field: `f` from typing/describe, its value `v`, `put` (fn [value-or-nil]),
-   `problem` — the write check's words for it, or nil. Its name, «*» when
+   `problem` — the write check's reasons for it (typing/node-problems',
+   said by `why-text`), or nil. Its name, «*» when
    required, an ⓘ with what it asks in words (`about`; none when it asks
    nothing). Semi-controlled (the map redraws every tick): written on blur,
    Enter or a choice; checked while typed (`check`) — a red line under it
@@ -216,7 +261,7 @@
   [_ _ _ _ & _]
   (let [id (str "fld-" (swap! row-n inc)) msg (r/atom nil) timer (atom nil)]
     (fn [f v put problem & [{:keys [scope x]}]]
-      (let [{:keys [name base enum labels item-enum item-labels required origin items example]} f
+      (let [{:keys [name base enum labels item-enum item-labels required origin example]} f
             k (str name "=" (pr-str v))
             lines (about f)
             ;; the red line belongs to the value it was typed over
@@ -257,7 +302,7 @@
            (#{"map" "list"} base)
            ^{:key name} [:div.field-input.field-json {:id id}
                          [json-tree {:v (if (coll? v) v (if (= "list" base) [] {})) :put! put :x x
-                                     :scope scope :where [:field name] :item-kind (when (= "list" base) (base-kind items))}]]
+                                     :scope scope :where [:field name] :decl f}]]
            :else
            ^{:key k} [:input.field-input {:id id :type (case base ("integer" "number") "number" "text")
                                           :step (when (= "number" base) "any")
@@ -275,11 +320,11 @@
                                                         (reset! timer (js/setTimeout #(reset! msg (when-let [w (judge el)] [v w])) 150))))
                                           :on-blur #(commit! (.-target %))}])
          (when why [:span.field-why {:id (str id "-why") :aria-live "polite"} why])
-         (when problem [:span.field-problem (str/join "; " (if (sequential? problem) problem [problem]))])]))))
+         (when problem [:span.field-problem (str/join "; " (map #(why-text % f) problem))])]))))
 
 (defn form
   "Every field of `fields` (typing/describe's), values from `props`, `put`
-   (fn [name value-or-nil]), `problems` {name [why]} (typing/node-problem).
+   (fn [name value-or-nil]), `problems` {name [reason]} (typing/node-problems).
    `opts` {:scope the popup's node, :x (fn [name path rm]) a guarded removal
    inside a map or list field}."
   [fields props put problems & [{:keys [scope x]}]]
@@ -858,18 +903,147 @@
         (for [w ws] ^{:key w} [:span.json-problem w])])
      (when open? (tree-rows cx v path))]))
 
+(defn- decl-at
+  "The declaration (typing/describe's) of what sits at `path` inside a value
+   declared by `d` — a list's item, a record's nested field, a map's value —
+   or nil where nothing is declared."
+  [d path]
+  (reduce (fn [d k] (when d (cond (= "list" (:base d)) (:item d)
+                                  (:nested d) (get (:nested d) k)
+                                  :else (:entry d))))
+          d path))
+
+(defn- draft-value
+  "A draft's value: what it typed read as `kind` — a number parsed (::bad
+   when it is none), an object or a list empty — or `init` (the caller's
+   value for a new key) while it is of that kind and nothing is typed."
+  [kind text yes init]
+  (let [s (str/trim (str text))]
+    (if (and (some? init) (= kind (json-kind init)) (or (coll? init) (str/blank? s)))
+      init
+      (case kind
+        "text" s
+        "number" (let [n (js/Number s)] (if (or (str/blank? s) (js/isNaN n)) ::bad n))
+        "yes-no" (boolean yes)
+        "empty" nil
+        "object" {}
+        "list" []))))
+
+(defn- draft-of
+  "Draft `dr` of a new key or item under the object or list `v` at `path`,
+   worked out: the declaration it meets (`d`; `closed?` a record whose
+   fields are declared), its kind (the one picked, else the declaration's
+   base, else the caller's value for that key — a declaration's known key,
+   a new field — else text), the value it would write and what is wrong
+   with it — the live check, before anything is written."
+  [{:keys [decl hook]} v path {:keys [key text yes picked]}]
+  (let [obj? (map? v) k (str/trim (str key))
+        cd (decl-at decl path)
+        d (if obj? (if (:nested cd) (get (:nested cd) k) (:entry cd)) (:item cd))
+        closed? (and obj? (some? (:nested cd)))
+        init (when obj?
+               (if (and (:keys-of hook) (some #{k} ((:keys-of hook) path)))
+                 ((:key-default hook) path k)
+                 (some-> (:new-value hook) (apply [path]))))
+        kind (or picked (when d (base-kind (:base d))) (when (some? init) (json-kind init)) "text")
+        x (draft-value kind text yes init)
+        ;; a declared number typed as text is still a number
+        x (if (and d (#{"integer" "number"} (:base d)) (string? x)) (parse-number (:base d) x) x)
+        typed? (or (seq k) (not (str/blank? (str text))))]
+    {:obj? obj? :k k :kind kind :value x :d d
+     :empty? (if obj? (and (empty? k) (str/blank? (str text))) (and (#{"text" "number"} kind) (str/blank? (str text)) (nil? init)))
+     :filled? (or (not (#{"text" "number"} kind)) (not (str/blank? (str text))))
+     :problem (when typed?
+                (cond (and obj? (empty? k)) (t :ui/json-key-needed)
+                      (and obj? (contains? v k)) (t :ui/json-key-taken {"{key}" k})
+                      (and closed? (seq k) (nil? d)) (t :ui/fc-unknown-field)
+                      (and d (#{"text" "integer" "number" "date-time"} (:base d)) (not (coll? x)) (not (boolean? x)))
+                      (check d (if (= ::bad x) (str/trim (str text)) (str x)))
+                      (= ::bad x) (t :ui/fc-number)))
+     :hints (when obj? (distinct (remove #(contains? v %) (concat (some-> (:keys-of hook) (apply [path])) (sort (keys (:nested cd)))))))}))
+
+(defn- draft-row
+  "The draft of a new key (a key and a value) or item (a value) under the
+   object or list `v` at `path`: nothing is written until it is committed —
+   Enter, ✓, or leaving it with a value — and then the WHOLE value once;
+   Escape, ×, or leaving it empty drop it. The kind is chosen beside it,
+   preselected (`draft-of`); what the live check or the server's refusal
+   says stands under it, the draft kept."
+  [{:keys [root write! draft draft-now draft! hook scope where decl]} v path]
+  (let [{:keys [obj? kind problem hints]} (draft-of {:decl decl :hook hook} v path draft)
+        depth (count path)
+        ;; read and changed as it stands now — keys typed faster than a render
+        upd! (fn [m] (when-let [d (draft-now)] (draft! (merge (dissoc d :why) m))))
+        commit! (fn [how]
+                  (let [draft (draft-now)
+                        {:keys [k value problem empty? filled?]} (draft-of {:decl decl :hook hook} v path draft)]
+                  (cond
+                    (or (nil? draft) (:pending draft)) nil   ; one write at a time
+                    empty? (draft! nil)
+                    (and (= how :blur) (or (not filled?) (= [k value] (:sent draft)))) nil   ; kept as it is
+                    problem (draft! (assoc draft :why problem))
+                    :else
+                    (let [np (conj path (if obj? k (count v)))]
+                      (draft! (assoc draft :pending true))
+                      (write! (at root path #(if obj? (assoc % k value) (conj (vec %) value)))
+                              (fn [err]
+                                (if (some? err)
+                                  (draft! (assoc draft :why (refusal-words err) :sent [k value]))
+                                  (do (draft! nil)
+                                      (when (and (coll? value) (not (some-> (:open-default hook) (apply [np]))))
+                                        (open! scope [where np]))))))))))
+        keys! (fn [^js e] (case (.-key e)
+                            "Enter" (do (.preventDefault e) (commit! :enter))
+                            "Escape" (do (.preventDefault e) (.stopPropagation e) (draft! nil))
+                            nil))
+        why (or (:why draft) problem)
+        hid (str "json-draft-hints-" depth)]
+    [:<>
+     [:div.json-row.json-draft {:role "treeitem" :aria-level (inc depth) :style {"--depth" depth}
+                                ;; leaving the row (not moving inside it) commits a draft with a value
+                                :on-blur (fn [^js e] (let [to (.-relatedTarget e)]
+                                                       (when-not (and to (.contains (.-currentTarget e) to)) (commit! :blur))))
+                                :on-key-down keys!}
+      [:span.json-tw]
+      (if obj?
+        [:<>
+         (when (seq hints) [:datalist {:id hid} (for [h hints] ^{:key h} [:option {:value h}])])
+         [:input.json-ed.json-draft-key {:default-value (:key draft) :auto-focus (str/blank? (:key draft)) :spell-check false
+                                         :placeholder (t :ui/json-key) :aria-label (t :ui/json-key) :list (when (seq hints) hid)
+                                         :on-input #(upd! {:key (.. % -target -value)})}]]
+        [:span.json-k.json-idx (str (inc (count v)))])
+      [:span.json-colon ":"]
+      (case kind
+        ("text" "number")
+        [:input.json-ed.json-draft-value {:default-value (:text draft) :spell-check false
+                                          :auto-focus (or (not obj?) (not (str/blank? (:key draft))))
+                                          :input-mode (when (= "number" kind) "decimal")
+                                          :placeholder (t :ui/prop-value) :aria-label (t :ui/prop-value)
+                                          :aria-invalid (boolean why)
+                                          :on-input #(upd! {:text (.. % -target -value)})}]
+        "yes-no" [:input.json-draft-yes {:type "checkbox" :checked (boolean (:yes draft)) :aria-label (t :ui/prop-value)
+                                         :on-change #(upd! {:yes (.. % -target -checked)})}]
+        [:span.json-v.nul (glyph kind)])
+      [:select.json-draft-kind {:value kind :aria-label (t :ui/json-kind) :title (t :ui/json-kind)
+                                :on-change #(upd! {:picked (.. % -target -value)})}
+       (for [kd json-kinds] ^{:key kd} [:option {:value kd} (str (glyph kd) " " (i18n/enum-label "json-kind" kd))])]
+      [:button.json-draft-ok {:title (t :ui/json-draft-add) :aria-label (t :ui/json-draft-add) :on-click #(commit! :button)} "✓"]
+      [:button.chip-x.json-draft-cancel {:title (t :ui/cancel) :aria-label (t :ui/cancel) :on-click #(draft! nil)}
+       [icons/icon :close]]]
+     (when why
+       [:div.json-under {:style {"--depth" depth} :aria-live "polite"}
+        [:span.json-problem.json-draft-why why]])]))
+
 (defn- add-row
-  "«+ add key» / «+ add item» under the object or list `v` at `path`: an
-   empty text (a typed list's item kind at the top) added, its key or value
-   opened for editing."
-  [{:keys [root write! edit! item-kind hook mn menu!]} v path]
+  "«+ add key» / «+ add item» under the object or list `v` at `path`: a
+   DRAFT row opened (`draft-row`) — nothing is written until it is
+   committed, so a constrained item or a closed record is never sent empty.
+   A declaration's known keys: a menu, each added with its default (an
+   empty text one as a draft), and «another key»."
+  [{:keys [root write! edit! hook mn menu! draft!]} v path]
   (let [obj? (map? v)
-        ;; the caller's known keys for this object (a declaration's): a menu of
-        ;; those it lacks, each added with its default, and «another key»
         known (when-let [kf (and obj? (:keys-of hook))] (seq (remove #(contains? v %) (kf path))))
-        add-key! #(let [nk (loop [i 1] (let [nk (if (= 1 i) "key" (str "key" i))] (if (contains? v nk) (recur (inc i)) nk)))]
-                    (write! (at root path (fn [m] (assoc m nk (if-let [nv (:new-value hook)] (or (nv path) "") "")))))
-                    (edit! (conj path nk) :key))]
+        open-draft! (fn [& [m]] (draft! (merge {:path path :key "" :text ""} m)))]
     [:div.json-add-row {:style {"--depth" (count path)}}
      (when known
        [:span.json-at
@@ -879,29 +1053,31 @@
         (when (= mn [path :add])
           [menu #(menu! nil)
            (concat (for [k known :let [dv ((:key-default hook) path k)]]
-                     ["+" k #(do (write! (at root path (fn [m] (assoc m k dv))))
-                                 (when (or (string? dv) (number? dv)) (edit! (conj path k) :value)))])
-                   [["…" (t :ui/json-other-key) add-key!]])])])
+                     ["+" k #(if (= "" dv)
+                               (open-draft! {:key k})
+                               (do (write! (at root path (fn [m] (assoc m k dv))))
+                                   (when (number? dv) (edit! (conj path k) :value))))])
+                   [["…" (t :ui/json-other-key) open-draft!]])])])
      (when-not known
-     [:button.json-add
-      {:on-click #(if obj?
-                    (add-key!)
-                    (let [kd (if (empty? path) (or item-kind "text") "text")]
-                      (write! (at root path (fn [xs] (conj (vec xs) (json-convert "" kd)))))
-                      (when (#{"text" "number"} kd) (edit! (conj path (count v)) :value))))}
-      (str "+ " (t (if obj? :ui/json-add-key :ui/json-add-item)))])]))
+       [:button.json-add {:on-click #(open-draft! {})}
+        (str "+ " (t (if obj? :ui/json-add-key :ui/json-add-item)))])]))
 
 (defn- tree-rows "The rows of the object or list `v` at `path`, open ones' rows under them." [cx v path]
   [:<>
    (if (map? v)
      (for [[k x] (sort-by key v)] ^{:key k} [entry-row cx (conj path k) x nil])
      (let [n (count v)] (for [[i x] (map-indexed vector v)] ^{:key i} [entry-row cx (conj path i) x n])))
-   [add-row cx v path]])
+   (if (= path (:path (:draft cx)))
+     ^{:key "draft"} [draft-row cx v path]
+     [add-row cx v path])])
 
 ;; the last value refused per [node property] (`json-tree`'s :under shows its problems):
 ;; outside the component — a refusal remounts the popup (store/taken-back) and the
 ;; words must outlive that; cleared when a write goes through
 (defonce ^:private refused-vals (r/atom {}))
+;; the open draft row per [node property] (`draft-row`: {:path :key :text :yes :picked
+;; :why :sent}) — outside the component for the same reason: a refused draft stays
+(defonce ^:private drafts (r/atom {}))
 
 (defn json-tree
   "Any JSON object or list `v` as an editable tree. `put!` (fn [value]) writes
@@ -911,8 +1087,10 @@
    JSON text, «make it an object» writes `v` itself. `x` (fn [path rm]) is a
    guarded removal's button, `rm` (fn [value-now] value-without-it); without
    one a × removes at once. `scope` is the popup's node (open folds are kept
-   while it stays), `where` names the value within it, `item-kind` a new
-   top item's kind (a typed list's). Renders the head (fold, preview,
+   while it stays), `where` names the value within it, `decl` the
+   declaration the value meets (a typed field's, typing/describe's): a new
+   item or key is checked against what it declares there and takes its
+   kind (`draft-row`). Renders the head (fold, preview,
    «{ }»), then `end` (the property's own ×), then the body — three cells of
    the caller's grid. `hook` (optional, a schema-aware caller): {:value-of
    (fn [path v set!]) its own control for a value, or nil; :keys-of (fn
@@ -924,16 +1102,19 @@
    last one refused (kept until a write goes through)}."
   [_]
   (let [gen (r/atom 0) bad (r/atom nil) ed (r/atom nil) mn (r/atom nil)]
-    (fn [{:keys [v text put! x scope where end item-kind hook]}]
+    (fn [{:keys [v text put! x scope where end decl hook]}]
       (let [o @opened why @bad e @ed m @mn tr (get @refused-vals [scope where]) ; deref'd here, never inside a lazy `for`
+            dr (get @drafts [scope where])
             raw? (toggled? o scope [where :raw])
             open? (not (toggled? o scope [where []]))
             out #(if text (js/JSON.stringify (clj->js %)) %)
-            write! (fn [nv] (reset! bad nil)
+            ;; `then` (optional) gets the write's answer too
+            write! (fn [nv & [then]] (reset! bad nil)
                      (when (not= nv v)
-                       (store/after! (put! (out nv)) #(if (some? %)
-                                                         (do (reset! ed nil) (swap! refused-vals assoc [scope where] nv) (swap! gen inc))
-                                                         (swap! refused-vals dissoc [scope where])))))
+                       (store/after! (put! (out nv)) #(do (if (some? %)
+                                                            (do (reset! ed nil) (swap! refused-vals assoc [scope where] nv) (swap! gen inc))
+                                                            (swap! refused-vals dissoc [scope where]))
+                                                          (when then (then %))))))
             hook (when hook
                    (cond-> hook
                      (:under hook) (assoc :under (fn [path] (distinct (concat ((:under hook) v path) (when tr ((:under hook) tr path))))))))
@@ -941,7 +1122,9 @@
             rm-of (fn [path was] (fn [now] (if (string? now)
                                              (if-let [p (json-in-text now)] (js/JSON.stringify (clj->js (json-without-armed p path was))) now)
                                              (json-without-armed now path was))))
-            cx {:o o :scope scope :where where :root v :write! write! :ed e :mn m :item-kind item-kind :hook hook
+            cx {:o o :scope scope :where where :root v :write! write! :ed e :mn m :hook hook :decl decl
+                :draft dr :draft-now #(get @drafts [scope where])
+                :draft! #(swap! drafts (fn [ds] (if % (assoc ds [scope where] %) (dissoc ds [scope where]))))
                 :edit! (fn [path part] (reset! ed (when path [path part])))
                 :menu! #(reset! mn %)
                 :x (fn [path was]

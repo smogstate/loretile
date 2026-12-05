@@ -24,7 +24,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
     nodes: [{ id: 'sha256', type: 'value-type', title: 'SHA-256', properties: { base: 'text', pattern: '^[a-f0-9]{64}$' } },
             { id: 'Digested', type: 'interface', title: 'Digested', properties: { fields: { digest: { value: 'sha256' } } } },
             { id: 'Candidate', title: 'Candidate', definition: 'Сборка, которую можно выпустить.',
-              properties: { fields: { digest: { required: true }, environment: { value: 'text', required: true }, manifest_ref: { value: 'text', required: true },
+              properties: { fields: { digest: { required: true }, environment: { value: 'text', required: true, max: 8 }, manifest_ref: { value: 'text', required: true },
                                        build_number: { value: 'integer', min: 1 }, stable: { value: 'boolean' } } } }],
     edges: [{ from: 'Candidate', relation: 'implements', to: 'Digested' }] })).stored, 'an ontology with a value type, an interface and a type');
   check((await patch({ graph: ONT, id: 'o2', nodes: [{ id: 'Release', title: 'Release' }],
@@ -81,7 +81,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   check(/"manifest_ref" "manifests\/8\.json"/.test(await app.events(DEL)), 'a proposed node is stored with its fields, under properties');
   await say('Кандидат 9, окружение не знаю', [node('c9', { digest, manifest_ref: 'manifests/9.json' })]);
   const card9 = await page.$eval('.cards .card', (e) => e.textContent).catch(() => '');
-  check(/Не хватает обязательных полей: environment/.test(card9) && await page.$('.cards .card button.primary') === null,
+  check(/Не хватает обязательных полей: [^—]*environment/i.test(card9) && await page.$('.cards .card button.primary') === null,
     "a node card missing a required field names it, and has no accept");
   // the assistant's proposals stand on the map as ghosts (required fields wait for acceptance): c9 stays one
   const c9 = await app.op('node', { graph: DEL, id: 'c9' }).then((r) => r.json()).catch(() => null);
@@ -96,6 +96,30 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
     'filled in the card, the field is no longer missing and accept appears');
   await accept();
   check(/"c9" \{[^\n]*"environment" "DEV14"/.test(await app.events(DEL)), 'accepted with the field filled in the card');
+
+  // a card's field problems in the app's language (typing's rule codes through i18n),
+  // never malli's English: a missing required field, a value past its max typed in
+  // the card (a proposal past a max is refused by the write check, so no card has one)
+  const cardLines = async () => {
+    await (await fieldInput('.cards .card', 'environment')).evaluate((e) => { e.focus(); e.select(); });
+    await page.keyboard.type('DEVELOPMENT13'); await sleep(500);
+    return JSON.stringify(await page.$$eval('.cards .card .field-row', (rs) => rs.map((r) => [r.querySelector('.field-name').dataset.field,
+      [...r.querySelectorAll('.field-problem, .field-why')].map((x) => x.textContent).join(' | ')]).filter((x) => x[1])));
+  };
+  await say('Кандидат 10, манифеста нет', [node('c10', { digest, environment: 'DEV1' })]);
+  const ru = await cardLines();
+  check(/"environment","не больше 8 символов"/.test(ru) && /"manifest_ref","обязательное поле"/.test(ru) && !/should|missing|required key/.test(ru),
+    'a ru card says a missing required field and a too-long value in Russian: ' + ru);
+  await page.click('.cards .card button:not(.primary)'); await sleep(400);
+  await page.evaluate(() => localStorage.setItem('loretile-locale', 'de'));
+  await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(300);
+  await say('Kandidat 11', [node('c11', { digest, environment: 'DEV1' })]);
+  const de = await cardLines();
+  check(/"environment","höchstens 8 Zeichen"/.test(de) && /"manifest_ref","Pflichtfeld/.test(de) && !/should|missing|required key/.test(de),
+    'a de card says them in German: ' + de);
+  await page.click('.cards .card button:not(.primary)'); await sleep(400);
+  await page.evaluate(() => localStorage.setItem('loretile-locale', 'ru'));
+  await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(300);
 
   // the node popup: a typed node's fields as a form — inputs by value type, values converted
   await page.goto(app.base + '#/c/c8', { waitUntil: 'networkidle0' }); await sleep(800);

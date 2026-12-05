@@ -89,8 +89,9 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     const fieldTree = (n) => `[...document.querySelectorAll('.node-props .field-name')].find((l) => l.dataset.field === '${n}').closest('.field-head').nextElementSibling`;
     check(await page.evaluate(`!!${fieldTree('ports')}.querySelector('.json-tree') && !${fieldTree('ports')}.querySelector('input')`), 'a list field is a tree, no input until clicked');
     await page.evaluate(`${fieldTree('ports')}.querySelector('.json-add').click()`); await sleep(900);
-    check(/"s0" \{:properties \{"ports" \[0\]\}\}/.test(await app.events(DATA)) && await page.evaluate(() => document.activeElement.classList.contains('json-ed')),
-      '«+ добавить элемент» stores 0 (items are integers) and opens it');
+    check(!/"s0" \{:properties \{"ports"/.test(await app.events(DATA)) && await page.evaluate(() => document.activeElement.classList.contains('json-draft-value'))
+          && await page.evaluate(`${fieldTree('ports')}.querySelector('.json-draft-kind').value`) === 'number',
+      '«+ добавить элемент» opens a draft — a number (items are integers), nothing stored yet');
     await page.keyboard.type('8080'); await page.keyboard.press('Enter'); await sleep(900);
     check(/"s0" \{:properties \{"ports" \[8080\]\}\}/.test(await app.events(DATA)), 'its value typed: stored [8080]');
     await page.evaluate(`${fieldTree('extra')}.querySelector('.json-add').click()`); await sleep(900);
@@ -337,8 +338,8 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     await enter('lead');
     check((await meta()).lead === 'dev' && !('owner' in await meta()) && Object.keys(await meta()).length === 2, 'a key renamed: ' + JSON.stringify(await meta()));
     await inTree(`[...tree('meta').querySelectorAll('.json-add')].pop().click()`); await sleep(900);
-    check((await meta()).key === '' && await page.evaluate(() => document.activeElement.classList.contains('json-ed') && document.activeElement.value === 'key'),
-      '«+ добавить ключ» stores an empty text and opens its key: ' + JSON.stringify(await meta()));
+    check(Object.keys(await meta()).length === 2 && await page.evaluate(() => document.activeElement.classList.contains('json-draft-key') && document.activeElement.value === ''),
+      '«+ добавить ключ» opens a draft on its key, nothing stored: ' + JSON.stringify(await meta()));
     await enter('n');
     check((await meta()).n === '' && !('key' in await meta()), 'the new key named');
     await click('meta', 'n', '.json-v'); await sleep(200); await enter('2');

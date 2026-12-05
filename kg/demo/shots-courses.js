@@ -2,7 +2,8 @@
 //
 // Starts the app as the checks do (test/lib/app.js: a free port, a fresh
 // SQLite file; build a DEV public/ first — `npx shadow-cljs compile app`),
-// seeds the platform example (shots-data.js) through /api/patch, drives the
+// seeds the platform example in the locale's names (shots-data.js; one fresh
+// server per locale) through /api/patch, drives the
 // app to each topic's screen in each locale at 1280×800 and writes
 // public/img/guide/<locale>/<scene>.png (palette-quantized, ≤ ~80 KB) — topics
 // that show the same screen share one file — and kg/demo/shots.json
@@ -22,6 +23,7 @@ const puppeteer = require(path.join(ROOT, 'node_modules/puppeteer-core'));
 const { startApp, demoLog } = require(path.join(ROOT, 'test/lib/app'));
 const { fakeModel } = require(path.join(ROOT, 'test/lib/fake-model'));
 const d = require('./shots-data');
+const D = { ru: d.at('ru'), de: d.at('de'), en: d.at('en') };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const args = process.argv.slice(2);
@@ -32,9 +34,9 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'loretile-shots-'));
 const GUIDE = (loc) => 'urn:acme:guide:' + loc;
 // the graphs this device opened; the big one only for its own scenes (every
 // registered graph is kept current, and the landscape's 5 000 topics slowed each page)
-const REGISTRY = (loc, gid) => `[{:id "${d.DATA}" :title "Platform — production" :ontology "${d.ONT}" :server? true} {:id "${d.ONT}" :title "Platform model" :ontology "ontology" :server? true} {:id "${GUIDE(loc)}" :title "Loretile" :server? true}${gid === d.BIG ? ` {:id "${d.BIG}" :title "Component landscape" :ontology "urn:acme:ontology:landscape" :server? true}`
-  : /:intake-/.test(gid) ? ` {:id "${gid}" :title "Platform — production" :ontology "${d.ONT}" :server? true}`
-  : gid === d.DRAFT ? ` {:id "${d.DRAFT}" :title "Platform model — draft" :ontology "ontology" :server? true}` : ''}]`;
+const REGISTRY = (loc, gid) => { const t = D[loc].title; return `[{:id "${d.DATA}" :title "${t(d.DATA)}" :ontology "${d.ONT}" :server? true} {:id "${d.ONT}" :title "${t(d.ONT)}" :ontology "ontology" :server? true} {:id "${GUIDE(loc)}" :title "Loretile" :server? true}${gid === d.BIG ? ` {:id "${d.BIG}" :title "${t(d.BIG)}" :ontology "${d.LAND}" :server? true}`
+  : /:intake-/.test(gid) ? ` {:id "${gid}" :title "${t(d.DATA)}" :ontology "${d.ONT}" :server? true}`
+  : gid === d.DRAFT ? ` {:id "${d.DRAFT}" :title "${t(d.DRAFT)}" :ontology "ontology" :server? true}` : ''}]`; };
 
 // one page on graph `gid` in `loc`; `script`: the fake model's replies in turn;
 // `gid` null: a first visit — no graph on this device
@@ -74,7 +76,7 @@ async function open(browser, base, gid, loc, { hash = '', script = null } = {}) 
   return page;
 }
 
-// the centre of the map node titled `title`
+// the centre of the map node titled `title` (`D[loc].name[id]`: a node's title in that locale)
 const nodeAt = (page, title) => page.evaluate((title) => {
   const g = [...document.querySelectorAll('svg.graph .node')].find((n) => n.textContent.trim().startsWith(title));
   if (!g) return null;
@@ -121,9 +123,9 @@ const panel = async (c, gid, id, prep) => {
 const saveView = (base, view) => fetch(base + 'api/graph/view-save', { method: 'POST', headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ graph: d.DATA, view: { owner: 'Alex', ...view } }) }).then((r) => r.json());
 const VIEWS = {
-  ru: [['Цепочка оплаты', 'Как checkout доходит до уведомлений?'], ['Всё, чем владеет Payments team', null]],
-  de: [['Zahlungskette', 'Wie erreicht der Checkout die Benachrichtigungen?'], ['Alles des Payments team', null]],
-  en: [['Payment chain', 'How does the checkout reach notifications?'], ['Everything the Payments team owns', null]],
+  ru: [['Цепочка оплаты', 'Как оформление заказа доходит до уведомлений?'], ['Всё, чем владеет команда платежей', null]],
+  de: [['Zahlungskette', 'Wie erreicht der Checkout die Benachrichtigungen?'], ['Alles, was dem Payments-Team gehört', null]],
+  en: [['Payment chain', 'How does the checkout reach notifications?'], ['Payments team services', null]],
 };
 const SCENES = {
   'first-visit': async (c) => {
@@ -138,7 +140,7 @@ const SCENES = {
   },
   'remove-ring': async (c) => {
     const p = await open(c.browser, c.base, d.DATA, c.loc); await sleep(2500);
-    const at = await nodeAt(p, 'Checkout API'); if (at) { await p.mouse.click(...at); await sleep(900); }
+    const at = await nodeAt(p, D[c.loc].name['checkout-api']); if (at) { await p.mouse.click(...at); await sleep(900); }
     const del = await p.$('.orbit-del'); const b = del && await del.boundingBox();
     if (b) { await p.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await sleep(1500); }
     // close round the topic: the countdown ring is small on the whole map
@@ -159,23 +161,26 @@ const SCENES = {
   'map': async (c) => { const p = await open(c.browser, c.base, d.DATA, c.loc); await sleep(2500); return p; },
   'selected': async (c) => {
     const p = await open(c.browser, c.base, d.DATA, c.loc); await sleep(2500);
-    const at = await nodeAt(p, 'Checkout API'); if (at) { await p.mouse.click(...at); await sleep(800); }
+    const at = await nodeAt(p, D[c.loc].name['checkout-api']); if (at) { await p.mouse.click(...at); await sleep(800); }
     return p;
   },
   'node-menu': async (c) => {
     const p = await open(c.browser, c.base, d.DATA, c.loc); await sleep(2500);
-    const at = await nodeAt(p, 'Checkout API'); if (at) { await p.mouse.click(...at, { button: 'right' }); await sleep(700); }
+    const at = await nodeAt(p, D[c.loc].name['checkout-api']); if (at) { await p.mouse.click(...at, { button: 'right' }); await sleep(700); }
     return p;
   },
   'palette': async (c) => {
     const p = await open(c.browser, c.base, d.DATA, c.loc); await sleep(2000);
     await p.keyboard.down('Control'); await p.keyboard.press('k'); await p.keyboard.up('Control'); await sleep(400);
-    await p.keyboard.type('pay'); await sleep(700);
+    await p.keyboard.type({ ru: 'плат', de: 'zahl', en: 'pay' }[c.loc]); await sleep(700);
     return p;
   },
   'expand': async (c) => {
     const p = await open(c.browser, c.base, d.DATA, c.loc);
-    await p.evaluate(() => window.loretileSceneStep('{:step "expand" :id "checkout-api" :depth 2}'));
+    // the recipe the topic explains: «only this» on payment-service, then its neighbours by «calls»
+    await p.evaluate(() => window.loretileSceneStep('{:step "show" :ids ["payment-service"]}'));
+    await sleep(1500);
+    await p.evaluate(() => window.loretileSceneStep('{:step "expand" :id "payment-service" :relation "calls"}'));
     await sleep(3000); return p;
   },
   'path': async (c) => {
@@ -185,7 +190,7 @@ const SCENES = {
   },
   'find': async (c) => {
     const p = await open(c.browser, c.base, d.DATA, c.loc);
-    await p.evaluate(() => window.loretileSceneStep('{:step "find" :query "payment"}'));
+    await p.evaluate((q) => window.loretileSceneStep(`{:step "find" :query "${q}"}`), { ru: 'плат', de: 'zahl', en: 'payment' }[c.loc]);
     await sleep(3000); return p;
   },
   'asof': async (c) => {
@@ -221,18 +226,19 @@ const SCENES = {
     await p.focus('.composer textarea'); await p.type('.composer textarea', '/'); await sleep(600); return p;
   },
   'talk': async (c) => {
-    const script = [{ tools: [{ name: 'view-path', args: { from: 'Checkout API', to: 'Notification service', relation: 'calls' } }] },
-      { concepts: [], note: { ru: 'Две цепочки вызовов: Checkout API → Order service → Notification service и Checkout API → Payment service → Notification service. Сохранить как вид?',
-        de: 'Zwei Aufrufketten: Checkout API → Order service → Notification service und Checkout API → Payment service → Notification service. Als Ansicht speichern?',
-        en: 'Two chains of calls: Checkout API → Order service → Notification service, and Checkout API → Payment service → Notification service. Save this as a view?' }[c.loc] }];
+    const n = D[c.loc].name, chain = (mid) => [n['checkout-api'], n[mid], n['notification-service']].join(' → ');
+    const script = [{ tools: [{ name: 'view-path', args: { from: n['checkout-api'], to: n['notification-service'], relation: 'calls' } }] },
+      { concepts: [], note: { ru: `Две цепочки вызовов: ${chain('order-service')} и ${chain('payment-service')}. Сохранить как вид?`,
+        de: `Zwei Aufrufketten: ${chain('order-service')} und ${chain('payment-service')}. Als Ansicht speichern?`,
+        en: `Two chains of calls: ${chain('order-service')}, and ${chain('payment-service')}. Save this as a view?` }[c.loc] }];
     const p = await open(c.browser, c.base, d.DATA, c.loc, { hash: '#/chat', script });
-    await p.type('.composer textarea', { ru: 'Как checkout доходит до уведомлений?', de: 'Wie erreicht der Checkout die Benachrichtigungen?', en: 'How does the checkout reach notifications?' }[c.loc]);
+    await p.type('.composer textarea', { ru: 'Как оформление заказа доходит до уведомлений?', de: 'Wie erreicht der Checkout die Benachrichtigungen?', en: 'How does the checkout reach notifications?' }[c.loc]);
     await p.click('.composer button.primary'); await sleep(5000); return p;
   },
   'tools': async (c) => {
-    const script = [{ tools: [{ name: 'search-nodes', args: { query: 'payment' } }] },
-      { concepts: [], note: { ru: 'Платежами занимаются Payment service (критичный, 8 реплик) и Ledger service; обоими владеет Payments team.',
-        de: 'Um Zahlungen kümmern sich Payment service (kritisch, 8 Replikate) und Ledger service; beide gehören dem Payments team.',
+    const script = [{ tools: [{ name: 'search-nodes', args: { query: { ru: 'платеж', de: 'zahlung', en: 'payment' }[c.loc] } }] },
+      { concepts: [], note: { ru: 'Платежами занимаются Платёжный сервис (критичный, 8 реплик) и Сервис главной книги; обоими владеет Команда платежей.',
+        de: 'Um Zahlungen kümmern sich der Zahlungsdienst (kritisch, 8 Replikate) und der Hauptbuch-Dienst; beide gehören dem Payments-Team.',
         en: 'Payments are handled by Payment service (critical, 8 replicas) and Ledger service; the Payments team owns both.' }[c.loc] }];
     const p = await open(c.browser, c.base, d.DATA, c.loc, { hash: '#/chat', script });
     await p.type('.composer textarea', { ru: 'Кто занимается платежами?', de: 'Wer kümmert sich um Zahlungen?', en: 'Who handles payments?' }[c.loc]);
@@ -240,14 +246,16 @@ const SCENES = {
   },
   'intake': async (c) => {
     const reply = { concepts: [
-      { id: 'fraud-scoring-v2', title: 'Fraud scoring v2', definition: { ru: 'Новая модель оценки риска платежа.', de: 'Das neue Modell zur Risikobewertung einer Zahlung.', en: 'The new model that scores a payment\'s risk.' }[c.loc], type: 'Service' },
-      { id: 'refund-events', title: 'Refund events', definition: { ru: 'Очередь событий возврата.', de: 'Die Warteschlange der Erstattungsereignisse.', en: 'The queue of refund events.' }[c.loc], type: 'Queue' }], note: 'ok' };
+      { id: 'fraud-scoring-v2', title: { ru: 'Скоринг мошенничества v2', de: 'Betrugsbewertung v2', en: 'Fraud scoring v2' }[c.loc], definition: { ru: 'Новая модель оценки риска платежа.', de: 'Das neue Modell zur Risikobewertung einer Zahlung.', en: 'The new model that scores a payment\'s risk.' }[c.loc], type: 'Service' },
+      { id: 'refund-events', title: { ru: 'События возвратов', de: 'Erstattungsereignisse', en: 'Refund events' }[c.loc], definition: { ru: 'Очередь событий возврата.', de: 'Die Warteschlange der Erstattungsereignisse.', en: 'The queue of refund events.' }[c.loc], type: 'Queue' }], note: 'ok' };
     // a copy of the production graph per locale: the proposals one run makes stay on the server
     const gid = d.DATA + ':intake-' + c.loc;
-    await c.patch({ ...d.data, graph: gid, id: 'intake-' + c.loc });
+    await c.patch({ ...D[c.loc].data, graph: gid, id: 'intake-' + c.loc });
     const p = await open(c.browser, c.base, gid, c.loc, { hash: '#/chat', script: [reply, { edges: [] }] });
-    const f = path.join(TMP, 'release-notes.md');
-    fs.writeFileSync(f, '# Payments 5.3\n\nFraud scoring v2 replaces the old scorer. Refunds now publish to a refund-events queue.\n');
+    const f = path.join(TMP, { ru: 'заметки-к-релизу.md', de: 'versionshinweise.md', en: 'release-notes.md' }[c.loc]);
+    fs.writeFileSync(f, { ru: '# Платежи 5.3\n\nСкоринг мошенничества v2 заменяет старую модель. Возвраты теперь публикуются в очередь refund-events.\n',
+      de: '# Payments 5.3\n\nBetrugsbewertung v2 ersetzt das alte Modell. Erstattungen gehen jetzt in die Queue refund-events.\n',
+      en: '# Payments 5.3\n\nFraud scoring v2 replaces the old scorer. Refunds now publish to a refund-events queue.\n' }[c.loc]);
     const input = await p.$('.composer input[type=file]');
     if (input) { await input.uploadFile(f); await sleep(1500); await p.click('.composer button.primary').catch(() => {}); await sleep(5000); }
     return p;
@@ -313,22 +321,26 @@ print(os.path.getsize(dst))
   const topics = args.length ? args : Object.keys(SHOT);
   // the big graph's scenes last: they are the slow ones
   const scenes = [...new Set(topics.map((t) => SHOT[t]).filter(Boolean))].sort((a, b) => /^big-/.test(a) - /^big-/.test(b));
-  const app = await startApp({ config: ':api {:token "t"}' });
-  const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer t', 'content-type': 'application/json' }, body: JSON.stringify(body) })
-    .then((r) => r.json()).then((j) => { if (j.error) throw new Error(JSON.stringify(j).slice(0, 300)); return j; });
-  await patch(d.ontology);
-  // the model's competency questions before the data graph binds its copy
-  await app.append(d.ONT, '[' + d.cqs.map((q, i) => `{:ev/id "cq-${i}" :ev/ns "docs" :ev/actor "a-docs" :ev/ts ${1764000000000 + i} :ev/type :change :ops [[:node-set "${q.id}" {:is :cq :question ${JSON.stringify(q.question)} :pattern ${q.pattern}}]]}`).join(' ') + ']')
-    .then(async (r) => { const t = await r.text(); if (!r.ok || /:error/.test(t)) throw new Error('cqs: ' + t.slice(0, 300)); });
-  await patch(d.data);
-
-  // the big graph only when its scenes come (last): held on the server, it slows every page
-  let big = null;
-  const seedBig = () => big || (big = patch(d.landscapeOntology).then(() => patch(d.bigGraphPatch())));
-  // the model with a problem only for its own scene: every graph seeded shows in the Graphs list
-  let draft = null;
-  const seedDraft = () => draft || (draft = patch(d.draft));
-  if (scenes.includes('learn')) for (const loc of LOCALES) await app.seed(GUIDE(loc), demoLog('guide.' + loc));
+  // one server per locale, seeded in that locale's names (the ids are the same in all)
+  async function serve(loc) {
+    const x = D[loc];
+    const app = await startApp({ config: ':api {:token "t"}' });
+    const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer t', 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((j) => { if (j.error) throw new Error(JSON.stringify(j).slice(0, 300)); return j; });
+    await patch(x.ontology);
+    // the model's competency questions before the data graph binds its copy
+    await app.append(d.ONT, '[' + x.cqs.map((q, i) => `{:ev/id "cq-${i}" :ev/ns "docs" :ev/actor "a-docs" :ev/ts ${1764000000000 + i} :ev/type :change :ops [[:node-set "${q.id}" {:is :cq :question ${JSON.stringify(q.question)} :pattern ${q.pattern}}]]}`).join(' ') + ']')
+      .then(async (r) => { const t = await r.text(); if (!r.ok || /:error/.test(t)) throw new Error('cqs: ' + t.slice(0, 300)); });
+    await patch(x.data);
+    // the big graph only when its scenes come (last): held on the server, it slows every page
+    let big = null;
+    const seedBig = () => big || (big = patch(x.landscapeOntology).then(() => patch(x.bigGraphPatch())));
+    // the model with a problem only for its own scene: every graph seeded shows in the Graphs list
+    let draft = null;
+    const seedDraft = () => draft || (draft = patch(x.draft));
+    if (scenes.includes('learn')) await app.seed(GUIDE(loc), demoLog('guide.' + loc));
+    return { app, patch, seedBig, seedDraft };
+  }
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new',
     args: ['--no-sandbox', '--disable-gpu'], env: { ...process.env, LANG: process.env.LANG || 'C.UTF-8' } });
   // topic → scene, merged over what an earlier run wrote
@@ -340,23 +352,26 @@ print(os.path.getsize(dst))
   let total = 0, made = 0;
   const failed = [];
   try {
-    for (const loc of LOCALES) fs.mkdirSync(path.join(IMG, loc), { recursive: true });
-    for (const scene of scenes) {
-      for (const loc of LOCALES) {
-        try {
-          const raw = path.join(TMP, `${loc}-${scene}.png`);
-          const r = await SCENES[scene]({ browser, base: app.base, loc, seedBig, seedDraft, patch });
-          const [page, clip] = Array.isArray(r) ? r : [r, null];
-          await page.screenshot({ path: raw, ...(clip ? { clip } : {}) });
-          await page.close();
-          const size = +execFileSync('python3', ['-c', SHRINK, raw, path.join(IMG, loc, scene + '.png')]).toString().trim();
-          total += size; made++;
-          console.log(`${loc} ${scene}: ${Math.round(size / 1024)} KB`);
-        } catch (e) { failed.push(`${loc} ${scene}`); console.log(`${loc} ${scene}: FAILED ${e.message.split('\n')[0]}`); }
-      }
+    for (const loc of LOCALES) {
+      fs.mkdirSync(path.join(IMG, loc), { recursive: true });
+      const { app, patch, seedBig, seedDraft } = await serve(loc);
+      try {
+        for (const scene of scenes) {
+          try {
+            const raw = path.join(TMP, `${loc}-${scene}.png`);
+            const r = await SCENES[scene]({ browser, base: app.base, loc, seedBig, seedDraft, patch });
+            const [page, clip] = Array.isArray(r) ? r : [r, null];
+            await page.screenshot({ path: raw, ...(clip ? { clip } : {}) });
+            await page.close();
+            const size = +execFileSync('python3', ['-c', SHRINK, raw, path.join(IMG, loc, scene + '.png')]).toString().trim();
+            total += size; made++;
+            console.log(`${loc} ${scene}: ${Math.round(size / 1024)} KB`);
+          } catch (e) { failed.push(`${loc} ${scene}`); console.log(`${loc} ${scene}: FAILED ${e.message.split('\n')[0]}`); }
+        }
+      } finally { await app.stop(); }
     }
   } finally {
-    await browser.close(); await app.stop();
+    await browser.close();
     fs.rmSync(TMP, { recursive: true, force: true });
   }
   console.log(`${made} images, ${Math.round(total / 1024)} KB${failed.length ? '; failed: ' + failed.join(', ') : ''}`);

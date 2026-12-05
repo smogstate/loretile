@@ -1959,7 +1959,15 @@ its processes and roles.'''@en .
       (is (not (ok? {"tags" ["a" "a"]})) "a repeated value in a distinct list")
       (is (not (ok? {"tags" ["a" "b" "c" "d"]})) "past max items")
       (is (not (ok? {"owner" {"size" 3}})) "a nested record's required field")
-      (is (not (ok? {"owner" {"team" "core" "colour" "red"}})) "a nested record is closed too"))))
+      (is (not (ok? {"owner" {"team" "core" "colour" "red"}})) "a nested record is closed too")
+      (testing "each reason carries its rule and what it asks (the app's own words come from these)"
+        (let [why (fn [props] (set (for [[_ xs] (typing/node-problems p {:kind :T :properties props} false) x xs] [(:rule x) (:limit x) (:path x)])))]
+          (is (= #{["max" 3 nil]} (why {"tags" ["a" "b" "c" "d"]})))
+          (is (= #{["kind" "date-time" nil]} (why {"at" "1 December"})))
+          (is (= #{["kind" "list" nil]} (why {"tags" "a"})))
+          (is (= #{["required" nil ["team"]]} (why {"owner" {"size" 3}})))
+          (is (= #{["unknown-field" nil ["colour"]]} (why {"owner" {"team" "core" "colour" "red"}})))
+          (is (= #{["min" 1 ["size"]]} (why {"owner" {"team" "core" "size" 0}}))))))))
 
 (deftest enum-values-have-labels
   (let [env {"value" "text" "enum" ["dev" "stage" "prod"]

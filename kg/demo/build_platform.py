@@ -58,6 +58,18 @@ ENGINE = {"relational": L("Реляционная", "Relational", "Relational"),
           "object": L("Объектное хранилище", "Object storage", "Objektspeicher"),
           "search": L("Поисковый индекс", "Search index", "Suchindex")}
 REGIONS = {"eu-west": "EU West", "us-east": "US East", "ap-south": "AP South"}
+# a field without a description reads its name («Language»): these name it in the reader's words
+WORDS = {"slug": L("Слаг", "Slug", "Slug"), "language": L("Язык", "Language", "Sprache"),
+         "regions": L("Регионы", "Regions", "Regionen"), "engine": L("Движок", "Engine", "Engine"),
+         "delivery": L("Гарантия доставки", "Delivery", "Zustellung"), "channel": L("Канал", "Channel", "Kanal"),
+         "size": L("Размер", "Size", "Größe"), "version": L("Версия", "Version", "Version"),
+         "date": L("Дата", "Date", "Datum"), "notes": L("Заметки", "Notes", "Notizen")}
+
+
+def w(field, loc):
+    return {"description": tr(WORDS[field], field)[loc]}
+
+
 LANGS = {"go": "Go", "java": "Java", "kotlin": "Kotlin", "python": "Python", "rust": "Rust", "typescript": "TypeScript"}
 
 # (id, kind, title, definition, properties(loc) )
@@ -82,17 +94,18 @@ TYPES = [
        "A deployable program that answers requests or does background work.",
        "Ein deploybares Programm, das Anfragen beantwortet oder im Hintergrund arbeitet."),
      lambda loc: {"identity": "slug", "fields": {
-         "slug": {"value": "slug", "required": True},
-         "language": {"value": "text", "enum": list(LANGS), "labels": LANGS},
+         "slug": {"value": "slug", "required": True, **w("slug", loc)},
+         "language": {"value": "text", "enum": list(LANGS), "labels": LANGS, **w("language", loc)},
          "replicas": {"value": "integer", "min": 1, "max": 200,
                       "description": tr(L("Экземпляров в продакшене", "Instances running in production", "Instanzen in Produktion"), "replicas")[loc]},
          "slo": {"value": "number", "min": 90, "max": 100, "example": 99.9,
                  "description": tr(L("Цель доступности, в процентах", "Availability target, in percent", "Verfügbarkeitsziel in Prozent"), "slo")[loc]},
-         "regions": {"value": "list", "distinct": True, "items": {"value": "text", "enum": list(REGIONS), "labels": REGIONS}}}}),
+         "regions": {"value": "list", "distinct": True, "items": {"value": "text", "enum": list(REGIONS), "labels": REGIONS},
+                     **w("regions", loc)}}}),
     ("Store", None, L("Хранилище", "Data store", "Datenspeicher"),
      L("Где сервис держит своё состояние.", "Where a service keeps its state.", "Wo ein Dienst seinen Zustand hält."),
      lambda loc: {"fields": {
-         "engine": {"value": "text", "enum": list(ENGINE), "labels": ENGINE, "required": True},
+         "engine": {"value": "text", "enum": list(ENGINE), "labels": ENGINE, "required": True, **w("engine", loc)},
          "retention_days": {"value": "integer", "min": 1,
                             "description": tr(L("Сколько дней хранятся записи", "How long records are kept, in days", "Wie lange Einträge bleiben, in Tagen"), "retention")[loc]},
          "pii": {"value": "boolean",
@@ -103,17 +116,18 @@ TYPES = [
        "Ein Topic, in das Dienste Ereignisse schreiben und aus dem sie lesen."),
      lambda loc: {"fields": {"delivery": {"value": "text", "enum": ["at-least-once", "exactly-once"],
                                           "labels": {"at-least-once": L("Хотя бы раз", "At least once", "Mindestens einmal"),
-                                                     "exactly-once": L("Ровно один раз", "Exactly once", "Genau einmal")}}}}),
+                                                     "exactly-once": L("Ровно один раз", "Exactly once", "Genau einmal")},
+                                          **w("delivery", loc)}}}),
     ("Team", None, L("Команда", "Team", "Team"),
      L("Люди, которые владеют набором сервисов и эксплуатируют его.", "The people who own and run a set of services.",
        "Die Menschen, denen eine Gruppe von Diensten gehört und die sie betreiben."),
-     lambda loc: {"fields": {"channel": {"value": "text", "pattern": "^#[a-z0-9-]+$", "example": "#team-payments"},
-                             "size": {"value": "integer", "min": 1}}}),
+     lambda loc: {"fields": {"channel": {"value": "text", "pattern": "^#[a-z0-9-]+$", "example": "#team-payments", **w("channel", loc)},
+                             "size": {"value": "integer", "min": 1, **w("size", loc)}}}),
     ("Release", None, L("Релиз", "Release", "Release"),
      L("Помеченная версия одного или нескольких сервисов.", "A tagged version of one or more services.",
        "Eine markierte Version eines oder mehrerer Dienste."),
-     lambda loc: {"fields": {"version": {"value": "semver", "required": True}, "date": {"value": "date-time"},
-                             "notes": {"value": "text"}}}),
+     lambda loc: {"fields": {"version": {"value": "semver", "required": True, **w("version", loc)},
+                             "date": {"value": "date-time", **w("date", loc)}, "notes": {"value": "text", **w("notes", loc)}}}),
 ]
 
 # (from, relation, to, label, inverse, link rules)
@@ -334,8 +348,9 @@ def write(name, build, what):
     return len(out["ru"])
 
 
-n_model = write("platform-model", model, "the platform model (an ontology)")
-n_data = write("platform", data, "the platform in production (data on the platform model)")
-nodes = len(TEAMS) + len(SERVICES) + len(STORES) + len(QUEUES) + len(RELEASES)
-print(f"platform-model.{{ru,de,en}}.edn: {n_model} events, {len(TYPES)} types, {len(RELATIONS)} relations; "
-      f"platform.{{ru,de,en}}.edn: {n_data} events, {nodes} nodes, {len(LINKS)} links")
+if __name__ == "__main__":  # imported by kg/demo/shots-data.js for its names
+    n_model = write("platform-model", model, "the platform model (an ontology)")
+    n_data = write("platform", data, "the platform in production (data on the platform model)")
+    nodes = len(TEAMS) + len(SERVICES) + len(STORES) + len(QUEUES) + len(RELEASES)
+    print(f"platform-model.{{ru,de,en}}.edn: {n_model} events, {len(TYPES)} types, {len(RELATIONS)} relations; "
+          f"platform.{{ru,de,en}}.edn: {n_data} events, {nodes} nodes, {len(LINKS)} links")

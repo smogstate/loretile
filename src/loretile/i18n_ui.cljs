@@ -110,6 +110,15 @@
    :ui/fc-items-of {:ru "элементы: {base}" :de "Elemente: {base}" :en "items: {base}"}
    :ui/fc-distinct {:ru "без повторов" :de "ohne Wiederholungen" :en "no repeats"}
    :ui/fc-one-of {:ru "одно из: {vs}" :de "eines von: {vs}" :en "one of: {vs}"}
+   ;; why a value does not fit, by typing's rule codes (fields/why-text) — never malli's English
+   :ui/fc-unknown-field {:ru "такого поля нет в типе" :de "kein Feld dieses Typs" :en "not a field of this type"}
+   :ui/fc-kind {:ru "нужно значение типа «{base}»" :de "erwartet: {base}" :en "expected: {base}"}
+   :ui/fc-no-repeats {:ru "значения не должны повторяться" :de "Werte dürfen sich nicht wiederholen" :en "values must not repeat"}
+   :ui/fc-invalid {:ru "значение не подходит" :de "der Wert passt nicht" :en "the value does not fit"}
+   ;; the JSON tree's draft row: a new key or item, written once committed
+   :ui/json-draft-add {:ru "Добавить" :de "Hinzufügen" :en "Add"}
+   :ui/json-key-needed {:ru "нужен ключ" :de "ein Schlüssel fehlt" :en "a key is needed"}
+   :ui/json-draft-refused {:ru "не сохранено: сервер не принял это значение" :de "nicht gespeichert: der Server hat den Wert abgelehnt" :en "not saved: the server refused this value"}
    ;; an ontology graph's declarations, edited (fields/decls)
    :ui/decl-fields {:ru "Поля" :de "Felder" :en "Fields"}
    :ui/decl-none {:ru "Полей пока нет." :de "Noch keine Felder." :en "No fields yet."}

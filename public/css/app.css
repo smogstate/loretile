@@ -909,6 +909,14 @@ select.node-type { margin-bottom: 8px; }
 .json-add-row { padding-left: calc(var(--depth, 0) * 18px + 24px); min-height: 24px; display: flex; align-items: center; }
 .json-tree .json-add { color: var(--accent); font-size: 12px; padding: 0 3px; }
 .json-tree .json-add:hover { text-decoration: underline; }
+/* a draft row: a new key or item, written once committed (fields/draft-row) */
+.json-row.json-draft { background: var(--hover); }
+.json-tree input.json-draft-key { flex: 0 1 12ch; }
+.json-tree .json-draft-kind { flex: none; max-width: 9em; margin: 0; padding: 0 2px; font-size: 11.5px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--fg); }
+.json-tree .json-draft-ok { flex: none; width: 24px; height: 24px; display: grid; place-items: center; color: var(--accent); font: 15px/1 system-ui, sans-serif; }
+.json-tree .json-draft-ok:hover { background: var(--accent-soft); }
+.json-tree .json-draft-cancel { flex: none; width: 24px; height: 24px; display: grid; place-items: center; color: var(--muted); }
+.json-tree .json-draft-cancel .ico { width: 13px; height: 13px; }
 .json-make { align-self: flex-start; margin: 0; padding: 0 2px; border: 0; background: none; color: var(--accent); font-size: 12.5px; cursor: pointer; }
 .json-make:hover { text-decoration: underline; }
 textarea.json-raw, .kv-row textarea.json-raw { margin: 0; min-width: 0; min-height: 0; padding: 6px 8px;
