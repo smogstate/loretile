@@ -98,7 +98,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
   check(await page.$('.lo mark.mk-essence') !== null, 'the author panel shows the marks even with the learner option off');
   await page.evaluate(() => [...document.querySelectorAll('.lo')].find((e) => /Цифры решают/.test(e.textContent)).querySelector('.pt-edit').click());
   await sleep(300);
-  check(/==Цифры решают/.test(await page.$eval('.lo .form.edit textarea', (e) => e.value)) && /==суть==/.test(await text('.lo .form.edit .marks-hint')),
+  check(/==Цифры решают/.test(await page.$eval('.lo .form.edit textarea', (e) => e.value)) && /==так== выделяется главное/.test(await text('.lo .form.edit .marks-hint')),
     'editing shows the raw marks and how to write them');
 
   await browser.close();

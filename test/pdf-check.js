@@ -141,8 +141,8 @@ const MOCK_OPS = {
   check((await page.$$('.srcpage')).length === 2, 'viewer splits the extraction into 2 pages');
   check(await page.$('.srcpage.hit#src-p2') !== null, 'anchor p2 highlighted');
   check(await page.$('a[download]') !== null, 'original downloadable');
-  // a graph with no course or questions speaks of nodes, not topics (words by the graph's kind)
-  check(/Узлы на этом источнике/.test(await page.$eval('.panel', (e) => e.textContent)), 'viewer lists grounded concepts');
+  // a graph on «Обучение» speaks of topics, course or not (words by the graph's model, 2026-12-06)
+  check(/Темы на этом источнике/.test(await page.$eval('.panel', (e) => e.textContent)), 'viewer lists grounded concepts');
   await page.screenshot({ path: 'test/shot-source.png' });
 
   // concept page links back to the source

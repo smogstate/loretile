@@ -5,7 +5,7 @@
 // Usage: node test/editor-check.js (it starts the server: test/lib/app.js)
 
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, appendEdn } = require('./lib/app');
 
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -45,7 +45,8 @@ const check = (ok, name) => {
 
   // -- create concept via form
   const addConcept = async (title, def) => {
-    await clickTool('Узел');
+    // «Узел» on the empty graph, «Тема» once it is on the Learning model (its words, 2026-12-06)
+    await page.click('.rail .nav-add'); await sleep(200);
     await page.waitForSelector('.modal input', { timeout: 3000 });
     // a new graph is on the Learning model: a topic is one of its types
     await page.waitForSelector('.modal select.node-type option[value="Concept"]', { timeout: 10000 }); await page.select('.modal select.node-type', 'Concept');
@@ -63,7 +64,7 @@ const check = (ok, name) => {
 
   // -- link WHERE -> requires -> SELECT
   await clickTool('Связь');
-  check(/выберите первый узел, затем второй/.test(await page.$eval('.link-hint', (e) => e.textContent).catch(() => '')), 'a graph with no course speaks of nodes in its link hint');
+  check(/тему, которая требует/.test(await page.$eval('.link-hint', (e) => e.textContent).catch(() => '')), 'a graph on «Обучение» speaks of topics in its link hint, course or not (2026-12-06)');
   const tiles2 = await nodes();
   await tiles2[1].click();
   await sleep(120);
@@ -129,6 +130,15 @@ const check = (ok, name) => {
   check(/:options \["вариант А" "вариант Б"\]/.test(first) && /:key 1/.test(first) && !/""/.test(first.match(/:options \[[^\]]*\]/)[0]),
     'the marked option is the key; the empty third row is dropped');
 
+  // course chrome waits for a course (novice walk 2026-12-06): no tracker before one
+  check(await page.$('button.tracker') === null, 'no readiness tracker while the graph has no course');
+  {
+    const gid = await page.evaluate(() => cljs.core.deref(loretile.store.current));
+    const r = await appendEdn(BASE, gid, `{:after 0 :events [{:ev/id "ed-course" :ev/ns "t" :ev/actor "t" :ev/ts 3 :ev/type :change
+      :ops [[:node-set "c-ed" {:is :course :title "Фильтры" :targets [["${whereId}" :apprentice]] :locale "ru"}]]}]}`);
+    check(r.ok, 'a course is published on it');
+    await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(600);
+  }
   // the tracker opens on what is not ready; the map's «?» says what colours and glyphs mean
   await page.click('button.tracker'); await sleep(200);
   check(await page.$('.tracker-list') !== null && /Ещё не готовы/.test(await page.$eval('.tracker-list', (e) => e.textContent)), 'the readiness tracker lists what is not ready');

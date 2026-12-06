@@ -455,17 +455,17 @@ TOPICS = [
                "de": "Frühere Gespräche und das Token-Limit",
                "en": "Past conversations and the token budget"},
         definition={
-            "ru": "Разговоры с ассистентом хранятся в этом браузере вместе с неразобранными карточками; к прошлому можно "
-                  "вернуться. Вызовы модели ограничены дневным лимитом токенов этого устройства.",
-            "de": "Gespräche mit dem Assistenten bleiben in diesem Browser, samt offenen Karten; zu einem früheren können "
-                  "Sie zurück. Modellaufrufe begrenzt das Token-Limit dieses Geräts pro Tag.",
-            "en": "Conversations with the assistant are kept in this browser, open cards included; you can go back to a "
-                  "past one. Model calls are capped by this device's daily token budget.",
+            "ru": "Разговоры с ассистентом сохраняются вместе с неразобранными карточками, и они только ваши; к прошлому можно "
+                  "вернуться. Вызовы модели ограничены дневным лимитом токенов.",
+            "de": "Gespräche mit dem Assistenten bleiben erhalten, samt offenen Karten, und sie gehören nur Ihnen; zu einem früheren können "
+                  "Sie zurück. Modellaufrufe begrenzt ein Token-Limit pro Tag.",
+            "en": "Conversations with the assistant are kept, open cards included, and they are yours alone; you can go back to a "
+                  "past one. Model calls are capped by a daily token budget.",
         },
         explain={
             "ru": "Разговор — это рабочий стол: сообщения, открытые карточки, приложенный файл. Он переживает "
-                  "перезагрузку страницы. Хранится в браузере этого устройства, а не на сервере: у коллеги своих "
-                  "разговоров нет в вашем списке. Общий для всех — только сам граф."
+                  "перезагрузку страницы. Разговор только ваш: коллега его не видит, а вы не видите её разговоров. "
+                  "Общий для всех — только сам граф."
                   "\n\n"
                   "1. Новый разговор: значок карандаша «Новый разговор» в шапке ассистента или /new. Текущий уходит в "
                   "прошлые, ничего не удаляется. Если в нём есть неразобранные карточки, ассистент спросит: «Не разобрано "
@@ -476,7 +476,7 @@ TOPICS = [
                   "3. Открыть: открытый сейчас разговор уходит в прошлые, выбранный становится текущим — с карточками, "
                   "как вы их оставили."
                   "\n\n"
-                  "Лимит: каждый вызов модели считается в токенах этого браузера за сутки (UTC). По умолчанию 400000, "
+                  "Лимит: каждый ваш вызов модели считается в токенах за сутки (UTC). По умолчанию 400000, "
                   "меняется в Настройках, раздел «Лимит токенов в день». /budget покажет расход. ==Вызов, который "
                   "перешёл бы лимит, не отправляется== — чат скажет: «Дневной лимит токенов исчерпан (…) — запрос не "
                   "отправлен. Поднимите лимит в Настройках или продолжите завтра.» Команды работают и тогда."
@@ -484,8 +484,8 @@ TOPICS = [
                   "Осторожно: хранится не больше 30 прошлых разговоров и последние 80 сообщений каждого; текст "
                   "приложенного файла при уходе разговора в прошлые не сохраняется.",
             "de": "Ein Gespräch ist eine Werkbank: Nachrichten, offene Karten, die angehängte Datei. Es übersteht ein "
-                  "Neuladen der Seite. Gespeichert wird es im Browser dieses Geräts, nicht auf dem Server: Ihre Kollegin "
-                  "sieht Ihre Gespräche nicht. Gemeinsam ist allen nur der Graph selbst."
+                  "Neuladen der Seite. Es gehört nur Ihnen: Ihre Kollegin sieht Ihre Gespräche nicht und Sie ihre nicht. "
+                  "Gemeinsam ist allen nur der Graph selbst."
                   "\n\n"
                   "1. Neues Gespräch: das Stiftsymbol «Neues Gespräch» im Kopf des Assistenten oder /new. Das aktuelle "
                   "kommt zu den früheren, nichts wird gelöscht. Hat es offene Karten, fragt der Assistent: «Nicht "
@@ -497,7 +497,7 @@ TOPICS = [
                   "3. Öffnen: das offene Gespräch kommt zu den früheren, das gewählte wird das aktuelle — mit den Karten, "
                   "wie Sie sie verlassen haben."
                   "\n\n"
-                  "Das Limit: jeder Modellaufruf zählt in Tokens dieses Browsers pro Tag (UTC). Voreingestellt sind "
+                  "Das Limit: jeder Ihrer Modellaufrufe zählt in Tokens pro Tag (UTC). Voreingestellt sind "
                   "400000, änderbar in den Einstellungen, Abschnitt «Token-Limit pro Tag». /budget zeigt den Verbrauch. "
                   "==Ein Aufruf, der das Limit überschreiten würde, wird nicht gesendet== — der Chat sagt: «Das Tageslimit "
                   "an Tokens ist erreicht (…) — die Anfrage wurde nicht gesendet. Erhöhen Sie das Limit in den "
@@ -506,8 +506,8 @@ TOPICS = [
                   "Achtung: Aufbewahrt werden höchstens 30 frühere Gespräche und die letzten 80 Nachrichten je Gespräch; "
                   "der Text einer angehängten Datei geht verloren, sobald das Gespräch zu den früheren kommt.",
             "en": "A conversation is a workbench: the messages, the open cards, the attached file. It survives a page "
-                  "reload. It is kept in this device's browser, not on the server: a colleague does not see your "
-                  "conversations. What everyone shares is the graph itself."
+                  "reload. It is yours alone: a colleague does not see your conversations, nor you hers. "
+                  "What everyone shares is the graph itself."
                   "\n\n"
                   "1. A new conversation: the pencil icon “New conversation” in the assistant's header, or /new. The "
                   "current one joins the past ones; nothing is deleted. If it has open cards, the assistant asks: "
@@ -520,7 +520,7 @@ TOPICS = [
                   "3. Open it: the open conversation joins the past ones, the chosen one becomes current — with its "
                   "cards as you left them."
                   "\n\n"
-                  "The budget: every model call counts in tokens in this browser, per day (UTC). The default is "
+                  "The budget: every model call you make counts in tokens, per day (UTC). The default is "
                   "400000; change it in Settings, section “Tokens per day”. /budget shows what is used. ==A call that "
                   "would cross the budget is not sent== — the chat says: “Today's token budget is spent (…) — the "
                   "request was not sent. Raise the budget in Settings or continue tomorrow.” Commands still run."
@@ -557,19 +557,19 @@ TOPICS = [
         },
         items=[
             sc(ru=("Коллега спрашивает, где ваш вчерашний разговор с ассистентом о payments-db: на её ноутбуке его нет. Почему?",
-                   ["Они хранятся в браузере вашего устройства",
+                   ["Разговоры с ассистентом только ваши: другим они не видны",
                     "Его удалила команда /new",
                     "Сервер хранит разговоры только сутки, потом удаляет",
                     "Она не открыла тот же граф"], 0),
                de=("Eine Kollegin fragt nach Ihrem gestrigen Gespräch mit dem Assistenten über payments-db: auf ihrem "
                    "Laptop ist es nicht. Warum?",
-                   ["Gespräche bleiben im Browser Ihres Geräts",
+                   ["Gespräche mit dem Assistenten gehören nur Ihnen: andere sehen sie nicht",
                     "Der Befehl /new hat es gelöscht",
                     "Der Server hält Gespräche nur einen Tag und löscht sie dann",
                     "Sie hat nicht denselben Graphen geöffnet"], 0),
                en=("A colleague asks where yesterday's conversation with the assistant about payments-db is: it is not on "
                    "her laptop. Why?",
-                   ["They stay in your device's browser",
+                   ["Conversations with the assistant are yours alone: others do not see them",
                     "The /new command deleted it",
                     "The server keeps conversations for one day only",
                     "She has not opened the same graph"], 0)),
@@ -774,115 +774,125 @@ TOPICS = [
         kind=":procedure",
         requires=["use-first-visit"],
         source="src-readme",
-        title={"ru": "Курсы и обучение", "de": "Kurse und Lernen", "en": "Courses and learning"},
+        title={"ru": "Курсы: собрать и пройти", "de": "Kurse: zusammenstellen und durchgehen", "en": "Courses: composing and taking one"},
         definition={
-            "ru": "В графе встроенной онтологии «Обучение» из тем собирается курс. Ученик проходит его лентой: "
+            "ru": "Курс собирают из тем любого графа данных. Ученик проходит его лентой: "
                   "диагностика, план из пробелов, темы с проверкой, итоговая проверка.",
-            "de": "In einem Graphen der eingebauten Ontologie „Lernen“ wird aus Themen ein Kurs. Lernende gehen ihn als "
+            "de": "Ein Kurs entsteht aus den Themen eines beliebigen Datengraphen. Lernende gehen ihn als "
                   "Feed durch: Diagnose, ein Plan aus den Lücken, Themen mit Prüfung, die Abschlussprüfung.",
-            "en": "In a graph of the built-in “Learning” ontology, topics make up a course. A learner takes it as a "
+            "en": "A course is made from the topics of any data graph. A learner takes it as a "
                   "feed: a diagnostic, a plan of the gaps, topics with a check, a final check.",
         },
         explain={
-            "ru": "Обучение — одна из онтологий Loretile. Курс — это набор целей (тема и уровень) в учебном графе; этот "
-                  "самый курс устроен так же. В графах других онтологий курсов нет, и переключателя «Обучение» там тоже нет."
+            "ru": "Курс — это набор целей (тема и уровень) в графе данных, на любой модели; этот самый курс написан "
+                  "в модели «Обучение». Переключатель «Автор» / «Учиться» наверху есть у графа, в котором есть хоть один курс."
                   "\n\n"
-                  "1. Наверху переключитесь с «Автор» на «Обучение» — откроется страница «Курсы»: курсы графов, "
-                  "открытых на этом устройстве, и поиск «Поиск по курсам и темам».\n"
+                  "1. Наверху переключитесь с «Автор» на «Учиться» — откроется страница «Курсы»: карточки курсов "
+                  "и поиск «Поиск по курсам и темам».\n"
                   "2. На карточке курса нажмите «Начать» («Продолжить», если уже начали; «Открыть результат», если сдали).\n"
                   "3. Диагностика: вопросы без подсказок и без обратной связи — видно, что вы уже знаете. Их не больше, "
                   "чем задал курс (по умолчанию 12; на старте написано «до N вопросов»), и они разложены по всему "
                   "курсу. Тема, о которой не спросили, идёт в план.\n"
-                  "4. План: «Ваш курс: N из M тем» — только пробелы, в порядке пререквизитов.\n"
+                  "4. План: «Ваш курс: N из M тем» — только пробелы, сначала то, без чего не обойтись.\n"
                   "5. Темы: объяснение, пример, потом «Проверка» — два верных ответа подряд на разные вопросы закрывают "
-                  "тему. Между проверками открыт репетитор: спросите его о непонятном, он отвечает в рамках курса.\n"
-                  "6. Итоговая проверка: без обратной связи, репетитор выключен. Сдано, если доля верных не ниже порога "
+                  "тему. Между проверками открыт ассистент: спросите его о непонятном, он отвечает в рамках курса.\n"
+                  "6. Итоговая проверка: без обратной связи, ассистент выключен. Сдано, если доля верных не ниже порога "
                   "курса (по умолчанию 80 %). Нет — следующий раунд закрывает оставшиеся пробелы."
                   "\n\n"
-                  "Курс автор собирает на карте: «Новый курс» в меню, цели, порог сдачи — и публикует."
+                  "Курс автор собирает на любом графе с узлами: «Новый курс» в меню или палитре, цели, «Порядок» "
+                  "(«по связи «требует» — сначала то, без чего не обойтись» или «без порядка — темы в любом порядке»), "
+                  "«Части» («группировать по связи «…»» или «без частей»), порог сдачи — и публикует. Опубликовать "
+                  "можно, когда у каждой цели есть 1 материал и 3 вопроса её уровня; иначе курс скажет, чего не хватает: "
+                  "«нужно: 1 материал и 3 вопроса уровня «…»»."
                   "\n\n"
-                  "Совет: ==ответы и прогресс хранятся в браузере этого устройства==. Тема, закрытая в одном курсе графа, "
+                  "Совет: ==ответы и прогресс — только ваши==: в граф они не пишутся, и коллеги их не видят. Тема, закрытая в одном курсе графа, "
                   "засчитывается и в другом курсе того же графа — его карточка скажет об этом заранее.",
-            "de": "Lernen ist eine der Ontologien von Loretile. Ein Kurs ist eine Menge von Zielen (Thema und Niveau) in "
-                  "einem Lerngraphen; genau so ist dieser Kurs gebaut. Graphen anderer Ontologien haben keine Kurse und "
-                  "auch keinen Umschalter «Lernen»."
+            "de": "Ein Kurs ist eine Menge von Zielen (Thema und Niveau) in einem Datengraphen, auf einem beliebigen "
+                  "Modell; dieser Kurs selbst ist im Modell «Lernen» geschrieben. Den Umschalter «Autor» / «Lernen» oben "
+                  "hat ein Graph, sobald er mindestens einen Kurs hat."
                   "\n\n"
-                  "1. Schalten Sie oben von «Autor» auf «Lernen» — die Seite «Kurse» öffnet sich: die Kurse der Graphen, "
-                  "die auf diesem Gerät offen sind, und die Suche «Kurse und Themen durchsuchen».\n"
+                  "1. Schalten Sie oben von «Autor» auf «Lernen» — die Seite «Kurse» öffnet sich: die Kurskarten "
+                  "und die Suche «Kurse und Themen durchsuchen».\n"
                   "2. Drücken Sie auf der Kurskarte «Starten» («Fortsetzen», wenn schon begonnen; «Ergebnis öffnen», wenn "
                   "bestanden).\n"
                   "3. Diagnose: Fragen ohne Hinweise und ohne Rückmeldung — so zeigt sich, was Sie schon können. Es sind "
                   "höchstens so viele, wie der Kurs festlegt (voreingestellt 12; am Start steht «bis zu N Fragen»), "
                   "verteilt über den ganzen Kurs. Ein Thema, nach dem nicht gefragt wurde, kommt in den Plan.\n"
-                  "4. Plan: «Ihr Kurs: N von M Themen» — nur die Lücken, Voraussetzungen zuerst.\n"
+                  "4. Plan: «Ihr Kurs: N von M Themen» — nur die Lücken, das Unverzichtbare zuerst.\n"
                   "5. Themen: Erklärung, Beispiel, dann «Prüfung» — zwei richtige Antworten in Folge auf verschiedene "
-                  "Fragen schließen das Thema. Zwischen den Prüfungen ist der Tutor offen: fragen Sie ihn, was unklar "
+                  "Fragen schließen das Thema. Zwischen den Prüfungen ist der Assistent offen: fragen Sie ihn, was unklar "
                   "ist; er antwortet im Rahmen des Kurses.\n"
-                  "6. Abschlussprüfung: ohne Rückmeldung, der Tutor ist aus. Bestanden, wenn der Anteil richtiger "
+                  "6. Abschlussprüfung: ohne Rückmeldung, der Assistent ist aus. Bestanden, wenn der Anteil richtiger "
                   "Antworten die Schwelle des Kurses erreicht (voreingestellt 80 %). Sonst schließt die nächste Runde "
                   "die übrigen Lücken."
                   "\n\n"
-                  "Einen Kurs stellt die Autorin auf der Karte zusammen: «Neuer Kurs» im Menü, Ziele, Bestehensschwelle — "
-                  "und veröffentlicht ihn."
+                  "Einen Kurs stellt die Autorin auf jedem Graphen mit Knoten zusammen: «Neuer Kurs» im Menü oder in der "
+                  "Palette, Ziele, «Reihenfolge» („nach „setzt voraus“ — zuerst das Unverzichtbare“ oder „ohne Reihenfolge — "
+                  "Themen in beliebiger Folge“), «Teile» („nach „…“ gruppieren“ oder „ohne Teile“), Bestehensschwelle — "
+                  "und veröffentlicht ihn. Veröffentlichen lässt er sich, wenn jedes Ziel 1 Material und 3 Fragen auf "
+                  "seinem Niveau hat; sonst sagt der Kurs, was fehlt: „nötig: 1 Material und 3 Fragen auf Niveau „…““."
                   "\n\n"
-                  "Tipp: ==Antworten und Fortschritt bleiben im Browser dieses Geräts.== Ein Thema, das in einem Kurs des "
+                  "Tipp: ==Antworten und Fortschritt gehören nur Ihnen==: Sie werden nicht in den Graphen geschrieben, und Kollegen sehen sie nicht. Ein Thema, das in einem Kurs des "
                   "Graphen geschlossen ist, zählt auch in einem anderen Kurs desselben Graphen — dessen Karte sagt es "
                   "vorab.",
-            "en": "Learning is one of Loretile's ontologies. A course is a set of targets (a topic and a level) in a "
-                  "learning graph; this very course is built that way. Graphs of other ontologies have no courses, and "
-                  "no “Learning” switch either."
+            "en": "A course is a set of targets (a topic and a level) in a data graph, on any model; this very course "
+                  "is written in the “Learning” model. The “Author” / “Learn” switch at the top appears on a graph that "
+                  "has at least one course."
                   "\n\n"
-                  "1. At the top, switch from “Author” to “Learning” — the “Courses” page opens: the courses of the "
-                  "graphs open on this device, and the search “Search courses and topics”.\n"
+                  "1. At the top, switch from “Author” to “Learn” — the “Courses” page opens: the course cards "
+                  "and the search “Search courses and topics”.\n"
                   "2. On a course card press “Start” (“Continue” once begun; “Open the result” once passed).\n"
                   "3. The diagnostic: questions with no hints and no feedback — that shows what you already know. There "
                   "are at most as many as the course sets (12 by default; the start says “up to N questions”), spread "
                   "over the whole course. A topic not asked about goes into the plan.\n"
-                  "4. The plan: “Your course: N of M topics” — only the gaps, prerequisites first.\n"
+                  "4. The plan: “Your course: N of M topics” — only the gaps, what is needed first coming first.\n"
                   "5. Topics: an explanation, an example, then a “Check” — two correct answers in a row, to different "
-                  "questions, close the topic. Between checks the tutor is open: ask it what is unclear; it answers "
+                  "questions, close the topic. Between checks the assistant is open: ask it what is unclear; it answers "
                   "within the course.\n"
-                  "6. The final check: no feedback, the tutor is off. Passed when your share of right answers reaches "
+                  "6. The final check: no feedback, the assistant is off. Passed when your share of right answers reaches "
                   "the course's threshold (80 % by default). If not, the next round closes the remaining gaps."
                   "\n\n"
-                  "An author composes a course on the map: “New course” in the menu, the targets, the pass threshold "
-                  "— and publishes it."
+                  "An author composes a course on any graph with nodes: “New course” in the menu or the palette, the "
+                  "targets, “Order” (“by «requires» — what is needed first comes first” or “no order — topics in any "
+                  "order”), “Parts” (“group by «…»” or “no parts”), the pass threshold — and publishes it. It can be "
+                  "published once every target has 1 material and 3 questions at its level; until then the course says "
+                  "what is missing: “needs 1 material and 3 questions at level «…»”."
                   "\n\n"
-                  "Tip: ==answers and progress are kept in this device's browser.== A topic closed in one course of a "
+                  "Tip: ==answers and progress are yours alone==: they are not written into the graph, and colleagues do not see them. A topic closed in one course of a "
                   "graph counts in another course of the same graph too — that course's card says so up front.",
         },
         example=None,
         items=[
-            sc(ru=("Вы открыли граф «Платформа — продакшен» (своя онтология) и ищете переключатель «Обучение». Его нет. Почему?",
-                   ["Курсы выключены в Настройках этого браузера",
-                    "Курсы есть только в учебных графах",
-                    "Сначала нужно опубликовать курс",
+            sc(ru=("Вы открыли граф «Платформа — продакшен» (своя онтология) и ищете переключатель «Учиться». Его нет. Почему?",
+                   ["Курсы выключены в Настройках",
+                    "В этом графе ещё нет ни одного курса",
+                    "Переключатель есть только у графов модели «Обучение»",
                     "У вас нет прав ученика"], 1),
                de=("Sie öffnen den Graphen «Plattform — Produktion» (eigene Ontologie) und suchen den Umschalter «Lernen». "
                    "Er fehlt. Warum?",
                    ["Kurse sind in den Einstellungen ausgeschaltet",
-                    "Kurse gibt es nur in Lerngraphen",
-                    "Erst muss ein Kurs veröffentlicht werden",
+                    "Dieser Graph hat noch keinen einzigen Kurs",
+                    "Den Umschalter haben nur Graphen des Modells «Lernen»",
                     "Ihnen fehlen Lernrechte"], 1),
-               en=("You open the graph “Platform — production” (its own ontology) and look for the “Learning” switch. It "
+               en=("You open the graph “Platform — production” (its own ontology) and look for the “Learn” switch. It "
                    "is not there. Why?",
-                   ["Courses are turned off in this browser's Settings",
-                    "Courses exist only in learning graphs",
-                    "A course has to be published first",
+                   ["Courses are turned off in Settings",
+                    "This graph has no course yet",
+                    "Only graphs on the “Learning” model have the switch",
                     "You lack learner rights"], 1)),
-            sc(ru=("Идёт итоговая проверка, вы хотите спросить репетитора. Что будет?",
-                   ["Репетитор ответит, но ответ не засчитается",
-                    "Репетитор ответит одной подсказкой",
+            sc(ru=("Идёт итоговая проверка, вы хотите спросить ассистента. Что будет?",
+                   ["Ассистент ответит, но ответ не засчитается",
+                    "Ассистент ответит одной подсказкой",
                     "Он выключен до конца проверки",
                     "Вопрос уйдёт автору курса"], 2),
-               de=("Die Abschlussprüfung läuft, Sie möchten den Tutor fragen. Was passiert?",
-                   ["Der Tutor antwortet, die Antwort zählt aber nicht",
-                    "Der Tutor gibt einen einzigen Hinweis",
+               de=("Die Abschlussprüfung läuft, Sie möchten den Assistenten fragen. Was passiert?",
+                   ["Der Assistent antwortet, die Antwort zählt aber nicht",
+                    "Der Assistent gibt einen einzigen Hinweis",
                     "Er ist bis zum Ende der Prüfung aus",
                     "Die Frage geht an die Kursautorin"], 2),
-               en=("The final check is running and you want to ask the tutor. What happens?",
-                   ["The tutor answers, but the answer does not count",
-                    "The tutor gives one hint",
+               en=("The final check is running and you want to ask the assistant. What happens?",
+                   ["The assistant answers, but the answer does not count",
+                    "The assistant gives one hint",
                     "It is off until the check is over",
                     "The question goes to the course's author"], 2)),
             sc(ru=("В теме вы ответили верно, потом неверно, потом верно. Тема закрыта?",
@@ -911,11 +921,11 @@ TOPICS = [
         title={"ru": "Настройки", "de": "Einstellungen", "en": "Settings"},
         definition={
             "ru": "Страница «Настройки» (#/settings): язык и тема, модель ассистента, дневной лимит токенов и ваше имя "
-                  "автора. Всё это — настройки этого браузера.",
+                  "автора. Всё это — ваши личные настройки.",
             "de": "Die Seite «Einstellungen» (#/settings): Sprache und Design, das Modell des Assistenten, das "
-                  "Token-Limit pro Tag und Ihr Name als Autor·in. Alles gilt für diesen Browser.",
+                  "Token-Limit pro Tag und Ihr Name als Autor·in. Alles sind Ihre persönlichen Einstellungen.",
             "en": "The “Settings” page (#/settings): language and theme, the assistant's model, the daily token budget "
-                  "and your name as an author. All of it belongs to this browser.",
+                  "and your name as an author. All of them are your personal settings.",
         },
         explain={
             "ru": "Настройки открываются из меню (☰) → «Настройки» или значком шестерёнки в шапке ассистента. Разделов "
@@ -927,15 +937,15 @@ TOPICS = [
                   "2. «Ассистент» — строка «модель: …». Это только сведения: модель, адрес и токен задаёт тот, кто "
                   "запустил сервер, в его настройках. Ключа в браузере нет.\n"
                   "3. «Лимит токенов в день» — число и строка «Сегодня: … из … токенов · запросов: …». Вызов, который "
-                  "перешёл бы лимит, не отправляется. Лимит считается в этом браузере.\n"
-                  "4. «Автор» — ваше имя и кнопка «Записать» («Имя записано»). ==Имя ставится на каждое изменение с этого "
-                  "устройства== и записывается в граф: история узла, экспорт и агенты видят, кто что добавил."
+                  "перешёл бы лимит, не отправляется.\n"
+                  "4. «Автор» — ваше имя и кнопка «Записать» («Имя записано»). ==Имя подписывает каждое ваше "
+                  "изменение== и записывается в граф: история узла, скачанная копия и агенты видят, кто что добавил."
                   "\n\n"
                   "Других настроек на этой странице нет. Всё, что касается сервера — модель, токены API и MCP, демо-графы "
                   "— задаётся в его конфигурации."
                   "\n\n"
-                  "Совет: имя — это имя этого браузера. На другом ноутбуке вы для графа другой автор: впишите имя и там. Пока "
-                  "имени нет, ваши правки подписаны id устройства вида a-1f3c9e2b.",
+                  "Совет: пока имени нет, ваши правки подписаны случайным id вида a-1f3c9e2b. Впишите имя сразу — "
+                  "и каждая следующая правка будет подписана им.",
             "de": "Die Einstellungen öffnen Sie über das Menü (☰) → «Einstellungen» oder das Zahnrad im Kopf des "
                   "Assistenten. Es gibt vier Abschnitte."
                   "\n\n"
@@ -945,17 +955,16 @@ TOPICS = [
                   "2. «Assistent» — die Zeile «Modell: …». Nur zur Information: Modell, Adresse und Token legt fest, wer "
                   "den Server betreibt, in dessen Einstellungen. Im Browser liegt kein Schlüssel.\n"
                   "3. «Token-Limit pro Tag» — eine Zahl und die Zeile «Heute: … von … Tokens · Anfragen: …». Ein Aufruf, "
-                  "der das Limit überschreiten würde, wird nicht gesendet. Gezählt wird in diesem Browser.\n"
-                  "4. «Autor·in» — Ihr Name und «Speichern» («Name gespeichert»). ==Der Name steht an jeder Änderung von "
-                  "diesem Gerät== und wird in den Graphen geschrieben: die Historie eines Knotens, der Export und Agenten "
-                  "sehen, wer was hinzugefügt hat."
+                  "der das Limit überschreiten würde, wird nicht gesendet.\n"
+                  "4. «Autor·in» — Ihr Name und «Speichern» («Name gespeichert»). ==Der Name zeichnet jede Ihrer "
+                  "Änderungen== und wird in den Graphen geschrieben: die Historie eines Knotens, eine heruntergeladene "
+                  "Kopie und Agenten sehen, wer was hinzugefügt hat."
                   "\n\n"
                   "Weitere Einstellungen hat die Seite nicht. Was den Server betrifft — Modell, API- und MCP-Tokens, "
                   "Demo-Graphen — steht in seiner Konfiguration."
                   "\n\n"
-                  "Tipp: Der Name gehört zu diesem Browser. Auf einem anderen Laptop sind Sie für den Graphen eine andere "
-                  "Autor·in: tragen Sie den Namen dort auch ein. Ohne Namen tragen Ihre Änderungen die id des Geräts, etwa "
-                  "a-1f3c9e2b.",
+                  "Tipp: Solange kein Name eingetragen ist, tragen Ihre Änderungen eine zufällige id, etwa a-1f3c9e2b. "
+                  "Tragen Sie den Namen gleich ein — dann zeichnet er jede weitere Änderung.",
             "en": "Open Settings from the menu (☰) → “Settings”, or with the gear in the assistant's header. There are "
                   "four sections."
                   "\n\n"
@@ -965,15 +974,15 @@ TOPICS = [
                   "2. “Assistant” — the line “model: …”. It only informs: the model, its address and its token are "
                   "set by whoever runs the server, in its settings. No key lives in the browser.\n"
                   "3. “Tokens per day” — a number and the line “Today: … of … tokens · requests: …”. A call that would "
-                  "cross the budget is not sent. It is counted in this browser.\n"
-                  "4. “Author” — your name and “Save” (“Name saved”). ==The name goes on every change from this "
-                  "device== and is written into the graph: a node's history, the export and agents see who added what."
+                  "cross the budget is not sent.\n"
+                  "4. “Author” — your name and “Save” (“Name saved”). ==The name signs every change you "
+                  "make== and is written into the graph: a node's history, a downloaded copy and agents see who added what."
                   "\n\n"
                   "The page has no other settings. Everything about the server — the model, the API and MCP tokens, "
                   "the demo graphs — is in its configuration."
                   "\n\n"
-                  "Tip: the name belongs to this browser. On another laptop you are another author to the graph: enter "
-                  "your name there too. Until you do, your edits carry the device's id, such as a-1f3c9e2b.",
+                  "Tip: until you enter a name, your edits carry a random id, such as a-1f3c9e2b. Enter it right away "
+                  "— and every edit after that is signed with it.",
         },
         example={
             "ru": "Новая коллега из платёжной команды открывает Loretile впервые.\n"
@@ -1039,17 +1048,17 @@ TOPICS = [
                    ["Вписать имя в разделе «Автор» и «Записать»",
                     "Попросить администратора задать имя на сервере",
                     "Войти в Loretile под своей учётной записью",
-                    "Экспортировать граф и вписать имя в файл"], 0),
+                    "Скачать копию графа и вписать имя в файл"], 0),
                de=("In der Historie eines Knotens tragen Ihre Änderungen eine zufällige id statt eines Namens. Was tun Sie?",
                    ["Namen unter «Autor·in» speichern",
                     "Den Administrator bitten, den Namen auf dem Server zu setzen",
                     "Sich mit dem eigenen Konto bei Loretile anmelden",
-                    "Den Graphen exportieren und den Namen in die Datei schreiben"], 0),
+                    "Eine Kopie des Graphen herunterladen und den Namen in die Datei schreiben"], 0),
                en=("In a node's history your edits carry a random id instead of a name. What do you do?",
                    ["Save your name under “Author”",
                     "Ask the administrator to set your name on the server",
                     "Sign in to Loretile with your own account",
-                    "Export the graph and write your name into the file"], 0)),
+                    "Download a copy of the graph and write your name into the file"], 0)),
         ],
     ),
     # ------------------------------------------------------------------ 7
@@ -1832,7 +1841,7 @@ TOPICS = [
                   "ответ {\"unchanged\": true}, пока она актуальна.\n"
                   "3. Подключите агента к /api/mcp (первая строка ниже). Пусть начинает с list-graphs и "
                   "describe-ontology; validate-json и get-schema — те же проверки. Без отдельного графа на сервере: "
-                  "make mcp и stdio-сервер над экспортированным log.edn («Экспорт log.edn» в палитре) — только чтение.\n\n" +
+                  "make mcp и stdio-сервер над скачанной копией графа («Скачать копию (можно загрузить обратно)» за «⋯» в строке графа) — только чтение.\n\n" +
                   MCP_ADD + "\n\n"
                   "==Что отвергает схема, отвергнет и сервер==; прошедшее схему ещё может упереться в то, что видит "
                   "только /api/validate: существует ли узел, занят ли ключ, число связей, циклы."
@@ -1852,8 +1861,8 @@ TOPICS = [
                   "\"version\": …} — Antwort {\"unchanged\": true}, solange es aktuell ist.\n"
                   "3. Binden Sie einen Agenten an /api/mcp an (erste Zeile unten). Er beginnt am besten mit list-graphs "
                   "und describe-ontology; validate-json und get-schema sind dieselben Prüfungen. Ohne Graph auf einem "
-                  "Server: make mcp und der stdio-Server über einem exportierten log.edn («log.edn exportieren» in der "
-                  "Palette) — nur lesend.\n\n" + MCP_ADD + "\n\n"
+                  "Server: make mcp und der stdio-Server über einer heruntergeladenen Kopie des Graphen («Kopie herunterladen (lässt sich wieder laden)» hinter «⋯» "
+                  "in seiner Zeile) — nur lesend.\n\n" + MCP_ADD + "\n\n"
                   "==Was das Schema ablehnt, lehnt auch der Server ab==; was es durchlässt, kann noch an dem scheitern, "
                   "was nur /api/validate sieht: ob ein Knoten existiert, ob ein Schlüssel vergeben ist, Anzahl der "
                   "Verknüpfungen, Zyklen."
@@ -1872,7 +1881,7 @@ TOPICS = [
                   "— the answer is {\"unchanged\": true} while it is current.\n"
                   "3. Connect an agent to /api/mcp (the first line below). Have it start with list-graphs and "
                   "describe-ontology; validate-json and get-schema are the same checks. With no graph on a server: "
-                  "make mcp and the stdio server over an exported log.edn (“Export log.edn” in the palette) — read "
+                  "make mcp and the stdio server over a downloaded copy of the graph (“Download a copy (can be loaded back)” behind “⋯” in its row) — read "
                   "only.\n\n" + MCP_ADD + "\n\n"
                   "==Whatever the schema refuses, the server refuses too==; what it lets by may still meet what only "
                   "/api/validate sees: whether a node exists, whether a key is taken, link counts, cycles."

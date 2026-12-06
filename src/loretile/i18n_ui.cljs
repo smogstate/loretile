@@ -9,7 +9,6 @@
    :ui/close {:ru "Закрыть" :de "Schließen" :en "Close"}
 
    ;; map / node
-   :ui/node-sub-counts {:ru "{n} матер. · {m} вопр." :de "{n} Mat. · {m} Fragen" :en "{n} mat. · {m} questions"}
    :ui/node-stale-suffix {:ru " · устарело" :de " · veraltet" :en " · stale"}
    :ui/ghost-hint {:ru "предложение — в чате" :de "Vorschlag — im Chat" :en "proposal — in chat"}
    :ui/empty-or {:ru "…или посмотрите на готовый:" :de "…oder sehen Sie sich einen fertigen an:" :en "…or look at a finished one:"}
@@ -32,7 +31,6 @@
    :ui/graphs {:ru "Графы" :de "Graphen" :en "Graphs"}
    ;; the open graph named in the top bar, its kind as a tag (2026-12-04)
    :ui/kind-ontology {:ru "модель" :de "Modell" :en "model"}
-   :ui/kind-learning {:ru "обучение" :de "Lernen" :en "learning"}
    :ui/kind-data {:ru "данные · {o}" :de "Daten · {o}" :en "data · {o}"}
    :ui/all-graphs {:ru "Все графы…" :de "Alle Graphen…" :en "All graphs…"}
    :ui/recent {:ru "Недавние" :de "Zuletzt" :en "Recent"}
@@ -426,19 +424,20 @@
    :ui/split-why-object-unassigned {:ru "не каждому материалу назначена тема" :de "nicht jedem Material ist ein Thema zugewiesen" :en "not every piece of material has a topic"}
    ;; --- the two hats + the course catalog ---
    :ui/hat-author {:ru "Автор" :de "Autor" :en "Author"}
-   :ui/hat-learn {:ru "Обучение" :de "Lernen" :en "Learning"}
+   :ui/hat-learn {:ru "Учиться"
+                  :de "Lernen"
+                  :en "Learn"}
    :ui/courses {:ru "Курсы" :de "Kurse" :en "Courses"}
    :ui/cat-search {:ru "Поиск по курсам и темам" :de "Kurse und Themen durchsuchen" :en "Search courses and topics"}
-   :ui/cat-none {:ru "Опубликованных курсов пока нет. Соберите первый на карте."
-                 :de "Noch keine veröffentlichten Kurse. Stellen Sie den ersten auf der Karte zusammen."
-                 :en "No published courses yet. Compose the first one on the map."}
-   :ui/cat-targets {:ru "целей" :de "Ziele" :en "targets"}
+   :ui/cat-none {:ru "Курсов пока нет. Курс собирают на любом графе с узлами: откройте граф и выберите «Новый курс» в меню."
+                 :de "Noch keine Kurse. Ein Kurs entsteht auf jedem Graphen mit Knoten: Graph öffnen und im Menü „Neuer Kurs“ wählen."
+                 :en "No courses yet. A course is made on any graph with nodes: open a graph and choose «New course» in the menu."}
    :ui/cat-state-new {:ru "не начат" :de "nicht begonnen" :en "not started"}
    :ui/cat-state-open {:ru "идёт" :de "läuft" :en "in progress"}
    :ui/cat-state-passed {:ru "сдан" :de "bestanden" :en "passed"}
-   :ui/cat-fresh {:ru "{m} тем вместе с пререквизитами. Диагностика вычтет то, что вы уже знаете."
-                  :de "{m} Themen samt Voraussetzungen. Die Diagnose zieht ab, was Sie schon können."
-                  :en "{m} topics with prerequisites. The diagnostic subtracts what you already know."}
+   :ui/cat-fresh {:ru "Тем в курсе вместе с нужными заранее: {m}. Диагностика вычтет то, что вы уже знаете."
+                  :de "{m} Themen samt den vorausgesetzten. Die Diagnose zieht ab, was Sie schon können."
+                  :en "Topics in the course, with those needed first: {m}. The diagnostic subtracts what you already know."}
    ;; counted: «на 1 тему», «на 4 темы», «на 5 тем» (learning review 2026-11-20 B3)
    :ui/cat-credit-1 {:ru "Короче на {n} тему: вы уже доказали её в другом курсе. Осталось {left} из {m}."
                      :de "Um {n} Thema kürzer: Sie haben es in einem anderen Kurs bereits bewiesen. Es bleiben {left} von {m}."
@@ -449,7 +448,7 @@
    :ui/cat-credit-5 {:ru "Короче на {n} тем: вы уже доказали их в другом курсе. Осталось {left} из {m}."
                      :de "Um {n} Themen kürzer: Sie haben sie in einem anderen Kurs bereits bewiesen. Es bleiben {left} von {m}."
                      :en "Shorter by {n} topics: you already proved them in another course. {left} of {m} left."}
-   :ui/cat-progress {:ru "закрыто {n} из {m} тем · раунд {r}"
+   :ui/cat-progress {:ru "закрыто тем: {n} из {m} · раунд {r}"
                      :de "{n} von {m} Themen geschlossen · Runde {r}"
                      :en "{n} of {m} topics closed · round {r}"}
    :ui/cat-passed {:ru "сдан с результатом {pct}%" :de "bestanden mit {pct}%" :en "passed with {pct}%"}
@@ -506,9 +505,13 @@
    :tour/done {:ru "Готово" :de "Fertig" :en "Done"}
    :ui/tracker-open {:ru "Какие темы ещё не готовы" :de "Welche Themen noch nicht bereit sind" :en "Which topics are not ready yet"}
    :ui/tracker-missing {:ru "Ещё не готовы к публикации:" :de "Noch nicht veröffentlichbar:" :en "Not ready to publish yet:"}
-   :learn/intro-length {:ru "Диагностика — до {n} вопросов, по одному на тему; обычно несколько минут." :de "Die Diagnose: bis zu {n} Fragen, eine pro Thema; meist ein paar Minuten." :en "The diagnostic: up to {n} questions, one per topic; usually a few minutes."}
+   :learn/intro-length {:ru "Диагностика — вопросов не больше {n}, по одному на тему; обычно несколько минут."
+                        :de "Die Diagnose: bis zu {n} Fragen, eine pro Thema; meist ein paar Minuten."
+                        :en "The diagnostic: up to {n} questions, one per topic; usually a few minutes."}
    :ui/layout-to-free {:ru "Свободная раскладка" :de "Freie Anordnung" :en "Free layout"}
-   :ui/layout-to-layers {:ru "Раскладка по пререквизитам: основы слева" :de "Nach Voraussetzungen: Grundlagen links" :en "Prerequisite layout: foundations on the left"}
+   :ui/layout-to-layers {:ru "Раскладка по связи «требует»: основы слева"
+                         :de "Nach „setzt voraus“: Grundlagen links"
+                         :en "Laid out by «requires»: foundations on the left"}
    :ui/olink-example-of {:ru "пример к" :de "Beispiel zu" :en "example of"}
    :ui/olink-simpler-of {:ru "проще, чем" :de "einfacher als" :en "simpler version of"}
    :ui/olink-follows {:ru "читать после" :de "lesen nach" :en "read after"}
@@ -520,13 +523,13 @@
    :ui/legend {:ru "Что значат цвета и значки" :de "Was Farben und Symbole bedeuten" :en "What the colours and glyphs mean"}
    :tour/progress {:ru "{{current}} из {{total}}" :de "{{current}} von {{total}}" :en "{{current}} of {{total}}"}
    :tour/map-t {:ru "Карта знаний" :de "Die Wissenskarte" :en "The knowledge map"}
-   :tour/map {:ru "Каждый круг — одна маленькая проверяемая тема; стрелка ведёт к её пререквизиту. Тяните темы, колесо и щипок — масштаб, пустое место — панорама. Один тап выделяет тему, второй тап по выделенной — открывает её."
-              :de "Jeder Kreis ist ein kleines, prüfbares Thema; der Pfeil zeigt auf seine Voraussetzung. Themen ziehen, Rad und Pinch zoomen, freie Fläche schwenkt. Ein Tipp wählt ein Thema aus, ein zweiter auf das ausgewählte öffnet es."
-              :en "Every circle is one small testable topic; the arrow points at its prerequisite. Drag topics, wheel and pinch zoom, empty space pans. One tap selects a topic, a second tap on the selected one opens it."}
+   :tour/map {:ru "Каждый круг — одна маленькая проверяемая тема; стрелка ведёт к теме, без которой не обойтись. Тяните темы, колесо и щипок — масштаб, пустое место — панорама. Один тап выделяет тему, второй тап по выделенной — открывает её."
+              :de "Jeder Kreis ist ein kleines, prüfbares Thema; der Pfeil zeigt auf das Thema, das es voraussetzt. Themen ziehen, Rad und Pinch zoomen, freie Fläche schwenkt. Ein Tipp wählt ein Thema aus, ein zweiter auf das ausgewählte öffnet es."
+              :en "Every circle is one small testable topic; the arrow points at the topic it needs first. Drag topics, wheel and pinch zoom, empty space pans. One tap selects a topic, a second tap on the selected one opens it."}
    :tour/legend-t {:ru "Цвета и значки" :de "Farben und Symbole" :en "Colours and glyphs"}
-   :tour/legend {:ru "Зелёная тема с листом — готова к публикации (1 объект + 3 вопроса). Коричневая с карандашом — принята, наполняется. С плюсом — пока пустая. Янтарная с часами — источник изменился, нужна проверка. Пунктирное кольцо — предложение ассистента, ещё не принято."
-                 :de "Grün mit Blatt: veröffentlichbar (1 Objekt + 3 Fragen). Braun mit Stift: angenommen, wird gefüllt. Mit Plus: noch leer. Bernstein mit Uhr: Quelle geändert, Prüfung nötig. Gestrichelter Ring: Vorschlag des Assistenten, noch nicht angenommen."
-                 :en "Green with a sheet: ready to publish (1 object + 3 questions). Brown with a pencil: accepted, being filled. With a plus: still empty. Amber with a clock: its source changed, needs review. Dashed ring: an assistant proposal, not yet accepted."}
+   :tour/legend {:ru "Зелёная тема с листом — готова к публикации (1 материал + 3 вопроса). Коричневая с карандашом — принята, наполняется. С плюсом — пока пустая. Янтарная с часами — источник изменился, нужна проверка. Пунктирное кольцо — предложение ассистента, ещё не принято."
+                 :de "Grün mit Blatt: veröffentlichbar (1 Material + 3 Fragen). Braun mit Stift: angenommen, wird gefüllt. Mit Plus: noch leer. Bernstein mit Uhr: Quelle geändert, Prüfung nötig. Gestrichelter Ring: Vorschlag des Assistenten, noch nicht angenommen."
+                 :en "Green with a sheet: ready to publish (1 material + 3 questions). Brown with a pencil: accepted, being filled. With a plus: still empty. Amber with a clock: its source changed, needs review. Dashed ring: an assistant proposal, not yet accepted."}
    :tour/course-t {:ru "Курс" :de "Kurs" :en "Course"}
    :tour/course {:ru "Соберите курс из целей с уровнями — и пройдите его сами кнопкой «Пройти курс»." :de "Stellen Sie einen Kurs aus Zielen mit Niveaus zusammen — und absolvieren Sie ihn selbst." :en "Compose a course from targets with levels — and take it yourself from the course panel."}
    :tour/chat-t {:ru "Ассистент" :de "Assistent" :en "Assistant"}
@@ -570,23 +573,25 @@
    :ltour/check {:ru "Живая карточка всегда последняя; отвеченные гаснут, но остаются в ленте." :de "Die aktive Karte ist immer die letzte; beantwortete werden grau, bleiben aber im Feed." :en "The live card is always the last one; answered cards grey out but stay in the feed."}
    :ltour/locked-t {:ru "Проверки — без ассистента" :de "Prüfungen ohne Assistent" :en "Checks without the assistant"}
    :ltour/locked {:ru "В диагностике и на итоговой ассистент выключен — это ваша работа. Между проверками он открыт." :de "In Diagnose und Abschlussprüfung ist der Assistent aus — das ist Ihre Arbeit. Zwischen den Prüfungen ist er offen." :en "In the diagnostic and the final the assistant is off — this is your own work. Between checks it is open."}
-   :ltour/tutor-t {:ru "Репетитор" :de "Der Tutor" :en "The tutor"}
+   :ltour/tutor-t {:ru "Ассистент"
+                   :de "Der Assistent"
+                   :en "The assistant"}
    :ltour/tutor {:ru "На шагах обучения спрашивайте здесь: объяснит иначе, приведёт пример. Ответы на проверку не выдаёт." :de "Bei den Lernschritten hier fragen: erklärt anders, bringt Beispiele. Die Prüfungsantworten verrät er nicht." :en "During learning steps ask here: it explains another way, gives examples. It never gives away the check."}
    :ltour/restart-t {:ru "Начать заново" :de "Neu beginnen" :en "Start over"}
    :ltour/restart {:ru "Текущая сессия уйдёт в историю — любую прошлую можно открыть из поиска (Ctrl+K)." :de "Die aktuelle Sitzung wandert in die Historie — jede frühere lässt sich über die Suche (Strg+K) öffnen." :en "The current session goes to history — reopen any past one from search (Ctrl+K)."}
    :ui/republish {:ru "Издать обновление ({n})" :de "Update veröffentlichen ({n})" :en "Publish update ({n})"}
    :ui/republish-none {:ru "Обновлений нет" :de "Keine Änderungen" :en "No changes to publish"}
-   :ui/republish-hint {:ru "{n} изменений после публикации. Пока они не изданы, учащиеся видят прежнюю версию."
-                       :de "{n} Änderungen seit der Veröffentlichung. Bis sie erscheinen, sehen Lernende die alte Fassung."
-                       :en "{n} changes since publishing. Until they are released, learners see the previous version."}
-   :ui/republished {:ru "Издано: {n} изменений теперь видны новым учащимся"
-                    :de "Veröffentlicht: {n} Änderungen sind für neue Lernende sichtbar"
-                    :en "Published: {n} changes are now visible to new learners"}
+   :ui/republish-hint {:ru "Изменений после публикации: {n}. Пока они не изданы, учащиеся видят прежнюю версию."
+                       :de "Änderungen seit der Veröffentlichung: {n}. Bis sie erscheinen, sehen Lernende die alte Fassung."
+                       :en "Changes since publishing: {n}. Until they are released, learners see the previous version."}
+   :ui/republished {:ru "Издано изменений: {n} — их видят новые учащиеся"
+                    :de "Veröffentlicht: {n} Änderungen, sichtbar für neue Lernende"
+                    :en "Published: {n} changes, now visible to new learners"}
    :ui/take-course {:ru "Пройти курс" :de "Kurs absolvieren" :en "Take the course"}
    ;; --- the learner loop (learn.cljs) ---
-   :learn/intro {:ru "Сначала короткая диагностика по {n} целям курса и их пререквизитам. Потом — только то, чего не хватает, и итоговая проверка."
-                 :de "Zuerst eine kurze Diagnose über die {n} Kursziele und ihre Voraussetzungen. Dann nur das, was fehlt — und die Abschlussprüfung."
-                 :en "First a short diagnostic over the course's {n} targets and their prerequisites. Then only what is missing, and a final check."}
+   :learn/intro {:ru "Сначала короткая диагностика по целям курса ({n}) и темам, без которых они не обходятся. Потом — только то, чего не хватает, и итоговая проверка."
+                 :de "Zuerst eine kurze Diagnose über die Kursziele ({n}) und die Themen, die sie voraussetzen. Dann nur das, was fehlt — und die Abschlussprüfung."
+                 :en "First a short diagnostic over the course's targets ({n}) and the topics they need first. Then only what is missing, and a final check."}
    :learn/start {:ru "Начать" :de "Starten" :en "Start"}
    :learn/round {:ru "раунд {n}" :de "Runde {n}" :en "round {n}"}
    ;; the folded feed and the header's progress (learning review 2026-11-20 D1)
@@ -635,16 +640,28 @@
    :learn/scratch-t {:ru "Песочница · {rt}" :de "Sandkasten · {rt}" :en "Scratchpad · {rt}"}
    :learn/scratch-lead {:ru "пробуйте что угодно — это не проверка и никуда не записывается" :de "probieren Sie alles aus — das ist keine Prüfung und wird nirgends festgehalten" :en "try anything — it is not a check and nothing is recorded"}
    :learn/scratch-close {:ru "Закрыть песочницу" :de "Sandkasten schließen" :en "Close the scratchpad"}
-   :learn/scratch-ask {:ru "Спросить репетитора, почему не работает" :de "Den Tutor fragen, warum es nicht geht" :en "Ask the tutor why it fails"}
+   :learn/scratch-ask {:ru "Спросить ассистента, почему не работает"
+                       :de "Den Assistenten fragen, warum es nicht geht"
+                       :en "Ask the assistant why it fails"}
    :learn/scratch-ask-text {:ru "Почему этот код не работает?\n{code}\n\nРезультат:\n{out}" :de "Warum funktioniert dieser Code nicht?\n{code}\n\nErgebnis:\n{out}" :en "Why does this code fail?\n{code}\n\nResult:\n{out}"}
-   :learn/mode-tutor {:ru "режим репетитора · в рамках курса" :de "Tutormodus · im Rahmen des Kurses" :en "tutor mode · within the course"}
-   :learn/tutor-looked {:ru "🔎 репетитор смотрит: {name} {args}" :de "🔎 der Tutor sieht nach: {name} {args}" :en "🔎 the tutor looks up: {name} {args}"}
-   :learn/tutor-empty {:ru "Репетитор ничего не ответил — спросите ещё раз." :de "Der Tutor hat nichts geantwortet — fragen Sie noch einmal." :en "The tutor gave no answer — ask again."}
-   :learn/tutor-tool-limit {:ru "Репетитор долго искал и не успел ответить — спросите иначе или короче." :de "Der Tutor hat lange gesucht und nicht geantwortet — fragen Sie anders oder kürzer." :en "The tutor kept looking and did not answer — ask differently or more briefly."}
+   :learn/mode-tutor {:ru "помогает учиться · в рамках курса"
+                      :de "hilft beim Lernen · im Rahmen des Kurses"
+                      :en "helps you learn · within the course"}
+   :learn/tutor-looked {:ru "🔎 ассистент смотрит: {name} {args}"
+                        :de "🔎 der Assistent sieht nach: {name} {args}"
+                        :en "🔎 the assistant looks up: {name} {args}"}
+   :learn/tutor-empty {:ru "Ассистент ничего не ответил — спросите ещё раз."
+                       :de "Der Assistent hat nichts geantwortet — fragen Sie noch einmal."
+                       :en "The assistant gave no answer — ask again."}
+   :learn/tutor-tool-limit {:ru "Ассистент долго искал и не успел ответить — спросите иначе или короче."
+                            :de "Der Assistent hat lange gesucht und nicht geantwortet — fragen Sie anders oder kürzer."
+                            :en "The assistant kept looking and did not answer — ask differently or more briefly."}
    :learn/marks-toggle {:ru "Подсветка сути и примеров" :de "Kern und Beispiele hervorheben" :en "Highlight the essence and examples"}
    :learn/marks-essence {:ru "суть" :de "Kern" :en "essence"}
    :learn/marks-example {:ru "пример" :de "Beispiel" :en "example"}
-   :ui/marks-hint {:ru "Разметка для ученика: ==суть== — одно главное предложение, ++пример++." :de "Markierung für Lernende: ==Kern== — ein zentraler Satz, ++Beispiel++." :en "Reader marks: ==essence== — one key sentence, ++example++."}
+   :ui/marks-hint {:ru "Необязательно: ==так== выделяется главное предложение, ++так++ — пример."
+                   :de "Optional: ==so== hebt den zentralen Satz hervor, ++so++ ein Beispiel."
+                   :en "Optional: ==like this== marks the key sentence, ++like this++ an example."}
    :learn/no-items-left {:ru "У темы «{title}» не осталось вопросов, которые можно задать честно, — она отмечена как непроверенная. Идём дальше." :de "Für „{title}“ ist keine Frage übrig, die sich ehrlich stellen lässt — das Thema gilt als ungeprüft. Weiter." :en "“{title}” has no question left that can be asked honestly — it is marked untested. Moving on."}
    :learn/ex-no-output {:ru "Код ничего не вывел." :de "Der Code hat nichts ausgegeben." :en "The code printed nothing."}
    :learn/ex-timeout {:ru "Код работал дольше 10 секунд и был остановлен — возможно, бесконечный цикл." :de "Der Code lief länger als 10 Sekunden und wurde gestoppt — vielleicht eine Endlosschleife." :en "The code ran longer than 10 seconds and was stopped — maybe an endless loop."}
@@ -653,9 +670,9 @@
    :learn/ex-no-tx {:ru "Управлять транзакцией здесь нельзя: каждый запуск идёт на чистых данных." :de "Transaktionssteuerung ist hier nicht erlaubt: jeder Lauf beginnt mit frischen Daten." :en "Transaction control is not allowed here: every run starts from fresh data."}
    :learn/ex-engine-failed {:ru "Среда выполнения в браузере не запустилась: " :de "Die Laufzeitumgebung im Browser ist nicht gestartet: " :en "The in-browser runtime did not start: "}
    :learn/plan-t {:ru "Ваш курс: {n} из {m} тем" :de "Ihr Kurs: {n} von {m} Themen" :en "Your course: {n} of {m} topics"}
-   :learn/plan-lead {:ru "Только пробелы, в порядке пререквизитов."
-                     :de "Nur die Lücken, in Reihenfolge der Voraussetzungen."
-                     :en "Only the gaps, prerequisites first."}
+   :learn/plan-lead {:ru "Только пробелы, сначала то, без чего не обойтись."
+                     :de "Nur die Lücken, das Vorausgesetzte zuerst."
+                     :en "Only the gaps, what is needed first comes first."}
    :learn/untested-list {:ru "Пропущено, вопросов пока нет: {list}. Эти темы никто не проверял — и пройденными мы их не считаем."
                          :de "Übersprungen, es gibt noch keine Fragen: {list}. Diese Themen wurden nicht geprüft — und gelten nicht als gekonnt."
                          :en "Skipped, no questions yet: {list}. Nobody checked these, and we do not count them as known."}
@@ -688,9 +705,9 @@
    :learn/check-me {:ru "Проверить себя" :de "Mich prüfen" :en "Check me"}
    :learn/why-fallback {:ru "Верный ответ: {a}." :de "Richtige Antwort: {a}." :en "The correct answer is {a}."}
    :learn/ex-solution-was {:ru "Эталонное решение:" :de "Musterlösung:" :en "Reference solution:"}
-   :learn/tutor-during-check {:ru "На время проверки репетитор выключен — ответ должен быть ваш. Сразу после ответа он вернётся."
-                              :de "Während der Prüfung ist der Tutor aus — die Antwort muss Ihre sein. Gleich danach ist er wieder da."
-                              :en "The tutor is off while the question is live — the answer must be yours. It returns as soon as you answer."}
+   :learn/tutor-during-check {:ru "На время проверки ассистент выключен — ответ должен быть ваш. Сразу после ответа он вернётся."
+                              :de "Während der Prüfung ist der Assistent aus — die Antwort muss Ihre sein. Gleich danach ist er wieder da."
+                              :en "The assistant is off while the question is live — the answer must be yours. It returns as soon as you answer."}
    :learn/check-lead {:ru "Готовы? Два верных ответа подряд закрывают тему." :de "Zwei richtige Antworten in Folge schließen das Thema." :en "Two correct in a row close the topic."}
    :learn/right {:ru "Верно" :de "Richtig" :en "Correct"}
    :learn/wrong {:ru "Неверно" :de "Falsch" :en "Wrong"}
@@ -711,13 +728,15 @@
    :learn/correct-was {:ru "Верный ответ: {a}" :de "Richtige Antwort: {a}" :en "Correct answer: {a}"}
    :learn/done {:ru "Все курсы" :de "Alle Kurse" :en "All courses"}
    :learn/recap {:ru "Теперь вы умеете: {list}." :de "Jetzt können Sie: {list}." :en "You can now: {list}."}
-   :learn/tutor-t {:ru "Спросить репетитора" :de "Den Tutor fragen" :en "Ask the tutor"}
+   :learn/tutor-t {:ru "Ассистент"
+                   :de "Assistent"
+                   :en "Assistant"}
    :learn/tutor-lead {:ru "Объяснит иначе, приведёт пример, ответит на вопрос по теме. Ответы на проверку не выдаёт."
                       :de "Erklärt anders, bringt ein Beispiel, beantwortet Fragen zum Thema. Die Prüfungsantworten verrät er nicht."
                       :en "Explains another way, gives an example, answers questions on the topic. It will not give away the check."}
-   :learn/tutor-nokey {:ru "Репетитор работает с вашим ключом модели — задайте его в настройках:"
-                       :de "Der Tutor arbeitet mit Ihrem Modellschlüssel — in den Einstellungen eintragen:"
-                       :en "The tutor runs on your own model key — set it in settings:"}
+   :learn/tutor-nokey {:ru "Ассистент работает с вашим ключом модели — задайте его в настройках:"
+                       :de "Der Assistent arbeitet mit Ihrem Modellschlüssel — in den Einstellungen eintragen:"
+                       :en "The assistant runs on your own model key — set it in settings:"}
    :learn/tutor-placeholder {:ru "Не понял(а)… объясни на примере" :de "Ich verstehe nicht … erkläre es an einem Beispiel" :en "I don't get it… explain with an example"}
    :learn/tutor-send {:ru "Спросить" :de "Fragen" :en "Ask"}
    :learn/tutor-thinking {:ru "…думаю…" :de "…denke nach…" :en "…thinking…"}
@@ -771,20 +790,30 @@
    :ui/link-added {:ru "Связь добавлена" :de "Verknüpfung hinzugefügt" :en "Link added"}
 
    ;; add-object-form
-   :ui/learning-object {:ru "учебный объект" :de "Lernobjekt" :en "learning object"}
+   :ui/learning-object {:ru "материал"
+                        :de "Material"
+                        :en "material"}
    :ui/audience-placeholder {:ru "Для кого (роли через запятую; пусто = для всех)"
                               :de "Für wen (Rollen durch Komma getrennt; leer = für alle)"
                               :en "For whom (roles comma-separated; empty = for everyone)"}
    :ui/no-source {:ru "без источника" :de "ohne Quelle" :en "no source"}
    :ui/anchor-placeholder {:ru "p12 / раздел" :de "S. 12 / Abschnitt" :en "p12 / section"}
-   :ui/object-text-placeholder {:ru "Текст учебного объекта…" :de "Text des Lernobjekts…" :en "Learning object text…"}
-   :ui/lo-added {:ru "Учебный объект добавлен" :de "Lernobjekt hinzugefügt" :en "Learning object added"}
-   :ui/add-lo {:ru "Добавить учебный объект" :de "Lernobjekt hinzufügen" :en "Add learning object"}
+   :ui/object-text-placeholder {:ru "Текст материала…"
+                                :de "Text des Materials…"
+                                :en "Material text…"}
+   :ui/lo-added {:ru "Материал добавлен"
+                 :de "Material hinzugefügt"
+                 :en "Material added"}
+   :ui/add-lo {:ru "Добавить материал"
+               :de "Material hinzufügen"
+               :en "Add material"}
 
    ;; add-item-form
    :ui/question {:ru "вопрос" :de "Frage" :en "question"}
    :ui/single-choice-option {:ru "один вариант" :de "eine Auswahl" :en "single choice"}
-   :ui/cloze-option {:ru "пропуск (cloze)" :de "Lücke (Cloze)" :en "gap (cloze)"}
+   :ui/cloze-option {:ru "пропуск в тексте"
+                     :de "Lücke im Text"
+                     :en "a gap in the text"}
    :ui/cloze-text-placeholder {:ru "Текст с ___ пропуском" :de "Text mit ___ Lücke" :en "Text with ___ gap"}
    :ui/question-placeholder {:ru "Вопрос" :de "Frage" :en "Question"}
    :ui/option-placeholder {:ru "Вариант ответа" :de "Antwortoption" :en "Answer option"}
@@ -804,7 +833,9 @@
    :ui/status-deprecated {:ru "выведена" :de "ausgemustert" :en "deprecated"}
    :ui/status-draft {:ru "черновик" :de "Entwurf" :en "draft"}
    :ui/opens-arrow {:ru "открывает → {title}" :de "eröffnet → {title}" :en "unlocks → {title}"}
-   :ui/lo-heading {:ru " Учебные объекты ({n})" :de " Lernobjekte ({n})" :en " Learning objects ({n})"}
+   :ui/lo-heading {:ru " Материал ({n})"
+                   :de " Material ({n})"
+                   :en " Material ({n})"}
    :ui/audience-prefix {:ru " · для: " :de " · für: " :en " · for: "}
    :ui/origin-drafted {:ru " · черновик ИИ, принят куратором"
                         :de " · KI-Entwurf, vom Kurator angenommen"
@@ -820,7 +851,9 @@
    :ui/download-original {:ru "скачать оригинал" :de "Original herunterladen" :en "download original"}
    :ui/topics-on-source-heading {:ru " Темы на этом источнике" :de " Themen zu dieser Quelle" :en " Topics on this source"}
    :ui/chips-more {:ru "…и ещё {n}" :de "…und {n} weitere" :en "…and {n} more"}
-   :ui/lo-heading-plain {:ru " Учебные объекты" :de " Lernobjekte" :en " Learning objects"}
+   :ui/lo-heading-plain {:ru " Материал"
+                         :de " Material"
+                         :en " Material"}
    :ui/text-heading {:ru " Текст" :de " Text" :en " Text"}
    :ui/loading-text {:ru "…читаю…" :de "…lese…" :en "…reading…"}
    :ui/no-extracted-text {:ru "Извлечённый текст не сохранён (документ приложен в другом браузере?)."
@@ -837,14 +870,16 @@
    :ui/language-label {:ru "Язык" :de "Sprache" :en "Language"}
    :ui/course-goals-heading {:ru " Цели курса — тема и уровень" :de " Kursziele — Thema und Niveau" :en " Course goals — topic and level"}
    :ui/add-topics-first {:ru "Сначала добавьте темы." :de "Fügen Sie zuerst Themen hinzu." :en "Add topics first."}
-   :ui/course-summary {:ru "{n} целей, готовы {m}" :de "{n} Ziele, bereit {m}" :en "{n} goals, ready {m}"}
-   :ui/course-summary-prereqs {:ru " · план захватит ещё {n} пререквизит(ов), готовы {m}"
-                                :de " · der Plan erfasst zusätzlich {n} Voraussetzung(en), bereit {m}"
-                                :en " · the plan also pulls in {n} prerequisite(s), ready {m}"}
+   :ui/course-summary {:ru "{targets}, готовы: {m}"
+                       :de "{targets}, bereit: {m}"
+                       :en "{targets}, ready: {m}"}
+   :ui/course-summary-prereqs {:ru " · план захватит ещё нужные заранее темы ({n}), готовы: {m}"
+                               :de " · der Plan erfasst zusätzlich vorausgesetzte Themen ({n}), bereit: {m}"
+                               :en " · the plan also pulls in topics needed first ({n}), ready: {m}"}
    :ui/course-published {:ru "Курс «{title}» опубликован" :de "Kurs „{title}“ veröffentlicht" :en "Course “{title}” published"}
-   :ui/publish-blocked {:ru "Нельзя издать: по этим целям нет вопросов нужного уровня — {list}. Курс, который не может их проверить, выдаст неполный результат."
-                        :de "Nicht veröffentlichbar: für diese Ziele fehlen Fragen auf dem nötigen Niveau — {list}. Ein Kurs, der sie nicht prüfen kann, liefert ein unvollständiges Ergebnis."
-                        :en "Cannot publish: these targets have no questions at the required level — {list}. A course that cannot check them can only return an incomplete result."}
+   :ui/publish-blocked {:ru "Нельзя издать: каждой цели нужны 1 материал и 3 вопроса её уровня. {list}"
+                        :de "Nicht veröffentlichbar: jedes Ziel braucht 1 Material und 3 Fragen auf seinem Niveau. {list}"
+                        :en "Cannot publish: every target needs 1 material and 3 questions at its level. {list}"}
    :ui/publish-blocked-stale {:ru "Нельзя издать: материал этих целей изменился и ещё не просмотрен — {list}."
                               :de "Nicht veröffentlichbar: das Material dieser Ziele hat sich geändert und ist noch nicht durchgesehen — {list}."
                               :en "Cannot publish: the material of these targets changed and has not been reviewed yet — {list}."}
@@ -856,7 +891,9 @@
    :ui/any {:ru "любой" :de "beliebig" :en "any"}
    :ui/course-meta {:ru "порог сдачи {n}% · язык {lang}" :de "Bestehensschwelle {n}% · Sprache {lang}" :en "pass threshold {n}% · language {lang}"}
    :ui/goals-heading {:ru " Цели" :de " Ziele" :en " Goals"}
-   :ui/prereqs-heading {:ru " Пререквизиты вне курса ({n})" :de " Voraussetzungen außerhalb des Kurses ({n})" :en " Prerequisites outside the course ({n})"}
+   :ui/prereqs-heading {:ru " Нужные заранее темы вне курса ({n})"
+                        :de " Vorausgesetzte Themen außerhalb des Kurses ({n})"
+                        :en " Topics needed first, outside the course ({n})"}
    :ui/prereqs-note {:ru "Попадут в план учащегося, но не в экзамен. Уровень — как у зависимой темы, если связь не задаёт свой."
                       :de "Landen im Lernplan, aber nicht in der Prüfung. Das Niveau folgt dem der abhängigen Thema, sofern die Verknüpfung kein eigenes vorgibt."
                       :en "These land in the learner's plan but not in the exam. The level follows the dependent topic's unless the link sets its own."}
@@ -908,7 +945,9 @@
    :ui/error-relation-exists {:ru "Связь «{id}» уже есть — выберите другой идентификатор" :de "Die Beziehung „{id}“ gibt es schon — wählen Sie eine andere Kennung" :en "A relation «{id}» already exists — choose another id"}
    :ui/cat-open-result {:ru "Открыть результат" :de "Ergebnis öffnen" :en "Open the result"}
    :ui/cat-take-again {:ru "Пройти заново" :de "Neu beginnen" :en "Take it again"}
-   :ui/cat-ask-guide {:ru "Спросить помощника" :de "Den Helfer fragen" :en "Ask the helper"}
+   :ui/cat-ask-guide {:ru "Спросить ассистента"
+                      :de "Den Assistenten fragen"
+                      :en "Ask the assistant"}
    :ui/palette-to-author {:ru "Карта графа (автор)" :de "Graphkarte (Autor)" :en "Graph map (author)"}
    :ui/error-unknown-route {:ru "Нет такой страницы: {route} — открыта карта." :de "Diese Seite gibt es nicht: {route} — die Karte ist geöffnet." :en "No such page: {route} — the map is open."}
    :ui/error-server-refused {:ru "Правка не сохранена: {why}" :de "Änderung nicht gespeichert: {why}" :en "Edit not saved: {why}"}
@@ -1032,7 +1071,9 @@
    :ui/demo-platform-t {:ru "Платформа — продакшен" :de "Plattform — Produktion" :en "Platform — production"}
    :ui/demo-platform {:ru "данные: сервисы, хранилища, команды — на модели «Модель платформы»" :de "Daten: Dienste, Speicher, Teams — auf dem Modell «Plattformmodell»" :en "data: services, stores, teams — on the «Platform model» model"}
    :ui/course-order-label {:ru "Порядок" :de "Reihenfolge" :en "Order"}
-   :ui/course-order-none {:ru "без порядка" :de "ohne Reihenfolge" :en "no order"}
+   :ui/course-order-none {:ru "без порядка — темы в любом порядке"
+                          :de "ohne Reihenfolge — Themen in beliebiger Folge"
+                          :en "no order — topics in any order"}
    :ui/course-parts-label {:ru "Части" :de "Teile" :en "Parts"}
    :ui/course-parts-none {:ru "без частей" :de "ohne Teile" :en "no parts"}
    :ui/course-order-gone {:ru "Связи «{rel}», по которой курс выстраивал порядок, в модели больше нет — темы идут в порядке целей. Выберите связь и переопубликуйте курс." :de "Die Beziehung „{rel}“, nach der der Kurs seine Reihenfolge bildete, gibt es im Modell nicht mehr — die Themen folgen der Reihenfolge der Ziele. Wählen Sie eine Beziehung und veröffentlichen Sie den Kurs erneut." :en "The relation “{rel}” the course ordered its topics by is no longer in the model — topics follow the order of the goals. Choose a relation and republish the course."}
@@ -1082,9 +1123,9 @@
                         :en "You are looking at a past state of the graph — editing is off. Press “Back to now”."}
 
    ;; link mode hint
-   :ui/link-mode-hint {:ru "Режим связи: кликните тему-источник (кто требует), затем тему-требование."
-                        :de "Verknüpfungsmodus: Klicken Sie zuerst auf das abhängige Thema (wer benötigt), dann auf das Voraussetzungsthema."
-                        :en "Link mode: click the dependent topic (who requires) first, then the prerequisite topic."}
+   :ui/link-mode-hint {:ru "Режим связи: кликните тему, которая требует, затем ту, без которой она не обходится."
+                       :de "Verknüpfungsmodus: Klicken Sie zuerst auf das Thema, das etwas voraussetzt, dann auf das vorausgesetzte Thema."
+                       :en "Link mode: click the topic that needs another first, then the topic it needs."}
    ;; the assistant's tools in words (tools/trace-text, i18n/enum-label "tool")
    :ui/tool-search-nodes {:ru "поиск по графу" :de "Suche im Graphen" :en "search the graph"}
    :ui/tool-open-node {:ru "узел" :de "Knoten" :en "node"}
@@ -1122,4 +1163,97 @@
                              :en "This example is shared by everyone and cannot be changed. Open it from the list of graphs to get your own copy to change."}
    ;; others changed the open graph while a field of the popup was being typed in
    :ui/remote-changed {:ru "Граф изменили." :de "Der Graph wurde geändert." :en "The graph was changed."}
-   :ui/remote-refresh {:ru "Обновить" :de "Aktualisieren" :en "Refresh"}})
+   :ui/remote-refresh {:ru "Обновить" :de "Aktualisieren" :en "Refresh"}
+   :ui/n-courses-1 {:ru "{n} курс"
+                    :de "{n} Kurs"
+                    :en "{n} course"}
+   :ui/n-courses-2 {:ru "{n} курса"
+                    :de "{n} Kurse"
+                    :en "{n} courses"}
+   :ui/n-courses-5 {:ru "{n} курсов"
+                    :de "{n} Kurse"
+                    :en "{n} courses"}
+   :ui/n-materials-1 {:ru "{n} материал"
+                      :de "{n} Material"
+                      :en "{n} material"}
+   :ui/n-materials-2 {:ru "{n} материала"
+                      :de "{n} Materialien"
+                      :en "{n} materials"}
+   :ui/n-materials-5 {:ru "{n} материалов"
+                      :de "{n} Materialien"
+                      :en "{n} materials"}
+   :ui/n-questions-1 {:ru "{n} вопрос"
+                      :de "{n} Frage"
+                      :en "{n} question"}
+   :ui/n-questions-2 {:ru "{n} вопроса"
+                      :de "{n} Fragen"
+                      :en "{n} questions"}
+   :ui/n-questions-5 {:ru "{n} вопросов"
+                      :de "{n} Fragen"
+                      :en "{n} questions"}
+   :ui/n-targets-1 {:ru "{n} цель"
+                    :de "{n} Ziel"
+                    :en "{n} target"}
+   :ui/n-targets-2 {:ru "{n} цели"
+                    :de "{n} Ziele"
+                    :en "{n} targets"}
+   :ui/n-targets-5 {:ru "{n} целей"
+                    :de "{n} Ziele"
+                    :en "{n} targets"}
+   :learn/intro-unordered {:ru "Сначала короткая диагностика по целям курса ({n}). Потом — только то, чего не хватает, и итоговая проверка."
+                           :de "Zuerst eine kurze Diagnose über die Kursziele ({n}). Dann nur das, was fehlt — und die Abschlussprüfung."
+                           :en "First a short diagnostic over the course's targets ({n}). Then only what is missing, and a final check."}
+   :learn/plan-lead-unordered {:ru "Только пробелы, в порядке целей курса."
+                               :de "Nur die Lücken, in der Reihenfolge der Kursziele."
+                               :en "Only the gaps, in the order of the course's targets."}
+   :ui/republish-order {:ru "порядок или части курса"
+                        :de "Reihenfolge oder Teile des Kurses"
+                        :en "the course's order or parts"}
+   :ui/republish-what {:ru "Что изменилось: {list}"
+                       :de "Was sich geändert hat: {list}"
+                       :en "What changed: {list}"}
+   :ui/republish-edits {:ru "правки тем курса ({n})"
+                        :de "Änderungen an den Themen des Kurses ({n})"
+                        :en "edits to the course's topics ({n})"}
+   :ui/publish-missing {:ru "«{title}» — нужно: 1 материал и 3 вопроса уровня «{level}» — есть: {have}."
+                        :de "„{title}“ — nötig: 1 Material und 3 Fragen auf Niveau „{level}“ — vorhanden: {have}."
+                        :en "«{title}» — needs 1 material and 3 questions at level «{level}» — has: {have}."}
+   :ui/no-material {:ru "нет материала"
+                    :de "kein Material"
+                    :en "no material"}
+   :ui/course-order-by {:ru "по связи «{rel}» — сначала то, без чего не обойтись"
+                        :de "nach „{rel}“ — zuerst das Unverzichtbare"
+                        :en "by «{rel}» — what is needed first comes first"}
+   :ui/course-parts-by {:ru "группировать по связи «{rel}»"
+                        :de "nach „{rel}“ gruppieren"
+                        :en "group by «{rel}»"}
+   :ui/make-own-copy {:ru "Сделать свою копию"
+                      :de "Eigene Kopie anlegen"
+                      :en "Make your own copy"}
+   :ui/original-read-only {:ru "Это общий пример — его нельзя менять. Чтобы добавлять узлы и собирать курсы, сделайте свою копию."
+                           :de "Das ist ein gemeinsames Beispiel — es lässt sich nicht ändern. Um Knoten hinzuzufügen und Kurse zu bauen, legen Sie eine eigene Kopie an."
+                           :en "This is a shared example — it cannot be changed. To add nodes and make courses, make your own copy."}
+   :ui/model-copy-note {:ru "Это ваша копия модели «{title}». Графы, сделанные раньше, остаются на исходной модели; новые графы можно делать на этой."
+                        :de "Das ist Ihre Kopie des Modells „{title}“. Früher angelegte Graphen bleiben beim ursprünglichen Modell; neue Graphen können Sie auf dieser anlegen."
+                        :en "This is your copy of the model «{title}». Graphs made earlier stay on the original model; new graphs can be made on this one."}
+   :ui/material-text-label {:ru "Текст материала — его прочтёт тот, кто учится"
+                            :de "Text des Materials — ihn liest, wer lernt"
+                            :en "The material's text — what a learner reads"}
+   :tour/legend-data {:ru "Зелёный узел с листом — готов к публикации (1 материал + 3 вопроса). Коричневый с карандашом — наполняется. Янтарный с часами — источник изменился, нужна проверка. Пунктирное кольцо — предложение ассистента, ещё не принято."
+                      :de "Grüner Knoten mit Blatt: veröffentlichbar (1 Material + 3 Fragen). Braun mit Stift: wird gefüllt. Bernstein mit Uhr: Quelle geändert, Prüfung nötig. Gestrichelter Ring: Vorschlag des Assistenten, noch nicht angenommen."
+                      :en "A green node with a sheet: ready to publish (1 material + 3 questions). Brown with a pencil: being filled. Amber with a clock: its source changed, needs review. Dashed ring: an assistant proposal, not yet accepted."}
+   :ui/material-change-data {:ru "Смысл изменился — зависимые узлы на проверку"
+                             :de "Bedeutung geändert — abhängige Knoten zur Prüfung"
+                             :en "Meaning changed — dependent nodes to review"}
+   :ui/split-open-data {:ru "Разделить узел…"
+                        :de "Knoten aufteilen…"
+                        :en "Split the node…"}
+   :ui/deprecate-data {:ru "Пометить устаревшим"
+                       :de "Als veraltet markieren"
+                       :en "Mark deprecated"}
+   :ui/deprecated-note-data {:ru "Устарел: остаётся на карте и в истории, в курсы больше не публикуется."
+                             :de "Veraltet: bleibt auf der Karte und in der Historie, wird nicht mehr in Kurse veröffentlicht."
+                             :en "Deprecated: it stays on the map and in history, and is never published in a course again."}
+   :ui/tracker-open-data {:ru "Какие узлы ещё не готовы к публикации"
+                          :de "Welche Knoten noch nicht veröffentlichbar sind"
+                          :en "Which nodes are not ready to publish yet"}})

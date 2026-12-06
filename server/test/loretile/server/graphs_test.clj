@@ -455,3 +455,13 @@
       (let [n (:events (graphs/kg-of old))]
         (is (not (contains? (migrate/migrate!) old)))
         (is (= n (:events (graphs/kg-of old))))))))
+
+(deftest a-graph-lists-its-courses
+  ;; the learner's catalog lists the courses of graphs not opened yet (novice walk 2026-12-06)
+  (let [gid "urn:test:coursed"]
+    (graphs/append! gid [(ev "a" gid)] 0)
+    (is (nil? (:courses (some #(when (= gid (:id %)) %) (graphs/list-graphs)))) "no course: no key")
+    (graphs/append! gid [{:ev/id "pub" :ev/ns gid :ev/actor "t" :ev/ts 2 :ev/type :change
+                          :ops [[:node-set "c1" {:is :course :title "Курс А" :targets [["a" :novice]]}]]}] 1)
+    (is (= [{:id "c1" :title "Курс А" :targets 1}]
+           (:courses (some #(when (= gid (:id %)) %) (graphs/list-graphs)))))))

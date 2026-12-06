@@ -127,16 +127,21 @@
     (dorun (map-indexed (fn [i p] (.setObject s (int (inc i)) p)) params))
     s))
 
+;; every statement runs under the connection's lock (reentrant): a statement is
+;; prepared once and SHARED, so two graphs read at once (each under its own
+;; graph lock only) bound and ran the same one together — SQLITE_MISUSE, a 502
+;; on the windows a first visit asks for side by side (2026-12-06)
 (defn rows [db sql & params]
-  (with-open [^ResultSet rs (.executeQuery (bind db sql params))]
-    (let [n (.getColumnCount (.getMetaData rs))]
-      (loop [acc (transient [])]
-        (if (.next rs)
-          (recur (conj! acc (mapv #(.getObject rs (int %)) (range 1 (inc n)))))
-          (persistent! acc))))))
+  (locking (:lock db)
+    (with-open [^ResultSet rs (.executeQuery (bind db sql params))]
+      (let [n (.getColumnCount (.getMetaData rs))]
+        (loop [acc (transient [])]
+          (if (.next rs)
+            (recur (conj! acc (mapv #(.getObject rs (int %)) (range 1 (inc n)))))
+            (persistent! acc)))))))
 
 (defn- value [db sql & params] (ffirst (apply rows db sql params)))
-(defn exec! [db sql & params] (.executeUpdate (bind db sql params)))
+(defn exec! [db sql & params] (locking (:lock db) (.executeUpdate (bind db sql params))))
 
 ;; each relation's current edges as ADJACENCY, per graph, in memory — the
 ;; cycle check walked them through SQL on every new link (≈ 0.3 s at 40k
@@ -490,6 +495,15 @@
   "{graph topics} for every projected graph — one scan of the class index (the Graphs view's list)."
   [db]
   (locked db (into {} (rows db "SELECT graph, count(*) FROM nodes WHERE class='concepts' AND to_seq IS NULL GROUP BY graph"))))
+
+(defn course-list
+  "{graph [{:id :title :targets n}]} — every projected graph's courses, for
+   the Graphs list and the learner's catalog across graphs not opened yet."
+  [db]
+  (locked db
+    (reduce (fn [m [g id title n]] (update m g (fnil conj []) {:id id :title title :targets (or n 0)}))
+            {} (rows db (str "SELECT graph, id, title, json_array_length(json_extract(data, '$.targets'))"
+                             " FROM nodes WHERE class='courses' AND to_seq IS NULL ORDER BY graph, title")))))
 
 (defn concept-count [db graph]
   (or (value db "SELECT count(*) FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL" graph) 0))

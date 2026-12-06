@@ -2844,23 +2844,27 @@
        (when mark
          [:circle.pending-ring {:r (+ rr 7) :fill "none" :stroke-width 2.2 :stroke-dasharray "5 4"}])
        (when (and selected? (not @link-mode) (nil? @store/as-of))
-         (let [pending? (contains? @del-pending id)]
+         (let [pending? (contains? @del-pending id)
+               ;; a demo's original takes no write: no link or remove chip on it
+               ro? (store/demo-original? @store/current)]
            [:<>
-            [orbit-chip "orbit-link" -35 rr (t :ui/link) #(reset! link-mode {:from id})
-             [glyph :link "currentColor" 13]]
+            (when-not ro?
+              [orbit-chip "orbit-link" -35 rr (t :ui/link) #(reset! link-mode {:from id})
+               [glyph :link "currentColor" 13]])
             ;; views (wiki/Views.md): show only this, its neighbours, a path, hide
             [orbit-chip "orbit-views" 145 rr (t :ui/view-menu)
              #(let [b (some-> ^js (.get node-els id) .getBoundingClientRect)]
                 (open-node-menu! id (if b (.-left b) 0) (if b (.-bottom b) 0)))
              [glyph :rows "currentColor" 13]]
-            [orbit-chip (str "orbit-del" (when pending? " pending")) 35 rr
-             (t (if pending? :ui/cancel :ui/remove))
-             #(del-toggle! id (ops/discard-node id (fold/material-ids kg id)))
-             (if pending?
-               [:<>
-                [:circle.rel-ring {:r 11 :fill "none" :transform "rotate(-90)" :pathLength 100}]
-                [:text {:y 0.5 :text-anchor "middle" :dominant-baseline "middle" :font-size 11} "↺"]]
-               [glyph :trash "currentColor" 13])]]))
+            (when-not ro?
+              [orbit-chip (str "orbit-del" (when pending? " pending")) 35 rr
+               (t (if pending? :ui/cancel :ui/remove))
+               #(del-toggle! id (ops/discard-node id (fold/material-ids kg id)))
+               (if pending?
+                 [:<>
+                  [:circle.rel-ring {:r 11 :fill "none" :transform "rotate(-90)" :pathLength 100}]
+                  [:text {:y 0.5 :text-anchor "middle" :dominant-baseline "middle" :font-size 11} "↺"]]
+                 [glyph :trash "currentColor" 13])])]))
        ;; a style's icon draws in the node; else learning's status glyph
        (if-let [ic (:icon (node-style kg c))]
          [glyph (keyword ic) "var(--card)" rr]
@@ -2917,7 +2921,8 @@
          [:text.node-prop {:y (+ rr (if learnable? 44 30))} (let [v (str v)] (if (> (count v) 22) (str (subs v 0 21) "…") v))])
        (when learnable?
          [:text.node-sub {:y (+ rr 30)}
-          (str (t :ui/node-sub-counts {"{n}" n-lo "{m}" n-it})
+          (str (tn n-lo [:ui/n-materials-1 :ui/n-materials-2 :ui/n-materials-5]) " · "
+               (tn n-it [:ui/n-questions-1 :ui/n-questions-2 :ui/n-questions-5])
                (when (fold/stale? kg (:id c)) (t :ui/node-stale-suffix)))])])))
 
 (defn ghost-node
@@ -2939,7 +2944,7 @@
        [:text.node-label {:y (+ R 16) :opacity 0.75} (:title prop)]
        [:text.node-sub {:y (+ R 30)} (t :ui/ghost-hint)]])))
 
-(declare graph-kind guarded-x rail fullscreen-btn legend-btn layout-btn demos demos-on? pick-demo! demos-here changeset-badge asof-btn asof-banner color-scheme node-words edge-label edge-open filter-btn prop-filter)
+(declare catalog-entries open-course! own-copy-note model-copy-note graph-kind guarded-x rail fullscreen-btn legend-btn layout-btn demos demos-on? pick-demo! demos-here changeset-badge asof-btn asof-banner color-scheme node-words edge-label edge-open filter-btn prop-filter)
 
 (defonce ^:private tour-looked (atom nil)) ; the graph whose opening map was looked at for the tour
 
@@ -3321,7 +3326,7 @@
   [material]
   [:label.check [:input.material {:type "checkbox" :checked @material
                                   :on-change #(reset! material (.. % -target -checked))}]
-   " " (t :ui/material-change)])
+   " " (i18n/tk (fold/graph-kind (store/kg)) :ui/material-change)])
 
 (defn- concept-edit-form [c open]
   (let [d (r/atom (select-keys c [:title :definition :kind]))
@@ -3343,7 +3348,7 @@
        (when (let [kg (store/kg)] (or (fold/material? kg (:id c)) (fold/coursed? kg)))
          [:label.check [:input {:type "checkbox" :checked @material
                                 :on-change #(reset! material (.. % -target -checked))}]
-          " " (t :ui/material-change)])
+          " " (i18n/tk (fold/graph-kind (store/kg)) :ui/material-change)])
        [:div.row
         [:button.primary {:on-click (fn [_]
                                       (when (seq (:title @d))
@@ -3653,8 +3658,11 @@
             (when (seq @source)
               [:input.short {:placeholder (t :ui/anchor-placeholder) :default-value @anchor
                              :on-change #(reset! anchor (.. % -target -value))}])])
-         [:textarea {:placeholder (t :ui/object-text-placeholder) :default-value @text :ref focus!
-                     :on-change #(reset! text (.. % -target -value))}]
+         ;; a material has no title: its text is what is read — said in words
+         ;; (novice walk 2026-12-06: the only label was the marks syntax)
+         [:label.material-text-label (t :ui/material-text-label)
+          [:textarea {:placeholder (t :ui/object-text-placeholder) :default-value @text :ref focus!
+                      :on-change #(reset! text (.. % -target -value))}]]
          [:p.muted.marks-hint (t :ui/marks-hint)]
          [:div.row
           [:button.primary
@@ -3966,12 +3974,12 @@
            [:div.row
             ;; a type in an ontology graph is not split; its relations are its edges
             (when-not (:ontology-graph? kg)
-              [:button.split-open {:on-click #(reset! splitting true)} (t :ui/split-open)])
+              [:button.split-open {:on-click #(reset! splitting true)} (i18n/tk (fold/graph-kind kg) :ui/split-open)])
             (if dep?
-              [:span.muted.deprecated-note (t :ui/deprecated-note)]
+              [:span.muted.deprecated-note (i18n/tk (fold/graph-kind kg) :ui/deprecated-note)]
               [:button.deprecate {:class (when pending? "pending")
                                   :on-click #(del-toggle! k (ops/deprecate-node id) :ui/deprecated-done)}
-               (t (if pending? :ui/cancel :ui/deprecate))])])]))))
+               (if pending? (t :ui/cancel) (i18n/tk (fold/graph-kind kg) :ui/deprecate))])])]))))
 
 ;; --- node properties (wiki/Property-Graph.md) --------------------------------
 
@@ -4268,8 +4276,12 @@
             data? (not (:ontology-graph? kg))
             objs (fold/concept-objects kg id)
             items (fold/concept-items kg id)
-            ;; a node taught: it has material or questions, or the graph has a course
-            taught? (and data? (or (seq objs) (seq items) (fold/coursed? kg)))]
+            ;; a node taught: it has material or questions — the topic's moves
+            ;; (split, deprecate, propose exercises) are only for those (novice
+            ;; walk 2026-12-06: «Разделить тему…» on a service in a course's graph)
+            taught? (and data? (or (seq objs) (seq items)))
+            ;; its status means something where it is taught or a course deals it
+            statused? (or taught? (and data? (contains? (in-courses kg) id)))]
         [:div.panel
          [:div.panel-head
           [win-title win-size (:title c)]
@@ -4278,7 +4290,7 @@
             [:span.badge.node-type-badge (t :ui/ontology-type)]
             [:span.badge.node-type-badge (profile/kind-label p (:kind c))])
           ;; a status means something on a taught node only; elsewhere «accepted» is every node
-          (when (or taught? (#{:stale :deprecated} status))
+          (when (or statused? (#{:stale :deprecated} status))
             [:span.badge {:class (status-class status)}
              (t ({:minimum-viable :ui/status-ready :accepted :ui/status-accepted
                   :stale :ui/status-stale :deprecated :ui/status-deprecated :draft :ui/status-draft} status))])
@@ -4433,9 +4445,30 @@
 
 (defn level-labels [l] (i18n/enum-label "level" l))
 
-(defn- ready-badge [{:keys [ready? stale?]}]
-  [:span.badge {:class (cond ready? "tile-ready" stale? "tile-stale" :else "tile-empty")}
-   (cond ready? (t :ui/ready) stale? (t :ui/status-stale) :else (t :ui/not-ready))])
+(defn- have-words
+  "What a target has toward the rule, in words: «1 material, 1 question»."
+  [{:keys [objects items]}]
+  (str (if (pos? objects) (tn objects [:ui/n-materials-1 :ui/n-materials-2 :ui/n-materials-5]) (t :ui/no-material))
+       ", " (tn items [:ui/n-questions-1 :ui/n-questions-2 :ui/n-questions-5])))
+
+(defn- missing-words
+  "Why target `r` is not ready, against the rule (1 material + 3 questions
+   at its level — fold/publishable-at?) and what it has."
+  [kg {:keys [concept level] :as r}]
+  (t :ui/publish-missing {"{title}" (get-in kg [:concepts concept :title] concept)
+                          "{level}" (i18n/enum-label "level" level) "{have}" (have-words r)}))
+
+(defn- ready-badge
+  "Ready, stale, or how far from the rule: «1/3» questions (novice walk
+   2026-12-06: «не готова» said nothing), «нет материала» when that is
+   missing; the whole rule in its tooltip."
+  [kg {:keys [ready? stale? objects items] :as r}]
+  [:span.badge {:class (cond ready? "tile-ready" stale? "tile-stale" :else "tile-empty")
+                :title (when-not (or ready? stale?) (missing-words kg r))}
+   (cond ready? (t :ui/ready) stale? (t :ui/status-stale)
+         (and objects (zero? objects)) (t :ui/no-material)
+         items (str (min items 3) "/3")
+         :else (t :ui/not-ready))])
 
 (defn- order-choices
   "The relations a course may order by or read its parts from: the model's
@@ -4447,17 +4480,20 @@
   "A course's «Порядок» and «Части»: its order relation (`order`, a name or
    \"none\") and the one its parts are read from (`part`, a name or \"\")."
   [kg order part]
+  ;; options in words (novice walk 2026-12-06: «Порядок: требует» meant nothing,
+  ;; and «Части» offered the same list): what each choice does
   (let [rels (order-choices kg)
-        opt (fn [r] ^{:key (:id r)} [:option {:value (name (:id r))} (:label r)])]
+        opt (fn [k r] ^{:key (:id r)} [:option {:value (name (:id r))} (t k {"{rel}" (edge-label kg (:id r))})])
+        o @order p @part]
     [:div.row.course-relations
      [:label.pair [:span.muted (t :ui/course-order-label)]
-      [:select.course-order {:value @order :on-change #(reset! order (.. % -target -value))}
-       (map opt rels)
+      [:select.course-order {:value o :on-change #(reset! order (.. % -target -value))}
+       (doall (map #(opt :ui/course-order-by %) rels))
        [:option {:value "none"} (t :ui/course-order-none)]]]
      [:label.pair [:span.muted (t :ui/course-parts-label)]
-      [:select.course-part {:value @part :on-change #(reset! part (.. % -target -value))}
+      [:select.course-part {:value p :on-change #(reset! part (.. % -target -value))}
        [:option {:value ""} (t :ui/course-parts-none)]
-       (map opt rels)]]]))
+       (doall (map #(opt :ui/course-parts-by %) rels))]]]))
 
 (defn- with-relations
   "Course `c` with the order and parts chosen (`order-value`, `part-value`)."
@@ -4517,7 +4553,7 @@
                           :on-change #(swap! picked assoc id (keyword (.. % -target -value)))}
                  (for [l [:novice :apprentice :professional]]
                    ^{:key l} [:option {:value (name l)} (level-labels l)])]
-                (when lvl [ready-badge (first (fold/course-readiness kg {:targets [[id lvl]] :locale @locale}))])])))
+                (when lvl [ready-badge kg (first (fold/course-readiness kg {:targets [[id lvl]] :locale @locale}))])])))
          ;; only picks whose topic is in THIS graph: the draft is shared and
          ;; outlives a graph switch or a removed topic, and an invisible pick
          ;; (no row to untick) blocked publishing (review 2026-10-16)
@@ -4527,7 +4563,7 @@
                prereqs (remove :target? plan)]
            [:div.course-summary
             (when (seq targets)
-              [:p.muted (str (t :ui/course-summary {"{n}" (count targets) "{m}" ready})
+              [:p.muted (str (t :ui/course-summary {"{targets}" (tn (count targets) [:ui/n-targets-1 :ui/n-targets-2 :ui/n-targets-5]) "{m}" ready})
                              (when (seq prereqs)
                                (t :ui/course-summary-prereqs
                                   {"{n}" (count prereqs) "{m}" (count (filter :ready? prereqs))})))])
@@ -4543,7 +4579,9 @@
                   {stale true thin false} (group-by (comp boolean :stale?) (remove :deprecated? blocking))]
               [:<>
                (when (seq dep) [:p.muted.untested.deprecated-block (t :ui/publish-blocked-deprecated {"{list}" (names dep)})])
-               (when (seq thin) [:p.muted.untested (t :ui/publish-blocked {"{list}" (names thin)})])
+               ;; the rule and how far each target is from it (novice walk 2026-12-06:
+               ;; «нет вопросов нужного уровня» after she had added one)
+               (when (seq thin) [:p.muted.untested (t :ui/publish-blocked {"{list}" (str/join " " (map #(missing-words kg %) thin))})])
                (when (seq stale) [:p.muted.untested.stale-block (t :ui/publish-blocked-stale {"{list}" (names stale)})])])
             [:div.row
              [:button.primary
@@ -4577,6 +4615,13 @@
       (let [id (:id course)
             chosen (with-relations course @order @part)
             moved? (or (not= (fold/course-order kg chosen) (fold/course-order kg course)) (not= (:part chosen) (:part course)))
+            ;; an order or parts change is a change too: counted and named (novice
+            ;; walk 2026-12-06: it offered «Издать обновление (0)»)
+            edits (or (:changes (sync/view @store/current {:course id})) 0)
+            changed (+ edits (if moved? 1 0))
+            what (str/join ", " (cond-> []
+                                  (pos? edits) (conj (t :ui/republish-edits {"{n}" edits}))
+                                  moved? (conj (t :ui/republish-order))))
             plan (fold/plan-readiness kg chosen)
             targets (filter :target? plan)
             prereqs (remove :target? plan)
@@ -4587,7 +4632,7 @@
                    [:span.crow-title {:on-click #(goto! (str "#/c/" (js/encodeURIComponent concept)))}
                     (get-in kg [:concepts concept :title] concept)]
                    [:span.lo-kind (level-labels level)]
-                   [ready-badge r]])]
+                   [ready-badge kg r]])]
         [:div.panel
          [:div.panel-head
           [win-title win-size (:title course)]
@@ -4601,9 +4646,8 @@
           ;; the other half of publish-and-pin: without this the cut can never
           ;; advance, so edits made after publishing reach NOBODY, ever
           ;; the server counts them (no log here); 0 while it answers
-          (let [changed (or (:changes (sync/view @store/current {:course id})) 0)]
-            [:button.btn.republish
-             {:disabled (or (and (zero? changed) (not moved?)) (not (every? :ready? targets)) (some :deprecated? prereqs))
+          [:button.btn.republish
+             {:disabled (or (zero? changed) (not (every? :ready? targets)) (some :deprecated? prereqs))
               :title (if (and (every? :ready? targets) (not-any? :deprecated? prereqs))
                        (t :ui/republish-hint {"{n}" changed})
                        (t :ui/republish-blocked))
@@ -4614,7 +4658,8 @@
                                                                                   :final-items :series :order :part])))
                                         #(when (nil? %) (snack! (t :ui/republished {"{n}" changed})))))}
              [icons/icon :open-ext]
-             (if (and (zero? changed) (not moved?)) (t :ui/republish-none) (t :ui/republish {"{n}" changed}))])]
+             (if (zero? changed) (t :ui/republish-none) (t :ui/republish {"{n}" changed}))]]
+         (when (pos? changed) [:p.muted.republish-what (t :ui/republish-what {"{list}" what})])
          [:p.muted (t :ui/course-meta {"{n}" (or (:pass-threshold course) "—")
                                         "{lang}" (if (:locale course) (i18n/lang-name (:locale course)) (t :ui/any))})]
          [course-relations kg order part]
@@ -4627,11 +4672,17 @@
             (map row prereqs)])]))))
 
 (defn course-panel [kg id]
+  ;; the panel narrows the map beside it: frame it again once the split is laid
+  ;; out (novice walk 2026-12-06: half the graph sat under the panel)
+  (r/with-let [_ (js/setTimeout #(fit-all! 90) 80)]
   (if (nil? id)
-    [new-course-form kg]
+    ;; no composer on a read-only original: its publish could only fail
+    (if (store/demo-original? @store/current)
+      [:div.panel [own-copy-note]]
+      [new-course-form kg])
     (if-let [course (get-in kg [:courses id])]
       ^{:key id} [course-view kg course]
-      [:div.panel [:p (t :ui/course-not-found)] [:a {:href "#/"} (t :ui/back-to-map)]])))
+      [:div.panel [:p (t :ui/course-not-found)] [:a {:href "#/"} (t :ui/back-to-map)]]))))
 
 ;; --- command palette (kintale cmd-*) -----------------------------------------
 
@@ -4680,11 +4731,20 @@
   [kg]
   (fold/graph-kind kg))
 
-(defn- open-kind-tag [kg]
-  (case (graph-kind kg)
-    :ontology (t :ui/kind-ontology)
-    :learning (t :ui/kind-learning)
-    (t :ui/kind-data {"{o}" (if-let [oid (get-in kg [:ontology :graph])] (graph-name oid) (:title (fold/profile kg)))})))
+(defn- courses-word
+  "«2 courses» — nil for none."
+  [n]
+  (when (pos? n) (tn n [:ui/n-courses-1 :ui/n-courses-2 :ui/n-courses-5])))
+
+(defn- open-kind-tag
+  "The open graph's kind: a model, or data on its model by name — the
+   Learning model's too («Обучение» names only the model, novice walk
+   2026-12-06) — with its courses counted when it has some."
+  [kg]
+  (str (if (= :ontology (graph-kind kg))
+         (t :ui/kind-ontology)
+         (t :ui/kind-data {"{o}" (if-let [oid (get-in kg [:ontology :graph])] (graph-name oid) (:title (fold/profile kg)))}))
+       (some->> (courses-word (count (:courses kg))) (str " · "))))
 
 ;; a graph's URN, offered from its title (Denis 2026-12-04): urn:<org>:<slug>,
 ;; the org the one of the last URN typed here (default «local»)
@@ -4758,7 +4818,8 @@
          [:fieldset.kind-choices
           [:legend (t :ui/new-graph-what)]
           (choice "model" (t :ui/new-graph-model) (t :ui/new-graph-model-hint))
-          (for [o models] (choice o (t :ui/new-graph-on-model {"{title}" (graph-name o)}) (t :ui/new-graph-on-model-hint)))]
+          ;; realised here: the labels read atoms, a lazy seq warned (and missed updates)
+          (doall (for [o models] (choice o (t :ui/new-graph-on-model {"{title}" (graph-name o)}) (t :ui/new-graph-on-model-hint))))]
          ;; graph ids are URNs, named by whoever makes the graph (Denis 2026-11-30) —
          ;; offered, so a novice never has to read one
          [:details.new-graph-more
@@ -4800,9 +4861,11 @@
   (concat
    (map #(assoc % :cmd true)
         (remove nil? [{:label (t :ui/courses) :icon :notes :run #(goto! "#/courses")} (help-command)]))
-   (for [g (store/graph-kgs) [cid c] (get-in g [:kg :courses])]
-     {:label (:title c) :icon :notes :hint (t :ui/course-word)
-      :run #(goto! (str "#/learn/" (js/encodeURIComponent cid)))})
+   ;; every course a learner can take, opened here or not (`catalog-entries`)
+   ;; found by the word «курс» too (its hint): «курс» found nothing (novice walk 2026-12-06)
+   (for [e (catalog-entries)]
+     {:label (:title (:course e)) :icon :notes :hint (t :ui/course-word) :props [(t :ui/course-word)]
+      :run #(open-course! e)})
    (for [s (reverse (learn/past-runs kg))]
      {:label (str (:title s) " · " (t :learn/round {"{n}" (:round s)}))
       :icon :notes
@@ -4824,13 +4887,15 @@
   (concat
    ;; «Курсы» where a course is, «Новый курс» where one can be made; the new
    ;; node is named as the add dialog names it (`node-words`)
-   (let [coursed? (fold/coursed? kg) courseable? (fold/courseable? kg)]
+   ;; a read-only original offers nothing that writes (novice walk 2026-12-06)
+   (let [writable? (and @store/current (not (store/demo-original? @store/current)))
+         courseable? (and writable? (fold/courseable? kg))]
      (keep #(some-> % (assoc :cmd true))
-             [{:label (t :ui/map) :icon :graph :run #(goto! "#/")}
-              (when coursed? {:label (t :ui/courses) :icon :notes :run #(goto! "#/courses")})
-              {:label (t :ui/assistant-intake) :icon :chat :run #(goto! "#/chat")}
-              {:label (str/trim (t (:heading (node-words kg)))) :icon :plus :run #(reset! show-new-concept true)}
-              {:label (t :ui/new-link) :icon :link :run #(reset! link-mode {:from nil})}
+             [(when @store/current {:label (t :ui/map) :icon :graph :run #(goto! "#/")})
+              (when (seq (catalog-entries)) {:label (t :ui/courses) :icon :notes :run #(goto! "#/courses")})
+              (when @store/current {:label (t :ui/assistant-intake) :icon :chat :run #(goto! "#/chat")})
+              (when writable? {:label (str/trim (t (:heading (node-words kg)))) :icon :plus :run #(reset! show-new-concept true)})
+              (when writable? {:label (t :ui/new-link) :icon :link :run #(reset! link-mode {:from nil})})
               (when courseable? {:label (t :ui/new-course) :icon :plus :run #(goto! "#/course/new")})]))
    (map #(assoc % :cmd true)
         (remove nil?
@@ -4849,8 +4914,14 @@
      {:label (:title s) :icon :clip :hint (t :ui/source-word)
       :run #(goto! (src-href id nil))})
    (for [[id c] (:courses kg)]
-     {:label (:title c) :icon :notes :hint (t :ui/course-word)
+     {:label (:title c) :icon :notes :hint (t :ui/course-word) :props [(t :ui/course-word)]
       :run #(goto! (str "#/course/" id))})
+   ;; the courses of every other graph: found here too, opened as a learner would
+   ;; (novice walk 2026-12-06: «курс» found nothing)
+   (for [e (catalog-entries) :when (not= @store/current (:id (:graph e)))]
+     {:label (:title (:course e)) :icon :notes :hint (str (t :ui/course-word) " · " (:title (:graph e)))
+      :props [(str (t :ui/course-word) " · " (:title (:graph e)))]
+      :run #(open-course! e)})
    ;; sessions are grouped by HAT, not interleaved: learning runs belong to
    ;; the learner, assistant sittings to the author
    (for [s (reverse (learn/past-runs kg))]
@@ -5003,10 +5074,11 @@
             [:p.cmd-empty (t :ui/nothing-found)]
             ;; what was found, then — after a heading, once something was found
             ;; above them — the commands: two lists, one selection running through both
-            (let [row (fn [i a]
+            (let [cur @sel   ; read once: a deref inside the lazy rows below warned on every key
+                  row (fn [i a]
                         (let [outside? (and in-view (:topic a) (not (:in-view a)))]
                           ^{:key (str (:topic a) (:label a))}
-                          [:li {:class (str (when (= i @sel) "sel") (when (:in-view a) " in-view"))
+                          [:li {:class (str (when (= i cur) "sel") (when (:in-view a) " in-view"))
                                 :on-click #(run! a)}
                            [icons/icon (:icon a) "cmd-ico"] [:span.cmd-label (:label a)]
                            (when (:in-view a) [:span.cmd-in-view (t :ui/view-in)])
@@ -5019,30 +5091,34 @@
                   shown (map-indexed vector (take 12 acts))
                   split (if typed? (count (take-while (comp not :cmd second) shown)) (count shown))]
               [:<>
-               (when (pos? split) [:ul.cmd-list (for [[i a] (take split shown)] (row i a))])
+               (when (pos? split) [:ul.cmd-list (doall (for [[i a] (take split shown)] (row i a)))])
                (when (< split (count shown))
                  [:<>
                   (when (pos? split) [:div.cmd-head (t :ui/palette-actions)])
-                  [:ul.cmd-list (for [[i a] (drop split shown)] (row i a))]])]))]]))))
+                  [:ul.cmd-list (doall (for [[i a] (drop split shown)] (row i a)))]])]))]]))))
 
 ;; --- shell -------------------------------------------------------------------
 
 (defonce ^:private tracker-cache (atom [nil nil]))
 
 (defn tracker [kg]
-  (let [ids (keys (:concepts kg))
-        ;; counted once per graph value: per render it cost 0.7 s at 40k topics
-        ready (let [[k v] @tracker-cache]
-                (if (identical? k kg) v
-                    (let [v (count (filter #(and (fold/publishable? kg %) (not (fold/stale? kg %))) ids))]
-                      (reset! tracker-cache [kg v]) v)))]
+  ;; what a course is made of: the nodes a course deals and those with material
+  ;; or questions — never every node (novice walk 2026-12-06: a person counted
+  ;; toward «0 / 3 готовы к публикации»). Counted once per graph value: per
+  ;; render it cost 0.7 s at 40k topics
+  (let [[ids ready] (let [[k v] @tracker-cache]
+                      (if (identical? k kg) v
+                          (let [dealt (in-courses kg)
+                                ids (filter #(or (dealt %) (fold/material? kg %)) (keys (:concepts kg)))
+                                v [ids (count (filter #(and (fold/publishable? kg %) (not (fold/stale? kg %))) ids))]]
+                            (reset! tracker-cache [kg v]) v)))]
     (r/with-let [open (r/atom false)]
       ;; the list only when it is open: sorting 40k titles on every render cost 0.5 s an edit
       (let [missing (when @open
                       (sort-by :title (keep #(when-not (and (fold/publishable? kg %) (not (fold/stale? kg %)))
                                                (get-in kg [:concepts %])) ids)))]
         [:span.tracker-wrap
-         [:button.tracker {:aria-expanded @open :title (t :ui/tracker-open)
+         [:button.tracker {:aria-expanded @open :title (i18n/tk (fold/graph-kind kg) :ui/tracker-open)
                            :on-click #(swap! open not)}
           (t :ui/tracker {"{n}" ready "{m}" (count ids)})]
          (when (and @open (seq missing))
@@ -5350,7 +5426,8 @@
               [:span.legend-type [:i.swatch.sw-type {:style {:background (str "conic-gradient(" (str/join "," (take 4 type-palette)) ")")}}] (t :ui/legend-onto-type)]
               [:span.legend-type [:i.swatch.sw-interface] (t :ui/legend-onto-interface)]
               [:span.legend-type [:i.swatch.sw-value-type] (t :ui/legend-onto-value-type)]]
-             [:p (str/join " · " (for [r (profile/relations p) :when (not= :grounded-in (:id r))] (:label r)))]]
+             ;; the relations by their words — «берёт общие поля из», never `implements`
+             [:p (str/join " · " (for [r (profile/relations p) :when (not= :grounded-in (:id r))] (edge-label kg (:id r))))]]
             :else
             ;; a custom ontology's legend IS its vocabulary
             [:<>
@@ -5360,9 +5437,9 @@
                    [:span.legend-type [:i.swatch {:style {:background (or (:color (graph-type-style kg (:id nt))) "var(--muted)")}}] (:label nt) " "])]
              [:p (str/join " · " (for [r (profile/relations p) :when (not= :grounded-in (:id r))]
                                    (str (:label r) (when (:ordering? r) " →"))))]
-             ;; where the graph teaches, the readiness colours and glyphs too
-             (when (= :learning (fold/graph-kind kg))
-               [:<> [:b (t :tour/legend-t)] [:p (t :tour/legend)]])])]))]))
+             ;; where the graph has a course, the readiness colours and glyphs too
+             (when (fold/coursed? kg)
+               [:<> [:b (t :tour/legend-t)] [:p (i18n/tk (fold/graph-kind kg) :tour/legend)]])])]))]))
 
 (defn- fullscreen-btn []
   ;; the DOCUMENT, not .map-wrap: fullscreening a container hides every
@@ -5424,17 +5501,32 @@
 
 (defn- help-command
   "«Справка» (novice walk 2026-12-05): the guide course — a demo graph —
-   opened on its map, brought here first when it is not yet: the ORIGINAL,
-   read-only — a learner's attempts are kept on this device, not in the
-   graph (learn.cljs). nil (absent) where the server holds no guide."
+   opened as a LEARNER takes it, on its start page (2026-12-06: it dropped
+   her into the author's map of the original), brought here first when it is
+   not yet: the ORIGINAL, read-only — a learner's attempts are not graph
+   writes (learn.cljs). nil (absent) where the server holds no guide."
   []
   (let [id (schema/demo-id "guide")]
     (when (or (some #(= id (:id %)) @store/graphs) (some #(= :guide (first %)) (demos-here)))
       {:label (t :ui/help) :icon :info
-       :run #(do (if (some (fn [g] (= id (:id g))) @store/graphs)
-                   (store/switch-graph! id)
-                   (sync/open-server-graph! (merge (listed-row id) {:id id :title (demo-title id)})))
-                 (goto! "#/"))})))
+       :run #(let [cid (or (:id (first (:courses (listed-row id))))
+                           (first (keys (:courses (store/kg-of id)))))]
+               (-> (if (some (fn [g] (= id (:id g))) @store/graphs)
+                     (p/resolved (or (= id @store/current) (store/switch-graph! id)))
+                     (sync/open-server-graph! (merge (listed-row id) {:id id :title (demo-title id)})))
+                   (p/then (fn [ok] (when ok (goto! (if cid (str "#/learn/" (js/encodeURIComponent cid)) "#/courses")))))))})))
+
+(declare demo-slug)
+
+(defn- own-copy-note
+  "A demo's shared original is read-only: instead of controls that can only
+   fail (add, link, the course door — novice walk 2026-12-06), one way on —
+   the person's own copy (`pick-demo!`)."
+  []
+  (when-let [slug (demo-slug @store/current)]
+    [:div.hint.original-note {:role "note"}
+     [:span (t :ui/original-read-only)] " "
+     [:button.primary.make-copy {:on-click #(pick-demo! slug)} (t :ui/make-own-copy)]]))
 
 (defn- app-version
   "The release a bundle was built as (`make dist` stamps
@@ -5720,6 +5812,23 @@
                                          #(if % (reset! store/last-error %) (snack! (t :ui/migration-done))))))}
             (t :ui/migration-go)]])))))
 
+(defn- model-copy-note
+  "A model the person copied from a shared one (a demo's model, «Обучение»
+   among them — opening it makes the copy, novice walk 2026-12-06: silently):
+   says it is theirs, that the graphs made before stay on the original, and
+   that new graphs can be made on it (`button?`: the way to, on the map)."
+  [button?]
+  (let [gid @store/current
+        orig (some #(when (= gid (:id %)) (:copy-of %)) @store/graphs)]
+    (when (and orig (:ontology-graph? (store/kg)))
+      [:div.hint.model-copy-note {:role "note"}
+       [:span (t :ui/model-copy-note {"{title}" (graph-name orig)})]
+       (when button?
+         [:button.copy-new-graph {:on-click #(if (store/whole-ontology? gid)
+                                               (new-graph-asked! gid)
+                                               (reset! store/last-error {:error :no-whole-ontology}))}
+          (t :ui/new-graph-from-ontology)])])))
+
 (defn- ontology-users-section
   "An ontology graph's own page: the graphs on this device that use it, and
    a new graph that does."
@@ -5727,6 +5836,7 @@
   (let [oid @store/current
         users (ontology-user-ids oid)]
     [:section.ontology-users
+     [model-copy-note false]
      [:h3 (t :ui/ontology-users)]
      (if (seq users)
        [:ul (for [id users] ^{:key id}
@@ -5944,7 +6054,7 @@
   (let [l @sync/listed
         srv (when (sequential? l) (into {} (map (juxt :id identity)) l))
         here (for [g @store/graphs :let [s (get srv (:id g))]]
-               (merge g (select-keys s [:nodes :updated])
+               (merge g (select-keys s [:nodes :updated :courses])
                       {:here? true
                        ;; the server's title, else a demo's in the UI's language
                        :title (or (:title s) (demo-title (:id g)) (:title g))
@@ -6000,6 +6110,8 @@
        [:span.muted.entity-meta
         (str/join " · " (remove nil? [(when slug (t (nth (first (filter #(= slug (first %)) demos)) 2)))
                                       (when (:nodes g) (t :ui/graph-nodes {"{n}" (:nodes g)}))
+                                      ;; a graph with courses says so (novice walk 2026-12-06)
+                                      (courses-word (count (:courses g)))
                                       (when (:updated g) (t :ui/graph-changed {"{d}" (gt/day (:updated g))}))
                                       (when (seq users) (t :ui/used-by {"{n}" (count users)}))
                                       (when open? (t :ui/open-now))]))]
@@ -6132,8 +6244,9 @@
          ;; what needs an open graph is absent while none is (a first visit)
          (when open?
            [:a {:role "button" :tab-index 0 :on-click #(go "#/")} [icons/icon :graph] (t :ui/map)])
-         (when (and open? (fold/coursed? (store/kg)))
-           [:a {:role "button" :tab-index 0 :on-click #(go "#/courses")} [icons/icon :notes] (t :ui/courses)])
+         ;; every graph's courses, opened here or not (novice walk 2026-12-06)
+         (when (seq (catalog-entries))
+           [:a.nav-courses {:role "button" :tab-index 0 :on-click #(go "#/courses")} [icons/icon :notes] (t :ui/courses)])
          ;; graphs and ontologies are managed in their own views (Denis
          ;; 2026-11-19): open, rename, export, delete — the drawer only navigates
          [:a.nav-graphs {:role "button" :tab-index 0 :on-click #(go "#/graphs")} [icons/icon :graphs] (t :ui/graphs)]
@@ -6150,7 +6263,7 @@
          (when open?
            [:<>
             [:a {:role "button" :tab-index 0 :on-click #(go "#/chat")} [icons/icon :chat] (t :ui/assistant)]
-            (when (fold/courseable? (store/kg))
+            (when (and (fold/courseable? (store/kg)) (not (store/demo-original? @store/current)))
               [:a {:role "button" :tab-index 0 :on-click #(go "#/course/new")} [icons/icon :notes] (t :ui/new-course)])
             [:a.nav-ontology {:role "button" :tab-index 0 :on-click #(go "#/ontology")} [icons/icon :lineage] (t :ui/ontology)]
             [:a {:role "button" :tab-index 0
@@ -6308,25 +6421,29 @@
   ;; alone is not read everywhere); the add button speaks the graph (`node-words`)
   (let [kg (store/kg)
         empty? (empty? (:concepts kg))
+        ;; a demo's original takes no write: no add, link or course door (`own-copy-note` instead)
+        writable? (not (store/demo-original? @store/current))
         named (fn [k] (let [s (i18n/tk (fold/graph-kind kg) k)] {:title s :aria-label s}))]
     [:div.rail
      ;; present only while this session has an edit of this graph to undo (absence, never disabled)
      (when (store/can-undo?)
        [:button.rbtn.nav-undo {:title (str (t :ui/undo) " (Ctrl+Z)") :aria-label (t :ui/undo) :on-click #(undo-asked!)}
         [icons/icon :undo]])
-     [:button.rbtn.nav-add (assoc (named (:button (node-words kg))) :on-click #(reset! show-new-concept true))
-      [icons/icon :plus]]
+     (when writable?
+       [:button.rbtn.nav-add (assoc (named (:button (node-words kg))) :on-click #(reset! show-new-concept true))
+        [icons/icon :plus]])
      (when-not empty?
        [:<>
-        [:button.rbtn.nav-link (assoc (named :ui/link) :class (when @link-mode "on") :aria-pressed (boolean @link-mode)
-                                      :on-click #(swap! link-mode (fn [m] (when-not m {:from nil}))))
-         [icons/icon :link]]
+        (when writable?
+          [:button.rbtn.nav-link (assoc (named :ui/link) :class (when @link-mode "on") :aria-pressed (boolean @link-mode)
+                                        :on-click #(swap! link-mode (fn [m] (when-not m {:from nil}))))
+           [icons/icon :link]])
         [:button.rbtn.nav-ego (assoc (named :ui/ego) :class (when @ego-mode "on") :aria-pressed (boolean @ego-mode)
                                      :on-click #(swap! ego-mode not))
          [icons/icon :lineage]]
         [:button.rbtn.nav-tidy (assoc (named :ui/tidy) :on-click #(rearrange! (or (scene/kg) (store/kg))))
          [icons/icon :tidy]]
-        (when (fold/courseable? kg)
+        (when (and writable? (fold/courseable? kg))
           [:a.rbtn.nav-course (assoc (named :ui/course) :href "#/course/new") [icons/icon :notes]])
         [:button.rbtn.nav-search (assoc (named (case (graph-kind kg) :learning :ui/search :ontology :ui/search-type :ui/search-node))
                                         :on-click #(reset! palette-open true))
@@ -6443,6 +6560,38 @@
       (tn (:closed p) [:ui/cat-credit-1 :ui/cat-credit-2 :ui/cat-credit-5] {"{m}" (:total p) "{left}" (- (:total p) (:closed p))})
       (t :ui/cat-fresh {"{m}" (:total p)}))))
 
+(defn- catalog-entries
+  "Every course a learner can take (novice walk 2026-12-06: «Курсы» was empty
+   on a first visit while the server held four graphs with courses): those of
+   the graphs opened here, folded — {:graph :kg :course} — and those the
+   server lists of graphs not opened here yet — {:graph :course :listed? true},
+   the course {:id :title :targets n}. A demo original is left out where the
+   person has a copy of it (the copy's courses are the same)."
+  []
+  (let [local (store/graph-kgs)
+        l @sync/listed
+        here (set (map :id local))
+        copied? #(and (store/demo-original? %) (store/copy-of %))]
+    (vec (concat
+          (for [g local :when (not (copied? (:id g))) c (vals (:courses (:kg g)))]
+            {:graph g :kg (:kg g) :course c})
+          (when (sequential? l)
+            (for [g l :when (and (seq (:courses g)) (not (:archived g)) (not (here (:id g))) (not (copied? (:id g))))
+                  c (:courses g)]
+              {:graph (assoc g :title (graph-name (:id g))) :course c :listed? true}))))))
+
+(defn- open-course!
+  "Open a course's start page; a listed one's graph is brought here first —
+   a demo as the person's own copy (`sync/open-demo!`), any other as it is."
+  [{:keys [graph course listed?]}]
+  (let [go! #(goto! (str "#/learn/" (js/encodeURIComponent (:id course))))]
+    (if-not listed?
+      (go!)
+      (-> (if (demo-slug (:id graph))
+            (sync/open-demo! (:id graph) #(t :ui/demo-copy-title {"{title}" (demo-title %)}))
+            (sync/open-server-graph! graph))
+          (p/then #(when % (go!)))))))
+
 (defn- course-card [kg course graph]
   (let [p (learn/course-progress kg (:id graph) course)]
     [:div.course-card {:class (name (:state p))}
@@ -6452,7 +6601,7 @@
        (t (case (:state p) :passed :ui/cat-state-passed :in-progress :ui/cat-state-open :ui/cat-state-new))]]
      [:p.muted (progress-line p)]
      [:div.cc-meta
-      [:span.chip (str (count (:targets course)) " " (t :ui/cat-targets))]
+      [:span.chip (tn (count (:targets course)) [:ui/n-targets-1 :ui/n-targets-2 :ui/n-targets-5])]
       (when (> (count @store/graphs) 1) [:span.chip.cc-graph {:title (t :ui/cat-graph-title)} (:title graph)])
       ;; the learner's own graph: progress there certifies nothing
       (when (:personal? graph) [:span.chip.cc-self {:title (t :learn/self-checked)} (t :ui/cat-self-checked)])
@@ -6460,7 +6609,7 @@
       (when (:pass-threshold course) [:span.chip (t :ui/cat-threshold {"{n}" (:pass-threshold course)})])]
      [:div.row
       [:a.btn.primary.cc-go {:href (str "#/learn/" (:id course))}
-       [icons/icon :graph]
+       [icons/icon (if (= :passed (:state p)) :notes :play)]
        ;; a passed course opens its RESULT; «continue» promised more to do
        ;; (learning review 2026-11-20 D4)
        (t (case (:state p) :not-started :ui/cat-start :passed :ui/cat-open-result :ui/cat-continue))]
@@ -6482,12 +6631,30 @@
                                  :failed :learn/session-status-failed :learn/session-status-open))]
            (when (:current? r) [:span.muted (str " · " (t :ui/session-now))])])])]))
 
+(defn- listed-course-card
+  "A course of a graph not opened here yet (the server lists its courses):
+   its title, its graph, how many targets — «Начать» brings the graph here
+   (a demo as the person's copy) and opens the course's start page."
+  [{:keys [graph course] :as e}]
+  [:div.course-card.not-started.listed-course
+   [:div.cc-head
+    [:h3 (:title course)]
+    [:span.badge.tile-empty (t :ui/cat-state-new)]]
+   [:div.cc-meta
+    [:span.chip (tn (:targets course) [:ui/n-targets-1 :ui/n-targets-2 :ui/n-targets-5])]
+    [:span.chip.cc-graph {:title (t :ui/cat-graph-title)} (:title graph)]]
+   [:div.row
+    [:button.btn.primary.cc-go {:on-click #(open-course! e)} [icons/icon :play] (t :ui/cat-start)]]])
+
 (defn catalog [_]
-  (let [entries (for [g (store/graph-kgs)
-                      c (vals (:courses (:kg g)))]
-                  {:graph g :kg (:kg g) :course c})
+  (let [entries (catalog-entries)
         courses (map :course entries)
-        hits (filter #(course-matches? (:kg %) (:course %) @catalog-q) entries)]
+        q @catalog-q
+        hits (filter #(if (:listed? %)
+                        (let [lq (str/lower-case (str/trim q))]
+                          (or (str/blank? lq) (str/includes? (str/lower-case (str (:title (:course %)))) lq)))
+                        (course-matches? (:kg %) (:course %) q))
+                     entries)]
     [:div.catalog
      [:div.cat-head
       [:h2 (t :ui/courses)]
@@ -6501,17 +6668,24 @@
                                            (some-> (.querySelector g "textarea") .focus))}
        [icons/icon :chat] (t :ui/cat-ask-guide)]]
      (cond
+       ;; while the server's list is on its way nothing is said to be missing
+       (and (empty? courses) (nil? @sync/listed)) [:p.muted (t :ui/server-graphs-loading)]
+       ;; truly none, anywhere: how one is made (the button only where it can be)
        (empty? courses)
        [:div.empty
         [icons/icon :notes "empty-ico"]
         [:p (t :ui/cat-none)]
-        [:a.btn.primary {:href "#/course/new"} [icons/icon :plus] (t :ui/new-course)]]
+        (when (and (fold/courseable? (store/kg)) (not (store/demo-original? @store/current)))
+          [:a.btn.primary {:href "#/course/new"} [icons/icon :plus] (t :ui/new-course)])]
        (empty? hits) [:p.muted (t :ui/nothing-found)]
        :else
        [:div.cat-grid
-        (for [e (sort-by #(:title (:course %)) hits)]
-          ^{:key (str (:id (:graph e)) "/" (:id (:course e)))}
-          [course-card (:kg e) (:course e) (:graph e)])])]))
+        (doall
+         (for [e (sort-by #(:title (:course %)) hits)
+               :let [k (str (:id (:graph e)) "/" (:id (:course e)))]]
+           (if (:listed? e)
+             ^{:key k} [listed-course-card e]
+             ^{:key k} [course-card (:kg e) (:course e) (:graph e)])))])]))
 
 (def ^:private recent-key "loretile-recent")
 
@@ -6586,8 +6760,9 @@
         ;; the map draws the scene on, when there is one (wiki/Views.md; the
         ;; past view is the graph as it stood); everything else reads the graph
         mkg (or (when (nil? @store/as-of) (scene/kg)) kg)]
-    ;; .past: the as-of view — CSS removes every control that writes
-    [:div.app {:class (when @store/as-of "past")}
+    ;; .past: the as-of view — CSS removes every control that writes; .read-only:
+    ;; a demo's shared original, the same (novice walk 2026-12-06)
+    [:div.app {:class (str (when @store/as-of "past") (when (store/demo-original? @store/current) " read-only"))}
      [:header
       [:button.rbtn.sm.burger {:title (t :ui/menu) :aria-label (t :ui/menu)
                               :on-click #(reset! drawer-open true)}
@@ -6599,7 +6774,11 @@
       (when (and @store/current (fold/coursed? kg)) [hats])
       ;; nothing to count on an empty graph, and "0 / 0" is noise on the one
       ;; screen that should read as an invitation
-      (when (and (seq (:concepts kg)) (= :learning (fold/graph-kind kg))
+      ;; course chrome where a course is (novice walk 2026-12-06: one question
+      ;; turned her own graph into «0 / 3 готовы к публикации», a person counted);
+      ;; never on a read-only original — nothing there is the person's to ready
+      (when (and (fold/coursed? kg)
+                 (not (store/demo-original? @store/current))
                  (not (#{:catalog :learn} (:view @route)))
                  ;; a window's count would be the window's, not the graph's
                  (not (store/windowed?)))
@@ -6618,6 +6797,8 @@
        [:div.hint.link-hint (i18n/tk (fold/graph-kind kg) :ui/link-mode-hint)])
      (when-let [from @path-from]
        [:div.hint.path-hint (i18n/tk (fold/graph-kind kg) :ui/view-path-hint {"{title}" (title-of from)})])
+     (when-not (#{:catalog :learn :settings :graphs :ontology} (:view @route))
+       [:<> [own-copy-note] [model-copy-note true]])
      (let [view (:view @route)
            split {:class (str "win-" (name (if (= :chat view) @chat/size @win-size)))}]
        (if (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn} view)))

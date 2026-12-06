@@ -48,8 +48,10 @@ check(where.length === 0, `no string says «this device»${where.length ? ': ' +
 
 // 6. plain words (novice walk 2026-12-05, glossary in wiki/Code.md § Words): the
 //    UI says «модель», «общие поля», «формат значения»; a term a user meets in
-//    the docs stays only in brackets after the plain one, in the allowed keys
-const jargon = /движок|Engine\b|grounded-in|grounded in|тип(а|ы|ов)? значени|онтолог|Ontologie|\bontology\b|интерфейс|Schnittstelle|\binterfaces?\b|компетенци|Kompetenzfrage|competency|порядок слоёв|Schichtordnung|layer order|Лимит токенов|Token-Limit/i;
+//    the docs stays only in brackets after the plain one, in the allowed keys;
+//    the courses walk (2026-12-06): no «пререквизит», «учебный объект», «cloze»
+//    (de/en alike), and the assistant is «Ассистент» — never a tutor or helper
+const jargon = /движок|Engine\b|grounded-in|grounded in|тип(а|ы|ов)? значени|онтолог|Ontologie|\bontology\b|интерфейс|Schnittstelle|\binterfaces?\b|компетенци|Kompetenzfrage|competency|порядок слоёв|Schichtordnung|layer order|Лимит токенов|Token-Limit|пререквизит|учебн[а-я]* объект|Lernobjekt|learning object|cloze|prerequisite|репетитор|\bTutor|Helfer|\bhelper\b/i;
 const jargonAllowed = new Set([':ui/interfaces', ':ui/value-types', ':ui/cqs', ':ui/onto-id-hint']);
 const jargonHits = [...entries].filter(([k, v]) => !jargonAllowed.has(k) && jargon.test(v.body.replace(/\{[a-z-]+\}/g, ""))).map(([k]) => k);
 check(jargonHits.length === 0, `no jargon in user-facing strings${jargonHits.length ? ': ' + jargonHits.join(', ') : ''}`);

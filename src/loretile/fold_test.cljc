@@ -197,7 +197,8 @@
       (let [r (f/plan-readiness kg course)]
         (is (= 6 (count r)))
         (is (every? :target? (take 5 r)))
-        (is (= {:concept "keys" :level :apprentice :target? false :ready? false :stale? false :deprecated? false} (last r)))))
+        (is (= {:concept "keys" :level :apprentice :target? false :ready? false :stale? false :deprecated? false
+                :objects 0 :items 0} (last r)))))
     (testing "an object can point into its source: grounded-in + anchor"
       (let [kg2 (f/kg (conj sql-events
                             (e :object-added :object {:id "o-x" :concept-id "select" :kind :reading
@@ -882,7 +883,8 @@
   (let [kg (f/kg sql-events)]
     (is (= f/learning-model-id (:id (f/profile kg))))
     (is (= :requires (profile/ordering-relation (f/profile kg))))
-    (is (= :learning (f/graph-kind kg)) "course words: it has a course")
+    (is (= :learning (f/graph-kind kg)) "course words: it is on the Learning model")
+    (is (f/learning-model? kg))
     (testing "a topic is one of the model's types; a tag is no type"
       (is (nil? (f/guard kg (e :concept-accepted :concept (typed "cte" "CTE" :Procedure)))))
       (is (= :unknown-node-type (:error (f/guard kg (e :concept-accepted :concept (typed "cte2" "CTE 2" :procedure)))))))
@@ -928,10 +930,14 @@
     (is (nil? (f/guard (f/apply-event kg obj) item)) "and a question")
     (is (f/material? kg2 "invoice"))
     (is (not (f/material? kg2 "checkout")))
-    (is (= :learning (f/graph-kind kg2)) "questions bring the course words")
+    (is (= :data (f/graph-kind kg2)) "questions on another model keep its own words")
     (let [pub (e :course-published :course {:id "c" :title "Счета" :targets [["invoice" :novice]] :order :triggers})]
       (is (nil? (f/guard kg2 pub)) "a course on any data graph")
       (is (f/coursed? (f/apply-event kg2 pub)))
+      (is (= :data (f/graph-kind (f/apply-event kg2 pub))) "a course keeps the model's own words")
+      (is (= [{:concept "invoice" :objects 1 :items (count (f/concept-items kg2 "invoice")) :ready? false}]
+             (map #(select-keys % [:concept :objects :items :ready?]) (f/course-readiness kg2 {:targets [["invoice" :novice]]})))
+          "readiness says how far a target is from 1 material + 3 questions")
       (is (= #{"invoice" "checkout"} (set (map :concept (f/plan-readiness kg2 {:targets [["invoice" :novice]] :order :triggers}))))))))
 
 ;; a graph written before models existed (no :ontology) binds to the Learning

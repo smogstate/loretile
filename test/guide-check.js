@@ -54,7 +54,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
   // --- learner mode on the catalog -------------------------------------------
   await page.goto(BASE + '#/courses', { waitUntil: 'networkidle0' }); await sleep(600);
-  check(await page.$('.guide') !== null && /режим ученика/.test(await text('.guide .mode-badge')), 'the catalog has the assistant, in learner mode');
+  check(await page.$('.guide') !== null && /помогает найти курс/.test(await text('.guide .mode-badge')), 'the catalog has the assistant, in learner mode');
   await page.evaluate(() => { window.__q.guide = [
     { tools: [{ name: 'search-catalog', args: { query: 'виноград сезон' } }] },
     { note: 'Есть курс «Сезон на винограднике» — с него и начните.', actions: [{ name: 'start-course', args: { course: 'vineyard-season' } }] }]; window.__calls = []; });

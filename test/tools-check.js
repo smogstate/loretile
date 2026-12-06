@@ -247,7 +247,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   check(!tcalls[0].system.includes('DEUTSCHER STAMM'), 'the tutor\'s prompt carries question stems only in the course\'s language');
   check(/learner-gaps is not available here/.test(tcalls[1].user), 'a tool the tutor was not given is refused');
   const feed = await text('.feed');
-  check(/🔎 репетитор смотрит: open-node/.test(feed) && /WHERE отбирает строки до группировки/.test(feed),
+  check(/🔎 ассистент смотрит: open-node/.test(feed) && /WHERE отбирает строки до группировки/.test(feed),
     'the learner sees what the tutor looked up, then its answer');
   // a request for no lookups at all is not «the limit»
   await page.evaluate(() => { window.__script = [{ tools: [] }]; window.__calls = []; });

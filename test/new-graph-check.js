@@ -129,21 +129,40 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.keyboard.press('Enter'); await sleep(600);
     check(/^#\/c\//.test(await page.evaluate(() => location.hash)) && await page.$('.new-graph-form') === null, 'Enter opens the node, not «Новый граф»');
 
-    // «Справка»: the guide course on its map, from the palette and from the drawer
+    // «Справка»: the guide COURSE as a learner takes it — its start page (novice walk
+    // 2026-12-06: it dropped her into the author's map of the read-only original) —
+    // from the palette and from the drawer
     await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(400);
     await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control'); await sleep(300);
     await page.type('.cmd-input', 'справ'); await sleep(300);
     check(/Справка/.test(await page.$eval('.cmd-list li', (e) => e.textContent).catch(() => '')), 'the palette has «Справка»');
     await page.keyboard.press('Enter'); await sleep(1500); await app.loaded(page); await sleep(800);
     b = await bar();
-    check(b.title === 'Loretile: полное руководство' && (await page.$$('svg.graph .node')).length > 10, `it opens the guide on its map (${b.title})`);
+    check(b.title === 'Loretile: полное руководство' && /^#\/learn\//.test(await page.evaluate(() => location.hash)) && await page.$('.learn .start') !== null,
+      `it opens the guide course's start page (${b.title}, ${await page.evaluate(() => location.hash)})`);
+    // the original's author map: nothing that can only fail, one way on — the person's copy
+    await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(800);
+    check(await page.$('.rail .nav-add') === null && await page.$('.rail .nav-course') === null && await page.$('.rail .nav-link') === null && await page.$('.tracker') === null,
+      'the read-only original offers no add, link, course door or readiness tracker');
+    check(/Сделать свою копию/.test(await page.$eval('.original-note', (e) => e.textContent).catch(() => '')), 'it offers «Сделать свою копию» instead');
+    await page.goto(BASE + '#/course/new', { waitUntil: 'networkidle0' }); await sleep(500);
+    check(await page.$('.course-summary') === null && await page.$('.panel .original-note') !== null, 'and no course composer, even by its address');
+    await page.click('.burger'); await sleep(300);
+    check(!/Новый курс/.test(await page.$eval('.drawer', (e) => e.textContent)), 'the drawer has no «Новый курс» there');
+    await page.keyboard.press('Escape'); await page.evaluate(() => { const s = document.querySelector('.drawer-scrim'); if (s) s.click(); }); await sleep(200);
+    // a refusal said on one graph is not carried to the next (it stayed red over her own graph)
+    await page.evaluate(() => cljs.core.reset_BANG_(loretile.store.last_error, cljs.core.PersistentArrayMap.fromArray([cljs.core.keyword('error'), cljs.core.keyword('demo-read-only')], true)));
+    await sleep(200);
+    check(await page.$('div.error') !== null, '(a refusal on the original is shown)');
+    await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
     await page.click('.graph-name'); await sleep(250);
     await page.evaluate(() => [...document.querySelectorAll('.graph-menu .graph-pick')].find((a) => /^Системы нашей команды/.test(a.textContent)).click());
     await sleep(900); await app.loaded(page);
+    check(await page.$('div.error') === null, 'and opening another graph clears it');
     await page.click('.burger'); await sleep(300);
     check(await page.$eval('.drawer .nav-help', (e) => e.textContent).catch(() => '') === 'Справка', 'the drawer has «Справка»');
     await page.click('.drawer .nav-help'); await sleep(1200); await app.loaded(page);
-    check((await bar()).title === 'Loretile: полное руководство' && await page.$('.drawer') === null, 'and it opens the guide too');
+    check((await bar()).title === 'Loretile: полное руководство' && await page.$('.drawer') === null && await page.$('.learn') !== null, 'and it opens the guide course too');
 
     // «Обучение»: a graph on the Learning model, a ready model like any other
     await G.newGraph(page, BASE, 'Курс по SQL', 'learning'); await app.loaded(page); await sleep(500);

@@ -26,6 +26,9 @@ const SEED = '[' + [
   ev(7, item('i1')),
   ev(8, item('i2')),
   ev(9, item('i3')),
+  // WHERE: one material and ONE question at apprentice — short of the rule (novice walk 2026-12-06)
+  ev(10, '[:node-set "o2" {:is :object :concept-id "where" :kind :explanation :level :apprentice :locale "ru" :origin :authored :text "..."}]'),
+  ev(11, '[:node-set "i4" {:is :item :primary-concept-id "where" :level :apprentice :kind :cloze :locale "ru" :spec {:text "___" :key "x"} :status :active}]'),
 ].join(' ') + ']';
 
 (async () => {
@@ -93,12 +96,20 @@ const SEED = '[' + [
   await page.type('.panel input[placeholder="Название курса"]', 'SQL для аналитиков');
   await sleep(100);
   const badges = await page.$$eval('.crow .badge', (els) => els.map((e) => e.textContent));
-  check(badges.length === 2 && badges.includes('готова') && badges.includes('не готова'),
-    'per-target readiness at chosen level (group-by ready, where not)');
-  check(/2 целей, готовы 1/.test(await page.$eval('.course-summary', (e) => e.textContent)),
-    'summary counts targets and readiness');
-  check(/пререквизит/.test(await page.$eval('.course-summary', (e) => e.textContent)),
-    'summary warns about the out-of-course prerequisite (select)');
+  check(badges.length === 2 && badges.includes('готова') && badges.includes('1/3'),
+    'per-target readiness at chosen level: group-by ready, where «1/3» questions [' + badges + ']');
+  check(/2 цели, готовы: 1/.test(await page.$eval('.course-summary', (e) => e.textContent)),
+    'summary counts targets (the right plural) and readiness');
+  check(/нужные заранее темы \(1\)/.test(await page.$eval('.course-summary', (e) => e.textContent)),
+    'summary warns about the out-of-course topic needed first (select), in plain words');
+  check(!/пререквизит/.test(await page.$eval('.panel', (e) => e.textContent)), 'never «пререквизит»');
+  {
+    const opts = await page.$$eval('.course-order option', (es) => es.map((e) => e.textContent));
+    check(opts.includes('по связи «требует» — сначала то, без чего не обойтись') && opts.includes('без порядка — темы в любом порядке'),
+      '«Порядок» says what each choice does: ' + opts.join(' | '));
+    const parts = await page.$$eval('.course-part option', (es) => es.map((e) => e.textContent));
+    check(parts[0] === 'без частей' && parts.includes('группировать по связи «требует»'), '«Части» groups by a relation: ' + parts.join(' | '));
+  }
   await page.screenshot({ path: 'test/shot-course-form.png' });
 
   // the gate: `where` is not ready at the chosen level, so this course cannot
@@ -106,8 +117,11 @@ const SEED = '[' + [
   // an incomplete verdict
   check(await page.$eval('.course-summary button.primary', (e) => e.disabled),
     'a course with an unexaminable target cannot be published');
-  check(/Нельзя издать/.test(await page.$eval('.course-summary', (e) => e.textContent)),
-    'and the form says which target blocks it');
+  {
+    const why = await page.$eval('.course-summary', (e) => e.textContent);
+    check(/Нельзя издать/.test(why) && /«WHERE» — нужно: 1 материал и 3 вопроса уровня «практик» — есть: 1 материал, 1 вопрос/.test(why),
+      'and the form states the rule and what the target has: ' + why.slice(0, 300));
+  }
 
   // drop the unready target and publish what can actually be examined
   await page.evaluate(() => {
@@ -123,15 +137,27 @@ const SEED = '[' + [
     'the published course is in the log');
   check(/1 \/ 1 готовы/.test(await page.$eval('.panel-head', (e) => e.textContent)), 'course panel: every target ready');
   check(/порог сдачи 80%/.test(await page.$eval('.panel', (e) => e.textContent)), 'threshold shown');
-  check(/Пререквизиты вне курса \(2\)/.test(await page.$eval('.panel', (e) => e.textContent)),
-    'closure lists WHERE and SELECT as prerequisites outside the course');
+  check(/Нужные заранее темы вне курса \(2\)/.test(await page.$eval('.panel', (e) => e.textContent)),
+    'closure lists WHERE and SELECT as topics needed first, outside the course');
   check((await page.$$('.panel .crow .badge')).length === 3, 'prerequisite row has its own readiness badge');
   check(/язык русский/.test(await page.$eval('.panel', (e) => e.textContent)), 'course locale shown');
+  // an order change is a change: counted and named (novice walk 2026-12-06: «Издать обновление (0)»)
+  check(/Обновлений нет/.test(await page.$eval('.republish', (e) => e.textContent)), 'nothing changed: nothing to publish');
+  await page.select('.course-order', 'none'); await sleep(300);
+  check(/Издать обновление \(1\)/.test(await page.$eval('.republish', (e) => e.textContent)) && !(await page.$eval('.republish', (e) => e.disabled)),
+    'choosing «без порядка» counts as one change to publish');
+  check(/порядок или части курса/.test(await page.$eval('.republish-what', (e) => e.textContent).catch(() => '')), 'and names it');
+  await page.click('.republish'); await sleep(800);
+  const cid = await page.evaluate(() => decodeURIComponent(location.hash.replace('#/course/', '')));
+  await page.goto(BASE + '#/learn/' + encodeURIComponent(cid), { waitUntil: 'networkidle0' }); await sleep(800);
+  const intro = await page.$eval('.learn', (e) => e.textContent).catch(() => '');
+  check(/диагностика по целям курса \(1\)\./.test(intro) && !/без которых/.test(intro),
+    'a course without an order never promises topics needed first: ' + intro.slice(0, 160));
+  await page.goto(BASE + '#/course/' + encodeURIComponent(cid), { waitUntil: 'networkidle0' }); await sleep(600);
 
   await sleep(600); // physics settle
   check((await page.$$('.node.in-target')).length === 1, 'map: the single target is ringed');
-  check((await page.$$('.node.in-closure')).length === 2, 'map: its two prerequisites are dashed');
-  check((await page.$$('.node.dim')).length === 0, 'map: nothing dimmed (all 3 in scope)');
+  check((await page.$$('.node.in-closure')).length === 0, 'map: with no order, no prerequisite is dashed');
   await page.screenshot({ path: 'test/shot-course.png' });
   await page.setViewport({ width: 390, height: 844 });
   await sleep(200);

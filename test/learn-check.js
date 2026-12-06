@@ -407,7 +407,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/log.edn', 'utf8').sp
     // the assistant from the top of the catalog (learning review 2026-11-20 D3)
     await ph.goto(BASE + '#/courses', { waitUntil: 'networkidle0' }); await sleep(400);
     const askBox = await (await ph.$('.ask-guide'))?.boundingBox();
-    check(!!askBox && askBox.y < 200, 'on a phone «Спросить помощника» is at the top of the catalog');
+    check(!!askBox && askBox.y < 200, 'on a phone «Спросить ассистента» is at the top of the catalog');
     const guideTop = () => ph.evaluate(() => document.querySelector('.guide').getBoundingClientRect().top);
     const before = await guideTop();
     if (askBox) { await ph.tap('.ask-guide'); await sleep(500); }

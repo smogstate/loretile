@@ -991,7 +991,8 @@
                    [:p.marks-legend [:mark.mk-essence (t :learn/marks-essence)] " " [:mark.mk-example (t :learn/marks-example)]])])])
     :plan [:div.card.plan-card
            [:h3 (t :learn/plan-t {"{n}" (count (:gaps entry)) "{m}" (:total entry)})]
-           [:p.muted (t :learn/plan-lead)]
+           ;; «prerequisites first» only where the course has an order (novice walk 2026-12-06)
+           [:p.muted (t (if (fold/course-order kg course) :learn/plan-lead :learn/plan-lead-unordered))]
            (when (seq (:known entry))
              [:p.muted (t :learn/known-list {"{list}" (str/join ", " (map #(title-of kg %) (:known entry)))})])
            ;; assumed from a harder topic answered right: said apart, never «known»
@@ -1275,7 +1276,7 @@
       [:div.learn
        [:a.back {:href "#/courses"} "← " (t :ui/courses)]
        [:h2 (:title course)]
-       [:p.muted (t :learn/intro {"{n}" (count (:targets course))})]
+       [:p.muted (t (if (fold/course-order kg course) :learn/intro :learn/intro-unordered) {"{n}" (count (:targets course))})]
        ;; what it covers, before it starts (learning review 2026-11-20 D5)
        [:div.start-targets
         [:h3 (t :learn/intro-targets)]

@@ -33,13 +33,13 @@ TOPICS = [
                   "этого ребра. Если палец или мышь сдвинулись больше чем на несколько пикселей — это перетаскивание, а не нажатие."
                   "\n\n"
                   "Узлы карта расставляет сама. Перетащите узел — он останется там, где вы его отпустили. Место запоминается "
-                  "на этом устройстве, для каждого графа отдельно (в хранилище браузера): у коллеги своя раскладка. Кнопка "
+                  "для каждого графа отдельно и только у вас: у коллеги своя раскладка. Кнопка "
                   "«Разложить по кругам от выбранной темы» раскладывает карту кругами от выбранного узла и заменяет "
                   "запомненные места; переключение раскладки их забывает. Фон двигается перетаскиванием, масштаб — колесом "
                   "или двумя пальцами, Ctrl+K открывает палитру: найти любой узел."
                   "\n\n"
                   "Карта всегда показывает один граф. Все графы сервера — на странице «Графы»: открыть, переименовать, "
-                  "экспортировать, убрать в архив, удалить или завести новый со своей онтологией.",
+                  "скачать копию, убрать в архив, удалить или завести новый со своей онтологией.",
             "de": "Die Karte zeigt den Graphen, der gerade offen ist — etwa «Plattform — Produktion» (urn:acme:platform:prod). "
                   "Ein Knoten ist ein Kreis mit Titel, eine Kante eine Linie mit Pfeil. In einem Graphen Ihrer eigenen Ontologie "
                   "steht auf der Kante der Name der Relation: checkout-api «ruft auf» payment-service, order-service «schreibt in» "
@@ -56,13 +56,13 @@ TOPICS = [
                   "mehr als ein paar Pixel, ist es ein Ziehen, kein Tippen."
                   "\n\n"
                   "Die Knoten ordnet die Karte selbst an. Ziehen Sie einen Knoten, bleibt er dort, wo Sie ihn loslassen. Die "
-                  "Stelle merkt sich dieses Gerät, je Graph (im Speicher des Browsers): Ihre Kollegin sieht ihre eigene Anordnung. "
+                  "Stelle wird gemerkt, je Graph und nur bei Ihnen: Ihre Kollegin sieht ihre eigene Anordnung. "
                   "«Ringförmig um das gewählte Thema anordnen» legt die Karte in Ringen um den ausgewählten Knoten und ersetzt "
                   "die gemerkten Stellen; ein Wechsel der Anordnung vergisst sie. Verschieben Sie die Karte am Hintergrund, "
                   "zoomen Sie mit dem Mausrad oder zwei Fingern; Strg+K öffnet die Palette, um jeden Knoten zu finden."
                   "\n\n"
                   "Die Karte zeigt immer einen Graphen. Alle Graphen des Servers stehen auf der Seite «Graphen»: öffnen, "
-                  "umbenennen, exportieren, archivieren, löschen oder einen neuen mit seiner Ontologie anlegen.",
+                  "umbenennen, eine Kopie herunterladen, archivieren, löschen oder einen neuen mit seiner Ontologie anlegen.",
             "en": "The map shows the graph that is open — say “Platform — production” (urn:acme:platform:prod). A node is a "
                   "circle with its title, an edge a line with an arrow. In a graph of your own ontology the edge carries its "
                   "relation's label: checkout-api “calls” payment-service, order-service “writes to” orders-db. The labels "
@@ -77,14 +77,14 @@ TOPICS = [
                   "selects nothing. A tap on an edge's label opens the popup of the node it starts from, "
                   "with that edge's own properties shown. A press that travels more than a few pixels is a drag, not a tap."
                   "\n\n"
-                  "The map places nodes itself. Drag a node and it stays where you drop it. The spot is remembered on this "
-                  "device, per graph (in the browser's storage), so a colleague sees their own layout. “Rearrange in rings "
+                  "The map places nodes itself. Drag a node and it stays where you drop it. The spot is remembered per "
+                  "graph and for you only, so a colleague sees their own layout. “Rearrange in rings "
                   "around the selected topic” lays the map out in rings from the selected node and replaces the remembered "
                   "spots; switching the layout forgets them. Pan by dragging the background, zoom with the wheel or two "
                   "fingers; Ctrl+K opens the palette to find any node."
                   "\n\n"
                   "The map shows one graph at a time. Every graph on the server is on the “Graphs” page: open, rename, "
-                  "export, archive, delete, or make a new one with its ontology.",
+                  "download a copy, archive, delete, or make a new one with its ontology.",
         },
         example={
             "ru": "1. Откройте «Платформа — продакшен». Нажмите на checkout-api один раз: вокруг ореол, рядом действия, "
@@ -140,19 +140,19 @@ TOPICS = [
                    "у себя. Где для неё payment-service?",
                    ["Там, куда вы его перетащили: места хранятся в графе",
                     "Там, куда вы его перетащили, но только после перезагрузки",
-                    "Там, куда его ставит раскладка на её устройстве",
+                    "Там, куда его ставит раскладка у неё: ваше место запомнено только у вас",
                     "В центре: перетащенный узел закрепляется для всех"], 2),
                de=("Gestern haben Sie auf Ihrem Laptop payment-service an den Rand der Karte gezogen. Heute öffnet eine "
                    "Kollegin denselben Graphen bei sich. Wo steht payment-service für sie?",
                    ["Wo Sie ihn hingezogen haben: die Stellen stehen im Graphen",
                     "Wo Sie ihn hingezogen haben, aber erst nach dem Neuladen",
-                    "Wo die Anordnung auf ihrem Gerät ihn hinsetzt",
+                    "Wo die Anordnung ihn bei ihr hinsetzt: Ihre Stelle ist nur bei Ihnen gemerkt",
                     "In der Mitte: ein gezogener Knoten wird für alle fixiert"], 2),
                en=("Yesterday, on your laptop, you dragged payment-service to the edge of the map. Today a colleague opens "
                    "the same graph on hers. Where is payment-service for her?",
                    ["Where you dropped it: the spots are stored in the graph",
                     "Where you dropped it, but only after she reloads",
-                    "Where the layout puts it on her device",
+                    "Where her layout puts it: your spot is remembered for you only",
                     "In the centre: a dragged node is pinned for everyone"], 2)),
             sc(ru=("Вы перетащили несколько узлов, потом нажали «Разложить по кругам от выбранной темы» и перезагрузили "
                    "страницу. Что на карте?",
@@ -520,7 +520,7 @@ TOPICS = [
                   "каждую: «соседи: вызывает»), «Путь к…», «Скрыть», «Найти циклы», «Все узлы типа «Сервис»»; на большом графе "
                   "первым стоит «Центр здесь». С обычной карты шаг начинает черновик, в сцене — добавляется к ней; «Только "
                   "эта» начинает рецепт заново. «Добавить соседей» из меню идёт на одну связь "
-                  "(до 50 соседей); помощник и API умеют глубину до 3, одно направление и предел до 2 000. «+N» на узле в "
+                  "(до 50 соседей); ассистент и API умеют глубину до 3, одно направление и предел до 2 000. «+N» на узле в "
                   "сцене — сколько его связей ведёт за пределы сцены; нажатие добавляет этих соседей."
                   "\n\n"
                   "Полоса над картой говорит рецепт словами — «Платёжный сервис · соседи: вызывает» — и даёт ← / → по шагам "
@@ -687,7 +687,7 @@ TOPICS = [
                   "связи двумя путями: через checkout-api и payment-service («вызывает») — и через checkout-api и team-payments, "
                   "потому что оба сервиса принадлежат одной команде. Ограничьте одной связью (relation: calls) или идите "
                   "по стрелкам (directed: true) — останется только цепочка вызовов. Меню берёт значения по умолчанию; "
-                  "инструмент помощника view-path принимает relation и max_length, API — все четыре."
+                  "инструмент ассистента view-path принимает relation и max_length, API — все четыре."
                   "\n\n"
                   '  POST /api/graph/path {"graph":"urn:acme:platform:prod",\n'
                   '    "from":"edge-gateway","to":"ledger-service","relation":"calls"}'
@@ -697,7 +697,7 @@ TOPICS = [
                   "из нескольких узлов, где по стрелкам можно вернуться в начало==, и узел со связью на себя; "
                   "детерминированно: тот же граф — тот же ответ. «Найти циклы» есть в меню любого узла: новый черновик с "
                   "циклами всего графа по всем связям — с какого узла начали, не важно. Нет циклов — полоса говорит «Циклов "
-                  "нет», и «Сохранить» нет. Циклы одной связи — через помощника («покажи циклы по «вызывает»», инструмент "
+                  "нет», и «Сохранить» нет. Циклы одной связи — через ассистента («покажи циклы по «вызывает»», инструмент "
                   "view-cycles), POST /api/graph/cycles или MCP find-cycles.",
             "de": "Wählen Sie «Pfad zu…» im Menü des ersten Knotens und tippen Sie dann den zweiten an — oder suchen Sie ihn "
                   "mit Strg+K; Esc bricht ab. Der Server sucht in die Breite, von beiden Enden zugleich, über die aktuellen "
@@ -754,7 +754,7 @@ TOPICS = [
                   "(`calls`) не объявлена ацикличной — правка принята.\n"
                   "4. Снова «Найти циклы»: новый черновик, одно кольцо из двух узлов — payment-service и order-service, в "
                   "полосе «циклы».\n"
-                  "5. Помощнику «покажи циклы по «принадлежит»» (view-cycles с relation): «Циклов нет» — по принадлежности "
+                  "5. Ассистенту «покажи циклы по «принадлежит»» (view-cycles с relation): «Циклов нет» — по принадлежности "
                   "командам циклов нет.",
             "de": "1. Menü von checkout-api → «Pfad zu…», notification-service antippen. Zwei Ketten mit je zwei "
                   "Verbindungen, zwei Zeilen: über payment-service und über order-service.\n"
@@ -795,7 +795,7 @@ TOPICS = [
                     "None: edge-gateway does not call ledger-service directly",
                     "Two: through checkout-api → payment-service and through checkout-api → team-payments"], 3)),
             sc(ru=("Вам нужны только маршруты, которыми реально идёт запрос: по «вызывает» и в направлении стрелок. Что изменить?",
-                   ["Задать relation calls (помощнику или в API) и directed true (только в API)",
+                   ["Задать relation calls (ассистенту или в API) и directed true (только в API)",
                     "Поднять max-length до 12",
                     "Сначала скрыть team-payments, потом «Путь к…»"], 0),
                de=("Sie wollen nur Wege, die eine Anfrage wirklich nimmt: über «ruft auf» und in Pfeilrichtung. Was ändern Sie?",
@@ -842,17 +842,17 @@ TOPICS = [
                   "близость по смыслу — «выкатка» найдёт и узел про деплой. У каждой находки сказано, почему она нашлась: "
                   "words, meaning или both; лучшие первыми, сеткой. Без векторов (нет модели эмбеддингов или граф только что "
                   "залит) ищутся одни слова, и ответ это говорит. В чате наберите /find card payments — находки встанут на "
-                  "карту без помощника — или попросите помощника: «найди всё про возвраты»."
+                  "карту без ассистента — или попросите ассистента: «найди всё про возвраты»."
                   "\n\n"
                   "select берёт тип и значения полей: все узлы типа «Сервис» с tier critical, или replicas от 8. В where — значение, "
                   "список значений или {min, max}; находки по названию, по 200 за раз (limit, from). В меню узла "
-                  "«Все узлы типа «Сервис»» — тот же шаг без условий: все узлы его типа (в графе обучения пункта нет); с "
-                  "условиями — через помощника (view-select) или POST /api/graph/select."
+                  "«Все узлы типа «Сервис»» — тот же шаг без условий: все узлы его типа; с "
+                  "условиями — через ассистента (view-select) или POST /api/graph/select."
                   "\n\n"
                   '  {"step":"select","type":"Service",\n'
                   '   "where":{"tier":"critical","replicas":{"min":8}}}'
                   "\n\n"
-                  "hide убирает узлы из сцены — «Скрыть» в меню узла; через помощника — и целый тип. С обычной карты он "
+                  "hide убирает узлы из сцены — «Скрыть» в меню узла; через ассистента — и целый тип. С обычной карты он "
                   "начинает черновик «всё, кроме этого». Граф при этом не меняется. Не путайте с «Фильтр по свойству» на "
                   "карте: он только приглушает неподходящие узлы, это не шаг и он не сохраняется."
                   "\n\n"
@@ -871,7 +871,7 @@ TOPICS = [
                   "select nimmt einen Typ und Feldwerte: jeder Knoten vom Typ «Dienst» mit tier critical oder replicas ab 8. where nimmt "
                   "einen Wert, eine Liste von Werten oder {min, max}; die Treffer nach Titel, 200 auf einmal (limit, from). "
                   "Im Knotenmenü ist «Alle Knoten vom Typ „Dienst“» derselbe Schritt ohne Bedingung: alle Knoten seines "
-                  "Typs (in einem Lerngraphen fehlt der Eintrag); mit Bedingungen über den Assistenten (view-select) oder "
+                  "Typs; mit Bedingungen über den Assistenten (view-select) oder "
                   "POST /api/graph/select."
                   "\n\n"
                   '  {"step":"select","type":"Service",\n'
@@ -896,8 +896,8 @@ TOPICS = [
                   "\n\n"
                   "select takes a type and field values: every Service with tier critical, or replicas from 8. where takes "
                   "a value, a list of values or {min, max}; hits come by title, 200 at a time (limit, from). The node "
-                  "menu's “Every «Service» node” is the same step with no condition: every node of its type (a learning "
-                  "graph has no such item); with conditions, through the assistant (view-select) or POST /api/graph/select."
+                  "menu's “Every «Service» node” is the same step with no condition: every node of its type; "
+                  "with conditions, through the assistant (view-select) or POST /api/graph/select."
                   "\n\n"
                   '  {"step":"select","type":"Service",\n'
                   '   "where":{"tier":"critical","replicas":{"min":8}}}'
@@ -914,7 +914,7 @@ TOPICS = [
                   "of nodes==: the earlier steps no longer count in the recipe.",
         },
         example={
-            "ru": "1. Помощнику: «покажи критичные сервисы, у которых не меньше 8 реплик». Он вызывает view-select; сетка "
+            "ru": "1. Ассистенту: «покажи критичные сервисы, у которых не меньше 8 реплик». Он вызывает view-select; сетка "
                   "из пяти, по названию: API каталога, API оформления заказа, Входной шлюз, Платёжный сервис, Сервис учётных записей.\n"
                   "2. Меню узла «Входной шлюз» → «Скрыть». Рецепт: [select, hide]. Сохранённый, он через месяц покажет и новый "
                   "критичный сервис, а «Входной шлюз» останется скрытым.\n"
@@ -1020,8 +1020,8 @@ TOPICS = [
                   "графе — перечисляет закреплённые и ваши (владелец — имя из настроек), закреплённые первыми: нажатие "
                   "открывает вид, значок ссылки копирует адрес, «⋯» даёт «Закрепить для всех» / «Открепить», «Переименовать "
                   "вид», «Удалить вид» (граф не меняется). Пока видов нет — «Сохранённых видов пока нет» и как их собрать. "
-                  "Вид, собранный помощником, хранит ваши просьбы как prompt, и его значок «Спросить снова» отправляет их "
-                  "помощнику ещё раз — он соберёт вид по сегодняшнему графу."
+                  "Вид, собранный ассистентом, хранит ваши просьбы как prompt, и его значок «Спросить снова» отправляет их "
+                  "ассистенту ещё раз — он соберёт вид по сегодняшнему графу."
                   "\n\n"
                   "Открытый сохранённый вид — это адрес #/v/<id>. Отправьте ссылку: кто её откроет, увидит тот же вид — "
                   "приложение читает его (POST /api/saved-view {id}), открывает его граф и проигрывает. Сделайте шаг — и "
@@ -1143,17 +1143,17 @@ TOPICS = [
                    ["Любой, у кого есть ссылка или доступ к серверу: незакреплённый только не показан в списках",
                     "Только вы, после входа",
                     "Никто другой: сервер отказывает чужому имени владельца",
-                    "Только устройство, на котором его сохранили"], 0),
+                    "Только тот, кто его сохранил, и только у себя"], 0),
                de=("Sie haben eine Ansicht nicht angeheftet. Wer kann sie lesen?",
                    ["Jeder mit dem Link oder Zugang zum Server: nicht angeheftet heißt nur nicht gelistet",
                     "Nur Sie, nach der Anmeldung",
                     "Niemand sonst: der Server lehnt fremde Besitzernamen ab",
-                    "Nur das Gerät, auf dem sie gespeichert wurde"], 0),
+                    "Nur wer sie gespeichert hat, und nur bei sich"], 0),
                en=("You did not pin a view. Who can read it?",
                    ["Anyone with its link or access to the server: unpinned only means unlisted",
                     "Only you, once signed in",
                     "Nobody else: the server refuses another owner's name",
-                    "Only the device it was saved on"], 0)),
+                    "Only whoever saved it, and only on their own screen"], 0)),
         ],
     ),
     # ------------------------------------------------------------------ 8

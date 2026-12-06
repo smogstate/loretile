@@ -203,18 +203,18 @@ TOPICS = [
             "en": "The assistant does not answer from memory: it calls read tools on the server — the ones MCP offers — over the whole graph, for up to 30 rounds, within the daily token budget.",
         },
         explain={
-            "ru": ("Чтения графа выполняет сервер. Ассистент получает тот же список инструментов, что MCP (`graph_tools/tools`), и вызывает их через `POST /api/graph/tools` — над всем графом; большой граф сервер читает частями из SQLite. Это `describe-ontology`, `list-nodes`, `search-nodes`, `open-node`, `list-edges`, `find-cycles`, `check-model`, `check-cqs`, `validate-json`, `get-schema`. Рядом — инструменты браузера: что на карте, виды (`view-*`), графы этого устройства, наборы изменений."
+            "ru": ("Чтения графа выполняет сервер. Ассистент получает тот же список инструментов, что MCP (`graph_tools/tools`), и вызывает их через `POST /api/graph/tools` — над всем графом; большой граф сервер читает частями из SQLite. Это `describe-ontology`, `list-nodes`, `search-nodes`, `open-node`, `list-edges`, `find-cycles`, `check-model`, `check-cqs`, `validate-json`, `get-schema`. Рядом — инструменты браузера: что на карте, виды (`view-*`), недавние графы, наборы изменений."
                    "\n\n==Инструменты сервера только читают — что бы ни стояло в `[:mcp :writes]`.== Инструмент записи этот вход не запускает (404). Всё, что меняет граф, приходит карточкой или действием, которое вы подтверждаете."
                    "\n\nВызовы — родные вызовы инструментов провайдера (`[:llm :native-tools]`, по умолчанию true). Если модель их не умеет, оператор ставит false, и модель пишет в ответе `{\"tools\": [{\"name\": …, \"args\": …}]}` — инструменты те же. За круг — до 4 вызовов, кругов — до 30. На последнем модели говорят, что он последний; если ей мало, чат пишет: «Ассистент хотел смотреть дальше, но 30 кругов поиска — предел; ответ собран из того, что найдено.» Каждый вызов виден в чате строкой «запрос: …»."
-                   "\n\nКаждый круг — вызов модели, и весь разговор отправляется снова. Поэтому цену ограничивает дневной лимит токенов (раздел «Лимит токенов в день» в Настройках, по умолчанию 400000 на устройство)."),
-            "de": ("Die Lesezugriffe auf den Graphen führt der Server aus. Der Assistent bekommt dieselbe Werkzeugliste wie MCP (`graph_tools/tools`) und ruft sie über `POST /api/graph/tools` auf — über den ganzen Graphen; einen großen liest der Server in Teilen aus SQLite. Das sind `describe-ontology`, `list-nodes`, `search-nodes`, `open-node`, `list-edges`, `find-cycles`, `check-model`, `check-cqs`, `validate-json`, `get-schema`. Dazu kommen Werkzeuge des Browsers: was auf der Karte ist, Ansichten (`view-*`), die Graphen dieses Geräts, Änderungssätze."
+                   "\n\nКаждый круг — вызов модели, и весь разговор отправляется снова. Поэтому цену ограничивает дневной лимит токенов (раздел «Лимит токенов в день» в Настройках, по умолчанию 400000)."),
+            "de": ("Die Lesezugriffe auf den Graphen führt der Server aus. Der Assistent bekommt dieselbe Werkzeugliste wie MCP (`graph_tools/tools`) und ruft sie über `POST /api/graph/tools` auf — über den ganzen Graphen; einen großen liest der Server in Teilen aus SQLite. Das sind `describe-ontology`, `list-nodes`, `search-nodes`, `open-node`, `list-edges`, `find-cycles`, `check-model`, `check-cqs`, `validate-json`, `get-schema`. Dazu kommen Werkzeuge des Browsers: was auf der Karte ist, Ansichten (`view-*`), die zuletzt geöffneten Graphen, Änderungssätze."
                    "\n\n==Die Werkzeuge des Servers lesen nur — egal, was in `[:mcp :writes]` steht.== Ein Schreibwerkzeug führt dieser Eingang nicht aus (404). Was den Graphen ändert, kommt als Karte oder als Aktion, die Sie bestätigen."
                    "\n\nDie Aufrufe sind die nativen Werkzeugaufrufe des Anbieters (`[:llm :native-tools]`, Standard true). Kann ein Modell das nicht, setzt der Betreiber false, und das Modell schreibt in seine Antwort `{\"tools\": [{\"name\": …, \"args\": …}]}` — mit denselben Werkzeugen. Pro Runde bis zu 4 Aufrufe, bis zu 30 Runden. In der letzten wird dem Modell gesagt, dass es die letzte ist; reicht das nicht, schreibt der Chat: «Der Assistent wollte weiter suchen, aber 30 Suchrunden sind die Grenze; die Antwort beruht auf dem Gefundenen.» Jeder Aufruf steht im Chat als Zeile «Abfrage: …»."
-                   "\n\nJede Runde ist ein Modellaufruf, und das bisherige Gespräch wird erneut gesendet. Die Kosten begrenzt daher das Token-Tageslimit (Abschnitt «Token-Limit pro Tag» in den Einstellungen, Standard 400000 pro Gerät)."),
-            "en": ("The graph reads run on the server. The assistant gets the same tool list MCP offers (`graph_tools/tools`) and calls them through `POST /api/graph/tools`, over the whole graph; a big graph is read in parts from SQLite. They are `describe-ontology`, `list-nodes`, `search-nodes`, `open-node`, `list-edges`, `find-cycles`, `check-model`, `check-cqs`, `validate-json`, `get-schema`. Beside them sit the browser's own tools: what is on the map, views (`view-*`), this device's graphs, changesets."
+                   "\n\nJede Runde ist ein Modellaufruf, und das bisherige Gespräch wird erneut gesendet. Die Kosten begrenzt daher das Token-Tageslimit (Abschnitt «Token-Limit pro Tag» in den Einstellungen, Standard 400000)."),
+            "en": ("The graph reads run on the server. The assistant gets the same tool list MCP offers (`graph_tools/tools`) and calls them through `POST /api/graph/tools`, over the whole graph; a big graph is read in parts from SQLite. They are `describe-ontology`, `list-nodes`, `search-nodes`, `open-node`, `list-edges`, `find-cycles`, `check-model`, `check-cqs`, `validate-json`, `get-schema`. Beside them sit the browser's own tools: what is on the map, views (`view-*`), the recent graphs, changesets."
                    "\n\n==The server's tools only read, whatever `[:mcp :writes]` says.== That door does not run a write tool (404). Whatever changes the graph comes as a card or an action you confirm."
                    "\n\nCalls are the provider's native tool calls (`[:llm :native-tools]`, true by default). For a model without them the operator sets false, and the model writes `{\"tools\": [{\"name\": …, \"args\": …}]}` in its reply — the same tools. Up to 4 calls a round, up to 30 rounds. On the last one the model is told it is the last; if it still wants more, the chat says “The assistant wanted to keep looking, but 30 rounds of lookups is the limit; the answer uses what was found.” Each call shows in the chat as a “looked up: …” line."
-                   "\n\nEach round is a model call, and the conversation so far is sent again. So the daily token budget bounds the cost (the “Tokens per day” section of Settings, 400000 per device by default)."),
+                   "\n\nEach round is a model call, and the conversation so far is sent again. So the daily token budget bounds the cost (the “Tokens per day” section of Settings, 400000 by default)."),
         },
         example={
             "ru": ("Вопрос в графе «Платформа — продакшен»: «Есть ли петля вызовов между сервисами?»\n\n"
@@ -393,7 +393,7 @@ TOPICS = [
                    "• Запись через MCP выключена по умолчанию (`[:mcp :writes] false`).\n"
                    "• Расход закрыт при сомнении: каждый вызов модели проходит `llm/admit`, и вызов, который перейдёт дневной лимит, отклоняется до отправки. Повреждённая запись лимита считается исчерпанным лимитом.\n"
                    "• Ключа в браузере нет: токен провайдера держит сервер, `api/llm` добавляет его сам.\n"
-                   "• В профиле обучения инструменты показывают модели только число вопросов темы — не формулировки, не варианты, не ключи."),
+                   "• О вопросах темы инструменты показывают модели только их число — не формулировки, не варианты, не ключи."),
             "de": ("Ein Modell irrt mit großer Sicherheit, darum entscheidet es in Loretile nichts allein.\n\n"
                    "• Das Modell schlägt vor, Menschen nehmen an: was aus einem Dokument gelesen wird, kommt als Karten; nur eine angenommene schreibt in den Graphen.\n"
                    "• ==Jeder Schreibvorgang wird geprüft.== Eine Bearbeitung auf der Karte, eine angenommene Karte, ein Patch und ein MCP-Schreibvorgang sind alle ein `change`-Ereignis, das Schema und Guard vor dem Speichern prüfen: Typen, Felder, Domain und Range, Verknüpfungslimits, eindeutige Identitäten, Zyklen. Eine Ablehnung nennt, was verletzt ist, und speichert nichts.\n"
@@ -402,7 +402,7 @@ TOPICS = [
                    "• MCP-Schreiben ist standardmäßig aus (`[:mcp :writes] false`).\n"
                    "• Der Verbrauch ist im Zweifel gesperrt: jeder Modellaufruf geht durch `llm/admit`, und ein Aufruf, der das Tageslimit überschreiten würde, wird vor dem Senden abgelehnt. Ein beschädigter Limit-Eintrag gilt als erschöpftes Limit.\n"
                    "• Kein Schlüssel im Browser: den Token des Anbieters hält der Server, `api/llm` fügt ihn selbst hinzu.\n"
-                   "• Im Lernprofil zeigen die Werkzeuge dem Modell nur die Zahl der Fragen eines Themas — keine Fragetexte, keine Optionen, keine Lösungen."),
+                   "• Von den Fragen eines Themas zeigen die Werkzeuge dem Modell nur ihre Zahl — keine Fragetexte, keine Optionen, keine Lösungen."),
             "en": ("A model is wrong with confidence, so in Loretile it decides nothing on its own.\n\n"
                    "• The model proposes, people accept: what is read out of a document comes as cards; only an accepted one writes to the graph.\n"
                    "• ==Every write is judged.== An edit on the map, an accepted card, a patch and an MCP write all become one `change` event, checked by schema and guard before it is stored: types, fields, domain and range, link limits, unique identities, cycles. A refusal names what broke and stores nothing.\n"
@@ -411,7 +411,7 @@ TOPICS = [
                    "• MCP writes are off by default (`[:mcp :writes] false`).\n"
                    "• Spending fails closed: every model call goes through `llm/admit`, and a call that would cross the daily budget is refused before it is sent. A damaged budget record counts as a spent budget.\n"
                    "• No key in the browser: the server holds the provider's token and `api/llm` adds it.\n"
-                   "• In the learning profile, tools show the model how many questions a topic has — never the stems, the options or the keys."),
+                   "• Of a topic's questions, tools show the model only how many there are — never the stems, the options or the keys."),
         },
         example={
             "ru": ("Один вечер в графе «Платформа — продакшен»:\n\n"
@@ -428,17 +428,17 @@ TOPICS = [
                    "3. By evening the budget is spent. The next question never reaches the provider: “Today's token budget is spent (…) — the request was not sent. Raise the budget in Settings or continue tomorrow.” Commands such as `/budget` still work."),
         },
         items=[
-            sc(ru=("Запись лимита токенов на устройстве повреждена. Что будет с вызовами модели?",
+            sc(ru=("Запись лимита токенов повреждена. Что будет с вызовами модели?",
                    ["Идут без ограничений, пока запись не исправят",
                     "Лимит тихо сбрасывается на 400000 по умолчанию, вызовы идут как обычно",
                     "Исчерпан: вызовы отклоняются до сохранения лимита или новых суток UTC",
                     "Счёт переходит на сервер"], 2),
-               de=("Der Token-Limit-Eintrag auf dem Gerät ist beschädigt. Was wird aus den Modellaufrufen?",
+               de=("Der Token-Limit-Eintrag ist beschädigt. Was wird aus den Modellaufrufen?",
                    ["Sie laufen unbegrenzt, bis der Eintrag repariert ist",
                     "Das Limit springt still auf den Standard 400000 zurück, die Aufrufe laufen weiter",
                     "Gilt als erreicht: Ablehnung bis zum Speichern oder zum nächsten UTC-Tag",
                     "Die Zählung übernimmt der Server"], 2),
-               en=("The token budget record on the device is damaged. What happens to model calls?",
+               en=("The token budget record is damaged. What happens to model calls?",
                    ["They run without a limit until the record is fixed",
                     "The budget quietly resets to the default 400000 and calls go on as usual",
                     "Spent: every call refused until a budget is saved or a new UTC day",
@@ -497,7 +497,7 @@ TOPICS = [
                    ' :ops [[:node-set "checkout-api" {:properties {"replicas" 14}}]\n'
                    '       [:edge-set "checkout-api" :calls "fraud-scoring" {:status :accepted}]]}'
                    "\n\n==Журнал только растёт: ничто не правится на месте, а граф — это результат свёртки журнала.== Сервер держит его проекцию в SQLite, браузер применяет строки, которые прислал сервер."
-                   "\n\nАвтор. Устройство получает свой id (`a-…`), а имя из раздела «Автор» в Настройках один раз записывается в граф (`graph-set`). Патчи записываются от «api» или от имени клиента из `[:api :clients]`, MCP — от «mcp» или имени агента. Во всплывающем окне узла: «Добавлено: … · изменено: …, дата» — как только в графе у кого-нибудь есть имя."
+                   "\n\nАвтор. Пока имени нет, правки подписаны случайным id (`a-…`); имя из раздела «Автор» в Настройках один раз записывается в граф (`graph-set`). Патчи записываются от «api» или от имени клиента из `[:api :clients]`, MCP — от «mcp» или имени агента. Во всплывающем окне узла: «Добавлено: … · изменено: …, дата» — как только в графе у кого-нибудь есть имя."
                    "\n\nОтмена. Ctrl+Z вне текстового поля (или «Отменить последнее изменение» в палитре) добавляет НОВОЕ изменение, обратное прошлому; Ctrl+Shift+Z или Ctrl+Y — «Вернуть отменённое». Стеки — на этот сеанс, по графу."),
             "de": ("Eine Bearbeitung auf der Karte, eine angenommene Karte, ein Patch, ein Schreibvorgang eines Agenten — alles ist ein Ereignis einer Art: `change`. Es kennt seine id (`:ev/id`), seinen Graphen (`:ev/ns`), den Autor (`:ev/actor`), die Zeit (`:ev/ts`) und eine Liste von Operationen. Es gibt fünf: `node-set`, `node-remove`, `edge-set`, `edge-remove`, `graph-set`."
                    "\n\n"
@@ -505,7 +505,7 @@ TOPICS = [
                    ' :ops [[:node-set "checkout-api" {:properties {"replicas" 14}}]\n'
                    '       [:edge-set "checkout-api" :calls "fraud-scoring" {:status :accepted}]]}'
                    "\n\n==Das Protokoll wächst nur: nichts wird an Ort und Stelle geändert, der Graph ist das Ergebnis, das aus dem Protokoll berechnet wird.== Der Server hält davon eine Projektion in SQLite, der Browser wendet die Zeilen an, die der Server schickt."
-                   "\n\nAutor. Ein Gerät bekommt seine id (`a-…`); der Name aus dem Abschnitt «Autor·in» in den Einstellungen wird einmal in den Graphen geschrieben (`graph-set`). Patches werden als «api» oder unter dem Namen des Clients aus `[:api :clients]` gespeichert, MCP als «mcp» oder unter dem Namen des Agenten. Im Knoten-Popup: «Hinzugefügt von … · zuletzt geändert von … am …» — sobald im Graphen jemand einen Namen hat."
+                   "\n\nAutor. Solange kein Name eingetragen ist, tragen Änderungen eine zufällige id (`a-…`); der Name aus dem Abschnitt «Autor·in» in den Einstellungen wird einmal in den Graphen geschrieben (`graph-set`). Patches werden als «api» oder unter dem Namen des Clients aus `[:api :clients]` gespeichert, MCP als «mcp» oder unter dem Namen des Agenten. Im Knoten-Popup: «Hinzugefügt von … · zuletzt geändert von … am …» — sobald im Graphen jemand einen Namen hat."
                    "\n\nRückgängig. Strg+Z außerhalb eines Textfelds (oder «Letzte Änderung rückgängig» in der Palette) hängt eine NEUE Änderung an, die die letzte umkehrt; Strg+Umschalt+Z oder Strg+Y — «Wiederherstellen». Die Stapel gelten für diese Sitzung, je Graph."),
             "en": ("An edit on the map, an accepted card, a patch, an agent's write — each is one event of one kind: `change`. It carries its id (`:ev/id`), its graph (`:ev/ns`), its author (`:ev/actor`), its time (`:ev/ts`) and a list of ops. There are five: `node-set`, `node-remove`, `edge-set`, `edge-remove`, `graph-set`."
                    "\n\n"
@@ -513,19 +513,19 @@ TOPICS = [
                    ' :ops [[:node-set "checkout-api" {:properties {"replicas" 14}}]\n'
                    '       [:edge-set "checkout-api" :calls "fraud-scoring" {:status :accepted}]]}'
                    "\n\n==The log only grows: nothing is changed in place, and the graph is what the log folds to.== The server keeps a projection of it in SQLite; the browser applies the rows the server sends."
-                   "\n\nAuthors. A device gets an id of its own (`a-…`); the name from the “Author” section of Settings is written into the graph once (`graph-set`). Patches are recorded as “api” or under the client's name from `[:api :clients]`, MCP writes as “mcp” or the agent's name. The node popup reads “Added by … · last changed by … on …” once anyone in the graph has a name."
+                   "\n\nAuthors. Until a name is entered, edits carry a random id (`a-…`); the name from the “Author” section of Settings is written into the graph once (`graph-set`). Patches are recorded as “api” or under the client's name from `[:api :clients]`, MCP writes as “mcp” or the agent's name. The node popup reads “Added by … · last changed by … on …” once anyone in the graph has a name."
                    "\n\nUndo. Ctrl+Z outside a text field (or “Undo the last change” in the palette) appends a NEW change that reverses the last one; Ctrl+Shift+Z or Ctrl+Y redoes it. The stacks are this session's, per graph."),
         },
         example={
-            "ru": ("1. Вы меняете у checkout-api `replicas` с 12 на 14. В журнал ложится `change` с одной операцией `node-set` — от вашего id устройства.\n"
+            "ru": ("1. Вы меняете у checkout-api `replicas` с 12 на 14. В журнал ложится `change` с одной операцией `node-set` — под вашим именем из Настроек.\n"
                    "2. Ошиблись — Ctrl+Z. Журнал не укоротился: добавлено второе изменение, `node-set` с `replicas` 12. Граф снова как был, а в истории видны оба шага.\n"
                    "3. Конвейер деплоя с токеном клиента `deploy` из `[:api :clients]` присылает патч. Его событие записано от «deploy».\n"
                    "4. Вы удаляете edge-gateway и отменяете удаление. Обратное изменение возвращает узел вместе с его связями к другим узлам."),
-            "de": ("1. Sie ändern bei checkout-api `replicas` von 12 auf 14. Ins Protokoll kommt ein `change` mit einer Operation `node-set` — unter der id Ihres Geräts.\n"
+            "de": ("1. Sie ändern bei checkout-api `replicas` von 12 auf 14. Ins Protokoll kommt ein `change` mit einer Operation `node-set` — unter Ihrem Namen aus den Einstellungen.\n"
                    "2. Versehen — Strg+Z. Das Protokoll wird nicht kürzer: eine zweite Änderung kommt hinzu, `node-set` mit `replicas` 12. Der Graph ist wie vorher, die Historie zeigt beide Schritte.\n"
                    "3. Die Deploy-Pipeline mit dem Client-Token `deploy` aus `[:api :clients]` schickt einen Patch. Sein Ereignis ist unter «deploy» gespeichert.\n"
                    "4. Sie entfernen edge-gateway und machen es rückgängig. Die Gegenänderung bringt den Knoten samt seinen Verknüpfungen zu anderen Knoten zurück."),
-            "en": ("1. You change checkout-api's `replicas` from 12 to 14. The log gets a `change` with one `node-set` op, under your device's id.\n"
+            "en": ("1. You change checkout-api's `replicas` from 12 to 14. The log gets a `change` with one `node-set` op, under your name from Settings.\n"
                    "2. A mistake — Ctrl+Z. The log does not shrink: a second change is added, `node-set` with `replicas` 12. The graph is as before; the history shows both steps.\n"
                    "3. The deploy pipeline, holding the client token `deploy` from `[:api :clients]`, sends a patch. Its event is recorded as “deploy”.\n"
                    "4. You remove edge-gateway and undo it. The reversing change brings the node back with its links to other nodes."),

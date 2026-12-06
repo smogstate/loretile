@@ -8,7 +8,7 @@
 // Usage: node test/kind-words-check.js (it starts the server: test/lib/app.js);
 // SHOTS=<dir> saves screenshots there.
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, appendEdn } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -106,6 +106,37 @@ const COURSE = {
   check(!/Смысл изменился/.test(said('pencil')), 'the pencil has no «meaning changed» checkbox outside a course');
   check(/Окружение выбранного узла/.test(said('map')), 'the rail: «Окружение выбранного узла»');
 
+  // --- a course on a data graph keeps the model's words (novice walk 2026-12-06: one
+  // question made «Системы нашей команды» an «обучение» graph — «Тема» in the rail,
+  // a person counted toward «готовы к публикации», «Разделить тему…» on a service)
+  {
+    const gid = await page.evaluate(() => cljs.core.deref(loretile.store.current));
+    const r = await appendEdn(app.base, gid, `{:after 0 :events [{:ev/id "kw-course" :ev/ns "t" :ev/actor "t" :ev/ts 2 :ev/type :change :ops [
+      [:node-set "o-kw" {:is :object :concept-id "payment-service" :kind :explanation :level :novice :locale "ru" :origin :authored :text "Принимает оплату." :status :active}]
+      [:node-set "i-kw" {:is :item :primary-concept-id "payment-service" :level :novice :kind :cloze :locale "ru" :spec {:text "___" :key "x"} :status :active}]
+      [:node-set "c-kw" {:is :course :title "Платежи" :targets [["payment-service" :novice]] :locale "ru"}]]}]}`);
+    check(r.ok, 'a material, a question and a course land on the data graph');
+    await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(900);
+    const tag = await page.$eval('.graph-name .kind-tag', (e) => e.textContent).catch(() => '');
+    check(/^данные · Модель платформы.* · 1 курс$/.test(tag) && !/обучение/.test(tag), 'the top bar keeps the model\'s name and counts the course: ' + tag);
+    const seen = await walk('ru', 'payment-service', ['payment-service', 'fraud-scoring']);
+    // the top bar's tag counts the courses («· 1 курс») — the one place a course is named
+    clean(seen.map(([w, t]) => [w, t.replace(/данные · [^\n]*/g, '')]), 'ru', 'a data graph with a course');
+    const tr = (await page.$eval('.tracker', (e) => e.textContent).catch(() => '')).match(/(\d+) \/ (\d+)/);
+    const nodes = await page.evaluate(() => cljs.core.count(cljs.core.get(loretile.store.kg(), cljs.core.keyword('concepts'))));
+    check(!!tr && +tr[2] >= 1 && +tr[2] < nodes, `the tracker counts only what a course deals or what has material (${tr && tr[0]} of ${nodes} nodes)`);
+    await tap('.nav-legend'); await sleep(200);
+    const legend = await page.$eval('.legend-card', (e) => e.textContent).catch(() => '');
+    check(/Зелёный узел/.test(legend) && !COURSE.ru.test(legend.replace(/курс[а-яё]*/g, '')), 'the readiness legend speaks of nodes: ' + legend.slice(-140));
+    await tap('.legend-card');
+    await page.goto(app.base + '#/c/payment-service', { waitUntil: 'networkidle0' }); await sleep(700);
+    check(/Разделить узел/.test(await page.$eval('.gpopup', (e) => e.textContent)), 'a node with material may be split — «Разделить узел…»');
+    await page.goto(app.base + '#/c/fraud-scoring', { waitUntil: 'networkidle0' }); await sleep(700);
+    check(await page.$('.gpopup .split-open') === null && await page.$('.gpopup .deprecate') === null && await page.$('.gpopup .draft-ex') === null,
+      'a node with no material has no topic moves (split, deprecate, exercises)');
+    await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(400);
+  }
+
   await open('en', 'production');
   const dataEn = await walk('en', 'payment-service', ['payment-service', 'fraud-scoring'], 'data-en');
   clean(dataEn, 'en', 'a data');
@@ -133,7 +164,9 @@ const COURSE = {
   // --- learning keeps its words -----------------------------------------------------------------
   await open('ru', 'SQL');
   await tap('.rail .nav-link'); await sleep(200);
-  check(/тему-источник/.test(await words()), 'learning\'s link hint keeps its words');
+  check(/тему, которая требует/.test(await words()), 'learning\'s link hint keeps its words');
+  check(/данные · Обучение · 2 курса/.test(await page.$eval('.graph-name .kind-tag', (e) => e.textContent)),
+    'a graph on «Обучение» is tagged by its model, never «обучение»');
   await tap('.rail .nav-link');
   await page.goto(app.base + '#/c/group-by', { waitUntil: 'networkidle0' }); await sleep(700);
   await tap('.def-row .pt-edit');

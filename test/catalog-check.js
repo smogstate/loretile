@@ -39,7 +39,46 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   });
   await page.reload({ waitUntil: 'networkidle0' });
   await sleep(300);
-  await page.click('.load-demo');
+
+  // A FIRST VISIT (novice walk 2026-12-06, «Маша»: «Курсы» was empty while the
+  // server held four graphs with courses): the catalog lists every graph's
+  // published courses before any is opened; the palette finds them; a graph
+  // row with courses says so; «Начать» opens the course's graph — a demo as the
+  // person's copy — on the course's start page
+  await page.goto(BASE + '#/courses', { waitUntil: 'networkidle0' }); await sleep(800);
+  const firstCards = await page.$$eval('.course-card.listed-course h3', (es) => es.map((e) => e.textContent));
+  check(firstCards.length >= 5 && firstCards.some((t) => /аналитиков/.test(t)) && firstCards.some((t) => /руководство/.test(t)),
+    'a first visit\'s catalog lists the courses of graphs not opened yet: ' + firstCards.join(' | '));
+  check(!/Курсов пока нет/.test(await page.$eval('.catalog', (e) => e.textContent)), 'and never says there are none');
+  check(/\d+ (цель|цели|целей)\b/.test(await page.$eval('.course-card.listed-course .cc-meta', (e) => e.textContent)),
+    'its targets counted with the right noun');
+  check(await page.$eval('.course-card.listed-course .cc-go svg path', (e) => e.getAttribute('d')) === 'M8 5.5v13l10.5-6.5z',
+    '«Начать» wears the start (play) icon, not the map\'s');
+  await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control');
+  await sleep(300);
+  await page.type('.cmd-input', 'курс'); await sleep(300);
+  const kursRows = await page.$$eval('.cmd-list li', (es) => es.map((e) => e.textContent));
+  check(kursRows.some((r) => /аналитиков/.test(r)), 'the palette finds courses by «курс»: ' + kursRows.slice(0, 4).join(' | '));
+  await page.keyboard.press('Escape'); await sleep(200);
+  await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(600);
+  const sqlRowMeta = await page.evaluate(() => {
+    const r = [...document.querySelectorAll('.entity-row')].find((e) => /SQL для аналитиков/.test(e.querySelector('.entity-title').textContent));
+    return r ? r.querySelector('.entity-meta').textContent : '';
+  });
+  check(/2 курса/.test(sqlRowMeta), 'a graph row with courses says so: ' + sqlRowMeta);
+  await page.goto(BASE + '#/courses', { waitUntil: 'networkidle0' }); await sleep(600);
+  await page.evaluate(() => {
+    const c = [...document.querySelectorAll('.course-card.listed-course')].find((e) => /отчёты из одной базы/.test(e.textContent));
+    c.querySelector('.cc-go').click();
+  });
+  await app.loaded(page); await sleep(1500);
+  check(/#\/learn\//.test(page.url()) && await page.$('.learn .start') !== null && /аналитиков/.test(await page.$eval('.learn h2', (e) => e.textContent).catch(() => '')),
+    '«Начать» opens the course\'s start page: ' + page.url());
+  check(/моя копия/.test(await page.$eval('.graph-switch .graph-title', (e) => e.textContent).catch(() => '')),
+    'on the person\'s copy of the demo, never the shared original');
+  check(/данные · Обучение · 2 курса/.test(await page.$eval('.graph-name .kind-tag', (e) => e.textContent).catch(() => '')),
+    'the top bar names its model and counts its courses — never «обучение» for a graph');
+  await G.openDemo(page, BASE, /SQL/);
   await app.loaded(page); await sleep(800);
   // each demo is its OWN graph: the map shows one at a time, the catalog spans all
   const sqlNodes = await page.evaluate(() => document.querySelectorAll('.node').length);
@@ -78,12 +117,13 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   await page.click('.hats .hat:last-child');
   await sleep(500);
   check(await page.$('.catalog') !== null, 'the learning hat opens the catalog');
-  check(await page.$eval('.hats .hat.on', (e) => /Обучение/.test(e.textContent)), 'the learning hat is marked active');
+  check(await page.$eval('.hats .hat.on', (e) => /Учиться/.test(e.textContent)), 'the learner\'s hat is «Учиться» and marked active');
   check(await page.$('.tracker') === null, "the author's readiness tracker is absent on the learner side");
-  check((await page.$$('.course-card')).length === 4, 'every course of every graph has a card (the SQL graph has two)');
+  check((await page.$$('.course-card:not(.listed-course)')).length === 4, 'every course of every graph opened has a card (the SQL graph has two)');
+  check((await page.$$('.course-card.listed-course')).length >= 1, 'and the graphs not opened yet keep theirs (the guide)');
   check(/не начат/.test(await text('.course-card .badge')), 'a fresh course reads as not started');
   check(await page.$('.course-card .cc-edit') === null, "the learner's catalog carries no author's edit button");
-  check(/русский/.test(await text('.course-card .cc-meta')) && /порог \d+%/.test(await text('.course-card .cc-meta')), 'its chips say what they are: language by name, the pass mark labelled');
+  check(/русский/.test(await text('.course-card:not(.listed-course) .cc-meta')) && /порог \d+%/.test(await text('.course-card:not(.listed-course) .cc-meta')), 'its chips say what they are: language by name, the pass mark labelled');
   await page.screenshot({ path: 'test/shot-catalog.png' });
 
   // search reaches through to target topics
@@ -120,7 +160,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   await page.$eval('.cat-search', (el) => { el.value = ''; });
   await page.type('.cat-search', 'SQL'); await sleep(300);
   check(/идёт/.test(await text('.course-card .badge')), 'the card now reads as in progress');
-  check(/закрыто \d+ из \d+ тем/.test(await text('.course-card')), 'the card shows closed-topic progress');
+  check(/закрыто тем: \d+ из \d+/.test(await text('.course-card')), 'the card shows closed-topic progress');
   check((await page.$$('.cc-runs .cc-run')).length === 1, 'the run is listed on its own course card');
 
   // reopening from the card restores the feed
@@ -173,7 +213,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
     const g = e.querySelector('.cmd-group');
     return g ? g.textContent : null;
   }));
-  check(groups.some((g) => g === 'Обучение'), 'learning sessions are tagged as learning in the palette');
+  check(groups.some((g) => g === 'Учиться'), 'learning sessions are tagged as the learner\'s in the palette');
   await page.keyboard.press('Escape');
   await sleep(200);
   // an assistant sitting must carry the other tag — make one first

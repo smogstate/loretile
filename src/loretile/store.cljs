@@ -251,7 +251,14 @@
     (reset! current id) (reset! events evs) (reset! graphs gs)
     ;; its queue lives in `events` now: a copy left on the shelf kept «saving…»
     ;; on for good once its edits were stored (2026-12-05)
-    (or (and (persist-registry!) (do (swap! shelf dissoc id) true))
+    (or (and (persist-registry!)
+             (do (swap! shelf dissoc id)
+                 ;; another graph: the last one's error is not this one's (novice walk
+                 ;; 2026-12-06: a refusal on the guide stayed red over her own graph);
+                 ;; no connection is no graph's, it stays
+                 (when (and (not= id old-id) (not= :server-unreachable (:error @last-error)))
+                   (reset! last-error nil))
+                 true))
         (let [err @last-error]
           (reset! current old-id) (reset! events old-evs) (reset! graphs old-gs)
           (persist-registry!)
@@ -686,6 +693,12 @@
     (reset! graphs (conj (vec (remove #(= id (:id %)) @graphs))
                          (cond-> {:id id :title (or title id) :server? true} ontology (assoc :ontology ontology))))
     (when (open! id (vec evs) @graphs) id)))
+
+(defn demo-original?
+  "Is graph `id` a demo's shared original (read-only on the server), never a
+   copy? Copies take ids of their own (`new-graph-id`)."
+  [id]
+  (and (string? id) (str/starts-with? id (schema/demo-id ""))))
 
 (defn copy-of
   "This device's copy of demo `demo` (its registry row's :copy-of), or nil."

@@ -82,9 +82,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(/Сортировка по нескольким столбцам/.test(await page.evaluate(() => [...document.querySelectorAll('.node title')].map((t) => t.textContent).join('|'))), 'the new topic is on the map');
 
   // 4. deprecated — one-way, behind the ring
+  // a node with no material has no topic moves at all (novice walk 2026-12-06)
   await open('tables');
+  check(await page.$('.topic-actions') === null, 'a topic with no material offers no split or deprecate');
+  await open('limit');
   await page.click('.topic-actions .deprecate'); await sleep(6600);
-  check(/:node-set "tables" \{:status :deprecated\}/.test(await log()), 'deprecating is written after the ring');
+  check(/:node-set "limit" \{:status :deprecated\}/.test(await log()), 'deprecating is written after the ring');
   check(/Устарела/.test(await text('.topic-actions')) && !(await page.$('.topic-actions .deprecate')), 'the panel says so, and offers no second deprecate');
   check(await page.$('.node.tile-deprecated') !== null, 'the map greys it');
 

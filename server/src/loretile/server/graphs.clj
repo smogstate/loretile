@@ -488,15 +488,19 @@
 
 (defn list-graphs
   "Every stored graph: {:id :title :ontology :archived :events :updated :seq
-   :nodes} — :nodes as its projection counts them (absent before a graph is
-   first projected: rows are built when first read)."
+   :nodes :courses} — :nodes as its projection counts them (absent before a
+   graph is first projected: rows are built when first read); :courses
+   [{:id :title :targets}] its published courses, when it has any (the
+   learner's catalog lists them before a graph is opened)."
   []
   (let [st (event-store)
-        counts (proj/concept-counts @db)]
+        counts (proj/concept-counts @db)
+        courses (proj/course-list @db)]
     (vec (for [gid (events/graph-ids st)
                :let [g (locking (lock-of gid) (loaded st gid))
-                     n (get counts gid)]]
-           (cond-> (assoc (:meta g) :seq (:seq g)) n (assoc :nodes n))))))
+                     n (get counts gid)
+                     cs (get courses gid)]]
+           (cond-> (assoc (:meta g) :seq (:seq g)) n (assoc :nodes n) cs (assoc :courses cs))))))
 
 ;; --- changesets (wiki/Changesets.md) ---------------------------------------------
 ;; TEXT that changes a graph, posted by CI or a tool with the graph's id in its

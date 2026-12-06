@@ -77,7 +77,9 @@
                      :en "“{inner}” appears in the definition of “{outer}”"}
    :chat/accept-draft {:ru "Принять (черновик)" :de "Annehmen (Entwurf)" :en "Accept (draft)"}
    :chat/question-tag {:ru "вопрос эксперту → " :de "Frage an den Experten → " :en "question for the expert → "}
-   :chat/object-tag {:ru "учебный объект" :de "Lernobjekt" :en "learning object"}
+   :chat/object-tag {:ru "материал"
+                     :de "Material"
+                     :en "material"}
    :chat/lead {:ru "Вставьте текст или прикрепите PDF, Word, веб-страницу, .md или .txt — я предложу темы, связи между ними и черновики материалов карточками; ничего не попадёт в граф без вашего «Принять». Можно и спросить: «чего не хватает в этой теме?»"
                :de "Fügen Sie Text ein oder hängen Sie PDF, Word, eine Webseite, .md oder .txt an — ich schlage Themen, ihre Verknüpfungen und Materialentwürfe als Karten vor; nichts landet ohne Ihr «Annehmen» im Graphen. Sie können auch fragen: «Was fehlt in diesem Thema?»"
                :en "Paste text or attach a PDF, Word file, web page, .md or .txt — I'll propose topics, the links between them and draft material as cards; nothing enters the graph until you accept it. You can also ask: “what is missing in this topic?”"}
@@ -212,11 +214,17 @@
    :chat/probe-ask {:ru "Проверь модель графа: на какие вопросы она ещё не может ответить, что смоделировано неверно?" :de "Prüfe das Modell des Graphen: welche Fragen kann es noch nicht beantworten, was ist falsch modelliert?" :en "Check the graph's model: which questions can it not answer yet, what is modelled wrong?"}
    :chat/probe-pitfalls {:ru "Что ИИ-модель считает ошибками моделирования (ничего не меняется само):" :de "Was das KI-Modell für Modellierungsfehler hält (nichts ändert sich von selbst):" :en "What the AI model sees as modelling pitfalls (nothing changes by itself):"}
    :chat/cq-new-relation {:ru "новая связь" :de "neue Relation" :en "new relation"}
-   :guide/title {:ru "Помощник" :de "Assistent" :en "Assistant"}
-   :guide/mode {:ru "режим ученика" :de "Lernmodus" :en "learner mode"}
+   :guide/title {:ru "Ассистент"
+                 :de "Assistent"
+                 :en "Assistant"}
+   :guide/mode {:ru "помогает найти курс"
+                :de "hilft, einen Kurs zu finden"
+                :en "helps you find a course"}
    :guide/lead {:ru "Расскажите, чему хотите научиться, — найду курс среди ваших графов." :de "Sagen Sie, was Sie lernen möchten — ich suche einen Kurs in Ihren Graphen." :en "Tell me what you want to learn — I'll look for a course across your graphs."}
    :guide/placeholder {:ru "Хочу научиться…" :de "Ich möchte lernen…" :en "I want to learn…"}
-   :guide/nokey {:ru "Помощник работает с вашим ключом модели — задайте его в настройках:" :de "Der Assistent arbeitet mit Ihrem Modellschlüssel — legen Sie ihn in den Einstellungen fest:" :en "The assistant works with your model key — set it in Settings:"}
+   :guide/nokey {:ru "Ассистент работает с вашим ключом модели — задайте его в настройках:"
+                 :de "Der Assistent arbeitet mit Ihrem Modellschlüssel — legen Sie ihn in den Einstellungen fest:"
+                 :en "The assistant works with your model key — set it in Settings:"}
    :chat/questions-drafted {:ru "Составлено вопросов: {n} (отброшено с ошибкой формы: {bad}). Примите подходящие." :de "{n} Fragen entworfen ({bad} mit Formfehlern verworfen). Nehmen Sie die passenden an." :en "{n} questions drafted ({bad} dropped as malformed). Accept the ones that fit."}
    :chat/question-draft-tag {:ru "Вопрос" :de "Frage" :en "Question"}
    :chat/build-tag {:ru "Ваш курс" :de "Ihr Kurs" :en "Your course"}

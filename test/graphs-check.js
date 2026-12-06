@@ -237,7 +237,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   }));
   await G.openGraph(page, BASE, /SQL|аналитик/); await app.loaded(page);
   let b = await bar();
-  check(b.title === 'SQL для аналитиков — моя копия' && b.tag === 'обучение', `the top bar names the open graph and its kind (${b.title} · ${b.tag})`);
+  check(b.title === 'SQL для аналитиков — моя копия' && b.tag === 'данные · Обучение · 2 курса', `the top bar names the open graph and its kind (${b.title} · ${b.tag})`);
   check(b.tab === 'SQL для аналитиков — моя копия — Loretile', `so does the tab (${b.tab})`);
   // the platform demo: data on an ontology the device never opened
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
@@ -269,13 +269,13 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await page.$$eval('.rail .rbtn', (bs) => bs.every((x) => x.getAttribute('aria-label'))), 'every rail button has an aria-label');
   await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control'); await sleep(300);
   const pal = await page.evaluate(() => ({ ph: document.querySelector('.cmd-input').placeholder, rows: [...document.querySelectorAll('.cmd-list li')].map((l) => l.textContent) }));
-  check(/узла/.test(pal.ph) && !pal.rows.some((r) => /^Курсы|Новая тема/.test(r)) && pal.rows.some((r) => /Новый курс/.test(r)) && pal.rows.some((r) => /Новый узел/.test(r)),
-    `the palette: no courses yet, «Новый курс», a new node, a node placeholder (${pal.ph})`);
+  check(/узла/.test(pal.ph) && !pal.rows.some((r) => /Новая тема/.test(r)) && pal.rows.some((r) => /Новый курс/.test(r)) && pal.rows.some((r) => /Новый узел/.test(r)),
+    `the palette: «Новый курс», a new node, a node placeholder (${pal.ph})`);
   await page.type('.cmd-input', 'оформления'); await sleep(250);
   check((await page.$$eval('.cmd-list li', (ls) => ls.map((l) => l.textContent))).some((r) => /Сервис/.test(r) && !/тема/.test(r)), 'a node found there says its type, not «topic»');
   await page.keyboard.press('Escape'); await sleep(200);
   await page.goto(BASE + '#/c/checkout-api', { waitUntil: 'networkidle0' }); await sleep(900);
-  check(await page.$('.panel .split-open') === null && await page.$('.panel .deprecate') === null && !/Учебные объекты/.test(await page.$eval('.panel', (e) => e.textContent)),
+  check(await page.$('.panel .split-open') === null && await page.$('.panel .deprecate') === null && !/Материал \(/.test(await page.$eval('.panel', (e) => e.textContent)),
     'its popup: no learning objects, no split, no deprecate');
   check(await page.$eval('.pt-close', (e) => e.tagName) === 'BUTTON', 'the popup closes with a button, like min and max');
   // a learning graph keeps them

@@ -72,7 +72,17 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await sleep(1500);
     let l = await listed();
     check(!l.list.includes('Мой виноградник') && l.archived.includes('Мой виноградник'), 'archived: gone from the list, listed under «Архив» [' + l.archived + ']');
-    check(/:id "urn:test:vineyard"[^}]*:archived true/.test(await onServer()), 'the server lists it archived');
+    // the graph's whole row (its courses are maps of their own, its keys in any order)
+    const rowOf = (text, id) => {
+      let depth = 0, start = -1;
+      for (let i = 0; i < text.length; i++) {
+        if (text[i] === '"') { i = text.indexOf('"', i + 1); continue; }
+        if (text[i] === '{') { if (depth++ === 0) start = i; }
+        else if (text[i] === '}' && --depth === 0) { const r = text.slice(start, i + 1); if (r.includes(`:id "${id}"`)) return r; }
+      }
+      return '';
+    };
+    check(/:archived true/.test(rowOf(await onServer(), 'urn:test:vineyard')), 'the server lists it archived');
     // back
     check(await click('.archived-graphs', 'Мой виноградник', 'button.archive'), 'and brought back from the archive');
     await sleep(1500);

@@ -130,7 +130,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   };
   // a tour never rises over an open dialog: it waits until the dialog closes
   await openGraph('urn:loretile:demo:platform');
-  await page.click('.rail .nav-add'); await sleep(300);
+  // (a read-only original has no add button since 2026-12-06: the dialog is opened as the button would)
+  await page.evaluate(() => cljs.core.reset_BANG_(loretile.ui.show_new_concept, true)); await sleep(300);
   // a tour asked for now (as the 1.5 s timer after a map opens does) waits for the dialog
   await page.evaluate(() => loretile.tour.start_map_tour_BANG_(cljs.core.keyword('data')));
   await sleep(2000);

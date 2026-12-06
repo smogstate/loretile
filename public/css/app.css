@@ -411,10 +411,13 @@ h2.restore { cursor: pointer; }
 .mode-badge.learner { border-color: color-mix(in srgb, var(--ready) 50%, transparent); color: var(--ready); }
 .mode-badge.tutor { border-color: color-mix(in srgb, var(--stale) 50%, transparent); color: var(--stale); margin-left: 6px; }
 .catalog-split > :first-child { overflow: auto; }
+/* the learner's assistant runs the page's whole height (novice walk 2026-12-06:
+   its card stopped halfway down, under a short course list) */
+.split.catalog-split > .panel.guide { min-height: calc(var(--vh) - 55px); box-sizing: border-box; }
 /* on a phone the catalog is a page, not a map: the assistant follows the
    course list instead of floating over it (the map's popup rule would hide it) */
 @media (max-width: 700px) {
-  .split.catalog-split > .panel.guide { position: static; margin: 0 12px 16px; max-height: none;
+  .split.catalog-split > .panel.guide { position: static; margin: 0 12px 16px; max-height: none; min-height: 0;
     box-shadow: none; border: 1px solid var(--line); border-radius: 14px; }
 }
 /* reader marks: ==essence==, ++example++ (signaling; a learner option) */
@@ -422,6 +425,7 @@ mark.mk-essence { background: color-mix(in srgb, var(--stale) 30%, transparent);
 mark.mk-example { background: color-mix(in srgb, var(--ready) 24%, transparent); color: inherit; padding: 0 2px; border-radius: 3px; }
 .marks-legend { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
 .marks-hint { font-size: 12px; margin: 2px 0 6px; }
+.material-text-label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .learn-head .marks-toggle { opacity: .55; }
 .learn-head .marks-toggle.on { opacity: 1; }   /* .rbtn.on paints accent behind a --bg glyph; an accent glyph vanished into it */
 /* exercise: an answer that is executed (wiki/Exercises.md) */
@@ -777,6 +781,12 @@ select.node-type { margin-bottom: 8px; }
 .app.past .panel :not(.panel-head) button, .app.past .panel :not(.panel-head) input,
 .app.past .panel :not(.panel-head) select, .app.past .panel :not(.panel-head) textarea,
 .app.past .panel .pt-rm, .app.past .panel .chip-x, .app.past .panel .pt-edit { display: none; }
+/* a demo's shared original (novice walk 2026-12-06): nothing that writes, one way on — the person's copy */
+.app.read-only .panel :not(.panel-head) button:not(.make-copy), .app.read-only .panel :not(.panel-head) input,
+.app.read-only .panel :not(.panel-head) select, .app.read-only .panel :not(.panel-head) textarea,
+.app.read-only .panel .pt-rm, .app.read-only .panel .chip-x, .app.read-only .panel .pt-edit { display: none; }
+.hint.original-note, .hint.model-copy-note { font-style: normal; color: var(--fg); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.hint.original-note button, .hint.model-copy-note button { padding: 4px 12px; }
 
 /* graphs list (2026-11-19) */
 .entity-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 8px; }

@@ -1216,19 +1216,32 @@
   [kg]
   (boolean (and (not (:ontology-graph? kg)) (seq (:concepts kg)))))
 
+(declare material-index)
+
 (defn material?
-  "Has node `id` objects or items (questions) about it?"
+  "Has node `id` active objects or items (questions) about it? Off the
+   cached index: the tracker asks for every node."
   [kg id]
-  (boolean (or (some #(= id (:concept-id %)) (vals (:objects kg)))
-               (some #(= id (:primary-concept-id %)) (vals (:items kg))))))
+  (let [idx (material-index kg)]
+    (boolean (or (seq (get-in idx [:objects id])) (seq (get-in idx [:items id]))))))
+
+(defn learning-model?
+  "Is the graph on «Обучение», the Learning model — the seeded one, or a copy
+   or extension of it (its types implement `LearningTopic`)?"
+  [kg]
+  (let [p (profile kg)]
+    (boolean (or (= learning-model-id (:id p))
+                 (some #(= :LearningTopic (:id %)) (:interfaces p))))))
 
 (defn graph-kind
   "The graph's kind, for the words the UI speaks: :ontology (its nodes are
-   types), :learning (it has a course or questions — course words then) or
-   :data."
+   types), :learning (on the Learning model — topics and courses are its own
+   words) or :data. A course or questions on any other model leave its words
+   the model's own (novice walk 2026-12-06: one question turned «Сервис» into
+   a «тема»)."
   [kg]
   (cond (:ontology-graph? kg) :ontology
-        (or (seq (:courses kg)) (seq (:items kg))) :learning
+        (learning-model? kg) :learning
         :else :data))
 
 (defn course-order
@@ -1619,8 +1632,13 @@
    must not (re)publish material its author has not reviewed."
   [kg cid lvl locale]
   (let [st (stale? kg cid)
-        dep (= :deprecated (get-in kg [:concepts cid :status]))]
+        dep (= :deprecated (get-in kg [:concepts cid :status]))
+        fits? #(and (= lvl (:level %)) (or (nil? locale) (= locale (:locale %))))]
     {:concept cid :level lvl :stale? st :deprecated? dep
+     ;; what it has toward the rule (1 material + 3 questions at the level),
+     ;; so a blocked course says how far each target is (novice walk 2026-12-06)
+     :objects (count (filter fits? (concept-objects kg cid)))
+     :items (count (filter fits? (concept-items kg cid)))
      ;; a deprecated topic is kept for history, never (re)published
      :ready? (and (not st) (not dep) (publishable-at? kg cid lvl locale))}))
 
