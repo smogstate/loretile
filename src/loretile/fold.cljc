@@ -930,26 +930,45 @@
                  migration?
                  ;; read through the reader — the topics, proposals and edges only: a big
                  ;; graph is never built in memory with its material (Big-Graphs slice 6)
-                 (some-> (let [p (:profile (heads after))
-                               k {:concepts (into {} (all-of after :concepts)) :proposals (into {} (all-of after :proposals))
-                                  :edges (vec (all-edges after))}
-                               kind-of #(get-in k [:concepts % :kind])]
-                           (cond
-                             (profile/problems p) {:error :bad-profile :detail (profile/problems p)}
-                             (sync-breaks k p) {:error :ontology-breaks-data :detail (sync-breaks k p)}
-                             (typing/problems p) {:error :bad-model :detail (vec (take 20 (typing/problems p)))}
-                             :else (or (when-let [e (first (filter #(and (not= :grounded-in (:type %))
-                                                                         (not (profile/fits? p (:type %) (kind-of (:from %)) (kind-of (:to %)))))
-                                                                   (:edges k)))]
-                                         {:error :relation-misfit :detail [(:from e) (:to e) (:type e)]})
-                                       ;; every node against the new copy's schemas: the misfits listed
-                                       (misfits p (for [at [:concepts :proposals] [id n] (get k at)] [id at n]))
-                                       ;; a newly declared identity the data already shares: every pair named
-                                       (when-let [dup (seq (shared-keys (keys-of p (mapcat k [:concepts :proposals]))))]
-                                         {:error :identity-taken :detail (vec (take 50 dup))})
-                                       ;; every edge against its relation's fields and maxima
-                                       (when (typing/typed? p) (typed-edges-problem after p (remove #(= :grounded-in (:type %)) (:edges k)))))))
-                         vector)
+                 ;; `all?` (validation, the rebind preview): every misfitting edge and
+                 ;; every later problem listed — once the structure holds
+                 (let [p (:profile (heads after))
+                       k {:concepts (into {} (all-of after :concepts)) :proposals (into {} (all-of after :proposals))
+                          :edges (vec (all-edges after))}
+                       kind-of #(get-in k [:concepts % :kind])
+                       structure
+                       (cond
+                         (profile/problems p) {:error :bad-profile :detail (profile/problems p)}
+                         (sync-breaks k p) {:error :ontology-breaks-data :detail (sync-breaks k p)}
+                         ;; a node with NO type: `sync-breaks` counts only kinds held, and op by op
+                         ;; a migration skips the type check — a patch's create, or a first change
+                         ;; bound by the server, let a kindless node in (2026-12-06)
+                         (some (fn [[_ n]] (and (not= :edge (:of n)) (nil? (profile/node-type-of p (:kind n)))))
+                               (mapcat k [:concepts :proposals]))
+                         {:error :unknown-node-type :detail nil}
+                         (typing/problems p) {:error :bad-model :detail (vec (take 20 (typing/problems p)))})
+                       misfit-edges (for [e (:edges k)
+                                          :when (and (not= :grounded-in (:type e))
+                                                     (not (profile/fits? p (:type e) (kind-of (:from e)) (kind-of (:to e)))))]
+                                      {:error :relation-misfit :detail [(:from e) (:to e) (:type e)]})
+                       nodes (for [at [:concepts :proposals] [id n] (get k at)] [id at n])
+                       ;; a newly declared identity the data already shares: every pair named
+                       dup (fn [] (when-let [dup (seq (shared-keys (keys-of p (mapcat k [:concepts :proposals]))))]
+                                    {:error :identity-taken :detail (vec (take 50 dup))}))
+                       typed-es (remove #(= :grounded-in (:type %)) (:edges k))]
+                   (cond
+                     structure [structure]
+                     all? (concat (take 50 misfit-edges)
+                                  ;; every node against the new copy's schemas: the misfits listed
+                                  (some-> (misfits p nodes) vector)
+                                  (some-> (dup) vector)
+                                  ;; every edge against its relation's fields and maxima
+                                  (when (typing/typed? p) (typed-edges-problem after p typed-es true)))
+                     :else (some-> (or (first misfit-edges)
+                                       (misfits p nodes)
+                                       (dup)
+                                       (when (typing/typed? p) (typed-edges-problem after p typed-es)))
+                                   vector)))
 
                  ;; a typed data graph (loretile.typing): every node the change
                  ;; touched, as it stands after it, against its type's schema —
@@ -1172,6 +1191,42 @@
           [:node-set id {:kind (or (learning-kind-types (:kind n))
                                    (#{:Fact :Concept :Procedure :Principle :Judgment :Section :Misconception} (:kind n))
                                    :Concept)}])))
+
+;; --- moving a data graph onto another model (2026-12-06) -----------------------
+
+(defn- typed-nodes
+  "[id node] of `kg`'s nodes and proposed nodes (never a proposed edge)."
+  [kg]
+  (for [at [:concepts :proposals] [id n] (sort-by key (get kg at))
+        :when (and (string? id) (not= :edge (:of n)))]
+    [id n]))
+
+(defn used-kinds
+  "The node types `kg`'s nodes and proposed nodes are: {kind count}."
+  [kg]
+  (frequencies (keep (comp :kind second) (typed-nodes kg))))
+
+(defn rebind-suggestion
+  "What the nodes of type `kind` (of profile `old`) most likely become in
+   profile `new`, which lacks it: the type with the same label, else the
+   first type implementing an interface `kind` implements — or nil."
+  [old new kind]
+  (let [norm #(str/lower-case (str/trim (str %)))
+        label (norm (profile/kind-label old kind))
+        ifaces (set (:implements (profile/node-type-of old kind)))]
+    (:id (or (first (filter #(= label (norm (:label %))) (profile/node-types new)))
+             (first (filter #(some ifaces (:implements %)) (profile/node-types new)))))))
+
+(defn rebind-ops
+  "The ops of ONE change that moves data graph `kg` onto another model: its
+   copy (`copy-op`, `ontology-copy-op`), then every node and proposed node
+   of a type in `mapping` {old-kind new-kind} retyped. Judged whole by the
+   guard, as a migration; reversed by undo like any change. No course is
+   touched."
+  [kg copy-op mapping]
+  (into [copy-op]
+        (for [[id n] (typed-nodes kg) :let [k (get mapping (:kind n))] :when k]
+          [:node-set id {:kind k}])))
 
 (defn- onto-profile
   "An ontology graph's own profile from its vocabulary `v`: its relations, read

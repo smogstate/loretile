@@ -1,11 +1,11 @@
 {:projection-version 3,
  :logs
  {"../kg/demo/guide.de.edn"
-  {:events "21724c970c966afd", :rows "082a927c5d329bf9"},
+  {:events "5a20680da4e3b2b7", :rows "b8940723c503d5c4"},
   "../kg/demo/guide.en.edn"
-  {:events "9da32334d44ca743", :rows "8aef2e1072f78f63"},
+  {:events "60f0c0cd3ace721c", :rows "93ab0d479f832e04"},
   "../kg/demo/guide.ru.edn"
-  {:events "adccbc5f54a41d7c", :rows "42a31c3e232677f5"},
+  {:events "bd1f164113c7e810", :rows "aa590c1dc2981ac8"},
   "../kg/demo/infosec.de.edn"
   {:events "5607234696cbc04d", :rows "847ba052272106dd"},
   "../kg/demo/infosec.en.edn"

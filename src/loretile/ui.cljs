@@ -4779,6 +4779,15 @@
     (when (sequential? l)
       (map :id (filter #(and (= fold/types-ontology (:ontology %)) (not (:archived %)) (not (here (:id %)))) l)))))
 
+(defn- ready-models
+  "Every whole model a graph can be on: the ontology graphs opened here and
+   those the server holds (asked for as they are listed — judged whole once
+   their rows are here)."
+  []
+  (doseq [id (server-ontologies)] (store/kg-of id))
+  (distinct (concat (map :id (filter #(store/whole-ontology? (:id %)) (store/ontology-graphs)))
+                    (filter store/whole-ontology? (server-ontologies)))))
+
 (defn- new-graph-body
   "The «new graph» form (novice walk 2026-12-05): a title, then WHAT the
    graph describes — your own model (TWO graphs: the model, an ontology
@@ -4793,12 +4802,9 @@
         urn (r/atom "")
         typed? (r/atom false)]   ; the URN typed by hand: the title no longer offers one
     (fn [form close!]
-      ;; the server's ontologies are judged whole once their rows are here — asked
-      ;; for as the list comes (a first visit renders before it)
-      (doseq [id (server-ontologies)] (store/kg-of id))
+      ;; the server's ontologies are asked for as the list comes (a first visit renders before it)
       (let [{:keys [ontology]} @form
-            models (distinct (concat (map :id (filter #(store/whole-ontology? (:id %)) (store/ontology-graphs)))
-                                     (filter store/whole-ontology? (server-ontologies))))
+            models (ready-models)
             id (str/trim @urn)
             problem (when (seq id) (urn-problem id))
             choice (fn [v label hint]
@@ -4903,7 +4909,7 @@
                  {:label (t :ui/new-graph) :icon :graph :run #(new-graph-asked!)}
                  {:label (t :ui/undo) :icon :back :hint "Ctrl+Z" :run #(undo-asked!)}
                  {:label (t :ui/redo) :icon :back :hint "Ctrl+Shift+Z" :run #(redo-asked!)}
-                 {:label (t :ui/export-log) :icon :open-ext :run store/export-edn!}
+                 {:label (t :ui/export-copy) :icon :open-ext :run store/export-edn!}
                  ;; blobs never go to git: copy them to a folder of the curator's choosing
                  {:label (t :ui/save-sources-to-folder) :icon :inbox
                   :run #(-> (blobs/save-all-to-folder!)
@@ -5812,6 +5818,107 @@
                                          #(if % (reset! store/last-error %) (snack! (t :ui/migration-done))))))}
             (t :ui/migration-go)]])))))
 
+(defonce ^{:doc "«Сменить модель…» open: {:graph gid :target oid?} — the panel on
+  graph gid's model page (2026-12-06), `target` preselected."}
+  rebind (r/atom nil))
+
+(defn- rebind-asked!
+  "«Сменить модель…» for graph `gid` (onto `target`, when given): its model
+   page with the panel open — the graph brought here first if it is not."
+  [gid & [target]]
+  (let [go! #(do (reset! rebind {:graph gid :target target})
+                 (goto! (str "#/g/" (js/encodeURIComponent gid) "/ontology")))]
+    (if (store/graph-on-device? gid)
+      (go!)
+      (-> (sync/open-server-graph! (assoc (listed-row gid) :title (graph-name gid)))
+          (.then (fn [g] (when g (go!))))))))
+
+(defn- rebind-words
+  "What moving graph `kg` (on profile `old`) onto profile `new` with
+   `mapping` would still break — the guard's problems (`store/rebind-problems`)
+   in plain words, one line each."
+  [kg old new mapping problems]
+  (let [title #(or (get-in kg [:concepts % :title]) %)
+        kind-of #(let [k (get-in kg [:concepts % :kind])] (get mapping k k))
+        n-rel (frequencies (map :type (:edges kg)))]
+    (mapcat
+     (fn [{:keys [error detail] :as x}]
+       (case error
+         :ontology-breaks-data
+         (concat (for [k (:node-types detail)] (t :ui/rebind-unmapped {"{type}" (profile/kind-label old k)}))
+                 (for [r (:relations detail)] (t :ui/rebind-lost-relation {"{rel}" (profile/label old r) "{n}" (get n-rel r 0)})))
+         :unknown-node-type [(t :ui/rebind-untyped)]
+         :relation-misfit
+         (let [[from to rel] detail]
+           [(t :ui/rebind-misfit-edge {"{from}" (title from) "{to}" (title to) "{rel}" (profile/label new rel)
+                                       "{a}" (profile/kind-label new (kind-of from)) "{b}" (profile/kind-label new (kind-of to))})])
+         :property-misfit
+         (for [[id kind why coded] detail]
+           (str "«" (title id) "» (" (profile/kind-label new (keyword kind)) "): " (fields/misfit-words coded why)))
+         [(error-text x)]))
+     problems)))
+
+(defn- rebind-section
+  "«Сменить модель…» (2026-12-06): any whole model the server holds, the
+   types this graph uses that it lacks — each mapped to one of its types
+   (offered: the same label, else a type of the same interface) — and a
+   PREVIEW, nothing written: what would still break, in words. «Сменить»
+   only when nothing does (absence: what to fix is said instead) — ONE
+   change, undone like any edit."
+  [kg]
+  (r/with-let [choice (r/atom {})]   ; {:target oid, oid {kind new-kind-or-nil}}
+    (let [here (get-in kg [:ontology :graph])
+          models (vec (remove #{here} (ready-models)))
+          oid (or (some (set models) [(:target @choice) (:target @rebind)]) (first models))
+          new (some-> oid store/ontology-latest profile/normalize)
+          old (fold/profile kg)
+          used (fold/used-kinds kg)
+          lacking (when new (sort-by name (remove #(profile/node-type-of new %) (keys used))))
+          picked (fn [k] (let [m (get @choice oid)] (if (contains? m k) (get m k) (fold/rebind-suggestion old new k))))
+          mapping (into {} (for [k lacking :let [v (picked k)] :when v] [k v]))
+          ;; ponytail: judged on the rows held here — a big graph held as a window
+          ;; is judged whole by the server when «Сменить» writes
+          words (when new (rebind-words kg old new mapping (store/rebind-problems oid mapping)))]
+      [:section.rebind {:role "dialog" :aria-label (t :ui/rebind-heading)}
+       [:h3 (t :ui/rebind-heading)]
+       [:p.muted (t :ui/rebind-lead)]
+       (if (empty? models)
+         [:p.muted.rebind-no-models (t :ui/rebind-no-models)]
+         [:<>
+          [:label (t :ui/rebind-target) " "
+           [:select.rebind-target {:value oid :on-change #(swap! choice assoc :target (.. % -target -value))}
+            (for [m models] ^{:key m} [:option {:value m} (graph-name m)])]]
+          (if-not new
+            [:p.muted (t :ui/server-graphs-loading)]
+            [:<>
+             (when (seq lacking)
+               [:div.rebind-types
+                [:p (t :ui/rebind-types)]
+                (doall
+                 (for [k lacking]
+                   ^{:key k}
+                   [:div.migration-row.rebind-row
+                    [:span (t :ui/rebind-type {"{type}" (profile/kind-label old k) "{n}" (get used k)})]
+                    [:select.rebind-type {:data-kind (name k) :value (or (some-> (get mapping k) name) "")
+                                          :on-change #(swap! choice assoc-in [oid k] (let [v (.. % -target -value)] (when (seq v) (keyword v))))}
+                     [:option {:value ""} (t :ui/rebind-choose)]
+                     (for [nt (profile/node-types new)] ^{:key (:id nt)} [:option {:value (name (:id nt))} (:label nt)])]]))])
+             (if (seq words)
+               [:div.rebind-breaks
+                [:p (t :ui/rebind-breaks)]
+                [:ul (for [[i w] (map-indexed vector words)] ^{:key i} [:li.rebind-problem w])]]
+               [:<>
+                [:p.rebind-ok (t :ui/rebind-ok)]
+                [:button.primary.rebind-go
+                 {:on-click #(store/after! (store/rebind! oid mapping)
+                                           (fn [err]
+                                             (if err
+                                               (reset! store/last-error err)
+                                               (do (reset! rebind nil)
+                                                   (snack! (t :ui/rebind-done {"{title}" (graph-name oid)}))))))}
+                 (t :ui/rebind-go)]])])])
+       [:button.rebind-cancel {:on-click #(reset! rebind nil)} (t :ui/cancel)]])))
+
 (defn- model-copy-note
   "A model the person copied from a shared one (a demo's model, «Обучение»
    among them — opening it makes the copy, novice walk 2026-12-06: silently):
@@ -5821,13 +5928,25 @@
   (let [gid @store/current
         orig (some #(when (= gid (:id %)) (:copy-of %)) @store/graphs)]
     (when (and orig (:ontology-graph? (store/kg)))
-      [:div.hint.model-copy-note {:role "note"}
-       [:span (t :ui/model-copy-note {"{title}" (graph-name orig)})]
-       (when button?
-         [:button.copy-new-graph {:on-click #(if (store/whole-ontology? gid)
-                                               (new-graph-asked! gid)
-                                               (reset! store/last-error {:error :no-whole-ontology}))}
-          (t :ui/new-graph-from-ontology)])])))
+      ;; the graphs still on the original can move here (2026-12-06) — never a
+      ;; shared original, which nobody changes
+      (let [movable (remove store/demo-original? (ontology-user-ids orig))]
+        [:div.hint.model-copy-note {:role "note"}
+         [:span (t :ui/model-copy-note {"{title}" (graph-name orig)})]
+         (when button?
+           [:<>
+            (when (seq movable)
+              [:button.copy-move-graphs {:on-click #(goto! "#/ontology")} (t :ui/rebind-move-graphs)])
+            [:button.copy-new-graph {:on-click #(if (store/whole-ontology? gid)
+                                                  (new-graph-asked! gid)
+                                                  (reset! store/last-error {:error :no-whole-ontology}))}
+             (t :ui/new-graph-from-ontology)]])
+         (when (and (not button?) (seq movable))
+           [:ul.copy-movable
+            (for [id movable]
+              ^{:key id}
+              [:li (graph-name id) " "
+               [:button.move-to-copy {:on-click #(rebind-asked! id gid)} (t :ui/rebind-to-copy)]])])]))))
 
 (defn- ontology-users-section
   "An ontology graph's own page: the graphs on this device that use it, and
@@ -5979,9 +6098,13 @@
         [:p (t :ui/bound-to) " " [:b.bound-title {:title bound} "«" (graph-name bound) "»"] " "
          [:button.open-model {:on-click #(open-graph! bound)} (t :ui/open-model)]]
         [:p.muted (t :ui/bound-lead)]
+        ;; another model (2026-12-06) — never for a shared original
+        (when-not (or (store/demo-original? @store/current) (= @store/current (:graph @rebind)))
+          [:button.rebind-open {:on-click #(reset! rebind {:graph @store/current})} (t :ui/rebind-open)])
         (when-let [{:keys [error detail]} (get @store/sync-refused @store/current)]
           [:p.sync-refused (t :ui/sync-refused {"{detail}" (if (= :ontology-breaks-data error) (pr-str detail) (name error))})])]
        [:p.muted (if onto? (t :ui/ontology-graph-hint) (t :ui/ontology-hint))])
+     (when (and bound (= @store/current (:graph @rebind)) (not (store/demo-original? @store/current))) [rebind-section kg])
      (when bound [migration-section])
      (when onto? [:p.edit-on-map (t :ui/ontology-edit-on-map)])
      (when onto? [ontology-users-section])
@@ -6133,6 +6256,9 @@
         [:details.more-menu
          [:summary {:title (t :ui/more) :aria-label (t :ui/more)} "⋯"]
          [:div.more-items
+          ;; a data graph moves onto another model (2026-12-06) — never a shared original
+          (when (and (schema/graph-id? (:ontology g)) (not slug) (not (store/demo-original? id)))
+            [:button.rebind-graph {:on-click #(rebind-asked! id)} (t :ui/rebind-open)])
           [:button.export-log {:on-click #(store/export-edn! id)} (t :ui/export-copy)]
           ;; md and Turtle are written from the graph's rows, held for a graph opened here
           (when here?

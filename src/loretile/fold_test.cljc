@@ -969,6 +969,62 @@
       (let [odd (f/kg (conj old (e :edge-accepted :edge {:from "b" :to "c" :type :depends-on :provenance :authored})))]
         (is (= :ontology-breaks-data (:error (f/guard odd (e :change :ops (f/learning-migration-ops odd learning-copy))))))))))
 
+;; a change that carries a copy is judged whole as a migration — a node in it
+;; with NO type used to slip past (`sync-breaks` counts only kinds held): a
+;; patch's create, or a first topic the server binds to the Learning model
+(deftest a-first-change-types-every-node
+  (let [first-change #(e :change :ops (into [learning-copy] %&))
+        fresh (f/map-reader f/empty-kg)]
+    (is (= :unknown-node-type (:error (f/guard f/empty-kg (first-change [:node-set "a" {:title "A"}])))) "no kind: refused")
+    (is (= :ontology-breaks-data (:error (f/guard f/empty-kg (first-change [:node-set "a" {:title "A" :kind :Nope}])))) "an unknown kind: refused")
+    (is (nil? (f/guard f/empty-kg (first-change [:node-set "a" {:title "A" :kind :Concept}]))) "a type of the model: stored")
+    (is (= [:unknown-node-type] (map :error (:problems (f/every-problem fresh (first-change [:node-set "a" {:title "A"}]) ["a"]))))
+        "the validation says the same")
+    (is (= :unknown-node-type (:error (f/guard f/empty-kg (first-change [:node-set "p" {:title "P" :status :proposed}]))))
+        "a proposal too")))
+
+;; a data graph moves onto another model (2026-12-06): ONE change — the new
+;; copy, the nodes of each type the new model lacks retyped — judged whole
+(deftest a-graph-moves-onto-another-model
+  (let [old-p (:ontology-copy (second learning-copy))
+        lt #{:LearningTopic}
+        new-p (-> old-p
+                  (update :node-types (fn [ts] (vec (concat (remove #(#{:Fact :Procedure} (:id %)) ts)
+                                                            [{:id :Claim :label "fact" :implements lt}
+                                                             {:id :Step :label "Step" :implements lt}]))))
+                  (assoc :id "urn:test:my-model"))
+        copy2 [:graph-set {:ontology "urn:test:my-model" :ontology-version "v1" :ontology-copy new-p :ontology-cqs []}]
+        kg (f/kg [(e :change :ops [learning-copy
+                                   [:node-set "a" {:title "A" :kind :Fact}]
+                                   [:node-set "b" {:title "B" :kind :Procedure}]
+                                   [:node-set "m" {:title "M" :kind :Misconception}]
+                                   [:edge-set "b" :requires "a" {}]
+                                   [:edge-set "m" :misconception-of "a" {}]])
+                  (e :course-published :course {:id "k" :title "K" :targets [["b" :novice]]})])
+        move (fn [mapping] (e :change :ops (f/rebind-ops kg copy2 mapping)))]
+    (is (= {:Fact 1 :Procedure 1 :Misconception 1} (f/used-kinds kg)))
+    (testing "the mapping offered: the same label, else a type of the same interface, else none"
+      (is (= :Claim (f/rebind-suggestion old-p new-p :Fact)))
+      (is (= :Concept (f/rebind-suggestion old-p new-p :Procedure)) "the first type implementing LearningTopic")
+      (is (nil? (f/rebind-suggestion old-p {:node-types [{:id :X :label "X"}]} :Section))))
+    (is (= [copy2 [:node-set "a" {:kind :Claim}]] (f/rebind-ops kg copy2 {:Fact :Claim})) "only the mapped types' nodes")
+    (is (= :ontology-breaks-data (:error (f/guard kg (move {:Fact :Claim})))) "a type left unmapped: refused")
+    (let [ok (move {:Fact :Claim :Procedure :Step})
+          after (f/apply-event kg ok)]
+      (is (nil? (f/guard kg ok)) "every type mapped: accepted")
+      (is (= "urn:test:my-model" (get-in after [:ontology :graph])))
+      (is (= [:Claim :Step :Misconception] (map #(get-in after [:concepts % :kind]) ["a" "b" "m"])))
+      (is (= (get-in kg [:courses "k"]) (get-in after [:courses "k"])) "no course touched")
+      (testing "undone like any change: the old model and the old types back"
+        (let [back (f/apply-event after (e :change :ops (f/undo-ops kg ok)))]
+          (is (= f/learning-model-id (get-in back [:ontology :graph])))
+          (is (= [:Fact :Procedure] (map #(get-in back [:concepts % :kind]) ["a" "b"]))))))
+    (testing "what still breaks is listed: a link whose ends no longer fit"
+      (let [bad (move {:Fact :Claim :Procedure :Misconception})]
+        (is (= :relation-misfit (:error (f/guard kg bad))))
+        (is (= [{:error :relation-misfit :detail ["b" "a" :requires]}]
+               (:problems (f/every-problem (f/map-reader kg) bad []))))))))
+
 (deftest markdown-for-the-agent
   (let [kg (f/kg shop-events)
         md (export/markdown kg "Магазин")]

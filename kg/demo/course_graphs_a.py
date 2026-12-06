@@ -20,7 +20,7 @@ TOPICS = [
         },
         explain={
             "ru": "Карта показывает граф, который сейчас открыт, — например, «Платформа — продакшен» (urn:acme:platform:prod). "
-                  "Узел — кружок с названием, ребро — линия со стрелкой. В графе своей онтологии на ребре написана подпись связи: "
+                  "Узел — кружок с названием, ребро — линия со стрелкой. В графе своей модели на ребре написана подпись связи: "
                   "checkout-api «вызывает» payment-service, order-service «пишет в» orders-db. Подписи лежат поверх узлов и "
                   "ставятся туда, где не закрывают ни узел, ни название. Если все рёбра на карте — одна связь или их больше 80, "
                   "подписи видны только при наведении и выделении, а связи называет легенда."
@@ -39,9 +39,9 @@ TOPICS = [
                   "или двумя пальцами, Ctrl+K открывает палитру: найти любой узел."
                   "\n\n"
                   "Карта всегда показывает один граф. Все графы сервера — на странице «Графы»: открыть, переименовать, "
-                  "скачать копию, убрать в архив, удалить или завести новый со своей онтологией.",
+                  "скачать копию, убрать в архив, удалить или завести новый со своей моделью.",
             "de": "Die Karte zeigt den Graphen, der gerade offen ist — etwa «Plattform — Produktion» (urn:acme:platform:prod). "
-                  "Ein Knoten ist ein Kreis mit Titel, eine Kante eine Linie mit Pfeil. In einem Graphen Ihrer eigenen Ontologie "
+                  "Ein Knoten ist ein Kreis mit Titel, eine Kante eine Linie mit Pfeil. In einem Graphen Ihres eigenen Modells "
                   "steht auf der Kante der Name der Relation: checkout-api «ruft auf» payment-service, order-service «schreibt in» "
                   "orders-db. Die Namen liegen über den Knoten, dort, wo sie weder Knoten noch Titel verdecken. Sind alle Kanten der Karte eine Relation oder mehr als 80, "
                   "erscheinen die Namen nur beim Darüberfahren und bei der Auswahl, und die Legende nennt die Relationen."
@@ -62,9 +62,9 @@ TOPICS = [
                   "zoomen Sie mit dem Mausrad oder zwei Fingern; Strg+K öffnet die Palette, um jeden Knoten zu finden."
                   "\n\n"
                   "Die Karte zeigt immer einen Graphen. Alle Graphen des Servers stehen auf der Seite «Graphen»: öffnen, "
-                  "umbenennen, eine Kopie herunterladen, archivieren, löschen oder einen neuen mit seiner Ontologie anlegen.",
+                  "umbenennen, eine Kopie herunterladen, archivieren, löschen oder einen neuen mit seinem Modell anlegen.",
             "en": "The map shows the graph that is open — say “Platform — production” (urn:acme:platform:prod). A node is a "
-                  "circle with its title, an edge a line with an arrow. In a graph of your own ontology the edge carries its "
+                  "circle with its title, an edge a line with an arrow. In a graph of your own model the edge carries its "
                   "relation's label: checkout-api “calls” payment-service, order-service “writes to” orders-db. The labels "
                   "sit above the nodes, placed where they cover no node and no title. When every edge drawn is one relation, or more than 80 are "
                   "drawn, the names show only on hover and selection, and the legend names the relations."
@@ -84,7 +84,7 @@ TOPICS = [
                   "fingers; Ctrl+K opens the palette to find any node."
                   "\n\n"
                   "The map shows one graph at a time. Every graph on the server is on the “Graphs” page: open, rename, "
-                  "download a copy, archive, delete, or make a new one with its ontology.",
+                  "download a copy, archive, delete, or make a new one with its model.",
         },
         example={
             "ru": "1. Откройте «Платформа — продакшен». Нажмите на checkout-api один раз: вокруг ореол, рядом действия, "
@@ -188,7 +188,7 @@ TOPICS = [
                   "required ones marked, limits checked as you type. A type without fields gets a free grid of properties.",
         },
         explain={
-            "ru": "Форма не хранится — она вычисляется из онтологии: поля самого типа «Сервис» (`Service`) плюс поля интерфейса, который он "
+            "ru": "Форма не хранится — она вычисляется из модели: поля самого типа «Сервис» (`Service`) плюс поля интерфейса, который он "
                   "реализует, — «Эксплуатируемое» (`Operated`). Каждое поле получает ввод по своей основе. Перечисление — выбор из подписанных "
                   "значений: tier показывает «Критичный», «Обычный», «Экспериментальный» на языке приложения, а записывается "
                   "critical. Список значений перечисления — флажки: regions даёт EU West, US East, AP South. integer и number — "
@@ -211,7 +211,7 @@ TOPICS = [
                   "строка добавляет. Свойства, которые у типизированного узла есть, а тип их не объявляет, стоят отдельно, "
                   "под «Нет в типе», каждое со своей кнопкой удаления. Название, определение и тип правятся карандашом у "
                   "определения.",
-            "de": "Das Formular wird nicht gespeichert, sondern aus der Ontologie berechnet: die Felder des Typs «Dienst» (`Service`) selbst "
+            "de": "Das Formular wird nicht gespeichert, sondern aus dem Modell berechnet: die Felder des Typs «Dienst» (`Service`) selbst "
                   "plus die der Schnittstelle, die er implementiert — «Betrieben» (`Operated`). Jedes Feld bekommt die Eingabe seiner Basis. "
                   "Eine Aufzählung ist eine Auswahl beschrifteter Werte: tier zeigt «Kritisch», «Standard», «Experimentell» "
                   "in der Sprache der App, gespeichert wird critical. Eine Liste von Aufzählungswerten sind Kästchen: regions "
@@ -237,7 +237,7 @@ TOPICS = [
                   "entfernt, die letzte Zeile fügt hinzu. Eigenschaften, die ein typisierter Knoten hat, sein Typ aber nicht "
                   "deklariert, stehen gesondert unter «Nicht im Typ», jede mit eigenem Entfernen-Knopf. Titel, Definition "
                   "und Typ ändern Sie mit dem Stift neben der Definition.",
-            "en": "The form is not stored; it is calculated from the ontology: Service's own fields plus those of the "
+            "en": "The form is not stored; it is calculated from the model: Service's own fields plus those of the "
                   "interface it implements, Operated. Each field gets the input its base asks for. An enum is a choice of "
                   "labelled values: tier shows “Critical”, “Standard”, “Experimental” in the app's language, and critical "
                   "is what gets stored. A list of enum values is a row of checkboxes: regions shows EU West, US East, AP South. "
@@ -974,18 +974,18 @@ TOPICS = [
                    ["Узлы про деплой тоже: смысл берётся прямо из названий",
                     "Только узлы с самим словом: поиску по смыслу нужны векторы",
                     "Ничего, пока векторы не посчитаны",
-                    "Ничего: без модели find отклоняется"], 1),
+                    "Ничего: без ИИ-модели find отклоняется"], 1),
                de=("Der Graph wurde gerade importiert, Vektoren gibt es noch nicht. Sie tippen /find rollout. Was kann die "
                    "Suche finden?",
                    ["Auch Knoten über Deployment: die Bedeutung kommt direkt aus den Titeln",
                     "Nur Knoten mit dem Wort selbst: die Suche nach Bedeutung braucht Vektoren",
                     "Nichts, bis die Vektoren berechnet sind",
-                    "Nichts: ohne Modell wird find abgelehnt"], 1),
+                    "Nichts: ohne KI-Modell wird find abgelehnt"], 1),
                en=("A graph was just imported and has no vectors yet. You type /find rollout. What can the search find?",
                    ["Nodes about deployment too: meaning is read straight from the titles",
                     "Only nodes with the word itself: searching by meaning needs vectors",
                     "Nothing until the vectors are computed",
-                    "Nothing: without a model, find is refused"], 1)),
+                    "Nothing: without an AI model, find is refused"], 1)),
         ],
     ),
     # ------------------------------------------------------------------ 7
@@ -1014,7 +1014,7 @@ TOPICS = [
                   '    "view":{"title":"Всё, чем владеет команда платежей","pinned":true,\n'
                   '      "recipe":[{"step":"expand","id":"team-payments","relation":"owned-by"}]}}'
                   "\n\n"
-                  "Открытие проигрывает рецепт — миллисекунды, без вызова модели. Рецепт из expand, select, find или path "
+                  "Открытие проигрывает рецепт — миллисекунды, без вызова ИИ-модели. Рецепт из expand, select, find или path "
                   "следует за графом: сервис, который на следующей неделе начнёт принадлежать team-payments, появится сам. "
                   "show — фиксированный список. Выпадающий список «Виды» слева на карте — на каждом "
                   "графе — перечисляет закреплённые и ваши (владелец — имя из настроек), закреплённые первыми: нажатие "
@@ -1039,7 +1039,7 @@ TOPICS = [
                   '    "view":{"title":"Alles, was dem Payments-Team gehört","pinned":true,\n'
                   '      "recipe":[{"step":"expand","id":"team-payments","relation":"owned-by"}]}}'
                   "\n\n"
-                  "Öffnen spielt das Rezept ab — Millisekunden, ohne Modellaufruf. Ein Rezept aus expand, select, find oder "
+                  "Öffnen spielt das Rezept ab — Millisekunden, ohne Aufruf des KI-Modells. Ein Rezept aus expand, select, find oder "
                   "path folgt dem Graphen: ein Dienst, der nächste Woche team-payments gehört, erscheint von selbst. show ist "
                   "eine feste Liste. Die Ausklappliste «Ansichten» links auf der Karte — auf jedem "
                   "Graphen — listet die angehefteten und Ihre eigenen (Besitzer ist der Name aus den Einstellungen), "
@@ -1065,7 +1065,7 @@ TOPICS = [
                   '    "view":{"title":"Payments team services","pinned":true,\n'
                   '      "recipe":[{"step":"expand","id":"team-payments","relation":"owned-by"}]}}'
                   "\n\n"
-                  "Opening replays the recipe — milliseconds, no model call. A recipe of expand, select, find or path "
+                  "Opening replays the recipe — milliseconds, no AI model call. A recipe of expand, select, find or path "
                   "follows the graph: a service that team-payments starts to own next week appears by itself. A show is a "
                   "fixed list. The “Views” drop-down on the left of the map — on every graph — lists "
                   "the pinned views and your own (the owner is the name in Settings), pinned first: a tap opens one, the "

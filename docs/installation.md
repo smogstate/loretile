@@ -510,7 +510,10 @@ refused (`422 property-misfit`, every misfit named); an edge likewise against
 its relation's fields (`422 edge-misfit`). A relation whose end is
 an interface accepts every type implementing it. `"set": {"ontology":
 "latest"}` moves a data graph to the ontology's current version, refused —
-naming the nodes — when they no longer fit. MCP's `describe-ontology` lists
+naming the nodes — when they no longer fit; `"set": {"ontology":
+"urn:…"}` (another ontology graph) moves it onto that model in the same
+change — send the nodes of a type the new model lacks with their new
+`"type"` — refused whole while anything would not fit. MCP's `describe-ontology` lists
 what each type must hold.
 
 ## MCP for agents

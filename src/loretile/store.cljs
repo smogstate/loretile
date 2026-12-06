@@ -419,10 +419,14 @@
   (some (fn [[op a]] (and (= :graph-set op) (contains? a :authors))) (:ops e)))
 
 (defn- copy?
-  "Is `e` an ontology's copy written into a data graph (the app's own write,
-   not the author's edit: no «Undo» for it)?"
-  [e]
-  (some (fn [[op a]] (and (= :graph-set op) (contains? a :ontology-copy))) (:ops e)))
+  "Is `e` an ontology's copy written into graph `gid` (the app's own write,
+   not the author's edit: no «Undo» for it)? A copy of ANOTHER model is a
+   move onto it (`rebind!`) — the person's edit, undone like any."
+  [gid e]
+  (some (fn [[op a]] (and (= :graph-set op) (contains? a :ontology-copy)
+                          ;; a first binding (no model yet) is the app's too
+                          (let [cur (get-in @seeds [gid :kg :ontology :graph])] (or (nil? cur) (= cur (:ontology a))))))
+        (:ops e)))
 
 ;; undo / redo (2026-11-20): this session's own edits, per graph, newest
 ;; last. An undo is a NEW change (fold/undo-ops) — the log stays append-only.
@@ -528,7 +532,7 @@
       (p/create (fn [ok _]
                   (swap! pending assoc (:ev/id e)
                          {:ok ok :graph gid :ev e
-                          :undo? (and (not @replaying?) (fold/undoable? e) (not (naming? e)) (not (copy? e)))})
+                          :undo? (and (not @replaying?) (fold/undoable? e) (not (naming? e)) (not (copy? gid e)))})
                   (queue! gid #(conj % e))
                   (appended! gid e))))))
 
@@ -545,7 +549,13 @@
           after (if older? before (fold/apply-delta before (graph-rows/rows->delta before rows)))
           mine (keep #(get @pending %) stored)]
       (when-not older?
-        (swap! seeds assoc gid (assoc (get @seeds gid) :kg after :head (:head rows) :last-id (:last-id rows))))
+        (swap! seeds assoc gid (assoc (get @seeds gid) :kg after :head (:head rows) :last-id (:last-id rows)))
+        ;; the registry follows the model the graph is on — a move (`rebind!`), its
+        ;; undo, another tab's: `sync-bound!` copies by the registry's binding
+        (when-let [o (get-in after [:ontology :graph])]
+          (when (some #(and (= gid (:id %)) (not= o (:ontology %))) @graphs)
+            (reset! graphs (mapv #(cond-> % (= gid (:id %)) (assoc :ontology o)) @graphs))
+            (persist-registry!))))
       (queue! gid (fn [q] (vec (remove (comp (set stored) :ev/id) q))))
       (when (seq mine)
         (swap! befores (fn [m] {:graph gid
@@ -767,14 +777,36 @@
   (let [k (kg)
         oid (get-in k [:ontology :graph])
         e (copy-event oid)
-        retype (for [[id c] (:concepts k) :let [n (get-in plan [:types (:kind c)])] :when n]
-                 [:node-set id {:kind n}])
         relink (relink-ops k (:relations plan))]
     (if-not e
       {:error :no-whole-ontology}
       (let [gid @current]
-        (after! (append! {:ev/type :change :ops (vec (concat (:ops e) retype relink))})
+        (after! (append! {:ev/type :change :ops (vec (concat (fold/rebind-ops k (first (:ops e)) (:types plan)) relink))})
                 (fn [err] (when (nil? err) (swap! sync-refused dissoc gid)) err))))))
+
+(defn rebind!
+  "Move the open graph onto the model `oid` (2026-12-06): ONE change — `oid`'s
+   copy as it stands, every node of a type in `mapping` {old new} retyped
+   (`fold/rebind-ops`) — judged whole by the guard (a migration), undone like
+   any edit; the registry follows (`apply-rows!`). A promise: nil once
+   stored, else the refusal."
+  [oid mapping]
+  (if-let [e (copy-event oid)]
+    (let [gid @current]
+      (after! (append! {:ev/type :change :ops (fold/rebind-ops (kg) (first (:ops e)) mapping)})
+              (fn [err] (when (nil? err) (swap! sync-refused dissoc gid)) err)))
+    {:error :no-whole-ontology}))
+
+(defn rebind-problems
+  "What moving the open graph onto model `oid` with `mapping` would break:
+   the guard's every problem (`fold/every-problem`), nothing written — nil
+   when `oid` is not whole (or its rows have not come)."
+  [oid mapping]
+  (when-let [e (copy-event oid)]
+    (let [k (kg)]
+      (:problems (fold/every-problem (fold/map-reader k)
+                                     {:ev/type :change :ev/actor (:id @author) :ops (fold/rebind-ops k (first (:ops e)) mapping)}
+                                     [])))))
 
 (defn rename-relation!
   "In the open ontology graph: relation `old` gets the id written `text`

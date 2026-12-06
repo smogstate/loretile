@@ -133,7 +133,7 @@
    :remove {:type "object" :description "{\"nodes\": [ids], \"edges\": [{\"from\", \"relation\", \"to\"}]}"}
    :propose {:type "boolean" :description "as proposals for an author to review in the app, not straight into the graph"}
    :base {:type "number" :description "the graph's event count you read; refused if it moved since"}
-   :set {:type "object" :description "graph settings: {\"title\", \"search\": [property names full-text search indexes], \"embed\": [property names that go into vectors], \"ontology\": \"latest\" (take the ontology graph's current copy — refused, naming the nodes, when they no longer fit)} — changing search or embed re-indexes the graph"}})
+   :set {:type "object" :description "graph settings: {\"title\", \"search\": [property names full-text search indexes], \"embed\": [property names that go into vectors], \"ontology\": \"latest\" (take the ontology graph's current copy — refused, naming the nodes, when they no longer fit) or another ontology graph's URN (move the graph onto it: nodes of a type it lacks are retyped in the same change by sending them with their new \"type\"; refused whole while anything would not fit)} — changing search or embed re-indexes the graph"}})
 
 (defn- answer
   "patch/apply!'s [status body] as a tool's [text error?]."

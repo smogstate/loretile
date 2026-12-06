@@ -155,7 +155,7 @@ TOPICS = [
                   "«Принять все темы (N)» принимает пачку разом, но оставляет вам карточки с пометкой «Похоже на «…» — "
                   "не дубликат ли?» и «вывод, не цитата»: рядом написано «N — посмотрите сами»."
                   "\n\n"
-                  "Осторожно: проверка графа работает и после «Принять». Если связь нарушает правило онтологии, "
+                  "Осторожно: проверка графа работает и после «Принять». Если связь нарушает правило модели, "
                   "карточка помечается отказом и снова принять её нельзя — остаётся «Отклонить». Подробнее — в части "
                   "«Графы», тема «Документы в карточки».",
             "de": "Der Assistent bringt in den Graphen, was schon in Dokumenten steht: Spezifikationen, Notizen, "
@@ -181,8 +181,8 @@ TOPICS = [
                   "Karten mit «Ähnelt «…» — ein Duplikat?» und «Schlussfolgerung, kein Zitat» für Sie liegen: daneben "
                   "steht «N — selbst prüfen»."
                   "\n\n"
-                  "Achtung: Die Prüfung des Graphen gilt auch nach «Annehmen». Verletzt eine Verknüpfung eine Regel der "
-                  "Ontologie, wird die Karte als abgelehnt markiert und lässt sich nicht noch einmal annehmen — es bleibt "
+                  "Achtung: Die Prüfung des Graphen gilt auch nach «Annehmen». Verletzt eine Verknüpfung eine Regel des "
+                  "Modells, wird die Karte als abgelehnt markiert und lässt sich nicht noch einmal annehmen — es bleibt "
                   "«Verwerfen». Mehr im Teil «Graphen», Thema «Dokumente zu Karten».",
             "en": "The assistant brings into the graph what is already written down: specs, notes, runbooks."
                   "\n\n"
@@ -203,7 +203,7 @@ TOPICS = [
                   "all topics (N)” takes a batch at once, but leaves you the cards marked “Looks like «…» — a "
                   "duplicate?” and “inference, not a quote”: beside it, “N to check yourself”."
                   "\n\n"
-                  "Pitfall: the graph's check still runs after “Accept”. If a link breaks a rule of the ontology, the "
+                  "Pitfall: the graph's check still runs after “Accept”. If a link breaks a rule of the model, the "
                   "card is marked refused and cannot be accepted again — only “Discard” is left. More in the part "
                   "“Graphs”, topic “Documents into cards”.",
         },
@@ -215,7 +215,7 @@ TOPICS = [
                   "2. Карточка «Сервис» «Индексатор поиска»: форма полей, внизу «Не хватает обязательных полей: slug, tier — "
                   "заполните, чтобы принять.» Вписываете в «Слаг» search-indexer, в поле «Насколько плох простой» "
                   "выбираете «Обычный» — появилась «Принять». Нажимаете: в графе новый узел.\n"
-                  "3. «Индексатор поиска —читает из→ База каталога», под ней «движок: оба названы в одном предложении». "
+                  "3. «Индексатор поиска —читает из→ База каталога», под ней «Подсказка: оба названы в одном предложении». "
                   "«Принять».\n"
                   "4. «Индексатор поиска —читает очередь→ Изменения каталога» — «Принять».\n"
                   "5. Ничего лишнего: отклонённая карточка уносит свой призрак, и узлом он так и не становится.",
@@ -226,7 +226,7 @@ TOPICS = [
                   "2. Karte «Dienst» «Suchindexer»: das Formular, darunter «Es fehlen Pflichtfelder: slug, tier — "
                   "ausfüllen, um anzunehmen.» Sie tragen unter «Slug» search-indexer ein und wählen bei «Wie schlimm ein "
                   "Ausfall ist» «Standard» — «Annehmen» erscheint. Ein Klick: der Knoten steht im Graphen.\n"
-                  "3. «Suchindexer —liest aus→ Katalogdatenbank», darunter «Engine: beide im selben Satz genannt». "
+                  "3. «Suchindexer —liest aus→ Katalogdatenbank», darunter «Hinweis: beide im selben Satz genannt». "
                   "«Annehmen».\n"
                   "4. «Suchindexer —konsumiert→ Katalogänderungen» — «Annehmen».\n"
                   "5. Nichts Überflüssiges: eine verworfene Karte nimmt ihren Geist mit, ein Knoten wird daraus nie.",
@@ -236,7 +236,7 @@ TOPICS = [
                   "2. The Service card “Search indexer”: a form, and below it “Required fields missing: slug, tier — "
                   "fill them in to accept.” You type slug search-indexer and pick tier “Standard” — “Accept” appears. "
                   "One press: the node is in the graph.\n"
-                  "3. “Search indexer —reads from→ Catalog database”, with “engine: both named in one sentence”. "
+                  "3. “Search indexer —reads from→ Catalog database”, with “Hint: both named in one sentence”. "
                   "“Accept”.\n"
                   "4. “Search indexer —consumes→ Catalog changes” — “Accept”.\n"
                   "5. Nothing extra: a discarded card takes its ghost with it, and it never becomes a node.",
@@ -308,9 +308,9 @@ TOPICS = [
                "en": "Asking the assistant, “/” and “@”"},
         definition={
             "ru": "Ассистенту можно задавать вопросы о графе и просить показать часть графа на карте. Сообщение с «/» — "
-                  "команда, она выполняется без модели; «@» вставляет узел графа.",
+                  "команда, она выполняется без ИИ-модели; «@» вставляет узел графа.",
             "de": "Sie können dem Assistenten Fragen zum Graphen stellen und ihn bitten, einen Teil davon auf der Karte "
-                  "zu zeigen. Eine Nachricht mit «/» ist ein Befehl, er läuft ohne Modell; «@» fügt einen Knoten ein.",
+                  "zu zeigen. Eine Nachricht mit «/» ist ein Befehl, er läuft ohne KI-Modell; «@» fügt einen Knoten ein.",
             "en": "You can ask the assistant about the graph and have it show part of the graph on the map. A message "
                   "starting with “/” is a command and runs without the model; “@” puts in a node of the graph.",
         },
@@ -326,7 +326,7 @@ TOPICS = [
                   "только когда вы попросили. Сохранённый так вид помнит ваши просьбы: в списке «Виды» на карте у "
                   "него есть «Спросить снова».\n"
                   "4. Наберите «/» в начале сообщения — появится список команд, которые применимы сейчас. Они "
-                  "выполняются здесь, без модели и без токенов: /new, /sessions, /stop (только пока читается документ "
+                  "выполняются здесь, без ИИ-модели и без токенов: /new, /sessions, /stop (только пока читается документ "
                   "из нескольких частей), /attach, /find <слова>, /views, /view <название>, /save <название> и /home "
                   "(только когда на карте вид), /back (когда есть куда вернуться), /graph <название>, /graphs, /interview, /budget, /help.\n"
                   "5. Наберите «@» и начало названия — сервер найдёт узлы. Выберите стрелками и Tab. В чате текст "
@@ -345,7 +345,7 @@ TOPICS = [
                   "speichert der Assistent nichts — nur auf Ihre Bitte. Eine so gespeicherte Ansicht kennt Ihre Bitten: "
                   "in der Liste «Ansichten» auf der Karte hat sie «Erneut fragen».\n"
                   "4. Tippen Sie «/» am Anfang einer Nachricht — die Befehle, die gerade passen, erscheinen. Sie laufen "
-                  "hier, ohne Modell und ohne Tokens: /new, /sessions, /stop (nur während ein mehrteiliges Dokument "
+                  "hier, ohne KI-Modell und ohne Tokens: /new, /sessions, /stop (nur während ein mehrteiliges Dokument "
                   "gelesen wird), /attach, /find <Wörter>, /views, /view <Titel>, /save <Titel> und /home (nur mit "
                   "einer Ansicht auf der Karte), /back (wenn es einen Schritt zurück gibt), /graph <Titel>, /graphs, /interview, /budget, /help.\n"
                   "5. Tippen Sie «@» und den Anfang eines Titels — der Server findet Knoten. Wählen Sie mit den Pfeilen "
@@ -365,7 +365,7 @@ TOPICS = [
                   "own — only when you ask. A view saved this way remembers your requests: in the “Views” drop-down on the "
                   "map it has “Ask again”.\n"
                   "4. Type “/” at the start of a message — the commands that apply right now appear. They run here, "
-                  "with no model and no tokens: /new, /sessions, /stop (only while a document of several parts is "
+                  "with no AI model and no tokens: /new, /sessions, /stop (only while a document of several parts is "
                   "read), /attach, /find <words>, /views, /view <title>, /save <title> and /home (only while a "
                   "view is on the map), /back (when there is a step to go back to), /graph <title>, /graphs, /interview, /budget, /help.\n"
                   "5. Type “@” and the start of a title — the server finds nodes. Pick one with the arrows and Tab. The "
@@ -379,19 +379,19 @@ TOPICS = [
                   "1. «Кто владеет @Скоринг мошенничества и что он вызывает?» — две строки «запрос: …», ответ: "
                   "Команда платежей, вызывает identity-service.\n"
                   "2. «Покажи payment-service и его соседей» — на карте черновик вида.\n"
-                  "3. /save Платежи — «Вид «Платежи» сохранён». Модель не вызывалась, токены не потрачены.\n"
+                  "3. /save Платежи — «Вид «Платежи» сохранён». ИИ-модель не вызывалась, токены не потрачены.\n"
                   "4. /home — снова вся карта. /view Платежи — вид вернулся.",
             "de": "In «Plattform — Produktion»:\n"
                   "1. „Wem gehört @Betrugsbewertung und was ruft sie auf?“ — zwei Zeilen «Abfrage: …», die Antwort: "
                   "dem Payments-Team, sie ruft identity-service auf.\n"
                   "2. „Zeig payment-service und seine Nachbarn“ — ein Entwurf einer Ansicht auf der Karte.\n"
-                  "3. /save Zahlungen — «Ansicht „Zahlungen“ gespeichert». Kein Modellaufruf, keine Tokens.\n"
+                  "3. /save Zahlungen — «Ansicht „Zahlungen“ gespeichert». Kein Aufruf des KI-Modells, keine Tokens.\n"
                   "4. /home — wieder die ganze Karte. /view Zahlungen — die Ansicht ist zurück.",
             "en": "In “Platform — production”:\n"
                   "1. “Who owns @Fraud scoring and what does it call?” — two “looked up: …” lines, then the answer: "
                   "Payments team; it calls identity-service.\n"
                   "2. “Show payment-service and its neighbours” — a draft view on the map.\n"
-                  "3. /save Payments — “View «Payments» saved”. No model call, no tokens.\n"
+                  "3. /save Payments — “View «Payments» saved”. No AI model call, no tokens.\n"
                   "4. /home — the whole map again. /view Payments — the view is back.",
         },
         items=[
@@ -456,11 +456,11 @@ TOPICS = [
                "en": "Past conversations and the token budget"},
         definition={
             "ru": "Разговоры с ассистентом сохраняются вместе с неразобранными карточками, и они только ваши; к прошлому можно "
-                  "вернуться. Вызовы модели ограничены дневным лимитом токенов.",
+                  "вернуться. Вызовы ИИ-модели ограничены дневным лимитом токенов.",
             "de": "Gespräche mit dem Assistenten bleiben erhalten, samt offenen Karten, und sie gehören nur Ihnen; zu einem früheren können "
-                  "Sie zurück. Modellaufrufe begrenzt ein Token-Limit pro Tag.",
+                  "Sie zurück. Aufrufe des KI-Modells begrenzt ein Token-Limit pro Tag.",
             "en": "Conversations with the assistant are kept, open cards included, and they are yours alone; you can go back to a "
-                  "past one. Model calls are capped by a daily token budget.",
+                  "past one. AI model calls are capped by a daily token budget.",
         },
         explain={
             "ru": "Разговор — это рабочий стол: сообщения, открытые карточки, приложенный файл. Он переживает "
@@ -476,7 +476,7 @@ TOPICS = [
                   "3. Открыть: открытый сейчас разговор уходит в прошлые, выбранный становится текущим — с карточками, "
                   "как вы их оставили."
                   "\n\n"
-                  "Лимит: каждый ваш вызов модели считается в токенах за сутки (UTC). По умолчанию 400000, "
+                  "Лимит: каждый ваш вызов ИИ-модели считается в токенах за сутки (UTC). По умолчанию 400000, "
                   "меняется в Настройках, раздел «Лимит токенов в день». /budget покажет расход. ==Вызов, который "
                   "перешёл бы лимит, не отправляется== — чат скажет: «Дневной лимит токенов исчерпан (…) — запрос не "
                   "отправлен. Поднимите лимит в Настройках или продолжите завтра.» Команды работают и тогда."
@@ -497,7 +497,7 @@ TOPICS = [
                   "3. Öffnen: das offene Gespräch kommt zu den früheren, das gewählte wird das aktuelle — mit den Karten, "
                   "wie Sie sie verlassen haben."
                   "\n\n"
-                  "Das Limit: jeder Ihrer Modellaufrufe zählt in Tokens pro Tag (UTC). Voreingestellt sind "
+                  "Das Limit: jeder Ihrer Aufrufe des KI-Modells zählt in Tokens pro Tag (UTC). Voreingestellt sind "
                   "400000, änderbar in den Einstellungen, Abschnitt «Token-Limit pro Tag». /budget zeigt den Verbrauch. "
                   "==Ein Aufruf, der das Limit überschreiten würde, wird nicht gesendet== — der Chat sagt: «Das Tageslimit "
                   "an Tokens ist erreicht (…) — die Anfrage wurde nicht gesendet. Erhöhen Sie das Limit in den "
@@ -520,7 +520,7 @@ TOPICS = [
                   "3. Open it: the open conversation joins the past ones, the chosen one becomes current — with its "
                   "cards as you left them."
                   "\n\n"
-                  "The budget: every model call you make counts in tokens, per day (UTC). The default is "
+                  "The budget: every AI model call you make counts in tokens, per day (UTC). The default is "
                   "400000; change it in Settings, section “Tokens per day”. /budget shows what is used. ==A call that "
                   "would cross the budget is not sent== — the chat says: “Today's token budget is spent (…) — the "
                   "request was not sent. Raise the budget in Settings or continue tomorrow.” Commands still run."
@@ -755,17 +755,17 @@ TOPICS = [
                    ["Стереть узел и все его связи",
                     "Карточку «удаление» для этого узла",
                     "Ничего: удалять может только API",
-                    "Новую версию онтологии без типа «Сервис»"], 1),
+                    "Новую версию модели без типа «Сервис»"], 1),
                de=("Im Changeset steht, dass der Dienst invoice-renderer außer Betrieb ist. Was schlägt der Assistent vor?",
                    ["Den Knoten mit allen Verknüpfungen löschen",
                     "Eine Karte «Entfernung» für den Knoten",
                     "Nichts: entfernen kann nur die API",
-                    "Eine neue Ontologie-Version ohne den Typ «Dienst»"], 1),
+                    "Eine neue Modell-Version ohne den Typ «Dienst»"], 1),
                en=("A changeset says the invoice-renderer service has been retired. What does the assistant propose?",
                    ["Erasing the node and all its links",
                     "A “removal” card: the node will be deprecated",
                     "Nothing: only the API can remove",
-                    "A new ontology version without the Service type"], 1)),
+                    "A new model version without the Service type"], 1)),
         ],
     ),
     # ------------------------------------------------------------------ 5
@@ -863,18 +863,18 @@ TOPICS = [
         },
         example=None,
         items=[
-            sc(ru=("Вы открыли граф «Платформа — продакшен» (своя онтология) и ищете переключатель «Учиться». Его нет. Почему?",
+            sc(ru=("Вы открыли граф «Платформа — продакшен» (своя модель) и ищете переключатель «Учиться». Его нет. Почему?",
                    ["Курсы выключены в Настройках",
                     "В этом графе ещё нет ни одного курса",
                     "Переключатель есть только у графов модели «Обучение»",
                     "У вас нет прав ученика"], 1),
-               de=("Sie öffnen den Graphen «Plattform — Produktion» (eigene Ontologie) und suchen den Umschalter «Lernen». "
+               de=("Sie öffnen den Graphen «Plattform — Produktion» (eigenes Modell) und suchen den Umschalter «Lernen». "
                    "Er fehlt. Warum?",
                    ["Kurse sind in den Einstellungen ausgeschaltet",
                     "Dieser Graph hat noch keinen einzigen Kurs",
                     "Den Umschalter haben nur Graphen des Modells «Lernen»",
                     "Ihnen fehlen Lernrechte"], 1),
-               en=("You open the graph “Platform — production” (its own ontology) and look for the “Learn” switch. It "
+               en=("You open the graph “Platform — production” (its own model) and look for the “Learn” switch. It "
                    "is not there. Why?",
                    ["Courses are turned off in Settings",
                     "This graph has no course yet",
@@ -920,11 +920,11 @@ TOPICS = [
         source="src-readme",
         title={"ru": "Настройки", "de": "Einstellungen", "en": "Settings"},
         definition={
-            "ru": "Страница «Настройки» (#/settings): язык и тема, модель ассистента, дневной лимит токенов и ваше имя "
+            "ru": "Страница «Настройки» (#/settings): язык и тема, ИИ-модель ассистента, дневной лимит токенов и ваше имя "
                   "автора. Всё это — ваши личные настройки.",
-            "de": "Die Seite «Einstellungen» (#/settings): Sprache und Design, das Modell des Assistenten, das "
+            "de": "Die Seite «Einstellungen» (#/settings): Sprache und Design, das KI-Modell des Assistenten, das "
                   "Token-Limit pro Tag und Ihr Name als Autor·in. Alles sind Ihre persönlichen Einstellungen.",
-            "en": "The “Settings” page (#/settings): language and theme, the assistant's model, the daily token budget "
+            "en": "The “Settings” page (#/settings): language and theme, the assistant's AI model, the daily token budget "
                   "and your name as an author. All of them are your personal settings.",
         },
         explain={
@@ -934,14 +934,14 @@ TOPICS = [
                   "1. «Общие». «Язык» — RU, DE, EN: язык интерфейса. Новые темы в графе всё равно помечаются языком "
                   "самого графа; язык интерфейса берётся только для пустого графа. «Тема» — «Светлая», «Тёмная» или "
                   "«Как в системе».\n"
-                  "2. «Ассистент» — строка «модель: …». Это только сведения: модель, адрес и токен задаёт тот, кто "
+                  "2. «Ассистент» — строка «ИИ-модель: …». Это только сведения: ИИ-модель, адрес и токен задаёт тот, кто "
                   "запустил сервер, в его настройках. Ключа в браузере нет.\n"
                   "3. «Лимит токенов в день» — число и строка «Сегодня: … из … токенов · запросов: …». Вызов, который "
                   "перешёл бы лимит, не отправляется.\n"
                   "4. «Автор» — ваше имя и кнопка «Записать» («Имя записано»). ==Имя подписывает каждое ваше "
                   "изменение== и записывается в граф: история узла, скачанная копия и агенты видят, кто что добавил."
                   "\n\n"
-                  "Других настроек на этой странице нет. Всё, что касается сервера — модель, токены API и MCP, демо-графы "
+                  "Других настроек на этой странице нет. Всё, что касается сервера — ИИ-модель, токены API и MCP, демо-графы "
                   "— задаётся в его конфигурации."
                   "\n\n"
                   "Совет: пока имени нет, ваши правки подписаны случайным id вида a-1f3c9e2b. Впишите имя сразу — "
@@ -952,7 +952,7 @@ TOPICS = [
                   "1. «Allgemein». «Sprache» — RU, DE, EN: die Sprache der Oberfläche. Neue Themen in einem Graphen "
                   "tragen trotzdem die Sprache des Graphen; die Oberflächensprache gilt nur für einen leeren Graphen. "
                   "«Design» — «Hell», «Dunkel» oder «Systemeinstellung».\n"
-                  "2. «Assistent» — die Zeile «Modell: …». Nur zur Information: Modell, Adresse und Token legt fest, wer "
+                  "2. «Assistent» — die Zeile «KI-Modell: …». Nur zur Information: KI-Modell, Adresse und Token legt fest, wer "
                   "den Server betreibt, in dessen Einstellungen. Im Browser liegt kein Schlüssel.\n"
                   "3. «Token-Limit pro Tag» — eine Zahl und die Zeile «Heute: … von … Tokens · Anfragen: …». Ein Aufruf, "
                   "der das Limit überschreiten würde, wird nicht gesendet.\n"
@@ -960,7 +960,7 @@ TOPICS = [
                   "Änderungen== und wird in den Graphen geschrieben: die Historie eines Knotens, eine heruntergeladene "
                   "Kopie und Agenten sehen, wer was hinzugefügt hat."
                   "\n\n"
-                  "Weitere Einstellungen hat die Seite nicht. Was den Server betrifft — Modell, API- und MCP-Tokens, "
+                  "Weitere Einstellungen hat die Seite nicht. Was den Server betrifft — KI-Modell, API- und MCP-Tokens, "
                   "Demo-Graphen — steht in seiner Konfiguration."
                   "\n\n"
                   "Tipp: Solange kein Name eingetragen ist, tragen Ihre Änderungen eine zufällige id, etwa a-1f3c9e2b. "
@@ -971,14 +971,14 @@ TOPICS = [
                   "1. “General”. “Language” — RU, DE, EN: the interface language. New topics in a graph are still "
                   "stamped with the graph's own language; the interface language counts only for an empty graph. "
                   "“Theme” — “Light”, “Dark” or “System default”.\n"
-                  "2. “Assistant” — the line “model: …”. It only informs: the model, its address and its token are "
+                  "2. “Assistant” — the line “AI model: …”. It only informs: the AI model, its address and its token are "
                   "set by whoever runs the server, in its settings. No key lives in the browser.\n"
                   "3. “Tokens per day” — a number and the line “Today: … of … tokens · requests: …”. A call that would "
                   "cross the budget is not sent.\n"
                   "4. “Author” — your name and “Save” (“Name saved”). ==The name signs every change you "
                   "make== and is written into the graph: a node's history, a downloaded copy and agents see who added what."
                   "\n\n"
-                  "The page has no other settings. Everything about the server — the model, the API and MCP tokens, "
+                  "The page has no other settings. Everything about the server — the AI model, the API and MCP tokens, "
                   "the demo graphs — is in its configuration."
                   "\n\n"
                   "Tip: until you enter a name, your edits carry a random id, such as a-1f3c9e2b. Enter it right away "
@@ -1016,12 +1016,12 @@ TOPICS = [
                     "В Настройках, вставив свой ключ",
                     "В конфигурации сервера",
                     "Командой /model в чате"], 2),
-               de=("Der Assistent soll ein anderes Modell nutzen. Wo ändern Sie das?",
+               de=("Der Assistent soll ein anderes KI-Modell nutzen. Wo ändern Sie das?",
                    ["In den Einstellungen, Abschnitt «Assistent»",
                     "In den Einstellungen, mit einem eigenen Schlüssel",
                     "In der Konfiguration des Servers",
                     "Mit dem Befehl /model im Chat"], 2),
-               en=("You want the assistant to use another model. Where is that changed?",
+               en=("You want the assistant to use another AI model. Where is that changed?",
                    ["In Settings, the “Assistant” section",
                     "In Settings, by pasting your own key",
                     "In the server's configuration",
@@ -1069,11 +1069,11 @@ TOPICS = [
         source="src-install",
         title={"ru": "Запустить у себя: Docker", "de": "Selbst betreiben: Docker", "en": "Run it yourself: Docker"},
         definition={
-            "ru": "Loretile — один сервер в одном Docker-образе: он отдаёт приложение, держит токен модели и все графы в "
+            "ru": "Loretile — один сервер в одном Docker-образе: он отдаёт приложение, держит токен ИИ-модели и все графы в "
                   "одном файле SQLite. Запуск — одна команда docker run.",
-            "de": "Loretile ist ein Server in einem Docker-Image: er liefert die App aus, hält das Token des Modells und "
+            "de": "Loretile ist ein Server in einem Docker-Image: er liefert die App aus, hält das Token des KI-Modells und "
                   "alle Graphen in einer SQLite-Datei. Gestartet wird mit einem docker run.",
-            "en": "Loretile is one server in one Docker image: it serves the app, holds the model's token and keeps "
+            "en": "Loretile is one server in one Docker image: it serves the app, holds the AI model's token and keeps "
                   "every graph in one SQLite file. One docker run starts it.",
         },
         explain={
@@ -1100,7 +1100,7 @@ TOPICS = [
                   "/v1/messages setzen Sie zusätzlich LLM_SHAPE=anthropic.\n"
                   "2. Starten Sie:\n\n" + DOCKER + "\n\n"
                   "3. Öffnen Sie http://localhost:8080/. GET /api/health antwortet ok, sobald der Server läuft. Das "
-                  "Token des Modells bleibt auf dem Server: der Browser ruft dessen api/llm auf und sieht keinen "
+                  "Token des KI-Modells bleibt auf dem Server: der Browser ruft dessen api/llm auf und sieht keinen "
                   "Schlüssel.\n"
                   "4. Demo-Graphen. Beim ersten Start in eine leere Datenbank legt der Server einmal die Demo-Graphen "
                   "an — [:app :demos], voreingestellt true; APP_DEMOS=false — ohne sie. Ihre Sprache: "
@@ -1117,7 +1117,7 @@ TOPICS = [
                   "name (LLM_MODEL) and the token (LLM_TOKEN). For an endpoint like /v1/messages add "
                   "LLM_SHAPE=anthropic.\n"
                   "2. Start it:\n\n" + DOCKER + "\n\n"
-                  "3. Open http://localhost:8080/. GET /api/health answers ok once the server is up. The model's token "
+                  "3. Open http://localhost:8080/. GET /api/health answers ok once the server is up. The AI model's token "
                   "stays on the server: the browser calls its api/llm and never sees a key.\n"
                   "4. Demo graphs. On its first start, into an empty database, the server seeds the demo graphs once "
                   "— [:app :demos], true by default; APP_DEMOS=false for none. Their language is [:app :demos-locale] "
@@ -1354,7 +1354,7 @@ TOPICS = [
                     "Mit einer Funktion in :token-provider-file",
                     "Mit LLM_TOKEN_TTL_MS=900000 neben LLM_TOKEN",
                     "Indem jeder Browser das Token in den Einstellungen einträgt"], 1),
-               en=("The model gateway's token lives 15 minutes and comes from an internal service. How do you set that up?",
+               en=("The AI model gateway's token lives 15 minutes and comes from an internal service. How do you set that up?",
                    ["Use :token and rewrite the file every 15 minutes",
                     "A function in :token-provider-file",
                     "Set LLM_TOKEN_TTL_MS=900000 next to LLM_TOKEN",
@@ -1676,10 +1676,10 @@ TOPICS = [
                   "through POST /api/changes. The graph is always named in the body, never in the URL.",
         },
         explain={
-            "ru": "Готовые к копированию шаги: новый граф по онтологии, повтор, чтение ленты."
+            "ru": "Готовые к копированию шаги: новый граф по модели, повтор, чтение ленты."
                   "\n\n"
-                  "1. Создайте граф по онтологии и сразу положите узлы и рёбра — одним патчем:\n\n" + PATCH + "\n\n"
-                  "create.ontology — URN графа-онтологии: новый граф берёт копию её типов. У «Сервиса» (Service) identity — slug, "
+                  "1. Создайте граф по модели и сразу положите узлы и рёбра — одним патчем:\n\n" + PATCH + "\n\n"
+                  "create.ontology — URN графа-модели: новый граф берёт копию её типов. У «Сервиса» (Service) identity — slug, "
                   "поэтому узел без id получает id Service:edge-gateway, а конец ребра можно назвать "
                   "{\"type\", \"key\"}. id патча обязателен — это id вашего запроса. Патч к графу, которого нет, без "
                   "create — 404 «send \"create\" to start it».\n"
@@ -1695,11 +1695,11 @@ TOPICS = [
                   "Осторожно: id — на запрос, а не на узел. Завтрашняя синхронизация с тем же «staging-0001» получит "
                   "409 id-reused. Подробнее — в части «Графы», темы «Запись извне: /api/patch» и «Лента изменений: "
                   "/api/changes».",
-            "de": "Schritte zum Kopieren: ein neuer Graph nach einer Ontologie, eine Wiederholung, das Lesen des Feeds."
+            "de": "Schritte zum Kopieren: ein neuer Graph nach einem Modell, eine Wiederholung, das Lesen des Feeds."
                   "\n\n"
-                  "1. Legen Sie den Graphen nach der Ontologie an und schreiben Sie gleich Knoten und Kanten — in einem "
+                  "1. Legen Sie den Graphen nach dem Modell an und schreiben Sie gleich Knoten und Kanten — in einem "
                   "Patch:\n\n" + PATCH + "\n\n"
-                  "create.ontology ist die URN eines Ontologie-Graphen: der neue Graph nimmt eine Kopie seiner Typen. "
+                  "create.ontology ist die URN eines Modell-Graphen: der neue Graph nimmt eine Kopie seiner Typen. "
                   "«Dienst» (Service) hat identity slug, deshalb bekommt ein Knoten ohne id die id Service:edge-gateway, und ein "
                   "Kantenende lässt sich als {\"type\", \"key\"} nennen. Die id des Patches ist Pflicht — die id Ihrer "
                   "Anfrage. Ein Patch an einen Graphen, den es nicht gibt, ohne create — 404 „send \"create\" to start "
@@ -1716,11 +1716,11 @@ TOPICS = [
                   "Achtung: Die id gilt je Anfrage, nicht je Knoten. Die Synchronisation von morgen mit demselben "
                   "„staging-0001“ bekommt 409 id-reused. Mehr im Teil «Graphen», Themen «Schreiben von außen: "
                   "/api/patch» und «Der Änderungs-Feed: /api/changes».",
-            "en": "Copy-paste steps: a new graph on an ontology, a resend, reading the feed."
+            "en": "Copy-paste steps: a new graph on a model, a resend, reading the feed."
                   "\n\n"
-                  "1. Create the graph on the ontology and put nodes and edges in at once — one patch:\n\n" + PATCH +
+                  "1. Create the graph on the model and put nodes and edges in at once — one patch:\n\n" + PATCH +
                   "\n\n"
-                  "create.ontology is an ontology graph's URN: the new graph takes a copy of its types. Service has "
+                  "create.ontology is a model graph's URN: the new graph takes a copy of its types. Service has "
                   "identity slug, so a node with no id gets the id Service:edge-gateway, and an edge end can be named "
                   "{\"type\", \"key\"}. The patch's id is required — your request's own id. A patch to a graph that "
                   "does not exist, without create, gets 404 “send \"create\" to start it”.\n"
@@ -1761,21 +1761,21 @@ TOPICS = [
         },
         items=[
             sc(ru=("Вы шлёте патч в urn:acme:platform:qa, которого на сервере нет, и не указываете create. Ответ?",
-                   ["Граф создастся пустым, по встроенной онтологии",
+                   ["Граф создастся пустым, по встроенной модели",
                     "404: графа нет — нужно прислать create",
                     "Патч уйдёт в changesets этого URN",
-                    "Граф создастся по онтологии, указанной в узлах"], 1),
+                    "Граф создастся по модели, указанной в узлах"], 1),
                de=("Sie schicken einen Patch an urn:acme:platform:qa, den es auf dem Server nicht gibt, ohne create. "
                    "Die Antwort?",
-                   ["Der Graph wird leer mit der eingebauten Ontologie angelegt",
+                   ["Der Graph wird leer mit dem eingebauten Modell angelegt",
                     "404: den Graphen gibt es nicht — create mitschicken",
                     "Der Patch landet bei den Changesets dieser URN",
-                    "Der Graph wird nach der Ontologie aus den Knoten angelegt"], 1),
+                    "Der Graph wird nach dem Modell aus den Knoten angelegt"], 1),
                en=("You send a patch to urn:acme:platform:qa, which the server does not hold, without create. The answer?",
-                   ["The graph is made empty, on the built-in ontology",
+                   ["The graph is made empty, on the built-in model",
                     "404: no such graph — send create",
                     "The patch goes to that URN's changesets",
-                    "The graph is made on the ontology the nodes name"], 1)),
+                    "The graph is made on the model the nodes name"], 1)),
             sc(ru=("Патч из трёх узлов; у одного tier: \"gold\", которого нет в перечислении. Что запишется?",
                    ["Два верных узла, третий отвергнут",
                     "Все три, tier у третьего — пустой",
@@ -1819,13 +1819,13 @@ TOPICS = [
                "de": "Vor dem Schreiben prüfen und einen Agenten anbinden",
                "en": "Checking before writing, and connecting an agent"},
         definition={
-            "ru": "Данные можно проверить до записи: на сервере (POST /api/validate) или у себя по JSON Schema онтологии "
+            "ru": "Данные можно проверить до записи: на сервере (POST /api/validate) или у себя по JSON Schema модели "
                   "(POST /api/schema). Агенты читают графы по MCP: /api/mcp на сервере или stdio-сервер над файлом.",
             "de": "Daten lassen sich vor dem Schreiben prüfen: auf dem Server (POST /api/validate) oder bei Ihnen mit dem "
-                  "JSON Schema der Ontologie (POST /api/schema). Agenten lesen Graphen über MCP: /api/mcp auf dem Server "
+                  "JSON Schema des Modells (POST /api/schema). Agenten lesen Graphen über MCP: /api/mcp auf dem Server "
                   "oder den stdio-Server über einer Datei.",
             "en": "Data can be checked before it is written: on the server (POST /api/validate) or locally against the "
-                  "ontology's JSON Schema (POST /api/schema). Agents read graphs over MCP: /api/mcp on the server, or "
+                  "model's JSON Schema (POST /api/schema). Agents read graphs over MCP: /api/mcp on the server, or "
                   "the stdio server over a file.",
         },
         explain={
@@ -1834,10 +1834,10 @@ TOPICS = [
                   "1. Спросите сервер. /api/validate прогоняет ту же проверку, что и запись, ничего не сохраняет и "
                   "называет каждую проблему каждого элемента. Формы: {graph | ontology} плюс {nodes, edges}, "
                   "{type, object} или {type, objects}.\n\n" + VALIDATE + "\n\n"
-                  "2. Проверяйте у себя. /api/schema отдаёт онтологию одним JSON Schema (draft 2020-12) — его "
+                  "2. Проверяйте у себя. /api/schema отдаёт модель одним JSON Schema (draft 2020-12) — его "
                   "компилирует любой стандартный валидатор; в JavaScript это ajv 8 (Ajv2020, strict: false).\n\n" +
                   SCHEMA_PY + "\n\n"
-                  "Схема меняется только с онтологией: храните x-version и шлите {\"graph\": …, \"version\": …} — "
+                  "Схема меняется только с моделью: храните x-version и шлите {\"graph\": …, \"version\": …} — "
                   "ответ {\"unchanged\": true}, пока она актуальна.\n"
                   "3. Подключите агента к /api/mcp (первая строка ниже). Пусть начинает с list-graphs и "
                   "describe-ontology; validate-json и get-schema — те же проверки. Без отдельного графа на сервере: "
@@ -1847,17 +1847,17 @@ TOPICS = [
                   "только /api/validate: существует ли узел, занят ли ключ, число связей, циклы."
                   "\n\n"
                   "Совет: называйте концы рёбер {\"type\", \"key\"} — тогда схема проверит у вас и домен с диапазоном; "
-                  "у конца, заданного id, тип ей не виден. Подробнее — в части «Онтологии», темы «Проверка JSON: POST "
-                  "/api/validate» и «Онтология как JSON Schema».",
+                  "у конца, заданного id, тип ей не виден. Подробнее — в части «Модели», темы «Проверка JSON: POST "
+                  "/api/validate» и «Модель как JSON Schema».",
             "de": "Wie Sie einen Fehler vor dem Schreiben fangen und einem Agenten die Graphen geben."
                   "\n\n"
                   "1. Fragen Sie den Server. /api/validate führt dieselbe Prüfung wie ein Schreibvorgang aus, speichert "
                   "nichts und nennt jedes Problem jedes Elements. Formen: {graph | ontology} plus {nodes, edges}, "
                   "{type, object} oder {type, objects}.\n\n" + VALIDATE + "\n\n"
-                  "2. Prüfen Sie bei sich. /api/schema liefert die Ontologie als ein JSON Schema (draft 2020-12), das "
+                  "2. Prüfen Sie bei sich. /api/schema liefert das Modell als ein JSON Schema (draft 2020-12), das "
                   "jeder Standard-Validator kompiliert; in JavaScript ajv 8 (Ajv2020, strict: false).\n\n" + SCHEMA_PY +
                   "\n\n"
-                  "Das Schema ändert sich nur mit der Ontologie: behalten Sie x-version und schicken Sie {\"graph\": …, "
+                  "Das Schema ändert sich nur mit dem Modell: behalten Sie x-version und schicken Sie {\"graph\": …, "
                   "\"version\": …} — Antwort {\"unchanged\": true}, solange es aktuell ist.\n"
                   "3. Binden Sie einen Agenten an /api/mcp an (erste Zeile unten). Er beginnt am besten mit list-graphs "
                   "und describe-ontology; validate-json und get-schema sind dieselben Prüfungen. Ohne Graph auf einem "
@@ -1868,16 +1868,16 @@ TOPICS = [
                   "Verknüpfungen, Zyklen."
                   "\n\n"
                   "Tipp: Nennen Sie Kantenenden {\"type\", \"key\"} — dann prüft das Schema bei Ihnen auch Domain und "
-                  "Range; bei einem Ende als id sieht es den Typ nicht. Mehr im Teil «Ontologien», Themen «JSON prüfen: "
-                  "POST /api/validate» und «Die Ontologie als JSON Schema».",
+                  "Range; bei einem Ende als id sieht es den Typ nicht. Mehr im Teil «Modelle», Themen «JSON prüfen: "
+                  "POST /api/validate» und «Das Modell als JSON Schema».",
             "en": "How to catch a mistake before it is written, and how to give an agent the graphs."
                   "\n\n"
                   "1. Ask the server. /api/validate runs the same check as a write, stores nothing and names every "
                   "problem of every item. Shapes: {graph | ontology} plus {nodes, edges}, {type, object} or "
                   "{type, objects}.\n\n" + VALIDATE + "\n\n"
-                  "2. Check locally. /api/schema answers the ontology as one JSON Schema (draft 2020-12) that any "
+                  "2. Check locally. /api/schema answers the model as one JSON Schema (draft 2020-12) that any "
                   "standard validator compiles; in JavaScript, ajv 8 (Ajv2020, strict: false).\n\n" + SCHEMA_PY + "\n\n"
-                  "The schema changes only with the ontology: keep x-version and send {\"graph\": …, \"version\": …} "
+                  "The schema changes only with the model: keep x-version and send {\"graph\": …, \"version\": …} "
                   "— the answer is {\"unchanged\": true} while it is current.\n"
                   "3. Connect an agent to /api/mcp (the first line below). Have it start with list-graphs and "
                   "describe-ontology; validate-json and get-schema are the same checks. With no graph on a server: "
@@ -1887,8 +1887,8 @@ TOPICS = [
                   "/api/validate sees: whether a node exists, whether a key is taken, link counts, cycles."
                   "\n\n"
                   "Tip: name edge ends {\"type\", \"key\"} — then the schema checks domain and range locally too; for "
-                  "an end given by id it cannot see the type. More in the part “Ontologies”, topics “Checking JSON: "
-                  "POST /api/validate” and “The ontology as JSON Schema”.",
+                  "an end given by id it cannot see the type. More in the part “Models”, topics “Checking JSON: "
+                  "POST /api/validate” and “The model as JSON Schema”.",
         },
         example={
             "ru": "Перед ночной синхронизацией каталог сервисов проверяет пачку.\n"

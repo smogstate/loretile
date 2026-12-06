@@ -70,16 +70,19 @@
               copy (conj copy)))))
 
 (defn- latest-copy
-  "The op that moves graph `gid` to its ontology graph's current copy
+  "The op that moves graph `gid` to its ontology graph's current copy — `to`
+   \"latest\" — or onto ANOTHER ontology graph, `to` its URN (2026-12-06)
    (`fold/ontology-copy-op` at that graph's head) — judged on the data as a
-   migration: a field newly required that nodes lack is refused, naming
-   them — or {:error …}."
-  [gid]
-  (let [oid (:ontology (some #(when (= gid (:id %)) %) (graphs/list-graphs)))
+   migration: a type the model lacks (the patch's nodes retype them), a
+   field newly required that nodes lack is refused, naming them — or
+   {:error …}."
+  [gid to]
+  (let [oid (if (= "latest" to) (:ontology (some #(when (= gid (:id %)) %) (graphs/list-graphs))) to)
         o (when (schema/graph-id? oid) (graphs/kg-of oid))]
     (cond
       (not (schema/graph-id? oid)) {:error (str gid " is on no ontology graph: nothing to update")}
       (nil? o) {:error (str "its ontology graph " oid " is not on this server")}
+      (not (:ontology-graph? (:kg o))) {:error (str oid " is a data graph, not an ontology graph")}
       :else (or (fold/ontology-copy-op (:kg o) oid (:last-id o))
                 {:error (str oid " is not a whole ontology: a type at least, and no problems")}))))
 
@@ -108,7 +111,7 @@
         made (when (map? (:create p)) (creation (:create p)))
         ;; set.ontology "latest": the copy of the graph's ontology graph as it stands,
         ;; read before the graph's lock (it reads the ontology graph)
-        latest (when (= "latest" (get-in p [:set :ontology])) (latest-copy gid))]
+        latest (when-let [to (get-in p [:set :ontology])] (latest-copy gid to))]
     (cond
       (not (schema/graph-id? gid)) [400 {:error "\"graph\" names the graph by its URN: urn:<namespace>:<name>[:<name>…]"}]
       (lp/problem p) [400 {:error (lp/problem p)}]

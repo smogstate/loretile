@@ -15,6 +15,7 @@
   (:require [clojure.string :as str]
             [loretile.fold :as fold]
             [loretile.profile :as profile]
+            [loretile.schema :as schema]
             [loretile.typing :as typing]))
 
 (def modes #{"merge" "replace" "snapshot"})
@@ -52,8 +53,8 @@
     (not (map? m)) (str what " is an object")
     (seq (remove (set (concat (keys settings) [:ontology])) (keys m)))
     (str "unknown " what " field " (name (first (remove (set (concat (keys settings) [:ontology])) (keys m)))))
-    (and (= what "set") (contains? m :ontology) (not= "latest" (:ontology m)))
-    "set.ontology is \"latest\": the graph takes its ontology graph's current copy"
+    (and (= what "set") (contains? m :ontology) (not= "latest" (:ontology m)) (not (schema/graph-id? (:ontology m))))
+    "set.ontology is \"latest\" (the graph takes its ontology graph's current copy) or another ontology graph's URN (the graph moves onto it)"
     (not (and (names? (:search m)) (names? (:embed m)))) (str what ".search and " what ".embed are lists of property names")
     (and (contains? m :title) (not (id? (:title m)))) (str what ".title is a text")))
 

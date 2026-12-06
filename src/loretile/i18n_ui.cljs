@@ -904,7 +904,6 @@
    :ui/assistant-intake {:ru "Ассистент" :de "Assistent" :en "Assistant"}
    :ui/new-topic {:ru "Новая тема" :de "Neues Thema" :en "New topic"}
    :ui/new-link {:ru "Новая связь" :de "Neue Verknüpfung" :en "New link"}
-   :ui/export-log {:ru "Экспорт log.edn" :de "log.edn exportieren" :en "Export log.edn"}
    :ui/save-sources-to-folder {:ru "Сохранить источники в папку…" :de "Quellen in einen Ordner speichern…" :en "Save sources to a folder…"}
    :ui/files-saved {:ru "Сохранено файлов: {n}" :de "Gespeicherte Dateien: {n}" :en "Files saved: {n}"}
    :ui/course-word {:ru "курс" :de "Kurs" :en "course"}
@@ -1233,9 +1232,35 @@
    :ui/original-read-only {:ru "Это общий пример — его нельзя менять. Чтобы добавлять узлы и собирать курсы, сделайте свою копию."
                            :de "Das ist ein gemeinsames Beispiel — es lässt sich nicht ändern. Um Knoten hinzuzufügen und Kurse zu bauen, legen Sie eine eigene Kopie an."
                            :en "This is a shared example — it cannot be changed. To add nodes and make courses, make your own copy."}
-   :ui/model-copy-note {:ru "Это ваша копия модели «{title}». Графы, сделанные раньше, остаются на исходной модели; новые графы можно делать на этой."
-                        :de "Das ist Ihre Kopie des Modells „{title}“. Früher angelegte Graphen bleiben beim ursprünglichen Modell; neue Graphen können Sie auf dieser anlegen."
-                        :en "This is your copy of the model «{title}». Graphs made earlier stay on the original model; new graphs can be made on this one."}
+   :ui/model-copy-note {:ru "Это ваша копия модели «{title}». Графы на исходной модели можно перенести на эту; новые графы можно делать на этой."
+                        :de "Das ist Ihre Kopie des Modells „{title}“. Graphen auf dem ursprünglichen Modell lassen sich auf diese übertragen; neue Graphen können Sie auf dieser anlegen."
+                        :en "This is your copy of the model «{title}». Graphs on the original model can move onto this one; new graphs can be made on it."}
+   :ui/rebind-move-graphs {:ru "Перенести графы…" :de "Graphen übertragen…" :en "Move graphs…"}
+   :ui/rebind-to-copy {:ru "Перенести на эту модель" :de "Auf dieses Modell übertragen" :en "Move onto this model"}
+   :ui/rebind-open {:ru "Сменить модель…" :de "Modell wechseln…" :en "Change the model…"}
+   :ui/rebind-heading {:ru "Перенести граф на другую модель" :de "Den Graphen auf ein anderes Modell übertragen" :en "Move the graph onto another model"}
+   :ui/rebind-lead {:ru "Узлы, их поля и связи останутся. Поменяется модель, по которой граф описан, и типы узлов, которых в ней нет. Ничего не записывается, пока вы не нажмёте «Сменить»; потом это можно отменить."
+                    :de "Knoten, ihre Felder und Verknüpfungen bleiben. Es ändern sich das Modell, nach dem der Graph beschrieben ist, und die Knotentypen, die es nicht hat. Nichts wird gespeichert, bevor Sie „Wechseln“ drücken; danach lässt es sich rückgängig machen."
+                    :en "Nodes, their fields and links stay. What changes is the model the graph is described by, and the node types it lacks. Nothing is stored until you press «Change»; it can be undone after."}
+   :ui/rebind-target {:ru "Новая модель:" :de "Neues Modell:" :en "New model:"}
+   :ui/rebind-no-models {:ru "Других моделей пока нет. Сделайте новую модель в «Графах» или откройте модель-пример — откроется ваша копия."
+                         :de "Noch gibt es keine anderen Modelle. Legen Sie unter „Graphen“ ein neues Modell an oder öffnen Sie ein Beispielmodell — es öffnet sich Ihre Kopie."
+                         :en "There are no other models yet. Make a new model in «Graphs», or open an example model — your own copy opens."}
+   :ui/rebind-types {:ru "Этих типов в новой модели нет — чем станут их узлы:" :de "Diese Typen hat das neue Modell nicht — was aus ihren Knoten wird:" :en "The new model lacks these types — what their nodes become:"}
+   :ui/rebind-type {:ru "«{type}» — узлов: {n}" :de "„{type}“ — Knoten: {n}" :en "«{type}» — nodes: {n}"}
+   :ui/rebind-choose {:ru "— выберите тип —" :de "— Typ wählen —" :en "— choose a type —"}
+   :ui/rebind-ok {:ru "Ничего не ломается: узлы, их поля и связи подходят к новой модели." :de "Nichts geht kaputt: Knoten, ihre Felder und Verknüpfungen passen zum neuen Modell." :en "Nothing breaks: the nodes, their fields and links fit the new model."}
+   :ui/rebind-breaks {:ru "Перенос сломал бы данные. Сначала исправьте:" :de "Die Übertragung würde Daten zerstören. Beheben Sie zuerst:" :en "The move would break data. Fix this first:"}
+   :ui/rebind-go {:ru "Сменить" :de "Wechseln" :en "Change"}
+   :ui/rebind-done {:ru "Граф теперь на модели «{title}»" :de "Der Graph ist jetzt auf dem Modell „{title}“" :en "The graph is now on the model «{title}»"}
+   :ui/rebind-unmapped {:ru "Выберите, чем станут узлы типа «{type}»." :de "Wählen Sie, was aus den Knoten des Typs „{type}“ wird." :en "Choose what the nodes of type «{type}» become."}
+   :ui/rebind-lost-relation {:ru "Связей «{rel}» ({n}) в новой модели нет: добавьте такую связь в модель или удалите эти связи."
+                             :de "Verknüpfungen „{rel}“ ({n}) gibt es im neuen Modell nicht: Fügen Sie dem Modell diese Verknüpfung hinzu oder löschen Sie diese Verknüpfungen."
+                             :en "The new model has no «{rel}» links ({n}): add that link to the model, or remove these links."}
+   :ui/rebind-misfit-edge {:ru "«{from}» —{rel}→ «{to}»: в новой модели эта связь не соединяет «{a}» и «{b}». Выберите другой тип или поправьте связь в модели."
+                           :de "„{from}“ —{rel}→ „{to}“: Im neuen Modell verbindet diese Verknüpfung „{a}“ und „{b}“ nicht. Wählen Sie einen anderen Typ oder passen Sie die Verknüpfung im Modell an."
+                           :en "«{from}» —{rel}→ «{to}»: in the new model this link does not join «{a}» and «{b}». Choose another type, or fix the link in the model."}
+   :ui/rebind-untyped {:ru "У некоторых узлов нет типа — дайте им тип." :de "Einige Knoten haben keinen Typ — geben Sie ihnen einen." :en "Some nodes have no type — give them one."}
    :ui/material-text-label {:ru "Текст материала — его прочтёт тот, кто учится"
                             :de "Text des Materials — ihn liest, wer lernt"
                             :en "The material's text — what a learner reads"}

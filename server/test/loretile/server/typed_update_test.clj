@@ -322,6 +322,46 @@
   (testing "an update touching no required field does not need them sent"
     (is (:stored (upd "n1" {:email "new@acme.io"})))))
 
+;; a change carrying a copy is judged whole as a migration: a node in it with NO
+;; type slipped past (2026-12-06) — a patch's create, a first change the server binds
+(deftest a-first-change-types-every-node
+  (setup!)
+  (let [[status body] (apply* {:graph "urn:test:typed:untyped" :create {:title "Untyped" :ontology O}
+                               :nodes [{:id "x" :title "X"}]})]
+    (is (= [422 "unknown-node-type"] [status (name (:error body))]) "a create with an untyped node: refused")
+    (is (not (graphs/exists? "urn:test:typed:untyped")) "nothing stored"))
+  (let [[_ v] (patch/validate (json-in {:ontology O :nodes [{:id "x" :title "X"}]}))]
+    (is (= [["type" "required"]] (for [it (:items v) x (:problems it)] [(:field x) (:rule x)])) "the validation agrees"))
+  (let [r (graphs/append! "urn:test:typed:first" [{:ev/id "f1" :ev/ns "t" :ev/actor "t" :ev/ts 1 :ev/type :change
+                                                    :ops [[:graph-set {:title "First" :ontology O}]
+                                                          [:node-set "x" {:title "X"}]]}] 0)]
+    (is (= :unknown-node-type (get-in r [:error :error])) "a first change naming the model: the copy filled in, the node judged"))
+  (is (= 200 (first (apply* {:graph "urn:test:typed:typed" :create {:title "Typed" :ontology O}
+                             :nodes [{:id "t" :type "Team" :title "T" :properties {:name "Core"}}]})))
+      "typed, it is stored"))
+
+;; an agent moves a graph onto another model with one `change` (MCP, POST
+;; /api/graph/append): the graph-set names the model, the server fills in its
+;; copy (fold/bound), the guard judges the move whole (2026-12-06)
+(deftest a-graph-moves-onto-another-model
+  (setup!)
+  (let [O2 "urn:test:typed:onto2" M "urn:test:typed:mover"
+        move (fn [id & ops] (graphs/append! M [{:ev/id id :ev/ns M :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)}] 0))]
+    (is (nil? (:error (graphs/copy! O O2 {:title "Typed 2"}))))
+    (write! {:graph M :create {:title "Mover" :ontology O} :nodes [{:id "t" :type "Team" :title "T" :properties {:name "Core"}}]})
+    (is (nil? (:error (graphs/append! O2 [{:ev/id "o2" :ev/ns O2 :ev/actor "t" :ev/ts 1 :ev/type :change
+                                            :ops [[:node-set "Crew" {:title "Crew" :status :accepted}]]}] 0))))
+    (is (= :ontology-breaks-data (get-in (move "mv0" [:graph-set {:ontology O2}] [:node-set "t" {:kind :Nope}]) [:error :error]))
+        "a type the new model lacks: refused whole")
+    (is (nil? (:error (move "mv1" [:graph-set {:ontology O2}] [:node-set "t" {:kind :Crew :properties {"name" nil}}]))))
+    (is (= O2 (get-in (graphs/heads M) [:ontology :graph])) "on the new model, its copy filled in")
+    (is (= :Crew (graphs/with-reader M #(:kind (second (fold/node % "t"))))))
+    (testing "a patch (MCP's change too): set.ontology names the model, the nodes carry their new type"
+      (is (= 422 (first (apply* {:graph M :set {:ontology O}}))) "Crew is no type of O: refused whole")
+      (is (= 200 (first (apply* {:graph M :set {:ontology O} :nodes [{:id "t" :type "Team" :properties {:name "Core"}}]}))))
+      (is (= O (get-in (graphs/heads M) [:ontology :graph])))
+      (is (= 400 (first (apply* {:graph M :set {:ontology D}}))) "a data graph is no model"))))
+
 (deftest replace-and-keyed-nodes
   (setup!)
   (write! {:graph D :nodes [{:id "k1" :type "Service" :title "K1" :properties {:name "Keyed" :code "KEY-1" :level 2 :status "draft" :email "k@acme.io" :ratio 0.1}}]})

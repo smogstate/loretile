@@ -4,7 +4,8 @@
 // no banner; a new tab starts on the last graph opened; a reload keeps the
 // tab's own graph; deleting tab 1's graph from tab 2 gives tab 1 a neutral
 // notice (no error banner) — shown when tab 1 is looked at, gone on its own —
-// and lands it on the Graphs view.
+// and lands it on the Graphs view. A graph made by a patch types its nodes
+// (a first change names a type for every node).
 // Usage: node test/tabs-check.js
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
@@ -19,7 +20,7 @@ const A = 'urn:test:alpha', B = 'urn:test:beta';
   const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
     body: JSON.stringify(body) }).then((r) => r.json());
   for (const [g, t] of [[A, 'Альфа'], [B, 'Бета']]) {
-    check((await patch({ graph: g, id: 'c-' + t, create: { title: t }, nodes: [{ id: 'n-' + t, title: 'Узел ' + t }] })).stored, 'graph ' + t + ' on the server');
+    check((await patch({ graph: g, id: 'c-' + t, create: { title: t }, nodes: [{ id: 'n-' + t, type: 'Concept', title: 'Узел ' + t }] })).stored, 'graph ' + t + ' on the server');
   }
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   const tab = async () => {

@@ -36,7 +36,7 @@ SOURCES = [
                      "de": "Loretile installieren und einrichten"}, "docs/installation.md"),
     ("src-design", {"ru": "Принципы проектирования", "en": "The design principles", "de": "Die Gestaltungsprinzipien"},
      "src/loretile/design.cljc"),
-    ("src-typing", {"ru": "Типизированные онтологии", "en": "Typed ontologies", "de": "Typisierte Ontologien"},
+    ("src-typing", {"ru": "Типизированные модели", "en": "Typed models", "de": "Typisierte Modelle"},
      "src/loretile/typing.cljc"),
 ]
 SOURCE_IDS = {s[0] for s in SOURCES}
@@ -48,10 +48,10 @@ PARTS = [
       "de": "Das praktische Handbuch: wie Sie einen Graphen öffnen und bearbeiten, eine Ansicht bauen, den Assistenten fragen, einen eigenen Server betreiben und andere Systeme anschließen.",
       "en": "The hands-on manual: how to open and edit a graph, build a view, ask the assistant, run your own server and connect other systems to it."}),
     ("part-ontologies", ["course_onto_a", "course_onto_b", "course_onto_c"],
-     {"ru": "Часть 2. Онтологии", "de": "Teil 2. Ontologien", "en": "Part 2. Ontologies"},
-     {"ru": "Онтологии подробно: граф типов и связей, типизированные поля, типы значений, интерфейсы, каждый принцип проектирования, проверка модели, вопросы компетенции, версии и проверка данных.",
-      "de": "Ontologien im Detail: der Graph der Typen und Beziehungen, typisierte Felder, Werttypen, Schnittstellen, jedes Gestaltungsprinzip, die Modellprüfung, Kompetenzfragen, Versionen und die Prüfung der Daten.",
-      "en": "Ontologies in depth: the graph of types and relations, typed fields, value types, interfaces, every design principle, the model check, competency questions, versions and validating data."}),
+     {"ru": "Часть 2. Модели", "de": "Teil 2. Modelle", "en": "Part 2. Models"},
+     {"ru": "Модели (онтологии) подробно: граф типов и связей, типизированные поля, типы значений, интерфейсы, каждый принцип проектирования, проверка модели, вопросы компетенции, версии и проверка данных.",
+      "de": "Modelle (Ontologien) im Detail: der Graph der Typen und Beziehungen, typisierte Felder, Werttypen, Schnittstellen, jedes Gestaltungsprinzip, die Modellprüfung, Kompetenzfragen, Versionen und die Prüfung der Daten.",
+      "en": "Models (ontologies) in depth: the graph of types and relations, typed fields, value types, interfaces, every design principle, the model check, competency questions, versions and validating data."}),
     ("part-graphs", ["course_graphs_a", "course_graphs_b"],
      {"ru": "Часть 3. Графы", "de": "Teil 3. Graphen", "en": "Part 3. Graphs"},
      {"ru": "Графы подробно: карта, виды, большие графы, ассистент, история изменений и запись из других систем.",
