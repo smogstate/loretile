@@ -142,14 +142,62 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
                    { types: [{ id: 'booking', label: 'бронь', description: 'Запись о номере.' }],
                      relations: [{ id: 'makes', label: 'делает', from: 'guest', to: 'booking' }], note: 'Гостиница.' }]);
   await sleep(1400);   // the first part answered, the second on its way
-  const prog = await page.$eval('.intake-progress', (e) => e.textContent).catch(() => '');
-  check(/стр\. \d+–\d+ · ищу типы и связи · 2\/\d/.test(prog), 'a long PDF shows its progress: ' + prog);
+  // THE PROGRESS CARD: the file and its size, a segment per part, the part's pages,
+  // step and seconds, what was found so far — the same as the cards below
+  const card = () => page.evaluate(() => {
+    const c = document.querySelector('.intake-progress');
+    if (!c) return null;
+    const segs = [...c.querySelectorAll('ol.progress-parts > li')];
+    return { role: c.getAttribute('role'), live: c.getAttribute('aria-live'), text: c.textContent,
+      head: (c.querySelector('.progress-head') || {}).textContent || '', now: (c.querySelector('.progress-now') || {}).textContent || '',
+      found: (c.querySelector('.progress-found') || {}).textContent || '', stop: !!c.querySelector('.stop'),
+      segs: segs.map((e) => ({ cls: e.className, label: e.getAttribute('aria-label'), title: e.title, text: e.textContent, color: getComputedStyle(e).color })) };
+  });
+  const pileCount = () => page.evaluate(() => [document.querySelectorAll('.card-type').length, document.querySelectorAll('.card-relation').length]);
+  const c1 = await card();
+  check(!!c1 && c1.role === 'status' && c1.live === 'polite', 'a long PDF shows a progress card, a polite status');
+  check(!!c1 && /hotel\.pdf · 15 стр\./.test(c1.head), 'its head: the file and its pages: ' + (c1 && c1.head));
+  check(!!c1 && /^стр\. \d+–\d+ · ищу типы и связи · \d+ с$/.test(c1.now), 'the part\'s pages, the step and its seconds: ' + (c1 && c1.now));
+  const nSegs = c1 ? c1.segs.length : 0;
+  check(nSegs > 2 && c1.segs.map((x) => x.text.replace(' ✓', '')).join(',') === Array.from({ length: nSegs }, (_, i) => i + 1).join(','),
+    'one numbered segment per part: ' + nSegs);
+  check(!!c1 && c1.segs[0].cls === 'done' && /✓/.test(c1.segs[0].text) && c1.segs[1].cls === 'reading' && c1.segs.slice(2).every((x) => x.cls === 'waiting')
+        && /^стр\. \d+–\d+ — прочитано$/.test(c1.segs[0].label) && /— читаю$/.test(c1.segs[1].label),
+    'the first part read ✓, the second being read, the rest waiting — each labelled');
+  let pc = await pileCount();
+  check(!!c1 && c1.found === `Найдено: типы ${pc[0]} · связи ${pc[1]}` && pc[0] === 1, 'the tally is what the cards show: ' + (c1 && c1.found));
+  check(!!c1 && c1.stop, 'Stop while reading');
   check(await page.$$eval('.card-type', (cs) => cs.some((c) => /гость/.test(c.textContent))), 'the first part\'s cards are there before the last part');
-  await sleep(4000);
+  await sleep(2400);   // the second part failed, the third read
+  const c2 = await card();
+  const failed = c2 && c2.segs[1];
+  check(!!failed && failed.cls === 'failed' && /^стр\. \d+–\d+ — ошибка: .+/.test(failed.label) && failed.title === failed.label
+        && failed.color === 'rgb(208, 59, 59)',
+    'a failed part is red, its error in its title and label: ' + (failed && failed.label + ' ' + failed.color));
+  check(!!c2 && c2.segs.filter((x) => x.cls === 'done').length === 2, 'the done count grows');
+  pc = await pileCount();
+  check(!!c2 && c2.found === `Найдено: типы ${pc[0]} · связи ${pc[1]}` && pc[0] === 2 && pc[1] === 1, 'the tally follows the cards: ' + (c2 && c2.found));
+  await sleep(2500);
   check(/стр\. \d+–\d+ — Ошибка: /.test(await msgs()), 'the part that failed says so');
   check(await page.$$eval('.card-type', (cs) => cs.some((c) => /бронь/.test(c.textContent))) && (await page.$$('.card-relation')).length === 1,
     'and the next part goes on: its cards too');
+  for (let i = 0; i < 20 && await page.$('.intake-progress'); i++) await sleep(250);
   check(/Предложено типов: 2, связей: 1/.test(await msgs()) && await page.$('.intake-progress') === null, 'at the end: what was proposed, the progress gone');
+  check((await page.evaluate(() => window.__calls.length)) === nSegs, 'a segment for each part the model read');
+  // the seconds tick (a slower model), and Stop ends the reading after the part in hand
+  await newChat();
+  await page.evaluate(() => { window.__delay = 4000; });
+  await drop(PDF, [{ types: [{ id: 'room', label: 'номер', description: 'Где живут.' }], relations: [] }]);
+  const secs = async () => +(((await card()) || {}).now || '').replace(/.* (\d+) с$/, '$1');
+  const s1 = await secs();
+  await sleep(2000);
+  const s2 = await secs();
+  check(s2 >= s1 + 1, `the seconds on the part tick: ${s1} → ${s2}`);
+  await page.click('.intake-progress .stop');
+  for (let i = 0; i < 30 && await page.$('.intake-progress'); i++) await sleep(250);
+  await sleep(500);
+  check(await page.$('.intake-progress') === null && (await page.evaluate(() => window.__calls.length)) === 1, 'Stop stops: no part after the one in hand');
+  await page.evaluate(() => { window.__delay = 1500; });
   // the graph changed meanwhile: said, never a silent end
   await newChat();
   await drop(PDF, [{ types: [{ id: 'room', label: 'номер', description: 'Где живут.' }], relations: [] }]);

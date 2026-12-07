@@ -606,9 +606,23 @@ button .ico, .btn .ico { width: 16px; height: 16px; }
 /* intake: progress while a document is read, and the review pile's bar */
 .bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin: 4px 0 8px; }
 .bar > div { height: 100%; background: var(--accent); transition: width .3s; }
-.intake-progress { font-size: 13px; color: var(--muted); padding: 6px 0; }
+/* the progress card while a document is read: a proposal card's frame, one
+   segment per part (read, being read, failed, waiting), the step and its seconds */
+.intake-progress { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px;
+  padding: 10px 12px; margin: 6px 0; background: var(--card); font-size: 13px; }
+.intake-progress .progress-head { overflow-wrap: anywhere; }
 .intake-progress .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.intake-progress .stop { padding: 3px 10px; font-size: 12px; }
+.intake-progress .progress-now { color: var(--muted); font-variant-numeric: tabular-nums; }
+.intake-progress .stop { padding: 3px 10px; font-size: 12px; flex: none; }
+.progress-parts { list-style: none; margin: 6px 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.progress-parts li { min-width: 30px; padding: 2px 6px; border-radius: 6px; text-align: center; font-size: 11px;
+  font-variant-numeric: tabular-nums; border: 1px solid var(--line); color: var(--muted); background: var(--bg); }
+.progress-parts li.done { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); }
+.progress-parts li.reading { border-color: var(--accent); color: var(--fg); animation: part-reading 1.6s ease-in-out infinite; }
+.progress-parts li.failed { border-color: var(--danger); color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+@keyframes part-reading { 50% { background: var(--accent-soft); } }
+@media (prefers-reduced-motion: reduce) { .progress-parts li.reading { animation: none; background: var(--accent-soft); } }
+.intake-progress .progress-found { margin-top: 6px; color: var(--fg); font-variant-numeric: tabular-nums; }
 .cards .more { font-size: 12px; margin: 6px 2px; }
 .cards .accept-all { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 .cards .accept-all button { font-size: 12px; }

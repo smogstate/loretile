@@ -145,6 +145,21 @@
    :chat/reply-not-json {:ru "ответ ИИ-модели не в нужном виде (нет JSON)" :de "die Antwort des KI-Modells hat nicht die erwartete Form (kein JSON)" :en "the AI model's reply is not in the expected form (no JSON)"}
    :chat/part-split {:ru "{part}: ответ не уместился — читаю эту часть двумя половинами." :de "{part}: Die Antwort war zu lang — ich lese diesen Teil in zwei Hälften." :en "{part}: the reply did not fit — reading this part in two halves."}
    :chat/step-topics {:ru "ищу темы" :de "suche Themen" :en "finding topics"}
+   :chat/step-topics-data {:ru "ищу узлы" :de "suche Knoten" :en "finding nodes"}
+   :chat/parts-count {:ru "частей: {n}" :de "{n} Teile" :en "{n} parts"}
+   :chat/parts-list {:ru "Части документа" :de "Teile des Dokuments" :en "Parts of the document"}
+   :chat/part-status-done {:ru "{part} — прочитано" :de "{part} — gelesen" :en "{part} — read"}
+   :chat/part-status-reading {:ru "{part} — читаю" :de "{part} — wird gelesen" :en "{part} — being read"}
+   :chat/part-status-failed {:ru "{part} — ошибка: {error}" :de "{part} — Fehler: {error}" :en "{part} — failed: {error}"}
+   :chat/part-status-waiting {:ru "{part} — ждёт" :de "{part} — wartet" :en "{part} — waiting"}
+   :chat/seconds {:ru "{n} с" :de "{n} s" :en "{n} s"}
+   :chat/found {:ru "Найдено:" :de "Gefunden:" :en "Found:"}
+   :chat/found-topics {:ru "темы" :de "Themen" :en "topics"}
+   :chat/found-topics-data {:ru "узлы" :de "Knoten" :en "nodes"}
+   :chat/found-links {:ru "связи" :de "Verknüpfungen" :en "links"}
+   :chat/found-questions {:ru "вопросы" :de "Fragen" :en "questions"}
+   :chat/found-types {:ru "типы" :de "Typen" :en "types"}
+   :chat/found-relations {:ru "связи" :de "Beziehungen" :en "relations"}
    :chat/step-types {:ru "ищу типы и связи" :de "suche Typen und Beziehungen" :en "finding types and relations"}
    :chat/vocab-moved {:ru "Вы перешли в другой граф — чтение остановлено. Пришедшие карточки ждут в «{graph}»: вернитесь туда, чтобы их разобрать." :de "Sie haben den Graphen gewechselt — das Lesen ist angehalten. Die gekommenen Karten warten in „{graph}“: kehren Sie dorthin zurück, um sie zu entscheiden." :en "You switched graphs — reading stopped. The cards that came wait in «{graph}»: go back there to decide them."}
    :chat/step-links {:ru "оцениваю связи" :de "prüfe Verknüpfungen" :en "judging links"}

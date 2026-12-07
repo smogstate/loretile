@@ -1,4 +1,4 @@
-// A LONG document through the intake: read in parts with a progress bar
+// A LONG document through the intake: read in parts with a progress card
 // and a stop button, reviewed five topic cards at a time with drafts riding
 // inside, links held back until their topics exist; the sitting remembers
 // its graph (cards from another graph cannot be accepted), «new
@@ -82,13 +82,26 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   await G.passTriage(page);   // nothing open yet: the one door asks first
   await sleep(300);
 
-  const prog = await page.$eval('.intake-progress', (e) => e.textContent).catch(() => '');
+  const prog = await page.$eval('.intake-progress .progress-now', (e) => e.textContent).catch(() => '');
   // either step of part 1: on a loaded machine (make checks, 8 at a time) the
   // triage takes longer and the 700 ms topics answer is already in (2026-11-25);
-  // under load it may already be on part 2 (стр. 8–12 · 2/2)
-  check(/стр\. \d+–\d+ · (ищу темы|оцениваю связи) · [12]\/2/.test(prog), 'progress names the pages, the step and the part: ' + prog);
-  check(await page.$('.intake-progress .bar') !== null && await page.$('.intake-progress .stop') !== null,
-    'progress bar and stop button while reading');
+  // under load it may already be on part 2 (стр. 8–12)
+  check(/^стр\. \d+–\d+ · (ищу темы|оцениваю связи) · \d+ с$/.test(prog), 'the progress card names the pages, the step and its seconds: ' + prog);
+  check(/fixture-long\.txt · частей: 2/.test(await page.$eval('.intake-progress .progress-head', (e) => e.textContent).catch(() => '')),
+    'its head: the file and its parts');
+  check((await page.$$('.intake-progress ol.progress-parts > li')).length === 2 && await page.$('.intake-progress .stop') !== null,
+    'a segment per part and a stop button while reading');
+  // the tally is what the cards show: topics and links (the pile's «из N»), a question per topic here
+  for (let i = 0; i < 40 && !/темы [1-9]/.test(await page.$eval('.intake-progress .progress-found', (e) => e.textContent).catch(() => '')); i++) await sleep(100);
+  const tally = await page.evaluate(() => {
+    const f = (document.querySelector('.intake-progress .progress-found') || {}).textContent || '';
+    const n = (k) => +((f.match(new RegExp(k + ' (\\d+)')) || [])[1] || -1);
+    const total = +(((document.querySelector('.cards h3') || {}).textContent || '').match(/из (\d+)/) || [])[1];
+    return { f, topics: n('темы'), links: n('связи'), questions: n('вопросы'), total };
+  });
+  check(/^Найдено: темы \d+ · связи \d+ · вопросы \d+$/.test(tally.f) && tally.topics > 0 && tally.topics + tally.links === tally.total
+        && tally.questions === tally.topics,
+    'a running tally in the graph\'s words, matching the pile: ' + tally.f + ' / ' + tally.total);
   await page.screenshot({ path: 'test/shot-intake-progress.png' });
 
   for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);

@@ -43,7 +43,10 @@
 (defonce ^:private focus-clear
   (add-watch store/current ::focus (fn [_ _ o n] (when (not= o n) (reset! focus nil)))))
 (defonce decided (r/atom 0))      ; cards resolved since the pile started: the progress
-(defonce progress (r/atom nil))   ; {:i :n :from :to :step} while a document is read
+;; while a document is read: {:i :n :from :to :step} of the part being read, and
+;; for the progress card {:name :pages :started (ms) :parts [{:from :to :status
+;; :done|:reading|:failed|:waiting :error}] :found {:topics n …}} (`reading!`)
+(defonce progress (r/atom nil))
 (defonce ^:private stop? (atom false))
 ;; kintale's chat-panel window chrome: :min (title strip) | :normal
 ;; (right column) | :max (the whole width, map hidden)
@@ -1252,6 +1255,49 @@
 
 (defn stop! [] (reset! stop? true))
 
+;; --- the progress card's state (`progress`) ---------------------------------
+
+(defn- start-reading!
+  "A document's reading begins: the card's head and an empty tally of `kinds`."
+  [d kinds]
+  (reset! progress {:name (:name d) :pages (:pages d) :parts [] :found (zipmap kinds (repeat 0))}))
+
+(defn- reading!
+  "Part `i` is being read, `ahead` = it and the parts after it (a split
+   re-cuts them): the parts before keep their status."
+  [i ahead step]
+  (swap! progress (fn [pr]
+                    (let [{:keys [from to]} (first ahead)]
+                      (assoc pr :i i :n (+ i (count ahead)) :from from :to to :step step :started (js/Date.now)
+                             :parts (into (vec (take i (:parts pr)))
+                                          (map-indexed (fn [j p] {:from (:from p) :to (:to p) :status (if (zero? j) :reading :waiting)}) ahead)))))))
+
+(defn- part-done!
+  "Part `i` read (`error` nil) or failed."
+  [i & [error]]
+  (swap! progress (fn [pr] (cond-> pr
+                             (< i (count (:parts pr)))
+                             (update-in [:parts i] assoc :status (if error :failed :done) :error error)))))
+
+(defn- found-in
+  "What cards `cs` show, by kind of the tally (a card waiting for its type or
+   relation is hidden, so not counted)."
+  [cs]
+  (frequencies (mapcat (fn [{:keys [card questions waits-type waits-relation]}]
+                         (when-not (or waits-type waits-relation)
+                           (case card
+                             :concept (cons :topics (repeat (count questions) :questions))
+                             :question [:questions] :edge [:links] :type [:types] :relation [:relations] nil)))
+                       cs)))
+
+;; the tally counts cards as they join the pile while a document is read —
+;; deciding one meanwhile does not take it back
+(defonce ^:private tally
+  (add-watch cards ::found
+             (fn [_ _ old new]
+               (when (and (:found @progress) (> (count new) (count old)) (every? true? (map identical? old new)))
+                 (swap! progress update :found #(merge-with + % (found-in (drop (count old) new))))))))
+
 (declare ontology-turn!)
 
 ;; --- documents into an ontology graph (wiki/Ontology-Graph.md slice 3) --------
@@ -1464,7 +1510,7 @@
                  (if (or (>= i n) @stop? (:moved acc))
                    (p/resolved acc)
                    (let [{part :text :as pt} (assoc (nth parts i) :i i :n n)]
-                     (when d (reset! progress (assoc pt :step :types)))
+                     (when d (reading! i (subvec parts i) :types))
                      ;; with the read and view tools: «покажи …» in an ontology graph is a
                      ;; map request, not material (2026-12-03: it came back as type cards)
                      (-> (ask-with-tools! (str vocab-instruction (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction)
@@ -1493,15 +1539,18 @@
                                        (swap! cards into fresh)
                                        ;; proposed actions (create-model, open-graph …): one-tap cards, as in a data graph
                                        (swap! cards into (keep #(when ((intake-acts) (str (:name %))) (tools/action-card ctx %)) (:actions ops)))
+                                       (part-done! i)
                                        (assoc acc :types types :relations relations :interfaces interfaces :value-types value-types
                                               :notes (conj notes (:note ops)) :seen (into seen (map card-key fresh))
                                               :proposed (into (:proposed acc) fresh))))))
                          ;; one failed part costs that part, never the document
                          (p/catch (fn [e]
+                                    (part-done! i (ex-message e))
                                     (swap! msgs conj {:who :sys :text (str (when (> n 1) (str (part-label pt) " — ")) (t :chat/error-prefix) (ex-message e))})
                                     acc))
                          (p/then #(step % (inc i)))))))]
       (reset! busy true) (reset! stop? false)
+      (when d (start-reading! d [:types :relations]))
       (-> (step {:types [] :relations [] :interfaces [] :value-types [] :notes [] :proposed []
                  :seen (set (map card-key @cards))}
                 0)
@@ -1675,6 +1724,7 @@
   (reset! doc nil)
   (reset! stop? false)
   (reset! busy true)
+  (start-reading! d [:topics :links])
   ;; a QUEUE of parts: a part whose reply arrives cut at the provider's
   ;; output cap (no valid JSON) is read again in halves — a dense
   ;; process document answered 7.5–9.3k tokens per 20k-char part
@@ -1685,10 +1735,11 @@
               (p/resolved {:i done :n (+ done (count queue)) :prior prior :dropped dropped :notes notes})
               (let [n (+ done (count queue))
                     part (assoc (first queue) :i done :n n)]
-                (reset! progress (assoc part :step :concepts))
+                (reading! done queue :concepts)
                 (-> (intake-part! home d (material part) prior
                                   #(swap! progress assoc :step %))
                     (p/then (fn [r] (when (some? (:ui r)) (reset! ui (:ui r)))
+                                    (part-done! done)
                                     (run (subvec queue 1) (inc done) (into prior (:concepts r))
                                          (+ dropped (:dropped r)) (conj notes (:note r)))))
                     (p/catch (fn [e]
@@ -1705,7 +1756,8 @@
                                    (run (into (vec halves) rest) done prior dropped notes))
                                  ;; one unreadable reply costs one part, not the document
                                  :else
-                                 (do (swap! msgs conj {:who :sys :text (str (when (> n 1) (str (part-label part) " — "))
+                                 (do (part-done! done (ex-message e))
+                                     (swap! msgs conj {:who :sys :text (str (when (> n 1) (str (part-label part) " — "))
                                                                             (t :chat/error-prefix) (ex-message e))})
                                      (run (subvec queue 1) (inc done) prior dropped notes)))))))))]
     (-> (run (vec parts) 0 [] 0 [])
@@ -3554,15 +3606,48 @@
      (when (pos? waiting)
        [:p.muted.more (t :chat/links-waiting {"{n}" waiting})])]))
 
-(defn- intake-progress []
-  (let [{:keys [i n step] :as pr} @progress]
-    [:div.intake-progress
-     [:div.row
-      [:span (str (part-label pr) " · " (t (case step :edges :chat/step-links :questions :chat/step-questions :types :chat/step-types :chat/step-topics))
-                  (when (> n 1) (str " · " (inc i) "/" n)))]
-      (when (> n 1)
-        [:button.stop {:on-click stop! :disabled @stop?} (t :chat/stop)])]
-     [:div.bar [:div {:style {:width (str (* 100 (/ (+ i (if (= step :edges) 0.5 0)) n)) "%")}}]]]))
+(defn- intake-progress
+  "The progress card while a document is read: its name and size, one
+   segment per part (read ✓, being read, failed — its error in the title —,
+   waiting), the part's pages, step and seconds, what was found so far, Stop.
+   Draft questions (no :parts) get segments from i/n."
+  []
+  (r/with-let [now (r/atom (js/Date.now))
+               tick (js/setInterval #(reset! now (js/Date.now)) 1000)]
+    (let [{:keys [i n step pages started found] fname :name :as pr} @progress
+          kind (fold/graph-kind (store/kg))
+          parts (or (not-empty (:parts pr))
+                    (for [j (range n)] {:status (cond (< j i) :done (= j i) :reading :else :waiting)}))
+          label (fn [j {:keys [status error] :as p}]
+                  (t (case status :done :chat/part-status-done :reading :chat/part-status-reading
+                       :failed :chat/part-status-failed :chat/part-status-waiting)
+                     {"{part}" (part-label (assoc p :i j :n n)) "{error}" error}))]
+      [:div.intake-progress {:role "status" :aria-live "polite"}
+       (when fname
+         [:span.card-tag.progress-head
+          (str fname " · " (if pages (str pages (t :chat/pages-suffix)) (t :chat/parts-count {"{n}" n})))])
+       [:ol.progress-parts {:aria-label (t :chat/parts-list)}
+        (for [[j p] (map-indexed vector parts)]
+          ^{:key j} [:li {:class (name (:status p)) :title (label j p) :aria-label (label j p)}
+                     (str (inc j) (when (= :done (:status p)) " ✓"))])]
+       [:div.row
+        [:span.progress-now
+         (str (part-label pr) " · "
+              (case step :edges (t :chat/step-links) :questions (t :chat/step-questions) :types (t :chat/step-types)
+                    (i18n/tk kind :chat/step-topics)))
+         (when started
+           [:span.progress-secs {:aria-hidden "true"}
+            (str " · " (t :chat/seconds {"{n}" (max 0 (quot (- @now started) 1000))}))])]
+        (when (> n 1)
+          [:button.stop {:on-click stop! :disabled @stop?} (t :chat/stop)])]
+       (when found
+         [:div.progress-found
+          (str (t :chat/found) " "
+               (str/join " · " (for [[k w] [[:topics :chat/found-topics] [:links :chat/found-links] [:questions :chat/found-questions]
+                                            [:types :chat/found-types] [:relations :chat/found-relations]]
+                                     :when (contains? found k)]
+                                 (str (i18n/tk kind w) " " (get found k)))))])])
+    (finally (js/clearInterval tick))))
 
 (defn chat-view []
   (fn []
