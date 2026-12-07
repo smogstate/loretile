@@ -5,6 +5,7 @@
             [clojure.test :refer [deftest is testing]]
             [loretile.fold]
             [loretile.graph-store]
+            [loretile.schema]
             [loretile.server.cache :as cache]
             [loretile.server.config :as config]
             [loretile.server.demos]
@@ -400,6 +401,23 @@
           (is (= 409 (:status (graphs/copy! data "urn:test:my-model" {}))))
           (is (= 400 (:status (graphs/copy! data "urn:loretile:demo:mine" {}))))
           (is (= 404 (:status (graphs/copy! "urn:test:nothing" "urn:test:x" {})))))))))
+
+;; a demo added in a later release reaches a database that already holds
+;; graphs (the guide course on a site seeded before it); one deleted stays gone
+(deftest a-missing-demo-is-seeded-a-deleted-one-is-not
+  (graphs/append! "urn:test:before-the-guide" [(ev "x1")] 0)
+  (let [was @config/current
+        guide (loretile.schema/demo-id "guide")
+        vineyard (loretile.schema/demo-id "vineyard")]
+    (swap! config/current #(-> % (assoc-in [:app :demos] true) (assoc-in [:app :demos-locale] "ru")
+                                 (assoc-in [:server :public-dir] "../public")))
+    (try
+      (loretile.server.demos/seed!)
+      (is (graphs/exists? guide) "seeded into a database that already held graphs")
+      (is (= {:deleted vineyard} (graphs/delete! vineyard)))
+      (is (not-any? #{vineyard} (loretile.server.demos/seed!)) "a deleted demo is never seeded again")
+      (is (not (graphs/exists? vineyard)))
+      (finally (reset! config/current was)))))
 
 ;; «Обучение» (the Learning model) is on every server: seeded when absent —
 ;; demos off, the database already holding graphs — and never deleted

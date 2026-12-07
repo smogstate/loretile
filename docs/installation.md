@@ -184,7 +184,9 @@ With `[:app :demos true]` (the default) the server seeds six demo graphs —
 three to learn from (SQL for analysts, information security, vineyard basics),
 an ontology with a data graph on it (the platform model, the platform in
 production) and «Loretile: the complete guide» (a course on Loretile itself,
-with screenshots) — once, on its first start, into an EMPTY database, as
+with screenshots) — at every start, each demo it lacks and never deleted (a
+demo added in a later release reaches a database that already holds graphs; a
+demo you deleted stays gone), as
 `urn:loretile:demo:sql`, `…:infosec`, `…:vineyard`, `…:platform-model`,
 `…:platform` and `…:guide`. Everyone shares them, READ-ONLY: only this
 seeding writes them — a change to a demo (from the app, `/api/patch`, MCP or
@@ -615,7 +617,7 @@ opens a demo this way (one copy per browser).
 | `[:server :max-request-mb]` | `SERVER_MAX_REQUEST_MB` | `64` | a request body at most, after unzipping (a patch, an append) |
 | `[:server :cache-percent]` | `SERVER_CACHE_PERCENT` | `40` | the in-memory caches together, % of the JVM's max heap ([Memory](#memory)) |
 | `[:config :reload-ms]` | `CONFIG_RELOAD_MS` | `10000` | how often the config file is re-read |
-| `[:app :demos]` | `APP_DEMOS` | `true` | seed the demo graphs into an empty database |
+| `[:app :demos]` | `APP_DEMOS` | `true` | seed the demo graphs it lacks (never one you deleted), at every start |
 | `[:app :demos-locale]` | `APP_DEMOS_LOCALE` | `"ru"` | their language |
 | `[:llm :url]` | `LLM_URL` | — | the model endpoint |
 | `[:llm :shape]` | `LLM_SHAPE` | `:openai-compat` | `:openai-compat` or `:anthropic` |

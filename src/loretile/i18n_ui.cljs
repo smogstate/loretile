@@ -274,6 +274,8 @@
    :ui/new-graph-what {:ru "Что будете описывать?" :de "Was möchten Sie beschreiben?" :en "What will you describe?"}
    :ui/new-graph-model {:ru "Свою модель" :de "Ihr eigenes Modell" :en "Your own model"}
    :ui/new-graph-model-hint {:ru "Сервисы, люди, системы — какие бывают вещи и как они связаны. Будет два графа: модель и сами данные." :de "Dienste, Menschen, Systeme — welche Dinge es gibt und wie sie zusammenhängen. Es entstehen zwei Graphen: das Modell und die Daten." :en "Services, people, systems — what kinds of things there are and how they connect. Two graphs: the model and the data itself."}
+   :ui/new-graph-model-only {:ru "Только модель" :de "Nur das Modell" :en "Model only"}
+   :ui/new-graph-model-only-hint {:ru "Какие бывают вещи, их поля и связи — без данных. Граф по ней можно сделать потом." :de "Welche Dinge es gibt, ihre Felder und Verbindungen — ohne Daten. Ein Graph danach kommt später." :en "What kinds of things there are, their fields and links — no data. A graph on it can come later."}
    :ui/new-graph-on-model {:ru "По готовой модели: {title}" :de "Nach einem fertigen Modell: {title}" :en "On a ready model: {title}"}
    :ui/new-graph-on-model-hint {:ru "Какие бывают вещи и связи, уже описано — остаётся заполнить." :de "Welche Dinge und Verbindungen es gibt, ist schon beschrieben — es bleibt das Ausfüllen." :en "The kinds of things and links are already described — you fill it in."}
    :ui/new-graph-more {:ru "Дополнительно" :de "Weitere Einstellungen" :en "More settings"}

@@ -200,6 +200,8 @@ const ontology = {
 
   // the JSON tree of a map field: a nested value judged by its nested declaration
   const tree = (n) => `${head(n)}.nextElementSibling`;
+  // a node's value is folded until opened
+  await page.evaluate(`${tree('limits')}.querySelector('.json-fold[aria-expanded="false"]')?.click()`); await sleep(200);
   const rowOf = (n, k) => `[...${tree(n)}.querySelectorAll('.json-row')].find((r) => { const e = r.querySelector('.json-k'); return e && e.textContent === '${k}'; })`;
   const enter = async (text) => { await page.keyboard.type(text); await page.keyboard.press('Enter'); await sleep(900); };
   await page.evaluate(`${rowOf('limits', 'cpu')}.querySelector('.json-v').click()`); await sleep(200);
@@ -219,7 +221,8 @@ const ontology = {
   // is committed, checked against the item's or the nested field's declaration live;
   // the server's refusal keeps it, its words under it; Escape drops it
   {
-    const addIn = (n) => page.evaluate(`[...${tree(n)}.querySelectorAll('.json-add-row')].filter((r) => r.style.getPropertyValue('--depth') === '0').pop().querySelector('.json-add').click()`);
+    const unfold = async (n) => { if (await page.evaluate(`(() => { const f = ${tree(n)}.querySelector('.json-fold[aria-expanded="false"]'); if (f) f.click(); return !!f; })()`)) await sleep(200); };
+    const addIn = async (n) => { await unfold(n); return page.evaluate(`[...${tree(n)}.querySelectorAll('.json-add-row')].filter((r) => r.style.getPropertyValue('--depth') === '0').pop().querySelector('.json-add').click()`); };
     const draft = (n) => page.evaluate(`(() => { const d = ${tree(n)}.querySelector('.json-draft'); if (!d) return null;
       const w = ${tree(n)}.querySelector('.json-draft-why'); const k = d.querySelector('.json-draft-kind');
       return { why: w ? w.textContent : null, kind: k && k.value, focused: d.contains(document.activeElement) && document.activeElement.className }; })()`);

@@ -158,6 +158,8 @@ const LOOK = (sels) => {
       await shot('fields');
       await judge('fields', ['.fields-form .field-input'], ['.fields-form .field-name']);
       // a map field's JSON tree: keys and values in their kind's colour, the badge, «+ добавить ключ»
+      // (a node's value is folded until opened)
+      await page.evaluate(() => document.querySelectorAll('.fields-form .json-fold[aria-expanded="false"]').forEach((b) => b.click())); await sleep(300);
       await judge('json tree', [], ['.fields-form .json-k', '.fields-form .json-v.str', '.fields-form .json-v.num', '.fields-form .json-v.bool',
         '.fields-form .json-v.nul', '.fields-form .json-badge', '.fields-form .json-add', '.fields-form .json-summary']);
       // a field's ⓘ tooltip (its rules in words) and the red line under an input that breaks them

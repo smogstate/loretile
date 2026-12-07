@@ -87,6 +87,10 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
   // item takes the declared item kind: a number for a list of integers)
   {
     const fieldTree = (n) => `[...document.querySelectorAll('.node-props .field-name')].find((l) => l.dataset.field === '${n}').closest('.field-head').nextElementSibling`;
+    // a node's value is folded until opened (its head only)
+    check(await page.evaluate(`${fieldTree('ports')}.querySelector('.json-fold').getAttribute('aria-expanded')`) === 'false'
+      && await page.evaluate(`!${fieldTree('ports')}.querySelector('.json-tree')`), 'a list field shows folded, its head only');
+    await page.evaluate(`${fieldTree('ports')}.querySelector('.json-fold').click()`); await sleep(200);
     check(await page.evaluate(`!!${fieldTree('ports')}.querySelector('.json-tree') && !${fieldTree('ports')}.querySelector('input')`), 'a list field is a tree, no input until clicked');
     await page.evaluate(`${fieldTree('ports')}.querySelector('.json-add').click()`); await sleep(900);
     check(!/"s0" \{:properties \{"ports"/.test(await app.events(DATA)) && await page.evaluate(() => document.activeElement.classList.contains('json-draft-value'))
@@ -94,6 +98,7 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
       '«+ добавить элемент» opens a draft — a number (items are integers), nothing stored yet');
     await page.keyboard.type('8080'); await page.keyboard.press('Enter'); await sleep(900);
     check(/"s0" \{:properties \{"ports" \[8080\]\}\}/.test(await app.events(DATA)), 'its value typed: stored [8080]');
+    await page.evaluate(`${fieldTree('extra')}.querySelector('.json-fold[aria-expanded="false"]')?.click()`); await sleep(200);
     await page.evaluate(`${fieldTree('extra')}.querySelector('.json-add').click()`); await sleep(900);
     await page.keyboard.type('zone'); await page.keyboard.press('Enter'); await sleep(900);
     check(/"s0" \{:properties \{"extra" \{"zone" ""\}\}\}/.test(await app.events(DATA)), 'a map field: a key added and named');
@@ -319,10 +324,14 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     // in the page: the tree of property `p`, its row whose key reads `k`
     const IN = `const tree = (p) => [...document.querySelectorAll('.node-props .prop-tree-row')].find((r) => r.querySelector('.prop-key').value === p);
       const rowOf = (p, k) => [...tree(p).querySelectorAll('.json-row')].find((r) => { const e = r.querySelector('.json-k'); return e && e.textContent === k; });`;
-    const inTree = (body, ...args) => page.evaluate(new Function('args', IN + body), args);
+    // a node's value is folded until opened: open every folded head first
+    const unfold = async () => { if (await page.evaluate(() => { const fs = [...document.querySelectorAll('.node-props .json-fold[aria-expanded="false"]')]; fs.forEach((b) => b.click()); return fs.length; })) await sleep(200); };
+    const inTree = async (body, ...args) => { await unfold(); return page.evaluate(new Function('args', IN + body), args); };
     const click = (p, k, sel) => inTree(`rowOf(args[0], args[1]).querySelector(args[2]).click()`, p, k, sel);
     const enter = async (text) => { await page.keyboard.type(text); await page.keyboard.press('Enter'); await sleep(900); };
     const items = () => inTree(`return [...tree('meta').querySelectorAll('.json-row[aria-level="2"] .json-v')].map((v) => v.textContent)`);
+    // a node's value is folded until opened
+    await inTree(`tree('meta').querySelector('.json-fold[aria-expanded="false"]')?.click()`); await sleep(200);
     const look = await inTree(`const t = tree('meta'), o = rowOf('meta', 'owner'), g = rowOf('meta', 'tags');
       return { keys: [...t.querySelectorAll('.json-row .json-k')].map((k) => k.textContent), inputs: t.querySelectorAll('.json-tree input').length,
                owner: [o.querySelector('.json-v.str').textContent, o.querySelector('.json-badge').textContent, getComputedStyle(o.querySelector('.json-v')).color],

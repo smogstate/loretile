@@ -3,7 +3,9 @@
 // RELATION cards (the model mocked); accepting writes the property-graph ops
 // — a relation brings its two types along, so the order of accepts does not
 // matter; reserved ids never become cards; a Turtle/edn file is read by code
-// (no model call); an ontology file dropped into a data graph is refused in words.
+// (no model call); an ontology file dropped into a data graph is offered as a model.
+// A long PDF into a model: «part i of n», each part's cards as they come, a failed
+// part said and the next read, a graph switch mid-reading said (0.99.0: it hung).
 // THE ONE DOOR: a document into an empty graph asks what to build, as the «new
 // graph» form does — own model (default), a ready model, a course.
 // Usage: node test/vocab-intake-check.js (it starts the server: test/lib/app.js)
@@ -30,6 +32,28 @@ const REPLY = {
               { id: 'implements', label: 'реализует', from: 'process', to: 'process' }],
   note: 'Описание процессов магазина.',
 };
+// a PDF of `pageTexts` (ASCII; each an array of lines), as test/pdf-check.js makes one
+function makePdf(pageTexts) {
+  const objs = [];
+  const kids = pageTexts.map((_, i) => `${4 + i * 2} 0 R`).join(' ');
+  objs.push('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+  objs.push(`2 0 obj\n<< /Type /Pages /Kids [${kids}] /Count ${pageTexts.length} >>\nendobj\n`);
+  objs.push('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n');
+  pageTexts.forEach((t, i) => {
+    const po = 4 + i * 2, stream = `BT /F1 6 Tf 20 780 Td ${t.map((l) => `(${l}) Tj 0 -8 Td`).join(' ')} ET`;
+    objs.push(`${po} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${po + 1} 0 R >>\nendobj\n`);
+    objs.push(`${po + 1} 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n`);
+  });
+  let out = '%PDF-1.4\n';
+  const offsets = [];
+  for (const o of objs) { offsets.push(out.length); out += o; }
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offsets.map((o) => String(o).padStart(10, '0') + ' 00000 n \n').join('');
+  return out + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+}
+// 15 pages of ~4k characters: parts of 20k
+const PDF = path.join(dir, 'hotel.pdf');
+fs.writeFileSync(PDF, makePdf(Array.from({ length: 15 }, (_, i) => Array.from({ length: 90 }, (_, j) => `Page ${i + 1}, line ${j + 1}: the receptionist books a room.`))));
 // a derive reply naming the relation that orders the steps (real-model run 2026-11-20)
 const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', label: 'идёт после', inverse: 'предшествует', from: 'process', to: 'process' }], ordering: 'follows' };
 
@@ -53,7 +77,9 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
         window.__calls.push({ system: body.system, user: body.messages[0].content });
         const reply = window.__script.length > 1 ? window.__script.shift() : window.__script[0];
         const text = typeof reply === 'string' ? reply : JSON.stringify(reply);
-        return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'text', text }] }), { status: 200 }));
+        const res = () => new Response(JSON.stringify({ content: [{ type: 'text', text }] }), { status: 200 });
+        // a slow model (window.__delay ms a call): what a long document shows meanwhile
+        return window.__delay ? new Promise((ok) => setTimeout(() => ok(res()), window.__delay)) : Promise.resolve(res());
       }
       return orig(url, opts);
     };
@@ -103,6 +129,38 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check(/процесс/.test(page1) && /роль/.test(page1) && /система/.test(page1) && /выполняет/.test(page1) && /идёт в/.test(page1),
     'the ontology now has the three types and two relations');
 
+  // --- A LONG PDF INTO A MODEL (0.99.0: «it hangs, no cards»): part by part, each
+  // part's cards as it comes, «part i of n» meanwhile; a failed part says so and the next goes on
+  const model = await page.evaluate(() => cljs.core.deref(loretile.store.current));
+  const newChat = async () => { await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(300);
+    if (await page.$('.chat-head .pt-new')) { await page.click('.chat-head .pt-new'); await sleep(200);
+      await page.evaluate(() => { const b = document.querySelector('.keep'); if (b) b.click(); }); await sleep(200); } };
+  await newChat();
+  await page.evaluate(() => { window.__delay = 1500; });
+  await drop(PDF, [{ types: [{ id: 'guest', label: 'гость', description: 'Кто живёт.' }], relations: [] },
+                   'this is not JSON',
+                   { types: [{ id: 'booking', label: 'бронь', description: 'Запись о номере.' }],
+                     relations: [{ id: 'makes', label: 'делает', from: 'guest', to: 'booking' }], note: 'Гостиница.' }]);
+  await sleep(1400);   // the first part answered, the second on its way
+  const prog = await page.$eval('.intake-progress', (e) => e.textContent).catch(() => '');
+  check(/стр\. \d+–\d+ · ищу типы и связи · 2\/\d/.test(prog), 'a long PDF shows its progress: ' + prog);
+  check(await page.$$eval('.card-type', (cs) => cs.some((c) => /гость/.test(c.textContent))), 'the first part\'s cards are there before the last part');
+  await sleep(4000);
+  check(/стр\. \d+–\d+ — Ошибка: /.test(await msgs()), 'the part that failed says so');
+  check(await page.$$eval('.card-type', (cs) => cs.some((c) => /бронь/.test(c.textContent))) && (await page.$$('.card-relation')).length === 1,
+    'and the next part goes on: its cards too');
+  check(/Предложено типов: 2, связей: 1/.test(await msgs()) && await page.$('.intake-progress') === null, 'at the end: what was proposed, the progress gone');
+  // the graph changed meanwhile: said, never a silent end
+  await newChat();
+  await drop(PDF, [{ types: [{ id: 'room', label: 'номер', description: 'Где живут.' }], relations: [] }]);
+  const data = (await page.evaluate(() => localStorage.getItem('loretile-graphs')).then((r) => r.match(/:id "([^"]+)", :title "Магазин: онтология"/)) || [])[1];
+  await page.evaluate((id) => loretile.store.switch_graph_BANG_(id), data);
+  await sleep(2500);
+  check(/чтение остановлено/.test(await msgs()) && /Магазин: онтология — модель/.test(await msgs()), 'a graph switch mid-reading says reading stopped and where the cards wait');
+  await page.evaluate(() => { window.__delay = 0; });
+  await page.evaluate((id) => loretile.store.switch_graph_BANG_(id), model); await sleep(500);
+  await newChat();
+
   // an ontology FILE is read by code: no model call
   await drop(path.join(__dirname, '..', 'kg', 'ontologies', 'business.edn'), [REPLY]);
   check((await page.evaluate(() => window.__calls.length)) === 0, 'an edn ontology file is read without the model');
@@ -142,10 +200,12 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check((await page.evaluate(() => window.__calls.length)) >= 1 && await page.$('.card') !== null && /Бухгалтер/.test(await page.$eval('.cards', (e) => e.textContent).catch(() => '')),
     'and the document is read as its content — topic cards typed by the ontology');
 
-  // an ontology file dropped into a data graph that has its ontology is refused in words
+  // an ontology file dropped into a data graph is asked about: a model from it (chosen), or its types into this graph's model — never content
   await drop(path.join(__dirname, '..', 'kg', 'ontologies', 'business.edn'), [REPLY]);
-  check(/файл модели/.test(await msgs()) && await page.$('.card-triage') === null,
-    'an ontology file in a data graph that has its ontology is refused in words');
+  const fileChoices = await page.$$eval('.card-triage .triage-choice', (es) => es.map((e) => e.value + (e.checked ? '*' : '')));
+  check(fileChoices.join(',') === 'model*,types' && (await page.evaluate(() => window.__calls.length)) === 0,
+    'an ontology file in a data graph: «Extract a model» chosen, «its types into this graph\'s model» offered, no content: ' + fileChoices.join(','));
+  await page.evaluate(() => [...document.querySelectorAll('.card-triage button')].pop().click()); await sleep(200);
 
   // SLICE 4: a kind the ontology lacks — its nodes wait, a card offers to add the type to the ontology graph
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(300);
@@ -154,6 +214,9 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await drop(DOC, [{ concepts: [{ id: 'vat', title: 'НДС на услуги', type: 'rule', type_label: 'правило', definition: 'Ставка 20 % на каждую Оплата поставщику.' },
                                 { id: 'pay', title: 'Оплата поставщику', type: 'process', definition: 'Перевод денег.' }] },
                    { edges: [{ from: 'pay', to: 'vat', type: 'governed-by', label: 'регулируется', inverse: 'регулирует', why: 'ставка на оплату' }] }]);
+  check(await page.$eval('.card-triage .triage-choice[value="content"]', (e) => e.checked).catch(() => false),
+    'a document in a data graph is asked about, «Add its content to this graph» chosen');
+  await G.passTriage(page, 'content'); await sleep(1500);
   check(/подходит НИ К ОДНОМУ/.test((await page.evaluate(() => window.__calls))[0].system), 'with its ontology on this device, the intake may name a missing kind');
   const pile = () => page.$eval('.cards', (e) => e.textContent).catch(() => '');
   check(await page.$('.card-type-draft') !== null && /правило/.test(await pile()) && /Оплата поставщику/.test(await pile()) && !/НДС на услуги<|Ставка 20/.test(await pile()),
@@ -180,6 +243,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await drop(DOC2, [{ concepts: [{ id: 'acc2', title: 'Главный бухгалтер', type: 'role', definition: 'Ведёт учёт.' },
                                  { id: 'tax2', title: 'Налог на прибыль', type: 'rule', definition: 'Его проверяет Главный бухгалтер.' }] },
                     { edges: [{ from: 'acc2', to: 'tax2', type: 'checks', label: 'проверяет', inverse: 'проверяется', why: 'так сказано' }] }]);
+  await G.passTriage(page, 'content'); await sleep(1500);
   const sys2 = (await page.evaluate(() => window.__calls)).map((c) => c.system).join('\n');
   check(/НЕТ в списке/.test(sys2), 'the link step may name a relation the ontology lacks');
   check(/ни одна связь из списка эти типы не соединяет/.test(sys2) && !/вероятно (acc2|tax2)/.test(sys2),

@@ -1,0 +1,216 @@
+// A model from a document or from words, wherever the assistant is (Denis
+// 2026-12-07: «user create ontology. Also from AI assistant»; «upload files to
+// extract ontology in AI assistant»). A file dropped in a data graph asks what
+// to do: extract a model (a new model graph «<file> — модель», type cards, then
+// a graph on it filled from the same document), add its content (the default),
+// add its types to this graph's model (only when that model is editable here).
+// With no graph open the assistant stands beside the Graphs view and extracts.
+// The «new graph» form's «Model only»; the assistant's create-model card; the
+// /ontology command (ru /онтология). The model is faked in the page.
+// Usage: node test/extract-model-check.js (it starts the server: test/lib/app.js)
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const puppeteer = require('puppeteer-core');
+const G = require('./lib/graphs');
+const { startApp } = require('./lib/app');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'extract-'));
+const DOC = path.join(dir, 'склад.md');
+fs.writeFileSync(DOC, '# Склад\n\nКладовщик принимает поставку. Поставка хранится в ячейке.\n');
+
+const TYPES = {
+  types: [{ id: 'role', label: 'роль', description: 'Кто делает.', evidence: 'Кладовщик' },
+          { id: 'delivery', label: 'поставка', description: 'Что пришло.', evidence: 'поставку' },
+          { id: 'cell', label: 'ячейка', description: 'Где лежит.', evidence: 'в ячейке' }],
+  relations: [{ id: 'receives', label: 'принимает', inverse: 'принимается', from: 'role', to: 'delivery', evidence: 'Кладовщик принимает поставку' },
+              { id: 'stored-in', label: 'хранится в', from: 'delivery', to: 'cell', evidence: 'хранится в ячейке' }],
+  note: 'Склад.',
+};
+const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role', definition: 'Принимает поставки.' }] };
+
+(async () => {
+  const app = await startApp();
+  const BASE = app.base;
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu'], env: { ...process.env, LANG: process.env.LANG || 'C.UTF-8' } });
+  const page = await browser.newPage();
+  page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+  page.on('dialog', (d) => d.accept());
+  await page.setViewport({ width: 1280, height: 900 });
+  await page.evaluateOnNewDocument(() => {
+    const orig = window.fetch.bind(window);
+    window.__calls = []; window.__script = [];
+    window.fetch = (url, opts) => {
+      if (String(url).endsWith('api/llm')) {
+        const body = JSON.parse(opts.body);
+        window.__calls.push({ system: body.system, user: body.messages[0].content });
+        const reply = window.__script.length > 1 ? window.__script.shift() : window.__script[0];
+        const text = typeof reply === 'string' ? reply : JSON.stringify(reply);
+        return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'text', text }] }), { status: 200 }));
+      }
+      return orig(url, opts);
+    };
+  });
+  await page.goto(BASE, { waitUntil: 'networkidle0' });
+  await page.evaluate(() => {
+    localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
+    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
+  });
+  await page.reload({ waitUntil: 'networkidle0' }); await sleep(300);
+
+  const reg = () => page.evaluate(() => localStorage.getItem('loretile-graphs') || '');
+  const idOf = async (title) => ((await reg()).match(new RegExp(':id "([^"]+)", :title "' + title + '"')) || [])[1];
+  const current = () => page.evaluate(() => cljs.core.deref(loretile.store.current));
+  const logOf = (id) => page.evaluate((id) => loretileLog(id) || '', id);
+  const msgs = () => page.$$eval('.chat .msgs .msg', (els) => els.map((e) => e.textContent).join(' | '));
+  const choices = () => page.$$eval('.card-triage .triage-choice', (es) => es.map((e) => e.value + (e.checked ? '*' : '')));
+  const script = (s) => page.evaluate((s) => { window.__script = s; window.__calls = []; }, s);
+  const calls = () => page.evaluate(() => window.__calls);
+  const drop = async (file, s) => {
+    await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(400);
+    await script(s);
+    await (await page.$('.composer input[type=file]')).uploadFile(file); await sleep(700);
+    await page.click('.composer .chat-sendbtn'); await sleep(1000);
+  };
+  const acceptAll = async () => {
+    for (let i = 0; i < 3; i++) {
+      await page.evaluate(() => { [...document.querySelectorAll('.accept-all-topics, .accept-all-links, .type-accept, .relation-accept')].forEach((b) => b.click()); });
+      await sleep(600);
+    }
+  };
+  const newChat = async () => {
+    await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(300);
+    if (await page.$('.chat-head .pt-new')) { await page.click('.chat-head .pt-new'); await sleep(200);
+      await page.evaluate(() => { const b = document.querySelector('.keep'); if (b) b.click(); }); await sleep(200); }
+  };
+
+  // --- NO GRAPH OPEN: the assistant beside the Graphs view extracts a model ---------
+  await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
+  check(await current() === null && await page.$('.graphs-page .graphs-assistant') !== null, 'no graph open: the Graphs view offers the assistant');
+  await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(400);
+  check(await page.$('.graphs-page') !== null && await page.$('.composer textarea') !== null, 'and the assistant stands beside the Graphs view');
+  await script([TYPES]);
+  await page.type('.composer textarea', 'привет'); await page.click('.composer .chat-sendbtn'); await sleep(400);
+  check(/Граф не открыт/.test(await msgs()) && (await calls()).length === 0, 'typed words with no graph: it says what it can do, no model call');
+  await drop(DOC, [TYPES]);
+  const c0 = await choices();
+  check(c0[0] === 'model*' && !c0.includes('content') && !c0.includes('types'), 'a file with no graph open: «Extract a model» (chosen), never content or types: ' + c0.join(','));
+  check(/Извлечь из него модель/.test(await page.$eval('.card-triage', (e) => e.textContent)) && /склад — модель/.test(await page.$eval('.card-triage', (e) => e.textContent)),
+    'the card says so, naming the new model after the file');
+  await page.click('.card-triage .triage-go'); await sleep(1500);
+  const m0 = await idOf('склад — модель');
+  check(!!m0 && await current() === m0 && /:ontology "ontology"/.test((await reg()).split(m0)[1] || ''), 'a model graph «склад — модель» is made and open');
+  check((await page.$$('.card-type')).length === 3 && /ВИДЫ вещей/.test(((await calls())[0] || {}).system || ''), 'the document is read there as type cards');
+  check(/Теперь сделать граф «склад» из этого документа/.test(await page.$eval('.card-derive-next', (e) => e.textContent).catch(() => '')),
+    'and the fill step offers a new graph «склад» on it');
+  await acceptAll();
+  const ml0 = await logOf(m0);
+  check(/:node-set "role"/.test(ml0) && /:node-set "cell"/.test(ml0) && /:edge-set "role" :receives "delivery"/.test(ml0), 'accepted: the model has the types and relations');
+  await script([NODES]);
+  await page.click('.card-derive-next .derive-go'); await sleep(2500);
+  const d0 = await idOf('склад');
+  check(!!d0 && await current() === d0 && new RegExp(':title "склад"(?:, :server\\? true)?, :ontology "' + m0 + '"').test(await reg()),
+    'the fill step makes the graph «склад» on the model and opens it');
+  check(/Кладовщик/.test(await page.$eval('.cards', (e) => e.textContent).catch(() => '')), 'and the document is read as its content');
+  await page.evaluate(() => { const c = [...document.querySelectorAll('.card')].find((c) => /Кладовщик/.test(c.textContent) && c.querySelector('button.primary')); if (c) c.querySelector('button.primary').click(); });
+  await sleep(700);
+  check(((await logOf(d0)).match(/:node-set "kl" \{[^}]*\}/g) || []).some((x) => /:kind :role/.test(x) && /:status :accepted/.test(x)),
+    'a node of the model\'s type is accepted into it');
+
+  // --- «ADD ITS TYPES TO THIS GRAPH'S MODEL»: the open graph's model is editable here ----
+  await newChat();
+  const DOC2 = path.join(dir, 'стеллажи.md');
+  fs.writeFileSync(DOC2, '# Стеллажи\n\nЯчейка стоит на стеллаже.\n');
+  await drop(DOC2, [{ types: [{ id: 'rack', label: 'стеллаж', description: 'Где стоят ячейки.' }],
+                      relations: [{ id: 'on-rack', label: 'стоит на', from: 'cell', to: 'rack' }] }]);
+  const c1 = await choices();
+  check(c1.join(',') === 'model,content*,types', 'a document in a data graph: extract, content (chosen), types into its model: ' + c1.join(','));
+  check(/склад — модель/.test(await page.$eval('.card-triage', (e) => e.textContent)), 'the types choice names the model');
+  await G.passTriage(page, 'types'); await sleep(1500);
+  check(await current() === m0 && (await page.$$('.card-type')).length === 1, 'its types: the model graph opens with the new type as a card');
+  check(/Уже в онтологии — типы:[\s\S]*role/.test(((await calls())[0] || {}).system || ''), 'and the model is told the types it has');
+  await acceptAll();
+  check(/:node-set "rack"/.test(await logOf(m0)) && /:edge-set "cell" :on-rack "rack"/.test(await logOf(m0)), 'accepted into the model');
+  await sleep(800);
+  check(/:ontology-copy[\s\S]*rack/.test(await logOf(d0)), 'the data graph\'s copy follows the model');
+
+  // --- a data graph on the Learning model: its model is not this device's to change ---
+  await G.newGraph(page, BASE, 'Курс склада', 'learning');
+  await newChat();
+  await drop(DOC, [TYPES]);
+  const c2 = await choices();
+  check(c2.join(',') === 'model,content*', 'on the read-only Learning model: no «types» choice: ' + c2.join(','));
+  await page.click('.card-triage .triage-choice[value="model"]'); await page.click('.card-triage .triage-go'); await sleep(1500);
+  const lg = await idOf('Курс склада');
+  check(await current() !== lg && (await page.$$('.card-type')).length === 3 && new RegExp(':title "Курс склада"(?:, :server\\? true)?, :ontology "urn:loretile:demo:learning-model"').test(await reg()),
+    'extracting a model beside it leaves the open graph on its own model');
+  await page.evaluate(() => { [...document.querySelectorAll('.card-derive-next ~ .card button:not(.primary), .card-type button:not(.primary)')].forEach((b) => b.click()); }); await sleep(200);
+
+  // --- «MODEL ONLY» in the «new graph» form --------------------------------------
+  const before = (await reg()).match(/:id "/g).length;
+  await G.newGraph(page, BASE, 'Только модель', 'model-only');
+  const mo = await idOf('Только модель');
+  check(!!mo && await current() === mo && (await reg()).match(/:id "/g).length === before + 1 && /:ontology "ontology"/.test((await reg()).split(mo)[1] || ''),
+    '«Model only»: one model graph, opened — no data graph');
+  check(await page.evaluate(() => location.hash) === '#/', 'on its map');
+
+  // --- the assistant creates a model from words: one tap, then the design as cards ----
+  await G.openGraph(page, BASE, /^склад$/);
+  await newChat();
+  await script([{ concepts: [], note: 'Создам модель.', actions: [{ name: 'create-model', args: { title: 'Библиотека', about: 'книги и читатели', data: 'yes' } }] }]);
+  await page.type('.composer textarea', 'создай онтологию для библиотеки'); await page.click('.composer .chat-sendbtn'); await sleep(1500);
+  check(/create-model/.test(((await calls())[0] || {}).system || ''), 'the assistant is offered create-model');
+  const card = await page.$eval('.card-action', (e) => e.textContent).catch(() => '');
+  check(/Создать модель «Библиотека» и граф данных по ней/.test(card), 'an action card: «Create the model … and a data graph on it»: ' + card);
+  check(!(await idOf('Библиотека — модель')), 'nothing is made before the tap');
+  await script([{ types: [{ id: 'book', label: 'книга', description: 'Что выдают.', implements: ['catalogued'], fields: { isbn: { value: 'isbn', required: true } } },
+                          { id: 'reader', label: 'читатель', description: 'Кто берёт.' }],
+                  interfaces: [{ id: 'catalogued', label: 'в каталоге', description: 'Есть в каталоге.', fields: { shelf: { value: 'text' } } }],
+                  value_types: [{ id: 'isbn', label: 'ISBN', description: 'Номер книги.', base: 'text', pattern: '^[0-9-]{10,17}$' }],
+                  relations: [{ id: 'borrows', label: 'берёт', inverse: 'выдана', from: 'reader', to: 'book' }], note: 'Модель библиотеки.' }]);
+  await page.click('.card-action .action-do'); await sleep(2000);
+  const lm = await idOf('Библиотека — модель'), ld = await idOf('Библиотека');
+  check(!!lm && !!ld && await current() === lm && new RegExp(':title "Библиотека"(?:, :server\\? true)?, :ontology "' + lm + '"').test(await reg()),
+    'one tap: the model «Библиотека — модель» open, its data graph «Библиотека» bound to it');
+  const dc = (await calls())[0] || {};
+  check(/Спроектируй модель «Библиотека — модель»: книги и читатели/.test(dc.user || '') && /Принципы проектирования/.test(dc.system || ''),
+    'the model is asked to design it by the principles');
+  const kinds = await page.$$eval('.card-type', (cs) => cs.map((c) => c.className));
+  check(kinds.length === 4 && kinds.some((k) => /card-interface/.test(k)) && kinds.some((k) => /card-value-type/.test(k)) && (await page.$$('.card-relation')).length === 1,
+    'types, shared fields, a value format and a relation come as cards');
+  check(/Проверю модель, когда карточки разобраны/.test(await page.$eval('.card-model-check', (e) => e.textContent).catch(() => '')), 'the model check waits for them');
+  await acceptAll(); await sleep(500);
+  const mc = await page.$eval('.card-model-check', (e) => e.textContent).catch(() => '');
+  check(/Модель считается: типов 2/.test(mc), 'decided: the model check says the model calculates: ' + mc.slice(0, 120));
+  await page.click('.card-model-check .model-check-data'); await sleep(800);
+  check(await current() === ld, '«Open «Библиотека»» opens the data graph');
+
+  // --- /ontology (ru /онтология): the person's own command, then the design ----------
+  await newChat();
+  const box = '.composer textarea';
+  const clear = async () => { await page.focus(box); await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.press('Backspace'); };
+  await page.type(box, '/онто'); await sleep(200);
+  const rows = await page.$$eval('.chat-complete li', (ls) => ls.map((l) => l.querySelector('.cc-label').textContent));
+  check(rows[0] === '/ontology', '«/онто» completes to /ontology: ' + rows.join(' '));
+  await clear();
+  await script([{ types: [{ id: 'room', label: 'комната', description: 'Где живут.' }], relations: [], note: 'ок' }]);
+  await page.type(box, '/онтология Гостиница'); await page.keyboard.press('Escape'); await page.keyboard.press('Enter'); await sleep(1500);
+  const hm = await idOf('Гостиница');
+  check(!!hm && await current() === hm && /:ontology "ontology"/.test((await reg()).split(hm)[1] || ''), '/онтология Гостиница: a model graph «Гостиница», open');
+  check(/Спроектируй модель «Гостиница»/.test(((await calls())[0] || {}).user || '') && (await page.$$('.card-type')).length === 1 && await page.$('.card-model-check') !== null,
+    'and its design comes as cards, the model check pinned');
+  await clear();
+  await script([{ types: [], relations: [], note: 'ок' }]);
+  await page.type(box, '/onto Парк'); await page.keyboard.press('Escape'); await page.keyboard.press('Enter'); await sleep(1200);
+  check(!!(await idOf('Парк')), '«/onto Парк» runs /ontology too');
+
+  await browser.close();
+  await app.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+  console.log(failures ? 'EXTRACT MODEL CHECK FAILED' : 'EXTRACT MODEL CHECK OK');
+  process.exit(failures ? 1 : 0);
+})().catch((e) => { console.error('CHECK CRASHED', e); process.exit(1); });

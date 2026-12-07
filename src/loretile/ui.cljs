@@ -4019,7 +4019,7 @@
              ^{:key (str rkey k)}
              [:div.kv-row.prop-row.prop-tree-row
               (key-in k v)
-              [fields/json-tree {:v (or jt v) :text (when jt v) :scope scope :where [rkey k] :put! #(put! {k %}) :end (x-btn k)
+              [fields/json-tree {:v (or jt v) :text (when jt v) :scope scope :where [rkey k] :put! #(put! {k %}) :end (x-btn k) :folded? true
                                  :x (fn [path rm] [guarded-x [:json rkey k path] #(ev-of {k (rm (get (now) k))})])}]
               (when (contains? unsaved k) [fields/unsaved-mark])]
              ^{:key (str rkey k v)}
@@ -4791,7 +4791,8 @@
 (defn- new-graph-body
   "The «new graph» form (novice walk 2026-12-05): a title, then WHAT the
    graph describes — your own model (TWO graphs: the model, an ontology
-   graph, and the data graph bound to it; the model opens), a ready model
+   graph, and the data graph bound to it; the model opens), the model alone
+   («Model only»: an ontology graph, opened on its map), a ready model
    (any whole ontology graph here or on the server: a data graph on it —
    «Обучение», the Learning model, is one). The URN waits under
    «Дополнительно», offered from the title and checked as it is typed. `form`
@@ -4824,6 +4825,7 @@
          [:fieldset.kind-choices
           [:legend (t :ui/new-graph-what)]
           (choice "model" (t :ui/new-graph-model) (t :ui/new-graph-model-hint))
+          (choice "model-only" (t :ui/new-graph-model-only) (t :ui/new-graph-model-only-hint))
           ;; realised here: the labels read atoms, a lazy seq warned (and missed updates)
           (doall (for [o models] (choice o (t :ui/new-graph-on-model {"{title}" (graph-name o)}) (t :ui/new-graph-on-model-hint))))]
          ;; graph ids are URNs, named by whoever makes the graph (Denis 2026-11-30) —
@@ -4843,8 +4845,10 @@
                             (when @typed?
                               (store/write! urn-org-key (second (str/split id #":"))))
                             ;; the form stays until the graph is made: a refusal shows in it
-                            (store/after! (if (= "model" ontology)
-                                            (store/create-model-and-data! tt (t :ui/model-title {"{title}" tt}) id)
+                            (store/after! (case ontology
+                                            "model" (store/create-model-and-data! tt (t :ui/model-title {"{title}" tt}) id)
+                                            ;; a model graph alone, opened on its map; a graph on it comes later
+                                            "model-only" (store/new-ontology-graph! tt nil id)
                                             (store/create-graph! tt ontology id))
                                           #(when %
                                              (some-> close! (apply []))
@@ -6316,7 +6320,10 @@
          [:div.page-actions
           (when-not first?
             [:button.primary.new-graph {:on-click #(new-graph-asked!)} [icons/icon :plus] (t :ui/new-graph)])
-          [import-graph-button]]
+          [import-graph-button]
+          ;; no graph open: the assistant is reached from here (a document → a model)
+          (when (and (nil? @store/current) (llm/ready?) (not= :chat (:view @route)))
+            [:a.btn.graphs-assistant {:href "#/chat"} [icons/icon :chat] (t :ui/assistant)])]
          ;; no connection: the list as last loaded stays, said to be possibly stale
          ;; (the banner says why); never loaded at all, the same words
          (let [l @sync/listed]
@@ -6927,10 +6934,16 @@
        [:<> [own-copy-note] [model-copy-note true]])
      (let [view (:view @route)
            split {:class (str "win-" (name (if (= :chat view) @chat/size @win-size)))}]
-       (if (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn} view)))
+       (cond
+         ;; no graph open: the assistant beside the Graphs view — it takes a
+         ;; document (a model extracted from it) or /ontology <title>
+         (and (nil? @store/current) (= :chat view))
+         [:div.split split [graphs-page] [chat/chat-view]]
          ;; no graph open (a first visit, the last one deleted): the Graphs view
          ;; stands for every screen of a graph (the learner's catalog spans graphs)
+         (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn} view)))
          [graphs-page]
+         :else
        (case view
          ;; the concept is a WINDOW over the map (kintale gpopup), not a column
          :concept [:div.map-page

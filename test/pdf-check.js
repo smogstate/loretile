@@ -171,6 +171,7 @@ const MOCK_OPS = {
   check(await page.$('.card-version') !== null, 'a same-named upload is asked about: a new version?');
   if (await page.$('.card-version')) { await page.click('.card-version .version-no'); await sleep(200); }
   await page.click('.composer button.primary');
+  await G.passTriage(page);   // a document in a data graph: added as its content
   await sleep(500);
   const sent2 = await page.evaluate(() => window.__llmCalls[window.__llmCalls.length - 1].messages[0].content);
   check(/GROUP BY puts rows into buckets\. HAVING/.test(sent2), 'md content sent to LLM');

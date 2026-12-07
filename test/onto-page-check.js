@@ -170,7 +170,7 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
   await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 }); await sleep(400);
   await page.click('.gpopup .pt-max'); await sleep(400);
   const mw = await page.$eval('.gpopup .node-props', (s) => s.getBoundingClientRect().width);
-  check(mw <= 721, 'maximised, the content keeps a readable width: ' + mw);
+  check(mw <= 1101, 'maximised, the content capped at 1100px: ' + mw);
   await shot('popup-maximised');
   await page.click('.gpopup .pt-max'); await sleep(200);
   // the chip opens the other end

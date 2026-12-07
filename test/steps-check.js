@@ -7,6 +7,7 @@
 // system quoted under a step heading is not that step.
 // Usage: node test/steps-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
+const G = require('./lib/graphs');
 const { startApp } = require('./lib/app');
 const fs = require('fs');
 const os = require('os');
@@ -91,6 +92,7 @@ const ONTO = path.join(__dirname, '..', 'kg', 'ontologies', 'business.edn');
 
   await (await page.$('.composer input[type=file]')).uploadFile(DOC); await sleep(700);
   await page.click('.composer .chat-sendbtn');
+  await G.passTriage(page);   // a document in a data graph: added as its content
   for (let i = 0; i < 60 && (await page.$('.intake-progress') || !(await page.evaluate(() => window.__topics.length))); i++) await sleep(200);
   await sleep(400);
 

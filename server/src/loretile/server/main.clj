@@ -197,12 +197,18 @@
       (str/blank? url) (send-text! ex 404 (str "llm " (name url-key) " is not configured"))
       :else
       (let [body (.readAllBytes (.getRequestBody ex))
+            t0 (System/nanoTime)
             tok (token/current)
             ^HttpResponse r (forward ex url body tok)
             ^HttpResponse r (if (and tok (= 401 (.statusCode r)))
                               (do (token/invalidate! (:gen tok))
                                   (forward ex url body (token/current)))
                               r)]
+        ;; one line per model call (2026-12-07: «it hangs, no progress» — the
+        ;; operator sees what the gateway answered and how long it took; a
+        ;; call past [:llm :timeout-ms] is logged as failed by the handler)
+        (when (= :url url-key)
+          (log "llm call:" (.statusCode r) "in" (quot (- (System/nanoTime) t0) 1000000) "ms," (alength body) "bytes sent," (alength ^bytes (.body r)) "received"))
         (send! ex (.statusCode r)
                (.orElse (.firstValue (.headers r) "content-type") "application/json")
                (.body r))))))

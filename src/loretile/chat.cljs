@@ -928,7 +928,7 @@
     (fold/coursed? (store/kg)) (into #{"list-courses" "learner-gaps"})))
 (defn- intake-acts []
   (let [kg (store/kg)]
-    (cond-> #{"go-to-node" "create-graph" "open-graph" "apply-changeset" "view-delete"}
+    (cond-> #{"go-to-node" "create-graph" "create-model" "open-graph" "apply-changeset" "view-delete"}
       (not (:ontology-graph? kg)) (conj "draft-exercises")
       (fold/coursed? kg) (conj "start-course"))))
 
@@ -1444,7 +1444,11 @@
           (swap! cards into cs)
           (swap! msgs conj {:who :llm :text (t :chat/vocab-proposed {"{t}" (count (filter #(= :type (:card %)) cs))
                                                                    "{r}" (count (filter #(= :relation (:card %)) cs))})}))))
-    (let [parts (if d (fold/text-chunks (:text d) chunk-chars) [{:text (or said text)}])
+    ;; part by part, each part's cards shown as it comes back, with «part i of n»
+    ;; (2026-12-07: a long PDF into a new model hung with nothing shown — cards
+    ;; came only after the last part, and a graph switch ended it in silence)
+    (let [parts (vec (if d (fold/text-chunks (:text d) chunk-chars) [{:text (or said text)}]))
+          n (count parts)
           known (fn [] (let [v (fold/defined (store/kg))]
                          ;; i18n-ignore
                          (str "\n\nУже в онтологии — типы:\n" (profile/node-type-lines v)
@@ -1454,45 +1458,66 @@
                               ;; is introduced once, a value type reused — never a second owner
                               (when-let [d (gt/declared-lines v)]
                                 ;; i18n-ignore
-                                (str "\nобъявления модели (поле, которое уже есть, не вводи второй раз; общее нескольким типам — через интерфейс):" d)))))]
+                                (str "\nобъявления модели (поле, которое уже есть, не вводи второй раз; общее нескольким типам — через интерфейс):" d)))))
+          card-key (fn [{:keys [card data]}] [card (:id data) (:from data) (:to data)])
+          step (fn step [{:keys [types relations interfaces value-types notes seen] :as acc} i]
+                 (if (or (>= i n) @stop? (:moved acc))
+                   (p/resolved acc)
+                   (let [{part :text :as pt} (assoc (nth parts i) :i i :n n)]
+                     (when d (reset! progress (assoc pt :step :types)))
+                     ;; with the read and view tools: «покажи …» in an ontology graph is a
+                     ;; map request, not material (2026-12-03: it came back as type cards)
+                     (-> (ask-with-tools! (str vocab-instruction (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction)
+                                               (answer-language) (known)
+                                               (when (seq types)
+                                                 ;; i18n-ignore
+                                                 (str "\nУже предложено из этого материала: " (str/join ", " (map :id types)))))
+                                          (cond-> (or said text)
+                                            ;; i18n-ignore
+                                            d (str "\n\nМатериал из файла «" (:name d) "»" (when (> n 1) (str ", часть " (inc i) " из " n)) ":\n" part))
+                                          (llm/long-reply-cap))
+                         (p/then (fn [ops]
+                                   (if-not (store/append-to? home)
+                                     (assoc acc :moved true)
+                                     ;; the relation the reply names as the ORDER of steps (real-model
+                                     ;; run 2026-11-20: a numbered regulation's steps never got ordered)
+                                     (let [types (into types (remove (fn [x] (some #(= (:id %) (:id x)) types)) (:types ops)))
+                                           relations (into relations (map #(cond-> % (and (seq (:ordering ops)) (= (:ordering ops) (:id %))) (assoc :ordering? true))
+                                                                          (:relations ops)))
+                                           interfaces (into interfaces (:interfaces ops))
+                                           value-types (into value-types (:value_types ops))
+                                           ;; the cards of every part so far (an earlier type's title rides along),
+                                           ;; only those not shown yet — a decided one never comes back
+                                           fresh (vec (remove #(seen (card-key %)) (vocab-cards types relations (store/kg) interfaces value-types)))
+                                           ctx {:kg (store/kg) :graph-id @store/current}]
+                                       (swap! cards into fresh)
+                                       ;; proposed actions (create-model, open-graph …): one-tap cards, as in a data graph
+                                       (swap! cards into (keep #(when ((intake-acts) (str (:name %))) (tools/action-card ctx %)) (:actions ops)))
+                                       (assoc acc :types types :relations relations :interfaces interfaces :value-types value-types
+                                              :notes (conj notes (:note ops)) :seen (into seen (map card-key fresh))
+                                              :proposed (into (:proposed acc) fresh))))))
+                         ;; one failed part costs that part, never the document
+                         (p/catch (fn [e]
+                                    (swap! msgs conj {:who :sys :text (str (when (> n 1) (str (part-label pt) " — ")) (t :chat/error-prefix) (ex-message e))})
+                                    acc))
+                         (p/then #(step % (inc i)))))))]
       (reset! busy true) (reset! stop? false)
-      (-> (reduce (fn [acc {part :text n :n}]
-                    (p/let [{:keys [types relations notes interfaces value-types]} acc]
-                      (if @stop?
-                        acc
-                        ;; with the read and view tools: «покажи …» in an ontology graph is a
-                        ;; map request, not material (2026-12-03: it came back as type cards)
-                        (p/let [ops (ask-with-tools! (str vocab-instruction (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction)
-                                                          (answer-language) (known)
-                                                          (when (seq types)
-                                                            ;; i18n-ignore
-                                                            (str "\nУже предложено из этого материала: " (str/join ", " (map :id types)))))
-                                                     (cond-> (or said text)
-                                                       ;; i18n-ignore
-                                                       d (str "\n\nМатериал из файла «" (:name d) "»" (when (> n 1) (str ", часть из " n)) ":\n" part))
-                                                     (llm/long-reply-cap))]
-                          ;; the relation the reply names as the ORDER of steps (real-model
-                          ;; run 2026-11-20: a numbered regulation's steps never got ordered)
-                          {:types (into types (remove (fn [x] (some #(= (:id %) (:id x)) types)) (:types ops)))
-                           :relations (into relations (map #(cond-> % (and (seq (:ordering ops)) (= (:ordering ops) (:id %))) (assoc :ordering? true))
-                                                           (:relations ops)))
-                           :interfaces (into interfaces (:interfaces ops))
-                           :value-types (into value-types (:value_types ops))
-                           :notes (conj notes (:note ops))}))))
-                  (p/resolved {:types [] :relations [] :notes [] :interfaces [] :value-types []})
-                  parts)
-          (p/then (fn [{:keys [types relations notes interfaces value-types]}]
-                    (when (store/append-to? home)
-                      (let [cs (vocab-cards types relations (store/kg) interfaces value-types)]
-                        (swap! cards into cs)
-                        ;; a map request proposes nothing: its note alone
-                        (swap! msgs conj {:who :llm :text (if (and (empty? cs) (some not-empty notes))
-                                                            (some not-empty notes)
-                                                            (str (some not-empty notes) (when (some not-empty notes) "\n\n")
-                                                                 (t :chat/vocab-proposed {"{t}" (count (filter #(= :type (:card %)) cs))
-                                                                                         "{r}" (count (filter #(= :relation (:card %)) cs))})))})))))
+      (-> (step {:types [] :relations [] :interfaces [] :value-types [] :notes [] :proposed []
+                 :seen (set (map card-key @cards))}
+                0)
+          (p/then (fn [{:keys [moved proposed notes]}]
+                    (swap! msgs conj
+                           (cond
+                             ;; the graph changed meanwhile: said, never a silent end
+                             moved {:who :sys :text (t :chat/vocab-moved {"{graph}" (store/graph-title home)})}
+                             ;; a map request proposes nothing: its note alone
+                             (and (empty? proposed) (some not-empty notes)) {:who :llm :text (some not-empty notes)}
+                             :else {:who :llm
+                                    :text (str (some not-empty notes) (when (some not-empty notes) "\n\n")
+                                               (t :chat/vocab-proposed {"{t}" (count (filter #(= :type (:card %)) proposed))
+                                                                       "{r}" (count (filter #(= :relation (:card %)) proposed))}))}))))
           (p/catch (fn [e] (swap! msgs conj {:who :sys :text (str (t :chat/error-prefix) (ex-message e))})))
-          (p/finally #(reset! busy false))))))
+          (p/finally #(do (reset! busy false) (reset! progress nil)))))))
 
 ;; --- the one door: nothing open → ask first (wiki/Ontology-Graph.md) --------
 
@@ -1509,19 +1534,43 @@
          ;; the choice that made it (build-from-material) — never asked again
          (not (store/personal?)))))
 
+(defn- doc-stem "A file's name without its extension." [d]
+  (str/replace (str (:name d)) #"\.[^.]+$" ""))
+
+(defn- own-model
+  "The open data graph's model when it can grow here: an ontology graph of
+   this device, never a demo's shared original (the Learning model is one).
+   nil else."
+  []
+  (let [oid (or (get-in (store/kg) [:ontology :graph])
+                (:ontology (some #(when (= @store/current (:id %)) %) @store/graphs)))]
+    (when (and (string? oid) (not= fold/types-ontology oid) (not (store/demo-original? oid)) (store/graph-on-device? oid))
+      oid)))
+
+(defn- asks-first?
+  "Does a document dropped now wait in the triage card? Everywhere (Denis
+   2026-12-07: «upload files to extract ontology in AI assistant») but in an
+   ontology graph — its types and relations at once — and a learner's own
+   graph, built FROM their material."
+  []
+  (not (or (:ontology-graph? (store/kg)) (store/personal?))))
+
 (defn- triage!
-  "The document waits in a card that asks what to build from it — the
-   «new graph» form's choices, «Свою модель» first (never a course by
-   default: a team's document became one, 2026-12-05)."
+  "The document waits in a card that asks what to do with it: extract a
+   model from it (the default with nothing open and for a vocabulary file —
+   never a course by default: a team's document became one, 2026-12-05), add
+   its content to the open data graph (that graph's default), or its types to
+   that graph's model."
   [home d]
   (reset! graph home) (reset! doc nil)
   (when (empty? @cards) (reset! decided 0))
   (swap! msgs conj {:who :user :text (str (t :chat/file-tag) (:name d))})
   (swap! cards (fn [cs] (vec (cons {:card :triage
-                                    :data {:id (str "triage-" (random-uuid)) :doc d :choice "model"}}
+                                    :data {:id (str "triage-" (random-uuid)) :doc d
+                                           :choice (if (or (nil? home) (nothing-open?) (ontology-file? d)) "model" "content")}}
                                    cs)))))
 
-(declare content-intake! resolve-card!)
+(declare content-intake! data-intake! resolve-card!)
 
 (defn- ready-models
   "The whole ontology graphs a graph can be put on — this device's and the
@@ -1533,29 +1582,72 @@
          (filter #(store/whole-ontology? (:id %)))
          (reduce (fn [acc r] (if (some #(= (:id r) (:id %)) acc) acc (conj acc r))) []))))
 
+(defn- derive-card
+  "The pinned fill step after a model read from `doc`: fill `gid` from it —
+   nil: a new graph on the model, named after the file."
+  [doc oid gid]
+  (when-not (ontology-file? doc)
+    (swap! cards conj {:card :derive-next :data (cond-> {:id (str "derive-" oid) :doc doc :ontology oid} gid (assoc :graph gid))})))
+
 (defn triage-go!
-  "The author's answer, as the «new graph» form asks it (2026-12-05).
-   \"model\": a model graph «<title> — модель» is made, this graph bound
-   to it (`store/model-for!`), the document read THERE as types and
-   relations (a vocabulary file parsed), and a pinned card fills this graph
-   from the same document once they are decided. An ontology graph's id:
-   this graph on that model, the document read as its content («Обучение»,
-   the Learning model, is one of them)."
+  "The author's answer. \"model\": with nothing open, a model graph «<title>
+   — модель» is made and this graph bound to it (`store/model-for!`); with a
+   data graph open, or none, a NEW model «<file> — модель» — the open graph
+   keeps its own. Either way the document is read THERE as types and
+   relations (a vocabulary file parsed) and a pinned card fills a graph from
+   the same document once they are decided. \"content\": the document read
+   into the open data graph. \"types\": into the open graph's model, as type
+   and relation cards — the graph's copy follows. An ontology graph's id:
+   a graph on that model (this one, or a new one named after the file), the
+   document read as its content."
   [{:keys [data] :as c}]
   (let [{:keys [doc choice]} data
-        home @store/current]
+        home @store/current
+        empty-open? (and home (nothing-open?))
+        ;; the work moves to another graph: cards left here would follow it
+        leave! #(or (empty? @cards) (new-conversation!))]
     (resolve-card! c)
     (case choice
       "model"
-      (store/after! (store/model-for! home (t :ui/model-title {"{title}" (store/graph-title home)}))
-                    (fn [oid]
-                      (when oid
-                        (ontology-intake! oid doc nil)
-                        (when-not (ontology-file? doc)
-                          (swap! cards conj {:card :derive-next
-                                             :data {:id (str "derive-" oid) :doc doc :graph home :ontology oid}})))))
-      (store/after! (store/bind! home choice)
-                    #(if % (reset! store/last-error %) (content-intake! home doc nil))))))
+      (when (leave!)
+        (if empty-open?
+          (store/after! (store/model-for! home (t :ui/model-title {"{title}" (store/graph-title home)}))
+                        (fn [oid] (when oid (ontology-intake! oid doc nil) (derive-card doc oid home))))
+          (when-let [oid (store/new-ontology-graph! (t :ui/model-title {"{title}" (doc-stem doc)}))]
+            (ontology-intake! oid doc nil)
+            (derive-card doc oid nil))))
+      "content" (data-intake! home doc nil nil)
+      "types"
+      (let [oid (own-model)]
+        (when (and oid (leave!) (store/switch-graph! oid))
+          (ontology-intake! oid doc nil)
+          (derive-card doc oid home)))
+      (if home
+        (store/after! (store/bind! home choice)
+                      #(if % (reset! store/last-error %) (content-intake! home doc nil)))
+        (store/after! (store/create-graph! (doc-stem doc) choice)
+                      #(when % (data-intake! % doc nil nil)))))))
+
+(defn design-model!
+  "A model the person asked for in words (the assistant's create-model, the
+   /ontology command), just made and open as `oid`: the model proposes its
+   design as cards — types, shared fields in interfaces, value formats and
+   relations, by the principles (`design.cljc`, in `vocab-instruction`) —
+   and a pinned card runs the model check (`typing/problems`, computed) once
+   they are decided. `data-gid`: the data graph made with it, if any."
+  [oid title about & [data-gid]]
+  (when (= oid @store/current)
+    (when (empty? @cards) (reset! decided 0))
+    (swap! cards conj {:card :model-check :data (cond-> {:id (str "check-" oid) :ontology oid} data-gid (assoc :graph data-gid))})
+    (when (llm/ready?)
+      (ontology-intake! oid nil nil
+                        (str
+                         ;; i18n-ignore
+                         "Спроектируй модель «" title "»" (when (seq about) (str ": " about)) ". Материала нет — предложи сам, по принципам:"
+                         ;; i18n-ignore
+                         " основные типы (виды вещей), общие для нескольких типов поля — через интерфейсы, форматы значений (value_types) там, где у значения есть правило,"
+                         ;; i18n-ignore
+                         " поля типов (что обязательно, что идентифицирует) и связи между типами. Начни с главного: 4–10 типов.")))))
 
 (defn- content-intake!
   "A document (or typed text) read into the open data graph as topic and
@@ -1647,6 +1739,14 @@
          (f)
          (js/setTimeout wait 150))))))
 
+;; a graph on no model yet (never written, or its model's copy on its way):
+;; written on the Learning model first, read once its types are here
+(defn- data-intake! [home d text said]
+  (if (empty? (profile/node-types (store/profile)))
+    (do (sync/start-unwritten! home)
+        (when-typed! #(when (= home @store/current) (content-intake! home d text said))))
+    (content-intake! home d text said)))
+
 (defn send!
   "A message (or the attached document) to the assistant. A message that
    starts with «/» is a command, run here without the model (run-command!).
@@ -1671,12 +1771,16 @@
       (:ontology-graph? (store/kg))
       (ontology-intake! home d text said)
 
-      ;; nothing open (before the file refusal: an ontology file into an
-      ;; empty graph is asked about, its guess «ontology»)
-      ;; — an empty graph bound to no ontology: a document is
-      ;; asked about first (ontology or content, and on which ontology)
-      (and d (nothing-open?))
+      ;; a document is asked about first (before the file refusal: an
+      ;; ontology file is offered as a model): extract a model, add content,
+      ;; add types to this graph's model
+      ;; a changeset is read against its graph as it is: never asked about
+      (and d (not (:changeset? d)) (asks-first?))
       (triage! home d)
+
+      ;; no graph open (the Graphs view): a document or a command, nothing to read words into
+      (nil? home)
+      (swap! msgs conj {:who :sys :text (t :chat/no-graph-text {"{cmd}" "/ontology"})})
 
       ;; a vocabulary file belongs in an ontology graph, not among the data
       (and d (ontology-file? d))
@@ -1688,13 +1792,7 @@
           (when d (swap! msgs conj {:who :sys :text (t :chat/onto-doc-later)}))
           (when (seq text) (ontology-turn! home text said)))
 
-      ;; a graph on no model yet (never written, or its model's copy on its way):
-      ;; written on the Learning model first, read once its types are here
-      (empty? (profile/node-types (store/profile)))
-      (do (sync/start-unwritten! home)
-          (when-typed! #(when (= home @store/current) (content-intake! home d text said))))
-
-      :else (content-intake! home d text said))))
+      :else (data-intake! home d text said))))
 
 (defn act!
   "A Button of an answer's surface pressed: a quiet line «→ label», and the
@@ -2617,24 +2715,57 @@
 
 (defn derive-next!
   "The derived ontology's cards are decided: back to the graph the document
-   was dropped in, bind it to the new ontology, read the document as content."
+   was dropped in, bind it to the new ontology, read the document as content
+   — or, with no such graph (a model extracted beside a data graph, or with
+   none open), a new graph on the model named after the file."
   [{:keys [data] :as c}]
   (let [{:keys [doc graph ontology]} data]
     (resolve-card! c)
-    (when (and (or (= graph @store/current) (store/switch-graph! graph)) (new-conversation!))
-      (store/after! (store/bind! graph ontology)
-                    #(if % (reset! store/last-error %) (content-intake! graph doc nil))))))
+    (if graph
+      (when (and (or (= graph @store/current) (store/switch-graph! graph)) (new-conversation!))
+        (store/after! (store/bind! graph ontology)
+                      #(if % (reset! store/last-error %) (content-intake! graph doc nil))))
+      (when (new-conversation!)
+        (store/after! (store/create-graph! (doc-stem doc) ontology)
+                      #(when % (data-intake! % doc nil nil)))))))
 
 (defmethod card-view :derive-next [{:keys [data] :as c}]
   (let [open (count (filter #(#{:type :relation} (:card %)) @cards))
-        whole? (store/whole-ontology? (:ontology data))]
+        whole? (store/whole-ontology? (:ontology data))
+        title (if (:graph data) (store/graph-title (:graph data)) (doc-stem (:doc data)))
+        words {"{doc}" (get-in data [:doc :name]) "{graph}" title}]
     [:div.card.card-build.card-derive-next
      [:span.card-tag (t :chat/derive-tag)]
-     [:p (t :chat/derive-lead {"{doc}" (get-in data [:doc :name]) "{graph}" (store/graph-title (:graph data))})]
+     [:p (t (if (:graph data) :chat/derive-lead :chat/derive-new-lead) words)]
      (cond (pos? open) [:p.muted (t :chat/derive-wait {"{n}" open})]
            (not whole?) [:p.muted (t :ui/error-no-whole-ontology)])
      [:button.primary.derive-go {:disabled (or @busy (foreign?) (pos? open) (not whole?)) :on-click #(derive-next! c)}
-      (t :chat/derive-go {"{graph}" (store/graph-title (:graph data))})]]))
+      (t (if (:graph data) :chat/derive-go :chat/derive-new-go) words)]]))
+
+(defmethod card-view :model-check [{:keys [data] :as c}]
+  (let [open (count (filter #(#{:type :relation} (:card %)) @cards))
+        oid (:ontology data)
+        v (some-> (store/kg-of oid) fold/defined)
+        ps (when v (typing/problems v))]
+    [:div.card.card-build.card-model-check
+     [:span.card-tag (t :ui/model-check)]
+     (cond
+       (or @busy (pos? open)) [:p.muted (t :chat/model-check-wait {"{n}" open})]
+       (nil? v) nil
+       (seq ps) [:<>
+                 [:p (t :chat/model-check-problems {"{n}" (count ps)})]
+                 [:ul.model-problems
+                  (for [[i pr] (map-indexed vector (take 20 ps))
+                        :let [{[h f] :at :keys [fix]} (fields/explained pr)]]
+                    ^{:key i} [:li.model-problem [:b (str h (when f (str " · " f)))] " — " fix])]]
+       (not (typing/typed? v)) [:p.model-check-ok (t :chat/model-check-untyped {"{n}" (count (:node-types v))})]
+       :else [:p.model-check-ok (t :chat/model-check-ok {"{n}" (count (:node-types v)) "{i}" (count (:interfaces v)) "{v}" (count (:value-types v))})])
+     [:div.row
+      (when-let [g (:graph data)]
+        [:button.primary.model-check-data {:disabled (or @busy (pos? open))
+                                           :on-click #(do (resolve-card! c) (when (store/switch-graph! g) (new-conversation!)))}
+         (t :chat/model-check-open {"{graph}" (store/graph-title g)})])
+      [:button.model-check-done {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/model-check-done)]]]))
 
 (defmethod card-view :relation-draft [{:keys [data] :as c}]
   (let [waiting (count (filter #(= (:id data) (:waits-relation %)) @cards))]
@@ -2660,7 +2791,10 @@
 
 (defmethod card-view :triage [{:keys [data] :as c}]
   (let [{:keys [doc choice]} data
-        title (store/graph-title @store/current)
+        home @store/current
+        title (store/graph-title home)
+        empty-open? (or (nil? home) (nothing-open?))
+        model (own-model)
         choose! (fn [v] (swap! cards (fn [cs] (mapv #(if (= % c) (assoc-in % [:data :choice] v) %) cs))))
         option (fn [v label hint]
                  ^{:key v}
@@ -2671,9 +2805,16 @@
      [:span.card-tag (t :chat/triage-tag)]
      [:b (t :chat/triage-q {"{name}" (:name doc)})]
      [:div.kind-choices
-      (option "model" (t :chat/triage-model) (t :chat/triage-model-hint {"{model}" (t :ui/model-title {"{title}" title}) "{graph}" title}))
-      (for [{:keys [id] :as o} (ready-models)]
-        (option id (t :ui/new-graph-on-model {"{title}" (or (:title o) id)}) (t :ui/new-graph-on-model-hint)))]
+      (if (and home empty-open?)
+        (option "model" (t :chat/triage-model) (t :chat/triage-model-hint {"{model}" (t :ui/model-title {"{title}" title}) "{graph}" title}))
+        (option "model" (t :chat/triage-extract) (t :chat/triage-extract-hint {"{model}" (t :ui/model-title {"{title}" (doc-stem doc)})})))
+      (when-not (or empty-open? (ontology-file? doc))
+        (option "content" (t :chat/triage-content) (t :chat/triage-content-hint {"{graph}" title})))
+      (when (and model (not empty-open?))
+        (option "types" (t :chat/triage-types) (t :chat/triage-types-hint {"{model}" (store/graph-title model) "{graph}" title})))
+      (when empty-open?
+        (for [{:keys [id] :as o} (ready-models)]
+          (option id (t :ui/new-graph-on-model {"{title}" (or (:title o) id)}) (t :ui/new-graph-on-model-hint))))]
      [:div.row
       [:button.primary.triage-go {:disabled (or @busy (foreign?)) :on-click #(triage-go! c)} (t :chat/triage-go)]
       [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
@@ -3111,6 +3252,16 @@
 
 (declare help!)
 
+(defn new-model!
+  "/ontology <title>: a model graph `title`, made and opened — the person's
+   own act, as the «new graph» form's «Model only» — then its design proposed
+   as cards (`design-model!`)."
+  [title]
+  (when-let [oid (store/new-ontology-graph! title)]
+    (when (seq @cards) (new-conversation!))
+    (say! (t :chat/graph-opened {"{title}" title}))
+    (design-model! oid title nil)))
+
 (defn- commands
   "Every command: `:arg` its argument's hint (`:need?` it is required),
    `:choices` what the argument completes to, `:when` whether it applies
@@ -3137,6 +3288,10 @@
     :choices #(for [g (graph-choices)] {:label (:title g) :hint (when (= (:id g) @store/current) (t :chat/cmd-graph-open))})
     :on-open sync/refresh-list!}
    {:cmd "graphs" :desc (t :chat/cmd-graphs) :run #(set! js/location.hash "#/graphs")}
+   ;; «ontology», never «model» — that reads as the AI (Denis 2026-12-07); its ru/de names too
+   ;; i18n-ignore
+   {:cmd "ontology" :aliases #{"онтология" "ontologie"} :desc (t :chat/cmd-ontology) :arg (t :chat/arg-name) :need? true
+    :run new-model!}
    {:cmd "interview" :desc (t :chat/cmd-interview) :run #(start-ontology-interview! @store/current)
     :when #(and (nothing-open?) (llm/ready?) (not @onto))}
    {:cmd "budget" :desc (t :chat/cmd-budget) :run budget!}
@@ -3153,9 +3308,18 @@
   (let [[_ c arg] (re-find #"^/(\S*)\s*([\s\S]*)$" (str/trim text))]
     [(str/lower-case (str c)) (str/trim (str arg))]))
 
+(defn- command-named
+  "The command `c` names: its name or one of its aliases, else the only one
+   whose name starts with it («/onto» → «/ontology»)."
+  [c]
+  (let [cs (commands) named? #(or (= c (:cmd %)) (contains? (:aliases %) c))]
+    (or (some #(when (named? %) %) cs)
+        (let [hs (filter #(some (fn [n] (str/starts-with? n c)) (cons (:cmd %) (:aliases %))) cs)]
+          (when (and (seq c) (= 1 (count hs))) (first hs))))))
+
 (defn run-command! [text]
   (let [[c arg] (parse text)
-        cmd (some #(when (= c (:cmd %)) %) (commands))]
+        cmd (command-named c)]
     (cond
       (nil? cmd) (say! (t :chat/cmd-unknown {"{cmd}" (str "/" c)}))
       (not (applies? cmd)) (say! (t :chat/cmd-not-now {"{cmd}" (str "/" c)}))
@@ -3175,6 +3339,11 @@
                (not-any? #(str/starts-with? q (:title %)) picked))
       [i q])))
 
+(defn- named-by?
+  "Does `lc` begin a completion row's command name or one of its aliases (a ru or de name too)?"
+  [{:keys [label cmd]} lc]
+  (or (str/starts-with? label (str "/" lc)) (some #(str/starts-with? % lc) (:aliases cmd))))
+
 (defn- completion
   "What the composer offers for `text` with the caret at `caret`:
    {:kind :cmd|:arg|:mention :rows [{:label :hint :desc :text}] …} or nil.
@@ -3191,11 +3360,11 @@
                        {:label (str "/" cmd) :hint (when arg (str "<" arg ">")) :desc desc :cmd x
                         :text (str "/" cmd (when (or arg choices) " "))})]
             {:kind :cmd
-             :rows (vec (concat (filter #(str/starts-with? (:label %) (str "/" lc)) rows)
+             :rows (vec (concat (filter #(named-by? % lc) rows)
                                 ;; «/нов» finds «new» by its description
-                                (when (seq lc) (filter #(and (not (str/starts-with? (:label %) (str "/" lc)))
+                                (when (seq lc) (filter #(and (not (named-by? % lc))
                                                              (str/includes? (str/lower-case (:desc %)) lc)) rows))))})
-          (when-let [{:keys [choices] :as x} (some #(when (= lc (:cmd %)) %) avail)]
+          (when-let [{:keys [choices] :as x} (some #(when (or (= lc (:cmd %)) (contains? (:aliases %) lc)) %) avail)]
             (when choices
               (let [la (str/lower-case (str/trim arg))]
                 {:kind :arg :cmd x
@@ -3338,7 +3507,7 @@
         ;; the buttons refuse anyway
         ;; the guided «Your course» step is pinned above the pile, never
         ;; buried five-at-a-time behind the drafts it waits for
-        build? #(#{:build-next :profile-next :missing-steps :triage :type-draft :relation-draft :derive-next} (:card %))
+        build? #(#{:build-next :profile-next :missing-steps :triage :type-draft :relation-draft :derive-next :model-check} (:card %))
         pinned (filter build? @cards)
         pile (remove build? @cards)
         ready (if (foreign?) pile (filter #(reviewable? kg %) pile))
@@ -3389,7 +3558,7 @@
   (let [{:keys [i n step] :as pr} @progress]
     [:div.intake-progress
      [:div.row
-      [:span (str (part-label pr) " · " (t (case step :edges :chat/step-links :questions :chat/step-questions :chat/step-topics))
+      [:span (str (part-label pr) " · " (t (case step :edges :chat/step-links :questions :chat/step-questions :types :chat/step-types :chat/step-topics))
                   (when (> n 1) (str " · " (inc i) "/" n)))]
       (when (> n 1)
         [:button.stop {:on-click stop! :disabled @stop?} (t :chat/stop)])]

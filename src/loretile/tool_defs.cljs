@@ -188,6 +188,29 @@
          (store/after! (store/create-graph! (str/trim (str title)) (ontology-choice ontology)) opened!))})
 
 (tools/register!
+ {:name "create-model" :confirm :action
+  :args {:title "the model's name" :about "what it describes, in the user's words" :data "yes | no — also a data graph on it"}
+  ;; i18n-ignore
+  :doc "создать модель (онтологию: типы, поля, связи) по просьбе «создай онтологию / модель для …» и открыть её; затем предложу её типы, интерфейсы, форматы значений и связи карточками и проверю модель. data: yes — ещё и граф данных по ней, если пользователь хочет сразу заполнять"
+  :label (fn [_ {:keys [title data]}]
+           (let [tt (str/trim (str title))
+                 tt (if (> (count tt) 60) (str (subs tt 0 60) "…") tt)]
+             (when (seq tt)
+               (t (if (= "yes" (str data)) :chat/action-create-model-data :chat/action-create-model) {"{title}" tt}))))
+  :run (fn [_ {:keys [title about data]}]
+         (let [tt (str/trim (str title))
+               mt (t :ui/model-title {"{title}" tt})]
+           (if (= "yes" (str data))
+             ;; the model left open, its data graph beside it (the «new graph» form's «Your own model»)
+             (when-let [oid (store/create-model-and-data! tt mt nil)]
+               (let [gid (some #(when (and (= oid (:ontology %)) (= tt (:title %))) (:id %)) (reverse @store/graphs))]
+                 (opened! oid)
+                 (chat/design-model! oid mt (str about) gid)))
+             (when-let [oid (store/new-ontology-graph! tt)]
+               (opened! oid)
+               (chat/design-model! oid tt (str about))))))})
+
+(tools/register!
  {:name "open-graph" :confirm :action
   :args {:id "graph-id from list-graphs"}
   ;; i18n-ignore

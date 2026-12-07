@@ -1,6 +1,8 @@
 (ns loretile.server.demos
-  "The demo graphs (kg/demo, served as public/demo/), seeded ONCE: when
-   [:app :demos] is on and the database never held a graph, each demo log in
+  "The demo graphs (kg/demo, served as public/demo/), seeded at start while
+   [:app :demos] is on: each demo the server lacks and never deleted (a demo
+   added in a later release reaches a database that already holds graphs;
+   one an operator deleted stays gone) — its log in
    [:app :demos-locale] becomes a server graph urn:loretile:demo:<slug>, appended like any
    POST — judged by the guard, projected. Everyone shares them, READ-ONLY
    (graphs/demo?: only this seeding writes them); a person opening one gets
@@ -31,25 +33,31 @@
   (into [] (comp (remove #(or (str/blank? %) (str/starts-with? % ";"))) (map edn/read-string))
         (str/split-lines (slurp f :encoding "UTF-8"))))
 
-(defn- seed-one! [dir loc slug]
+(defn- seed-one!
+  "A refusal throws into an empty database (a broken demo log — smoke and the
+   tests see it) and is only logged into one that holds graphs (a data demo
+   whose model an operator deleted): a start never fails over a demo."
+  [dir loc slug strict?]
   (let [f (io/file dir (str slug "." loc ".edn"))
         gid (schema/demo-id slug)]
     (when (.isFile f)
       (let [r (binding [graphs/*seeding* true] (graphs/append! gid (read-log f) 0))]
-        (if (:error r)
-          (throw (ex-info (str "demo " gid " was refused: " (pr-str r)) {}))
-          (do (log "demo graph" gid "seeded:" (:stored r) "events") gid))))))
+        (cond
+          (not (:error r)) (do (log "demo graph" gid "seeded:" (:stored r) "events") gid)
+          strict? (throw (ex-info (str "demo " gid " was refused: " (pr-str r)) {}))
+          :else (do (log "demo graph" gid "not seeded:" (pr-str r)) nil))))))
 
 (defn seed!
-  "Seed the Learning model when the server lacks it, and the demo graphs
-   into an empty database. → the ids seeded."
+  "Seed the Learning model when the server lacks it, and — demos on — every
+   demo the server lacks and never deleted. → the ids seeded."
   []
   (when (graphs/configured?)
     (let [st (graphs/event-store)
-          empty-db? (and (empty? (events/graph-ids st)) (empty? (events/deleted-ids st)))
+          gone (events/deleted-ids st)
+          strict? (and (empty? (events/graph-ids st)) (empty? gone))
+          on? (config/get-in-config [:app :demos])
           loc (config/get-in-config [:app :demos-locale])
           dir (io/file (config/get-in-config [:server :public-dir]) "demo")
-          model (when-not (graphs/exists? fold/learning-model-id) (seed-one! dir loc "learning-model"))]
-      (vec (cond-> (if model [model] [])
-             (and empty-db? (config/get-in-config [:app :demos]))
-             (into (keep #(seed-one! dir loc %) (rest slugs))))))))
+          want? #(let [gid (schema/demo-id %)]
+                   (and (or on? (= % "learning-model")) (not (graphs/exists? gid)) (not (gone gid))))]
+      (vec (keep #(seed-one! dir loc % strict?) (filter want? slugs))))))

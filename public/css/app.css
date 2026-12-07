@@ -814,7 +814,9 @@ select.node-type { margin-bottom: 8px; }
 .node-props .kv-row input { margin: 0; min-width: 0; padding: 6px 8px; font-size: 14px; }
 .node-props .prop-key { font-family: var(--mono, ui-monospace, monospace); font-size: 13px !important; }
 /* a typed node's fields (loretile.fields): name, input by value type, the write check's words */
-.fields-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 6px 8px; align-items: center; }
+/* the names' column as wide as the longest name, at most 16em / 40%: a
+   maximized popup gives the room to the values, not to empty space */
+.fields-form { display: grid; grid-template-columns: fit-content(min(16em, 40%)) minmax(0, 1fr); gap: 6px 12px; align-items: center; }
 .field-row { display: contents; }
 .field-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
 /* a label in words (fields/field-label); the raw name is in the ⓘ, and a stray property keeps its name in mono */
@@ -908,8 +910,13 @@ select.node-type { margin-bottom: 8px; }
 .kv-row .json-body { grid-column: 1 / -1; margin: -2px 0 6px; }
 .json-body { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
 .json-tree { font: 13px/1.85 var(--mono, ui-monospace, monospace); }
-.json-row { position: relative; display: flex; align-items: center; gap: 4px; min-height: 26px; border-radius: 6px;
-  padding: 0 4px 0 calc(var(--depth, 0) * 18px + 4px); }
+/* a value fills the rest of its key's line and wraps inside it, its kind
+   badge and controls at the line's end, on its first line; only where not
+   even 18ch is left does it go under its key — indented to the key, the
+   fold's triangle hanging in the padding — never two letters a line */
+.json-row { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 4px; min-height: 26px; border-radius: 6px;
+  padding: 0 4px 0 calc(var(--depth, 0) * 18px + 24px); }
+.json-row > .json-tw:first-child { margin-left: -20px; }
 .json-row:hover, .json-row:focus-within { background: var(--hover); }
 .json-tree button { margin: 0; padding: 0 3px; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit;
   line-height: inherit; display: inline-block; text-align: left; cursor: pointer; }
@@ -917,7 +924,9 @@ select.node-type { margin-bottom: 8px; }
 .json-tree .json-k { flex: none; max-width: 50%; overflow-wrap: anywhere; color: var(--json-key); cursor: text; }
 .json-idx { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; padding: 0 3px; }
 .json-colon { flex: none; color: var(--muted); margin: 0 2px 0 -5px; }
-.json-tree .json-v { flex: 0 1 auto; min-width: 1ch; overflow-wrap: anywhere; cursor: text; }
+.json-tree .json-v { flex: 1 1 18ch; min-width: min(18ch, 100%); overflow-wrap: anywhere; cursor: text; }
+/* a long text shows its first three lines; a click edits the whole of it */
+.json-tree .json-v.str { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
 .json-v.str { color: var(--json-str); }
 .json-v.str::before, .json-v.str::after { content: '"'; color: var(--muted); }
 .json-v.num { color: var(--json-num); }
@@ -964,6 +973,11 @@ textarea.json-raw, .kv-row textarea.json-raw { margin: 0; min-width: 0; min-heig
 .json-bad { margin: 0; font-size: 12px; color: var(--danger); }
 /* a typed field of base map or list: the tree is its input */
 .field-input.field-json { display: flex; flex-direction: column; gap: 2px; padding: 0; border: 0; min-width: 0; }
+/* in a typed node's form the tree's head stays beside the field's name and
+   its rows take the form's whole width (as a free property's do, .kv-row) —
+   not squeezed into the value column */
+.fields-form .field-input.field-json { display: contents; }
+.fields-form .field-json > :not(.json-head) { grid-column: 1 / -1; min-width: 0; }
 /* an ontology graph's value type (fields/value-type): its base, then what it takes */
 .vt-form .vt-base { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .vt-form .vt-base select { flex: 1; width: 0; }
@@ -1297,8 +1311,10 @@ svg.graph.lvl-universe { --map-bg: var(--lvl-universe); background-color: var(--
 /* the head is sticky: no fade over it, only at the bottom edge */
 @keyframes scroll-fade-bottom { 0% { --fade-bottom: 28px; } 92% { --fade-bottom: 28px; } 100% { --fade-bottom: 0px; } }
 @supports (animation-timeline: scroll()) { .gpopup .panel { animation-name: scroll-fade-bottom; } }
-/* maximised: the body capped at 720px, centred (the padding grows; the head's backdrop still spans it) */
-.gpopup.win-max .panel { padding-left: max(20px, calc((100% - 720px) / 2)); padding-right: max(20px, calc((100% - 720px) / 2)); }
+/* maximised: the body capped at 1100px, centred (the padding grows; the head's backdrop still spans it) —
+   720px (until 2026-12-07) starved a node's fields and trees on a big screen; the description keeps a readable measure */
+.gpopup.win-max .panel { padding-left: max(20px, calc((100% - 1100px) / 2)); padding-right: max(20px, calc((100% - 1100px) / 2)); }
+.gpopup.win-max .panel .def-row .def { max-width: 80ch; }
 .problem-badge { background: var(--danger, #d03b3b) !important; color: #fff !important; text-decoration: none; }
 h3 .problem-badge { margin-left: 8px; font-size: 11px; vertical-align: middle; }
 .node-look { margin: 10px 0 4px; }

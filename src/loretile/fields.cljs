@@ -314,7 +314,7 @@
            (#{"map" "list"} base)
            ^{:key name} [:div.field-input.field-json {:id id}
                          [json-tree {:v (if (coll? v) v (if (= "list" base) [] {})) :put! put :x x
-                                     :scope scope :where [:field name] :decl f}]]
+                                     :scope scope :where [:field name] :decl f :folded? true}]]
            :else
            ^{:key k} [:input.field-input {:id id :type (case base ("integer" "number") "number" "text")
                                           :step (when (= "number" base) "any")
@@ -1113,14 +1113,17 @@
    what «+ add key» puts under a new key there (else an empty text);
    :open-default (fn [path]) an object or list shown open; :under (fn [value path])
    words to show under an entry — asked of the value as stored and of the
-   last one refused (kept until a write goes through)}."
+   last one refused (kept until a write goes through)}. `folded?` — a
+   node's value (a field, a free property): folded until opened, so a popup
+   reads its heads, not every row; a declaration's tree opens."
   [_]
   (let [gen (r/atom 0) bad (r/atom nil) ed (r/atom nil) mn (r/atom nil)]
-    (fn [{:keys [v text put! x scope where end decl hook]}]
+    (fn [{:keys [v text put! x scope where end decl hook folded?]}]
       (let [o @opened why @bad e @ed m @mn tr (get @refused-vals [scope where]) ; deref'd here, never inside a lazy `for`
             dr (get @drafts [scope where])
             raw? (toggled? o scope [where :raw])
-            open? (not (toggled? o scope [where []]))
+            ;; `folded?` (a node's value): shown folded until opened — the popup reads the head, not every row
+            open? (not= (boolean (not folded?)) (toggled? o scope [where []]))
             out #(if text (js/JSON.stringify (clj->js %)) %)
             ;; `then` (optional) gets the write's answer too
             write! (fn [nv & [then]] (reset! bad nil)

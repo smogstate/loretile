@@ -82,17 +82,22 @@ async function newGraph(page, base, title, ontology = 'learning') {
   await sleep(700);
 }
 
-// THE ONE DOOR (2026-11-19): a document dropped while nothing is open (an
-// empty graph on no ontology) waits in a triage card. Answer it — a course
-// (learning) unless told otherwise — so a check about the intake itself goes
-// on as before. No card: nothing to do. `choice` as the card offers it
-// (2026-12-05, the «new graph» form's): 'model' (its default), 'learning' or
-// an ontology graph's id.
+// THE ONE DOOR (2026-11-19): a document dropped in the assistant waits in a
+// triage card (2026-12-07: everywhere but in a model graph and a learner's
+// own). Answer it — a course (learning) unless told otherwise — so a check
+// about the intake itself goes on as before. No card: nothing to do. `choice`
+// as the card offers it: 'model' (extract a model), 'content' (into the open
+// data graph), 'types' (into its model), 'learning' or an ontology graph's id
+// (nothing open). 'learning' on a data graph, which offers no models, is
+// 'content' — the check reads the document into the graph it has open.
 async function passTriage(page, choice = 'learning') {
   for (let i = 0; i < 10 && !(await page.$('.card-triage')); i++) await sleep(100);
   if (!(await page.$('.card-triage'))) return false;
-  const sel = `.card-triage .triage-choice[value="${kindValue(choice)}"]`;
-  for (let i = 0; i < 50 && !(await page.$(sel)); i++) await sleep(100);
+  let sel = `.card-triage .triage-choice[value="${kindValue(choice)}"]`;
+  for (let i = 0; i < 50 && !(await page.$(sel)); i++) {
+    if (choice === 'learning' && await page.$('.card-triage .triage-choice[value="content"]')) { sel = '.card-triage .triage-choice[value="content"]'; break; }
+    await sleep(100);
+  }
   await page.click(sel);
   await page.click('.card-triage .triage-go');
   await sleep(300);
