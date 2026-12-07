@@ -102,6 +102,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await page.$('.error') === null && await nodes() === typeCount + 1, 'a type is added on the ontology map');
   const procTitle = await page.evaluate(() => [...document.querySelectorAll('.node')].map((n) => n.textContent).find((t) => /процесс/i.test(t)) || '');
   await page.evaluate(() => [...document.querySelectorAll('.rail .rbtn')].find((e) => /Связь/.test(e.title)).click());
+  await page.waitForSelector('.link-hint', { timeout: 3000 }).catch(() => {}); // drawn on the next render
   check(/выберите первый тип, затем второй/.test(await page.$eval('.link-hint', (e) => e.textContent).catch(() => '')), 'the link hint speaks of types: «выберите первый тип, затем второй»');
   await tapNode('Поставщик'); await tapNode(procTitle.trim().slice(0, 7));
   check(await page.$('.modal .new-relation') !== null, 'drawing between two types offers a new relation');

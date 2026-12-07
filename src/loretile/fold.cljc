@@ -510,7 +510,9 @@
   "A delta onto a folded kg (the in-memory store; SQLite applies the same
    delta as rows)."
   [kg {:keys [nodes edges props links discarded heads]}]
-  (let [kg (reduce-kv (fn [kg k v] (if (nil? v) (dissoc kg k) (assoc kg k v))) kg heads)
+  ;; the heads come whole with every delta (a pull with nothing new too): an
+  ;; equal one keeps the kg identical, or every 10 s pull re-rendered the map
+  (let [kg (reduce-kv (fn [kg k v] (cond (nil? v) (dissoc kg k) (= v (get kg k)) kg :else (assoc kg k v))) kg heads)
         kg (reduce-kv (fn [kg id [at n]]
                         (let [[old] (node-at kg id)
                               kg (if (and old (not= old at)) (update kg old dissoc id) kg)]

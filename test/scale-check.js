@@ -3,18 +3,23 @@
 // must hold at 400 nodes: every node is drawn; a dragged node moves and its
 // links follow it (the direct writes keep nodes and edges together); after
 // the layout settles React's render agrees with them; a tap on a node in
-// view still selects.
+// view still selects. And a small graph that looks still renders nothing:
+// on the Platform demo, once no node moves, the map renders at most a
+// handful of times in 5 s untouched (2026-12-07: a tick published every
+// sub-pixel creep of the cooling layout, ~7 renders a second for 40 s; each
+// 10 s pull re-rendered with an equal graph).
 // Prints the frame rate (not asserted — the machine varies).
 // Usage: node test/scale-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
+const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const N = 400;
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
 (async () => {
-  const app = await startApp();
+  const app = await startApp({ demos: true });
   const BASE = app.base;
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   const page = await browser.newPage();
@@ -93,6 +98,23 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.mouse.click(c[0], c[1]);
   await page.waitForSelector('.node.selected', { timeout: 8000 }).catch(() => {});
   check(await page.$('.node.selected') !== null, `a tap selects (${Date.now() - t0} ms)`);
+
+  // the Platform demo (a copy): once its layout looks still, nothing re-renders the map
+  await G.openDemo(page, BASE, /Платформа —/);
+  await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length > 20, { timeout: 20000 }).catch(() => {});
+  const spots = () => page.evaluate(() => [...document.querySelectorAll('svg.graph .node')].map((g) => (g.getAttribute('transform') || '').match(/[-\d.e]+/g).map(Number)));
+  let s0 = await spots();
+  for (let i = 0, still = 0; i < 60 && still < 2; i++) {
+    await sleep(500);
+    const s1 = await spots();
+    still = s1.length === s0.length && s1.every((p, j) => Math.hypot(p[0] - s0[j][0], p[1] - s0[j][1]) < 3) ? still + 1 : 0;
+    s0 = s1;
+  }
+  await sleep(2000);
+  await page.evaluate(() => { window.__renders = 0; const f = loretile.ui.mount_map_BANG_; loretile.ui.mount_map_BANG_ = function () { window.__renders++; return f.apply(this, arguments); }; });
+  await sleep(5000);
+  const renders = await page.evaluate(() => window.__renders);
+  check(renders <= 3, `the Platform demo, looking still, renders the map at most 3 times in 5 s untouched (${renders})`);
 
   await browser.close();
   await app.stop();

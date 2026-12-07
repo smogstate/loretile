@@ -209,6 +209,23 @@
 ;; (2026-12-02) — each edge is a line and a label to React too.
 (defonce positions (r/atom {}))
 (def ^:private live-only 150)
+
+;; … and even a small graph's tick publishes only once a node has moved
+;; `publish-step` graph units since the last publish: a cooling layout creeps
+;; under a pixel a tick for hundreds of ticks, and each publish re-rendered
+;; the whole map and placed the relation names anew — the Platform demo
+;; (dev build) re-rendered 7–16 times a second for 20–45 s looking still,
+;; names flipping between shown and crowded (2026-12-07). The end of the run
+;; publishes the settled spots.
+(def ^:private publish-step 4)
+
+(defn- moved?
+  "Has a node of the sim's `nodes` moved `publish-step` since `positions` was published?"
+  [nodes]
+  (let [ps @positions]
+    (some (fn [^js n] (let [{:keys [x y]} (get ps (.-id n))]
+                        (or (nil? x) (> (max (js/Math.abs (- (.-x n) x)) (js/Math.abs (- (.-y n) y))) publish-step))))
+          nodes)))
 (defonce ^:private node-els (js/Map.))   ; id -> the node's <g> (and a ghost's)
 (defonce ^:private edge-els (js/Map.))   ; key -> #js [el from to kind] kind: "line" | "loop" | "text"
 (defonce drag-id (atom nil))
@@ -682,8 +699,9 @@
                (fn []
                  (draw-live! by-id)
                  ;; a publish re-renders every node and edge: ~1 s at 1000
-                 ;; nodes — a big graph publishes only once it has settled
-                 (when small? (publish!))))
+                 ;; nodes — a big graph publishes only once it has settled,
+                 ;; a small one when it moved (`publish-step`)
+                 (when (and small? (moved? nodes)) (publish!))))
           (.on sim "end.publish" publish!)
           (publish!))
         (reset! zoom-max 8000)
@@ -3062,6 +3080,10 @@
     (fn [this _] (mount-map! (second (r/argv this))))
     :reagent-render
     (fn [kg]
+      ;; build-sim! reads the layout in did-update, outside the render: deref'd
+      ;; here so a switch re-renders and lays out at once — not at the next
+      ;; publish, which a cooling small graph no longer makes every tick
+      @layout-mode
       ;; the map's colour scheme is a graph property (Denis 2026-11-19); a
       ;; graph describing types defaults to the blueprint look
       [:div.map-wrap {:class (str "scheme-" (color-scheme kg))}

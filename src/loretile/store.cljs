@@ -548,7 +548,8 @@
           older? (< (or (:head rows) 0) (or seed-head 0))
           after (if older? before (fold/apply-delta before (graph-rows/rows->delta before rows)))
           mine (keep #(get @pending %) stored)]
-      (when-not older?
+      ;; (nothing new — a live pull's answer: the seed stays identical, nothing re-renders)
+      (when-not (or older? (and (identical? after before) (= (:head rows) seed-head)))
         (swap! seeds assoc gid (assoc (get @seeds gid) :kg after :head (:head rows) :last-id (:last-id rows)))
         ;; the registry follows the model the graph is on — a move (`rebind!`), its
         ;; undo, another tab's: `sync-bound!` copies by the registry's binding

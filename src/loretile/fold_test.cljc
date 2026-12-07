@@ -406,7 +406,12 @@
          (let [half (f/kg (take (quot (count evs) 2) evs))]
            (doseq [e (drop (quot (count evs) 2) evs)]
              (is (= (f/guard half e) (f/guard-with (f/map-reader half) e))))
-           (is (= kg (reduce #(f/apply-delta %1 (f/delta (f/map-reader %1) %2)) half (drop (quot (count evs) 2) evs))))))))))
+           (is (= kg (reduce #(f/apply-delta %1 (f/delta (f/map-reader %1) %2)) half (drop (quot (count evs) 2) evs))))))
+       ;; a live pull with nothing new still brings the heads whole: equal heads keep
+       ;; the graph IDENTICAL, or every 10 s pull re-rendered the map (2026-12-07)
+       (testing "a delta of equal heads changes nothing, not even the graph's identity"
+         (let [heads (reader/read-string (pr-str (select-keys kg [:graph :profile :ontology :authors :owner])))]
+           (is (identical? kg (f/apply-delta kg {:heads (assoc heads :ontology-graph? (:ontology-graph? kg))})))))))))
 
 ;; the ontology + data demo (kg/demo/build_platform.py): the model replays as a
 ;; whole typed ontology graph; the data graph, given the model's copy where its
