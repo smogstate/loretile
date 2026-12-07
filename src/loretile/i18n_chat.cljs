@@ -167,9 +167,22 @@
    :chat/parts-done {:ru "Материал прочитан (частей: {n}), предложено тем: {c}."
                      :de "Material gelesen (Teile: {n}), vorgeschlagene Themen: {c}."
                      :en "Material read (parts: {n}), topics proposed: {c}."}
-   :chat/parts-stopped {:ru "Остановлено: прочитано частей {i} из {n}, предложено тем: {c}. Остальное можно прислать заново."
-                        :de "Nach {i} von {n} Teilen angehalten, vorgeschlagene Themen: {c}. Den Rest erneut senden."
-                        :en "Stopped after {i} of {n} parts, topics proposed: {c}. Send the rest again when ready."}
+   :chat/parts-stopped {:ru "Остановлено: прочитано частей {i} из {n}, предложено тем: {c}. Чтение можно продолжить ниже."
+                        :de "Nach {i} von {n} Teilen angehalten, vorgeschlagene Themen: {c}. Unten lässt sich weiterlesen."
+                        :en "Stopped after {i} of {n} parts, topics proposed: {c}. Reading can be continued below."}
+   ;; a long document's reading that stopped before its last part (chat/reading-card)
+   :chat/resume-title {:ru "Чтение прервано" :de "Lesen unterbrochen" :en "Reading interrupted"}
+   :chat/resume-read {:ru "прочитано частей: {i} из {n}" :de "{i} von {n} Teilen gelesen" :en "{i} of {n} parts read"}
+   :chat/resume-from {:ru "Продолжить чтение с части {i} из {n}" :de "Weiterlesen ab Teil {i} von {n}" :en "Continue reading from part {i} of {n}"}
+   :chat/resume-failed {:ru "Перечитать неудавшиеся части ({n})" :de "Fehlgeschlagene Teile neu lesen ({n})" :en "Re-read failed parts ({n})"}
+   :chat/resume-open {:ru "Откройте «{title}», чтобы продолжить" :de "«{title}» öffnen, um weiterzulesen" :en "Open «{title}» to continue"}
+   :chat/resume-dismiss {:ru "Не продолжать" :de "Verwerfen" :en "Dismiss"}
+   :chat/resume-no-text {:ru "Текст «{name}» больше не читается — прикрепите файл снова, чтобы продолжить."
+                         :de "Der Text von «{name}» ist nicht mehr lesbar — hängen Sie die Datei erneut an, um weiterzulesen."
+                         :en "The text of «{name}» can no longer be read — attach the file again to continue."}
+   :chat/reading-again {:ru "«{name}» уже читался: прочитано частей {i} из {n}. Продолжите чтение ниже — или отправьте файл, чтобы прочитать его заново."
+                        :de "«{name}» wurde schon teilweise gelesen: {i} von {n} Teilen. Unten weiterlesen — oder die Datei senden, um sie von vorn zu lesen."
+                        :en "«{name}» was partly read: {i} of {n} parts. Continue reading below — or send the file to read it from the start."}
    :chat/reviewed {:ru "Разобрано {d} из {n}" :de "{d} von {n} erledigt" :en "{d} of {n} reviewed"}
    :chat/more-cards {:ru "ещё {n} — появятся по мере разбора" :de "noch {n} — erscheinen nach und nach" :en "{n} more — they appear as you go"}
    :chat/links-waiting {:ru "связей ждут принятия своих тем: {n}" :de "Verknüpfungen warten auf ihre Themen: {n}" :en "links waiting for their topics: {n}"}

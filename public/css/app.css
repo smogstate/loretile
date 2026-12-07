@@ -608,10 +608,12 @@ button .ico, .btn .ico { width: 16px; height: 16px; }
 .bar > div { height: 100%; background: var(--accent); transition: width .3s; }
 /* the progress card while a document is read: a proposal card's frame, one
    segment per part (read, being read, failed, waiting), the step and its seconds */
-.intake-progress { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px;
+.intake-progress, .reading-resume { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px;
   padding: 10px 12px; margin: 6px 0; background: var(--card); font-size: 13px; }
-.intake-progress .progress-head { overflow-wrap: anywhere; }
+.intake-progress .progress-head, .reading-resume .progress-head { overflow-wrap: anywhere; }
 .intake-progress .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+/* a reading stopped before its last part: continue, re-read the failed, dismiss */
+.reading-resume .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .intake-progress .progress-now { color: var(--muted); font-variant-numeric: tabular-nums; }
 .intake-progress .stop { padding: 3px 10px; font-size: 12px; flex: none; }
 .progress-parts { list-style: none; margin: 6px 0 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }

@@ -35,6 +35,46 @@
 
 (defn clip [s n] (let [s (fold/plain-text (str s))] (if (> (count s) n) (str (subs s 0 n) "…") s)))
 
+(defn digest
+  "What the earlier parts of ONE document proposed, as lines for the next
+   part's prompt (a long document is read in parts, each its own model call
+   that would otherwise not know what the others said): one line per item —
+   id, «title» when it differs, [kind], a meaning clipped to 120 chars —
+   then the links «a —rel→ b». `items` oldest first, {:id :title :meaning
+   :kind}; `links` {:from :rel :to :label}, kept when an end is an item.
+   Over `cap` chars the most recent and the most linked items stay (taken in
+   turn), each with its links, and «…и ещё N» counts what was left out. nil
+   with no items. Built from what was gathered — never a model call."
+  [items links cap]
+  (when (seq items)
+    (let [ids (set (map :id items))
+          links (filterv #(or (ids (:from %)) (ids (:to %))) links)
+          deg (frequencies (mapcat (juxt :from :to) links))
+          item-line (fn [{:keys [id title meaning kind]}]
+                      (str "- " id (when (and (seq title) (not= title id)) (str " «" title "»"))
+                           (when kind (str " [" (name kind) "]"))
+                           (when (seq (str/trim (str meaning))) (str ": " (clip meaning 120)))))
+          link-line (fn [{:keys [from rel to label]}]
+                      (str "- " from " —" (name rel) "→ " to (when (and (seq label) (not= label (name rel))) (str " («" label "»)"))))
+          ;; an end outside the items (a node already in the graph) never holds a link back
+          shown? (fn [kept {:keys [from to]}] (and (or (kept from) (not (ids from))) (or (kept to) (not (ids to)))))
+          recent (reverse items)
+          order (distinct (interleave recent (sort-by #(- (deg (:id %) 0)) recent)))
+          room (- cap 20)   ; the «…и ещё N» line
+          kept (first (reduce (fn [[kept used :as acc] {:keys [id] :as it}]
+                                (let [k (conj kept id)
+                                      cost (reduce + (inc (count (item-line it)))
+                                                   (for [l links :when (and (#{(:from l) (:to l)} id) (shown? k l))]
+                                                     (inc (count (link-line l)))))]
+                                  (if (> (+ used cost) room) acc [k (+ used cost)])))
+                              [#{} 0] order))
+          items' (filter (comp kept :id) items)
+          links' (filter #(shown? kept %) links)
+          more (+ (- (count items) (count items')) (- (count links) (count links')))]
+      (str/join "\n" (concat (map item-line items') (map link-line links')
+                             ;; i18n-ignore — the app's prompts are Russian
+                             (when (pos? more) [(str "…и ещё " more)]))))))
+
 (defn title [kg id] (get-in kg [:concepts id :title] id))
 
 (defn day

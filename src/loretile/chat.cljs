@@ -45,8 +45,18 @@
 (defonce decided (r/atom 0))      ; cards resolved since the pile started: the progress
 ;; while a document is read: {:i :n :from :to :step} of the part being read, and
 ;; for the progress card {:name :pages :started (ms) :parts [{:from :to :status
-;; :done|:reading|:failed|:waiting :error}] :found {:topics n …}} (`reading!`)
+;; :done|:reading|:failed|:waiting :error}] :found {:topics n …}} (`show!`)
 (defonce progress (r/atom nil))
+;; a long document's reading, kept with the sitting until every part is read —
+;; a reload, Stop or an error mid-way leaves its unread parts to continue
+;; (`continue-reading!`). Never the text: that is the graph's source.
+;; {:graph :kind :data|:model :source :name :pages :said :changeset?
+;;  :cuts [[at cap upto]] (re-cuts, `cut-parts`) :parts [{:from :to :status}]}
+(defonce reading (r/atom nil))
+;; its graph deleted (or forgotten here, sync/prune!): nothing left to continue into
+(defonce ^:private reading-gone
+  (add-watch store/graphs ::reading
+             (fn [_ _ _ gs] (when-let [g (:graph @reading)] (when-not (some #(= g (:id %)) gs) (reset! reading nil))))))
 (defonce ^:private stop? (atom false))
 ;; kintale's chat-panel window chrome: :min (title strip) | :normal
 ;; (right column) | :max (the whole width, map hidden)
@@ -61,7 +71,8 @@
 
 (defonce onto (r/atom nil))       ; the ontology interview (wiki/Profiles.md §CQ): {:graph :asks :story :accepted}
 
-(defn- slice [] {:msgs @msgs :cards @cards :doc (some-> @doc (dissoc :file)) :graph @graph :decided @decided :onto @onto})
+(defn- slice [] {:msgs @msgs :cards @cards :doc (some-> @doc (dissoc :file)) :graph @graph :decided @decided :onto @onto
+                  :reading @reading})
 
 (defn- schedule-save! []
   (when-not @restoring?
@@ -69,7 +80,7 @@
     (reset! save-timer (js/setTimeout #(session/save-current! (slice)) 700))))
 
 (defonce ^:private autosave
-  (doseq [a [msgs cards doc graph decided onto]] (add-watch a ::autosave (fn [_ _ _ _] (schedule-save!)))))
+  (doseq [a [msgs cards doc graph decided onto reading]] (add-watch a ::autosave (fn [_ _ _ _] (schedule-save!)))))
 
 (defn- flush-save!
   "Shelving reads STORAGE, so a sitting whose debounced save has not fired
@@ -83,6 +94,7 @@
   (reset! restoring? true)
   (reset! msgs (vec (:msgs s))) (reset! cards (vec (:cards s))) (reset! doc (:doc s))
   (reset! graph (:graph s)) (reset! decided (or (:decided s) 0)) (reset! onto (:onto s))
+  (reset! reading (:reading s))
   (reset! surfaces (a2ui/replay (:msgs s)))
   (reset! restoring? false))
 
@@ -246,6 +258,16 @@
   (swap! msgs conj {:who :sys :text (t :chat/claim-refused {"{title}" (store/graph-title @graph)})})
   nil)
 
+(defn- reading-of
+  "The unfinished reading of source `src`: this sitting's, or a shelved
+   sitting's — traded for this one's, so the shelf keeps whatever was here."
+  [src]
+  (if (= src (:source @reading))
+    @reading
+    (when-let [s (session/find-archived #(and (= src (get-in % [:reading :source]))
+                                              (store/graph-on-device? (get-in % [:reading :graph]))))]
+      (reset! reading (session/trade-reading! (:at s) @reading)))))
+
 (defn attach-doc! [{:keys [text pages ^js file] :as d}]
   (p/let [src-id (content-id text)]
     (if (foreign?)
@@ -278,7 +300,12 @@
                         :text (str (t :chat/doc-read {"{name}" (:name d)})
                                    (when pages (t :chat/doc-pages {"{n}" pages}))
                                    (t :chat/doc-chars {"{n}" (count text)})
-                                   (when cut? (t :chat/doc-truncated {"{n}" max-doc-chars})))})))))
+                                   (when cut? (t :chat/doc-truncated {"{n}" max-doc-chars})))})
+      ;; the same file again while its reading is unfinished: continuing is
+      ;; offered (the reading's card), sending reads it from the start
+      (when-let [r (reading-of src-id)]
+        (swap! msgs conj {:who :sys :text (t :chat/reading-again {"{name}" (:name r) "{n}" (count (:parts r))
+                                                                  "{i}" (count (filter #(#{:done :failed} (:status %)) (:parts r)))})}))))))
 
 (def accept-types
   "What the file picker offers — the formats `read-file` can turn into text."
@@ -1164,6 +1191,31 @@
       (store/after! (store/add-to-ontology! (:graph data) ops)
                     #(if % (reset! store/last-error %) (resolve-card! c))))))
 
+;; --- the rolling digest: what the earlier parts of a document proposed ------
+
+;; its size in a part's prompt: a long document's digest keeps the most
+;; recent and the most linked items (graph-tools/digest)
+(def ^:private digest-chars 6000)
+
+(defn- cards-digest
+  "Type and relation cards as the digest of a model being read (nil for none)."
+  [cs]
+  (gt/digest (for [{:keys [card data]} cs :when (= :type card)]
+               {:id (:id data) :title (:title data) :meaning (:definition data) :kind (:kind data)})
+             (for [{:keys [card data]} cs :when (= :relation card)]
+               {:from (:from data) :rel (:id data) :to (:to data) :label (:label data)})
+             digest-chars))
+
+(defn- prior-digest
+  "The topics `prior` proposed by earlier parts and the links among them and
+   to the graph — proposed or accepted, as `kg` holds them (a discarded one
+   is gone) — as the digest (nil for none)."
+  [kg prior]
+  (gt/digest (for [c prior] {:id (:id c) :title (:title c) :meaning (:definition c) :kind (:kind c)})
+             (for [e (concat (:edges kg) (filter #(= :edge (:of %)) (vals (:proposals kg))))]
+               {:from (:from e) :rel (:type e) :to (:to e)})
+             digest-chars))
+
 (defn- intake-part!
   "One part of the material → topic cards, then link cards judged over
    this part's topics. `prior` = topics proposed from earlier parts of the
@@ -1177,12 +1229,17 @@
                                     ;; typed text is a question or a request: its answer may carry an interface
                                     (when-not d (ui-instruction true @surfaces))
                                     (content-language) (answer-language) (screen-context) "\n\n" summary touched
-                              (when (seq prior)
+                              ;; what the earlier parts proposed (the rolling digest), the same for a
+                              ;; part re-read in halves
+                              (when-let [dg (prior-digest (store/kg) prior)]
                                 ;; i18n-ignore
-                                (str "\nУже предложено из этого материала — эти узлы не повторяй; но если в этой части о них есть подробности"
+                                (str "\n\nСводка того, что уже предложено из ПРЕДЫДУЩИХ частей этого материала (id «название» [тип]: смысл; связи — a —связь→ b):\n" dg
                                      ;; i18n-ignore
-                                     " (списки, пороги, сроки, шаги), добавь их в objects с id этого узла: "
-                                     (str/join ", " (map :id prior)))))
+                                     "\nЭти узлы не повторяй. Если эта часть говорит о том же под другим именем — это тот же узел: возьми его id из сводки, дубликат не предлагай;"
+                                     ;; i18n-ignore
+                                     " если в этой части о нём есть подробности (списки, пороги, сроки, шаги), добавь их в objects с id этого узла."
+                                     ;; i18n-ignore
+                                     " Узлы этой части, связанные с узлами из сводки, называй так, чтобы связь была видна (тот же термин, что в сводке).")))
                          material
                          ;; one node per entity of a dense part answers long
                          (llm/long-reply-cap))]
@@ -1262,22 +1319,89 @@
   [d kinds]
   (reset! progress {:name (:name d) :pages (:pages d) :parts [] :found (zipmap kinds (repeat 0))}))
 
-(defn- reading!
-  "Part `i` is being read, `ahead` = it and the parts after it (a split
-   re-cuts them): the parts before keep their status."
-  [i ahead step]
-  (swap! progress (fn [pr]
-                    (let [{:keys [from to]} (first ahead)]
-                      (assoc pr :i i :n (+ i (count ahead)) :from from :to to :step step :started (js/Date.now)
-                             :parts (into (vec (take i (:parts pr)))
-                                          (map-indexed (fn [j p] {:from (:from p) :to (:to p) :status (if (zero? j) :reading :waiting)}) ahead)))))))
+(defn- show!
+  "Parts `ps` (each with its :status) on the progress card — `i` the one being
+   read now, at `step` — and, when the run is `track?`ed, into the sitting's
+   `reading`, written at once: a reload a moment later keeps every finished part."
+  [ps cuts i step track?]
+  (swap! progress assoc :n (count ps) :parts (mapv #(select-keys % [:from :to :status :error]) ps))
+  (when i
+    (let [{:keys [from to]} (ps i)]
+      (swap! progress assoc :i i :from from :to to :step step :started (js/Date.now))))
+  (when (and track? @reading)
+    ;; the part in hand is unread until its answer comes
+    (swap! reading assoc :cuts cuts :parts (mapv #(-> (select-keys % [:from :to :status]) (update :status {:reading :waiting} (:status %))) ps))
+    (flush-save!)))
 
-(defn- part-done!
-  "Part `i` read (`error` nil) or failed."
-  [i & [error]]
-  (swap! progress (fn [pr] (cond-> pr
-                             (< i (count (:parts pr)))
-                             (update-in [:parts i] assoc :status (if error :failed :done) :error error)))))
+(defn- cut-parts
+  "Parts `ps` from `at` up to `upto` cut again at `cap` chars (a reply that did
+   not fit), the new ones at `status`."
+  [ps [at cap upto] & [status]]
+  (let [upto (min upto (count ps))]
+    (-> (subvec ps 0 at)
+        (into (map #(assoc % :status status)) (mapcat #(fold/text-chunks (:text %) cap) (subvec ps at upto)))
+        (into (subvec ps upto)))))
+
+(defn- doc-parts
+  "A document's parts as its reading cut them: `chunk-chars`, then every
+   re-cut in turn — the same parts again from the same text."
+  [text cuts]
+  (reduce cut-parts (mapv #(assoc % :status :waiting) (fold/text-chunks text chunk-chars)) cuts))
+
+(defn- read-parts!
+  "Reads the parts of `ps` whose status is `todo` in order with `f` [acc part]
+   → promise of acc, skipping the rest. A failed part costs that part (said in
+   the chat), never the document; with `split?` a reply cut off at the output
+   cap (no valid JSON) has its part — and the parts after it this run reads —
+   read again in halves: a document that overflowed once overflows again, and
+   every overflow costs a whole call. Ends after the last part, at Stop, or
+   when acc says :moved; a :wrong-graph error ends it rejected. Promise of acc
+   with :parts (their statuses) and :cuts."
+  [{:keys [ps cuts todo step track? split?]} acc f]
+  (letfn [(go [ps cuts i acc]
+            (cond
+              (or (>= i (count ps)) @stop? (:moved acc)) (p/resolved (assoc acc :parts ps :cuts cuts))
+              (not= todo (:status (ps i))) (go ps cuts (inc i) acc)
+              :else
+              (let [ps (assoc-in ps [i :status] :reading)
+                    part (assoc (ps i) :i i :n (count ps))]
+                (show! ps cuts i step track?)
+                (-> (f acc part)
+                    (p/then (fn [acc] [true acc]))
+                    (p/catch (fn [e] [false e]))
+                    (p/then (fn [[ok? v]]
+                              (cond
+                                ;; the graph changed meanwhile: that part is still unread
+                                ok? (let [ps (assoc-in ps [i :status] (if (:moved v) todo :done))]
+                                      (show! ps cuts nil nil track?)
+                                      (go ps cuts (inc i) v))
+                                (:wrong-graph (ex-data v)) (p/rejected v)
+                                (and split? (instance? js/SyntaxError v) (> (count (:text part)) min-split-chars))
+                                (let [upto (or (first (filter #(not= todo (:status (ps %))) (range (inc i) (count ps)))) (count ps))
+                                      cut [i (quot (inc (count (:text part))) 2) upto]]
+                                  (swap! msgs conj {:who :sys :text (t :chat/part-split {"{part}" (part-label part)})})
+                                  (go (cut-parts ps cut todo) (conj cuts cut) i acc))
+                                :else
+                                (let [ps (update ps i assoc :status :failed :error (ex-message v))]
+                                  (show! ps cuts nil nil track?)
+                                  (swap! msgs conj {:who :sys :text (str (when (> (count ps) 1) (str (part-label part) " — "))
+                                                                         (t :chat/error-prefix) (ex-message v))})
+                                  (go ps cuts (inc i) acc)))))))))]
+    (go ps cuts 0 acc)))
+
+(defn- track-reading!
+  "A long document's reading starts: the sitting remembers it, part by part
+   (nil text: a run that reads no document, or one part only — nothing to continue)."
+  [home kind d said ps]
+  (when (and (:source-id d) (> (count ps) 1) (not (:resume d)))
+    (reset! reading {:graph home :kind kind :source (:source-id d) :name (:name d) :pages (:pages d)
+                     :said said :changeset? (:changeset? d) :cuts []
+                     :parts (mapv #(select-keys % [:from :to :status]) ps)})))
+
+(defn- reading-ended!
+  "Every part read: nothing left to continue. Failed or unread ones stay offered."
+  [parts]
+  (when (every? #(= :done (:status %)) parts) (reset! reading nil)))
 
 (defn- found-in
   "What cards `cs` show, by kind of the tally (a card waiting for its type or
@@ -1493,8 +1617,10 @@
     ;; part by part, each part's cards shown as it comes back, with «part i of n»
     ;; (2026-12-07: a long PDF into a new model hung with nothing shown — cards
     ;; came only after the last part, and a graph switch ended it in silence)
-    (let [parts (vec (if d (fold/text-chunks (:text d) chunk-chars) [{:text (or said text)}]))
-          n (count parts)
+    ;; a reading continued (`continue-reading!`) brings its parts, their statuses
+    ;; and the pile's type and relation cards for the digest (:resume)
+    (let [{:keys [resume]} d
+          parts (or (:parts resume) (mapv #(assoc % :status :waiting) (if d (fold/text-chunks (:text d) chunk-chars) [{:text (or said text)}])))
           known (fn [] (let [v (fold/defined (store/kg))]
                          ;; i18n-ignore
                          (str "\n\nУже в онтологии — типы:\n" (profile/node-type-lines v)
@@ -1506,18 +1632,27 @@
                                 ;; i18n-ignore
                                 (str "\nобъявления модели (поле, которое уже есть, не вводи второй раз; общее нескольким типам — через интерфейс):" d)))))
           card-key (fn [{:keys [card data]}] [card (:id data) (:from data) (:to data)])
-          step (fn step [{:keys [types relations interfaces value-types notes seen] :as acc} i]
-                 (if (or (>= i n) @stop? (:moved acc))
-                   (p/resolved acc)
-                   (let [{part :text :as pt} (assoc (nth parts i) :i i :n n)]
-                     (when d (reading! i (subvec parts i) :types))
+          ;; what the earlier parts proposed: this run's cards after the ones a
+          ;; continued reading found in the pile, each card once
+          proposed-so-far (fn [types relations interfaces value-types]
+                            (let [now (vocab-cards types relations (store/kg) interfaces value-types)
+                                  ks (set (map card-key now))]
+                              (concat (remove #(ks (card-key %)) (:seed resume)) now)))
+          track? (or (some? resume) (some? (track-reading! home :model d said parts)))
+          read-part (fn [{:keys [types relations interfaces value-types notes seen] :as acc} {part :text i :i n :n}]
                      ;; with the read and view tools: «покажи …» in an ontology graph is a
                      ;; map request, not material (2026-12-03: it came back as type cards)
                      (-> (ask-with-tools! (str vocab-instruction (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction)
                                                (answer-language) (known)
-                                               (when (seq types)
+                                               ;; what the earlier parts proposed (the rolling digest): a part
+                                               ;; reuses an id for the same thing under another name
+                                               (when-let [dg (cards-digest (proposed-so-far types relations interfaces value-types))]
                                                  ;; i18n-ignore
-                                                 (str "\nУже предложено из этого материала: " (str/join ", " (map :id types)))))
+                                                 (str "\n\nСводка того, что уже предложено из ПРЕДЫДУЩИХ частей этого материала (id «название» [вид]: смысл; связи — a —id→ b):\n" dg
+                                                      ;; i18n-ignore
+                                                      "\nЕсли эта часть говорит о том же виде вещей или той же связи под другим именем — возьми id из сводки, второй тип не вводи;"
+                                                      ;; i18n-ignore
+                                                      " новые подробности (поля, описание) давай с тем же id. Связи между типами этой части и типами из сводки предлагай с их id.")))
                                           (cond-> (or said text)
                                             ;; i18n-ignore
                                             d (str "\n\nМатериал из файла «" (:name d) "»" (when (> n 1) (str ", часть " (inc i) " из " n)) ":\n" part))
@@ -1539,22 +1674,17 @@
                                        (swap! cards into fresh)
                                        ;; proposed actions (create-model, open-graph …): one-tap cards, as in a data graph
                                        (swap! cards into (keep #(when ((intake-acts) (str (:name %))) (tools/action-card ctx %)) (:actions ops)))
-                                       (part-done! i)
                                        (assoc acc :types types :relations relations :interfaces interfaces :value-types value-types
                                               :notes (conj notes (:note ops)) :seen (into seen (map card-key fresh))
-                                              :proposed (into (:proposed acc) fresh))))))
-                         ;; one failed part costs that part, never the document
-                         (p/catch (fn [e]
-                                    (part-done! i (ex-message e))
-                                    (swap! msgs conj {:who :sys :text (str (when (> n 1) (str (part-label pt) " — ")) (t :chat/error-prefix) (ex-message e))})
-                                    acc))
-                         (p/then #(step % (inc i)))))))]
+                                              :proposed (into (:proposed acc) fresh))))))))]
       (reset! busy true) (reset! stop? false)
       (when d (start-reading! d [:types :relations]))
-      (-> (step {:types [] :relations [] :interfaces [] :value-types [] :notes [] :proposed []
-                 :seen (set (map card-key @cards))}
-                0)
-          (p/then (fn [{:keys [moved proposed notes]}]
+      (-> (read-parts! {:ps parts :cuts (:cuts resume []) :todo (:todo resume :waiting) :step :types :track? track?}
+                       {:types [] :relations [] :interfaces [] :value-types [] :notes [] :proposed []
+                        :seen (set (map card-key @cards))}
+                       read-part)
+          (p/then (fn [{:keys [moved proposed notes parts]}]
+                    (when track? (reading-ended! parts))
                     (swap! msgs conj
                            (cond
                              ;; the graph changed meanwhile: said, never a silent end
@@ -1701,20 +1831,23 @@
 (defn- content-intake!
   "A document (or typed text) read into the open data graph as topic and
    link cards — the two-step intake. `said` = what the model reads of the
-   typed text when it differs from what the chat shows (mentions' ids)."
+   typed text when it differs from what the chat shows (mentions' ids). A
+   reading continued (`continue-reading!`) brings its parts, their statuses
+   and the document's topics already in the graph, for the digest (:resume)."
   [home d text & [said]]
-  (let [parts (if d
-              (fold/text-chunks (:text d) chunk-chars)
-              [{:text (or said text)}])
-      material (fn [{part :text n :n}]
-                 (cond-> (or said text)
-                   ;; i18n-ignore — the material's framing for the model, not shown
-                   d (str "\n\nМатериал из файла «" (:name d) "»"
-                          ;; i18n-ignore
-                          (when (:pages d) " (постранично)")
-                          ;; i18n-ignore
-                          (when (> n 1) (str ", часть из " n))
-                          ":\n" part)))]
+  (let [{:keys [resume]} d
+        parts (or (:parts resume)
+                  (mapv #(assoc % :status :waiting) (if d (fold/text-chunks (:text d) chunk-chars) [{:text (or said text)}])))
+        seed (vec (:prior resume))
+        material (fn [{part :text n :n}]
+                   (cond-> (or said text)
+                     ;; i18n-ignore — the material's framing for the model, not shown
+                     d (str "\n\nМатериал из файла «" (:name d) "»"
+                            ;; i18n-ignore
+                            (when (:pages d) " (постранично)")
+                            ;; i18n-ignore
+                            (when (> n 1) (str ", часть из " n))
+                            ":\n" part)))]
   ;; nil text = the triage card already showed this drop
   (when (some? text)
     (swap! msgs conj {:who :user :text (cond-> text
@@ -1725,58 +1858,38 @@
   (reset! stop? false)
   (reset! busy true)
   (start-reading! d [:topics :links])
-  ;; a QUEUE of parts: a part whose reply arrives cut at the provider's
-  ;; output cap (no valid JSON) is read again in halves — a dense
-  ;; process document answered 7.5–9.3k tokens per 20k-char part
-  ;; against a 4096 cap and lost every part (business dogfood 2026-10-15)
-  (let [ui (atom nil)]   ; a typed answer's interface (one part: no document)
-  (letfn [(run [queue done prior dropped notes]
-            (if (or (empty? queue) @stop?)
-              (p/resolved {:i done :n (+ done (count queue)) :prior prior :dropped dropped :notes notes})
-              (let [n (+ done (count queue))
-                    part (assoc (first queue) :i done :n n)]
-                (reading! done queue :concepts)
-                (-> (intake-part! home d (material part) prior
-                                  #(swap! progress assoc :step %))
-                    (p/then (fn [r] (when (some? (:ui r)) (reset! ui (:ui r)))
-                                    (part-done! done)
-                                    (run (subvec queue 1) (inc done) (into prior (:concepts r))
-                                         (+ dropped (:dropped r)) (conj notes (:note r)))))
-                    (p/catch (fn [e]
-                               (cond
-                                 (:wrong-graph (ex-data e)) (p/rejected e)
-                                 (and (instance? js/SyntaxError e) (> (count (:text part)) min-split-chars))
-                                 ;; the rest of the queue is cut to the same size up front:
-                                 ;; a document that overflowed once overflows again, and every
-                                 ;; overflow costs a whole call
-                                 (let [cap (quot (inc (count (:text part))) 2)
-                                       halves (fold/text-chunks (:text part) cap)
-                                       rest (mapcat #(fold/text-chunks (:text %) cap) (subvec queue 1))]
-                                   (swap! msgs conj {:who :sys :text (t :chat/part-split {"{part}" (part-label part)})})
-                                   (run (into (vec halves) rest) done prior dropped notes))
-                                 ;; one unreadable reply costs one part, not the document
-                                 :else
-                                 (do (part-done! done (ex-message e))
-                                     (swap! msgs conj {:who :sys :text (str (when (> n 1) (str (part-label part) " — "))
-                                                                            (t :chat/error-prefix) (ex-message e))})
-                                     (run (subvec queue 1) (inc done) prior dropped notes)))))))))]
-    (-> (run (vec parts) 0 [] 0 [])
-        (p/then (fn [{:keys [i n prior dropped notes]}]
-                  (swap! msgs conj
-                         (merge {:who :llm
-                                 :text (cond
-                                         (< i n) (t :chat/parts-stopped {"{i}" i "{n}" n "{c}" (count prior)})
-                                         (> n 1) (t :chat/parts-done {"{n}" n "{c}" (count prior)})
-                                         :else (or (some not-empty notes) (if @ui "" (t :chat/proposals-note))))}
-                                (a2ui/take! surfaces @ui)))
-                  (when (pos? dropped)
-                    (swap! msgs conj {:who :sys :text (str (t :chat/dropped-prefix) dropped)}))
-                  (when (and d (= i n) (store/append-to? home)) (add-missing-steps! d prior))))
+  ;; a part whose reply arrives cut at the provider's output cap (no valid
+  ;; JSON) is read again in halves (`read-parts!`) — a dense process document
+  ;; answered 7.5–9.3k tokens per 20k-char part against a 4096 cap and lost
+  ;; every part (business dogfood 2026-10-15)
+  (let [ui (atom nil)   ; a typed answer's interface (one part: no document)
+        track? (or (some? resume) (some? (track-reading! home :data d (or said text) parts)))]
+    (-> (read-parts! {:ps parts :cuts (:cuts resume []) :todo (:todo resume :waiting) :step :concepts :track? track? :split? true}
+                     {:prior seed :dropped 0 :notes []}
+                     (fn [{:keys [prior dropped notes] :as acc} part]
+                       (p/let [r (intake-part! home d (material part) prior #(swap! progress assoc :step %))]
+                         (when (some? (:ui r)) (reset! ui (:ui r)))
+                         (assoc acc :prior (into prior (:concepts r)) :dropped (+ dropped (:dropped r)) :notes (conj notes (:note r))))))
+        (p/then (fn [{:keys [parts prior dropped notes]}]
+                  (let [n (count parts)
+                        i (count (filter #(#{:done :failed} (:status %)) parts))
+                        c (- (count prior) (count seed))]
+                    (when track? (reading-ended! parts))
+                    (swap! msgs conj
+                           (merge {:who :llm
+                                   :text (cond
+                                           (< i n) (t :chat/parts-stopped {"{i}" i "{n}" n "{c}" c})
+                                           (> n 1) (t :chat/parts-done {"{n}" n "{c}" c})
+                                           :else (or (some not-empty notes) (if @ui "" (t :chat/proposals-note))))}
+                                  (a2ui/take! surfaces @ui)))
+                    (when (pos? dropped)
+                      (swap! msgs conj {:who :sys :text (str (t :chat/dropped-prefix) dropped)}))
+                    (when (and d (= i n) (store/append-to? home)) (add-missing-steps! d prior)))))
         (p/catch (fn [e]
                    (swap! msgs conj {:who :sys :text (if (:wrong-graph (ex-data e))
                                                        (t :chat/wrong-graph)
                                                        (str (t :chat/error-prefix) (ex-message e)))})))
-        (p/finally #(do (reset! busy false) (reset! progress nil))))))))
+        (p/finally #(do (reset! busy false) (reset! progress nil)))))))
 
 (declare command? run-command! said-with)
 
@@ -1798,6 +1911,56 @@
     (do (sync/start-unwritten! home)
         (when-typed! #(when (= home @store/current) (content-intake! home d text said))))
     (content-intake! home d text said)))
+
+(defn- source-items
+  "The topics document `src` already proposed or wrote in `kg` — the digest a
+   continued reading starts from."
+  [kg src]
+  (vec (for [at [:concepts :proposals] c (vals (get kg at))
+             :when (and (= src (:source-id c)) (not= :edge (:of c)))]
+         c)))
+
+(defn- unread-parts
+  "Indexes of `parts` with `status` (:failed), or neither read nor failed."
+  [parts & [status]]
+  (keep-indexed (fn [i p] (when (if status (= status (:status p)) (not (#{:done :failed} (:status p)))) i)) parts))
+
+(defn continue-reading!
+  "The interrupted reading's unread parts (`failed?`: its failed ones) read
+   now, into the graph it belongs to. The text is the graph's source as the
+   upload stored it (`blobs`, src-….md — the same place a re-upload and the
+   missing steps read it from), capped and cut into the same parts again; the
+   digest starts from what the document already gave: its topics in the graph
+   (data), the pile's type and relation cards (a model)."
+  [failed?]
+  (let [{:keys [graph source kind cuts said] :as r} @reading
+        home @store/current]
+    (cond
+      (or (nil? r) @busy (not= graph home)) nil
+      (foreign?) (refuse-claim!)
+      :else
+      (-> (blobs/get-text (str source ".md"))
+          (p/catch (fn [_] nil))
+          (p/then
+           (fn [text]
+             (let [text (some-> text (subs 0 (min (count text) max-doc-chars)))
+                   ps (when text (doc-parts text cuts))]
+               (if (not= (count ps) (count (:parts r)))
+                 (swap! msgs conj {:who :sys :text (t :chat/resume-no-text {"{name}" (:name r)})})
+                 (let [ps (mapv (fn [p {:keys [status]}] (assoc p :status (if (#{:done :failed} status) status :waiting))) ps (:parts r))
+                       todo (if failed? :failed :waiting)
+                       d (cond-> {:name (:name r) :pages (:pages r) :source-id source :text text}
+                           (:changeset? r) (assoc :changeset? true))]
+                   (swap! msgs conj {:who :act :text (str "→ " (if failed?
+                                                                     (t :chat/resume-failed {"{n}" (count (unread-parts ps :failed))})
+                                                                     (t :chat/resume-from {"{i}" (inc (first (unread-parts ps))) "{n}" (count ps)})))})
+                   (reset! doc nil)
+                   (if (= :model kind)
+                     (ontology-intake! home (assoc d :resume {:parts ps :cuts cuts :todo todo
+                                                              :seed (filter #(#{:type :relation} (:card %)) @cards)})
+                                       nil said)
+                     (data-intake! home (assoc d :resume {:parts ps :cuts cuts :todo todo :prior (source-items (store/kg) source)})
+                                   nil said)))))))))))
 
 (defn send!
   "A message (or the attached document) to the assistant. A message that
@@ -3606,6 +3769,49 @@
      (when (pos? waiting)
        [:p.muted.more (t :chat/links-waiting {"{n}" waiting})])]))
 
+(defn- part-segs
+  "One segment per part: read ✓, being read, failed (its error in the title),
+   waiting — a part a reload cut short reads as waiting."
+  [parts]
+  (let [n (count parts)]
+    [:ol.progress-parts {:aria-label (t :chat/parts-list)}
+     (for [[j {:keys [status error] :as p}] (map-indexed vector parts)
+           :let [status (if (#{:done :reading :failed} status) status :waiting)
+                 label (t (case status :done :chat/part-status-done :reading :chat/part-status-reading
+                            :failed :chat/part-status-failed :chat/part-status-waiting)
+                          {"{part}" (part-label (assoc p :i j :n n)) "{error}" error})]]
+       ^{:key j} [:li {:class (name status) :title label :aria-label label}
+                  (str (inc j) (when (= :done status) " ✓"))])]))
+
+(defn- head-line [fname pages n]
+  (str fname " · " (if pages (str pages (t :chat/pages-suffix)) (t :chat/parts-count {"{n}" n}))))
+
+(defn- reading-card
+  "A long document's reading that stopped before its last part (a reload,
+   Stop, an error): its parts as they stand, and — in the graph it belongs
+   to — continue from the first unread part, re-read the failed ones; in
+   another graph, open that one. Dismissing forgets it (the cards stay)."
+  []
+  (let [{:keys [graph name pages parts]} @reading
+        n (count parts) unread (unread-parts parts) failed (unread-parts parts :failed)]
+    [:div.reading-resume {:role "group" :aria-label (t :chat/resume-title)}
+     [:span.card-tag.progress-head (head-line name pages n)]
+     [:div.muted (t :chat/resume-title) " · "
+      (t :chat/resume-read {"{i}" (- n (count unread) (count failed)) "{n}" n})]
+     [part-segs parts]
+     [:div.row
+      (if (= graph @store/current)
+        [:<>
+         (when (seq unread)
+           [:button.primary.resume-go {:on-click #(continue-reading! false)}
+            (t :chat/resume-from {"{i}" (inc (first unread)) "{n}" n})])
+         (when (seq failed)
+           [:button.resume-failed {:on-click #(continue-reading! true)}
+            (t :chat/resume-failed {"{n}" (count failed)})])]
+        [:button.primary.resume-open {:on-click #(store/switch-graph! graph)}
+         (t :chat/resume-open {"{title}" (store/graph-title graph)})])
+      [:button.resume-drop {:on-click #(reset! reading nil)} (t :chat/resume-dismiss)]]]))
+
 (defn- intake-progress
   "The progress card while a document is read: its name and size, one
    segment per part (read ✓, being read, failed — its error in the title —,
@@ -3617,19 +3823,10 @@
     (let [{:keys [i n step pages started found] fname :name :as pr} @progress
           kind (fold/graph-kind (store/kg))
           parts (or (not-empty (:parts pr))
-                    (for [j (range n)] {:status (cond (< j i) :done (= j i) :reading :else :waiting)}))
-          label (fn [j {:keys [status error] :as p}]
-                  (t (case status :done :chat/part-status-done :reading :chat/part-status-reading
-                       :failed :chat/part-status-failed :chat/part-status-waiting)
-                     {"{part}" (part-label (assoc p :i j :n n)) "{error}" error}))]
+                    (for [j (range n)] {:status (cond (< j i) :done (= j i) :reading :else :waiting)}))]
       [:div.intake-progress {:role "status" :aria-live "polite"}
-       (when fname
-         [:span.card-tag.progress-head
-          (str fname " · " (if pages (str pages (t :chat/pages-suffix)) (t :chat/parts-count {"{n}" n})))])
-       [:ol.progress-parts {:aria-label (t :chat/parts-list)}
-        (for [[j p] (map-indexed vector parts)]
-          ^{:key j} [:li {:class (name (:status p)) :title (label j p) :aria-label (label j p)}
-                     (str (inc j) (when (= :done (:status p)) " ✓"))])]
+       (when fname [:span.card-tag.progress-head (head-line fname pages n)])
+       [part-segs (vec parts)]
        [:div.row
         [:span.progress-now
          (str (part-label pr) " · "
@@ -3704,7 +3901,9 @@
             ^{:key i} [msg-view ctx m]))
         (when @busy
           ;; a document's parts get the bar; a message, the working line
-          (if (let [{:keys [n from]} @progress] (or from (> n 1))) [intake-progress] [tools/working :chat/thinking]))]
+          (if (let [{:keys [n from]} @progress] (or from (> n 1))) [intake-progress] [tools/working :chat/thinking]))
+        ;; a reading that stopped before its last part: continue it (gone with its graph)
+        (when (and (not @busy) @reading (store/graph-on-device? (:graph @reading))) [reading-card])]
        (when (or (seq @cards) (seq (fold/cq-gaps (store/kg)))) [cards-panel])
        (when-let [d @doc]
          [:div.doc-chip

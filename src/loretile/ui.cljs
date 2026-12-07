@@ -38,6 +38,10 @@
 
 (defn goto! [hash] (set! js/location.hash hash))
 
+;; the address Back / Forward last reached onto a map entry: its place, a #/v/
+;; view's included, is the map history's (`restore-map!`), not read-route!'s
+(defonce ^:private popped (atom nil))
+
 (defn- deep-link!
   "#/g/{graph}[/{route}]: open that graph, then the plain route it stands
    for (`/c/{node}`, `/ontology`, `/course/{id}` …), written back with replaceState (Back leaves the link, no loop). A
@@ -54,7 +58,9 @@
       plain)))
 
 (defn read-route! []
-  (let [h (or js/location.hash "")
+  (let [popped? (= @popped js/location.href)
+        _ (reset! popped nil)
+        h (or js/location.hash "")
         h (if-let [[_ g node] (re-find #"^#/g/([^/]+)(/.*)?$" h)] (deep-link! g node) h)]
     (reset! route
             (cond
@@ -71,7 +77,8 @@
               (= h "#/graphs") {:view :graphs}
               (str/starts-with? h "#/learn/") {:view :learn :id (js/decodeURIComponent (subs h 8))}
               ;; a saved view (wiki/Views.md): replayed on the graph as it stands
-              (str/starts-with? h "#/v/") (do (scene/open-saved! (js/decodeURIComponent (subs h 4))) {:view :map})
+              ;; (Back / Forward onto one: restore-map! puts its place back)
+              (str/starts-with? h "#/v/") (do (when-not popped? (scene/open-saved! (js/decodeURIComponent (subs h 4)))) {:view :map})
               (str/starts-with? h "#/courses") {:view :catalog}
               ;; an address that names no screen says so rather than silently
               ;; opening the map (learning review 2026-11-20 B4: #/catalog)
@@ -1836,25 +1843,30 @@
                (let [h js/location.hash
                      addr (when (and saved (= recipe (:recipe saved))) (str "#/v/" (js/encodeURIComponent (:id saved))))]
                  (cond
-                   (and addr (not= h addr) (= :map (:view @route))) (.replaceState js/history nil "" addr)
-                   (and (str/starts-with? h "#/v/") (not= h addr)) (.replaceState js/history nil "" "#/")))))))
+                   (and addr (not= h addr) (= :map (:view @route))) (.replaceState js/history js/history.state "" addr)
+                   (and (str/starts-with? h "#/v/") (not= h addr)) (.replaceState js/history js/history.state "" "#/")))))))
 
 ;; --- the map's HISTORY (2026-12-04 review: Back after universe → galaxy → a
 ;; neighbour galaxy → a star system left for #/graphs): every level, star
 ;; system centre and scene step is an entry of the browser's history — the
 ;; same address, the place in its state ({:map "<edn>"}) — so Back, Forward and
 ;; Alt+←/→ walk the map's places. An entry made by an address (#/c/…) is
-;; annotated with the place it shows (replaceState), never pushed twice.
+;; annotated with the place it shows (replaceState), never pushed twice. An
+;; entry is its graph's: Back onto another graph's opens that graph, and no
+;; entry is ever written with another graph's place (2026-12-07).
 
 (defn- map-entry
   "Where the map is: the graph, the level, a big graph's star system's centre,
-   the scene's recipe."
+   the scene's recipe, the selection."
   []
   (let [kg (store/kg)]
-    {:g @store/current :lv @level :c (when (big? kg) (:centre (hood kg))) :rc (scene/recipe)}))
+    {:g @store/current :lv @level :c (when (big? kg) (:centre (hood kg))) :rc (scene/recipe) :sel @graph-sel}))
 
 (defonce ^:private entry-read (atom [nil nil]))   ; [history.state its entry]
 (defonce ^:private restored-at (atom 0))          ; when Back or Forward last restored a place
+;; an entry Back / Forward reached, waiting for its graph to open ({:g :lv :c
+;; :rc :sel :switching}): the map writes no history meanwhile
+(defonce ^:private pending (atom nil))
 
 (defn- entry-of-state []
   (let [st js/history.state [k v] @entry-read]
@@ -1862,40 +1874,103 @@
       v
       (let [v (some-> st .-map reader/read-string)] (reset! entry-read [st v]) v))))
 
+(defn- map-address?
+  "Is `h` an address the map is on screen at? (#/graphs, #/settings, the
+   ontology page … are not — their entries never carry a place; #/g/… is
+   rewritten to one of these as it is read.)"
+  [h]
+  (or (contains? #{"" "#" "#/"} h) (str/starts-with? h "#/c/") (str/starts-with? h "#/v/")))
+
+(defn- apply-entry!
+  "Entry `e`'s place on the open graph: its scene — walked on the draft's own
+   back / forward when it is there (a saved view stays one), else put on
+   directly (a #/v/ entry by its view, `v`: the address as Back reached it —
+   a graph switch's scene reset rewrites it) — its selection (a small
+   graph's), its centre, its level."
+  [{:keys [lv c rc sel v]}]
+  (reset! restored-at (js/Date.now))
+  (when (not= rc (scene/recipe))
+    (let [{:keys [back fwd]} @scene/state]
+      ;; Home first: an empty stack's (peek) is nil too — it walked onto nothing
+      (cond (nil? rc) (scene/home!)
+            (= rc (not-empty (:recipe (peek back)))) (scene/back!)
+            (= rc (not-empty (:recipe (peek fwd)))) (scene/forward!)
+            v (scene/open-saved! (js/decodeURIComponent v))
+            :else (scene/draft! rc))))
+  (let [kg (store/kg)]
+    ;; a big graph's selection is its centre (graph-sel builds the star system)
+    (when-not (big? kg) (reset! graph-sel sel))
+    (when (and c (big? kg) (not= c (:centre (hood kg)))) (centre-on! c))
+    (when (not= lv @level)
+      (case (first lv)
+        nil (to-system!)
+        :galaxy (let [h (:hub (second lv))] (show-level! lv h (get @drawn-at h)))
+        :universe (if-let [gx (:galaxy @drawn-at)]
+                    (show-level! lv gx (get @drawn-at gx))
+                    (let [[c at] (here-at kg)] (show-level! lv c at)))
+        nil))))
+
+(declare listed-row graph-name demo-title)
+
+(defn- open-entry-graph!
+  "Open graph `g` for an entry Back / Forward reached, as the Graphs view
+   opens one: this device's, else brought from the server (a demo as the
+   person's own copy). A promise of the id opened, nil when it could not be
+   (a graph gone — the banner says so)."
+  [g]
+  (cond (store/graph-on-device? g) (p/resolved (when (store/switch-graph! g) g))
+        (str/starts-with? g (schema/demo-id "")) (sync/open-demo! g #(t :ui/demo-copy-title {"{title}" (demo-title %)}))
+        :else (sync/open-server-graph! (assoc (listed-row g) :id g :title (graph-name g)))))
+
+(defn- settle-pending!
+  "An entry waiting for its graph: applied once that graph is open and here;
+   dropped when another graph was opened meanwhile."
+  [{:keys [g switching] :as p}]
+  (cond (and (= g @store/current) (not (store/loading?))) (do (reset! pending nil) (apply-entry! p))
+        (and (not= g @store/current) (not switching)) (reset! pending nil)))
+
 (defn- remember!
-  "The place on screen into the history: a new entry when it moved, the entry
-   it is on annotated when that has none (or a restore is settling)."
+  "The place on screen into the history: a new entry when it moved (or the
+   entry is another graph's — never written over), the entry it is on
+   annotated when that has none, only its selection changed, or a restore is
+   settling. Nothing while a restore or a graph is on its way (`pending`,
+   loading — a push then would drop every Forward entry), nor on an address
+   the map is not the screen of."
   []
-  (when (#{:map :concept} (:view @route))
-    (let [e (map-entry) was (entry-of-state)]
-      (when (not= e was)
-        (let [st #js {:map (pr-str e)}]
-          (if (or (nil? was) (not= (:g was) (:g e)) (< (- (js/Date.now) @restored-at) 1500))
-            (.replaceState js/history st "" js/location.href)
-            (.pushState js/history st "" js/location.href)))))))
+  (if-let [p @pending]
+    (settle-pending! p)
+    (when (and (#{:map :concept} (:view @route)) (map-address? js/location.hash) (not (store/loading?))
+               ;; a #/v/ address is its view's once that view is on screen — not
+               ;; while it is being opened (the address read before the view is)
+               (let [v (second (re-find #"^#/v/(.+)$" js/location.hash))]
+                 (or (nil? v) (= (js/decodeURIComponent v) (:id (:saved @scene/state))))))
+      (let [e (map-entry) was (entry-of-state)]
+        (when (not= e was)
+          (let [st #js {:map (pr-str e)}]
+            (if (and (or (nil? was) (= (dissoc e :sel) (dissoc was :sel)) (< (- (js/Date.now) @restored-at) 1500))
+                     (= (:g was (:g e)) (:g e)))
+              (.replaceState js/history st "" js/location.href)
+              (.pushState js/history st "" js/location.href))))))))
 
 (defn- restore-map!
-  "Back or Forward onto a map entry: its scene (the draft's own back / forward),
-   its centre, its level."
+  "Back or Forward onto a map entry: its graph opened when another is open
+   (`open-entry-graph!`; one gone → the Graphs view), then its place
+   (`apply-entry!`) once that graph is here."
   [^js ev]
-  (when-let [{:keys [g lv c rc]} (some-> ev .-state .-map reader/read-string)]
-    (when (= g @store/current)
-      (reset! restored-at (js/Date.now))
-      (let [{:keys [back fwd]} @scene/state]
-        (when (not= rc (scene/recipe))
-          (cond (= rc (not-empty (:recipe (peek back)))) (scene/back!)
-                (= rc (not-empty (:recipe (peek fwd)))) (scene/forward!)
-                (nil? rc) (scene/home!))))
-      (let [kg (store/kg)]
-        (when (and c (big? kg) (not= c (:centre (hood kg)))) (centre-on! c))
-        (when (not= lv @level)
-          (case (first lv)
-            nil (to-system!)
-            :galaxy (let [h (:hub (second lv))] (show-level! lv h (get @drawn-at h)))
-            :universe (if-let [gx (:galaxy @drawn-at)]
-                        (show-level! lv gx (get @drawn-at gx))
-                        (let [[c at] (here-at kg)] (show-level! lv c at)))
-            nil))))))
+  (when-let [{:keys [g] :as e} (some-> ev .-state .-map reader/read-string)]
+    (reset! popped js/location.href)
+    (let [e (assoc e :v (second (re-find #"^#/v/(.+)$" js/location.hash)))]
+      (if (and (= g @store/current) (not (store/loading?)))
+        (do (reset! pending nil) (apply-entry! e))
+        (let [mine (assoc e :switching (not= g @store/current))]
+          (reset! pending mine)
+          (when (:switching mine)
+            (p/then (open-entry-graph! g)
+                    (fn [id]
+                      (when (identical? @pending mine)
+                        (if id
+                          (reset! pending (assoc mine :g id :switching false))
+                          (do (reset! pending nil) (.replace js/location "#/graphs"))))))))))))
 
 (defonce ^:private history-watch (do (js/window.addEventListener "popstate" restore-map!) true))
 

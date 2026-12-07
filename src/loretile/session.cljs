@@ -10,7 +10,10 @@
 
    BOUNDED: the visible history and the shelf of past sittings are
    capped; an attachment's text (up to 100k chars) is dropped when a
-   sitting is shelved — it only mattered until it was sent."
+   sitting is shelved — it only mattered until it was sent. A long
+   document's unfinished reading (`chat/reading`: its parts and their
+   statuses, never the text — that is the graph's source) stays with the
+   sitting, shelved or not, until every part is read."
   (:require [cljs.reader :as reader]
             [clojure.string :as str]
             [loretile.store :as store]))
@@ -82,6 +85,14 @@
     (when pick
       (put! {:current pick :archived (vec (remove #(= at (:at %)) (:archived all)))})
       pick)))
+
+(defn trade-reading!
+  "The shelved sitting `at` takes reading `r` (nil for none); returns the
+   reading it held."
+  [at r]
+  (let [all (load!)]
+    (put! (update all :archived (fn [xs] (mapv #(if (= at (:at %)) (assoc % :reading r) %) xs))))
+    (:reading (first (filter #(= at (:at %)) (:archived all))))))
 
 (defn find-archived
   "The newest shelved sitting matching `pred`, or nil."

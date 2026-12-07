@@ -184,6 +184,17 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   for (let i = 0; i < 20 && await page.$('.intake-progress'); i++) await sleep(250);
   check(/Предложено типов: 2, связей: 1/.test(await msgs()) && await page.$('.intake-progress') === null, 'at the end: what was proposed, the progress gone');
   check((await page.evaluate(() => window.__calls.length)) === nSegs, 'a segment for each part the model read');
+  // THE ROLLING DIGEST: a later part is told what the earlier parts proposed (id, title,
+  // meaning, relations), the first part nothing; the failed part's types are not there
+  const sysp = (await page.evaluate(() => window.__calls)).map((c) => c.system);
+  check(!/Сводка того, что уже предложено/.test(sysp[0]), 'the first part\'s prompt has no digest');
+  check(/Сводка того, что уже предложено[^]*- guest «гость»: Кто живёт\./.test(sysp[1]) && /- guest «гость»: Кто живёт\./.test(sysp[2]),
+    'the second and third parts\' prompts carry the first part\'s type with its meaning');
+  check(sysp.length > 3 && /- booking «бронь»: Запись о номере\./.test(sysp[3]) && /- guest —makes→ booking \(«делает»\)/.test(sysp[3])
+        && /другим именем[^]*возьми id из сводки/.test(sysp[3]),
+    'a later part\'s digest has the third part\'s type and relation, and asks to reuse their ids');
+  // the third reply came back for every later part with the same ids: still ONE booking card
+  check((await page.$$eval('.card-type', (cs) => cs.filter((c) => /бронь/.test(c.textContent)).length)) === 1, 'a type proposed again under its id is one card');
   // the seconds tick (a slower model), and Stop ends the reading after the part in hand
   await newChat();
   await page.evaluate(() => { window.__delay = 4000; });
@@ -205,8 +216,76 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await page.evaluate((id) => loretile.store.switch_graph_BANG_(id), data);
   await sleep(2500);
   check(/чтение остановлено/.test(await msgs()) && /Магазин: онтология — модель/.test(await msgs()), 'a graph switch mid-reading says reading stopped and where the cards wait');
+  // the unread parts wait in the reading's card, which names the graph they belong to
+  check(await page.$eval('.reading-resume .resume-open', (e) => e.textContent).catch(() => '') === 'Откройте «Магазин: онтология — модель», чтобы продолжить'
+        && await page.$('.reading-resume .resume-go') === null,
+    'in another graph the interrupted reading says which graph to open to continue');
   await page.evaluate(() => { window.__delay = 0; });
   await page.evaluate((id) => loretile.store.switch_graph_BANG_(id), model); await sleep(500);
+  await newChat();
+
+  // --- CONTINUE READING: a reload mid-way loses nothing read; the card offers the rest,
+  // which reads only the unread parts, from the graph's stored source, with the digest
+  // of what the earlier parts proposed; a failed part is re-read; the same file again offers to continue
+  await page.evaluate(() => { window.__delay = 1500; });
+  const P = [{ types: [{ id: 'guest', label: 'гость', description: 'Кто живёт.' }], relations: [] },
+             { types: [{ id: 'booking', label: 'бронь', description: 'Запись о номере.' }], relations: [{ id: 'makes', label: 'делает', from: 'guest', to: 'booking' }] },
+             { types: [{ id: 'room', label: 'номер', description: 'Где живут.' }], relations: [] },
+             { types: [{ id: 'invoice', label: 'счёт', description: 'Что платят.' }], relations: [] }];
+  await drop(PDF, P);
+  const doneSegs = () => page.$$eval('.intake-progress ol.progress-parts > li.done', (l) => l.length).catch(() => 0);
+  for (let i = 0; i < 80 && (await doneSegs()) < 2; i++) await sleep(100);
+  check((await doneSegs()) === 2 && (await page.$$('.intake-progress ol.progress-parts > li')).length === 4, 'two of the four parts read');
+  await page.reload({ waitUntil: 'networkidle0' }); await sleep(800);
+  const resume = () => page.evaluate(() => {
+    const c = document.querySelector('.reading-resume');
+    return c && { text: c.textContent, go: (c.querySelector('.resume-go') || {}).textContent || '', failed: (c.querySelector('.resume-failed') || {}).textContent || '',
+      drop: !!c.querySelector('.resume-drop'), segs: [...c.querySelectorAll('ol.progress-parts > li')].map((e) => e.className).join(',') };
+  });
+  const r1 = await resume();
+  check(!!r1 && r1.go === 'Продолжить чтение с части 3 из 4' && !r1.failed && r1.drop && r1.segs === 'done,done,waiting,waiting'
+        && /hotel\.pdf · 15 стр\./.test(r1.text) && /Чтение прервано · прочитано частей: 2 из 4/.test(r1.text),
+    'after a reload the card offers «Continue reading from part 3 of 4», the two read parts ✓: ' + JSON.stringify(r1));
+  check((await page.$$eval('.card-type', (cs) => cs.map((c) => c.textContent).join(' '))).match(/гость|бронь/g).length >= 2,
+    'the cards of the parts read are still in the pile');
+  // continue: the third part fails, the fourth is read
+  await page.evaluate((s) => { window.__script = s; window.__calls = []; }, ['this is not JSON', P[3]]);
+  await page.click('.reading-resume .resume-go');
+  await sleep(500);
+  for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);
+  await sleep(300);
+  const cc = await page.evaluate(() => window.__calls);
+  check(cc.length === 2 && /Материал из файла «hotel\.pdf», часть 3 из 4/.test(cc[0].user) && /часть 4 из 4/.test(cc[1].user),
+    'only parts 3 and 4 went to the model: ' + cc.length);
+  check(cc.length === 2 && cc.every((c) => /Сводка того, что уже предложено[^]*- guest «гость»: Кто живёт\./.test(c.system)
+        && /- booking «бронь»: Запись о номере\./.test(c.system) && /- guest —makes→ booking/.test(c.system)),
+    'their prompts carry the digest of what parts 1–2 proposed');
+  check(await page.$$eval('.card-type', (cs) => cs.some((c) => /счёт/.test(c.textContent))), 'the fourth part\'s cards arrive');
+  const r2 = await resume();
+  check(!!r2 && r2.segs === 'done,done,failed,done' && r2.failed === 'Перечитать неудавшиеся части (1)' && !r2.go,
+    'the failed third part is offered for a re-read: ' + JSON.stringify(r2));
+  await page.evaluate((s) => { window.__script = s; window.__calls = []; }, [P[2]]);
+  await page.click('.reading-resume .resume-failed');
+  await sleep(500);
+  for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);
+  await sleep(300);
+  check((await page.evaluate(() => window.__calls.length)) === 1 && await page.$$eval('.card-type', (cs) => cs.some((c) => /номер/.test(c.textContent)))
+        && await page.$('.reading-resume') === null,
+    're-reading the failed part asks the model once, its cards come, every part read — the card gone');
+  // Stop after the first part, then the same file attached again: continuing is offered
+  await page.evaluate(() => { window.__delay = 2000; });
+  await drop(PDF, [P[0]]);
+  await page.click('.intake-progress .stop');
+  for (let i = 0; i < 30 && await page.$('.intake-progress'); i++) await sleep(250);
+  await sleep(300);
+  check(((await resume()) || {}).go === 'Продолжить чтение с части 2 из 4', 'Stop leaves the rest to continue');
+  await (await page.$('.composer input[type=file]')).uploadFile(PDF); await sleep(1500);
+  check(/«hotel\.pdf» уже читался: прочитано частей 1 из 4\. Продолжите чтение ниже/.test(await msgs())
+        && ((await resume()) || {}).go === 'Продолжить чтение с части 2 из 4',
+    'the same file attached again offers to continue rather than start over');
+  await page.evaluate(() => { window.__delay = 0; });
+  await page.click('.reading-resume .resume-drop'); await sleep(200);
+  check(await page.$('.reading-resume') === null, 'dismissed, the offer is gone');
   await newChat();
 
   // an ontology FILE is read by code: no model call

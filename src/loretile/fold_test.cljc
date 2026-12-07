@@ -2234,3 +2234,32 @@ its processes and roles.'''@en .
       (is (= "e0368010" (#'lp/fnv32 "Сборка é" 2166136261)))
       ;; the version is the same as the JVM's (schema_test: 10.0 there, 10 here)
       (is (= "251870d157e9eeeb" (#'lp/version-of {"min" 0.5 "max" 10}))))))
+
+(deftest a-long-documents-digest-names-what-earlier-parts-proposed
+  ;; the rolling digest (chat/intake-part!, chat/ontology-intake!): built from
+  ;; what was gathered, capped, the most recent and the most linked kept
+  (testing "one line per item — id, title, kind, a clipped meaning — then the links"
+    (let [d (gt/digest [{:id "customer" :title "Клиент" :meaning "Тот, кто покупает." :kind :type}
+                        {:id "order" :title "order" :meaning (apply str (repeat 300 "з"))}]
+                       [{:from "customer" :rel :places :to "order" :label "оформляет"}
+                        {:from "order" :rel "ships-to" :to "address"}     ; an end already in the graph
+                        {:from "x" :rel "y" :to "z"}]                    ; nothing of this document's
+                       6000)]
+      (is (str/includes? d "- customer «Клиент» [type]: Тот, кто покупает."))
+      (is (str/includes? d "- order: зззз") "a title like its id is not repeated")
+      (is (< (count (second (str/split-lines d))) 140) "a meaning clipped to 120")
+      (is (str/includes? d "- customer —places→ order («оформляет»)"))
+      (is (str/includes? d "- order —ships-to→ address"))
+      (is (not (str/includes? d "—y→")))
+      (is (not (str/includes? d "ещё")))))
+  (testing "nothing proposed yet: no digest"
+    (is (nil? (gt/digest [] [{:from "a" :rel "r" :to "b"}] 6000))))
+  (testing "over the cap: the most recent and the most linked stay, the rest counted"
+    (let [items (for [i (range 200)] {:id (str "t-" i) :title (str "Тема " i) :meaning (str "Определение темы номер " i ", довольно длинное.")})
+          links (for [i (range 1 200)] {:from (str "t-" i) :rel "requires" :to "t-0"})   ; t-0 the most linked
+          d (gt/digest items links 6000)]
+      (is (<= (count d) 6000))
+      (is (str/includes? d "- t-199 «Тема 199»") "the most recent")
+      (is (str/includes? d "- t-0 «Тема 0»") "the most linked")
+      (is (not (str/includes? d "- t-50 «")) "an old, little linked one left out")
+      (is (re-find #"…и ещё \d+$" d)))))

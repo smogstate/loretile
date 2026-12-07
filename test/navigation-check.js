@@ -10,7 +10,10 @@
 // view; one fling of the wheel goes up one level, never two; Back walks the
 // map's places (levels, centres) step by step; in a view the menu offers «Open
 // its star system»; the «Most connected» list is gone above the star system;
-// a phone opens it with the inner ring in view.
+// a phone opens it with the inner ring in view. Across graphs (2026-12-07): Back
+// onto another graph's entry opens that graph at its place (scene, selection),
+// round trips keep history.length and each entry's graph, A → B → A then Back
+// reaches A's older place, and the Graphs view's entry carries no place.
 // Usage: node test/navigation-check.js (it starts the server: test/lib/app.js);
 // SHOTS=<dir> saves screenshots there.
 const puppeteer = require('puppeteer-core');
@@ -329,6 +332,74 @@ const shot = (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.
     check(!s.scene && s.centre === pickId && pc && inside(pc, mid60) && ring3.every((x) => x && inside(x, s.svg)),
       `«${itemText}» leaves the view for the star system round it, framed: centre in the middle, ${ring3.filter((x) => x && inside(x, s.svg)).length} of ${ring3.length} of its inner ring in view (${s.centre}, scene ${s.scene})`);
     await shot(page, 'nav-9-open-system');
+    await page.close();
+
+    // ---- the history across graphs (2026-12-07): an entry is its graph's — Back
+    // onto one opens that graph at its place; no entry is written with another's ----
+    page = await open(browser, app, DATA, { width: 1280, height: 820 });
+    const H = () => ({ g: cljs.core.deref(loretile.store.current), hash: location.hash, hl: history.length,
+      rc: cljs.core.pr_str(loretile.scene.recipe()), sel: cljs.core.deref(loretile.ui.graph_sel), st: history.state && history.state.map });
+    const until = (f, arg) => page.waitForFunction(f, { timeout: 15000 }, arg).catch(() => {});
+    const onGraph = (g, rc) => until(([g, rc]) => cljs.core.deref(loretile.store.current) === g && !loretile.store.loading_QMARK_()
+      && (rc == null || cljs.core.pr_str(loretile.scene.recipe()) === rc) && document.querySelectorAll('svg.graph .node').length > 1, [g, rc]);
+    // on A (the platform): a scene step, then a topic of it selected
+    await page.evaluate(() => window.loretileSceneStep('{:step "expand" :id "order"}'));
+    await until(() => window.loretileScene() && document.querySelectorAll('svg.graph .node').length === 6);
+    await settle(page);
+    s = await page.evaluate(S);
+    n = nodeOf(s, 'Shipping service');
+    await page.mouse.click(n.x, n.y); await sleep(600);
+    const a1 = await page.evaluate(H);
+    check(a1.sel === 'shipping' && /expand/.test(a1.rc), `history: on A a scene step and a selection (${a1.rc}, sel ${a1.sel})`);
+    // to B (its model) by the top bar's link
+    await page.evaluate((g) => { location.hash = '#/g/' + encodeURIComponent(g) + '/'; }, ONT);
+    await onGraph(ONT); await settle(page);
+    const b1 = await page.evaluate(H);
+    check(b1.g === ONT && b1.hl === a1.hl + 1, `history: B opened, one entry more (${b1.hl})`);
+    // Back: A at its place — no saved view in between
+    await page.goBack(); await onGraph(DATA, a1.rc); await settle(page);
+    let h = await page.evaluate(H);
+    check(h.g === DATA && h.rc === a1.rc && h.sel === 'shipping' && h.hl === b1.hl,
+      `Back from B: A at its place — the scene and the selection (${h.g}, ${h.rc}, sel ${h.sel}, length ${h.hl})`);
+    // round trips: Back, Back, Forward, Forward — the length and each entry's graph kept
+    await page.goBack(); await onGraph(DATA, 'nil'); await settle(page);
+    const a0 = await page.evaluate(H);
+    await page.goForward(); await onGraph(DATA, a1.rc); await settle(page);
+    const a1b = await page.evaluate(H);
+    await page.goForward(); await onGraph(ONT); await settle(page);
+    const b1b = await page.evaluate(H);
+    check(a0.g === DATA && a0.rc === 'nil' && a1b.g === DATA && a1b.rc === a1.rc && b1b.g === ONT && [a0, a1b, b1b].every((x) => x.hl === b1.hl),
+      `Back ×2, Forward ×2: A as opened, A's step, B — the length kept (${[a0, a1b, b1b].map((x) => `${x.g === DATA ? 'A' : x.g === ONT ? 'B' : x.g} ${x.rc} ${x.hl}`).join(' · ')})`);
+    // A → B → A, then Back twice: B, then A's older place (its scene put on, not walked: A's stacks are new)
+    await page.evaluate((g) => { location.hash = '#/g/' + encodeURIComponent(g) + '/'; }, DATA);
+    await onGraph(DATA, 'nil'); await settle(page);
+    const a2 = await page.evaluate(H);
+    await page.goBack(); await onGraph(ONT); await settle(page);
+    const b2 = await page.evaluate(H);
+    await page.goBack(); await onGraph(DATA, a1.rc); await settle(page);
+    h = await page.evaluate(H);
+    check(a2.hl === b1.hl + 1 && b2.g === ONT && h.g === DATA && h.rc === a1.rc && h.sel === 'shipping' && h.hl === a2.hl,
+      `A → B → A, Back ×2: B, then A's older place (${b2.g === ONT ? 'B' : b2.g}, then ${h.g === DATA ? 'A' : h.g} ${h.rc} sel ${h.sel}, length ${h.hl})`);
+    // the Graphs view carries no place: Back onto it leaves a draft alone
+    await page.goForward(); await onGraph(ONT); await settle(page);
+    await page.goForward(); await onGraph(DATA, 'nil'); await settle(page);
+    // (a map render lands between the address changing and its hashchange — a
+    // physics tick or a scene's answer does, in use: made to happen here)
+    await page.evaluate(() => { location.hash = '#/graphs'; const vb = loretile.ui.vb, k = cljs.core.keyword('cx');
+      cljs.core.reset_BANG_(vb, cljs.core.assoc(cljs.core.deref(vb), k, cljs.core.get(cljs.core.deref(vb), k) + 1)); reagent.core.flush(); });
+    await until(() => document.querySelector('.graphs-page')); await sleep(800);
+    const gst = await page.evaluate(() => history.state);
+    await page.evaluate(() => { location.hash = '#/'; });
+    await onGraph(DATA); await settle(page);
+    await page.evaluate(() => window.loretileSceneStep('{:step "expand" :id "payment"}'));
+    await until(() => /payment/.test(cljs.core.pr_str(loretile.scene.recipe())) && document.querySelectorAll('svg.graph .node').length > 1);
+    await settle(page);
+    const draft = await page.evaluate(H);
+    await page.evaluate(() => history.go(-2));
+    await until(() => location.hash === '#/graphs'); await sleep(1500);
+    h = await page.evaluate(H);
+    check(gst === null && h.hash === '#/graphs' && h.rc === draft.rc && h.g === DATA,
+      `the Graphs view's entry carries no place (${JSON.stringify(gst)}); Back onto it leaves the draft alone (${h.rc})`);
     await page.close();
 
     // ---- a phone opens a big graph with the inner ring in view ----

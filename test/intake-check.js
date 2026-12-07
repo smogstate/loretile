@@ -38,7 +38,7 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   // draft + one question each), and «requires» for every pair it is asked
   await page.evaluateOnNewDocument(() => {
     const orig = window.fetch.bind(window);
-    window.__calls = [];
+    window.__calls = []; window.__topics = [];
     window.fetch = (url, opts) => {
       if (!String(url).endsWith('api/llm')) return orig(url, opts);
       const body = JSON.parse(opts.body);
@@ -46,6 +46,7 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
       window.__calls.push(body.system.includes('Выдели из присланного') ? 'topics' : 'links');
       let reply;
       if (body.system.includes('Выдели из присланного')) {
+        window.__topics.push(body.system);
         const pages = [...user.matchAll(/\[стр\. (\d+)\]/g)].map((m) => m[1]);
         reply = {
           concepts: pages.map((p) => ({ id: 't-' + p, type: 'Concept', title: 'Тема ' + p, definition: 'Определение ' + p,
@@ -108,6 +109,15 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   const calls = await page.evaluate(() => window.__calls);
   check(calls.filter((c) => c === 'topics').length === 2, 'the document went in 2 parts, not one call');
   check(/частей: 2/.test(await page.$eval('.msgs', (e) => e.textContent)), 'the run reports its parts');
+  // THE ROLLING DIGEST: the second part is told what the first proposed — each topic's
+  // id, title and meaning, and the links judged among them — the first part nothing
+  const tops = await page.evaluate(() => window.__topics);
+  check(!/Сводка того, что уже предложено/.test(tops[0]), 'the first part\'s prompt has no digest');
+  check(/Сводка того, что уже предложено[^]*- t-1 «Тема 1» \[[^\]]+\]: Определение 1/.test(tops[1]) && /- t-2 «Тема 2»/.test(tops[1])
+        && !/- t-12 «Тема 12»/.test(tops[1]),
+    'the second part\'s prompt carries the first part\'s topics (title + meaning), not its own');
+  check(/- t-\d+ —requires→ t-\d+/.test(tops[1]), 'and the links among them');
+  check(/другим именем[^]*возьми его id из сводки/.test(tops[1]), 'and asks to reuse an id for the same thing under another name');
 
   check((await page.$$('.card')).length === 5, 'only 5 cards on screen');
   const head = await page.$eval('.cards h3', (e) => e.textContent);
@@ -181,6 +191,32 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   await sleep(400);
   log = await page.evaluate(() => loretileLog());
   check(/\[:edge-remove "/.test(log) && (await page.$$('.card')).length === 0, 'discard all rejects the rest');
+
+  // CONTINUE READING into a data graph: a reload after the first part keeps it; the card
+  // offers the second, which alone goes to the model, told the first part's topics
+  await G.newGraph(page, BASE, 'Третий граф');
+  await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(300);
+  await (await page.$('.composer input[type=file]')).uploadFile(FIXTURE);
+  for (let i = 0; i < 40 && !(await page.$('.doc-chip')); i++) await sleep(250);
+  await page.click('.composer button.primary');
+  await G.passTriage(page, 'content');
+  const doneSegs = () => page.$$eval('.intake-progress ol.progress-parts > li.done', (l) => l.length).catch(() => 0);
+  for (let i = 0; i < 100 && (await doneSegs()) < 1; i++) await sleep(50);
+  check((await doneSegs()) === 1, 'a data reading: the first of two parts read');
+  await page.reload({ waitUntil: 'networkidle0' }); await sleep(800);
+  const go = await page.$eval('.reading-resume .resume-go', (e) => e.textContent).catch(() => '');
+  check(go === 'Продолжить чтение с части 2 из 2', 'after a reload the card offers the second part: ' + go);
+  await page.click('.reading-resume .resume-go');
+  await sleep(500);
+  for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);
+  await sleep(500);
+  const rc = await page.evaluate(() => ({ calls: window.__calls, topics: window.__topics }));
+  check(rc.calls.filter((c) => c === 'topics').length === 1 && !/\[стр\. 1\] Topic 1 /.test(rc.topics[0] || ''),
+    'only the second part went to the model: ' + rc.calls.join(','));
+  check(/Сводка того, что уже предложено[^]*- t-1 «Тема 1» \[[^\]]+\]: Определение 1/.test(rc.topics[0] || ''),
+    'its prompt carries the first part\'s topics, from the graph');
+  check(/:node-set "t-12"/.test(await page.evaluate(() => loretileLog())) && await page.$('.reading-resume') === null,
+    'the second part\'s topics are proposed, every part read — the card gone');
 
   fs.unlinkSync(FIXTURE);
   await browser.close();
