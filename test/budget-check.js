@@ -97,7 +97,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
   // a new day starts at zero
   await page.evaluate(() => localStorage.setItem('loretile-llm-usage', '{:day "2000-01-01" :tokens 999999 :calls 9}'));
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
-  check(/^Сегодня: 0 из/.test(await text('.budget-usage')), 'yesterday\'s spending does not count today');
+  check(/^Сегодня ассистент использовал 0 из/.test(await text('.budget-usage')), 'yesterday\'s spending does not count today');
 
   // fail closed on a damaged record (review 2026-10-02 (b)). chat! is called
   // directly — the dev build exposes namespaces on window.

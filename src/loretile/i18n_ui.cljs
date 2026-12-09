@@ -121,6 +121,10 @@
    :ui/decl-none {:ru "Полей пока нет." :de "Noch keine Felder." :en "No fields yet."}
    :ui/decl-name {:ru "имя поля" :de "Feldname" :en "field name"}
    :ui/decl-type {:ru "формат значения" :de "Werteformat" :en "value format"}
+   ;; an ontology graph's three kinds (store/profile-of; fold says them in English, for agents)
+   :ui/ontokind-type {:ru "Тип" :de "Typ" :en "Type"}
+   :ui/ontokind-interface {:ru "Общие поля" :de "Gemeinsame Felder" :en "Shared fields"}
+   :ui/ontokind-value-type {:ru "Формат значения" :de "Werteformat" :en "Value format"}
    :ui/decl-needs-type {:ru "Поле объявляется своим типом значения — выберите его" :de "Ein Feld wird durch seinen Werttyp deklariert — wählen Sie einen" :en "A field is declared by its value type — choose one"}
    :ui/decl-inherited {:ru "— как унаследовано —" :de "— wie geerbt —" :en "— as inherited —"}
    :ui/decl-value-types {:ru "Форматы значений" :de "Werteformate" :en "Value formats"}
@@ -238,7 +242,6 @@
    :ui/type-styles {:ru "Вид типов в этом графе" :de "Aussehen der Typen in diesem Graphen" :en "How types look in this graph"}
    :ui/rel-delete-confirm {:ru "Удалить связь «{label}» целиком — все такие связи в модели?" :de "Die Verknüpfung «{label}» ganz löschen — alle solchen Verknüpfungen im Modell?" :en "Delete the link «{label}» entirely — all such links in the model?"}
    :ui/prop-color {:ru "цвет" :de "Farbe" :en "colour"}
-   :ui/ontology-type {:ru "тип" :de "Typ" :en "type"}
    :ui/new-relation {:ru "Новая связь" :de "Neue Beziehung" :en "New relation"}
    :ui/new-relation-placeholder {:ru "как читается, например «выполняет»" :de "wie sie sich liest, z. B. «führt aus»" :en "how it reads, e.g. «performs»"}
    :ui/ontology-edit-on-map {:ru "Модель правится на её карте: «+» — новый тип; линия между двумя типами — новая связь; поля типа — в его окне." :de "Das Modell wird auf seiner Karte bearbeitet: «+» ist ein neuer Typ; eine Linie zwischen zwei Typen eine neue Verknüpfung; die Felder eines Typs stehen in seinem Fenster." :en "The model is edited on its map: «+» is a new type; a line between two types a new link; a type's fields are in its window."}
@@ -488,11 +491,11 @@
    :ui/exercise-test-placeholder {:ru "Скрытые проверки: assert … — ученик их не видит" :de "Versteckte Prüfungen: assert … — der Lernende sieht sie nicht" :en "Hidden checks: assert … — the learner never sees them"}
    :ui/exercise-no-output {:ru "Эталонное решение ничего не выводит — сверять не с чем." :de "Die Musterlösung gibt nichts aus — es gibt nichts zu vergleichen." :en "The reference solution prints nothing, so there is nothing to compare."}
    :ui/exercise-accepts-wrong {:ru "Принимает неверный ответ: " :de "Akzeptiert eine falsche Antwort: " :en "Accepts a wrong answer: "}
-   :ui/budget-spent {:ru "Дневной лимит ассистента исчерпан ({used} из {budget} токенов) — запрос не отправлен. Поднимите лимит в Настройках или продолжите завтра." :de "Das Tageslimit des Assistenten ist erreicht ({used} von {budget} Tokens) — die Anfrage wurde nicht gesendet. Erhöhen Sie das Limit in den Einstellungen oder machen Sie morgen weiter." :en "The assistant's daily limit is spent ({used} of {budget} tokens) — the request was not sent. Raise the limit in Settings or continue tomorrow."}
+   :ui/budget-spent {:ru "Дневной лимит ассистента исчерпан ({used} из {budget} единиц текста) — запрос не отправлен. Поднимите лимит в Настройках или продолжите завтра." :de "Das Tageslimit des Assistenten ist erreicht ({used} von {budget} Texteinheiten) — die Anfrage wurde nicht gesendet. Erhöhen Sie das Limit in den Einstellungen oder machen Sie morgen weiter." :en "The assistant's daily limit is spent ({used} of {budget} units of text) — the request was not sent. Raise the limit in Settings or continue tomorrow."}
    :ui/budget-unrecorded {:ru "Расход не удаётся записать — хранилище браузера заполнено. Освободите место (удалите ненужный граф) — до тех пор вызовы ИИ-модели остановлены." :de "Der Verbrauch lässt sich nicht speichern — der Browserspeicher ist voll. Schaffen Sie Platz (löschen Sie einen nicht benötigten Graphen) — bis dahin sind Aufrufe des KI-Modells gestoppt." :en "Usage cannot be recorded — the browser storage is full. Free some space (delete a graph you do not need); until then AI model calls are stopped."}
    :ui/budget-corrupt {:ru "Запись дневного лимита ассистента повреждена, поэтому лимит считается исчерпанным — запрос не отправлен. Сохраните лимит в Настройках; повреждённый счёт дня также обнулится в следующие сутки UTC." :de "Der Eintrag des Tageslimits des Assistenten ist beschädigt, daher gilt das Limit als erreicht — die Anfrage wurde nicht gesendet. Speichern Sie ein Limit in den Einstellungen; ein beschädigter Tageszähler setzt sich außerdem am nächsten UTC-Tag zurück." :en "The assistant's daily limit record is damaged, so the limit counts as spent — the request was not sent. Save a limit in Settings; a damaged day's count also clears at the next UTC day."}
    :ui/budget-heading {:ru "Дневной лимит ассистента" :de "Tageslimit des Assistenten" :en "The assistant's daily limit"}
-   :ui/budget-usage {:ru "Сегодня: {used} из {budget} токенов (единиц текста) · запросов: {calls}" :de "Heute: {used} von {budget} Tokens (Texteinheiten) · Anfragen: {calls}" :en "Today: {used} of {budget} tokens (units of text) · requests: {calls}"}
+   :ui/budget-usage {:ru "Сегодня ассистент использовал {used} из {budget} (единиц текста) · запросов: {calls}" :de "Heute hat der Assistent {used} von {budget} verbraucht (Texteinheiten) · Anfragen: {calls}" :en "Today the assistant used {used} of {budget} (units of text) · requests: {calls}"}
    :ui/exercise-empty-passes {:ru "Пустой ответ уже даёт ожидаемый вывод — его печатает подготовка. Тогда засчитается что угодно: пусть результат печатает решение." :de "Eine leere Antwort ergibt schon die erwartete Ausgabe — die Vorbereitung druckt sie. Dann zählt alles: Lassen Sie die Lösung das Ergebnis ausgeben." :en "An empty answer already produces the expected output — the setup prints it. Then anything would pass: let the solution print the result."}
    :ui/exercise-vacuous {:ru "Скрытые проверки проходят и без ответа — тогда засчитается что угодно. Проверьте то, что должен написать ученик." :de "Die versteckten Prüfungen bestehen auch ohne Antwort — dann zählt alles. Prüfen Sie, was der Lernende schreiben soll." :en "The hidden checks pass with no answer at all, so anything would count. Check what the learner has to write."}
    :ui/exercise-task-placeholder {:ru "Задача: что должен вернуть запрос" :de "Aufgabe: was die Abfrage liefern soll" :en "Task: what the query should return"}
@@ -959,7 +962,6 @@
    :ui/error-bad-import {:ru "Файл не импортирован: событие в нём не прошло проверку — граф не изменился. {detail}" :de "Datei nicht importiert: ein Ereignis darin hat die Prüfung nicht bestanden — der Graph ist unverändert. {detail}" :en "File not imported: an event in it failed the check — the graph is unchanged. {detail}"}
    :ui/error-bad-edn {:ru "Файл не прочитан: это не log.edn — граф не изменился." :de "Datei nicht gelesen: das ist kein log.edn — der Graph ist unverändert." :en "File not read: this is not a log.edn — the graph is unchanged."}
    :ui/graph-gone-elsewhere {:ru "Граф «{title}» удалён в другой вкладке" :de "Der Graph „{title}“ wurde in einem anderen Tab gelöscht" :en "The graph “{title}” was deleted in another tab"}
-   :ui/error-demo-unavailable {:ru "Демо-граф не загрузился — проверьте соединение и попробуйте ещё раз." :de "Der Demo-Graph wurde nicht geladen — Verbindung prüfen und erneut versuchen." :en "The demo graph did not load — check the connection and try again."}
    :ui/error-bad-object-link {:ru "Связать можно только два разных материала одной темы." :de "Verknüpfen lassen sich nur zwei verschiedene Materialien desselben Themas." :en "Only two different materials of the same topic can be linked."}
    :ui/rel-id {:ru "Идентификатор связи (его читают экспорт и программы, которые читают граф)" :de "Kennung der Verknüpfung (Exporte und Programme, die den Graphen lesen, lesen sie)" :en "The link's id (exports and programs that read the graph read it)"}
    :ui/error-relation-exists {:ru "Связь «{id}» уже есть — выберите другой идентификатор" :de "Die Beziehung „{id}“ gibt es schon — wählen Sie eine andere Kennung" :en "A relation «{id}» already exists — choose another id"}
@@ -1095,8 +1097,8 @@
    :ui/demo-sql {:ru "навык: отчёты из одной базы" :de "Skill: Berichte aus einer Datenbank" :en "a skill: reports from one database"}
    :ui/demo-infosec-t {:ru "Информационная безопасность" :de "Informationssicherheit" :en "Information security"}
    :ui/demo-infosec {:ru "онбординг: цифровая гигиена сотрудника" :de "Onboarding: digitale Hygiene" :en "onboarding: digital hygiene"}
-   :ui/demo-guide-t {:ru "Loretile: полное руководство" :de "Loretile: das vollständige Handbuch" :en "Loretile: the complete guide"}
-   :ui/demo-guide {:ru "курс о самом Loretile: руководство, модели, графы" :de "Kurs über Loretile selbst: Handbuch, Modelle, Graphen" :en "a course on Loretile itself: manual, models, graphs"}
+   :ui/demo-guide-t {:ru "Руководства по Loretile" :de "Handbücher zu Loretile" :en "Loretile guides"}
+   :ui/demo-guide {:ru "два курса о самом Loretile: для вашей команды и для ИТ" :de "zwei Kurse über Loretile selbst: für Ihr Team und für die IT" :en "two courses on Loretile itself: for your team and for IT"}
    :ui/demo-vineyard-t {:ru "Основы виноградарства" :de "Grundlagen des Weinbaus" :en "Vineyard basics"}
    :ui/demo-vineyard {:ru "ремесло: сезон на винограднике" :de "Handwerk: eine Saison im Weinberg" :en "a craft: a season in the vineyard"}
    :ui/demo-platform-t {:ru "Платформа — продакшен" :de "Plattform — Produktion" :en "Platform — production"}
@@ -1187,11 +1189,16 @@
    :ui/tool-view-open {:ru "открыть вид" :de "Ansicht öffnen" :en "open a view"}
    :ui/tool-view-rename {:ru "переименовать вид" :de "Ansicht umbenennen" :en "rename a view"}
    :ui/tool-view-pin {:ru "закрепить вид" :de "Ansicht anheften" :en "pin a view"}
-   ;; a demo opens as the person's own copy; the original is everyone's, read-only (2026-12-05)
-   :ui/demo-copy-title {:ru "{title} — моя копия" :de "{title} — meine Kopie" :en "{title} — my copy"}
-   :ui/error-demo-read-only {:ru "Этот пример общий для всех, его нельзя изменить. Откройте его из списка графов — получите свою копию и меняйте её."
-                             :de "Dieses Beispiel gehört allen und lässt sich nicht ändern. Öffnen Sie es aus der Liste der Graphen — Sie bekommen Ihre eigene Kopie zum Ändern."
-                             :en "This example is shared by everyone and cannot be changed. Open it from the list of graphs to get your own copy to change."}
+   ;; a demo opens as its original, everyone's, read-only; to change it, duplicate it —
+   ;; a new graph with a name of one's own, nothing marks it a copy (2026-12-09)
+   :ui/error-demo-read-only {:ru "Этот пример общий для всех, его нельзя изменить. Продублируйте его — получится ваш граф, его можно менять."
+                             :de "Dieses Beispiel gehört allen und lässt sich nicht ändern. Duplizieren Sie es — so entsteht Ihr eigener Graph, den Sie ändern können."
+                             :en "This example is shared by everyone and cannot be changed. Duplicate it — you get a graph of your own to change."}
+   :ui/duplicate {:ru "Дублировать…" :de "Duplizieren…" :en "Duplicate…"}
+   :ui/duplicate-heading {:ru "Дублировать «{title}»" :de "„{title}“ duplizieren" :en "Duplicate «{title}»"}
+   :ui/error-duplicate-failed {:ru "Граф не продублировался — проверьте соединение и попробуйте ещё раз."
+                               :de "Der Graph wurde nicht dupliziert — Verbindung prüfen und erneut versuchen."
+                               :en "The graph was not duplicated — check the connection and try again."}
    ;; others changed the open graph while a field of the popup was being typed in
    :ui/remote-changed {:ru "Граф изменили." :de "Der Graph wurde geändert." :en "The graph was changed."}
    :ui/remote-refresh {:ru "Обновить" :de "Aktualisieren" :en "Refresh"}
@@ -1258,17 +1265,18 @@
    :ui/course-parts-by {:ru "группировать по связи «{rel}»"
                         :de "nach „{rel}“ gruppieren"
                         :en "group by «{rel}»"}
-   :ui/make-own-copy {:ru "Сделать свою копию"
-                      :de "Eigene Kopie anlegen"
-                      :en "Make your own copy"}
-   :ui/original-read-only {:ru "Это общий пример — его нельзя менять. Чтобы добавлять узлы и собирать курсы, сделайте свою копию."
-                           :de "Das ist ein gemeinsames Beispiel — es lässt sich nicht ändern. Um Knoten hinzuzufügen und Kurse zu bauen, legen Sie eine eigene Kopie an."
-                           :en "This is a shared example — it cannot be changed. To add nodes and make courses, make your own copy."}
-   :ui/model-copy-note {:ru "Это ваша копия модели «{title}». Графы на исходной модели можно перенести на эту; новые графы можно делать на этой."
-                        :de "Das ist Ihre Kopie des Modells „{title}“. Graphen auf dem ursprünglichen Modell lassen sich auf diese übertragen; neue Graphen können Sie auf dieser anlegen."
-                        :en "This is your copy of the model «{title}». Graphs on the original model can move onto this one; new graphs can be made on it."}
-   :ui/rebind-move-graphs {:ru "Перенести графы…" :de "Graphen übertragen…" :en "Move graphs…"}
-   :ui/rebind-to-copy {:ru "Перенести на эту модель" :de "Auf dieses Modell übertragen" :en "Move onto this model"}
+   ;; the Graphs view's filter (2026-12-09: «the list is growing fast»)
+   :ui/filter-all {:ru "Все" :de "Alle" :en "All"}
+   :ui/filter-models {:ru "Модели" :de "Modelle" :en "Models"}
+   :ui/filter-data {:ru "Данные" :de "Daten" :en "Data"}
+   :ui/filter-courses {:ru "Курсы" :de "Kurse" :en "Courses"}
+   :ui/filter-examples {:ru "Примеры" :de "Beispiele" :en "Examples"}
+   :ui/filter-search {:ru "Найти по названию" :de "Nach Titel suchen" :en "Search by title"}
+   :ui/filter-none {:ru "Под этот выбор ни один граф не подходит." :de "Kein Graph passt zu dieser Auswahl." :en "No graph matches this choice."}
+   :ui/filter-show-all {:ru "Показать все" :de "Alle zeigen" :en "Show all"}
+   :ui/original-read-only {:ru "Это общий пример — его нельзя менять. Чтобы добавлять узлы и собирать курсы, продублируйте его: получится ваш граф."
+                           :de "Das ist ein gemeinsames Beispiel — es lässt sich nicht ändern. Um Knoten hinzuzufügen und Kurse zu bauen, duplizieren Sie es: So entsteht Ihr eigener Graph."
+                           :en "This is a shared example — it cannot be changed. To add nodes and make courses, duplicate it: you get a graph of your own."}
    :ui/rebind-open {:ru "Сменить модель…" :de "Modell wechseln…" :en "Change the model…"}
    :ui/rebind-heading {:ru "Перенести граф на другую модель" :de "Den Graphen auf ein anderes Modell übertragen" :en "Move the graph onto another model"}
    :ui/rebind-lead {:ru "Узлы, их поля и связи останутся. Поменяется модель, по которой граф описан, и типы узлов, которых в ней нет. Ничего не записывается, пока вы не нажмёте «Сменить»; потом это можно отменить."

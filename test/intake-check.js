@@ -248,7 +248,7 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   await G.newGraph(page, BASE, 'Четвёртый граф');
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(300);
   const all = await readBig(null);
-  check(!!all.card && /^150\s000 знаков · частей: 8 · около 112\s500 токенов из дневного лимита ассистента \(осталось [\d\s]+\)$/.test(all.card.size),
+  check(!!all.card && /^150\s000 знаков · частей: 8 · около 112\s500 единиц текста из дневного лимита ассистента \(осталось [\d\s]+\)$/.test(all.card.size),
     'the file card names the size, the parts and the cost: ' + (all.card && all.card.size));
   check(!!all.card && all.card.ext === 'all*,first', '«Read all» chosen, «Only the first 100 000 characters» offered: ' + (all.card && all.card.ext));
   check(all.parts === 8, '«Read all» reads every part: ' + all.parts + ' calls');

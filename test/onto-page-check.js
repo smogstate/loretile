@@ -178,6 +178,17 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
   check(/#\/c\/s2$/.test(page.url()) && JSON.stringify((await groups()).map((g) => g.slice(0, 2))) === JSON.stringify([['вызывается ←', '2']]),
     'a chip opens its node, which reads the relation back: ' + JSON.stringify(await groups()));
 
+  // --- a model's own kinds in the UI's words (2026-12-09: «interface» / «value type» in every language)
+  for (const [loc, iface, vt, ty] of [['ru', 'Общие поля', 'Формат значения', 'Тип'], ['en', 'Shared fields', 'Value format', 'Type'], ['de', 'Gemeinsame Felder', 'Werteformat', 'Typ']]) {
+    await open(ONT, '#/c/Team', null, loc);
+    const b0 = await page.$eval('.gpopup .node-type-badge', (e) => e.textContent).catch(() => '');
+    await open(ONT, '#/c/Operated', null, loc);
+    const b1 = await page.$eval('.gpopup .node-type-badge', (e) => e.textContent).catch(() => '');
+    await open(ONT, '#/c/pct', null, loc);
+    const b2 = await page.$eval('.gpopup .node-type-badge', (e) => e.textContent).catch(() => '');
+    check(b0 === ty && b1 === iface && b2 === vt, `${loc}: a type's, an interface's and a value type's popup name their kind in words: ${b0} / ${b1} / ${b2}`);
+  }
+
   // --- a phone: a bottom sheet ----------------------------------------------------------
   await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
   await open(DATA, '#/c/s0');

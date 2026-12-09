@@ -19,6 +19,7 @@
 const puppeteer = require('puppeteer-core');
 const Ajv2020 = require('ajv/dist/2020');
 const { startApp } = require('./lib/app');
+const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -114,7 +115,7 @@ const ontology = {
   await page.evaluate((d, o) => {
     localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
-    localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Fleet" :ontology "${o}"}]`);
+    localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Fleet" :ontology "${o}"} {:id "${o}" :title "Typed"}]`);
     localStorage.setItem('loretile-graph', `"${d}"`);
   }, DATA, ONT);
   await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(500);
@@ -305,6 +306,29 @@ const ontology = {
   check(await why('level') === 'не больше 3', 'level 4, valid before, is refused by the live check now: ' + await why('level'));
   const v4 = await post('api/validate', { graph: DATA, nodes: [{ id: 's1', properties: { level: 4 } }] });
   check(v4.body && v4.body.ok === false, 'and by the server');
+
+  // a newer model version the graph refuses (2026-12-09: the model page said «property-misfit»):
+  // the model narrowed here past the data — the copy is refused, and the page says why in words
+  const edn = (v) => v === null ? 'nil' : Array.isArray(v) ? '[' + v.map(edn).join(' ') + ']'
+    : typeof v === 'object' ? '{' + Object.entries(v).map(([k, x]) => JSON.stringify(k) + ' ' + edn(x)).join(' ') + '}' : JSON.stringify(v);
+  await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
+  // a link past its rule's max (depends-on: at most 2): the banner names the node, the relation and the type, never ids
+  const appendEdn = (x) => page.evaluate(async (x) => { const r = await loretile.store.append_BANG_(cljs.reader.read_string(x)); return r ? cljs.core.pr_str(r) : null; }, x);
+  await dismiss();
+  const tooMany = await appendEdn('{:ev/type :change :ops [' + ['s1', 's2', 's3'].map((to) => `[:edge-set "s1" :depends-on "${to}" {:properties {"weight" 10}}]`).join(' ') + ']}');
+  await sleep(500);
+  check(/too-many-links/.test(tooMany || '') && /у «Payments» не больше 2 связей «depends on» к типу «Service»/.test(await banner()),
+    'three depends-on links from one Service are refused, said with titles and labels: ' + (await banner()).slice(0, 160));
+  await dismiss();
+  check(await G.openGraph(page, app.base, /^Typed$/), 'the model opened here');
+  const narrowed = await appendEdn(`{:ev/type :change :ops [[:node-set "Service" {:properties {"fields" ${edn({ ...SERVICE, level: { max: 2 } })}}}]]}`);
+  check(narrowed === null, 'the model narrows Service.level to max 2 (Payments and Mail are at 3): ' + narrowed);
+  await sleep(1500);
+  check(await G.openGraph(page, app.base, /^Fleet$/), 'back on the data graph');
+  await page.goto(app.base + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(600);
+  const refusedWords = await page.$eval('.sync-refused', (e) => e.textContent).catch(() => '');
+  check(/«(Payments|Mail)» \(Service\): level — не больше 2/.test(refusedWords) && !/misfit|:[a-z]/.test(refusedWords),
+    'the refused version is said in words — the node, its type, the field and why; no code: ' + refusedWords);
 
   await browser.close();
   await app.stop();

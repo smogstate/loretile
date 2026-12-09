@@ -52,6 +52,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   // a learning graph shows the learning chrome
   await page.click('.load-demo');
   await app.loaded(page);
+  await G.makeCopy(page);   // an example opens read-only: the course door is on the person's own duplicate
   check((await railTitles()).includes('Курс'), 'learning graph: the course button is on the rail');
   check(await page.$('.hats') !== null, 'learning graph: the two hats are shown');
 

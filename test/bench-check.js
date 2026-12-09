@@ -5,6 +5,7 @@
 // Usage: make engines; node test/bench-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
+const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -72,6 +73,7 @@ const SQL_DRAFTS = { exercises: [
   await fresh();
   await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
   await app.loaded(page); await sleep(500);
+  await G.makeCopy(page);   // an example opens read-only: the bench is on the person's own duplicate
   await page.goto(BASE + '#/c/ripeness', { waitUntil: 'networkidle0' }); await sleep(700);
   const before = await nItems();
   check(await page.$eval('.draft-ex select.ex-runtime', (e) => e.value) === 'python',
@@ -109,6 +111,7 @@ const SQL_DRAFTS = { exercises: [
   // --- SQL: the graph's seed is the engine's to keep -------------------------
   await fresh();
   await page.click('.load-demo'); await app.loaded(page); await sleep(500);
+  await G.makeCopy(page);
   await page.goto(BASE + '#/c/having', { waitUntil: 'networkidle0' }); await sleep(700);
   check(await page.$eval('.draft-ex select.ex-runtime', (e) => e.value) === 'pglite', 'in the SQL graph it defaults to SQL');
   await page.click('.draft-ex-btn');

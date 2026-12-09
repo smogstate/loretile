@@ -6,7 +6,10 @@
 // ontologies and a URN from the title, checked as typed; a data graph shows
 // no learning chrome. The novice walk (2026-12-05): no word of where a graph
 // is kept, the demos ONCE (rows tagged «пример»), the switcher's «Недавние»,
-// rename in place, delete asked in the row, downloads in plain words. Plus publish-and-pin (wiki/Data-Model.md): a learner in flight keeps
+// rename in place, delete asked in the row, downloads in plain words. Examples
+// open as their read-only originals; «Дублировать…» makes a graph of one's own,
+// a new id and a name, nothing marking it a copy; the list's chips and search
+// (2026-12-09). Plus publish-and-pin (wiki/Data-Model.md): a learner in flight keeps
 // folding at the publication they started under, while the author edits on.
 // Usage: node test/graphs-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
@@ -40,6 +43,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await sleep(300);
 
   const nodes = () => page.evaluate(() => document.querySelectorAll('.node').length);
+  // how many graphs the server holds (an example opened makes none)
+  const held = () => page.evaluate(async () => (await (await fetch('api/graphs')).text()).match(/:seq /g).length);
+  const chips = () => page.$$eval('.graph-filter .filter-chip', (cs) => cs.map((c) => [c.dataset.filter, +c.querySelector('.chip-n').textContent, c.classList.contains('on')]));
 
   // a fresh install has no graph: none is made behind the person's back (2026-12-04)
   const rows0 = await G.listRows(page, BASE);
@@ -60,29 +66,50 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     && new Set(first.rows.map((r) => r.t)).size === 7 && (first.text.match(/SQL для аналитиков/g) || []).length === 1,
     `the demos are shown ONCE: rows of the one list, tagged «пример», each with its line (${first.rows.map((r) => r.t).join(' | ')})`);
   check(first.extra === 0, 'no demo cards, no «Демо-графы» button, no dialog');
+  const chips0 = await chips();
+  check(chips0.some(([f, n, on]) => f === 'all' && n === 7 && on) && chips0.some(([f, n]) => f === 'examples' && n === 7)
+    && chips0.map((c) => c[0]).join() === 'all,models,data,courses,examples', `the list's chips count what they show; one that would show nothing is absent (${JSON.stringify(chips0)})`);
   check(await page.$eval('.first-visit input.new-graph-kind:checked', (e) => e.value).catch(() => '') === 'model',
     'the form starts on «Свою модель», never on a course');
   check(await page.$('.graph-switch') === null && await page.title() === 'Loretile', 'the top bar and the tab name no graph');
-  await page.type('.first-visit .new-graph-title', 'Мой граф');
+  await page.type('.first-visit .new-graph-title', 'Мой граф'); await sleep(200);
   check(await page.$eval('.first-visit .new-graph-id', (e) => e.value) === 'urn:local:moy-graf', 'its form offers a URN from the title: urn:local:<slug> by default');
 
-  // load a demo: it lands in a graph of its OWN
+  // load a demo: its ORIGINAL opens, read-only — no graph made behind the person's back (2026-12-09)
+  const held0 = await held();
   await page.click('.load-demo');
   await sleep(2200);
   const demoNodes = await nodes();
   check(demoNodes > 10, 'the demo graph loaded');
-  check((await G.listRows(page, BASE)).length === 1, 'the demo is a graph of its own');
+  check(await page.evaluate(() => cljs.core.deref(loretile.store.current)) === 'urn:loretile:demo:sql' && await page.$('.app.read-only') !== null
+    && await page.$('.rail .nav-add') === null, 'the example opens as its original, read-only: no add on the rail');
+  check(await held() === held0, 'opening it made no graph');
+  check(await page.$eval('.original-note .duplicate-open', (e) => e.textContent).catch(() => '') === 'Дублировать…', 'the note offers «Дублировать…»');
+  await page.click('.original-note .duplicate-open');
+  await page.waitForSelector('.duplicate-form');
+  const form = await page.evaluate(() => ({ name: document.querySelector('.duplicate-name').value, urn: document.querySelector('.duplicate-id').value,
+    more: !document.querySelector('.duplicate-form details.new-graph-more').open }));
+  check(form.name === 'SQL для аналитиков (2)' && form.urn === 'urn:local:sql-dlya-analitikov-2' && form.more,
+    `a small form: the name prefilled, the URN offered from it under «Дополнительно» (${JSON.stringify(form)})`);
+  await page.click('.duplicate-go');
+  await app.loaded(page); await sleep(1200);
+  check(await page.evaluate(() => cljs.core.deref(loretile.store.current)) === 'urn:local:sql-dlya-analitikov-2' && await held() === held0 + 1
+    && await page.$eval('.graph-name .graph-title', (e) => e.textContent).catch(() => '') === 'SQL для аналитиков (2)' && await page.$('.duplicate-form') === null,
+    'Create makes the graph under that URN and name and opens it');
+  check(await nodes() === demoNodes && await page.$('.rail .nav-add') !== null && await page.$('.app.read-only') === null, 'it holds the same and takes edits');
+  check(!/copy-of/.test(await page.evaluate(() => localStorage.getItem('loretile-graphs'))), 'nothing marks it a copy');
+  check((await G.listRows(page, BASE)).length === 2, 'the original and the duplicate are graphs of their own');
   // a graph of the person's own, empty, beside it
   await G.newGraph(page, BASE, 'Мой граф');
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(600);
-  check(await nodes() === 0 && (await G.listRows(page, BASE)).length === 2, 'a new graph is empty, the demo untouched');
+  check(await nodes() === 0 && (await G.listRows(page, BASE)).length === 3, 'a new graph is empty, the demo untouched');
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
   check(await page.$('.load-demo') !== null, 'and its empty map offers the demos');
 
   // a graph of your own: create, author in it, and it stays separate
   await G.newGraph(page, BASE, 'Мой учебник');
   const rows3 = await G.listRows(page, BASE);
-  check(rows3.length === 3, 'a new graph was created');
+  check(rows3.length === 4, 'a new graph was created');
   check(rows3.some((r) => /^\*Мой учебник/.test(r)), 'and it is the one now open');
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
   await page.evaluate(() => document.querySelector('.rail .nav-add').click());
@@ -104,10 +131,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
   // deep link #/g/{graph}/c/{node}: opens that graph and the node in it
   const sqlId = await page.evaluate(() => {
-    const row = (localStorage.getItem('loretile-graphs').match(/\{[^}]*\}/g) || []).find((e) => /SQL|аналитик/.test(e));
+    const row = (localStorage.getItem('loretile-graphs').match(/\{[^}]*\}/g) || []).find((e) => /SQL для аналитиков \(2\)/.test(e));
     return ((row || '').match(/:id "([^"]+)"/) || [])[1];
   });
-  check(!!sqlId, `the SQL demo has a graph id (${sqlId})`);
+  check(!!sqlId, `the SQL demo's duplicate has a graph id (${sqlId})`);
   await page.evaluate((g) => { location.hash = '#/g/' + encodeURIComponent(g) + '/c/group-by'; }, sqlId);
   await sleep(900);
   check(await nodes() === demoNodes, 'the deep link switched to its graph');
@@ -120,8 +147,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await page.$eval('.panel', (e) => e.textContent).then((t) => !/GROUP BY/.test(t)).catch(() => true),
     'and never shows a same-slug node of the open graph');
   await page.evaluate(() => { location.hash = '#/'; });
-  await G.openGraph(page, BASE, /Мой учебник/);
-  await sleep(700);
+  await sleep(500);
 
   // --- publish and pin -------------------------------------------------------
   // start a run on the demo course, then edit that course's graph at HEAD and
@@ -132,7 +158,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await sleep(600);
   const firstTopic = await page.$eval('.qcard:not(.done) .qtopic', (e) => e.textContent);
   check(firstTopic.length > 0, `a run is in flight on «${firstTopic}»`);
-  // the demo opened is this browser's copy of it (sqlId)
+  // on the duplicate, the open graph (the original holds the same course: the open one wins)
   const pinned = await page.evaluate((g) => {
     const s = localStorage.getItem('loretile-learn-sessions') || '';
     return /:pin "/.test(s) && s.includes(':graph "' + g + '"');
@@ -237,27 +263,30 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   }));
   await G.openGraph(page, BASE, /SQL|аналитик/); await app.loaded(page);
   let b = await bar();
-  check(b.title === 'SQL для аналитиков — моя копия' && b.tag === 'данные · Обучение · 2 курса', `the top bar names the open graph and its kind (${b.title} · ${b.tag})`);
-  check(b.tab === 'SQL для аналитиков — моя копия — Loretile', `so does the tab (${b.tab})`);
+  check(b.title === 'SQL для аналитиков (2)' && b.tag === 'данные · Обучение · 2 курса', `the top bar names the open graph and its kind (${b.title} · ${b.tag})`);
+  check(b.tab === 'SQL для аналитиков (2) — Loretile', `so does the tab (${b.tab})`);
   // the platform demo: data on an ontology the device never opened
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
   await page.evaluate(() => [...document.querySelectorAll('.graph-list .demo-row')].find((r) => /продакшен/.test(r.textContent)).click());
   await app.loaded(page); await sleep(1200);
   b = await bar();
-  // a demo opens as this browser's copy — the data's copy bound to a copy of its model
-  check(b.title === 'Платформа — продакшен — моя копия' && b.tag === 'данные · Модель платформы — моя копия', `a data graph's tag names its ontology (${b.tag})`);
+  check(b.title === 'Платформа — продакшен' && b.tag === 'данные · Модель платформы' && await page.$('.app.read-only') !== null, `the original, read-only; a data graph's tag names its ontology (${b.tag})`);
+  // duplicated: a data graph keeps its model
+  check(await G.makeCopy(page), 'duplicated');
+  b = await bar();
+  check(b.title === 'Платформа — продакшен (2)' && b.tag === 'данные · Модель платформы', `the duplicate stays on the same model (${b.title} · ${b.tag})`);
   // the dropdown: the recent graphs, the latest first, and «All graphs…»
   await page.click('.graph-name'); await sleep(250);
   const menu = await page.$$eval('.graph-menu a', (as) => as.map((a) => a.textContent));
-  check(/^SQL для аналитиков/.test(menu[0]) && /Все графы/.test(menu[menu.length - 1]) && !menu.some((m) => /Платформа/.test(m)),
+  check(/^Платформа — продакшен(?! \(2\))/.test(menu[0]) && /^SQL для аналитиков \(2\)/.test(menu[1]) && /Все графы/.test(menu[menu.length - 1]) && !menu.some((m) => /продакшен \(2\)/.test(m)),
     `the top bar lists the recent graphs, the latest first, and all graphs (${menu.join(' | ')})`);
   check(await page.$eval('.graph-menu .graph-menu-head', (e) => e.textContent).catch(() => '') === 'Недавние',
     'under «Недавние» — the graphs opened in this browser, not all of them');
-  await page.evaluate(() => document.querySelector('.graph-menu .graph-pick').click());
+  await page.evaluate(() => [...document.querySelectorAll('.graph-menu .graph-pick')].find((a) => /SQL для аналитиков \(2\)/.test(a.textContent)).click());
   await app.loaded(page); await sleep(900);
-  check((await bar()).title === 'SQL для аналитиков — моя копия' && await nodes() === demoNodes, 'picking one there opens it');
+  check((await bar()).title === 'SQL для аналитиков (2)' && await nodes() === demoNodes, 'picking one there opens it');
   await page.click('.graph-name'); await sleep(250);
-  await page.evaluate(() => [...document.querySelectorAll('.graph-menu .graph-pick')].find((a) => /Платформа/.test(a.textContent)).click());
+  await page.evaluate(() => [...document.querySelectorAll('.graph-menu .graph-pick')].find((a) => /Платформа — продакшен \(2\)/.test(a.textContent)).click());
   await app.loaded(page); await sleep(1500);
 
   // a data graph shows no learner's chrome — but a course can be made on it (2026-12-05)
@@ -280,7 +309,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await page.$eval('.pt-close', (e) => e.tagName) === 'BUTTON', 'the popup closes with a button, like min and max');
   // a learning graph keeps them
   await page.click('.graph-name'); await sleep(250);
-  await page.evaluate(() => [...document.querySelectorAll('.graph-menu .graph-pick')].find((a) => /SQL/.test(a.textContent)).click());
+  await page.evaluate(() => [...document.querySelectorAll('.graph-menu .graph-pick')].find((a) => /SQL для аналитиков \(2\)/.test(a.textContent)).click());
   await app.loaded(page); await sleep(900);
   check(await page.$('.hats') !== null && await page.$('.nav-layout') !== null, 'a learning graph keeps its hats and the prerequisite layout');
   await page.goto(BASE + '#/c/group-by', { waitUntil: 'networkidle0' }); await sleep(900);
@@ -297,9 +326,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const model = await listRow('Модель платформы');
   check(model && model.server && model.tag === 'модель' && /узлов: 8/.test(model.meta) && /графов с ней/.test(model.meta),
     `a server graph never opened here is in the one list: its kind, its size, who uses it (${JSON.stringify(model)})`);
-  const prod = await listRow('Платформа — продакшен — моя копия');
-  check(prod && !prod.server && prod.tag === 'данные · Модель платформы — моя копия' && /узлов: 31/.test(prod.meta) && /изменён \d{4}-/.test(prod.meta),
-    `a device graph (a demo's copy): its kind, size and last change (${JSON.stringify(prod)})`);
+  const prod = await listRow('Платформа — продакшен (2)');
+  check(prod && !prod.server && prod.tag === 'данные · Модель платформы' && /узлов: 31/.test(prod.meta) && /изменён \d{4}-/.test(prod.meta),
+    `a device graph (a demo's duplicate): its kind, size and last change (${JSON.stringify(prod)})`);
   check(model.acts === 2 && prod.acts === 4 && prod.hidden, 'a demo row opens and downloads only (it is everyone\'s); a graph of one\'s own has every action; the exports wait behind «⋯»');
   check(await page.$('.server-graphs') === null, 'no separate «На сервере» block');
   const downloads = await page.evaluate(() => {
@@ -359,36 +388,84 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(again === 'urn:acme:esche', `the org of the last URN typed is remembered (${again})`);
   await page.click('.new-graph-form .row button:not(.primary)'); await sleep(200);
 
-  // --- a demo opens as the person's OWN COPY (novice walk 2026-12-05: trying a
-  // demo edited the shared one for everyone); the original is read-only
+  // --- a demo opens as its read-only ORIGINAL; to change it, DUPLICATE it (2026-12-09:
+  // «A copy is just a fork, still public. Different id, different name, done»)
   {
     const openDemo = async () => {
       await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(600);
-      await page.evaluate(() => [...document.querySelectorAll('.graph-list .demo-row')].find((r) => /виноград/i.test(r.textContent)).click());
+      await page.evaluate(() => [...document.querySelectorAll('.graph-list .demo-row')].find((r) => /^Основы виноградарства$/.test(r.textContent)).click());
       await app.loaded(page); await sleep(600);
       return page.evaluate(() => cljs.core.deref(loretile.store.current));
     };
     const V = 'urn:loretile:demo:vineyard';
-    const copy = await openDemo();
-    check(/^urn:loretile:graph:/.test(copy) && (await bar()).title === 'Основы виноградарства — моя копия', `the vineyard demo opens as a copy of its own (${copy})`);
-    check((await page.evaluate(() => localStorage.getItem('loretile-graphs'))).includes(`:copy-of "${V}"`), 'this browser remembers which demo it copies');
+    const before = await held();
+    check(await openDemo() === V && await page.$('.app.read-only') !== null && await held() === before,
+      'the vineyard demo opens as its original, read-only, and no graph is made');
+    // a name of the person's own: the URN follows it
+    await page.click('.original-note .duplicate-open'); await page.waitForSelector('.duplicate-form');
+    await page.$eval('.duplicate-name', (e) => e.select()); await page.keyboard.press('Backspace');
+    await page.type('.duplicate-name', 'Мой виноградник'); await sleep(250);
+    check(/:moy-vinogradnik$/.test(await page.$eval('.duplicate-id', (e) => e.value)), 'the URN is offered from the name typed');
+    await page.click('.duplicate-go'); await app.loaded(page); await sleep(800);
+    const mine = await page.evaluate(() => cljs.core.deref(loretile.store.current));
+    check(/:moy-vinogradnik$/.test(mine) && (await bar()).title === 'Мой виноградник', `«Дублировать…» makes a graph of one's own, named so (${mine})`);
     const original = await app.events(V);
-    check(await page.evaluate(() => window.loretileAppend('{:ev/type :change :ops [[:node-set "vine-mine" {:title "Моя тема в копии" :kind :Concept}]]}')) === null, 'an edit in it is stored');
-    check(/Моя тема в копии/.test(await app.events(copy)), 'it lands in the copy');
-    check(await app.events(V) === original && !/Моя тема в копии/.test(original), 'the original is unchanged on the server');
-    await G.openGraph(page, BASE, /SQL|аналитик/); await app.loaded(page);
-    check(await openDemo() === copy, 'opening the demo again opens the same copy');
+    check(await page.evaluate(() => window.loretileAppend('{:ev/type :change :ops [[:node-set "vine-mine" {:title "Моя тема" :kind :Concept}]]}')) === null, 'an edit in it is stored');
+    check(/Моя тема/.test(await app.events(mine)), 'it lands in the new graph');
+    check(await app.events(V) === original && !/Моя тема/.test(original), 'the original is unchanged on the server');
+    await G.openGraph(page, BASE, /Мой учебник/); await app.loaded(page);
+    check(await openDemo() === V, 'opening the demo again opens the original again');
     await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(600);
     const tags = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.graph-list .entity-row')]
       .map((r) => [r.querySelector('.entity-title').textContent, !!r.querySelector('.example-tag')])));
-    check(tags['Основы виноградарства — моя копия'] === false && tags['Основы виноградарства'] === true,
-      'the list shows the copy as the person\'s graph, the demo still as «пример» ' + JSON.stringify(tags));
-    // the original opened anyway (an old link): an edit is refused, in words
-    await page.evaluate((v) => loretile.sync.open_server_graph_BANG_(cljs.reader.read_string(`{:id "${v}"}`)), V); await app.loaded(page); await sleep(500);
+    check(tags['Мой виноградник'] === false && tags['Основы виноградарства'] === true,
+      'the list shows the duplicate as an ordinary graph, the demo still as «пример» ' + JSON.stringify(tags));
+    // the original: an edit is refused, in words
+    await openDemo();
     const refused = await page.evaluate(() => window.loretileAppend('{:ev/type :change :ops [[:node-set "vine-orig" {:title "В оригинал" :kind :Concept}]]}'));
     await sleep(300);
     check(/demo-read-only/.test(refused || '') && await app.events(V) === original, 'a change to the demo original is refused, nothing stored');
     check(/общий для всех/.test(await page.$eval('.error .error-text', (e) => e.textContent).catch(() => '')), 'and the banner says why, in words');
+    // any graph duplicates from its row's «⋯» — a model is just another model
+    await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(600);
+    await page.evaluate(() => [...document.querySelectorAll('.graph-list .entity-row')]
+      .find((r) => r.querySelector('.entity-title').textContent === 'Модель платформы').querySelector('.more-menu .duplicate-graph').click());
+    await page.waitForSelector('.duplicate-form');
+    check(await page.$eval('.duplicate-name', (e) => e.value) === 'Модель платформы (2)', 'a row\'s «⋯» offers «Дублировать…» too');
+    await page.click('.duplicate-go'); await app.loaded(page); await sleep(1000);
+    b = await bar();
+    check(b.title === 'Модель платформы (2)' && b.tag === 'модель' && await page.$('.app.read-only') === null && await page.$('.rail .nav-add') !== null,
+      `a model duplicated is a model of the person's own (${b.title} · ${b.tag})`);
+    check(await page.$('.model-copy-note') === null, 'and nothing says it is a copy');
+  }
+
+  // --- the list's filter: chips with counts, a title search, the choice remembered (2026-12-09)
+  {
+    await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(700);
+    const shown = () => page.$$eval('.graph-list .entity-row .entity-title', (ts) => ts.map((t) => t.textContent));
+    const all = await shown();
+    let cs = await chips();
+    const n = (f) => (cs.find((c) => c[0] === f) || [])[1];
+    check(n('all') === all.length && n('examples') === 7 && n('models') >= 3 && n('courses') >= 4 && n('data') >= 5 && n('copies') === undefined,
+      `the chips count all, models, data, courses and examples — no «copies» (${JSON.stringify(cs)})`);
+    await page.click('.filter-chip[data-filter="models"]'); await sleep(200);
+    let rows = await shown();
+    check(rows.length === n('models') && rows.includes('Модель платформы (2)') && !rows.includes('Мой виноградник'), `«Модели» shows the models only (${rows.join(' | ')})`);
+    await page.reload({ waitUntil: 'networkidle0' }); await sleep(800);
+    cs = await chips();
+    check(cs.some(([f, , on]) => f === 'models' && on) && (await shown()).length === n('models'), 'the choice is remembered in this browser');
+    await page.click('.filter-chip[data-filter="all"]'); await sleep(200);
+    await page.type('.graph-search', 'ВИНОград'); await sleep(200);
+    rows = await shown();
+    check(rows.length === 2 && rows.every((t) => /виноград/i.test(t)), `the search finds by title, any case (${rows.join(' | ')})`);
+    await page.type('.graph-search', 'zzz'); await sleep(200);
+    check((await shown()).length === 0 && /ни один граф не подходит/.test(await page.$eval('.filter-none', (e) => e.textContent).catch(() => '')),
+      'a choice that hides everything says so');
+    await page.click('.filter-show-all'); await sleep(200);
+    check((await shown()).length === all.length && await page.$eval('.graph-search', (e) => e.value) === '', '«Показать все» brings every graph back');
+    await page.setViewport({ width: 380, height: 800 }); await sleep(300);
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'at phone width the chips wrap: no sideways scroll');
+    await page.setViewport({ width: 1280, height: 900 }); await sleep(200);
   }
 
   // security review 2026-10-03: a log from another device is untrusted, so

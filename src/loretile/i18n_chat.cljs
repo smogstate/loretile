@@ -56,9 +56,9 @@
    :chat/doc-pages {:ru "{n} стр., " :de "{n} S., " :en "{n} pg., "}
    :chat/doc-chars {:ru "{n} знаков" :de "{n} Zeichen" :en "{n} characters"}
    :chat/doc-truncated {:ru "; ИИ-модель прочтёт только первые {n}" :de "; das KI-Modell liest nur die ersten {n}" :en "; the AI model reads only the first {n}"}
-   :chat/doc-size {:ru "{chars} знаков · частей: {parts} · около {tokens} токенов из дневного лимита ассистента"
-                   :de "{chars} Zeichen · {parts} Teile · etwa {tokens} Tokens des heutigen Assistenten-Limits"
-                   :en "{chars} characters · {parts} parts · about {tokens} tokens of today's assistant limit"}
+   :chat/doc-size {:ru "{chars} знаков · частей: {parts} · около {tokens} единиц текста из дневного лимита ассистента"
+                   :de "{chars} Zeichen · {parts} Teile · etwa {tokens} Texteinheiten des Tageslimits des Assistenten"
+                   :en "{chars} characters · {parts} parts · about {tokens} units of text of the assistant's daily limit"}
    :chat/doc-left {:ru " (осталось {left})" :de " (übrig: {left})" :en " ({left} left)"}
    :chat/doc-over-budget {:ru " — больше, чем осталось на сегодня ({left})" :de " — mehr, als heute übrig ist ({left})" :en " — more than is left today ({left})"}
    :chat/extent-all {:ru "Прочитать всё" :de "Alles lesen" :en "Read all"}
@@ -319,15 +319,15 @@
    :chat/cmd-graph {:ru "Открыть граф по названию" :de "Graph nach Titel öffnen" :en "Open a graph by its title"}
    :chat/cmd-graphs {:ru "Страница графов" :de "Seite der Graphen" :en "The Graphs page"}
    :chat/cmd-interview {:ru "Построить модель в разговоре" :de "Das Modell im Gespräch aufbauen" :en "Build the model by talking"}
-   :chat/cmd-budget {:ru "Сколько токенов израсходовано сегодня" :de "Wie viele Tokens heute verbraucht sind" :en "Tokens used today"}
+   :chat/cmd-budget {:ru "Расход дневного лимита ассистента" :de "Verbrauch des Tageslimits des Assistenten" :en "Today's use of the assistant's daily limit"}
    :chat/cmd-help {:ru "Действия" :de "Befehle" :en "The commands"}
    :chat/arg-words {:ru "слова" :de "Wörter" :en "words"}
    :chat/arg-name {:ru "название" :de "Titel" :en "title"}
    :chat/cmd-unknown {:ru "Нет действия {cmd}. Введите /, чтобы увидеть действия." :de "Keinen Befehl {cmd}. Geben Sie / ein, um die Befehle zu sehen." :en "No command {cmd}. Type / to see the commands."}
    :chat/cmd-not-now {:ru "Действие {cmd} сейчас ни к чему не применимо." :de "Der Befehl {cmd} passt gerade auf nichts." :en "The command {cmd} has nothing to act on right now."}
    :chat/cmd-needs-arg {:ru "Не хватает аргумента: {usage}" :de "Es fehlt ein Argument: {usage}" :en "An argument is missing: {usage}"}
-   :chat/cmd-help-head {:ru "Действия — выполняются здесь, без ИИ-модели и без токенов:" :de "Befehle — laufen hier, ohne KI-Modell und ohne Tokens:" :en "Commands — run here, with no AI model and no tokens:"}
-   :chat/cmd-budget-line {:ru "Сегодня израсходовано {used} из {budget} токенов, осталось {left}." :de "Heute verbraucht: {used} von {budget} Tokens, übrig {left}." :en "Used today: {used} of {budget} tokens, {left} left."}
+   :chat/cmd-help-head {:ru "Действия — выполняются здесь, без ИИ-модели и не тратя дневной лимит ассистента:" :de "Befehle — laufen hier, ohne KI-Modell und ohne das Tageslimit des Assistenten:" :en "Commands — run here, with no AI model and none of the assistant's daily limit:"}
+   :chat/cmd-budget-line {:ru "Сегодня ассистент использовал {used} из {budget} (единиц текста), осталось {left}." :de "Heute hat der Assistent {used} von {budget} verbraucht (Texteinheiten), übrig {left}." :en "Today the assistant used {used} of {budget} (units of text), {left} left."}
    :chat/cmd-views-head {:ru "Сохранённые виды (открыть: /view название):" :de "Gespeicherte Ansichten (öffnen: /view Titel):" :en "Saved views (open one: /view title):"}
    :chat/cmd-no-view {:ru "Нет сохранённого вида «{name}»." :de "Keine gespeicherte Ansicht „{name}“." :en "No saved view «{name}»."}
    :chat/cmd-no-graph {:ru "Нет графа «{name}»." :de "Kein Graph „{name}“." :en "No graph «{name}»."}

@@ -209,7 +209,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await newChat();
   await page.evaluate(() => { window.__delay = 4000; });
   await drop(PDF, [{ types: [{ id: 'room', label: 'номер', description: 'Где живут.' }], relations: [] }]);
-  check(/^[\d\s]+ знаков · частей: 4 · около [\d\s]+ токенов из дневного лимита ассистента \(осталось [\d\s]+\)$/
+  check(/^[\d\s]+ знаков · частей: 4 · около [\d\s]+ единиц текста из дневного лимита ассистента \(осталось [\d\s]+\)$/
     .test(await page.$eval('.intake-progress .progress-size', (e) => e.textContent).catch(() => '')),
     'a reading started without the file card names its size and cost on the progress card');
   // SEND WHILE BUSY says what runs, Stop at hand, the words kept in the field

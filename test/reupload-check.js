@@ -65,6 +65,7 @@ fs.writeFileSync(other, '# Посторонний\n\nТекст.\n');
   });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
   await page.click('.load-demo'); await app.loaded(page);
+  await G.makeCopy(page);   // an example opens read-only: the new version goes into the person's own duplicate
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(400);
 
   await upload(v2);

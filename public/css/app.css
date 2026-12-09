@@ -803,12 +803,13 @@ select.node-type { margin-bottom: 8px; }
 .app.past .panel :not(.panel-head) button, .app.past .panel :not(.panel-head) input,
 .app.past .panel :not(.panel-head) select, .app.past .panel :not(.panel-head) textarea,
 .app.past .panel .pt-rm, .app.past .panel .chip-x, .app.past .panel .pt-edit { display: none; }
-/* a demo's shared original (novice walk 2026-12-06): nothing that writes, one way on — the person's copy */
-.app.read-only .panel :not(.panel-head) button:not(.make-copy), .app.read-only .panel :not(.panel-head) input,
-.app.read-only .panel :not(.panel-head) select, .app.read-only .panel :not(.panel-head) textarea,
-.app.read-only .panel .pt-rm, .app.read-only .panel .chip-x, .app.read-only .panel .pt-edit { display: none; }
-.hint.original-note, .hint.model-copy-note { font-style: normal; color: var(--fg); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.hint.original-note button, .hint.model-copy-note button { padding: 4px 12px; }
+/* a demo's shared original (novice walk 2026-12-06): nothing that writes in the author's panels, one way on —
+   «Дублировать…»; the learner's assistant (.panel.guide) writes nothing to the graph and keeps its composer */
+.app.read-only .panel:not(.guide) :not(.panel-head) button:not(.duplicate-open), .app.read-only .panel:not(.guide) :not(.panel-head) input,
+.app.read-only .panel:not(.guide) :not(.panel-head) select, .app.read-only .panel:not(.guide) :not(.panel-head) textarea,
+.app.read-only .panel:not(.guide) .pt-rm, .app.read-only .panel:not(.guide) .chip-x, .app.read-only .panel:not(.guide) .pt-edit { display: none; }
+.hint.original-note { font-style: normal; color: var(--fg); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.hint.original-note button { padding: 4px 12px; }
 
 /* graphs list (2026-11-19) */
 .entity-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 8px; }
@@ -821,11 +822,17 @@ select.node-type { margin-bottom: 8px; }
 .entity-actions { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 4px; align-items: center; }
 .entity-actions button { padding: 4px 8px; font-size: 12px; }
 .page-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* the Graphs view's filter: chips with counts and a title search, wrapping at phone width */
+.graph-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 8px; }
+.filter-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 auto; }
+.filter-chip { font-size: 13px; }
+.filter-chip.on { background: var(--accent-soft); }
+.graph-search { flex: 1 1 180px; max-width: 100%; min-width: 0; }
 @media (max-width: 560px) { .entity-row { grid-template-columns: 1fr; } .entity-actions { grid-column: 1; grid-row: auto; flex-wrap: wrap; } }
 /* new graph form */
-.new-graph-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
-.new-graph-form .form-problem { margin: 0; font-size: 13px; color: var(--stale); }
-.new-graph-form .new-graph-id { font-family: ui-monospace, monospace; }
+.new-graph-form label, .duplicate-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.new-graph-form .form-problem, .duplicate-form .form-problem { margin: 0; font-size: 13px; color: var(--stale); }
+.new-graph-form .new-graph-id, .duplicate-form .duplicate-id { font-family: ui-monospace, monospace; }
 /* node properties and relations in the popup — key and value side by side */
 .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border-radius: 8px; }
 .icon-btn svg { width: 16px; height: 16px; }

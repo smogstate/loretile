@@ -248,6 +248,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(400);
   check(/процесс/.test(await page.$eval('.migration', (e) => e.textContent).catch(() => '')),
     'the graph using it is held on the old version, and its page says what the new one drops');
+  const refusedWords = await page.$eval('.sync-refused', (e) => e.textContent).catch(() => '');
+  check(/процесс/.test(refusedWords) && !/:node-types|breaks-data|:[a-z]/.test(refusedWords), 'why it was refused, in words — no code: ' + refusedWords);
   await page.select('.migration .migrate-type', 'role');
   await page.click('.migration .migrate-go'); await sleep(600);
   const lm = await log();

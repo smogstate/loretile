@@ -5,6 +5,7 @@
 // Usage: node test/lang-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
+const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -44,7 +45,7 @@ const ENUMS = /\b(worked-example|single-choice|multi-choice|explain-back|apprent
     await page.reload({ waitUntil: 'networkidle0' });
     await sleep(300);
     await page.click('.load-demo');
-    await app.loaded(page); await sleep(500);
+    await app.loaded(page); await G.makeCopy(page); await sleep(500);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
 
     const screens = [
       ['map', async () => {}],

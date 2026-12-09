@@ -11,6 +11,7 @@
 // SHOTS=<dir> saves screenshots (1280 and 390, light and dark).
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
+const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -34,7 +35,7 @@ const SHOTS = process.env.SHOTS;
     }, theme);
     await page.goto(app.base + '#/graphs', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
     await page.evaluate(() => [...document.querySelectorAll('.demo-row')].find((b) => /продакшен/i.test((b.querySelector('b') || b).textContent)).click());
-    await app.loaded(page); await sleep(900);
+    await app.loaded(page); await G.makeCopy(page); await sleep(900);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
   };
   const gid = () => page.evaluate(() => cljs.core.deref(loretile.store.current));
   const count = async () => ((await app.events(await gid())).match(/:ev\/type :change/g) || []).length;
@@ -139,7 +140,8 @@ const SHOTS = process.env.SHOTS;
   // --- the ontology graph's own add dialog is unchanged ---------------------------------------
   await page.goto(app.base + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
   await page.evaluate(() => [...document.querySelectorAll('.demo-row, .graph-row')].find((b) => /Модель платформы/.test(b.textContent)).click());
-  await app.loaded(page); await sleep(700);
+  await app.loaded(page); await G.makeCopy(page);  // the original is read-only: its duplicate takes the add dialog
+  await sleep(700);
   await addDialog();
   check(await page.$('.modal select.node-type') === null && (await fields()).length === 0, 'the ontology graph\'s dialog: no type select, no fields');
   await page.evaluate(() => document.querySelector('.modal').click()); await sleep(200);

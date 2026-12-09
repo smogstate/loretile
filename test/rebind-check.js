@@ -7,6 +7,7 @@
 // original.
 // Usage: node test/rebind-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
+const G = require('./lib/graphs');
 const { startApp, FIRST, LEARNING_MODEL, appendEdn } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -115,18 +116,22 @@ const COPY = 'urn:test:my-model';
   await page.click('.rebind-cancel'); await sleep(200);
   check(!(await has('.rebind')), 'and «Отмена» closes the panel');
 
-  // the copy's page offers moving the graphs still on the original
-  await page.goto(BASE + '#/g/' + encodeURIComponent(COPY) + '/ontology', { waitUntil: 'networkidle0' });
-  await page.waitForSelector('.model-copy-note .move-to-copy', { timeout: 10000 });
-  check(/Базы данных/.test(await page.$eval('.copy-movable', (e) => e.textContent)), 'the copy lists the graph on the original');
-  await page.click('.move-to-copy');
-  await page.waitForSelector('.ontology-page .rebind .rebind-target', { timeout: 15000 });
-  await page.waitForFunction((copy) => document.querySelector('.rebind-target').value === copy, { timeout: 10000 }, COPY);
-  check(await page.$eval('.rebind-target', (s) => s.value) === COPY, '«Перенести на эту модель» opens the panel onto the copy');
-  // the map's note leads there too
-  await page.goto(BASE + '#/g/' + encodeURIComponent(COPY) + '/', { waitUntil: 'networkidle0' });
-  await page.waitForSelector('.model-copy-note', { timeout: 10000 });
-  check(await has('.model-copy-note .copy-move-graphs'), 'the copy\'s map offers «Перенести графы…»');
+  // «Обучение» from the Graphs view: its ORIGINAL, read-only; to extend it, duplicate it —
+  // a model of the person's own, nothing marking it a copy (2026-12-09)
+  const held = () => page.evaluate(async () => (await (await fetch('api/graphs')).text()).match(/:seq /g).length);
+  const held0 = await held();
+  await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(500);
+  await page.evaluate(() => [...document.querySelectorAll('.graph-list .entity-row')]
+    .find((r) => r.querySelector('.entity-title').textContent === 'Обучение').querySelector('.open-graph').click());
+  await app.loaded(page); await sleep(800);
+  check(await page.evaluate(() => cljs.core.deref(loretile.store.current)) === LEARNING_MODEL && await has('.app.read-only') && await held() === held0,
+    '«Обучение» opens as the shared original, read-only — no graph made');
+  check(await page.$eval('.original-note .duplicate-open', (e) => e.textContent).catch(() => '') === 'Дублировать…', 'its note offers «Дублировать…»');
+  check(await G.makeCopy(page, 'Наше обучение'), 'duplicated under a name of one\'s own');
+  check(await held() === held0 + 1 && await page.$eval('.graph-name .graph-title', (e) => e.textContent).catch(() => '') === 'Наше обучение'
+    && await page.$eval('.graph-name .kind-tag', (e) => e.textContent).catch(() => '') === 'модель',
+    'a model of the person\'s own, opened');
+  check(!(await has('.app.read-only')) && await has('.rail .nav-add') && !(await has('.model-copy-note')), 'it takes edits, and nothing says it is a copy');
 
   await browser.close();
   await app.stop();

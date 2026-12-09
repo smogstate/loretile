@@ -37,11 +37,11 @@
    [[:llm :auth-prefix] :string "Bearer "]
    [[:changesets :token] :string nil]            ; Bearer token to POST /api/changesets (wiki/Changesets.md); none: open (see :open)
    [[:changesets :open] :boolean nil]           ; unset: open while no token is configured; false: a token always (off without one); true: open even with a token
-   [[:mcp :token] :string nil]                  ; Bearer token for POST /api/mcp (agents); none: the endpoint is absent
+   [[:mcp :token] :string nil]                  ; Bearer token for POST /api/mcp (agents); none: open to any caller (see :open; writes only with :writes)
    [[:mcp :clients] :clients nil]               ; one token per agent: {name token} — its writes are recorded under its name
    [[:mcp :writes] :boolean false]              ; offer the write tools (change, create-graph)
    [[:mcp :open] :boolean nil]                  ; unset: open while no token is configured (any caller is «mcp»); false: a token always (absent without one); true: open even with tokens
-   [[:api :token] :string nil]                  ; Bearer token for POST /api/patch and /api/changes (other systems); none: absent
+   [[:api :token] :string nil]                  ; Bearer token for POST /api/patch and /api/changes (other systems); none: open to any caller (see :open)
    [[:api :clients] :clients nil]               ; one token per system: {name token} — its writes are recorded under its name, removing it revokes it
    [[:api :open] :boolean nil]                  ; unset: open while no token is configured (any caller is «api»); false: a token always (absent without one); true: open even with tokens
    [[:graphs :url] :string "sqlite://data/loretile.sqlite3"]])   ; the event store and the projection (relative: the working dir)

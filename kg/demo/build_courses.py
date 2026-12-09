@@ -20,6 +20,7 @@ made by kg/demo/shots-courses.js, which reruns this builder when it is done.
 Regenerate: python3 kg/demo/build_courses.py"""
 import importlib
 import json
+import re
 import os
 import sys
 
@@ -42,37 +43,66 @@ SOURCES = [
 SOURCE_IDS = {s[0] for s in SOURCES}
 
 PARTS = [
+    # «Loretile for your team» — the business course
     ("part-manual", ["course_manual_a", "course_manual_b"],
      {"ru": "Часть 1. Как пользоваться Loretile", "de": "Teil 1. Loretile benutzen", "en": "Part 1. Using Loretile"},
-     {"ru": "Практическое руководство: как открыть граф и отредактировать его, построить вид, спросить ассистента, запустить свой сервер и подключить к нему другие системы.",
-      "de": "Das praktische Handbuch: wie Sie einen Graphen öffnen und bearbeiten, eine Ansicht bauen, den Assistenten fragen, einen eigenen Server betreiben und andere Systeme anschließen.",
-      "en": "The hands-on manual: how to open and edit a graph, build a view, ask the assistant, run your own server and connect other systems to it."}),
+     {"ru": "Практическое руководство: как открыть граф и отредактировать его, построить вид, спросить ассистента и настроить Loretile под себя.",
+      "de": "Das praktische Handbuch: wie Sie einen Graphen öffnen und bearbeiten, eine Ansicht bauen, den Assistenten fragen und Loretile für sich einrichten.",
+      "en": "The hands-on manual: how to open and edit a graph, build a view, ask the assistant and set Loretile up for yourself."}),
     ("part-ontologies", ["course_onto_a", "course_onto_b", "course_onto_c"],
      {"ru": "Часть 2. Модели", "de": "Teil 2. Modelle", "en": "Part 2. Models"},
-     {"ru": "Модели (онтологии) подробно: граф типов и связей, типизированные поля, типы значений, интерфейсы, каждый принцип проектирования, проверка модели, вопросы компетенции, версии и проверка данных.",
-      "de": "Modelle (Ontologien) im Detail: der Graph der Typen und Beziehungen, typisierte Felder, Werttypen, Schnittstellen, jedes Gestaltungsprinzip, die Modellprüfung, Kompetenzfragen, Versionen und die Prüfung der Daten.",
-      "en": "Models (ontologies) in depth: the graph of types and relations, typed fields, value types, interfaces, every design principle, the model check, competency questions, versions and validating data."}),
+     {"ru": "Модели подробно: типы и связи, поля и их форматы, общие поля, правила связей, каждый принцип проектирования, проверка модели, вопросы, на которые модель должна отвечать, и версии.",
+      "de": "Modelle im Detail: Typen und Beziehungen, Felder und ihre Formate, gemeinsame Felder, Regeln für Verbindungen, jedes Gestaltungsprinzip, die Modellprüfung, die Fragen, die das Modell beantworten soll, und Versionen.",
+      "en": "Models in depth: types and relations, fields and their formats, shared fields, rules for links, every design principle, the model check, the questions a model must answer, and versions."}),
     ("part-graphs", ["course_graphs_a", "course_graphs_b"],
      {"ru": "Часть 3. Графы", "de": "Teil 3. Graphen", "en": "Part 3. Graphs"},
-     {"ru": "Графы подробно: карта, виды, большие графы, ассистент, история изменений и запись из других систем.",
-      "de": "Graphen im Detail: die Karte, Ansichten, große Graphen, der Assistent, die Geschichte der Änderungen und das Schreiben aus anderen Systemen.",
-      "en": "Graphs in depth: the map, views, big graphs, the assistant, the history of changes and writing from other systems."}),
+     {"ru": "Графы подробно: заполнение, карта, виды, большие графы, ассистент, история изменений и просмотр — что уже проверил человек.",
+      "de": "Graphen im Detail: das Füllen, die Karte, Ansichten, große Graphen, der Assistent, die Geschichte der Änderungen und das Prüfen — was ein Mensch schon angesehen hat.",
+      "en": "Graphs in depth: filling one, the map, views, big graphs, the assistant, the history of changes and reviewing — what a person has already looked at."}),
+    ("part-courses", ["course_courses"],
+     {"ru": "Часть 4. Курсы", "de": "Teil 4. Kurse", "en": "Part 4. Courses"},
+     {"ru": "Курс на графе: как его составить, как его проходят и что видно о прохождении.",
+      "de": "Ein Kurs auf dem Graphen: wie Sie ihn zusammenstellen, wie man ihn durchläuft und was man über den Fortschritt sieht.",
+      "en": "A course on a graph: how to make one, how people take it and what you see of their progress."}),
+    # «Running and connecting Loretile» — for IT
+    ("part-run", ["course_ops_a"],
+     {"ru": "Часть 1. Запуск Loretile", "de": "Teil 1. Loretile betreiben", "en": "Part 1. Running Loretile"},
+     {"ru": "Свой сервер Loretile: образ Docker, файл настроек и переменные окружения, шлюз ИИ-модели и его токен, обновления, журнал и резервные копии.",
+      "de": "Ein eigener Loretile-Server: das Docker-Image, die Konfigurationsdatei und Umgebungsvariablen, das Gateway des KI-Modells und sein Token, Updates, das Log und Sicherungen.",
+      "en": "Your own Loretile server: the Docker image, the config file and environment variables, the AI model's gateway and its token, upgrades, the log and backups."}),
+    ("part-connect", ["course_ops_b"],
+     {"ru": "Часть 2. Подключение систем", "de": "Teil 2. Systeme anbinden", "en": "Part 2. Connecting systems"},
+     {"ru": "Другие системы и агенты: токены, запись через patch и changes, проверка и схема, наборы изменений, MCP для агентов, Turtle и RDF.",
+      "de": "Andere Systeme und Agenten: Tokens, Schreiben über patch und changes, Prüfung und Schema, Änderungssätze, MCP für Agenten, Turtle und RDF.",
+      "en": "Other systems and agents: tokens, writing through patch and changes, validation and the schema, changesets, MCP for agents, Turtle and RDF."}),
 ]
-# requires ACROSS parts: the manual's basics before the deep dives on them
+PART_IDS = [p[0] for p in PARTS]
+# requires ACROSS parts of one course: the manual's basics before the deep dives on them
 CROSS = [
     ("onto-is-graph", "use-build-ontology"), ("data-graphs", "use-graphs-page"),
-    ("live-checks", "use-popup"), ("api-validate", "use-connect-validate"),
+    ("live-checks", "use-popup"),
     ("map-basics", "use-popup"), ("views-scene", "use-views"), ("views-save", "use-views-save"),
     ("big-window", "use-big-graphs"), ("assistant-intake", "use-assistant-open"),
-    ("assistant-commands", "use-assistant-ask"), ("patch-api", "use-connect-patch"),
-    ("mcp", "use-connect-validate"),
+    ("assistant-commands", "use-assistant-ask"),
+    ("api-validate", "use-connect-validate"), ("patch-api", "use-connect-patch"), ("mcp", "use-connect-validate"),
 ]
 T0 = 1764000000000
 P = "lt"
 DEMO = "guide"  # urn:loretile:demo:guide, kg/demo/guide.{loc}.edn
-COURSE = {"id": "loretile-guide",
-          "title": {"ru": "Loretile: полное руководство", "de": "Loretile: das vollständige Handbuch",
-                    "en": "Loretile: the complete guide"}}
+# the graph's courses, each a cut over it: its parts, in reading order. The
+# first is what «Справка» / Help opens (ui/help-command), written for a team
+# lead — no word of servers, settings or other systems (BUSINESS_WORDS); the
+# second is for whoever runs Loretile and connects other systems to it.
+COURSES = [
+    {"id": "loretile-guide", "parts": ["part-manual", "part-ontologies", "part-graphs", "part-courses"],
+     "title": {"ru": "Loretile для вашей команды", "de": "Loretile für Ihr Team", "en": "Loretile for your team"}},
+    {"id": "loretile-ops", "parts": ["part-run", "part-connect"],
+     "title": {"ru": "Запуск и подключение Loretile", "de": "Loretile betreiben und anbinden",
+               "en": "Running and connecting Loretile"}},
+]
+# never in the business course, in any language (test/demo-guide-check.js asserts it too)
+BUSINESS_WORDS = re.compile(r"docker|LORETILE_CONFIG|token|токен|endpoint|/api/|MCP|JSON|HTTP|сервер|server"
+                            r"|устройств|device|Gerät|config|\bAPI\b|\bpatch|патч|`|\{\"", re.I)
 
 # every topic id (the outline), so one module checks alone
 PLANNED = set("""
@@ -90,6 +120,7 @@ use-first-visit use-graphs-page use-top-bar use-map-navigate use-keyboard use-ad
 use-build-ontology use-views use-views-save use-big-graphs
 use-assistant-open use-assistant-ask use-assistant-history use-changesets use-learning use-settings
 use-run-docker use-config use-operate use-tokens use-connect-patch use-connect-validate
+use-review use-course-learners use-ai-gateway use-backups
 """.split())
 
 
@@ -171,6 +202,41 @@ def topics_of():
     return out
 
 
+def course_topics(course, parted):
+    return [t for pid, t in parted if pid in course["parts"]]
+
+
+def technical_words(topics):
+    """["<topic> (<locale>): «word»"] for every BUSINESS_WORDS hit."""
+    out = []
+    for t in topics:
+        for l in LOCS:
+            txt = [t[k][l] for k in ("title", "definition", "explain", "example") if t.get(k)]
+            for it in t["items"]:
+                stem, opts, _ = it[l]
+                txt += [stem] + opts
+            out += [f"{t['id']} ({l}): «{w}»" for w in sorted(set(m.group(0) for m in BUSINESS_WORDS.finditer("\n".join(txt))))]
+    return out
+
+
+def check_courses(parted):
+    """Every part in one course; a course's requires stay inside it (its
+    closure is its own topics); the business course says nothing technical."""
+    assert sorted(p for c in COURSES for p in c["parts"]) == sorted(PART_IDS), "a part in no course, or in two"
+    for c in COURSES:
+        tr(c["title"], c["id"])
+        mine = {t["id"] for t in course_topics(c, parted)}
+        for t in course_topics(c, parted):
+            for r in t.get("requires", []):
+                assert r in mine, f"{c['id']}: {t['id']} requires {r}, a topic of another course"
+    bad = technical_words(course_topics(COURSES[0], parted))
+    assert not bad, "technical words in the business course: " + "; ".join(bad)
+    for pid, _, title, intro in PARTS:
+        if pid in COURSES[0]["parts"]:
+            for l in LOCS:
+                assert not BUSINESS_WORDS.search(title[l] + intro[l]), f"{pid} ({l}): technical words"
+
+
 # topic → the screen its picture shows (public/img/guide/<loc>/<scene>.png —
 # the app's own static images, served as img/guide/…; topics on one screen
 # share the file), written by shots-courses.js
@@ -224,11 +290,13 @@ def build(loc, parted):
                                    "kind": ":single-choice", "locale": loc,
                                    "spec": {"stem": stem, "options": opts, "key": key}})
             ev("item-accepted", id=iid)
-    n = len(topics)
-    ev("course-published", course={"id": COURSE["id"], "title": COURSE["title"][loc],
-                                   "targets": [[t["id"], ":apprentice"] for t in topics],
-                                   "locale": loc, "pass-threshold": 80, "part": ":part-of",
-                                   "diagnostic-items": min(n, 24), "final-items": min(2 * n, 36)})
+    for c in COURSES:
+        mine = course_topics(c, parted)
+        n = len(mine)
+        ev("course-published", course={"id": c["id"], "title": c["title"][loc],
+                                       "targets": [[t["id"], ":apprentice"] for t in mine],
+                                       "locale": loc, "pass-threshold": 80, "part": ":part-of",
+                                       "diagnostic-items": min(n, 24), "final-items": min(2 * n, 36)})
     return bind_first(events)
 
 
@@ -237,16 +305,18 @@ def main():
     topics = [t for _, t in parted]
     check_topics(topics)
     acyclic(topics)
+    check_courses(parted)
     out = {loc: build(loc, parted) for loc in LOCS}
     ids = [[e["ev/id"] for e in out[l]] for l in LOCS]
     assert ids[0] == ids[1] == ids[2], "locale ev/id sequences diverged"
     for loc in LOCS:
         with open(os.path.join(HERE, f"{DEMO}.{loc}.edn"), "w") as f:
-            f.write(f";; Demo course — {COURSE['title']['en']}. GENERATED by build_courses.py.\n")
+            f.write(f";; Demo courses — {' · '.join(c['title']['en'] for c in COURSES)}. GENERATED by build_courses.py.\n")
             for e in out[loc]:
                 f.write(edn(e) + "\n")
     imgs = sum(1 for e in out["en"] for op in e["ops"] if len(op) > 2 and isinstance(op[2], dict) and "media-ref" in op[2])
     print(f"{DEMO}.{{ru,de,en}}.edn: {len(out['ru'])} events each, {len(topics)} topics in {len(PARTS)} parts, "
+          f"{' + '.join(str(len(course_topics(c, parted))) for c in COURSES)} by course, "
           f"{sum(len(t['items']) for t in topics)} questions, {imgs} images")
 
 
@@ -254,6 +324,9 @@ if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--check-part":
         part = importlib.import_module(sys.argv[2]).TOPICS
         check_topics(part, PLANNED)
+        if any(sys.argv[2] in mods for pid, mods, _, _ in PARTS if pid in COURSES[0]["parts"]):
+            bad = technical_words(part)
+            assert not bad, "technical words in the business course:\n  " + "\n  ".join(bad)
         print(f"{sys.argv[2]}: {len(part)} topics OK")
     else:
         main()

@@ -9,6 +9,7 @@
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const { startApp } = require('./lib/app');
+const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -179,12 +180,13 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
   // --- #4: a novice pass does not credit a professional target -----------------
   await fresh();
   await page.click('.load-demo'); await app.loaded(page); await sleep(300);
+  await G.makeCopy(page);   // an example opens read-only: what follows writes to the person's own duplicate
   const plant = (level) => page.evaluate((lvl) => {
     const gid = (localStorage.getItem('loretile-graph') || '').replace(/"/g, '');   // stored as an EDN string
     const a = `{:item "i-window-1" :concept "window" :correct? true :ctx :final :level :${lvl} :ts 1 :graph "${gid}" :course "sql-reporting" :run "planted" :round 1}`;
     localStorage.setItem('loretile-attempts', '[' + a + ']');
   }, level);
-  const card = () => page.evaluate(() => [...document.querySelectorAll('.course-card')].find((c) => /отчёты посложнее/.test(c.textContent))?.textContent || '');
+  const card = () => page.evaluate(() => [...document.querySelectorAll('.course-card')].find((c) => /отчёты посложнее/.test(c.textContent) && /\(2\)/.test(c.textContent))?.textContent || '');
   await plant('novice');
   await page.goto(BASE + '#/courses', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await sleep(600);
   check(!/Короче на/.test(await card()), '#4 a novice pass on «window» does not shorten a course that needs it at professional');
@@ -211,6 +213,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
   await fresh();
   await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
   await app.loaded(page); await sleep(300);
+  await G.makeCopy(page);   // an example opens read-only: what follows writes to the person's own duplicate
   // events written on the server into the open graph; the page reads them on its next load
   const post = (evs) => page.evaluate((evs) => fetch('api/graph/append', {
     method: 'POST', headers: { 'content-type': 'application/edn' }, body: '{:graph "' + cljs.core.deref(loretile.store.current) + '" :after 0 :events [' + evs.join(' ') + ']}' }).then((r) => r.text()), evs);
@@ -267,6 +270,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
   await fresh();
   await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
   await app.loaded(page); await sleep(300);
+  await G.makeCopy(page);   // an example opens read-only: what follows writes to the person's own duplicate
   await page.goto(BASE + '#/learn/vineyard-season', { waitUntil: 'networkidle0' }); await sleep(500);
   await page.click('.learn .start'); await sleep(300);
   check(await page.$('.retired-note') === null, 'a run on the current publication carries no retired note');
@@ -302,7 +306,8 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
     await fresh();
     await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
     await app.loaded(page); await sleep(300);
-    // the demo opened is this browser's copy of it: that graph is marked the learner's own
+    await G.makeCopy(page);   // an example opens read-only: what follows writes to the person's own duplicate
+    // the person's duplicate of the demo: that graph is marked the learner's own
     if (personal) await page.evaluate(() => { const g = cljs.core.deref(loretile.store.current); localStorage.setItem('loretile-graphs',
       localStorage.getItem('loretile-graphs').replace('{:id "' + g + '"', '{:personal? true :id "' + g + '"')); });
     await inject([
@@ -330,7 +335,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
   while (await page.$(LIVE) && n++ < 12) await answer(true);
   check(/Самопроверка/.test(await text('.result-card')), '#8 the result in a personal graph says «self-checked»');
   await page.goto(BASE + '#/courses', { waitUntil: 'networkidle0' }); await sleep(600);
-  const vcard = await page.evaluate(() => [...document.querySelectorAll('.course-card')].find((c) => /Сезон на винограднике/.test(c.textContent))?.textContent || '');
+  const vcard = await page.evaluate(() => [...document.querySelectorAll('.course-card')].find((c) => /Сезон на винограднике/.test(c.textContent) && /\(2\)/.test(c.textContent))?.textContent || '');
   check(/самопроверка/.test(vcard), '#8 so does its catalog card');
 
   await browser.close();

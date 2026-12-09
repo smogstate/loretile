@@ -1933,13 +1933,13 @@
 
 (defn- open-entry-graph!
   "Open graph `g` for an entry Back / Forward reached, as the Graphs view
-   opens one: this device's, else brought from the server (a demo as the
-   person's own copy). A promise of the id opened, nil when it could not be
+   opens one: this device's, else brought from the server (a demo as its
+   read-only original). A promise of the id opened, nil when it could not be
    (a graph gone — the banner says so)."
   [g]
-  (cond (store/graph-on-device? g) (p/resolved (when (store/switch-graph! g) g))
-        (str/starts-with? g (schema/demo-id "")) (sync/open-demo! g #(t :ui/demo-copy-title {"{title}" (demo-title %)}))
-        :else (sync/open-server-graph! (assoc (listed-row g) :id g :title (graph-name g)))))
+  (if (store/graph-on-device? g)
+    (p/resolved (when (store/switch-graph! g) g))
+    (sync/open-server-graph! (assoc (listed-row g) :id g :title (graph-name g)))))
 
 (defn- settle-pending!
   "An entry waiting for its graph: applied once that graph is open and here;
@@ -2492,14 +2492,14 @@
                                                     (t :ui/view-neighbours-by {"{rel}" (edge-label kg (keyword rel))})
                                                     (t :ui/view-neighbours))]
                        "path" [(named (:from st)) (t :ui/view-path {"{to}" (title-of (:to st))})]
-                       "select" [(t :ui/view-select {"{type}" (profile/kind-label (fold/profile kg) (keyword (:type st)))})]
+                       "select" [(t :ui/view-select {"{type}" (profile/kind-label (store/profile-of kg) (keyword (:type st)))})]
                        "find" [(t :ui/view-find {"{q}" (:query st)})]
                        "cycles" [(if-let [rel (:relation st)] (t :ui/view-cycles-by {"{rel}" (edge-label kg (keyword rel))}) (t :ui/view-cycles))]
                        "galaxy" [(t :ui/view-galaxy {"{name}" (title-of (:hub st))})]
                        "hide" [(t :ui/view-hidden {"{n}" (count (:ids st))})]
                        "all" [(t :ui/view-all)]
                        "unreviewed" [(if-let [ty (:type st)]
-                                       (str (t :ui/view-select {"{type}" (profile/kind-label (fold/profile kg) (keyword ty))}) " · " (t :ui/view-unreviewed))
+                                       (str (t :ui/view-select {"{type}" (profile/kind-label (store/profile-of kg) (keyword ty))}) " · " (t :ui/view-unreviewed))
                                        (t :ui/view-unreviewed))]
                        [step]))))
          (remove nil?)
@@ -2538,7 +2538,12 @@
         vs (get listed gid)
         on (:id (:saved (scene/current)))
         open? @views-open
-        more @view-more]
+        more @view-more
+        ;; the review count is asked when the pointer reaches the button (or it
+        ;; is focused) — before the tap that opens it, so its row does not arrive
+        ;; late and shift the rows under the tap; never on every edit (one
+        ;; request per edit, sync-check)
+        unreviewed (when open? (let [n (review/unreviewed-count)] (when (pos? n) n)))]
     ;; opened before (remembered), or on another graph: its views asked for once
     (when (and open? gid (not (contains? listed gid)) (not (@views-asked gid)))
       (swap! views-asked conj gid)
@@ -2551,11 +2556,13 @@
                                         (reset! views-open o)
                                         (store/write! views-open-key (if o "1" "0"))
                                         (when o (p/catch (scene/views!) (fn [_] nil)))))}
-     [:summary.views-btn (t :ui/views)]
+     [:summary.views-btn {:on-pointer-enter #(review/unreviewed-count) :on-focus #(review/unreviewed-count)
+                          :on-pointer-down #(review/unreviewed-count)}
+      (t :ui/views)]
      (when open?
        [:div.views-menu
         ;; what no person reviewed yet, counted by the server: a view like any (savable); absent at 0
-        (when-let [n (let [n (review/unreviewed-count)] (when (pos? n) n))]
+        (when-let [n unreviewed]
           [:button.view-unreviewed {:on-click #(scene/draft! [{:step "unreviewed"}])}
            (t :ui/review-view {"{n}" (.toLocaleString n)})])
         (if (empty? vs)
@@ -2742,7 +2749,7 @@
         ;; the whole graph's loops, and every node of this one's type
         (item "nm-cycles" (t :ui/view-find-cycles) #(scene/cycles!))
         (when-let [kind (get-in skg [:concepts id :kind])]
-          (item "nm-type" (t :ui/view-all-of-type {"{type}" (profile/kind-label (fold/profile skg) kind)}) #(scene/select! (name kind))))]])))
+          (item "nm-type" (t :ui/view-all-of-type {"{type}" (profile/kind-label (store/profile-of skg) kind)}) #(scene/select! (name kind))))]])))
 
 (defn- bfs-rings
   "id -> hop distance from root; unreachable ids get (inc max-found)."
@@ -3095,7 +3102,7 @@
        [:text.node-label {:y (+ R 16) :opacity 0.75} (:title prop)]
        [:text.node-sub {:y (+ R 30)} (t :ui/ghost-hint)]])))
 
-(declare catalog-entries open-course! own-copy-note model-copy-note graph-kind guarded-x rail fullscreen-btn legend-btn layout-btn demos demos-on? pick-demo! demos-here changeset-badge asof-btn asof-banner color-scheme node-words edge-label edge-open filter-btn prop-filter)
+(declare catalog-entries open-course! own-copy-note graph-kind guarded-x rail fullscreen-btn legend-btn layout-btn demos demos-on? open-example! demos-here changeset-badge asof-btn asof-banner color-scheme node-words edge-label edge-open filter-btn prop-filter)
 
 (defonce ^:private tour-looked (atom nil)) ; the graph whose opening map was looked at for the tour
 
@@ -3189,7 +3196,7 @@
               (for [[slug kt kb] ds]
                 ^{:key slug}
                 [:button.primary.demo-row {:class (when (= slug :sql) "load-demo")
-                                           :on-click #(pick-demo! slug)}
+                                           :on-click #(open-example! (schema/demo-id (name slug)))}
                  [:b (t kt)] [:span (t kb)]])]])]
          [:svg.graph {:width "100%" :height "calc(var(--vh) - 55px)"
                       ;; level of detail: counts only when zoomed in (or on hover /
@@ -4427,7 +4434,7 @@
             [:div.panel [:p.muted (t :ui/server-graphs-loading)]])
         [:div.panel [:p (i18n/tk (fold/graph-kind kg) :ui/topic-not-found)] [:a {:href "#/"} (t :ui/back-to-map)]])
       (let [status (fold/concept-status kg id)
-            p (fold/profile kg)
+            p (store/profile-of kg)   ; an ontology graph's kinds in words
             data? (not (:ontology-graph? kg))
             objs (fold/concept-objects kg id)
             items (fold/concept-items kg id)
@@ -4440,10 +4447,8 @@
         [:div.panel
          [:div.panel-head
           [win-title win-size (:title c)]
-          ;; the node's type
-          (if (:ontology-graph? kg)
-            [:span.badge.node-type-badge (t :ui/ontology-type)]
-            [:span.badge.node-type-badge (profile/kind-label p (:kind c))])
+          ;; the node's type — in a model: Тип, Общие поля or Формат значения (store/profile-of)
+          [:span.badge.node-type-badge (profile/kind-label p (if (and (:ontology-graph? kg) (not (#{:interface :value-type} (:kind c)))) :type (:kind c)))]
           ;; a status means something on a taught node only; elsewhere «accepted» is every node
           (when (or statused? (#{:stale :deprecated} status))
             [:span.badge {:class (status-class status)}
@@ -4467,7 +4472,7 @@
          (when-let [gs (seq (get (fold/link-gaps kg) id))]
            [:p.node-gaps.link-gaps (t :ui/link-gaps) ": "
             (str/join " · " (for [{:keys [relation to min have]} gs]
-                              (str (edge-label kg relation) " → " (profile/kind-label (fold/profile kg) to) " (" have "/" min ")")))])
+                              (str (edge-label kg relation) " → " (profile/kind-label (store/profile-of kg) to) " (" have "/" min ")")))])
          ;; who added and changed it — once anyone in this graph has a name
          ;; (an anonymous device id alone is noise, not an answer)
          (when (and (:added-by c) (seq (:authors kg)))
@@ -5381,7 +5386,7 @@
                         {"{detail}" (str (when event (str (t :ui/schema-event {"{id}" event}) ": "))
                                          (cond why (schema-words why) refused (error-text refused) :else ""))}))
        :bad-edn (t :ui/error-bad-edn)
-       :demo-unavailable (t :ui/error-demo-unavailable)
+       :duplicate-failed (t :ui/error-duplicate-failed)
        :demo-read-only (t :ui/error-demo-read-only)
        :bad-object-link (t :ui/error-bad-object-link)
        :past-view (t :ui/error-past-view)
@@ -5392,11 +5397,13 @@
        :property-misfit (let [[id kind why coded] (first detail)]
                           (t :ui/error-property-misfit
                              {"{n}" (count detail)
-                              "{detail}" (str id (when kind (str " (" kind ")")) ": " (fields/misfit-words coded why))}))
+                              "{detail}" (str "«" (title-of id) "»" (when kind (str " (" (profile/kind-label (store/profile) (keyword kind)) ")"))
+                                              ": " (fields/misfit-words coded why))}))
        :edge-misfit (let [[from rel to why coded] (first detail)]
                       (t :ui/error-edge-misfit
                          {"{n}" (count detail)
-                          "{detail}" (str from " —" rel "→ " to ": " (fields/misfit-words coded why))}))
+                          "{detail}" (str "«" (title-of from) "» —" (profile/label (store/profile) (keyword rel)) "→ «" (title-of to) "»: "
+                                          (fields/misfit-words coded why))}))
        ;; in words: the type's label, the field's, the holder's title (a refused add showed «Service с slug»)
        :identity-taken (let [[kind field v [holder]] (first detail)
                              kg (store/kg) dp (fold/defined kg)
@@ -5405,7 +5412,9 @@
                                                       "{field}" (if f (fields/field-label f) field) "{value}" (str v)
                                                       "{node}" (or (get-in kg [:concepts holder :title]) holder)}))
        :too-many-links (let [[from rel to mx] detail]
-                         (t :ui/error-too-many-links {"{node}" from "{relation}" rel "{type}" to "{max}" mx}))
+                         ;; in words: the node's title, the relation's and the type's labels, never ids
+                         (t :ui/error-too-many-links {"{node}" (str "«" (title-of from) "»") "{relation}" (profile/label (store/profile) (keyword rel))
+                                                      "{type}" (str "«" (profile/kind-label (store/profile) (keyword to)) "»") "{max}" mx}))
        ;; in words: where, and how to fix it (loretile.design), e.g. min above max
        :bad-model (let [{[h f] :at fix :fix} (fields/explained (first detail))]
                     (t :ui/error-bad-model {"{n}" (count detail)
@@ -5658,13 +5667,63 @@
       (let [ids (set (map :id l))]
         (filter #(ids (schema/demo-id (name (first %)))) demos)))))
 
-(defn- pick-demo!
-  "A demo opens as the person's OWN COPY (2026-12-05: trying one edited the
-   shared demo for everyone): made the first time, the same copy after
-   (sync/open-demo!). Nothing is replaced, so nothing to confirm."
-  [slug]
-  (-> (sync/open-demo! (schema/demo-id (name slug)) #(t :ui/demo-copy-title {"{title}" (demo-title %)}))
+(defn- open-example!
+  "A demo opens as its shared ORIGINAL, read-only (2026-12-09: opening one
+   made a copy per browser, in everyone's list — «I did not create copies»);
+   `own-copy-note` offers «Дублировать…» (`duplicate-asked!`)."
+  [id]
+  (-> (sync/open-demo! id (assoc (listed-row id) :title (graph-name id)))
       (.then #(when % (goto! "#/")))))
+
+(defonce duplicating (r/atom nil))   ; nil | the id of the graph being duplicated
+
+(defn- duplicate-asked!
+  "«Дублировать…» on graph `id` (any graph that opens — a read-only example
+   among them, 2026-12-09): the form asks its name; nothing marks the new
+   graph a copy («a different id, a different name, done»)."
+  [id]
+  (reset! duplicating id))
+
+(defn- duplicate-form
+  "The «Дублировать…» form: a name, prefilled «<title> (2)», and under
+   «Дополнительно» the URN offered from it (as the «new graph» form's), checked
+   as typed. «Создать» makes the graph (sync/duplicate!) and opens it."
+  [gid close!]
+  (let [title (r/atom (str (graph-name gid) " (2)"))
+        urn (r/atom (urn-of @title))
+        typed? (r/atom false)]
+    (fn [gid close!]
+      (let [id (str/trim @urn)
+            problem (when (seq id) (urn-problem id))
+            go! (fn []
+                  (let [tt (str/trim @title)]
+                    (when (and (seq tt) (not (urn-problem id)))
+                      (when @typed? (store/write! urn-org-key (second (str/split id #":"))))
+                      (-> (sync/duplicate! gid id tt)
+                          (p/then #(when % (close!) (goto! "#/")))))))]
+        [:div.form.duplicate-form {:on-click #(.stopPropagation %)}
+         [:h3 [icons/icon :graph] " " (t :ui/duplicate-heading {"{title}" (graph-name gid)})]
+         [error-banner true]
+         [:input.duplicate-name {:default-value @title :auto-focus true :aria-label (t :ui/new-graph-name)
+                                 :on-key-down #(when (= "Enter" (.-key %)) (go!))
+                                 :on-change #(let [v (.. % -target -value)]
+                                               (reset! title v)
+                                               (when-not @typed? (reset! urn (if (str/blank? v) "" (urn-of v)))))}]
+         [:details.new-graph-more
+          [:summary (t :ui/new-graph-more)]
+          [:label (t :ui/graph-id) " "
+           [:input.duplicate-id {:value @urn :spell-check false :auto-capitalize "off" :auto-complete "off"
+                                 :aria-invalid (boolean problem)
+                                 :on-change #(do (reset! urn (.. % -target -value)) (reset! typed? true))}]]]
+         (when problem [:p.form-problem (t problem {"{id}" id})])
+         [:div.row
+          [:button.primary.duplicate-go {:on-click go!} (t :ui/create)]
+          [:button.duplicate-cancel {:on-click close!} (t :ui/cancel)]]]))))
+
+(defn- duplicate-modal []
+  (when-let [gid @duplicating]
+    [:div.modal {:on-click #(reset! duplicating nil)}
+     ^{:key gid} [duplicate-form gid #(reset! duplicating nil)]]))
 
 (defn- help-command
   "«Справка» (novice walk 2026-12-05): the guide course — a demo graph —
@@ -5676,11 +5735,11 @@
   (let [id (schema/demo-id "guide")]
     (when (or (some #(= id (:id %)) @store/graphs) (some #(= :guide (first %)) (demos-here)))
       {:label (t :ui/help) :icon :info
-       :run #(let [cid (or (:id (first (:courses (listed-row id))))
-                           (first (keys (:courses (store/kg-of id)))))]
-               (-> (if (some (fn [g] (= id (:id g))) @store/graphs)
-                     (p/resolved (or (= id @store/current) (store/switch-graph! id)))
-                     (sync/open-server-graph! (merge (listed-row id) {:id id :title (demo-title id)})))
+       ;; the guide holds two courses: Help opens the team's (kg/demo/build_courses.py
+       ;; COURSES — «loretile-guide»; the IT one is beside it in the catalog)
+       :run #(let [ids (concat (map :id (:courses (listed-row id))) (keys (:courses (store/kg-of id))))
+                   cid (or (some #{"loretile-guide"} ids) (first ids))]
+               (-> (sync/open-demo! id (assoc (listed-row id) :title (demo-title id)))
                    (p/then (fn [ok] (when ok (goto! (if cid (str "#/learn/" (js/encodeURIComponent cid)) "#/courses")))))))})))
 
 (declare demo-slug)
@@ -5688,12 +5747,13 @@
 (defn- own-copy-note
   "A demo's shared original is read-only: instead of controls that can only
    fail (add, link, the course door — novice walk 2026-12-06), one way on —
-   the person's own copy (`pick-demo!`)."
+   «Дублировать…» (2026-12-09): a graph of the person's own, named by them."
   []
-  (when-let [slug (demo-slug @store/current)]
-    [:div.hint.original-note {:role "note"}
-     [:span (t :ui/original-read-only)] " "
-     [:button.primary.make-copy {:on-click #(pick-demo! slug)} (t :ui/make-own-copy)]]))
+  (let [id @store/current]
+    (when (store/demo-original? id)
+      [:div.hint.original-note {:role "note"}
+       [:span (t :ui/original-read-only)] " "
+       [:button.primary.duplicate-open {:on-click #(duplicate-asked! id)} (t :ui/duplicate)]])))
 
 (defn- app-version
   "The release a bundle was built as (`make dist` stamps
@@ -5811,7 +5871,7 @@
        [:div.cq-row {:class (when inherited? "inherited")}
         [:span.q question
          (when pattern [:span.muted (str " [" (edge-label kg (:relation pattern))
-                                        (when (:from-type pattern) (str " · " (profile/kind-label (fold/profile kg) (:from-type pattern))))
+                                        (when (:from-type pattern) (str " · " (profile/kind-label (store/profile-of kg) (:from-type pattern))))
                                         (when (:inverse? pattern) " ←") "]")])]
         (if check
           [:span {:class (if (seq (:gaps check)) "gap" "ok")}
@@ -5833,7 +5893,7 @@
    the model for the questions the vocabulary cannot answer yet."
   [kg]
   (let [pits (if-let [r (whole-graph-report)] (:pitfalls r) (fold/ontology-pitfalls kg))
-        tname (fn [k] (or (profile/kind-label (fold/profile kg) k) (name k)))]
+        tname (fn [k] (or (profile/kind-label (store/profile-of kg) k) (name k)))]
     [:section.pitfalls
      [:h3 (t :ui/pitfalls)]
      (cond
@@ -5864,6 +5924,12 @@
   (let [team (r/atom nil) contact (r/atom nil)]
     (fn [kg]
       (let [o (:owner kg)]
+        (if (store/demo-original? @store/current)
+          ;; a shared original takes no write: who answers for it, read only — or nothing
+          (when (seq (:team o))
+            [:section.owner
+             [:h3 (t :ui/owner)]
+             [:p.owner-read (:team o) (when (seq (:contact o)) (str " · " (:contact o)))]])
         [:section.owner
          [:h3 (t :ui/owner)]
          [:p.muted (t :ui/owner-hint)]
@@ -5878,7 +5944,7 @@
                           (when (seq tm)
                             (store/after! (store/append! (ops/set-owner (cond-> {:team tm} (seq ct) (assoc :contact ct))))
                                           #(when (nil? %) (snack! (t :ui/owner-saved)))))))}
-           (t :ui/owner-save)]]]))))
+           (t :ui/owner-save)]]])))))
 
 (def color-schemes ["default" "blueprint" "warm"])
 
@@ -6080,35 +6146,6 @@
                  (t :ui/rebind-go)]])])])
        [:button.rebind-cancel {:on-click #(reset! rebind nil)} (t :ui/cancel)]])))
 
-(defn- model-copy-note
-  "A model the person copied from a shared one (a demo's model, «Обучение»
-   among them — opening it makes the copy, novice walk 2026-12-06: silently):
-   says it is theirs, that the graphs made before stay on the original, and
-   that new graphs can be made on it (`button?`: the way to, on the map)."
-  [button?]
-  (let [gid @store/current
-        orig (some #(when (= gid (:id %)) (:copy-of %)) @store/graphs)]
-    (when (and orig (:ontology-graph? (store/kg)))
-      ;; the graphs still on the original can move here (2026-12-06) — never a
-      ;; shared original, which nobody changes
-      (let [movable (remove store/demo-original? (ontology-user-ids orig))]
-        [:div.hint.model-copy-note {:role "note"}
-         [:span (t :ui/model-copy-note {"{title}" (graph-name orig)})]
-         (when button?
-           [:<>
-            (when (seq movable)
-              [:button.copy-move-graphs {:on-click #(goto! "#/ontology")} (t :ui/rebind-move-graphs)])
-            [:button.copy-new-graph {:on-click #(if (store/whole-ontology? gid)
-                                                  (new-graph-asked! gid)
-                                                  (reset! store/last-error {:error :no-whole-ontology}))}
-             (t :ui/new-graph-from-ontology)]])
-         (when (and (not button?) (seq movable))
-           [:ul.copy-movable
-            (for [id movable]
-              ^{:key id}
-              [:li (graph-name id) " "
-               [:button.move-to-copy {:on-click #(rebind-asked! id gid)} (t :ui/rebind-to-copy)]])])]))))
-
 (defn- ontology-users-section
   "An ontology graph's own page: the graphs on this device that use it, and
    a new graph that does."
@@ -6116,7 +6153,6 @@
   (let [oid @store/current
         users (ontology-user-ids oid)]
     [:section.ontology-users
-     [model-copy-note false]
      [:h3 (t :ui/ontology-users)]
      (if (seq users)
        [:ul (for [id users] ^{:key id}
@@ -6262,8 +6298,11 @@
         ;; another model (2026-12-06) — never for a shared original
         (when-not (or (store/demo-original? @store/current) (= @store/current (:graph @rebind)))
           [:button.rebind-open {:on-click #(reset! rebind {:graph @store/current})} (t :ui/rebind-open)])
-        (when-let [{:keys [error detail]} (get @store/sync-refused @store/current)]
-          [:p.sync-refused (t :ui/sync-refused {"{detail}" (if (= :ontology-breaks-data error) (pr-str detail) (name error))})])]
+        ;; what the newest version would break, in words — never a code (2026-12-09: «property-misfit» showed)
+        (when-let [{:keys [error detail] :as err} (get @store/sync-refused @store/current)]
+          (let [old (fold/profile kg)]
+            [:p.sync-refused (t :ui/sync-refused {"{detail}" (str/join " · " (rebind-words kg old (or (some-> bound store/ontology-latest profile/normalize) old) {}
+                                                                                          [(if (= :server-refused error) detail err)]))})]))]
        [:p.muted (if onto? (t :ui/ontology-graph-hint) (t :ui/ontology-hint))])
      (when (and bound (= @store/current (:graph @rebind)) (not (store/demo-original? @store/current))) [rebind-section kg])
      (when bound [migration-section])
@@ -6367,9 +6406,9 @@
           title (or (:title g) (demo-title id) id)
           slug (demo-slug id)
           href (str "#/g/" (js/encodeURIComponent id) "/")
-          ;; a demo opens as the person's copy; a graph opened here by its link; any other is brought here first
+          ;; a demo opens as its read-only original; a graph opened here by its link; any other is brought here first
           open! #(cond
-                   slug (pick-demo! slug)
+                   (store/demo-original? id) (open-example! id)
                    here? (goto! href)
                    :else (-> (sync/open-server-graph! (assoc g :title title)) (.then (fn [gid] (when gid (goto! "#/"))))))
           rename! (fn [v]
@@ -6420,6 +6459,8 @@
           ;; a data graph moves onto another model (2026-12-06) — never a shared original
           (when (and (schema/graph-id? (:ontology g)) (not slug) (not (store/demo-original? id)))
             [:button.rebind-graph {:on-click #(rebind-asked! id)} (t :ui/rebind-open)])
+          ;; any graph that opens can be duplicated: a new id, a name of the person's own (2026-12-09)
+          [:button.duplicate-graph {:on-click #(duplicate-asked! id)} (t :ui/duplicate)]
           [:button.export-log {:on-click #(store/export-edn! id)} (t :ui/export-copy)]
           ;; md and Turtle are written from the graph's rows, held for a graph opened here
           (when here?
@@ -6454,24 +6495,49 @@
     [:section.first-visit
      [new-graph-body form nil]]))
 
+(def ^:private graph-filters
+  "The Graphs view's chips (2026-12-09, «the list of graphs is growing
+   fast»): [key label test-of-a-row]. Tags, not kinds: a row may pass several."
+  [[:all :ui/filter-all (constantly true)]
+   [:models :ui/filter-models #(= fold/types-ontology (:ontology %))]
+   [:data :ui/filter-data #(not= fold/types-ontology (:ontology %))]
+   [:courses :ui/filter-courses #(seq (:courses %))]
+   [:examples :ui/filter-examples #(demo-slug (:id %))]])
+
+(def ^:private filter-key "loretile-graphs-filter")
+
+;; the chip chosen, remembered in this browser
+(defonce ^:private graphs-filter
+  (r/atom (or (try (some-> (js/localStorage.getItem filter-key) keyword) (catch :default _ nil)) :all)))
+
+(defn- choose-filter! [k]
+  (when (store/write! filter-key (name k)) (reset! graphs-filter k)))
+
 (defn graphs-page
   "Every graph in one list, archived ones apart at the end; a device with
    none starts here."
   []
-  (let [refresh! (fn [& _] (sync/refresh-list!))]
+  (let [refresh! (fn [& _] (sync/refresh-list!))
+        query (r/atom "")]
     (refresh!)
     (fn []
-      (let [rows (graph-rows)
+      (let [all (graph-rows)
             first? (empty? @store/graphs)
+            counts (into {} (for [[k _ ok?] graph-filters] [k (count (filter ok? all))]))
+            ;; a chip that passes nothing is absent: one remembered so reads as All
+            f (if (pos? (get counts @graphs-filter 0)) @graphs-filter :all)
+            q (str/lower-case (str/trim @query))
+            ok? (nth (some #(when (= f (first %)) %) graph-filters) 2)
+            rows (filter #(and (ok? %) (or (empty? q) (str/includes? (str/lower-case (str (:title %))) q))) all)
             row (fn [g]
                   (let [id (:id g)
-                        users (filter #(and (= id (:ontology %)) (not= id (:id %))) rows)]
+                        users (filter #(and (= id (:ontology %)) (not= id (:id %))) all)]
                     ^{:key id} [graph-row g users refresh!]))]
         [:div.settings-page.graphs-page
          (when @store/current [:a.back {:href "#/"} (t :ui/back-to-map)])
          [:h2 (t :ui/graphs)]
          ;; a lead only when there is truly nothing to list (novice walk 2026-12-05)
-         (when (and first? (sequential? @sync/listed) (empty? rows))
+         (when (and first? (sequential? @sync/listed) (empty? all))
            [:p.first-visit-lead (t :ui/first-visit-lead)])
          (when first? [first-visit])
          [:div.page-actions
@@ -6486,6 +6552,20 @@
          (let [l @sync/listed]
            (cond (nil? l) [:p.muted (t :ui/server-graphs-loading)]
                  (or (= :error l) (:stale (meta l))) [:p.muted.list-stale (t :ui/server-graphs-offline)]))
+         (when (seq all)
+           [:div.graph-filter
+            [:div.filter-chips {:role "group" :aria-label (t :ui/graphs)}
+             (for [[k label] graph-filters :let [n (get counts k 0)] :when (pos? n)]
+               ^{:key k}
+               [:button.chip.filter-chip {:class (when (= k f) "on") :data-filter (name k) :aria-pressed (= k f)
+                                          :on-click #(choose-filter! k)}
+                (t label) [:span.chip-n n]])]
+            [:input.graph-search {:type "search" :value @query :placeholder (t :ui/filter-search) :aria-label (t :ui/filter-search)
+                                  :on-change #(reset! query (.. % -target -value))}]])
+         ;; a choice that hides everything says so, with the way back
+         (when (and (seq all) (empty? rows))
+           [:p.muted.filter-none (t :ui/filter-none) " "
+            [:button.link.filter-show-all {:on-click #(do (reset! query "") (choose-filter! :all))} (t :ui/filter-show-all)]])
          [:ul.entity-list.graph-list (for [g (remove :archived rows)] (row g))]
          (when-let [as (seq (filter :archived rows))]
            [:section.archived-graphs
@@ -6855,31 +6935,28 @@
    on a first visit while the server held four graphs with courses): those of
    the graphs opened here, folded — {:graph :kg :course} — and those the
    server lists of graphs not opened here yet — {:graph :course :listed? true},
-   the course {:id :title :targets n}. A demo original is left out where the
-   person has a copy of it (the copy's courses are the same)."
+   the course {:id :title :targets n}."
   []
   (let [local (store/graph-kgs)
         l @sync/listed
-        here (set (map :id local))
-        copied? #(and (store/demo-original? %) (store/copy-of %))]
+        here (set (map :id local))]
     (vec (concat
-          (for [g local :when (not (copied? (:id g))) c (vals (:courses (:kg g)))]
+          (for [g local c (vals (:courses (:kg g)))]
             {:graph g :kg (:kg g) :course c})
           (when (sequential? l)
-            (for [g l :when (and (seq (:courses g)) (not (:archived g)) (not (here (:id g))) (not (copied? (:id g))))
+            (for [g l :when (and (seq (:courses g)) (not (:archived g)) (not (here (:id g))))
                   c (:courses g)]
               {:graph (assoc g :title (graph-name (:id g))) :course c :listed? true}))))))
 
 (defn- open-course!
   "Open a course's start page; a listed one's graph is brought here first —
-   a demo as the person's own copy (`sync/open-demo!`), any other as it is."
+   a demo as its read-only original: learning writes nothing to the graph
+   (attempts live in the browser, learn.cljs), so no copy is made (2026-12-09)."
   [{:keys [graph course listed?]}]
   (let [go! #(goto! (str "#/learn/" (js/encodeURIComponent (:id course))))]
     (if-not listed?
       (go!)
-      (-> (if (demo-slug (:id graph))
-            (sync/open-demo! (:id graph) #(t :ui/demo-copy-title {"{title}" (demo-title %)}))
-            (sync/open-server-graph! graph))
+      (-> (sync/open-server-graph! graph)
           (p/then #(when % (go!)))))))
 
 (defn- course-card [kg course graph]
@@ -7075,6 +7152,7 @@
         [tracker kg])]
      [drawer]
      [new-graph-modal]
+     [duplicate-modal]
      [error-banner]
      ;; an edit the server has not answered for 600 ms+ (server-first, wiki/Graph-Sync.md)
      (when @store/saving [:div.saving-sign {:role "status"} (t :ui/saving)])
@@ -7088,7 +7166,7 @@
      (when-let [from @path-from]
        [:div.hint.path-hint (i18n/tk (fold/graph-kind kg) :ui/view-path-hint {"{title}" (title-of from)})])
      (when-not (#{:catalog :learn :settings :graphs :ontology} (:view @route))
-       [:<> [own-copy-note] [model-copy-note true]])
+       [own-copy-note])
      (let [view (:view @route)
            split {:class (str "win-" (name (if (= :chat view) @chat/size @win-size)))}]
        (cond

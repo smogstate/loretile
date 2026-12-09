@@ -1,5 +1,8 @@
 // The guide demo (kg/demo/build_courses.py): the server seeds it with the
-// other demos and offers it; its ONE course lists its three parts in order;
+// other demos and offers it; it holds TWO courses — «Loretile для вашей
+// команды» (the team's, four parts, what «Справка» opens; not a word of
+// servers, settings, tokens or other systems' interfaces in any language) and
+// «Запуск и подключение Loretile» (for IT, two parts); the team's course lists its parts in order;
 // the learner feed walks the questions and a topic shows its explanation with
 // its screenshot (the image loads, 200, from img/guide/…); the author's popup
 // shows the picture too; the guard refuses a picture from anywhere else.
@@ -34,6 +37,22 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
       check(log.includes(name) && log.includes(graph) && !/Payment service|Checkout API|Platform — production/.test(log),
         `the ${loc} guide uses the ${loc} example names (${name}, ${graph}), not the English ones`);
     }
+    // two courses; the team's says nothing technical, in any language
+    const BIZ = /docker|LORETILE_CONFIG|token|токен|endpoint|\/api\/|MCP|JSON|сервер|server/i;
+    for (const loc of ['ru', 'de', 'en']) {
+      const log = fs.readFileSync(`${__dirname}/../kg/demo/guide.${loc}.edn`, 'utf8').split('\n');
+      const course = (id) => log.find((l) => l.includes(`[:node-set "${id}" {`) && l.includes(':is :course'));
+      const team = course('loretile-guide'), ops = course('loretile-ops');
+      const targets = (l) => [...(l || '').matchAll(/\["([a-z0-9-]+)" :apprentice\]/g)].map((m) => m[1]);
+      const mine = new Set(targets(team));
+      const own = (id) => mine.has(id) || [...mine].some((t) => id === `o-lt-${t}` || id === `o-lt-${t}-x` || new RegExp(`^i-lt-${t}-\\d$`).test(id));
+      const lines = log.filter((l) => { const m = l.match(/\[:node-set "([^"]+)"/); return m && own(m[1]); });
+      const bad = lines.map((l) => (l.match(BIZ) || [])[0]).filter(Boolean);
+      check(team && ops && mine.size > 40 && targets(ops).length > 10 && !targets(ops).some((t) => mine.has(t)),
+        `${loc}: two courses — the team's (${mine.size} topics) and IT's (${targets(ops).length})`);
+      check(lines.length > 4 * mine.size && bad.length === 0, `${loc}: the team's course says nothing technical (${lines.length} lines; found: ${[...new Set(bad)].join(', ') || 'none'})`);
+      check(/docker/i.test(log.filter((l) => /\[:node-set "o-lt-use-run-docker"/.test(l)).join('')), `${loc}: Docker is in the IT course`);
+    }
     const listed = await (await fetch(BASE + 'api/graphs')).text();
     check(listed.includes(GID), 'the server seeded the guide with the other demos');
 
@@ -57,22 +76,34 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
     await page.reload({ waitUntil: 'networkidle0' });
     await app.loaded(page); await sleep(500);
 
-    // the course page: the targets under the three parts, in reading order
+    // «Справка» opens the team's course, on its start page
+    await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control'); await sleep(300);
+    await page.type('.cmd-input', 'справ'); await sleep(300);
+    await page.keyboard.press('Enter'); await sleep(1500); await app.loaded(page); await sleep(600);
+    check(await page.evaluate(() => location.hash) === '#/learn/loretile-guide' && /Loretile для вашей команды/.test(await page.$eval('.learn', (e) => e.textContent).catch(() => '')),
+      '«Справка» opens «Loretile для вашей команды»: ' + await page.evaluate(() => location.hash));
+    // the IT course: its own two parts
+    await page.goto(BASE + '#/course/loretile-ops', { waitUntil: 'networkidle0' }); await sleep(600);
+    await page.click('.take-course').catch(() => {}); await sleep(500);
+    const opsParts = await page.$$eval('.start-targets .start-part', (els) => els.map((e) => e.textContent));
+    check(opsParts.length === 2 && /Запуск/.test(opsParts[0]) && /Подключение/.test(opsParts[1]), 'the IT course lists its two parts: ' + opsParts.join(' | '));
+
+    // the course page: the targets under the four parts, in reading order
     await page.goto(BASE + '#/course/loretile-guide', { waitUntil: 'networkidle0' });
     await sleep(600);
     check(await page.$('.take-course') !== null, 'the course offers «take the course»');
     await page.click('.take-course'); await sleep(500);
     const parts = await page.$$eval('.start-targets .start-part', (els) => els.map((e) => e.textContent));
-    check(parts.length === 3 && /Часть 1/.test(parts[0]) && /Часть 2/.test(parts[1]) && /Часть 3/.test(parts[2]),
-      'the start page lists the targets under the three parts, in order: ' + parts.join(' | '));
+    check(parts.length === 4 && parts.every((p, i) => p.includes(`Часть ${i + 1}`)) && /Курсы/.test(parts[3]),
+      'the start page lists the targets under the four parts, in order: ' + parts.join(' | '));
     const lists = await page.$$eval('.start-targets ul', (uls) => uls.map((u) => u.querySelectorAll('li').length));
-    check(lists.length === 3 && lists.every((n) => n > 5), 'each part lists its topics: ' + lists.join(', '));
+    check(lists.length === 4 && lists.every((n) => n >= 2), 'each part lists its topics: ' + lists.join(', '));
 
     // the learner feed: the diagnostic's questions work, all missed → the plan in part order
     await page.click('.learn .start'); await sleep(400);
     const stage = () => page.$eval('.learn', (e) => e.dataset.stage).catch(() => '');
     const LIVE = '.qcard:not(.done)';
-    // the course sets :diagnostic-items (24 of the closure's 79 topics): the
+    // the course sets :diagnostic-items (24 of the closure's 66 topics): the
     // first few answered from here, each checked against the log
         let n = 0, keyed = 0;
     while ((await stage()) === 'diagnostic' && n < 6) {
@@ -102,7 +133,7 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
       return out;
     }, LIVE);
     check(n + times.length === 24 && (await stage()) === 'plan',
-      `the diagnostic asks the course's :diagnostic-items (24 of 79 topics), then the plan: ${n + times.length}`);
+      `the diagnostic asks the course's :diagnostic-items (24 of 66 topics), then the plan: ${n + times.length}`);
     const med = (xs) => xs.slice().sort((a, b) => a - b)[xs.length >> 1];
     const head = med(times.slice(0, 3)), tail = med(times.slice(-4, -1));   // the very last answer also builds the plan
     check(tail < 2 * head + 100 && tail < 1500, `an answer costs about the same late in the diagnostic as early (ms: ${times.join(' ')})`);

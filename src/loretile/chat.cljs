@@ -554,7 +554,7 @@
   "Step 1 in the graph's vocabulary (wiki/Profiles.md): the model's node
    types, a `type` on every node, material with its level."
   []
-  (let [p (store/profile)]
+  (let [p (fold/profile (store/kg))]   ; the model's own words in a prompt
     (str
        ;; i18n-ignore
        "Ты помощник куратора базы знаний. Онтология этой базы: " (:title p)
@@ -593,7 +593,7 @@
   "Step 2 in the graph's vocabulary: the model picks a relation of the
    profile for each engine-proposed pair (or none)."
   []
-  (let [p (store/profile)]
+  (let [p (fold/profile (store/kg))]
     (str
        ;; i18n-ignore
        "Ты помощник куратора базы знаний. Онтология: " (:title p) ". Для КАЖДОЙ пары узлов ниже определи связь" "\n"
@@ -3759,7 +3759,7 @@
 (defn- topic-rows
   "The server's search hits as mention rows: topics only, title and type."
   [hits]
-  (let [kg (store/kg) p (fold/profile kg)]
+  (let [kg (store/kg) p (store/profile-of kg)]
     (vec (for [{:keys [id class title]} hits :when (and (= "concepts" class) (seq title))]
            {:id id :label title
             :hint (let [k (get-in kg [:concepts id :kind])]

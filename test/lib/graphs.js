@@ -22,10 +22,37 @@ async function openGraph(page, base, re) {
   return ok;
 }
 
+// a demo opens as its read-only ORIGINAL (2026-12-09); to change it the person
+// DUPLICATES it — the note's «Дублировать…» (.original-note .duplicate-open)
+// opens the form, its name prefilled «<title> (2)» (or `name`), «Создать» makes
+// the graph and opens it. A check that EDITS a demo edits that graph. true once
+// it is the open graph.
+async function makeCopy(page, name) {
+  const was = await page.evaluate(() => cljs.core.deref(loretile.store.current));
+  for (let i = 0; i < 50 && !(await page.$('.original-note .duplicate-open')); i++) await sleep(100);
+  if (!(await page.$('.original-note .duplicate-open'))) return false;
+  await page.click('.original-note .duplicate-open');
+  await page.waitForSelector('.duplicate-form .duplicate-go', { timeout: 5000 });
+  if (name) {
+    await page.$eval('.duplicate-form .duplicate-name', (e) => e.select());
+    await page.keyboard.press('Backspace');
+    await page.type('.duplicate-form .duplicate-name', name);
+    await sleep(150);
+  }
+  await page.click('.duplicate-form .duplicate-go');
+  for (let i = 0; i < 150; i++) {
+    const now = await page.evaluate(() => [cljs.core.deref(loretile.store.current), loretile.store.loading_QMARK_()]);
+    if (now[0] !== was && !now[1]) { await sleep(300); return true; }
+    await sleep(100);
+  }
+  return false;
+}
+
 // a demo graph by its title (`re`), from its row in the Graphs view — the demos
 // are rows of the one list, tagged «пример» (novice walk 2026-12-05): one not
-// opened yet is a button there (.demo-row), one opened here a link
-async function openDemo(page, base, re) {
+// opened yet is a button there (.demo-row), one opened here a link. It opens
+// the read-only original; `{ copy: true }` then duplicates it (`makeCopy`).
+async function openDemo(page, base, re, { copy = false } = {}) {
   await page.goto(base + '#/graphs', { waitUntil: 'networkidle0' });
   await sleep(300);
   const ok = await page.evaluate((src) => {
@@ -34,7 +61,7 @@ async function openDemo(page, base, re) {
     return !!t;
   }, re.source);
   await sleep(700);
-  return ok;
+  return ok && (!copy || makeCopy(page));
 }
 
 // titles of the rows in the Graphs view; the open one is marked with «*»
@@ -143,4 +170,4 @@ async function graphFromOntologyFile(page, file, title) {
     return true;
   }, text, path.basename(file), title);
 }
-module.exports = { typeUrn, pickKind, openDemo, openGraph, listRows, newGraph, graphFromOntologyFile, passTriage, sleep };
+module.exports = { typeUrn, pickKind, openDemo, makeCopy, duplicate: makeCopy, openGraph, listRows, newGraph, graphFromOntologyFile, passTriage, sleep };

@@ -47,10 +47,10 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   // person's copy — on the course's start page
   await page.goto(BASE + '#/courses', { waitUntil: 'networkidle0' }); await sleep(800);
   const firstCards = await page.$$eval('.course-card.listed-course h3', (es) => es.map((e) => e.textContent));
-  check(firstCards.length >= 5 && firstCards.some((t) => /аналитиков/.test(t)) && firstCards.some((t) => /руководство/.test(t)),
+  check(firstCards.length >= 5 && firstCards.some((t) => /аналитиков/.test(t)) && firstCards.some((t) => /для вашей команды/.test(t)) && firstCards.some((t) => /Запуск и подключение/.test(t)),
     'a first visit\'s catalog lists the courses of graphs not opened yet: ' + firstCards.join(' | '));
   check(!/Курсов пока нет/.test(await page.$eval('.catalog', (e) => e.textContent)), 'and never says there are none');
-  check(/\d+ (цель|цели|целей)\b/.test(await page.$eval('.course-card.listed-course .cc-meta', (e) => e.textContent)),
+  check(/\d+ (цель|цели|целей)(?![а-яё])/.test(await page.$eval('.course-card.listed-course .cc-meta', (e) => e.textContent)),
     'its targets counted with the right noun');
   check(await page.$eval('.course-card.listed-course .cc-go svg path', (e) => e.getAttribute('d')) === 'M8 5.5v13l10.5-6.5z',
     '«Начать» wears the start (play) icon, not the map\'s');
@@ -74,8 +74,11 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   await app.loaded(page); await sleep(1500);
   check(/#\/learn\//.test(page.url()) && await page.$('.learn .start') !== null && /аналитиков/.test(await page.$eval('.learn h2', (e) => e.textContent).catch(() => '')),
     '«Начать» opens the course\'s start page: ' + page.url());
-  check(/моя копия/.test(await page.$eval('.graph-switch .graph-title', (e) => e.textContent).catch(() => '')),
-    'on the person\'s copy of the demo, never the shared original');
+  // learning writes nothing to the graph: the demo's ORIGINAL, no copy made (2026-12-09)
+  check(await page.$eval('.graph-switch .graph-title', (e) => e.textContent).catch(() => '') === 'SQL для аналитиков'
+    && await page.evaluate(() => cljs.core.deref(loretile.store.current)) === 'urn:loretile:demo:sql',
+    'on the demo\'s shared original, read-only');
+  check(!/urn:loretile:graph:/.test(await page.evaluate(async () => (await (await fetch('api/graphs')).text()))), 'and no graph was made');
   check(/данные · Обучение · 2 курса/.test(await page.$eval('.graph-name .kind-tag', (e) => e.textContent).catch(() => '')),
     'the top bar names its model and counts its courses — never «обучение» for a graph');
   await G.openDemo(page, BASE, /SQL/);

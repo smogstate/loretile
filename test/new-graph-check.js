@@ -138,13 +138,13 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(/Справка/.test(await page.$eval('.cmd-list li', (e) => e.textContent).catch(() => '')), 'the palette has «Справка»');
     await page.keyboard.press('Enter'); await sleep(1500); await app.loaded(page); await sleep(800);
     b = await bar();
-    check(b.title === 'Loretile: полное руководство' && /^#\/learn\//.test(await page.evaluate(() => location.hash)) && await page.$('.learn .start') !== null,
-      `it opens the guide course's start page (${b.title}, ${await page.evaluate(() => location.hash)})`);
+    check(b.title === 'Руководства по Loretile' && await page.evaluate(() => cljs.core.deref(loretile.store.current)) === 'urn:loretile:demo:guide' && /^#\/learn\/loretile-guide$/.test(await page.evaluate(() => location.hash)) && await page.$('.learn .start') !== null,
+      `it opens the team's guide course's start page (${b.title}, ${await page.evaluate(() => location.hash)})`);
     // the original's author map: nothing that can only fail, one way on — the person's copy
     await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(800);
     check(await page.$('.rail .nav-add') === null && await page.$('.rail .nav-course') === null && await page.$('.rail .nav-link') === null && await page.$('.tracker') === null,
       'the read-only original offers no add, link, course door or readiness tracker');
-    check(/Сделать свою копию/.test(await page.$eval('.original-note', (e) => e.textContent).catch(() => '')), 'it offers «Сделать свою копию» instead');
+    check(/Дублировать…/.test(await page.$eval('.original-note', (e) => e.textContent).catch(() => '')), 'it offers «Дублировать…» instead');
     await page.goto(BASE + '#/course/new', { waitUntil: 'networkidle0' }); await sleep(500);
     check(await page.$('.course-summary') === null && await page.$('.panel .original-note') !== null, 'and no course composer, even by its address');
     await page.click('.burger'); await sleep(300);
@@ -162,7 +162,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.click('.burger'); await sleep(300);
     check(await page.$eval('.drawer .nav-help', (e) => e.textContent).catch(() => '') === 'Справка', 'the drawer has «Справка»');
     await page.click('.drawer .nav-help'); await sleep(1200); await app.loaded(page);
-    check((await bar()).title === 'Loretile: полное руководство' && await page.$('.drawer') === null && await page.$('.learn') !== null, 'and it opens the guide course too');
+    check((await bar()).title === 'Руководства по Loretile' && /^#\/learn\/loretile-guide$/.test(await page.evaluate(() => location.hash)) && await page.$('.drawer') === null && await page.$('.learn') !== null, 'and it opens the guide course too');
 
     // «Обучение»: a graph on the Learning model, a ready model like any other
     await G.newGraph(page, BASE, 'Курс по SQL', 'learning'); await app.loaded(page); await sleep(500);

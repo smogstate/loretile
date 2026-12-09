@@ -100,7 +100,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', p1: 'Платёжн
 
     // (3) /budget
     await run('/budget');
-    check(/Сегодня израсходовано \d+ из \d+ токенов/.test(await lastSys()), '/budget: ' + await lastSys());
+    check(/Сегодня ассистент использовал \d+ из \d+ \(единиц текста\)/.test(await lastSys()), '/budget: ' + await lastSys());
 
     // (4) /new with no cards → a new conversation
     await run('/new');

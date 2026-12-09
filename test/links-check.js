@@ -7,6 +7,7 @@
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const { startApp } = require('./lib/app');
+const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -38,6 +39,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(300);
   await page.click('.load-demo'); await app.loaded(page); await sleep(500);
+  await G.makeCopy(page);   // an example opens read-only: links are written in the person's own duplicate
 
   // --- author: link the worked example to the explanation it illustrates --------
   await page.goto(BASE + '#/c/select', { waitUntil: 'networkidle0' }); await sleep(800);

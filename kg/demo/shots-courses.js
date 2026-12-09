@@ -298,11 +298,11 @@ const SCENES = {
 
 // topic → scene; a topic not here has no picture
 const SHOT = {
-  // part 1 — the manual
+  // «Loretile for your team» — part 1, the manual (part 4: courses)
   'use-first-visit': 'first-visit', 'use-graphs-page': 'graphs-page', 'use-top-bar': 'graph-switch', 'use-map-navigate': 'map',
   'use-keyboard': 'palette', 'use-add-link': 'selected', 'use-popup': 'popup', 'use-remove-save': 'remove-ring',
   'use-build-ontology': 'onto-service-tree', 'use-views': 'node-menu', 'use-views-save': 'views-dd', 'use-big-graphs': 'big-star', 'use-assistant-open': 'intake',
-  'use-assistant-ask': 'commands', 'use-learning': 'learn', 'use-settings': 'settings',
+  'use-assistant-ask': 'commands', 'use-course-learners': 'learn', 'use-settings': 'settings',
   // part 2 — ontologies
   'onto-is-graph': 'ontology-map', 'relation-reading': 'popup-links', 'typed-fields': 'onto-service-tree', 'field-bases': 'popup',
   'value-types': 'onto-slug', 'field-flags': 'popup-info', 'enums-labels': 'popup-enum', 'identity': 'onto-service-tree',

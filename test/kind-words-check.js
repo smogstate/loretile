@@ -9,6 +9,7 @@
 // SHOTS=<dir> saves screenshots there.
 const puppeteer = require('puppeteer-core');
 const { startApp, appendEdn } = require('./lib/app');
+const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -40,7 +41,7 @@ const COURSE = {
     await page.evaluate((loc) => { localStorage.clear(); localStorage.setItem('loretile-locale', loc); for (const k of ['tour', 'chat-tour', 'learn-tour', 'views-tour']) localStorage.setItem(`loretile-${k}-done`, '1'); }, loc);
     await page.goto(app.base + '#/graphs', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
     await page.evaluate((re) => [...document.querySelectorAll('.demo-row')].find((b) => new RegExp(re, 'i').test((b.querySelector('b') || b).textContent)).click(), demo);
-    await app.loaded(page); await sleep(900);
+    await app.loaded(page); await G.makeCopy(page); await sleep(900);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
   };
   const showTwo = (a, b) => page.evaluate((a, b) => loretile.scene.show_BANG_(cljs.core.vector(a, b)), a, b);
 

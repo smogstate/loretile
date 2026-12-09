@@ -99,7 +99,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.waitForSelector('.node.selected', { timeout: 8000 }).catch(() => {});
   check(await page.$('.node.selected') !== null, `a tap selects (${Date.now() - t0} ms)`);
 
-  // the Platform demo (a copy): once its layout looks still, nothing re-renders the map
+  // the Platform demo (its read-only original): once its layout looks still, nothing re-renders the map
   await G.openDemo(page, BASE, /Платформа —/);
   await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length > 20, { timeout: 20000 }).catch(() => {});
   const spots = () => page.evaluate(() => [...document.querySelectorAll('svg.graph .node')].map((g) => (g.getAttribute('transform') || '').match(/[-\d.e]+/g).map(Number)));

@@ -5,6 +5,7 @@
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const { startApp } = require('./lib/app');
+const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -56,7 +57,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/log.edn', 'utf8').sp
   await page.reload({ waitUntil: 'networkidle0' });
   await sleep(300);
   await page.click('.load-demo');
-  await app.loaded(page); await sleep(300);
+  await app.loaded(page); await G.makeCopy(page); await sleep(300);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
 
   const text = (sel) => page.$eval(sel, (e) => e.textContent).catch(() => '');
   const stage = () => page.$eval('.learn', (e) => e.dataset.stage).catch(() => '');

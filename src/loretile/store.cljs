@@ -82,7 +82,7 @@
         head (or (:kg (get @seeds gid)) fold/empty-kg)]
     (if at (or (get @views [gid at]) head) head)))
 
-;; the demo whose copy is being made to be opened (sync/open-demo!), or nil
+;; the graph being duplicated, its duplicate to be opened (sync/duplicate!), or nil
 (defonce opening (r/atom nil))
 
 (defn loading?
@@ -295,10 +295,27 @@
       (append! {:ev/type :change :ops [[:graph-set (cond-> {:title title} ontology (assoc :ontology ontology))]]})
       id)))
 
+(defonce ^:private said-memo (atom nil))   ; [profile locale said]
+
+(defn profile-of
+  "Graph `k`'s ontology as a person reads it: an ontology graph's three
+   kinds (fold's English «type», «interface», «value type», for agents) in
+   the UI's words — тип, общие поля, формат значения (wiki/Code.md § WORDS)."
+  [k]
+  (let [p (fold/profile k)]
+    (if-not (:ontology-graph? k)
+      p
+      (let [[p0 l0 said] @said-memo]
+        (if (and (identical? p p0) (= l0 @i18n/locale))
+          said
+          (let [said (update p :node-types (fn [nts] (mapv #(assoc % :label (i18n/enum-label "ontokind" (:id %))) nts)))]
+            (reset! said-memo [p @i18n/locale said])
+            said))))))
+
 (defn profile
   "The open graph's ontology (`profile/none` until its log binds one)."
   []
-  (fold/profile (kg)))
+  (profile-of (kg)))
 
 (defn- turtle-file?
   "A .ttl name, or text that opens like Turtle (@prefix, PREFIX, @base, <iri>)."
@@ -365,15 +382,19 @@
                         :else (do (some-> @fetch-seed (apply [(:id g)])) nil)))
           @graphs)))
 
+(declare demo-original?)
+
 (defn find-course
   "Which graph holds this course? Returns {:id :title :kg :course} or nil.
    The learner's route carries only the course id, so the graph is resolved
-   rather than routed."
+   rather than routed: the open graph first, a demo's shared original last —
+   a duplicate of it holds the same course (2026-12-09: both can be here)."
   [course-id]
-  (first (for [g (graph-kgs)
-               :let [c (get-in g [:kg :courses course-id])]
-               :when c]
-           (assoc g :course c))))
+  (let [cur @current]
+    (first (for [g (sort-by #(cond (= cur (:id %)) 0 (demo-original? (:id %)) 2 :else 1) (graph-kgs))
+                 :let [c (get-in g [:kg :courses course-id])]
+                 :when c]
+             (assoc g :course c)))))
 
 (defn append-to?
   "Is `graph-id` still the open graph? Long-running work (an LLM round trip)
@@ -707,19 +728,13 @@
 
 (defn demo-original?
   "Is graph `id` a demo's shared original (read-only on the server), never a
-   copy? Copies take ids of their own (`new-graph-id`)."
+   duplicate? A duplicate takes an id of its own."
   [id]
   (and (string? id) (str/starts-with? id (schema/demo-id ""))))
 
-(defn copy-of
-  "This device's copy of demo `demo` (its registry row's :copy-of), or nil."
-  [demo]
-  (some #(when (= demo (:copy-of %)) (:id %)) @graphs))
-
-(defn add-copy!
-  "A copy the server made of demo `copy-of` (sync/open-demo!): a registry
-   row remembering which demo it copies — the demo opens it from then on.
-   Not opened. true when kept."
+(defn add-graph-row!
+  "A graph the server made for this person (a duplicate, sync/duplicate!):
+   its registry row, not yet opened. true when kept."
   [{:keys [id] :as row}]
   (swap! graphs #(conj (vec (remove (fn [g] (= id (:id g))) %)) (assoc row :server? true)))
   (persist-registry!))

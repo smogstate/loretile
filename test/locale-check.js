@@ -4,6 +4,7 @@
 // Usage: make engines; node test/locale-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
+const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -48,7 +49,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
   await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /vineyard/i.test(b.textContent)).click());
-  await app.loaded(page);
+  await app.loaded(page); await G.makeCopy(page);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
   // …authored by someone whose interface is Russian: the graph's language must win
   await page.evaluate(() => localStorage.setItem('loretile-locale', 'ru'));
   await page.goto(BASE + '#/c/ripeness', { waitUntil: 'networkidle0' });

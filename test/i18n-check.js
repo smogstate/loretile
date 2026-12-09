@@ -50,8 +50,9 @@ check(where.length === 0, `no string says «this device»${where.length ? ': ' +
 //    UI says «модель», «общие поля», «формат значения»; a term a user meets in
 //    the docs stays only in brackets after the plain one, in the allowed keys;
 //    the courses walk (2026-12-06): no «пререквизит», «учебный объект», «cloze»
-//    (de/en alike), and the assistant is «Ассистент» — never a tutor or helper
-const jargon = /движок|Engine\b|grounded-in|grounded in|тип(а|ы|ов)? значени|онтолог|Ontologie|\bontology\b|интерфейс|Schnittstelle|\binterfaces?\b|компетенци|Kompetenzfrage|competency|порядок слоёв|Schichtordnung|layer order|Лимит токенов|Token-Limit|пререквизит|учебн[а-я]* объект|Lernobjekt|learning object|cloze|prerequisite|репетитор|\bTutor|Helfer|\bhelper\b/i;
+//    (de/en alike), and the assistant is «Ассистент» — never a tutor or helper;
+//    2026-12-09: no «токен» / token — the daily limit counts «единицы текста»
+const jargon = /движок|Engine\b|grounded-in|grounded in|тип(а|ы|ов)? значени|онтолог|Ontologie|\bontology\b|интерфейс|Schnittstelle|\binterfaces?\b|компетенци|Kompetenzfrage|competency|порядок слоёв|Schichtordnung|layer order|токен|\bTokens?\b|пререквизит|учебн[а-я]* объект|Lernobjekt|learning object|cloze|prerequisite|репетитор|\bTutor|Helfer|\bhelper\b/i;
 const jargonAllowed = new Set([':ui/interfaces', ':ui/value-types', ':ui/cqs', ':ui/onto-id-hint']);
 const jargonHits = [...entries].filter(([k, v]) => !jargonAllowed.has(k) && jargon.test(v.body.replace(/\{[a-z-]+\}/g, ""))).map(([k]) => k);
 check(jargonHits.length === 0, `no jargon in user-facing strings${jargonHits.length ? ': ' + jargonHits.join(', ') : ''}`);

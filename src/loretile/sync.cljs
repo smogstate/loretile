@@ -449,51 +449,40 @@
                    (reset! store/last-error {:error :server-unreachable :detail 0}))
                  nil))))
 
-;; --- a demo opens as the person's own copy (novice walk 2026-12-05: her edits
-;; landed in the shared demo, for everyone). The originals are read-only on the
-;; server (graphs/demo?); the copy is an ordinary graph, made once per device.
-
-(defonce ^:private copying (atom {}))   ; demo id → the making of its copy, in flight
-
-(defn- demo-copy!
-  "This device's copy of demo `demo`: the one made before (`store/copy-of`),
-   else a new one — the server copies the demo's log into a new graph
-   (POST /api/graph/copy) titled `(title-of demo)`. A data demo on a demo
-   ontology gets THAT demo's copy first and is bound to it: the person may
-   change the model, and their data follows their model, never the shared
-   one — but the Learning model, the starter every course demo is on. A
-   promise of the copy's id."
-  [demo title-of]
-  (if-let [c (store/copy-of demo)]
-    (p/resolved c)
-    (or (get @copying demo)
-        (let [pr (-> (p/let [l (if (sequential? @listed) @listed (p/then (refresh-list!) (fn [_] @listed)))
-                             onto (when (sequential? l) (:ontology (some #(when (= demo (:id %)) %) l)))
-                             ;; the Learning model stays the shared one: every course demo is on it
-                             oc (when (and (str/starts-with? (str onto) (schema/demo-id "")) (not= onto fold/learning-model-id))
-                                  (demo-copy! onto title-of))
-                             id (store/new-graph-id)
-                             title (title-of demo)
-                             _ (graph-edn "copy" (cond-> {:graph demo :to id :title title} oc (assoc :ontology oc)))]
-                       (store/add-copy! (cond-> {:id id :title title :copy-of demo} oc (assoc :ontology oc)))
-                       id)
-                     (p/finally #(swap! copying dissoc demo)))]
-          (swap! copying assoc demo pr)
-          pr))))
+;; --- a demo opens as its ORIGINAL, read-only (2026-12-09: opening one made a
+;; copy per browser, «моя копия», in everyone's list — «I did not create
+;; copies»). The originals are read-only on the server (graphs/demo?). To
+;; change one, the person DUPLICATES it: an ordinary new graph, a new id and a
+;; name of their own — nothing marks it a copy («a different id, a different
+;; name, done»).
 
 (defn open-demo!
-  "Open demo `demo` as this device's own copy (`demo-copy!`), never the
-   shared original. A promise of the copy's id; nil when it could not be
-   made (the banner says why)."
-  [demo title-of]
-  (reset! store/opening demo)   ; the map says «loading» meanwhile
-  (-> (p/let [id (demo-copy! demo title-of)]
-        (refresh-list!)
-        (when (or (= id @store/current) (store/switch-graph! id)) id))
-      (p/catch (fn [e]
-                 (reset! store/last-error (if (:status (ex-data e)) {:error :demo-unavailable} {:error :server-unreachable :detail 0}))
-                 nil))
-      (p/finally #(reset! store/opening nil))))
+  "Open demo `demo`'s shared ORIGINAL, read-only — never a copy behind the
+   person's back: brought here first when it is not (`meta`: its row of the
+   server's list, a title). A promise of its id; nil when it could not be
+   opened (the banner says why)."
+  [demo meta]
+  (cond (= demo @store/current) (p/resolved demo)
+        (store/graph-on-device? demo) (p/resolved (when (store/switch-graph! demo) demo))
+        :else (open-server-graph! (assoc meta :id demo))))
+
+(defn duplicate!
+  "Graph `gid` duplicated as a NEW graph `to` titled `title` — the server
+   copies its log (POST /api/graph/copy, ids kept): a data graph stays on its
+   model, a model is just another model. Kept in the registry and opened. A
+   promise of `to`; nil when it could not be made (the banner says why)."
+  [gid to title]
+  (let [row (or (some #(when (= gid (:id %)) %) @store/graphs)
+                (let [l @listed] (when (sequential? l) (some #(when (= gid (:id %)) %) l))))]
+    (reset! store/opening gid)   ; the map says «loading» meanwhile
+    (-> (p/let [_ (graph-edn "copy" {:graph gid :to to :title title})]
+          (store/add-graph-row! (cond-> {:id to :title title} (:ontology row) (assoc :ontology (:ontology row))))
+          (refresh-list!)
+          (when (or (= to @store/current) (store/switch-graph! to)) to))
+        (p/catch (fn [e]
+                   (reset! store/last-error {:error (if (:status (ex-data e)) :duplicate-failed :server-unreachable) :detail 0})
+                   nil))
+        (p/finally #(reset! store/opening nil)))))
 
 (defonce ^:private booted (atom nil))   ; how this boot built the graph: :rows | nil
 

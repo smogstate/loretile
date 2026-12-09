@@ -93,7 +93,7 @@ the token and forwards it to `[:llm :url]`.
 - **The header:** `Authorization: Bearer <token>` by default
   (`:auth-header`, `:auth-prefix` change it).
 - **Spend:** each browser counts the day's tokens against its own budget
-  (Settings → Tokens per day) and refuses a call that would cross it.
+  (Settings → «The assistant's daily limit») and refuses a call that would cross it.
 
 ## Concept vectors (embeddings)
 
@@ -183,8 +183,9 @@ leave `:embed-url` unset and the local model makes the vectors.
 With `[:app :demos true]` (the default) the server seeds six demo graphs —
 three to learn from (SQL for analysts, information security, vineyard basics),
 an ontology with a data graph on it (the platform model, the platform in
-production) and «Loretile: the complete guide» (a course on Loretile itself,
-with screenshots) — at every start, each demo it lacks and never deleted (a
+production) and «Loretile guides» (two courses on Loretile itself, with
+screenshots: «Loretile for your team», which Help opens, and «Running and
+connecting Loretile», for whoever runs it) — at every start, each demo it lacks and never deleted (a
 demo added in a later release reaches a database that already holds graphs; a
 demo you deleted stays gone), as
 `urn:loretile:demo:sql`, `…:infosec`, `…:vineyard`, `…:platform-model`,
