@@ -159,7 +159,7 @@
      {:id id :class (name at) :status (some-> (:status n) kw-str)
       :title (:title n) :short (short-of n)
       :parent (or (:concept-id n) (:primary-concept-id n))
-      :text text :text_hash (text-hash text) :data (->json n)
+      :text text :text_hash (text-hash text) :data (->json n) :reviewed (get-in n [:reviewed :by])
       :fts-title (str (:title n)) :fts-fields (fields-text n search)
       :fts-text (str/join ". " (remove str/blank? [(body-text n) (fields-text n embed)]))})))
 
@@ -167,7 +167,7 @@
   "An edge (status \"accepted\"), a proposed edge (\"proposed\") or an object
    link (\"link\") as the columns of `edges`. Its identity is [from type to]."
   [e status]
-  {:from (:from e) :type (kw-str (:type e)) :to (:to e) :status status :data (->json e)})
+  {:from (:from e) :type (kw-str (:type e)) :to (:to e) :status status :data (->json e) :reviewed (get-in e [:reviewed :by])})
 
 (def head-keys [:graph :profile :ontology :ontology-graph? :authors :owner])
 

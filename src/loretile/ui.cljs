@@ -22,6 +22,7 @@
             [loretile.profile :as profile]
             [loretile.typing :as typing]
             [loretile.changesets :as cs]
+            [loretile.review :as review]
             [loretile.scene :as scene]
             [loretile.schema :as schema]
             [loretile.store :as store]
@@ -2497,6 +2498,9 @@
                        "galaxy" [(t :ui/view-galaxy {"{name}" (title-of (:hub st))})]
                        "hide" [(t :ui/view-hidden {"{n}" (count (:ids st))})]
                        "all" [(t :ui/view-all)]
+                       "unreviewed" [(if-let [ty (:type st)]
+                                       (str (t :ui/view-select {"{type}" (profile/kind-label (fold/profile kg) (keyword ty))}) " · " (t :ui/view-unreviewed))
+                                       (t :ui/view-unreviewed))]
                        [step]))))
          (remove nil?)
          (str/join " · "))))
@@ -2550,6 +2554,10 @@
      [:summary.views-btn (t :ui/views)]
      (when open?
        [:div.views-menu
+        ;; what no person reviewed yet, counted by the server: a view like any (savable); absent at 0
+        (when-let [n (let [n (review/unreviewed-count)] (when (pos? n) n))]
+          [:button.view-unreviewed {:on-click #(scene/draft! [{:step "unreviewed"}])}
+           (t :ui/review-view {"{n}" (.toLocaleString n)})])
         (if (empty? vs)
           [:div.views-none [:p (t :ui/views-none)] [:p.muted (i18n/tk (fold/graph-kind (store/kg)) :ui/views-none-hint)]]
           [:ul
@@ -2610,13 +2618,47 @@
    [:label.view-pinned-label [:input {:type "checkbox" :name "pinned" :default-checked (boolean (:pinned saved))}] (t :ui/view-pinned-label)]
    [:button.primary {:type "submit"} (t :ui/view-save)]])
 
+;; --- reviewed (loretile.review): marked on a topic, or all of a view at once -----------
+
+(defn- writable? [] (not (or (store/demo-original? @store/current) @store/as-of)))
+
+(defn- review-row
+  "Whether a person reviewed topic `c` (id `id`) since it last changed, and the
+   button that marks it — or takes the mark off."
+  [kg c id]
+  (let [{:keys [by at]} (:reviewed c)]
+    [:p.review-row {:class (if by "is-reviewed" "not-reviewed")}
+     [:span.muted (if by (t :ui/reviewed-by {"{who}" (fold/author-name kg by) "{day}" (or (gt/day at) "")}) (t :ui/not-reviewed))]
+     ;; a demo's original and the past take no write: no button
+     (when (writable?)
+       [:button.review-btn {:class (when-not by "primary")
+                            :on-click #(store/after! (review/mark! [id] nil by)
+                                                     (fn [err] (when (and (nil? err) (not by)) (snack! (t :ui/review-marked {"{n}" 1})))))}
+        (t (if by :ui/review-unmark :ui/review-mark))])]))
+
+(defonce ^:private bulk-ask (r/atom nil))   ; the recipe whose «mark all» waits for its confirmation
+
+(defn- view-review
+  "What the view on leaves to review: its accepted topics no person reviewed,
+   and the unreviewed links among its topics — {:ids :edges}."
+  []
+  (let [skg (scene/kg)
+        ids (get (scene/info) "ids")
+        in? (set ids)]
+    {:ids (filterv #(let [c (get-in skg [:concepts %])] (and (= :accepted (:status c)) (not (fold/reviewed? c)))) ids)
+     :edges (vec (for [{:keys [from type to] :as e} (:edges skg)
+                       :when (and (in? from) (in? to) (not= :grounded-in type) (not (fold/reviewed? e)))]
+                   [from type to]))}))
+
 (defn- view-bar
   "Over the map, top-left: what the scene shows in words, back / forward,
    Save, Home, its link; at a galaxy level, «save as view». The saved views
-   are the drop-down under it (`views-dd`)."
+   are the drop-down under it (`views-dd`). What the view leaves unreviewed is
+   marked reviewed at once, confirmed in place with the count."
   []
   (let [{:keys [saved dirty? recipe] :as cur} (scene/current)
-        gal (when (= :galaxy (first @level)) (:hub (second @level)))]
+        gal (when (= :galaxy (first @level)) (:hub (second @level)))
+        {rids :ids redges :edges} (when cur (view-review))]
     ;; Home with nothing to go back to: no bar (the saved views are `views-dd`)
     (when (or cur gal (scene/can-back?) (scene/can-forward?))
     [:div.view-bar-wrap
@@ -2636,6 +2678,8 @@
       (when (and cur saved (not dirty?))
         [:button.vb-btn.vb-link {:title (t :ui/view-copy-link) :aria-label (t :ui/view-copy-link) :on-click #(copy-link! saved)}
          [icons/icon :link]])
+      (when (and cur (writable?) (seq rids))
+        [:button.vb-btn.vb-review-all {:on-click #(reset! bulk-ask recipe)} (t :ui/review-all {"{n}" (count rids)})])
       (when cur
         [:button.vb-btn.vb-home {:title (t :ui/view-home-hint) :on-click scene/home!} (t :ui/view-home)])
       (when gal
@@ -2645,6 +2689,14 @@
                                (fn [v] (snack! (t :ui/view-saved {"{title}" (:title v)})))))}
          (t :ui/view-save-galaxy)])]
      (when (and cur @save-open) [save-view-form cur])
+     (when (and cur (seq rids) (= recipe @bulk-ask))
+       [:div.vb-note.review-ask
+        [:span (t :ui/review-all-ask {"{n}" (count rids) "{m}" (count redges)})]
+        [:button.vb-btn.review-yes {:on-click #(do (reset! bulk-ask nil)
+                                                   (store/after! (review/mark! rids redges)
+                                                                 (fn [err] (when (nil? err) (snack! (t :ui/review-marked {"{n}" (count rids)}))))))}
+         (t :ui/review-all-yes)]
+        [:button.vb-btn.review-no {:on-click #(reset! bulk-ask nil)} (t :ui/cancel)]])
      (when-let [n (and cur (scene-note cur))] [:div.vb-note n])])))
 
 (defn- node-menu-view
@@ -2672,6 +2724,12 @@
             ;; in a view: leave it for the whole graph's star system round it
             (item "nm-system" (t :ui/view-open-system) #(do (scene/home!) (centre-on! id)))
             (item "nm-centre" (t :ui/view-centre) #(centre-on! id))))
+        ;; reviewed: marked (or the mark taken off) on an accepted topic
+        (when-let [c (let [c (or (get-in skg [:concepts id]) (get-in kg [:concepts id]))]
+                       (when (and (= :accepted (:status c)) (writable?)) c))]
+          (item "nm-review" (t (if (fold/reviewed? c) :ui/review-unmark :ui/review-mark))
+                #(store/after! (review/mark! [id] nil (fold/reviewed? c))
+                               (fn [err] (when (and (nil? err) (not (fold/reviewed? c))) (snack! (t :ui/review-marked {"{n}" 1})))))))
         (item "nm-only" (t :ui/view-only-this) #(scene/show! [id]))
         (item "nm-neighbours" (t :ui/view-add-neighbours) #(scene/expand! id))
         (when (> (count rels) 1)
@@ -4417,6 +4475,8 @@
             (t :ui/authorship {"{a}" (fold/author-name kg (:added-by c))
                                "{b}" (fold/author-name kg (:changed-by c))
                                "{d}" (or (gt/day (:changed-at c)) "")})])
+         ;; whether a person looked at it since it last changed (loretile.review)
+         (when (= :accepted (:status c)) [review-row kg c id])
          ;; links grouped by relation and direction (an ontology graph's are in its relation rows)
          (when-not (:ontology-graph? kg) [relation-groups kg id])
          ;; the open edge's own properties, under the chips

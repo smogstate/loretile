@@ -34,7 +34,7 @@ const text = (r) => (r.result && r.result.content && r.result.content[0].text) |
 (async () => {
   const init = await call('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'check', version: '0' } });
   check(init.result && init.result.serverInfo.name === 'loretile' && init.result.capabilities.tools, 'initialize answers with the server and its tools capability');
-  check(/accepted by a person/.test(init.result.instructions), 'and tells the agent what kind of graph this is');
+  check(/curated knowledge graph/.test(init.result.instructions) && /not reviewed/.test(init.result.instructions), 'and tells the agent what kind of graph this is, and that a node says whether a person reviewed it');
   notify('notifications/initialized');
   check((await call('ping', {})).result !== undefined, 'ping');
 

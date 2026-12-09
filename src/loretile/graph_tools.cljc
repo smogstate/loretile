@@ -93,6 +93,21 @@
          (when-let [b (:changed-by c)]
            (str "; last changed by " (fold/author-name kg b) (when-let [d (day (:changed-at c))] (str " on " d)))))))
 
+(defn review-note
+  "« · reviewed by A on D» or « · not reviewed»: has a person looked at node
+   or edge `x` since it last changed (fold/reviewed?) — an agent says when it
+   leans on what nobody has checked."
+  [kg x]
+  (if-let [{:keys [by at]} (:reviewed x)]
+    (str " · reviewed by " (fold/author-name kg by) (when-let [d (day at)] (str " on " d)))
+    " · not reviewed"))
+
+(defn reviewed-fence
+  "The topics of `kg` a person reviewed — a fence for the searches: a reader
+   asking for reviewed nodes only."
+  [kg]
+  #(fold/reviewed? (get-in kg [:concepts %])))
+
 (defn inferred-note
   "« (inferred: why)» on an edge the source does not state; empty otherwise."
   [e]
@@ -141,7 +156,7 @@
                                   only-mat? (not-any? #(str/includes? head %) q)]]
                         (str id " — " (:title c)
                              (when (:kind c) (str " [" (name (:kind c)) "]"))
-                             ": " (clip (:definition c) 120)
+                             ": " (clip (:definition c) 120) (review-note kg c)
                              (when only-mat? (when-let [s (snippet (mat id) q 140)] (str "\n    material: " s))))))))))
 
 (defn format-hits
@@ -162,7 +177,7 @@
                            :let [c (get-in kg [:concepts cid])]]
                        (str cid " — " (:title c)
                             (when (:kind c) (str " [" (name (:kind c)) "]"))
-                            ": " (clip (:definition c) 120)
+                            ": " (clip (:definition c) 120) (review-note kg c)
                             (when mat (str "\n    material: " (clip mat 140)))))))))
 
 (defn- edge-props-note
@@ -208,7 +223,10 @@
                           ;; the passage it was written from, as it read then: after an
                           ;; update, set it beside read-source to see what changed
                           (when (seq (:evidence c)) (str "quote from its source: «" (clip (:evidence c) 400) "»"))
-                          (authorship kg c)]
+                          (authorship kg c)
+                          (if-let [{:keys [by at]} (:reviewed c)]
+                            (str "reviewed by " (fold/author-name kg by) (when-let [d (day at)] (str " on " d)))
+                            "not reviewed: no person has looked at it since it last changed")]
                          ;; every relation, both ways, in the model's own words
                          (for [r (profile/relations p) :when (not= :grounded-in (:id r))
                                :let [out (not-empty (rel #(and (= (:id r) (:type %)) (= id (:from %))) :to))
@@ -237,20 +255,24 @@
 
 (defn list-nodes
   "Every node, or those of one type, or only the STALE ones (their source
-   changed since they were written — what to re-check after an update):
-   «id — title», foundations first along the ordering relation."
+   changed since they were written — what to re-check after an update), or
+   only those a person reviewed: «id — title [type] · review», foundations
+   first along the ordering relation."
   ([kg type] (list-nodes kg type false))
-  ([kg type stale?]
+  ([kg type stale?] (list-nodes kg type stale? false))
+  ([kg type stale? reviewed?]
   (let [p (fold/profile kg)
         ids (fold/topo-order kg (set (keys (:concepts kg))) (profile/ordering-relation p))
         ids (if type (filter #(= type (get-in kg [:concepts % :kind])) ids) ids)
-        ids (if stale? (filter #(fold/stale? kg %) ids) ids)]
+        ids (if stale? (filter #(fold/stale? kg %) ids) ids)
+        ids (if reviewed? (filter (reviewed-fence kg) ids) ids)]
     (if (empty? ids)
       (cond stale? "no stale nodes: no source changed under what the graph says"
+            reviewed? "no node a person has reviewed"
             type (str "no nodes of type " (name type))
             :else "the graph is empty")
       (str/join "\n" (for [id ids :let [c (get-in kg [:concepts id])]]
-                       (str id " — " (:title c) (when (:kind c) (str " [" (name (:kind c)) "]")))))))))
+                       (str id " — " (:title c) (when (:kind c) (str " [" (name (:kind c)) "]")) (review-note kg c))))))))
 
 (defn list-edges
   "Relations as lines «from-title (id) —reads as→ to-title (id)», optionally
@@ -259,15 +281,18 @@
    rest counted — an agent asking «who keeps which store» gets one answer
    instead of opening every node (dogfood 2026-10-14, Q5: 22 turns)."
   ([kg relation node] (list-edges kg relation node 200))
-  ([kg relation node cap]
+  ([kg relation node cap] (list-edges kg relation node cap false))
+  ([kg relation node cap reviewed?]
    (let [p (fold/profile kg)
          es (->> (:edges kg)
                  (filter #(if relation (= relation (:type %)) (not= :grounded-in (:type %))))
                  (filter #(or (nil? node) (= node (:from %)) (= node (:to %))))
+                 (filter #(or (not reviewed?) (fold/reviewed? %)))
                  (sort-by (juxt (comp name :type) :from :to)))
          label (fn [id] (str (or (get-in kg [:concepts id :title]) (get-in kg [:sources id :title]) id) " (" id ")"))
          lines (for [{:keys [from to type] :as e} (take cap es)]
-                 (str (label from) " —" (profile/label p type) "→ " (label to) (edge-props-note e) (inferred-note e)))]
+                 (str (label from) " —" (profile/label p type) "→ " (label to) (edge-props-note e) (inferred-note e)
+                      (when-not (= :grounded-in type) (review-note kg e))))]
      (cond
        (and relation (nil? (profile/relation p relation))) (str "no relation " (name relation) " in this ontology (see describe-ontology)")
        (empty? es) "no such edges"
@@ -681,27 +706,30 @@
     :inputSchema {:type "object" :properties {}}
     :run (fn [kg _ _] (describe-ontology kg))}
    {:name "list-nodes"
-    :description "Every node «id — title [type]», foundations first along the ordering relation; optionally only one node type, or only the STALE nodes (their source changed since they were written — after an update, what to re-check: open each, compare its quote with read-source)."
+    :description "Every node «id — title [type] · whether a person reviewed it», foundations first along the ordering relation; optionally only one node type, only the STALE nodes (their source changed since they were written — after an update, what to re-check: open each, compare its quote with read-source), or only the nodes a person reviewed."
     :inputSchema {:type "object" :properties {:type {:type "string" :description "node type id (from describe-ontology)"}
-                                              :stale {:type "boolean" :description "only nodes whose source changed"}}}
-    :run (fn [kg {:keys [type stale]} _] (list-nodes kg (some-> type not-empty keyword) (true? stale)))}
+                                              :stale {:type "boolean" :description "only nodes whose source changed"}
+                                              :reviewed {:type "boolean" :description "only nodes a person reviewed since they last changed"}}}
+    :run (fn [kg {:keys [type stale reviewed]} _] (list-nodes kg (some-> type not-empty keyword) (true? stale) (true? reviewed)))}
    {:name "search-nodes"
-    :description "Find nodes by words in their title, definition and material (word endings are loosely matched; use the graph's own language — see describe-ontology); returns id, title, type, the start of the definition, and the matching words when only the material matched. Nothing found: try other words, or list-nodes to read every title."
+    :description "Find nodes by words in their title, definition and material (word endings are loosely matched; use the graph's own language — see describe-ontology); returns id, title, type, the start of the definition, whether a person reviewed it, and the matching words when only the material matched. Nothing found: try other words, or list-nodes to read every title."
     :inputSchema {:type "object" :properties {:query {:type "string"}
                                               :mode {:type "string" :enum ["hybrid" "semantic" "verbatim"]
-                                                     :description "verbatim: the query as written, a phrase; hybrid (default): words, and meaning where this server keeps vectors; semantic: by meaning (by words where it keeps none)"}}
+                                                     :description "verbatim: the query as written, a phrase; hybrid (default): words, and meaning where this server keeps vectors; semantic: by meaning (by words where it keeps none)"}
+                                              :reviewed {:type "boolean" :description "only nodes a person reviewed since they last changed"}}
                   :required ["query"]}
-    :run (fn [kg {:keys [query mode]} _] (search-nodes kg nil query nil mode))}
+    :run (fn [kg {:keys [query mode reviewed]} _] (search-nodes kg (when (true? reviewed) (reviewed-fence kg)) query nil mode))}
    {:name "open-node"
-    :description "One node by id: definition, every relation in both directions (in the ontology's words; a link the source does not state reads «(inferred: why)»), material in full (lists, thresholds, steps), sources, whether it is STALE (its source changed), the competency questions it leaves unanswered."
+    :description "One node by id: definition, every relation in both directions (in the ontology's words; a link the source does not state reads «(inferred: why)»), material in full (lists, thresholds, steps), sources, whether it is STALE (its source changed), whether a person reviewed it since it last changed, the competency questions it leaves unanswered."
     :inputSchema {:type "object" :properties {:id {:type "string"}} :required ["id"]}
     ;; an agent reads the material whole: lists, thresholds and steps live there
     :run (fn [kg {:keys [id]} _] (open-node {:kg kg :material-chars 4000} id))}
    {:name "list-edges"
-    :description "Relations as «from —reads as→ to» lines: all of one relation (e.g. every module → store), and/or every relation touching one node. Use this instead of opening nodes one by one."
+    :description "Relations as «from —reads as→ to · whether a person reviewed it» lines: all of one relation (e.g. every module → store), and/or every relation touching one node, optionally only those a person reviewed. Use this instead of opening nodes one by one."
     :inputSchema {:type "object" :properties {:relation {:type "string" :description "relation id (from describe-ontology)"}
-                                              :node {:type "string" :description "node id"}}}
-    :run (fn [kg {:keys [relation node]} _] (list-edges kg (some-> relation not-empty keyword) (not-empty node)))}
+                                              :node {:type "string" :description "node id"}
+                                              :reviewed {:type "boolean" :description "only relations a person reviewed since they last changed"}}}
+    :run (fn [kg {:keys [relation node reviewed]} _] (list-edges kg (some-> relation not-empty keyword) (not-empty node) 200 (true? reviewed)))}
    {:name "find-cycles"
     :description "The topics that lie on a directed cycle of links (a can be reached back from itself): strongly connected components of more than one topic, and a topic linked to itself — over every relation (grounded-in aside) or one. Biggest first, each in the order its links run from its smallest id. Deterministic: the same graph, the same answer. No cycles: the links form no loop."
     :inputSchema {:type "object" :properties {:relation {:type "string" :description "only this relation (an id from describe-ontology)"}}}

@@ -163,6 +163,54 @@
 
 (defn- same-edge? [[from type to]] #(= [from type to] [(:from %) (:type %) (:to %)]))
 
+;; --- reviewed (2026-12-09): a second marker beside :accepted -------------------
+;; A topic or a link is USABLE once accepted; separately a person has LOOKED AT
+;; it, or not: `:reviewed {:by actor :at ts}`, the engine's own field (never a
+;; free property, never in a type's declarations). An op writes `:reviewed
+;; true` (marked by the event's actor at its time) or nil (the mark taken off);
+;; a later change of its CONTENT by anyone but the reviewer takes the mark off
+;; here, in the fold — the server and every reader agree. What a write through
+;; the patch API, MCP, an import or «Accept all» leaves is simply unreviewed.
+
+(defn person?
+  "Is `actor` a person — the app's author id (store/author: «a-» and the
+   device's own id) — not an API client, an agent or the app itself?"
+  [actor]
+  (str/starts-with? (str actor) "a-"))
+
+(def ^:private not-content
+  "What changes a node or a link without changing what it SAYS: the fold's
+   stamps, the mark itself, a type's colour and icon."
+  #{:changed-by :changed-at :version :stale? :reviewed :added-by :color :icon})
+
+(defn- review-stamped
+  "Op map `w` with `:reviewed true` as the mark: who wrote the event, when."
+  [w e]
+  (cond-> w (true? (:reviewed w)) (assoc :reviewed {:by (:ev/actor e) :at (:ev/ts e)})))
+
+(defn- reopened
+  "`new` (what an op `w` left of `old`) without its review mark when the op
+   changed its content, was not the reviewer's and set no mark itself."
+  [old new w e]
+  (cond-> new
+    (and (:reviewed old) (not (contains? w :reviewed))
+         (not= (:ev/actor e) (get-in old [:reviewed :by]))
+         (not= (apply dissoc old not-content) (apply dissoc new not-content)))
+    (dissoc :reviewed)))
+
+(defn- review-problem
+  "Why op value `v` of `:reviewed` may not be written by event `e` on a node
+   or link accepted after the op (`accepted?`), or nil."
+  [e v accepted?]
+  (cond (not (contains? #{true nil} v)) {:error :invalid-schema :detail {:reviewed ["true marks it reviewed, nil takes the mark off"]}}
+        (not (person? (:ev/actor e))) {:error :invalid-schema :detail {:reviewed ["only a person marks what they reviewed"]}}
+        (and v (not accepted?)) {:error :invalid-schema :detail {:reviewed ["only an accepted node or link is reviewed"]}}))
+
+(defn reviewed?
+  "Has a person reviewed node or edge `x` since it last changed?"
+  [x]
+  (some? (:reviewed x)))
+
 ;; --- classes (the learning slice, 2026-11-20) -----------------------------------
 ;; Every write is a `change`. A node's `:is` says what the fold FILES it as —
 ;; absent = an ordinary node (a topic in learning) — so the folded graph keeps
@@ -381,7 +429,7 @@
   [r d a b e]
   (let [stamp #(assoc % :changed-by (:ev/actor e) :changed-at (:ev/ts e))
         [at n] (node (over r d) a)
-        p (dissoc (apply dissoc b managed) :is :updated)
+        p (review-stamped (dissoc (apply dissoc b managed) :is :updated) e)
         edit (:edit e)]
     (cond
       (and (nil? at) (nil? (:is b)) (= :proposed (:status b)))
@@ -414,6 +462,7 @@
                  (and edit content?) (update :version (fnil inc 1))
                  ;; an author who re-versions a stale object or topic has acted on it
                  (and edit (#{:concepts :objects} at)) (dissoc :stale?))
+            n2 (reopened n n2 b e)
             u (:updated b)
             n2 (cond-> n2 (and u (= :sources at)) (update :version (fnil inc 1)))
             d (d-node d a at n2)]
@@ -470,13 +519,14 @@
         old (edge ov a b c)
         prop (edge-proposal ov a b c)
         stamp #(assoc % :changed-by (:ev/actor e) :changed-at (:ev/ts e))
-        w (dissoc w0 :from :to :type :changed-by :changed-at :status)]
+        w (review-stamped (dissoc w0 :from :to :type :changed-by :changed-at :status) e)]
     (cond
       (and (obj? a) (obj? c)) (d-link d {:from a :to c :type b} true)
       (and (= :proposed (:status w0)) (nil? old))
       (d-prop d k (merge-props (merge prop {:from a :to c :type b :of :edge}) w))
       prop (-> d (d-prop k nil) (d-edge k (stamp (merge-props (dissoc prop :of) w))))
-      :else (d-edge d k (stamp (merge-props (or old {:from a :type b :to c :provenance :authored}) w))))))
+      :else (d-edge d k (let [base (or old {:from a :type b :to c :provenance :authored})]
+                          (stamp (reopened base (merge-props base w) w0 e)))))))
 
 (defn- edge-remove [r d a b c]
   (let [ov (over r d)
@@ -609,9 +659,15 @@
             k (if at at (class-map (:is b)))
             sk (if (= :proposals k) :concepts k)
             kind (if (contains? b :kind) (:kind b) (:kind n))
-            merged (merge (when (not= :proposals at) n) (dissoc b :is :status :updated))]
+            merged (merge (when (not= :proposals at) n) (dissoc b :is :status :updated))
+            ;; a topic accepted as the op leaves it: one already, one it accepts or makes
+            accepted? (and (nil? cls) (= :accepted (cond (contains? b :status) (:status b)
+                                                         (= :concepts at) (:status n)
+                                                         (nil? at) :accepted)))
+            review (when (contains? b :reviewed) (review-problem e (:reviewed b) accepted?))]
         (cond
           (some managed (keys b)) {:error :invalid-schema :detail {:node [(str "managed: " (pr-str (filterv managed (keys b))))]}}
+          review review
           (and (contains? b :properties) (properties-problem (:properties b)))
           {:error :invalid-schema :detail {:properties [(properties-problem (:properties b))]}}
           (and (contains? b :is) (not (contains? class-map (:is b)))) {:error :invalid-schema :detail {:is [(str "unknown class " (:is b))]}}
@@ -655,8 +711,17 @@
             new? (nil? (edge r a b c))
             proposing? (and new? (= :proposed (:status d)))
             known? #(#{:concepts :proposals} (first (node r %)))
-            bad (when (and new? (not onto?)) (bad-edge-for-profile r p {:from a :to c :type b}))]
+            bad (when (and new? (not onto?)) (bad-edge-for-profile r p {:from a :to c :type b}))
+            ;; accepted as the op leaves it: an edge already, or one it makes (a
+            ;; proposal accepted, a link written) — never a proposal, never an object
+            ;; link; a mark alone names an edge that is there (a bulk mark must not
+            ;; bring back a link removed meanwhile)
+            review (when (contains? d :reviewed)
+                     (if (and new? (= [:reviewed] (keys d)) (nil? (edge-proposal r a b c)))
+                       {:error :missing :detail [a c b]}
+                       (review-problem e (:reviewed d) (not (or oa oc (= :proposed (:status d)))))))]
         (cond
+          review review
           (and (contains? d :properties) (properties-problem (:properties d)))
           {:error :invalid-schema :detail {:properties [(properties-problem (:properties d))]}}
           (or oa oc)
@@ -683,10 +748,16 @@
 ;; The log is append-only, so an undo is a NEW `change` whose ops put back
 ;; what an event changed, computed from the graph as it stood BEFORE it.
 
+(defn- re-marked
+  "Op map `m` writing a stored review mark back: the mark again (true) — an
+   op names no reviewer, the person undoing marks it."
+  [m]
+  (cond-> m (:reviewed m) (assoc :reviewed true)))
+
 (defn- as-props
   "A filed node as the node-set that writes it back."
   [k n]
-  (cond-> (apply dissoc n managed) (class-of k) (assoc :is (class-of k))))
+  (re-marked (cond-> (apply dissoc n managed) (class-of k) (assoc :is (class-of k)))))
 
 (defn restore-node-ops
   "Ops that bring node `id` back as it stood in `kg`: a topic with its
@@ -704,7 +775,7 @@
                      (for [e (:edges kg)
                            :when (and (or (= id (:from e)) (= id (:to e))) (not= :grounded-in (:type e))
                                       (get-in kg [:concepts (if (= id (:from e)) (:to e) (:from e))]))]
-                       [:edge-set (:from e) (:type e) (:to e) (dissoc e :from :to :type :changed-by :changed-at)])
+                       [:edge-set (:from e) (:type e) (:to e) (re-marked (dissoc e :from :to :type :changed-by :changed-at))])
                      (for [[oid o] objs] [:node-set oid (as-props :objects o)])
                      (for [[iid i] (own :items :primary-concept-id)] [:node-set iid (as-props :items i)])
                      (for [l (:object-links kg) :when (and (oids (:from l)) (oids (:to l)))]
@@ -718,7 +789,7 @@
   (into {} (for [k ks]
              (if (and (= :properties k) (map? (get m k)))
                [k (into {} (for [pk (keys (get m k))] [pk (get-in old [:properties pk])]))]
-               [k (get old k)]))))
+               [k (if (= :reviewed k) (when (get old k) true) (get old k))]))))
 
 (defn- inverse-op
   "The ops that undo one op, read off the graph just before it."
@@ -737,7 +808,7 @@
     :edge-remove (cond
                    (contains? (:object-links kg) {:from a :to c :type b}) [[:edge-set a b c {}]]
                    :else (when-let [old (first (filter (same-edge? [a b c]) (:edges kg)))]
-                           [[:edge-set a b c (dissoc old :from :to :type :changed-by :changed-at)]]))))
+                           [[:edge-set a b c (re-marked (dissoc old :from :to :type :changed-by :changed-at))]]))))
 
 (defn undoable?
   "Is `e` an edit undo covers? Every write is a `change`."

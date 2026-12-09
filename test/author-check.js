@@ -82,7 +82,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
   await page.evaluate(() => document.querySelector('.entity-row.on .export-agent').click()); await sleep(300);
   const md = await page.evaluate(() => (window.__blob ? window.__blob.text() : ''));
-  check(/## Ещё одна `[^`]+`\n- type: Concept\n- added by Анна К\.; last changed by Анна К\. on \d{4}-\d\d-\d\d/.test(md), 'the agent export names the author of each topic');
+  check(/## Ещё одна `[^`]+`\n- type: Concept( · not reviewed)?\n- added by Анна К\.; last changed by Анна К\. on \d{4}-\d\d-\d\d/.test(md), 'the agent export names the author of each topic');
 
   // undo passes over a naming: its reverse names others, which the guard
   // refuses — undo stuck there for the session (code review 2026-11-25)

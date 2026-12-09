@@ -56,7 +56,7 @@
    guards or read-only helpers. Forgotten, `projection_test`'s fingerprint
    fails (the rows of the logs in kg/demo and kg/ontologies, hashed:
    server/test/loretile/server/projection-fingerprint.edn)."
-  3)   ; 3: no built-in learning profile — a graph with no model reads profile/none, "learning" is no special name (2026-12-05)
+  4)   ; 4: who reviewed a node or an edge, its own column (2026-12-09)
 
 (def ^:private version (str projection-version))   ; as `heads.fold` holds it
 
@@ -108,7 +108,17 @@
       (doseq [sql schema] (.executeUpdate s sql))
       ;; outside `schema` (its hash): a new table must not remake the others.
       ;; A graph here is rebuilt aside to `version`; gone when it is swapped in
-      (.executeUpdate s "CREATE TABLE IF NOT EXISTS rebuilds (graph TEXT PRIMARY KEY, version TEXT)"))
+      (.executeUpdate s "CREATE TABLE IF NOT EXISTS rebuilds (graph TEXT PRIMARY KEY, version TEXT)")
+      ;; who reviewed a node or an edge (fold/reviewed?) — a column outside `schema`
+      ;; too: a file made before it gains it, its rows filled by the rebuild aside
+      ;; that `projection-version` 4 asks for (no table remade, no downtime)
+      (doseq [t ["nodes" "edges"]]
+        (let [rs (.executeQuery s (str "SELECT count(*) FROM pragma_table_info('" t "') WHERE name='reviewed'"))
+              has? (and (.next rs) (pos? (.getLong rs 1)))]
+          (.close rs)
+          (when-not has? (.executeUpdate s (str "ALTER TABLE " t " ADD COLUMN reviewed TEXT")))))
+      ;; the counter and the queue to review: covered, in title order
+      (.executeUpdate s "CREATE INDEX IF NOT EXISTS nodes_review ON nodes (graph, class, status, reviewed, title, id) WHERE to_seq IS NULL"))
     (let [db {:conn c :stmts (atom {}) :lock (Object.)}]
       ;; the identity indexes of the graphs already here (a file from before them)
       (doseq [[props] (rows db "SELECT props FROM heads WHERE props IS NOT NULL")]
@@ -319,15 +329,15 @@
     (run! close-node! removed-nodes)
     (doseq [n nodes]
       (close-node! (:id n))
-      (let [rid (value db "INSERT INTO nodes VALUES (?,?,?,NULL,?,?,?,?,?,?,?,?) RETURNING rowid"
-                       graph (:id n) s (:class n) (:status n) (:title n) (:short n) (:parent n) (:text n) (:text_hash n) (:data n))]
+      (let [rid (value db "INSERT INTO nodes (graph, id, from_seq, to_seq, class, status, title, short, parent, text, text_hash, data, reviewed) VALUES (?,?,?,NULL,?,?,?,?,?,?,?,?,?) RETURNING rowid"
+                       graph (:id n) s (:class n) (:status n) (:title n) (:short n) (:parent n) (:text n) (:text_hash n) (:data n) (:reviewed n))]
         (fts-insert! db rid n)))
     (doseq [[from type to] removed-edges]
       (close-edge! from type to)
       (adj-edit! graph type disj from to))
     (doseq [e edges]
       (close-edge! (:from e) (:type e) (:to e))
-      (exec! db "INSERT INTO edges VALUES (?,?,?,?,?,NULL,?,?)" graph (:from e) (:type e) (:to e) s (:status e) (:data e))
+      (exec! db "INSERT INTO edges (graph, \"from\", type, \"to\", from_seq, to_seq, status, data, reviewed) VALUES (?,?,?,?,?,NULL,?,?,?)" graph (:from e) (:type e) (:to e) s (:status e) (:data e) (:reviewed e))
       (adj-edit! graph (:type e) (if (= "accepted" (:status e)) conj disj) (:from e) (:to e)))
     (doseq [k discarded] (exec! db "INSERT OR IGNORE INTO discarded VALUES (?,?,?)" graph k s))
     ;; the version is set by the first row only (a graph's first event, or a rebuild
@@ -646,26 +656,58 @@
 
 (defn edge-page
   "Current accepted edges (not grounded-in), optionally of relation `rel`
-   (its id string) and/or touching node `node`: {:rows [[status data from to]]
-   — the first `cap` — :total n}."
-  [db graph rel node cap]
+   (its id string) and/or touching node `node`, only those a person reviewed
+   when `reviewed?`: {:rows [[status data from to]] — the first `cap` — :total n}."
+  [db graph rel node cap & [reviewed?]]
   (locked db
     (let [where (str "graph=? AND to_seq IS NULL AND status='accepted'"
                      ;; grounded-in only when asked for (graph-tools/list-edges' rule)
-                     (if rel " AND type=?" " AND type<>'grounded-in'") (when node " AND (\"from\"=? OR \"to\"=?)"))
+                     (if rel " AND type=?" " AND type<>'grounded-in'") (when node " AND (\"from\"=? OR \"to\"=?)")
+                     (when reviewed? " AND reviewed IS NOT NULL"))
           params (cond-> [graph] rel (conj rel) node (conj node node))]
       {:rows (apply rows db (str "SELECT status, data, \"from\", \"to\" FROM edges WHERE " where " ORDER BY type, \"from\", \"to\" LIMIT " (long cap)) params)
        :total (apply value db (str "SELECT count(*) FROM edges WHERE " where) params)})))
 
 (defn node-page
-  "Current topics, optionally of node type `kind` (its id string): {:ids —
-   the first `cap` by title — :total n}."
-  [db graph kind cap]
+  "Current topics, optionally of node type `kind` (its id string), only those
+   a person reviewed when `reviewed?`: {:ids — the first `cap` by title — :total n}."
+  [db graph kind cap & [reviewed?]]
   (locked db
-    (let [where (str "graph=? AND class='concepts' AND to_seq IS NULL" (when kind " AND json_extract(data, '$.kind')=?"))
+    (let [where (str "graph=? AND class='concepts' AND to_seq IS NULL" (when kind " AND json_extract(data, '$.kind')=?")
+                     (when reviewed? " AND reviewed IS NOT NULL"))
           params (cond-> [graph] kind (conj (str ":" kind)))]
       {:ids (mapv first (apply rows db (str "SELECT id FROM nodes WHERE " where " ORDER BY title LIMIT " (long cap)) params))
        :total (apply value db (str "SELECT count(*) FROM nodes WHERE " where) params)})))
+
+;; --- reviewed (fold/reviewed?): the counter and the queue, through nodes_review ---
+
+(def ^:private accepted-topics "graph=? AND class='concepts' AND status='accepted' AND to_seq IS NULL")
+
+(defn review-counts
+  "{:topics n :reviewed n}: `graph`'s accepted topics, and how many of them a
+   person reviewed since they last changed."
+  [db graph]
+  (locked db (let [[t r] (first (rows db (str "SELECT count(*), count(reviewed) FROM nodes WHERE " accepted-topics) graph))]
+               {:topics (or t 0) :reviewed (or r 0)})))
+
+(defn unreviewed-page
+  "The accepted topics no person reviewed — of node type `kind` (its id
+   string) when given — by title, id: {:ids — `limit` of them from offset
+   `from` — :total n}."
+  [db graph kind from limit]
+  (locked db
+    (let [where (str accepted-topics " AND reviewed IS NULL" (when kind " AND json_extract(data, '$.kind')=?"))
+          params (cond-> [graph] kind (conj (str ":" kind)))]
+      {:ids (mapv first (apply rows db (str "SELECT id FROM nodes WHERE " where " ORDER BY title, id LIMIT " (long limit) " OFFSET " (long from)) params))
+       :total (apply value db (str "SELECT count(*) FROM nodes WHERE " where) params)})))
+
+(defn unreviewed-of
+  "Those of `ids` that are accepted topics no person reviewed — of node type
+   `kind` when given — as a set."
+  [db graph ids kind]
+  (locked db (set (map first (in-chunks db (str "SELECT id FROM nodes WHERE graph=? AND +class='concepts' AND status='accepted' AND reviewed IS NULL AND to_seq IS NULL"
+                                                (when kind " AND json_extract(data, '$.kind')=?") " AND id")
+                                        (cond-> [graph] kind (conj (str ":" kind))) ids)))))
 
 (defn cq-count
   "One competency question's check in SQL (fold/cq-check's rule over the

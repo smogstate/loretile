@@ -1204,6 +1204,13 @@ textarea.json-raw, .kv-row textarea.json-raw { margin: 0; min-width: 0; min-heig
 /* the views drop-down (ui/views-dd): the saved views on every graph, «⋯» per row */
 .views-dd { width: min(300px, 100%); background: var(--panel); border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,.12); font-size: 13px; }
 .views-dd > summary { cursor: pointer; padding: 6px 10px; color: var(--accent); font-weight: 600; }
+/* reviewed (loretile.review): what no person looked at yet, a view like any; the popup's row */
+.view-unreviewed { display: block; width: calc(100% - 12px); margin: 6px 6px 2px; padding: 6px 10px; border: 1px dashed var(--accent); border-radius: 8px;
+  background: none; color: var(--accent); font: inherit; text-align: left; cursor: pointer; }
+.view-unreviewed:hover { background: var(--accent-soft); }
+.review-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; }
+.review-row .review-btn { font-size: 13px; padding: 3px 10px; }
+.review-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--fg); }
 .views-menu { padding: 0 6px 6px; }
 .views-menu p { margin: 4px 6px; font-size: 13px; }
 .views-none p.muted { font-size: 12.5px; }

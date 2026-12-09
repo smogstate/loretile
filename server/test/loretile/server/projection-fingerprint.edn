@@ -1,4 +1,4 @@
-{:projection-version 3,
+{:projection-version 4,
  :logs
  {"../kg/demo/guide.de.edn"
   {:events "5a20680da4e3b2b7", :rows "b8940723c503d5c4"},

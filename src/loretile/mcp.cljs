@@ -121,8 +121,8 @@
       (reply {:protocolVersion protocol-version
               :capabilities {:tools {}}
               :serverInfo {:name "loretile" :version "0.1"}
-              :instructions (str "A curated knowledge graph: every node was accepted by a person; relations are typed by the graph's ontology. "
-                                 "Start with describe-ontology, then search-nodes / open-node. A node marked STALE was written from a source that has since changed; a link marked «inferred» is the model's conclusion, not a quote — say so when you rely on it."
+              :instructions (str "A curated knowledge graph: relations are typed by the graph's ontology. "
+                                 "Start with describe-ontology, then search-nodes / open-node. A node marked STALE was written from a source that has since changed; a link marked «inferred» is the model's conclusion, not a quote — say so when you rely on it. Each node and link says whether a person reviewed it since it last changed («reviewed by …» or «not reviewed»): say so when you lean on unreviewed ones; reviewed: true on list-nodes, search-nodes or list-edges reads only what a person checked."
                                  (when (:sources @state)
                                    " The source documents are here too: when a node lacks a detail, read-source opens the passage it was written from, and search-sources searches the documents themselves.")
                                  "\n\nDESIGNING AN ONTOLOGY (check-model judges a model and names the principle a problem breaks):\n"

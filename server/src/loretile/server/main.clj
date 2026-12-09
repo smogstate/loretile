@@ -290,7 +290,7 @@
           (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
 (def ^:private graph-ops #{"events" "append" "delete" "copy" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"
-                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "tools"})
+                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "tools" "review"})
 
 (defn- scene!
   "A recipe (wiki/Views.md, loretile.server.scenes) replayed on graph `gid`:
@@ -368,6 +368,8 @@
                  (send-json! ex 200 (json/write-str r))
                  (send-text! ex 404 "no such node"))
         "changesets" (send-edn! ex 200 (graphs/pending-changesets gid))
+        ;; the review counter (fold/reviewed?): {topics, reviewed} off the projection
+        "review" (send-json! ex 200 (json/write-str (graphs/review gid)))
         ;; scenes (wiki/Views.md): one step, or a whole recipe, → a window's rows
         ("expand" "path" "select" "find" "cycles") (scene! ex gid [(-> b (dissoc :graph) (assoc :step op))])
         "scene" (scene! ex gid (:recipe b))

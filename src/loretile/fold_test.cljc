@@ -1224,6 +1224,59 @@
             evs (conj shop-events e)]
         (is (nil? (f/guard (f/kg evs) (ch-ops (f/undo-ops (f/kg shop-events) e)))))))))
 
+(deftest a-review-is-a-second-marker
+  ;; 2026-12-09: accepted = usable; reviewed = a person looked at it since it last changed
+  (let [by (fn [actor ts ev] (assoc ev :ev/actor actor :ev/ts ts))
+        mark (by "a-anna" 100 (merge (e :change :ops []) (ops/mark-reviewed ["invoice" "vat"] [["invoice" :governed-by "vat"]])))
+        guarded (fn [evs ev] (or (f/guard (f/kg evs) ev) (f/kg (conj evs ev))))
+        k (guarded shop-events mark)
+        evs (conj shop-events mark)
+        edge #(first (filter (fn [x] (= ["invoice" :governed-by "vat"] [(:from x) (:type x) (:to x)])) (:edges %)))]
+    (testing "marked in one change: who, when"
+      (is (= {:by "a-anna" :at 100} (get-in k [:concepts "invoice" :reviewed])))
+      (is (f/reviewed? (get-in k [:concepts "vat"])))
+      (is (= {:by "a-anna" :at 100} (:reviewed (edge k))))
+      (is (not (f/reviewed? (get-in k [:concepts "checkout"]))) "everything else is unreviewed")
+      (is (nil? (get-in k [:concepts "invoice" :properties])) "never a free property"))
+    (testing "a content change by someone else takes the mark off; the reviewer's own keeps it"
+      (let [k2 (guarded evs (by "a-boris" 200 (ch [:node-set "invoice" {:definition "иначе"}])))]
+        (is (not (f/reviewed? (get-in k2 [:concepts "invoice"]))))
+        (is (f/reviewed? (get-in k2 [:concepts "vat"])) "the others stay"))
+      (is (f/reviewed? (get-in (guarded evs (by "a-anna" 200 (ch [:node-set "invoice" {:definition "иначе"}]))) [:concepts "invoice"])))
+      (is (not (f/reviewed? (get-in (guarded evs (by "api" 200 (ch [:node-set "invoice" {:properties {"sla" "2 дня"}}]))) [:concepts "invoice"])))
+          "a property through the API: unreviewed again")
+      (is (not (f/reviewed? (edge (guarded evs (by "a-boris" 200 (ch [:edge-set "invoice" :governed-by "vat" {:properties {"since" 2024}}])))))))
+      (is (f/reviewed? (get-in (guarded evs (by "a-boris" 200 (ch [:node-set "invoice" {:title "Выставление счёта"}]))) [:concepts "invoice"]))
+          "the same words again change nothing"))
+    (testing "colour and icon never take it off"
+      (is (f/reviewed? (get-in (guarded evs (by "a-boris" 200 (ch [:node-set "invoice" {:color "#123456" :icon "x"}]))) [:concepts "invoice"]))))
+    (testing "unmarked"
+      (let [k2 (guarded evs (by "a-anna" 300 (merge (e :change :ops []) (ops/unmark-reviewed ["invoice"]))))]
+        (is (not (f/reviewed? (get-in k2 [:concepts "invoice"]))))))
+    (testing "the guard: a person, an accepted node or link that is there"
+      (is (= :invalid-schema (:error (f/guard (f/kg shop-events) (by "api" 1 (merge (e :change :ops []) (ops/mark-reviewed ["invoice"])))))) "not by an API client")
+      (is (= :invalid-schema (:error (f/guard (f/kg shop-events) (by "a-anna" 1 (ch [:node-set "invoice" {:reviewed {:by "a-boris" :at 1}}]))))) "never a forged mark")
+      (let [k (f/kg (conj shop-events (e :concept-proposed :concept (typed "p1" "Предложение" :process) :provenance :llm-drafted)))]
+        (is (= :invalid-schema (:error (f/guard k (by "a-anna" 1 (ch [:node-set "p1" {:reviewed true}]))))) "a proposal is not reviewed")
+        (is (nil? (f/guard k (by "a-anna" 1 (ch [:node-set "p1" {:status :accepted :reviewed true}])))) "accepted and reviewed at once"))
+      (is (= :missing (:error (f/guard (f/kg shop-events) (by "a-anna" 1 (merge (e :change :ops []) (ops/mark-reviewed ["nope"])))))))
+      (is (= :missing (:error (f/guard (f/kg shop-events) (by "a-anna" 1 (merge (e :change :ops []) (ops/mark-reviewed [] [["vat" :governed-by "invoice"]]))))))
+          "a mark never makes a link"))
+    (testing "undo: a reversing change"
+      (let [undo (fn [evs ev] (let [ops (f/undo-ops (f/kg evs) ev)] (by (:ev/actor ev) 500 (ch-ops ops))))
+            u (undo shop-events mark)
+            k2 (guarded evs u)]
+        (is (nil? (f/guard k u)))
+        (is (not (f/reviewed? (get-in k2 [:concepts "invoice"]))))
+        (is (not (f/reviewed? (edge k2))))
+        (let [unmark (by "a-anna" 300 (merge (e :change :ops []) (ops/unmark-reviewed ["invoice"])))
+              k3 (guarded (conj evs unmark) (undo evs unmark))]
+          (is (= {:by "a-anna" :at 500} (get-in k3 [:concepts "invoice" :reviewed])) "an unmark undone marks it again"))
+        (let [rm (by "a-anna" 300 (ch [:node-remove "invoice"]))
+              k3 (guarded (conj evs rm) (undo evs rm))]
+          (is (f/reviewed? (get-in k3 [:concepts "invoice"])) "a removed node comes back with its mark")
+          (is (f/reviewed? (edge k3))))))))
+
 (deftest an-ontology-that-can-grow-hears-about-unfitting-pairs
   ;; slice 4 (2026-11-20): role ↔ rule has no relation in the shop ontology;
   ;; a signalled pair of them is asked only when the ontology can grow
@@ -1309,12 +1362,12 @@
       (is (not (str/includes? (gt/open-node {:kg kg} "invoice") "unanswered"))))
     (testing "search, list (foundations first, by type), describe, check"
       (is (str/starts-with? (gt/search-nodes kg nil "счёт") "invoice — Выставление счёта [process]"))
-      (is (= ["checkout — Оформление заказа [process]" "invoice — Выставление счёта [process]"]
+      (is (= ["checkout — Оформление заказа [process] · not reviewed" "invoice — Выставление счёта [process] · not reviewed"]
              (str/split-lines (gt/list-nodes kg :process))))
       (is (str/includes? (gt/describe-ontology kg) "- triggers — запускается после (process → process) [ordering]"))
       (is (str/includes? (gt/describe-ontology kg) "reads from the LATER node to the EARLIER one"))
       (is (str/includes? (gt/check-cqs kg) "answered 1/2; gaps: Оформление заказа"))
-      (is (= "Бухгалтер (accountant) —выполняет→ Выставление счёта (invoice)" (gt/list-edges kg :performs nil)))
+      (is (= "Бухгалтер (accountant) —выполняет→ Выставление счёта (invoice) · not reviewed" (gt/list-edges kg :performs nil)))
       (is (= 3 (count (str/split-lines (gt/list-edges kg nil "invoice")))) "every relation around one node")
       (is (str/includes? (gt/list-edges kg nil nil 1) "… and 2 more")))
     (testing "a learning graph reads in its model's words"
@@ -1425,7 +1478,7 @@
                        (e :concept-accepted :concept (assoc (typed "run" "Weekly run" :process) :source-id "src-ap" :evidence "Payment Runs are completed on Thursdays."))
                        (e :source-updated :id "src-ap" :change :material :concepts ["tolerance"])
                        (e :source-updated :id "src-ap" :change :patch :concepts ["run"])])]
-        (is (= "tolerance — 10% tolerance [rule]" (gt/list-nodes kg2 nil true)))
+        (is (= "tolerance — 10% tolerance [rule] · not reviewed" (gt/list-nodes kg2 nil true)))
         (is (= "no stale nodes: no source changed under what the graph says" (gt/list-nodes (f/kg shop-events) nil true)))
         (is (str/includes? (gt/open-node {:kg kg2} "tolerance") "quote from its source: «All invoices are subject to a 10% PO tolerance.»"))))))
 

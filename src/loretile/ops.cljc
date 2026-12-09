@@ -103,3 +103,20 @@
   "Who answers for the graph: a team and how to reach it — trimmed, blanks dropped."
   [owner]
   (change [[:graph-set {:owner (into {} (keep (fn [[k v]] (let [v (str/trim (str v))] (when (seq v) [k v])))) owner)}]]))
+
+;; --- reviewed: a person looked at it (2026-12-09) ------------------------------
+
+(defn- review-ops [v ids edge-keys]
+  (concat (for [id ids] [:node-set id {:reviewed v}])
+          (for [[from type to] edge-keys] [:edge-set from type to {:reviewed v}])))
+
+(defn mark-reviewed
+  "Topics `ids` and links `edge-keys` ([from type to]) marked reviewed by the
+   event's actor — one change, however many."
+  ([ids] (mark-reviewed ids nil))
+  ([ids edge-keys] (change (review-ops true ids edge-keys))))
+
+(defn unmark-reviewed
+  "The review mark taken off topics `ids` and links `edge-keys`."
+  ([ids] (unmark-reviewed ids nil))
+  ([ids edge-keys] (change (review-ops nil ids edge-keys))))

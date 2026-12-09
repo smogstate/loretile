@@ -54,10 +54,11 @@
   "search-nodes by the server's search (FTS, and vectors when a model makes
    them); words in memory when the store finds no topic."
   [gid]
-  (fn [kg {:keys [query mode]} _]
-    (or (gt/format-hits kg nil (for [[id class _ short parent] (graphs/search gid query 30 mode)]
-                                 {:id id :class class :short short :parent parent}))
-        (gt/search-nodes kg nil query nil mode))))
+  (fn [kg {:keys [query mode reviewed]} _]
+    (let [fence (when (true? reviewed) (gt/reviewed-fence kg))]
+      (or (gt/format-hits kg fence (for [[id class _ short parent] (graphs/search gid query 30 mode)]
+                                     {:id id :class class :short short :parent parent}))
+          (gt/search-nodes kg fence query nil mode)))))
 
 (def ^:private part-cap 500)
 
@@ -73,15 +74,16 @@
       "open-node" (run (part [(str (:id args))]) args {})
       "search-nodes" (let [hits (graphs/search gid (str (:query args)) 30 (:mode args))
                            kg (part (distinct (keep (fn [[id class _ _ parent]] (if (= "concepts" class) id parent)) hits)))]
-                       (or (gt/format-hits kg nil (for [[id class _ short parent] hits] {:id id :class class :short short :parent parent}))
+                       (or (gt/format-hits kg (when (true? (:reviewed args)) (gt/reviewed-fence kg))
+                                           (for [[id class _ short parent] hits] {:id id :class class :short short :parent parent}))
                            "nothing found: try other words"))
       "list-nodes" (if (true? (:stale args))
                      (str "Not offered past " graphs/window-limit " topics: search-nodes, or open-node, says whether a node is stale.")
-                     (let [{:keys [kg total]} (graphs/node-part gid (not-empty (:type args)) part-cap)]
+                     (let [{:keys [kg total]} (graphs/node-part gid (not-empty (:type args)) part-cap (true? (:reviewed args)))]
                        (str (run kg (dissoc args :stale) {}) (more (count (:concepts kg)) total "nodes"))))
       "list-edges" (let [rel (some-> (:relation args) not-empty) node (some-> (:node args) not-empty)
-                         {:keys [kg total]} (graphs/edge-part gid rel node part-cap)]
-                     (str (gt/list-edges kg (some-> rel keyword) node part-cap) (more (count (:edges kg)) total "relations")))
+                         {:keys [kg total]} (graphs/edge-part gid rel node part-cap (true? (:reviewed args)))]
+                     (str (gt/list-edges kg (some-> rel keyword) node part-cap (true? (:reviewed args))) (more (count (:edges kg)) total "relations")))
       "find-cycles" (let [rel (some-> (:relation args) not-empty)
                           kg (part [])]
                       (if (and rel (nil? (profile/relation (fold/profile kg) (keyword rel))))
@@ -297,7 +299,8 @@
               :serverInfo {:name "loretile" :version "0.1"}
               :instructions (str "Loretile's graphs: curated knowledge graphs, each typed by its ontology. "
                                  "list-graphs first, then describe-ontology, search-nodes and open-node on a graph's URN. "
-                                 "A node marked STALE was written from a source that has since changed; a link marked «inferred» is a model's conclusion, not a quote."
+                                 "A node marked STALE was written from a source that has since changed; a link marked «inferred» is a model's conclusion, not a quote. "
+                                 "Each node and link says whether a person reviewed it since it last changed («reviewed by …» or «not reviewed»): what agents, imports and the API wrote is unreviewed until a person looks — say so when your answer leans on unreviewed nodes, and pass reviewed: true to list-nodes, search-nodes or list-edges to read only what a person checked."
                                  (when (writes?) " Writes (change, create-graph) are judged by the graph's rules like any author's edit and are visible to every user at once.")
                                  ;; the design principles (loretile.design): the same advice the in-app assistant gives
                                  "\n\nDESIGNING AN ONTOLOGY (check-model judges a model and names the principle a problem breaks):\n"

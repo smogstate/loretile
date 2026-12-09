@@ -228,10 +228,10 @@
 (defn edge-part
   "The first `cap` edges of relation `rel` and/or touching `node` as a
    graph (their ends and the small classes with them), and how many there are:
-   {:kg :total}."
-  [gid rel node cap]
+   {:kg :total}; only those a person reviewed when `reviewed?`."
+  [gid rel node cap & [reviewed?]]
   (read-graph gid (fn [db _]
-                    (let [{erows :rows total :total} (proj/edge-page db gid rel node cap)
+                    (let [{erows :rows total :total} (proj/edge-page db gid rel node cap reviewed?)
                           ends (distinct (mapcat (fn [[_ _ f t]] [f t]) erows))
                           part (proj/window-rows db gid [])
                           nodes (proj/rows-by-ids db gid ends)]
@@ -240,14 +240,19 @@
                        :total total}))))
 
 (defn node-part
-  "The first `cap` topics (of type `kind`) as a graph, and how many there
-   are: {:kg :total}."
-  [gid kind cap]
+  "The first `cap` topics (of type `kind`; only those a person reviewed when
+   `reviewed?`) as a graph, and how many there are: {:kg :total}."
+  [gid kind cap & [reviewed?]]
   (read-graph gid (fn [db _]
-                    (let [{:keys [ids total]} (proj/node-page db gid kind cap)
+                    (let [{:keys [ids total]} (proj/node-page db gid kind cap reviewed?)
                           part (proj/window-rows db gid [])]
                       {:kg (fold/with-indexes (gs/rows->kg (assoc part :nodes (concat (:nodes part) (proj/rows-by-ids db gid ids)) :edges [])))
                        :total total}))))
+
+(defn review
+  "{:topics :reviewed} of graph `gid` (proj/review-counts): the counter «Reviewed n of m»."
+  [gid]
+  (read-graph gid (fn [db _] (proj/review-counts db gid))))
 
 (defn cq-check
   "fold/cq-check's answer for competency question `cq` over the whole of

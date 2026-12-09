@@ -146,6 +146,7 @@
                  (when (fold/stale? kg id) ["lt:stale" "true"])
                  (when-let [a (:added-by c)] ["dcterms:creator" (lit (fold/author-name kg a))])
                  (when-let [b (:changed-by c)] ["lt:lastChangedBy" (lit (fold/author-name kg b))])
+                 (when-let [r (:reviewed c)] ["lt:reviewedBy" (lit (fold/author-name kg (:by r)))])
                  (when-let [d (gt/day (:changed-at c))] ["dcterms:modified" (str (lit d) "^^xsd:date")])
                  (when (= :deprecated (:status c)) ["owl:deprecated" "true"])]
                 ;; what a person set on the node, under its own key

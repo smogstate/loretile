@@ -169,12 +169,14 @@ const check = (ok, name) => {
   await sleep(6500);
   check((await page.$$('.panel .item')).length === 2, 'question retired after the ring closes');
   // a link's × is guarded like any removal: a ring, ↺ takes it back, written when the ring closes
-  await page.click('.panel .chip .chip-x'); await sleep(300);
+  // centred first: scrolled only «into view», it sat under the panel's sticky head
+  const chipX = async (sel) => { await page.$eval(sel, (x) => x.scrollIntoView({ block: 'center' })); await page.click(sel); };
+  await chipX('.panel .chip .chip-x'); await sleep(300);
   check(await page.$('.panel .chip .chip-x.pending') !== null && (await page.$$('.edge-requires')).length > 0,
     "a link's × arms the ring — the link is still there");
-  await page.click('.panel .chip .chip-x.pending'); await sleep(6500);
+  await chipX('.panel .chip .chip-x.pending'); await sleep(6500);
   check((await page.$$('.edge-requires')).length > 0, '↺ takes it back: the link stays after the ring would have closed');
-  await page.click('.panel .chip .chip-x'); await sleep(6500);
+  await chipX('.panel .chip .chip-x'); await sleep(6500);
   check((await page.$$('.edge-requires')).length === 0, 'link removed from the topic panel once the ring closes');
 
   // -- screenshots (1280 + 390)

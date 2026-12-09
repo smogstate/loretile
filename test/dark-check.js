@@ -137,7 +137,8 @@ const LOOK = (sels) => {
       await page.click('.view-save button[type=submit]'); await sleep(800);
       // the views drop-down: a row, its «⋯» opened
       await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-open');
-      await page.click('.views-menu .view-more'); await page.waitForSelector('.views-menu .view-pin');
+      await sleep(500); // the «Not reviewed (N)» count arrives and redraws the menu
+      await page.evaluate(() => document.querySelector('.views-menu .view-more').click()); await page.waitForSelector('.views-menu .view-pin');
       await page.hover('.views-menu .view-open'); await sleep(100);
       await shot('views-menu');
       await judge('view bar', ['.view-bar', '.views-dd'], ['.vb-words', '.vb-btn', '.views-dd > summary', '.views-menu .view-open', '.views-menu .view-more', '.views-menu .view-pin', '.views-menu .view-rename']);
@@ -179,7 +180,8 @@ const LOOK = (sels) => {
       await sleep(1200);
       // the most connected: the views drop-down's last section
       await page.click('.views-btn'); await page.waitForSelector('.views-dd .hubs summary');
-      await page.click('.hubs summary'); await sleep(200);
+      await sleep(500); // the «Not reviewed (N)» count arrives and redraws the menu
+      await page.evaluate(() => document.querySelector('.hubs summary').click()); await sleep(200);
       await page.hover('.hubs li:nth-child(2) button'); await sleep(100);
       await shot('star-system');
       await judge('star system', ['.levels', '.views-dd', '.hood-note'],

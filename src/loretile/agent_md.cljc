@@ -37,7 +37,8 @@
               (remove nil?
                       [(str "## " (:title c) " `" id "`")
                        (str "- type: " (name (or kind :concept))
-                            (when (fold/stale? kg id) " · **STALE** (its source changed; re-check before relying on it)"))
+                            (when (fold/stale? kg id) " · **STALE** (its source changed; re-check before relying on it)")
+                            (gt/review-note kg c))
                        (when-let [a (gt/authorship kg c)] (str "- " a))
                        (when-let [ps (seq (fold/node-props c))]
                          (str/join "\n" (for [[k v] ps] (str "- " (name k) ": " v))))
@@ -77,6 +78,6 @@
                           (str "- `" (name (:id r)) "` " (:label r)
                                (when (:inverse r) (str " / " (:inverse r)))
                                (when (seq (:description r)) (str ": " (:description r))))))
-         "\n\nEvery node below was accepted by a person; a node marked STALE was written from a source that has since changed; "
+         "\n\nEach node below says whether a person reviewed it since it last changed; a node marked STALE was written from a source that has since changed; "
          "a link marked *inferred* is the model's conclusion, not a quote.\n\n"
          (str/join "\n" (for [id (concat ids rest-ids)] (node-section kg p (get-in kg [:concepts id])))))))

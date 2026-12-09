@@ -1020,6 +1020,17 @@
    :ui/view-cycles-by {:ru "циклы по связи «{rel}»" :de "Zyklen über „{rel}“" :en "cycles of «{rel}»"}
    :ui/view-find {:ru "поиск «{q}»" :de "Suche „{q}“" :en "search «{q}»"}
    :ui/view-galaxy {:ru "галактика «{name}»" :de "Galaxie „{name}“" :en "galaxy «{name}»"}
+   ;; reviewed (loretile.review): a person looked at it since it last changed
+   :ui/view-unreviewed {:ru "непросмотренные" :de "ungeprüft" :en "unreviewed"}
+   :ui/review-mark {:ru "Отметить просмотренным" :de "Als geprüft markieren" :en "Mark reviewed"}
+   :ui/review-unmark {:ru "Снять отметку «просмотрено»" :de "Markierung „geprüft“ entfernen" :en "Unmark reviewed"}
+   :ui/reviewed-by {:ru "Просмотрено: {who}, {day}" :de "Geprüft von {who} am {day}" :en "Reviewed by {who} on {day}"}
+   :ui/not-reviewed {:ru "Ещё никто не просмотрел" :de "Noch von niemandem geprüft" :en "Not reviewed yet"}
+   :ui/review-view {:ru "Не просмотрено ({n})" :de "Nicht geprüft ({n})" :en "Not reviewed ({n})"}
+   :ui/review-all {:ru "Отметить просмотренными все {n} в этом виде" :de "Alle {n} in dieser Ansicht als geprüft markieren" :en "Mark all {n} in this view reviewed"}
+   :ui/review-all-ask {:ru "Отметить просмотренными эти {n} и связи между ними ({m})?" :de "Diese {n} und die {m} Verbindungen zwischen ihnen als geprüft markieren?" :en "Mark these {n} and the {m} links among them reviewed?"}
+   :ui/review-all-yes {:ru "Отметить" :de "Markieren" :en "Mark"}
+   :ui/review-marked {:ru "Отмечено просмотренным: {n}" :de "Als geprüft markiert: {n}" :en "Marked reviewed: {n}"}
    :ui/view-hidden-links {:ru "Ещё связей вне вида: {n} — нажмите, чтобы добавить этих соседей" :de "{n} weitere Verbindungen außerhalb der Ansicht — antippen, um diese Nachbarn hinzuzufügen" :en "{n} more links outside the view — tap to add those neighbours"}
    :ui/view-back {:ru "Назад" :de "Zurück" :en "Back"}
    :ui/view-forward {:ru "Вперёд" :de "Vorwärts" :en "Forward"}

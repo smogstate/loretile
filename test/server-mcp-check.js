@@ -85,11 +85,24 @@ const client = (base, token = 'secret') => {
     check(!(await call('create-graph', { graph: G, title: 'Из агента' })).error, 'create-graph makes a graph under its URN');
     check((await call('create-graph', { graph: G, title: 'Ещё раз' })).error, 'a URN taken: refused');
     check((await call('create-graph', { graph: 'agent', title: 'x' })).error, 'not a URN: refused');
-    const ch = await call('change', { graph: G, nodes: [{ id: 'x', title: 'Икс', definition: 'Узел от агента.' }, { id: 'y', title: 'Игрек' }],
+    const ch = await call('change', { graph: G, nodes: [{ id: 'x', type: 'Concept', title: 'Икс', definition: 'Узел от агента.' }, { id: 'y', type: 'Concept', title: 'Игрек' }],
                                       edges: [{ from: 'y', relation: 'requires', to: 'x' }] });
     check(!ch.error && /has 2 events/.test(ch.text), 'change stores one change (a patch: nodes and edges in JSON): ' + ch.text);
     check(/Икс/.test((await call('list-nodes', { graph: G })).text), 'and the graph reads it back');
     check(/:ev\/actor "mcp"/.test(await app.events(G)), 'the change is the agent\'s (:ev/actor "mcp")');
+    // reviewed (fold/reviewed?): what an agent wrote is unreviewed; a person's mark is read back, and asked for alone
+    check(/Икс \[Concept\] · not reviewed/.test((await call('list-nodes', { graph: G })).text), 'list-nodes says what no person reviewed');
+    const mark = await (await app.append(G, `[{:ev/id "rv1" :ev/ns "${G}" :ev/actor "a-vera" :ev/ts 1792540800000 :ev/type :change :ops [[:node-set "x" {:reviewed true}] [:edge-set "y" :requires "x" {:reviewed true}]]}]`)).text();
+    check(!/:error/.test(mark), 'a person marks Икс and its link reviewed (through the app\'s append): ' + mark.slice(0, 120));
+    check(/reviewed by a-vera on 2026-10-21/.test((await call('open-node', { graph: G, id: 'x' })).text), 'open-node: reviewed by whom, when');
+    const onlyRev = (await call('list-nodes', { graph: G, reviewed: true })).text;
+    check(/Икс/.test(onlyRev) && !/Игрек/.test(onlyRev), 'list-nodes reviewed: true reads only what a person reviewed: ' + onlyRev);
+    check(/· reviewed by a-vera/.test((await call('list-edges', { graph: G, reviewed: true })).text), 'list-edges reviewed: true');
+    check(!/^y — /m.test((await call('search-nodes', { graph: G, query: 'Игрек', reviewed: true })).text) && /^y — /m.test((await call('search-nodes', { graph: G, query: 'Игрек' })).text), 'search-nodes reviewed: true');
+    const agentMark = await (await app.append(G, `[{:ev/id "rv2" :ev/ns "${G}" :ev/actor "mcp" :ev/ts 1 :ev/type :change :ops [[:node-set "y" {:reviewed true}]]}]`)).text();
+    check(/:error/.test(agentMark), 'only a person marks a review');
+    check(!(await call('change', { graph: G, nodes: [{ id: 'x', definition: 'Иначе.' }] })).error && /Икс \[Concept\] · not reviewed/.test((await call('list-nodes', { graph: G })).text),
+      'an agent\'s change to it: unreviewed again');
     const cycle = await call('change', { graph: G, edges: [{ from: 'x', relation: 'requires', to: 'y' }] });
     check(cycle.error && /Refused, nothing stored/.test(cycle.text), 'a change the guard refuses (a cycle) stores nothing: ' + cycle.text.slice(0, 120));
     check((await call('change', { graph: G, edges: [{ from: 'x' }] })).error, 'an edge with no relation: an error, nothing stored');

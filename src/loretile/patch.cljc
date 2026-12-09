@@ -37,7 +37,7 @@
 (def ^:private keep-on-replace
   "What `replace` leaves on a node or edge whatever the patch says: the
    fold's own keys, the class, the identity."
-  #{:id :is :version :changed-by :changed-at :added-by :stale? :provenance :from :to :type
+  #{:id :is :version :changed-by :changed-at :added-by :stale? :reviewed :provenance :from :to :type
     :concept-id :primary-concept-id :updated})
 
 (defn id? [x] (and (string? x) (not (str/blank? x))))

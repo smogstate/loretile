@@ -11,6 +11,7 @@
             [loretile.server.config :as config]
             [loretile.server.graphs :as graphs]
             [loretile.server.mcp :as mcp]
+            [loretile.server.patch :as patch]
             [loretile.server.projection :as proj]
             [loretile.server.scenes :as scenes]
             [loretile.server.test-model :as tm])
@@ -353,3 +354,41 @@
              (is (nil? (mcp/run-read-tool gen tool {:nodes [{:id "w" :title "W"}]})) (str tool " is refused to the app")))
            (is (not (some #{"w"} (keys (:concepts (:kg (graphs/kg-of gen)))))) "nothing was written")
            (finally (reset! config/current before))))))
+
+;; --- reviewed (fold/reviewed?, 2026-12-09): counted, queued and read off the projection ---
+
+(def rev "urn:test:scenes:rev")
+(defonce rev-made
+  (graphs/append! rev [(apply e rev "r1" (concat [tm/bind [:graph-set {:title "Обзор"}]] (map topic ["a" "b" "c" "d"]) [(req "b" "a") (req "c" "a")]))] 0))
+
+(deftest a-review-is-counted-queued-and-read
+  (is (= 1 (:seq rev-made)) (pr-str rev-made))
+  (is (= {:topics 4 :reviewed 0} (graphs/review rev)) "a fresh graph: nothing reviewed")
+  (let [mark (assoc (e rev "r2" [:node-set "a" {:reviewed true}] [:node-set "b" {:reviewed true}] [:edge-set "b" :requires "a" {:reviewed true}])
+                    :ev/actor "a-anna" :ev/ts 1792540800000)]
+    (is (= 2 (:seq (graphs/append! rev [mark] 1)))))
+  (is (:error (graphs/append! rev [(e rev "r3" [:node-set "c" {:reviewed true}])] 2)) "only a person marks a review")
+  (testing "the counter and the queue, off the projection"
+    (is (= {:topics 4 :reviewed 2} (graphs/review rev)))
+    (is (= ["c" "d"] (:ids (step rev {:step "unreviewed"}))) "first: the graph's unreviewed topics, by title")
+    (is (= 2 (:total (info (step rev {:step "unreviewed" :limit 1})))))
+    (is (= ["c"] (:ids (scenes/replay rev (first (scenes/checked [{:step "show" :ids ["a" "b" "c"]} {:step "unreviewed"}]))))) "after a step: the scene's own")
+    (is (= [] (:ids (step rev {:step "unreviewed" :type "Nope"})))))
+  (testing "a reader asks for reviewed nodes only; by default everything, marked"
+    (let [call #(get-in (mcp/handle {:id 1 :method "tools/call" :params {:name %1 :arguments (assoc %2 :graph rev)}}) [:result :content 0 :text])]
+      (is (str/includes? (call "open-node" {:id "a"}) "reviewed by a-anna on 2026-10-21"))
+      (is (str/includes? (call "open-node" {:id "c"}) "not reviewed"))
+      (is (str/includes? (call "list-nodes" {}) "c — Тема c [Concept] · not reviewed"))
+      (is (not (str/includes? (call "list-nodes" {:reviewed true}) "Тема c")))
+      (is (str/includes? (call "list-nodes" {:reviewed true}) "a — Тема a [Concept] · reviewed by a-anna"))
+      (is (str/includes? (call "list-edges" {:relation "requires"}) "Тема c (c) —"))
+      (is (not (str/includes? (call "list-edges" {:relation "requires" :reviewed true}) "(c)")))
+      (is (not (str/includes? (call "search-nodes" {:query "Тема" :reviewed true}) "Тема c")))
+      (is (str/includes? (call "search-nodes" {:query "Тема"}) "· not reviewed")))
+    (is (= ["a" "b"] (:ids (proj/node-page @graphs/db rev nil 10 true))) "a big graph's list, in SQL")
+    (is (= 1 (:total (proj/edge-page @graphs/db rev "requires" nil 10 true)))))
+  (testing "a write through the patch API is unreviewed again"
+    (is (= 200 (first (patch/apply! {:graph rev :id "rev-p1" :nodes [{:id "a" :definition "иначе"}]} "api"))))
+    (is (= {:topics 4 :reviewed 1} (graphs/review rev)))
+    (is (not (fold/reviewed? (get-in (:kg (graphs/kg-of rev)) [:concepts "a"]))))
+    (is (fold/reviewed? (get-in (:kg (graphs/kg-of rev)) [:concepts "b"])) "what it did not change keeps its mark")))
