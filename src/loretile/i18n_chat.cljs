@@ -56,6 +56,19 @@
    :chat/doc-pages {:ru "{n} стр., " :de "{n} S., " :en "{n} pg., "}
    :chat/doc-chars {:ru "{n} знаков" :de "{n} Zeichen" :en "{n} characters"}
    :chat/doc-truncated {:ru "; ИИ-модель прочтёт только первые {n}" :de "; das KI-Modell liest nur die ersten {n}" :en "; the AI model reads only the first {n}"}
+   :chat/doc-size {:ru "{chars} знаков · частей: {parts} · около {tokens} токенов из дневного лимита ассистента"
+                   :de "{chars} Zeichen · {parts} Teile · etwa {tokens} Tokens des heutigen Assistenten-Limits"
+                   :en "{chars} characters · {parts} parts · about {tokens} tokens of today's assistant limit"}
+   :chat/doc-left {:ru " (осталось {left})" :de " (übrig: {left})" :en " ({left} left)"}
+   :chat/doc-over-budget {:ru " — больше, чем осталось на сегодня ({left})" :de " — mehr, als heute übrig ist ({left})" :en " — more than is left today ({left})"}
+   :chat/extent-all {:ru "Прочитать всё" :de "Alles lesen" :en "Read all"}
+   :chat/extent-first {:ru "Только первые {n} знаков" :de "Nur die ersten {n} Zeichen" :en "Only the first {n} characters"}
+   :chat/extent-pages {:ru "Страницы" :de "Seiten" :en "Pages"}
+   :chat/extent-from {:ru "со страницы" :de "ab Seite" :en "from page"}
+   :chat/extent-to {:ru "по страницу" :de "bis Seite" :en "to page"}
+   :chat/busy-reading {:ru "Ещё читаю «{name}» — часть {i} из {n}. Остановите чтение, чтобы отправить другое."
+                       :de "Lese noch „{name}“ — Teil {i} von {n}. Stoppen Sie das Lesen, um etwas anderes zu senden."
+                       :en "Still reading «{name}» — part {i} of {n}. Stop it to send something else."}
    :chat/file-read-error {:ru "Не смог прочитать файл: "
                            :de "Datei konnte nicht gelesen werden: "
                            :en "Could not read the file: "}

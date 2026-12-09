@@ -54,6 +54,9 @@ function makePdf(pageTexts) {
 // 15 pages of ~4k characters: parts of 20k
 const PDF = path.join(dir, 'hotel.pdf');
 fs.writeFileSync(PDF, makePdf(Array.from({ length: 15 }, (_, i) => Array.from({ length: 90 }, (_, j) => `Page ${i + 1}, line ${j + 1}: the receptionist books a room.`))));
+// another 15 pages, another file: past the budget (no earlier reading of it to continue)
+const SPA = path.join(dir, 'spa.pdf');
+fs.writeFileSync(SPA, makePdf(Array.from({ length: 15 }, (_, i) => Array.from({ length: 90 }, (_, j) => `Page ${i + 1}, line ${j + 1}: the guest books a massage.`))));
 // a derive reply naming the relation that orders the steps (real-model run 2026-11-20)
 const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', label: 'идёт после', inverse: 'предшествует', from: 'process', to: 'process' }], ordering: 'follows' };
 
@@ -96,8 +99,15 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   const drop = async (file, script) => {
     await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(400);
     await page.evaluate((s) => { window.__script = s; window.__calls = []; }, script);
-    await (await page.$('.composer input[type=file]')).uploadFile(file); await sleep(700);
-    await page.click('.composer .chat-sendbtn'); await sleep(1200);
+    // no Send: attaching goes on by itself — the reading at once here, the file card in a data graph;
+    // only a file whose earlier reading is unfinished waits (continue it, or Send to read it from the start)
+    const read = async () => ((await msgs()).match(/Прочитан «/g) || []).length;
+    const n = await read();
+    await (await page.$('.composer input[type=file]')).uploadFile(file);
+    for (let i = 0; i < 100 && (await read()) === n; i++) await sleep(50);
+    if (await page.$('.doc-chip')) await page.click('.composer .chat-sendbtn');
+    // the reading started about now: a long PDF's checks below count from here
+    await sleep(1150);
   };
 
   // an ontology graph, then a document dropped into its assistant
@@ -105,7 +115,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await drop(DOC, [REPLY]);
   const calls = await page.evaluate(() => window.__calls);
   check(calls.length === 1 && /ВИДЫ вещей/.test(calls[0].system) && /Бухгалтер выполняет/.test(calls[0].user),
-    'the model is asked for kinds of things and how they relate, with the document');
+    'attached, no Send: the model is asked at once for kinds of things and how they relate, with the document');
   check((await page.$$('.card-type')).length === 3 && (await page.$$('.card-relation')).length === 2,
     'three type cards and two relation cards');
   check(!(await page.$$eval('.card-relation', (cs) => cs.some((c) => /реализует/.test(c.textContent)))), 'a reserved id never becomes a card');
@@ -199,6 +209,18 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await newChat();
   await page.evaluate(() => { window.__delay = 4000; });
   await drop(PDF, [{ types: [{ id: 'room', label: 'номер', description: 'Где живут.' }], relations: [] }]);
+  check(/^[\d\s]+ знаков · частей: 4 · около [\d\s]+ токенов из дневного лимита ассистента \(осталось [\d\s]+\)$/
+    .test(await page.$eval('.intake-progress .progress-size', (e) => e.textContent).catch(() => '')),
+    'a reading started without the file card names its size and cost on the progress card');
+  // SEND WHILE BUSY says what runs, Stop at hand, the words kept in the field
+  await page.type('.composer textarea', 'ещё вопрос'); await page.click('.composer .chat-sendbtn'); await sleep(200);
+  const lastMsg = await page.$$eval('.chat .msgs .msg', (m) => m.map((x) => x.textContent).pop());
+  check(/^Ещё читаю «hotel\.pdf» — часть 1 из 4\. Остановите чтение, чтобы отправить другое\.$/.test(lastMsg)
+        && await page.$('.intake-progress .stop') !== null,
+    'Send while reading says what runs, with Stop on the progress card: ' + lastMsg);
+  check((await page.$eval('.composer textarea', (e) => e.value)) === 'ещё вопрос' && (await page.evaluate(() => window.__calls.length)) === 1,
+    'the words stay in the field, nothing more is asked of the model');
+  await page.click('.composer textarea', { clickCount: 3 }); await page.keyboard.press('Backspace');
   const secs = async () => +(((await card()) || {}).now || '').replace(/.* (\d+) с$/, '$1');
   const s1 = await secs();
   await sleep(2000);
@@ -286,6 +308,30 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await page.evaluate(() => { window.__delay = 0; });
   await page.click('.reading-resume .resume-drop'); await sleep(200);
   check(await page.$('.reading-resume') === null, 'dismissed, the offer is gone');
+  await newChat();
+
+  // PAST TODAY'S BUDGET a reading that would start at once asks first — how much, never what:
+  // the file card with the size and «more than is left today», a PDF's pages from–to
+  // 40 000 tokens left today: the whole of it (≈ 49 000) is past that, pages 1–4 are not
+  await page.evaluate(() => { const u = localStorage.getItem('loretile-llm-usage') || ''; const used = +((u.match(/:tokens (\d+)/) || [])[1] || 0);
+    localStorage.setItem('loretile-llm-budget', String(used + 40000)); });
+  await drop(SPA, [P[0]]);
+  const over = await page.evaluate(() => {
+    const c = document.querySelector('.card-triage');
+    return c && { size: (c.querySelector('.triage-size') || {}).textContent || '', what: c.querySelectorAll('.triage-choice').length,
+      ext: [...c.querySelectorAll('.triage-extent')].map((e) => e.value + (e.checked ? '*' : '')).join(',') };
+  });
+  check(!!over && over.what === 0 && over.ext === 'all*,pages' && /больше, чем осталось на сегодня/.test(over.size)
+        && (await page.evaluate(() => window.__calls.length)) === 0,
+    'past the budget an ontology graph asks how much to read, no model call yet: ' + JSON.stringify(over));
+  await page.focus('.card-triage .triage-to'); await sleep(100);
+  await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.type('4'); await sleep(100);
+  await page.click('.card-triage .triage-go'); await sleep(1500);
+  for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);
+  const spaCalls = await page.evaluate(() => window.__calls);
+  check(spaCalls.length === 1 && /\[стр\. 1\]/.test(spaCalls[0].user) && /\[стр\. 4\]/.test(spaCalls[0].user) && !/\[стр\. 5\]/.test(spaCalls[0].user),
+    'pages 1–4 picked: one part, only those pages read: ' + spaCalls.map((c) => (c.user.match(/\[стр\. \d+\]/g) || []).join('')).join(' / '));
+  await page.evaluate(() => localStorage.removeItem('loretile-llm-budget'));
   await newChat();
 
   // an ontology FILE is read by code: no model call

@@ -50,7 +50,7 @@
 ;; a long document's reading, kept with the sitting until every part is read —
 ;; a reload, Stop or an error mid-way leaves its unread parts to continue
 ;; (`continue-reading!`). Never the text: that is the graph's source.
-;; {:graph :kind :data|:model :source :name :pages :said :changeset?
+;; {:graph :kind :data|:model :source :name :pages :said :changeset? :extent (how much was read, `doc-extent`)
 ;;  :cuts [[at cap upto]] (re-cuts, `cut-parts`) :parts [{:from :to :status}]}
 (defonce reading (r/atom nil))
 ;; its graph deleted (or forgotten here, sync/prune!): nothing left to continue into
@@ -71,7 +71,12 @@
 
 (defonce onto (r/atom nil))       ; the ontology interview (wiki/Profiles.md §CQ): {:graph :asks :story :accepted}
 
-(defn- slice [] {:msgs @msgs :cards @cards :doc (some-> @doc (dissoc :file)) :graph @graph :decided @decided :onto @onto
+;; a card's document (the file card, the fill step) is saved without its text
+;; — up to `max-doc-chars`, it would fill the browser's storage, kept with every
+;; shelved sitting; `with-text` reads it back from the graph's source
+(defn- slice [] {:msgs @msgs
+                 :cards (mapv #(cond-> % (get-in % [:data :doc :source-id]) (update-in [:data :doc] dissoc :text)) @cards)
+                 :doc (some-> @doc (dissoc :file)) :graph @graph :decided @decided :onto @onto
                   :reading @reading})
 
 (defn- schedule-save! []
@@ -104,13 +109,24 @@
   (when-let [cur (:current (session/load!))]
     (when (seq (:msgs cur)) (load-sitting! cur))))
 
+(defn- say-busy!
+  "Something is asked while a call runs: say what runs — a document's
+   reading by its part, with Stop on its progress card — never silence
+   (2026-12-09: Send did nothing while a PDF was read). Said once in a row."
+  []
+  (let [{:keys [name i n]} @progress
+        s (if (and name (> (or n 0) 1))
+            (t :chat/busy-reading {"{name}" name "{i}" (inc (or i 0)) "{n}" n})
+            (t :chat/busy-wait))]
+    (when (not= s (:text (peek @msgs))) (swap! msgs conj {:who :sys :text s}))
+    nil))
+
 (defn- refuse-busy!
   "A sitting is not swapped while a call runs in it: the running intake
    kept adding its cards to whichever sitting was open by then — a shelved
    sitting of another graph, accepted there (review 2026-10-16 A10)."
   []
-  (swap! msgs conj {:who :sys :text (t :chat/busy-wait)})
-  nil)
+  (say-busy!))
 
 (defn new-conversation!
   "The sitting goes to the shelf, the panel starts empty. Nothing is
@@ -151,13 +167,54 @@
 ;; pdf.js lives as committed assets in public/js (offline, deterministic),
 ;; loaded lazily via native dynamic import — the bundle never carries it.
 
-;; the whole document is capped (cost), then read in parts of chunk-chars:
-;; one reply per part stays well under a provider's output limit, and the
-;; author watches a progress bar instead of a spinner
-(def ^:private max-doc-chars 100000)
+;; a document is read in parts of chunk-chars: one reply per part stays well
+;; under a provider's output limit, and the author watches a progress bar
+;; instead of a spinner. The cost is ASKED, never cut in silence (2026-12-09:
+;; a 154k-char PDF was cut at 100k with a line saying so): the file card names
+;; the size, the parts and the tokens and offers «Read all» or only the first
+;; `first-chars`. max-doc-chars is only a safety limit — continue reading and
+;; the rolling digest make long reads workable.
+(def ^:private max-doc-chars 1000000)
+(def ^:private first-chars 100000)
 (def ^:private chunk-chars 20000)
+;; about what a reading costs per character of material: chars/4 for the
+;; material, × 3 for the prompt around each part (instruction, digest, the
+;; graph's types) and the replies
+(def ^:private tokens-per-char 0.75)
 ;; a part shorter than this is not split again when its reply is cut off
 (def ^:private min-split-chars 3000)
+
+(defn- doc-cost "About how many tokens reading `chars` characters costs." [chars]
+  (js/Math.ceil (* tokens-per-char chars)))
+
+(defn- over-budget?
+  "Would reading document `d` whole cost more than today's budget has left?"
+  [d]
+  (let [left (llm/left-today)]
+    (boolean (and left (> (doc-cost (count (:text d))) left)))))
+
+(defn- size-line
+  "«154 340 characters · 8 parts · about 115 755 tokens of today's assistant
+   limit (284 245 left)» — or «— more than is left today» past the budget."
+  [chars parts]
+  (let [n #(.toLocaleString % (name @i18n/locale)) cost (doc-cost chars) left (llm/left-today)]
+    (str (t :chat/doc-size {"{chars}" (n chars) "{parts}" parts "{tokens}" (n cost)})
+         (when left (t (if (> cost left) :chat/doc-over-budget :chat/doc-left) {"{left}" (n left)})))))
+
+(defn- doc-extent
+  "The text a reading takes of `text`: all of it, its first n characters
+   ({:first n}) or a PDF's pages from–to ({:pages [a b]}, by its [стр. N]
+   marks)."
+  [text {n :first pages :pages}]
+  (cond
+    n (subs text 0 (min n (count text)))
+    pages (let [[a b] pages]
+            ;; i18n-ignore — the [стр. N] marks read-file writes
+            (->> (str/split text #"\n(?=\[стр\. \d+\])")
+                 ;; i18n-ignore
+                 (filter #(when-let [[_ p] (re-find #"^\[стр\. (\d+)\]" %)] (<= a (js/parseInt p) b)))
+                 (str/join "\n")))
+    :else text))
 
 (defonce ^:private pdfjs (atom nil))
 
@@ -268,13 +325,20 @@
                                               (store/graph-on-device? (get-in % [:reading :graph]))))]
       (reset! reading (session/trade-reading! (:at s) @reading)))))
 
-(defn attach-doc! [{:keys [text pages ^js file] :as d}]
+(defn attach-doc!
+  "The read file becomes this sitting's attachment and the graph's source.
+   Promise of true when its next step may follow at once (`attach-file!`);
+   false when a question comes first — a new version of a document already
+   here (the version card), or the same file whose reading is unfinished
+   (continue it, or Send to read it from the start)."
+  [{:keys [text pages ^js file] :as d}]
   (p/let [src-id (content-id text)]
     (if (foreign?)
-      (refuse-claim!)
+      (do (refuse-claim!) false)
     (let [cut? (> (count text) max-doc-chars)
           ext (or (second (re-find #"\.([A-Za-z0-9]+)$" (:name d))) "bin")
-          ref (str src-id "." (.toLowerCase ext))]
+          ref (str src-id "." (.toLowerCase ext))
+          version? (atom false)]
       ;; every upload is a source node — provenance is free (Authoring step 1);
       ;; the bytes and the extraction go to the blob store under the hash
       (blobs/put! ref file)
@@ -284,6 +348,7 @@
         (when-let [cands (not-empty (version-candidates (store/kg) src-id (:name d)))]
           (when (empty? @cards) (reset! decided 0))
           (reset! graph @store/current)
+          (reset! version? true)
           ;; to the FRONT: the pile shows five at a time, and this question
           ;; decides what the rest of the upload means
           (swap! cards #(into [{:card :version-of
@@ -303,9 +368,11 @@
                                    (when cut? (t :chat/doc-truncated {"{n}" max-doc-chars})))})
       ;; the same file again while its reading is unfinished: continuing is
       ;; offered (the reading's card), sending reads it from the start
-      (when-let [r (reading-of src-id)]
-        (swap! msgs conj {:who :sys :text (t :chat/reading-again {"{name}" (:name r) "{n}" (count (:parts r))
-                                                                  "{i}" (count (filter #(#{:done :failed} (:status %)) (:parts r)))})}))))))
+      (if-let [r (reading-of src-id)]
+        (do (swap! msgs conj {:who :sys :text (t :chat/reading-again {"{name}" (:name r) "{n}" (count (:parts r))
+                                                                      "{i}" (count (filter #(#{:done :failed} (:status %)) (:parts r)))})})
+            false)
+        (not @version?))))))
 
 (def accept-types
   "What the file picker offers — the formats `read-file` can turn into text."
@@ -431,17 +498,31 @@
   [{:keys [text]}]
   (str/blank? (str/replace (str text) #"\[\S+ \d+\]" "")))
 
-(defn attach-file! [^js file]
+(declare send!)
+
+(defn attach-file!
+  "A file picked (📎, /attach) or dropped on the composer: read, attached,
+   and on to its next step WITHOUT Send (2026-12-09: a PDF attached sat in
+   the composer, «it hangs») — the file card where Send would show it, the
+   reading at once where Send reads at once. `text` and `mentions`: what was
+   typed before, sent along (`sent!` then clears the composer). A version
+   question or an unfinished reading of the same file asks first (`attach-doc!`)."
+  [^js file & [{:keys [text mentions sent!]}]]
   (cond
-    @busy (swap! msgs conj {:who :sys :text (t :chat/busy-wait)})
+    @busy (say-busy!)
     (foreign?) (refuse-claim!)
     :else
     (do (reset! busy true)
-        (-> (read-file file)
+        (-> (p/do (read-file file))
             (p/then #(attach-doc! (assoc % :file file)))
             (p/catch (fn [e] (swap! msgs conj {:who :sys :text (str (t :chat/file-read-error)
-                                                                    (ex-message e))})))
-            (p/finally #(reset! busy false))))))
+                                                                    (ex-message e))})
+                       false))
+            (p/finally #(reset! busy false))
+            ;; after busy is down: the next step sets it again for its own run
+            (p/then (fn [go?] (when (and go? @doc)
+                                (send! text mentions)
+                                (when sent! (sent!)))))))))
 
 ;; --- prompt -----------------------------------------------------------------
 
@@ -1156,9 +1237,10 @@
           (reset! busy true)
           ;; pending proposals count as nodes here, as the intake's `prior` does:
           ;; the document's other nodes are usually still cards
-          (-> (propose-edges! (update (store/kg) :concepts merge
-                                      (into {} (for [[id pr] (:proposals (store/kg)) :when (= :concept (:of pr))] [id pr])))
-                              (mapv (comp concept-payload :data) ok) home)
+          ;; inside p/do: a throw before the first promise must not leave busy on
+          (-> (p/do (propose-edges! (update (store/kg) :concepts merge
+                                            (into {} (for [[id pr] (:proposals (store/kg)) :when (= :concept (:of pr))] [id pr])))
+                                    (mapv (comp concept-payload :data) ok) home))
               (p/catch (fn [e] (swap! msgs conj {:who :sys :text (str (t :chat/error-prefix) (ex-message e))})))
               (p/finally #(reset! busy false)))))))))))))
 
@@ -1315,9 +1397,12 @@
 ;; --- the progress card's state (`progress`) ---------------------------------
 
 (defn- start-reading!
-  "A document's reading begins: the card's head and an empty tally of `kinds`."
-  [d kinds]
-  (reset! progress {:name (:name d) :pages (:pages d) :parts [] :found (zipmap kinds (repeat 0))}))
+  "A document's reading begins: the card's head — its size and cost as the
+   file card names them (`size-line`), for a reading that started without
+   one — and an empty tally of `kinds`."
+  [d kinds parts]
+  (reset! progress (cond-> {:name (:name d) :pages (:pages d) :parts [] :found (zipmap kinds (repeat 0))}
+                     d (assoc :size (size-line (count (:text d)) (count parts))))))
 
 (defn- show!
   "Parts `ps` (each with its :status) on the progress card — `i` the one being
@@ -1366,7 +1451,7 @@
               (let [ps (assoc-in ps [i :status] :reading)
                     part (assoc (ps i) :i i :n (count ps))]
                 (show! ps cuts i step track?)
-                (-> (f acc part)
+                (-> (p/do (f acc part))   ; a throw before its promise fails the part, never the run
                     (p/then (fn [acc] [true acc]))
                     (p/catch (fn [e] [false e]))
                     (p/then (fn [[ok? v]]
@@ -1387,7 +1472,9 @@
                                   (swap! msgs conj {:who :sys :text (str (when (> (count ps) 1) (str (part-label part) " — "))
                                                                          (t :chat/error-prefix) (ex-message v))})
                                   (go ps cuts (inc i) acc)))))))))]
-    (go ps cuts 0 acc)))
+    ;; inside a promise: a throw on the first part rejects the run (said, busy
+    ;; cleared by the caller's finally) — it escaped before and left busy on
+    (p/do (go ps cuts 0 acc))))
 
 (defn- track-reading!
   "A long document's reading starts: the sitting remembers it, part by part
@@ -1395,7 +1482,7 @@
   [home kind d said ps]
   (when (and (:source-id d) (> (count ps) 1) (not (:resume d)))
     (reset! reading {:graph home :kind kind :source (:source-id d) :name (:name d) :pages (:pages d)
-                     :said said :changeset? (:changeset? d) :cuts []
+                     :said said :changeset? (:changeset? d) :extent (:extent d) :cuts []
                      :parts (mapv #(select-keys % [:from :to :status]) ps)})))
 
 (defn- reading-ended!
@@ -1678,7 +1765,7 @@
                                               :notes (conj notes (:note ops)) :seen (into seen (map card-key fresh))
                                               :proposed (into (:proposed acc) fresh))))))))]
       (reset! busy true) (reset! stop? false)
-      (when d (start-reading! d [:types :relations]))
+      (when d (start-reading! d [:types :relations] parts))
       (-> (read-parts! {:ps parts :cuts (:cuts resume []) :todo (:todo resume :waiting) :step :types :track? track?}
                        {:types [] :relations [] :interfaces [] :value-types [] :notes [] :proposed []
                         :seen (set (map card-key @cards))}
@@ -1739,15 +1826,36 @@
    model from it (the default with nothing open and for a vocabulary file —
    never a course by default: a team's document became one, 2026-12-05), add
    its content to the open data graph (that graph's default), or its types to
-   that graph's model."
-  [home d]
+   that graph's model. Where a document is read at once (`asks-first?`
+   false) it waits here only past today's budget: \"here\", no choice of
+   what, only of how much. The card names the size, the parts and the cost
+   and offers «Read all» (the default within the budget), «Only the first
+   100 000 characters», or a PDF's pages from–to. `text`/`said`: words typed
+   with the file, the model reads them with it."
+  [home d & [text said]]
   (reset! graph home) (reset! doc nil)
   (when (empty? @cards) (reset! decided 0))
-  (swap! msgs conj {:who :user :text (str (t :chat/file-tag) (:name d))})
-  (swap! cards (fn [cs] (vec (cons {:card :triage
-                                    :data {:id (str "triage-" (random-uuid)) :doc d
-                                           :choice (if (or (nil? home) (nothing-open?) (ontology-file? d)) "model" "content")}}
-                                   cs)))))
+  (swap! msgs conj {:who :user :text (str text (when (seq text) "\n") (t :chat/file-tag) (:name d))})
+  (let [n (count (:text d))]
+    (swap! cards (fn [cs] (vec (cons {:card :triage
+                                      :data {:id (str "triage-" (random-uuid)) :doc d :said (not-empty said)
+                                             :chars n :parts (count (fold/text-chunks (:text d) chunk-chars))
+                                             :extent (if (and (> n first-chars) (over-budget? d)) "first" "all")
+                                             :from 1 :to (:pages d)
+                                             :choice (cond (not (asks-first?)) "here"
+                                                           (or (nil? home) (nothing-open?) (ontology-file? d)) "model"
+                                                           :else "content")}}
+                                     cs))))))
+
+(defn- with-text
+  "Promise of document `d` with its text: as attached, else — a card of a
+   sitting saved and loaded back keeps no text (`slice`) — the graph's
+   source as the upload stored it (blobs, src-….md), cut to the extent read."
+  [d]
+  (if (:text d)
+    (p/resolved d)
+    (p/let [text (blobs/get-text (str (:source-id d) ".md"))]
+      (assoc d :text (doc-extent (subs text 0 (min (count text) max-doc-chars)) (:extent d))))))
 
 (declare content-intake! data-intake! resolve-card!)
 
@@ -1778,34 +1886,48 @@
    into the open data graph. \"types\": into the open graph's model, as type
    and relation cards — the graph's copy follows. An ontology graph's id:
    a graph on that model (this one, or a new one named after the file), the
-   document read as its content."
+   document read as its content. \"here\": read into the open graph as a
+   document sent there is (an ontology graph, a learner's own). Every
+   choice reads the extent picked: all, the first 100 000 characters, or
+   pages from–to (kept as the document's :extent, so continuing the reading
+   cuts the same text)."
   [{:keys [data] :as c}]
-  (let [{:keys [doc choice]} data
+  (let [{:keys [choice said extent from to]} data
+        ext (case extent "first" {:first first-chars} "pages" {:pages (vec (sort [(or from 1) (or to from 1)]))} nil)
         home @store/current
         empty-open? (and home (nothing-open?))
         ;; the work moves to another graph: cards left here would follow it
         leave! #(or (empty? @cards) (new-conversation!))]
     (resolve-card! c)
-    (case choice
-      "model"
-      (when (leave!)
-        (if empty-open?
-          (store/after! (store/model-for! home (t :ui/model-title {"{title}" (store/graph-title home)}))
-                        (fn [oid] (when oid (ontology-intake! oid doc nil) (derive-card doc oid home))))
-          (when-let [oid (store/new-ontology-graph! (t :ui/model-title {"{title}" (doc-stem doc)}))]
-            (ontology-intake! oid doc nil)
-            (derive-card doc oid nil))))
-      "content" (data-intake! home doc nil nil)
-      "types"
-      (let [oid (own-model)]
-        (when (and oid (leave!) (store/switch-graph! oid))
-          (ontology-intake! oid doc nil)
-          (derive-card doc oid home)))
-      (if home
-        (store/after! (store/bind! home choice)
-                      #(if % (reset! store/last-error %) (content-intake! home doc nil)))
-        (store/after! (store/create-graph! (doc-stem doc) choice)
-                      #(when % (data-intake! % doc nil nil)))))))
+    (-> (with-text (:doc data))
+        (p/catch (fn [_] (swap! msgs conj {:who :sys :text (t :chat/resume-no-text {"{name}" (get-in data [:doc :name])})}) nil))
+        (p/then
+         (fn [d]
+           (when d
+           (let [doc (cond-> d ext (-> (update :text doc-extent ext) (assoc :extent ext)))]
+             (case choice
+               "model"
+               (when (leave!)
+                 (if empty-open?
+                   (store/after! (store/model-for! home (t :ui/model-title {"{title}" (store/graph-title home)}))
+                                 (fn [oid] (when oid (ontology-intake! oid doc nil said) (derive-card doc oid home))))
+                   (when-let [oid (store/new-ontology-graph! (t :ui/model-title {"{title}" (doc-stem doc)}))]
+                     (ontology-intake! oid doc nil said)
+                     (derive-card doc oid nil))))
+               "content" (data-intake! home doc nil said)
+               "here" (if (:ontology-graph? (store/kg))
+                        (ontology-intake! home doc nil said)
+                        (data-intake! home doc nil said))
+               "types"
+               (let [oid (own-model)]
+                 (when (and oid (leave!) (store/switch-graph! oid))
+                   (ontology-intake! oid doc nil said)
+                   (derive-card doc oid home)))
+               (if home
+                 (store/after! (store/bind! home choice)
+                               #(if % (reset! store/last-error %) (content-intake! home doc nil said)))
+                 (store/after! (store/create-graph! (doc-stem doc) choice)
+                               #(when % (data-intake! % doc nil said))))))))))))
 
 (defn design-model!
   "A model the person asked for in words (the assistant's create-model, the
@@ -1857,7 +1979,7 @@
   (reset! doc nil)
   (reset! stop? false)
   (reset! busy true)
-  (start-reading! d [:topics :links])
+  (start-reading! d [:topics :links] parts)
   ;; a part whose reply arrives cut at the provider's output cap (no valid
   ;; JSON) is read again in halves (`read-parts!`) — a dense process document
   ;; answered 7.5–9.3k tokens per 20k-char part against a 4096 cap and lost
@@ -1943,13 +2065,13 @@
           (p/catch (fn [_] nil))
           (p/then
            (fn [text]
-             (let [text (some-> text (subs 0 (min (count text) max-doc-chars)))
+             (let [text (some-> text (subs 0 (min (count text) max-doc-chars)) (doc-extent (:extent r)))
                    ps (when text (doc-parts text cuts))]
                (if (not= (count ps) (count (:parts r)))
                  (swap! msgs conj {:who :sys :text (t :chat/resume-no-text {"{name}" (:name r)})})
                  (let [ps (mapv (fn [p {:keys [status]}] (assoc p :status (if (#{:done :failed} status) status :waiting))) ps (:parts r))
                        todo (if failed? :failed :waiting)
-                       d (cond-> {:name (:name r) :pages (:pages r) :source-id source :text text}
+                       d (cond-> {:name (:name r) :pages (:pages r) :source-id source :text text :extent (:extent r)}
                            (:changeset? r) (assoc :changeset? true))]
                    (swap! msgs conj {:who :act :text (str "→ " (if failed?
                                                                      (t :chat/resume-failed {"{n}" (count (unread-parts ps :failed))})
@@ -1977,21 +2099,27 @@
     (cond
       (command? text) (run-command! text)
 
-      (or (not (or (seq text) d)) @busy) nil
+      ;; what runs is said, the typed words kept in the composer
+      @busy (say-busy!)
+
+      (not (or (seq text) d)) nil
 
       (foreign?)
       (swap! msgs conj {:who :sys :text (t :chat/cards-other-graph {"{title}" (store/graph-title @graph)})})
 
+      ;; a document is asked about first (before the file refusal: an
+      ;; ontology file is offered as a model): extract a model, add content,
+      ;; add types to this graph's model — and where it is read at once (an
+      ;; ontology graph, a learner's own), asked only when reading it whole
+      ;; would cost more than today's budget has left (how much to read)
+      ;; a changeset is read against its graph as it is: never asked about
+      (and d (not (:changeset? d))
+           (or (asks-first?) (and (not (ontology-file? d)) (over-budget? d))))
+      (triage! home d text said)
+
       ;; an ontology graph takes a document as types and relations (slice 3)
       (:ontology-graph? (store/kg))
       (ontology-intake! home d text said)
-
-      ;; a document is asked about first (before the file refusal: an
-      ;; ontology file is offered as a model): extract a model, add content,
-      ;; add types to this graph's model
-      ;; a changeset is read against its graph as it is: never asked about
-      (and d (not (:changeset? d)) (asks-first?))
-      (triage! home d)
 
       ;; no graph open (the Graphs view): a document or a command, nothing to read words into
       (nil? home)
@@ -2159,6 +2287,8 @@
         old-title (some (fn [[id title]] (when (= id old) title)) candidates)
         new-text (when (= new (:source-id @doc)) (:text @doc))]
     (resolve-card! c)
+    ;; a separate document: on to its next step, as any file attached
+    (when (and (not yes?) new-text) (send! ""))
     (when yes?
       (let [topics (grounded-topics (store/kg) old)]
         (if (empty? topics)
@@ -2295,7 +2425,8 @@
                (if (or (= i n) @stop?)
                  (p/resolved [good bad])
                  (do (reset! progress {:i i :n n :step :questions})
-                     (-> (draft-batch! kg locale (nth batches i))
+                     ;; p/do: a throw before its promise is that batch's error, busy cleared
+                     (-> (p/do (draft-batch! kg locale (nth batches i)))
                          (p/then (fn [[g b]] (run (inc i) (+ good g) (+ bad b))))
                          (p/catch (fn [e]
                                     (swap! msgs conj {:who :sys :text (str (when (> n 1) (str (t :chat/part-n {"{i}" (inc i) "{n}" n}) " — "))
@@ -2934,15 +3065,22 @@
    — or, with no such graph (a model extracted beside a data graph, or with
    none open), a new graph on the model named after the file."
   [{:keys [data] :as c}]
-  (let [{:keys [doc graph ontology]} data]
+  (let [{:keys [graph ontology]} data]
     (resolve-card! c)
-    (if graph
-      (when (and (or (= graph @store/current) (store/switch-graph! graph)) (new-conversation!))
-        (store/after! (store/bind! graph ontology)
-                      #(if % (reset! store/last-error %) (content-intake! graph doc nil))))
-      (when (new-conversation!)
-        (store/after! (store/create-graph! (doc-stem doc) ontology)
-                      #(when % (data-intake! % doc nil nil)))))))
+    (-> (with-text (:doc data))
+        (p/catch (fn [_] (swap! msgs conj {:who :sys :text (t :chat/resume-no-text {"{name}" (get-in data [:doc :name])})}) nil))
+        (p/then
+         (fn [doc]
+           (cond
+             (nil? doc) nil
+             graph
+             (when (and (or (= graph @store/current) (store/switch-graph! graph)) (new-conversation!))
+               (store/after! (store/bind! graph ontology)
+                             #(if % (reset! store/last-error %) (content-intake! graph doc nil))))
+             :else
+             (when (new-conversation!)
+               (store/after! (store/create-graph! (doc-stem doc) ontology)
+                             #(when % (data-intake! % doc nil nil))))))))))
 
 (defmethod card-view :derive-next [{:keys [data] :as c}]
   (let [open (count (filter #(#{:type :relation} (:card %)) @cards))
@@ -3005,20 +3143,49 @@
       [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :triage [{:keys [data] :as c}]
-  (let [{:keys [doc choice]} data
+  (let [{:keys [doc choice chars parts extent from to]} data
         home @store/current
         title (store/graph-title home)
         empty-open? (or (nil? home) (nothing-open?))
         model (own-model)
-        choose! (fn [v] (swap! cards (fn [cs] (mapv #(if (= % c) (assoc-in % [:data :choice] v) %) cs))))
+        set-in! (fn [k v] (swap! cards (fn [cs] (mapv #(if (= % c) (assoc-in % [:data k] v) %) cs))))
+        choose! #(set-in! :choice %)
         option (fn [v label hint]
                  ^{:key v}
                  [:label.kind-choice {:class (when (= v choice) "on")}
                   [:input.triage-choice {:type "radio" :name (:id data) :value v :checked (= v choice) :on-change #(choose! v)}]
-                  [:span [:b label] [:span.muted hint]]])]
+                  [:span [:b label] [:span.muted hint]]])
+        ;; how much of it: asked when it is long or past today's budget
+        long? (and chars (> chars first-chars))
+        pages (:pages doc)
+        how-much? (and chars (not (ontology-file? doc))
+                       (or long? (> (doc-cost chars) (or (llm/left-today) js/Infinity)))
+                       (or long? (and pages (> pages 1))))
+        extent-opt (fn [v label & more]
+                     ^{:key v}
+                     [:label.kind-choice {:class (when (= v extent) "on")}
+                      [:input.triage-extent {:type "radio" :name (str (:id data) "-extent") :value v :checked (= v extent)
+                                             :on-change #(set-in! :extent v)}]
+                      (into [:span [:b label]] more)])
+        page-input (fn [k cls v]
+                     [:input {:class cls :type "number" :min 1 :max pages :default-value v :style {:width "5em"}
+                              :aria-label (t (if (= k :from) :chat/extent-from :chat/extent-to))
+                              :on-focus #(set-in! :extent "pages")
+                              :on-change #(let [n (js/parseInt (.. % -target -value))]
+                                            (when (pos-int? n) (set-in! k (min n pages))))}])]
     [:div.card.card-triage
      [:span.card-tag (t :chat/triage-tag)]
      [:b (t :chat/triage-q {"{name}" (:name doc)})]
+     (when (and chars (not (ontology-file? doc)))
+       [:p.muted.triage-size (size-line chars parts)])
+     (when how-much?
+       [:div.kind-choices.triage-extents
+        (extent-opt "all" (t :chat/extent-all))
+        (when long? (extent-opt "first" (t :chat/extent-first {"{n}" (.toLocaleString first-chars (name @i18n/locale))})))
+        (when (and pages (> pages 1))
+          (extent-opt "pages" (t :chat/extent-pages) " "
+                      (page-input :from "triage-from" from) " – " (page-input :to "triage-to" to)))])
+     (when-not (= "here" choice)
      [:div.kind-choices
       (if (and home empty-open?)
         (option "model" (t :chat/triage-model) (t :chat/triage-model-hint {"{model}" (t :ui/model-title {"{title}" title}) "{graph}" title}))
@@ -3029,7 +3196,7 @@
         (option "types" (t :chat/triage-types) (t :chat/triage-types-hint {"{model}" (store/graph-title model) "{graph}" title})))
       (when empty-open?
         (for [{:keys [id] :as o} (ready-models)]
-          (option id (t :ui/new-graph-on-model {"{title}" (or (:title o) id)}) (t :ui/new-graph-on-model-hint))))]
+          (option id (t :ui/new-graph-on-model {"{title}" (or (:title o) id)}) (t :ui/new-graph-on-model-hint))))])
      [:div.row
       [:button.primary.triage-go {:disabled (or @busy (foreign?)) :on-click #(triage-go! c)} (t :chat/triage-go)]
       [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
@@ -3631,7 +3798,8 @@
                 (let [txt @draft]
                   (cond
                     (command? (str/trim txt)) (do (send! txt) (reset! draft ""))
-                    @busy nil
+                    ;; says what runs; the words stay in the field
+                    @busy (send! txt)
                     :else (do (send! txt @picked)
                               (when-not (foreign?) (reset! draft "") (reset! picked []))))))
         ;; what is offered NOW — read from the atoms, never from a render's
@@ -3662,10 +3830,19 @@
                                  (.preventDefault e) (pick! o (nth rows i)) true)
                        "Escape" (do (.preventDefault e) (.stopPropagation e) (reset! dismissed text) true)
                        nil))))]
-    (fn [{:keys [busy? ready?]}]
+    (fn [{:keys [ready?]}]
       (let [{:keys [rows i] :as o} (offer)
-            open? (boolean (seq rows))]
+            open? (boolean (seq rows))
+            ;; a file goes on at once, with the words typed before it
+            attach! (fn [f] (attach-file! f {:text @draft :mentions @picked
+                                             :sent! #(do (reset! draft "") (reset! picked []))}))]
         [:div.composer
+         ;; a file dropped on the composer = the 📎 button
+         {:on-drag-over (fn [^js e] (.preventDefault e))
+          :on-drop (fn [^js e]
+                     (when-let [f (some-> e .-dataTransfer .-files (aget 0))]
+                       (.preventDefault e)
+                       (attach! f)))}
          [:div.chat-field
           [grow-textarea
            {:value @draft :!el !el
@@ -3683,10 +3860,11 @@
                     :ref #(reset! file-input %)
                     :on-change (fn [ev]
                                  (when-let [f (aget (.. ev -target -files) 0)]
-                                   (attach-file! f)
+                                   (attach! f)
                                    (set! (.. ev -target -value) "")))}]]
+          ;; enabled while a call runs: Send then says what runs (`say-busy!`)
           [:button.primary.chat-sendbtn
-           {:disabled (or busy? (not ready?))
+           {:disabled (not ready?)
             :title (t :chat/send)
             :on-click (fn [_] (submit!))}
            [icons/icon :send]]]
@@ -3826,6 +4004,7 @@
                     (for [j (range n)] {:status (cond (< j i) :done (= j i) :reading :else :waiting)}))]
       [:div.intake-progress {:role "status" :aria-live "polite"}
        (when fname [:span.card-tag.progress-head (head-line fname pages n)])
+       (when-let [s (:size pr)] [:div.muted.progress-size s])
        [part-segs (vec parts)]
        [:div.row
         [:span.progress-now
@@ -3912,4 +4091,4 @@
           [:button.btn {:title (t :chat/remove-file) :on-click #(reset! doc nil)} "✕"]])
        ;; ONE rounded box holds the field and its controls, the way
        ;; kintale's composer does — attach beside send, inside the border
-       [composer {:busy? @busy :ready? (llm/ready?)}]]))
+       [composer {:ready? (llm/ready?)}]]))

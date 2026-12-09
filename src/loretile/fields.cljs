@@ -468,13 +468,19 @@
           (and (holder-field-kinds error) (string? b)) [(str a) b]
           :else [(str a) nil])))
 
+(defn- not-a-declaration? "A field written as a bare value, not `{\"value\" …}`?" [{:keys [error detail]}]
+  (and (= :bad-declaration error) (= "a declaration is an object" (last detail))))
+
 (defn explained
   "Model problem `pr` for a reader in the app's language: {:at [holder field]
    :fix how to fix it :rule the principle it breaks :principle its id}
-   (loretile.design, in the page's language)."
+   (loretile.design, in the page's language). A field written as a bare
+   value (typing's «a declaration is an object») reads plainly: choose its
+   value type."
   [pr]
-  (merge {:at (problem-at pr) :fix (str (some-> (:error pr) name) " " (str/join " · " (map str (:detail pr))))}
-         (design/explain pr @i18n/locale)))
+  (cond-> (merge {:at (problem-at pr) :fix (str (some-> (:error pr) name) " " (str/join " · " (map str (:detail pr))))}
+                 (design/explain pr @i18n/locale))
+    (not-a-declaration? pr) (assoc :fix (t :ui/decl-needs-type))))
 
 (defn written-words
   "What declaration `d` (string keys, as stored) breaks of itself, given its
@@ -594,6 +600,22 @@
       ("items" "values" "value") "text"
       "")))
 
+(declare refused-vals)
+
+(defn- as-key
+  "What choosing field `n` as the type's key also writes, in the same change:
+   a key is required and never null (typing's :bad-identity), so the field —
+   its own declaration, or a narrowing of the one an interface brings — is
+   made so; nothing when it already is. `eff` the calculated fields."
+  [fields eff n]
+  (let [own (get fields n)
+        e (or (some #(when (= n (:name %)) %) eff)
+              {:required (true? (get own "required")) :nullable (true? (get own "nullable"))})]
+    (when-not (and (:required e) (not (:nullable e)))
+      {"fields" (assoc fields n (cond-> (assoc (if (map? own) own {}) "required" true)
+                                  true (dissoc "nullable")
+                                  (:nullable e) (assoc "nullable" false)))})))
+
 (defn decl-tree
   "The fields an ontology graph's type, interface or relation declares — its
    `fields` property — as the JSON tree (`json-tree`; Denis 2026-12-04: «keep
@@ -607,7 +629,8 @@
    tree as stored, the refused value's problems shown. `p` is the profile
    (its value types), `own` the holder's id, `eff` the calculated fields (the
    ones its interfaces bring are named under the tree), `x` (fn [path rm]) a
-   guarded removal; a type also chooses its key field (`identity`)."
+   guarded removal; a type also chooses its key field (`identity`), made
+   required by the same write (`as-key`)."
   [{:keys [fields eff vts identity? own put! x p problems] idf :identity}]
   (let [fields (if (map? fields) fields {})
         hook {:value-of (fn [path v set!]
@@ -627,7 +650,8 @@
                              (remove off decl-key-names))))
               :key-default (fn [path k] (key-default (get-in fields path) k))
               ;; a new field (or a nested one) is a declaration from the start
-              :new-value (fn [path] (when (or (empty? path) (= "fields" (peek path))) {"value" "text"}))
+              ;; (a field named `fields` is a declaration: a new key there is one of ITS keys)
+              :new-value (fn [path] (when (or (empty? path) (and (= "fields" (peek path)) (decl-path? (pop path)))) {"value" "text"}))
               :open-default (fn [path] (= 1 (count path)))
               :under (fn [value path]
                        (when (= 1 (count path))
@@ -636,7 +660,7 @@
                                stored (filter #(= [own n] (problem-at %)) problems)]
                            (for [pr (concat mine stored)
                                  :let [{:keys [fix]} (explained pr) [_ k why] (:detail pr)]]
-                             (str fix (when (and (#{:bad-declaration :unknown-declaration-key} (:error pr)) (string? k))
+                             (str fix (when (and (#{:bad-declaration :unknown-declaration-key} (:error pr)) (string? k) (not (not-a-declaration? pr)))
                                         (str " (" k (when (string? why) (str ": " why)) ")")))))))}]
     [:div.decls.decl-tree
      [json-tree {:v fields :put! #(put! {"fields" %}) :scope own :where [:decl own] :hook hook :x x}]
@@ -651,7 +675,9 @@
        [:label.decl-identity {:title (t :ui/decl-identity-hint)}
         [:span (t :ui/decl-identity)]
         [:select.decl-identity-select {:value (or idf "")
-                                       :on-change #(put! {"identity" (not-empty (.. % -target -value))})}
+                                       :on-change #(let [n (not-empty (.. % -target -value))]
+                                                     (store/after! (put! (cond-> {"identity" n} n (merge (as-key fields eff n))))
+                                                                   (fn [err] (when (nil? err) (swap! refused-vals dissoc [own [:decl own]])))))}
          [:option {:value ""} (t :ui/decl-identity-none)]
          (for [n (sort (distinct (concat (keys fields) (map :name eff) (when idf [idf]))))]
            ^{:key n} [:option {:value n} n])]])]))
@@ -949,8 +975,11 @@
    fields are declared), its kind (the one picked, else the declaration's
    base, else the caller's value for that key — a declaration's known key,
    a new field — else text), the value it would write and what is wrong
-   with it — the live check, before anything is written."
-  [{:keys [decl hook]} v path {:keys [key text yes picked]}]
+   with it — the live check, before anything is written. `field?`: the
+   caller's value for a new key there is a declaration (a new field of a
+   declarations tree) — the draft is a name and a value type (`vtype`, text
+   until chosen), written `{\"value\" vtype}`."
+  [{:keys [decl hook]} v path {:keys [key text yes picked vtype]}]
   (let [obj? (map? v) k (str/trim (str key))
         cd (decl-at decl path)
         d (if obj? (if (:nested cd) (get (:nested cd) k) (:entry cd)) (:item cd))
@@ -959,12 +988,14 @@
                (if (and (:keys-of hook) (some #{k} ((:keys-of hook) path)))
                  ((:key-default hook) path k)
                  (some-> (:new-value hook) (apply [path]))))
-        kind (or picked (when d (base-kind (:base d))) (when (some? init) (json-kind init)) "text")
+        field? (and (map? init) (contains? init "value") (:value-of hook) true)
+        init (cond-> init (and field? vtype) (assoc "value" vtype))
+        kind (if field? "object" (or picked (when d (base-kind (:base d))) (when (some? init) (json-kind init)) "text"))
         x (draft-value kind text yes init)
         ;; a declared number typed as text is still a number
         x (if (and d (#{"integer" "number"} (:base d)) (string? x)) (parse-number (:base d) x) x)
         typed? (or (seq k) (not (str/blank? (str text))))]
-    {:obj? obj? :k k :kind kind :value x :d d
+    {:obj? obj? :field? field? :k k :kind kind :value x :d d
      :empty? (if obj? (and (empty? k) (str/blank? (str text))) (and (#{"text" "number"} kind) (str/blank? (str text)) (nil? init)))
      :filled? (or (not (#{"text" "number"} kind)) (not (str/blank? (str text))))
      :problem (when typed?
@@ -982,9 +1013,11 @@
    Enter, ✓, or leaving it with a value — and then the WHOLE value once;
    Escape, ×, or leaving it empty drop it. The kind is chosen beside it,
    preselected (`draft-of`); what the live check or the server's refusal
-   says stands under it, the draft kept."
+   says stands under it, the draft kept. A new FIELD of a declarations
+   tree (`draft-of`'s `field?`) is its name and its value type instead —
+   no raw value, no kind."
   [{:keys [root write! draft draft-now draft! hook scope where decl]} v path]
-  (let [{:keys [obj? kind problem hints]} (draft-of {:decl decl :hook hook} v path draft)
+  (let [{:keys [obj? field? kind value problem hints]} (draft-of {:decl decl :hook hook} v path draft)
         depth (count path)
         ;; read and changed as it stands now — keys typed faster than a render
         upd! (fn [m] (when-let [d (draft-now)] (draft! (merge (dissoc d :why) m))))
@@ -1023,24 +1056,29 @@
         [:<>
          (when (seq hints) [:datalist {:id hid} (for [h hints] ^{:key h} [:option {:value h}])])
          [:input.json-ed.json-draft-key {:default-value (:key draft) :auto-focus (str/blank? (:key draft)) :spell-check false
-                                         :placeholder (t :ui/json-key) :aria-label (t :ui/json-key) :list (when (seq hints) hid)
+                                         :placeholder (t (if field? :ui/decl-name :ui/json-key))
+                                         :aria-label (t (if field? :ui/decl-name :ui/json-key)) :list (when (seq hints) hid)
                                          :on-input #(upd! {:key (.. % -target -value)})}]]
         [:span.json-k.json-idx (str (inc (count v)))])
       [:span.json-colon ":"]
-      (case kind
-        ("text" "number")
+      (cond
+        ;; a new field: its value type — the hook's own choice for a declaration's
+        ;; `value` (a declaration sits at [… name]), text preselected
+        field? ((:value-of hook) (conj path "" "value") (get value "value") #(upd! {:vtype (or % "text")}))
+        (#{"text" "number"} kind)
         [:input.json-ed.json-draft-value {:default-value (:text draft) :spell-check false
                                           :auto-focus (or (not obj?) (not (str/blank? (:key draft))))
                                           :input-mode (when (= "number" kind) "decimal")
                                           :placeholder (t :ui/prop-value) :aria-label (t :ui/prop-value)
                                           :aria-invalid (boolean why)
                                           :on-input #(upd! {:text (.. % -target -value)})}]
-        "yes-no" [:input.json-draft-yes {:type "checkbox" :checked (boolean (:yes draft)) :aria-label (t :ui/prop-value)
-                                         :on-change #(upd! {:yes (.. % -target -checked)})}]
-        [:span.json-v.nul (glyph kind)])
-      [:select.json-draft-kind {:value kind :aria-label (t :ui/json-kind) :title (t :ui/json-kind)
-                                :on-change #(upd! {:picked (.. % -target -value)})}
-       (for [kd json-kinds] ^{:key kd} [:option {:value kd} (str (glyph kd) " " (i18n/enum-label "json-kind" kd))])]
+        (= "yes-no" kind) [:input.json-draft-yes {:type "checkbox" :checked (boolean (:yes draft)) :aria-label (t :ui/prop-value)
+                                                  :on-change #(upd! {:yes (.. % -target -checked)})}]
+        :else [:span.json-v.nul (glyph kind)])
+      (when-not field?
+        [:select.json-draft-kind {:value kind :aria-label (t :ui/json-kind) :title (t :ui/json-kind)
+                                  :on-change #(upd! {:picked (.. % -target -value)})}
+         (for [kd json-kinds] ^{:key kd} [:option {:value kd} (str (glyph kd) " " (i18n/enum-label "json-kind" kd))])])
       [:button.json-draft-ok {:title (t :ui/json-draft-add) :aria-label (t :ui/json-draft-add) :on-click #(commit! :button)} "✓"]
       [:button.chip-x.json-draft-cancel {:title (t :ui/cancel) :aria-label (t :ui/cancel) :on-click #(draft! nil)}
        [icons/icon :close]]]
@@ -1087,7 +1125,9 @@
 
 ;; the last value refused per [node property] (`json-tree`'s :under shows its problems):
 ;; outside the component — a refusal remounts the popup (store/taken-back) and the
-;; words must outlive that; cleared when a write goes through
+;; words must outlive that; {:v refused :over the value stored then} — shown only while
+;; that value is still the stored one (a write by any path — the raw text, another
+;; tab — makes them stale), cleared when a write goes through (decl-tree's key choice too)
 (defonce ^:private refused-vals (r/atom {}))
 ;; the open draft row per [node property] (`draft-row`: {:path :key :text :yes :picked
 ;; :why :sent}) — outside the component for the same reason: a refused draft stays
@@ -1119,7 +1159,7 @@
   [_]
   (let [gen (r/atom 0) bad (r/atom nil) ed (r/atom nil) mn (r/atom nil)]
     (fn [{:keys [v text put! x scope where end decl hook folded?]}]
-      (let [o @opened why @bad e @ed m @mn tr (get @refused-vals [scope where]) ; deref'd here, never inside a lazy `for`
+      (let [o @opened why @bad e @ed m @mn tr (let [r (get @refused-vals [scope where])] (when (= v (:over r)) (:v r))) ; deref'd here, never inside a lazy `for`
             dr (get @drafts [scope where])
             raw? (toggled? o scope [where :raw])
             ;; `folded?` (a node's value): shown folded until opened — the popup reads the head, not every row
@@ -1129,7 +1169,7 @@
             write! (fn [nv & [then]] (reset! bad nil)
                      (when (not= nv v)
                        (store/after! (put! (out nv)) #(do (if (some? %)
-                                                            (do (reset! ed nil) (swap! refused-vals assoc [scope where] nv) (swap! gen inc))
+                                                            (do (reset! ed nil) (swap! refused-vals assoc [scope where] {:v nv :over v}) (swap! gen inc))
                                                             (swap! refused-vals dissoc [scope where]))
                                                           (when then (then %))))))
             hook (when hook

@@ -88,13 +88,13 @@ const MOCK_OPS = {
   // upload the PDF (hidden input)
   const file = await page.$('.composer input[type=file]');
   await file.uploadFile(FIXTURE);
-  // extraction is async (worker module loads lazily) — poll for the chip
-  let chip = null;
-  for (let i = 0; i < 40 && !chip; i++) { await sleep(250); chip = await page.$('.doc-chip'); }
-  check(chip !== null, 'doc chip appears after extraction');
-  if (chip) {
-    const chipText = await page.$eval('.doc-chip', (e) => e.textContent);
-    check(/fixture\.pdf/.test(chipText) && /2 стр/.test(chipText), 'chip shows name and page count');
+  // extraction is async (worker module loads lazily) — poll for the file card, which
+  // follows the attachment by itself (no Send)
+  let triage = null;
+  for (let i = 0; i < 40 && !triage; i++) { await sleep(250); triage = await page.$('.card-triage'); }
+  check(triage !== null, 'the file card appears after extraction, no Send');
+  if (triage) {
+    check(/fixture\.pdf/.test(await page.$eval('.card-triage', (e) => e.textContent)), 'it names the file');
   }
   check(/Прочитан «fixture\.pdf»: 2 стр/.test(await page.$eval('.msgs', (e) => e.textContent)),
     'system message reports the read');
@@ -102,8 +102,7 @@ const MOCK_OPS = {
     'attaching a document adds a source node');
   await page.screenshot({ path: 'test/shot-pdf-attached.png' });
 
-  // send with the doc only (no typed text)
-  await page.click('.composer button.primary');
+  // the doc only (no typed text)
   await G.passTriage(page);   // nothing open yet: the one door asks first
   await sleep(500);
   const sent = await page.evaluate(() => window.__llmCalls[0].messages[0].content);

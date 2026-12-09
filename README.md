@@ -130,7 +130,11 @@ next things being worked on.
 
 - **Documents into the graph.** Attach a PDF, a Word file, a web page,
   Markdown or text. The assistant proposes topics, the links between them and
-  material as cards; nothing enters the graph until you accept a card.
+  material as cards; nothing enters the graph until you accept a card. A long
+  file is read in parts of 20 000 characters, up to 1 000 000 characters in
+  all; before it starts, the assistant names the size, the parts and about
+  how many tokens of today's limit it costs, and offers to read all of it or
+  only the first 100 000 characters (or a PDF's pages from–to).
 - **Views by talking.** «Find everything about deployment», «show its
   neighbours», «save this as Payments overview».
 - **Reads the whole graph on the server**, with the same read tools MCP

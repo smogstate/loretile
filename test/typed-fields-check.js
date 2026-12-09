@@ -497,6 +497,63 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     check(JSON.stringify(erows) === JSON.stringify([['since', 'дата и время']]), 'a relation\'s fields are the same tree: ' + JSON.stringify(erows));
     check(!(await page.$$eval('.edge-props .prop-key', (ks) => ks.some((k) => k.value === 'fields'))), 'and out of the edge\'s free grid');
 
+    // a type with no fields (the owner's report, 2026-12-09): «+ добавить ключ» at the
+    // root drafts a FIELD — its name and its value type, no raw value, no kind badge
+    await page.goto(app.base + '#/c/Place', { waitUntil: 'networkidle0' }); await sleep(900);
+    const rootAdd = () => inDecl(`[...dt.querySelectorAll('.json-add-row')].find((r) => r.style.getPropertyValue('--depth') === '0').querySelector('.json-add').click()`);
+    await rootAdd(); await sleep(500);
+    const fd = await inDecl(`const d = dt.querySelector('.json-draft'); const s = d && d.querySelector('select.json-value-select');
+      return d && { name: !!d.querySelector('.json-draft-key'), ph: d.querySelector('.json-draft-key').placeholder, sel: s && s.value,
+        opts: s ? [...s.options].map((o) => o.value) : [], raw: !!d.querySelector('.json-draft-value'), kind: !!d.querySelector('.json-draft-kind') }`);
+    check(fd && fd.name && fd.ph === 'имя поля' && fd.sel === 'text' && !fd.raw && !fd.kind,
+      'a new field\'s draft asks its name and its value type (text preselected), no raw value, no kind: ' + JSON.stringify(fd));
+    check(fd && fd.opts.includes('semver') && fd.opts.includes('integer'), 'the value type choice offers the bases and the graph\'s value types: ' + JSON.stringify(fd && fd.opts));
+    await page.keyboard.type('id');
+    await inDecl(`dt.querySelector('.json-draft .json-draft-ok').click()`); await sleep(900);
+    check(JSON.stringify((await props('Place')).fields) === '{"id":{"value":"text"}}', 'stored as a declaration: ' + JSON.stringify((await props('Place')).fields));
+    const idOpts = () => page.$$eval('.node-props .decl-identity-select option', (os) => os.map((o) => o.value));
+    check((await idOpts()).includes('id'), '«Уникальное поле (ключ)» offers the new field without a reload: ' + JSON.stringify(await idOpts()));
+    // a refused draft inside the field: its problem under the field's row …
+    const underId = () => inDecl(`const u = subs('id').find((r) => r.classList.contains('json-under')); return u ? u.textContent : ''`);
+    const refuseIn = async () => {
+      await addIn('id'); await sleep(300);
+      await page.evaluate(() => [...document.querySelectorAll('.node-props .decl-tree [role=menuitem]')].find((b) => /другой ключ/.test(b.textContent)).click()); await sleep(300);
+      await page.keyboard.type('bogus'); await page.keyboard.press('Tab'); await page.keyboard.type('x'); await page.keyboard.press('Enter'); await sleep(900);
+      await page.evaluate(() => { const b = document.querySelector('.error button'); if (b) b.click(); });
+      const u = await underId();
+      await inDecl(`dt.querySelector('.json-draft .json-draft-cancel').click()`); await sleep(300);
+      return u;
+    };
+    const u1 = await refuseIn();
+    check(/bogus/.test(u1) && !('bogus' in (await props('Place')).fields.id), 'a refused key is said under its field, nothing stored: ' + u1);
+    // … then the key chosen: required written in the same change, no identity problem, nothing stale
+    await page.$eval('.node-props .decl-identity-select', (s) => { s.value = 'id'; s.dispatchEvent(new Event('change', { bubbles: true })); }); await sleep(900);
+    const keyed = await props('Place');
+    check(keyed.identity === 'id' && JSON.stringify(keyed.fields.id) === '{"value":"text","required":true}',
+      'choosing the key stores it and makes the field required: ' + JSON.stringify(keyed));
+    const u2 = await underId();
+    check(u2 === '', 'no identity problem and no stale refusal under the key field: ' + u2);
+    check(/обязательн/.test(await page.$eval('.node-props .decl-identity', (l) => l.title)), 'the key choice says a key field is required');
+    // a refused draft, then the tree written through «{ }»: the refusal's words go
+    check(/bogus/.test(await refuseIn()), 'refused again');
+    await inDecl(`dt.querySelector('.json-raw-toggle').click()`); await sleep(300);
+    await blurWith('.node-props .decl-tree textarea.json-raw', '{"id": {"value": "text", "required": true}, "code": {"value": "semver"}}'); await sleep(900);
+    await inDecl(`dt.querySelector('.json-raw-toggle').click()`); await sleep(300);
+    check('code' in (await props('Place')).fields && await underId() === '', 'after a write through «{ }» no stale refusal: ' + await underId());
+    // a field drafted with a value type of the graph
+    await rootAdd(); await sleep(500);
+    await page.keyboard.type('ver');
+    await inDecl(`const s = dt.querySelector('.json-draft select.json-value-select'); s.value = 'semver'; s.dispatchEvent(new Event('change', { bubbles: true }))`); await sleep(200);
+    await inDecl(`dt.querySelector('.json-draft .json-draft-ok').click()`); await sleep(900);
+    check(JSON.stringify((await props('Place')).fields.ver) === '{"value":"semver"}', 'a field drafted as SemVer is stored so: ' + JSON.stringify((await props('Place')).fields.ver));
+    // a field written as a bare value (through «{ }»): refused in plain words
+    await inDecl(`dt.querySelector('.json-raw-toggle').click()`); await sleep(300);
+    await blurWith('.node-props .decl-tree textarea.json-raw', '{"id": {"value": "text", "required": true}, "bare": "bla"}'); await sleep(900);
+    const bare = await page.$eval('.error', (e) => e.textContent).catch(() => '');
+    check(/Поле объявляется своим типом значения — выберите его/.test(bare) && !/не того вида/.test(bare) && !('bare' in (await props('Place')).fields),
+      'a bare value as a field is refused in plain words: ' + bare.slice(0, 160));
+    await page.evaluate(() => { const b = document.querySelector('.error button'); if (b) b.click(); });
+
     // a value type: its base in words and what it takes, out of the free grid
     await page.goto(app.base + '#/c/stage', { waitUntil: 'networkidle0' }); await sleep(900);
     check(await page.$eval('.node-props .vt-base-select', (s) => s.selectedOptions[0].textContent) === 'текст', 'a value type\'s base is shown in words');

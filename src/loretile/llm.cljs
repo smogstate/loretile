@@ -106,6 +106,20 @@
       (p/rejected (ex-info (t :ui/budget-spent {"{used}" used "{budget}" budget}) {:budget true}))
       :else (do (swap! reserved + worst) nil))))
 
+(defn left-today
+  "Tokens left of today's budget beside the calls in flight — what a long
+   document's reading is weighed against before it starts; nil when the
+   record cannot be read (every call is refused then)."
+  []
+  (let [{:keys [tokens corrupt]} (usage) budget (daily-budget)]
+    (when-not (or corrupt (nil? budget))
+      (max 0 (- budget tokens @reserved @unwritten)))))
+
+;; a call that never answers would hold the assistant busy for good: the
+;; server gives up on its gateway at [:llm :timeout-ms] (5 min by default),
+;; this is the browser's own backstop past it
+(def ^:private call-timeout-ms 600000)
+
 (defn embeddings? [] (boolean (:embed-model backend)))
 
 (defn embed-model
@@ -128,6 +142,7 @@
               (-> (js/fetch embed-url
                             (clj->js {:method "POST"
                                       :headers {"content-type" "application/json"}
+                                      :signal (js/AbortSignal.timeout call-timeout-ms)
                                       :body (js/JSON.stringify (clj->js {:model embed-model :input batch}))}))
                   (p/then (fn [r] (if (.-ok r)
                                     (.text r)
@@ -229,6 +244,7 @@
         body (merge {:model model :max_tokens cap} (wire shape system turns tools))]
     (-> (js/fetch url (clj->js {:method "POST"
                                 :headers headers
+                                :signal (js/AbortSignal.timeout call-timeout-ms)
                                 :body (js/JSON.stringify (clj->js body))}))
         (p/then (fn [r] (if (.-ok r)
                           (.text r)

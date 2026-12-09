@@ -121,6 +121,7 @@
    :ui/decl-none {:ru "Полей пока нет." :de "Noch keine Felder." :en "No fields yet."}
    :ui/decl-name {:ru "имя поля" :de "Feldname" :en "field name"}
    :ui/decl-type {:ru "формат значения" :de "Werteformat" :en "value format"}
+   :ui/decl-needs-type {:ru "Поле объявляется своим типом значения — выберите его" :de "Ein Feld wird durch seinen Werttyp deklariert — wählen Sie einen" :en "A field is declared by its value type — choose one"}
    :ui/decl-inherited {:ru "— как унаследовано —" :de "— wie geerbt —" :en "— as inherited —"}
    :ui/decl-value-types {:ru "Форматы значений" :de "Werteformate" :en "Value formats"}
    :ui/decl-enum {:ru "допустимые значения через запятую" :de "erlaubte Werte, durch Kommas getrennt" :en "allowed values, comma-separated"}
@@ -145,7 +146,7 @@
    :ui/decl-from-interfaces {:ru "Из общих полей: {fields}" :de "Aus den gemeinsamen Feldern: {fields}" :en "From shared fields: {fields}"}
    :ui/decl-identity {:ru "Уникальное поле (ключ)" :de "Eindeutiges Feld (Schlüssel)" :en "Unique field (key)"}
    :ui/decl-identity-none {:ru "— нет —" :de "— keiner —" :en "— none —"}
-   :ui/decl-identity-hint {:ru "Поле, значение которого называет ровно один узел типа (обязательное, не пустое)" :de "Das Feld, dessen Wert genau einen Knoten des Typs benennt (Pflichtfeld, nicht leer)" :en "The field whose value names exactly one node of the type (required, not empty)"}
+   :ui/decl-identity-hint {:ru "Поле, значение которого называет ровно один узел типа. Ключевое поле обязательно: выбранное становится обязательным и не пустым" :de "Das Feld, dessen Wert genau einen Knoten des Typs benennt. Ein Schlüsselfeld ist Pflicht: das gewählte wird zum Pflichtfeld, nie leer" :en "The field whose value names exactly one node of the type. A key field is required: the one chosen becomes required and never empty"}
    :ui/base-text {:ru "текст" :de "Text" :en "text"}
    :ui/base-integer {:ru "целое число" :de "Ganzzahl" :en "integer"}
    :ui/base-number {:ru "число" :de "Zahl" :en "number"}

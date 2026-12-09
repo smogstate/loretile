@@ -43,6 +43,8 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
       if (!String(url).endsWith('api/llm')) return orig(url, opts);
       const body = JSON.parse(opts.body);
       const user = body.messages[0].content;
+      // an unreachable model: the call throws
+      if (/THROW-ME/.test(user)) return Promise.reject(new TypeError('Failed to fetch'));
       window.__calls.push(body.system.includes('Выдели из присланного') ? 'topics' : 'links');
       let reply;
       if (body.system.includes('Выдели из присланного')) {
@@ -76,10 +78,11 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   await sleep(300);
 
   await (await page.$('.composer input[type=file]')).uploadFile(FIXTURE);
-  let chip = null;
-  for (let i = 0; i < 40 && !chip; i++) { await sleep(250); chip = await page.$('.doc-chip'); }
-  check(chip !== null, 'long document attached');
-  await page.click('.composer button.primary');
+  let triage = null;
+  for (let i = 0; i < 40 && !triage; i++) { await sleep(250); triage = await page.$('.card-triage'); }
+  // ATTACHING GOES ON BY ITSELF (2026-12-09: a PDF sat in the composer, «it hangs»): no Send
+  check(triage !== null && await page.$('.doc-chip') === null && (await page.evaluate(() => window.__calls.length)) === 0,
+    'attached, no Send: the file card at once, nothing left waiting in the composer, no model call yet');
   await G.passTriage(page);   // nothing open yet: the one door asks first
   await sleep(300);
 
@@ -197,8 +200,7 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   await G.newGraph(page, BASE, 'Третий граф');
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(300);
   await (await page.$('.composer input[type=file]')).uploadFile(FIXTURE);
-  for (let i = 0; i < 40 && !(await page.$('.doc-chip')); i++) await sleep(250);
-  await page.click('.composer button.primary');
+  for (let i = 0; i < 40 && !(await page.$('.card-triage')); i++) await sleep(250);
   await G.passTriage(page, 'content');
   const doneSegs = () => page.$$eval('.intake-progress ol.progress-parts > li.done', (l) => l.length).catch(() => 0);
   for (let i = 0; i < 100 && (await doneSegs()) < 1; i++) await sleep(50);
@@ -217,6 +219,54 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
     'its prompt carries the first part\'s topics, from the graph');
   check(/:node-set "t-12"/.test(await page.evaluate(() => loretileLog())) && await page.$('.reading-resume') === null,
     'the second part\'s topics are proposed, every part read — the card gone');
+
+  // A LONG FILE ASKS WHAT IT COSTS (2026-12-09: 154 340 characters cut at 100 000 by one line):
+  // the file card names the size, the parts and the tokens; «Read all» reads every part,
+  // «Only the first 100 000 characters» five. 30 paragraphs of 4 998 characters and a blank
+  // line: 150 000 characters, four paragraphs a part
+  const BIG = path.join(__dirname, 'fixture-big.txt');
+  fs.writeFileSync(BIG, Array.from({ length: 30 }, (_, i) => (`Paragraph ${i + 1} ` + 'x'.repeat(5000)).slice(0, 4998)).join('\n\n') + '\n\n');
+  const topicCalls = () => page.evaluate(() => window.__calls.filter((c) => c === 'topics').length);
+  const readBig = async (extent) => {
+    await (await page.$('.composer input[type=file]')).uploadFile(BIG);
+    for (let i = 0; i < 40 && !(await page.$('.card-triage')); i++) await sleep(250);
+    const c = await page.evaluate(() => {
+      const t = document.querySelector('.card-triage');
+      return t && { size: (t.querySelector('.triage-size') || {}).textContent || '',
+        ext: [...t.querySelectorAll('.triage-extent')].map((e) => e.value + (e.checked ? '*' : '')).join(',') };
+    });
+    if (extent) await page.click(`.card-triage .triage-extent[value="${extent}"]`);
+    const before = await topicCalls();
+    await G.passTriage(page, 'content');
+    for (let i = 0; i < 20 && !(await page.$('.intake-progress')); i++) await sleep(100);
+    for (let i = 0; i < 80 && await page.$('.intake-progress'); i++) await sleep(250);
+    return { card: c, parts: (await topicCalls()) - before };
+  };
+  // the third graph's cards to the history first: a pile of another graph refuses a file
+  await page.click('.chat-head .pt-new'); await sleep(200);
+  await page.evaluate(() => { const b = document.querySelector('.confirm-new .keep'); if (b) b.click(); }); await sleep(300);
+  await G.newGraph(page, BASE, 'Четвёртый граф');
+  await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(300);
+  const all = await readBig(null);
+  check(!!all.card && /^150\s000 знаков · частей: 8 · около 112\s500 токенов из дневного лимита ассистента \(осталось [\d\s]+\)$/.test(all.card.size),
+    'the file card names the size, the parts and the cost: ' + (all.card && all.card.size));
+  check(!!all.card && all.card.ext === 'all*,first', '«Read all» chosen, «Only the first 100 000 characters» offered: ' + (all.card && all.card.ext));
+  check(all.parts === 8, '«Read all» reads every part: ' + all.parts + ' calls');
+  const first = await readBig('first');
+  check(first.parts === 5, '«Only the first 100 000 characters» reads five parts: ' + first.parts + ' calls');
+
+  // A THROWN MODEL ERROR leaves nothing busy: said, and the next Send goes to the model
+  const BAD = path.join(__dirname, 'fixture-bad.txt');
+  fs.writeFileSync(BAD, 'THROW-ME: the model cannot be reached.');
+  await (await page.$('.composer input[type=file]')).uploadFile(BAD);
+  for (let i = 0; i < 40 && !(await page.$('.card-triage')); i++) await sleep(250);
+  await G.passTriage(page, 'content'); await sleep(1000);
+  const busy = await page.evaluate(() => cljs.core.deref(loretile.chat.busy));
+  check(busy === false && /Failed to fetch/.test(await page.$eval('.msgs', (e) => e.textContent)), 'a thrown model error is said and leaves busy false');
+  const n0 = await page.evaluate(() => window.__calls.length);
+  await page.type('.composer textarea', 'привет'); await page.click('.composer .chat-sendbtn'); await sleep(1200);
+  check((await page.evaluate(() => window.__calls.length)) === n0 + 1, 'the next Send goes to the model');
+  fs.unlinkSync(BIG); fs.unlinkSync(BAD);
 
   fs.unlinkSync(FIXTURE);
   await browser.close();

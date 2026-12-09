@@ -73,10 +73,9 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   await sleep(300);
 
   await (await page.$('.composer input[type=file]')).uploadFile(FIXTURE);
-  let chip = null;
-  for (let i = 0; i < 40 && !chip; i++) { await sleep(250); chip = await page.$('.doc-chip'); }
-  check(chip !== null, 'long document attached');
-  await page.click('.composer button.primary');
+  let triage = null;
+  for (let i = 0; i < 40 && !triage; i++) { await sleep(250); triage = await page.$('.card-triage'); }
+  check(triage !== null, 'long document attached: its file card, no Send');
   await G.passTriage(page);   // nothing open yet: the one door asks first
   await sleep(500);
   for (let i = 0; i < 80 && await page.$('.intake-progress'); i++) await sleep(250);
