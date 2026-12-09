@@ -379,6 +379,59 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/log.edn', 'utf8').sp
       'GROUP BY missed: nothing inferred, WHERE and SELECT stay in the plan: ' + plan2.join(' | '));
   }
 
+  // --- A NEWCOMER (the owner 2026-12-09: «endless assessment is torture»): start
+  // without the check; or, in it, «I don't know this yet», a way out at any time,
+  // and after three misses in a row ONE offer to start from the beginning.
+  {
+    const freshOn = async (course) => {
+      await page.evaluate(() => { localStorage.removeItem('loretile-attempts'); localStorage.removeItem('loretile-learn-sessions'); });
+      await page.goto(BASE + '#/learn/' + course, { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await sleep(900);
+    };
+    const attemptsLog = () => page.evaluate(() => cljs.core.pr_str(cljs.core.deref(loretile.learn.attempts)));
+    const planList = () => page.$$eval('.plan-card ol.plan li', (els) => els.map((e) => e.textContent));
+    await freshOn('sql-analyst');
+    const ways = await page.$$eval('.start-choice button', (bs) => bs.map((b) => b.className + '|' + b.textContent));
+    check(ways.length === 2 && /start\b/.test(ways[0]) && /Сначала проверить/.test(ways[0]) && /start-new/.test(ways[1]) && /новая — начать с начала/.test(ways[1]),
+      'the start page offers two starts: check first, or new to this — from the beginning: ' + ways.join(' / '));
+    await page.click('.learn .start-new'); await sleep(500);
+    const newPlan = await planList();
+    const at = (re) => newPlan.findIndex((p) => re.test(p));
+    check((await stage()) === 'plan' && !(await page.$('.qcard')) && !(await page.$('.feed-seg.diagnostic')),
+      '«I\'m new»: no diagnostic question, the run opens on its plan');
+    check(at(/GROUP BY/) >= 0 && at(/HAVING/) >= 0 && at(/Агрегатные/) >= 0 && at(/Таблицы/) === -1
+      && at(/SELECT/) < at(/WHERE/) && at(/Ключи/) < at(/JOIN/) && at(/GROUP BY/) < at(/HAVING/) && newPlan.length >= planItems.length + 3,
+      'and the plan lists every topic (untested ones apart), in the course\'s order: ' + newPlan.join(' | '));
+    check(/без проверки/.test(await text('.plan-card .no-check')), 'the plan says it started without a check');
+    check(!/:ctx :diagnostic/.test(await attemptsLog()), 'and nothing was asked, so nothing is written');
+
+    await freshOn('sql-analyst');
+    await page.click('.learn .start'); await sleep(400);
+    check((await stage()) === 'diagnostic' && await page.$(LIVE + ' .dont-know') !== null && await page.$(LIVE + ' .stop-check') !== null,
+      'the diagnostic card offers «I don\'t know this yet» and «Stop the check»');
+    const unknown = [];
+    unknown.push(await liveTopic()); await page.click(LIVE + ' .dont-know'); await sleep(200);
+    const log1 = await attemptsLog();
+    check(/:ctx :diagnostic/.test(log1) && /:correct\? false/.test(log1) && !/:correct\? true/.test(log1) && !/Неверно/.test(await feedText()),
+      '«I don\'t know this yet» counts as not known, with no penalty line');
+    unknown.push(await liveTopic()); await page.click(LIVE + ' .dont-know'); await sleep(200);
+    check(!(await page.$('.offer-new')), 'two misses in a row: no offer yet');
+    unknown.push(await liveTopic()); await answer(false); await sleep(200);
+    check((await page.$$('.offer-new')).length === 1 && /новая/.test(await text('.offer-new')) && await page.$('.offer-new-yes') !== null && await page.$(LIVE) !== null,
+      'three in a row (don\'t know, don\'t know, wrong): the offer to start from the beginning appears, above the next question');
+    await page.click('.offer-new-no'); await sleep(300);
+    check((await stage()) === 'diagnostic' && await page.$(LIVE) !== null && !(await page.$('.offer-new-yes')), '«no» goes on with the check');
+    for (let i = 0; i < 3 && await page.$(LIVE + ' .dont-know'); i++) { unknown.push(await liveTopic()); await page.click(LIVE + ' .dont-know'); await sleep(200); }
+    check((await page.$$('.offer-new')).length === 1 && await page.$(LIVE) !== null, 'the offer comes only once: three more misses, no second offer');
+    const rightTopic = await liveTopic(); await answer(true); await sleep(200);
+    await page.click(LIVE + ' .stop-check'); await sleep(400);
+    const stoppedPlan = await planList();
+    check((await stage()) === 'plan' && /остановили/.test(await text('.plan-card .check-stopped')),
+      '«Stop the check» enters the plan, saying the check was stopped');
+    check(!stoppedPlan.includes(rightTopic) && unknown.every((u) => stoppedPlan.includes(u)) && stoppedPlan.length > unknown.length,
+      'what was answered counts (the right one out, the unknown ones in), the rest is planned: ' + stoppedPlan.join(' | '));
+    check(/Диагностика · верно 1 из 7/.test(await text('.feed-seg.diagnostic .feed-fold')), 'and the folded check says 1 of 7: ' + await text('.feed-seg.diagnostic .feed-fold'));
+  }
+
   // --- on a phone: a tap leaves no answer looking chosen (learning review 2026-11-20 B2:
   // :hover stuck to the first option under the finger after tapping «Начать») ---
   {

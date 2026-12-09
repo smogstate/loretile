@@ -676,6 +676,12 @@ label.pair { display: inline-flex; align-items: center; gap: 6px; white-space: n
 /* polish (C) */
 .learn .start { align-self: flex-start; text-align: center; padding: 8px 22px; }   /* .learn is a flex column: it stretched */
 .start-length { margin-top: -4px; font-size: 13px; }
+.start-choice { display: flex; flex-wrap: wrap; gap: 12px 28px; }
+.start-way { flex: 1 1 240px; max-width: 360px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.start-way .start-length { margin: 0; }
+.learn .start-new { text-align: center; padding: 8px 22px; }
+.diag-exits { margin-top: 12px; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.diag-exits .stop-check { font-size: 14px; }
 .cmd-list li .cmd-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cmd-list li .cmd-group, .cmd-list li .muted { flex-shrink: 0; }
 .orbit-hit { fill: transparent; stroke: none; }

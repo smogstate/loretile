@@ -464,7 +464,10 @@
           (upd! update :learn-at inc)
           (learn-topic! kg course)))))
 
-(defn- enter-plan! [kg course]
+(defn- enter-plan!
+  "`begin` says how the plan was reached when it was not a finished
+   diagnostic: :new (started without one) or :stopped (the learner stopped it)."
+  [kg course & [begin]]
   (let [scope (course-scope kg course)
         {:keys [levels locale closure]} scope
         g (gaps kg (:graph-id course) (:id course) scope)
@@ -484,8 +487,9 @@
         known (filterv #(known? kg (:graph-id course) (:id course) % locale (levels %)) closure)]
     (upd! assoc :gaps g :learn-at 0)
     (if (seq g)
-      (do (say! {:kind :plan :gaps g :known known :untested untested :total (count closure)
-                 :inferred (filterv inferred (:order scope))})
+      (do (say! (cond-> {:kind :plan :gaps g :known known :untested untested :total (count closure)
+                         :inferred (filterv inferred (:order scope))}
+                  begin (assoc :begin begin)))
           (upd! assoc :stage :plan))
       (offer-final! kg course))))
 
@@ -530,29 +534,46 @@
           (recur (into out (map first ups)) (into (pop frontier) ups)))
         out))))
 
-(defn start! [kg course]
-  (let [{:keys [order locale levels]} (course-scope kg course)
-        qs (spread-evenly (vec (keep #(some->> (deal kg (:graph-id course) (:id course) % locale (levels %)) :id (vector %)) order))
-                   (diagnostic-size course))]
-    (when (or (nil? @run) (shelve!))
-    ;; pin the publication this run starts under: the author keeps editing
-    ;; at HEAD, this run keeps folding at its cut (wiki «Publish and pin»)
-    (reset! run {:id (str (random-uuid)) :course (:id course) :round 1 :stage :diagnostic
-                 :graph (:graph-id course) :pin (:pin course)
-                 :queue qs :answered [] :feed [] :at (js/Date.now)})
-    (say! {:kind :narration :text (t :learn/diagnostic-lead)})
-    (deal-next! :diagnostic #(enter-plan! kg course))
-    (tour/maybe-learn-tour!))))
+(defn start!
+  "A new run. `new?` — «I'm new to this»: no diagnostic, straight to the plan,
+   every topic not yet shown planned in the course's order (endless
+   assessment of a newcomer is torture — the owner, 2026-12-09)."
+  ([kg course] (start! kg course false))
+  ([kg course new?]
+   (let [{:keys [order locale levels]} (course-scope kg course)
+         qs (when-not new?
+              (spread-evenly (vec (keep #(some->> (deal kg (:graph-id course) (:id course) % locale (levels %)) :id (vector %)) order))
+                             (diagnostic-size course)))]
+     (when (or (nil? @run) (shelve!))
+       ;; pin the publication this run starts under: the author keeps editing
+       ;; at HEAD, this run keeps folding at its cut (wiki «Publish and pin»)
+       (reset! run {:id (str (random-uuid)) :course (:id course) :round 1 :stage (if new? :plan :diagnostic)
+                    :graph (:graph-id course) :pin (:pin course) :new? new?
+                    :queue (vec qs) :answered [] :feed [] :at (js/Date.now)})
+       (if new?
+         (enter-plan! kg course :new)
+         (do (say! {:kind :narration :text (t :learn/diagnostic-lead)})
+             (deal-next! :diagnostic #(enter-plan! kg course))))
+       (tour/maybe-learn-tour!)))))
+
+(defn- stop-check!
+  "«Stop the check and start learning»: what was answered counts (its
+   attempts are written, what a right answer inferred stays out); the rest
+   of the queue is dropped and planned."
+  [kg course]
+  (upd! assoc :queue [])
+  (enter-plan! kg course :stopped))
 
 (defn restart-from-head!
   "«Start over»: shelve the run, then start again against the NEWEST
    publication. Reusing the rendered course carried the old pin forward."
   [course-id]
-  (let [found (store/find-course course-id)]
+  (let [found (store/find-course course-id)
+        new? (:new? @run)]   ; started without a check — starts over the same way
     ;; the server folds the newest publication (no log here)
     (p/let [{:keys [kg cut]} (sync/view! (:id found) {:course course-id})]
       (when-let [course (get-in kg [:courses course-id])]
-        (start! kg (assoc course :graph-id (:id found) :pin cut))))))
+        (start! kg (assoc course :graph-id (:id found) :pin cut) new?)))))
 
 (defn- start-learning! [kg course]
   (upd! assoc :stage :learn)
@@ -627,6 +648,14 @@
                         (let [inf (inferred-by kg course (course-scope kg course) concept)]
                           (upd! update :inferred (fnil into #{}) inf)
                           (upd! update :queue #(filterv (comp not inf first) %))))
+                      ;; three misses («don't know» included) in a row: offer, ONCE, to stop
+                      ;; checking a newcomer and start from the beginning — above the next
+                      ;; question, never in its way: answering it goes on, as «no» does
+                      (let [misses (if correct? 0 (inc (:misses @run 0)))]
+                        (upd! assoc :misses misses)
+                        (when (and (>= misses 3) (not (:offered-new? @run)) (seq (:queue @run)))
+                          (upd! assoc :offered-new? true)
+                          (say! {:kind :offer-new})))
                       (deal-next! :diagnostic #(enter-plan! kg course)))
       :final (do (upd! update :answered conj [concept correct? item])
                  (deal-next! :final #(finish! kg course)))
@@ -862,6 +891,15 @@
            (when (> (count (:rows res)) 20)
              [:p.muted (t :learn/ex-more {"{n}" (count (:rows res))})])]))
 
+(defn- diagnostic-exits
+  "The diagnostic's ways out, on its live card: «I don't know this yet»
+   (counts as not known — a miss, said without a penalty) and «Stop the
+   check and start learning» (what was answered counts, the rest is planned)."
+  [kg course entry]
+  [:div.row.diag-exits
+   [:button.dont-know {:on-click #(answer! kg course entry false (t :learn/dont-know))} (t :learn/dont-know)]
+   [:button.link.stop-check {:on-click #(stop-check! kg course)} (t :learn/stop-check)]])
+
 (defn- exercise-card
   "An item whose answer is EXECUTED (wiki/Exercises.md): the learner writes
    a query, may Run it against the exercise's own data as often as they like
@@ -907,6 +945,7 @@
              [:button.ex-run {:disabled (or (not live?) @busy) :title (t :learn/ex-run-hint) :on-click run}
               (if @busy "…" (t :learn/ex-run))]
              [:button.primary.ex-submit {:disabled (or (not live?) @busy) :on-click submit} (t :learn/answer)]]])
+         (when (and live? (not @busy) (= :diagnostic (:ctx entry))) [diagnostic-exits kg course entry])
          [result-view @out]]))))
 
 (defn- check-card
@@ -936,7 +975,8 @@
            [:div.options
             (for [[i o] (map-indexed vector (:options spec))]
               ^{:key i} [:button.opt {:class (when (= o (:choice entry)) "chosen") :disabled (not live?)
-                                      :on-click #(submit! (= i (:key spec)) o)} o])])]))))
+                                      :on-click #(submit! (= i (:key spec)) o)} o])])
+         (when (and live? (= :diagnostic (:ctx entry))) [diagnostic-exits kg course entry])]))))
 
 (defn- topic-material
   "A topic's material in reading order (fold/arrange-objects, 2026-10-07):
@@ -992,7 +1032,12 @@
     :plan [:div.card.plan-card
            [:h3 (t :learn/plan-t {"{n}" (count (:gaps entry)) "{m}" (:total entry)})]
            ;; «prerequisites first» only where the course has an order (novice walk 2026-12-06)
-           [:p.muted (t (if (fold/course-order kg course) :learn/plan-lead :learn/plan-lead-unordered))]
+           ;; started without a check: not «only the gaps» — everything, from the beginning
+           (if (= :new (:begin entry))
+             [:p.muted.no-check (t :learn/plan-no-check)]
+             [:p.muted (t (if (fold/course-order kg course) :learn/plan-lead :learn/plan-lead-unordered))])
+           (when (= :stopped (:begin entry))
+             [:p.muted.check-stopped (t :learn/plan-check-stopped)])
            (when (seq (:known entry))
              [:p.muted (t :learn/known-list {"{list}" (str/join ", " (map #(title-of kg %) (:known entry)))})])
            ;; assumed from a harder topic answered right: said apart, never «known»
@@ -1004,6 +1049,12 @@
                                    {"{list}" (str/join ", " (map #(title-of kg %) (:untested entry)))})])
            [:ol.plan (for [cid (:gaps entry)] ^{:key cid} [:li (title-of kg cid)])]
            (when live? [:button.primary {:on-click #(start-learning! kg course)} (t :learn/start-learning)])]
+    :offer-new [:div.card.offer-new
+                [:p (t :learn/offer-new)]
+                (when live?
+                  [:div.row
+                   [:button.primary.offer-new-yes {:on-click #(stop-check! kg course)} (t :learn/offer-new-yes)]
+                   [:button.offer-new-no {:on-click #(upd! assoc :offer-dismissed? true)} (t :learn/offer-new-no)]])]
     :final-intro [:div.card
                   [:h3 (t :learn/final-t)]
                   [:p.muted (t :learn/final-lead {"{n}" (:threshold entry)})]
@@ -1078,7 +1129,8 @@
                     :final-intro [(lead i) :final]
                     nil))
                 feed)
-        starts (cons [0 :diagnostic] (remove #(zero? (first %)) starts))
+        ;; a run started without a check opens on its plan: no diagnostic part
+        starts (if (= 0 (ffirst starts)) starts (cons [0 :diagnostic] starts))
         bounds (concat (map first (rest starts)) [(count feed)])]
     (vec (keep (fn [[[from kind] to]] (when (< from to) {:kind kind :from from :to to}))
                (map vector starts bounds)))))
@@ -1163,7 +1215,7 @@
     (fn [kg course]
       (when-let [spec (scratch-spec kg course)]
         (let [label (if (= :python (ex/runtime spec)) "Python" "SQL")
-              run (fn [] (when-not @busy
+              try! (fn [] (when-not @busy
                            (reset! busy true)
                            (-> (ex/try-run! spec @code)
                                (p/then #(reset! out %))
@@ -1183,9 +1235,9 @@
                                  :placeholder (if (= :python (ex/runtime spec)) "print(…)" "SELECT …")
                                  :on-change #(let [v (.. % -target -value)] (reset! code v) (save-scratch! (:id course) v))
                                  :on-key-down #(when (and (= "Enter" (.-key %)) (or (.-ctrlKey %) (.-metaKey %)))
-                                                 (.preventDefault %) (run))}]
+                                                 (.preventDefault %) (try!))}]
              [:div.row
-              [:button.ex-run {:disabled @busy :on-click run} (if @busy "…" (t :learn/ex-run))]
+              [:button.ex-run {:disabled @busy :on-click try!} (if @busy "…" (t :learn/ex-run))]
               ;; the tutor looks only when asked, under its usual fence
               (when (and (:error @out) (llm/ready?) (not (:busy? @run)))
                 [:button.scratch-ask {:on-click #(ask! kg course (t :learn/scratch-ask-text
@@ -1289,8 +1341,15 @@
            [:ul (for [[cid lvl] group]
                   ^{:key cid} [:li [:span (title-of kg cid)] [:span.muted.lvl (i18n/enum-label "level" lvl)]])]])]
        ;; how long it takes, before it starts: one question per topic, at most the course's diagnostic size
-       [:p.muted.start-length (t :learn/intro-length {"{n}" (min (count (:closure (course-scope kg course))) (diagnostic-size course))})]
-       [:button.primary.start {:on-click #(start! kg course)} (t :learn/start)]]
+       ;; two starts, one choice, equally visible: check first, or — new to the
+       ;; topic — no check at all (the owner, 2026-12-09)
+       [:div.start-choice
+        [:div.start-way
+         [:button.primary.start {:on-click #(start! kg course)} (t :learn/start-check)]
+         [:p.muted.start-length (t :learn/intro-length {"{n}" (min (count (:closure (course-scope kg course))) (diagnostic-size course))})]]
+        [:div.start-way
+         [:button.primary.start-new {:on-click #(start! kg course true)} (t :learn/start-new)]
+         [:p.muted.start-length (t :learn/start-new-lead)]]]]
       :else
       (let [feed (:feed @run)
             last-live (last (keep-indexed (fn [i e] (when (#{:check :plan :final-intro :result :ready :pause} (:kind e)) i)) feed))]
@@ -1334,7 +1393,9 @@
           (let [segs (segments feed)
                 last-seg (peek segs)
                 op @opened
-                rid (:id @run)]
+                rid (:id @run)
+                ;; the offer to start from the beginning acts while the question under it is open
+                offer-open? (not (:offer-dismissed? @run))]
             (for [{:keys [from to] :as sg} segs
                   :let [k [rid from]
                         entries (subvec feed from to)
@@ -1348,7 +1409,8 @@
                (when open?
                  (for [[j e] (map-indexed vector entries)
                        :let [i (+ from j)]]
-                   ^{:key (str rid "/" i)} [entry-view kg course e (= i last-live)]))]))
+                   ^{:key (str rid "/" i)} [entry-view kg course e (or (= i last-live)
+                                                                     (and offer-open? (= :offer-new (:kind e)) (= (inc i) last-live)))]))]))
           (when (:busy? @run) [:div.msg.msg-sys (t :learn/tutor-thinking)])
           [:div.feed-end]]
          ;; keyed by course and topic: its code is saved under the course it

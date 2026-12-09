@@ -595,7 +595,25 @@
    :learn/intro {:ru "Сначала короткая диагностика по целям курса ({n}) и темам, без которых они не обходятся. Потом — только то, чего не хватает, и итоговая проверка."
                  :de "Zuerst eine kurze Diagnose über die Kursziele ({n}) und die Themen, die sie voraussetzen. Dann nur das, was fehlt — und die Abschlussprüfung."
                  :en "First a short diagnostic over the course's targets ({n}) and the topics they need first. Then only what is missing, and a final check."}
-   :learn/start {:ru "Начать" :de "Starten" :en "Start"}
+   ;; two starts: check first, or — new to the topic — no check (the owner, 2026-12-09)
+   :learn/start-check {:ru "Сначала проверить, что я знаю" :de "Erst prüfen, was ich schon kann" :en "Check what I know first"}
+   :learn/start-new {:ru "Тема для меня новая — начать с начала" :de "Das ist neu für mich — von vorn beginnen" :en "I'm new to this — start from the beginning"}
+   :learn/start-new-lead {:ru "Без проверки: все темы по порядку, в конце — итоговая проверка."
+                          :de "Ohne Prüfung: alle Themen der Reihe nach, am Ende die Abschlussprüfung."
+                          :en "No check first: every topic in order, the final check at the end."}
+   :learn/plan-no-check {:ru "Вы начали без проверки — в плане всё по порядку, с самого начала."
+                         :de "Sie haben ohne Prüfung begonnen — im Plan steht alles der Reihe nach, von Anfang an."
+                         :en "You started without a check — the plan holds everything in order, from the very beginning."}
+   :learn/plan-check-stopped {:ru "Проверку вы остановили: отвеченное засчитано, остальное — в плане."
+                              :de "Sie haben die Prüfung beendet: Beantwortetes zählt, der Rest steht im Plan."
+                              :en "You stopped the check: what you answered counts, the rest is in the plan."}
+   :learn/dont-know {:ru "Этого я пока не знаю" :de "Das weiß ich noch nicht" :en "I don't know this yet"}
+   :learn/stop-check {:ru "Остановить проверку и начать учиться" :de "Prüfung beenden und mit dem Lernen beginnen" :en "Stop the check and start learning"}
+   :learn/offer-new {:ru "Похоже, тема для вас новая — начать учиться с самого начала?"
+                     :de "Das scheint neu für Sie zu sein — mit dem Lernen von vorn beginnen?"
+                     :en "This looks new to you — start learning from the beginning?"}
+   :learn/offer-new-yes {:ru "Да, начать учиться" :de "Ja, mit dem Lernen beginnen" :en "Yes, start learning"}
+   :learn/offer-new-no {:ru "Нет, продолжить проверку" :de "Nein, weiter prüfen" :en "No, go on with the check"}
    :learn/round {:ru "раунд {n}" :de "Runde {n}" :en "round {n}"}
    ;; the folded feed and the header's progress (learning review 2026-11-20 D1)
    :learn/fold-diagnostic {:ru "Диагностика · верно {ok} из {n}" :de "Diagnose · {ok} von {n} richtig" :en "Diagnostic · {ok} of {n} right"}
