@@ -24,7 +24,10 @@
   (changeset [s id] "a changeset's text, or nil")
   (put-changeset! [s id text] "store a changeset; throws when the id is taken")
   (delete-graph! [s gid changeset-ids] "a graph's batches, its saved views and these changesets, gone for good; its id kept as deleted")
-  (deleted-ids [s] "the ids of every deleted graph — never stored again"))
+  (deleted-ids [s] "the ids of every deleted graph — never stored again")
+  (clear-graph! [s gid] "a graph's batches, ids and summary gone, NOT kept as deleted, its views kept (a demo replaced, graphs/replace!) — call inside a transaction")
+  (demo-log [s gid] "the fingerprint of the shipped log a demo was last seeded from (loretile.server.demos), or nil")
+  (put-demo-log! [s gid fingerprint] "keep it"))
 
 (defn- ->text [events] (str (str/join "\n" (map pr-str events)) "\n"))
 (defn- <-text [text] (into [] (comp (remove str/blank?) (map edn/read-string)) (str/split-lines text)))
@@ -75,7 +78,12 @@
                          (doseq [id changeset-ids] (exec! db "DELETE FROM changesets WHERE id=?" id))
                          (exec! db "DELETE FROM views WHERE graph=?" gid)
                          nil)))
-  (deleted-ids [_] (set (map first (rows db "SELECT graph FROM deleted")))))
+  (deleted-ids [_] (set (map first (rows db "SELECT graph FROM deleted"))))
+  (clear-graph! [_ gid]
+    (doseq [t ["events" "event_ids" "graph_summary"]]
+      (exec! db (str "DELETE FROM " t " WHERE graph=?") gid)))
+  (demo-log [_ gid] (ffirst (rows db "SELECT fingerprint FROM demo_logs WHERE graph=?" gid)))
+  (put-demo-log! [_ gid fp] (exec! db "INSERT OR REPLACE INTO demo_logs (graph, fingerprint) VALUES (?,?)" gid fp)))
 
 (defn sqlite
   "The event store in projection `db` (its SQLite connection), its tables made.
@@ -94,6 +102,8 @@
   (exec! db "CREATE TABLE IF NOT EXISTS views (id TEXT PRIMARY KEY, graph TEXT, title TEXT, prompt TEXT, recipe TEXT,
              owner TEXT, pinned INTEGER, created INTEGER, changed INTEGER)")
   (exec! db "CREATE INDEX IF NOT EXISTS views_graph ON views (graph)")
+  ;; a demo's shipped log, fingerprinted when seeded: a release that changes it replaces the original
+  (exec! db "CREATE TABLE IF NOT EXISTS demo_logs (graph TEXT PRIMARY KEY, fingerprint TEXT)")
   (when (and (seq (rows db "SELECT 1 FROM events LIMIT 1")) (empty? (rows db "SELECT 1 FROM event_ids LIMIT 1")))
     (proj/transact! db (fn []
                          (doseq [[gid n body] (rows db "SELECT graph, batch, body FROM events")

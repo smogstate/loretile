@@ -17,7 +17,7 @@
    [[:server :max-request-mb] :int 64]          ; a request body at most (after gunzip): a patch, an append
    [[:server :cache-percent] :int 40]           ; the in-memory caches together, % of the JVM's max heap (loretile.server.cache)
    [[:config :reload-ms] :int 10000]
-   [[:app :demos] :boolean true]                ; the demo graphs: each one missing and never deleted, seeded at start
+   [[:app :demos] :boolean true]                ; the demo graphs: each one missing and never deleted seeded at start, one a release changed replaced
    [[:app :demos-locale] :string "ru"]          ; … in this language (kg/demo/{slug}.{ru,de,en}.edn)
    [[:llm :url] :string nil]
    [[:llm :shape] :keyword :openai-compat]

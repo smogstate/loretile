@@ -590,7 +590,12 @@
                            0
                            (p/let [answer (graph-edn "events" {:graph gid :after (:seq (entry gid)) :since (store/seed-head gid)}
                                                      {:timeout (answer-ms 0)})]
-                             (lay-in! gid answer)))
+                             (if (:reset answer)
+                               ;; its log was replaced (a demo a release changed): nothing to lay
+                               ;; on the rows held — fetched whole, its head may be lower than theirs
+                               (do (swap! store/seeds assoc-in [gid :head] 0)
+                                   (p/let [_ (fetch-seed! gid)] 0))
+                               (lay-in! gid answer))))
                   pushed (push! gid)]
             (swap! status assoc gid :ok)
             (online!)

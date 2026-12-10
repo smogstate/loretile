@@ -191,11 +191,17 @@ demo you deleted stays gone), as
 `urn:loretile:demo:sql`, `…:infosec`, `…:vineyard`, `…:platform-model`,
 `…:platform` and `…:guide`. Everyone shares them, READ-ONLY: only this
 seeding writes them — a change to a demo (from the app, `/api/patch`, MCP or
-`/api/graph/append`) is refused (`422`, `demo-read-only`). A person opening a
-demo in the app gets their own copy of it, made the first time (titled «… —
-моя копия»; the platform data demo's copy is bound to a copy of the platform
-model), opened again after. An operator can still delete a demo
-(`/api/graph/delete`).
+`/api/graph/append`) is refused (`422`, `demo-read-only`). A person opens a
+demo read-only; «Duplicate…» makes a graph of their own from it. An operator
+can still delete a demo (`/api/graph/delete`).
+
+Examples are refreshed on start when a release changes them: a demo whose
+shipped log differs from the one it was seeded from is replaced by the new one
+(the log line `demo graph … replaced: N events`; the first start of a release
+with this check replaces every demo once). Nobody can edit a demo and learners'
+progress lives in their browsers, so nothing is lost; saved views on a demo are
+kept, an open page picks up the new version by itself. A demo you deleted stays
+gone. With `[:app :demos false]` only the Learning model is refreshed.
 
 - `[:app :demos-locale]` — their language: `"ru"` (default), `"de"` or `"en"`.
 - `[:app :demos false]` — no demo graphs, and the app offers none.
@@ -618,7 +624,7 @@ opens a demo this way (one copy per browser).
 | `[:server :max-request-mb]` | `SERVER_MAX_REQUEST_MB` | `64` | a request body at most, after unzipping (a patch, an append) |
 | `[:server :cache-percent]` | `SERVER_CACHE_PERCENT` | `40` | the in-memory caches together, % of the JVM's max heap ([Memory](#memory)) |
 | `[:config :reload-ms]` | `CONFIG_RELOAD_MS` | `10000` | how often the config file is re-read |
-| `[:app :demos]` | `APP_DEMOS` | `true` | seed the demo graphs it lacks (never one you deleted), at every start |
+| `[:app :demos]` | `APP_DEMOS` | `true` | seed the demo graphs it lacks (never one you deleted), and replace one a release changed, at every start |
 | `[:app :demos-locale]` | `APP_DEMOS_LOCALE` | `"ru"` | their language |
 | `[:llm :url]` | `LLM_URL` | — | the model endpoint |
 | `[:llm :shape]` | `LLM_SHAPE` | `:openai-compat` | `:openai-compat` or `:anthropic` |

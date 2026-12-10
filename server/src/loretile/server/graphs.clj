@@ -590,9 +590,13 @@
    (let [st (event-store)]
      (locking (lock-of gid)
        (let [g (loaded st gid)]
-         (cond-> {:seq (:seq g)
-                  :events (vec (mapcat second (events/batches-after st gid (or after 0))))}
-           since (assoc :rows (proj/delta-since (projected gid g) gid since))))))))
+         (if (and after (pos? after) (< after (get-in g [:meta :reset] 0)))
+           ;; the client holds rows of a log since replaced (`replace!`): nothing it
+           ;; could lay on them — it fetches the graph whole
+           {:seq (:seq g) :reset true :events []}
+           (cond-> {:seq (:seq g)
+                    :events (vec (mapcat second (events/batches-after st gid (or after 0))))}
+             since (assoc :rows (proj/delta-since (projected gid g) gid since)))))))))
 
 (defn deleted?
   "Was graph `gid` deleted? Its id is never stored again: an edit still on its
@@ -686,6 +690,30 @@
    app says in its own words, and the way out in English for the API."
   {:error :demo-read-only
    :detail "a demo graph is read-only, shared by everyone: copy it (POST /api/graph/copy {graph, to?, title?}) and edit the copy"})
+
+(defn replace!
+  "Demo original `gid`'s log replaced by `events` (loretile.server.demos: a
+   release changed the shipped log). Under its lock, in ONE transaction, its
+   batches and rows go — NOT kept as deleted (`delete!` would make the id 410
+   for good), its saved views stay — and `events` are judged, projected and
+   stored as one batch numbered after the old ones, the graph's summary noting
+   it (:reset): a browser pulling from an older batch is told to fetch the
+   graph whole (`events-after`). A refusal rolls back: the stored log stays.
+   The seeding path only (`*seeding*`). → {:stored n} or {:error …}."
+  [gid events]
+  (if-not *seeding*
+    {:error demo-refusal}
+    (let [st (event-store)]
+      (locking (lock-of gid)
+        (let [g (loaded st gid)
+              fresh (fold/bound (vec (distinct (filter #(and (map? %) (string? (:ev/id %))) events))) kg-of)
+              n (inc (:seq g))
+              meta (meta-of {:id gid :reset n} fresh)
+              r (proj/append! @db gid 0 fresh #(events/write-batch! st gid n fresh meta)
+                              #(do (events/clear-graph! st gid) (proj/clear-rows! @db gid)))]
+          ;; answers kept by event count: the new log may reach the old one's
+          (cache/forget-graph! gid)
+          (or r (do (swap! graphs assoc gid {:seq n :meta meta}) {:stored (count fresh)})))))))
 
 
 (defn append!

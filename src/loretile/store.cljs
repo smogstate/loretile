@@ -915,7 +915,8 @@
                                             err))]
                             (when (p/promise? r) (swap! copying assoc [id version] r))
                           r)))))]
-      (vec (for [{:keys [id]} (filter #(= oid (:ontology %)) @graphs)]
+      ;; never a demo original: read-only, the server gives it its model's copy
+      (vec (for [{:keys [id]} (filter #(and (= oid (:ontology %)) (not (demo-original? (:id %)))) @graphs)]
              (if (get @seeds id)
                (copy! id)
                (-> (p/let [_ (some-> @fetch-seed (apply [id]))] (copy! id))

@@ -364,9 +364,11 @@
    each guarded on the tables as the batch's earlier events left them. The
    first refusal rolls everything back → {:error … :event id}. All accepted
    → `persist!` (the event store's write) runs, then the commit → nil."
-  [db graph head events persist!]
+  [db graph head events persist! & [prepare!]]
   (transact! db
              (fn []
+               ;; `prepare!` first, in the same transaction (graphs/replace!: the old rows go)
+               (when prepare! (prepare!))
                (or (first (keep-indexed (fn [i e]
                                           (if-let [err (fold/guard-with (reader db graph) e)]
                                             {:error err :event (:ev/id e)}
@@ -374,13 +376,16 @@
                                         events))
                    (do (persist!) nil)))))
 
-(defn clear! [db graph]
+(defn clear-rows!
+  "A graph's rows gone — call inside a transaction (`clear!` is one)."
+  [db graph]
   (cache/forget-graph! graph)   ; its relations, its matrices
-  (transact! db (fn []
-                  (doseq [[rid] (rows db "SELECT rowid FROM nodes WHERE graph=? AND to_seq IS NULL" graph)]
-                    (exec! db "DELETE FROM nodes_fts WHERE rowid=?" rid))
-                  (doseq [t ["nodes" "edges" "discarded" "heads"]]
-                    (exec! db (str "DELETE FROM " t " WHERE graph=?") graph)))))
+  (doseq [[rid] (rows db "SELECT rowid FROM nodes WHERE graph=? AND to_seq IS NULL" graph)]
+    (exec! db "DELETE FROM nodes_fts WHERE rowid=?" rid))
+  (doseq [t ["nodes" "edges" "discarded" "heads"]]
+    (exec! db (str "DELETE FROM " t " WHERE graph=?") graph)))
+
+(defn clear! [db graph] (transact! db #(clear-rows! db graph)))
 
 (defn head
   "{:seq :last-id :fold} of a graph, or nil."

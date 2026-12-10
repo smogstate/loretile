@@ -15,6 +15,7 @@
             [loretile.server.migrate :as migrate]
             [loretile.server.patch :as patch]
             [loretile.server.projection :as proj]
+            [loretile.server.scenes]
             [loretile.server.test-model :as tm])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
@@ -362,7 +363,7 @@
 (deftest a-demo-is-read-only-and-opens-as-a-copy
   ;; the platform demo: an ontology graph and a data graph bound to it (the append fills in the copy, fold/bound)
   (let [model "urn:loretile:demo:platform-model" data "urn:loretile:demo:platform"
-        demo-log (fn [slug] (#'loretile.server.demos/read-log (str "../kg/demo/" slug ".ru.edn")))
+        demo-log (fn [slug] (#'loretile.server.demos/read-log (slurp (str "../kg/demo/" slug ".ru.edn") :encoding "UTF-8")))
         node-rows (fn [gid] (set (proj/rows @graphs/db "SELECT id, class, title, data FROM nodes WHERE graph=? AND to_seq IS NULL" gid)))
         edge-rows (fn [gid] (set (proj/rows @graphs/db "SELECT \"from\", type, \"to\", data FROM edges WHERE graph=? AND to_seq IS NULL" gid)))
         size (fn [gid] (get-in (:kg (graphs/kg-of gid)) [:concepts "team-payments" :properties "size"]))
@@ -418,6 +419,78 @@
       (is (not-any? #{vineyard} (loretile.server.demos/seed!)) "a deleted demo is never seeded again")
       (is (not (graphs/exists? vineyard)))
       (finally (reset! config/current was)))))
+
+;; a release that changes a demo's shipped log replaces the original at start
+;; (the site kept the one-course guide after 0.107.0 split it in two)
+(deftest a-changed-demo-log-replaces-the-original
+  (let [was @config/current
+        pub (str (Files/createTempDirectory "loretile-demos" (make-array FileAttribute 0)))
+        dir (doto (java.io.File. pub "demo") .mkdirs)
+        file #(java.io.File. dir (str % ".ru.edn"))
+        ship! (fn [slug text] (spit (file slug) text :encoding "UTF-8"))
+        real #(slurp (str "../kg/demo/" % ".ru.edn") :encoding "UTF-8")
+        model loretile.fold/learning-model-id
+        sql (loretile.schema/demo-id "sql")
+        infosec (loretile.schema/demo-id "infosec")
+        st (graphs/event-store)
+        batches #(events/batches st %)
+        title-of (fn [gid id] (let [k (:kg (graphs/kg-of gid))] (or (get-in k [:concepts id :title]) (get-in k [:sources id :title]))))
+        seed! (fn [on?] (swap! config/current assoc-in [:app :demos] on?) (loretile.server.demos/seed!))]
+    (swap! config/current #(-> % (assoc-in [:app :demos-locale] "ru") (assoc-in [:server :public-dir] pub)))
+    (doseq [s ["learning-model" "sql" "infosec"]] (ship! s (real s)))
+    (try
+      (seed! true)   ; whatever an earlier test left: now seeded from these files
+      (proj/exec! @graphs/db "INSERT OR REPLACE INTO views (id, graph, title, recipe, pinned, created, changed) VALUES ('v-sql', ?, 'Мой вид', '[]', 1, 1, 1)" sql)
+      (graphs/append! "urn:test:on-the-model-2" [{:ev/id "m1" :ev/ns "t" :ev/actor "t" :ev/ts 1 :ev/type :change
+                                                  :ops [[:graph-set {:title "Мой курс" :ontology model}] [:node-set "a" {:title "A" :kind :Fact}]]}] 0)
+      (testing "unchanged: untouched, nothing rewritten"
+        (let [before (mapv batches [model sql infosec])]
+          (is (= [] (seed! true)))
+          (is (= before (mapv batches [model sql infosec])))))
+      (testing "a changed log replaces the original; the graphs on its model with it"
+        (ship! "sql" (str/replace (real "sql") "Учебник SQL для аналитиков" "Учебник SQL, издание второе"))
+        (ship! "learning-model" (str/replace (real "learning-model") "Короткое название в одну строку." "Название в одну строку."))
+        (let [old-seq (first (last (batches sql)))
+              old-head (:events (graphs/kg-of sql))
+              old-infosec (batches infosec)]
+          (is (= [model sql infosec] (seed! true)) "the model changed: every graph on it takes its new copy")
+          (is (= "Учебник SQL, издание второе" (title-of sql "src-sql-book")) "the events changed under the same ids")
+          (is (= "Название в одну строку." (get-in (:kg (graphs/kg-of model)) [:concepts "phrase" :definition])))
+          (is (= 1 (count (batches sql))) "the old batches gone")
+          (is (< old-seq (ffirst (batches sql))) "numbered after them")
+          (is (not= old-infosec (batches infosec)))
+          (is (not (graphs/deleted? sql)) "never kept as deleted")
+          (is (= ["v-sql"] (mapv :id (loretile.server.scenes/views sql nil))) "its saved views kept")
+          (testing "a browser pulling from before is told to fetch it whole"
+            (is (:reset (graphs/events-after sql old-seq old-head)))
+            (is (not (:reset (graphs/events-after sql (ffirst (batches sql)) 1)))))
+          (is (= [] (seed! true)) "once")))
+      (testing "a graph bound to the replaced model still reads and takes writes"
+        (is (= "A" (title-of "urn:test:on-the-model-2" "a")))
+        (is (nil? (:error (graphs/append! "urn:test:on-the-model-2" [{:ev/id "m2" :ev/ns "t" :ev/actor "t" :ev/ts 2 :ev/type :change
+                                                                       :ops [[:node-set "b" {:title "B" :kind :Concept}]]}] 1))))
+        (is (= "B" (title-of "urn:test:on-the-model-2" "b"))))
+      (testing "demos off: only the Learning model is replaced"
+        (ship! "sql" (real "sql"))
+        (ship! "learning-model" (real "learning-model"))
+        (let [s (batches sql)]
+          (is (= [model] (seed! false)))
+          (is (= s (batches sql)))))
+      (testing "a refused replacement keeps the stored one"
+        (let [s (batches sql)]
+          (ship! "sql" (str (real "sql") "{:ev/id \"bad\" :ev/ns \"demo\" :ev/actor \"t\" :ev/ts 1 :ev/type :change :ops [[:graph-set {:search-fields \"x\"}]]}\n"))
+          (is (not-any? #{sql} (seed! true)))
+          (is (= s (batches sql)))
+          (is (= "Учебник SQL, издание второе" (title-of sql "src-sql-book")))))
+      (testing "a deleted demo stays gone, its log changed or not"
+        (is (= {:deleted infosec} (graphs/delete! infosec)))
+        (ship! "infosec" (str (real "infosec") "\n"))
+        (seed! true)
+        (is (not (graphs/exists? infosec))))
+      (finally
+        (ship! "sql" (real "sql"))
+        (seed! true)
+        (reset! config/current was)))))
 
 ;; «Обучение» (the Learning model) is on every server: seeded when absent —
 ;; demos off, the database already holding graphs — and never deleted
