@@ -70,7 +70,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // Rearrange: the map is laid out again, the rings are what is remembered now —
     // judged on every node together (one node may land near where it was)
     const spots = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.node')].map((g) => {
-      const m = g.getAttribute('transform').match(/translate\(([-\d.e]+),([-\d.e]+)\)/); return [g.textContent.trim(), [+m[1], +m[2]]]; })));
+      const m = g.getAttribute('transform').match(/translate\(([-\d.e]+),([-\d.e]+)\)/); return [(g.querySelector('.node-label') || g).textContent.trim(), [+m[1], +m[2]]]; })));
     const before = await spots();
     await page.click('.nav-tidy'); await sleep(1500);
     await settle('Узел 7');
@@ -81,6 +81,56 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // switching the layout forgets the places
     await page.click('.nav-layout'); await sleep(1200);
     check(!(await page.evaluate(() => JSON.parse(localStorage.getItem('loretile-positions'))))['urn:loretile:graph:demo'], 'switching the layout forgets the places');
+
+    // A graph whose nodes partly stand at remembered places takes new nodes from
+    // another system (POST /api/patch, 2026-12-10: «new nodes added via the patch API
+    // fly away»): each lands by what it links to, or by the graph, and stays near it —
+    // forceCenter shifted every node to the canvas middle each tick, the pinned ones
+    // snapped back and the free ones took the whole shift, 600–1500 units out of view
+    const O = 'urn:test:places-onto';
+    const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: O, ...body }) }).then((r) => r.status);
+    const types = [], links = [];
+    for (let i = 0; i < 12; i++) types.push({ id: 't' + i, title: 'Тип ' + i });
+    for (let i = 1; i < 12; i++) links.push({ from: 't' + i, relation: 'r' + (i % 3), to: 't' + Math.floor(i / 2), label: 'связь ' + (i % 3) });
+    check(await patch({ id: 'o1', create: { title: 'Онто', ontology: 'ontology' }, nodes: types, edges: links }) === 200, 'an ontology graph made by a patch');
+    await page.evaluate((O) => {
+      localStorage.setItem('loretile-graphs', `[{:id "${O}" :title "Онто" :ontology "ontology"}]`);
+      localStorage.setItem('loretile-graph', JSON.stringify(O)); sessionStorage.setItem('loretile-graph', JSON.stringify(O));
+    }, O);
+    const openOnto = async (n) => { await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+      await page.waitForFunction((n) => document.querySelectorAll('.node').length >= n, { timeout: 30000 }, n); };
+    await openOnto(12); await settle('Тип 11');
+    // as if eight types were dragged to one side: their places remembered on this device
+    const laid = await spots();
+    const dragged = {};
+    for (let i = 0; i < 8; i++) { const p = laid['Тип ' + i]; dragged['t' + i] = [p[0] + 400, p[1] + 150]; }
+    await page.evaluate((O, d) => localStorage.setItem('loretile-positions', JSON.stringify({ [O]: d })), O, dragged);
+    await openOnto(12); await settle('Тип 11');
+    const near = async (titles, what) => {
+      await settle(titles[0]); await sleep(1500);
+      const at = await spots();
+      const old = Object.entries(at).filter(([k]) => /^Тип/.test(k)).map(([, v]) => v);
+      const box = [Math.min(...old.map((p) => p[0])), Math.min(...old.map((p) => p[1])), Math.max(...old.map((p) => p[0])), Math.max(...old.map((p) => p[1]))];
+      const off = titles.map((k) => at[k] ? Math.round(Math.hypot(Math.max(box[0] - at[k][0], 0, at[k][0] - box[2]), Math.max(box[1] - at[k][1], 0, at[k][1] - box[3]))) : Infinity);
+      check(off.every((d) => d < 300), `${what}: every new node stays by the graph (${titles.map((k, i) => k + ' ' + off[i]).join(', ')} units off its nodes)`);
+      const kept = Object.keys(dragged).every((id) => { const p = at['Тип ' + id.slice(1)]; return p && Math.hypot(p[0] - dragged[id][0], p[1] - dragged[id][1]) < 2; });
+      check(kept, `${what}: the dragged types are where they were put`);
+      await page.click('.nav-fit'); await sleep(800);
+      const out = await page.evaluate((titles) => { const r = document.querySelector('svg.graph').getBoundingClientRect();
+        return titles.filter((k) => { const g = [...document.querySelectorAll('.node')].find((e) => e.querySelector('.node-label')?.textContent.trim() === k);
+          const b = g && g.querySelector('circle:not(.halo)').getBoundingClientRect();
+          return !b || b.x < r.x || b.y < r.y || b.x + b.width > r.x + r.width || b.y + b.height > r.y + r.height; }); }, titles);
+      check(out.length === 0, `${what}: and in view after Fit${out.length ? ' — out: ' + out.join(', ') : ''}`);
+    };
+    // (a) added while the graph was closed: opened, they arrive with its rows
+    check(await patch({ id: 'p1', nodes: [{ id: 'n1', title: 'Новый 1' }, { id: 'n2', title: 'Новый 2' }, { id: 'n3', title: 'Новый 3' }, { id: 'n4', title: 'Новый 4' }, { id: 'n5', title: 'Новый 5' }],
+      edges: [{ from: 'n1', relation: 'r0', to: 't0' }, { from: 'n2', relation: 'r1', to: 't5' }, { from: 'n3', relation: 'r2', to: 't11' }] }) === 200, 'five types patched in, three linked to existing ones');
+    await openOnto(17);
+    await near(['Новый 1', 'Новый 2', 'Новый 3', 'Новый 4', 'Новый 5'], 'opened after a patch');
+    // (b) added while it is open: the live pull brings them in
+    check(await patch({ id: 'p2', nodes: [{ id: 'n6', title: 'Новый 6' }, { id: 'n7', title: 'Новый 7' }], edges: [{ from: 'n6', relation: 'r0', to: 't3' }] }) === 200, 'two more patched in while the graph is open');
+    await page.waitForFunction(() => document.querySelectorAll('.node').length >= 19, { timeout: 30000 });
+    await near(['Новый 6', 'Новый 7'], 'pulled in while open');
   } finally {
     await browser.close();
     await app.stop();

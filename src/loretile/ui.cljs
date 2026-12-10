@@ -653,13 +653,23 @@
             ;; where a kept node IS: its live spot, without `:node`, or each
             ;; new d3 node held the previous one: a chain growing with every rebuild
             kept-at (fn [id] (some-> (get old id) live (dissoc :node)))
+            ;; where a node already stands: a remembered place, else its spot on the map
+            known (into {} (keep (fn [id] (when-let [p (or (some->> (place-of id) (zipmap [:x :y])) (kept-at id))] [id p]))) ids)
+            centre (fn [ps] (when (seq ps) {:x (/ (reduce + (map :x ps)) (count ps)) :y (/ (reduce + (map :y ps)) (count ps))}))
+            ;; what the map gathers round: the nodes already standing (pinned ones too) —
+            ;; the canvas middle drew new nodes away from a graph whose places lie elsewhere
+            {mx :x my :y} (or (centre (vals known)) {:x (/ w 2) :y (/ h 2)})
+            nbrs (reduce (fn [m {:keys [from to]}] (-> m (update from conj to) (update to conj from))) {} links)
             nodes (clj->js (map (fn [id] (merge {:id id}
                                                 (or (kept-at id)
-                                                    ;; a new node lands where the author is looking:
-                                                    ;; the canvas centre put proposals half off a panned map
-                                                    (let [{:keys [cx cy]} (or @vb {:cx (/ w 2) :cy (/ h 2)})]
-                                                      {:x (or (col-x id) (+ cx (- (rand-int 160) 80)))
-                                                       :y (+ cy (- (rand-int 160) 80))}))
+                                                    ;; a new node lands by what it links to (a patch's
+                                                    ;; types beside their neighbours), else where the
+                                                    ;; author is looking: the canvas centre put proposals
+                                                    ;; half off a panned map
+                                                    (let [{:keys [x y]} (or (centre (keep known (get nbrs id)))
+                                                                            (let [{:keys [cx cy]} (or @vb {:cx (/ w 2) :cy (/ h 2)})] {:x cx :y cy}))]
+                                                      {:x (or (col-x id) (+ x (- (rand-int 160) 80)))
+                                                       :y (+ y (- (rand-int 160) 80))}))
                                                 ;; layers: the column is PINNED (fx); physics only orders
                                                 ;; each column vertically — a pull alone lost to 100
                                                 ;; nodes' repulsion and the long links (2026-10-03)
@@ -681,12 +691,14 @@
                                      ;; a hub's many springs no longer outpull the repulsion
                                      layers? (.strength 0.15)))
                     (.force "charge" (-> (d3f/forceManyBody) (.strength (if layers? -160 -520))))
-                    (.force "center" (d3f/forceCenter (/ w 2) (/ h 2)))
-                    ;; weak gravity keeps disconnected components on screen
-                    ;; layers: each topic pulled to its depth's column; free: weak gravity
-                    (.force "x" (-> (d3f/forceX (fn [^js n] (or (.-col n) (/ w 2))))
+                    ;; NO forceCenter: it shifts every node each tick until their mean is the
+                    ;; middle, and a pinned node (a remembered place) snaps back — so the
+                    ;; free ones took the whole shift and flew off, a patch's new types
+                    ;; 600–1500 units out of view (2026-12-10). Weak gravity alone:
+                    ;; layers: each topic pulled to its depth's column; free: toward the graph
+                    (.force "x" (-> (d3f/forceX (fn [^js n] (or (.-col n) mx)))
                                     (.strength (fn [^js n] (if (.-col n) 0.7 0.06)))))
-                    (.force "y" (-> (d3f/forceY (/ h 2)) (.strength 0.08)))
+                    (.force "y" (-> (d3f/forceY my) (.strength 0.08)))
                     (.force "collide" (-> (d3f/forceCollide (if layers? (+ R 16) (+ R 34))) (.iterations 3))))]
         (let [publish! #(reset! positions
                                 ;; no clamp to the canvas any more: the map pans and
