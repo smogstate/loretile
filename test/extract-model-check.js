@@ -6,7 +6,10 @@
 // add its types to this graph's model (only when that model is editable here).
 // With no graph open the assistant stands beside the Graphs view and extracts.
 // The «new graph» form's «Model only»; the assistant's create-model card; the
-// /ontology command (ru /онтология). The model is faked in the page.
+// /ontology command (ru /онтология). A reading INTO a model (extract, its types)
+// asks what the model describes — the document's data (the default), how the
+// business works, or the person's own words — and the choice rides with every
+// part, a continued reading included (2026-12-11). The model is faked in the page.
 // Usage: node test/extract-model-check.js (it starts the server: test/lib/app.js)
 const fs = require('fs');
 const os = require('os');
@@ -68,6 +71,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   const logOf = (id) => page.evaluate((id) => loretileLog(id) || '', id);
   const msgs = () => page.$$eval('.chat .msgs .msg', (els) => els.map((e) => e.textContent).join(' | '));
   const choices = () => page.$$eval('.card-triage .triage-choice', (es) => es.map((e) => e.value + (e.checked ? '*' : '')));
+  const lenses = () => page.$$eval('.card-triage .triage-perspective', (es) => es.map((e) => e.value + (e.checked ? '*' : '')));
   const script = (s) => page.evaluate((s) => { window.__script = s; window.__calls = []; }, s);
   const calls = () => page.evaluate(() => window.__calls);
   const drop = async (file, s) => {
@@ -101,10 +105,13 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   check(c0[0] === 'model*' && !c0.includes('content') && !c0.includes('types'), 'a file with no graph open: «Extract a model» (chosen), never content or types: ' + c0.join(','));
   check(/Извлечь из него модель/.test(await page.$eval('.card-triage', (e) => e.textContent)) && /склад — модель/.test(await page.$eval('.card-triage', (e) => e.textContent)),
     'the card says so, naming the new model after the file');
+  check((await lenses()).join(',') === 'data*,business,own' && /Что должна описывать модель\?/.test(await page.$eval('.card-triage', (e) => e.textContent)),
+    'and asks what the model should describe: the document\'s data (chosen), how the business works, own words: ' + (await lenses()).join(','));
   await page.click('.card-triage .triage-go'); await sleep(1500);
   const m0 = await idOf('склад — модель');
   check(!!m0 && await current() === m0 && /:ontology "ontology"/.test((await reg()).split(m0)[1] || ''), 'a model graph «склад — модель» is made and open');
   check((await page.$$('.card-type')).length === 3 && /ВИДЫ вещей/.test(((await calls())[0] || {}).system || ''), 'the document is read there as type cards');
+  check(!/КАК РАБОТАЕТ БИЗНЕС|словами автора/.test(((await calls())[0] || {}).system || ''), 'its data: the reading as it always was, no perspective block');
   check(/Теперь сделать граф «склад» из этого документа/.test(await page.$eval('.card-derive-next', (e) => e.textContent).catch(() => '')),
     'and the fill step offers a new graph «склад» on it');
   await acceptAll();
@@ -207,6 +214,53 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   await script([{ types: [], relations: [], note: 'ок' }]);
   await page.type(box, '/onto Парк'); await page.keyboard.press('Escape'); await page.keyboard.press('Enter'); await sleep(1200);
   check(!!(await idOf('Парк')), '«/onto Парк» runs /ontology too');
+
+  // --- WHAT THE MODEL DESCRIBES: asked only for a reading into a model ----------------
+  await G.openGraph(page, BASE, /^склад$/);
+  await newChat();
+  const BIZ = path.join(dir, 'скидки.md');
+  fs.writeFileSync(BIZ, '# Скидки\n\nМенеджер просит скидку для клиента в CRM. Руководитель согласует её.\n');
+  await drop(BIZ, [TYPES]);
+  check((await choices()).join(',') === 'model,content*,types' && (await lenses()).length === 0, 'adding content: the card does not ask what a model describes');
+  await page.click('.card-triage .triage-choice[value="types"]'); await sleep(200);
+  check((await lenses()).join(',') === 'data*,business,own', '«Add its types to this graph\'s model»: it asks');
+  await page.click('.card-triage .triage-choice[value="model"]'); await sleep(200);
+  check((await lenses()).join(',') === 'data*,business,own', '«Extract a model from it»: it asks');
+  await page.click('.card-triage .triage-own'); await page.type('.card-triage .triage-own', 'кто согласует скидки и в какой системе');
+  check((await lenses()).join(',') === 'data,business,own*', 'typing into «In my own words…» picks it');
+  await page.click('.card-triage .triage-go'); await sleep(1500);
+  const oc = (await calls())[0] || {};
+  check(!!(await idOf('скидки — модель')) && /словами автора: «кто согласует скидки и в какой системе»/.test(oc.system || '') && !/КАК РАБОТАЕТ БИЗНЕС/.test(oc.system || ''),
+    'own words reach the model call with the document');
+
+  // how the business works: its block in every part's call, the words typed before
+  // attaching beside the document, and the choice kept by a reading that continues
+  await G.openGraph(page, BASE, /^склад$/);
+  await newChat();
+  const LONG = path.join(dir, 'продажи.md');
+  fs.writeFileSync(LONG, '# Продажи\n\n' + 'Менеджер принимает заказ клиента в CRM, бухгалтер выставляет счёт.\n\n'.repeat(500));
+  await script([TYPES, 'this is not JSON']);
+  await page.type('.composer textarea', 'это наш отдел продаж');
+  await (await page.$('.composer input[type=file]')).uploadFile(LONG); await sleep(1200);
+  check((await calls()).length === 0 && /продажи\.md/.test(await page.$eval('.card-triage', (e) => e.textContent).catch(() => '')), 'attached with words typed first: the file card, no call yet');
+  await page.click('.card-triage .triage-choice[value="model"]'); await sleep(100);
+  await page.click('.card-triage .triage-perspective[value="business"]'); await sleep(100);
+  await page.click('.card-triage .triage-go');
+  for (let i = 0; i < 60 && !(await page.$('.reading-resume .resume-failed')); i++) await sleep(250);
+  const bc = await calls();
+  const biz = (c) => /КАК РАБОТАЕТ БИЗНЕС/.test(c.system || '') && /BusinessObject/.test(c.system || '') && /УЗЛЫ типа BusinessObject/.test(c.system || '');
+  check(bc.length === 2 && bc.every(biz), 'the business choice puts its prompt block in each part\'s model call: ' + bc.length);
+  check(bc.length > 0 && /это наш отдел продаж/.test(bc[0].user || '') && /Материал из файла «продажи\.md», часть 1 из 2/.test(bc[0].user || ''),
+    'and the words typed before attaching go with the document');
+  check(/:perspective "business"/.test(await page.evaluate(() => cljs.core.pr_str(cljs.core.deref(loretile.chat.reading)))), 'the reading keeps the choice');
+  await page.reload({ waitUntil: 'networkidle0' }); await sleep(800);
+  if (!(await page.$('.reading-resume'))) { await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(600); }
+  await script([{ types: [{ id: 'invoice', label: 'счёт', description: 'Что платят.' }], relations: [] }]);
+  await page.click('.reading-resume .resume-failed'); await sleep(500);
+  for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);
+  const rc = await calls();
+  check(rc.length === 1 && biz(rc[0]) && /часть 2 из 2/.test(rc[0].user || '') && /Сводка того, что уже предложено/.test(rc[0].system || ''),
+    'after a reload, re-reading the failed part keeps the choice beside the digest');
 
   await browser.close();
   await app.stop();

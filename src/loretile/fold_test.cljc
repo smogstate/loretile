@@ -440,6 +440,47 @@
          (is (= oid (get-in data [:ontology :graph])) "the data graph is bound to the model")
          (is (empty? (f/link-gaps data)) "every service has its owner, every release ships")))))
 
+;; «Бизнес», the ready model of how a business works (kg/demo/build_business_model.py):
+;; a model only, so not course-shaped like demo-log-is-sound's logs — it replays
+;; through schema + guard as a whole typed ontology the model check passes, and a
+;; data graph on its copy takes processes, steps, roles, systems and business
+;; objects as nodes with links, its link rules and order held
+#?(:cljs
+   (deftest business-model-is-sound
+     (doseq [loc ["ru" "de" "en"]]
+       (let [evs (read-log (str "kg/demo/business-model." loc ".edn"))
+             model (reduce (fn [kg e]
+                             (is (schema/valid? e) (str "business-model " loc " schema: " (:ev/id e) " " (schema/explain e)))
+                             (is (nil? (f/guard kg e)) (str "business-model " loc " guard: " (:ev/id e) " " (f/guard kg e)))
+                             (f/apply-event kg e))
+                           (f/kg []) evs)
+             v (f/vocabulary model)
+             ch (fn [& ops] (e :change :ops (vec ops)))
+             copy (f/ontology-copy-op model (schema/demo-id "business-model") (:ev/id (last evs)))
+             node (fn [id kind & [props]] [:node-set id (cond-> {:title id :status :accepted :kind kind} props (assoc :properties props))])
+             data (f/kg [(ch [:graph-set {:title "Продажи"}] copy)
+                         (ch (node "o2c" :Process {"criticality" "high"}) (node "take-order" :Step) (node "invoice" :Step)
+                             (node "sales" :Role) (node "sales-team" :Team) (node "crm" :System) (node "order" :BusinessObject)
+                             (node "order-line" :BusinessObject) (node "invoice-doc" :Document) (node "limit" :Rule)
+                             (node "dso" :Measure {"unit" "days" "target" "under 30"})
+                             [:edge-set "o2c" :consists-of "take-order" {}] [:edge-set "o2c" :consists-of "invoice" {}]
+                             [:edge-set "invoice" :follows "take-order" {}] [:edge-set "sales" :performs "take-order" {}]
+                             [:edge-set "o2c" :owned-by "sales-team" {}] [:edge-set "take-order" :uses "crm" {}]
+                             [:edge-set "take-order" :changes "order" {}] [:edge-set "order" :lives-in "crm" {}]
+                             [:edge-set "order-line" :part-of "order" {}] [:edge-set "invoice" :produces "invoice-doc" {}]
+                             [:edge-set "take-order" :governed-by "limit" {}] [:edge-set "o2c" :measured-by "dso" {}]
+                             [:edge-set "sales" :belongs-to "sales-team" {}])])]
+         (is (:ontology-graph? model) "an ontology graph")
+         (is (nil? (typing/problems v)) "the model check finds nothing")
+         (is (= #{:Process :Step :Role :Team :System :BusinessObject :Document :Rule :Measure} (set (map :id (:node-types v)))))
+         (is (= :follows (profile/ordering-relation v)) "the steps' order is the one ordering relation")
+         (is (some? copy) "whole: a data graph can take it")
+         (is (= 11 (count (:concepts data))) "a data graph on it takes nodes of its types")
+         (is (= 13 (count (remove #(= :grounded-in (:type %)) (:edges data)))) "and links of its relations")
+         (is (= :too-many-links (:error (f/guard data (ch (node "ops" :Team) [:edge-set "o2c" :owned-by "ops" {}])))) "one owner at most")
+         (is (some? (f/guard data (ch [:edge-set "take-order" :follows "invoice" {}]))) "the steps' order has no cycle")
+         (is (some? (f/guard data (ch (node "x" :System {"criticality" "urgent"})))) "criticality is one of its values")))))
+
 ;; --- publish and pin (wiki/Data-Model.md) ------------------------------------
 ;; A published version is a CUT in the log, not a copy: a learner pinned at
 ;; the cut is blind to later material edits but still receives patch-level

@@ -40,6 +40,11 @@
    :chat/triage-model {:ru "Свою модель из этого документа" :de "Ihr eigenes Modell aus diesem Dokument" :en "Your own model from this document"}
    :chat/triage-model-hint {:ru "Какие бывают вещи и как они связаны — прочитаю в модель «{model}». Потом этим же документом заполним «{graph}»." :de "Welche Dinge es gibt und wie sie zusammenhängen — ins Modell „{model}“ gelesen. Danach füllt dasselbe Dokument „{graph}“." :en "What kinds of things there are and how they connect — read into the model «{model}». Then the same document fills «{graph}»."}
    :chat/triage-go {:ru "Продолжить" :de "Weiter" :en "Continue"}
+   :chat/triage-perspective-q {:ru "Что должна описывать модель?" :de "Was soll das Modell beschreiben?" :en "What should the model describe?"}
+   :chat/perspective-data {:ru "То, о чём говорит документ (его данные)" :de "Die Dinge im Dokument (seine Daten)" :en "The things in the document (its data)"}
+   :chat/perspective-business {:ru "Как работает бизнес — процессы, роли, системы, бизнес-объекты" :de "Wie das Geschäft funktioniert — Prozesse, Rollen, Systeme, Geschäftsobjekte" :en "How the business works — processes, roles, systems, business objects"}
+   :chat/perspective-own {:ru "Своими словами…" :de "In eigenen Worten…" :en "In my own words…"}
+   :chat/perspective-own-ph {:ru "например: кто согласует закупки и в какой системе" :de "z. B.: wer Einkäufe freigibt und in welchem System" :en "e.g. who approves purchases and in which system"}
    :chat/triage-how-much {:ru "Сколько прочитать?" :de "Wie viel lesen?" :en "How much to read?"}
    :chat/type-tag {:ru "тип" :de "Typ" :en "type"}
    :chat/relation-tag {:ru "связь модели" :de "Verknüpfung des Modells" :en "model link"}

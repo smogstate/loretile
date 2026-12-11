@@ -1059,7 +1059,10 @@ textarea.json-raw, .kv-row textarea.json-raw { margin: 0; min-width: 0; min-heig
 .card-triage label.kind-choice { display: flex; font-weight: normal; }
 /* its two questions, each under a heading; the page range on one line (novice walk 2026-12-11) */
 .card-triage .triage-h { margin: 6px 0 2px; font-size: 15px; }
-.card-triage .triage-how-much { margin-top: 12px; }
+.card-triage .triage-how-much, .card-triage .triage-what { margin-top: 12px; }
+/* what the model describes: «In my own words…» takes one line under its label (2026-12-11) */
+.card-triage .triage-perspectives label > span { flex: 1; min-width: 0; }
+.card-triage .triage-own { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; }
 .card-triage .triage-size { font-size: 13px; margin: 0 0 4px; }
 .card-triage .triage-range { display: flex; flex-direction: row; align-items: center; gap: 6px; margin-top: 4px; }
 

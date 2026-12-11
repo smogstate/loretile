@@ -51,6 +51,7 @@
 ;; a reload, Stop or an error mid-way leaves its unread parts to continue
 ;; (`continue-reading!`). Never the text: that is the graph's source.
 ;; {:graph :kind :data|:model :source :name :pages :said :changeset? :extent (how much was read, `doc-extent`)
+;;  :perspective :own (what a model read describes — the file card's choice, `perspective-block`)
 ;;  :cuts [[at cap upto]] (re-cuts, `cut-parts`) :parts [{:from :to :status}]}
 (defonce reading (r/atom nil))
 ;; its graph deleted (or forgotten here, sync/prune!): nothing left to continue into
@@ -1524,6 +1525,7 @@
   (when (and (:source-id d) (> (count ps) 1) (not (:resume d)))
     (reset! reading {:graph home :kind kind :source (:source-id d) :name (:name d) :pages (:pages d)
                      :said said :changeset? (:changeset? d) :extent (:extent d) :cuts []
+                     :perspective (:perspective d) :own (:own d)
                      :parts (mapv #(select-keys % [:from :to :status]) ps)})))
 
 (defn- reading-ended!
@@ -1597,6 +1599,45 @@
    (design/lines design/ontology :ru) "\n"
    ;; i18n-ignore
    "Если несколько типов делят роль или поля (версия, автор, место) — назови в note интерфейс, который им стоит реализовать."))
+
+(def ^:private business-perspective
+  "What a model read from a document describes when the author chose «how the
+   business works» on the file card (2026-12-11: a business document gave the
+   system's data entities — Customer, Order, Invoice — as types). The ids are
+   the ready «Бизнес» model's (kg/demo/build_business_model.py)."
+  (str
+   ;; i18n-ignore
+   "\n\nЧТО ОПИСЫВАЕТ МОДЕЛЬ — КАК РАБОТАЕТ БИЗНЕС: процессы, роли, системы, бизнес-объекты. Не схему данных какой-то системы." "\n"
+   ;; i18n-ignore
+   "Типы — из этого набора (id как здесь, label на языке ответа); свой тип добавляй, только если материал без него не обходится:" "\n"
+   ;; i18n-ignore
+   "Process (процесс: работа от события до результата), Step (шаг процесса), Role (роль — кем человек выступает, не имя), Team (команда, подразделение)," "\n"
+   ;; i18n-ignore
+   "System (программа или инструмент, где идёт работа), BusinessObject (бизнес-объект: то, что бизнес учитывает), Document (документ), Rule (правило, норма), Measure (показатель, KPI)." "\n"
+   ;; i18n-ignore
+   "Сущности, которые документ называет (клиент, заказ, счёт, договор…), — это БИЗНЕС-ОБЪЕКТЫ: будущие УЗЛЫ типа BusinessObject, а НЕ отдельные типы. Не предлагай их типами;" "\n"
+   ;; i18n-ignore
+   " так же конкретные системы (CRM, 1С) — узлы System, отделы — узлы Team, должности — узлы Role. Перечисли в note, какие процессы, роли, системы и бизнес-объекты нашлись." "\n"
+   ;; i18n-ignore
+   "Связи (id как здесь): Process consists-of Step; Step follows Step (порядок шагов: from идёт ПОСЛЕ to — это ordering); Role performs Step;" "\n"
+   ;; i18n-ignore
+   " Process / System / BusinessObject owned-by Team; Step uses System; Step changes / reads BusinessObject; Step produces / needs Document;" "\n"
+   ;; i18n-ignore
+   " Step governed-by Rule; Process measured-by Measure; BusinessObject lives-in System; BusinessObject part-of BusinessObject; Role belongs-to Team." "\n"
+   ;; i18n-ignore
+   "Поля — немного и только те, что материал называет; владелец, исполнитель, система — это СВЯЗИ, не поля."))
+
+(defn- perspective-block
+  "What the model should describe, as the file card's choice rode on document
+   `d` (`:perspective`, `:own` — the author's words): a prompt block, nil for
+   the things in the document (the reading as it always was)."
+  [{:keys [perspective own]}]
+  (case perspective
+    "business" business-perspective
+    "own" (when-not (str/blank? own)
+            ;; i18n-ignore
+            (str "\n\nЧТО ДОЛЖНА ОПИСЫВАТЬ МОДЕЛЬ — словами автора: «" (str/trim own) "». Выбирай типы и связи под эту цель, а не под то, что просто встречается в материале."))
+    nil))
 
 (defn- declared
   "A type's, interface's or value type's declarations as its node's
@@ -1770,7 +1811,7 @@
           read-part (fn [{:keys [types relations interfaces value-types notes seen] :as acc} {part :text i :i n :n}]
                      ;; with the read and view tools: «покажи …» in an ontology graph is a
                      ;; map request, not material (2026-12-03: it came back as type cards)
-                     (-> (ask-with-tools! (str vocab-instruction (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction)
+                     (-> (ask-with-tools! (str vocab-instruction (perspective-block d) (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction)
                                                (answer-language) (known)
                                                ;; what the earlier parts proposed (the rolling digest): a part
                                                ;; reuses an id for the same thing under another name
@@ -1879,7 +1920,7 @@
   (swap! msgs conj {:who :user :text (str text (when (seq text) "\n") (t :chat/file-tag) (:name d))})
   (let [n (count (:text d))]
     (swap! cards (fn [cs] (vec (cons {:card :triage
-                                      :data {:id (str "triage-" (random-uuid)) :doc d :said (not-empty said)
+                                      :data {:id (str "triage-" (random-uuid)) :doc d :said (not-empty said) :perspective "data"
                                              :chars n :parts (count (fold/text-chunks (:text d) chunk-chars))
                                              :extent (if (and (> n first-chars) (over-budget? d)) "first" "all")
                                              :from 1 :to (:pages d)
@@ -1933,7 +1974,7 @@
    pages from–to (kept as the document's :extent, so continuing the reading
    cuts the same text)."
   [{:keys [data] :as c}]
-  (let [{:keys [choice said extent from to]} data
+  (let [{:keys [choice said extent from to perspective own]} data
         ext (case extent "first" {:first first-chars} "pages" {:pages (vec (sort [(or from 1) (or to from 1)]))} nil)
         home @store/current
         empty-open? (and home (nothing-open?))
@@ -1945,15 +1986,17 @@
         (p/then
          (fn [d]
            (when d
-           (let [doc (cond-> d ext (-> (update :text doc-extent ext) (assoc :extent ext)))]
+           (let [doc (cond-> d ext (-> (update :text doc-extent ext) (assoc :extent ext)))
+                 ;; what the model describes: only a reading INTO a model asks it
+                 lens (cond-> doc (#{"model" "types"} choice) (assoc :perspective perspective :own own))]
              (case choice
                "model"
                (when (leave!)
                  (if empty-open?
                    (store/after! (store/model-for! home (t :ui/model-title {"{title}" (store/graph-title home)}))
-                                 (fn [oid] (when oid (ontology-intake! oid doc nil said) (derive-card doc oid home))))
+                                 (fn [oid] (when oid (ontology-intake! oid lens nil said) (derive-card doc oid home))))
                    (when-let [oid (store/new-ontology-graph! (t :ui/model-title {"{title}" (doc-stem doc)}))]
-                     (ontology-intake! oid doc nil said)
+                     (ontology-intake! oid lens nil said)
                      (derive-card doc oid nil))))
                "content" (data-intake! home doc nil said)
                "here" (if (:ontology-graph? (store/kg))
@@ -1962,7 +2005,7 @@
                "types"
                (let [oid (own-model)]
                  (when (and oid (leave!) (store/switch-graph! oid))
-                   (ontology-intake! oid doc nil said)
+                   (ontology-intake! oid lens nil said)
                    (derive-card doc oid home)))
                (if home
                  (store/after! (store/bind! home choice)
@@ -2113,7 +2156,8 @@
                  (let [ps (mapv (fn [p {:keys [status]}] (assoc p :status (if (#{:done :failed} status) status :waiting))) ps (:parts r))
                        todo (if failed? :failed :waiting)
                        d (cond-> {:name (:name r) :pages (:pages r) :source-id source :text text :extent (:extent r)}
-                           (:changeset? r) (assoc :changeset? true))]
+                           (:changeset? r) (assoc :changeset? true)
+                           (:perspective r) (assoc :perspective (:perspective r) :own (:own r)))]
                    (swap! msgs conj {:who :act :text (str "→ " (if failed?
                                                                      (t :chat/resume-failed {"{n}" (count (unread-parts ps :failed))})
                                                                      (t :chat/resume-from {"{i}" (inc (first (unread-parts ps))) "{n}" (count ps)})))})
@@ -3184,12 +3228,13 @@
       [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :triage [{:keys [data] :as c}]
-  (let [{:keys [doc choice chars parts extent from to]} data
+  (let [{:keys [doc choice chars parts extent from to perspective own]} data
         home @store/current
         title (store/graph-title home)
         empty-open? (or (nil? home) (nothing-open?))
         model (own-model)
-        set-in! (fn [k v] (swap! cards (fn [cs] (mapv #(if (= % c) (assoc-in % [:data k] v) %) cs))))
+        ;; by id, not by value: two keystrokes before a re-render would miss the card
+        set-in! (fn [k v] (swap! cards (fn [cs] (mapv #(if (= (:id data) (get-in % [:data :id])) (assoc-in % [:data k] v) %) cs))))
         choose! #(set-in! :choice %)
         option (fn [v label hint]
                  ^{:key v}
@@ -3232,6 +3277,26 @@
       (when empty-open?
         (for [{:keys [id] :as o} (ready-models)]
           (option id (t :ui/new-graph-on-model {"{title}" (or (:title o) (store/graph-title id))}) (t :ui/new-graph-on-model-hint))))])
+     ;; a reading INTO a model asks what the model is to describe (2026-12-11: a
+     ;; business document gave its data entities as types, not how the work goes)
+     (when (and (#{"model" "types"} choice) (not (ontology-file? doc)))
+       (let [lens (fn [v label & more]
+                    ^{:key v}
+                    [:label.kind-choice {:class (when (= v perspective) "on")}
+                     [:input.triage-perspective {:type "radio" :name (str (:id data) "-perspective") :value v
+                                                 :checked (= v perspective) :on-change #(set-in! :perspective v)}]
+                     (into [:span [:b label]] more)])]
+         [:<>
+          [:h4.triage-h.triage-what (t :chat/triage-perspective-q)]
+          [:div.kind-choices.triage-perspectives
+           (lens "data" (t :chat/perspective-data))
+           (lens "business" (t :chat/perspective-business))
+           (lens "own" (t :chat/perspective-own)
+                 ;; semi-controlled: the card re-renders on every keystroke it keeps
+                 [:input.triage-own {:type "text" :default-value own :placeholder (t :chat/perspective-own-ph)
+                                     :aria-label (t :chat/perspective-own)
+                                     :on-focus #(set-in! :perspective "own")
+                                     :on-change #(set-in! :own (.. % -target -value))}])]]))
      (when how-much? [:h4.triage-h.triage-how-much (t :chat/triage-how-much)])
      (when (and chars (not (ontology-file? doc)))
        [:p.muted.triage-size (size-line chars parts)])

@@ -192,6 +192,8 @@
    [:platform-model :ui/demo-platform-model-t :ui/demo-platform-model]
    ;; «Обучение», the starter model every course demo is on (kg/demo/build_learning_model.py)
    [:learning-model :ui/demo-learning-model-t :ui/demo-learning-model]
+   ;; «Бизнес», a ready model of how a business works (kg/demo/build_business_model.py)
+   [:business-model :ui/demo-business-model-t :ui/demo-business-model]
    [:guide :ui/demo-guide-t :ui/demo-guide]])
 
 (defn demo-title

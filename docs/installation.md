@@ -180,16 +180,18 @@ leave `:embed-url` unset and the local model makes the vectors.
 
 ## Demo graphs
 
-With `[:app :demos true]` (the default) the server seeds six demo graphs —
+With `[:app :demos true]` (the default) the server seeds seven demo graphs —
 three to learn from (SQL for analysts, information security, vineyard basics),
 an ontology with a data graph on it (the platform model, the platform in
-production) and «Loretile guides» (two courses on Loretile itself, with
+production), «Loretile guides» (two courses on Loretile itself, with
 screenshots: «Loretile for your team», which Help opens, and «Running and
-connecting Loretile», for whoever runs it) — at every start, each demo it lacks and never deleted (a
+connecting Loretile», for whoever runs it) and «Business», a ready model of how
+a business works (processes and steps, roles and teams, systems, business
+objects, documents, rules, measures) to put a graph on — at every start, each demo it lacks and never deleted (a
 demo added in a later release reaches a database that already holds graphs; a
 demo you deleted stays gone), as
 `urn:loretile:demo:sql`, `…:infosec`, `…:vineyard`, `…:platform-model`,
-`…:platform` and `…:guide`. Everyone shares them, READ-ONLY: only this
+`…:platform`, `…:guide` and `…:business-model`. Everyone shares them, READ-ONLY: only this
 seeding writes them — a change to a demo (from the app, `/api/patch`, MCP or
 `/api/graph/append`) is refused (`422`, `demo-read-only`). A person opens a
 demo read-only; «Duplicate…» makes a graph of their own from it. An operator

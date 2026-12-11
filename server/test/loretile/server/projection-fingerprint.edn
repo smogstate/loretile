@@ -1,6 +1,12 @@
 {:projection-version 4,
  :logs
- {"../kg/demo/guide.de.edn"
+ {"../kg/demo/business-model.de.edn"
+  {:events "1ca5a7c5aaf2c12c", :rows "37ba30144b234c65"},
+  "../kg/demo/business-model.en.edn"
+  {:events "c0050c518a716e9b", :rows "1f9872f563661da9"},
+  "../kg/demo/business-model.ru.edn"
+  {:events "031b0bc333595878", :rows "9f19f5f98b434bd3"},
+  "../kg/demo/guide.de.edn"
   {:events "4599f86c414a4c64", :rows "1077291283ad8540"},
   "../kg/demo/guide.en.edn"
   {:events "85fdfffed7d856b7", :rows "5796d60928de1b5e"},

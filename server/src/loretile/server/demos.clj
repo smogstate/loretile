@@ -27,8 +27,8 @@
             [loretile.schema :as schema]))
 
 ;; an ontology before the data graphs on it (kg/demo/build_platform.py,
-;; build_learning_model.py)
-(def slugs ["learning-model" "sql" "infosec" "vineyard" "platform-model" "platform" "guide"])
+;; build_learning_model.py); a model no data demo uses goes anywhere (build_business_model.py)
+(def slugs ["learning-model" "sql" "infosec" "vineyard" "platform-model" "platform" "guide" "business-model"])
 
 (defn- read-log [text]
   (into [] (comp (remove #(or (str/blank? %) (str/starts-with? % ";"))) (map edn/read-string))

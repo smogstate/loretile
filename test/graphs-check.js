@@ -65,12 +65,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   }));
   check(!/устройств|сервер/i.test(first.text), 'the first visit says nothing of a device or a server');
   check(!first.lead, 'no lead above a list that has graphs in it');
-  check(first.rows.length === 7 && first.rows.every((r) => r.ex && r.meta.length > 20)
-    && new Set(first.rows.map((r) => r.t)).size === 7 && (first.text.match(/SQL для аналитиков/g) || []).length === 1,
+  check(first.rows.length === 8 && first.rows.every((r) => r.ex && r.meta.length > 20)
+    && new Set(first.rows.map((r) => r.t)).size === 8 && (first.text.match(/SQL для аналитиков/g) || []).length === 1,
     `the demos are shown ONCE: rows of the one list, tagged «пример», each with its line (${first.rows.map((r) => r.t).join(' | ')})`);
   check(first.extra === 0, 'no demo cards, no «Демо-графы» button, no dialog');
   const chips0 = await chips();
-  check(chips0.some(([f, n, on]) => f === 'all' && n === 7 && on) && chips0.some(([f, n]) => f === 'examples' && n === 7)
+  check(chips0.some(([f, n, on]) => f === 'all' && n === 8 && on) && chips0.some(([f, n]) => f === 'examples' && n === 8)
     && chips0.map((c) => c[0]).join() === 'all,models,data,courses,examples', `the list's chips count what they show; one that would show nothing is absent (${JSON.stringify(chips0)})`);
   check(await page.$eval('.first-visit input.new-graph-kind:checked', (e) => e.value).catch(() => '') === 'model',
     'the form starts on «Свою модель», never on a course');
@@ -449,7 +449,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const all = await shown();
     let cs = await chips();
     const n = (f) => (cs.find((c) => c[0] === f) || [])[1];
-    check(n('all') === all.length && n('examples') === 7 && n('models') >= 3 && n('courses') >= 4 && n('data') >= 5 && n('copies') === undefined,
+    check(n('all') === all.length && n('examples') === 8 && n('models') >= 3 && n('courses') >= 4 && n('data') >= 5 && n('copies') === undefined,
       `the chips count all, models, data, courses and examples — no «copies» (${JSON.stringify(cs)})`);
     await page.click('.filter-chip[data-filter="models"]'); await sleep(200);
     let rows = await shown();
