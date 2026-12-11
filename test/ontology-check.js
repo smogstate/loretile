@@ -98,7 +98,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const panel = await page.$eval('.gpopup .panel', (e) => e.textContent);
   check(/выполняется ←\s*1\s*▾\s*Бухгалтер/.test(panel), 'the receiving end reads the inverse label, links grouped: ' + panel.slice(0, 300));
   check(!/Вопросы \(/.test(panel), 'no questions section on a node with none');
-  check(await page.$('.gpopup .panel .addbtn') !== null, 'but material and questions can be added to any node');
+  // course words only where courses are made (novice walk 2026-12-11): a graph not on «Обучение», with no course
+  check(await page.$('.gpopup .panel .addbtn') === null, 'and no «+ материал» / «+ вопрос»: not on «Обучение», no course');
   check(/процесс/.test(await page.$eval('.gpopup .node-type-badge', (e) => e.textContent)), 'the node type is on the panel head');
 
   // the ontology page

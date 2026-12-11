@@ -292,15 +292,15 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     // the declarations as the JSON tree (Denis 2026-12-04: «keep the JSON editor»): a
     // field per top row, open; its `value` a choice of bases in words and value types
     const DT = `const dt = document.querySelector(args[0] + ' .decl-tree');
-      const frow = (n) => [...dt.querySelectorAll('.json-row[aria-level="1"]')].find((r) => r.querySelector('.json-k').textContent === n);
+      const frow = (n) => [...dt.querySelectorAll('.json-row[aria-level="1"]')].find((r) => r.querySelector('.json-k').dataset.k === n);
       const subs = (n) => { const out = []; let r = frow(n).nextElementSibling;
         while (r && r.getAttribute('aria-level') !== '1' && !(r.classList.contains('json-add-row') && r.style.getPropertyValue('--depth') === '0')) { out.push(r); r = r.nextElementSibling; } return out; };
-      const sub = (n, k) => subs(n).find((r) => r.getAttribute('aria-level') === '2' && r.querySelector('.json-k') && r.querySelector('.json-k').textContent === k);`;
+      const sub = (n, k) => subs(n).find((r) => r.getAttribute('aria-level') === '2' && r.querySelector('.json-k') && r.querySelector('.json-k').dataset.k === k);`;
     const inDecl = (body, ...args) => page.evaluate(new Function('args', DT + body), ['.node-props', ...args]);
     const rows = (scope) => page.evaluate(new Function('args', DT + `return [...dt.querySelectorAll('.json-row[aria-level="1"]')].map((r) => {
-        const n = r.querySelector('.json-k').textContent, v = sub(n, 'value'), q = sub(n, 'required');
+        const n = r.querySelector('.json-k').dataset.k, v = sub(n, 'value'), q = sub(n, 'required');
         const sel = v && v.querySelector('select.json-value-select');
-        return [n, sel ? sel.selectedOptions[0].textContent : null, !!(q && q.querySelector('.json-v').textContent === 'true')]; })`), [scope || '.node-props']);
+        return [n, sel ? sel.selectedOptions[0].textContent : null, !!(q && q.querySelector('.json-flag') && q.querySelector('.json-flag').checked)]; })`), [scope || '.node-props']);
     check(JSON.stringify(await rows()) === JSON.stringify([['env', 'текст', false], ['size', 'целое число', false], ['version', 'SemVer', false]]),
       'the type popup shows its fields as a tree, open, each value a choice in words: ' + JSON.stringify(await rows()));
     // no raw object text in the popup: only the folded previews, the kind badges and «{ }» carry braces
@@ -438,11 +438,25 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     // «+ добавить ключ» in a field offers the keys a declaration takes
     const addIn = (n) => inDecl(`subs(args[1]).find((r) => r.classList.contains('json-add-row')).querySelector('.json-add-known').click()`, n);
     await addIn('env'); await sleep(300);
-    const offered = await page.$$eval('.node-props .decl-tree [role=menu] [role=menuitem]', (bs) => bs.map((b) => b.textContent.replace(/^[+…]/, '')));
+    const offered = await page.$$eval('.node-props .decl-tree [role=menu] [role=menuitem]', (bs) => bs.map((b) => b.dataset.k || b.textContent.replace(/^[+…]/, '')));
+    const offeredWords = await page.$$eval('.node-props .decl-tree [role=menu] [role=menuitem]', (bs) => bs.map((b) => b.textContent.replace(/^[+…]/, '')));
+    check(offeredWords.includes('обязательное') && offeredWords.includes('не больше') && offeredWords.includes('описание') && !offeredWords.includes('required'),
+      'the keys it offers are said in words, never the raw English keys: ' + offeredWords.join(' · '));
     check(['required', 'min', 'max', 'pattern', 'example', 'description'].every((k) => offered.includes(k)) && !offered.includes('enum') && !offered.includes('value') && !offered.includes('items')
       && /другой ключ/.test(offered.join()), 'it offers the declaration keys a text field takes and lacks, and another key: ' + offered.join(' '));
-    await page.evaluate(() => [...document.querySelectorAll('.node-props .decl-tree [role=menuitem]')].find((b) => /required/.test(b.textContent)).click()); await sleep(900);
+    await page.evaluate(() => [...document.querySelectorAll('.node-props .decl-tree [role=menuitem]')].find((b) => b.dataset.k === 'required').click()); await sleep(900);
     check((await props()).fields.env.required === true && (await props()).fields.env.labels.prod === 'Production', 'required is added as true, the rest of the declaration kept');
+    // a declaration's keys in words (novice walk 2026-12-11: «required: true» read as raw English JSON)
+    const worded = await inDecl(`const k = (n, x) => { const r = sub(n, x); return r && [r.querySelector('.json-k').textContent, r.querySelector('.json-k').title]; };
+      const q = sub('env', 'required'); const f = q && q.querySelector('.json-flag');
+      const adds = [...dt.querySelectorAll('.json-add-row')].map((r) => [r.style.getPropertyValue('--depth'), r.querySelector('.json-add').textContent]);
+      return { req: k('env', 'required'), val: k('env', 'value'), en: k('env', 'enum'), lab: k('env', 'labels'), flag: f ? [f.type, f.checked] : null, bool: !!(q && q.querySelector('.json-v.bool')), adds }`);
+    check(worded.req[0] === 'обязательное' && /required/.test(worded.req[1]) && worded.val[0] === 'формат значения' && worded.en[0] === 'допустимые значения' && worded.lab[0] === 'подписи значений',
+      'a field\'s keys read as words, the key itself in the tooltip: ' + JSON.stringify(worded));
+    check(JSON.stringify(worded.flag) === '["checkbox",true]' && !worded.bool, 'a declaration flag is a checkbox, never «true»: ' + JSON.stringify(worded.flag));
+    check(worded.adds.filter(([d]) => d === '0').every(([, t]) => t === '+ Добавить поле') && worded.adds.some(([d]) => d === '0')
+      && worded.adds.filter(([d]) => d === '1').every(([, t]) => t === '+ добавить ключ'),
+      'the type-level add says «+ Добавить поле», a field\'s own «+ добавить ключ» — never two identical: ' + JSON.stringify(worded.adds));
     await inDecl(`[...dt.querySelectorAll('.json-add-row')].find((r) => r.style.getPropertyValue('--depth') === '0').querySelector('.json-add').click()`); await sleep(900);
     await page.keyboard.type('owner'); await page.keyboard.press('Enter'); await sleep(900);
     check(JSON.stringify((await props()).fields.owner) === JSON.stringify({ value: 'text' }) && (await rows()).some((r) => r[0] === 'owner' && r[1] === 'текст'),
@@ -457,7 +471,7 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     // problem under the field's row, nothing written
     await page.evaluate(() => { const b = document.querySelector('.error button'); if (b) b.click(); });
     await addIn('size'); await sleep(300);
-    await page.evaluate(() => [...document.querySelectorAll('.node-props .decl-tree [role=menuitem]')].find((b) => /^\+?max$/.test(b.textContent)).click()); await sleep(900);
+    await page.evaluate(() => [...document.querySelectorAll('.node-props .decl-tree [role=menuitem]')].find((b) => b.dataset.k === 'max').click()); await sleep(900);
     check((await props()).fields.size.max === 0, 'max is added keeping min ≤ max (0): ' + JSON.stringify((await props()).fields.size));
     await page.keyboard.type('-5'); await page.keyboard.press('Enter'); await sleep(900);
     const crossed = await page.$eval('.error', (e) => e.textContent).catch(() => '');
@@ -469,7 +483,7 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
 
     // an example that breaks its own pattern; an unsafe pattern: refused with words
     await addIn('env'); await sleep(300);
-    await page.evaluate(() => [...document.querySelectorAll('.node-props .decl-tree [role=menuitem]')].find((b) => /pattern/.test(b.textContent)).click()); await sleep(900);
+    await page.evaluate(() => [...document.querySelectorAll('.node-props .decl-tree [role=menuitem]')].find((b) => b.dataset.k === 'pattern').click()); await sleep(900);
     await page.keyboard.type('^(a+)+$'); await page.keyboard.press('Enter'); await sleep(900);
     const refused = await page.$eval('.error', (e) => e.textContent).catch(() => '');
     check(/Модель не сходится/.test(refused) && /без групп/.test(refused) && !(await props()).fields.env.pattern,

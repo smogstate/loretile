@@ -554,9 +554,9 @@ TOPICS = [
         kind=":principle",
         requires=["interfaces", "field-flags", "enums-labels"],
         source="src-typing",
-        title={"ru": "Сужение унаследованного поля",
-               "de": "Ein geerbtes Feld einschränken",
-               "en": "Narrowing an inherited field"},
+        title={"ru": "Сделать общее поле строже для одного типа",
+               "de": "Ein gemeinsames Feld für einen Typ strenger machen",
+               "en": "Making a shared field stricter for one type"},
         definition={
             "ru": "Тип или общие поля могут объявить унаследованное поле ещё раз — но только строже. Ничего не переопределяется: ослабить поле или сменить его формат нельзя, и проверка модели это назовёт.",
             "de": "Ein Typ oder gemeinsame Felder dürfen ein geerbtes Feld noch einmal deklarieren — aber nur strenger. Nichts wird überschrieben: ein Feld lockern oder sein Format ändern geht nicht, und die Modellprüfung sagt es.",

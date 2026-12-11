@@ -30,8 +30,11 @@ const COPY = 'urn:test:my-model';
   const w = await (await appendEdn(BASE, COPY, `{:after 0 :events [{:ev/id "m1" :ev/ns "t" :ev/actor "t" :ev/ts 2 :ev/type :change :ops [
     [:node-remove "Fact"]
     [:node-set "Claim" {:title "Утверждение" :status :accepted}]
-    [:edge-set "Claim" :implements "LearningTopic" {:status :accepted}]]}]}`)).text();
-  check(!/:error/.test(w), 'the copy loses «Факт» and gains «Утверждение»');
+    [:edge-set "Claim" :implements "LearningTopic" {:status :accepted}]
+    [:node-remove "Procedure"]
+    [:node-set "Rule" {:title "Процедура" :status :accepted}]
+    [:edge-set "Rule" :implements "LearningTopic" {:status :accepted}]]}]}`)).text();
+  check(!/:error/.test(w), 'the copy loses «Факт» and gains «Утверждение»; «Процедура» under another id: ' + w.slice(0, 160));
 
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome',
@@ -75,7 +78,7 @@ const COPY = 'urn:test:my-model';
   await pick('.rebind-target', COPY);
   await page.waitForSelector('.rebind-type', { timeout: 10000 });
   const rows = await page.$$eval('.rebind-type', (ss) => ss.map((s) => [s.dataset.kind, s.value]));
-  check(JSON.stringify(rows) === '[["Fact","Claim"]]', 'only the type the copy lacks is asked, a type of the same interface offered: ' + JSON.stringify(rows));
+  check(JSON.stringify(rows) === '[["Fact","Claim"]]', 'only the type the copy lacks is asked — not «Процедура», which it has under another id — a type of the same interface offered: ' + JSON.stringify(rows));
   check(await has('.rebind-ok') && await has('.rebind-go') && !(await has('.rebind-problem')), 'nothing breaks: «Сменить» is there');
 
   // a type whose links no longer fit: the problem in words, no button
@@ -97,6 +100,7 @@ const COPY = 'urn:test:my-model';
   const l = await log();
   check(await count() === before + 1, 'ONE change written');
   check(new RegExp(`:ontology "${COPY}"`).test(l) && /"1nf" \{:kind :Claim\}/.test(l), 'the copy and the retyped node in it');
+  check(/"norm" \{:kind :Rule\}/.test(l), 'the type it has under another id moved over without asking');
   check(/моя копия/.test(await page.$eval('.bound-title', (e) => e.textContent)), 'the page names the new model');
   check(await page.evaluate((copy) => /:ontology "urn:test:my-model"/.test(localStorage.getItem('loretile-graphs')) && copy, COPY),
     'the registry follows the move');
@@ -115,6 +119,26 @@ const COPY = 'urn:test:my-model';
   await page.click('.rebind-open'); await page.waitForSelector('.rebind', { timeout: 5000 });
   await page.click('.rebind-cancel'); await sleep(200);
   check(!(await has('.rebind')), 'and «Отмена» closes the panel');
+
+  // onto the shared «Обучение» (read-only, an example): what would need the model changed
+  // says «duplicate it», never an instruction it cannot take (novice walk 2026-12-11)
+  await page.click('.rebind-open'); await page.waitForSelector('.rebind', { timeout: 5000 });
+  await pick('.rebind-target', COPY);
+  await page.waitForSelector('.rebind-type', { timeout: 10000 });
+  await pick('.rebind-type', 'Claim');
+  await page.click('.rebind-go');
+  await page.waitForFunction(() => !document.querySelector('.rebind'), { timeout: 15000 });
+  await sleep(300);
+  await page.click('.rebind-open'); await page.waitForSelector('.rebind', { timeout: 5000 });
+  await page.waitForFunction((m) => [...document.querySelectorAll('.rebind-target option')].some((o) => o.value === m), { timeout: 10000 }, LEARNING_MODEL);
+  await pick('.rebind-target', LEARNING_MODEL);
+  await page.waitForSelector('.rebind-type', { timeout: 10000 });
+  const back = await page.$$eval('.rebind-type', (ss) => ss.map((s) => s.dataset.kind));
+  check(JSON.stringify(back) === '["Claim"]', 'back onto «Обучение»: only «Утверждение» is asked, «Процедура» (Rule) matched by name: ' + JSON.stringify(back));
+  await pick('.rebind-type', 'Misconception');
+  const ro = (await texts('.rebind-problem')).join(' | ');
+  check(/продублируйте модель/.test(ro) && !/поправьте связь в модели/.test(ro), 'a read-only target: «продублируйте модель», never «поправьте связь в модели»: ' + ro);
+  await page.click('.rebind-cancel'); await sleep(200);
 
   // «Обучение» from the Graphs view: its ORIGINAL, read-only; to extend it, duplicate it —
   // a model of the person's own, nothing marking it a copy (2026-12-09)

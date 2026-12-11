@@ -51,6 +51,13 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
       check(team && ops && mine.size > 40 && targets(ops).length > 10 && !targets(ops).some((t) => mine.has(t)),
         `${loc}: two courses — the team's (${mine.size} topics) and IT's (${targets(ops).length})`);
       check(lines.length > 4 * mine.size && bad.length === 0, `${loc}: the team's course says nothing technical (${lines.length} lines; found: ${[...new Set(bad)].join(', ') || 'none'})`);
+      // a demo opens read-only and «Дублировать…» makes one's own graph (2026-12-09): the
+      // team's course never says «your copy» opens (novice walk 2026-12-11)
+      const STALE = /мо[яюей] копи|сво[яюей] копи|ваш[аейу]* копи|my copy|own copy|your copy|meine Kopie|eigene Kopie|Ihre Kopie/i;
+      const stale = lines.map((l) => (l.match(STALE) || [])[0]).filter(Boolean);
+      const dup = { ru: '«Дублировать…»', de: '«Duplizieren…»', en: '“Duplicate…”' }[loc];
+      check(stale.length === 0 && log.some((l) => l.includes('[:node-set "o-lt-use-first-visit"') && l.includes(dup)),
+        `${loc}: the team's course says an example opens read-only and ${dup} makes your own graph (stale: ${[...new Set(stale)].join(', ') || 'none'})`);
       check(/docker/i.test(log.filter((l) => /\[:node-set "o-lt-use-run-docker"/.test(l)).join('')), `${loc}: Docker is in the IT course`);
     }
     const listed = await (await fetch(BASE + 'api/graphs')).text();

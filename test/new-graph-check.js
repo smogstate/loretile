@@ -69,6 +69,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       `«Свою модель» chosen, «По готовой модели» per model the server holds — «Обучение» one of them, no «Учебный курс» (${form.kinds.join(' ')})`);
     check(/Что будете описывать\?/.test(form.text) && !/Онтология|встроенная/.test(form.text), 'it asks what you will describe, in plain words');
     check(form.urnHidden, 'the URN waits under «Дополнительно»');
+    // at 1280×800 the examples are on the first screen beside the form (novice walk 2026-12-11)
+    await page.setViewport({ width: 1280, height: 800 }); await sleep(300);
+    const fold = await page.evaluate(() => {
+      const r = document.querySelector('.graph-list .entity-row.demo-graph'), f = document.querySelector('.first-visit .new-graph-create');
+      return r && f && [Math.round(r.getBoundingClientRect().top), Math.round(f.getBoundingClientRect().bottom)];
+    });
+    check(fold && fold[0] < 700 && fold[1] < 800, `a first visit at 1280×800 sees the form and an example without scrolling (${fold})`);
+    await page.setViewport({ width: 1280, height: 860 }); await sleep(200);
 
     // «Свою модель»: two graphs, the model open on its map
     await page.type('.first-visit .new-graph-title', 'Системы нашей команды');
@@ -82,6 +90,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       'and the data graph, under the URN from the title, bound to it');
     check(await page.$('.saving-sign') === null || (await sleep(1500), await page.$('.saving-sign') === null), 'nothing is left «saving…»');
     check(await page.$('.to-data') === null, 'no way to the data while the model has no type');
+    // making the graphs is the app's own write: no «Изменено · Отменить» that undoes nothing (novice walk 2026-12-11)
+    check(await page.$('.snack .snack-act') === null, 'no «Отменить» after making the graphs: ' + await page.$eval('.snack', (e) => e.textContent).catch(() => '—'));
 
     await add('Сервис'); await add('Человек');
     await link(/^Человек/, /^Сервис/);
@@ -89,7 +99,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(/владеет/.test(await page.$eval('svg.graph', (e) => e.textContent)), 'the model: two types and «владеет» between them');
     const toData = await page.$eval('.to-data', (e) => e.textContent).catch(() => '');
     check(toData === 'Заполнить: Системы нашей команды →', `the top bar leads to the data graph (${toData})`);
+    check(await page.$('.snack') !== null, 'the link\'s snack is up before switching graphs');
     await page.click('.to-data'); await sleep(1200); await app.loaded(page);
+    check(await page.$('.snack') === null, 'and it does not follow into the data graph');
     b = await bar();
     check(b.title === 'Системы нашей команды' && b.tag === 'данные · Системы нашей команды — модель', `the data graph on its model (${b.title} · ${b.tag})`);
 
@@ -106,6 +118,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await sleep(1200);
     const log = await page.evaluate(() => loretileLog());
     check(/:edge-set "иван" :владеет "сервис-оплаты"/.test(log) && /:kind :человек/.test(log), 'Иван владеет «Сервис оплаты» — stored, no reload');
+    // a data graph's popup offers no course words: «+ материал», «+ вопрос» (novice walk 2026-12-11)
+    await page.evaluate(() => { location.hash = '#/c/' + encodeURIComponent('иван'); }); await sleep(900);
+    const popup = await page.$eval('.panel', (e) => e.textContent).catch(() => '');
+    check(/Иван/.test(popup) && !/материал|вопрос/i.test(popup) && await page.$('.panel .addbtn') === null,
+      'the data node\'s popup has no «+ материал» or «+ вопрос»: ' + popup.slice(0, 160));
+    await page.evaluate(() => { location.hash = '#/'; }); await sleep(500);
 
     // the model grows: the data graph follows by itself
     await page.click('.graph-name'); await sleep(250);

@@ -103,6 +103,12 @@ COURSES = [
 # never in the business course, in any language (test/demo-guide-check.js asserts it too)
 BUSINESS_WORDS = re.compile(r"docker|LORETILE_CONFIG|token|токен|endpoint|/api/|MCP|JSON|HTTP|сервер|server"
                             r"|устройств|device|Gerät|config|\bAPI\b|\bpatch|патч|`|\{\"", re.I)
+# nor what the app no longer does or never says (novice walk 2026-12-11): a demo
+# opens read-only and «Дублировать…» makes one's own graph — no «моя копия»; the
+# app's words for competency questions and views (the bracketed heading aside)
+STALE_WORDS = re.compile(r"мо[яюей] копи|сво[яюей] копи|ваш[аейу]* копи|my copy|own copy|your copy|meine Kopie"
+                         r"|eigene Kopie|Ihre Kopie|вопрос[а-я]* компетенции(?!\))|competency question(?!s?\))"
+                         r"|Kompetenzfrage(?!n?\))|\bсцен[аыуеой]\b|\bscenes?\b|\bSzenen?\b", re.I)
 
 # every topic id (the outline), so one module checks alone
 PLANNED = set("""
@@ -206,8 +212,10 @@ def course_topics(course, parted):
     return [t for pid, t in parted if pid in course["parts"]]
 
 
-def technical_words(topics):
-    """["<topic> (<locale>): «word»"] for every BUSINESS_WORDS hit."""
+def technical_words(topics, rx=None):
+    """["<topic> (<locale>): «word»"] for every hit of `rx` (BUSINESS_WORDS and STALE_WORDS)."""
+    if rx is None:
+        return technical_words(topics, BUSINESS_WORDS) + technical_words(topics, STALE_WORDS)
     out = []
     for t in topics:
         for l in LOCS:
@@ -215,7 +223,7 @@ def technical_words(topics):
             for it in t["items"]:
                 stem, opts, _ = it[l]
                 txt += [stem] + opts
-            out += [f"{t['id']} ({l}): «{w}»" for w in sorted(set(m.group(0) for m in BUSINESS_WORDS.finditer("\n".join(txt))))]
+            out += [f"{t['id']} ({l}): «{w}»" for w in sorted(set(m.group(0) for m in rx.finditer("\n".join(txt))))]
     return out
 
 

@@ -89,7 +89,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
   // Settings shows the day and edits the budget
   await page.evaluate(() => localStorage.setItem('loretile-llm-budget', '100000'));
   await page.goto(BASE + '#/settings', { waitUntil: 'networkidle0' }); await sleep(400);
-  check(/650 из 100000/.test(await text('.budget-usage')) && /запросов: 1/.test(await text('.budget-usage')), 'Settings shows today\'s tokens and requests against the budget');
+  check(/650 из 100\s000/.test(await text('.budget-usage')) && /запросов: 1/.test(await text('.budget-usage')), 'Settings shows today\'s tokens and requests against the budget');
   await page.$eval('.budget-input', (e) => { e.value = ''; });
   await page.type('.budget-input', '250000');
   await sleep(200);

@@ -146,6 +146,12 @@
    :ui/decl-example {:ru "пример значения" :de "Beispielwert" :en "example value"}
    :ui/decl-more {:ru "ещё…" :de "mehr…" :en "more…"}
    :ui/decl-add {:ru "Добавить поле" :de "Feld hinzufügen" :en "Add a field"}
+   ;; a declaration's keys in the tree's key column (fields/decl-key-words), beside the words above
+   :ui/decl-k-nullable {:ru "может быть пустым" :de "darf leer sein" :en "may be empty"}
+   :ui/decl-k-enum {:ru "допустимые значения" :de "erlaubte Werte" :en "allowed values"}
+   :ui/decl-k-labels {:ru "подписи значений" :de "Beschriftungen der Werte" :en "value labels"}
+   :ui/decl-k-fields {:ru "вложенные поля" :de "verschachtelte Felder" :en "nested fields"}
+   :ui/decl-k-distinct {:ru "без повторов" :de "ohne Wiederholungen" :en "no repeats"}
    :ui/decl-name-taken {:ru "Поле «{name}» уже есть" :de "Das Feld „{name}“ gibt es schon" :en "There is already a field “{name}”"}
    :ui/decl-from-interfaces {:ru "Из общих полей: {fields}" :de "Aus den gemeinsamen Feldern: {fields}" :en "From shared fields: {fields}"}
    :ui/decl-identity {:ru "Уникальное поле (ключ)" :de "Eindeutiges Feld (Schlüssel)" :en "Unique field (key)"}
@@ -511,9 +517,9 @@
    :tour/done {:ru "Готово" :de "Fertig" :en "Done"}
    :ui/tracker-open {:ru "Какие темы ещё не готовы" :de "Welche Themen noch nicht bereit sind" :en "Which topics are not ready yet"}
    :ui/tracker-missing {:ru "Ещё не готовы к публикации:" :de "Noch nicht veröffentlichbar:" :en "Not ready to publish yet:"}
-   :learn/intro-length {:ru "Диагностика — вопросов не больше {n}, по одному на тему; обычно несколько минут."
-                        :de "Die Diagnose: bis zu {n} Fragen, eine pro Thema; meist ein paar Minuten."
-                        :en "The diagnostic: up to {n} questions, one per topic; usually a few minutes."}
+   :learn/intro-length {:ru "Диагностика — вопросов не больше {n}, по одному на тему."
+                        :de "Die Diagnose: bis zu {n} Fragen, eine pro Thema."
+                        :en "The diagnostic: up to {n} questions, one per topic."}
    :ui/layout-to-free {:ru "Свободная раскладка" :de "Freie Anordnung" :en "Free layout"}
    :ui/layout-to-layers {:ru "Раскладка по связи «требует»: основы слева"
                          :de "Nach „setzt voraus“: Grundlagen links"
@@ -595,9 +601,9 @@
                     :en "Published: {n} changes, now visible to new learners"}
    :ui/take-course {:ru "Пройти курс" :de "Kurs absolvieren" :en "Take the course"}
    ;; --- the learner loop (learn.cljs) ---
-   :learn/intro {:ru "Сначала короткая диагностика по целям курса ({n}) и темам, без которых они не обходятся. Потом — только то, чего не хватает, и итоговая проверка."
-                 :de "Zuerst eine kurze Diagnose über die Kursziele ({n}) und die Themen, die sie voraussetzen. Dann nur das, was fehlt — und die Abschlussprüfung."
-                 :en "First a short diagnostic over the course's targets ({n}) and the topics they need first. Then only what is missing, and a final check."}
+   :learn/intro {:ru "Сначала диагностика по целям курса ({n}) и темам, без которых они не обходятся. Потом — только то, чего не хватает, и итоговая проверка."
+                 :de "Zuerst eine Diagnose über die Kursziele ({n}) und die Themen, die sie voraussetzen. Dann nur das, was fehlt — und die Abschlussprüfung."
+                 :en "First a diagnostic over the course's targets ({n}) and the topics they need first. Then only what is missing, and a final check."}
    ;; two starts: check first, or — new to the topic — no check (the owner, 2026-12-09)
    :learn/start-check {:ru "Сначала проверить, что я знаю" :de "Erst prüfen, was ich schon kann" :en "Check what I know first"}
    :learn/start-new {:ru "Тема для меня новая — начать с начала" :de "Das ist neu für mich — von vorn beginnen" :en "I'm new to this — start from the beginning"}
@@ -989,9 +995,11 @@
    :ui/level-group-around {:ru "Группа вокруг «{name}»" :de "Gruppe um „{name}“" :en "Group around «{name}»"}
    :ui/level-here {:ru "Вы здесь" :de "Sie sind hier" :en "You are here"}
    :ui/galaxy-size {:ru "тем: {n}" :de "{n} Themen" :en "{n} topics"}
+   :ui/galaxy-size-data {:ru "узлов: {n}" :de "{n} Knoten" :en "{n} nodes"}
    :ui/galaxies-loading {:ru "Ищем галактики — на большом графе в первый раз это займёт несколько секунд…" :de "Galaxien werden gesucht — bei einem großen Graphen dauert das beim ersten Mal einige Sekunden…" :en "Computing galaxies — on a big graph the first time takes a few seconds…"}
    :ui/galaxies-failed {:ru "Галактики не получены ({why}). Esc — назад к звёздной системе" :de "Galaxien nicht erhalten ({why}). Esc — zurück zum Sternsystem" :en "Galaxies not received ({why}). Esc — back to the star system"}
    :ui/galaxy-none {:ru "Эта тема не входит ни в одну галактику — у неё слишком мало связей. Esc — назад" :de "Dieses Thema gehört zu keiner Galaxie — es hat zu wenige Verbindungen. Esc — zurück" :en "This topic is in no galaxy — it has too few links. Esc — back"}
+   :ui/universe-note-data {:ru "Галактик: {n} · узлов без связей: {unlinked} · в мелких группах: {other}. Нажмите галактику, чтобы открыть её; Esc — назад" :de "{n} Galaxien · {unlinked} Knoten ohne Verbindung · {other} in kleinen Gruppen. Tippen Sie eine Galaxie an, um sie zu öffnen; Esc — zurück" :en "{n} galaxies · {unlinked} nodes with no link · {other} in small groups. Tap a galaxy to open it; Esc — back"}
    :ui/universe-note {:ru "Галактик: {n} · тем без связей: {unlinked} · в мелких группах: {other}. Нажмите галактику, чтобы открыть её; Esc — назад" :de "{n} Galaxien · {unlinked} Themen ohne Verbindung · {other} in kleinen Gruppen. Tippen Sie eine Galaxie an, um sie zu öffnen; Esc — zurück" :en "{n} galaxies · {unlinked} topics with no link · {other} in small groups. Tap a galaxy to open it; Esc — back"}
    :ui/galaxy-neighbour {:ru "Галактика «{name}» · связей с ней: {n}" :de "Galaxie „{name}“ · {n} Verbindungen dorthin" :en "Galaxy «{name}» · {n} links to it"}
    :ui/galaxy-note {:ru "Галактика «{name}»: тем {n}, показаны самые связанные. Нажмите звезду — откроется её звёздная система; круги по краю — соседние галактики, число на линии — связей с ними; подписаны самые связанные звёзды, остальные — при наведении" :de "Galaxie „{name}“: {n} Themen, die am stärksten verbundenen gezeigt. Tippen Sie einen Stern an für sein Sternsystem; die Kreise am Rand sind die Nachbargalaxien, die Zahl auf der Linie die Verbindungen zu ihnen; beschriftet sind die am stärksten verbundenen Sterne, die übrigen beim Darüberfahren" :en "Galaxy «{name}»: {n} topics, the most connected shown. Tap a star for its star system; the discs at the edge are the neighbouring galaxies, the number on the line the links to them; the most connected stars are named, the rest on hover"}
@@ -1026,7 +1034,9 @@
    :ui/view-unreviewed {:ru "непросмотренные" :de "ungeprüft" :en "unreviewed"}
    :ui/review-mark {:ru "Отметить просмотренным" :de "Als geprüft markieren" :en "Mark reviewed"}
    :ui/review-unmark {:ru "Снять отметку «просмотрено»" :de "Markierung „geprüft“ entfernen" :en "Unmark reviewed"}
-   :ui/reviewed-by {:ru "Просмотрено: {who}, {day}" :de "Geprüft von {who} am {day}" :en "Reviewed by {who} on {day}"}
+   :ui/reviewed-by {:ru "Просмотрено: {who}, {day}" :de "Geprüft von {who} am {day}" :en "Reviewed by {who}, {day}"}
+   :ui/reviewed-by-you {:ru "Просмотрено вами, {day}" :de "Von Ihnen geprüft am {day}" :en "Reviewed by you, {day}"}
+   :ui/someone {:ru "кто-то" :de "jemand" :en "someone"}
    :ui/not-reviewed {:ru "Ещё никто не просмотрел" :de "Noch von niemandem geprüft" :en "Not reviewed yet"}
    :ui/review-view {:ru "Не просмотрено ({n})" :de "Nicht geprüft ({n})" :en "Not reviewed ({n})"}
    :ui/review-all {:ru "Отметить просмотренными все {n} в этом виде" :de "Alle {n} in dieser Ansicht als geprüft markieren" :en "Mark all {n} in this view reviewed"}
@@ -1055,7 +1065,11 @@
    :ui/view-no-path {:ru "Путь не найден ({why})" :de "Kein Pfad gefunden ({why})" :en "No path found ({why})"}
    :ui/view-missing {:ru "Нет таких тем: {ids}" :de "Diese Themen gibt es nicht: {ids}" :en "No such topics: {ids}"}
    :ui/view-truncated {:ru "Показаны первые {n} из {m} тем" :de "Die ersten {n} von {m} Themen" :en "The first {n} of {m} topics shown"}
-   :ui/view-empty {:ru "В этом виде нет тем" :de "Diese Ansicht enthält keine Themen" :en "Nothing in this view"}
+   :ui/view-missing-data {:ru "Нет таких узлов: {ids}" :de "Diese Knoten gibt es nicht: {ids}" :en "No such nodes: {ids}"}
+   :ui/view-truncated-data {:ru "Показаны первые {n} из {m} узлов" :de "Die ersten {n} von {m} Knoten" :en "The first {n} of {m} nodes shown"}
+   ;; the same thing said in every language (novice walk 2026-12-11: ru «нет тем», en «Nothing»)
+   :ui/view-empty {:ru "В этом виде нет тем" :de "Diese Ansicht enthält keine Themen" :en "No topics in this view"}
+   :ui/view-empty-data {:ru "В этом виде ничего нет" :de "Diese Ansicht ist leer" :en "Nothing in this view"}
    :ui/view-in {:ru "в виде" :de "in der Ansicht" :en "in view"}
    :ui/view-add {:ru "В вид" :de "In die Ansicht" :en "Add to this view"}
    :ui/view-open-alone {:ru "Отдельно" :de "Für sich" :en "Open on its own"}
@@ -1238,9 +1252,9 @@
    :ui/n-targets-5 {:ru "{n} целей"
                     :de "{n} Ziele"
                     :en "{n} targets"}
-   :learn/intro-unordered {:ru "Сначала короткая диагностика по целям курса ({n}). Потом — только то, чего не хватает, и итоговая проверка."
-                           :de "Zuerst eine kurze Diagnose über die Kursziele ({n}). Dann nur das, was fehlt — und die Abschlussprüfung."
-                           :en "First a short diagnostic over the course's targets ({n}). Then only what is missing, and a final check."}
+   :learn/intro-unordered {:ru "Сначала диагностика по целям курса ({n}). Потом — только то, чего не хватает, и итоговая проверка."
+                           :de "Zuerst eine Diagnose über die Kursziele ({n}). Dann nur das, was fehlt — und die Abschlussprüfung."
+                           :en "First a diagnostic over the course's targets ({n}). Then only what is missing, and a final check."}
    :learn/plan-lead-unordered {:ru "Только пробелы, в порядке целей курса."
                                :de "Nur die Lücken, in der Reihenfolge der Kursziele."
                                :en "Only the gaps, in the order of the course's targets."}
@@ -1297,6 +1311,13 @@
    :ui/rebind-lost-relation {:ru "Связей «{rel}» ({n}) в новой модели нет: добавьте такую связь в модель или удалите эти связи."
                              :de "Verknüpfungen „{rel}“ ({n}) gibt es im neuen Modell nicht: Fügen Sie dem Modell diese Verknüpfung hinzu oder löschen Sie diese Verknüpfungen."
                              :en "The new model has no «{rel}» links ({n}): add that link to the model, or remove these links."}
+   ;; the new model a shared example (read-only): never «add it to the model» — duplicate it
+   :ui/rebind-lost-relation-ro {:ru "Связей «{rel}» ({n}) в новой модели нет. Это общий пример, его нельзя менять: чтобы добавить такую связь, продублируйте модель и переходите на копию — или удалите эти связи."
+                                :de "Verknüpfungen „{rel}“ ({n}) gibt es im neuen Modell nicht. Es ist ein gemeinsames Beispiel und lässt sich nicht ändern: Um diese Verknüpfung hinzuzufügen, duplizieren Sie das Modell und wechseln Sie auf die Kopie — oder löschen Sie diese Verknüpfungen."
+                                :en "The new model has no «{rel}» links ({n}). It is a shared example and cannot be changed: to add that link, duplicate the model and move onto the copy — or remove these links."}
+   :ui/rebind-misfit-edge-ro {:ru "«{from}» —{rel}→ «{to}»: в новой модели эта связь не соединяет «{a}» и «{b}». Выберите другой тип; чтобы поправить связь, продублируйте модель — пример нельзя менять."
+                              :de "„{from}“ —{rel}→ „{to}“: Im neuen Modell verbindet diese Verknüpfung „{a}“ und „{b}“ nicht. Wählen Sie einen anderen Typ; um die Verknüpfung anzupassen, duplizieren Sie das Modell — ein Beispiel lässt sich nicht ändern."
+                              :en "«{from}» —{rel}→ «{to}»: in the new model this link does not join «{a}» and «{b}». Choose another type; to fix the link, duplicate the model — an example cannot be changed."}
    :ui/rebind-misfit-edge {:ru "«{from}» —{rel}→ «{to}»: в новой модели эта связь не соединяет «{a}» и «{b}». Выберите другой тип или поправьте связь в модели."
                            :de "„{from}“ —{rel}→ „{to}“: Im neuen Modell verbindet diese Verknüpfung „{a}“ und „{b}“ nicht. Wählen Sie einen anderen Typ oder passen Sie die Verknüpfung im Modell an."
                            :en "«{from}» —{rel}→ «{to}»: in the new model this link does not join «{a}» and «{b}». Choose another type, or fix the link in the model."}

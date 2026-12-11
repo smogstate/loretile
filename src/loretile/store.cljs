@@ -181,8 +181,26 @@
   (or (:ev/id (peek (graph-events gid))) (:last-id (get @seeds gid))))
 
 
+(def demos
+  "The demo graphs: [slug title-key description-key] (kg/demo; the server
+   seeds them as urn:loretile:demo:<slug>, their logs carry no title)."
+  [[:sql :ui/demo-sql-t :ui/demo-sql]
+   [:infosec :ui/demo-infosec-t :ui/demo-infosec]
+   [:vineyard :ui/demo-vineyard-t :ui/demo-vineyard]
+   ;; an ontology and a data graph on it, not learning (kg/demo/build_platform.py)
+   [:platform :ui/demo-platform-t :ui/demo-platform]
+   [:platform-model :ui/demo-platform-model-t :ui/demo-platform-model]
+   ;; «Обучение», the starter model every course demo is on (kg/demo/build_learning_model.py)
+   [:learning-model :ui/demo-learning-model-t :ui/demo-learning-model]
+   [:guide :ui/demo-guide-t :ui/demo-guide]])
+
+(defn demo-title
+  "A demo graph's title in the UI's language, nil for any other graph."
+  [id]
+  (some (fn [[slug kt _]] (when (= id (schema/demo-id (name slug))) (i18n/t kt))) demos))
+
 (defn graph-title [id]
-  (or (:title (first (filter #(= id (:id %)) @graphs))) id))
+  (or (:title (first (filter #(= id (:id %)) @graphs))) (demo-title id) id))
 
 (defn load!
   "The registry of graphs this device opened. A promise; the app renders
@@ -440,13 +458,18 @@
   (some (fn [[op a]] (and (= :graph-set op) (contains? a :authors))) (:ops e)))
 
 (defn- copy?
-  "Is `e` an ontology's copy written into graph `gid` (the app's own write,
-   not the author's edit: no «Undo» for it)? A copy of ANOTHER model is a
-   move onto it (`rebind!`) — the person's edit, undone like any."
+  "Is `e` a write the app makes itself into graph `gid`, not the author's
+   edit — no «Undo» for it (novice walk 2026-12-11: «Изменено · Отменить»
+   right after making a graph, and «Отменить» found nothing)? An ontology's
+   copy, or the naming of the model a graph is on (`model-for!`); a graph's
+   making — its first write, titled, nothing stored yet. A copy of ANOTHER
+   model is a move onto it (`rebind!`) — the person's edit, undone like any."
   [gid e]
-  (some (fn [[op a]] (and (= :graph-set op) (contains? a :ontology-copy)
-                          ;; a first binding (no model yet) is the app's too
-                          (let [cur (get-in @seeds [gid :kg :ontology :graph])] (or (nil? cur) (= cur (:ontology a))))))
+  (some (fn [[op a]] (and (= :graph-set op)
+                          (or (and (contains? a :title) (zero? (seed-head gid)))
+                              (and (or (contains? a :ontology-copy) (contains? a :ontology))
+                                   ;; a first binding (no model yet) is the app's too
+                                   (let [cur (get-in @seeds [gid :kg :ontology :graph])] (or (nil? cur) (= cur (:ontology a))))))))
         (:ops e)))
 
 ;; undo / redo (2026-11-20): this session's own edits, per graph, newest
@@ -463,12 +486,14 @@
 (defn append!
   "An edit of the open graph, sent to the server (`remote-append!`): a
    PROMISE of its answer — nil once stored, the refusal otherwise; read it
-   with `after!`. A refusal at the door (the past view) is a value."
-  [e]
+   with `after!`. A refusal at the door (the past view) is a value.
+   `:quiet` — the guard's refusals (#{:duplicate …}) the banner leaves to
+   the writer: a reading counts them in its «Skipped»."
+  [e & [{:keys [quiet]}]]
   (cond
     @as-of (do (reset! last-error {:error :past-view}) @last-error)
     :else (do (when-not (naming? e) (name-author!))
-              (remote-append! @current e))))
+              (remote-append! @current e quiet))))
 
 ;; --- the server folds, this browser applies its rows ---------------------------
 ;; An edit is checked for its shape, queued (`events` / `shelf`) and sent
@@ -542,7 +567,7 @@
     (do (some-> @saving-timer js/clearTimeout) (reset! saving-timer nil) (reset! saving false))))
 
 (defn- remote-append!
-  [gid e]
+  [gid e & [quiet]]
   (let [e (cond-> (merge {:ev/id (str (random-uuid)) :ev/ns gid :ev/actor (:id @author) :ev/ts (js/Date.now)} e)
             (and (:ev/ts e) (not (:ev/recorded e))) (assoc :ev/recorded (js/Date.now)))
         err (cond (nil? (get @seeds gid)) (do (some-> @fetch-seed (apply [gid])) {:error :not-loaded :detail gid})
@@ -552,7 +577,7 @@
       (do (reset! last-error err) err)
       (p/create (fn [ok _]
                   (swap! pending assoc (:ev/id e)
-                         {:ok ok :graph gid :ev e
+                         {:ok ok :graph gid :ev e :quiet quiet
                           :undo? (and (not @replaying?) (fold/undoable? e) (not (naming? e)) (not (copy? gid e)))})
                   (queue! gid #(conj % e))
                   (appended! gid e))))))
@@ -615,11 +640,14 @@
 
 (defn refused!
   "The server refused edit `id` of graph `gid` with `err`: it
-   leaves the queue and its promise answers the refusal."
+   leaves the queue, its promise answers the refusal and the banner says it
+   — unless its writer asked for that refusal quiet (`append!`'s :quiet)."
   [gid id err]
   (queue! gid (fn [q] (vec (remove #(= id (:ev/id %)) q))))
   (swap! taken-back inc)
-  (when-let [{:keys [ok]} (get @pending id)] (swap! pending dissoc id) (ok err)))
+  (let [{:keys [ok quiet]} (get @pending id)]
+    (when ok (swap! pending dissoc id) (ok err))
+    (when-not (contains? quiet (get-in err [:detail :error])) (reset! last-error err))))
 
 (defn dropped!
   "Edits `ids` of graph `gid` were taken back (the server out of reach, or

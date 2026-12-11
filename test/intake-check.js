@@ -233,7 +233,11 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
     const c = await page.evaluate(() => {
       const t = document.querySelector('.card-triage');
       return t && { size: (t.querySelector('.triage-size') || {}).textContent || '',
-        ext: [...t.querySelectorAll('.triage-extent')].map((e) => e.value + (e.checked ? '*' : '')).join(',') };
+        ext: [...t.querySelectorAll('.triage-extent')].map((e) => e.value + (e.checked ? '*' : '')).join(','),
+        // the card's parts top to bottom: what to do with it first, how much to read second
+        order: [...t.querySelectorAll('.triage-h, .triage-choices, .triage-extents')].map((e) =>
+          e.classList.contains('triage-how-much') ? 'how-much' : e.classList.contains('triage-h') ? 'what' : e.classList.contains('triage-choices') ? 'choices' : 'extents').join(','),
+        said: [...document.querySelectorAll('.msgs .msg-sys')].map((e) => e.textContent).filter((s) => /fixture-big/.test(s)).pop() || '' };
     });
     if (extent) await page.click(`.card-triage .triage-extent[value="${extent}"]`);
     const before = await topicCalls();
@@ -250,6 +254,8 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   const all = await readBig(null);
   check(!!all.card && /^150\s000 знаков · частей: 8 · около 112\s500 единиц текста из дневного лимита ассистента \(осталось [\d\s]+\)$/.test(all.card.size),
     'the file card names the size, the parts and the cost: ' + (all.card && all.card.size));
+  check(!!all.card && all.card.order === 'what,choices,how-much,extents', 'the file card asks what to do first, then how much to read, each under a heading: ' + (all.card && all.card.order));
+  check(!!all.card && /^Прикреплён «fixture-big\.txt»: 150\s000 знаков$/.test(all.card.said), 'the line before it: «Прикреплён «…»: 150 000 знаков»: ' + (all.card && all.card.said));
   check(!!all.card && all.card.ext === 'all*,first', '«Read all» chosen, «Only the first 100 000 characters» offered: ' + (all.card && all.card.ext));
   check(all.parts === 8, '«Read all» reads every part: ' + all.parts + ' calls');
   const first = await readBig('first');

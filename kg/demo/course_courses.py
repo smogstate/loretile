@@ -36,8 +36,8 @@ TOPICS = [
                   "any graph with nodes and published once every target has 1 material and 3 questions at its level.",
         },
         explain={
-            "ru": "Курс собирают на любом графе с узлами, кроме самой модели; в общем демо-графе сначала нажмите "
-                  "«Сделать свою копию». Этот курс собран так же — в модели «Обучение»."
+            "ru": "Курс собирают на любом графе с узлами, кроме самой модели; общий демо-граф менять нельзя — сначала "
+                  "«Дублировать…» → «Создать», и курс собирайте в своём графе. Этот курс собран так же — в модели «Обучение»."
                   "\n\n"
                   "1. Откройте «Новый курс»: в меню (☰), в палитре (Ctrl+K) или кнопкой «Курс» на панели у карты.\n"
                   "2. Впишите «Название курса», задайте «Порог сдачи, %» (по умолчанию 80) и «Язык»: курс показывает "
@@ -65,8 +65,9 @@ TOPICS = [
                   "Осторожно: опубликованный курс — снимок. Правки его тем после публикации считаются в «Издать "
                   "обновление (N)», а под кнопкой написано, что изменилось: «Что изменилось: правки тем курса (2), "
                   "порядок или части курса». Пока они не изданы, учащиеся видят прежнюю версию.",
-            "de": "Ein Kurs entsteht auf jedem Graphen mit Knoten, nur nicht auf dem Modell selbst; in einem "
-                  "gemeinsamen Demo-Graphen drücken Sie zuerst «Eigene Kopie anlegen». Dieser Kurs ist genauso gebaut — "
+            "de": "Ein Kurs entsteht auf jedem Graphen mit Knoten, nur nicht auf dem Modell selbst; einen "
+                  "gemeinsamen Demo-Graphen kann man nicht ändern — erst «Duplizieren…» → «Erstellen», dann den Kurs im "
+                  "eigenen Graphen bauen. Dieser Kurs ist genauso gebaut — "
                   "im Modell «Lernen»."
                   "\n\n"
                   "1. Öffnen Sie «Neuer Kurs»: im Menü (☰), in der Palette (Strg+K) oder mit der Schaltfläche «Kurs» in "
@@ -100,8 +101,8 @@ TOPICS = [
                   "«Update veröffentlichen (N)», und darunter steht, was sich geändert hat: «Was sich geändert hat: "
                   "Änderungen an den Themen des Kurses (2), Reihenfolge oder Teile des Kurses». Bis sie erscheinen, sehen "
                   "Lernende die alte Fassung.",
-            "en": "A course is composed on any graph with nodes, just not on the model itself; in a shared demo graph, "
-                  "first press “Make your own copy”. This very course was built the same way — in the “Learning” model."
+            "en": "A course is composed on any graph with nodes, just not on the model itself; a shared demo graph cannot be "
+                  "changed — first “Duplicate…” → “Create”, then compose the course in your own graph. This very course was built the same way — in the “Learning” model."
                   "\n\n"
                   "1. Open “New course”: in the menu (☰), in the palette (Ctrl+K), or with the “Course” button in the "
                   "bar by the map.\n"
@@ -132,7 +133,7 @@ TOPICS = [
                   "course's order or parts”. Until they are released, learners see the previous version.",
         },
         example={
-            "ru": "Своя копия «Платформы — продакшен». Нужен курс для новых дежурных платёжной команды.\n"
+            "ru": "Ваш граф — дубликат «Платформы — продакшен» («Дублировать…» → «Создать»). Нужен курс для новых дежурных платёжной команды.\n"
                   "1. «Новый курс» → «Дежурство в платёжной команде», порог 80, язык русский; «Порядок» — «без порядка "
                   "— темы в любом порядке».\n"
                   "2. Ассистенту в форме: «Для новых дежурных: что куда звонит, где лежат деньги». Три карточки: "
@@ -144,7 +145,7 @@ TOPICS = [
                   "переключатель «Автор» / «Учиться».\n"
                   "5. Через неделю вы уточнили материал Скоринга мошенничества: на панели «Издать обновление (1)». "
                   "Нажимаете — новые учащиеся получают уточнённый материал.",
-            "de": "Eine eigene Kopie von «Plattform — Produktion». Gebraucht wird ein Kurs für neue Bereitschaften des "
+            "de": "Ihr eigener Graph — ein Duplikat von «Plattform — Produktion» («Duplizieren…» → «Erstellen»). Gebraucht wird ein Kurs für neue Bereitschaften des "
                   "Payments-Teams.\n"
                   "1. «Neuer Kurs» → „Bereitschaft im Payments-Team“, Schwelle 80, Sprache Deutsch; «Reihenfolge» — "
                   "„ohne Reihenfolge — Themen in beliebiger Folge“.\n"
@@ -157,7 +158,7 @@ TOPICS = [
                   "Umschalter «Autor» / «Lernen».\n"
                   "5. Eine Woche später präzisieren Sie das Material der Betrugsbewertung: im Kursfenster steht «Update "
                   "veröffentlichen (1)». Ein Klick — neue Lernende bekommen das präzisierte Material.",
-            "en": "Your own copy of “Platform — production”. You need a course for the payments team's new on-call "
+            "en": "Your own graph, a duplicate of “Platform — production” (“Duplicate…” → “Create”). You need a course for the payments team's new on-call "
                   "people.\n"
                   "1. “New course” → “On call for payments”, threshold 80, language English; “Order” — “no order — "
                   "topics in any order”.\n"

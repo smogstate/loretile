@@ -28,6 +28,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   });
   const page = await browser.newPage();
   page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+  // reagent's «Reactive deref not supported in lazy seq»: a render that misses updates
+  const lazyDerefs = [];
+  page.on('console', (m) => { if (/Reactive deref not supported in lazy seq/.test(m.text()) && /filter-chip/.test(m.text())) lazyDerefs.push(m.text().slice(0, 200)); });
   // the Graphs view asks nothing through the browser's dialogs any more
   const dialogs = [];
   page.on('dialog', (d) => { dialogs.push(d.message()); d.accept(); });
@@ -458,6 +461,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.type('.graph-search', 'ВИНОград'); await sleep(200);
     rows = await shown();
     check(rows.length === 2 && rows.every((t) => /виноград/i.test(t)), `the search finds by title, any case (${rows.join(' | ')})`);
+    // an example never opened here has no title of its own: found by the title its row shows
+    await page.$eval('.graph-search', (e) => { e.select(); }); await page.type('.graph-search', 'безопасн'); await sleep(200);
+    rows = await shown();
+    check(rows.length === 1 && rows[0] === 'Информационная безопасность', `the search finds an example by the title its row shows (${rows.join(' | ')})`);
+    check(lazyDerefs.length === 0, 'the filter chips render with no reactive deref in a lazy seq: ' + lazyDerefs.join(' | '));
+    await page.$eval('.graph-search', (e) => { e.select(); });
     await page.type('.graph-search', 'zzz'); await sleep(200);
     check((await shown()).length === 0 && /ни один граф не подходит/.test(await page.$eval('.filter-none', (e) => e.textContent).catch(() => '')),
       'a choice that hides everything says so');

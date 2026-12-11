@@ -612,7 +612,6 @@
                          ;; the rest of the batch was not judged — it goes again
                          (let [err {:error :server-refused :detail (:error body)}]
                              (store/refused! gid (:event body) err)
-                             (reset! store/last-error err)
                              (swap! again conj gid)
                              (swap! status assoc gid :ok))
                          ;; out of reach, or no answer in time (`answer-ms`: a frozen server):

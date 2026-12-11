@@ -7,7 +7,7 @@
 // (through the API) re-opens a topic.
 // Usage: node test/reviewed-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, appendEdn } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -67,7 +67,10 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     check(/Ещё никто не просмотрел/.test(await text('.review-row')), `the popup: «${await text('.review-row')}»`);
     await page.click('.review-row .review-btn');
     check(await countIs(1), 'Mark reviewed in the popup: one reviewed on the server');
-    check(await until(() => /Просмотрено: Вера/.test((document.querySelector('.review-row') || {}).textContent)), `the popup says who: «${await text('.review-row')}»`);
+    // the person reviewing is «вами», never a device code; the day in the UI's language (novice walk 2026-12-11)
+    check(await until(() => /Просмотрено вами, /.test((document.querySelector('.review-row') || {}).textContent)), `the popup says who — you: «${await text('.review-row')}»`);
+    check(!/a-test|\d{4}-\d{2}-\d{2}/.test(await text('.review-row')) && new RegExp(String(new Date().getFullYear())).test(await text('.review-row')),
+      `no device code, no ISO date: «${await text('.review-row')}»`);
     await page.evaluate(() => { location.hash = '#/'; }); await sleep(500);
 
     // (2) another, from its node menu
@@ -111,6 +114,14 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     check(await countIs(1), `edited by another, it is unreviewed again (${JSON.stringify(c)})`);
     const ev = await app.events(DATA);
     check(/:reviewed true/.test(ev), 'the marks are in the log as changes');
+
+    // (7) reviewed by another, unnamed: «кто-то», never their device code (novice walk 2026-12-11)
+    const w = await (await appendEdn(app.base, DATA, `{:after 0 :events [{:ev/id "rv-other" :ev/ns "${DATA}" :ev/actor "a-0ther99" :ev/ts ${Date.now()} :ev/type :change :ops [[:node-set "c" {:reviewed true}]]}]}`)).text();
+    check(!/:error/.test(w), 'another author marks «Гамма» reviewed: ' + w.slice(0, 120));
+    await page.evaluate(() => { location.hash = '#/c/c'; });
+    check(await until(() => /Просмотрено: кто-то, /.test((document.querySelector('.review-row') || {}).textContent), 20000),
+      `another author, unnamed, is «кто-то»: «${await text('.review-row')}»`);
+    check(!/a-0ther99/.test(await text('.review-row') || ''), 'and never by a code');
   } finally {
     await browser.close();
     await app.stop();

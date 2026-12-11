@@ -100,7 +100,14 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', p1: 'Платёжн
 
     // (3) /budget
     await run('/budget');
-    check(/Сегодня ассистент использовал \d+ из \d+ \(единиц текста\)/.test(await lastSys()), '/budget: ' + await lastSys());
+    check(/Сегодня ассистент использовал [\d\s]+ из \d[\d\s]* \(единиц текста\)/.test(await lastSys()), '/budget: ' + await lastSys());
+    check(/ из \d{1,3}(\s\d{3})+ /.test(await lastSys()), '/budget writes its numbers as the file card does (200 000): ' + await lastSys());
+
+    // (3b) a command missing its argument says how, with an example (novice walk 2026-12-11)
+    await run('/ontology');
+    check(await lastSys() === 'Назовите модель: /ontology Склад', '/ontology alone: ' + await lastSys());
+    await run('/find');
+    check(await lastSys() === 'Скажите, что найти: /find склад', '/find alone: ' + await lastSys());
 
     // (4) /new with no cards → a new conversation
     await run('/new');

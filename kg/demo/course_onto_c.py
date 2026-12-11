@@ -18,11 +18,12 @@ TOPICS = [
         kind=":definition",
         requires=["relation-rules"],
         source="src-design",
-        title={"ru": "Вопросы компетенции", "de": "Kompetenzfragen", "en": "Competency questions"},
+        title={"ru": "Вопросы, на которые граф должен отвечать", "de": "Fragen, die der Graph beantworten muss",
+               "en": "Questions the graph must answer"},
         definition={
-            "ru": "Вопрос компетенции говорит, на что граф обязан отвечать. Если у вопроса есть шаблон — какая связь отвечает и о каком типе вопрос, — приложение само проверяет его по данным и называет узлы без ответа: пробелы.",
-            "de": "Eine Kompetenzfrage sagt, was der Graph beantworten können muss. Hat sie ein Muster — welche Relation antwortet und nach welchem Typ gefragt wird —, prüft die App sie selbst an den Daten und nennt die Knoten ohne Antwort: die Lücken.",
-            "en": "A competency question says what the graph must be able to answer. With a pattern — which relation answers it and which type it asks about — the app checks it over the data itself and names the nodes that do not answer: the gaps.",
+            "ru": "Вопрос к графу говорит, на что граф обязан отвечать. Если у вопроса есть шаблон — какая связь отвечает и о каком типе вопрос, — приложение само проверяет его по данным и называет узлы без ответа: пробелы.",
+            "de": "Eine Frage an den Graphen sagt, was er beantworten können muss. Hat sie ein Muster — welche Relation antwortet und nach welchem Typ gefragt wird —, prüft die App sie selbst an den Daten und nennt die Knoten ohne Antwort: die Lücken.",
+            "en": "A question to the graph says what the graph must be able to answer. With a pattern — which relation answers it and which type it asks about — the app checks it over the data itself and names the nodes that do not answer: the gaps.",
         },
         explain={
             "ru": p(
@@ -109,7 +110,7 @@ TOPICS = [
         kind=":definition",
         requires=["onto-is-graph", "typed-fields"],
         source="src-design",
-        title={"ru": "Граф данных и копия модели", "de": "Datengraph und Modell-Kopie", "en": "Data graphs and the model copy"},
+        title={"ru": "Граф данных и его модель", "de": "Ein Datengraph und sein Modell", "en": "A data graph and its model"},
         definition={
             "ru": "Граф данных стоит на модели: его типы, поля и связи берутся из графа-модели. Граф хранит копию модели в той версии, которую взял последней, и каждая правка в нём проверяется по этой копии.",
             "de": "Ein Datengraph steht auf einem Modell: Seine Typen, Felder und Relationen kommen aus dem Modell-Graphen. Der Graph hält eine Kopie des Modells in der Version, die er zuletzt übernommen hat, und jede Änderung in ihm wird gegen diese Kopie geprüft.",

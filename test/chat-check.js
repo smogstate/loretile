@@ -107,6 +107,16 @@ const MOCK_OPS = {
   await page.setViewport({ width: 390, height: 844 });
   await sleep(200);
   await page.screenshot({ path: 'test/shot-chat-mobile.png' });
+  // on a phone the assistant takes the width and the height under the header: no rail
+  // button over its edge, nothing of the map below it (novice walk 2026-12-11)
+  const phone = await page.evaluate(() => {
+    const c = document.querySelector('.split > .chat').getBoundingClientRect();
+    const btns = [...document.querySelectorAll('.rail button')].map((b) => b.getBoundingClientRect()).filter((r) => r.width);
+    const covered = btns.every((r) => { const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !e || !!e.closest('.chat'); });
+    return { left: c.left, right: c.right, bottom: c.bottom, w: innerWidth, h: innerHeight, covered };
+  });
+  check(phone.left === 0 && Math.abs(phone.right - phone.w) < 1 && phone.bottom >= phone.h - 4 && phone.covered,
+    'on a phone the assistant is full width and height, the rail under it: ' + JSON.stringify(phone));
 
   await browser.close();
   await app.stop();

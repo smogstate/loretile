@@ -96,7 +96,7 @@ const MOCK_OPS = {
   if (triage) {
     check(/fixture\.pdf/.test(await page.$eval('.card-triage', (e) => e.textContent)), 'it names the file');
   }
-  check(/Прочитан «fixture\.pdf»: 2 стр/.test(await page.$eval('.msgs', (e) => e.textContent)),
+  check(/Прикреплён «fixture\.pdf»: 2 стр/.test(await page.$eval('.msgs', (e) => e.textContent)),
     'system message reports the read');
   check(/:node-set "src-[^"]+" \{[^}]*:is :source/.test(await page.evaluate(async () => await loretileLog())),
     'attaching a document adds a source node');

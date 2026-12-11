@@ -104,7 +104,22 @@ const COURSE = {
   check(/Режим связи: выберите первый узел, затем второй\./.test(said('link mode')), 'the link hint: «выберите первый узел, затем второй»');
   check(/на карте: 2/.test(said('view bar')), 'the view bar: «на карте: 2»');
   check(/предложу узлы и связи/.test(said('assistant')) && /чего не хватает в этом графе/.test(said('assistant')), 'the assistant\'s intro: nodes and links, «чего не хватает в этом графе?»');
-  check(!/Смысл изменился/.test(said('pencil')), 'the pencil has no «meaning changed» checkbox outside a course');
+  // the assistant's words a data graph meets beyond its intro — a reading's end, the
+  // pile's buttons, a re-upload — read as `i18n/tk` reads them (novice walk 2026-12-11:
+  // «Material or a question…», «topics proposed: 12» on a data graph)
+  const chatWords = await page.evaluate(() => {
+    const kw = (s) => cljs.core.keyword('chat', s), d = loretile.i18n.dict;
+    return ['composer-placeholder', 'parts-done', 'parts-stopped', 'accept-all-topics', 'links-waiting', 'reversion-sorted',
+      'reversion-kept', 'wrong-graph', 'step-topics', 'found-topics', 'lead'].flatMap((k) => {
+      const e = cljs.core.get(d, cljs.core.contains_QMARK_(d, kw(k + '-data')) ? kw(k + '-data') : kw(k));
+      return ['ru', 'en'].map((l) => [l, k, cljs.core.get(e, cljs.core.keyword(l))]);
+    });
+  });
+  const MATERIAL = { ru: /материал/i, en: /\bmaterial\b/i };
+  const badChat = chatWords.filter(([l, , s]) => !s || COURSE[l].test(s) || MATERIAL[l].test(s));
+  check(badChat.length === 0, 'the assistant\'s reading, pile and composer say nodes, never topics or material, on a data graph'
+    + (badChat.length ? ' — ' + badChat.map(([l, k, s]) => `${k} (${l}): ${s}`).join(' | ') : ''));
+  check(!/Смысл изменился/.test(said('pencil')),'the pencil has no «meaning changed» checkbox outside a course');
   check(/Окружение выбранного узла/.test(said('map')), 'the rail: «Окружение выбранного узла»');
 
   // --- a course on a data graph keeps the model's words (novice walk 2026-12-06: one

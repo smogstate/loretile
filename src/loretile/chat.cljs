@@ -193,11 +193,14 @@
   (let [left (llm/left-today)]
     (boolean (and left (> (doc-cost (count (:text d))) left)))))
 
+(defn- fmt-n "A number as the page's language writes it: 180 110, 180,110, 180.110." [n]
+  (.toLocaleString n (name @i18n/locale)))
+
 (defn- size-line
   "«154 340 characters · 8 parts · about 115 755 tokens of today's assistant
    limit (284 245 left)» — or «— more than is left today» past the budget."
   [chars parts]
-  (let [n #(.toLocaleString % (name @i18n/locale)) cost (doc-cost chars) left (llm/left-today)]
+  (let [n fmt-n cost (doc-cost chars) left (llm/left-today)]
     (str (t :chat/doc-size {"{chars}" (n chars) "{parts}" parts "{tokens}" (n cost)})
          (when left (t (if (> cost left) :chat/doc-over-budget :chat/doc-left) {"{left}" (n left)})))))
 
@@ -364,8 +367,8 @@
       (swap! msgs conj {:who :sys
                         :text (str (t :chat/doc-read {"{name}" (:name d)})
                                    (when pages (t :chat/doc-pages {"{n}" pages}))
-                                   (t :chat/doc-chars {"{n}" (count text)})
-                                   (when cut? (t :chat/doc-truncated {"{n}" max-doc-chars})))})
+                                   (t :chat/doc-chars {"{n}" (fmt-n (count text))})
+                                   (when cut? (t :chat/doc-truncated {"{n}" (fmt-n max-doc-chars)})))})
       ;; the same file again while its reading is unfinished: continuing is
       ;; offered (the reading's card), sending reads it from the start
       (if-let [r (reading-of src-id)]
@@ -734,6 +737,39 @@
 
 (declare add-relation-drafts!)   ; slice 4, with the type drafts below
 
+;; a reading's writes: a re-proposal the guard still refuses (another tab, a
+;; race) is counted in «Skipped», never the red banner (novice walk 2026-12-11)
+(def ^:private quiet {:quiet #{:duplicate :was-discarded}})
+
+(defn- unseen
+  "Of what a reading proposes, each item once and only what the graph and the
+   pile do not hold yet — written again it would only be refused (novice walk
+   2026-12-11: a part naming the first part's topics again showed «Already
+   proposed» in red). `k` keys an item, `held?` says the graph or the pile has it."
+  [k held? xs]
+  (first (reduce (fn [[out seen] x]
+                   (let [i (k x)]
+                     (if (or (seen i) (held? i)) [out seen] [(conj out x) (conj seen i)])))
+                 [[] #{}] xs)))
+
+(defn- new-nodes
+  "Node proposals `cs` neither in the graph (any node, or a rejected one) nor
+   among the pile's topic cards."
+  [cs]
+  (let [kg (store/kg)
+        pile (set (keep #(when (= :concept (:card %)) (get-in % [:data :id])) @cards))]
+    (unseen :id #(or (pile %) (fold/node-at kg %) (contains? (:discarded kg) %)) cs)))
+
+(defn- new-edges
+  "Link proposals `es` ({:from :to :type}) neither in the graph (a link, a
+   proposed one, a rejected one) nor among the pile's link cards."
+  [es]
+  (let [kg (store/kg)
+        r (fold/map-reader kg)
+        k (fn [{:keys [from to type]}] [from to (keyword type)])
+        pile (set (keep #(when (= :edge (:card %)) (k (:data %))) @cards))]
+    (unseen k (fn [[a c b :as i]] (or (pile i) (fold/edge r a b c) (fold/edge-proposal r a b c) (fold/discarded? r i))) es)))
+
 (defn- propose-edges!
   "Step 2 of the intake: engine candidates among the just-proposed concepts
    (and existing ones they mention) → model verdicts, in batches of
@@ -759,14 +795,18 @@
                              (nil? (profile/relation p (keyword (:type %)))))
               {waiting true fits false} (group-by (comp boolean new-rel?) (apply concat found))
               ;; no type and no ordering relation to read it as: no edge
-              fits (filterv #(or (seq (str (:type %))) (default-relation)) fits)]
+              fits (->> fits
+                        (filter #(or (seq (str (:type %))) (default-relation)))
+                        (map #(update % :type (fn [t] (if (seq (str t)) t (default-relation)))))
+                        new-edges)]
           ;; each proposal goes through the guard (the server's, in backend mode):
           ;; only those it let in become cards
           (store/after-all!
            (map #(store/append! (ops/propose-edge {:from (:from %) :to (:to %)
-                                                   :type (keyword (or (:type %) (default-relation)))
+                                                   :type (keyword (:type %))
                                                    :provenance :llm-drafted
-                                                   :justification (:why %)}))
+                                                   :justification (:why %)})
+                                quiet)
                 fits)
            (fn [rs]
              (let [ok-e (vec (keep-indexed (fn [i e] (when (nil? (nth rs i)) e)) fits))]
@@ -1335,7 +1375,8 @@
             p (store/profile)
             new-type? #(and oid (store/graph-on-device? oid) (seq (str (:type %)))
                             (nil? (profile/node-type-of p (keyword (:type %)))))
-            {waiting true fits false} (group-by (comp boolean new-type?) (:concepts ops))
+            ;; what the graph or the pile has already is skipped, not written
+            {waiting true fits false} (group-by (comp boolean new-type?) (new-nodes (:concepts ops)))
             ;; proposals land in the event log too — the map shows them as
             ;; dashed ghosts; the guard drops duplicates and re-proposals of
             ;; discarded things, and their cards with them. Concepts from a
@@ -1344,7 +1385,7 @@
             waiting (map #(cond-> % src (assoc :source-id src)) waiting)]
        ;; each proposal goes through the guard (the server's, in backend mode)
        (store/after-all!
-        (map #(store/append! (ops/propose-node (concept-payload %) :llm-drafted)) fits)
+        (map #(store/append! (ops/propose-node (concept-payload %) :llm-drafted) quiet) fits)
         (fn [rs]
        (let [ok-c (vec (keep-indexed (fn [i c] (when (nil? (nth rs i)) c)) fits))]
         (when (seq waiting) (add-type-drafts! oid waiting))
@@ -2000,8 +2041,8 @@
                     (swap! msgs conj
                            (merge {:who :llm
                                    :text (cond
-                                           (< i n) (t :chat/parts-stopped {"{i}" i "{n}" n "{c}" c})
-                                           (> n 1) (t :chat/parts-done {"{n}" n "{c}" c})
+                                           (< i n) (i18n/tk (fold/graph-kind (store/kg)) :chat/parts-stopped {"{i}" i "{n}" n "{c}" c})
+                                           (> n 1) (i18n/tk (fold/graph-kind (store/kg)) :chat/parts-done {"{n}" n "{c}" c})
                                            :else (or (some not-empty notes) (if @ui "" (t :chat/proposals-note))))}
                                   (a2ui/take! surfaces @ui)))
                     (when (pos? dropped)
@@ -2303,7 +2344,7 @@
                                         (when (seq kept)
                                           [{:card :reversion-kept :data {:id (str "rk-" old) :source old :new new :concepts (vec kept)}}])
                                         (map card unchecked)))
-              (swap! msgs conj {:who :sys :text (t :chat/reversion-sorted {"{n}" (count topics) "{old}" old-title
+              (swap! msgs conj {:who :sys :text (i18n/tk (fold/graph-kind kg) :chat/reversion-sorted {"{n}" (count topics) "{old}" old-title
                                                                           "{c}" (count changed) "{k}" (count kept)
                                                                           "{u}" (count unchecked)})}))))))))
 
@@ -3173,20 +3214,14 @@
                               :on-focus #(set-in! :extent "pages")
                               :on-change #(let [n (js/parseInt (.. % -target -value))]
                                             (when (pos-int? n) (set-in! k (min n pages))))}])]
+    ;; two questions, each under its own heading: what to do with it first, how
+    ;; much of it to read second — only when that is a question (novice walk
+    ;; 2026-12-11: one stack, the page range spread over three lines)
     [:div.card.card-triage
      [:span.card-tag (t :chat/triage-tag)]
-     [:b (t :chat/triage-q {"{name}" (:name doc)})]
-     (when (and chars (not (ontology-file? doc)))
-       [:p.muted.triage-size (size-line chars parts)])
-     (when how-much?
-       [:div.kind-choices.triage-extents
-        (extent-opt "all" (t :chat/extent-all))
-        (when long? (extent-opt "first" (t :chat/extent-first {"{n}" (.toLocaleString first-chars (name @i18n/locale))})))
-        (when (and pages (> pages 1))
-          (extent-opt "pages" (t :chat/extent-pages) " "
-                      (page-input :from "triage-from" from) " – " (page-input :to "triage-to" to)))])
+     [:h4.triage-h (t :chat/triage-q {"{name}" (:name doc)})]
      (when-not (= "here" choice)
-     [:div.kind-choices
+     [:div.kind-choices.triage-choices
       (if (and home empty-open?)
         (option "model" (t :chat/triage-model) (t :chat/triage-model-hint {"{model}" (t :ui/model-title {"{title}" title}) "{graph}" title}))
         (option "model" (t :chat/triage-extract) (t :chat/triage-extract-hint {"{model}" (t :ui/model-title {"{title}" (doc-stem doc)})})))
@@ -3196,7 +3231,17 @@
         (option "types" (t :chat/triage-types) (t :chat/triage-types-hint {"{model}" (store/graph-title model) "{graph}" title})))
       (when empty-open?
         (for [{:keys [id] :as o} (ready-models)]
-          (option id (t :ui/new-graph-on-model {"{title}" (or (:title o) id)}) (t :ui/new-graph-on-model-hint))))])
+          (option id (t :ui/new-graph-on-model {"{title}" (or (:title o) (store/graph-title id))}) (t :ui/new-graph-on-model-hint))))])
+     (when how-much? [:h4.triage-h.triage-how-much (t :chat/triage-how-much)])
+     (when (and chars (not (ontology-file? doc)))
+       [:p.muted.triage-size (size-line chars parts)])
+     (when how-much?
+       [:div.kind-choices.triage-extents
+        (extent-opt "all" (t :chat/extent-all))
+        (when long? (extent-opt "first" (t :chat/extent-first {"{n}" (fmt-n first-chars)})))
+        (when (and pages (> pages 1))
+          (extent-opt "pages" (t :chat/extent-pages)
+                      [:span.triage-range (page-input :from "triage-from" from) "–" (page-input :to "triage-to" to)]))])
      [:div.row
       [:button.primary.triage-go {:disabled (or @busy (foreign?)) :on-click #(triage-go! c)} (t :chat/triage-go)]
       [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
@@ -3346,7 +3391,7 @@
   (let [kg (store/kg) {:keys [concepts]} data]
     [:div.card.card-reversion-kept
      [:span.card-tag (t :chat/reversion-tag)]
-     [:p (t :chat/reversion-kept {"{n}" (count concepts)})]
+     [:p (i18n/tk (fold/graph-kind (store/kg)) :chat/reversion-kept {"{n}" (count concepts)})]
      [:p.muted (str/join " · " (map #(get-in kg [:concepts % :title] %) (take 8 concepts)))
       (when (> (count concepts) 8) " …")]
      [:div.row
@@ -3630,7 +3675,7 @@
   (let [{:keys [tokens corrupt]} (llm/usage) b (llm/daily-budget)]
     (say! (if (or corrupt (nil? b))
             (t :ui/budget-corrupt)
-            (t :chat/cmd-budget-line {"{used}" tokens "{budget}" b "{left}" (max 0 (- b tokens))})))))
+            (t :chat/cmd-budget-line {"{used}" (fmt-n tokens) "{budget}" (fmt-n b) "{left}" (fmt-n (max 0 (- b tokens)))})))))
 
 (declare help!)
 
@@ -3645,7 +3690,8 @@
     (design-model! oid title nil)))
 
 (defn- commands
-  "Every command: `:arg` its argument's hint (`:need?` it is required),
+  "Every command: `:arg` its argument's hint (`:need` it is required: what
+   to say when it is missing — how, with an example),
    `:choices` what the argument completes to, `:when` whether it applies
    now (absent = always), `:run` given the argument."
   []
@@ -3657,22 +3703,22 @@
    {:cmd "stop" :desc (t :chat/cmd-stop) :run stop!
     :when #(and @busy (> (:n @progress 0) 1))}
    {:cmd "attach" :desc (t :chat/cmd-attach) :run #(some-> ^js @file-input .click)}
-   {:cmd "find" :desc (t :chat/cmd-find) :arg (t :chat/arg-words) :need? true :run find!}
+   {:cmd "find" :desc (t :chat/cmd-find) :arg (t :chat/arg-words) :need :chat/cmd-find-need :run find!}
    {:cmd "views" :desc (t :chat/cmd-views) :run list-views!}
-   {:cmd "view" :desc (t :chat/cmd-view) :arg (t :chat/arg-name) :need? true :run open-view!
+   {:cmd "view" :desc (t :chat/cmd-view) :arg (t :chat/arg-name) :need :chat/cmd-view-need :run open-view!
     :choices #(for [v (get @scene/listed @store/current)] {:label (:title v)})
     :on-open #(views!)}
-   {:cmd "save" :desc (t :chat/cmd-save) :arg (t :chat/arg-name) :need? true :when scene/on?
+   {:cmd "save" :desc (t :chat/cmd-save) :arg (t :chat/arg-name) :need :chat/cmd-save-need :when scene/on?
     :run #(p/then (scene/save! %) (fn [v] (say! (t :ui/view-saved {"{title}" (:title v)}))))}
    {:cmd "home" :desc (t :chat/cmd-home) :when scene/on? :run scene/home!}
    {:cmd "back" :desc (t :chat/cmd-back) :when scene/can-back? :run scene/back!}
-   {:cmd "graph" :desc (t :chat/cmd-graph) :arg (t :chat/arg-name) :need? true :run open-graph!
+   {:cmd "graph" :desc (t :chat/cmd-graph) :arg (t :chat/arg-name) :need :chat/cmd-graph-need :run open-graph!
     :choices #(for [g (graph-choices)] {:label (:title g) :hint (when (= (:id g) @store/current) (t :chat/cmd-graph-open))})
     :on-open sync/refresh-list!}
    {:cmd "graphs" :desc (t :chat/cmd-graphs) :run #(set! js/location.hash "#/graphs")}
    ;; «ontology», never «model» — that reads as the AI (Denis 2026-12-07); its ru/de names too
    ;; i18n-ignore
-   {:cmd "ontology" :aliases #{"онтология" "ontologie"} :desc (t :chat/cmd-ontology) :arg (t :chat/arg-name) :need? true
+   {:cmd "ontology" :aliases #{"онтология" "ontologie"} :desc (t :chat/cmd-ontology) :arg (t :chat/arg-name) :need :chat/cmd-ontology-need
     :run new-model!}
    {:cmd "interview" :desc (t :chat/cmd-interview) :run #(start-ontology-interview! @store/current)
     :when #(and (nothing-open?) (llm/ready?) (not @onto))}
@@ -3705,7 +3751,8 @@
     (cond
       (nil? cmd) (say! (t :chat/cmd-unknown {"{cmd}" (str "/" c)}))
       (not (applies? cmd)) (say! (t :chat/cmd-not-now {"{cmd}" (str "/" c)}))
-      (and (:need? cmd) (str/blank? arg)) (say! (t :chat/cmd-needs-arg {"{usage}" (usage cmd)}))
+      ;; never «an argument is missing»: how, with an example (novice walk 2026-12-11)
+      (and (:need cmd) (str/blank? arg)) (say! (t (:need cmd) {"{cmd}" (str "/" (:cmd cmd))}))
       (:arg cmd) ((:run cmd) arg)
       :else ((:run cmd)))
     true))
@@ -3934,7 +3981,7 @@
            [:div.accept-all
             (when (> (count topics) 1)
               [:button.accept-all-topics {:on-click #(accept-all! topics)}
-               (t (if (:ontology-graph? kg) :chat/accept-all-types :chat/accept-all-topics) {"{n}" (count topics)})])
+               (if (:ontology-graph? kg) (t :chat/accept-all-types {"{n}" (count topics)}) (i18n/tk (fold/graph-kind kg) :chat/accept-all-topics {"{n}" (count topics)}))])
             (when (> (count links) 1)
               [:button.accept-all-links {:on-click #(accept-all! links)}
                (t (if (:ontology-graph? kg) :chat/accept-all-relations :chat/accept-all-links) {"{n}" (count links)})])
@@ -3945,7 +3992,7 @@
      (when (> (count ready) batch)
        [:p.muted.more (t :chat/more-cards {"{n}" (- (count ready) batch)})])
      (when (pos? waiting)
-       [:p.muted.more (t :chat/links-waiting {"{n}" waiting})])]))
+       [:p.muted.more (i18n/tk (fold/graph-kind kg) :chat/links-waiting {"{n}" waiting})])]))
 
 (defn- part-segs
   "One segment per part: read ✓, being read, failed (its error in the title),

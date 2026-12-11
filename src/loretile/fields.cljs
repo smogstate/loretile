@@ -576,6 +576,17 @@
   "The keys a declaration takes (typing's), in the order «+ add key» offers them."
   ["value" "required" "nullable" "enum" "labels" "pattern" "min" "max" "items" "values" "fields" "distinct" "description" "example"])
 
+(def ^:private decl-key-words
+  "A declaration key as the tree's key column and «+ add key» name it (novice
+   walk 2026-12-11: «required: true» read as raw English JSON)."
+  {"value" :ui/decl-type "required" :ui/field-required "nullable" :ui/decl-k-nullable
+   "enum" :ui/decl-k-enum "labels" :ui/decl-k-labels "pattern" :ui/decl-pattern-cap
+   "min" :ui/decl-min "max" :ui/decl-max "items" :ui/decl-items "values" :ui/decl-values
+   "fields" :ui/decl-k-fields "distinct" :ui/decl-k-distinct "description" :ui/decl-description
+   "example" :ui/decl-example-cap})
+
+(def ^:private decl-flags #{"required" "nullable" "distinct"})
+
 (defn- decl-path?
   "Is the object at `path` of a `fields` value a declaration: a field's
    ([name]), an item's or a value's (… items / values), a nested field's
@@ -633,9 +644,19 @@
    required by the same write (`as-key`)."
   [{:keys [fields eff vts identity? own put! x p problems] idf :identity}]
   (let [fields (if (map? fields) fields {})
+        decl-key? (fn [path] (and (seq path) (decl-path? (pop path))))
         hook {:value-of (fn [path v set!]
-                          (when (and (= "value" (peek path)) (decl-path? (pop path)) (or (nil? v) (string? v)))
-                            [type-select "json-value-select" v vts nil set!]))
+                          (cond
+                            (and (= "value" (peek path)) (decl-key? path) (or (nil? v) (string? v)))
+                            [type-select "json-value-select" v vts nil set!]
+                            ;; a flag (required, nullable, distinct): a checkbox, never «true»
+                            (and (decl-flags (peek path)) (decl-key? path) (boolean? v))
+                            [:input.json-flag {:type "checkbox" :checked v :aria-label (t (decl-key-words (peek path)))
+                                               :on-change #(set! (.. % -target -checked))}]))
+              ;; a declaration's keys in words; the key itself stays its tooltip
+              :key-label (fn [path] (when (decl-key? path) (some-> (decl-key-words (peek path)) t)))
+              ;; a new key here is a field (the type's own, a record's nested one)
+              :add-label (fn [path] (when (or (empty? path) (and (= "fields" (peek path)) (decl-path? (pop path)))) (t :ui/decl-add)))
               ;; the keys its base takes (a value type's, a narrowing's: all of them)
               :keys-of (fn [path]
                          (when (decl-path? path)
@@ -839,9 +860,9 @@
                                                 j (mod (+ i (if (= "ArrowDown" (.-key e)) 1 -1)) (count bs))]
                                             (.preventDefault e) (.focus (bs j)))
                                           nil))}
-         (for [[g label f] items]
+         (for [[g label f k] items]
            ^{:key label}
-           [:button.json-menu-item {:role "menuitem" :on-click #(do (close!) (f))}
+           [:button.json-menu-item {:role "menuitem" :data-k k :on-click #(do (close!) (f))}
             [:span.json-menu-g {:aria-hidden true} g] [:span label]])])})))
 
 (defn- edit-in
@@ -904,7 +925,10 @@
                                                  :else (write! (at root up (fn [m] (-> m (dissoc k) (assoc nk v)))))))
              done!
              (when-let [kf (:keys-of hook)] (remove #(contains? parent %) (kf up)))]
-            :else [:button.json-k {:title (t :ui/json-edit) :on-click #(edit! path :key)} k])
+            :else (let [w (when-let [kl (:key-label hook)] (kl path))]
+                    [:button.json-k {:title (if w (str k " · " (t :ui/json-edit)) (t :ui/json-edit)) :data-k k
+                                     :class (when w "worded") :on-click #(edit! path :key)}
+                     (or w k)]))
       [:span.json-colon ":"]
       (cond
         coll [:button.json-sum {:tab-index -1 :on-click flip!} (preview v)]
@@ -1105,14 +1129,14 @@
         (when (= mn [path :add])
           [menu #(menu! nil)
            (concat (for [k known :let [dv ((:key-default hook) path k)]]
-                     ["+" k #(if (= "" dv)
+                     ["+" (or (some-> (:key-label hook) (apply [(conj path k)])) k) #(if (= "" dv)
                                (open-draft! {:key k})
                                (do (write! (at root path (fn [m] (assoc m k dv))))
-                                   (when (number? dv) (edit! (conj path k) :value))))])
+                                   (when (number? dv) (edit! (conj path k) :value)))) k])
                    [["…" (t :ui/json-other-key) open-draft!]])])])
      (when-not known
        [:button.json-add {:on-click #(open-draft! {})}
-        (str "+ " (t (if obj? :ui/json-add-key :ui/json-add-item)))])]))
+        (str "+ " (or (some-> (:add-label hook) (apply [path])) (t (if obj? :ui/json-add-key :ui/json-add-item))))])]))
 
 (defn- tree-rows "The rows of the object or list `v` at `path`, open ones' rows under them." [cx v path]
   [:<>
@@ -1151,6 +1175,8 @@
    [path]) the keys an object there is known to take, offered by «+ add key»,
    and :key-default (fn [path k]) a new one's value; :new-value (fn [path])
    what «+ add key» puts under a new key there (else an empty text);
+   :key-label (fn [path]) a key's words (the key itself its tooltip and
+   `data-k`); :add-label (fn [path]) the words of «+ add key» there;
    :open-default (fn [path]) an object or list shown open; :under (fn [value path])
    words to show under an entry — asked of the value as stored and of the
    last one refused (kept until a write goes through)}. `folded?` — a

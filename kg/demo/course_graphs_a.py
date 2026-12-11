@@ -503,27 +503,27 @@ TOPICS = [
         kind=":definition",
         requires=["map-basics"],
         source="src-readme",
-        title={"ru": "Вид — это сцена", "de": "Eine Ansicht ist eine Szene", "en": "A view is a scene"},
+        title={"ru": "Что показывает вид", "de": "Was eine Ansicht zeigt", "en": "What a view shows"},
         definition={
-            "ru": "Карта может показывать сцену: цепочку шагов — только эта, соседи, путь, поиск, тип, циклы, скрыть, — "
+            "ru": "Карта может показывать вид: цепочку шагов — только эта, соседи, путь, поиск, тип, циклы, скрыть, — "
                   "которая каждый раз заново собирается на графе, каким он стал. Без шагов — «Домой», обычная карта.",
-            "de": "Die Karte kann eine Szene zeigen: eine Folge von Schritten — nur dieses, Nachbarn, Pfad, Suche, Typ, "
+            "de": "Die Karte kann eine Ansicht zeigen: eine Folge von Schritten — nur dieses, Nachbarn, Pfad, Suche, Typ, "
                   "Zyklen, ausblenden —, die jedes Mal neu auf dem Graphen entsteht, wie er gerade ist. Ohne Schritte ist es «Start».",
-            "en": "The map can show a scene: a chain of steps — only this, neighbours, path, find, type, cycles, hide — "
+            "en": "The map can show a view: a chain of steps — only this, neighbours, path, find, type, cycles, hide — "
                   "built afresh each time on the graph as it stands. With no steps it is Home, the normal map.",
         },
         explain={
-            "ru": "Сцена — не снимок узлов, а цепочка шагов. «Только эта» на «Платёжном сервисе» — первый шаг, «соседи: "
-                  "вызывает» — второй. Каждый раз, когда сцена открывается или в ней что-то меняется, все шаги проходят "
-                  "заново по графу, каким он стал сейчас, — за доли секунды. На карте остаются только узлы сцены и связи "
+            "ru": "Вид — не снимок узлов, а цепочка шагов. «Только эта» на «Платёжном сервисе» — первый шаг, «соседи: "
+                  "вызывает» — второй. Каждый раз, когда вид открывается или в нём что-то меняется, все шаги проходят "
+                  "заново по графу, каким он стал сейчас, — за доли секунды. На карте остаются только узлы вида и связи "
                   "между ними."
                   "\n\n"
                   "Начинают с меню узла — правый клик, палец, задержанный на полсекунды, Shift+F10 на узле в фокусе или "
                   "значок у выделенного: «Только эта», «Добавить соседей» (а если связей у узла несколько — ещё пункт на "
                   "каждую: «соседи: вызывает»), «Путь к…», «Скрыть», «Найти циклы», «Все узлы типа «Сервис»»; на большом "
-                  "графе первым стоит «Центр здесь». С обычной карты шаг начинает черновик, в сцене — добавляется к ней; "
+                  "графе первым стоит «Центр здесь». С обычной карты шаг начинает черновик, в виде — добавляется к нему; "
                   "«Только эта» начинает заново. «Добавить соседей» из меню идёт на одну связь (до 50 соседей); ассистент "
-                  "умеет идти дальше — до трёх связей. «+N» на узле в сцене — сколько его связей ведёт за пределы сцены; "
+                  "умеет идти дальше — до трёх связей. «+N» на узле в виде — сколько его связей ведёт за пределы вида; "
                   "нажатие добавляет этих соседей."
                   "\n\n"
                   "Полоса над картой говорит шаги словами — «Платёжный сервис · соседи: вызывает» — и даёт ← / → по шагам "
@@ -532,20 +532,20 @@ TOPICS = [
                   "вернёт его.== Esc дважды подряд (в пределах полутора секунд) — тоже «Домой»; «Назад» и «Вперёд» "
                   "браузера (Alt+← / →) тоже ходят по шагам. Раскладка зависит от последнего шага: соседи — звёздной "
                   "системой вокруг узла, путь — строками слева направо, поиск — сеткой; «Скрыть» оставляет остальных на "
-                  "местах. Перетаскивание внутри сцены не запоминается.",
-            "de": "Eine Szene ist kein Schnappschuss von Knoten, sondern eine Folge von Schritten. «Nur dieses» auf "
-                  "«Zahlungsdienst» ist der erste Schritt, «Nachbarn: ruft auf» der zweite. Jedes Mal, wenn die Szene "
+                  "местах. Перетаскивание внутри вида не запоминается.",
+            "de": "Eine Ansicht ist kein Schnappschuss von Knoten, sondern eine Folge von Schritten. «Nur dieses» auf "
+                  "«Zahlungsdienst» ist der erste Schritt, «Nachbarn: ruft auf» der zweite. Jedes Mal, wenn die Ansicht "
                   "geöffnet wird oder sich in ihr etwas ändert, laufen alle Schritte neu über den Graphen, wie er jetzt ist — "
-                  "in Sekundenbruchteilen. Auf der Karte bleiben nur die Knoten der Szene und die Verbindungen zwischen ihnen."
+                  "in Sekundenbruchteilen. Auf der Karte bleiben nur die Knoten der Ansicht und die Verbindungen zwischen ihnen."
                   "\n\n"
                   "Sie beginnen im Knotenmenü — Rechtsklick, ein eine halbe Sekunde gehaltener Finger, Umschalt+F10 auf dem "
                   "fokussierten Knoten oder das Symbol am ausgewählten: «Nur dieses», «Nachbarn hinzufügen» (hat der Knoten "
                   "mehrere Relationen, zusätzlich ein Eintrag je Relation: «Nachbarn: ruft auf»), «Pfad zu…», «Ausblenden», "
                   "«Zyklen finden», «Alle Knoten vom Typ „Dienst“»; auf einem großen Graphen steht «Hier zentrieren» "
-                  "zuoberst. Von der normalen Karte aus beginnt ein Schritt einen Entwurf, in einer Szene kommt er hinzu; "
+                  "zuoberst. Von der normalen Karte aus beginnt ein Schritt einen Entwurf, in einer Ansicht kommt er hinzu; "
                   "«Nur dieses» beginnt neu. «Nachbarn hinzufügen» im Menü geht eine Verbindung weit (bis 50 Nachbarn); der "
-                  "Assistent kann weiter gehen — bis drei Verbindungen. «+N» an einem Knoten einer Szene zählt seine "
-                  "Verbindungen aus der Szene hinaus; ein Tipp holt diese Nachbarn dazu."
+                  "Assistent kann weiter gehen — bis drei Verbindungen. «+N» an einem Knoten einer Ansicht zählt seine "
+                  "Verbindungen aus der Ansicht hinaus; ein Tipp holt diese Nachbarn dazu."
                   "\n\n"
                   "Die Leiste über der Karte sagt die Schritte in Worten — «Zahlungsdienst · Nachbarn: ruft auf» — mit ← / → "
                   "durch die Schritte des Entwurfs, «Speichern» und «Start» (bei einer gespeicherten Ansicht dazu das "
@@ -554,19 +554,19 @@ TOPICS = [
                   "Zweimal Esc (innerhalb von anderthalb Sekunden) führt ebenfalls zu «Start»; Zurück und Vorwärts des "
                   "Browsers (Alt+← / →) gehen ebenfalls durch die Schritte. Die Anordnung folgt dem letzten Schritt: "
                   "Nachbarn als Sternsystem um den Knoten, ein Pfad in Zeilen von links nach rechts, eine Suche als Raster; "
-                  "Ausblenden lässt die übrigen an ihrem Platz. Ein Ziehen in einer Szene wird nicht gemerkt.",
-            "en": "A scene is not a snapshot of nodes; it is a chain of steps. “Show only this” on Payment service is the "
-                  "first step, “neighbours: calls” the second. Whenever the scene opens or something in it changes, every "
-                  "step runs again over the graph as it is now — in a split second. The map keeps only the scene's nodes "
+                  "Ausblenden lässt die übrigen an ihrem Platz. Ein Ziehen in einer Ansicht wird nicht gemerkt.",
+            "en": "A view is not a snapshot of nodes; it is a chain of steps. “Show only this” on Payment service is the "
+                  "first step, “neighbours: calls” the second. Whenever the view opens or something in it changes, every "
+                  "step runs again over the graph as it is now — in a split second. The map keeps only the view's nodes "
                   "and the links among them."
                   "\n\n"
                   "Start from the node menu — a right-click, a finger held still for half a second, Shift+F10 on a focused "
                   "node, or the chip on the selected one: “Show only this”, “Add neighbours” (and, when the node has "
                   "several relations, one item per relation: “neighbours: calls”), “Path to…”, “Hide”, “Find cycles”, "
                   "“Every «Service» node”; on a big graph “Centre here” comes first. From the normal map a step starts a "
-                  "draft; in a scene it adds to it; “Show only this” starts afresh. The menu's “Add neighbours” goes one "
+                  "draft; in a view it adds to it; “Show only this” starts afresh. The menu's “Add neighbours” goes one "
                   "link out (up to 50 neighbours); the assistant can go further — up to three links. A node's “+N” in a "
-                  "scene counts its links leading out of the scene; a tap on it adds those neighbours."
+                  "view counts its links leading out of the view; a tap on it adds those neighbours."
                   "\n\n"
                   "The bar over the map says the steps in words — “Payment service · neighbours: calls” — with ← / → "
                   "through the draft's steps, Save and Home (and, on a saved view, its link icon); the saved views are in "
@@ -574,7 +574,7 @@ TOPICS = [
                   "returns to it.== Escape twice (within a second and a half) is Home too; the browser's Back and Forward "
                   "(Alt+← / →) walk the steps as well. The layout follows the last step: neighbours as a star system round "
                   "the node, a path as rows left to right, a search as a grid; Hide leaves the rest where they stood. A "
-                  "drag inside a scene is not remembered.",
+                  "drag inside a view is not remembered.",
         },
         example={
             "ru": "1. На обычной карте щёлкните правой кнопкой по «Платёжному сервису» → «Только эта». На карте один узел с "
@@ -585,8 +585,8 @@ TOPICS = [
                   "3. Меню «Скоринга мошенничества» → «Скрыть»: он исчез, остальные не сдвинулись.\n"
                   "4. ← — снова виден «Скоринг мошенничества»; → — опять скрыт.\n"
                   "5. «Домой»: обычная карта. ← возвращает черновик целиком.\n"
-                  "6. Появится ребро: «Платёжный сервис» «вызывает» новый сервис — когда сцену соберут снова, он тоже "
-                  "встанет в неё.",
+                  "6. Появится ребро: «Платёжный сервис» «вызывает» новый сервис — когда вид соберут снова, он тоже "
+                  "встанет в него.",
             "de": "1. Auf der normalen Karte Rechtsklick auf «Zahlungsdienst» → «Nur dieses». Auf der Karte ein Knoten mit "
                   "«+9» — er hat neun Verbindungen.\n"
                   "2. Wieder das Menü → «Nachbarn: ruft auf». Die Leiste sagt «Zahlungsdienst · Nachbarn: ruft auf»; um ihn "
@@ -595,7 +595,7 @@ TOPICS = [
                   "3. Menü der «Betrugsbewertung» → «Ausblenden»: sie verschwindet, die anderen bleiben stehen.\n"
                   "4. ← — die «Betrugsbewertung» ist wieder da; → — wieder ausgeblendet.\n"
                   "5. «Start»: die normale Karte. ← bringt den ganzen Entwurf zurück.\n"
-                  "6. Kommt eine Kante hinzu — «Zahlungsdienst» «ruft auf» einen neuen Dienst —, steht er mit in der Szene, "
+                  "6. Kommt eine Kante hinzu — «Zahlungsdienst» «ruft auf» einen neuen Dienst —, steht er mit in der Ansicht, "
                   "sobald sie neu entsteht.",
             "en": "1. On the normal map, right-click Payment service → “Show only this”. One node on the map with “+9” — it "
                   "has nine links.\n"
@@ -605,7 +605,7 @@ TOPICS = [
                   "3. Fraud scoring's menu → “Hide”: it goes, the others do not move.\n"
                   "4. ← — Fraud scoring is back; → — hidden again.\n"
                   "5. Home: the normal map. ← brings the whole draft back.\n"
-                  "6. When an edge appears — Payment service “calls” a new service — the next time the scene is built that "
+                  "6. When an edge appears — Payment service “calls” a new service — the next time the view is built that "
                   "service is in it too.",
         },
         items=[
@@ -627,36 +627,36 @@ TOPICS = [
                     "It is gone: Home wipes the steps",
                     "It is intact: Back returns to it, nothing was stored",
                     "It stays on the map; Home only moved it"], 2)),
-            sc(ru=("Сцена: «Платёжный сервис» и его соседи по «вызывает». Коллега добавляет новый сервис, который "
-                   "«Платёжный сервис» вызывает. Что покажет сцена, когда её соберут снова?",
-                   ["Тех же пятерых: сцена хранит узлы, найденные в первый раз",
+            sc(ru=("Вид: «Платёжный сервис» и его соседи по «вызывает». Коллега добавляет новый сервис, который "
+                   "«Платёжный сервис» вызывает. Что покажет вид, когда его соберут снова?",
+                   ["Тех же пятерых: вид хранит узлы, найденные в первый раз",
                     "Новый сервис тоже: шаги проходят по графу, каким он стал",
                     "Новый сервис, но только если вид сохранён и закреплён"], 1),
-               de=("Eine Szene: «Zahlungsdienst» und seine Nachbarn über «ruft auf». Ein Kollege fügt einen neuen Dienst "
-                   "hinzu, den «Zahlungsdienst» aufruft. Was zeigt die Szene, wenn sie neu entsteht?",
-                   ["Dieselben fünf: die Szene speichert die beim ersten Mal gefundenen Knoten",
+               de=("Eine Ansicht: «Zahlungsdienst» und seine Nachbarn über «ruft auf». Ein Kollege fügt einen neuen Dienst "
+                   "hinzu, den «Zahlungsdienst» aufruft. Was zeigt die Ansicht, wenn sie neu entsteht?",
+                   ["Dieselben fünf: die Ansicht speichert die beim ersten Mal gefundenen Knoten",
                     "Auch den neuen Dienst: die Schritte laufen über den Graphen, wie er jetzt ist",
                     "Den neuen Dienst, aber nur, wenn die Ansicht gespeichert und angeheftet ist"], 1),
-               en=("A scene: Payment service and its neighbours over “calls”. A colleague adds a new service that Payment "
-                   "service calls. What does the scene show the next time it is built?",
-                   ["The same five: a scene stores the nodes found the first time",
+               en=("A view: Payment service and its neighbours over “calls”. A colleague adds a new service that Payment "
+                   "service calls. What does the view show the next time it is built?",
+                   ["The same five: a view stores the nodes found the first time",
                     "The new service too: the steps run over the graph as it stands",
                     "The new service, but only if the view is saved and pinned"], 1)),
-            sc(ru=("В сцене на узле стоит «+3». Что делает нажатие на него?",
-                   ["Добавляет в сцену соседей за этими тремя связями",
+            sc(ru=("В открытом виде на узле стоит «+3». Что делает нажатие на него?",
+                   ["Добавляет в вид соседей за этими тремя связями",
                     "Открывает карточку узла на его связях",
                     "Делает этот узел центром обычной карты",
-                    "Показывает три узла только до конца визита, мимо шагов сцены"], 0),
-               de=("In einer Szene trägt ein Knoten «+3». Was bewirkt ein Tipp darauf?",
-                   ["Holt die Nachbarn hinter diesen drei Verbindungen in die Szene",
+                    "Показывает три узла только до конца визита, мимо шагов вида"], 0),
+               de=("In einer Ansicht trägt ein Knoten «+3». Was bewirkt ein Tipp darauf?",
+                   ["Holt die Nachbarn hinter diesen drei Verbindungen in die Ansicht",
                     "Öffnet das Popup des Knotens bei seinen Verbindungen",
                     "Macht diesen Knoten zur Mitte der normalen Karte",
-                    "Zeigt drei Knoten nur für diesen Besuch, an den Schritten der Szene vorbei"], 0),
-               en=("In a scene, a node shows “+3”. What does a tap on it do?",
-                   ["Adds the neighbours behind those three links to the scene",
+                    "Zeigt drei Knoten nur für diesen Besuch, an den Schritten der Ansicht vorbei"], 0),
+               en=("In a view, a node shows “+3”. What does a tap on it do?",
+                   ["Adds the neighbours behind those three links to the view",
                     "Opens the node's popup at its links",
                     "Makes that node the centre of the normal map",
-                    "Shows three nodes for this visit only, outside the scene's steps"], 0)),
+                    "Shows three nodes for this visit only, outside the view's steps"], 0)),
         ],
     ),
     # ------------------------------------------------------------------ 5
@@ -821,9 +821,9 @@ TOPICS = [
         source="src-readme",
         title={"ru": "Найти, выбрать, скрыть", "de": "Finden, auswählen, ausblenden", "en": "Find, select, hide"},
         definition={
-            "ru": "Поиск добавляет в сцену узлы, связанные со словами, — по словам и по смыслу; выбор — узлы типа по "
+            "ru": "Поиск добавляет в вид узлы, связанные со словами, — по словам и по смыслу; выбор — узлы типа по "
                   "значениям полей; «Скрыть» убирает узлы. Палитра ищет во всём графе или только в виде.",
-            "de": "Die Suche holt die Knoten zu einigen Wörtern in die Szene — nach Wörtern und nach Bedeutung; die Auswahl "
+            "de": "Die Suche holt die Knoten zu einigen Wörtern in die Ansicht — nach Wörtern und nach Bedeutung; die Auswahl "
                   "die Knoten eines Typs nach Feldwerten; «Ausblenden» nimmt Knoten weg. Die Palette sucht im ganzen "
                   "Graphen oder nur in der Ansicht.",
             "en": "Find adds the nodes related to some words — by words and by meaning; select adds a type's nodes by "
@@ -839,14 +839,14 @@ TOPICS = [
                   "В меню узла «Все узлы типа «Сервис»» — все узлы его типа без условий; с условиями — через ассистента: "
                   "«покажи критичные сервисы на Java». В полосе — «все «Сервис»»."
                   "\n\n"
-                  "«Скрыть» убирает узлы из сцены — в меню узла; через ассистента — и целый тип. С обычной карты он "
+                  "«Скрыть» убирает узлы из вида — в меню узла; через ассистента — и целый тип. С обычной карты он "
                   "начинает черновик «всё, кроме этого». Граф при этом не меняется. Не путайте с «Фильтр по свойству» на "
-                  "карте: он только приглушает неподходящие узлы, это не шаг сцены и он не сохраняется."
+                  "карте: он только приглушает неподходящие узлы, это не шаг вида и он не сохраняется."
                   "\n\n"
                   "Палитра (Ctrl+K) по умолчанию ищет во всём графе; в виде его узлы идут первыми, с пометкой «в виде». Tab "
                   "переключает «Этот вид» / «Весь граф» (запоминается для вида). Узел вне вида предлагает «В вид» (Enter — "
                   "он встанет со своими связями к показанному) или «Отдельно» (Shift+Enter — новый черновик из него одного). "
-                  "==«В вид» превращает сцену в фиксированный список узлов==: прежние шаги — поиск, условия, скрытие — "
+                  "==«В вид» делает вид фиксированным списком узлов==: прежние шаги — поиск, условия, скрытие — "
                   "больше не действуют, и новые узлы сами в вид не придут.",
             "de": "Die Suche läuft über den ganzen Graphen: nach Wörtern und nach Bedeutung — «Rollout» findet auch einen "
                   "Knoten über Deployment. Die besten Treffer zuerst, als Raster; in der Leiste «Suche „…“». Tippen Sie im "
@@ -859,15 +859,15 @@ TOPICS = [
                   "Bedingungen über den Assistenten: «zeig die kritischen Dienste in Java». In der Leiste steht «alle "
                   "„Dienst“»."
                   "\n\n"
-                  "«Ausblenden» nimmt Knoten aus der Szene — im Menü eines Knotens; über den Assistenten auch einen ganzen "
+                  "«Ausblenden» nimmt Knoten aus der Ansicht — im Menü eines Knotens; über den Assistenten auch einen ganzen "
                   "Typ. Von der normalen Karte aus beginnt es einen Entwurf «alles außer diesem». Der Graph ändert sich "
                   "dabei nicht. Nicht zu verwechseln mit «Nach Eigenschaft filtern» auf der Karte: das blendet unpassende "
-                  "Knoten nur ab, ist kein Schritt der Szene und wird nicht gespeichert."
+                  "Knoten nur ab, ist kein Schritt der Ansicht und wird nicht gespeichert."
                   "\n\n"
                   "Die Palette (Strg+K) sucht standardmäßig im ganzen Graphen; in einer Ansicht kommen deren Knoten zuerst, "
                   "markiert «in der Ansicht». Tab wechselt zwischen «Diese Ansicht» und «Ganzer Graph» (je Ansicht gemerkt). "
                   "Ein Knoten außerhalb bietet «In die Ansicht» (Enter — er kommt mit seinen Verbindungen zum Gezeigten) "
-                  "oder «Für sich» (Umschalt+Enter — ein neuer Entwurf nur aus ihm). ==«In die Ansicht» macht die Szene zu "
+                  "oder «Für sich» (Umschalt+Enter — ein neuer Entwurf nur aus ihm). ==«In die Ansicht» macht die Ansicht zu "
                   "einer festen Liste von Knoten==: die früheren Schritte — Suche, Bedingungen, Ausblenden — gelten nicht "
                   "mehr, und neue Knoten kommen nicht mehr von selbst hinzu.",
             "en": "Find searches the whole graph: by words and by meaning — “rollout” finds a node about deployment too. "
@@ -880,15 +880,15 @@ TOPICS = [
                   "8 instances. The node menu's “Every «Service» node” is every node of its type, no condition; with "
                   "conditions, ask the assistant: “show the critical services in Java”. The bar says “every «Service»”."
                   "\n\n"
-                  "Hide takes nodes out of the scene — “Hide” in a node's menu; through the assistant a whole type too. "
+                  "Hide takes nodes out of the view — “Hide” in a node's menu; through the assistant a whole type too. "
                   "From the normal map it starts a draft of “everything but this”. The graph does not change. Not to be "
                   "confused with “Filter by property” on the map: it only dims the nodes that do not match, it is not a "
-                  "step of the scene and is not saved."
+                  "step of the view and is not saved."
                   "\n\n"
                   "The palette (Ctrl+K) searches the whole graph by default; in a view its nodes come first, marked “in "
                   "view”. Tab switches between “This view” and “Whole graph” (remembered per view). A node outside the view "
                   "offers “Add to this view” (Enter — it joins with its links to what is shown) or “Open on its own” "
-                  "(Shift+Enter — a new draft of it alone). ==“Add to this view” turns the scene into a fixed list of "
+                  "(Shift+Enter — a new draft of it alone). ==“Add to this view” turns the view into a fixed list of "
                   "nodes==: the earlier steps — the search, the conditions, the hiding — no longer apply, and new nodes no "
                   "longer join by themselves.",
         },
@@ -899,7 +899,7 @@ TOPICS = [
                   "месяц покажет и новый сервис на Java, а «Сервис остатков» останется скрытым.\n"
                   "3. Ctrl+K, «заказ»: «Сервис заказов» вне вида. Enter («В вид») — он встал рядом со связью к «Платёжному "
                   "сервису»; теперь вид — фиксированный список из трёх узлов, в полосе «на карте: 3».\n"
-                  "4. «Фильтр по свойству» — поле language, отмечена Java — приглушает узлы на карте, сцену не трогает.",
+                  "4. «Фильтр по свойству» — поле language, отмечена Java — приглушает узлы на карте, вид не трогает.",
             "de": "1. An den Assistenten: «zeig die Dienste in Java». Ein Raster aus drei, nach Titel: «Bestandsdienst», "
                   "«Hauptbuch-Dienst», «Zahlungsdienst»; die Leiste sagt «alle „Dienst“».\n"
                   "2. Menü des «Bestandsdiensts» → «Ausblenden»: in der Leiste kommt «1 ausgeblendet» dazu. Gespeichert "
@@ -908,14 +908,14 @@ TOPICS = [
                   "3. Strg+K, «Bestell»: «Bestelldienst» liegt außerhalb. Enter («In die Ansicht») — er steht da, mit seiner "
                   "Verbindung zum «Zahlungsdienst»; jetzt ist die Ansicht eine feste Liste aus drei Knoten, die Leiste sagt "
                   "«auf der Karte: 3».\n"
-                  "4. «Nach Eigenschaft filtern» — Feld language, Java angekreuzt — blendet Knoten auf der Karte ab, die Szene bleibt.",
+                  "4. «Nach Eigenschaft filtern» — Feld language, Java angekreuzt — blendet Knoten auf der Karte ab, die Ansicht bleibt.",
             "en": "1. To the assistant: “show the services in Java”. A grid of three, by title: Inventory service, Ledger "
                   "service, Payment service; the bar says “every «Service»”.\n"
                   "2. Inventory service's menu → “Hide”: the bar adds “1 hidden”. Saved, this view will show a new Java "
                   "service a month from now, with Inventory service still hidden.\n"
                   "3. Ctrl+K, “order”: Order service is outside the view. Enter (“Add to this view”) — it joins, with its "
                   "link to Payment service; the view is now a fixed list of three nodes, the bar says “on the map: 3”.\n"
-                  "4. “Filter by property” — field language, Java ticked — dims nodes on the map and leaves the scene alone.",
+                  "4. “Filter by property” — field language, Java ticked — dims nodes on the map and leaves the view alone.",
         },
         items=[
             sc(ru=("Сохранённый вид: все «Сервисы» на Java, из них скрыт «Сервис остатков». Через месяц добавили новый "
@@ -978,16 +978,16 @@ TOPICS = [
         source="src-readme",
         title={"ru": "Сохранённые виды", "de": "Gespeicherte Ansichten", "en": "Saved views"},
         definition={
-            "ru": "Сохранённый вид — сцена с названием: она не меняет граф и не попадает в его историю. Закреплённый вид "
+            "ru": "Сохранённый вид — цепочка шагов с названием: он не меняет граф и не попадает в его историю. Закреплённый вид "
                   "виден всем в списке «Виды»; ссылка на вид открывает его у любого — собранным по сегодняшнему графу.",
-            "de": "Eine gespeicherte Ansicht ist eine Szene mit Titel: sie ändert den Graphen nicht und steht nicht in seinem "
+            "de": "Eine gespeicherte Ansicht ist eine Folge von Schritten mit Titel: sie ändert den Graphen nicht und steht nicht in seinem "
                   "Verlauf. Angeheftet sehen sie alle in der Liste «Ansichten»; ihr Link öffnet sie bei jedem — "
                   "zusammengestellt auf dem heutigen Graphen.",
-            "en": "A saved view is a scene with a title: it does not change the graph and is not in its history. Pinned, "
+            "en": "A saved view is a chain of steps with a title: it does not change the graph and is not in its history. Pinned, "
                   "everyone sees it in the “Views” list; its link opens it for anyone — built on today's graph.",
         },
         explain={
-            "ru": "Сцена остаётся черновиком, пока вы её не сохраните. «Сохранить» в полосе спрашивает «Название вида» "
+            "ru": "Вид остаётся черновиком, пока вы его не сохраните. «Сохранить» в полосе спрашивает «Название вида» "
                   "(сначала там слова первого шага, до 40 знаков) и «Закрепить для всех». ==Вид — способ смотреть, а не "
                   "знание==: сохранение не меняет граф — вида нет ни в истории графа, ни в ленте изменений, ни в скачанной "
                   "копии графа; удаление графа удаляет и его виды."
@@ -1006,7 +1006,7 @@ TOPICS = [
                   "Отправьте ссылку на вид: кто её откроет, увидит тот же вид — приложение откроет его граф и соберёт вид "
                   "заново. Сделайте в открытом виде шаг — и это снова черновик; «Сохранить» тогда обновит тот же вид. Входа "
                   "пока нет: незакреплённый вид только не показан в списках — открыть его может любой, у кого есть ссылка.",
-            "de": "Eine Szene bleibt ein Entwurf, bis Sie sie speichern. «Speichern» in der Leiste fragt nach dem «Name der "
+            "de": "Eine Ansicht bleibt ein Entwurf, bis Sie sie speichern. «Speichern» in der Leiste fragt nach dem «Name der "
                   "Ansicht» (anfangs die Worte des ersten Schritts, bis 40 Zeichen) und «Für alle anheften». ==Eine Ansicht "
                   "ist eine Art zu schauen, kein Wissen==: Speichern ändert den Graphen nicht — die Ansicht steht weder im "
                   "Verlauf des Graphen noch im Änderungs-Feed noch in einer heruntergeladenen Kopie; wer den Graphen löscht, "
@@ -1029,7 +1029,7 @@ TOPICS = [
                   "Graphen und stellt sie neu zusammen. Machen Sie in der offenen Ansicht einen Schritt, ist sie wieder ein "
                   "Entwurf; «Speichern» aktualisiert dann dieselbe Ansicht. Eine Anmeldung gibt es noch nicht: eine nicht "
                   "angeheftete Ansicht ist nur nicht gelistet — öffnen kann sie jeder mit dem Link.",
-            "en": "A scene stays a draft until you save it. Save in the bar asks for “The view's title” (it starts as the "
+            "en": "A view stays a draft until you save it. Save in the bar asks for “The view's title” (it starts as the "
                   "first step in words, up to 40 characters) and “Pin for everyone”. ==A view is a way of looking, not "
                   "knowledge==: saving does not change the graph — the view is not in the graph's history, the change feed "
                   "or a downloaded copy; deleting the graph deletes its views."
@@ -1134,8 +1134,8 @@ TOPICS = [
         kind=":definition",
         requires=["map-basics"],
         source="src-readme",
-        title={"ru": "Большой граф: звёздная система", "de": "Ein großer Graph: das Sternsystem",
-               "en": "A big graph: the star system"},
+        title={"ru": "Большой граф: узел и его окружение", "de": "Ein großer Graph: ein Knoten und sein Umfeld",
+               "en": "A big graph: one node and its surroundings"},
         definition={
             "ru": "В большом графе — от 500 узлов — карта показывает не всё сразу, а звёздную систему: выбранный узел в "
                   "центре, его соседи на дугах и немного дальше. Найти и открыть можно любой узел графа.",
@@ -1278,8 +1278,8 @@ TOPICS = [
         kind=":definition",
         requires=["big-window"],
         source="src-readme",
-        title={"ru": "Галактики: три уровня карты", "de": "Galaxien: drei Ebenen der Karte",
-               "en": "Galaxies: the map's three levels"},
+        title={"ru": "Карта большого графа: три уровня", "de": "Die Karte eines großen Graphen: drei Ebenen",
+               "en": "A big graph's map: three levels"},
         definition={
             "ru": "Начиная с 500 узлов у карты три уровня: вселенная (галактики — группы плотно связанных узлов — дисками), "
                   "одна галактика и звёздная система. Отдаляйте — вверх, нажмите диск или звезду — вниз, Esc — обратно.",
@@ -1310,7 +1310,7 @@ TOPICS = [
                   "На уровне галактики полоса предлагает «Сохранить как вид». Вид запоминает центральный узел галактики, а "
                   "не саму группу: после правок галактики находятся заново и могут поменять состав и имя. Открытый позже, "
                   "вид покажет галактику, в которой этот узел окажется, с её границей — узлами снаружи, связанными с ней. У "
-                  "сцены уровней нет; они есть у обычной карты.",
+                  "вида из шагов уровней нет; они есть у обычной карты.",
             "de": "Die Galaxien findet Loretile selbst — aus den Verbindungen des Graphen: derselbe Stand des Graphen ergibt "
                   "dieselben Galaxien. Gruppen unter 10 Knoten gehen in der Galaxie auf, mit der sie am meisten verbunden "
                   "sind; höchstens 150 Galaxien; was in kleinen Gruppen bleibt und Knoten ohne Verbindung werden nur "
@@ -1335,8 +1335,8 @@ TOPICS = [
                   "Auf der Ebene einer Galaxie bietet die Leiste «Als Ansicht speichern». Die Ansicht merkt sich den "
                   "zentralen Knoten der Galaxie, nicht die Gruppe selbst: nach Änderungen werden Galaxien neu gefunden und "
                   "können Zusammensetzung und Namen wechseln. Später geöffnet zeigt die Ansicht die Galaxie, in der dieser "
-                  "Knoten dann liegt, mit ihrer Grenze — den Knoten außerhalb, die mit ihr verbunden sind. Eine Szene hat "
-                  "keine Ebenen; die normale Karte hat sie.",
+                  "Knoten dann liegt, mit ihrer Grenze — den Knoten außerhalb, die mit ihr verbunden sind. Eine Ansicht aus "
+                  "Schritten hat keine Ebenen; die normale Karte hat sie.",
             "en": "Loretile finds the galaxies itself, from the graph's links: the same state of the graph gives the same "
                   "galaxies. Groups under 10 nodes are merged into the galaxy they link to most; at most 150 galaxies; what "
                   "stays in small groups and nodes with no link are only counted. A galaxy is named after its most "
@@ -1358,7 +1358,7 @@ TOPICS = [
                   "At a galaxy level the bar offers “Save as view”. The view remembers the galaxy's central node, not the "
                   "group itself: galaxies are found anew after edits and can change their members and their name. Opened "
                   "later, the view shows the galaxy that node is in by then, with its border — the nodes outside linked to "
-                  "it. A scene has no levels; the normal map has them.",
+                  "it. A view built from steps has no levels; the normal map has them.",
         },
         example={
             "ru": "1. В «Ландшафте компонентов», в звёздной системе компонента «Биллинг: …», крутите колесо на отдаление. За "

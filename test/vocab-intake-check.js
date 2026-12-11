@@ -101,7 +101,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
     await page.evaluate((s) => { window.__script = s; window.__calls = []; }, script);
     // no Send: attaching goes on by itself — the reading at once here, the file card in a data graph;
     // only a file whose earlier reading is unfinished waits (continue it, or Send to read it from the start)
-    const read = async () => ((await msgs()).match(/Прочитан «/g) || []).length;
+    const read = async () => ((await msgs()).match(/Прикреплён «/g) || []).length;
     const n = await read();
     await (await page.$('.composer input[type=file]')).uploadFile(file);
     for (let i = 0; i < 100 && (await read()) === n; i++) await sleep(50);
@@ -318,9 +318,13 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await drop(SPA, [P[0]]);
   const over = await page.evaluate(() => {
     const c = document.querySelector('.card-triage');
+    const from = c && c.querySelector('.triage-from'), to = c && c.querySelector('.triage-to');
     return c && { size: (c.querySelector('.triage-size') || {}).textContent || '', what: c.querySelectorAll('.triage-choice').length,
-      ext: [...c.querySelectorAll('.triage-extent')].map((e) => e.value + (e.checked ? '*' : '')).join(',') };
+      ext: [...c.querySelectorAll('.triage-extent')].map((e) => e.value + (e.checked ? '*' : '')).join(','),
+      how: (c.querySelector('.triage-how-much') || {}).textContent || '',
+      oneLine: !!(from && to) && Math.abs(from.getBoundingClientRect().top - to.getBoundingClientRect().top) < 2 };
   });
+  check(!!over && over.how === 'Сколько прочитать?' && over.oneLine, 'how much to read under its heading, the page range on one line: ' + JSON.stringify(over && { how: over.how, oneLine: over.oneLine }));
   check(!!over && over.what === 0 && over.ext === 'all*,pages' && /больше, чем осталось на сегодня/.test(over.size)
         && (await page.evaluate(() => window.__calls.length)) === 0,
     'past the budget an ontology graph asks how much to read, no model call yet: ' + JSON.stringify(over));

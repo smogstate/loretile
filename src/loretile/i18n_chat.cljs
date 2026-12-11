@@ -40,6 +40,7 @@
    :chat/triage-model {:ru "Свою модель из этого документа" :de "Ihr eigenes Modell aus diesem Dokument" :en "Your own model from this document"}
    :chat/triage-model-hint {:ru "Какие бывают вещи и как они связаны — прочитаю в модель «{model}». Потом этим же документом заполним «{graph}»." :de "Welche Dinge es gibt und wie sie zusammenhängen — ins Modell „{model}“ gelesen. Danach füllt dasselbe Dokument „{graph}“." :en "What kinds of things there are and how they connect — read into the model «{model}». Then the same document fills «{graph}»."}
    :chat/triage-go {:ru "Продолжить" :de "Weiter" :en "Continue"}
+   :chat/triage-how-much {:ru "Сколько прочитать?" :de "Wie viel lesen?" :en "How much to read?"}
    :chat/type-tag {:ru "тип" :de "Typ" :en "type"}
    :chat/relation-tag {:ru "связь модели" :de "Verknüpfung des Modells" :en "model link"}
    :chat/vocab-exists {:ru "Такой тип уже есть — принять значит обновить его слова." :de "Diesen Typ gibt es schon — annehmen aktualisiert seine Wörter." :en "This type exists — accepting updates its words."}
@@ -52,8 +53,8 @@
    :chat/vocab-fields-kept {:ru "Объявленные поля сохранятся — добавятся только новые." :de "Deklarierte Felder bleiben — nur neue kommen hinzu." :en "Declared fields stay — only new ones are added."}
    :chat/vocab-brings {:ru "Примет с собой: {names}" :de "Nimmt mit: {names}" :en "Brings along: {names}"}
    :chat/vocab-file-elsewhere {:ru "Это файл модели — откройте граф-модель (или создайте его) и отдайте файл туда." :de "Das ist eine Modell-Datei — öffnen Sie einen Modell-Graphen (oder legen Sie einen an) und geben Sie die Datei dort ab." :en "This is a model file — open a model graph (or make one) and drop the file there."}
-   :chat/doc-read {:ru "Прочитан «{name}»: " :de "„{name}“ gelesen: " :en "Read \"{name}\": "}
-   :chat/doc-pages {:ru "{n} стр., " :de "{n} S., " :en "{n} pg., "}
+   :chat/doc-read {:ru "Прикреплён «{name}»: " :de "„{name}“ angehängt: " :en "Attached \"{name}\": "}
+   :chat/doc-pages {:ru "{n} стр., " :de "{n} S., " :en "{n} pp., "}
    :chat/doc-chars {:ru "{n} знаков" :de "{n} Zeichen" :en "{n} characters"}
    :chat/doc-truncated {:ru "; ИИ-модель прочтёт только первые {n}" :de "; das KI-Modell liest nur die ersten {n}" :en "; the AI model reads only the first {n}"}
    :chat/doc-size {:ru "{chars} знаков · частей: {parts} · около {tokens} единиц текста из дневного лимита ассистента"
@@ -95,9 +96,9 @@
    :chat/accept {:ru "Принять" :de "Annehmen" :en "Accept"}
    :chat/discard {:ru "Отклонить" :de "Verwerfen" :en "Discard"}
    :chat/edge-tag {:ru "связь" :de "Verknüpfung" :en "link"}
-   :chat/wrong-graph {:ru "Ответ пришёл, но вы уже в другом графе — предложения не добавлены. Вернитесь в тот граф и отправьте материал ещё раз."
-                      :de "Die Antwort kam, aber Sie sind bereits in einem anderen Graphen — die Vorschläge wurden nicht übernommen. Wechseln Sie zurück und senden Sie das Material erneut."
-                      :en "The answer came back, but you have moved to another graph, so nothing was added. Switch back and send the material again."}
+   :chat/wrong-graph {:ru "Ответ пришёл, но вы уже в другом графе — предложения не добавлены. Вернитесь в тот граф и отправьте ещё раз."
+                      :de "Die Antwort kam, aber Sie sind bereits in einem anderen Graphen — die Vorschläge wurden nicht übernommen. Wechseln Sie zurück und senden Sie es erneut."
+                      :en "The answer came back, but you have moved to another graph, so nothing was added. Switch back and send it again."}
    :chat/engine-prefix {:ru "Подсказка: " :de "Hinweis: " :en "Hint: "}
    :chat/sig-earlier {:ru "«{title}» упоминается раньше (стр. {p1} → {p2})"
                       :de "„{title}“ wird früher erwähnt (S. {p1} → {p2})"
@@ -118,8 +119,8 @@
                     :de "Fügen Sie Text ein oder hängen Sie PDF, Word, eine Webseite, .md oder .txt an — ich schlage Knoten und ihre Verknüpfungen als Karten vor; nichts landet ohne Ihr «Annehmen» im Graphen. Sie können auch fragen: «Was fehlt in diesem Graphen?»"
                     :en "Paste text or attach a PDF, Word file, web page, .md or .txt — I'll propose nodes and the links between them as cards; nothing enters the graph until you accept it. You can also ask: “what is missing in this graph?”"}
    :chat/lead-onto {:ru "Вставьте текст или прикрепите PDF, Word, веб-страницу, .md или .txt — я предложу типы и связи между ними карточками; ничего не попадёт в модель без вашего «Принять». Можно и спросить: «каких типов не хватает?»" :de "Fügen Sie Text ein oder hängen Sie PDF, Word, eine Webseite, .md oder .txt an — ich schlage Typen und ihre Verknüpfungen als Karten vor; nichts landet ohne Ihr «Annehmen» im Modell. Sie können auch fragen: «Welche Typen fehlen?»" :en "Paste text or attach a PDF, Word file, web page, .md or .txt — I'll propose types and the links between them as cards; nothing enters the model until you accept it. You can also ask: “which types are missing?”"}
-   :chat/composer-placeholder-data {:ru "Материал или вопрос ассистенту… (/ — действия, @ — узел)" :de "Material oder eine Frage an den Assistenten… (/ Befehle, @ ein Knoten)" :en "Material or a question for the assistant… (/ commands, @ a node)"}
-   :chat/composer-placeholder-onto {:ru "Материал или вопрос ассистенту… (/ — действия, @ — тип)" :de "Material oder eine Frage an den Assistenten… (/ Befehle, @ ein Typ)" :en "Material or a question for the assistant… (/ commands, @ a type)"}
+   :chat/composer-placeholder-data {:ru "Текст, файл или вопрос ассистенту… (/ — действия, @ — узел)" :de "Text, eine Datei oder eine Frage an den Assistenten… (/ Befehle, @ ein Knoten)" :en "Text, a file or a question for the assistant… (/ commands, @ a node)"}
+   :chat/composer-placeholder-onto {:ru "Текст, файл или вопрос ассистенту… (/ — действия, @ — тип)" :de "Text, eine Datei oder eine Frage an den Assistenten… (/ Befehle, @ ein Typ)" :en "Text, a file or a question for the assistant… (/ commands, @ a type)"}
    :chat/enqueue {:ru "В очередь" :de "In die Warteschlange" :en "To the queue"}
    :chat/hide {:ru "Скрыть" :de "Ausblenden" :en "Hide"}
    :chat/title {:ru "Ассистент" :de "Assistent" :en "Assistant"}
@@ -147,6 +148,7 @@
    :chat/cq-like {:ru "Похоже на вопрос «{q}»" :de "Ähnelt der Frage «{q}»" :en "Looks like the question «{q}»"}
    :chat/accept-all-held {:ru "{n} — посмотрите сами: похоже на дубликат или вывод" :de "{n} — selbst prüfen: mögliches Duplikat oder Schlussfolgerung" :en "{n} to check yourself: a possible duplicate or an inference"}
    :chat/accept-all-topics {:ru "Принять все темы ({n})" :de "Alle Themen annehmen ({n})" :en "Accept all topics ({n})"}
+   :chat/accept-all-topics-data {:ru "Принять все узлы ({n})" :de "Alle Knoten annehmen ({n})" :en "Accept all nodes ({n})"}
    :chat/accept-all-links {:ru "Принять все связи ({n})" :de "Alle Verknüpfungen annehmen ({n})" :en "Accept all links ({n})"}
    :chat/missing-steps-tag {:ru "Пропущенные шаги" :de "Fehlende Schritte" :en "Missing steps"}
    :chat/missing-steps-lead {:ru "В списке «{list}» у этих шагов нет узла — ни связать, ни упорядочить их нельзя:" :de "In der Liste „{list}“ haben diese Schritte keinen Knoten — sie lassen sich weder verknüpfen noch ordnen:" :en "In the list “{list}” these steps have no node, so nothing can link or order them:"}
@@ -180,9 +182,15 @@
    :chat/parts-done {:ru "Материал прочитан (частей: {n}), предложено тем: {c}."
                      :de "Material gelesen (Teile: {n}), vorgeschlagene Themen: {c}."
                      :en "Material read (parts: {n}), topics proposed: {c}."}
+   :chat/parts-done-data {:ru "Документ прочитан (частей: {n}), предложено узлов: {c}."
+                          :de "Dokument gelesen (Teile: {n}), vorgeschlagene Knoten: {c}."
+                          :en "Document read (parts: {n}), nodes proposed: {c}."}
    :chat/parts-stopped {:ru "Остановлено: прочитано частей {i} из {n}, предложено тем: {c}. Чтение можно продолжить ниже."
                         :de "Nach {i} von {n} Teilen angehalten, vorgeschlagene Themen: {c}. Unten lässt sich weiterlesen."
                         :en "Stopped after {i} of {n} parts, topics proposed: {c}. Reading can be continued below."}
+   :chat/parts-stopped-data {:ru "Остановлено: прочитано частей {i} из {n}, предложено узлов: {c}. Чтение можно продолжить ниже."
+                             :de "Nach {i} von {n} Teilen angehalten, vorgeschlagene Knoten: {c}. Unten lässt sich weiterlesen."
+                             :en "Stopped after {i} of {n} parts, nodes proposed: {c}. Reading can be continued below."}
    ;; a long document's reading that stopped before its last part (chat/reading-card)
    :chat/resume-title {:ru "Чтение прервано" :de "Lesen unterbrochen" :en "Reading interrupted"}
    :chat/resume-read {:ru "прочитано частей: {i} из {n}" :de "{i} von {n} Teilen gelesen" :en "{i} of {n} parts read"}
@@ -199,6 +207,7 @@
    :chat/reviewed {:ru "Разобрано {d} из {n}" :de "{d} von {n} erledigt" :en "{d} of {n} reviewed"}
    :chat/more-cards {:ru "ещё {n} — появятся по мере разбора" :de "noch {n} — erscheinen nach und nach" :en "{n} more — they appear as you go"}
    :chat/links-waiting {:ru "связей ждут принятия своих тем: {n}" :de "Verknüpfungen warten auf ihre Themen: {n}" :en "links waiting for their topics: {n}"}
+   :chat/links-waiting-data {:ru "связей ждут принятия своих узлов: {n}" :de "Verknüpfungen warten auf ihre Knoten: {n}" :en "links waiting for their nodes: {n}"}
    :chat/question-short {:ru "вопрос эксперту" :de "Frage an den Experten" :en "question for the expert"}
    :chat/cards-other-graph {:ru "Эти предложения — для графа «{title}». Откройте его, чтобы разобрать."
                             :de "Diese Vorschläge gehören zum Graphen „{title}“. Öffnen Sie ihn, um sie zu prüfen."
@@ -228,8 +237,12 @@
    :chat/reversion-sorted {:ru "По старой версии «{old}» написано тем: {n}. Цитата изменилась у {c}, осталась прежней у {k}, проверить нечем у {u}. Начните с изменившихся."
                            :de "Aus der alten Version von „{old}“ stammen {n} Themen. Bei {c} hat sich das Zitat geändert, bei {k} ist es unverändert, {u} lassen sich nicht prüfen. Beginnen Sie mit den geänderten."
                            :en "{n} topics were written from the old version of “{old}”. For {c} the quoted passage changed, for {k} it is unchanged, {u} cannot be checked. Start with the changed ones."}
+   :chat/reversion-sorted-data {:ru "По старой версии «{old}» написано узлов: {n}. Цитата изменилась у {c}, осталась прежней у {k}, проверить нечем у {u}. Начните с изменившихся."
+                                :de "Aus der alten Version von „{old}“ stammen {n} Knoten. Bei {c} hat sich das Zitat geändert, bei {k} ist es unverändert, {u} lassen sich nicht prüfen. Beginnen Sie mit den geänderten."
+                                :en "{n} nodes were written from the old version of “{old}”. For {c} the quoted passage changed, for {k} it is unchanged, {u} cannot be checked. Start with the changed ones."}
    :chat/reversion-changed-quote {:ru "Этого места в новой версии нет: «{q}»" :de "Diese Stelle fehlt in der neuen Version: „{q}“" :en "This passage is gone from the new version: “{q}”"}
    :chat/reversion-kept {:ru "Тем, чья цитата осталась в новой версии без изменений: {n}." :de "Themen, deren Zitat in der neuen Version unverändert steht: {n}." :en "Topics whose quoted passage is unchanged in the new version: {n}."}
+   :chat/reversion-kept-data {:ru "Узлов, чья цитата осталась в новой версии без изменений: {n}." :de "Knoten, deren Zitat in der neuen Version unverändert steht: {n}." :en "Nodes whose quoted passage is unchanged in the new version: {n}."}
    :chat/reversion-kept-patch {:ru "Все — только правки" :de "Alle — nur Korrekturen" :en "All — just corrections"}
    :chat/reversion-kept-split {:ru "Разобрать по одной" :de "Einzeln prüfen" :en "Review one by one"}
    :chat/reversion-tag {:ru "Новая версия источника" :de "Neue Quellversion" :en "New source version"}
@@ -250,7 +263,7 @@
    ;; --- the ontology interview (wiki/Profiles.md §CQ) ---
    :chat/mode-ontology {:ru "режим модели" :de "Modellmodus" :en "model mode"}
    :chat/onto-opening {:ru "Соберём модель этого графа. Для чего он: кто будет им пользоваться — программы, которые читают граф, новые сотрудники, поддержка? Опишите в двух словах, и я задам пару уточняющих вопросов." :de "Bauen wir das Modell dieses Graphen. Wofür ist er: wer wird ihn nutzen — Programme, die den Graphen lesen, neue Mitarbeiter, der Support? Beschreiben Sie es kurz, dann stelle ich ein paar Rückfragen." :en "Let's build this graph's model. What is it for: who will use it — programs that read the graph, new hires, support? Describe it briefly and I will ask a few follow-up questions."}
-   :chat/onto-doc-later {:ru "Документы — после модели: сначала договоримся о типах и связях, потом разберу материал." :de "Dokumente kommen nach dem Modell: erst die Typen und Verknüpfungen, dann das Material." :en "Documents come after the model: the types and links first, then the material."}
+   :chat/onto-doc-later {:ru "Документы — после модели: сначала договоримся о типах и связях, потом разберу документ." :de "Dokumente kommen nach dem Modell: erst die Typen und Verknüpfungen, dann das Dokument." :en "Documents come after the model: the types and links first, then the document."}
    :chat/cq-tag {:ru "вопрос к графу" :de "Frage an den Graphen" :en "question to the graph"}
    :chat/cq-asks-from {:ru "спрашивают о:" :de "gefragt über:" :en "asked about:"}
    :chat/profile-next-tag {:ru "Модель" :de "Modell" :en "Model"}
@@ -325,7 +338,11 @@
    :chat/arg-name {:ru "название" :de "Titel" :en "title"}
    :chat/cmd-unknown {:ru "Нет действия {cmd}. Введите /, чтобы увидеть действия." :de "Keinen Befehl {cmd}. Geben Sie / ein, um die Befehle zu sehen." :en "No command {cmd}. Type / to see the commands."}
    :chat/cmd-not-now {:ru "Действие {cmd} сейчас ни к чему не применимо." :de "Der Befehl {cmd} passt gerade auf nichts." :en "The command {cmd} has nothing to act on right now."}
-   :chat/cmd-needs-arg {:ru "Не хватает аргумента: {usage}" :de "Es fehlt ein Argument: {usage}" :en "An argument is missing: {usage}"}
+   :chat/cmd-find-need {:ru "Скажите, что найти: {cmd} склад" :de "Sagen Sie, was gesucht wird: {cmd} Lager" :en "Say what to find: {cmd} warehouse"}
+   :chat/cmd-view-need {:ru "Назовите вид: {cmd} Мой вид" :de "Nennen Sie die Ansicht: {cmd} Meine Ansicht" :en "Name the view: {cmd} My view"}
+   :chat/cmd-save-need {:ru "Назовите вид: {cmd} Мой вид" :de "Nennen Sie die Ansicht: {cmd} Meine Ansicht" :en "Name the view: {cmd} My view"}
+   :chat/cmd-graph-need {:ru "Назовите граф: {cmd} Склад" :de "Nennen Sie den Graphen: {cmd} Lager" :en "Name the graph: {cmd} Warehouse"}
+   :chat/cmd-ontology-need {:ru "Назовите модель: {cmd} Склад" :de "Nennen Sie das Modell: {cmd} Lager" :en "Name the model: {cmd} Warehouse"}
    :chat/cmd-help-head {:ru "Действия — выполняются здесь, без ИИ-модели и не тратя дневной лимит ассистента:" :de "Befehle — laufen hier, ohne KI-Modell und ohne das Tageslimit des Assistenten:" :en "Commands — run here, with no AI model and none of the assistant's daily limit:"}
    :chat/cmd-budget-line {:ru "Сегодня ассистент использовал {used} из {budget} (единиц текста), осталось {left}." :de "Heute hat der Assistent {used} von {budget} verbraucht (Texteinheiten), übrig {left}." :en "Today the assistant used {used} of {budget} (units of text), {left} left."}
    :chat/cmd-views-head {:ru "Сохранённые виды (открыть: /view название):" :de "Gespeicherte Ansichten (öffnen: /view Titel):" :en "Saved views (open one: /view title):"}
