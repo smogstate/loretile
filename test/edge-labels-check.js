@@ -138,7 +138,7 @@ async function selected(page, where, title, pair) {
   const sel = await page.evaluate(() => { const t = [...document.querySelectorAll('svg.graph .edge-text')].find((el) => getComputedStyle(el).display !== 'none' && el.textContent === 'writes to');
     if (!t) return null; const r = t.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
   if (sel) { await page.mouse.click(sel[0], sel[1]); await sleep(800); }
-  check(sel && /#\/c\//.test(await page.evaluate(() => location.hash)), 'a shown name, tapped, opens its relation');
+  check(sel && /\/c\//.test(await page.evaluate(() => location.hash)), 'a shown name, tapped, opens its relation');
   await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(500);
   await selected(page, 'the whole map', 'Order service', ['writes to', 'reads from']);
 

@@ -37,32 +37,85 @@
 ;; the topic tapped on the map (node-click); a route to another topic clears it
 (defonce graph-sel (r/atom nil))
 
-(defn goto! [hash] (set! js/location.hash hash))
+(defn- decoded "`s` percent-decoded; as it is when it cannot be." [s]
+  (try (js/decodeURIComponent s) (catch :default _ s)))
+
+(defn- with-graph
+  "Map address `h` as graph `g`'s DEEP LINK (2026-12-15: «share a URL with the
+   graph opened»): the map `#/g/<urn>`, a node `#/g/<urn>/c/<node>` — the URN
+   percent-encoded once. `#/`, `#/c/<node>` (the open graph's, as the app
+   writes them) and `g`'s own link spelt otherwise are named so; any other
+   address — another graph's link among them — is left as it is."
+  [h g]
+  (let [e (str "#/g/" (js/encodeURIComponent g))
+        [_ lg tail] (re-find #"^#/g/([^/]+)(/.*)?$" h)
+        node (if lg (when (and (= g (decoded lg)) (str/starts-with? (str tail) "/c/")) tail)
+                 (when (str/starts-with? h "#/c/") (subs h 1)))]
+    (cond (nil? g) h
+          node (str e node)
+          (if lg (and (= g (decoded lg)) (#{nil "/"} tail)) (contains? #{"" "#" "#/"} h)) e
+          :else h)))
+
+(defn- href-of "Address `h` whole: origin, path, the hash." [h]
+  (str js/location.origin js/location.pathname js/location.search h))
+
+(defn goto! [hash] (set! js/location.hash (with-graph hash @store/current)))
 
 ;; the address Back / Forward last reached onto a map entry: its place, a #/v/
 ;; view's included, is the map history's (`restore-map!`), not read-route!'s
 (defonce ^:private popped (atom nil))
 
-(defn- deep-link!
-  "#/g/{graph}[/{route}]: open that graph, then the plain route it stands
-   for (`/c/{node}`, `/ontology`, `/course/{id}` …), written back with replaceState (Back leaves the link, no loop). A
-   graph not on this device gives «not found», never a same-slug node of the
-   open graph: slugs mean nothing between graphs."
-  [g rest]
-  (let [g (js/decodeURIComponent g)]
-    (when (and (not= g @store/current) (some #(= g (:id %)) @store/graphs))
-      (store/switch-graph! g))
-    (let [plain (cond (not= g @store/current) "#/c/"
-                      (seq rest) (str "#" rest)
-                      :else "#/")]
-      (.replaceState js/history nil "" plain)
-      plain)))
+(declare entry-of-state open-entry-graph! listed-row graph-name read-route!)
+
+(defn- open-linked!
+  "A link names graph `g`, not the open one: this device's opened at once
+   (true), else the server's brought here (`open-entry-graph!`, an example
+   as its read-only original) and the address `h` read again once it is open
+   (false meanwhile). A graph the server does not hold — deleted, mistyped —
+   leaves for the Graphs view with the «deleted» notice."
+  [g h]
+  (if (store/graph-on-device? g)
+    (boolean (store/switch-graph! g))
+    (let [gone! #(when (= h js/location.hash) (.replace js/location "#/graphs"))]
+      (reset! store/opening g)   ; «loading» meanwhile; the history writes nothing (`remember!`)
+      (-> (p/let [_ (when-not (sequential? @sync/listed) (sync/refresh-list!))]
+            (if (and (schema/graph-id? g) (or (not (sequential? @sync/listed)) (listed-row g)))
+              (open-entry-graph! g)
+              (do (reset! store/last-error {:error :graph-deleted :detail g}) nil)))
+          (p/finally #(reset! store/opening nil))
+          (p/then #(if % (when (= h js/location.hash) (read-route!)) (gone!))))
+      false)))
+
+(defn boot-route!
+  "The address read at boot. A RELOAD keeps the tab's own graph: a link left
+   in the bar to another graph (its storage changed under it — a check's
+   seed) is this tab's map then; any other start opens what the link names."
+  []
+  (let [g (some->> js/location.hash (re-find #"^#/g/([^/]+)") second decoded)]
+    (when (and g (not= g @store/current)
+               (= "reload" (some-> (js/performance.getEntriesByType "navigation") first .-type)))
+      (.replaceState js/history nil "" "#/")))
+  (read-route!))
 
 (defn read-route! []
   (let [popped? (= @popped js/location.href)
         _ (reset! popped nil)
-        h (or js/location.hash "")
-        h (if-let [[_ g node] (re-find #"^#/g/([^/]+)(/.*)?$" h)] (deep-link! g node) h)]
+        h0 (or js/location.hash "")
+        [_ lg tail] (re-find #"^#/g/([^/]+)(/.*)?$" h0)
+        g (some-> lg decoded)
+        ;; Back / Forward onto another graph's entry: restore-map! opens it
+        here? (or (nil? g) popped? (= g @store/current) (open-linked! g h0))
+        map? (or (nil? tail) (= "/" tail) (str/starts-with? tail "/c/"))
+        h (cond (not here?) "#/"
+                ;; any other screen of a linked graph is its plain route (Back leaves the link)
+                (and g (not map?)) (let [p (str "#" tail)] (.replaceState js/history nil "" p) p)
+                g (if (#{nil "/"} tail) "#/" (str "#" tail))
+                :else h0)]
+    ;; the map and a node keep their graph in the address — the graph of the
+    ;; entry (its place's), else the open one
+    (when (and here? (or (nil? g) map?))
+      (let [named (with-graph h0 (or (:g (entry-of-state)) @store/current))]
+        (when (not= named h0) (.replaceState js/history js/history.state "" named))))
     (reset! route
             (cond
               (str/starts-with? h "#/c/") {:view :concept :id (js/decodeURIComponent (subs h 4))}
@@ -1883,7 +1936,9 @@
                      addr (when (and saved (= recipe (:recipe saved))) (str "#/v/" (js/encodeURIComponent (:id saved))))]
                  (cond
                    (and addr (not= h addr) (= :map (:view @route))) (.replaceState js/history js/history.state "" addr)
-                   (and (str/starts-with? h "#/v/") (not= h addr)) (.replaceState js/history js/history.state "" "#/")))))))
+                   ;; left for the map of the entry's graph (a switch resets the scene: not the new one's)
+                   (and (str/starts-with? h "#/v/") (not= h addr))
+                   (.replaceState js/history js/history.state "" (with-graph "#/" (or (:g (entry-of-state)) @store/current)))))))))
 
 ;; --- the map's HISTORY (2026-12-04 review: Back after universe → galaxy → a
 ;; neighbour galaxy → a star system left for #/graphs): every level, star
@@ -1915,10 +1970,12 @@
 
 (defn- map-address?
   "Is `h` an address the map is on screen at? (#/graphs, #/settings, the
-   ontology page … are not — their entries never carry a place; #/g/… is
-   rewritten to one of these as it is read.)"
+   ontology page … are not — their entries never carry a place: a deep link
+   to one of them is rewritten to its plain route as it is read.) The map's
+   own: `#/`, `#/c/…`, `#/v/…`, `#/g/<urn>`, `#/g/<urn>/c/…`."
   [h]
-  (or (contains? #{"" "#" "#/"} h) (str/starts-with? h "#/c/") (str/starts-with? h "#/v/")))
+  (or (contains? #{"" "#" "#/"} h) (str/starts-with? h "#/c/") (str/starts-with? h "#/v/")
+      (some? (re-find #"^#/g/[^/]+/?(/c/.*)?$" h))))
 
 (defn- apply-entry!
   "Entry `e`'s place on the open graph: its scene — walked on the draft's own
@@ -1983,13 +2040,22 @@
                ;; while it is being opened (the address read before the view is)
                (let [v (second (re-find #"^#/v/(.+)$" js/location.hash))]
                  (or (nil? v) (= (js/decodeURIComponent v) (:id (:saved @scene/state))))))
-      (let [e (map-entry) was (entry-of-state)]
-        (when (not= e was)
+      (let [e (map-entry) was (entry-of-state)
+            ;; the address names the entry's graph: another's (the graph switched
+            ;; without an address — the assistant, another tab) becomes this one's map
+            m (with-graph "#/" (:g e))
+            h (with-graph js/location.hash (:g e))
+            other (when (and (str/starts-with? h "#/g/") (not= h m) (not (str/starts-with? h (str m "/"))))
+                    (some-> (re-find #"^#/g/([^/]+)" h) second decoded))
+            h (if other m h)]
+        ;; another graph's address on an entry not its: a link a render landed
+        ;; before the hashchange of — read-route!'s to open, never written over
+        (when (and (not= e was) (or (nil? other) (= other (:g was))))
           (let [st #js {:map (pr-str e)}]
             (if (and (or (nil? was) (= (dissoc e :sel) (dissoc was :sel)) (< (- (js/Date.now) @restored-at) 1500))
                      (= (:g was (:g e)) (:g e)))
-              (.replaceState js/history st "" js/location.href)
-              (.pushState js/history st "" js/location.href))))))))
+              (.replaceState js/history st "" (href-of h))
+              (.pushState js/history st "" (href-of h)))))))))
 
 (defn- restore-map!
   "Back or Forward onto a map entry: its graph opened when another is open
@@ -2471,14 +2537,14 @@
                                                          (when (and b @views-open) (p/catch (scene/views! b) (fn [_] nil)))))))
 
 (defn- view-href "A saved view's address, whole." [v]
-  (str js/location.origin js/location.pathname js/location.search "#/v/" (js/encodeURIComponent (:id v))))
+  (href-of (str "#/v/" (js/encodeURIComponent (:id v)))))
 
 (defn- copy-link!
-  "A saved view's address to the clipboard — inside the click that asked
-   (the Clipboard API wants the gesture), else by selecting it in a hidden
-   field; a snack says so."
+  "A link to the clipboard — a saved view's (`v`), or an address `href`
+   whole — inside the click that asked (the Clipboard API wants the
+   gesture), else by selecting it in a hidden field; a snack says so."
   [v]
-  (let [href (view-href v)
+  (let [href (if (string? v) v (view-href v))
         done! #(snack! (t :ui/view-link-copied))
         by-hand! (fn []
                    (let [ta (js/document.createElement "textarea")]
@@ -2520,6 +2586,7 @@
                        "galaxy" [(t :ui/view-galaxy {"{name}" (title-of (:hub st))})]
                        "hide" [(t :ui/view-hidden {"{n}" (count (:ids st))})]
                        "all" [(t :ui/view-all)]
+                       "questions" [(t :ui/view-questions)]
                        "unreviewed" [(if-let [ty (:type st)]
                                        (str (t :ui/view-select {"{type}" (profile/kind-label (store/profile-of kg) (keyword ty))}) " · " (t :ui/view-unreviewed))
                                        (t :ui/view-unreviewed))]
@@ -2565,7 +2632,8 @@
         ;; is focused) — before the tap that opens it, so its row does not arrive
         ;; late and shift the rows under the tap; never on every edit (one
         ;; request per edit, sync-check)
-        unreviewed (when open? (let [n (review/unreviewed-count)] (when (pos? n) n)))]
+        unreviewed (when open? (let [n (review/unreviewed-count)] (when (pos? n) n)))
+        questions (when open? (let [n (review/open-questions-count)] (when (pos? n) n)))]
     ;; opened before (remembered), or on another graph: its views asked for once
     (when (and open? gid (not (contains? listed gid)) (not (@views-asked gid)))
       (swap! views-asked conj gid)
@@ -2587,6 +2655,10 @@
         (when-let [n unreviewed]
           [:button.view-unreviewed {:on-click #(scene/draft! [{:step "unreviewed"}])}
            (t :ui/review-view {"{n}" (.toLocaleString n)})])
+        ;; the expert questions nobody answered yet, the same way: a view of their nodes
+        (when-let [n questions]
+          [:button.view-questions {:on-click #(scene/draft! [{:step "questions"}])}
+           (t :ui/questions-view {"{n}" (.toLocaleString n)})])
         (if (empty? vs)
           [:div.views-none [:p (t :ui/views-none)] [:p.muted (i18n/tk (fold/graph-kind (store/kg)) :ui/views-none-hint)]]
           [:ul
@@ -2770,6 +2842,7 @@
             ;; with-meta: reader metadata on a call form is lost — React warned of keys
             (with-meta (item "nm-rel" (t :ui/view-neighbours-by {"{rel}" (edge-label skg r)}) #(scene/expand! id {:relation (name r)})) {:key r})))
         (item "nm-path" (t :ui/view-path-to) #(reset! path-from id))
+        (item "nm-link" (t :ui/node-copy-link) #(copy-link! (href-of (with-graph (str "#/c/" (js/encodeURIComponent id)) @store/current))))
         ;; from Home too: the map becomes a draft of everything but it
         (item "nm-hide" (t :ui/view-hide) #(scene/hide! [id]))
         ;; the whole graph's loops, and every node of this one's type
@@ -4491,6 +4564,9 @@
             (when-let [n (not-empty (filter #(= id (first (fields/problem-at %))) (typing/problems (fold/defined kg))))]
               [:a.badge.problem-badge {:href "#/ontology" :title (t :ui/model-problems-badge {"{n}" (count n)})}
                (t :ui/model-problems-badge {"{n}" (count n)})]))
+          [:button.rbtn.sm.node-link {:title (t :ui/node-copy-link) :aria-label (t :ui/node-copy-link)
+                                      :on-click #(copy-link! (href-of (with-graph (str "#/c/" (js/encodeURIComponent id)) @store/current)))}
+           [icons/icon :link]]
           [win-tools win-size]]
          [:div.def-row
           [editable concept-edit-form c
@@ -5452,6 +5528,9 @@
                     (t :ui/error-bad-model {"{n}" (count detail)
                                             "{detail}" (str h (when f (str " · " f)) ": " fix)}))
        (pr-str [error detail])))
+
+;; a refused card in the assistant says why in these same words
+(reset! store/error-words error-text)
 
 (defn- error-raw
   "The validator's own text of a broken shape, for an expert — under the
@@ -7141,7 +7220,9 @@
                [:a.graph-pick {:role "menuitem" :href (str "#/g/" (js/encodeURIComponent (:id g)) "/") :on-click close!}
                 [:span.graph-title (graph-name (:id g))]
                 [:span.kind-tag (kind-tag (or (:ontology g) (:ontology (listed-row (:id g)))))]]))
-             [:a.all-graphs {:role "menuitem" :href "#/graphs" :on-click close!} (t :ui/all-graphs)]]])
+             [:a.all-graphs {:role "menuitem" :href "#/graphs" :on-click close!} (t :ui/all-graphs)]
+             [:button.graph-link {:role "menuitem" :on-click #(do (close!) (copy-link! (href-of (with-graph "#/" gid))))}
+              [icons/icon :link] (t :ui/view-copy-link)]]])
          ;; a model with types leads to the data graph made with it (novice walk
          ;; 2026-12-05: types and a relation added, nothing said where the data goes)
          (when-let [d (when (and (:ontology-graph? kg) (store/whole-ontology? gid))

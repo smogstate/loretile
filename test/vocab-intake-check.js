@@ -96,7 +96,8 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
 
   const log = () => page.evaluate(() => loretileLog() || '');
   const msgs = () => page.$$eval('.chat .msgs .msg', (els) => els.map((e) => e.textContent).join(' | '));
-  const drop = async (file, script) => {
+  let lastCard = null;
+  const drop = async (file, script, { go = true } = {}) => {
     await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(400);
     await page.evaluate((s) => { window.__script = s; window.__calls = []; }, script);
     // no Send: attaching goes on by itself — the reading at once here, the file card in a data graph;
@@ -105,7 +106,12 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
     const n = await read();
     await (await page.$('.composer input[type=file]')).uploadFile(file);
     for (let i = 0; i < 100 && (await read()) === n; i++) await sleep(50);
-    if (await page.$('.doc-chip')) await page.click('.composer .chat-sendbtn');
+    if (await page.$('.doc-chip')) { await page.click('.composer .chat-sendbtn'); await sleep(300); }
+    // a model graph asks too (2026-12-15): «Add its types to this model» is preselected — go
+    if (go && await page.$('.card-triage input.triage-choice[value="here"]:checked')) {
+      lastCard = await page.$eval('.card-triage', (c) => ({ text: c.textContent, lens: !!c.querySelector('.triage-perspective') }));
+      await page.click('.card-triage .triage-go');
+    }
     // the reading started about now: a long PDF's checks below count from here
     await sleep(1150);
   };
@@ -113,9 +119,11 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   // an ontology graph, then a document dropped into its assistant
   await G.newGraph(page, BASE, 'Магазин: онтология', 'model');   // the model «… — модель» opens, its data graph beside it
   await drop(DOC, [REPLY]);
+  check(lastCard && /Добавить его типы в эту модель/.test(lastCard.text) && /Извлечь из него модель/.test(lastCard.text) && lastCard.lens,
+    'a model graph asks too: «Add its types to this model» (preselected) or a new model, and what the model should describe');
   const calls = await page.evaluate(() => window.__calls);
   check(calls.length === 1 && /ВИДЫ вещей/.test(calls[0].system) && /Бухгалтер выполняет/.test(calls[0].user),
-    'attached, no Send: the model is asked at once for kinds of things and how they relate, with the document');
+    'attached, then Go on the card: the model is asked for kinds of things and how they relate, with the document');
   check((await page.$$('.card-type')).length === 3 && (await page.$$('.card-relation')).length === 2,
     'three type cards and two relation cards');
   check(!(await page.$$eval('.card-relation', (cs) => cs.some((c) => /реализует/.test(c.textContent)))), 'a reserved id never becomes a card');
@@ -211,7 +219,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await drop(PDF, [{ types: [{ id: 'room', label: 'номер', description: 'Где живут.' }], relations: [] }]);
   check(/^[\d\s]+ знаков · частей: 4 · около [\d\s]+ единиц текста из дневного лимита ассистента \(осталось [\d\s]+\)$/
     .test(await page.$eval('.intake-progress .progress-size', (e) => e.textContent).catch(() => '')),
-    'a reading started without the file card names its size and cost on the progress card');
+    'the progress card names the size and cost');
   // SEND WHILE BUSY says what runs, Stop at hand, the words kept in the field
   await page.type('.composer textarea', 'ещё вопрос'); await page.click('.composer .chat-sendbtn'); await sleep(200);
   const lastMsg = await page.$$eval('.chat .msgs .msg', (m) => m.map((x) => x.textContent).pop());
@@ -310,12 +318,41 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check(await page.$('.reading-resume') === null, 'dismissed, the offer is gone');
   await newChat();
 
+  // «ACCEPT EVERYTHING IT PROPOSES» (2026-12-15): off by default; ticked, each part's cards
+  // go in as they arrive — the progress card counts them — and a reading continued after a
+  // reload keeps the choice
+  const A = [{ types: [{ id: 'lodger', label: 'жилец', description: 'Кто живёт.' }], relations: [] },
+             { types: [{ id: 'stay', label: 'проживание', description: 'Сколько живёт.' }], relations: [{ id: 'has-stay', label: 'проживает', from: 'lodger', to: 'stay' }] },
+             { types: [{ id: 'suite', label: 'люкс', description: 'Где живут.' }], relations: [] },
+             { types: [{ id: 'bill', label: 'чек', description: 'Что платят.' }], relations: [] }];
+  await page.evaluate(() => { window.__delay = 1500; });
+  await drop(PDF, A, { go: false });
+  check(await page.$eval('.card-triage .triage-auto', (e) => !e.checked).catch(() => false), 'the file card offers «Accept everything it proposes», unticked');
+  await page.click('.card-triage .triage-auto'); await page.click('.card-triage .triage-go');
+  for (let i = 0; i < 80 && (await doneSegs()) < 2; i++) await sleep(100);
+  check(/Принято 3, осталось 0/.test(await page.$eval('.intake-progress .progress-auto', (e) => e.textContent).catch(() => '')),
+    'the progress card counts what went in: ' + await page.$eval('.intake-progress .progress-auto', (e) => e.textContent).catch(() => '(none)'));
+  check(/:node-set "lodger"/.test(await log()) && /:edge-set "lodger" :has-stay "stay"/.test(await log()) && (await page.$$('.card-type')).length === 0,
+    'parts 1–2: their types and relation accepted with no taps, no card left');
+  await page.reload({ waitUntil: 'networkidle0' }); await sleep(800);
+  check(((await resume()) || {}).go === 'Продолжить чтение с части 3 из 4', 'a reload: the rest offered');
+  await page.evaluate((s) => { window.__script = s; window.__calls = []; }, [A[2], A[3]]);
+  await page.click('.reading-resume .resume-go');
+  await sleep(500);
+  for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);
+  await sleep(500);
+  check(/:node-set "suite"/.test(await log()) && /:node-set "bill"/.test(await log()) && (await page.$$('.card-type')).length === 0,
+    'continued, the reading keeps the choice: parts 3–4 accepted with no taps');
+  check(/Принято 2, осталось 0\./.test(await msgs()), 'and says «Accepted 2, left 0»');
+  await page.evaluate(() => { window.__delay = 0; });
+  await newChat();
+
   // PAST TODAY'S BUDGET a reading that would start at once asks first — how much, never what:
   // the file card with the size and «more than is left today», a PDF's pages from–to
   // 40 000 tokens left today: the whole of it (≈ 49 000) is past that, pages 1–4 are not
   await page.evaluate(() => { const u = localStorage.getItem('loretile-llm-usage') || ''; const used = +((u.match(/:tokens (\d+)/) || [])[1] || 0);
     localStorage.setItem('loretile-llm-budget', String(used + 40000)); });
-  await drop(SPA, [P[0]]);
+  await drop(SPA, [P[0]], { go: false });
   const over = await page.evaluate(() => {
     const c = document.querySelector('.card-triage');
     const from = c && c.querySelector('.triage-from'), to = c && c.querySelector('.triage-to');
@@ -325,9 +362,9 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
       oneLine: !!(from && to) && Math.abs(from.getBoundingClientRect().top - to.getBoundingClientRect().top) < 2 };
   });
   check(!!over && over.how === 'Сколько прочитать?' && over.oneLine, 'how much to read under its heading, the page range on one line: ' + JSON.stringify(over && { how: over.how, oneLine: over.oneLine }));
-  check(!!over && over.what === 0 && over.ext === 'all*,pages' && /больше, чем осталось на сегодня/.test(over.size)
+  check(!!over && over.what === 2 && over.ext === 'all*,pages' && /больше, чем осталось на сегодня/.test(over.size)
         && (await page.evaluate(() => window.__calls.length)) === 0,
-    'past the budget an ontology graph asks how much to read, no model call yet: ' + JSON.stringify(over));
+    'past the budget a model graph asks what and how much to read, no model call yet: ' + JSON.stringify(over));
   await page.focus('.card-triage .triage-to'); await sleep(100);
   await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.type('4'); await sleep(100);
   await page.click('.card-triage .triage-go'); await sleep(1500);

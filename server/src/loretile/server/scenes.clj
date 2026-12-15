@@ -16,6 +16,7 @@
      hide {ids? type?}                            − those topics, or those of a type
      unreviewed {type? limit? from?}              the topics no person reviewed (fold/reviewed?): first, a page
                                                   of the graph's, by title; after other steps, the scene's own
+     questions {limit? from?}                     the topics with an unanswered expert question: the same way
 
    A SAVED VIEW is a recipe with a title, kept in the `views` table beside the
    graph (loretile.server.events) — never in its events: a way of looking, not
@@ -68,7 +69,8 @@
    ["cycles" [:map {:closed true} [:step :string] [:relation {:optional true} id-s] [:limit {:optional true} lim]]]
    ["hide" [:map {:closed true} [:step :string] [:ids {:optional true} [:vector {:max scene-cap} id-s]] [:type {:optional true} id-s]]]
    ["unreviewed" [:map {:closed true} [:step :string] [:type {:optional true} id-s] [:limit {:optional true} lim] [:from {:optional true} [:int {:min 0}]]]]
-   [::m/default [:map [:step [:enum "all" "show" "expand" "path" "select" "find" "galaxy" "cycles" "hide" "unreviewed"]]]]])
+   ["questions" [:map {:closed true} [:step :string] [:limit {:optional true} lim] [:from {:optional true} [:int {:min 0}]]]]
+   [::m/default [:map [:step [:enum "all" "show" "expand" "path" "select" "find" "galaxy" "cycles" "hide" "unreviewed" "questions"]]]]])
 
 (def recipe-schema [:vector {:min 1 :max 50} step-schema])
 
@@ -252,6 +254,19 @@
     (let [ids (filterv (proj/unreviewed-of db gid scene type) scene)]
       {:ids ids :info {:total (count ids)}})))
 
+(defn- questioned
+  "The topics with an unanswered expert question: as the first step (`scene`
+   nil), a page of the graph's by title (`unreviewed`'s way); after other
+   steps, those of the scene so far."
+  [db gid {:keys [limit from]} scene]
+  (if (nil? scene)
+    (let [limit (or limit 200) from (or from 0)
+          {:keys [ids total]} (proj/questioned-page db gid from limit)
+          end (+ from (count ids))]
+      {:ids ids :info (cond-> {:total total} (< end total) (assoc :next end))})
+    (let [ids (filterv (proj/questioned-of db gid scene) scene)]
+      {:ids ids :info {:total (count ids)}})))
+
 (defn run-step
   "One step on graph `gid` with the scene so far (`scene`: topic ids; nil
    before the first step) → {:ids :info}."
@@ -268,13 +283,14 @@
     "galaxy" (galaxy-step gid st)
     "cycles" (cycles-step gid st)
     "unreviewed" (reading gid #(unreviewed % gid st scene))
+    "questions" (reading gid #(questioned % gid st scene))
     "hide" (let [gone (into (set (:ids st)) (when (:type st) (reading gid #(proj/of-kind % gid scene (:type st)))))]
              {:ids (filterv (complement gone) scene) :info {:hidden (- (count scene) (count (remove gone scene)))}})))
 
 (defn replay
   "A checked recipe's steps in order on graph `gid` → {:ids [topic …] :steps
-   [info …] :truncated n?}: `all` and `show` make the scene, `hide` and
-   `unreviewed` take from it (`unreviewed` first: makes it), every
+   [info …] :truncated n?}: `all` and `show` make the scene, `hide`,
+   `unreviewed` and `questions` take from it (first: make it), every
    other step adds its topics after those already shown. At most `scene-cap`
    topics (:truncated: how many there were)."
   [gid recipe]
@@ -283,7 +299,7 @@
                   (let [{new :ids info :info} (run-step gid st (when (seq (:steps acc)) ids))
                         shown (set ids)]
                     (-> acc
-                        (assoc :ids (if (#{"all" "show" "hide" "unreviewed"} (:step st)) new (into ids (remove shown) new)))
+                        (assoc :ids (if (#{"all" "show" "hide" "unreviewed" "questions"} (:step st)) new (into ids (remove shown) new)))
                         (update :steps conj (assoc info :step (:step st))))))
                 {:ids [] :steps []} recipe)]
     (cond-> (assoc r :ids (vec (take scene-cap ids)))

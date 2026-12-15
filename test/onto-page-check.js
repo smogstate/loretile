@@ -104,7 +104,7 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
   await shot('ontology-page-model-check');
   await page.evaluate(() => document.querySelector('.model-check').scrollIntoView()); await shot('ontology-page-model-check-top');
   await page.click('.model-problem a.mp-where'); await sleep(900);
-  check(/#\/c\/Service$/.test(page.url()) && /Проблем модели: 1/.test(await page.$eval('.gpopup .problem-badge', (e) => e.textContent).catch(() => '')),
+  check(/\/c\/Service$/.test(page.url()) && /Проблем модели: 1/.test(await page.$eval('.gpopup .problem-badge', (e) => e.textContent).catch(() => '')),
     'the link opens the type, whose popup carries the problem badge');
   check(!(await page.$('.gpopup .links:not(.relation-row .links)')), 'a type\'s links are not listed twice (only in its relation rows)');
   await shot('type-popup-tree');
@@ -175,7 +175,7 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
   await page.click('.gpopup .pt-max'); await sleep(200);
   // the chip opens the other end
   await page.evaluate(() => [...document.querySelectorAll('.gpopup .chip')].find((c) => /Сервис 2/.test(c.textContent)).click()); await sleep(800);
-  check(/#\/c\/s2$/.test(page.url()) && JSON.stringify((await groups()).map((g) => g.slice(0, 2))) === JSON.stringify([['вызывается ←', '2']]),
+  check(/\/c\/s2$/.test(page.url()) && JSON.stringify((await groups()).map((g) => g.slice(0, 2))) === JSON.stringify([['вызывается ←', '2']]),
     'a chip opens its node, which reads the relation back: ' + JSON.stringify(await groups()));
 
   // --- a model's own kinds in the UI's words (2026-12-09: «interface» / «value type» in every language)

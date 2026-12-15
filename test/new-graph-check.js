@@ -82,7 +82,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.type('.first-visit .new-graph-title', 'Системы нашей команды');
     await page.click('.first-visit .new-graph-create'); await sleep(1500); await app.loaded(page);
     let b = await bar();
-    check(b.title === 'Системы нашей команды — модель' && b.tag === 'модель' && await page.evaluate(() => location.hash) === '#/',
+    check(b.title === 'Системы нашей команды — модель' && b.tag === 'модель' && await page.evaluate(() => location.hash.replace(/^#\/g\/[^/]+/, '#').replace(/^#$/, '#/')) === '#/',
       `the model opens on its map (${b.title} · ${b.tag})`);
     const reg = await registry();
     const oid = ((reg.match(/\{[^}]*Системы нашей команды — модель[^}]*\}/) || [''])[0].match(/:id "([^"]+)"/) || [])[1];
@@ -145,7 +145,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(/^Граф платежей/.test(pal[0]) && pal[1] === '#Действия' && pal.slice(2).some((r) => /Новый граф/.test(r)),
       `a node found leads, the commands follow under «Действия» (${pal.join(' | ')})`);
     await page.keyboard.press('Enter'); await sleep(600);
-    check(/^#\/c\//.test(await page.evaluate(() => location.hash)) && await page.$('.new-graph-form') === null, 'Enter opens the node, not «Новый граф»');
+    check(/^#\/c\//.test(await page.evaluate(() => location.hash.replace(/^#\/g\/[^/]+/, '#').replace(/^#$/, '#/'))) && await page.$('.new-graph-form') === null, 'Enter opens the node, not «Новый граф»');
 
     // «Справка»: the guide COURSE as a learner takes it — its start page (novice walk
     // 2026-12-06: it dropped her into the author's map of the read-only original) —

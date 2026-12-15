@@ -72,6 +72,8 @@
     (case tname
       ("describe-ontology" "check-model") (run (part []) args {})
       "open-node" (run (part [(str (:id args))]) args {})
+      ;; the questions are a small class (every part has them); their nodes, for the titles
+      "list-questions" (run (part (distinct (keep :concept-id (vals (:questions (part [])))))) args {})
       "search-nodes" (let [hits (graphs/search gid (str (:query args)) 30 (:mode args))
                            kg (part (distinct (keep (fn [[id class _ _ parent]] (if (= "concepts" class) id parent)) hits)))]
                        (or (gt/format-hits kg (when (true? (:reviewed args)) (gt/reviewed-fence kg))
@@ -301,6 +303,7 @@
                                  "list-graphs first, then describe-ontology, search-nodes and open-node on a graph's URN. "
                                  "A node marked STALE was written from a source that has since changed; a link marked «inferred» is a model's conclusion, not a quote. "
                                  "Each node and link says whether a person reviewed it since it last changed («reviewed by …» or «not reviewed»): what agents, imports and the API wrote is unreviewed until a person looks — say so when your answer leans on unreviewed nodes, and pass reviewed: true to list-nodes, search-nodes or list-edges to read only what a person checked."
+                                 " Questions a reading could not settle wait for a person as expert questions: list-questions lists the open ones with their nodes."
                                  (when (writes?) " Writes (change, create-graph) are judged by the graph's rules like any author's edit and are visible to every user at once.")
                                  ;; the design principles (loretile.design): the same advice the in-app assistant gives
                                  "\n\nDESIGNING AN ONTOLOGY (check-model judges a model and names the principle a problem breaks):\n"

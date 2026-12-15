@@ -83,6 +83,7 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   // ATTACHING GOES ON BY ITSELF (2026-12-09: a PDF sat in the composer, «it hangs»): no Send
   check(triage !== null && await page.$('.doc-chip') === null && (await page.evaluate(() => window.__calls.length)) === 0,
     'attached, no Send: the file card at once, nothing left waiting in the composer, no model call yet');
+  check(await page.$eval('.card-triage .triage-auto', (e) => !e.checked).catch(() => false), '«Accept everything it proposes» is offered, unticked');
   await G.passTriage(page);   // nothing open yet: the one door asks first
   await sleep(300);
 
@@ -116,6 +117,8 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   // id, title and meaning, and the links judged among them — the first part nothing
   const tops = await page.evaluate(() => window.__topics);
   check(!/Сводка того, что уже предложено/.test(tops[0]), 'the first part\'s prompt has no digest');
+  check(/"objects"/.test(tops[0]) && !/Учебных материалов и вопросов для проверки знаний не предлагай/.test(tops[0]),
+    'a graph on «Обучение»: the reading asks for material');
   check(/Сводка того, что уже предложено[^]*- t-1 «Тема 1» \[[^\]]+\]: Определение 1/.test(tops[1]) && /- t-2 «Тема 2»/.test(tops[1])
         && !/- t-12 «Тема 12»/.test(tops[1]),
     'the second part\'s prompt carries the first part\'s topics (title + meaning), not its own');
@@ -123,6 +126,8 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   check(/другим именем[^]*возьми его id из сводки/.test(tops[1]), 'and asks to reuse an id for the same thing under another name');
 
   check((await page.$$('.card')).length === 5, 'only 5 cards on screen');
+  check(await page.evaluate(() => cljs.core.count(cljs.core.deref(loretile.chat.cards))) > 12 && /Разобрано 0 из/.test(await page.$eval('.cards h3', (e) => e.textContent)),
+    'unticked, nothing was accepted by itself');
   const head = await page.$eval('.cards h3', (e) => e.textContent);
   check(/Разобрано 0 из (\d+)/.test(head) && +head.match(/из (\d+)/)[1] > 12, 'counter covers topics + links: ' + head);
   check(/ещё 7/.test(await page.$eval('.cards', (e) => e.textContent)), 'the rest announced, not shown');

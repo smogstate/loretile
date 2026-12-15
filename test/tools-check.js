@@ -165,7 +165,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   check(/#\/chat/.test(page.url()), 'nothing has moved yet — the model cannot run an action');
   await page.evaluate(() => [...document.querySelectorAll('.card-action')].find((c) => /GROUP BY/.test(c.textContent)).querySelector('.action-do').click());
   await sleep(500);
-  check(/#\/c\/group-by/.test(page.url()), 'one tap, and the action runs: the topic opens');
+  check(/\/c\/group-by/.test(page.url()), 'one tap, and the action runs: the topic opens');
   // an action requested as a read is refused with the way to propose it
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(300);
   await say([{ tools: [{ name: 'start-course', args: { course: 'sql-analyst' } }] }, { concepts: [], note: 'ок' }], 'запусти курс');
@@ -268,7 +268,9 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   const BIG = 'urn:test:big';
   const evs = bigGraph(2100, BIG);
   for (let i = 0; i < evs.length; i += 2000) await app.append(BIG, '[' + evs.slice(i, i + 2000).join(' ') + ']', i / 2000);
-  await page.evaluate((g) => { localStorage.setItem('loretile-graphs', `[{:id "${g}" :title "Большой" :server? true}]`); localStorage.setItem('loretile-graph', `"${g}"`); }, BIG);
+  // a fresh day's budget: the calls above spent most of one, and a long-reply call reserves 16 000 more
+  await page.evaluate((g) => { localStorage.setItem('loretile-graphs', `[{:id "${g}" :title "Большой" :server? true}]`); localStorage.setItem('loretile-graph', `"${g}"`);
+    localStorage.removeItem('loretile-llm-usage'); }, BIG);
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
   await page.waitForFunction(() => loretile.store.windowed_QMARK_(), { timeout: 30000 }).catch(() => {});
   const far = await page.evaluate(() => { const cs = cljs.core.get(loretile.store.kg(), cljs.core.keyword('concepts'));

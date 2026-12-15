@@ -77,7 +77,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.click('.split-form .split-save'); await sleep(900);
   const l = await log();
   check(/\[:node-remove "order-by"\] \[:node-set "order-by" \{/.test(l) && /:node-set "[^"]+" \{:title "Сортировка по нескольким столбцам"[^}]*:status :accepted/.test(l), 'the split is written');
-  const hash = await page.evaluate(() => decodeURIComponent(location.hash));
+  const hash = await page.evaluate(() => decodeURIComponent(location.hash.replace(/^#\/g\/[^/]+/, '#')));
   check(hash === '#/c/order-by', `the first part keeps the topic's id (${hash})`);
   check((await page.$$('.node:not(.node-ghost)')).length === nodesBefore + 1, 'one topic became two on the map');
   check(/Сортировка по нескольким столбцам/.test(await page.evaluate(() => [...document.querySelectorAll('.node title')].map((t) => t.textContent).join('|'))), 'the new topic is on the map');

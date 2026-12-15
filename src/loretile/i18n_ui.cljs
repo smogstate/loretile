@@ -1027,11 +1027,13 @@
    :ui/view-all-of-type {:ru "Все узлы типа «{type}»" :de "Alle Knoten vom Typ „{type}“" :en "Every «{type}» node"}
    :ui/view-copy-link {:ru "Копировать ссылку" :de "Link kopieren" :en "Copy link"}
    :ui/view-link-copied {:ru "Ссылка скопирована" :de "Link kopiert" :en "Link copied"}
+   :ui/node-copy-link {:ru "Копировать ссылку на этот узел" :de "Link zu diesem Knoten kopieren" :en "Copy link to this node"}
    :ui/view-cycles-by {:ru "циклы по связи «{rel}»" :de "Zyklen über „{rel}“" :en "cycles of «{rel}»"}
    :ui/view-find {:ru "поиск «{q}»" :de "Suche „{q}“" :en "search «{q}»"}
    :ui/view-galaxy {:ru "галактика «{name}»" :de "Galaxie „{name}“" :en "galaxy «{name}»"}
    ;; reviewed (loretile.review): a person looked at it since it last changed
    :ui/view-unreviewed {:ru "непросмотренные" :de "ungeprüft" :en "unreviewed"}
+   :ui/view-questions {:ru "открытые вопросы" :de "offene Fragen" :en "open questions"}
    :ui/review-mark {:ru "Отметить просмотренным" :de "Als geprüft markieren" :en "Mark reviewed"}
    :ui/review-unmark {:ru "Снять отметку «просмотрено»" :de "Markierung „geprüft“ entfernen" :en "Unmark reviewed"}
    :ui/reviewed-by {:ru "Просмотрено: {who}, {day}" :de "Geprüft von {who} am {day}" :en "Reviewed by {who}, {day}"}
@@ -1039,6 +1041,7 @@
    :ui/someone {:ru "кто-то" :de "jemand" :en "someone"}
    :ui/not-reviewed {:ru "Ещё никто не просмотрел" :de "Noch von niemandem geprüft" :en "Not reviewed yet"}
    :ui/review-view {:ru "Не просмотрено ({n})" :de "Nicht geprüft ({n})" :en "Not reviewed ({n})"}
+   :ui/questions-view {:ru "Открытые вопросы ({n})" :de "Offene Fragen ({n})" :en "Open questions ({n})"}
    :ui/review-all {:ru "Отметить просмотренными все {n} в этом виде" :de "Alle {n} in dieser Ansicht als geprüft markieren" :en "Mark all {n} in this view reviewed"}
    :ui/review-all-ask {:ru "Отметить просмотренными эти {n} и связи между ними ({m})?" :de "Diese {n} und die {m} Verbindungen zwischen ihnen als geprüft markieren?" :en "Mark these {n} and the {m} links among them reviewed?"}
    :ui/review-all-yes {:ru "Отметить" :de "Markieren" :en "Mark"}

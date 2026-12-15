@@ -408,6 +408,23 @@
          (when-let [qs (seq (vals (:cqs kg)))]
            (str "\ncompetency questions the graph must answer: " (str/join " | " (map :question qs)))))))
 
+(defn list-questions
+  "The expert questions on the graph's accepted nodes — what reading a
+   document could not settle and asked a person (question-raised) — the open
+   ones, or with `all?` the answered ones too (their answer after «→»):
+   «qid — question · node «title» (id)», by node title."
+  [kg all?]
+  (let [qs (sort-by (juxt #(title kg (:concept-id %)) :question)
+                    (for [[qid q] (:questions kg)
+                          :when (and (= :accepted (get-in kg [:concepts (:concept-id q) :status]))
+                                     (or all? (str/blank? (:answer q))))]
+                      (assoc q :id qid)))]
+    (if (empty? qs)
+      (if all? "no expert questions in this graph" "no open expert questions")
+      (str/join "\n" (for [{:keys [id question answer concept-id]} qs]
+                       (str id " — " question " · node «" (title kg concept-id) "» (" concept-id ")"
+                            (when-not (str/blank? answer) (str " → " answer))))))))
+
 (defn check-cqs
   "Every competency question with its check — computed by the fold, never
    judged by a model — and the relations no question needs."
@@ -746,6 +763,10 @@
     :description "The competency questions and what the graph does NOT answer yet: per question how many nodes were asked, how many answer, which are silent; relations no question needs. Computed from the graph, never a model's opinion."
     :inputSchema {:type "object" :properties {}}
     :run (fn [kg _ _] (check-cqs kg))}
+   {:name "list-questions"
+    :description "The expert questions: what reading the documents could not settle and asked a person, each with its node's title and id — the open ones by default, all with their answers when answered: true. Use it for «show the open questions», and before asking a person what the graph already asked."
+    :inputSchema {:type "object" :properties {:answered {:type "boolean" :description "also the answered questions, with their answers"}}}
+    :run (fn [kg {:keys [answered]} _] (list-questions kg (true? answered)))}
    ;; only with --sources: a tool that cannot act is not offered
    {:name "read-source" :sources? true
     :description "The passage of the source document a node was written from: around the node's quote, or around `query` (words to find in that document). Use it when the node's material lacks a detail — dates, amounts, systems, exceptions — the document has it."

@@ -186,6 +186,21 @@ const N = 3000;
     const hid = await page.evaluate(() => window.loretileScene());
     check(hid && hid.recipe[0].ids.length <= 2000 && hid.ids.length > 1000 && !(await page.$('.vb-note')),
       `Hide on a windowed graph: a view of the window less it, not refused (${hid && hid.recipe[0].ids.length} sent, ${hid && hid.ids && hid.ids.length} shown)`);
+
+    // a deep link to a topic outside the window, in a fresh browser (2026-12-15): the
+    // graph comes from the server and its window re-centres on the linked topic
+    const fresh = await (await browser.createBrowserContext()).newPage();
+    fresh.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+    await fresh.setViewport({ width: 1280, height: 900 });
+    await fresh.evaluateOnNewDocument(() => { localStorage.setItem('loretile-locale', 'ru');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
+    await fresh.goto(app.base + '#/g/' + encodeURIComponent(G) + '/c/' + outside, { waitUntil: 'networkidle0' });
+    await fresh.waitForFunction((id) => cljs.core.get(loretile.store.window_of(), cljs.core.keyword('centre')) === id
+      && document.querySelector('.panel') && document.querySelector('.panel').textContent.includes('Тема ' + id.slice(1) + ' '), { timeout: 30000 }, outside).catch(() => {});
+    const fw = await fresh.evaluate(() => [cljs.core.deref(loretile.store.current), cljs.core.get(loretile.store.window_of(), cljs.core.keyword('centre')),
+      (document.querySelector('.panel') || {}).textContent || '']);
+    check(fw[0] === G && fw[1] === outside && fw[2].includes('Тема ' + outside.slice(1) + ' '),
+      `a link to a topic outside the window opens the big graph re-centred on it, its popup open (${fw[0]}, centre ${fw[1]})`);
   } finally {
     await browser.close();
     await app.stop();

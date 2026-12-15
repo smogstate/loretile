@@ -173,7 +173,7 @@ const SURFACE = [{ version: '1.0', createSurface: {
     // (5) a NodeChip opens its node
     await page.click('.a2ui-node');
     await sleep(800);
-    const opened = await page.evaluate(() => ({ hash: location.hash, title: (document.querySelector('.panel h2, .panel h1') || {}).textContent }));
+    const opened = await page.evaluate(() => ({ hash: location.hash.replace(/^#\/g\/[^/]+/, '#').replace(/^#$/, '#/'), title: (document.querySelector('.panel h2, .panel h1') || {}).textContent }));
     check(opened.hash === '#/c/a' && /Альфа/.test(opened.title || ''), 'a NodeChip opens its node: ' + JSON.stringify(opened));
     await page.goto(app.base + '#/chat', { waitUntil: 'networkidle0' });
     await page.waitForSelector('.a2ui-view', { timeout: 5000 }).catch(() => {});

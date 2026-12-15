@@ -23,6 +23,9 @@
    :chat/triage-extract-hint {:ru "Какие бывают вещи и как они связаны — в новую модель «{model}». Потом этим же документом можно заполнить граф по ней." :de "Welche Dinge es gibt und wie sie zusammenhängen — in ein neues Modell „{model}“. Danach kann dasselbe Dokument einen Graphen danach füllen." :en "What kinds of things there are and how they connect — into a new model «{model}». Then the same document can fill a graph on it."}
    :chat/triage-content {:ru "Добавить его содержимое в этот граф" :de "Seinen Inhalt in diesen Graphen aufnehmen" :en "Add its content to this graph"}
    :chat/triage-content-hint {:ru "Вещи, которые он называет, и связи между ними — карточками для «{graph}»." :de "Die Dinge, die es nennt, und ihre Verbindungen — als Karten für „{graph}“." :en "The things it names and how they connect — as cards for «{graph}»."}
+   :chat/card-refused {:ru "Не принято — исправьте причину и примите снова." :de "Nicht übernommen — beheben Sie den Grund und übernehmen Sie erneut." :en "Not accepted — fix the cause and accept again."}
+   :chat/triage-into-model {:ru "Добавить его типы в эту модель" :de "Seine Typen in dieses Modell aufnehmen" :en "Add its types to this model"}
+   :chat/triage-into-model-hint {:ru "Типы и связи из документа — карточками в модель «{model}»." :de "Typen und Verknüpfungen aus dem Dokument — als Karten ins Modell „{model}“." :en "The document's types and links — as cards for the model «{model}»."}
    :chat/triage-types {:ru "Добавить его типы в модель этого графа" :de "Seine Typen ins Modell dieses Graphen aufnehmen" :en "Add its types to this graph's model"}
    :chat/triage-types-hint {:ru "Новые виды вещей и связей — карточками в модель «{model}»; «{graph}» пойдёт за ней." :de "Neue Arten von Dingen und Verbindungen — als Karten ins Modell „{model}“; „{graph}“ folgt ihm." :en "New kinds of things and links — as cards for the model «{model}»; «{graph}» follows it."}
    :chat/derive-new-lead {:ru "Когда виды вещей и связи модели разобраны — граф «{graph}» по ней из «{doc}»: сами вещи и связи между ними." :de "Wenn die Arten von Dingen und Verbindungen des Modells entschieden sind — ein Graph „{graph}“ danach aus „{doc}“: die Dinge selbst und ihre Verbindungen." :en "Once the model's kinds of things and links are decided — a graph «{graph}» on it from \"{doc}\": the things themselves and how they connect."}
@@ -40,6 +43,11 @@
    :chat/triage-model {:ru "Свою модель из этого документа" :de "Ihr eigenes Modell aus diesem Dokument" :en "Your own model from this document"}
    :chat/triage-model-hint {:ru "Какие бывают вещи и как они связаны — прочитаю в модель «{model}». Потом этим же документом заполним «{graph}»." :de "Welche Dinge es gibt und wie sie zusammenhängen — ins Modell „{model}“ gelesen. Danach füllt dasselbe Dokument „{graph}“." :en "What kinds of things there are and how they connect — read into the model «{model}». Then the same document fills «{graph}»."}
    :chat/triage-go {:ru "Продолжить" :de "Weiter" :en "Continue"}
+   :chat/auto-accept {:ru "Принять всё, что предложит" :de "Alles annehmen, was es vorschlägt" :en "Accept everything it proposes"}
+   :chat/auto-accept-hint {:ru " — по одному, по правилам графа; отклонённое останется карточкой, всё принятое — непросмотренным"
+                           :de " — einzeln, nach den Regeln des Graphen; Abgelehntes bleibt als Karte, alles Angenommene ungeprüft"
+                           :en " — one by one, by the graph's rules; what is refused stays a card, everything accepted stays unreviewed"}
+   :chat/auto-tally {:ru "Принято {n}, осталось {m}." :de "Angenommen {n}, offen {m}." :en "Accepted {n}, left {m}."}
    :chat/triage-perspective-q {:ru "Что должна описывать модель?" :de "Was soll das Modell beschreiben?" :en "What should the model describe?"}
    :chat/perspective-data {:ru "То, о чём говорит документ (его данные)" :de "Die Dinge im Dokument (seine Daten)" :en "The things in the document (its data)"}
    :chat/perspective-business {:ru "Как работает бизнес — процессы, роли, системы, бизнес-объекты" :de "Wie das Geschäft funktioniert — Prozesse, Rollen, Systeme, Geschäftsobjekte" :en "How the business works — processes, roles, systems, business objects"}
@@ -112,7 +120,7 @@
    :chat/sig-in-def {:ru "«{inner}» входит в определение «{outer}»"
                      :de "„{inner}“ kommt in der Definition von „{outer}“ vor"
                      :en "“{inner}” appears in the definition of “{outer}”"}
-   :chat/accept-draft {:ru "Принять (черновик)" :de "Annehmen (Entwurf)" :en "Accept (draft)"}
+   :chat/accept-draft {:ru "Принять как черновик" :de "Als Entwurf annehmen" :en "Accept as draft"}
    :chat/question-tag {:ru "вопрос эксперту → " :de "Frage an den Experten → " :en "question for the expert → "}
    :chat/object-tag {:ru "материал"
                      :de "Material"
@@ -126,7 +134,7 @@
    :chat/lead-onto {:ru "Вставьте текст или прикрепите PDF, Word, веб-страницу, .md или .txt — я предложу типы и связи между ними карточками; ничего не попадёт в модель без вашего «Принять». Можно и спросить: «каких типов не хватает?»" :de "Fügen Sie Text ein oder hängen Sie PDF, Word, eine Webseite, .md oder .txt an — ich schlage Typen und ihre Verknüpfungen als Karten vor; nichts landet ohne Ihr «Annehmen» im Modell. Sie können auch fragen: «Welche Typen fehlen?»" :en "Paste text or attach a PDF, Word file, web page, .md or .txt — I'll propose types and the links between them as cards; nothing enters the model until you accept it. You can also ask: “which types are missing?”"}
    :chat/composer-placeholder-data {:ru "Текст, файл или вопрос ассистенту… (/ — действия, @ — узел)" :de "Text, eine Datei oder eine Frage an den Assistenten… (/ Befehle, @ ein Knoten)" :en "Text, a file or a question for the assistant… (/ commands, @ a node)"}
    :chat/composer-placeholder-onto {:ru "Текст, файл или вопрос ассистенту… (/ — действия, @ — тип)" :de "Text, eine Datei oder eine Frage an den Assistenten… (/ Befehle, @ ein Typ)" :en "Text, a file or a question for the assistant… (/ commands, @ a type)"}
-   :chat/enqueue {:ru "В очередь" :de "In die Warteschlange" :en "To the queue"}
+   :chat/enqueue {:ru "Оставить — ответить позже в узле" :de "Behalten — später im Knoten beantworten" :en "Keep — answer later in the node"}
    :chat/hide {:ru "Скрыть" :de "Ausblenden" :en "Hide"}
    :chat/title {:ru "Ассистент" :de "Assistent" :en "Assistant"}
    :chat/model-prefix {:ru "ИИ-модель: " :de "KI-Modell: " :en "AI model: "}

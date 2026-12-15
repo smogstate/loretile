@@ -122,7 +122,7 @@ const SHOTS = process.env.SHOTS;
   const log = await app.events(await gid());
   check(/"reports-api"/.test(log) && /"tier" "standard"/.test(log) && /:title "Сервис отчётов"/.test(log)
     && /\[:node-set "сервис-отчётов" \{[^\]]*:properties \{[^}]*"slug" "reports-api"/.test(log), 'with the title and both properties in one node-set');
-  check(/#\/c\/%D1%81/.test(await page.evaluate(() => location.hash)) && await page.$('.node-props .fields-form') !== null, 'the new node\'s popup opens, its fields there');
+  check(/\/c\/%D1%81/.test(await page.evaluate(() => location.hash)) && await page.$('.node-props .fields-form') !== null, 'the new node\'s popup opens, its fields there');
   check(/Добавлено: «Сервис отчётов»/.test(await page.$eval('.snack', (e) => e.textContent).catch(() => '')), 'the toast says it was added');
 
   // --- a type with none: as before --------------------------------------------------------------
@@ -135,7 +135,7 @@ const SHOTS = process.env.SHOTS;
   await add();
   await page.waitForFunction(() => !document.querySelector('.modal'), { timeout: 10000 }).catch(() => {});
   check(await count() === b2 + 1, 'Queue adds as before');
-  check(!/#\/c\//.test(await page.evaluate(() => location.hash)), 'and stays on the map');
+  check(!/\/c\//.test(await page.evaluate(() => location.hash)), 'and stays on the map');
 
   // --- the ontology graph's own add dialog is unchanged ---------------------------------------
   await page.goto(app.base + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);

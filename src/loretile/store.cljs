@@ -481,6 +481,9 @@
 (defonce ^:private redo-stack (r/atom {}))   ; graph id -> [ev-id of an undo …]
 ;; (fn [gid ev]) — an undoable edit of the open graph was stored: the snackbar offers its undo
 (defonce on-edit (atom nil))
+;; the banner's words for an error (`ui/error-text`), set by the UI at load: a
+;; refused card says on itself why (chat cannot require the UI)
+(defonce error-words (atom nil))
 (defonce ^:private replaying? (atom false))
 
 (declare remote-append!)
@@ -584,6 +587,8 @@
                   (queue! gid #(conj % e))
                   (appended! gid e))))))
 
+(defonce ^:private refused-at (atom 0))   ; when the banner last said a refusal (ms)
+
 (defn apply-rows!
   "The rows the server sent (projection/delta-since) onto graph
    `gid`'s seed — its graph without a fold here. `stored` = the ids of this
@@ -622,7 +627,9 @@
       (doseq [{:keys [ok]} mine] (ok nil))
       ;; a confirmed edit of the user's clears the banner — not the author's naming,
       ;; which rides along with a session's first edit and wiped its refusal at once
-      (when (some #(not (naming? (:ev %))) mine) (reset! last-error nil))
+      ;; — nor an edit made BEFORE a refusal it shared a batch with («accept all»: the
+      ;; others' confirmations wiped the one refusal, split-check 2026-12-15)
+      (when (some #(and (not (naming? (:ev %))) (> (or (:ev/ts (:ev %)) 0) @refused-at)) mine) (reset! last-error nil))
       ;; an ontology graph's change flows into the graphs bound to it
       (when (:ontology-graph? after) (sync-bound! gid)))))
 
@@ -649,7 +656,9 @@
   (swap! taken-back inc)
   (let [{:keys [ok quiet]} (get @pending id)]
     (when ok (swap! pending dissoc id) (ok err))
-    (when-not (contains? quiet (get-in err [:detail :error])) (reset! last-error err))))
+    (when-not (contains? quiet (get-in err [:detail :error]))
+      (reset! refused-at (js/Date.now))
+      (reset! last-error err))))
 
 (defn dropped!
   "Edits `ids` of graph `gid` were taken back (the server out of reach, or

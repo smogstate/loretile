@@ -5,7 +5,7 @@
 // «topics proposed: 0»). The mock cuts its reply in half whenever the part
 // it was sent holds more than 4 pages, the way a capped API would.
 // Also: a link card the guard refuses (it would close a loop) stays in the
-// pile with its accept disabled until discarded — before, it stayed
+// pile, saying why, its accept enabled to try again after a fix (2026-12-15) — before 2026-10-15 it stayed
 // clickable for ever at the top of the pile.
 // Usage: node test/split-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
@@ -101,7 +101,7 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
 
   // the author's one tap per kind: every topic, then every link; each still
   // passes the guard — the second direction of the pair closes a loop and is
-  // refused: the banner says why, the card stays with its accept disabled
+  // refused: the banner says why, the card stays at the end of the pile saying why, accept enabled
   // (it could only be refused again), discard removes it
   const allTopics = await page.$('.accept-all-topics');
   check(allTopics !== null && /Принять все темы \(12\)/.test(await allTopics.evaluate((e) => e.textContent)), 'one button accepts all 12 topics');
@@ -117,7 +117,9 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   // the accepted card goes once the server confirms it; the refused one stays
   await page.waitForFunction(() => document.querySelectorAll('.cards .card').length <= 1, { timeout: 10000 }).catch(() => null);
   const stuck = await page.$$eval('.cards .card', (cs) => cs.map((c) => ({ t: c.textContent, off: c.querySelector('button.primary') && c.querySelector('button.primary').disabled })));
-  check(stuck.length === 1 && stuck[0].off, 'the refused card stays, its accept disabled (' + stuck.length + ' left)');
+  const why = await page.$eval('.cards .card-refused', (e) => e.textContent).catch(() => '');
+  check(stuck.length === 1 && stuck[0].off === false && /замкнула бы цикл/.test(why),
+    'the refused card stays, says why on itself, its accept enabled to try again (Denis 2026-12-15) (' + stuck.length + ' left): ' + why.slice(0, 80));
   const drop = await page.$('.cards .card button:not(.primary)');
   if (drop) { await drop.click(); await sleep(250); }
   check((await page.$$('.cards .card')).length === 0, 'discard removes it');

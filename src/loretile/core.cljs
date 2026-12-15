@@ -61,7 +61,7 @@
                                  (.addEventListener js/document "visibilitychange" say! #js {:once true})
                                  (say!)))))
   (set! (.-lang js/document.documentElement) (name @i18n/locale))
-  (ui/read-route!)
+  (ui/boot-route!)                  ; a link to a graph wins, but a reload keeps the tab's own
   ;; a first visit opens no graph: the app shows the Graphs view (ui/app)
   (js/window.addEventListener "hashchange" ui/read-route!)
   (ui/global-keys!)

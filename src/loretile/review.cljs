@@ -4,7 +4,8 @@
    not (`fold/reviewed?`). Marking writes ONE change (`ops/mark-reviewed`),
    undone like any edit. How many are not reviewed is the server's count
    (`POST /api/graph/review`, off the projection — a windowed graph is never
-   loaded for it); the view of them is the scene step `unreviewed`."
+   loaded for it); the view of them is the scene step `unreviewed`. The
+   same answer counts the open expert questions (scene step `questions`)."
   (:require [promesa.core :as p]
             [reagent.core :as r]
             [loretile.ops :as ops]
@@ -21,10 +22,9 @@
 (defonce ^:private counts (r/atom {}))   ; gid → {:head n :topics :reviewed}
 (defonce ^:private asking (atom #{}))    ; [gid head]
 
-(defn unreviewed-count
-  "How many accepted topics of the open graph no person reviewed — asked of
-   the server at each new head (the last answer kept meanwhile); nil before
-   the first."
+(defn- counts-now
+  "The open graph's {:topics :reviewed :questions}, asked of the server at
+   each new head (the last answer kept meanwhile); nil before the first."
   []
   (when-let [gid @store/current]
     (let [head (store/seed-head gid)
@@ -37,4 +37,17 @@
                                  (swap! counts assoc gid (assoc d :head head)))))
             (p/catch (fn [_] nil))
             (p/finally #(swap! asking disj k))))
-      (when (:topics c) (- (:topics c) (:reviewed c))))))
+      c)))
+
+(defn unreviewed-count
+  "How many accepted topics of the open graph no person reviewed (the
+   server's count); nil before the first answer."
+  []
+  (let [c (counts-now)]
+    (when (:topics c) (- (:topics c) (:reviewed c)))))
+
+(defn open-questions-count
+  "How many expert questions on the open graph's topics are unanswered (the
+   server's count, asked with the review's); nil before the first answer."
+  []
+  (:questions (counts-now)))

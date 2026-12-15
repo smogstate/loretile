@@ -65,7 +65,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   // the ontology graph is an ordinary graph: types are nodes, relations edges
   await page.click('.bound-note button.open-model');
   await sleep(900);
-  check(/#\/$/.test(await page.evaluate(() => location.hash)),
+  check(/#\/$/.test(await page.evaluate(() => location.hash.replace(/^#\/g\/[^/]+/, '#').replace(/^#$/, '#/'))),
     'the button opened the ontology graph on its map');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(300);
   check(await page.$('.ontology-users li') !== null, 'which lists the graph that uses it');
@@ -171,7 +171,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(900);
   await page.evaluate(() => { const t = [...document.querySelectorAll('.edge-text')].find((x) => /снабжает/.test(x.textContent)); t.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
   await sleep(700);
-  check(decodeURIComponent(await page.evaluate(() => location.hash)) === '#/c/' + sup && await page.$('.edge-props .prop-row') !== null,
+  check(decodeURIComponent(await page.evaluate(() => location.hash.replace(/^#\/g\/[^/]+/, '#').replace(/^#$/, '#/'))) === '#/c/' + sup && await page.$('.edge-props .prop-row') !== null,
     'tapping a relation\'s name on the map opens that edge in its source\'s popup');
 
   // a relation can go entirely (the dialog is accepted): every edge of it in one change
@@ -293,7 +293,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const row = await page.$eval('.cmd-list li', (e) => e.textContent).catch(() => '');
   check(/Оплата сч/.test(row) && /отдел: финансы/.test(row), `the palette finds a node by a property value, and says which (${row})`);
   await page.keyboard.press('Enter'); await sleep(500);
-  check(decodeURIComponent(await page.evaluate(() => location.hash)) === '#/c/' + pay, 'and opens it');
+  check(decodeURIComponent(await page.evaluate(() => location.hash.replace(/^#\/g\/[^/]+/, '#').replace(/^#$/, '#/'))) === '#/c/' + pay, 'and opens it');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(300);
   await page.select('.graph-props .map-prop', 'отдел'); await sleep(300);
   check(/:map-prop "отдел"/.test(await log()), 'the property shown on the map is a graph property');
@@ -326,7 +326,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     `the form offers your own model, the Learning model (a course) and the graphs that describe types (${opts.join(" | ")})`);
   // your own model: the model (an ontology graph) and its data graph; a fresh model needs a type before data
   await formCreate('Склад', 'model');
-  check(await page.evaluate(() => location.hash) === '#/', 'the model opens on its map');
+  check(await page.evaluate(() => location.hash.replace(/^#\/g\/[^/]+/, '#').replace(/^#$/, '#/')) === '#/', 'the model opens on its map');
   const reg0 = await registry();
   check(/Склад — модель"(?:, :server\? true)?, :ontology "ontology"/.test(reg0), 'its ontology is the built-in types one — a property, not a kind');
   check(/:title "Склад", :server\? true, :ontology "urn:/.test(reg0), 'and the data graph made with it names it');

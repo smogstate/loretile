@@ -97,7 +97,7 @@ const S = () => {
   const vb = cljs.core.clj__GT_js(cljs.core.deref(loretile.ui.vb));
   return { centre: h ? get(h, kw('centre')) : null, depth, svg: { x: svg.x, y: svg.y, w: svg.width, h: svg.height }, nodes, vb,
     scale: svg.width / vb.w, level: cljs.core.clj__GT_js(cljs.core.deref(loretile.ui.level)),
-    sel: cljs.core.deref(loretile.ui.graph_sel), hash: location.hash, menu: !!document.querySelector('.node-menu'),
+    sel: cljs.core.deref(loretile.ui.graph_sel), hash: location.hash.replace(/^#\/g\/[^/]+/, '#').replace(/^#$/, '#/'), menu: !!document.querySelector('.node-menu'),
     menuItems: [...document.querySelectorAll('.node-menu button')].map((b) => b.className),
     scene: !!window.loretileScene(), hubs: !!document.querySelector(".views-dd.has-hubs") };
 };
@@ -370,6 +370,9 @@ const shot = (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.
     const b1b = await page.evaluate(H);
     check(a0.g === DATA && a0.rc === 'nil' && a1b.g === DATA && a1b.rc === a1.rc && b1b.g === ONT && [a0, a1b, b1b].every((x) => x.hl === b1.hl),
       `Back ×2, Forward ×2: A as opened, A's step, B — the length kept (${[a0, a1b, b1b].map((x) => `${x.g === DATA ? 'A' : x.g === ONT ? 'B' : x.g} ${x.rc} ${x.hl}`).join(' · ')})`);
+    // the address names the entry's graph (deep links, 2026-12-15): `#/g/<urn>`, the place's :g the same
+    check([b1, a0, a1b, b1b].every((x) => x.hash === '#/g/' + encodeURIComponent(x.g) && x.st && x.st.includes(`:g "${x.g}"`)),
+      `each entry's address and place name its graph (${[b1, a0, a1b, b1b].map((x) => x.hash).join(' · ')})`);
     // A → B → A, then Back twice: B, then A's older place (its scene put on, not walked: A's stacks are new)
     await page.evaluate((g) => { location.hash = '#/g/' + encodeURIComponent(g) + '/'; }, DATA);
     await onGraph(DATA, 'nil'); await settle(page);

@@ -143,13 +143,13 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await nodes() === demoNodes, 'the deep link switched to its graph');
   check(/GROUP BY/.test(await page.$eval('.panel-head h2', (e) => e.textContent).catch(() => '')),
     'and opened the node');
-  check(await page.evaluate(() => location.hash) === '#/c/group-by', 'the address became the plain node route');
-  await page.evaluate(() => { location.hash = '#/g/no-such-graph/c/group-by'; });
-  await sleep(500);
-  check(await nodes() === demoNodes, 'an unknown graph switches nothing');
-  check(await page.$eval('.panel', (e) => e.textContent).then((t) => !/GROUP BY/.test(t)).catch(() => true),
-    'and never shows a same-slug node of the open graph');
-  await page.evaluate(() => { location.hash = '#/'; });
+  check(await page.evaluate((g) => location.hash === '#/g/' + encodeURIComponent(g) + '/c/group-by', sqlId),
+    'the address keeps naming the graph (a deep link) [' + await page.evaluate(() => location.hash) + ']');
+  await page.evaluate(() => { location.hash = '#/g/' + encodeURIComponent('urn:test:no-such-graph') + '/c/group-by'; });
+  await sleep(1000);
+  check(await page.evaluate(() => location.hash) === '#/graphs' && /:graph-deleted/.test(await page.evaluate(() => cljs.core.pr_str(cljs.core.deref(loretile.store.last_error)))),
+    'an unknown graph: the Graphs view with the «deleted» notice, never a same-slug node of the open graph');
+  await page.evaluate(() => { cljs.core.reset_BANG_(loretile.store.last_error, null); location.hash = '#/'; });
   await sleep(500);
 
   // --- publish and pin -------------------------------------------------------

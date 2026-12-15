@@ -107,11 +107,14 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
     'the card says so, naming the new model after the file');
   check((await lenses()).join(',') === 'data*,business,own' && /Что должна описывать модель\?/.test(await page.$eval('.card-triage', (e) => e.textContent)),
     'and asks what the model should describe: the document\'s data (chosen), how the business works, own words: ' + (await lenses()).join(','));
+  check(await page.$eval('.card-triage .triage-auto', (e) => !e.checked).catch(() => false) && /Принять всё, что предложит/.test(await page.$eval('.card-triage', (e) => e.textContent)),
+    '«Accept everything it proposes» is offered, unticked');
   await page.click('.card-triage .triage-go'); await sleep(1500);
   const m0 = await idOf('склад — модель');
   check(!!m0 && await current() === m0 && /:ontology "ontology"/.test((await reg()).split(m0)[1] || ''), 'a model graph «склад — модель» is made and open');
   check((await page.$$('.card-type')).length === 3 && /ВИДЫ вещей/.test(((await calls())[0] || {}).system || ''), 'the document is read there as type cards');
   check(!/КАК РАБОТАЕТ БИЗНЕС|словами автора/.test(((await calls())[0] || {}).system || ''), 'its data: the reading as it always was, no perspective block');
+  check(/Названия типов, связей и полей[^\n]*на языке: ru/.test(((await calls())[0] || {}).system || ''), 'the model is told to name types and links in the graph\'s language (2026-12-15: an English spec came back in Russian)');
   check(/Теперь сделать граф «склад» из этого документа/.test(await page.$eval('.card-derive-next', (e) => e.textContent).catch(() => '')),
     'and the fill step offers a new graph «склад» on it');
   await acceptAll();
@@ -163,7 +166,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   const mo = await idOf('Только модель');
   check(!!mo && await current() === mo && (await reg()).match(/:id "/g).length === before + 1 && /:ontology "ontology"/.test((await reg()).split(mo)[1] || ''),
     '«Model only»: one model graph, opened — no data graph');
-  check(await page.evaluate(() => location.hash) === '#/', 'on its map');
+  check(await page.evaluate(() => location.hash.replace(/^#\/g\/[^/]+/, '#').replace(/^#$/, '#/')) === '#/', 'on its map');
 
   // --- the assistant creates a model from words: one tap, then the design as cards ----
   await G.openGraph(page, BASE, /^склад$/);
@@ -261,6 +264,67 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   const rc = await calls();
   check(rc.length === 1 && biz(rc[0]) && /часть 2 из 2/.test(rc[0].user || '') && /Сводка того, что уже предложено/.test(rc[0].system || ''),
     'after a reload, re-reading the failed part keeps the choice beside the digest');
+
+  // --- «ACCEPT EVERYTHING IT PROPOSES» (2026-12-15): a model, then its graph, with no taps ---
+  // the interface before the type that implements it, the types before the relation;
+  // a value type whose limits cross is refused and stays with why; the fill card carries
+  // the choice; the data graph's nodes, then the link, go in — a node missing a required
+  // field stays; nothing is marked reviewed
+  await G.openGraph(page, BASE, /^склад$/);
+  await newChat();
+  const RENT = path.join(dir, 'аренда.md');
+  fs.writeFileSync(RENT, '# Аренда\n\nАрендатор Иван снимает Офис. Квартира пока пустует.\n');
+  const RENT_TYPES = {
+    types: [{ id: 'tenant', label: 'арендатор', description: 'Кто снимает.', implements: ['party'] },
+            { id: 'premises', label: 'помещение', description: 'Что сдают.', fields: { area: { value: 'number', required: true } } }],
+    interfaces: [{ id: 'party', label: 'сторона', description: 'Сторона договора.' }],
+    value_types: [{ id: 'qty', label: 'Количество', description: 'Сколько.', base: 'number', min: 10, max: 1 }],
+    relations: [{ id: 'rents', label: 'снимает', inverse: 'сдаётся', from: 'tenant', to: 'premises' }], note: 'Аренда.' };
+  await drop(RENT, [RENT_TYPES]);
+  await page.click('.card-triage .triage-choice[value="model"]'); await sleep(100);
+  await page.click('.card-triage .triage-auto'); await sleep(100);
+  await page.click('.card-triage .triage-go'); await sleep(1500);
+  for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);
+  await sleep(800);
+  const rm = await idOf('аренда — модель');
+  const rml = await logOf(rm);
+  check(!!rm && /:node-set "party"/.test(rml) && /:node-set "tenant"/.test(rml) && /:node-set "premises"/.test(rml) && /:edge-set "tenant" :rents "premises"/.test(rml),
+    'ticked: the interface, the types and the relation are accepted with no taps');
+  check(rml.indexOf(':node-set "party"') < rml.indexOf(':node-set "tenant"') && rml.indexOf(':node-set "premises"') < rml.indexOf(':edge-set "tenant" :rents'),
+    'dependencies first: the interface before its type, the types before the relation');
+  const left = await page.$$eval('.cards .card', (cs) => cs.map((c) => c.className + ' ' + c.textContent));
+  check(!/:node-set "qty"/.test(rml) && left.some((c) => /card-value-type/.test(c) && /Количество/.test(c)) && await page.$('.cards .card-refused') !== null,
+    'the refused value type stays as a card, with why: ' + await page.$eval('.cards .card-refused', (e) => e.textContent).catch(() => '(none)'));
+  check(/Принято 4, осталось 1\./.test(await msgs()), 'the closing message: «Accepted 4, left 1»');
+  check(await page.$eval('.card-derive-next .triage-auto', (e) => e.checked).catch(() => false), 'the fill card carries the choice, ticked');
+  // the refused card is the person's: discarded, the fill step opens
+  await page.evaluate(() => { const c = [...document.querySelectorAll('.cards .card-value-type')][0]; if (c) [...c.querySelectorAll('button')].find((b) => !b.classList.contains('primary')).click(); });
+  await sleep(300);
+  await script([{ concepts: [{ id: 'ivan', title: 'Иван', type: 'tenant', definition: 'Арендатор, снимает Офис.' },
+                             { id: 'office', title: 'Офис', type: 'premises', definition: 'Помещение.', properties: { area: 40 } },
+                             { id: 'flat', title: 'Квартира', type: 'premises', definition: 'Пустует.' }],
+                 // material is not this graph's (no course, not «Обучение»): dropped; the question to the expert is kept
+                 objects: [{ concept: 'ivan', kind: 'explanation', level: 'novice', text: 'Подробности об Иване' }],
+                 questions: [{ concept: 'office', question: 'Кто владелец офиса?' }] },
+                { edges: [{ from: 'ivan', to: 'office', type: 'rents', why: 'Иван снимает Офис' }] }]);
+  await page.click('.card-derive-next .derive-go'); await sleep(2500);
+  for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);
+  await sleep(800);
+  const rd = await idOf('аренда');
+  const rdl = await logOf(rd);
+  const accepted = (id) => new RegExp(':node-set "' + id + '" \\{[^\\]]*:status :accepted').test(rdl);
+  check(!!rd && await current() === rd && accepted('ivan') && accepted('office'), 'the fill step reads with the choice: the nodes are accepted with no taps');
+  check(/:edge-set "ivan" :rents "office" \{[^}]*:status :accepted/.test(rdl), 'and the link, once its nodes are in');
+  check(!accepted('flat') && /Квартира/.test(await page.$eval('.cards', (e) => e.textContent).catch(() => '')) && await page.$('.cards .card-refused') !== null,
+    'a node missing a required field stays as a card, with why');
+  check(/Принято 3, осталось 1\./.test(await msgs()), 'the closing message: «Accepted 3, left 1»');
+  check(/:question "Кто владелец офиса\?"/.test(rdl), 'the question to the expert rides in with its node, raised — not hidden');
+  const fillCall = ((await calls()).find((c) => /Выдели из присланного/.test(c.system || '')) || {}).system || '';
+  check(!!fillCall && !/"objects"/.test(fillCall) && /Учебных материалов и вопросов для проверки знаний не предлагай/.test(fillCall)
+        && !/Подробности об Иване/.test(rdl) && !/:is :object/.test(rdl),
+    'a graph with no course, not on «Обучение»: the reading asks for no material, and none is written');
+  const rv = await (await app.op('review', { graph: rd })).json();
+  check(rv.topics === 2 && rv.reviewed === 0, 'nothing accepted by itself is marked reviewed: ' + JSON.stringify(rv));
 
   await browser.close();
   await app.stop();
