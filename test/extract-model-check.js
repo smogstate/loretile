@@ -115,6 +115,8 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   check((await page.$$('.card-type')).length === 3 && /ВИДЫ вещей/.test(((await calls())[0] || {}).system || ''), 'the document is read there as type cards');
   check(!/КАК РАБОТАЕТ БИЗНЕС|словами автора/.test(((await calls())[0] || {}).system || ''), 'its data: the reading as it always was, no perspective block');
   check(/Названия типов, связей и полей[^\n]*на языке: ru/.test(((await calls())[0] || {}).system || ''), 'the model is told to name types and links in the graph\'s language (2026-12-15: an English spec came back in Russian)');
+  check(/поле "unsure": одна короткая фраза/.test(((await calls())[0] || {}).system || '') && /Поля note, why и unsure пиши на языке пользователя/.test(((await calls())[0] || {}).system || ''),
+    'and to mark what it is unsure about with a short reason in the user\'s language');
   check(/Теперь сделать граф «склад» из этого документа/.test(await page.$eval('.card-derive-next', (e) => e.textContent).catch(() => '')),
     'and the fill step offers a new graph «склад» on it');
   await acceptAll();
@@ -276,10 +278,15 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   fs.writeFileSync(RENT, '# Аренда\n\nАрендатор Иван снимает Офис. Квартира пока пустует.\n');
   const RENT_TYPES = {
     types: [{ id: 'tenant', label: 'арендатор', description: 'Кто снимает.', implements: ['party'] },
-            { id: 'premises', label: 'помещение', description: 'Что сдают.', fields: { area: { value: 'number', required: true } } }],
+            { id: 'premises', label: 'помещение', description: 'Что сдают.', fields: { area: { value: 'number', required: true } } },
+            // the model unsure (2026-12-16: «Any uncertainty — show a card»): never accepted by itself
+            { id: 'broker', label: 'посредник', description: 'Кто сводит стороны.', unsure: 'не ясно, человек это или фирма' }],
     interfaces: [{ id: 'party', label: 'сторона', description: 'Сторона договора.' }],
     value_types: [{ id: 'qty', label: 'Количество', description: 'Сколько.', base: 'number', min: 10, max: 1 }],
-    relations: [{ id: 'rents', label: 'снимает', inverse: 'сдаётся', from: 'tenant', to: 'premises' }], note: 'Аренда.' };
+    relations: [{ id: 'rents', label: 'снимает', inverse: 'сдаётся', from: 'tenant', to: 'premises' },
+                { id: 'manages', label: 'управляет', from: 'tenant', to: 'premises', unsure: 'направление связи — догадка' },
+                // sure itself, but it would bring the unsure type along: held with it
+                { id: 'represents', label: 'представляет', from: 'broker', to: 'tenant' }], note: 'Аренда.' };
   await drop(RENT, [RENT_TYPES]);
   await page.click('.card-triage .triage-choice[value="model"]'); await sleep(100);
   await page.click('.card-triage .triage-auto'); await sleep(100);
@@ -295,11 +302,25 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   const left = await page.$$eval('.cards .card', (cs) => cs.map((c) => c.className + ' ' + c.textContent));
   check(!/:node-set "qty"/.test(rml) && left.some((c) => /card-value-type/.test(c) && /Количество/.test(c)) && await page.$('.cards .card-refused') !== null,
     'the refused value type stays as a card, with why: ' + await page.$eval('.cards .card-refused', (e) => e.textContent).catch(() => '(none)'));
-  check(/Принято 4, осталось 1\./.test(await msgs()), 'the closing message: «Accepted 4, left 1»');
+  check(!/:node-set "broker"/.test(rml) && !/:manages/.test(rml) && !/:represents/.test(rml),
+    'what the model is unsure about is not accepted — nor a relation that would bring it along');
+  const cardOf = (re) => left.find((c) => re.test(c)) || '';
+  check(/ИИ не уверен: не ясно, человек это или фирма/.test(cardOf(/посредник/)) && /ИИ не уверен: направление связи — догадка/.test(cardOf(/—управляет→/))
+        && await page.$$eval('.cards .card-unsure', (es) => es.length) === 2,
+    'the unsure type and relation stay as cards, the reason said on each');
+  check(/Принято 4, осталось 4\./.test(await msgs()), 'the closing message: «Accepted 4, left 4» — the unsure ones counted as left');
+  check(/^3 — посмотрите сами/.test(await page.$eval('.accept-all-held', (e) => e.textContent).catch(() => '')) && await page.$('.accept-all-topics, .accept-all-links') === null,
+    '«Accept all» offers none of them: 3 to check by hand');
   check(await page.$eval('.card-derive-next .triage-auto', (e) => e.checked).catch(() => false), 'the fill card carries the choice, ticked');
-  // the refused card is the person's: discarded, the fill step opens
-  await page.evaluate(() => { const c = [...document.querySelectorAll('.cards .card-value-type')][0]; if (c) [...c.querySelectorAll('button')].find((b) => !b.classList.contains('primary')).click(); });
-  await sleep(300);
+  // accepted by hand, the unsure type goes in as usual
+  await page.evaluate(() => { const c = [...document.querySelectorAll('.cards .card-type')].find((c) => /посредник/.test(c.textContent)); if (c) c.querySelector('.type-accept').click(); });
+  await sleep(700);
+  check(/:node-set "broker"/.test(await logOf(rm)), 'accepted by hand, the unsure type goes in');
+  // the refused card and the rest are the person's: discarded, the fill step opens
+  for (const sel of ['.cards .card-value-type', '.cards .card-relation', '.cards .card-relation']) {
+    await page.evaluate((sel) => { const c = [...document.querySelectorAll(sel)][0]; if (c) [...c.querySelectorAll('button')].find((b) => !b.classList.contains('primary')).click(); }, sel);
+    await sleep(300);
+  }
   await script([{ concepts: [{ id: 'ivan', title: 'Иван', type: 'tenant', definition: 'Арендатор, снимает Офис.' },
                              { id: 'office', title: 'Офис', type: 'premises', definition: 'Помещение.', properties: { area: 40 } },
                              { id: 'flat', title: 'Квартира', type: 'premises', definition: 'Пустует.' }],

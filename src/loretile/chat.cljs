@@ -561,6 +561,18 @@
   []
   (let [kg (store/kg)] (or (fold/learning-model? kg) (fold/coursed? kg))))
 
+(def ^:private unsure-instruction
+  "Any uncertainty — show a card (Denis 2026-12-16): the model marks what it
+   is not sure about, and such a proposal is never accepted by itself
+   (`flagged?`)."
+  (str
+   ;; i18n-ignore
+   "Если в каком-то элементе ты НЕ уверен — термин в материале употреблён двусмысленно, утверждения противоречат друг другу,"
+   ;; i18n-ignore
+   " направление связи или подходящий тип — догадка, название пришлось придумать, — добавь этому элементу поле \"unsure\": одна короткая фраза, в чём сомнение."
+   ;; i18n-ignore
+   " Только там, где действительно не уверен; у остальных этого поля нет. Такой элемент сам собой не примут — его посмотрит человек.\n"))
+
 (defn- ops-instruction
   "Step 1 in the graph's vocabulary (wiki/Profiles.md): the model's node
    types, a `type` on every node, material with its level — material only
@@ -589,6 +601,7 @@
        " \"note\":\"короткий комментарий куратору\"}" "\n"
        ;; i18n-ignore
        "Не выдумывай фактов — только из материала; чего не хватает, спрашивай через questions." "\n"
+       unsure-instruction
        (if material?
          ;; reader marks (Ideas 2026-10-02): one essence per draft, examples optional
          ;; i18n-ignore
@@ -624,7 +637,8 @@
        ;; i18n-ignore
        "{\"edges\":[{\"from\":\"slug\",\"to\":\"slug\",\"type\":\"id связи\",\"why\":\"одна строка\"}]}" "\n"
        ;; i18n-ignore
-       "Пары с type none не включай."
+       "Пары с type none не включай." "\n"
+       unsure-instruction
        ;; the ontology graph is on this device: a missing relation can be
        ;; ADDED to it (wiki/Ontology-Graph.md slice 4)
        (when (some-> (store/kg) :ontology :graph store/graph-on-device?)
@@ -671,7 +685,7 @@
    fields follow the UI language."
   []
   ;; i18n-ignore
-  (str "\nПоля note и why пиши на языке пользователя: " (name @i18n/locale) "."))
+  (str "\nПоля note, why и unsure пиши на языке пользователя: " (name @i18n/locale) "."))
 
 (defn- content-language
   "What learners will read is written in the GRAPH's language, whatever the
@@ -983,6 +997,12 @@
           [icons/icon :send]]]]])))
 
 ;; --- ops → cards ------------------------------------------------------------
+
+(defn- unsure-of
+  "The model's own doubt about a proposal (`unsure`, a short reason), nil
+   when it has none."
+  [data]
+  (let [u (:unsure data)] (when (string? u) (not-empty (str/trim u)))))
 
 (defn ops->cards
   "Step-1 ops → cards. A topic card CARRIES its drafts and expert questions
@@ -1623,6 +1643,7 @@
    " \"note\":\"коротко: что это за материал\"}" "\n"
    ;; i18n-ignore
    "Если тип или связь уже есть в онтологии — используй ТОТ ЖЕ id. Не используй id implements, extends." "\n"
+   unsure-instruction
    ;; the design principles (loretile.design): the assistant designs by them and says so
    ;; i18n-ignore
    "Принципы проектирования онтологии — следуй им и подскажи куратору в note, где материал им противоречит:" "\n"
@@ -1701,6 +1722,7 @@
                 ps (assoc :properties ps)
                 (seq links) (assoc :links links :link-titles (mapv #(get titles % %) links))
                 (seq (:evidence t)) (assoc :evidence (:evidence t))
+                (unsure-of t) (assoc :unsure (unsure-of t))
                 (:color t) (assoc :color (:color t))
                 (:icon t) (assoc :icon (:icon t)))})
      (for [r relations
@@ -1712,6 +1734,7 @@
                 (seq (:inverse r)) (assoc :inverse (:inverse r))
                 (seq (:description r)) (assoc :description (:description r))
                 (seq (:evidence r)) (assoc :evidence (:evidence r))
+                (unsure-of r) (assoc :unsure (unsure-of r))
                 (:ordering? r) (assoc :ordering? true)
                 (:acyclic? r) (assoc :acyclic? true))}))))
 
@@ -2704,12 +2727,28 @@
   "The guided steps pinned above the pile — never a proposal to accept."
   (comp #{:build-next :profile-next :missing-steps :triage :type-draft :relation-draft :derive-next :model-check} :card))
 
+(defn- brings-unsure?
+  "A type or relation card whose accept would bring along a pending type
+   card the model is unsure about — an interface or value type it needs, a
+   relation's end not in the graph yet."
+  [kg {:keys [card data] :as c}]
+  (let [unsure (set (keep #(when (and (= :type (:card %)) (unsure-of (:data %))) (get-in % [:data :id])) @cards))]
+    (when (seq unsure)
+      (case card
+        :type (some #(unsure (get-in % [:data :id])) (needed c @cards))
+        :relation (some #(and (unsure %) (nil? (get-in kg [:concepts %]))) [(:from data) (:to data)])
+        nil))))
+
 (defn- flagged?
-  "A card the author must look at — a possible duplicate, or an answer the
-   model itself calls an inference — is never accepted in bulk."
+  "A card the author must look at — a possible duplicate, an answer the
+   model itself calls an inference, one it says it is unsure about (or that
+   would bring such a one along) — is never accepted in bulk (Denis
+   2026-12-16: «Any uncertainty — show a card»)."
   [kg c]
   (or (false? (get-in c [:data :stated]))
-      (and (= :concept (:card c)) (fold/near-duplicate kg (:data c)))))
+      (some? (unsure-of (:data c)))
+      (and (= :concept (:card c)) (fold/near-duplicate kg (:data c)))
+      (brings-unsure? kg c)))
 
 (defn- auto-rank
   "The order a reading's cards are accepted in by themselves — what is named
@@ -3445,6 +3484,11 @@
       [:button.primary.triage-go {:disabled (or @busy (foreign?)) :on-click #(triage-go! c)} (t :chat/triage-go)]
       [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
 
+(defn- unsure-line
+  "«The AI is unsure: <reason>» — a muted warning on a card the model doubts."
+  [data]
+  (when-let [u (unsure-of data)] [:p.card-unsure (t :chat/unsure {"{why}" u})]))
+
 (defmethod card-view :type [{:keys [data] :as c}]
   [:div.card.card-type {:class (some->> (:kind data) name (str "card-"))}
    [:span.card-tag (t (case (:kind data) :interface :chat/interface-tag :value-type :chat/value-type-tag :chat/type-tag))]
@@ -3455,6 +3499,7 @@
      [:p.muted.card-links (t (if (= :interface (:kind data)) :chat/vocab-extends :chat/vocab-implements)
                              {"{names}" (str/join ", " (:link-titles data))})])
    (when (seq (:evidence data)) [:p.muted "«" (:evidence data) "»"])
+   [unsure-line data]
    (when (get-in (store/kg) [:concepts (:id data)]) [:p.card-dup (t :chat/vocab-exists)])
    (when (and (seq (get-in (store/kg) [:concepts (:id data) :properties "fields"])) (seq (get-in data [:properties "fields"])))
      [:p.muted.card-kept (t :chat/vocab-fields-kept)])
@@ -3472,6 +3517,7 @@
    (when (:ordering? data) [:p.card-tag.relation-ordering (t :chat/relation-ordering)])
    (when (seq (:description data)) [:p (:description data)])
    (when (seq (:evidence data)) [:p.muted "«" (:evidence data) "»"])
+   [unsure-line data]
    [:div.row
     [:button.primary.relation-accept {:disabled (foreign?) :on-click #(accept! c)} (t :chat/accept)]
     [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]])
@@ -3502,6 +3548,7 @@
    (when (false? (:stated data)) [:span.card-tag.tag-inferred (t :chat/inferred)])
    [:b (:title data)] [:p (:definition data)]
    (when (seq (:evidence data)) [:p.muted "«" (:evidence data) "»"])
+   [unsure-line data]
    (when-let [d (fold/near-duplicate (store/kg) data)]
      [:p.card-dup (t :chat/looks-like {"{title}" (:title d)})])
    (when typed [:div.card-fields
@@ -3534,6 +3581,7 @@
      [:b (str (title (:from data)) " —" (rel-label (keyword (or (:type data) (default-relation)))) "→ " (title (:to data)))])
    (when (:why data) [:p (:why data)])
    (when (seq (:signals data)) [:p.muted (str (t :chat/engine-prefix) (str/join "; " (:signals data)))])
+   [unsure-line data]
    [:div.row
     [:button.primary {:disabled (foreign?) :on-click #(accept! c)} (t :chat/accept)]
     [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]])
@@ -4170,13 +4218,13 @@
      ;; topics exist; each still goes through the guard, a refusal stays as
      ;; a refused card (business dogfood 2026-10-15: 300 cards, 18 minutes)
      (when-not (foreign?)
-       ;; a card the author must look at — a possible duplicate, or an answer the
-       ;; model itself calls an inference — is never accepted in bulk
+       ;; a card the author must look at — a possible duplicate, an inference,
+       ;; the model unsure — is never accepted in bulk (`flagged?`)
        (let [flagged? #(flagged? kg %)
              kind (fn [k] (filter #(and (= k (:card %)) (not (:refused %))) ready))
              topics (remove flagged? (concat (kind :concept) (kind :type)))
              links (remove flagged? (concat (kind :edge) (kind :relation)))
-             held (count (filter flagged? (concat (kind :concept) (kind :edge))))]
+             held (count (filter flagged? (concat (kind :concept) (kind :type) (kind :edge) (kind :relation))))]
          (when (or (> (count topics) 1) (> (count links) 1) (pos? held))
            [:div.accept-all
             (when (> (count topics) 1)

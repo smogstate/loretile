@@ -645,6 +645,7 @@ label.auto-accept .muted { font-size: 12.5px; }
 .cards .accept-all-held { font-size: 12px; align-self: center; }
 .card .tag-inferred { background: color-mix(in srgb, var(--stale) 25%, transparent); margin-left: 6px; }
 .card .card-dup { font-size: 12px; color: var(--stale); margin: 4px 0; }
+.card .card-unsure { font-size: 12px; color: var(--muted); margin: 4px 0; padding-left: 6px; border-left: 2px solid var(--stale); }
 .card-drafts { margin-top: 8px; display: flex; flex-direction: column; gap: 4px;
   border-top: 1px dashed var(--line); padding-top: 6px; }
 .card .draft { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; cursor: pointer; }

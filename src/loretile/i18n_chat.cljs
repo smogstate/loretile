@@ -159,7 +159,8 @@
    :chat/card-missing {:ru "Не хватает обязательных полей: {fields} — заполните, чтобы принять." :de "Es fehlen Pflichtfelder: {fields} — ausfüllen, um anzunehmen." :en "Required fields missing: {fields} — fill them in to accept."}
    :chat/looks-like {:ru "Похоже на «{title}» — не дубликат ли?" :de "Ähnelt «{title}» — ein Duplikat?" :en "Looks like «{title}» — a duplicate?"}
    :chat/cq-like {:ru "Похоже на вопрос «{q}»" :de "Ähnelt der Frage «{q}»" :en "Looks like the question «{q}»"}
-   :chat/accept-all-held {:ru "{n} — посмотрите сами: похоже на дубликат или вывод" :de "{n} — selbst prüfen: mögliches Duplikat oder Schlussfolgerung" :en "{n} to check yourself: a possible duplicate or an inference"}
+   :chat/accept-all-held {:ru "{n} — посмотрите сами: похоже на дубликат, вывод или ИИ не уверен" :de "{n} — selbst prüfen: mögliches Duplikat, Schlussfolgerung oder die KI ist unsicher" :en "{n} to check yourself: a possible duplicate, an inference or the AI is unsure"}
+   :chat/unsure {:ru "ИИ не уверен: {why}" :de "Die KI ist unsicher: {why}" :en "The AI is unsure: {why}"}
    :chat/accept-all-topics {:ru "Принять все темы ({n})" :de "Alle Themen annehmen ({n})" :en "Accept all topics ({n})"}
    :chat/accept-all-topics-data {:ru "Принять все узлы ({n})" :de "Alle Knoten annehmen ({n})" :en "Accept all nodes ({n})"}
    :chat/accept-all-links {:ru "Принять все связи ({n})" :de "Alle Verknüpfungen annehmen ({n})" :en "Accept all links ({n})"}

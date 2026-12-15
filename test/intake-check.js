@@ -47,7 +47,19 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
       if (/THROW-ME/.test(user)) return Promise.reject(new TypeError('Failed to fetch'));
       window.__calls.push(body.system.includes('Выдели из присланного') ? 'topics' : 'links');
       let reply;
-      if (body.system.includes('Выдели из присланного')) {
+      if (/UNSURE-DOC/.test(user)) {
+        // the model unsure of one node, then of one link (2026-12-16: «Any uncertainty — show a card»)
+        window.__topics.push(body.system);
+        reply = { concepts: [['u-a', 'Альфа'], ['u-b', 'Бета'], ['u-c', 'Гамма'], ['u-d', 'Дельта']].map(([id, title]) => ({ id, type: 'Concept', title, definition: 'Определение: ' + title,
+          ...(id === 'u-c' ? { unsure: 'термин употреблён двусмысленно' } : {}) })), note: 'ok' };
+      } else if (/^- u-/m.test(body.system)) {
+        window.__links = (window.__links || []).concat([body.system]);
+        const a = [...body.system.matchAll(/^- (\S+) \(«/gm)].map((m) => m[1]);
+        const b = [...body.system.matchAll(/^ {2}(\S+) \(«/gm)].map((m) => m[1]);
+        const pairs = a.map((x, i) => [x, b[i]]).filter(([x, y]) => x !== 'u-c' && y !== 'u-c').slice(0, 2);
+        window.__pairs = pairs.map(([x, y]) => [y, x]);
+        reply = { edges: pairs.map(([x, y], i) => ({ from: y, to: x, type: 'requires', why: 'порядок', ...(i === 1 ? { unsure: 'направление — догадка' } : {}) })) };
+      } else if (body.system.includes('Выдели из присланного')) {
         window.__topics.push(body.system);
         const pages = [...user.matchAll(/\[стр\. (\d+)\]/g)].map((m) => m[1]);
         reply = {
@@ -278,6 +290,55 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   await page.type('.composer textarea', 'привет'); await page.click('.composer .chat-sendbtn'); await sleep(1200);
   check((await page.evaluate(() => window.__calls.length)) === n0 + 1, 'the next Send goes to the model');
   fs.unlinkSync(BIG); fs.unlinkSync(BAD);
+
+  // ANY UNCERTAINTY — SHOW A CARD (2026-12-16): what the model marks `unsure` says why on its
+  // card, and neither «Accept all» nor «Accept everything it proposes» takes it in
+  const UNSURE = path.join(__dirname, 'fixture-unsure.txt');
+  fs.writeFileSync(UNSURE, 'UNSURE-DOC Альфа, Бета, Гамма и Дельта.');
+  const unsureRead = async (title, auto) => {
+    await page.click('.chat-head .pt-new'); await sleep(200);
+    await page.evaluate(() => { const b = document.querySelector('.confirm-new .keep'); if (b) b.click(); }); await sleep(300);
+    await G.newGraph(page, BASE, title);
+    await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(300);
+    await page.evaluate(() => { window.__topics = []; window.__links = []; });
+    await (await page.$('.composer input[type=file]')).uploadFile(UNSURE);
+    for (let i = 0; i < 40 && !(await page.$('.card-triage')); i++) await sleep(250);
+    if (auto) await page.click('.card-triage .triage-auto');
+    await G.passTriage(page, 'content');
+    for (let i = 0; i < 20 && !(await page.$('.intake-progress')); i++) await sleep(100);
+    for (let i = 0; i < 80 && await page.$('.intake-progress'); i++) await sleep(250);
+    await sleep(800);
+  };
+  const accepted = (log, id) => new RegExp(':node-set "' + id + '" \\{[^\\]]*:status :accepted').test(log);
+  const linked = (log, a, b) => new RegExp(':edge-set "' + a + '" :requires "' + b + '" \\{[^}]*:status :accepted').test(log);
+  const unsureLines = () => page.$$eval('.cards .card-unsure', (es) => es.map((e) => e.textContent));
+  // unticked: «Accept all» skips the node the model is unsure about, then the link
+  await unsureRead('Пятый граф', false);
+  const us = await page.evaluate(() => ({ topics: window.__topics, links: window.__links }));
+  check(/поле "unsure": одна короткая фраза/.test(us.topics[0] || '') && /поле "unsure"/.test((us.links || [])[0] || '')
+        && /Поля note, why и unsure пиши на языке пользователя: ru/.test(us.topics[0] || ''),
+    'both readings ask the model to mark what it is unsure about, in the user\'s language');
+  check((await unsureLines()).join('|') === 'ИИ не уверен: термин употреблён двусмысленно', 'the unsure node says why on its card: ' + (await unsureLines()).join('|'));
+  check(/^Принять все темы \(3\)$/.test(await page.$eval('.accept-all-topics', (e) => e.textContent).catch(() => '')), '«Accept all» counts 3 topics, not the unsure one');
+  await page.click('.accept-all-topics'); await sleep(1200);
+  let ul = await page.evaluate(() => loretileLog());
+  check(accepted(ul, 'u-a') && accepted(ul, 'u-b') && accepted(ul, 'u-d') && !accepted(ul, 'u-c'), '«Accept all» took the three, not the unsure one');
+  check((await unsureLines()).length === 2 && (await unsureLines()).includes('ИИ не уверен: направление — догадка') && await page.$('.accept-all-links') === null
+        && /^2 — посмотрите сами/.test(await page.$eval('.accept-all-held', (e) => e.textContent).catch(() => '')),
+    'the unsure link waits too, offered to no «Accept all»: 2 to check by hand');
+  // ticked: everything else goes in by itself, the two stay, counted as left
+  await unsureRead('Шестой граф', true);
+  ul = await page.evaluate(() => loretileLog());
+  const uLinks = await page.evaluate(() => window.__pairs || []);
+  check(accepted(ul, 'u-a') && accepted(ul, 'u-b') && accepted(ul, 'u-d') && !accepted(ul, 'u-c'), 'ticked: the three nodes accepted, the unsure one not');
+  check(uLinks.length === 2 && linked(ul, ...uLinks[0]) && !linked(ul, ...uLinks[1]), 'the sure link accepted, the unsure one not: ' + JSON.stringify(uLinks));
+  check((await unsureLines()).length === 2, 'both stay as cards, each saying why: ' + (await unsureLines()).join('|'));
+  check(/Принято 4, осталось 2\./.test(await page.$eval('.msgs', (e) => e.textContent)), '«Accepted 4, left 2»');
+  // accepted by hand, it goes in as usual
+  await page.evaluate(() => { const c = [...document.querySelectorAll('.cards .card')].find((c) => /Гамма/.test(c.textContent)); if (c) c.querySelector('button.primary').click(); });
+  await sleep(700);
+  check(accepted(await page.evaluate(() => loretileLog()), 'u-c'), 'accepted by hand, the unsure node goes in');
+  fs.unlinkSync(UNSURE);
 
   fs.unlinkSync(FIXTURE);
   await browser.close();
