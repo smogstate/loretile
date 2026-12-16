@@ -979,6 +979,8 @@
    :ui/palette-to-author {:ru "Карта графа (автор)" :de "Graphkarte (Autor)" :en "Graph map (author)"}
    :ui/error-unknown-route {:ru "Нет такой страницы: {route} — открыта карта." :de "Diese Seite gibt es nicht: {route} — die Karte ist geöffnet." :en "No such page: {route} — the map is open."}
    :ui/error-server-refused {:ru "Правка не сохранена: {why}" :de "Änderung nicht gespeichert: {why}" :en "Edit not saved: {why}"}
+   :ui/error-signed-out {:ru "Ваш вход истёк — перезагрузите страницу, чтобы войти снова." :de "Ihre Anmeldung ist abgelaufen — laden Sie die Seite neu, um sich erneut anzumelden." :en "Your sign-in has expired — reload the page to sign in again."}
+   :ui/reload {:ru "Перезагрузить" :de "Neu laden" :en "Reload"}
    :ui/error-server-unreachable {:ru "Нет связи — изменения сейчас не сохранятся." :de "Keine Verbindung — Änderungen werden gerade nicht gespeichert." :en "No connection — changes will not be saved right now."}
    :ui/saving {:ru "Сохраняется…" :de "Wird gespeichert…" :en "Saving…"}
    :ui/hidden-links {:ru "Не показано связей: {n} — нажмите, чтобы раскрыть их рядом" :de "{n} weitere Verbindungen nicht gezeigt — antippen, um sie daneben aufzuklappen" :en "{n} more links not shown — tap to open them beside it"}

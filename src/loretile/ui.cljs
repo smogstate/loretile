@@ -5459,6 +5459,7 @@
        ;; server-first graphs (wiki/Graph-Store.md): the server's guard said no,
        ;; in its own words; or the server was out of reach and the edits went back
        :server-refused (t :ui/error-server-refused {"{why}" (error-text detail)})
+       :signed-out (t :ui/error-signed-out)
        :server-unreachable (t :ui/error-server-unreachable)
        ;; a view step the server could not replay: taken back (scene/ask!)
        :view-failed (t :ui/view-failed {"{why}" detail})
@@ -5584,6 +5585,9 @@
         [:details.error-raw [:summary (t :ui/error-details)] [:pre raw]])]
      (when (= :server-unreachable (:error err))
        [:button.retry {:on-click retry!} (t :ui/retry)])
+     ;; a sign-in in front of the server ended: only a reload goes through it again
+     (when (= :signed-out (:error err))
+       [:button.retry.reload {:on-click #(.reload js/location)} (t :ui/reload)])
      [:button {:on-click #(reset! store/last-error nil) :title (t :ui/close) :aria-label (t :ui/close)} [icons/icon :close]]]))
 
 ;; kintale's graph-side rail: icon-only round buttons stacked at the

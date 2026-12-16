@@ -165,7 +165,28 @@
   "The server answered: a «no connection» banner goes (what it held back
    stays held — `store/retry!` is asked for, never automatic)."
   []
-  (when (= :server-unreachable (:error @store/last-error)) (reset! store/last-error nil)))
+  (when (#{:server-unreachable :signed-out} (:error @store/last-error)) (reset! store/last-error nil)))
+
+(defonce ^:private probing (atom false))
+
+(defn- probe-sign-in!
+  "Requests fail: is the server out of reach, or does a sign-in in front of it
+   answer instead (2026-12-16: a site behind a company SSO proxy showed «No
+   connection» every morning — the proxy's session had ended overnight and it
+   redirected every request to its login page, which the browser refuses
+   inside the page; a reload fixed it)? One ask of api/health that does not
+   follow redirects: a redirect or 401/403/407 → the banner says the sign-in
+   ended and offers Reload; a network failure → «No connection» stays."
+  []
+  (when-not @probing
+    (reset! probing true)
+    (-> (js/fetch "api/health" #js {:redirect "manual" :cache "no-store"})
+        (.then (fn [^js r]
+                 (when (and (or (= "opaqueredirect" (.-type r)) (#{401 403 407} (.-status r)))
+                            (= :server-unreachable (:error @store/last-error)))
+                   (reset! store/last-error {:error :signed-out}))))
+        (.catch (fn [_] nil))
+        (.finally #(reset! probing false)))))
 
 (defn refresh-list!
   "List the server's graphs again — and forget those this device lists that
@@ -637,6 +658,10 @@
 (defn start!
   "Wire the hook and the timers."
   []
+  ;; «No connection» — or a sign-in in front of the server that ended (`probe-sign-in!`)
+  (add-watch store/last-error ::sign-in
+             (fn [_ _ old e] (when (and (= :server-unreachable (:error e)) (not= :server-unreachable (:error old)))
+                               (probe-sign-in!))))
   ;; the store asks here for what the server holds: a graph's seed, its whole log
   (reset! store/fetch-seed fetch-seed!)
   (reset! store/fetch-log fetch-log!)
