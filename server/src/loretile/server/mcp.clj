@@ -47,9 +47,13 @@
   [tool]
   (if (= "validate-json" (:name tool))
     (assoc-in tool [:inputSchema :properties :graph] graph-arg)
-    (-> tool
-        (assoc-in [:inputSchema :properties :graph] graph-arg)
-        (update-in [:inputSchema :required] #(vec (cons "graph" %))))))
+    (cond-> (-> tool
+                (assoc-in [:inputSchema :properties :graph] graph-arg)
+                (update-in [:inputSchema :required] #(vec (cons "graph" %))))
+      ;; no map here: a conversation tool's scope is the graph (or every graph)
+      (get-in tool [:inputSchema :properties :scope])
+      (update-in [:inputSchema :properties :scope] #(-> % (update :enum (fn [e] (vec (remove #{"view"} e))))
+                                                       (update :description str/replace #"; view: [^;]*" ""))))))
 
 (defn- search-run
   "search-nodes by the server's search (FTS, and vectors when a model makes
@@ -267,10 +271,11 @@
     [(str "No graph " graph " on this server (list-graphs).") true]
     ;; conversations live beside the graph: the store answers, no graph read
     (:conversations? t) [((:run t) nil (dissoc args :graph)
-                          {:conversations (fn [{:keys [id] :as f}]
+                          {:conversations (fn [{:keys [id scope] :as f}]
                                             (if id
                                               (some-> (conversations/fetch graph id) vector)
-                                              (:conversations (conversations/listed (assoc f :graph graph)))))})
+                                              (:conversations (conversations/listed (cond-> (dissoc f :scope)
+                                                                                      (not= "all" scope) (assoc :graph graph))))))})
                          false]
     ;; a big graph: each tool reads the part it needs from SQL
     (graphs/big? graph) [(big-run (:name t) graph (dissoc args :graph) (:run t)) false]
@@ -334,7 +339,7 @@
                                  "list-graphs first, then describe-ontology, search-nodes and open-node on a graph's URN. "
                                  "A node marked STALE was written from a source that has since changed; a link marked «inferred» is a model's conclusion, not a quote. "
                                  "Each node and link says whether a person reviewed it since it last changed («reviewed by …» or «not reviewed»): what agents, imports and the API wrote is unreviewed until a person looks — say so when your answer leans on unreviewed nodes, and pass reviewed: true to list-nodes, search-nodes or list-edges to read only what a person checked."
-                                 " People discuss nodes, links and the graph in conversations; questions a reading could not settle wait there as open conversations: list-conversations lists the open ones, open-conversation reads one whole."
+                                 " People discuss nodes, links and the graph in conversations; questions a reading could not settle wait there as open conversations: list-conversations lists the open ones, search-conversations finds them by words and meaning («was this discussed?»), open-conversation reads one whole."
                                  (when (writes?) " Writes (change, create-graph, start-conversation, reply-to-conversation) are judged by the graph's rules like any author's edit and are visible to every user at once.")
                                  ;; the design principles (loretile.design): the same advice the in-app assistant gives
                                  "\n\nDESIGNING AN ONTOLOGY (check-model judges a model and names the principle a problem breaks):\n"

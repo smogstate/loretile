@@ -2,13 +2,18 @@
   "Conversations (loretile.server.conversations): started on a node, a link
    and the graph, replied to, resolved and reopened; the filters and counts;
    @mentions and the people to mention; expert questions migrated once; the
-   view step; the read tools; a deleted graph takes its conversations."
+   view step; the read tools; a deleted graph takes its conversations; the
+   search index kept current, searched by words and meaning, scoped by a
+   view's nodes, backfilled once."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [loretile.server.config :as config]
             [loretile.server.conversations :as conv]
+            [loretile.server.embedder :as embedder]
             [loretile.server.graphs :as graphs]
+            [loretile.graph-store :as gs]
             [loretile.server.mcp :as mcp]
+            [loretile.server.projection :as proj]
             [loretile.server.scenes :as scenes]
             [loretile.server.test-model :as tm])
   (:import (java.nio.file Files)
@@ -177,3 +182,82 @@
     (is (= 1 (count (:conversations (conv/listed {:graph d})))))
     (is (= {:deleted d} (graphs/delete! d)))
     (is (empty? (:conversations (conv/listed {:graph d}))))))
+
+;; --- search (words + meaning), scope by a view's nodes, the backfill ------------------
+
+(def s-g "urn:test:conv:search")
+(defonce s-made
+  (graphs/append! s-g [(apply e s-g "s1" (concat [tm/bind [:graph-set {:title "Поиск"}]] (map topic ["a" "b" "c"])
+                                                 [[:edge-set "b" :requires "a" {}]]))]
+                  0))
+
+(defn- found [opts] (:conversations (conv/listed (assoc opts :graph s-g))))
+
+(deftest the-index-is-kept-current-and-searched-by-words-and-meaning
+  (is (= 1 (:seq s-made)) (pr-str s-made))
+  (let [c (ok (conv/start! s-g {:target {:kind "node" :id "a"} :text "Кто владелец процесса?" :author anna}))]
+    (is (empty? (found {:q "счёт-фактура"})) "not said yet")
+    (ok (conv/post! s-g {:id (:id c) :text "Это про выставление счетов: счёт-фактура уходит в бухгалтерию." :author boris}))
+    (let [[hit :as hits] (found {:q "фактура"})]
+      (is (= [(:id c)] (map :id hits)) "a message posted is found at once")
+      (is (= "words" (get-in hit [:match :why])))
+      (is (= ["фактура"] (get-in hit [:match :words])))
+      (is (= ["Борис" true] ((juxt :name #(str/includes? (:text %) "бухгалтерию")) (get-in hit [:match :message]))) "the best-matching message quoted"))
+    (is (some #{(:id c)} (map :id (found {:q "Тема"}))) "what it is on, by its title (no message says it)")
+    (is (= [(:id c)] (map :id (found {:q "борис"}))) "who wrote")
+    (is (= [(:id c)] (map :id (:conversations (second (conv/api s-g {:op "search" :query "бухгалтерию"})))))  "the op")
+    (is (= 400 (first (conv/api s-g {:op "search" :query " "}))) "nothing to find")
+    (is (some #{(:id c)} (map :id (:conversations (second (conv/api g {:op "search" :query "бухгалтерию" :scope "all"}))))) "scope all: every graph")
+    (is (empty? (:conversations (second (conv/api g {:op "search" :query "бухгалтерию"})))) "scope graph: that one only")
+    (testing "by meaning: the vectors the embedder keeps for the messages, a floor below which nothing is similar"
+      (let [d @graphs/db
+            texts (map :text (:messages (conv/one s-g (:id c))))
+            far (ok (conv/start! s-g {:target {:kind "node" :id "b"} :text "Погода на складе" :author anna}))]
+        (is (some #(= [(gs/text-hash "Погода на складе") "Погода на складе"] %) (#'embedder/messages-pending d "m" 10000))
+            "the embedder's queue holds the messages' texts")
+        (proj/put-vectors! d "m" (concat (map #(vector (gs/text-hash (conv/embed-text %1)) %2) texts [[0.0 1.0] [1.0 0.1]])
+                                         [[(gs/text-hash "Погода на складе") [0.0 1.0]]]))
+        (is (not-any? #(= (gs/text-hash "Погода на складе") (first %)) (#'embedder/messages-pending d "m" 10000)) "and not once embedded")
+        (let [hits (found {:q "инвойсы" :model "m" :vec [1.0 0.0]})]
+          (is (= [(:id c)] (map :id hits)) "found by meaning alone, the far one below the floor")
+          (is (= "meaning" (get-in (first hits) [:match :why])))
+          (is (str/includes? (get-in (first hits) [:match :message :text]) "бухгалтерию") "the nearest message quoted"))
+        (is (= [(:id c) (:id far)] (map :id (found {:q "погода владелец" :model "m" :vec [0.9 0.2]})))
+            "words and meaning fused: in both first")
+        (is (= "both" (get-in (first (found {:q "владелец" :model "m" :vec [1.0 0.0]})) [:match :why])))))))
+
+(deftest a-view-s-nodes-scope-the-list
+  (let [on-a (ok (conv/start! s-g {:target {:kind "node" :id "a"} :text "Про a" :author anna}))
+        link (ok (conv/start! s-g {:target {:kind "edge" :from "b" :type "requires" :to "a"} :text "Про связь" :author anna}))
+        on-c (ok (conv/start! s-g {:target {:kind "node" :id "c"} :text "Про c" :author anna}))
+        whole (ok (conv/start! s-g {:target {:kind "graph"} :text "Про граф" :author anna}))
+        these #{(:id on-a) (:id link) (:id on-c) (:id whole)}
+        ids #(set (filter these (map :id (:conversations (second (conv/api s-g %))))))]
+    (is (= #{(:id link)} (ids {:op "list" :node-ids ["b"]})) "a link with an end in the view")
+    (is (= #{(:id on-a) (:id link)} (ids {:op "list" :node-ids ["a"]})))
+    (is (not (contains? (ids {:op "list" :node-ids ["a" "b"]}) (:id whole))) "the graph's own is not on a node")
+    (is (= #{} (ids {:op "list" :node-ids []})) "an empty view: none")
+    (is (= #{(:id on-c)} (ids {:op "search" :query "Про" :node-ids ["c"]})) "search, scoped too")
+    (let [call #(first (mcp/run-read-tool s-g %1 %2))]
+      (is (str/includes? (call "list-conversations" {:scope "view" :node-ids ["c"]}) "Про c"))
+      (is (not (str/includes? (call "list-conversations" {:scope "view" :node-ids ["c"]}) "Про связь")))
+      (is (str/starts-with? (call "list-conversations" {:scope "view"}) "no view is on") "no view: the whole graph, said")
+      (let [t (call "search-conversations" {:query "связь"})]
+        (is (str/includes? t (str (:id link) " — [open] on link")) t)
+        (is (str/includes? t "matched: words: связь") t))
+      (is (str/includes? (call "search-conversations" {:query "связь" :scope "all"}) (str "in graph " s-g))))
+    (testing "MCP has no view: its scope is the graph or every graph"
+      (let [ts (get-in (mcp/handle {:id 1 :method "tools/list"}) [:result :tools])
+            scope #(get-in (first (filter (fn [t] (= % (:name t))) ts)) [:inputSchema :properties :scope :enum])]
+        (is (= ["graph"] (scope "list-conversations")))
+        (is (= ["graph" "all"] (scope "search-conversations")))))))
+
+(deftest the-index-is-backfilled-once
+  (let [c (ok (conv/start! s-g {:target {:kind "node" :id "b"} :text "Старая беседа про архив" :author anna}))
+        d @graphs/db]
+    ;; a database from before the index: the conversation is there, its rows are not
+    (proj/exec! d "DELETE FROM conversations_fts WHERE conv=?" (:id c))
+    (is (empty? (found {:q "архив"})))
+    (is (pos? (conv/index-all!)))
+    (is (= [(:id c)] (map :id (found {:q "архив"}))))
+    (is (zero? (conv/index-all!)) "once: what is indexed is left")))

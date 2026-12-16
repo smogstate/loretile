@@ -30,6 +30,7 @@
             [reagent.core :as r]
             [loretile.i18n :refer [t] :as i18n]
             [loretile.llm :as llm]
+            [loretile.scene :as scene]
             [loretile.sync :as sync]))
 
 (defonce ^:private registry (atom {}))
@@ -175,6 +176,15 @@
        "получишь результаты и ответишь. Не выдумывай того, что можно посмотреть.\n"
        (tool-lines offer)))))
 
+(defn- with-view
+  "A conversation read scoped to the VIEW: the map's node ids go with it —
+   the server cannot know what this map shows (with none on: the graph)."
+  [name args]
+  (let [ids (when (and (#{"list-conversations" "search-conversations"} name)
+                       (= "view" (or (:scope args) (get args "scope"))))
+              (get (scene/info) "ids"))]
+    (cond-> args (sequential? ids) (assoc :node-ids (vec ids)))))
+
 (defn run-call
   "One requested call → {:name :args :result} (a result may be a promise).
    A read the server offers (`:server` in ctx) runs there — the browser's own
@@ -185,7 +195,7 @@
     {:name name :args args
      :result (cond
                (contains? (:server ctx) name)
-               (-> (sync/graph-op "tools" {:graph (:graph-id ctx) :name name :args (or args {})})
+               (-> (sync/graph-op "tools" {:graph (:graph-id ctx) :name name :args (with-view name (or args {}))})
                    (p/catch (fn [e] (if tool
                                       (:result (run-call (dissoc ctx :server) {:name name :args args}))
                                       (str "the server did not answer: " (ex-message e))))))

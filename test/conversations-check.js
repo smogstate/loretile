@@ -7,7 +7,9 @@
 // Mentioned — the default when one is open there — Mine (started OR only
 // replied in), Open, Resolved, All; a search; a card lands on its entity with
 // the conversation open, and its «new» dot clears); the drawer's badge; the
-// Views drop-down's «Open conversations (N)» and its view; the map's marker.
+// Views drop-down's «Open conversations (N)» and its view; the map's marker;
+// the search (the server's index, across graphs, why each card matched) and
+// the palette's «Conversations» group, a pick opening one on its entity.
 // A colleague, Борис, writes through the API.
 // Usage: node test/conversations-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
@@ -297,6 +299,35 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
     const shared = (await list()).find((c) => c.target.kind === 'node' && c.target.id === 'b' && c.messages[0].text === 'Что такое Бета?');
     check(shared && shared.messages.length === 2 && shared.messages[0].author === ME && shared.messages[1].author === 'assistant'
           && shared.messages[1].text === 'Бета — платёжный шлюз парка.', 'on Бета: the chat\'s turns as its first messages, the person\'s and the assistant\'s: ' + JSON.stringify(shared && shared.messages));
+
+    // (15) SEARCH (the server's index): the page searches every graph, each card says why it
+    // matched and quotes the message that did; the palette lists the open graph's under «Обсуждения»
+    const onOnt = await app.op('conversations', { graph: ONT, op: 'start', target: { kind: 'node', id: 'Service' },
+      text: 'Ретраи платежей описать отдельным типом?', author: BORIS }).then((r) => r.json());
+    await conv({ op: 'post', id: onC.id, text: 'Ретраи живут в Гамме, пока её не выключат', author: BORIS });
+    await page.evaluate(() => { location.hash = '#/conversations'; });
+    await page.waitForSelector('.conv-tab.all', { timeout: 10000 });
+    await page.click('.conv-tab.all'); await sleep(600);
+    await page.type('.conv-search', 'ретраи');
+    check(await until((a, b) => [a, b].every((id) => document.querySelector(`.conv-card[data-id="${id}"] .conv-card-why`)), 10000, onOnt.id, onC.id),
+      'a search across graphs: «ретраи» finds the other graph\'s and Гамма\'s');
+    cs = await cards();
+    const why = (id) => page.$eval(`.conv-card[data-id="${id}"] .conv-card-why`, (e) => e.textContent);
+    check(cs.length === 2 && /слова: ретраи/.test(await why(onC.id)) && /Борис: Ретраи живут в Гамме/.test(await why(onC.id)),
+      `why it matched, the message quoted: «${await why(onC.id)}»`);
+    check(/Сервисы/.test(await text(`.conv-card[data-id="${onOnt.id}"] .conv-card-graph`) || ''), 'the other graph\'s card names its graph');
+    await page.evaluate(() => { location.hash = '#/'; }); await sleep(800);
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyK'); await page.keyboard.up('Control');
+    await page.waitForSelector('.cmd-input', { timeout: 5000 });
+    await page.type('.cmd-input', 'ретраи');
+    check(await until(() => [...document.querySelectorAll('.cmd-list li')].some((l) => /Обсуждения/.test((l.querySelector('.cmd-group') || {}).textContent || '')
+                                                                                && /Гамма/.test(l.textContent)), 10000),
+      'the palette: Гамма\'s conversation under «Обсуждения» (the open graph\'s only)');
+    check(!(await page.$$eval('.cmd-list li', (ls) => ls.some((l) => /Service/.test(l.textContent)))), 'not the other graph\'s');
+    await page.evaluate(() => [...document.querySelectorAll('.cmd-list li')].find((l) => /Обсуждения/.test(l.textContent)).click());
+    check(await until((g) => location.hash === '#/g/' + encodeURIComponent(g) + '/c/c', 10000, DATA)
+          && await until((id) => /Ретраи живут в Гамме/.test((document.querySelector(`.gpopup .conv.expanded[data-id="${id}"]`) || {}).textContent || ''), 10000, onC.id),
+      'a pick lands on Гамма with the conversation open');
   } finally {
     await browser.close();
     await app.stop();

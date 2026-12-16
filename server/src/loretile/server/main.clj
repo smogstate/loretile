@@ -37,10 +37,13 @@
                                 {:graph :name :args} → one read tool's text, run as /api/mcp runs it (the in-app
                                 assistant's reads; never a write tool, whatever [:mcp :writes] says)
      POST /api/graph/conversations {:graph :op …} → conversations on the graph's entities (loretile.server.conversations):
-                                op list (default; status mine mentioned target node q) | get {id} | people |
+                                op list (default; status mine mentioned target node node-ids q) |
+                                search {query status? scope: graph|all node-ids?} (words + meaning, best first, each
+                                with its match) | get {id} | people |
                                 start {target text author source? ai? mentions?} | post {id text author mentions?} |
                                 resolve {id author note? change?} | reopen {id author} — JSON
-     POST /api/conversations    {:mine? :mentioned? :status? :q?} → the conversations of every graph (a person's own list)
+     POST /api/conversations    {:mine? :mentioned? :status? :q?|:query? :node-ids?} → the conversations of every graph
+                                (a person's own list; `q` searches them: best first, each with its match)
      POST /api/saved-view       {:id} → one saved view (a shared link names only the view)
      POST /api/changesets       (markdown, front matter `graph:`) → 201; Bearer [:changesets :token] once set; open before
      POST /api/changeset        {:id} → {:id :graph :title :source :text}
@@ -414,7 +417,9 @@
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (not (map? b)) (send-text! ex 400 "POST {:mine? :mentioned? :status? :q?}")
-      :else (send-json! ex 200 (json/write-str (conversations/listed (select-keys b [:status :mine :mentioned :q :limit])) :escape-unicode false)))))
+      :else (send-json! ex 200 (json/write-str (conversations/listed (cond-> (select-keys b [:status :mine :mentioned :q :node-ids :limit])
+                                                                         (:query b) (assoc :q (:query b))))
+                                               :escape-unicode false)))))
 
 (defn- changeset-api!
   "POST /api/changeset — {:id …} (EDN or JSON) → one changeset {:id :graph :title :source :text}."
@@ -646,5 +651,7 @@
     (migrate/migrate!)
     ;; expert questions (2026-12-15) become conversations, once per graph
     (conversations/migrate!)
+    ;; their search index: a database from before it, the migration's — once
+    (conversations/index-all!)
     (embedder/start! graphs/db))
   (start!))

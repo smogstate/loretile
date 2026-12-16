@@ -34,7 +34,10 @@
       (is (nil? (:error (a/ingest {} (clojure.walk/keywordize-keys [(create card {"form" {}})]))))))
     (testing "the basic catalog's id works for basic components, not for ours"
       (is (nil? (rejected [(msg "createSurface" {"surfaceId" "x" "catalogId" a/basic-catalog "components" [(c "root" "Text" "text" "hi")]})])))
-      (is (rejected [(msg "createSurface" {"surfaceId" "x" "catalogId" a/basic-catalog "components" [(c "root" "NodeChip" "node" "a")]})])))))
+      (is (rejected [(msg "createSurface" {"surfaceId" "x" "catalogId" a/basic-catalog "components" [(c "root" "NodeChip" "node" "a")]})])))
+    (testing "a conversation the answer found: its id and a label"
+      (is (nil? (rejected [(create [(c "root" "ConversationChip" "conversation" "c1" "label" "Кто владелец?")])])))
+      (is (re-find #"label" (str (rejected [(create [(c "root" "ConversationChip" "conversation" "c1")])])))))))
 
 (deftest what-rejects-a-ui
   (let [one (fn [& comps] [(create (vec comps))])]

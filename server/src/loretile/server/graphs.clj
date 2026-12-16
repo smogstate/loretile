@@ -458,7 +458,7 @@
 
 (defonce ^:private query-vecs (atom {}))   ; [model text] → vector — a query asked again costs nothing
 
-(defn- query-vec
+(defn query-vec
   "The query's vector from the embedding provider (inside the daily cap), or
    nil: no model, or the provider refused or failed — the search then goes
    by words."

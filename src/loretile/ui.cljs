@@ -5233,18 +5233,34 @@
        (filter (comp seq :label))
        (map (fn [{:keys [topic] :as r}] (assoc r :icon :notes :run #(goto! (str "#/c/" (js/encodeURIComponent topic))))))))
 
+(defn- conversation-row
+  "A conversation the palette found (the server's index): what it is on, the
+   message that matched (else its first); a pick opens it on its entity."
+  [c]
+  (let [{:keys [name text]} (or (get-in c [:match :message]) (first (:messages c)))]
+    {:key (str "conv-" (:id c)) :label (:title c) :icon :chat :group (t :ui/conversations)
+     :hint (str name ": " (if (> (count text) 60) (str (subs text 0 60) "…") text))
+     :run #(conv/go! c)}))
+
 (defn palette [kg]
   (let [q (r/atom "") sel (r/atom 0)
         found (r/atom nil)   ; {:q :rows} — the server's answer for query q (a windowed graph)
+        convs (r/atom nil)   ; {:q :rows} — the open graph's conversations that query q finds
         timer (atom nil)
         ask! (fn [text]
                (js/clearTimeout @timer)
-               (when (and (store/windowed?) (not (str/blank? text)))
+               (when-not (str/blank? text)
                  (let [gid @store/current]
                    (reset! timer (js/setTimeout
-                                  #(-> (sync/search gid text 12)
-                                       (p/then (fn [hits] (reset! found {:q text :rows (vec (server-topic-rows hits))})))
-                                       (p/catch (fn [_] nil)))
+                                  (fn []
+                                    (when (store/windowed?)
+                                      (-> (sync/search gid text 12)
+                                          (p/then (fn [hits] (reset! found {:q text :rows (vec (server-topic-rows hits))})))
+                                          (p/catch (fn [_] nil))))
+                                    (when (and gid (not (#{:catalog :learn} (:view @route))))
+                                      (-> (conv/search! gid text 3)
+                                          (p/then (fn [cs] (reset! convs {:q text :rows (mapv conversation-row cs)})))
+                                          (p/catch (fn [_] nil)))))
                                   200)))))]
     (fn [_]
       (let [lq (str/lower-case @q)
@@ -5287,9 +5303,11 @@
             acts (if in-view
                    (vec (sort-by #(if (:in-view %) 0 1) (map #(cond-> % (in-view (:topic %)) (assoc :in-view true)) acts)))
                    acts)
+            ;; the conversations the query finds, after the topics (a «Conversations» group)
+            crows (let [{cq :q rows :rows} @convs] (when (= cq @q) rows))
             acts (if typed?
                    (let [cmds (vec (keep match (filter :cmd pool)))]
-                     (vec (take 12 (concat (take (- 12 (min 4 (count cmds))) acts) cmds))))
+                     (vec (take 12 (concat (take (- 12 (min 4 (count cmds)) (count crows)) acts) crows cmds))))
                    acts)
             ;; a topic outside the scene: added to it (Enter), or a new draft of its own
             ;; (Shift+Enter); «path to…» asked: it is the other end
@@ -5330,7 +5348,7 @@
             (let [cur @sel   ; read once: a deref inside the lazy rows below warned on every key
                   row (fn [i a]
                         (let [outside? (and in-view (:topic a) (not (:in-view a)))]
-                          ^{:key (str (:topic a) (:label a))}
+                          ^{:key (or (:key a) (str (:topic a) (:label a)))}
                           [:li {:class (str (when (= i cur) "sel") (when (:in-view a) " in-view"))
                                 :on-click #(run! a)}
                            [icons/icon (:icon a) "cmd-ico"] [:span.cmd-label (:label a)]
@@ -7224,6 +7242,9 @@
             ("node" "object" "item") (str g "/c/" (js/encodeURIComponent (if (= "node" kind) id node)))
             "edge" (do (reset! edge-open [from (keyword type) to]) (str g "/c/" (js/encodeURIComponent from)))
             (str g "/conversations/graph")))))
+
+;; the palette and an answer's chip open a conversation the same way (conv/go!)
+(reset! conv/opener open-conversation!)
 
 (defn- hats
   "The one switch between the two homes."

@@ -945,7 +945,7 @@
     (doseq [x v] (.putFloat b (float x)))
     (.array b)))
 
-(defn- bytes-f32 ^floats [^bytes bs]
+(defn bytes-f32 ^floats [^bytes bs]
   (let [fb (.asFloatBuffer (.order (ByteBuffer/wrap bs) ByteOrder/LITTLE_ENDIAN))
         a (float-array (.remaining fb))]
     (.get fb a)

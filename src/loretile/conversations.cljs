@@ -69,6 +69,29 @@
       (p/finally (refresh! gid) #(swap! asking disj gid)))
     l))
 
+(defn search!
+  "What graph `gid`'s conversations say about `query` — the server's index,
+   words and meaning, best first, each with its :match. A promise of the list."
+  [gid query & [limit]]
+  (p/then (call! gid {:op "search" :query query :limit (or limit 20)}) :conversations))
+
+(defonce opener (atom nil))   ; ui's: (fn [conversation]) — onto its entity (a link's panel is ui's)
+
+(declare seen!)
+
+(defn go!
+  "Conversation `c` open on its entity (its graph's deep link): from the
+   page, the palette, an answer's chip."
+  [c]
+  (swap! opened conj (:id c))
+  (seen! c)
+  (when-let [f @opener] (f c)))
+
+(defn go-id!
+  "Conversation `id` of graph `gid` (an answer names it) open on its entity."
+  [gid id]
+  (-> (call! gid {:op "get" :id id}) (p/then go!) (p/catch (fn [_] nil))))
+
 (defn refresh-mine!
   "The person's own conversations across graphs — those they wrote in and
    those they are @mentioned in. A promise."
@@ -453,7 +476,7 @@
    messages, open or resolved, a dot when new; a tap — `open!` — takes it
    to its entity."
   [_]
-  (let [tab (r/atom nil) q (r/atom "") shown (r/atom nil) seq-n (atom 0)
+  (let [tab (r/atom nil) q (r/atom "") shown (r/atom nil) seq-n (atom 0) timer (atom nil)
         load! (fn []
                 (let [me (:id (identity/current)) n (swap! seq-n inc)
                       body (cond-> (case @tab :mentioned {:mentioned me} :mine {:mine me} :open {:status "open"} :resolved {:status "resolved"} {})
@@ -479,7 +502,8 @@
                           nil)]
              (when (pos? n) [:span.conv-badge n]))])]
        [:input.conv-search {:type "search" :placeholder (t :ui/conv-search) :default-value ""
-                            :on-change #(do (reset! q (.. % -target -value)) (load!))}]
+                            ;; a pause before asking: a query is embedded for its meaning, not every keystroke
+                            :on-change #(do (reset! q (.. % -target -value)) (js/clearTimeout @timer) (reset! timer (js/setTimeout load! 250)))}]
        (let [cs @shown]
          (cond
            (nil? cs) [:p.muted "…"]
@@ -493,6 +517,12 @@
                 [:span.conv-card-about (when (new? c) [:span.conv-new {:title (t :ui/conv-new) :aria-label (t :ui/conv-new)}]) (about c)]
                 (when (not= graph @store/current) [:span.conv-card-graph (graph-name graph)])
                 [:span.conv-card-first (clip (:text (first messages)) 200)]
+                ;; a search's hit: why it was found, the message that matched best
+                (when-let [{:keys [why words message]} (:match c)]
+                  [:span.conv-card-why
+                   (if (= "meaning" why) (t :ui/conv-why-meaning) (t :ui/conv-why-words {"{words}" (str/join ", " words)}))
+                   (when (and message (not= (:id message) (:id (first messages))))
+                     [:q.conv-card-quote (str (:name message) ": " (clip (:text message) 160))])])
                 [:span.conv-card-meta.muted
                  (t (if (= "open" status) :ui/conv-open :ui/conv-resolved)) " · " [icons/icon :chat] (count messages)
                  " · " (when-said changed)]]])]))])))

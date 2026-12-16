@@ -174,6 +174,9 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   check(/#\/chat/.test(page.url()), 'and nothing ran');
 
   // --- graphs: the assistant lists, creates and opens them (2026-11-26) --------
+  // (a fresh day's count: every read offered costs tokens on every call — with the
+  // conversation search, 2026-12-16, the calls above reached the daily budget here)
+  await page.evaluate(() => localStorage.removeItem('loretile-llm-usage'));
   const firstGraph = await page.evaluate(() => cljs.core.deref(loretile.store.current));
   await say([{ tools: [{ name: 'list-graphs', args: {} }] }, { concepts: [], note: 'Вот ваши графы.' }], 'какие у меня есть графы?');
   calls = await intakeCalls();

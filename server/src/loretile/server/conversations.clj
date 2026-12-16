@@ -21,11 +21,17 @@
    like saved views, and an author is who the client says it is.
 
    Expert questions (question-raised / question-answered, 2026-12-15) became
-   conversations once per graph at start (`migrate!`)."
+   conversations once per graph at start (`migrate!`).
+
+   SEARCHABLE: every write keeps `conversations_fts` current (`index!`) and
+   the embedder makes its messages' vectors in the background; `listed`
+   with `q` finds by words and meaning, best first, each saying why."
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
             [loretile.fold :as fold]
+            [loretile.graph-store :as gs]
             [loretile.profile :as profile]
+            [loretile.server.embedder :as embedder]
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
             [loretile.server.log :refer [log]]
@@ -99,34 +105,142 @@
 
 (defn- low [s] (str/lower-case (str s)))
 
+;; --- the search index ---------------------------------------------------------------
+;; `conversations_fts` (made by events/sqlite): per conversation a row for what
+;; it is on (its :title, msg ''), and one per message — its text and its
+;; author's name; the first `embed-cap` messages carry the hash of their text,
+;; under which the embedder keeps a vector in the projection's `vectors` (a
+;; node and a message saying the same share it). Rewritten whole on every
+;; write: a conversation is ≤ 500 messages.
+;; ponytail: the title as it was at the conversation's last write — a node
+;; renamed since is found under its old name until then
+
+(def embed-cap "messages of a conversation embedded — the first ones, where its matter is said" 50)
+(def ^:private embed-chars 1000)   ; of a message, embedded
+(def min-meaning
+  "The cosine a hit by meaning alone needs. A calibration knob: the local
+   MiniLM gives related sentences ≥ 0.4, unrelated ≤ 0.3 — without a floor
+   every conversation is «similar» to anything."
+  0.35)
+
+(defn embed-text "What of a message is embedded." [text] (let [t (str text)] (subs t 0 (min embed-chars (count t)))))
+
+(defn- index!
+  "Conversation `c` (`annotated`: its :title) in the search index, its rows
+   replaced. Call under `wlock`. The embedder is nudged, never waited for."
+  [{:keys [id graph title messages]}]
+  (proj/transact! (db) (fn []
+                         (x! "DELETE FROM conversations_fts WHERE conv=?" id)
+                         (x! "INSERT INTO conversations_fts (title, text, name, conv, graph, msg, hash) VALUES (?,'','',?,?,'',NULL)" (str title) id graph)
+                         (doseq [[i {mid :id :keys [text name]}] (map-indexed vector messages)]
+                           (x! "INSERT INTO conversations_fts (title, text, name, conv, graph, msg, hash) VALUES ('',?,?,?,?,?,?)"
+                               (str text) (str name) id graph (str mid) (when (< i embed-cap) (gs/text-hash (embed-text text)))))
+                         nil))
+  (embedder/nudge!))
+
+(defn- by-words
+  "{conversation id {:rank :msg}} — those whose title, messages or authors
+   hold any word of `text` (as a prefix), of graph `graph` (else every
+   graph), best first: a word in the title counts most, then an author's
+   name, then a message. `msg`: the best-matching message ('' the title)."
+  [graph text]
+  (let [fq (proj/fts-query text)]
+    (when-not (str/blank? fq)
+      (->> (apply q (str "SELECT conv, msg FROM conversations_fts WHERE conversations_fts MATCH ?"
+                         (when graph " AND graph=?") " ORDER BY bm25(conversations_fts, 10.0, 1.0, 4.0) LIMIT 2000")
+                  fq (when graph [graph]))
+           (reduce (fn [acc [c m]] (if (contains? acc c) acc (assoc acc c {:rank (count acc) :msg m}))) {})))))
+
+(defn- by-meaning
+  "{conversation id {:rank :msg}} — those with a message near query vector
+   `qv` by cosine (≥ `min-meaning`), best first; `msg` the nearest message."
+  [graph model qv]
+  (when (and model (seq qv))
+    (let [^doubles qv (double-array qv)
+          qn (Math/sqrt (areduce qv i s 0.0 (+ s (* (aget qv i) (aget qv i)))))
+          cos (fn [^floats v]
+                (if (or (zero? qn) (not= (alength v) (alength qv)))
+                  0.0
+                  (loop [i 0 d 0.0 n 0.0]
+                    (if (< i (alength v))
+                      (recur (inc i) (+ d (* (aget v i) (aget qv i))) (+ n (* (aget v i) (aget v i))))
+                      (if (pos? n) (/ d qn (Math/sqrt n)) 0.0)))))
+          ;; ponytail: every message vector in scope read and compared per query —
+          ;; fine for thousands; the nodes' kept matrix (proj/matrix) when a
+          ;; graph's conversations hold hundreds of thousands of messages
+          best (reduce (fn [acc [c m b]]
+                         (let [s (cos (proj/bytes-f32 b))]
+                           (if (and (>= s min-meaning) (> s (get-in acc [c :s] -1.0))) (assoc acc c {:s s :msg m}) acc)))
+                       {}
+                       (apply q (str "SELECT f.conv, f.msg, v.vec FROM conversations_fts f JOIN vectors v ON v.hash = f.hash AND v.model = ?"
+                                     (when graph " WHERE f.graph = ?"))
+                              model (when graph [graph])))]
+      (into {} (map-indexed (fn [i [c x]] [c {:rank i :msg (:msg x)}]) (sort-by (comp - :s val) best))))))
+
+(defn- ranked
+  "What `text` finds — words and meaning fused by reciprocal rank, as the
+   nodes' hybrid search (proj/search) — {id {:score :why :msg}}: `why`
+   words | meaning | both; `msg` the best-matching message (the words' when both)."
+  [graph text model qv]
+  (let [w (by-words graph text) m (by-meaning graph model qv)]
+    (into {} (for [id (distinct (concat (keys w) (keys m)))
+                   :let [a (get w id) b (get m id)]]
+               [id {:score (+ (if a (/ 1.0 (+ 61 (:rank a))) 0) (if b (/ 1.0 (+ 61 (:rank b))) 0))
+                    :why (cond (and a b) "both" a "words" :else "meaning")
+                    :msg (:msg (or a b))}]))))
+
+(defn- match-of
+  "Why conversation `c` was found, for the reader: {:why :words? :message?}
+   — the query's words it holds, the best-matching message (clipped)."
+  [c text {:keys [why msg]}]
+  (let [said (str (:title c) " " (str/join " " (mapcat (juxt :text :name) (:messages c))))
+        tokens (str/split (low said) #"[^\p{L}\p{N}_]+")
+        words (when (not= "meaning" why)
+                (vec (distinct (filter (fn [w] (some #(str/starts-with? % (low w)) tokens))
+                                       (filter #(> (count %) 1) (str/split (str text) #"[^\p{L}\p{N}_]+"))))))
+        m (some #(when (and (seq msg) (= msg (:id %))) %) (:messages c))]
+    (cond-> {:why why}
+      (seq words) (assoc :words words)
+      m (assoc :message (update (select-keys m [:id :author :name :at :text])
+                                :text #(if (> (count %) 300) (str (subs % 0 300) "…") %))))))
+
 (defn listed
   "Conversations — of graph `graph`, or of every graph — as {:conversations
    [...] :counts {:open :resolved}}: those `mine` (an author id) opened or
    wrote in, those `mentioned` (an author id) is @mentioned in, of `status`
    (\"open\", \"resolved\"; else all), on `target` (exactly), on `node` (it,
-   its links, its material), with `q` in a message or the title; open ones
-   first, then the latest activity. Each with :title (and :removed). The
-   counts are before `status`. At most `limit` (500)."
-  [{:keys [graph status mine mentioned target node limit] text :q}]
-  (let [rows (if graph
+   its links, its material), on any of `node-ids` (a view's nodes: a
+   conversation on one, a link with an end in one, material on one); open
+   ones first, then the latest activity. `q`: what the search index finds —
+   words and meaning, BEST FIRST, each with :match {:why words|meaning|both
+   :words :message} (`vec`, the query's vector of `model`; else made here by
+   the embedder — words only without one). Each with :title (and :removed).
+   The counts are before `status`. At most `limit` (500)."
+  [{:keys [graph status mine mentioned target node node-ids limit] text :q qv :vec :as opts}]
+  (let [text (when-not (str/blank? (str text)) (str/trim (str text)))
+        model (if (contains? opts :model) (:model opts) (embedder/model))
+        qv (or qv (when (and text model) (graphs/query-vec model text)))
+        hits (when text (ranked graph text model qv))
+        rows (if graph
                (q (str "SELECT " cols " FROM conversations WHERE graph=?") graph)
                (q (str "SELECT " cols " FROM conversations")))
+        on (when (sequential? node-ids) (set (map str (take 5000 node-ids))))
         ;; ponytail: filtered in memory — a graph holds hundreds of conversations,
         ;; not millions; SQL filters (json_each) when one holds more
         cs (cond->> (map ->conv rows)
+             hits (filter #(contains? hits (:id %)))
              (seq mine) (filter #(mine? mine %))
              (seq mentioned) (filter #(mentions? mentioned %))
              (map? target) (filter #(= (into {} (remove (comp nil? val)) target) (:target %)))
-             (seq node) (filter #(some #{node} (anchors (:target %)))))
+             (seq node) (filter #(some #{node} (anchors (:target %))))
+             on (filter #(some on (anchors (:target %)))))
         cs (mapcat (fn [[gid xs]] (annotated gid xs)) (group-by :graph cs))
-        cs (if (str/blank? text)
-             cs
-             (let [t (low text)]
-               (filter (fn [c] (or (str/includes? (low (:title c)) t)
-                                   (some #(str/includes? (low (:text %)) t) (:messages c)))) cs)))
+        cs (if hits (map #(assoc % :match (match-of % text (hits (:id %)))) cs) cs)
         counts (merge {:open 0 :resolved 0} (update-keys (frequencies (map :status cs)) keyword))]
     {:conversations (->> (if (#{"open" "resolved"} status) (filter #(= status (:status %)) cs) cs)
-                         (sort-by (juxt #(if (= "open" (:status %)) 0 1) #(- (:changed %))))
+                         (sort-by (if hits
+                                    #(- (:score (hits (:id %))))
+                                    (juxt #(if (= "open" (:status %)) 0 1) #(- (:changed %)))))
                          (take (if (integer? limit) (min limit 500) 500)) vec)
      :counts counts}))
 
@@ -249,6 +363,7 @@
                                          turns))]
                 (x! (str "INSERT INTO conversations (" cols ") VALUES (?,?,?,?,?,?,?,?)")
                     id gid (w t) "open" (w by) nil (w ms) now)
+                (index! (fetch gid id))
                 [200 (one gid id)])))))))
 
 (defn- changed!
@@ -262,6 +377,7 @@
           c2
           (do (x! "UPDATE conversations SET status=?, resolved=?, messages=?, changed=? WHERE graph=? AND id=?"
                   (:status c2) (some-> (:resolved c2) w) (w (:messages c2)) (System/currentTimeMillis) gid (str id))
+              (index! (fetch gid id))
               [200 (one gid id)])))
       [404 {:error (str "no conversation " id " of " gid)}])))
 
@@ -330,11 +446,16 @@
 
 (defn api
   "POST /api/graph/conversations {:graph :op …} → [status body]: op list
-   (the default; `listed`'s filters), get {id}, people, start, post, resolve,
-   reopen."
-  [gid {:keys [op id] :as b}]
+   (the default; `listed`'s filters), search {query status? scope: graph|all
+   node-ids? …} (`listed` with `q`: best first, each with its :match), get
+   {id}, people, start, post, resolve, reopen."
+  [gid {:keys [op id query scope] :as b}]
   (case (or (some-> op name) "list")
-    "list" [200 (listed (assoc (select-keys b [:status :mine :mentioned :target :node :q :limit]) :graph gid))]
+    "list" [200 (listed (assoc (select-keys b [:status :mine :mentioned :target :node :node-ids :q :limit]) :graph gid))]
+    "search" (if (str/blank? (str query))
+               (refused "query: what to find")
+               [200 (listed (assoc (select-keys b [:status :mine :mentioned :node :node-ids :limit])
+                                   :q (str query) :graph (when-not (= "all" scope) gid)))])
     "get" (if-let [c (fetch gid id)] [200 c] [404 {:error (str "no conversation " id)}])
     "people" [200 (people gid)]
     "start" (start! gid b)
@@ -342,7 +463,18 @@
     "resolve" (resolve! gid b)
     "reopen" (reopen! gid b)
     "decide" (decide! gid b)
-    [400 {:error "op: list, get, people, start, post, decide, resolve or reopen"}]))
+    [400 {:error "op: list, search, get, people, start, post, decide, resolve or reopen"}]))
+
+(defn index-all!
+  "Every conversation not in the search index yet — a database from before
+   it, the migration's — indexed, once (idempotent: the indexed are left).
+   → how many."
+  []
+  (let [done (set (map first (q "SELECT conv FROM conversations_fts WHERE msg=''")))
+        todo (remove (comp done second) (q "SELECT graph, id FROM conversations"))]
+    (doseq [[gid id] todo] (locking wlock (some-> (fetch gid id) index!)))
+    (when (seq todo) (log (count todo) "conversations indexed for search"))
+    (count todo)))
 
 ;; --- expert questions become conversations (once per graph) --------------------------
 

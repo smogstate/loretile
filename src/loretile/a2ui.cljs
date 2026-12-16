@@ -11,7 +11,8 @@
    whole `ui` (the answer keeps its text) — never a crash:
      · components: the basic catalog's Card Row Column List Tabs Divider Text
        Icon Button TextField CheckBox ChoicePicker Slider DateTimeInput, and
-       our catalog's NodeChip {node} and ViewButton {label recipe};
+       our catalog's NodeChip {node}, ConversationChip {conversation label
+       graph?} and ViewButton {label recipe};
        Image, Video, AudioPlayer, Modal are not supported (unknown)
      · functions: formatString formatNumber formatCurrency formatDate
        pluralize required regex length numeric email and or not @index —
@@ -39,7 +40,7 @@
   {"Card" ["child"] "Row" ["children"] "Column" ["children"] "List" ["children"] "Tabs" ["tabs"] "Divider" []
    "Text" ["text"] "Icon" ["name"] "Button" ["child" "action"] "TextField" ["value"] "CheckBox" ["value"]
    "ChoicePicker" ["options" "value"] "Slider" ["value" "max"] "DateTimeInput" ["value"]})
-(def ^:private catalogs {basic-catalog basic catalog (assoc basic "NodeChip" ["node"] "ViewButton" ["label" "recipe"])})
+(def ^:private catalogs {basic-catalog basic catalog (assoc basic "NodeChip" ["node"] "ConversationChip" ["conversation" "label"] "ViewButton" ["label" "recipe"])})
 
 (def ^:private functions
   #{"formatString" "formatNumber" "formatCurrency" "formatDate" "pluralize" "required" "regex"
@@ -565,6 +566,12 @@
                      [:button.chip.a2ui-node {:on-click #((:open-node ctx) id) :title id}
                       [:span (:title info)] (when (seq (:type info)) [:span.muted (:type info)])]
                      [:span.a2ui-text id]))
+      ;; a conversation the answer found: a tap opens it on its entity (`graph` when another than the open one)
+      "ConversationChip" (let [label (show (v "label"))]
+                           (if-let [go (:open-conversation ctx)]
+                             [:button.chip.a2ui-conv {:on-click #(go (show (v "graph")) (show (v "conversation")))}
+                              [icons/icon :chat] [:span label]]
+                             [:span.a2ui-text label]))
       ;; no map beside this conversation: no view to build — absent
       "ViewButton" (when-let [build (:build-view ctx)]
                      [:button.a2ui-button.a2ui-view {:on-click #(build (get c "recipe"))}
@@ -582,7 +589,8 @@
 (defn surface
   "Surface `sid` of the conversation's surfaces atom `store`, rendered.
    ctx: {:store :sid :locale :on-action (fn [action-msg label]) :node-info
-   (fn [id] {:title :type} | nil) :open-node (fn [id]) :build-view (fn [recipe])}
+   (fn [id] {:title :type} | nil) :open-node (fn [id]) :open-conversation (fn [graph id])
+   :build-view (fn [recipe])}
    — a missing handler leaves its control absent."
   [ctx]
   (when-let [s (get @(:store ctx) (:sid ctx))]

@@ -105,7 +105,7 @@ const client = (base, token = 'secret') => {
       'an agent\'s change to it: unreviewed again');
     // conversations (2026-12-16): what people discuss beside the graph — open ones by default;
     // list-questions (prompts written before) reads the same; an agent starts one with writes on
-    check(['list-conversations', 'open-conversation', 'list-questions', 'start-conversation', 'reply-to-conversation'].every((n) => names.includes(n))
+    check(['list-conversations', 'search-conversations', 'open-conversation', 'list-questions', 'start-conversation', 'reply-to-conversation'].every((n) => names.includes(n))
       && /list-conversations/.test(init.result.instructions), 'the conversation tools are offered, and the instructions name them');
     const vera = { id: 'a-vera', name: 'Вера' };
     const st = await (await app.op('conversations', { graph: G, op: 'start', target: { kind: 'node', id: 'x' }, text: 'Кто владелец?', author: vera })).json();
@@ -118,6 +118,14 @@ const client = (base, token = 'secret') => {
     check((await call('list-questions', { graph: G })).text === open, 'list-questions: the same as list-conversations');
     const said = await call('reply-to-conversation', { graph: G, id: st.id, text: 'Команда платежей' });
     check(!said.error && /- mcp, .*: Команда платежей/.test(said.text), 'an agent replies, under its name: ' + said.text);
+    // search-conversations: words (and meaning where the server keeps vectors), the agent's reply found at once
+    const sought = (await call('search-conversations', { graph: G, query: 'платежей' })).text;
+    check(new RegExp('^' + st.id + ' — \\[open\\] on node «Икс»').test(sought) && /matched: words: платежей · mcp: «Команда платежей»/.test(sought) && !/Какой срок/.test(sought),
+      'search-conversations: the one that says it, why, the message quoted: ' + sought);
+    check(/Какой срок/.test((await call('search-conversations', { graph: G, query: 'срок', status: 'resolved' })).text), 'status: resolved');
+    const tdefs = (await rpc('tools/list')).result.tools;
+    const scope = (n) => tdefs.find((t) => t.name === n).inputSchema.properties.scope.enum.join();
+    check(scope('list-conversations') === 'graph' && scope('search-conversations') === 'graph,all', 'no map here: scope graph (or every graph)');
     const cycle = await call('change', { graph: G, edges: [{ from: 'x', relation: 'requires', to: 'y' }] });
     check(cycle.error && /Refused, nothing stored/.test(cycle.text), 'a change the guard refuses (a cycle) stores nothing: ' + cycle.text.slice(0, 120));
     check((await call('change', { graph: G, edges: [{ from: 'x' }] })).error, 'an edge with no relation: an error, nothing stored');

@@ -418,15 +418,22 @@
 
 (defn conversations-text
   "Conversations (loretile.server.conversations, :title annotated) one a
-   line: «id — [open] on node «title» (id) · n messages · last day: first message»."
-  [cs status]
+   line: «id — [open] on node «title» (id) · n messages · last day: first
+   message»; `graph?` names each one's graph; a search's hit says under it
+   why it matched and quotes the best-matching message."
+  [cs status & [graph?]]
   (if (empty? cs)
     (str "no " (when (#{"open" "resolved"} status) (str status " ")) "conversations")
-    (str/join "\n" (for [{:keys [id status messages changed] :as c} cs
+    (str/join "\n" (for [{:keys [id status messages changed graph] {:keys [why words message]} :match :as c} cs
                          :let [m (first messages)]]
-                     (str id " — [" status "] on " (about c) " · " (count messages) (if (= 1 (count messages)) " message" " messages")
+                     (str id " — [" status "] on " (about c) (when graph? (str " in graph " graph))
+                          " · " (count messages) (if (= 1 (count messages)) " message" " messages")
                           (when-let [d (day changed)] (str " · last " d))
-                          ": " (clip (:text m) 200))))))
+                          ": " (clip (:text m) 200)
+                          (when why
+                            (str "\n  matched: " (if (= "meaning" why) "similar in meaning" (str "words: " (str/join ", " words)))
+                                 (when (= "both" why) " (and meaning)")
+                                 (when (and message (not= (:id message) (:id m))) (str " · " (:name message) ": «" (clip (:text message) 200) "»")))))))))
 
 (defn conversation-text
   "One conversation whole: what it is on, its status, every message «name,
@@ -780,15 +787,36 @@
     :inputSchema {:type "object" :properties {}}
     :run (fn [kg _ _] (check-cqs kg))}
    ;; conversations live beside the graph on the server (`:conversations?`): its
-   ;; `conversations` in the context — (fn [{:keys [status node q id]}] → [conversation …])
+   ;; `conversations` in the context — (fn [{:keys [status node node-ids q scope id]}] → [conversation …]).
+   ;; scope view: the in-app assistant sends the map's node ids as `node-ids` (MCP has no view)
    {:name "list-conversations" :conversations? true
     :description "What people discuss about the graph (a node, a link, the graph…): what each is on, status, first message; open ones by default. Questions a reading could not settle wait here. Use it for «what is still open», and before asking a person what was asked."
     :inputSchema {:type "object" :properties {:status {:type "string" :enum ["open" "resolved" "all"] :description "open (default), resolved, or all"}
                                               :node {:type "string" :description "only those on this node"}
-                                              :query {:type "string" :description "words in them"}}}
-    :run (fn [_ {:keys [status node query]} {:keys [conversations]}]
-           (let [st (or (#{"open" "resolved" "all"} status) "open")]
-             (conversations-text (conversations {:status st :node (not-empty node) :q (not-empty query)}) st)))}
+                                              :query {:type "string" :description "words in them"}
+                                              :scope {:type "string" :enum ["graph" "view"] :description "graph (default); view: the map's nodes"}}}
+    :run (fn [_ {:keys [status node query scope node-ids]} {:keys [conversations]}]
+           (let [st (or (#{"open" "resolved" "all"} status) "open")
+                 view? (= "view" scope)]
+             (str (when (and view? (not (sequential? node-ids))) "no view is on: the whole graph\n")
+                  (conversations-text (conversations {:status st :node (not-empty node) :q (not-empty query)
+                                                      :node-ids (when view? node-ids)})
+                                      st))))}
+   {:name "search-conversations" :conversations? true
+    :description "Conversations by words and meaning, best first: why each matched, its best message. «Was X discussed?»"
+    :inputSchema {:type "object" :properties {:query {:type "string"}
+                                              :status {:type "string" :enum ["open" "resolved" "all"] :description "default all"}
+                                              :scope {:type "string" :enum ["graph" "view" "all"] :description "graph (default); view: the map's nodes; all: every graph"}}
+                  :required ["query"]}
+    :run (fn [_ {:keys [query status scope node-ids]} {:keys [conversations]}]
+           (let [st (or (#{"open" "resolved" "all"} status) "all")
+                 view? (= "view" scope)]
+             (if (str/blank? (str query))
+               "say what to find"
+               (str (when (and view? (not (sequential? node-ids))) "no view is on: the whole graph\n")
+                    (conversations-text (conversations {:status st :q (str query) :scope (when (= "all" scope) "all")
+                                                        :node-ids (when view? node-ids)})
+                                        st (= "all" scope))))))}
    {:name "open-conversation" :conversations? true
     :description "One conversation by id (list-conversations): every message, who and when, its source passage, how it was resolved."
     :inputSchema {:type "object" :properties {:id {:type "string"}} :required ["id"]}

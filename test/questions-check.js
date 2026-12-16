@@ -7,7 +7,10 @@
 // `conversations`, savable; a view saved with the old step `questions` still
 // opens); the node's popup holds the conversation; resolving it takes the
 // entry away; the assistant answers «show the open questions» through the read
-// tool `list-conversations` (the server's, as MCP agents read it). The model is faked.
+// tool `list-conversations` (the server's, as MCP agents read it); it finds
+// conversations — `list-conversations {scope: view}` with the map's node ids,
+// `search-conversations` — and links one (a ConversationChip) that a tap opens
+// on its node. The model is faked.
 // Usage: node test/questions-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp, appendEdn } = require('./lib/app');
@@ -138,6 +141,37 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта' }
     if (await page.$('.views-dd[open]')) await page.click('.views-btn');
     await sleep(300); await openDd();
     check(await until(() => !document.querySelector('.view-conversations'), 15000), 'none open: the entry is gone');
+
+    // (6) the assistant finds conversations: «what is discussed in this view?» → list-conversations
+    // {scope: view} (the map's node ids go with it), «was the storage discussed?» → search-conversations;
+    // its answer links the conversation (a ConversationChip), a tap opens it on its node
+    await page.goto(app.base + '#/chat', { waitUntil: 'networkidle0' }); await sleep(500);
+    const say = async (words, sc) => {
+      await page.evaluate((s) => { window.__script = s; window.__calls = []; }, sc);
+      await page.type('.composer textarea', words);
+      await page.click('.composer button.primary');
+      await until(() => window.__calls.length >= 2, 15000); await sleep(1200);
+      return page.evaluate(() => window.__calls);
+    };
+    await say('покажи Гамму', [{ tools: [{ name: 'view-show', args: { nodes: ['Гамма'] } }] }, { concepts: [], note: 'На карте Гамма.' }]);
+    check(await until(() => (window.loretileScene() || {}).ids && window.loretileScene().ids.join() === 'c', 15000), 'a view: Гамма alone');
+    let ac = await say('что обсуждают в этом виде?', [{ tools: [{ name: 'list-conversations', args: { scope: 'view', status: 'all' } }] }, { concepts: [], note: 'Одно обсуждение, решено.' }]);
+    check(ac.length === 2 && /Где хранятся данные Гаммы/.test(ac[1].flat) && !/Кто владелец Альфы/.test(ac[1].flat) && !/no view is on/.test(ac[1].flat),
+      'list-conversations {scope: view}: only those on what the map shows: ' + (ac[1] || {}).flat.slice(-300));
+    const cid = on('c').id;
+    ac = await say('обсуждали, где хранилище?', [{ tools: [{ name: 'search-conversations', args: { query: 'хранилище' } }] },
+      { concepts: [], note: 'Да: Иван ответил — в хранилище S3.',
+        ui: [{ version: '1.0', createSurface: { surfaceId: 's1', catalogId: 'loretile:assistant/v1',
+          components: [{ id: 'root', component: 'ConversationChip', conversation: cid, label: 'Где хранятся данные Гаммы' }] } }] }]);
+    check(ac[0].tools.includes('search-conversations') && /search-conversations/.test(ac[0].system) && /ConversationChip/.test(ac[0].system),
+      'offered search-conversations; the prompt names it and the chip');
+    check(new RegExp(cid + ' — \\[resolved\\] on node «Гамма»').test(ac[1].flat) && /matched: words: хранилище · Иван: «В хранилище S3»/.test(ac[1].flat),
+      'search-conversations: the conversation, why it matched, the message quoted: ' + (ac[1] || {}).flat.slice(-300));
+    check(await until(() => /Где хранятся данные Гаммы/.test((document.querySelector('.msg-llm .a2ui-conv') || {}).textContent || ''), 10000), 'the answer links the conversation');
+    await page.click('.msg-llm .a2ui-conv');
+    check(await until(() => /\/c\/c$/.test(location.hash), 10000)
+          && await until(() => /В хранилище S3/.test((document.querySelector('.gpopup .conv.expanded') || {}).textContent || ''), 10000),
+      'a tap opens it on Гамма');
   } finally {
     await browser.close();
     await app.stop();

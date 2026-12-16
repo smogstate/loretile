@@ -108,12 +108,22 @@
     (gateway-model) (gateway-embed! db texts)
     (model) (mapv :vec (local/embed texts))))
 
+(defn- messages-pending
+  "[[hash text]] — conversations' messages (loretile.server.conversations'
+   index, the first of each, as `embed-text` cuts them) with no vector for `model`."
+  [db model limit]
+  (locking (:lock db)
+    (proj/rows db "SELECT DISTINCT f.hash, substr(f.text, 1, 1000) FROM conversations_fts f
+                   WHERE f.hash IS NOT NULL AND NOT EXISTS (SELECT 1 FROM vectors v WHERE v.hash = f.hash AND v.model = ?)
+                   LIMIT ?" model limit)))
+
 (defn- run-once!
-  "Embed pending texts batch by batch until none are left or the cap stops it."
+  "Embed pending texts — the nodes', then the conversations' — batch by
+   batch until none are left or the cap stops it."
   [db]
   (when-let [m (model)]
     (loop []
-      (let [p (proj/pending db m 64)]
+      (let [p (or (seq (proj/pending db m 64)) (messages-pending db m 64))]
         (when (seq p)
           (when-let [vs (embed! db (map second p))]
             ;; fewer vectors than texts left some pending, and the loop asked

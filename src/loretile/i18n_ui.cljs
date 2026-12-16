@@ -1055,6 +1055,9 @@
    :ui/conv-tab-all {:ru "Все" :de "Alle" :en "All"}
    :ui/conv-search {:ru "Найти в обсуждениях" :de "In Diskussionen suchen" :en "Search conversations"}
    :ui/conv-none {:ru "Здесь обсуждений нет." :de "Hier gibt es keine Diskussionen." :en "No conversations here."}
+   ;; why a search found a conversation (the server's index: words and meaning)
+   :ui/conv-why-words {:ru "слова: {words}" :de "Wörter: {words}" :en "words: {words}"}
+   :ui/conv-why-meaning {:ru "похоже по смыслу" :de "ähnlich im Sinn" :en "similar in meaning"}
    :ui/conv-removed {:ru " (удалено)" :de " (entfernt)" :en " (removed)"}
    :ui/conv-on-object {:ru "Материал · {title}" :de "Material · {title}" :en "Material · {title}"}
    :ui/conv-on-item {:ru "Вопрос · {title}" :de "Frage · {title}" :en "Question · {title}"}

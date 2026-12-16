@@ -618,7 +618,9 @@
               ;; i18n-ignore
               " его предложат добавить в онтологию." "\n"))
        ;; i18n-ignore
-       "Если пользователь не присылает материал, а СПРАШИВАЕТ — о базе, курсах, пробелах ученика, открытых обсуждениях и вопросах эксперту (list-conversations, open-conversation), — ответь в note, concepts оставь пустыми.")))
+       "Если пользователь не присылает материал, а СПРАШИВАЕТ — о базе, курсах, пробелах ученика, открытых обсуждениях и вопросах эксперту (list-conversations, open-conversation), — ответь в note, concepts оставь пустыми."
+       ;; i18n-ignore
+       " Обсуждалось ли — search-conversations; что обсуждают в этом виде — list-conversations scope view; найденное — суть строкой и ConversationChip.")))
 
 (defn- edges-instruction
   "Step 2 in the graph's vocabulary: the model picks a relation of the
@@ -1139,7 +1141,7 @@
     "view-current" "view-save" "view-list" "view-open" "view-rename" "view-pin"})
 (defn- intake-reads []
   (cond-> (into view-reads #{"search-nodes" "open-node" "list-nodes" "list-edges" "find-cycles" "check-cqs" "describe-ontology"
-                             "check-model" "validate-json" "list-graphs" "list-changesets" "list-conversations" "open-conversation"})
+                             "check-model" "validate-json" "list-graphs" "list-changesets" "list-conversations" "search-conversations" "open-conversation"})
     (fold/coursed? (store/kg)) (into #{"list-courses" "learner-gaps"})))
 (defn- intake-acts []
   (let [kg (store/kg)]
@@ -1200,6 +1202,8 @@
      " TextField{label, value:{\"@path\"}, variant: shortText|longText|number} CheckBox{label, value} ChoicePicker{label, options:[{label,value}], value:{\"@path\" к списку строк}, variant: mutuallyExclusive|multipleSelection}"
      ;; i18n-ignore
      " Slider{label, min, max, value} DateTimeInput{label, value, enableDate, enableTime}"
+     ;; i18n-ignore
+     " ConversationChip{conversation: id, label, graph?: URN} — открывает обсуждение"
      (when map?
        ;; i18n-ignore
        (str " NodeChip{node: id узла} — чип узла графа (нажатие открывает узел) ViewButton{label, recipe:[шаги вида: {\"step\":\"show\",\"ids\":[…]}, {\"step\":\"expand\",\"id\":…}, {\"step\":\"path\",\"from\":…,\"to\":…},"
@@ -1238,7 +1242,9 @@
    `on-action` (fn [action label]) its own send path; `map?` = a map stands
    beside it — node chips open nodes, view buttons build views (else absent)."
   [store on-action map?]
-  (cond-> {:store store :locale (name @i18n/locale) :on-action on-action}
+  (cond-> {:store store :locale (name @i18n/locale) :on-action on-action
+           ;; a conversation an answer found, opened on its entity
+           :open-conversation (fn [g id] (conv/go-id! (or (not-empty g) @store/current) id))}
     map? (assoc :node-info (fn [id] (when-let [c (get-in (store/kg) [:concepts id])]
                                       {:title (or (:title c) id) :type (profile/kind-label (store/profile) (:kind c))}))
                 :open-node #(set! js/location.hash (str "#/c/" (js/encodeURIComponent %)))

@@ -78,6 +78,7 @@
                          (doseq [id changeset-ids] (exec! db "DELETE FROM changesets WHERE id=?" id))
                          (exec! db "DELETE FROM views WHERE graph=?" gid)
                          (exec! db "DELETE FROM conversations WHERE graph=?" gid)
+                         (exec! db "DELETE FROM conversations_fts WHERE graph=?" gid)
                          nil)))
   (deleted-ids [_] (set (map first (rows db "SELECT graph FROM deleted"))))
   (clear-graph! [_ gid]
@@ -109,6 +110,11 @@
   (exec! db "CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, graph TEXT, target TEXT, status TEXT,
              opened TEXT, resolved TEXT, messages TEXT, changed INTEGER)")
   (exec! db "CREATE INDEX IF NOT EXISTS conversations_graph ON conversations (graph)")
+  ;; their search index (conversations/index!): a row for the title (msg ''),
+  ;; one per message — its text, its author's name, and the hash its vector
+  ;; is kept under in the projection's `vectors` (the first messages only)
+  (exec! db "CREATE VIRTUAL TABLE IF NOT EXISTS conversations_fts USING fts5(title, text, name,
+             conv UNINDEXED, graph UNINDEXED, msg UNINDEXED, hash UNINDEXED)")
   ;; the graphs whose expert questions became conversations (once each)
   (exec! db "CREATE TABLE IF NOT EXISTS conversations_migrated (graph TEXT PRIMARY KEY, at INTEGER)")
   ;; a demo's shipped log, fingerprinted when seeded: a release that changes it replaces the original
