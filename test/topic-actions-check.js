@@ -1,8 +1,9 @@
 // The four writes nothing made until 2026-10-14 (the loretile graph's
-// check-cqs found them): answer an expert question (the question's :answer),
-// restore removed material (an object's :status :active), split a topic (the
+// check-cqs found them): restore removed material (an object's :status :active), split a topic (the
 // old node removed and its parts set in one change) and mark one deprecated
-// (:status :deprecated) — through the topic panel, on the SQL demo.
+// (:status :deprecated) — through the topic panel, on the SQL demo. (The
+// fourth, answering an expert question, is a conversation's message since
+// 2026-12-16: conversations-check.)
 // Usage: node test/topic-actions-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
@@ -33,17 +34,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(300);
   await page.click('.load-demo'); await app.loaded(page); await G.makeCopy(page);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
 
-  // 1. question-answered — the demo's open question on LIMIT
+  // 1. question-answered: gone 2026-12-16 — an expert question is a conversation
+  //    (conversations-check, questions-check), answered by a message there. Its
+  //    answer gave LIMIT its first material: written here, so LIMIT is taught below
   await open('limit');
-  check(/Вопросы к эксперту \(открыто: 1\)/.test(await text('.expert-questions')), 'the open expert question is shown on its topic');
-  const objsBefore = (await page.$$('.gpopup .lo:not(.lo-removed)')).length;
-  await page.type('.answer-form textarea', 'Keyset-пагинация; OFFSET — только для отчётов.');
-  await page.click('.answer-form input[type=checkbox]');
-  await page.click('.answer-form .answer-save'); await sleep(400);
-  check(/:node-set "[^"]+" \{:answer "Keyset-пагинация/.test(await log()), 'the answer is written');
-  check(/→ Keyset-пагинация/.test(await text('.expert-questions')) && /открыто: 0/.test(await text('.expert-questions')), 'and shown as answered');
-  check((await page.$$('.gpopup .lo:not(.lo-removed)')).length === objsBefore + 1, 'and, ticked, became material on the topic');
-
+  check(!(await page.evaluate(() => loretile.store.append_BANG_(loretile.ops.add_object(cljs.reader.read_string(
+    '{:id "o-limit-answer" :concept-id "limit" :kind :explanation :level :apprentice :locale "ru" :origin :authored :text "Keyset-пагинация; OFFSET — только для отчётов."}'))))),
+  'material on LIMIT');
+  await sleep(600);
   // 2. an object demoted → active again
   await open('where');
   const before = (await page.$$('.gpopup .lo:not(.lo-removed)')).length;

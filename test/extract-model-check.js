@@ -280,7 +280,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
     types: [{ id: 'tenant', label: 'арендатор', description: 'Кто снимает.', implements: ['party'] },
             { id: 'premises', label: 'помещение', description: 'Что сдают.', fields: { area: { value: 'number', required: true } } },
             // the model unsure (2026-12-16: «Any uncertainty — show a card»): never accepted by itself
-            { id: 'broker', label: 'посредник', description: 'Кто сводит стороны.', unsure: 'не ясно, человек это или фирма' }],
+            { id: 'broker', label: 'посредник', description: 'Кто сводит стороны.', unsure: 'не ясно, человек это или фирма', evidence: 'посредник сводит стороны' }],
     interfaces: [{ id: 'party', label: 'сторона', description: 'Сторона договора.' }],
     value_types: [{ id: 'qty', label: 'Количество', description: 'Сколько.', base: 'number', min: 10, max: 1 }],
     relations: [{ id: 'rents', label: 'снимает', inverse: 'сдаётся', from: 'tenant', to: 'premises' },
@@ -312,7 +312,19 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   check(/^3 — посмотрите сами/.test(await page.$eval('.accept-all-held', (e) => e.textContent).catch(() => '')) && await page.$('.accept-all-topics, .accept-all-links') === null,
     '«Accept all» offers none of them: 3 to check by hand');
   check(await page.$eval('.card-derive-next .triage-auto', (e) => e.checked).catch(() => false), 'the fill card carries the choice, ticked');
-  // accepted by hand, the unsure type goes in as usual
+  // AUTO MODE PUTS WHAT IT HOLDS BACK TO COLLEAGUES (2026-12-16): the unsure type and relation each
+  // start a conversation on the model graph, in the assistant's words, the passage as the source —
+  // not the relation that only brings the unsure type along
+  const talkOf = async (g) => (await (await app.op('conversations', { graph: g, op: 'list' })).json()).conversations;
+  let mtalk = [];
+  for (let i = 0; i < 20 && mtalk.length < 2; i++) { mtalk = await talkOf(rm); if (mtalk.length < 2) await sleep(250); }
+  const onBroker = mtalk.find((c) => /тип «посредник»/.test(c.messages[0].text));
+  const onManages = mtalk.find((c) => /управляет/.test(c.messages[0].text));
+  check(mtalk.length === 2 && onBroker && onBroker.target.kind === 'graph' && onBroker.messages[0].author === 'assistant'
+        && /ИИ не уверен: не ясно, человек это или фирма/.test(onBroker.messages[0].text) && onBroker.messages[0].source === 'посредник сводит стороны',
+    'the unsure type: a conversation on the model graph — what, why, the passage: ' + JSON.stringify(mtalk.map((c) => [c.target, c.messages[0].text, c.messages[0].source])));
+  check(onManages && onManages.target.kind === 'graph' && /направление связи — догадка/.test(onManages.messages[0].text), 'the unsure relation: one too');
+  // accepted by hand, the unsure type goes in as usual — its conversation resolved with the note
   await page.evaluate(() => { const c = [...document.querySelectorAll('.cards .card-type')].find((c) => /посредник/.test(c.textContent)); if (c) c.querySelector('.type-accept').click(); });
   await sleep(700);
   check(/:node-set "broker"/.test(await logOf(rm)), 'accepted by hand, the unsure type goes in');
@@ -321,12 +333,17 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
     await page.evaluate((sel) => { const c = [...document.querySelectorAll(sel)][0]; if (c) [...c.querySelectorAll('button')].find((b) => !b.classList.contains('primary')).click(); }, sel);
     await sleep(300);
   }
+  for (let i = 0; i < 20 && (await talkOf(rm)).some((c) => c.status === 'open'); i++) await sleep(250);
+  mtalk = await talkOf(rm);
+  const noteOf = (id) => ((mtalk.find((c) => c.id === id) || {}).resolved || {}).note || '';
+  check(/^Принято: /.test(noteOf(onBroker.id)) && /^Отклонено: /.test(noteOf(onManages.id)),
+    'deciding the held cards resolves their conversations: «Принято: …», «Отклонено: …»: ' + noteOf(onBroker.id) + ' | ' + noteOf(onManages.id));
   await script([{ concepts: [{ id: 'ivan', title: 'Иван', type: 'tenant', definition: 'Арендатор, снимает Офис.' },
                              { id: 'office', title: 'Офис', type: 'premises', definition: 'Помещение.', properties: { area: 40 } },
                              { id: 'flat', title: 'Квартира', type: 'premises', definition: 'Пустует.' }],
                  // material is not this graph's (no course, not «Обучение»): dropped; the question to the expert is kept
                  objects: [{ concept: 'ivan', kind: 'explanation', level: 'novice', text: 'Подробности об Иване' }],
-                 questions: [{ concept: 'office', question: 'Кто владелец офиса?' }] },
+                 questions: [{ concept: 'office', question: 'Кто владелец офиса?', evidence: 'снимает Офис' }] },
                 { edges: [{ from: 'ivan', to: 'office', type: 'rents', why: 'Иван снимает Офис' }] }]);
   await page.click('.card-derive-next .derive-go'); await sleep(2500);
   for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);
@@ -339,7 +356,10 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   check(!accepted('flat') && /Квартира/.test(await page.$eval('.cards', (e) => e.textContent).catch(() => '')) && await page.$('.cards .card-refused') !== null,
     'a node missing a required field stays as a card, with why');
   check(/Принято 3, осталось 1\./.test(await msgs()), 'the closing message: «Accepted 3, left 1»');
-  check(/:question "Кто владелец офиса\?"/.test(rdl), 'the question to the expert rides in with its node, raised — not hidden');
+  let talk = [];
+  for (let i = 0; i < 20 && !talk.length; i++) { talk = (await (await app.op('conversations', { graph: rd, op: 'list' })).json()).conversations; if (!talk.length) await sleep(250); }
+  check(talk.some((c) => c.target.id === 'office' && c.status === 'open' && c.messages[0].text === 'Кто владелец офиса?' && c.messages[0].author === 'assistant' && c.messages[0].source === 'снимает Офис'),
+    'the question to the expert rides in with its node: an open conversation on it, in the assistant\'s words, the passage as its source — not hidden');
   const fillCall = ((await calls()).find((c) => /Выдели из присланного/.test(c.system || '')) || {}).system || '';
   check(!!fillCall && !/"objects"/.test(fillCall) && /Учебных материалов и вопросов для проверки знаний не предлагай/.test(fillCall)
         && !/Подробности об Иване/.test(rdl) && !/:is :object/.test(rdl),

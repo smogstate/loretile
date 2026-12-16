@@ -161,6 +161,19 @@
    :chat/cq-like {:ru "Похоже на вопрос «{q}»" :de "Ähnelt der Frage «{q}»" :en "Looks like the question «{q}»"}
    :chat/accept-all-held {:ru "{n} — посмотрите сами: похоже на дубликат, вывод или ИИ не уверен" :de "{n} — selbst prüfen: mögliches Duplikat, Schlussfolgerung oder die KI ist unsicher" :en "{n} to check yourself: a possible duplicate, an inference or the AI is unsure"}
    :chat/unsure {:ru "ИИ не уверен: {why}" :de "Die KI ist unsicher: {why}" :en "The AI is unsure: {why}"}
+   ;; a reading in auto mode puts what it holds back to colleagues (conversations)
+   :chat/held-conv {:ru "Предложено: {what}. ИИ не уверен: {why}. Карточка ждёт решения в ассистенте."
+                    :de "Vorgeschlagen: {what}. Die KI ist unsicher: {why}. Die Karte wartet im Assistenten."
+                    :en "Proposed: {what}. The AI is unsure: {why}. Its card waits in the assistant."}
+   :chat/held-node {:ru "узел «{title}»" :de "der Knoten «{title}»" :en "the node «{title}»"}
+   :chat/held-type {:ru "тип «{title}»" :de "der Typ «{title}»" :en "the type «{title}»"}
+   :chat/held-link {:ru "связь {link}" :de "die Verbindung {link}" :en "the link {link}"}
+   :chat/held-accepted {:ru "Принято: {name}" :de "Übernommen von {name}" :en "Accepted by {name}"}
+   :chat/held-discarded {:ru "Отклонено: {name}" :de "Verworfen von {name}" :en "Discarded by {name}"}
+   :chat/share {:ru "Поделиться с командой" :de "Mit dem Team teilen" :en "Share with the team"}
+   :chat/share-pending {:ru "Ещё не решено ({n}):\n{list}" :de "Noch nicht entschieden ({n}):\n{list}" :en "Not decided yet ({n}):\n{list}"}
+   :chat/shared {:ru "Обсуждение начато — на {what}: коллеги увидят этот разговор." :de "Diskussion begonnen — zu {what}: Kollegen sehen dieses Gespräch." :en "A conversation started — on {what}: colleagues will see this chat."}
+   :chat/shared-graph {:ru "графе целиком" :de "dem ganzen Graphen" :en "the whole graph"}
    :chat/accept-all-topics {:ru "Принять все темы ({n})" :de "Alle Themen annehmen ({n})" :en "Accept all topics ({n})"}
    :chat/accept-all-topics-data {:ru "Принять все узлы ({n})" :de "Alle Knoten annehmen ({n})" :en "Accept all nodes ({n})"}
    :chat/accept-all-links {:ru "Принять все связи ({n})" :de "Alle Verknüpfungen annehmen ({n})" :en "Accept all links ({n})"}

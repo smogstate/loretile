@@ -59,7 +59,7 @@ check(jargonHits.length === 0, `no jargon in user-facing strings${jargonHits.len
 
 const used = new Set();
 const cyr = [];
-for (const f of ['ui.cljs', 'chat.cljs', 'learn.cljs', 'tour.cljs', 'fold.cljc', 'session.cljs', 'store.cljs', 'llm.cljs', 'guide.cljs', 'tools.cljs', 'tool_defs.cljs']) {
+for (const f of ['ui.cljs', 'chat.cljs', 'learn.cljs', 'tour.cljs', 'fold.cljc', 'session.cljs', 'store.cljs', 'llm.cljs', 'guide.cljs', 'tools.cljs', 'tool_defs.cljs', 'conversations.cljs']) {
   const src = read(f);
   for (const m of src.matchAll(/\((?:i18n\/)?tn?\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)/g)) used.add(m[1]);
   for (const m of src.matchAll(/\(pop\*\s+"[^"]*"\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)(?:\s+[^\s()]+)?\)/g)) { used.add(m[1]); used.add(m[2]); }

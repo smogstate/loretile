@@ -250,11 +250,10 @@
                        :total total}))))
 
 (defn review
-  "{:topics :reviewed :questions} of graph `gid` (proj/review-counts): the
-   counter «Reviewed n of m», and the expert questions still open
-   (proj/open-question-count) — the Views drop-down's two queues."
+  "{:topics :reviewed} of graph `gid` (proj/review-counts): the counter
+   «Reviewed n of m», the Views drop-down's queue."
   [gid]
-  (read-graph gid (fn [db _] (assoc (proj/review-counts db gid) :questions (proj/open-question-count db gid)))))
+  (read-graph gid (fn [db _] (proj/review-counts db gid))))
 
 (defn cq-check
   "fold/cq-check's answer for competency question `cq` over the whole of

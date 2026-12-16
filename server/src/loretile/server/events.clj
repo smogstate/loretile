@@ -23,9 +23,9 @@
   (changeset-ids [s] "the ids of every stored changeset (wiki/Changesets.md)")
   (changeset [s id] "a changeset's text, or nil")
   (put-changeset! [s id text] "store a changeset; throws when the id is taken")
-  (delete-graph! [s gid changeset-ids] "a graph's batches, its saved views and these changesets, gone for good; its id kept as deleted")
+  (delete-graph! [s gid changeset-ids] "a graph's batches, its saved views, its conversations and these changesets, gone for good; its id kept as deleted")
   (deleted-ids [s] "the ids of every deleted graph — never stored again")
-  (clear-graph! [s gid] "a graph's batches, ids and summary gone, NOT kept as deleted, its views kept (a demo replaced, graphs/replace!) — call inside a transaction")
+  (clear-graph! [s gid] "a graph's batches, ids and summary gone, NOT kept as deleted, its views and conversations kept (a demo replaced, graphs/replace!) — call inside a transaction")
   (demo-log [s gid] "the fingerprint of the shipped log a demo was last seeded from (loretile.server.demos), or nil")
   (put-demo-log! [s gid fingerprint] "keep it"))
 
@@ -77,6 +77,7 @@
                          (exec! db "INSERT OR IGNORE INTO deleted (graph, at) VALUES (?,?)" gid (System/currentTimeMillis))
                          (doseq [id changeset-ids] (exec! db "DELETE FROM changesets WHERE id=?" id))
                          (exec! db "DELETE FROM views WHERE graph=?" gid)
+                         (exec! db "DELETE FROM conversations WHERE graph=?" gid)
                          nil)))
   (deleted-ids [_] (set (map first (rows db "SELECT graph FROM deleted"))))
   (clear-graph! [_ gid]
@@ -102,6 +103,14 @@
   (exec! db "CREATE TABLE IF NOT EXISTS views (id TEXT PRIMARY KEY, graph TEXT, title TEXT, prompt TEXT, recipe TEXT,
              owner TEXT, pinned INTEGER, created INTEGER, changed INTEGER)")
   (exec! db "CREATE INDEX IF NOT EXISTS views_graph ON views (graph)")
+  ;; conversations (loretile.server.conversations): people talking about an
+  ;; entity — beside the graph, never in its events; gone with the graph.
+  ;; `opened`, `resolved`, `target` and the append-only `messages` are JSON
+  (exec! db "CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, graph TEXT, target TEXT, status TEXT,
+             opened TEXT, resolved TEXT, messages TEXT, changed INTEGER)")
+  (exec! db "CREATE INDEX IF NOT EXISTS conversations_graph ON conversations (graph)")
+  ;; the graphs whose expert questions became conversations (once each)
+  (exec! db "CREATE TABLE IF NOT EXISTS conversations_migrated (graph TEXT PRIMARY KEY, at INTEGER)")
   ;; a demo's shipped log, fingerprinted when seeded: a release that changes it replaces the original
   (exec! db "CREATE TABLE IF NOT EXISTS demo_logs (graph TEXT PRIMARY KEY, fingerprint TEXT)")
   (when (and (seq (rows db "SELECT 1 FROM events LIMIT 1")) (empty? (rows db "SELECT 1 FROM event_ids LIMIT 1")))

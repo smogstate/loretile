@@ -339,7 +339,7 @@
   (let [listed (mcp/read-tools)
         via-mcp (fn [tool args] (get-in (mcp/handle {:id 1 :method "tools/call" :params {:name tool :arguments (assoc args :graph gen)}})
                                         [:result :content 0 :text]))]
-    (is (= #{"describe-ontology" "list-nodes" "search-nodes" "open-node" "list-edges" "check-model" "check-cqs" "find-cycles" "validate-json" "get-schema" "list-questions"}
+    (is (= #{"describe-ontology" "list-nodes" "search-nodes" "open-node" "list-edges" "check-model" "check-cqs" "find-cycles" "validate-json" "get-schema" "list-conversations" "open-conversation"}
            (set (map :name listed))) "graph-tools' reads, no source tools, no traversal, no writes")
     (is (not-any? #(get-in % [:inputSchema :properties :graph]) listed) "the app names its open graph itself")
     (is (every? #(and (seq (:description %)) (= "object" (get-in % [:inputSchema :type]))) listed))
@@ -363,13 +363,13 @@
 
 (deftest a-review-is-counted-queued-and-read
   (is (= 1 (:seq rev-made)) (pr-str rev-made))
-  (is (= {:topics 4 :reviewed 0 :questions 0} (graphs/review rev)) "a fresh graph: nothing reviewed")
+  (is (= {:topics 4 :reviewed 0 } (graphs/review rev)) "a fresh graph: nothing reviewed")
   (let [mark (assoc (e rev "r2" [:node-set "a" {:reviewed true}] [:node-set "b" {:reviewed true}] [:edge-set "b" :requires "a" {:reviewed true}])
                     :ev/actor "a-anna" :ev/ts 1792540800000)]
     (is (= 2 (:seq (graphs/append! rev [mark] 1)))))
   (is (:error (graphs/append! rev [(e rev "r3" [:node-set "c" {:reviewed true}])] 2)) "only a person marks a review")
   (testing "the counter and the queue, off the projection"
-    (is (= {:topics 4 :reviewed 2 :questions 0} (graphs/review rev)))
+    (is (= {:topics 4 :reviewed 2 } (graphs/review rev)))
     (is (= ["c" "d"] (:ids (step rev {:step "unreviewed"}))) "first: the graph's unreviewed topics, by title")
     (is (= 2 (:total (info (step rev {:step "unreviewed" :limit 1})))))
     (is (= ["c"] (:ids (scenes/replay rev (first (scenes/checked [{:step "show" :ids ["a" "b" "c"]} {:step "unreviewed"}]))))) "after a step: the scene's own")
@@ -389,31 +389,6 @@
     (is (= 1 (:total (proj/edge-page @graphs/db rev "requires" nil 10 true)))))
   (testing "a write through the patch API is unreviewed again"
     (is (= 200 (first (patch/apply! {:graph rev :id "rev-p1" :nodes [{:id "a" :definition "иначе"}]} "api"))))
-    (is (= {:topics 4 :reviewed 1 :questions 0} (graphs/review rev)))
+    (is (= {:topics 4 :reviewed 1 } (graphs/review rev)))
     (is (not (fold/reviewed? (get-in (:kg (graphs/kg-of rev)) [:concepts "a"]))))
     (is (fold/reviewed? (get-in (:kg (graphs/kg-of rev)) [:concepts "b"])) "what it did not change keeps its mark")))
-
-;; --- open expert questions (2026-12-15): counted, a view step and a read tool, off the projection ---
-
-(def qg "urn:test:scenes:questions")
-(defonce qg-made
-  (graphs/append! qg [(apply e qg "q1" (concat [tm/bind [:graph-set {:title "Вопросы"}]] (map topic ["a" "b" "c"])
-                                         [[:node-set "q-a1" {:is :question :concept-id "a" :question "Кто утверждает?"}]
-                                          [:node-set "q-a2" {:is :question :concept-id "a" :question "Какой срок?"}]
-                                          [:node-set "q-c1" {:is :question :concept-id "c" :question "Где хранится?"}]]))]
-                  0))
-
-(deftest open-questions-are-counted-viewed-and-listed
-  (is (= 1 (:seq qg-made)) (pr-str qg-made))
-  (is (= 3 (:questions (graphs/review qg))) "three open questions")
-  (is (= ["a" "c"] (:ids (step qg {:step "questions"}))) "first: the topics with an open question, by title")
-  (is (= 2 (:total (info (step qg {:step "questions" :limit 1})))))
-  (is (= ["c"] (:ids (scenes/replay qg (first (scenes/checked [{:step "show" :ids ["b" "c"]} {:step "questions"}]))))) "after a step: the scene's own")
-  (let [call #(get-in (mcp/handle {:id 1 :method "tools/call" :params {:name "list-questions" :arguments (assoc % :graph qg)}}) [:result :content 0 :text])]
-    (is (str/includes? (call {}) "q-c1 — Где хранится? · node «Тема c» (c)"))
-    (is (= [(call {}) false] (mcp/run-read-tool qg "list-questions" {})) "the app's assistant reads the same")
-    (is (= 2 (:seq (graphs/append! qg [(e qg "q2" [:node-set "q-c1" {:answer "В архиве"}])] 1))))
-    (is (= 2 (:questions (graphs/review qg))) "an answer lowers the count")
-    (is (= ["a"] (:ids (step qg {:step "questions"}))))
-    (is (not (str/includes? (call {}) "Где хранится?")) "open ones by default")
-    (is (str/includes? (call {:answered true}) "q-c1 — Где хранится? · node «Тема c» (c) → В архиве") "all, with answers")))

@@ -103,13 +103,21 @@ const client = (base, token = 'secret') => {
     check(/:error/.test(agentMark), 'only a person marks a review');
     check(!(await call('change', { graph: G, nodes: [{ id: 'x', definition: 'Иначе.' }] })).error && /Икс \[Concept\] · not reviewed/.test((await call('list-nodes', { graph: G })).text),
       'an agent\'s change to it: unreviewed again');
-    // expert questions (2026-12-15): what a reading could not settle, open ones by default
-    check(names.includes('list-questions') && /list-questions/.test(init.result.instructions), 'list-questions is offered, and the instructions name it');
-    const qs = await (await app.append(G, `[{:ev/id "eq1" :ev/ns "${G}" :ev/actor "a-vera" :ev/ts 1792540800000 :ev/type :change :ops [[:node-set "q-x" {:is :question :concept-id "x" :question "Кто владелец?"}] [:node-set "q-y" {:is :question :concept-id "y" :question "Какой срок?"}]]} {:ev/id "eq2" :ev/ns "${G}" :ev/actor "a-vera" :ev/ts 1792540800001 :ev/type :change :ops [[:node-set "q-y" {:answer "Неделя"}]]}]`)).text();
-    check(!/:error/.test(qs), 'two questions raised, one answered: ' + qs.slice(0, 120));
-    const open = (await call('list-questions', { graph: G })).text;
-    check(/^q-x — Кто владелец\? · node «Икс» \(x\)$/m.test(open) && !/Какой срок/.test(open), 'list-questions: the open ones, each with its node\'s title and id: ' + open);
-    check(/q-y — Какой срок\? · node «Игрек» \(y\) → Неделя/.test((await call('list-questions', { graph: G, answered: true })).text), 'answered: true — all, with their answers');
+    // conversations (2026-12-16): what people discuss beside the graph — open ones by default;
+    // list-questions (prompts written before) reads the same; an agent starts one with writes on
+    check(['list-conversations', 'open-conversation', 'list-questions', 'start-conversation', 'reply-to-conversation'].every((n) => names.includes(n))
+      && /list-conversations/.test(init.result.instructions), 'the conversation tools are offered, and the instructions name them');
+    const vera = { id: 'a-vera', name: 'Вера' };
+    const st = await (await app.op('conversations', { graph: G, op: 'start', target: { kind: 'node', id: 'x' }, text: 'Кто владелец?', author: vera })).json();
+    const st2 = await (await app.op('conversations', { graph: G, op: 'start', target: { kind: 'node', id: 'y' }, text: 'Какой срок?', author: vera })).json();
+    await app.op('conversations', { graph: G, op: 'resolve', id: st2.id, author: vera });
+    const open = (await call('list-conversations', { graph: G })).text;
+    check(new RegExp('^' + st.id + ' — \\[open\\] on node «Икс» \\(x\\) · 1 message').test(open) && !/Какой срок/.test(open), 'list-conversations: the open ones, each with what it is on: ' + open);
+    check(/Какой срок/.test((await call('list-conversations', { graph: G, status: 'all' })).text), 'status: all — the resolved too');
+    check(/^- Вера, \d{4}-\d\d-\d\d: Кто владелец\?$/m.test((await call('open-conversation', { graph: G, id: st.id })).text), 'open-conversation: every message, by name');
+    check((await call('list-questions', { graph: G })).text === open, 'list-questions: the same as list-conversations');
+    const said = await call('reply-to-conversation', { graph: G, id: st.id, text: 'Команда платежей' });
+    check(!said.error && /- mcp, .*: Команда платежей/.test(said.text), 'an agent replies, under its name: ' + said.text);
     const cycle = await call('change', { graph: G, edges: [{ from: 'x', relation: 'requires', to: 'y' }] });
     check(cycle.error && /Refused, nothing stored/.test(cycle.text), 'a change the guard refuses (a cycle) stores nothing: ' + cycle.text.slice(0, 120));
     check((await call('change', { graph: G, edges: [{ from: 'x' }] })).error, 'an edge with no relation: an error, nothing stored');

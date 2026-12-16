@@ -321,19 +321,28 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   // «ACCEPT EVERYTHING IT PROPOSES» (2026-12-15): off by default; ticked, each part's cards
   // go in as they arrive — the progress card counts them — and a reading continued after a
   // reload keeps the choice
+  // part 2 is unsure of one relation, part 3 — read after a reload — names it again: one conversation
+  const PAYS = { id: 'pays', label: 'оплачивает', from: 'lodger', to: 'stay', unsure: 'кто платит — догадка', evidence: 'the guest pays' };
   const A = [{ types: [{ id: 'lodger', label: 'жилец', description: 'Кто живёт.' }], relations: [] },
-             { types: [{ id: 'stay', label: 'проживание', description: 'Сколько живёт.' }], relations: [{ id: 'has-stay', label: 'проживает', from: 'lodger', to: 'stay' }] },
-             { types: [{ id: 'suite', label: 'люкс', description: 'Где живут.' }], relations: [] },
+             { types: [{ id: 'stay', label: 'проживание', description: 'Сколько живёт.' }], relations: [{ id: 'has-stay', label: 'проживает', from: 'lodger', to: 'stay' }, PAYS] },
+             { types: [{ id: 'suite', label: 'люкс', description: 'Где живут.' }], relations: [PAYS] },
              { types: [{ id: 'bill', label: 'чек', description: 'Что платят.' }], relations: [] }];
   await page.evaluate(() => { window.__delay = 1500; });
   await drop(PDF, A, { go: false });
   check(await page.$eval('.card-triage .triage-auto', (e) => !e.checked).catch(() => false), 'the file card offers «Accept everything it proposes», unticked');
   await page.click('.card-triage .triage-auto'); await page.click('.card-triage .triage-go');
   for (let i = 0; i < 80 && (await doneSegs()) < 2; i++) await sleep(100);
-  check(/Принято 3, осталось 0/.test(await page.$eval('.intake-progress .progress-auto', (e) => e.textContent).catch(() => '')),
+  check(/Принято 3, осталось 1/.test(await page.$eval('.intake-progress .progress-auto', (e) => e.textContent).catch(() => '')),
     'the progress card counts what went in: ' + await page.$eval('.intake-progress .progress-auto', (e) => e.textContent).catch(() => '(none)'));
   check(/:node-set "lodger"/.test(await log()) && /:edge-set "lodger" :has-stay "stay"/.test(await log()) && (await page.$$('.card-type')).length === 0,
-    'parts 1–2: their types and relation accepted with no taps, no card left');
+    'parts 1–2: their types and relation accepted with no taps, no type card left');
+  // the relation it is unsure of stays as a card AND starts a conversation on the model graph at once
+  const gm = await page.evaluate(() => cljs.core.deref(loretile.store.current));
+  const onPays = async () => (await (await app.op('conversations', { graph: gm, op: 'list' })).json()).conversations.filter((c) => /оплачивает/.test(c.messages[0].text));
+  let pays = await onPays();
+  check(pays.length === 1 && pays[0].target.kind === 'graph' && pays[0].messages[0].author === 'assistant' && /ИИ не уверен: кто платит — догадка/.test(pays[0].messages[0].text)
+        && pays[0].messages[0].source === 'the guest pays' && await page.$('.card-relation .card-unsure') !== null,
+    'the unsure relation: its card stays, and a conversation on the model graph, with the passage: ' + JSON.stringify(pays.map((c) => c.messages[0])));
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(800);
   check(((await resume()) || {}).go === 'Продолжить чтение с части 3 из 4', 'a reload: the rest offered');
   await page.evaluate((s) => { window.__script = s; window.__calls = []; }, [A[2], A[3]]);
@@ -343,7 +352,13 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await sleep(500);
   check(/:node-set "suite"/.test(await log()) && /:node-set "bill"/.test(await log()) && (await page.$$('.card-type')).length === 0,
     'continued, the reading keeps the choice: parts 3–4 accepted with no taps');
-  check(/Принято 2, осталось 0\./.test(await msgs()), 'and says «Accepted 2, left 0»');
+  check(/Принято 2, осталось 1\./.test(await msgs()), 'and says «Accepted 2, left 1»');
+  pays = await onPays();
+  check(pays.length === 1 && pays[0].status === 'open', 'the same unsure relation read again after the reload: still ONE conversation');
+  await page.click('.card-relation .relation-accept');
+  for (let i = 0; i < 20 && (await onPays())[0].status === 'open'; i++) await sleep(250);
+  check(/:edge-set "lodger" :pays "stay"/.test(await log()) && /^Принято: /.test(((await onPays())[0].resolved || {}).note || ''),
+    'accepted by hand: in the model, its conversation resolved, «Принято: …»');
   await page.evaluate(() => { window.__delay = 0; });
   await newChat();
 

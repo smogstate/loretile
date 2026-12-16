@@ -23,7 +23,7 @@
 (defonce ^:private asking (atom #{}))    ; [gid head]
 
 (defn- counts-now
-  "The open graph's {:topics :reviewed :questions}, asked of the server at
+  "The open graph's {:topics :reviewed}, asked of the server at
    each new head (the last answer kept meanwhile); nil before the first."
   []
   (when-let [gid @store/current]
@@ -45,9 +45,3 @@
   []
   (let [c (counts-now)]
     (when (:topics c) (- (:topics c) (:reviewed c)))))
-
-(defn open-questions-count
-  "How many expert questions on the open graph's topics are unanswered (the
-   server's count, asked with the review's); nil before the first answer."
-  []
-  (:questions (counts-now)))

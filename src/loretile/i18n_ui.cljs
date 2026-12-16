@@ -403,11 +403,6 @@
    :ui/removed-material {:ru "Убранные материалы ({n})" :de "Entfernte Materialien ({n})" :en "Removed material ({n})"}
    :ui/restore-material {:ru "вернуть" :de "zurückholen" :en "restore"}
    :ui/restored {:ru "Материал возвращён" :de "Material zurückgeholt" :en "Material restored"}
-   :ui/expert-heading {:ru " Вопросы к эксперту (открыто: {n})" :de " Fragen an den Experten (offen: {n})" :en " Questions for the expert (open: {n})"}
-   :ui/expert-answer-placeholder {:ru "Ответ эксперта" :de "Antwort des Experten" :en "The expert's answer"}
-   :ui/answer-as-material {:ru "добавить ответ как материал темы" :de "Antwort als Material des Themas hinzufügen" :en "add the answer as material on this topic"}
-   :ui/answer-save {:ru "Ответить" :de "Antworten" :en "Answer"}
-   :ui/answered {:ru "Ответ записан" :de "Antwort gespeichert" :en "Answer recorded"}
    :ui/split-open {:ru "Разделить тему…" :de "Thema aufteilen…" :en "Split the topic…"}
    :ui/split-heading {:ru "Разделить тему" :de "Thema aufteilen" :en "Split the topic"}
    :ui/split-hint {:ru "Одна тема станет несколькими. Материалы и вопросы уйдут туда, куда вы их отправите; попытки учеников идут за своими вопросами, так что их история сохранится."
@@ -1034,8 +1029,59 @@
    :ui/view-find {:ru "поиск «{q}»" :de "Suche „{q}“" :en "search «{q}»"}
    :ui/view-galaxy {:ru "галактика «{name}»" :de "Galaxie „{name}“" :en "galaxy «{name}»"}
    ;; reviewed (loretile.review): a person looked at it since it last changed
+   ;; conversations (loretile.conversations, 2026-12-16): people talk about a node, a link, the graph
+   :ui/conversations {:ru "Обсуждения" :de "Diskussionen" :en "Conversations"}
+   :ui/conv-heading {:ru " Обсуждения (открыто: {n})" :de " Diskussionen (offen: {n})" :en " Conversations (open: {n})"}
+   :ui/conv-start {:ru "Начать обсуждение" :de "Diskussion beginnen" :en "Start a conversation"}
+   :ui/conv-discuss-link {:ru "Обсудить эту связь" :de "Diese Verbindung besprechen" :en "Discuss this link"}
+   :ui/conv-about-graph {:ru "Обсуждения графа" :de "Diskussionen über diesen Graphen" :en "Conversations about this graph"}
+   :ui/conv-your-name {:ru "Ваше имя — так его увидят коллеги" :de "Ihr Name, so wie Kollegen ihn sehen" :en "Your name, as colleagues will see it"}
+   :ui/conv-name-save {:ru "Сохранить имя" :de "Namen speichern" :en "Save name"}
+   :ui/conv-placeholder {:ru "Сообщение… (@ — упомянуть коллегу)" :de "Nachricht… (@ erwähnt jemanden)" :en "Message… (@ to mention someone)"}
+   :ui/conv-send {:ru "Отправить" :de "Senden" :en "Send"}
+   :ui/conv-resolve {:ru "Решено" :de "Erledigt" :en "Resolve"}
+   :ui/conv-reopen {:ru "Открыть снова" :de "Wieder öffnen" :en "Reopen"}
+   :ui/conv-open {:ru "открыто" :de "offen" :en "open"}
+   :ui/conv-resolved {:ru "решено" :de "erledigt" :en "resolved"}
+   :ui/conv-resolved-n {:ru "Решённые ({n})" :de "Erledigte ({n})" :en "Resolved ({n})"}
+   :ui/conv-resolved-by {:ru "Решено: {name}, {when}" :de "Erledigt von {name}, {when}" :en "Resolved by {name}, {when}"}
+   :ui/conv-ai {:ru "Ассистент" :de "Assistent" :en "Assistant"}
+   :ui/conv-source {:ru "Из документа:" :de "Aus dem Dokument:" :en "From the document:"}
+   :ui/conv-new {:ru "новое" :de "neu" :en "new"}
+   :ui/conv-tab-mentioned {:ru "Упомянули меня" :de "Erwähnt" :en "Mentioned"}
+   :ui/conv-tab-mine {:ru "Мои" :de "Meine" :en "Mine"}
+   :ui/conv-tab-open {:ru "Открытые" :de "Offen" :en "Open"}
+   :ui/conv-tab-resolved {:ru "Решённые" :de "Erledigt" :en "Resolved"}
+   :ui/conv-tab-all {:ru "Все" :de "Alle" :en "All"}
+   :ui/conv-search {:ru "Найти в обсуждениях" :de "In Diskussionen suchen" :en "Search conversations"}
+   :ui/conv-none {:ru "Здесь обсуждений нет." :de "Hier gibt es keine Diskussionen." :en "No conversations here."}
+   :ui/conv-removed {:ru " (удалено)" :de " (entfernt)" :en " (removed)"}
+   :ui/conv-on-object {:ru "Материал · {title}" :de "Material · {title}" :en "Material · {title}"}
+   :ui/conv-on-item {:ru "Вопрос · {title}" :de "Frage · {title}" :en "Question · {title}"}
+   :ui/conv-on-view {:ru "Вид · {title}" :de "Ansicht · {title}" :en "View · {title}"}
+   :ui/conv-on-graph {:ru "Весь граф · {title}" :de "Der ganze Graph · {title}" :en "The whole graph · {title}"}
+   :ui/conv-open-view {:ru "Открытые обсуждения ({n})" :de "Offene Diskussionen ({n})" :en "Open conversations ({n})"}
+   ;; the assistant in a conversation (slice 2)
+   :ui/conv-ask {:ru "Спросить ассистента" :de "Den Assistenten fragen" :en "Ask the assistant"}
+   :ui/conv-ai-mention {:ru "ассистент" :de "assistent" :en "assistant"}
+   :ui/conv-thinking {:ru "Ассистент думает…" :de "Der Assistent denkt nach…" :en "The assistant is thinking…"}
+   :ui/conv-ai-failed {:ru "Ассистент не ответил: {why}" :de "Der Assistent hat nicht geantwortet: {why}" :en "The assistant did not answer: {why}"}
+   :ui/conv-ai-empty {:ru "пустой ответ" :de "leere Antwort" :en "an empty answer"}
+   :ui/conv-ai-proposes {:ru "Предлагаю изменения — примите или отклоните каждое." :de "Ich schlage Änderungen vor — übernehmen oder verwerfen Sie jede." :en "I propose changes — accept or discard each."}
+   :ui/conv-card-node {:ru "Новый узел: {title}" :de "Neuer Knoten: {title}" :en "New node: {title}"}
+   :ui/conv-card-link {:ru "Новая связь: {link}" :de "Neue Verbindung: {link}" :en "New link: {link}"}
+   :ui/conv-card-edit {:ru "Изменить «{title}»" :de "«{title}» ändern" :en "Change «{title}»"}
+   :ui/conv-card-remove {:ru "Убрать «{title}»" :de "«{title}» entfernen" :en "Remove «{title}»"}
+   :ui/conv-card-unlink {:ru "Убрать связь: {link}" :de "Verbindung entfernen: {link}" :en "Remove the link: {link}"}
+   :ui/conv-card-accept {:ru "Принять" :de "Übernehmen" :en "Accept"}
+   :ui/conv-card-discard {:ru "Отклонить" :de "Verwerfen" :en "Discard"}
+   :ui/conv-card-accepted-note {:ru "Принято: {what}" :de "Übernommen: {what}" :en "Accepted: {what}"}
+   :ui/conv-card-discarded-note {:ru "Отклонено: {what}" :de "Verworfen: {what}" :en "Discarded: {what}"}
+   :ui/conv-card-accepted-by {:ru "Принял(а): {name}" :de "Übernommen von {name}" :en "Accepted by {name}"}
+   :ui/conv-card-discarded-by {:ru "Отклонил(а): {name}" :de "Verworfen von {name}" :en "Discarded by {name}"}
+   :ui/conv-resolve-with {:ru "Решено этим изменением" :de "Mit dieser Änderung erledigen" :en "Resolve with this change"}
+   :ui/view-conversations {:ru "открытые обсуждения" :de "offene Diskussionen" :en "open conversations"}
    :ui/view-unreviewed {:ru "непросмотренные" :de "ungeprüft" :en "unreviewed"}
-   :ui/view-questions {:ru "открытые вопросы" :de "offene Fragen" :en "open questions"}
    :ui/review-mark {:ru "Отметить просмотренным" :de "Als geprüft markieren" :en "Mark reviewed"}
    :ui/review-unmark {:ru "Снять отметку «просмотрено»" :de "Markierung „geprüft“ entfernen" :en "Unmark reviewed"}
    :ui/reviewed-by {:ru "Просмотрено: {who}, {day}" :de "Geprüft von {who} am {day}" :en "Reviewed by {who}, {day}"}
@@ -1043,7 +1089,6 @@
    :ui/someone {:ru "кто-то" :de "jemand" :en "someone"}
    :ui/not-reviewed {:ru "Ещё никто не просмотрел" :de "Noch von niemandem geprüft" :en "Not reviewed yet"}
    :ui/review-view {:ru "Не просмотрено ({n})" :de "Nicht geprüft ({n})" :en "Not reviewed ({n})"}
-   :ui/questions-view {:ru "Открытые вопросы ({n})" :de "Offene Fragen ({n})" :en "Open questions ({n})"}
    :ui/review-all {:ru "Отметить просмотренными все {n} в этом виде" :de "Alle {n} in dieser Ansicht als geprüft markieren" :en "Mark all {n} in this view reviewed"}
    :ui/review-all-ask {:ru "Отметить просмотренными эти {n} и связи между ними ({m})?" :de "Diese {n} und die {m} Verbindungen zwischen ihnen als geprüft markieren?" :en "Mark these {n} and the {m} links among them reviewed?"}
    :ui/review-all-yes {:ru "Отметить" :de "Markieren" :en "Mark"}

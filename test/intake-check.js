@@ -51,7 +51,9 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
         // the model unsure of one node, then of one link (2026-12-16: «Any uncertainty — show a card»)
         window.__topics.push(body.system);
         reply = { concepts: [['u-a', 'Альфа'], ['u-b', 'Бета'], ['u-c', 'Гамма'], ['u-d', 'Дельта']].map(([id, title]) => ({ id, type: 'Concept', title, definition: 'Определение: ' + title,
-          ...(id === 'u-c' ? { unsure: 'термин употреблён двусмысленно' } : {}) })), note: 'ok' };
+          ...(id === 'u-c' ? { unsure: 'термин употреблён двусмысленно', evidence: 'Бета, Гамма и Дельта' } : {}) })),
+          // a question on the node it is unsure of: in auto mode it is put to colleagues at once
+          questions: [{ concept: 'u-c', question: 'Что здесь значит Гамма?' }], note: 'ok' };
       } else if (/^- u-/m.test(body.system)) {
         window.__links = (window.__links || []).concat([body.system]);
         const a = [...body.system.matchAll(/^- (\S+) \(«/gm)].map((m) => m[1]);
@@ -159,7 +161,8 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   await sleep(250);
   let log = await page.evaluate(() => loretileLog());
   check(/:concept-id "t-1"[^}]*:text "Черновик 1"|:text "Черновик 1"/.test(log), 'ticked draft landed');
-  check(!/:question "Вопрос 1"/.test(log), 'unticked question did not');
+  const talk = (await (await app.op('conversations', { graph: await page.evaluate(() => cljs.core.deref(loretile.store.current)), op: 'list' })).json()).conversations;
+  check(!/:question/.test(log) && !talk.some((c) => c.messages[0].text === 'Вопрос 1'), 'unticked question did not become a conversation');
   check(/Разобрано 1 из/.test(await page.$eval('.cards h3', (e) => e.textContent)), 'counter moved');
   check((await page.$$('.card')).length === 5, 'the next card slid in');
 
@@ -326,6 +329,9 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   check((await unsureLines()).length === 2 && (await unsureLines()).includes('ИИ не уверен: направление — догадка') && await page.$('.accept-all-links') === null
         && /^2 — посмотрите сами/.test(await page.$eval('.accept-all-held', (e) => e.textContent).catch(() => '')),
     'the unsure link waits too, offered to no «Accept all»: 2 to check by hand');
+  const talkOf = async () => (await (await app.op('conversations', { graph: await page.evaluate(() => cljs.core.deref(loretile.store.current)), op: 'list' })).json()).conversations;
+  await sleep(500);
+  check((await talkOf()).length === 0, 'not in auto mode: no conversation starts by itself (the unsure items and the question are cards)');
   // ticked: everything else goes in by itself, the two stay, counted as left
   await unsureRead('Шестой граф', true);
   ul = await page.evaluate(() => loretileLog());
@@ -334,10 +340,34 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   check(uLinks.length === 2 && linked(ul, ...uLinks[0]) && !linked(ul, ...uLinks[1]), 'the sure link accepted, the unsure one not: ' + JSON.stringify(uLinks));
   check((await unsureLines()).length === 2, 'both stay as cards, each saying why: ' + (await unsureLines()).join('|'));
   check(/Принято 4, осталось 2\./.test(await page.$eval('.msgs', (e) => e.textContent)), '«Accepted 4, left 2»');
-  // accepted by hand, it goes in as usual
+  // AUTO MODE PUTS WHAT IT HOLDS BACK TO COLLEAGUES (2026-12-16): each unsure item starts a
+  // conversation — the node (a proposal still) on the graph, the link on its from-node —
+  // in the assistant's words, the passage as the source; the question on the held node too
+  let held = await talkOf();
+  const heldBy = (re) => held.find((c) => re.test(c.messages[0].text));
+  const onGamma = heldBy(/узел «Гамма»/), onLink = heldBy(/^Предложено: связь /), q = heldBy(/Что здесь значит Гамма/);
+  const titles = { 'u-a': 'Альфа', 'u-b': 'Бета', 'u-d': 'Дельта' };
+  check(onGamma && onGamma.target.kind === 'graph' && onGamma.messages[0].author === 'assistant' && onGamma.status === 'open'
+        && /ИИ не уверен: термин употреблён двусмысленно/.test(onGamma.messages[0].text) && onGamma.messages[0].source === 'Бета, Гамма и Дельта',
+    'the unsure node: a conversation on the graph (it is not in it yet), what and why, the passage as the source: ' + JSON.stringify(onGamma));
+  check(onLink && onLink.target.kind === 'node' && onLink.target.id === uLinks[1][0]
+        && onLink.messages[0].text.includes(titles[uLinks[1][0]]) && onLink.messages[0].text.includes(titles[uLinks[1][1]]) && /направление — догадка/.test(onLink.messages[0].text),
+    'the unsure link: on its from-node, naming both ends: ' + JSON.stringify(onLink && [onLink.target, onLink.messages[0].text]));
+  check(q && q.target.kind === 'graph' && q.messages[0].source === 'Бета, Гамма и Дельта' && held.length === 3,
+    'the question on the held node: a conversation at once, with its topic\'s passage — three in all');
+  check(!(await page.$$eval('.cards .card', (cs) => cs.some((c) => /Что здесь значит Гамма/.test(c.textContent)))), 'the question left the card (it is a conversation now)');
+  // accepted by hand, it goes in as usual — and its conversation is resolved with the note
   await page.evaluate(() => { const c = [...document.querySelectorAll('.cards .card')].find((c) => /Гамма/.test(c.textContent)); if (c) c.querySelector('button.primary').click(); });
   await sleep(700);
   check(accepted(await page.evaluate(() => loretileLog()), 'u-c'), 'accepted by hand, the unsure node goes in');
+  for (let i = 0; i < 20 && (await talkOf()).find((c) => c.id === onGamma.id).status === 'open'; i++) await sleep(250);
+  held = await talkOf();
+  check(/^Принято: /.test((held.find((c) => c.id === onGamma.id).resolved || {}).note || ''), 'its conversation: resolved, «Принято: …»');
+  // the unsure link discarded: its conversation resolved, «Отклонено: …»
+  await page.evaluate(() => { const c = [...document.querySelectorAll('.cards .card')].find((c) => c.querySelector('.card-unsure')); if (c) [...c.querySelectorAll('button')].find((b) => !b.classList.contains('primary')).click(); });
+  for (let i = 0; i < 20 && (await talkOf()).find((c) => c.id === onLink.id).status === 'open'; i++) await sleep(250);
+  check(/^Отклонено: /.test(((await talkOf()).find((c) => c.id === onLink.id).resolved || {}).note || ''), 'the unsure link discarded: its conversation resolved, «Отклонено: …»');
+  check((await talkOf()).find((c) => c.id === q.id).status === 'open', 'the question stays open: a person answers it');
   fs.unlinkSync(UNSURE);
 
   fs.unlinkSync(FIXTURE);

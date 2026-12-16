@@ -36,6 +36,11 @@
      POST /api/graph/tools      {:graph} → the graph read tools MCP offers (names, descriptions, JSON schemas);
                                 {:graph :name :args} → one read tool's text, run as /api/mcp runs it (the in-app
                                 assistant's reads; never a write tool, whatever [:mcp :writes] says)
+     POST /api/graph/conversations {:graph :op …} → conversations on the graph's entities (loretile.server.conversations):
+                                op list (default; status mine mentioned target node q) | get {id} | people |
+                                start {target text author source? ai? mentions?} | post {id text author mentions?} |
+                                resolve {id author note? change?} | reopen {id author} — JSON
+     POST /api/conversations    {:mine? :mentioned? :status? :q?} → the conversations of every graph (a person's own list)
      POST /api/saved-view       {:id} → one saved view (a shared link names only the view)
      POST /api/changesets       (markdown, front matter `graph:`) → 201; Bearer [:changesets :token] once set; open before
      POST /api/changeset        {:id} → {:id :graph :title :source :text}
@@ -58,6 +63,7 @@
             [clojure.edn :as edn]
             [clojure.string :as str]
             [loretile.server.config :as config]
+            [loretile.server.conversations :as conversations]
             [loretile.server.demos :as demos]
             [loretile.server.embed :as embed]
             [loretile.server.embedder :as embedder]
@@ -290,7 +296,7 @@
           (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
 (def ^:private graph-ops #{"events" "append" "delete" "copy" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"
-                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "tools" "review"})
+                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "tools" "review" "conversations"})
 
 (defn- scene!
   "A recipe (wiki/Views.md, loretile.server.scenes) replayed on graph `gid`:
@@ -378,6 +384,8 @@
         "view-save" (let [[status body] (scenes/save! gid (cond-> (:view b) (and (map? (:view b)) (:owner b)) (update :owner #(or % (:owner b)))))]
                       (send-json! ex status (json/write-str body)))
         "view-delete" (let [[status body] (scenes/delete! gid (:id b))] (send-json! ex status (json/write-str body)))
+        ;; conversations: beside the graph, not in its events
+        "conversations" (let [[status body] (conversations/api gid b)] (send-json! ex status (json/write-str body :escape-unicode false)))
         ;; the in-app assistant's graph reads: MCP's read tools, the same run as
         ;; tools/call (loretile.server.mcp) — no name lists them; never a write
         "tools" (if (nil? (:name b))
@@ -396,6 +404,17 @@
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (not (map? b)) (send-text! ex 400 "POST {:id …}")
       :else (if-let [v (scenes/saved-view (:id b))] (send-json! ex 200 (json/write-str v)) (send-text! ex 404 "no such view")))))
+
+(defn- conversations-api!
+  "POST /api/conversations — {:mine? :mentioned? :status? :q?} → the
+   conversations of EVERY graph (`conversations/listed`): a person's own list
+   — those they wrote in, those they are mentioned in."
+  [^HttpExchange ex]
+  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))]
+    (cond
+      (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
+      (not (map? b)) (send-text! ex 400 "POST {:mine? :mentioned? :status? :q?}")
+      :else (send-json! ex 200 (json/write-str (conversations/listed (select-keys b [:status :mine :mentioned :q :limit])) :escape-unicode false)))))
 
 (defn- changeset-api!
   "POST /api/changeset — {:id …} (EDN or JSON) → one changeset {:id :graph :title :source :text}."
@@ -587,6 +606,7 @@
       (= path "/api/changesets") (changesets-api! ex)
       (= path "/api/changeset") (changeset-api! ex)
       (= path "/api/saved-view") (saved-view-api! ex)
+      (= path "/api/conversations") (conversations-api! ex)
       (= path "/api/graphs") (if (and (= "GET" (.getRequestMethod ex)) (graphs/configured?))
                                (send-edn! ex 200 (graphs/list-graphs))
                                (send-text! ex (if (graphs/configured?) 405 404) "GET the list of graphs"))
@@ -624,5 +644,7 @@
     (graphs/rebuild-stale!)
     ;; graphs written before models existed bind to the Learning model
     (migrate/migrate!)
+    ;; expert questions (2026-12-15) become conversations, once per graph
+    (conversations/migrate!)
     (embedder/start! graphs/db))
   (start!))

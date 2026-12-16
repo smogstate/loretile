@@ -1,10 +1,13 @@
-// Open expert questions (2026-12-15), as a person and the assistant meet them:
-// the Views drop-down says «Open questions (2)» beside «Not reviewed» (counted
-// by the server, POST /api/graph/review); the entry opens a view of the nodes
-// whose questions wait (the scene step `questions`, savable); answering one in
-// the node's popup lowers the count, the last one takes the entry away; the
-// assistant answers «show the open questions» through the read tool
-// `list-questions` (the server's, as MCP agents read it). The model is faked.
+// Expert questions become conversations (2026-12-16; they were their own
+// thing since 2026-12-15). A graph whose log raised two questions to the
+// expert, one answered: at the server's next start each is a conversation on
+// its node — the question in the assistant's words, the answer a message by
+// who gave it, that one resolved. As a person meets them: the Views
+// drop-down's «Open conversations (1)» and its view (the scene step
+// `conversations`, savable; a view saved with the old step `questions` still
+// opens); the node's popup holds the conversation; resolving it takes the
+// entry away; the assistant answers «show the open questions» through the read
+// tool `list-conversations` (the server's, as MCP agents read it). The model is faked.
 // Usage: node test/questions-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp, appendEdn } = require('./lib/app');
@@ -28,10 +31,20 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта' }
     edges: [{ from: 'a', relation: 'calls', to: 'b' }, { from: 'b', relation: 'calls', to: 'c' }] })).stored, 'a data graph of four services');
   const q = (id, node, text) => `[:node-set "${id}" {:is :question :concept-id "${node}" :question "${text}"}]`;
   const w = await (await appendEdn(app.base, DATA, `{:after 0 :events [{:ev/id "qs-1" :ev/ns "${DATA}" :ev/actor "a-test" :ev/ts ${Date.now()} :ev/type :change :ops [
-    ${q('q-a', 'a', 'Кто владелец Альфы?')} ${q('q-c', 'c', 'Где хранятся данные Гаммы?')}]}]}`)).text();
-  check(!/:error/.test(w), 'two questions to the expert raised: ' + w.slice(0, 120));
-  const counts = () => app.op('review', { graph: DATA }).then((r) => r.json());
-  check((await counts()).questions === 2, 'the server counts two open questions');
+    ${q('q-a', 'a', 'Кто владелец Альфы?')} ${q('q-c', 'c', 'Где хранятся данные Гаммы?')}]}
+    {:ev/id "qs-2" :ev/ns "${DATA}" :ev/actor "a-ivan" :ev/ts ${Date.now()} :ev/type :change :ops [[:graph-set {:authors {"a-ivan" "Иван"}}] [:node-set "q-c" {:answer "В хранилище S3"}]]}]}`)).text();
+  check(!/:error/.test(w), 'two questions to the expert raised (the old way), one answered: ' + w.slice(0, 120));
+  // the next start makes them conversations, once
+  await app.down(); await app.up();
+  const list = async () => (await (await app.op('conversations', { graph: DATA, op: 'list' })).json());
+  const l = await list();
+  const on = (id) => l.conversations.find((c) => c.target.id === id);
+  check(l.conversations.length === 2 && l.counts.open === 1, 'at the next start: two conversations, one open: ' + JSON.stringify(l.counts));
+  check(on('a').messages[0].text === 'Кто владелец Альфы?' && on('a').messages[0].author === 'assistant' && on('a').opened.by === 'a-test',
+    'the question in the assistant\'s words, opened by who kept it');
+  check(on('c').status === 'resolved' && on('c').messages[1].text === 'В хранилище S3' && on('c').messages[1].name === 'Иван', 'the answered one: the answer by Иван, resolved');
+  await app.down(); await app.up();
+  check((await list()).conversations.length === 2, 'another start: nothing made twice');
 
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   try {
@@ -71,56 +84,60 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта' }
 
     // (1) the entry, beside «Not reviewed»
     await openDd();
-    check(/Открытые вопросы \(2\)/.test(await text('.view-questions') || '') && await page.$('.view-unreviewed') !== null,
-      `the Views drop-down: «${await text('.view-questions')}» beside «${await text('.view-unreviewed')}»`);
+    check(await until(() => /Открытые обсуждения \(1\)/.test((document.querySelector('.view-conversations') || {}).textContent)) && await page.$('.view-unreviewed') !== null,
+      `the Views drop-down: «${await text('.view-conversations')}» beside «${await text('.view-unreviewed')}»`);
 
-    // (2) a view of the nodes with an open question: a view step, savable
-    await page.click('.view-questions');
-    check(await until(() => { const s = window.loretileScene(); return s && s.ids && s.ids.length === 2 && document.querySelectorAll('svg.graph .node:not(.node-ghost)').length === 2; }, 15000),
-      'a view of the two nodes whose questions wait');
+    // (2) a view of the node whose question waits: a view step, savable
+    await page.click('.view-conversations');
+    check(await until(() => { const s = window.loretileScene(); return s && s.ids && s.ids.length === 1 && document.querySelectorAll('svg.graph .node:not(.node-ghost)').length === 1; }, 15000),
+      'a view of the node whose question waits');
     const s = await page.evaluate(() => window.loretileScene());
-    check(s.recipe.length === 1 && s.recipe[0].step === 'questions' && s.ids.includes('a') && s.ids.includes('c'), `its recipe: ${JSON.stringify(s.recipe)} → ${s.ids}`);
-    check(/открытые вопросы/.test(await text('.vb-words') || ''), `the bar: «${await text('.vb-words')}»`);
+    check(s.recipe.length === 1 && s.recipe[0].step === 'conversations' && s.ids[0] === 'a', `its recipe: ${JSON.stringify(s.recipe)} → ${s.ids}`);
+    check(/открытые обсуждения/.test(await text('.vb-words') || ''), `the bar: «${await text('.vb-words')}»`);
     await page.click('.vb-save'); await page.waitForSelector('.view-save input[name=title]');
     await page.$eval('.view-save input[name=title]', (i) => { i.value = 'Спросить'; });
     await page.click('.view-save button[type=submit]');
     check(await until(() => (window.loretileScene() || {}).saved && window.loretileScene().saved.title === 'Спросить'), 'saved like any view');
+    // a view saved before, with the old step, still opens
+    const old = await (await app.op('view-save', { graph: DATA, view: { title: 'Старый', recipe: [{ step: 'questions' }] } })).json();
+    const replay = await (await app.op('scene', { graph: DATA, recipe: old.recipe })).json();
+    check(JSON.stringify(replay.scene.ids) === '["a"]', 'a view saved with `questions` replays as `conversations`: ' + JSON.stringify(replay.scene.ids));
 
-    // (3) answering one in the node's popup lowers the count
-    await page.evaluate(() => { location.hash = '#/c/c'; });
-    await page.waitForSelector('.expert-questions .answer-form textarea', { timeout: 10000 });
-    await page.type('.expert-questions .answer-form textarea', 'В хранилище S3');
-    await page.click('.expert-questions .answer-save');
+    // (3) the popup holds it; resolving it takes the entry away
+    await page.evaluate(() => { location.hash = '#/c/a'; });
+    await page.waitForSelector('.gpopup .conv.open .conv-head', { timeout: 10000 });
+    await page.click('.gpopup .conv.open .conv-head');
+    await page.waitForSelector('.gpopup .conv.expanded .conv-msg.ai', { timeout: 5000 });
+    check(/Ассистент/.test(await text('.gpopup .conv-msg.ai .conv-who')) && /Кто владелец Альфы/.test(await text('.gpopup .conv-msg.ai')),
+      'the popup: the question, by the assistant');
+    await page.type('.gpopup .conv.expanded textarea', 'Команда платежей');
+    await page.click('.gpopup .conv.expanded .conv-send');
+    await until(() => document.querySelectorAll('.gpopup .conv.expanded .conv-msg').length === 2);
+    await page.click('.gpopup .conv.expanded .conv-resolve');
     let c = null;
-    for (let i = 0; i < 50; i++) { c = await counts(); if (c.questions === 1) break; await sleep(200); }
-    check(c.questions === 1, `answered: one open question left on the server (${JSON.stringify(c)})`);
-    await page.evaluate(() => { location.hash = '#/'; }); await sleep(600);
-    await openDd();
-    check(await until(() => /Открытые вопросы \(1\)/.test((document.querySelector('.view-questions') || {}).textContent), 15000),
-      `the entry counts what is left: «${await text('.view-questions')}»`);
+    for (let i = 0; i < 50; i++) { c = await list(); if (c.counts.open === 0) break; await sleep(200); }
+    check(c.counts.open === 0 && on('a') && c.conversations.find((x) => x.target.id === 'a').messages[1].text === 'Команда платежей', 'answered and resolved on the server');
 
-    // (4) the assistant: «покажи открытые вопросы» → list-questions, read on the server
+    // (4) the assistant: «покажи открытые вопросы» → list-conversations, read on the server
+    await conv_reopen(app, DATA, on('a').id);
     await page.goto(app.base + '#/chat', { waitUntil: 'networkidle0' }); await sleep(500);
     await page.evaluate((sc) => { window.__script = sc; window.__calls = []; },
-      [{ tools: [{ name: 'list-questions', args: {} }] }, { concepts: [], note: 'Открыт один вопрос: кто владелец Альфы.' }]);
+      [{ tools: [{ name: 'list-conversations', args: {} }] }, { concepts: [], note: 'Открыт один вопрос: кто владелец Альфы.' }]);
     await page.type('.composer textarea', 'покажи открытые вопросы');
     await page.click('.composer button.primary');
     await until(() => window.__calls.length >= 2, 15000); await sleep(1200);
     const cs = await page.evaluate(() => window.__calls);
-    check(cs.length === 2 && cs[0].tools.includes('list-questions') && /list-questions/.test(cs[0].system), 'the assistant is offered list-questions, and its prompt names it');
-    check(cs.length === 2 && /q-a — Кто владелец Альфы\? · node «Альфа» \(a\)/.test(cs[1].flat) && !/Гаммы/.test(cs[1].flat),
-      'the tool answers the open questions with their node\'s title and id: ' + (cs[1] || {}).flat);
+    check(cs.length === 2 && cs[0].tools.includes('list-conversations') && /list-conversations/.test(cs[0].system), 'the assistant is offered list-conversations, and its prompt names it');
+    check(cs.length === 2 && /\[open\] on node «Альфа» \(a\) · 2 messages/.test(cs[1].flat) && !/Гаммы/.test(cs[1].flat),
+      'the tool answers the open ones with what each is on: ' + (cs[1] || {}).flat);
     check(/Открыт один вопрос/.test(await page.$$eval('.msg.msg-llm', (m) => m.map((x) => x.textContent).join(' '))), 'and the assistant says so');
 
-    // (5) the last one answered: the entry is gone
-    await page.evaluate(() => { location.hash = '#/c/a'; });
-    await page.waitForSelector('.expert-questions .answer-form textarea', { timeout: 10000 });
-    await page.type('.expert-questions .answer-form textarea', 'Команда платежей');
-    await page.click('.expert-questions .answer-save');
-    for (let i = 0; i < 50; i++) { c = await counts(); if (c.questions === 0) break; await sleep(200); }
+    // (5) none open: the entry is gone
+    await app.op('conversations', { graph: DATA, op: 'resolve', id: on('a').id, author: { id: 'a-test', name: 'Вера' } });
     await page.evaluate(() => { location.hash = '#/'; }); await sleep(600);
-    await openDd();
-    check(c.questions === 0 && await until(() => !document.querySelector('.view-questions'), 15000), 'none open: the entry is gone');
+    if (await page.$('.views-dd[open]')) await page.click('.views-btn');
+    await sleep(300); await openDd();
+    check(await until(() => !document.querySelector('.view-conversations'), 15000), 'none open: the entry is gone');
   } finally {
     await browser.close();
     await app.stop();
@@ -128,3 +145,8 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта' }
   console.log(failures ? `${failures} FAILED` : 'ALL PASSED');
   process.exit(failures ? 1 : 0);
 })();
+
+// reopened through the API (the assistant reads it open)
+async function conv_reopen(app, graph, id) {
+  await app.op('conversations', { graph, op: 'reopen', id, author: { id: 'a-test', name: 'Вера' } });
+}

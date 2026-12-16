@@ -189,7 +189,7 @@
 (defn open-node
   "One node for the model: definition, every relation both ways (the
    the model's own words), material with its levels, question COUNTS
-   (never stems) when it has some, open expert questions. `fence` = the
+   (never stems) when it has some. `fence` = the
    tutor's course: nothing outside it is named; `objects-of` (optional) =
    what a learner of that course reads instead of every object;
    `material-chars` = how much of each piece of material to show (160 for
@@ -206,8 +206,6 @@
                                 (map #(str (title kg (f %)) (edge-props-note %) (inferred-note %))) (str/join ", ")))
           objs (if (and fence objects-of) (objects-of id) (fold/concept-objects kg id))
           items (fold/concept-items kg id)
-          qs (filter #(and (= id (:concept-id %)) (not (:answer %))) (vals (:questions kg)))
-          answered (filter #(and (= id (:concept-id %)) (:answer %)) (vals (:questions kg)))
           srcs (for [e es :when (and (= id (:from e)) (= :grounded-in (:type e)))]
                  (get-in kg [:sources (:to e) :title] (:to e)))]
       (str/join "\n"
@@ -244,8 +242,6 @@
                                  (when (seq items)
                                    (str " (" (str/join ", " (for [[k n] (frequencies (map #(str (name (:kind %)) "@" (name (:level %))) items))]
                                                              (str n "× " k))) ")"))))
-                          (when (seq qs) (str "open expert questions: " (str/join " | " (map :question qs))))
-                          (when (seq answered) (str "expert answers: " (str/join " | " (map #(str (:question %) " → " (:answer %)) answered))))
                           (when (= :deprecated (:status c)) "status: DEPRECATED — kept for history, not for new courses")
                           (when-let [gaps (seq (get (fold/cq-gaps kg) id))]
                             (str "unanswered competency questions: " (str/join " | " (map :question gaps))))]))))
@@ -408,22 +404,41 @@
          (when-let [qs (seq (vals (:cqs kg)))]
            (str "\ncompetency questions the graph must answer: " (str/join " | " (map :question qs)))))))
 
-(defn list-questions
-  "The expert questions on the graph's accepted nodes — what reading a
-   document could not settle and asked a person (question-raised) — the open
-   ones, or with `all?` the answered ones too (their answer after «→»):
-   «qid — question · node «title» (id)», by node title."
-  [kg all?]
-  (let [qs (sort-by (juxt #(title kg (:concept-id %)) :question)
-                    (for [[qid q] (:questions kg)
-                          :when (and (= :accepted (get-in kg [:concepts (:concept-id q) :status]))
-                                     (or all? (str/blank? (:answer q))))]
-                      (assoc q :id qid)))]
-    (if (empty? qs)
-      (if all? "no expert questions in this graph" "no open expert questions")
-      (str/join "\n" (for [{:keys [id question answer concept-id]} qs]
-                       (str id " — " question " · node «" (title kg concept-id) "» (" concept-id ")"
-                            (when-not (str/blank? answer) (str " → " answer))))))))
+(defn- about
+  "What conversation `c` is on, in words (the server annotates its :title)."
+  [{{:keys [kind id from to node]} :target t :title removed :removed}]
+  (str (case kind
+         "node" (str "node «" t "» (" id ")")
+         "edge" (str "link " t " (" from " → " to ")")
+         "object" (str "material " id " on «" t "» (" node ")")
+         "item" (str "question " id " on «" t "» (" node ")")
+         "view" (str "view «" t "» (" id ")")
+         "the graph")
+       (when removed " (removed)")))
+
+(defn conversations-text
+  "Conversations (loretile.server.conversations, :title annotated) one a
+   line: «id — [open] on node «title» (id) · n messages · last day: first message»."
+  [cs status]
+  (if (empty? cs)
+    (str "no " (when (#{"open" "resolved"} status) (str status " ")) "conversations")
+    (str/join "\n" (for [{:keys [id status messages changed] :as c} cs
+                         :let [m (first messages)]]
+                     (str id " — [" status "] on " (about c) " · " (count messages) (if (= 1 (count messages)) " message" " messages")
+                          (when-let [d (day changed)] (str " · last " d))
+                          ": " (clip (:text m) 200))))))
+
+(defn conversation-text
+  "One conversation whole: what it is on, its status, every message «name,
+   day: text» (a passage it came from after «source:»), how it was resolved."
+  [{:keys [id status messages resolved] :as c}]
+  (str/join "\n" (concat [(str id " — " status " conversation on " (about c))]
+                         (for [{:keys [name at text source]} messages]
+                           (str "- " name (when-let [d (day at)] (str ", " d)) ": " text
+                                (when (seq source) (str "\n  source: «" (clip source 600) "»"))))
+                         (when resolved
+                           [(str "resolved by " (:name resolved) (when-let [d (day (:at resolved))] (str " on " d))
+                                 (when (seq (:note resolved)) (str ": " (:note resolved))))]))))
 
 (defn check-cqs
   "Every competency question with its check — computed by the fold, never
@@ -717,7 +732,8 @@
   "The read tools as MCP offers them — the stdio server over a log.edn
    (mcp.cljs) and the server's /api/mcp (server/mcp.clj) list the same ones.
    `:run` takes the graph, the call's arguments and a context ({:texts} — the
-   source documents, for the `:sources?` tools)."
+   source documents, for the `:sources?` tools; {:conversations} — the
+   server's, for the `:conversations?` tools)."
   [{:name "describe-ontology"
     :description "The graph's vocabulary: who owns the graph, node types and relations with what each means (how it reads, from which type to which) and the competency questions the graph must answer. Call first."
     :inputSchema {:type "object" :properties {}}
@@ -763,10 +779,27 @@
     :description "The competency questions and what the graph does NOT answer yet: per question how many nodes were asked, how many answer, which are silent; relations no question needs. Computed from the graph, never a model's opinion."
     :inputSchema {:type "object" :properties {}}
     :run (fn [kg _ _] (check-cqs kg))}
-   {:name "list-questions"
-    :description "The expert questions: what reading the documents could not settle and asked a person, each with its node's title and id — the open ones by default, all with their answers when answered: true. Use it for «show the open questions», and before asking a person what the graph already asked."
-    :inputSchema {:type "object" :properties {:answered {:type "boolean" :description "also the answered questions, with their answers"}}}
-    :run (fn [kg {:keys [answered]} _] (list-questions kg (true? answered)))}
+   ;; conversations live beside the graph on the server (`:conversations?`): its
+   ;; `conversations` in the context — (fn [{:keys [status node q id]}] → [conversation …])
+   {:name "list-conversations" :conversations? true
+    :description "What people discuss about the graph (a node, a link, the graph…): what each is on, status, first message; open ones by default. Questions a reading could not settle wait here. Use it for «what is still open», and before asking a person what was asked."
+    :inputSchema {:type "object" :properties {:status {:type "string" :enum ["open" "resolved" "all"] :description "open (default), resolved, or all"}
+                                              :node {:type "string" :description "only those on this node"}
+                                              :query {:type "string" :description "words in them"}}}
+    :run (fn [_ {:keys [status node query]} {:keys [conversations]}]
+           (let [st (or (#{"open" "resolved" "all"} status) "open")]
+             (conversations-text (conversations {:status st :node (not-empty node) :q (not-empty query)}) st)))}
+   {:name "open-conversation" :conversations? true
+    :description "One conversation by id (list-conversations): every message, who and when, its source passage, how it was resolved."
+    :inputSchema {:type "object" :properties {:id {:type "string"}} :required ["id"]}
+    :run (fn [_ {:keys [id]} {:keys [conversations]}]
+           (if-let [c (first (conversations {:id (str id)}))] (conversation-text c) (str "no conversation " id)))}
+   ;; an alias (`:alias?`): agents' prompts written before 2026-12-16 name it; the app's assistant is not offered it
+   {:name "list-questions" :conversations? true :alias? true
+    :description "The same as list-conversations: the open ones (all with answered: true)."
+    :inputSchema {:type "object" :properties {:answered {:type "boolean" :description "also the resolved ones"}}}
+    :run (fn [_ {:keys [answered]} {:keys [conversations]}]
+           (let [st (if (true? answered) "all" "open")] (conversations-text (conversations {:status st}) st)))}
    ;; only with --sources: a tool that cannot act is not offered
    {:name "read-source" :sources? true
     :description "The passage of the source document a node was written from: around the node's quote, or around `query` (words to find in that document). Use it when the node's material lacks a detail — dates, amounts, systems, exceptions — the document has it."

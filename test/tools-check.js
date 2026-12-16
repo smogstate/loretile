@@ -202,6 +202,8 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   check(await page.evaluate(() => cljs.core.deref(loretile.store.current)) === firstGraph, 'one tap: the first graph is open again');
 
   // --- course mode: the course form's composer is the assistant too ----------
+  // (a fresh day's count: the 49 calls above come near the daily budget, which is budget-check's)
+  await page.evaluate(() => localStorage.removeItem('loretile-llm-usage'));
   await page.goto(BASE + '#/course/new', { waitUntil: 'networkidle0' }); await sleep(500);
   check(/режим курса/.test(await text('.course-intake .mode-badge')), 'the course form\'s composer wears the course-mode badge');
   await page.evaluate(() => { window.__script = [

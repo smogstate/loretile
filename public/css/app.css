@@ -1542,3 +1542,71 @@ table.onto td.onto-name .onto-id { display: block; color: var(--muted); font-siz
 
 /* a card the server refused (chat/card-with-why): why, under it; its accept stays */
 .card-refused { margin: -4px 2px 10px; font-size: 12.5px; color: var(--danger, #d03b3b); }
+
+/* conversations (loretile.conversations, 2026-12-16) */
+.chip .chip-talk { border: 0; background: none; padding: 0; margin: -3px 0; width: 24px; height: 24px; flex: none; border-radius: 50%; opacity: .5; cursor: pointer; color: inherit; }
+.chip .chip-talk:hover, .chip .chip-talk.on { opacity: 1; color: var(--accent); }
+.chip .chip-talk svg { width: 13px; height: 13px; }
+.conversations { margin: 14px 0 4px; }
+.conversations h3 { display: flex; align-items: center; gap: 6px; }
+.conv { border: 1px solid var(--line); border-radius: 10px; margin: 6px 0; background: var(--card); }
+.conv.resolved { opacity: .65; }
+.conv.expanded { opacity: 1; }
+.conv-head { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; cursor: pointer; color: inherit; }
+.conv-first { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.conv-n, .conv-card-meta { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; color: var(--muted); }
+.conv-n .ico, .conv-card-meta .ico { width: 13px; height: 13px; }
+.conv-status { font-size: 11px; color: var(--muted); }
+.conv-new { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; margin-right: 4px; }
+.conv-thread { padding: 0 10px 10px; border-top: 1px solid var(--line); }
+.conv-msg { margin: 8px 0; }
+.conv-msg.ai .conv-who { color: var(--accent); }
+.conv-meta { font-size: 12px; color: var(--muted); }
+.conv-who { font-weight: 600; color: var(--fg); }
+.conv-said { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.conv-at { color: var(--accent); font-weight: 600; }
+.conv-source { margin: 4px 0; padding: 4px 8px; border-left: 3px solid var(--line); font-size: 13px; }
+.conv-composer { position: relative; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.conv-composer textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
+.conv-composer .conv-send { align-self: flex-end; }
+.conv-mentions { list-style: none; margin: 0; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.conv-mention { border: 0; background: none; width: 100%; text-align: left; padding: 4px 8px; cursor: pointer; color: inherit; }
+.conv-mention:hover { background: var(--accent-soft); }
+.conv-error { color: #b3261e; margin: 0; }
+.conv-name { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; margin-top: 8px; }
+.conv-name label { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 200px; }
+.conv-acts { margin-top: 6px; }
+.conv-done summary { cursor: pointer; color: var(--muted); margin: 6px 0; }
+.conv-start-btn { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; }
+.conv-start-btn .ico { width: 15px; height: 15px; }
+.conv-new-form .conv-cancel { margin-top: 4px; }
+.conv-badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--accent); color: var(--bg); font-size: 11px; text-align: center; line-height: 18px; }
+.conv-page { max-width: 760px; margin: 0 auto; padding: 16px; }
+.conv-page h2 { display: flex; align-items: center; gap: 8px; font-size: 20px; }
+.conv-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.conv-search { width: 100%; box-sizing: border-box; margin: 6px 0 10px; }
+.conv-cards { list-style: none; margin: 0; padding: 0; }
+.conv-card { border: 1px solid var(--line); border-radius: 10px; margin: 8px 0; background: var(--card); }
+.conv-card.resolved { opacity: .7; }
+.conv-card-open { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; text-align: left; border: 0; background: none; padding: 10px 12px; cursor: pointer; color: inherit; }
+.conv-card-about { font-weight: 600; display: flex; align-items: center; overflow-wrap: anywhere; }
+.conv-card-graph { font-size: 12px; color: var(--accent); }
+.conv-card-first { overflow-wrap: anywhere; }
+.node .conv-mark { fill: var(--accent); stroke: var(--card); stroke-width: 1.5; pointer-events: none; }
+
+/* the assistant in a conversation (slice 2): its change cards under its message,
+   «thinking…» while it works, a failure said in the conversation */
+.conv-chgs { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 2px; }
+.conv-chg { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; padding: 6px 8px; background: var(--card); font-size: 13px; }
+.conv-chg.k-remove, .conv-chg.k-unlink { border-left-color: #b3402e; }
+.conv-chg.discarded { opacity: .6; }
+.conv-chg p { margin: 3px 0; }
+.conv-chg .chg-line s { color: var(--muted); }
+.conv-chg .chg-line ins { text-decoration: none; font-weight: 600; }
+.conv-chg .row { gap: 6px; margin-top: 4px; }
+.conv-chg-decided { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.conv-thinking { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; margin: 6px 0; }
+.conv-ai-error { color: #b3261e; font-size: 13px; margin: 6px 0; }
+.conv-acts { gap: 6px; flex-wrap: wrap; }
+.conv-ask { display: inline-flex; align-items: center; gap: 6px; }
+.conv-ask .ico { width: 15px; height: 15px; }

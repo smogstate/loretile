@@ -91,9 +91,10 @@
     (:kg @state)))
 
 (defn- offered
-  "The tools this server offers: the source tools only with --sources."
+  "The tools this server offers: the source tools only with --sources; never
+   the conversations' (they live beside a graph on the server, not in a log)."
   []
-  (filter #(or (not (:sources? %)) (:sources @state)) gt/tools))
+  (filter #(and (or (not (:sources? %)) (:sources @state)) (not (:conversations? %))) gt/tools))
 
 (defn- result-text [text & [error?]]
   (cond-> {:content [{:type "text" :text (str text)}]} error? (assoc :isError true)))
@@ -123,7 +124,6 @@
               :serverInfo {:name "loretile" :version "0.1"}
               :instructions (str "A curated knowledge graph: relations are typed by the graph's ontology. "
                                  "Start with describe-ontology, then search-nodes / open-node. A node marked STALE was written from a source that has since changed; a link marked «inferred» is the model's conclusion, not a quote — say so when you rely on it. Each node and link says whether a person reviewed it since it last changed («reviewed by …» or «not reviewed»): say so when you lean on unreviewed ones; reviewed: true on list-nodes, search-nodes or list-edges reads only what a person checked."
-                                 " Questions a reading could not settle wait for a person as expert questions: list-questions lists the open ones with their nodes."
                                  (when (:sources @state)
                                    " The source documents are here too: when a node lacks a detail, read-source opens the passage it was written from, and search-sources searches the documents themselves.")
                                  "\n\nDESIGNING AN ONTOLOGY (check-model judges a model and names the principle a problem breaks):\n"

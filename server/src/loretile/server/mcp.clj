@@ -21,6 +21,7 @@
             [loretile.profile :as profile]
             [loretile.schema :as schema]
             [loretile.server.config :as config]
+            [loretile.server.conversations :as conversations]
             [loretile.server.graphs :as graphs]
             [loretile.server.patch :as patch]
             [loretile.server.scenes :as scenes]))
@@ -72,8 +73,6 @@
     (case tname
       ("describe-ontology" "check-model") (run (part []) args {})
       "open-node" (run (part [(str (:id args))]) args {})
-      ;; the questions are a small class (every part has them); their nodes, for the titles
-      "list-questions" (run (part (distinct (keep :concept-id (vals (:questions (part [])))))) args {})
       "search-nodes" (let [hits (graphs/search gid (str (:query args)) 30 (:mode args))
                            kg (part (distinct (keep (fn [[id class _ _ parent]] (if (= "concepts" class) id parent)) hits)))]
                        (or (gt/format-hits kg (when (true? (:reviewed args)) (gt/reviewed-fence kg))
@@ -148,6 +147,13 @@
     [(str "Refused, nothing stored: " (name (:error body)) (some->> (:detail body) pr-str (str " "))
           (when (:event body) (str " (event " (:event body) ")"))) true]))
 
+(defn- said
+  "conversations' [status body] as a tool's [text error?]."
+  [[status body]]
+  (if (= 200 status)
+    [(str "Stored. " (gt/conversation-text (conversations/fetch (:graph body) (:id body)))) false]
+    [(str "Refused: " (:error body)) true]))
+
 (def ^:private write-tools
   [{:name "change"
     :description "Change a graph: nodes and edges to add or update, and removals — one change, judged by the graph's rules (types, relations, no cycles in an ordering relation, …) exactly like an author's edit in the app: stored whole or refused whole with the reason. Open the nodes you change first."
@@ -170,7 +176,24 @@
              (graphs/deleted? graph) [(str graph " belonged to a deleted graph: it is never used again.") true]
              (graphs/exists? graph) [(str graph " is taken.") true]
              :else (answer graph (patch/apply! {:graph graph :id (str (random-uuid))
-                                                          :create (cond-> {:title title :ontology ontology} search (assoc :search search) embed (assoc :embed embed))} *actor*))))}])
+                                                          :create (cond-> {:title title :ontology ontology} search (assoc :search search) embed (assoc :embed embed))} *actor*))))}
+   {:name "start-conversation"
+    :description "Start a conversation about a node, a link or the whole graph: the first message, visible to the graph's people at once (they answer in the app). Ask, propose or point something out."
+    :inputSchema {:type "object" :properties {:graph graph-arg
+                                              :node {:type "string" :description "the node it is about"}
+                                              :edge {:type "object" :description "the link it is about: {\"from\", \"relation\", \"to\"}"}
+                                              :text {:type "string"}}
+                  :required ["graph" "text"]}
+    :run (fn [{:keys [graph node edge text]}]
+           (said (conversations/start! graph {:target (cond (seq node) {:kind "node" :id node}
+                                                             (map? edge) {:kind "edge" :from (:from edge) :type (:relation edge) :to (:to edge)}
+                                                             :else {:kind "graph"})
+                                              :text text :author {:id *actor* :name *actor*}})))}
+   {:name "reply-to-conversation"
+    :description "Write in a conversation (list-conversations, open-conversation): a message after the others."
+    :inputSchema {:type "object" :properties {:graph graph-arg :id {:type "string" :description "the conversation's id"} :text {:type "string"}}
+                  :required ["graph" "id" "text"]}
+    :run (fn [{:keys [graph id text]}] (said (conversations/post! graph {:id id :text text :author {:id *actor* :name *actor*}})))}])
 
 ;; --- traversal: a scene's steps, saved views (wiki/Views.md, loretile.server.scenes) ---
 
@@ -242,6 +265,13 @@
                                  [(json/write-str body) (not= 200 status)])
     (not (and (schema/graph-id? graph) (graphs/exists? graph)))
     [(str "No graph " graph " on this server (list-graphs).") true]
+    ;; conversations live beside the graph: the store answers, no graph read
+    (:conversations? t) [((:run t) nil (dissoc args :graph)
+                          {:conversations (fn [{:keys [id] :as f}]
+                                            (if id
+                                              (some-> (conversations/fetch graph id) vector)
+                                              (:conversations (conversations/listed (assoc f :graph graph)))))})
+                         false]
     ;; a big graph: each tool reads the part it needs from SQL
     (graphs/big? graph) [(big-run (:name t) graph (dissoc args :graph) (:run t)) false]
     :else
@@ -251,9 +281,10 @@
 (defn read-tools
   "The graph read tools the app's assistant may call (POST /api/graph/tools):
    names, descriptions and schemas as tools/list gives them, without the
-   graph argument — the app names its open graph. Never a write tool."
+   graph argument — the app names its open graph. Never a write tool, nor an
+   alias kept for agents' older prompts (`list-questions`)."
   []
-  (mapv #(select-keys % [:name :description :inputSchema]) graph-reads))
+  (mapv #(select-keys % [:name :description :inputSchema]) (remove :alias? graph-reads)))
 
 (defn run-read-tool
   "The app's assistant calls read tool `tname` on graph `gid` — the same run
@@ -303,8 +334,8 @@
                                  "list-graphs first, then describe-ontology, search-nodes and open-node on a graph's URN. "
                                  "A node marked STALE was written from a source that has since changed; a link marked «inferred» is a model's conclusion, not a quote. "
                                  "Each node and link says whether a person reviewed it since it last changed («reviewed by …» or «not reviewed»): what agents, imports and the API wrote is unreviewed until a person looks — say so when your answer leans on unreviewed nodes, and pass reviewed: true to list-nodes, search-nodes or list-edges to read only what a person checked."
-                                 " Questions a reading could not settle wait for a person as expert questions: list-questions lists the open ones with their nodes."
-                                 (when (writes?) " Writes (change, create-graph) are judged by the graph's rules like any author's edit and are visible to every user at once.")
+                                 " People discuss nodes, links and the graph in conversations; questions a reading could not settle wait there as open conversations: list-conversations lists the open ones, open-conversation reads one whole."
+                                 (when (writes?) " Writes (change, create-graph, start-conversation, reply-to-conversation) are judged by the graph's rules like any author's edit and are visible to every user at once.")
                                  ;; the design principles (loretile.design): the same advice the in-app assistant gives
                                  "\n\nDESIGNING AN ONTOLOGY (check-model judges a model and names the principle a problem breaks):\n"
                                  (design/lines design/ontology :en)

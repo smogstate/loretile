@@ -714,30 +714,6 @@
                                                 (when kind " AND json_extract(data, '$.kind')=?") " AND id")
                                         (cond-> [graph] kind (conj (str ":" kind))) ids)))))
 
-;; --- open expert questions (question-raised, not yet answered): through nodes_class ---
-
-(def ^:private open-questions
-  (str "FROM nodes q JOIN nodes c ON c.graph=q.graph AND c.id=q.parent AND c.class='concepts' AND c.status='accepted' AND c.to_seq IS NULL"
-       " WHERE q.graph=? AND q.class='questions' AND q.to_seq IS NULL AND json_extract(q.data, '$.answer') IS NULL"))
-
-(defn open-question-count
-  "How many expert questions on `graph`'s accepted topics are unanswered."
-  [db graph]
-  (locked db (or (value db (str "SELECT count(*) " open-questions) graph) 0)))
-
-(defn questioned-page
-  "The accepted topics with an unanswered expert question, by title, id:
-   {:ids — `limit` of them from offset `from` — :total n}."
-  [db graph from limit]
-  (locked db
-    {:ids (mapv first (rows db (str "SELECT DISTINCT c.id, c.title " open-questions " ORDER BY c.title, c.id LIMIT " (long limit) " OFFSET " (long from)) graph))
-     :total (value db (str "SELECT count(DISTINCT c.id) " open-questions) graph)}))
-
-(defn questioned-of
-  "Those of `ids` that are accepted topics with an unanswered expert question, as a set."
-  [db graph ids]
-  (locked db (set (map first (in-chunks db (str "SELECT DISTINCT c.id " open-questions " AND c.id") [graph] ids)))))
-
 (defn cq-count
   "One competency question's check in SQL (fold/cq-check's rule over the
    whole graph): topics of `kinds` (strings; nil: every topic), those with an

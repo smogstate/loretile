@@ -1,7 +1,7 @@
 // M0.3 end-to-end check of the intake chat: mock the LLM at fetch level
 // (kintale chat-check pattern) → paste material → send →
 // proposal cards render → accept concept/edge/object/question → events
-// land, tile appears on the map, question queued. Screenshots 1280/390.
+// land, tile appears on the map, the question a conversation on its topic. Screenshots 1280/390.
 // Usage: node test/chat-check.js (it starts the server: test/lib/app.js)
 
 const puppeteer = require('puppeteer-core');
@@ -88,7 +88,9 @@ const MOCK_OPS = {
   check((await page.$$('.card')).length === 0, 'all cards resolved');
   const logC = await page.evaluate(async () => await loretileLog());
   const ops = logC.split('[:node-set ').slice(1);
-  check(ops.some((o) => o.includes(':is :object')) && ops.some((o) => o.includes(':is :question')), 'ticked drafts went in with their topics');
+  const asked = (await (await app.op('conversations', { graph: G, op: 'list' })).json()).conversations;
+  check(ops.some((o) => o.includes(':is :object')) && asked.some((c) => c.target.id === 'having' && c.messages[0].author === 'assistant' && /типичные ошибки/.test(c.messages[0].text)),
+    'ticked drafts went in with their topics: the object written, the question a conversation on its topic (2026-12-16)');
 
   // nodes landed on the map (split view shows map left)
   await sleep(800); // physics settle

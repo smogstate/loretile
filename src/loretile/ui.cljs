@@ -22,6 +22,7 @@
             [loretile.profile :as profile]
             [loretile.typing :as typing]
             [loretile.changesets :as cs]
+            [loretile.conversations :as conv]
             [loretile.review :as review]
             [loretile.scene :as scene]
             [loretile.schema :as schema]
@@ -129,6 +130,9 @@
               (= h "#/settings") {:view :settings}
               (= h "#/ontology") {:view :ontology}
               (= h "#/graphs") {:view :graphs}
+              ;; conversations (2026-12-16): the person's own list; the open graph's own ones
+              (= h "#/conversations") {:view :conversations}
+              (= h "#/conversations/graph") {:view :graph-conversations}
               (str/starts-with? h "#/learn/") {:view :learn :id (js/decodeURIComponent (subs h 8))}
               ;; a saved view (wiki/Views.md): replayed on the graph as it stands
               ;; (Back / Forward onto one: restore-map! puts its place back)
@@ -2586,7 +2590,7 @@
                        "galaxy" [(t :ui/view-galaxy {"{name}" (title-of (:hub st))})]
                        "hide" [(t :ui/view-hidden {"{n}" (count (:ids st))})]
                        "all" [(t :ui/view-all)]
-                       "questions" [(t :ui/view-questions)]
+                       ("conversations" "questions") [(t :ui/view-conversations)]
                        "unreviewed" [(if-let [ty (:type st)]
                                        (str (t :ui/view-select {"{type}" (profile/kind-label (store/profile-of kg) (keyword ty))}) " · " (t :ui/view-unreviewed))
                                        (t :ui/view-unreviewed))]
@@ -2633,7 +2637,7 @@
         ;; late and shift the rows under the tap; never on every edit (one
         ;; request per edit, sync-check)
         unreviewed (when open? (let [n (review/unreviewed-count)] (when (pos? n) n)))
-        questions (when open? (let [n (review/open-questions-count)] (when (pos? n) n)))]
+        talks (when open? (let [n (conv/open-count)] (when (pos? n) n)))]
     ;; opened before (remembered), or on another graph: its views asked for once
     (when (and open? gid (not (contains? listed gid)) (not (@views-asked gid)))
       (swap! views-asked conj gid)
@@ -2645,7 +2649,7 @@
                                       (when (not= o @views-open)
                                         (reset! views-open o)
                                         (store/write! views-open-key (if o "1" "0"))
-                                        (when o (p/catch (scene/views!) (fn [_] nil)))))}
+                                        (when o (p/catch (scene/views!) (fn [_] nil)) (conv/refresh!))))}
      [:summary.views-btn {:on-pointer-enter #(review/unreviewed-count) :on-focus #(review/unreviewed-count)
                           :on-pointer-down #(review/unreviewed-count)}
       (t :ui/views)]
@@ -2655,10 +2659,10 @@
         (when-let [n unreviewed]
           [:button.view-unreviewed {:on-click #(scene/draft! [{:step "unreviewed"}])}
            (t :ui/review-view {"{n}" (.toLocaleString n)})])
-        ;; the expert questions nobody answered yet, the same way: a view of their nodes
-        (when-let [n questions]
-          [:button.view-questions {:on-click #(scene/draft! [{:step "questions"}])}
-           (t :ui/questions-view {"{n}" (.toLocaleString n)})])
+        ;; the open conversations (an expert question is one), the same way: a view of their nodes
+        (when-let [n talks]
+          [:button.view-conversations {:on-click #(scene/draft! [{:step "conversations"}])}
+           (t :ui/conv-open-view {"{n}" (.toLocaleString n)})])
         (if (empty? vs)
           [:div.views-none [:p (t :ui/views-none)] [:p.muted (i18n/tk (fold/graph-kind (store/kg)) :ui/views-none-hint)]]
           [:ul
@@ -3096,6 +3100,9 @@
                                               (:color (node-style kg c)))]
                             {:r rr :style {:fill color}}
                             {:r rr})]
+       ;; an open conversation on it (only where the graph has some)
+       (when (contains? (conv/marked) id)
+         [:circle.conv-mark {:r 5 :cx (* rr 0.72) :cy (- (* rr 0.72))}])
        ;; a merge-file edit or removal waiting on its card: a dashed halo,
        ;; the same ring the selection uses, coloured by what is coming
        (when mark
@@ -4101,50 +4108,6 @@
                                                      (fn [err] (when (nil? err) (snack! (t :ui/restored)))))}
            (t :ui/restore-material)]])])))
 
-(defn- answer-form
-  "One open expert question: the answer, and optionally the same text as
-   material on the topic (an expert's answer is often the missing paragraph)."
-  [_ _]
-  (let [answer (r/atom "") as-material (r/atom false)]
-    (fn [kg {:keys [id concept-id]}]
-      [:div.answer-form
-       [:textarea {:placeholder (t :ui/expert-answer-placeholder) :default-value @answer
-                   :on-change #(reset! answer (.. % -target -value))}]
-       [:label.check [:input {:type "checkbox" :checked @as-material
-                              :on-change #(reset! as-material (.. % -target -checked))}]
-        " " (t :ui/answer-as-material)]
-       [:button.primary.answer-save
-        {:disabled (str/blank? @answer)
-         :on-click (fn [_]
-                     (let [text (str/trim @answer) material? @as-material]
-                       (store/after! (store/append! (ops/answer-question id text))
-                                     #(when (nil? %)
-                                        (when material?
-                                          (store/append! (ops/add-object {:id (str "o-" (random-uuid)) :concept-id concept-id
-                                                                          :kind :explanation :level :apprentice
-                                                                          :locale (store/locale-for-new) :origin :authored
-                                                                          :text text})))
-                                        (snack! (t :ui/answered))))))}
-        (t :ui/answer-save)]])))
-
-(defn- expert-questions
-  "What the intake could not settle from the material and asked the expert
-   (question-raised) — answered here (question-answered). Answered ones stay
-   visible: the assistant and the MCP server read them too."
-  [kg id]
-  (let [qs (sort-by :question (keep (fn [[qid q]] (when (= id (:concept-id q)) (assoc q :id qid))) (:questions kg)))
-        open (remove :answer qs)]
-    (when (seq qs)
-      [:div.expert-questions
-       [:h3 [icons/icon :question] (t :ui/expert-heading {"{n}" (count open)})]
-       (for [q qs]
-         ^{:key (:id q)}
-         [:div.expert-q {:class (if (:answer q) "answered" "open")}
-          [:p.q (:question q)]
-          (if (:answer q)
-            [:p.a.muted "→ " (:answer q)]
-            [answer-form kg q])])])))
-
 (defn- split-form
   "One topic becomes several (concept-split): new titles and definitions,
    and where each piece of material and each question goes. Learners keep
@@ -4433,7 +4396,10 @@
        (typing/relation-checked? p type)
        [fields/form (:fields (typing/describe-relation p type)) props (fn [n v] (put! {n v})) (typing/edge-problems p e)
         {:scope from :unsaved (:unsaved kv) :x (fn [n path rm] [guarded-x [:json-edge-field from type to n path] #(ev-of {n (rm (get ((:now kv)) n))})])}]
-       :else [kv-editor (str from type to) (sort-by key props) kv]))])
+       :else [kv-editor (str from type to) (sort-by key props) kv]))
+   ^{:key (str "conv-" from type to)}
+   [conv/section {:gid @store/current :target {:kind "edge" :from from :type (name type) :to to}
+                  :pred #(conv/on-edge? [from type to] %) :start :ui/conv-discuss-link}]])
 
 (defonce ^:private rel-folds (r/atom {}))   ; [node relation :out|:in] → open? (this session)
 
@@ -4477,6 +4443,11 @@
                                      :on-click #(do (.stopPropagation %)
                                                     (swap! edge-open (fn [o] (when (not= o ek) ek))))}
                  [icons/icon :rows]]
+                ;; its conversations are in the same panel: «Discuss this link»
+                [:button.chip-talk {:title (t :ui/conv-discuss-link) :aria-label (t :ui/conv-discuss-link)
+                                    :class (when (some #(and (= "open" (:status %)) (conv/on-edge? ek %)) (:conversations (conv/of-graph))) "on")
+                                    :on-click #(do (.stopPropagation %) (reset! edge-open ek))}
+                 [icons/icon :chat]]
                 [edge-x e]])])])])))
 
 (defn- relation-props
@@ -4644,7 +4615,8 @@
                [rm-btn (:id i) (ops/item-status (:id i) :retired)]])
             (when teach? ^{:key (str "item-" id)} [add-item-form kg id])
             (when taught? ^{:key (str "bench-" id)} [draft-exercises-row kg id])])
-         ^{:key (str "expert-" id)} [expert-questions kg id]
+         ;; what people say about it (2026-12-16: an expert question is a conversation)
+         ^{:key (str "conv-" id)} [conv/section {:gid @store/current :target {:kind "node" :id id} :pred #(conv/on-node? id %)}]
          ;; split and deprecate are the learning events (wiki/Data-Model.md)
          (when taught? ^{:key (str "actions-" id)} [topic-actions kg c])]))))
 
@@ -5180,6 +5152,7 @@
    (map #(assoc % :cmd true)
         (remove nil?
                 [{:label (t :ui/graphs) :icon :graphs :run #(goto! "#/graphs")}
+                 {:label (t :ui/conversations) :icon :chat :run #(goto! "#/conversations")}
                  {:label (t :ui/new-graph) :icon :graph :run #(new-graph-asked!)}
                  {:label (t :ui/undo) :icon :back :hint "Ctrl+Z" :run #(undo-asked!)}
                  {:label (t :ui/redo) :icon :back :hint "Ctrl+Shift+Z" :run #(redo-asked!)}
@@ -6741,6 +6714,9 @@
          ;; graphs and ontologies are managed in their own views (Denis
          ;; 2026-11-19): open, rename, export, delete — the drawer only navigates
          [:a.nav-graphs {:role "button" :tab-index 0 :on-click #(go "#/graphs")} [icons/icon :graphs] (t :ui/graphs)]
+         ;; the person's conversations; how many of theirs have news
+         [:a.nav-conversations {:role "button" :tab-index 0 :on-click #(go "#/conversations")} [icons/icon :chat] (t :ui/conversations)
+          (let [n (conv/unread)] (when (pos? n) [:span.conv-badge n]))]
          [:div.dsep]
          ;; changesets the server holds for the open graph (wiki/Changesets.md)
          (when-let [css (seq @cs/pending)]
@@ -7224,6 +7200,8 @@
                [:a.graph-pick {:role "menuitem" :href (str "#/g/" (js/encodeURIComponent (:id g)) "/") :on-click close!}
                 [:span.graph-title (graph-name (:id g))]
                 [:span.kind-tag (kind-tag (or (:ontology g) (:ontology (listed-row (:id g)))))]]))
+             [:a.graph-conversations {:role "menuitem" :href "#/conversations/graph" :on-click close!}
+              [icons/icon :chat] (t :ui/conv-about-graph)]
              [:a.all-graphs {:role "menuitem" :href "#/graphs" :on-click close!} (t :ui/all-graphs)]
              [:button.graph-link {:role "menuitem" :on-click #(do (close!) (copy-link! (href-of (with-graph "#/" gid))))}
               [icons/icon :link] (t :ui/view-copy-link)]]])
@@ -7233,6 +7211,19 @@
                         (first (filter #(= gid (:ontology %)) @store/graphs)))]
            [:a.to-data {:href (str "#/g/" (js/encodeURIComponent (:id d)) "/")}
             (t :ui/to-data {"{title}" (graph-name (:id d))})])]))))
+
+(defn- open-conversation!
+  "A conversation from the Conversations page, on its entity (its graph's
+   deep link, the conversation open there): a node's popup — material and a
+   question are on a node — a link's panel in its from-node's popup, the
+   graph's own page (a saved view's too)."
+  [{{:keys [kind id node from type to]} :target graph :graph}]
+  (let [g (str "#/g/" (js/encodeURIComponent graph))]
+    (set! js/location.hash
+          (case kind
+            ("node" "object" "item") (str g "/c/" (js/encodeURIComponent (if (= "node" kind) id node)))
+            "edge" (do (reset! edge-open [from (keyword type) to]) (str g "/c/" (js/encodeURIComponent from)))
+            (str g "/conversations/graph")))))
 
 (defn- hats
   "The one switch between the two homes."
@@ -7255,7 +7246,7 @@
     [:div.app {:class (str (when @store/as-of "past") (when (store/demo-original? @store/current) " read-only"))}
      [:header
       [:button.rbtn.sm.burger {:title (t :ui/menu) :aria-label (t :ui/menu)
-                              :on-click #(reset! drawer-open true)}
+                              :on-click #(do (reset! drawer-open true) (conv/refresh-mine!))}
        [icons/icon :burger]]
       [:h1 {:on-click #(goto! "#/")} "Loretile"]
       [graph-switch kg]
@@ -7288,7 +7279,7 @@
        [:div.hint.link-hint (i18n/tk (fold/graph-kind kg) :ui/link-mode-hint)])
      (when-let [from @path-from]
        [:div.hint.path-hint (i18n/tk (fold/graph-kind kg) :ui/view-path-hint {"{title}" (title-of from)})])
-     (when-not (#{:catalog :learn :settings :graphs :ontology} (:view @route))
+     (when-not (#{:catalog :learn :settings :graphs :ontology :conversations :graph-conversations} (:view @route))
        [own-copy-note])
      (let [view (:view @route)
            split {:class (str "win-" (name (if (= :chat view) @chat/size @win-size)))}]
@@ -7299,7 +7290,7 @@
          [:div.split split [graphs-page] [chat/chat-view]]
          ;; no graph open (a first visit, the last one deleted): the Graphs view
          ;; stands for every screen of a graph (the learner's catalog spans graphs)
-         (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn} view)))
+         (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn :conversations} view)))
          [graphs-page]
          :else
        (case view
@@ -7319,6 +7310,13 @@
          :settings [settings-page]
          :ontology [ontology-page kg]
          :graphs [graphs-page]
+         :conversations [conv/page {:graph-name graph-name :open! open-conversation!}]
+         ;; the graph's own conversations (and its saved views'), from the top bar
+         :graph-conversations [:div.page.conv-page
+                               [:h2 [icons/icon :chat] (t :ui/conv-about-graph)]
+                               ^{:key @store/current}
+                               [conv/section {:gid @store/current :target {:kind "graph"}
+                                              :pred #(#{"graph" "view"} (get-in % [:target :kind]))}]]
          ;; the assistant lives where you already are (Assistant design #1):
          ;; on the catalog, in learner mode, beside the courses
          :catalog [:div.split.catalog-split {:class "win-normal"} [catalog kg] [guide/view]]
