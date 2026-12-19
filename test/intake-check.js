@@ -362,11 +362,26 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   check(accepted(await page.evaluate(() => loretileLog()), 'u-c'), 'accepted by hand, the unsure node goes in');
   for (let i = 0; i < 20 && (await talkOf()).find((c) => c.id === onGamma.id).status === 'open'; i++) await sleep(250);
   held = await talkOf();
-  check(/^Принято: /.test((held.find((c) => c.id === onGamma.id).resolved || {}).note || ''), 'its conversation: resolved, «Принято: …»');
-  // the unsure link discarded: its conversation resolved, «Отклонено: …»
-  await page.evaluate(() => { const c = [...document.querySelectorAll('.cards .card')].find((c) => c.querySelector('.card-unsure')); if (c) [...c.querySelectorAll('button')].find((b) => !b.classList.contains('primary')).click(); });
+  const gammaNow = held.find((c) => c.id === onGamma.id);
+  check(/^Принял\(а\): /.test((gammaNow.resolved || {}).note || ''), 'its conversation: resolved, «Принял(а): …»');
+  check(gammaNow.messages[0].cards[0].kind === 'node' && gammaNow.messages[0].cards[0].status === 'accepted',
+    'decided in the pile, its card in the conversation reads decided too: ' + JSON.stringify(gammaNow.messages[0].cards));
+  // A HELD ITEM IS DECIDABLE IN ITS CONVERSATION (novice walk 2026-12-17): the unsure link's card is
+  // on its first message; discarded there, the conversation is resolved and the pile card goes
+  check(onLink.messages[0].cards && onLink.messages[0].cards[0].kind === 'link' && onLink.messages[0].cards[0].from === uLinks[1][0],
+    'the held link\'s conversation carries it as a card: ' + JSON.stringify(onLink.messages[0].cards));
+  const pileHeld = () => page.evaluate(() => cljs.core.count(cljs.core.filter((c) => cljs.core.get(cljs.core.get(c, cljs.core.keyword('data')), cljs.core.keyword('unsure')) != null,
+    cljs.core.deref(loretile.chat.cards))));
+  check(await pileHeld() === 1, 'the pile still holds it');
+  await page.goto(BASE + '#/c/' + encodeURIComponent(uLinks[1][0]), { waitUntil: 'networkidle0' });
+  await page.waitForSelector(`.gpopup .conv[data-id="${onLink.id}"]`, { timeout: 10000 });
+  await page.$eval(`.gpopup .conv[data-id="${onLink.id}"]`, (c) => { if (!c.classList.contains('expanded')) c.querySelector('.conv-head').click(); });
+  await page.waitForSelector(`.gpopup .conv.expanded[data-id="${onLink.id}"] .conv-chg-discard`, { timeout: 5000 });
+  await page.click(`.gpopup .conv.expanded[data-id="${onLink.id}"] .conv-chg-discard`);
   for (let i = 0; i < 20 && (await talkOf()).find((c) => c.id === onLink.id).status === 'open'; i++) await sleep(250);
-  check(/^Отклонено: /.test(((await talkOf()).find((c) => c.id === onLink.id).resolved || {}).note || ''), 'the unsure link discarded: its conversation resolved, «Отклонено: …»');
+  check(/^Отклонил\(а\): /.test(((await talkOf()).find((c) => c.id === onLink.id).resolved || {}).note || ''), 'discarded in its conversation: resolved, «Отклонил(а): …»');
+  for (let i = 0; i < 20 && await pileHeld() > 0; i++) await sleep(250);
+  check(await pileHeld() === 0, 'and its card left the reader\'s pile');
   check((await talkOf()).find((c) => c.id === q.id).status === 'open', 'the question stays open: a person answers it');
   fs.unlinkSync(UNSURE);
 

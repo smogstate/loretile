@@ -101,7 +101,25 @@
       (is (= {:status "accepted" :by "a-boris" :name "Борис" :change "ev-9"} (select-keys d [:status :by :name :change])) "decided by who accepted")
       (is (= ["a-boris" "Принято: убрать связь"] ((juxt :author :text) (peek (:messages c)))) "the note, said by them")
       (is (= "open" (:status c)) "deciding never resolves"))
-    (is (= 409 (first (conv/decide! g {:id (:id c) :message (:id m) :card "k1" :status "discarded" :author anna :text "x"}))) "decided once")
+    (let [[st body] (conv/decide! g {:id (:id c) :message (:id m) :card "k1" :status "discarded" :author anna :text "x"})]
+      (is (= 409 st) "decided once")
+      (is (= {:decided "accepted" :by-name "Борис"} (select-keys body [:decided :by-name])) "the refusal says who decided it"))
+    (testing "an accept the graph refused gives the card back: undecided, its note gone — only the claim's own"
+      (let [n (count (:messages (conv/one g (:id c))))
+            _ (ok (conv/decide! g {:id (:id c) :message (:id m) :card "k2" :status "accepted" :change "ev-10" :author anna :text "Принято: связь"}))]
+        (is (= 409 (first (conv/release! g {:id (:id c) :message (:id m) :card "k2" :change "ev-10" :author boris}))) "not Борис's claim")
+        (is (= 409 (first (conv/release! g {:id (:id c) :message (:id m) :card "k2" :change "ev-11" :author anna}))) "not this change")
+        (let [c2 (ok (conv/release! g {:id (:id c) :message (:id m) :card "k2" :change "ev-10" :author anna}))]
+          (is (= n (count (:messages c2))) "the note taken out")
+          (is (nil? (:status (second (:cards (first (filter #(= (:id m) (:id %)) (:messages c2))))))) "undecided again")
+          (ok (conv/decide! g {:id (:id c) :message (:id m) :card "k2" :status "discarded" :author boris :text "Отклонено"})))))
+    (testing "two at once: exactly one claim"
+      (let [c (ok (conv/post! g {:id (:id c) :text "Ещё." :author anna :ai true :cards [{:id "k1" :kind "remove" :node "c"}]}))
+            m (peek (:messages c))
+            rs (pmap (fn [who] (first (conv/decide! g {:id (:id c) :message (:id m) :card "k1" :status "accepted" :change (str "ev-" (:id who)) :author who :text "Принято"})))
+                     (concat (repeat 4 anna) (repeat 4 boris)))]
+        (is (= [200] (distinct (filter #{200} rs))) "one 200")
+        (is (= 1 (count (filter #{200} rs))) (pr-str rs))))
     (is (= 404 (first (conv/decide! g {:id (:id c) :message (:id m) :card "nope" :status "discarded" :author anna :text "x"}))))
     (is (= 400 (first (conv/decide! g {:id (:id c) :message (:id m) :card "k2" :status "maybe" :author anna :text "x"}))))))
 
@@ -116,7 +134,22 @@
     (is (= (:id c1) (:id c2)) "the same key: the conversation already started")
     (is (= ["Кто утверждает a?"] (map :text (:messages c2))))
     (is (= "q:a:кто утверждает a?" (:key (first (:messages c1)))))
-    (is (not= (:id c1) (:id (ok (conv/start! g (assoc q :key "q:a:другой"))))) "another key: another")))
+    (is (not= (:id c1) (:id (ok (conv/start! g (assoc q :key "q:a:другой"))))) "another key: another"))
+  (testing "a held item: its card on the first message, the assistant's only"
+    (let [c (ok (conv/start! g {:target {:kind "graph"} :text "Предложено: узел «Юрист»" :author anna :ai true :key "held:concept:lawyer"
+                                :cards [{:id "k1" :kind "node" :node "lawyer" :title "Юрист"}]}))]
+      (is (= [{:id "k1" :kind "node" :node "lawyer" :title "Юрист"}] (:cards (first (:messages c))))))
+    (is (= 400 (first (conv/start! g {:target {:kind "graph"} :text "x" :author anna :cards [{:id "k1" :kind "node" :node "x" :title "X"}]}))))))
+
+(deftest the-stamp-moves-with-any-write
+  (let [s0 (conv/stamp)
+        c (ok (conv/start! g {:target {:kind "graph"} :text "Новое" :author anna}))
+        s1 (conv/stamp)]
+    (is (not= s0 s1) "a new conversation")
+    (is (= s1 (conv/stamp)) "nothing written: the same")
+    (Thread/sleep 2)
+    (ok (conv/post! g {:id (:id c) :text "Ответ" :author boris}))
+    (is (not= s1 (conv/stamp)) "a reply")))
 
 (deftest a-removed-node-keeps-its-conversation
   (let [c (ok (conv/start! g {:target {:kind "node" :id "c"} :text "Нужна ли тема?" :author anna}))]

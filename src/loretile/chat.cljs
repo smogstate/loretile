@@ -1257,6 +1257,8 @@
   [ctx m]
   [:div {:class (str "msg msg-" (name (:who m)))}
    (:text m)
+   (when-let [{:keys [graph id]} (:conversation m)]
+     [:div.row [:button.shared-open {:on-click #(conv/go-id! graph id)} [icons/icon :chat] (t :chat/shared-open)]])
    (when-let [sid (:surface m)] [a2ui/surface (assoc ctx :sid sid)])
    (when (:ui-invalid m) [:div.muted.a2ui-invalid (t :chat/ui-invalid)])])
 
@@ -2685,10 +2687,14 @@
   [gid nid text opts]
   (let [opts (assoc opts :ai true)
         on-graph #(conv/start! gid {:kind "graph"} text opts)]
-    (if (seq nid)
+    (cond
+      ;; asked first: a node not in the graph (a held proposal) goes on the graph — no refused request
+      (and (seq nid) (get-in (store/kg) [:concepts nid])) (conv/start! gid {:kind "node" :id nid} text opts)
+      ;; a window of a big graph may not hold it: the server tells
+      (and (seq nid) (store/windowed?))
       (p/catch (conv/start! gid {:kind "node" :id nid} text opts)
                (fn [e] (if (= 400 (:status (ex-data e))) (on-graph) (p/rejected e))))
-      (on-graph))))
+      :else (on-graph))))
 
 (defn- question-asked!
   "A question the reading could not settle (2026-12-16: a question is a
@@ -2731,14 +2737,31 @@
       :type (t :chat/held-type {"{title}" (:title data)})
       (t :chat/held-node {"{title}" (:title data)}))))
 
+(defn- held-card
+  "A held node or link as the conversation card it starts with (the same
+   kinds as the assistant's fix cards) — so a colleague decides it in the
+   conversation itself; nil for a type or relation of a model (decided in
+   the reader's pile)."
+  [{:keys [card data]}]
+  (let [why (unsure-of data)]
+    (case card
+      :concept (cond-> {:id "k1" :kind "node" :node (str (:id data)) :title (str (:title data)) :definition (str (:definition data "")) :why why}
+                 (or (:type data) (:kind data)) (assoc :type (name (or (:type data) (:kind data))))
+                 (map? (:properties data)) (assoc :properties (typing/json-props (:properties data))))
+      :edge {:id "k1" :kind "link" :from (str (:from data)) :to (str (:to data)) :why why
+             :type (name (or (:type data) (default-relation)))}
+      nil)))
+
 (defn- held-conversations!
   "A reading in auto mode: the cards just added (`fresh`) that it holds back
    as UNSURE each start a conversation — a node on itself (on the graph while
    it is a proposal), a link on its from-node, a type or relation of a model
    on the model graph — the assistant's words: what it proposed, why it is
-   unsure, the passage as the source; and the questions riding on topic
-   cards still in the pile (held, refused) start theirs at once, on the
-   graph, and leave the card. Each once (`key`). A promise."
+   unsure, the passage as the source, a node's or link's card on it
+   (`held-card`: anyone decides it there; either place resolves both); and
+   the questions riding on topic cards still in the pile (held, refused)
+   start theirs at once, on the graph, and leave the card. Each once
+   (`key`). A promise."
   [fresh]
   (let [gid @store/current kg (store/kg)
         unsure (filter #(and (#{:concept :edge :type :relation} (:card %)) (unsure-of (:data %))) fresh)
@@ -2752,7 +2775,8 @@
             (for [{:keys [card data] :as c} unsure]
               (-> (start-on! gid (case card :concept (:id data) :edge (:from data) nil)
                              (t :chat/held-conv {"{what}" (held-words kg c) "{why}" (unsure-of data)})
-                             {:source (not-empty (str (:evidence data))) :key (held-key c)})
+                             (cond-> {:source (not-empty (str (:evidence data))) :key (held-key c)}
+                               (held-card c) (assoc :cards [(held-card c)])))
                   (p/catch (fn [_] nil))))
             (for [[q evidence] held-qs] (question-asked! q evidence))))))
 
@@ -2770,14 +2794,47 @@
               (conv/resolve! gid (:id cv) (t (if accepted? :chat/held-accepted :chat/held-discarded) {"{name}" who}))))
           (p/catch (fn [_] nil))))))
 
-(declare accept-card!)
+(declare accept-card! say!)
+
+(defn- held-open-card
+  "The conversation held card `c` started and its card there, still
+   undecided: [conversation message card], or nil — asked of the server again."
+  [gid c]
+  (p/let [_ (conv/refresh! gid)]
+    (let [k (held-key c)]
+      (some (fn [cv] (let [m (first (:messages cv)) x (first (:cards m))]
+                       (when (and (= k (:key m)) x (nil? (:status x))) [cv m x])))
+            (:conversations (get @conv/lists gid))))))
+
+(defn- held-first!
+  "Card `c` decided in the pile (`status`): when it is held back as unsure
+   and its conversation offers it too, that card is CLAIMED there first
+   (conv/claim!) — so the pile and the conversation never both write it.
+   Then `write!` (a promise of err); a refused accept gives the claim back.
+   Decided in the conversation already: the pile card goes, nothing is
+   written, the chat says who (the words are the err)."
+  [c status write!]
+  (if-not (unsure-of (:data c))
+    (write!)
+    (let [gid @store/current]
+      (p/let [[cv m x] (p/catch (held-open-card gid c) (fn [_] nil))
+              claimed (when x
+                        (-> (conv/claim! gid (:id cv) (:id m) x status nil)
+                            (p/then (constantly :ok))
+                            (p/catch (fn [e] (if (:taken (ex-data e)) (ex-message e) :ok)))))]
+        (if (string? claimed)
+          (do (drop-card! c) (say! claimed) claimed)
+          (p/let [err (write!)]
+            (when (and err x (= "accepted" status))
+              (p/catch (conv/release! gid (:id cv) (:id m) x nil) (fn [_] nil)))
+            err))))))
 
 (defn accept! [{:keys [card data] :as c}]
   (if (foreign?)
     (refuse-foreign!)
     ;; ONE unit of work: a topic and its ticked material and questions reach
     ;; the server as one batch (store/as-one!)
-    (store/as-one! #(accept-card! c))))
+    (held-first! c "accepted" #(store/as-one! (fn [] (accept-card! c))))))
 
 (defn- accept-card! [{:keys [card data] :as c}]
   ;; a card that carries `:ev` has its event made already (a changeset, an
@@ -2923,10 +2980,15 @@
           (p/resolved 0)
           (sort-by auto-rank (filter auto-rank fresh))))
 
-(defn discard! [{:keys [card data] :as c}]
+(declare discard-card!)
+
+(defn discard! [c]
   (if (foreign?)
     (refuse-foreign!)
-    (do
+    (held-first! c "discarded" #(discard-card! c))))
+
+(defn- discard-card! [{:keys [card data] :as c}]
+  (do
       (when (= :concept card)
         (store/append! (ops/discard-node (:id data)))
         ;; its link cards can never be accepted now — they go with it
@@ -2939,9 +3001,23 @@
                                           ;; discard misses it and the ghost edge stays
                                           :type (keyword (or (:type data) (default-relation)))})))
       (resolve-card! c)
-      (held-settled! c false))))
+      (held-settled! c false)
+      nil))
 
 (defn discard-all! [] (doseq [c @cards] (discard! c)))
+
+;; a held card decided in its conversation — by anyone, here or elsewhere —
+;; leaves the reader's pile when the conversations are next read
+(add-watch conv/lists ::held-decided
+           (fn [_ _ _ ls]
+             (let [gid (or @graph @store/current)
+                   done (set (keep (fn [cv] (let [m (first (:messages cv))]
+                                              (when (and (str/starts-with? (str (:key m)) "held:") (seq (:cards m)) (every? :status (:cards m)))
+                                                (:key m))))
+                                   (:conversations (get ls gid))))]
+               (when (seq done)
+                 (when-let [gone (seq (filter #(and (unsure-of (:data %)) (held-card %) (done (held-key %))) @cards))]
+                   (run! drop-card! gone))))))
 
 (defn pending-marks
   "concept-id → :edit | :remove | :other for the undecided change cards of
@@ -3036,7 +3112,7 @@
                         (when (seq source) (str "\n  [из документа: «" source "»]"))
                         (when (seq cards)
                           ;; i18n-ignore
-                          (str "\n  [предложено: " (str/join "; " (for [c cards] (str (conv/card-line c) (when (:status c) (str " — " (:status c)))))) "]"))))))
+                          (str "\n  [предложено: " (str/join "; " (for [c cards] (str (conv/card-line c cards) (when (:status c) (str " — " (:status c)))))) "]"))))))
 
 (defn- conv-cards
   "The changes an answer proposes → the cards stored with its message: a new
@@ -3090,10 +3166,11 @@
         {:text (subs text 0 (min 4000 (count text))) :cards cards}))))
 
 (defn- conv-apply!
-  "A change card of a conversation accepted by the person: its change
-   written as theirs, through the guard. Promise of {:change event-id}, or
-   {:error words} when the guard refuses."
-  [{:keys [kind node from type to] :as card}]
+  "A change card of a conversation accepted by the person (claimed on the
+   server already, conv/claim!): its change written as theirs, through the
+   guard, as event `id`. Promise of {:change id}, or {:error words} when the
+   guard refuses."
+  [{:keys [kind node from type to] :as card} id]
   (let [ev (case kind
              "node" (ops/accept-node (concept-payload {:id node :type (:type card) :title (:title card) :definition (:definition card)
                                                        :properties (:properties card)}))
@@ -3103,7 +3180,7 @@
                               :material)
              "remove" (ops/deprecate-node node)
              "unlink" (ops/discard-edge {:from from :type (keyword type) :to to}))
-        id (str (random-uuid))]
+        id (or id (str (random-uuid)))]
     (p/let [err (store/append! (assoc ev :ev/id id))]
       (if err
         {:error (or (some-> @store/error-words (apply [err])) (t :chat/card-refused))}
@@ -3144,11 +3221,15 @@
         pending (keep #(pile-line kg %) (remove pinned? @cards))
         turns (cond-> turns
                 (seq pending) (conj {:ai true :text (cut (t :chat/share-pending {"{n}" (count pending)
-                                                                                  "{list}" (str/join "\n" (map #(str "• " %) (take 30 pending)))}))}))]
-    (-> (conv/start! gid (if (get-in kg [:concepts nid]) {:kind "node" :id nid} {:kind "graph"}) nil {:messages turns})
-        (p/then (fn [cv] (say! (t :chat/shared {"{what}" (if (= "node" (get-in cv [:target :kind]))
-                                                            (str "«" (get-in kg [:concepts nid :title]) "»")
-                                                            (t :chat/shared-graph))}))))
+                                                                                  "{list}" (str/join "\n" (map #(str "• " %) (take 30 pending)))}))}))
+        ;; shared twice as it stands: the same conversation (the server answers with the one under this key)
+        sitting (do (flush-save!) (or (:at (:current (session/load!))) (:text (first @msgs))))
+        k (str "share:" sitting ":" (count (filter #(#{:user :llm} (:who %)) @msgs)))]
+    (-> (conv/start! gid (if (get-in kg [:concepts nid]) {:kind "node" :id nid} {:kind "graph"}) nil {:messages turns :key k})
+        (p/then (fn [cv] (swap! msgs conj {:who :sys :conversation {:graph gid :id (:id cv)}
+                                           :text (t :chat/shared {"{what}" (if (= "node" (get-in cv [:target :kind]))
+                                                                             (str "«" (get-in kg [:concepts (get-in cv [:target :id]) :title]) "»")
+                                                                             (t :chat/shared-graph))})})))
         (p/catch (fn [e] (say! (str (t :chat/error-prefix) (ex-message e))))))))
 
 ;; --- views ------------------------------------------------------------------

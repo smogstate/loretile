@@ -572,7 +572,7 @@
    :ctour/accept-t {:ru "Принять или отклонить" :de "Annehmen oder verwerfen" :en "Accept or discard"}
    :ctour/accept {:ru "Принятое становится частью графа; отклонённое не вернётся при повторной загрузке того же материала." :de "Angenommenes wird Teil des Graphen; Verworfenes kommt beim erneuten Einlesen desselben Materials nicht wieder." :en "Accepted becomes part of the graph; discarded will not come back when the same material is ingested again."}
    :ctour/more-t {:ru "Продолжайте" :de "Weiter so" :en "Keep going"}
-   :ctour/more {:ru "Скормите следующий документ или спросите — контекст беседы сохраняется между визитами." :de "Das nächste Dokument hineingeben oder nachfragen — der Gesprächskontext bleibt über Besuche erhalten." :en "Feed the next document or ask a question — the conversation is kept across visits."}
+   :ctour/more {:ru "Скормите следующий документ или спросите — контекст беседы сохраняется между визитами." :de "Das nächste Dokument hineingeben oder nachfragen — der Gesprächskontext bleibt über Besuche erhalten." :en "Feed the next document or ask a question — the chat is kept across visits."}
    ;; --- learn tour ---
    :ltour/feed-t {:ru "Учебная лента" :de "Der Lernfeed" :en "The learning feed"}
    :ltour/feed {:ru "Курс идёт лентой: рассказ, материалы и карточки с вопросами. Всё пройденное остаётся выше." :de "Der Kurs läuft als Feed: Erzählung, Materialien und Fragekarten. Alles Erledigte bleibt oben stehen." :en "The course runs as a feed: narration, materials and question cards. Everything done stays above."}
@@ -1035,11 +1035,17 @@
    :ui/conv-start {:ru "Начать обсуждение" :de "Diskussion beginnen" :en "Start a conversation"}
    :ui/conv-discuss-link {:ru "Обсудить эту связь" :de "Diese Verbindung besprechen" :en "Discuss this link"}
    :ui/conv-about-graph {:ru "Обсуждения графа" :de "Diskussionen über diesen Graphen" :en "Conversations about this graph"}
+   :ui/conv-graph-empty {:ru "Здесь обсуждают граф целиком: что он охватывает, для чего он, чего в нём не хватает — то, что не относится к одному узлу или связи."
+                         :de "Hier geht es um den Graphen als Ganzes: was er umfasst, wofür er da ist, was ihm fehlt — was zu keinem einzelnen Knoten oder keiner Verbindung gehört."
+                         :en "Here people talk about the graph as a whole: what it covers, what it is for, what it lacks — anything no single node or link holds."}
+   :ui/conv-plus-graph {:ru "+{n} о графе целиком" :de "+{n} zum ganzen Graphen" :en "+{n} about the whole graph"}
+   :ui/conv-mark-title {:ru "Открытое обсуждение — нажмите на узел, чтобы прочитать" :de "Offene Diskussion — Knoten antippen, um sie zu lesen" :en "Open conversation — tap the node to read it"}
+   :ui/conv-demo-read-only {:ru "Пример только для чтения — продублируйте его, чтобы обсуждать." :de "Das Beispiel ist schreibgeschützt — duplizieren Sie es, um es zu besprechen." :en "Duplicate this example to discuss it — the example itself is read-only."}
    :ui/conv-your-name {:ru "Ваше имя — так его увидят коллеги" :de "Ihr Name, so wie Kollegen ihn sehen" :en "Your name, as colleagues will see it"}
    :ui/conv-name-save {:ru "Сохранить имя" :de "Namen speichern" :en "Save name"}
-   :ui/conv-placeholder {:ru "Сообщение… (@ — упомянуть коллегу)" :de "Nachricht… (@ erwähnt jemanden)" :en "Message… (@ to mention someone)"}
+   :ui/conv-placeholder {:ru "Сообщение… (@ — упомянуть коллегу; Enter — отправить, Shift+Enter — новая строка)" :de "Nachricht… (@ erwähnt jemanden; Enter sendet, Umschalt+Enter: neue Zeile)" :en "Message… (@ to mention someone; Enter sends, Shift+Enter: a new line)"}
    :ui/conv-send {:ru "Отправить" :de "Senden" :en "Send"}
-   :ui/conv-resolve {:ru "Решено" :de "Erledigt" :en "Resolve"}
+   :ui/conv-resolve {:ru "Закрыть как решённое" :de "Als erledigt markieren" :en "Mark resolved"}
    :ui/conv-reopen {:ru "Открыть снова" :de "Wieder öffnen" :en "Reopen"}
    :ui/conv-open {:ru "открыто" :de "offen" :en "open"}
    :ui/conv-resolved {:ru "решено" :de "erledigt" :en "resolved"}
@@ -1082,6 +1088,10 @@
    :ui/conv-card-discarded-note {:ru "Отклонено: {what}" :de "Verworfen: {what}" :en "Discarded: {what}"}
    :ui/conv-card-accepted-by {:ru "Принял(а): {name}" :de "Übernommen von {name}" :en "Accepted by {name}"}
    :ui/conv-card-discarded-by {:ru "Отклонил(а): {name}" :de "Verworfen von {name}" :en "Discarded by {name}"}
+   ;; a stale Accept: the server's claim says who decided the card first (nothing written)
+   :ui/conv-card-taken-accepted {:ru "{name} уже принял(а) это" :de "{name} hat das bereits übernommen" :en "{name} already accepted this"}
+   :ui/conv-card-taken-discarded {:ru "{name} уже отклонил(а) это" :de "{name} hat das bereits verworfen" :en "{name} already discarded this"}
+   :ui/conv-card-first {:ru "Сначала примите «{title}»" :de "Zuerst «{title}» übernehmen" :en "Accept «{title}» first"}
    :ui/conv-resolve-with {:ru "Решено этим изменением" :de "Mit dieser Änderung erledigen" :en "Resolve with this change"}
    :ui/view-conversations {:ru "открытые обсуждения" :de "offene Diskussionen" :en "open conversations"}
    :ui/view-unreviewed {:ru "непросмотренные" :de "ungeprüft" :en "unreviewed"}
@@ -1132,8 +1142,8 @@
    :ui/error-view-not-found {:ru "Вид «{id}» не найден — его удалили или ссылка неверна" :de "Ansicht „{id}“ nicht gefunden — gelöscht oder der Link ist falsch" :en "View «{id}» not found — deleted, or the link is wrong"}
    :ui/error-store-refused {:ru "Правка не принята — граф уже другой: {why}" :de "Die Änderung wurde nicht angenommen — der Graph ist schon anders: {why}" :en "The edit was not accepted — the graph has changed: {why}"}
    :ui/error-storage-full {:ru "Хранилище браузера переполнено — последнее изменение не сохранилось. Экспортируйте граф или удалите старые беседы"
-                           :de "Browser-Speicher voll — die letzte Änderung wurde nicht gespeichert. Graph exportieren oder alte Gespräche löschen"
-                           :en "Browser storage is full — the last change was not saved. Export the graph or remove old conversations"}
+                           :de "Browser-Speicher voll — die letzte Änderung wurde nicht gespeichert. Graph exportieren oder alte Chats löschen"
+                           :en "Browser storage is full — the last change was not saved. Export the graph or remove old chats"}
    :ui/remove {:ru "Удалить" :de "Entfernen" :en "Remove"}
    :ui/removed {:ru "Удалено" :de "Entfernt" :en "Removed"}
    :ui/error-duplicate {:ru "Уже предложено или уже есть" :de "Bereits vorgeschlagen oder schon vorhanden" :en "Already proposed or already exists"}
@@ -1187,7 +1197,7 @@
    :ui/demo-confirm {:ru "Заменить текущий граф демо-графом? Текущий пропадёт — сначала сделайте экспорт."
                      :de "Den aktuellen Graphen durch den Demo-Graphen ersetzen? Der aktuelle geht verloren — vorher exportieren."
                      :en "Replace the current graph with the demo? The current one is lost — export it first."}
-   :ui/session-word {:ru "беседа" :de "Gespräch" :en "conversation"}
+   :ui/session-word {:ru "беседа" :de "Chat" :en "chat"}
    :ui/session-now {:ru "сейчас открыта" :de "gerade offen" :en "open now"}
    :ui/theme-light {:ru "Светлая" :de "Hell" :en "Light"}
    :ui/theme-dark {:ru "Тёмная" :de "Dunkel" :en "Dark"}

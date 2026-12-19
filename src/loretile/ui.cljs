@@ -2781,6 +2781,10 @@
            [:span.vb-words {:title (step-words recipe)}
             ;; a view as saved reads its title; changed since, the steps
             (if (and saved (not dirty?)) [:b.vb-title (:title saved)] (step-words recipe))])])
+      ;; the open conversations' view shows their nodes; those about the whole graph have none — linked here
+      (when-let [n (and cur (some #(#{"conversations" "questions"} (:step %)) recipe)
+                        (let [n (conv/open-on-graph)] (when (pos? n) n)))]
+        [:a.vb-btn.vb-graph-convs {:href "#/conversations/graph"} (t :ui/conv-plus-graph {"{n}" n})])
       ;; nothing to keep in an empty scene
       (when (and cur (or dirty? (nil? saved)) (not (and (:ids cur) (empty? (:ids cur)))))
         [:button.vb-btn.vb-save {:on-click #(swap! save-open not)} (t :ui/view-save)])
@@ -3102,7 +3106,7 @@
                             {:r rr})]
        ;; an open conversation on it (only where the graph has some)
        (when (contains? (conv/marked) id)
-         [:circle.conv-mark {:r 5 :cx (* rr 0.72) :cy (- (* rr 0.72))}])
+         [:circle.conv-mark {:r 5 :cx (* rr 0.72) :cy (- (* rr 0.72))} [:title (t :ui/conv-mark-title)]])
        ;; a merge-file edit or removal waiting on its card: a dashed halo,
        ;; the same ring the selection uses, coloured by what is coming
        (when mark
@@ -4417,7 +4421,12 @@
                      [rel g] (sort-by (comp str key) (group-by :type xs))
                      :when (or (nil? only) (= only rel))]
                  [dir rel g])
-        folds @rel-folds]
+        ;; read once here: a deref inside the lazy `for` below would never re-render it
+        folds @rel-folds
+        open-ek @edge-open
+        talked (set (for [{{:keys [kind from type to]} :target :as c} (:conversations (conv/of-graph))
+                          :when (and (= "edge" kind) (= "open" (:status c)))]
+                      [from type to]))]
     (when (seq groups)
       [:div.links.rel-groups
        (for [[dir rel g] groups
@@ -4434,7 +4443,7 @@
              (for [{:keys [from to type] :as e} (sort-by #(get-in kg [:concepts (if (= :out dir) (:to %) (:from %)) :title]) g)
                    :let [other (if (= :out dir) to from) ek [from type to]]]
                ^{:key (str other)}
-               [:span.chip {:class (str (when (= :in dir) "chip-in") (when (= @edge-open ek) " on"))
+               [:span.chip {:class (str (when (= :in dir) "chip-in") (when (= open-ek ek) " on"))
                             :title (str label " " (get-in kg [:concepts other :title] other))
                             :on-click #(goto! (str "#/c/" (js/encodeURIComponent other)))}
                 [:span.chip-t (get-in kg [:concepts other :title] other)]
@@ -4445,7 +4454,7 @@
                  [icons/icon :rows]]
                 ;; its conversations are in the same panel: «Discuss this link»
                 [:button.chip-talk {:title (t :ui/conv-discuss-link) :aria-label (t :ui/conv-discuss-link)
-                                    :class (when (some #(and (= "open" (:status %)) (conv/on-edge? ek %)) (:conversations (conv/of-graph))) "on")
+                                    :class (when (talked [from (name type) to]) "on")
                                     :on-click #(do (.stopPropagation %) (reset! edge-open ek))}
                  [icons/icon :chat]]
                 [edge-x e]])])])])))
@@ -7268,7 +7277,8 @@
      [:header
       [:button.rbtn.sm.burger {:title (t :ui/menu) :aria-label (t :ui/menu)
                               :on-click #(do (reset! drawer-open true) (conv/refresh-mine!))}
-       [icons/icon :burger]]
+       [icons/icon :burger]
+       (let [n (conv/unread)] (when (pos? n) [:span.conv-badge.burger-badge {:aria-label (t :ui/conv-new)} n]))]
       [:h1 {:on-click #(goto! "#/")} "Loretile"]
       [graph-switch kg]
       ;; a graph with no course has no learner's hat and nothing to count
@@ -7336,7 +7346,7 @@
          :graph-conversations [:div.page.conv-page
                                [:h2 [icons/icon :chat] (t :ui/conv-about-graph)]
                                ^{:key @store/current}
-                               [conv/section {:gid @store/current :target {:kind "graph"}
+                               [conv/section {:gid @store/current :target {:kind "graph"} :empty (t :ui/conv-graph-empty)
                                               :pred #(#{"graph" "view"} (get-in % [:target :kind]))}]]
          ;; the assistant lives where you already are (Assistant design #1):
          ;; on the catalog, in learner mode, beside the courses

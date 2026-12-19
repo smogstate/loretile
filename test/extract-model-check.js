@@ -336,8 +336,8 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   for (let i = 0; i < 20 && (await talkOf(rm)).some((c) => c.status === 'open'); i++) await sleep(250);
   mtalk = await talkOf(rm);
   const noteOf = (id) => ((mtalk.find((c) => c.id === id) || {}).resolved || {}).note || '';
-  check(/^Принято: /.test(noteOf(onBroker.id)) && /^Отклонено: /.test(noteOf(onManages.id)),
-    'deciding the held cards resolves their conversations: «Принято: …», «Отклонено: …»: ' + noteOf(onBroker.id) + ' | ' + noteOf(onManages.id));
+  check(/^Принял\(а\): /.test(noteOf(onBroker.id)) && /^Отклонил\(а\): /.test(noteOf(onManages.id)),
+    'deciding the held cards resolves their conversations: «Принял(а): …», «Отклонил(а): …»: ' + noteOf(onBroker.id) + ' | ' + noteOf(onManages.id));
   await script([{ concepts: [{ id: 'ivan', title: 'Иван', type: 'tenant', definition: 'Арендатор, снимает Офис.' },
                              { id: 'office', title: 'Офис', type: 'premises', definition: 'Помещение.', properties: { area: 40 } },
                              { id: 'flat', title: 'Квартира', type: 'premises', definition: 'Пустует.' }],

@@ -1581,6 +1581,11 @@ table.onto td.onto-name .onto-id { display: block; color: var(--muted); font-siz
 .conv-start-btn .ico { width: 15px; height: 15px; }
 .conv-new-form .conv-cancel { margin-top: 4px; }
 .conv-badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 6px; border-radius: 999px; background: var(--accent); color: var(--bg); font-size: 11px; text-align: center; line-height: 18px; }
+/* the person's news without opening the drawer */
+.burger { position: relative; }
+.burger-badge { position: absolute; top: -4px; right: -6px; margin-left: 0; min-width: 16px; line-height: 16px; padding: 0 4px; font-size: 10px; }
+.conv-read-only, .conv-empty { margin: 6px 0; }
+a.vb-graph-convs { text-decoration: none; }
 .conv-page { max-width: 760px; margin: 0 auto; padding: 16px; }
 .conv-page h2 { display: flex; align-items: center; gap: 8px; font-size: 20px; }
 .conv-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }

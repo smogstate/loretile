@@ -1,12 +1,12 @@
-.PHONY: install engines model test-server dev release test checks mcp server docker smoke bundle check-landing clean-tree deploy-landing cert-status publish
+.PHONY: install engines model test-server dev release test checks mcp server docker smoke bundle check-landing clean-tree deploy-landing publish
 
-# loretile.com — Object Storage website bucket behind Yandex Cloud DNS
-# (zone loretile-com: ANAME apex → bucket, _acme-challenge CNAMEs → managed
-# cert loretile-com covering apex + www). www.loretile.com is a second
-# bucket whose only job is a 301 to the apex — deploy ONLY here.
+# loretile.com — AWS: a private S3 bucket (eu-central-1) behind CloudFront
+# EI8ICMECY7YR4 (ACM cert for apex + www, auto-renewed through CNAMEs in the
+# Route 53 zone; a CloudFront function 301s www to the apex). Deploys as the
+# IAM user loretile-deploy (aws profile `loretile`: this bucket, nothing else).
 # The landing only: the app needs its server (the Docker image).
-BUCKET := loretile.com
-ENDPOINT := https://storage.yandexcloud.net/$(BUCKET)
+BUCKET := loretile-landing
+AWS := aws --profile loretile
 
 # Version stamp = git short hash: what the landing and the bundle say they
 # are — so a deploy must BE that commit: clean-tree refuses a dirty tree.
@@ -119,9 +119,7 @@ smoke: release
 
 # put FILE KEY CONTENT-TYPE CACHE
 define put
-curl -sf -X PUT -H "Authorization: Bearer $$IAM_TOKEN" \
-	-H "Content-Type: $(3)" -H "Cache-Control: $(4)" \
-	--data-binary @$(1) "$(ENDPOINT)/$(2)" >/dev/null
+$(AWS) s3 cp --only-show-errors --content-type "$(3)" --cache-control "$(4)" $(1) s3://$(BUCKET)/$(2)
 endef
 
 # The landing is written entirely by its inline script — a runtime error
@@ -130,19 +128,13 @@ check-landing:
 	@node test/landing-check.js
 
 deploy-landing: clean-tree check-landing
-	@command -v yc >/dev/null || (echo "Error: yc CLI not installed" && exit 1)
-	@IAM_TOKEN=$$(yc iam create-token) && \
-	echo "Deploying landing to $(ENDPOINT) (v=$(GIT_COMMIT))..." && \
+	@echo "Deploying landing to s3://$(BUCKET) (v=$(GIT_COMMIT))..." && \
 	sed 's|@VERSION@|$(GIT_COMMIT)|' landing/index.html > .landing.html && \
 	$(call put,.landing.html,index.html,text/html; charset=utf-8,no-cache) && \
 	$(call put,public/icon.svg,icon.svg,image/svg+xml,max-age=86400) && \
 	for f in docs/img/*.png; do $(call put,$$f,img/$$(basename $$f),image/png,max-age=86400) || exit 1; done && \
 	rm -f .landing.html && \
 	echo "Deployed: https://loretile.com (v $(GIT_COMMIT))"
-
-cert-status:
-	@yc certificate-manager certificate get --name loretile-com --format json | \
-		python3 -c "import sys,json; c=json.load(sys.stdin); print('loretile.com:', c['status'])"
 
 # Public AGPL copy: one squashed "Snapshot <hash>" commit per publish, wiki/
 # left out (design notes stay private). This repo stays the working one.

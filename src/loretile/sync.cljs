@@ -122,7 +122,7 @@
                                 (= 422 (.-status r)) (p/then (.text r) #(p/rejected (ex-info "refused" {:status 422 :body (reader/read-string %)})))
                                 ;; the server's own words (its JSON {error, problems} or text), never a bare «HTTP 400»
                                 :else (p/then (.text r)
-                                              (fn [t] (p/rejected (ex-info (or (server-reason t) (str "HTTP " (.-status r))) {:status (.-status r)})))))))))
+                                              (fn [t] (p/rejected (ex-info (or (server-reason t) (str "HTTP " (.-status r))) {:status (.-status r) :text t})))))))))
 
 (defn- graph-edn [op body & [opts]] (p/then (graph-op op body opts) reader/read-string))
 

@@ -40,9 +40,11 @@
                                 op list (default; status mine mentioned target node node-ids q) |
                                 search {query status? scope: graph|all node-ids?} (words + meaning, best first, each
                                 with its match) | get {id} | people |
-                                start {target text author source? ai? mentions?} | post {id text author mentions?} |
-                                resolve {id author note? change?} | reopen {id author} — JSON
+                                start {target text author source? ai? mentions? key? cards?} | post {id text author mentions?} |
+                                decide {id message card status change? author text} (once: 409 after) |
+                                release {id message card change author} | resolve {id author note? change?} | reopen {id author} — JSON
      POST /api/conversations    {:mine? :mentioned? :status? :q?|:query? :node-ids?} → the conversations of every graph
+                                ({:stamp true} → {:stamp}: what moves when any conversation does — a browser's poll)
                                 (a person's own list; `q` searches them: best first, each with its match)
      POST /api/saved-view       {:id} → one saved view (a shared link names only the view)
      POST /api/changesets       (markdown, front matter `graph:`) → 201; Bearer [:changesets :token] once set; open before
@@ -417,6 +419,8 @@
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (not (map? b)) (send-text! ex 400 "POST {:mine? :mentioned? :status? :q?}")
+      ;; a browser's poll: has anything changed since? (one cheap row)
+      (:stamp b) (send-json! ex 200 (json/write-str {:stamp (conversations/stamp)}))
       :else (send-json! ex 200 (json/write-str (conversations/listed (cond-> (select-keys b [:status :mine :mentioned :q :node-ids :limit])
                                                                          (:query b) (assoc :q (:query b))))
                                                :escape-unicode false)))))

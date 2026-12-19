@@ -4,6 +4,7 @@
             [loretile.llm :as llm]
             [loretile.chat :as chat]
             [loretile.changesets :as cs]
+            [loretile.conversations :as conv]
             [loretile.store :as store]
             [loretile.sync :as sync]
             [loretile.tool-defs]                ; registers the assistant's read tools
@@ -50,6 +51,7 @@
   (vectors/load!)
   (chat/restore!)
   (cs/refresh!)                     ; changesets the server holds for it (wiki/Changesets.md)
+  (conv/watch!)                     ; conversations kept current, the badge too (wiki/Code.md § Conversations)
   (ui/apply-theme!)
   ;; each tab keeps its own open graph; one deleted in another tab: a neutral
   ;; notice — when this tab is looked at, not while hidden — and this tab

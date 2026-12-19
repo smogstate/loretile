@@ -55,7 +55,8 @@
   [& [gid]]
   (when-let [gid (or gid @store/current)]
     (-> (call! gid {:op "list"})
-        (p/then #(swap! lists assoc gid %))
+        ;; the same answer: the same map, nothing re-renders
+        (p/then (fn [v] (swap! lists #(if (= v (get % gid)) % (assoc % gid v)))))
         (p/catch (fn [_] nil)))))
 
 (defn of-graph
@@ -76,6 +77,7 @@
   (p/then (call! gid {:op "search" :query query :limit (or limit 20)}) :conversations))
 
 (defonce opener (atom nil))   ; ui's: (fn [conversation]) — onto its entity (a link's panel is ui's)
+(defonce scroll-to (atom nil))   ; a conversation opened from elsewhere: scrolled into view once it shows
 
 (declare seen!)
 
@@ -84,6 +86,7 @@
    page, the palette, an answer's chip."
   [c]
   (swap! opened conj (:id c))
+  (reset! scroll-to (:id c))
   (seen! c)
   (when-let [f @opener] (f c)))
 
@@ -98,8 +101,29 @@
   []
   (let [me (:id (identity/current))]
     (-> (p/all [(across! {:mine me}) (across! {:mentioned me})])
-        (p/then (fn [[a b]] (reset! mine (vec (vals (into {} (map (juxt :id identity)) (concat (:conversations a) (:conversations b))))))))
+        (p/then (fn [[a b]] (let [v (vec (vals (into {} (map (juxt :id identity)) (concat (:conversations a) (:conversations b)))))]
+                              (swap! mine #(if (= v %) % v)))))
         (p/catch (fn [_] nil)))))
+
+(defonce ^:private stamp (atom nil))
+
+(defn- poll!
+  "Has any conversation changed? One cheap request (`{:stamp true}`); only
+   when the server's stamp moved are the open graph's and the person's own
+   asked again."
+  []
+  (-> (across! {:stamp true})
+      (p/then (fn [{s :stamp}] (when (not= s @stamp) (reset! stamp s) (refresh!) (refresh-mine!))))
+      (p/catch (fn [_] nil))))
+
+(defn watch!
+  "Conversations kept current without a reload (others write too): asked
+   on the graph pull's rhythm, every 10 s while the tab is visible, at once
+   when it shows again — the open conversation, the map's dots, the badge."
+  []
+  (refresh-mine!)
+  (js/setInterval #(when-not js/document.hidden (poll!)) 10000)
+  (.addEventListener js/document "visibilitychange" #(when-not js/document.hidden (poll!))))
 
 (defn- people-of [gid]
   (let [ps (get @people gid)]
@@ -159,12 +183,14 @@
    `ai`: the assistant's words (a question a reading raised), `source` the
    passage it came from, `key`: started once (the server answers with the
    one already started under it). `messages` [{:text :ai}] instead of
-   `text`: a transcript. A promise of the conversation."
-  [gid target text & [{:keys [ai source mentions key messages]}]]
+   `text`: a transcript. `cards` (with `ai`): changes its first message
+   proposes, decidable there (a reading's held item). A promise of the
+   conversation."
+  [gid target text & [{:keys [ai source mentions key messages cards]}]]
   (p/let [c (call! gid (cond-> {:op "start" :target target :author (identity/current)}
                          messages (assoc :messages messages) (not messages) (assoc :text text)
                          ai (assoc :ai true) (seq source) (assoc :source source) (seq key) (assoc :key key)
-                         (seq mentions) (assoc :mentions mentions)))]
+                         (seq mentions) (assoc :mentions mentions) (and ai (seq cards)) (assoc :cards cards)))]
     (when-not ai (swap! opened conj (:id c)))
     (when (and (not ai) (calls-ai? text)) (ask! gid c))
     (wrote! gid c)))
@@ -205,12 +231,21 @@
 (defonce ^:private deciding (r/atom #{}))     ; [message-id card-id] being written
 (defonce ^:private card-errors (r/atom {}))   ; [message-id card-id] → why it was not written
 
-(defn- title-of [id] (or (get-in (store/kg) [:concepts id :title]) id))
+(defn- title-in
+  "Node `id`'s title — the graph's, else a new node another card of the
+   same message proposes (`siblings`), else the id."
+  [id siblings]
+  (or (get-in (store/kg) [:concepts id :title])
+      (some #(when (and (= "node" (:kind %)) (= id (:node %))) (:title %)) siblings)
+      id))
 
 (defn card-line
-  "A proposed change in words: «New node: X», «New link: A —reads as→ B» …"
-  [{:keys [kind node title from type to]}]
-  (let [link #(str (title-of from) " —" (or (:label (profile/relation (store/profile) (keyword type))) type) "→ " (title-of to))]
+  "A proposed change in words: «New node: X», «New link: A —reads as→ B» …
+   — a new node's title read off the card proposing it (`siblings`: the
+   cards of the same message)."
+  [{:keys [kind node title from type to]} & [siblings]]
+  (let [title-of #(title-in % siblings)
+        link #(str (title-of from) " —" (or (:label (profile/relation (store/profile) (keyword type))) type) "→ " (title-of to))]
     (case kind
       "node" (t :ui/conv-card-node {"{title}" title})
       "link" (t :ui/conv-card-link {"{link}" (link)})
@@ -219,32 +254,90 @@
       "unlink" (t :ui/conv-card-unlink {"{link}" (link)})
       (str kind))))
 
+(defn- taken
+  "A claim refused because the card is decided already (409, the server
+   says who): in plain words — «Иван already accepted this». nil for any
+   other refusal."
+  [e]
+  (when (= 409 (:status (ex-data e)))
+    (let [{:keys [decided by-name]} (try (json (:text (ex-data e))) (catch :default _ nil))]
+      (when decided
+        (t (if (= "discarded" decided) :ui/conv-card-taken-discarded :ui/conv-card-taken-accepted)
+           {"{name}" (or (not-empty by-name) (t :ui/someone))})))))
+
+(defn claim!
+  "Card `card` of message `mid` in conversation `cid` decided (`status`)
+   by the person ON THE SERVER FIRST — atomically, once — before anything
+   is written to the graph; `change`: the id the accept's event will carry.
+   A promise of the conversation; decided already, it rejects with who did
+   it in words (ex-data :taken) and the caller writes nothing."
+  [gid cid mid card status change & [siblings]]
+  (-> (call! gid (cond-> {:op "decide" :id cid :message mid :card (:id card) :status status :author (identity/current)
+                          :text (t (if (= "accepted" status) :ui/conv-card-accepted-note :ui/conv-card-discarded-note)
+                                   {"{what}" (card-line card siblings)})}
+                   change (assoc :change change)))
+      (p/catch (fn [e] (p/rejected (if-let [w (taken e)] (ex-info w {:taken true}) e))))))
+
+(defn release!
+  "The person's claim of card `card` given back — the graph refused its
+   change — so it can be tried again. A promise of the conversation."
+  [gid cid mid card change]
+  (call! gid {:op "release" :id cid :message mid :card (:id card) :change change :author (identity/current)}))
+
+(defn- needs-first
+  "A link card whose end is a new node another card of the same message
+   proposes, not accepted yet: that node's title (it must go in first)."
+  [{:keys [kind from to]} siblings]
+  (when (= "link" kind)
+    (some (fn [end] (when (nil? (get-in (store/kg) [:concepts end]))
+                      (some #(when (and (= "node" (:kind %)) (= end (:node %)) (not= "accepted" (:status %))) (:title %)) siblings)))
+          [from to])))
+
+(defn- settled!
+  "A card of the first message of a reading's held item (key «held:…»)
+   decided here: when it was the last undecided one, the conversation is
+   resolved, as deciding it in the reader's pile resolves it."
+  [gid {cid :id :keys [messages status]} mid card-status]
+  (let [m (first messages)]
+    (when (and (= "open" status) (= mid (:id m)) (str/starts-with? (str (:key m)) "held:") (every? :status (:cards m)))
+      (let [{:keys [id name]} (identity/current)]
+        (resolve! gid cid (t (if (= "accepted" card-status) :chat/held-accepted :chat/held-discarded)
+                             {"{name}" (or (not-empty (str/trim (str name))) id)}))))))
+
 (defn- decide!
-  "Card `card` of message `mid` in conversation `cid` accepted — written
-   through the guard as the person (`apply!`) — or discarded; the
-   conversation notes it."
-  [gid cid mid card status]
+  "Card `card` of message `m` in conversation `c` accepted or discarded:
+   CLAIMED on the server first (`claim!` — decided once, so a stale Accept
+   or two people at the same moment write it once), then an accept's change
+   written through the guard as the person (`apply!`); refused, the claim is
+   given back (`release!`) and the card says why. A link whose new end is
+   still a card here says to accept that one first."
+  [gid {cid :id} {mid :id siblings :cards} card status]
   (let [k [mid (:id card)] acc? (= "accepted" status)]
-    (swap! deciding conj k)
-    (swap! card-errors dissoc k)
-    (-> (p/let [{:keys [error change]} (if acc? ((:apply! @assistant) card) {})]
-          (if error
-            (swap! card-errors assoc k error)
-            (p/let [c (call! gid (cond-> {:op "decide" :id cid :message mid :card (:id card) :status status :author (identity/current)
-                                          :text (t (if acc? :ui/conv-card-accepted-note :ui/conv-card-discarded-note) {"{what}" (card-line card)})}
-                                   change (assoc :change change)))]
-              (wrote! gid c))))
-        (p/catch (fn [e] (swap! card-errors assoc k (ex-message e))))
-        (p/finally #(swap! deciding disj k)))))
+    (if-let [first-title (when acc? (needs-first card siblings))]
+      (swap! card-errors assoc k (t :ui/conv-card-first {"{title}" first-title}))
+      (do
+        (swap! deciding conj k)
+        (swap! card-errors dissoc k)
+        (-> (p/let [change (when acc? (str (random-uuid)))
+                    claimed (claim! gid cid mid card status change siblings)
+                    {:keys [error]} (when acc? (p/catch ((:apply! @assistant) card change) (fn [e] {:error (ex-message e)})))]
+              (if error
+                (do (swap! card-errors assoc k error)
+                    (-> (release! gid cid mid card change) (p/then #(wrote! gid %)) (p/catch (fn [_] (refresh! gid)))))
+                (do (wrote! gid claimed)
+                    (settled! gid claimed mid status))))
+            (p/catch (fn [e] (swap! card-errors assoc k (ex-message e)) (when (:taken (ex-data e)) (refresh! gid))))
+            (p/finally #(swap! deciding disj k)))))))
 
 (defn- change-card
-  "One change the assistant proposed, under its message: what it is, why,
-   and Accept / Discard (on the open graph) — or who decided it; an accepted
-   one offers «Resolve with this change» while the conversation is open."
-  [gid {cid :id :keys [status]} mid {:keys [kind lines why] :as card}]
+  "One change the assistant proposed, under its message `m`: what it is,
+   why, and Accept / Discard (on the open graph, never on a read-only
+   original) — or who decided it; an accepted one offers «Resolve with this
+   change» while the conversation is open."
+  [gid {cid :id :keys [status] :as c} {mid :id siblings :cards :as m} {:keys [kind lines why] :as card}]
   (let [k [mid (:id card)] decided (:status card)]
     [:div.conv-chg {:class (str "k-" kind (when decided (str " " decided))) :data-card (:id card)}
-     [:b.conv-chg-what (card-line card)]
+     [:b.conv-chg-what (card-line card siblings)]
      (when (and (= "node" kind) (seq (:definition card))) [:p.conv-chg-def (:definition card)])
      (for [[i [f old new]] (map-indexed vector lines)]
        ^{:key i} [:p.chg-line (when (seq f) [:span.muted (str f ": ")]) (when (seq old) [:s old]) (when (seq old) " → ") [:ins new]])
@@ -253,12 +346,12 @@
        decided
        [:p.muted.conv-chg-decided
         (t (if (= "accepted" decided) :ui/conv-card-accepted-by :ui/conv-card-discarded-by) {"{name}" (:name card)})
-        (when (and (= "accepted" decided) (:change card) (= "open" status))
-          [:button.conv-resolve-with {:on-click #(resolve! gid cid (card-line card) (:change card))} (t :ui/conv-resolve-with)])]
-       (and (= gid @store/current) (:apply! @assistant))
+        (when (and (= "accepted" decided) (:change card) (= "open" status) (not (store/demo-original? gid)))
+          [:button.conv-resolve-with {:on-click #(resolve! gid cid (card-line card siblings) (:change card))} (t :ui/conv-resolve-with)])]
+       (and (= gid @store/current) (:apply! @assistant) (not (store/demo-original? gid)))
        [:div.row
-        [:button.primary.conv-chg-accept {:disabled (contains? @deciding k) :on-click #(decide! gid cid mid card "accepted")} (t :ui/conv-card-accept)]
-        [:button.conv-chg-discard {:disabled (contains? @deciding k) :on-click #(decide! gid cid mid card "discarded")} (t :ui/conv-card-discard)]])
+        [:button.primary.conv-chg-accept {:disabled (contains? @deciding k) :on-click #(decide! gid c m card "accepted")} (t :ui/conv-card-accept)]
+        [:button.conv-chg-discard {:disabled (contains? @deciding k) :on-click #(decide! gid c m card "discarded")} (t :ui/conv-card-discard)]])
      (when-let [e (get @card-errors k)] [:p.conv-error {:role "alert"} e])]))
 
 ;; --- what is on what -------------------------------------------------------------------
@@ -277,21 +370,31 @@
 
 (defn marked
   "The nodes of the open graph an open conversation is on (a set) — the
-   map's marker; empty when the graph has none."
+   map's marker: a node's, material's node, BOTH ends of a link's (as the
+   Views drop-down's «Open conversations» counts them); empty when the
+   graph has none."
   []
   (let [cs (:conversations (of-graph))
         [k v] @marks]
     (if (identical? k cs)
       v
-      (let [v (set (for [{{:keys [kind id node]} :target :as c} cs :when (= "open" (:status c))]
-                     (if (= "node" kind) id node)))]
-        (reset! marks [cs (disj v nil)])
-        (disj v nil)))))
+      (let [v (disj (set (for [{{:keys [kind id node from to]} :target :as c} cs :when (= "open" (:status c))
+                               n (case kind "node" [id] "edge" [from to] [node])]
+                           n))
+                    nil)]
+        (reset! marks [cs v])
+        v))))
 
 (defn open-count
   "How many conversations of the open graph are open (the server's), or nil."
   []
   (get-in (of-graph) [:counts :open]))
+
+(defn open-on-graph
+  "How many open conversations are about the open graph as a whole (or a
+   saved view of it) — no node of the map stands for them."
+  []
+  (count (filter #(and (= "open" (:status %)) (#{"graph" "view"} (get-in % [:target :kind]))) (:conversations (of-graph)))))
 
 ;; --- the composer: the name asked once, «@» mentions -----------------------------------
 
@@ -352,10 +455,12 @@
                                               (let [ta (.-target e) v (.-value ta)]
                                                 (reset! text v)
                                                 (reset! menu (mention-at v (.-selectionStart ta)))))
+                                 ;; Enter sends, Shift+Enter a new line — as in the assistant's chat
                                  :on-key-down (fn [^js e]
                                                 (cond (and (= "Enter" (.-key e)) (seq matches)) (do (.preventDefault e) (pick! (first matches)))
                                                       (= "Escape" (.-key e)) (reset! menu nil)
-                                                      (and (= "Enter" (.-key e)) (or (.-ctrlKey e) (.-metaKey e))) (do (.preventDefault e) (go!))))}]
+                                                      (and (= "Enter" (.-key e)) (not (.-shiftKey e)) (not (.-isComposing e)))
+                                                      (do (.preventDefault e) (go!))))}]
            (when (seq matches)
              [:ul.conv-mentions {:role "listbox"}
               (for [{:keys [id name] :as pp} matches]
@@ -371,9 +476,10 @@
 (defn- who [{:keys [author name]}] (if (= "assistant" author) (t :ui/conv-ai) name))
 
 (defn- said
-  "A message's text, the «@Name» of each person it mentions marked."
-  [gid {:keys [text mentions]}]
-  (let [names (keep #(some (fn [pp] (when (= % (:id pp)) (:name pp))) (people-of gid)) mentions)]
+  "A message's text, the «@Name» of each person it mentions (`ps`, the
+   graph's people) marked."
+  [ps {:keys [text mentions]}]
+  (let [names (keep #(some (fn [pp] (when (= % (:id pp)) (:name pp))) ps) mentions)]
     (if (empty? names)
       text
       (let [re (js/RegExp. (str "(" (str/join "|" (map #(str "@" (str/replace % #"[.*+?^${}()|\[\]\\]" "\\$&")) names)) ")"))]
@@ -386,30 +492,36 @@
   [gid {:keys [id messages status resolved] :as c}]
   ;; shown = read (after the render: never a swap during it)
   (when (> (count messages) (get @seen id 0)) (js/setTimeout #(seen! c) 0))
-  [:div.conv-thread
-   (for [{mid :id :keys [at source] :as m} messages]
-     ^{:key mid}
-     [:div.conv-msg {:class (when (= "assistant" (:author m)) "ai")}
-      [:div.conv-meta [:span.conv-who (who m)] " · " [:span.conv-when (when-said at)]]
-      [:p.conv-said (said gid m)]
-      (when (seq source) [:blockquote.conv-source [:span.muted (t :ui/conv-source)] " «" source "»"])
-      (when (seq (:cards m))
-        [:div.conv-chgs
-         (for [card (:cards m)] ^{:key (:id card)} [change-card gid c mid card])])])
-   (when (contains? @thinking id)
-     [:p.conv-thinking {:role "status"} [:span.work-dot] (t :ui/conv-thinking)])
-   (when-let [e (get @ai-errors id)] [:p.conv-ai-error {:role "alert"} e])
-   (when (and resolved (= "resolved" status))
-     [:p.muted.conv-resolved-note (t :ui/conv-resolved-by {"{name}" (:name resolved) "{when}" (when-said (:at resolved))})
-      (when (seq (:note resolved)) (str " — " (:note resolved)))])
-   (when (= "open" status)
-     [composer {:gid gid :send! #(post! gid id %1 %2)}])
-   [:div.row.conv-acts
-    (when (and (= "open" status) (:answer! @assistant) (llm/ready?))
-      [:button.conv-ask {:disabled (contains? @thinking id) :on-click #(ask! gid c)} [icons/icon :chat] (t :ui/conv-ask)])
-    (if (= "open" status)
-      [:button.conv-resolve {:on-click #(status! gid id "resolve")} (t :ui/conv-resolve)]
-      [:button.conv-reopen {:on-click #(status! gid id "reopen")} (t :ui/conv-reopen)])]])
+  ;; read once here, never inside the lazy `for` (it would not re-render)
+  (let [ps (people-of gid)
+        ro? (store/demo-original? gid)]
+    [:div.conv-thread
+     (for [{mid :id :keys [at source] :as m} messages]
+       ^{:key mid}
+       [:div.conv-msg {:class (when (= "assistant" (:author m)) "ai")}
+        [:div.conv-meta [:span.conv-who (who m)] " · " [:span.conv-when (when-said at)]]
+        [:p.conv-said (said ps m)]
+        (when (seq source) [:blockquote.conv-source [:span.muted (t :ui/conv-source)] " «" source "»"])
+        (when (seq (:cards m))
+          [:div.conv-chgs
+           (for [card (:cards m)] ^{:key (:id card)} [change-card gid c m card])])])
+     (when (contains? @thinking id)
+       [:p.conv-thinking {:role "status"} [:span.work-dot] (t :ui/conv-thinking)])
+     (when-let [e (get @ai-errors id)] [:p.conv-ai-error {:role "alert"} e])
+     (when (and resolved (= "resolved" status))
+       [:p.muted.conv-resolved-note (t :ui/conv-resolved-by {"{name}" (:name resolved) "{when}" (when-said (:at resolved))})
+        (when (seq (:note resolved)) (str " — " (:note resolved)))])
+     (cond
+       ;; a demo's shared original is read-only, its conversations too: the way in is a duplicate
+       ro? [:p.muted.conv-read-only (t :ui/conv-demo-read-only)]
+       (= "open" status) [composer {:gid gid :send! #(post! gid id %1 %2)}])
+     (when-not ro?
+       [:div.row.conv-acts
+        (when (and (= "open" status) (:answer! @assistant) (llm/ready?))
+          [:button.conv-ask {:disabled (contains? @thinking id) :on-click #(ask! gid c)} [icons/icon :chat] (t :ui/conv-ask)])
+        (if (= "open" status)
+          [:button.conv-resolve {:on-click #(status! gid id "resolve")} (t :ui/conv-resolve)]
+          [:button.conv-reopen {:on-click #(status! gid id "reopen")} (t :ui/conv-reopen)])])]))
 
 (defn- clip [s n] (let [s (str s)] (if (> (count s) n) (str (subs s 0 n) "…") s)))
 
@@ -418,7 +530,11 @@
    a dot when new — a tap opens it as a chat."
   [gid {:keys [id messages status] :as c}]
   (let [open? (contains? @opened id)]
-    [:div.conv {:class (str status (when open? " expanded")) :data-id id}
+    [:div.conv {:class (str status (when open? " expanded")) :data-id id
+                ;; opened from the page, the palette, a chip: brought into view once it shows
+                :ref (fn [^js el] (when (and el (= id @scroll-to))
+                                    (reset! scroll-to nil)
+                                    (js/setTimeout #(.scrollIntoView el #js {:block "nearest"}) 250)))}
      [:button.conv-head {:aria-expanded open? :on-click #(swap! opened (if open? disj conj) id)}
       (when (new? c) [:span.conv-new {:title (t :ui/conv-new) :aria-label (t :ui/conv-new)}])
       [:span.conv-first (clip (:text (first messages)) 140)]
@@ -432,23 +548,29 @@
    conversation» (`start` names the button) on `target`."
   [{:keys [gid]}]
   (refresh! gid)   ; others may have written since
+  (reset! card-errors {})   ; what a card said last time is not said again
   (let [starting (r/atom false)]
-    (fn [{:keys [gid target pred start heading]}]
+    (fn [{:keys [gid target pred start heading empty]}]
       (let [cs (filter pred (:conversations (of-graph gid)))
             open (filter #(= "open" (:status %)) cs)
-            done (remove #(= "open" (:status %)) cs)]
+            done (remove #(= "open" (:status %)) cs)
+            ro? (store/demo-original? gid)]
         [:div.conversations
          (when (seq cs) [:h3 [icons/icon :chat] (t (or heading :ui/conv-heading) {"{n}" (count open)})])
+         (when (and empty (empty? cs)) [:p.muted.conv-empty empty])
          (for [c (sort-by :changed > open)] ^{:key (:id c)} [row gid c])
          (when (seq done)
            [:details.conv-done
             [:summary (t :ui/conv-resolved-n {"{n}" (count done)})]
             (for [c (sort-by :changed > done)] ^{:key (:id c)} [row gid c])])
-         (if @starting
+         (cond
+           ro? (when (empty? cs) [:p.muted.conv-read-only (t :ui/conv-demo-read-only)])
+           @starting
            [:div.conv-new-form
             [composer {:gid gid :label (t :ui/conv-start)
                        :send! (fn [text ms] (p/then (start! gid target text {:mentions ms}) #(reset! starting false)))}]
             [:button.conv-cancel {:on-click #(reset! starting false)} (t :ui/cancel)]]
+           :else
            [:button.conv-start-btn {:on-click #(reset! starting true)} [icons/icon :chat] (t (or start :ui/conv-start))])]))))
 
 ;; --- the person's own list ------------------------------------------------------------
@@ -472,35 +594,46 @@
    «Mentioned» (they are @mentioned), «Mine» (they started it or wrote in
    it), «Open», «Resolved», «All»; the first «Mentioned» when one of those is
    open, else «Open»; a search. Each card says what it is on, its graph
-   (another than the open one), its first message, last activity, how many
+   (another than the open one), its first message («Mentioned»: the latest
+   that mentions the person, with who wrote it), last activity, how many
    messages, open or resolved, a dot when new; a tap — `open!` — takes it
-   to its entity."
+   to its entity. The examples' (a demo's read-only original) are left out
+   unless the person wrote in them."
   [_]
   (let [tab (r/atom nil) q (r/atom "") shown (r/atom nil) seq-n (atom 0) timer (atom nil)
         load! (fn []
                 (let [me (:id (identity/current)) n (swap! seq-n inc)
                       body (cond-> (case @tab :mentioned {:mentioned me} :mine {:mine me} :open {:status "open"} :resolved {:status "resolved"} {})
-                             (not (str/blank? @q)) (assoc :q (str/trim @q)))]
-                  (-> (across! body) (p/then #(when (= n @seq-n) (reset! shown (:conversations %)))) (p/catch (fn [_] nil)))))]
+                             (not (str/blank? @q)) (assoc :q (str/trim @q)))
+                      wrote? (fn [{:keys [opened messages]}] (or (= me (:by opened)) (some #(= me (:author %)) messages)))]
+                  (-> (across! body)
+                      (p/then #(when (= n @seq-n)
+                                 (reset! shown (vec (remove (fn [c] (and (store/demo-original? (:graph c)) (not (wrote? c))))
+                                                            (:conversations %))))))
+                      (p/catch (fn [_] nil)))))]
     (refresh-mine!)
     ;; first: «Mentioned» when it holds an open one, else «Open»
     (-> (across! {:mentioned (:id (identity/current)) :status "open"})
         (p/then #(when (nil? @tab) (reset! tab (if (seq (:conversations %)) :mentioned :open)) (load!)))
         (p/catch #(do (reset! tab :open) (load!))))
     (fn [{:keys [graph-name open!]}]
+      ;; read once at the top: a deref inside a lazy `for` never re-renders
+      (let [on @tab ms @mine cur @store/current me (:id (identity/current))
+            mentions-me? (fn [m] (some #{me} (:mentions m)))]
       [:div.page.conv-page
        [:h2 [icons/icon :chat] (t :ui/conversations)]
        [:div.conv-tabs {:role "tablist"}
-        (for [[k label] tabs]
+        (doall
+         (for [[k label] tabs]
           ^{:key k}
-          [:button.conv-tab {:role "tab" :class (str (name k) (when (= k @tab) " on")) :aria-selected (= k @tab)
+          [:button.conv-tab {:role "tab" :class (str (name k) (when (= k on) " on")) :aria-selected (= k on)
                              :on-click #(do (reset! tab k) (load!))}
            (t label)
            (when-let [n (case k
-                          :mentioned (let [me (:id (identity/current))] (count (filter #(and (new? %) (some (fn [m] (some #{me} (:mentions m))) (:messages %))) @mine)))
-                          :mine (let [me (:id (identity/current))] (count (filter #(and (new? %) (some (fn [m] (= me (:author m))) (:messages %))) @mine)))
+                          :mentioned (count (filter #(and (new? %) (some mentions-me? (:messages %))) ms))
+                          :mine (count (filter #(and (new? %) (some (fn [m] (= me (:author m))) (:messages %))) ms))
                           nil)]
-             (when (pos? n) [:span.conv-badge n]))])]
+             (when (pos? n) [:span.conv-badge n]))]))]
        [:input.conv-search {:type "search" :placeholder (t :ui/conv-search) :default-value ""
                             ;; a pause before asking: a query is embedded for its meaning, not every keystroke
                             :on-change #(do (reset! q (.. % -target -value)) (js/clearTimeout @timer) (reset! timer (js/setTimeout load! 250)))}]
@@ -510,13 +643,18 @@
            (empty? cs) [:p.muted.conv-none (t :ui/conv-none)]
            :else
            [:ul.conv-cards
-            (for [{:keys [id graph messages status changed] :as c} cs]
+            (doall
+             (for [{:keys [id graph messages status changed] :as c} cs
+                   ;; «Mentioned»: the latest message that mentions the person, and who wrote it
+                   :let [said (when (= :mentioned on) (last (filter mentions-me? messages)))]]
               ^{:key id}
               [:li.conv-card {:class status :data-id id}
-               [:button.conv-card-open {:on-click #(do (swap! opened conj id) (seen! c) (open! c))}
+               [:button.conv-card-open {:on-click #(do (swap! opened conj id) (reset! scroll-to id) (seen! c) (open! c))}
                 [:span.conv-card-about (when (new? c) [:span.conv-new {:title (t :ui/conv-new) :aria-label (t :ui/conv-new)}]) (about c)]
-                (when (not= graph @store/current) [:span.conv-card-graph (graph-name graph)])
-                [:span.conv-card-first (clip (:text (first messages)) 200)]
+                (when (not= graph cur) [:span.conv-card-graph (graph-name graph)])
+                (if said
+                  [:span.conv-card-first [:b.conv-card-who (who said)] ": " (clip (:text said) 200)]
+                  [:span.conv-card-first (clip (:text (first messages)) 200)])
                 ;; a search's hit: why it was found, the message that matched best
                 (when-let [{:keys [why words message]} (:match c)]
                   [:span.conv-card-why
@@ -525,4 +663,4 @@
                      [:q.conv-card-quote (str (:name message) ": " (clip (:text message) 160))])])
                 [:span.conv-card-meta.muted
                  (t (if (= "open" status) :ui/conv-open :ui/conv-resolved)) " · " [icons/icon :chat] (count messages)
-                 " · " (when-said changed)]]])]))])))
+                 " · " (when-said changed)]]]))]))]))))

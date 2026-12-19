@@ -315,7 +315,7 @@
   (let [cs (when (sequential? cs)
              (vec (for [c (take 20 cs) :when (and (map? c) (string? (:id c)) (<= 1 (count (:id c)) 64)
                                                   (card-kinds (some-> (:kind c) name)))]
-                    (dissoc c :status :by :name :at :change))))]
+                    (dissoc c :status :by :name :at :change :note))))]
     (when (and (seq cs) (<= (count (w cs)) (* 2 max-text))) cs)))
 
 (defn- key-of [k] (when (and (string? k) (seq k)) (subs k 0 (min 300 (count k)))))
@@ -334,8 +334,10 @@
    → [status conversation-or-{:error}]. `messages` [{text ai?}] instead of
    `text`: a transcript (an assistant chat shared with the team), the first
    its first message. `key`: started once — while a conversation of the graph
-   whose first message carries the same key exists, that one is the answer."
-  [gid {:keys [target text author source mentions messages] ai? :ai k :key}]
+   whose first message carries the same key exists, that one is the answer.
+   `cards` (with `ai`): the changes the first message proposes — a held
+   item of a reading, decidable by anyone in the conversation (`decide!`)."
+  [gid {:keys [target text author source mentions messages cards] ai? :ai k :key}]
   (let [t (target-of target)
         k (key-of k)
         turns (if (sequential? messages)
@@ -344,6 +346,8 @@
     (or (when-let [p (or (author-problem author)
                          (when (empty? turns) "messages: [{text, ai?}]")
                          (some (comp text-problem :text) turns)
+                         (when (and (some? cards) (not (and ai? (cards-of cards))))
+                           "cards: the assistant's, [{id, kind: node|link|edit|remove|unlink, …}], at most 20")
                          (when (and (some? source) (not (and (string? source) (<= (count source) max-text))))
                            (str "source: at most " max-text " characters")))]
           (refused p))
@@ -358,7 +362,7 @@
                     id (subs (str/replace (str (random-uuid)) "-" "") 0 12)
                     by {:by (:id author) :name (if (str/blank? (str (:name author))) (:id author) (str/trim (:name author))) :at now}
                     first-extra (cond-> {} (seq source) (assoc :source source) (mentions-of mentions) (assoc :mentions (mentions-of mentions))
-                                  k (assoc :key k))
+                                  k (assoc :key k) (and ai? (some? cards)) (assoc :cards (cards-of cards)))
                     ms (vec (map-indexed (fn [i m] (message (if (:ai? m) {:id ai :name "AI"} author) (:text m) (if (zero? i) first-extra {})))
                                          turns))]
                 (x! (str "INSERT INTO conversations (" cols ") VALUES (?,?,?,?,?,?,?,?)")
@@ -403,8 +407,12 @@
 (defn decide!
   "Change card `card` of message `message` in conversation `id` accepted or
    discarded (`status`) by `author` — `change` the id of the change event an
-   accept wrote — with `text`, the note of it, said by them → [status
-   conversation]. A card is decided once."
+   accept writes — with `text`, the note of it, said by them → [status
+   conversation]. A card is decided ONCE, atomically (the write lock): it is
+   the CLAIM a browser makes BEFORE it writes the change, so two people
+   pressing Accept write it once — the second gets 409 with who decided it
+   (`decided` accepted|discarded, `by-name`) and writes nothing. A write the
+   graph then refuses gives the card back (`release!`)."
   [gid {:keys [id card status change author text] mid :message}]
   (or (when-let [p (or (author-problem author) (text-problem text)
                        (when-not (#{"accepted" "discarded"} status) "status: accepted or discarded"))]
@@ -415,15 +423,37 @@
                         j (when i (first (keep-indexed (fn [j x] (when (= card (:id x)) j)) (get-in c [:messages i :cards]))))]
                     (cond
                       (nil? j) [404 {:error (str "no card " card " in message " mid)}]
-                      (get-in c [:messages i :cards j :status]) [409 {:error (str "card " card " is decided already")}]
+                      (get-in c [:messages i :cards j :status])
+                      (let [{d :status n :name} (get-in c [:messages i :cards j])]
+                        [409 {:error (str "card " card " is decided already") :decided d :by-name n}])
                       (>= (count (:messages c)) max-messages) full
                       :else
+                      (let [note (message author text {})]
+                        (-> c
+                            (update-in [:messages i :cards j] merge
+                                       (cond-> {:status status :by (:id author) :at (System/currentTimeMillis) :note (:id note)
+                                                :name (or (not-empty (str/trim (str (:name author)))) (:id author))}
+                                         (string? change) (assoc :change (subs change 0 (min 128 (count change))))))
+                            (update :messages conj note)))))))))
+
+(defn release!
+  "Card `card` of message `message` in conversation `id` given back — its
+   accept by `author` (claimed with `change`) was refused by the graph — so
+   it can be tried again: undecided, the note its claim added taken out.
+   Only the claim's own: by `author`, with that `change` → [status
+   conversation]; 409 otherwise."
+  [gid {:keys [id card change author] mid :message}]
+  (or (some-> (author-problem author) refused)
+      (changed! gid id
+                (fn [c]
+                  (let [i (first (keep-indexed (fn [i m] (when (= mid (:id m)) i)) (:messages c)))
+                        j (when i (first (keep-indexed (fn [j x] (when (= card (:id x)) j)) (get-in c [:messages i :cards]))))
+                        k (when j (get-in c [:messages i :cards j]))]
+                    (if (and k (= "accepted" (:status k)) (= (:id author) (:by k)) (= (some-> change str) (:change k)))
                       (-> c
-                          (update-in [:messages i :cards j] merge
-                                     (cond-> {:status status :by (:id author) :at (System/currentTimeMillis)
-                                              :name (or (not-empty (str/trim (str (:name author)))) (:id author))}
-                                       (string? change) (assoc :change (subs change 0 (min 128 (count change))))))
-                          (update :messages conj (message author text {})))))))))
+                          (update-in [:messages i :cards j] dissoc :status :by :name :at :change :note)
+                          (update :messages (fn [ms] (vec (remove #(= (:note k) (:id %)) ms)))))
+                      [409 {:error (str "card " card " is not this accept's to give back")}]))))))
 
 (defn resolve!
   "Conversation `id` resolved by `author`, with an optional `note` and the id
@@ -448,7 +478,7 @@
   "POST /api/graph/conversations {:graph :op …} → [status body]: op list
    (the default; `listed`'s filters), search {query status? scope: graph|all
    node-ids? …} (`listed` with `q`: best first, each with its :match), get
-   {id}, people, start, post, resolve, reopen."
+   {id}, people, start, post, decide, release, resolve, reopen."
   [gid {:keys [op id query scope] :as b}]
   (case (or (some-> op name) "list")
     "list" [200 (listed (assoc (select-keys b [:status :mine :mentioned :target :node :node-ids :q :limit]) :graph gid))]
@@ -463,7 +493,16 @@
     "resolve" (resolve! gid b)
     "reopen" (reopen! gid b)
     "decide" (decide! gid b)
-    [400 {:error "op: list, search, get, people, start, post, decide, resolve or reopen"}]))
+    "release" (release! gid b)
+    [400 {:error "op: list, search, get, people, start, post, decide, release, resolve or reopen"}]))
+
+(defn stamp
+  "What changes when any conversation of any graph does — how many there
+   are and the latest write — for a browser's poll: asked every 10 s, the
+   lists are fetched again only when it moved."
+  []
+  (let [[n at] (first (q "SELECT count(*), max(changed) FROM conversations"))]
+    (str n ":" (or at 0))))
 
 (defn index-all!
   "Every conversation not in the search index yet — a database from before

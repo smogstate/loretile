@@ -10,7 +10,13 @@
 // Views drop-down's «Open conversations (N)» and its view; the map's marker;
 // the search (the server's index, across graphs, why each card matched) and
 // the palette's «Conversations» group, a pick opening one on its entity.
-// A colleague, Борис, writes through the API.
+// A colleague, Борис, writes through the API. TWO PEOPLE (novice walk 2026-12-17): Иван in
+// a browser of his own — a stale Accept writes nothing (the server's claim, a 409 in plain
+// words), both at once write once; his reply shows in Вера's open conversation by itself (her
+// typed text kept) and the burger shows her news; a link's chip lit on load, both its ends
+// marked; «+N about the whole graph»; «Share» twice is one conversation, the confirmation
+// opens it; Enter sends; the Mentioned card shows the mentioning message; an example's
+// read-only original offers no composer and stays off Open / All.
 // Usage: node test/conversations-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
@@ -293,7 +299,7 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
     await page.type('.chat .composer textarea', 'Что такое Бета?');
     await page.click('.chat .composer .chat-sendbtn');
     await page.waitForSelector('.chat .pt-share', { timeout: 15000 });
-    check(await page.$eval('.chat .pt-share', (e) => e.title) === 'Поделиться с командой', 'after an exchange: «Поделиться с командой»');
+    check(await page.$eval('.chat .pt-share', (e) => e.title) === 'Поделиться этим разговором с командой', 'after an exchange: «Поделиться этим разговором с командой»');
     await page.click('.chat .pt-share');
     check(await until(() => /Обсуждение начато — на «Бета»/.test(document.querySelector('.chat .msgs').textContent), 10000), 'the chat says the conversation started on «Бета»');
     const shared = (await list()).find((c) => c.target.kind === 'node' && c.target.id === 'b' && c.messages[0].text === 'Что такое Бета?');
@@ -328,6 +334,145 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
     check(await until((g) => location.hash === '#/g/' + encodeURIComponent(g) + '/c/c', 10000, DATA)
           && await until((id) => /Ретраи живут в Гамме/.test((document.querySelector(`.gpopup .conv.expanded[data-id="${id}"]`) || {}).textContent || ''), 10000, onC.id),
       'a pick lands on Гамма with the conversation open');
+
+    // ===== TWO PEOPLE (novice walk 2026-12-17): Вера (this page) and Иван, in a browser of his own =====
+    const IVAN = { id: 'a-ivan', name: 'Иван' };
+    const ivan = await (await browser.createBrowserContext()).newPage();
+    ivan.on('pageerror', (e) => console.log('IVAN PAGE ERROR', e.message));
+    await ivan.setViewport({ width: 1280, height: 900 });
+    await ivan.goto(app.base, { waitUntil: 'networkidle0' });
+    await ivan.evaluate((d, o, who) => {
+      localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
+      localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Парк" :ontology "${o}" :server? true} {:id "${o}" :title "Сервисы" :ontology "ontology" :server? true}]`);
+      localStorage.setItem('loretile-graph', `"${d}"`);
+      localStorage.setItem('loretile-author', `{:id "${who.id}" :name "${who.name}"}`);
+    }, DATA, ONT, IVAN);
+    await ivan.reload({ waitUntil: 'networkidle0' }); await app.loaded(ivan);
+    const openIn = async (p, node, id) => {
+      await p.evaluate((n) => { location.hash = '#/c/' + n; }, node);
+      await p.waitForSelector(`.gpopup .conv[data-id="${id}"]`, { timeout: 10000 });
+      if (!(await p.$(`.gpopup .conv.expanded[data-id="${id}"]`))) await p.click(`.gpopup .conv[data-id="${id}"] .conv-head`);
+      await p.waitForSelector(`.gpopup .conv.expanded[data-id="${id}"] .conv-thread`, { timeout: 5000 });
+    };
+    const untilIn = (p, f, ms, ...args) => p.waitForFunction(f, { timeout: ms }, ...args).then(() => true).catch(() => false);
+    const count = (s, re) => (s.match(re) || []).length;
+    // Вера's tab looks hidden: its 10 s poll pauses, her open conversation stays as it was (stale)
+    const hide = (on) => page.evaluate((on) => { if (on) Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); else delete document.hidden; }, on);
+
+    // (16) A STALE «Accept» WRITES NOTHING: claimed on the server first, a 409 in plain words;
+    // two people pressing at the same moment — exactly one write
+    const onStale = await conv({ op: 'start', target: { kind: 'node', id: 'c' }, text: 'Гамма кого вызывает?', author: BORIS });
+    const withCards = await conv({ op: 'post', id: onStale.id, text: 'Гамма вызывает Альфу и Бету.', author: BORIS, ai: true,
+      cards: [{ id: 'k1', kind: 'link', from: 'c', type: 'calls', to: 'a', why: 'сказано' }, { id: 'k2', kind: 'link', from: 'c', type: 'calls', to: 'b', why: 'сказано' }] });
+    check(withCards.messages[1].cards.length === 2, 'the assistant\'s answer proposes two links');
+    await openIn(page, 'c', onStale.id); await openIn(ivan, 'c', onStale.id);
+    await hide(true);
+    const staleSel = (k) => `.gpopup .conv.expanded[data-id="${onStale.id}"] .conv-chg[data-card="${k}"]`;
+    await ivan.click(staleSel('k1') + ' .conv-chg-accept');
+    check(await untilIn(ivan, (s) => /Принял\(а\): Иван/.test((document.querySelector(s) || {}).textContent || ''), 10000, staleSel('k1')), 'Иван accepts k1');
+    check(!!(await page.$(staleSel('k1') + ' .conv-chg-accept')), 'Вера\'s conversation is stale: Accept still shown');
+    await page.click(staleSel('k1') + ' .conv-chg-accept');
+    check(await until((s) => /Иван уже принял\(а\) это/.test((document.querySelector(s + ' .conv-error') || {}).textContent || ''), 10000, staleSel('k1')),
+      `her click: «Иван уже принял(а) это» (${await text(staleSel('k1') + ' .conv-error')})`);
+    let log16 = await app.events(DATA);
+    check(count(log16, /:edge-set "c" :calls "a"/g) === 1, 'the graph written once: one c → calls → a');
+    check(await until((s) => /Принял\(а\): Иван/.test((document.querySelector(s) || {}).textContent || ''), 10000, staleSel('k1')), 'her card now says who accepted it');
+    await Promise.all([ivan.click(staleSel('k2') + ' .conv-chg-accept'), page.click(staleSel('k2') + ' .conv-chg-accept')]);
+    await until((s) => /Принял\(а\)/.test((document.querySelector(s) || {}).textContent || ''), 10000, staleSel('k2'));
+    await sleep(1500);
+    log16 = await app.events(DATA);
+    check(count(log16, /:edge-set "c" :calls "b"/g) === 1, 'both at the same moment: one write of c → calls → b');
+    const k2 = (await conversation(onStale.id)).messages[1].cards.find((c) => c.id === 'k2');
+    check(k2.status === 'accepted' && log16.includes(`:ev/id "${k2.change}"`), 'the card keeps the id of the one change written');
+    check((await conversation(onStale.id)).messages.filter((m) => /^Принято: /.test(m.text)).length === 2, 'two notes in the conversation, one per card');
+    await hide(false);
+
+    // (17) CONVERSATIONS UPDATE BY THEMSELVES: Иван's reply (Enter sends) shows in Вера's open
+    // conversation within ~12 s, her typed text kept; the burger shows her news without the drawer
+    await page.evaluate(() => { location.hash = '#/'; }); await sleep(1500);
+    const badge = () => page.evaluate(() => +((document.querySelector('.burger .conv-badge') || {}).textContent || 0));
+    const n0 = await badge();
+    await openIn(ivan, 'b', onB.id);
+    check(/Enter — отправить, Shift\+Enter — новая строка/.test(await ivan.$eval(`.gpopup .conv.expanded[data-id="${onB.id}"] textarea`, (t) => t.placeholder)),
+      'the composer says Enter sends, Shift+Enter a new line');
+    await ivan.type(`.gpopup .conv.expanded[data-id="${onB.id}"] textarea`, 'Переезд подтверждён');
+    await ivan.keyboard.down('Shift'); await ivan.keyboard.press('Enter'); await ivan.keyboard.up('Shift');
+    await ivan.type(`.gpopup .conv.expanded[data-id="${onB.id}"] textarea`, 'в январе');
+    await ivan.keyboard.press('Enter');
+    check(await poll(async () => (await conversation(onB.id)).messages.some((m) => m.text === 'Переезд подтверждён\nв январе' && m.author === 'a-ivan')),
+      'Enter sent it (Shift+Enter made a new line)');
+    check(await until((n0) => +((document.querySelector('.burger .conv-badge') || {}).textContent || 0) > n0, 13000, n0),
+      `the burger shows the news without opening the drawer (${await text('.burger .conv-badge')})`);
+    await openIn(page, 'b', onB.id);
+    await page.type(`.gpopup .conv.expanded[data-id="${onB.id}"] textarea`, 'черновик');
+    await ivan.type(`.gpopup .conv.expanded[data-id="${onB.id}"] textarea`, 'И ещё: тест в феврале');
+    await ivan.keyboard.press('Enter');
+    check(await until((id) => /И ещё: тест в феврале/.test((document.querySelector(`.gpopup .conv.expanded[data-id="${id}"]`) || {}).textContent || ''), 13000, onB.id),
+      'Иван\'s reply appears in Вера\'s open conversation by itself');
+    check(await page.$eval(`.gpopup .conv.expanded[data-id="${onB.id}"] textarea`, (t) => t.value) === 'черновик', 'her typed text is kept');
+
+    // (18) a link's conversation: the chip lit on load, both ends marked, the dot says what it is
+    const onBA = await conv({ op: 'start', target: { kind: 'edge', from: 'b', type: 'calls', to: 'a' }, text: 'Бета точно вызывает Альфу?', author: IVAN });
+    check(onBA.status === 'open', 'Иван starts a conversation on the link b → calls → a');
+    await page.goto(app.base + '#/g/' + encodeURIComponent(DATA) + '/c/a', { waitUntil: 'networkidle0' }); await app.loaded(page);
+    check(await until(() => document.querySelector('.gpopup .rel-group-body .chip .chip-talk.on'), 10000), 'on load: the link chip\'s chat icon is lit');
+    check(await until(() => ['Альфа', 'Бета'].every((t) => [...document.querySelectorAll('svg.graph .node')].some((g) => g.textContent.includes(t) && g.querySelector('.conv-mark'))), 10000),
+      'the map marks both ends of the link');
+    check(/Открытое обсуждение — нажмите на узел, чтобы прочитать/.test(await page.$eval('svg.graph .conv-mark title', (e) => e.textContent).catch(() => '')), 'the dot says what it is');
+
+    // (19) the open conversations' view: «+N about the whole graph», linking to the graph's own
+    await conv({ op: 'start', target: { kind: 'graph' }, text: 'Кто отвечает за граф?', author: IVAN });
+    await page.evaluate(() => { location.hash = '#/'; }); await sleep(800);
+    if (!(await page.$('.views-dd[open]'))) await page.click('.views-btn');
+    await page.waitForSelector('.view-conversations', { timeout: 10000 });
+    await page.click('.view-conversations');
+    check(await until(() => /^\+1 о графе целиком$/.test((document.querySelector('.vb-graph-convs') || {}).textContent || ''), 10000),
+      `the view bar: «${await text('.vb-graph-convs')}»`);
+    await page.click('.vb-graph-convs');
+    check(await until(() => location.hash === '#/conversations/graph' && /Кто отвечает за граф/.test((document.querySelector('.conv-page') || {}).textContent || ''), 10000),
+      'it opens the graph\'s own conversations');
+    await page.evaluate(() => { location.hash = '#/'; }); await sleep(500);
+
+    // (20) «Share with the team» twice: ONE conversation; the confirmation opens it
+    await page.evaluate(() => { location.hash = '#/chat'; });
+    await page.waitForSelector('.chat .pt-share', { timeout: 10000 });
+    await page.click('.chat .pt-share');
+    await until(() => document.querySelectorAll('.chat .shared-open').length >= 2, 10000);
+    const sharedNow = (await list()).filter((c) => c.messages[0].text === 'Что такое Бета?');
+    check(sharedNow.length === 1, 'shared twice: one conversation (' + sharedNow.length + ')');
+    const opens = await page.$$('.chat .shared-open');
+    await opens[opens.length - 1].click();
+    check(await until((g, id) => location.hash === '#/g/' + encodeURIComponent(g) + '/c/b' && document.querySelector(`.gpopup .conv.expanded[data-id="${id}"]`), 10000, DATA, sharedNow[0].id),
+      'the confirmation\'s «Открыть обсуждение» opens it on Бета');
+
+    // (21) the Mentioned tab: the latest message that mentions the person, with who wrote it
+    await conv({ op: 'post', id: onB.id, text: '@Вера посмотри, пожалуйста', author: IVAN, mentions: [ME] });
+    await page.evaluate(() => { location.hash = '#/conversations'; });
+    await page.waitForSelector('.conv-tab.mentioned', { timeout: 10000 });
+    await page.click('.conv-tab.mentioned');
+    check(await until((id) => /^Иван: @Вера посмотри, пожалуйста$/.test((document.querySelector(`.conv-card[data-id="${id}"] .conv-card-first`) || {}).textContent || ''), 10000, onB.id),
+      `the Mentioned card: «${await text(`.conv-card[data-id="${onB.id}"] .conv-card-first`)}»`);
+
+    // (22) EXAMPLES: a demo's read-only original — its conversation offers no composer, Resolve or
+    // the assistant, and it is not on the person's Open / All
+    const MODEL = 'urn:loretile:demo:learning-model';
+    const onDemo = await app.op('conversations', { graph: MODEL, op: 'start', target: { kind: 'node', id: 'Concept' }, text: 'Что такое понятие?', author: BORIS }).then((r) => r.json());
+    check(onDemo.status === 'open', 'a conversation on an example\'s original');
+    await page.click('.conv-tab.all');
+    await sleep(1200);
+    check(!(await page.$(`.conv-card[data-id="${onDemo.id}"]`)) && (await page.$$('.conv-card')).length > 0, 'All leaves the example\'s out (nobody here wrote in it)');
+    await page.click('.conv-tab.open'); await sleep(1200);
+    check(!(await page.$(`.conv-card[data-id="${onDemo.id}"]`)), 'Open too');
+    await page.goto(app.base + '#/g/' + encodeURIComponent(MODEL) + '/c/Concept', { waitUntil: 'networkidle0' }); await app.loaded(page);
+    await page.waitForSelector(`.gpopup .conv[data-id="${onDemo.id}"]`, { timeout: 15000 });
+    await page.$eval(`.gpopup .conv[data-id="${onDemo.id}"]`, (c) => { if (!c.classList.contains('expanded')) c.querySelector('.conv-head').click(); });
+    await page.waitForSelector(`.gpopup .conv.expanded[data-id="${onDemo.id}"] .conv-thread`, { timeout: 5000 });
+    const demoSel = `.gpopup .conv.expanded[data-id="${onDemo.id}"]`;
+    check(!(await page.$(demoSel + ' textarea')) && !(await page.$(demoSel + ' .conv-resolve')) && !(await page.$(demoSel + ' .conv-ask'))
+          && !(await page.$('.gpopup .conv-start-btn')),
+      'on the original: no composer, no Resolve, no «Спросить ассистента», nothing to start');
+    check(/продублируйте его, чтобы обсуждать/.test(await text(demoSel + ' .conv-read-only') || ''), `it says how: «${await text(demoSel + ' .conv-read-only')}»`);
   } finally {
     await browser.close();
     await app.stop();

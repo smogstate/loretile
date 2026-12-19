@@ -357,8 +357,8 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check(pays.length === 1 && pays[0].status === 'open', 'the same unsure relation read again after the reload: still ONE conversation');
   await page.click('.card-relation .relation-accept');
   for (let i = 0; i < 20 && (await onPays())[0].status === 'open'; i++) await sleep(250);
-  check(/:edge-set "lodger" :pays "stay"/.test(await log()) && /^Принято: /.test(((await onPays())[0].resolved || {}).note || ''),
-    'accepted by hand: in the model, its conversation resolved, «Принято: …»');
+  check(/:edge-set "lodger" :pays "stay"/.test(await log()) && /^Принял\(а\): /.test(((await onPays())[0].resolved || {}).note || ''),
+    'accepted by hand: in the model, its conversation resolved, «Принял(а): …»');
   await page.evaluate(() => { window.__delay = 0; });
   await newChat();
 

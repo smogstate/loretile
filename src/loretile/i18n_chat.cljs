@@ -139,7 +139,7 @@
    :chat/title {:ru "Ассистент" :de "Assistent" :en "Assistant"}
    :chat/model-prefix {:ru "ИИ-модель: " :de "KI-Modell: " :en "AI model: "}
    :chat/no-key {:ru "ключ не настроен" :de "kein Schlüssel konfiguriert" :en "key not configured"}
-   :chat/new-conversation {:ru "Новый разговор" :de "Neues Gespräch" :en "New conversation"}
+   :chat/new-conversation {:ru "Новый разговор" :de "Neuer Chat" :en "New chat"}
    :chat/settings {:ru "Настройки" :de "Einstellungen" :en "Settings"}
    :chat/minimize {:ru "Свернуть" :de "Minimieren" :en "Minimize"}
    :chat/restore {:ru "Восстановить" :de "Wiederherstellen" :en "Restore"}
@@ -168,11 +168,12 @@
    :chat/held-node {:ru "узел «{title}»" :de "der Knoten «{title}»" :en "the node «{title}»"}
    :chat/held-type {:ru "тип «{title}»" :de "der Typ «{title}»" :en "the type «{title}»"}
    :chat/held-link {:ru "связь {link}" :de "die Verbindung {link}" :en "the link {link}"}
-   :chat/held-accepted {:ru "Принято: {name}" :de "Übernommen von {name}" :en "Accepted by {name}"}
-   :chat/held-discarded {:ru "Отклонено: {name}" :de "Verworfen von {name}" :en "Discarded by {name}"}
-   :chat/share {:ru "Поделиться с командой" :de "Mit dem Team teilen" :en "Share with the team"}
+   :chat/held-accepted {:ru "Принял(а): {name}" :de "Übernommen von {name}" :en "Accepted by {name}"}
+   :chat/held-discarded {:ru "Отклонил(а): {name}" :de "Verworfen von {name}" :en "Discarded by {name}"}
+   :chat/share {:ru "Поделиться этим разговором с командой" :de "Diesen Chat mit dem Team teilen" :en "Share this chat with the team"}
+   :chat/shared-open {:ru "Открыть обсуждение" :de "Diskussion öffnen" :en "Open the conversation"}
    :chat/share-pending {:ru "Ещё не решено ({n}):\n{list}" :de "Noch nicht entschieden ({n}):\n{list}" :en "Not decided yet ({n}):\n{list}"}
-   :chat/shared {:ru "Обсуждение начато — на {what}: коллеги увидят этот разговор." :de "Diskussion begonnen — zu {what}: Kollegen sehen dieses Gespräch." :en "A conversation started — on {what}: colleagues will see this chat."}
+   :chat/shared {:ru "Обсуждение начато — на {what}: коллеги увидят этот разговор." :de "Diskussion begonnen — zu {what}: Kollegen sehen diesen Chat." :en "A conversation started — on {what}: colleagues will see this chat."}
    :chat/shared-graph {:ru "графе целиком" :de "dem ganzen Graphen" :en "the whole graph"}
    :chat/accept-all-topics {:ru "Принять все темы ({n})" :de "Alle Themen annehmen ({n})" :en "Accept all topics ({n})"}
    :chat/accept-all-topics-data {:ru "Принять все узлы ({n})" :de "Alle Knoten annehmen ({n})" :en "Accept all nodes ({n})"}
@@ -303,7 +304,7 @@
    :chat/onto-problems {:ru "Модель пока не сходится: " :de "Das Modell geht noch nicht auf: " :en "The model does not hold together yet: "}
    :chat/onto-done {:ru "Модель «{title}» создана: типов узлов — {t}, связей — {r}, вопросов к графу — {q}. Граф теперь на ней; ваши ответы читаю как его содержимое — узлы и связи придут карточками." :de "Modell „{title}“ angelegt: {t} Knotentypen, {r} Verknüpfungen, {q} Fragen an den Graphen. Der Graph nutzt es jetzt; Ihre Antworten lese ich als seinen Inhalt — Knoten und Verknüpfungen kommen als Karten." :en "Model «{title}» created: {t} node types, {r} links, {q} questions to the graph. The graph now uses it; I'm reading your answers as its content — nodes and links will come as cards."}
    :chat/interview-door {:ru "Построить граф в разговоре" :de "Den Graphen im Gespräch aufbauen" :en "Build the graph by talking"}
-   :chat/interview-answers {:ru "Ответы в разговоре" :de "Antworten im Gespräch" :en "Answers in the conversation"}
+   :chat/interview-answers {:ru "Ответы в разговоре" :de "Antworten im Chat" :en "Answers in the chat"}
    ;; --- gaps the competency questions leave (wiki/Profiles.md §CQ) ---
    :chat/gaps-tag {:ru "Пробелы" :de "Lücken" :en "Gaps"}
    :chat/gaps-lead {:ru "Узлов без ответа: {n}, вопросов: {m}. Считает граф, не ИИ-модель; ассистент может поискать ответ в источнике узла или среди существующих узлов." :de "Knoten ohne Antwort: {n}, Fragen: {m}. Der Graph zählt, nicht das KI-Modell; der Assistent kann die Antwort in der Quelle des Knotens oder unter vorhandenen Knoten suchen." :en "Nodes without an answer: {n}, questions: {m}. The graph counts, not the AI model; the assistant can look for the answer in the node's source or among existing nodes."}
@@ -337,7 +338,7 @@
    :guide/action-build {:ru "Собрать курс «{goal}» из своего материала" :de "Kurs „{goal}“ aus eigenem Material bauen" :en "Build “{goal}” from your own material"}
    :guide/building {:ru "Это ваш личный граф «{goal}». Ассистент читает материал — примите темы, затем шаг «Ваш курс»." :de "Das ist Ihr eigener Graph „{goal}“. Der Assistent liest das Material — nehmen Sie die Themen an, dann den Schritt „Ihr Kurs“." :en "This is your own graph “{goal}”. The assistant is reading the material — accept the topics, then the «Your course» step."}
    :chat/mode-course {:ru "режим курса" :de "Kursmodus" :en "course mode"}
-   :chat/claim-refused {:ru "В этой беседе есть неразобранные предложения для графа «{title}». Сначала разберите их («Открыть граф») или начните новую беседу (✎)." :de "Dieses Gespräch enthält offene Vorschläge für den Graphen „{title}“. Bearbeiten Sie sie zuerst („Graph öffnen“) oder beginnen Sie ein neues Gespräch (✎)." :en "This conversation holds undecided proposals for the graph “{title}”. Review them first (“Open graph”) or start a new conversation (✎)."}
+   :chat/claim-refused {:ru "В этой беседе есть неразобранные предложения для графа «{title}». Сначала разберите их («Открыть граф») или начните новую беседу (✎)." :de "Dieser Chat enthält offene Vorschläge für den Graphen „{title}“. Bearbeiten Sie sie zuerst („Graph öffnen“) oder beginnen Sie einen neuen Chat (✎)." :en "This chat holds undecided proposals for the graph “{title}”. Review them first (“Open graph”) or start a new chat (✎)."}
    :chat/file-unsupported {:ru "этот формат не читается — подойдут PDF, Word (.docx), веб-страница (.html), .md или .txt; старый .doc сохраните как .docx" :de "dieses Format ist nicht lesbar — es gehen PDF, Word (.docx), Webseite (.html), .md oder .txt; ein altes .doc bitte als .docx speichern" :en "this format can't be read — PDF, Word (.docx), a web page (.html), .md or .txt will do; save an old .doc as .docx"}
    :chat/docx-broken {:ru "файл Word повреждён или это не .docx — откройте его и сохраните заново" :de "die Word-Datei ist beschädigt oder kein .docx — bitte öffnen und neu speichern" :en "the Word file is damaged or not a .docx — open it and save it again"}
    :chat/busy-wait {:ru "Подождите, пока закончится текущий шаг." :de "Warten Sie, bis der aktuelle Schritt fertig ist." :en "Wait for the current step to finish."}
@@ -346,8 +347,8 @@
    :chat/question-topic-gone {:ru "Темы этого вопроса больше нет в графе — вопрос не добавлен." :de "Das Thema dieser Frage gibt es im Graphen nicht mehr — die Frage wurde nicht hinzugefügt." :en "This question's topic is no longer in the graph — the question was not added."}
    :guide/build-empty {:ru "В файле «{name}» нет текста — курс не из чего собрать. Ничего не создано." :de "Die Datei „{name}“ enthält keinen Text — daraus lässt sich kein Kurs bauen. Nichts wurde angelegt." :en "The file “{name}” has no text — there is nothing to build a course from. Nothing was created."}
    ;; slash commands and «@» mentions in the composer
-   :chat/cmd-new {:ru "Новый разговор (этот останется среди прошлых)" :de "Neues Gespräch (dieses bleibt bei den früheren)" :en "New conversation (this one stays among past ones)"}
-   :chat/cmd-sessions {:ru "Прошлые разговоры: найти и открыть" :de "Frühere Gespräche: finden und öffnen" :en "Past conversations: find and reopen"}
+   :chat/cmd-new {:ru "Новый разговор (этот останется среди прошлых)" :de "Neuer Chat (dieser bleibt bei den früheren)" :en "New chat (this one stays among past ones)"}
+   :chat/cmd-sessions {:ru "Прошлые разговоры: найти и открыть" :de "Frühere Chats: finden und öffnen" :en "Past chats: find and reopen"}
    :chat/cmd-stop {:ru "Остановить чтение документа" :de "Lesen des Dokuments anhalten" :en "Stop reading the document"}
    :chat/cmd-attach {:ru "Приложить файл" :de "Datei anhängen" :en "Attach a file"}
    :chat/cmd-find {:ru "Вид на карте: что нашлось по словам" :de "Ansicht auf der Karte: was zu den Wörtern gefunden wird" :en "A view on the map: what matches the words"}
@@ -377,9 +378,9 @@
    :chat/cmd-no-graph {:ru "Нет графа «{name}»." :de "Kein Graph „{name}“." :en "No graph «{name}»."}
    :chat/cmd-graph-opened {:ru "Открыт граф «{title}»." :de "Graph „{title}“ geöffnet." :en "Graph «{title}» open."}
    :chat/cmd-graph-open {:ru "открыт" :de "offen" :en "open"}
-   :chat/cmd-no-session {:ru "Нет прошлого разговора «{name}»." :de "Kein früheres Gespräch „{name}“." :en "No past conversation «{name}»."}
-   :chat/cmd-sessions-head {:ru "Прошлые разговоры (открыть: /sessions название):" :de "Frühere Gespräche (öffnen: /sessions Titel):" :en "Past conversations (reopen one: /sessions title):"}
-   :chat/cmd-sessions-none {:ru "Прошлых разговоров нет." :de "Keine früheren Gespräche." :en "No past conversations."}
+   :chat/cmd-no-session {:ru "Нет прошлого разговора «{name}»." :de "Kein früherer Chat „{name}“." :en "No past chat «{name}»."}
+   :chat/cmd-sessions-head {:ru "Прошлые разговоры (открыть: /sessions название):" :de "Frühere Chats (öffnen: /sessions Titel):" :en "Past chats (reopen one: /sessions title):"}
+   :chat/cmd-sessions-none {:ru "Прошлых разговоров нет." :de "Keine früheren Chats." :en "No past chats."}
    :chat/cmd-found {:ru "На карте — что нашлось по «{q}»: {n}." :de "Auf der Karte — was zu „{q}“ gefunden wurde: {n}." :en "On the map — what matches «{q}»: {n}."}
    :chat/complete-label {:ru "Подсказки" :de "Vorschläge" :en "Suggestions"}
    ;; cards that carry their own event (changesets, edits from the chat)
