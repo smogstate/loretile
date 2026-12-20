@@ -1,0 +1,242 @@
+(ns loretile.filters
+  "Saved filters (wiki/Views.md § Filters): a named condition in the filter
+   language (loretile.filter), kept on the server under the open graph's
+   ONTOLOGY (`POST /api/graph/filters | filter-save | filter-delete`) and
+   listed under the map's Filter button. Written by hand in `editor` — the
+   text coloured as it is typed and checked against the ontology at every
+   keystroke — or proposed by the assistant as a card (`card`), which the
+   person edits, applies or saves. Nothing is saved that the ontology does
+   not answer: the editor says why, and the server checks again.
+
+   Applying one is a scene step, `filter {where}` (loretile.scene): from
+   Home a view of the matching nodes, in a view it narrows it."
+  (:require [clojure.string :as str]
+            [promesa.core :as p]
+            [reagent.core :as r]
+            [loretile.chat :as chat]
+            [loretile.fold :as fold]
+            [loretile.i18n :as i18n :refer [t]]
+            [loretile.query :as query]
+            [loretile.scene :as scene]
+            [loretile.store :as store]
+            [loretile.sync :as sync]))
+
+(defonce listed (r/atom {}))   ; gid → [filter …] as last listed
+
+(defn- owner [] (not-empty (:name @store/author)))
+(defn- json [text] (js->clj (js/JSON.parse text) :keywordize-keys true))
+
+(defn list!
+  "The open graph's filters (those of its ontology). A promise of them."
+  ([] (list! @store/current))
+  ([gid] (-> (sync/graph-op "filters" {:graph gid})
+             (p/then #(let [fs (json %)] (swap! listed assoc gid fs) fs)))))
+
+(defn of-graph "The filters last listed for the open graph (asked once when none are)." []
+  (let [gid @store/current]
+    (when (and gid (not (contains? @listed gid)))
+      (swap! listed assoc gid [])
+      (-> (list! gid) (p/catch #(swap! listed dissoc gid))))
+    (get @listed gid)))
+
+(defn save!
+  "Store filter {:id? :title :text} under the open graph's ontology. A promise
+   of the stored filter; rejected with the server's reason (its problems)."
+  [f]
+  (let [gid @store/current]
+    (-> (sync/graph-op "filter-save" {:graph gid :filter (cond-> (select-keys f [:id :title :text]) (owner) (assoc :owner (owner)))})
+        (p/then (fn [text] (list! gid) (json text))))))
+
+(defn delete! [f]
+  (let [gid @store/current]
+    (-> (sync/graph-op "filter-delete" {:graph gid :id (:id f)}) (p/then #(list! gid)))))
+
+(defonce ^:private voc-of (atom [nil nil]))
+
+(defn vocabulary
+  "What a query or a filter on the open graph may name (loretile.query), kept per profile."
+  []
+  (let [p (fold/profile (store/kg)) [k v] @voc-of]
+    (if (identical? k p) v (let [v (query/vocabulary p)] (reset! voc-of [p v]) v))))
+
+(defn check "A filter's text against the open graph's ontology: {:plan} | {:problems}." [text] (query/check-filter text (vocabulary)))
+(defn check-query "Query `text` against the open graph's ontology: {:plan} | {:problems}." [text] (query/check text (vocabulary)))
+
+;; --- a problem in the reader's words ---------------------------------------------------
+
+(defn problem-text
+  "A query or filter problem in this locale: {:key :args} worded by
+   `:q/<key>` (query/messages), else its English :msg; a string as it is.
+   Keys keywords or — from JSON — strings."
+  [p]
+  (if (string? p)
+    p
+    (let [g #(or (get p %) (get p (name %)))
+          k (some-> (g :key) name (->> (keyword "q")))]
+      (if (contains? i18n/dict k)
+        (t k (into {} (map (fn [[a v]] [(name a) v])) (g :args)))
+        (g :msg)))))
+
+(defn problems-text
+  "Problems as one line: the server's strings `problems`, worded from `why`
+   ([{:key :args}], beside them) when it came."
+  [problems why]
+  (str/join "; " (if (seq why)
+                   (map #(problem-text (assoc %1 :msg %2)) why (concat problems (repeat nil)))
+                   (map problem-text problems))))
+
+;; ONE language: a filter is a condition on one node in it (query/check-filter)
+(def ^:private langs
+  {:filter {:spans #(query/spans %1 %2 {:filter? true}) :check query/check-filter :placeholder :ui/fx-placeholder}
+   :query {:spans query/spans :check query/check :placeholder :ui/query-placeholder}})
+
+(defn apply!
+  "Filter text `text` on the map: a scene step — from Home a view of what
+   matches, in a view it narrows it."
+  [text]
+  (scene/step! {:step "filter" :where (str/trim text)}))
+
+;; --- the editor ------------------------------------------------------------------------
+
+(defn- coloured
+  "The text as pieces coloured by kind; the place a reading stopped marked."
+  [spans text voc bad-at]
+  (let [pieces (spans text voc)]
+    (loop [[[kind piece] & more] pieces at 0 out []]
+      (if-not piece
+        ;; a trailing newline would not be drawn: the textarea's last line needs one
+        (seq (conj out ^{:key "end"} [:span " "]))
+        (recur more (+ at (count piece))
+               (conj out ^{:key at} [:span {:class (str "fx-" (name kind) (when (and bad-at (<= at bad-at) (< bad-at (+ at (max 1 (count piece))))) " fx-stop"))} piece]))))))
+
+(defn editor
+  "The filter's text, coloured as typed (a transparent textarea over its
+   coloured copy), checked against the ontology at every keystroke — what is
+   wrong said under it. `on-change` gets the text; semi-controlled: `initial`
+   is read once."
+  [{:keys [initial on-change autofocus lang rows]}]
+  (r/with-let [text (r/atom (str initial))
+               scroll (r/atom 0)]
+    (let [{:keys [spans check placeholder]} (langs (or lang :filter))
+          voc (vocabulary)
+          {:keys [problems]} (when-not (str/blank? @text) (check @text voc))]
+      [:div.fx
+       [:div.fx-box
+        [:pre.fx-shadow {:aria-hidden true :style {:transform (str "translateY(-" @scroll "px)")}}
+         (coloured spans @text voc (:pos (first problems)))]
+        [:textarea.fx-input {:default-value @text :spell-check false :auto-complete "off" :auto-capitalize "off"
+                             :auto-focus autofocus :rows (or rows 3) :aria-label (t (if (= :query lang) :ui/query-text :ui/fx-text))
+                             :placeholder (t placeholder)
+                             :on-scroll #(reset! scroll (.. % -target -scrollTop))
+                             :on-change #(let [v (.. % -target -value)] (reset! text v) (when on-change (on-change v)))}]]
+       (if (seq problems)
+         [:ul.fx-problems (for [[i p] (map-indexed vector problems)] ^{:key i} [:li (problem-text p)])]
+         (when-not (str/blank? @text) [:p.fx-ok (t :ui/fx-fits)]))])))
+
+(defn- form
+  "A filter's title and text with Apply, Save and Cancel; `f` the filter
+   edited (nil: a new one). `done` is called once it is saved or cancelled."
+  [f done & [{:keys [save-label]}]]
+  (r/with-let [title (r/atom (or (:title f) ""))
+               text (r/atom (or (:text f) ""))
+               err (r/atom nil)
+               busy (r/atom false)]
+    (let [ok? (and (not (str/blank? @text)) (:plan (check @text)))]
+      [:div.fx-form
+       [:input.fx-title {:type "text" :default-value @title :placeholder (t :ui/fx-title) :aria-label (t :ui/fx-title)
+                         :on-change #(reset! title (.. % -target -value))}]
+       [editor {:initial @text :on-change #(do (reset! text %) (reset! err nil)) :autofocus (nil? f)}]
+       (when @err [:p.fx-problems @err])
+       [:div.row
+        ;; absence, never disabled: what cannot act is not shown
+        (when ok? [:button.fx-apply {:on-click #(apply! @text)} (t :ui/fx-apply)])
+        (when (and ok? (not (str/blank? @title)))
+          [:button.primary.fx-save {:disabled @busy
+                                    :on-click #(do (reset! busy true)
+                                                   (-> (save! (assoc (select-keys f [:id]) :title (str/trim @title) :text (str/trim @text)))
+                                                       (p/then (fn [saved] (done saved)))
+                                                       (p/catch (fn [e] (reset! err (ex-message e))))
+                                                       (p/finally (fn [] (reset! busy false)))))}
+           (or save-label (t :ui/fx-save))])
+        [:button.fx-cancel {:on-click #(done nil)} (t :ui/fx-cancel)]]])))
+
+(defn panel
+  "The Filter button's saved filters: each applies with a tap, opens for
+   editing, is deleted; a filter the ontology no longer answers is marked
+   with why. «New filter» opens an empty form."
+  []
+  (r/with-let [editing (r/atom nil)]   ; nil | :new | a filter's id
+    (let [fs (of-graph)]
+      [:div.fx-panel
+       [:div.fx-head [:b (t :ui/fx-saved)]
+        (when-not (= :new @editing) [:button.link.fx-new {:on-click #(reset! editing :new)} (t :ui/fx-new)])]
+       (when (= :new @editing) [form nil #(reset! editing nil)])
+       (if (empty? fs)
+         (when-not (= :new @editing) [:p.muted.fx-none (t :ui/fx-none)])
+         [:ul.fx-list
+          (for [f fs]
+            ^{:key (:id f)}
+            [:li.fx-item {:class (when (seq (:problems f)) "broken")}
+             (if (= (:id f) @editing)
+               [form f #(reset! editing nil)]
+               [:<>
+                [:div.fx-row
+                 (if (seq (:problems f))
+                   [:span.fx-name (:title f)]
+                   [:button.link.fx-name {:title (:text f) :on-click #(apply! (:text f))} (:title f)])
+                 [:button.link.fx-edit {:on-click #(reset! editing (:id f))} (t :ui/fx-edit)]
+                 [:button.link.fx-delete {:on-click #(delete! f)} (t :ui/fx-delete)]]
+                [:code.fx-text (:text f)]
+                (when (seq (:problems f))
+                  [:p.fx-problems (t :ui/fx-broken {"{why}" (problems-text (:problems f) (:why f))})])])])])])))
+
+;; --- a view as a query ------------------------------------------------------------------
+
+(defonce query-open (r/atom nil))   ; nil | {:text initial}: the query panel over the map
+
+(defn run-query!
+  "Query `text` on the map: a new draft whose one step is the query — a view
+   IS its query (saved, it is replayed as written)."
+  [text]
+  (scene/draft! [{:step "query" :text (str/trim text)}]))
+
+(defn query-of
+  "The text of the scene on when it is one query, else nil."
+  []
+  (let [rc (scene/recipe)] (when (and (= 1 (count rc)) (= "query" (:step (first rc)))) (:text (first rc)))))
+
+(defn query-panel
+  "The query editor over the map: the text coloured and checked against the
+   ontology as typed; «Show» runs it as a draft view (Save keeps it, as for
+   any view)."
+  [text]
+  (r/with-let [cur (r/atom text)]
+      (let [ok? (and (not (str/blank? @cur)) (:plan (check-query @cur)))]
+        [:div.query-panel {:role "dialog" :aria-label (t :ui/query-title)
+                           :on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (reset! query-open nil))}
+         [:div.fx-head [:b (t :ui/query-title)] [:a.muted.query-help {:href "#/help/query" :on-click #(do (.preventDefault %) (swap! query-open assoc :help (not (:help @query-open))))} (t :ui/query-help)]]
+         (when (:help @query-open) [:pre.query-example (t :ui/query-example)])
+         [editor {:initial text :lang :query :rows 5 :autofocus true :on-change #(reset! cur %)}]
+         [:div.row
+          (when ok? [:button.primary.query-run {:on-click #(run-query! @cur)} (t :ui/query-run)])
+          [:button.query-close {:on-click #(reset! query-open nil)} (t :ui/fx-cancel)]]])))
+
+;; --- the assistant's card ----------------------------------------------------------------
+
+(defmethod chat/card-view :filter [{:keys [data] :as c}]
+  [:div.card.card-filter
+   [:span.card-tag (t :chat/filter-tag)]
+   (when (seq (:why data)) [:p.muted (:why data)])
+   [form data (fn [saved] (chat/resolve-card! c) (when saved (swap! chat/msgs conj {:who :sys :text (t :chat/filter-saved {"{title}" (:title saved)})})))
+    {:save-label (t :ui/fx-save)}]])
+
+(defn propose!
+  "The assistant's card for filter text `text` titled `title` (why: a line
+   for the person). The text is checked first: the model hears every problem
+   and no card is shown until it fits the ontology."
+  [{:keys [title text why]}]
+  (let [{:keys [problems]} (check (str text))]
+    (if problems
+      (str "the filter does not fit the ontology — fix it and propose again:\n" (str/join "\n" (map :msg problems)))
+      (do (swap! chat/cards conj {:card :filter :data {:id (str "f-" (random-uuid)) :title (str title) :text (str/trim (str text)) :why why}})
+          "shown to the user as a card: they can edit it, apply it to the map or save it — say nothing more about it"))))

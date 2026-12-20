@@ -1009,7 +1009,7 @@
                     (fn [err] (if err (do (reset! last-error err) nil) gid))))))
 
 (defn create-model-and-data!
-  "«Свою модель» (2026-12-05): an ontology graph titled `model-title` and the
+  "«Свою онтологию» (2026-12-05): an ontology graph titled `model-title` and the
    data graph `title` (URN `id`) bound to it — named in its first event, its
    copy taken when the model gets its first type and every change after
    (`sync-bound!`, as for any graph bound here). The model is left open. Its
@@ -1020,7 +1020,7 @@
       (when (switch-graph! oid) oid))))
 
 (defn model-for!
-  "«Свою модель» for the EMPTY graph `gid` that already exists (the
+  "«Свою онтологию» for the EMPTY graph `gid` that already exists (the
    assistant's triage card, 2026-12-05 — the «new graph» form's default):
    an ontology graph `model-title` made and opened, and gid named bound to
    it in its log, as `create-model-and-data!` names its data graph — the

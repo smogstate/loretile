@@ -383,7 +383,7 @@
       (not (typing/typed? v))
       "This ontology declares no fields, interfaces or value types yet: its types are open (a node takes any properties). Declare fields on a type, or once in an interface several types implement, to have every write checked."
       (empty? ps)
-      (str "The model calculates: " (count (:node-types v)) " types (" n-checked " with declared fields), "
+      (str "The ontology calculates: " (count (:node-types v)) " types (" n-checked " with declared fields), "
            (count (:interfaces v)) " interfaces, " (count (:value-types v)) " value types. Every write to a graph using it is checked against its types.")
       :else
       (str (count ps) " problem" (when (< 1 (count ps)) "s") " — no data graph takes a copy (and none moves to this version) until they are gone; "
@@ -779,7 +779,7 @@
                (str "no relation " (name rel) " in this ontology (see describe-ontology)")
                (cycles-text #(title kg %) (kg-cycles kg rel 2000)))))}
    {:name "check-model"
-    :description "The ontology's model check: whether its value types, interfaces and types' field declarations calculate, and for each problem the design principle it breaks and how to fix it. Computed, never a model's opinion. Call it before and after changing an ontology."
+    :description "The ontology check: whether its value types, interfaces and types' field declarations calculate, and for each problem the design principle it breaks and how to fix it. Computed, never a model's opinion. Call it before and after changing an ontology."
     :inputSchema {:type "object" :properties {}}
     :run (fn [kg _ _] (check-model kg))}
    {:name "check-cqs"

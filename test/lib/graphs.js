@@ -86,7 +86,7 @@ const LEARNING_MODEL = 'urn:loretile:demo:learning-model';
 const kindValue = (kind) => (kind === 'ontology' ? 'model' : kind === 'learning' ? LEARNING_MODEL : kind);
 
 // what the form describes (novice walk 2026-12-05): "model" — also "ontology"
-// — (your own model: TWO graphs, the model «{title} — модель» opened and the
+// — (your own model: TWO graphs, the model «{title} — онтология» opened and the
 // data graph {title} bound to it) or an ontology graph's id (a data graph on
 // it; "learning": the Learning model's)
 async function pickKind(page, kind) {

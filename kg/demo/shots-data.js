@@ -16,10 +16,10 @@ const L = (ru, de, en) => ({ ru, de, en });
 // the graph titles: the platform demo's (i18n_ui :ui/demo-platform-t …), then the shots' own
 const TITLES = {
   [DATA]: L('Платформа — продакшен', 'Plattform — Produktion', 'Platform — production'),
-  [ONT]: L('Модель платформы', 'Plattformmodell', 'Platform model'),
-  [DRAFT]: L('Модель платформы — черновик', 'Plattformmodell — Entwurf', 'Platform model — draft'),
+  [ONT]: L('Онтология платформы', 'Plattformontologie', 'Platform ontology'),
+  [DRAFT]: L('Онтология платформы — черновик', 'Plattformontologie — Entwurf', 'Platform ontology — draft'),
   [BIG]: L('Ландшафт компонентов', 'Komponentenlandschaft', 'Component landscape'),
-  [LAND]: L('Модель ландшафта', 'Landschaftsmodell', 'Landscape model'),
+  [LAND]: L('Онтология ландшафта', 'Landschaftsontologie', 'Landscape ontology'),
 };
 // a competency question of the model (it travels in every data graph's copy) — answered
 // by every service, so no gap card fills the assistant's panel in the other scenes

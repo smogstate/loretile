@@ -6,66 +6,66 @@
    :chat/accept-all-types {:ru "Принять все типы ({n})" :de "Alle Typen annehmen ({n})" :en "Accept all types ({n})"}
    :chat/accept-all-relations {:ru "Принять все связи ({n})" :de "Alle Beziehungen annehmen ({n})" :en "Accept all relations ({n})"}
    :chat/derive-tag {:ru "дальше" :de "weiter" :en "next"}
-   :chat/derive-lead {:ru "Когда виды вещей и связи модели разобраны — заполнить «{graph}» из «{doc}»: сами вещи и связи между ними." :de "Wenn die Arten von Dingen und Verbindungen des Modells entschieden sind — „{graph}“ aus „{doc}“ füllen: die Dinge selbst und ihre Verbindungen." :en "Once the model's kinds of things and links are decided — fill «{graph}» from \"{doc}\": the things themselves and how they connect."}
+   :chat/derive-lead {:ru "Когда виды вещей и связи онтологии разобраны — заполнить «{graph}» из «{doc}»: сами вещи и связи между ними." :de "Wenn die Arten von Dingen und Verbindungen der Ontologie entschieden sind — „{graph}“ aus „{doc}“ füllen: die Dinge selbst und ihre Verbindungen." :en "Once the ontology's kinds of things and links are decided — fill «{graph}» from \"{doc}\": the things themselves and how they connect."}
    :chat/derive-wait {:ru "Ещё не разобрано карточек: {n}." :de "Noch {n} Karten offen." :en "{n} cards still open."}
    :chat/derive-go {:ru "Теперь заполнить «{graph}» из этого документа" :de "Jetzt „{graph}“ aus diesem Dokument füllen" :en "Now fill «{graph}» from this document"}
    :chat/type-draft-tag {:ru "нет такого типа" :de "Typ fehlt" :en "missing type"}
-   :chat/type-draft-q {:ru "Документ называет вид «{type}», которого нет в модели «{onto}». Добавить?" :de "Das Dokument nennt die Art „{type}“, die im Modell „{onto}“ fehlt. Hinzufügen?" :en "The document names a kind «{type}» the model «{onto}» lacks. Add it?"}
+   :chat/type-draft-q {:ru "Документ называет вид «{type}», которого нет в онтологии «{onto}». Добавить?" :de "Das Dokument nennt die Art „{type}“, die in der Ontologie „{onto}“ fehlt. Hinzufügen?" :en "The document names a kind «{type}» the ontology «{onto}» lacks. Add it?"}
    :chat/type-draft-examples {:ru "например: {list}" :de "z. B.: {list}" :en "e.g.: {list}"}
    :chat/type-draft-waiting {:ru "Ждут этого типа: {n}" :de "Warten auf diesen Typ: {n}" :en "Waiting for this type: {n}"}
-   :chat/type-draft-add {:ru "Добавить в модель" :de "Zum Modell hinzufügen" :en "Add to the model"}
+   :chat/type-draft-add {:ru "Добавить в онтологию" :de "Zur Ontologie hinzufügen" :en "Add to the ontology"}
    :chat/relation-draft-tag {:ru "нет такой связи" :de "Beziehung fehlt" :en "missing relation"}
-   :chat/relation-draft-q {:ru "Документ называет связь «{rel}», которой нет в модели «{onto}». Добавить?" :de "Das Dokument nennt die Verknüpfung „{rel}“, die im Modell „{onto}“ fehlt. Hinzufügen?" :en "The document names a link «{rel}» the model «{onto}» lacks. Add it?"}
+   :chat/relation-draft-q {:ru "Документ называет связь «{rel}», которой нет в онтологии «{onto}». Добавить?" :de "Das Dokument nennt die Verknüpfung „{rel}“, die in der Ontologie „{onto}“ fehlt. Hinzufügen?" :en "The document names a link «{rel}» the ontology «{onto}» lacks. Add it?"}
    :chat/relation-draft-waiting {:ru "Ждут этой связи: {n}" :de "Warten auf diese Beziehung: {n}" :en "Waiting for this relation: {n}"}
    :chat/triage-tag {:ru "новый документ" :de "neues Dokument" :en "new document"}
    :chat/triage-q {:ru "Что сделать с «{name}»?" :de "Was soll mit „{name}“ geschehen?" :en "What should I do with \"{name}\"?"}
-   :chat/triage-extract {:ru "Извлечь из него модель" :de "Ein Modell daraus gewinnen" :en "Extract a model from it"}
-   :chat/triage-extract-hint {:ru "Какие бывают вещи и как они связаны — в новую модель «{model}». Потом этим же документом можно заполнить граф по ней." :de "Welche Dinge es gibt und wie sie zusammenhängen — in ein neues Modell „{model}“. Danach kann dasselbe Dokument einen Graphen danach füllen." :en "What kinds of things there are and how they connect — into a new model «{model}». Then the same document can fill a graph on it."}
+   :chat/triage-extract {:ru "Извлечь из него онтологию" :de "Eine Ontologie daraus gewinnen" :en "Extract an ontology from it"}
+   :chat/triage-extract-hint {:ru "Какие бывают вещи и как они связаны — в новую онтологию «{model}». Потом этим же документом можно заполнить граф по ней." :de "Welche Dinge es gibt und wie sie zusammenhängen — in eine neue Ontologie „{model}“. Danach kann dasselbe Dokument einen Graphen danach füllen." :en "What kinds of things there are and how they connect — into a new ontology «{model}». Then the same document can fill a graph on it."}
    :chat/triage-content {:ru "Добавить его содержимое в этот граф" :de "Seinen Inhalt in diesen Graphen aufnehmen" :en "Add its content to this graph"}
    :chat/triage-content-hint {:ru "Вещи, которые он называет, и связи между ними — карточками для «{graph}»." :de "Die Dinge, die es nennt, und ihre Verbindungen — als Karten für „{graph}“." :en "The things it names and how they connect — as cards for «{graph}»."}
    :chat/card-refused {:ru "Не принято — исправьте причину и примите снова." :de "Nicht übernommen — beheben Sie den Grund und übernehmen Sie erneut." :en "Not accepted — fix the cause and accept again."}
-   :chat/triage-into-model {:ru "Добавить его типы в эту модель" :de "Seine Typen in dieses Modell aufnehmen" :en "Add its types to this model"}
-   :chat/triage-into-model-hint {:ru "Типы и связи из документа — карточками в модель «{model}»." :de "Typen und Verknüpfungen aus dem Dokument — als Karten ins Modell „{model}“." :en "The document's types and links — as cards for the model «{model}»."}
-   :chat/triage-types {:ru "Добавить его типы в модель этого графа" :de "Seine Typen ins Modell dieses Graphen aufnehmen" :en "Add its types to this graph's model"}
-   :chat/triage-types-hint {:ru "Новые виды вещей и связей — карточками в модель «{model}»; «{graph}» пойдёт за ней." :de "Neue Arten von Dingen und Verbindungen — als Karten ins Modell „{model}“; „{graph}“ folgt ihm." :en "New kinds of things and links — as cards for the model «{model}»; «{graph}» follows it."}
-   :chat/derive-new-lead {:ru "Когда виды вещей и связи модели разобраны — граф «{graph}» по ней из «{doc}»: сами вещи и связи между ними." :de "Wenn die Arten von Dingen und Verbindungen des Modells entschieden sind — ein Graph „{graph}“ danach aus „{doc}“: die Dinge selbst und ihre Verbindungen." :en "Once the model's kinds of things and links are decided — a graph «{graph}» on it from \"{doc}\": the things themselves and how they connect."}
+   :chat/triage-into-model {:ru "Добавить его типы в эту онтологию" :de "Seine Typen in diese Ontologie aufnehmen" :en "Add its types to this ontology"}
+   :chat/triage-into-model-hint {:ru "Типы и связи из документа — карточками в онтологию «{model}»." :de "Typen und Verknüpfungen aus dem Dokument — als Karten in die Ontologie „{model}“." :en "The document's types and links — as cards for the ontology «{model}»."}
+   :chat/triage-types {:ru "Добавить его типы в онтологию этого графа" :de "Seine Typen in die Ontologie dieses Graphen aufnehmen" :en "Add its types to this graph's ontology"}
+   :chat/triage-types-hint {:ru "Новые виды вещей и связей — карточками в онтологию «{model}»; «{graph}» пойдёт за ней." :de "Neue Arten von Dingen und Verbindungen — als Karten in die Ontologie „{model}“; „{graph}“ folgt ihr." :en "New kinds of things and links — as cards for the ontology «{model}»; «{graph}» follows it."}
+   :chat/derive-new-lead {:ru "Когда виды вещей и связи онтологии разобраны — граф «{graph}» по ней из «{doc}»: сами вещи и связи между ними." :de "Wenn die Arten von Dingen und Verbindungen der Ontologie entschieden sind — ein Graph „{graph}“ danach aus „{doc}“: die Dinge selbst und ihre Verbindungen." :en "Once the ontology's kinds of things and links are decided — a graph «{graph}» on it from \"{doc}\": the things themselves and how they connect."}
    :chat/derive-new-go {:ru "Теперь сделать граф «{graph}» из этого документа" :de "Jetzt den Graphen „{graph}“ aus diesem Dokument machen" :en "Now make the graph «{graph}» from this document"}
-   :chat/no-graph-text {:ru "Граф не открыт. Приложите документ — извлеку из него модель, или наберите {cmd} <название>, чтобы создать модель." :de "Kein Graph ist geöffnet. Hängen Sie ein Dokument an — ich gewinne ein Modell daraus — oder tippen Sie {cmd} <Titel>, um ein Modell anzulegen." :en "No graph is open. Attach a document and I will extract a model from it, or type {cmd} <title> to make a model."}
-   :chat/model-check-wait {:ru "Проверю модель, когда карточки разобраны (осталось: {n})." :de "Ich prüfe das Modell, wenn die Karten entschieden sind (offen: {n})." :en "I will check the model once the cards are decided ({n} left)."}
-   :chat/model-check-problems {:ru "Модель пока не считается — проблем: {n}. Что исправить:" :de "Das Modell geht noch nicht auf — Probleme: {n}. Was zu beheben ist:" :en "The model does not calculate yet — {n} problems. What to fix:"}
-   :chat/model-check-untyped {:ru "Типов: {n}; полей у них ещё нет — узел такого типа примет любые свойства. Объявите поля у типа или общие поля для нескольких типов, чтобы каждая запись проверялась." :de "Typen: {n}; noch ohne Felder — ein Knoten nimmt beliebige Eigenschaften. Deklarieren Sie Felder am Typ oder gemeinsame Felder mehrerer Typen, damit jeder Eintrag geprüft wird." :en "{n} types, no fields yet — a node of them takes any properties. Declare fields on a type, or fields shared by several types, to have every write checked."}
-   :chat/model-check-ok {:ru "Модель считается: типов {n}, наборов общих полей {i}, форматов значений {v}. Каждая запись по ней проверяется." :de "Das Modell geht auf: {n} Typen, {i} gemeinsame Feldgruppen, {v} Werteformate. Jeder Eintrag danach wird geprüft." :en "The model calculates: {n} types, {i} sets of shared fields, {v} value formats. Every write on it is checked."}
+   :chat/no-graph-text {:ru "Граф не открыт. Приложите документ — извлеку из него онтологию, или наберите {cmd} <название>, чтобы создать онтологию." :de "Kein Graph ist geöffnet. Hängen Sie ein Dokument an — ich gewinne eine Ontologie daraus — oder tippen Sie {cmd} <Titel>, um eine Ontologie anzulegen." :en "No graph is open. Attach a document and I will extract an ontology from it, or type {cmd} <title> to make an ontology."}
+   :chat/model-check-wait {:ru "Проверю онтологию, когда карточки разобраны (осталось: {n})." :de "Ich prüfe die Ontologie, wenn die Karten entschieden sind (offen: {n})." :en "I will check the ontology once the cards are decided ({n} left)."}
+   :chat/model-check-problems {:ru "Онтология пока не считается — проблем: {n}. Что исправить:" :de "Die Ontologie geht noch nicht auf — Probleme: {n}. Was zu beheben ist:" :en "The ontology does not calculate yet — {n} problems. What to fix:"}
+   :chat/model-check-untyped {:ru "Типов: {n}; полей у них ещё нет — узел такого типа примет любые свойства. Объявите поля у типа или интерфейс — поля, общие для нескольких типов, — чтобы каждая запись проверялась." :de "Typen: {n}; noch ohne Felder — ein Knoten nimmt beliebige Eigenschaften. Deklarieren Sie Felder am Typ oder eine Schnittstelle — Felder, die mehrere Typen teilen —, damit jeder Eintrag geprüft wird." :en "{n} types, no fields yet — a node of them takes any properties. Declare fields on a type, or an interface — fields several types share — to have every write checked."}
+   :chat/model-check-ok {:ru "Онтология считается: типов {n}, интерфейсов {i}, форматов значений {v}. Каждая запись по ней проверяется." :de "Die Ontologie geht auf: {n} Typen, {i} Schnittstellen, {v} Werteformate. Jeder Eintrag danach wird geprüft." :en "The ontology calculates: {n} types, {i} interfaces, {v} value formats. Every write on it is checked."}
    :chat/model-check-open {:ru "Открыть «{graph}»" :de "„{graph}“ öffnen" :en "Open «{graph}»"}
    :chat/model-check-done {:ru "Готово" :de "Fertig" :en "Done"}
-   :chat/cmd-ontology {:ru "Создать модель и спроектировать её с ассистентом" :de "Ein Modell anlegen und mit dem Assistenten entwerfen" :en "Make a model and design it with the assistant"}
-   :chat/action-create-model {:ru "Создать модель «{title}»" :de "Modell „{title}“ anlegen" :en "Create the model “{title}”"}
-   :chat/action-create-model-data {:ru "Создать модель «{title}» и граф данных по ней" :de "Modell „{title}“ und einen Datengraphen danach anlegen" :en "Create the model “{title}” and a data graph on it"}
-   :chat/triage-model {:ru "Свою модель из этого документа" :de "Ihr eigenes Modell aus diesem Dokument" :en "Your own model from this document"}
-   :chat/triage-model-hint {:ru "Какие бывают вещи и как они связаны — прочитаю в модель «{model}». Потом этим же документом заполним «{graph}»." :de "Welche Dinge es gibt und wie sie zusammenhängen — ins Modell „{model}“ gelesen. Danach füllt dasselbe Dokument „{graph}“." :en "What kinds of things there are and how they connect — read into the model «{model}». Then the same document fills «{graph}»."}
+   :chat/cmd-ontology {:ru "Создать онтологию и спроектировать её с ассистентом" :de "Eine Ontologie anlegen und mit dem Assistenten entwerfen" :en "Make an ontology and design it with the assistant"}
+   :chat/action-create-model {:ru "Создать онтологию «{title}»" :de "Ontologie „{title}“ anlegen" :en "Create the ontology “{title}”"}
+   :chat/action-create-model-data {:ru "Создать онтологию «{title}» и граф данных по ней" :de "Ontologie „{title}“ und einen Datengraphen danach anlegen" :en "Create the ontology “{title}” and a data graph on it"}
+   :chat/triage-model {:ru "Свою онтологию из этого документа" :de "Ihre eigene Ontologie aus diesem Dokument" :en "Your own ontology from this document"}
+   :chat/triage-model-hint {:ru "Какие бывают вещи и как они связаны — прочитаю в онтологию «{model}». Потом этим же документом заполним «{graph}»." :de "Welche Dinge es gibt und wie sie zusammenhängen — in die Ontologie „{model}“ gelesen. Danach füllt dasselbe Dokument „{graph}“." :en "What kinds of things there are and how they connect — read into the ontology «{model}». Then the same document fills «{graph}»."}
    :chat/triage-go {:ru "Продолжить" :de "Weiter" :en "Continue"}
    :chat/auto-accept {:ru "Принять всё, что предложит" :de "Alles annehmen, was es vorschlägt" :en "Accept everything it proposes"}
    :chat/auto-accept-hint {:ru " — по одному, по правилам графа; отклонённое останется карточкой, всё принятое — непросмотренным"
                            :de " — einzeln, nach den Regeln des Graphen; Abgelehntes bleibt als Karte, alles Angenommene ungeprüft"
                            :en " — one by one, by the graph's rules; what is refused stays a card, everything accepted stays unreviewed"}
    :chat/auto-tally {:ru "Принято {n}, осталось {m}." :de "Angenommen {n}, offen {m}." :en "Accepted {n}, left {m}."}
-   :chat/triage-perspective-q {:ru "Что должна описывать модель?" :de "Was soll das Modell beschreiben?" :en "What should the model describe?"}
+   :chat/triage-perspective-q {:ru "Что должна описывать онтология?" :de "Was soll die Ontologie beschreiben?" :en "What should the ontology describe?"}
    :chat/perspective-data {:ru "То, о чём говорит документ (его данные)" :de "Die Dinge im Dokument (seine Daten)" :en "The things in the document (its data)"}
    :chat/perspective-business {:ru "Как работает бизнес — процессы, роли, системы, бизнес-объекты" :de "Wie das Geschäft funktioniert — Prozesse, Rollen, Systeme, Geschäftsobjekte" :en "How the business works — processes, roles, systems, business objects"}
    :chat/perspective-own {:ru "Своими словами…" :de "In eigenen Worten…" :en "In my own words…"}
    :chat/perspective-own-ph {:ru "например: кто согласует закупки и в какой системе" :de "z. B.: wer Einkäufe freigibt und in welchem System" :en "e.g. who approves purchases and in which system"}
    :chat/triage-how-much {:ru "Сколько прочитать?" :de "Wie viel lesen?" :en "How much to read?"}
    :chat/type-tag {:ru "тип" :de "Typ" :en "type"}
-   :chat/relation-tag {:ru "связь модели" :de "Verknüpfung des Modells" :en "model link"}
+   :chat/relation-tag {:ru "связь онтологии" :de "Verknüpfung der Ontologie" :en "ontology link"}
    :chat/vocab-exists {:ru "Такой тип уже есть — принять значит обновить его слова." :de "Diesen Typ gibt es schon — annehmen aktualisiert seine Wörter." :en "This type exists — accepting updates its words."}
    :chat/vocab-proposed {:ru "Предложено типов: {t}, связей: {r}. Примите нужные — связь приводит свои типы с собой." :de "Vorgeschlagen: {t} Typen, {r} Beziehungen. Nehmen Sie an, was passt — eine Beziehung bringt ihre Typen mit." :en "Proposed: {t} types, {r} relations. Accept what fits — a relation brings its types along."}
-   :chat/interface-tag {:ru "общие поля" :de "gemeinsame Felder" :en "shared fields"}
+   :chat/interface-tag {:ru "интерфейс" :de "Schnittstelle" :en "interface"}
    :chat/value-type-tag {:ru "формат значения" :de "Werteformat" :en "value format"}
    :chat/vocab-fields {:ru "Поля: {fields}" :de "Felder: {fields}" :en "Fields: {fields}"}
    :chat/vocab-implements {:ru "Реализует: {names}" :de "Implementiert: {names}" :en "Implements: {names}"}
    :chat/vocab-extends {:ru "Расширяет: {names}" :de "Erweitert: {names}" :en "Extends: {names}"}
    :chat/vocab-fields-kept {:ru "Объявленные поля сохранятся — добавятся только новые." :de "Deklarierte Felder bleiben — nur neue kommen hinzu." :en "Declared fields stay — only new ones are added."}
    :chat/vocab-brings {:ru "Примет с собой: {names}" :de "Nimmt mit: {names}" :en "Brings along: {names}"}
-   :chat/vocab-file-elsewhere {:ru "Это файл модели — откройте граф-модель (или создайте его) и отдайте файл туда." :de "Das ist eine Modell-Datei — öffnen Sie einen Modell-Graphen (oder legen Sie einen an) und geben Sie die Datei dort ab." :en "This is a model file — open a model graph (or make one) and drop the file there."}
+   :chat/vocab-file-elsewhere {:ru "Это файл онтологии — откройте граф онтологии (или создайте его) и отдайте файл туда." :de "Das ist eine Ontologie-Datei — öffnen Sie einen Ontologie-Graphen (oder legen Sie einen an) und geben Sie die Datei dort ab." :en "This is an ontology file — open an ontology graph (or make one) and drop the file there."}
    :chat/doc-read {:ru "Прикреплён «{name}»: " :de "„{name}“ angehängt: " :en "Attached \"{name}\": "}
    :chat/doc-pages {:ru "{n} стр., " :de "{n} S., " :en "{n} pp., "}
    :chat/doc-chars {:ru "{n} знаков" :de "{n} Zeichen" :en "{n} characters"}
@@ -131,7 +131,7 @@
    :chat/lead-data {:ru "Вставьте текст или прикрепите PDF, Word, веб-страницу, .md или .txt — я предложу узлы и связи между ними карточками; ничего не попадёт в граф без вашего «Принять». Можно и спросить: «чего не хватает в этом графе?»"
                     :de "Fügen Sie Text ein oder hängen Sie PDF, Word, eine Webseite, .md oder .txt an — ich schlage Knoten und ihre Verknüpfungen als Karten vor; nichts landet ohne Ihr «Annehmen» im Graphen. Sie können auch fragen: «Was fehlt in diesem Graphen?»"
                     :en "Paste text or attach a PDF, Word file, web page, .md or .txt — I'll propose nodes and the links between them as cards; nothing enters the graph until you accept it. You can also ask: “what is missing in this graph?”"}
-   :chat/lead-onto {:ru "Вставьте текст или прикрепите PDF, Word, веб-страницу, .md или .txt — я предложу типы и связи между ними карточками; ничего не попадёт в модель без вашего «Принять». Можно и спросить: «каких типов не хватает?»" :de "Fügen Sie Text ein oder hängen Sie PDF, Word, eine Webseite, .md oder .txt an — ich schlage Typen und ihre Verknüpfungen als Karten vor; nichts landet ohne Ihr «Annehmen» im Modell. Sie können auch fragen: «Welche Typen fehlen?»" :en "Paste text or attach a PDF, Word file, web page, .md or .txt — I'll propose types and the links between them as cards; nothing enters the model until you accept it. You can also ask: “which types are missing?”"}
+   :chat/lead-onto {:ru "Вставьте текст или прикрепите PDF, Word, веб-страницу, .md или .txt — я предложу типы и связи между ними карточками; ничего не попадёт в онтологию без вашего «Принять». Можно и спросить: «каких типов не хватает?»" :de "Fügen Sie Text ein oder hängen Sie PDF, Word, eine Webseite, .md oder .txt an — ich schlage Typen und ihre Verknüpfungen als Karten vor; nichts landet ohne Ihr «Annehmen» in der Ontologie. Sie können auch fragen: «Welche Typen fehlen?»" :en "Paste text or attach a PDF, Word file, web page, .md or .txt — I'll propose types and the links between them as cards; nothing enters the ontology until you accept it. You can also ask: “which types are missing?”"}
    :chat/composer-placeholder-data {:ru "Текст, файл или вопрос ассистенту… (/ — действия, @ — узел)" :de "Text, eine Datei oder eine Frage an den Assistenten… (/ Befehle, @ ein Knoten)" :en "Text, a file or a question for the assistant… (/ commands, @ a node)"}
    :chat/composer-placeholder-onto {:ru "Текст, файл или вопрос ассистенту… (/ — действия, @ — тип)" :de "Text, eine Datei oder eine Frage an den Assistenten… (/ Befehle, @ ein Typ)" :en "Text, a file or a question for the assistant… (/ commands, @ a type)"}
    :chat/enqueue {:ru "Оставить — ответить позже в узле" :de "Behalten — später im Knoten beantworten" :en "Keep — answer later in the node"}
@@ -289,20 +289,20 @@
    :chat/changeset-picked {:ru "Изменение «{title}»: читаю его против графа — новое, правки и удаления придут карточками." :de "Änderung „{title}“: ich lese sie gegen den Graphen — Neues, Korrekturen und Entfernungen kommen als Karten." :en "Changeset “{title}”: reading it against the graph — new things, edits and removals come as cards."}
    :chat/action-draft {:ru "Предложить упражнения по теме «{title}»" :de "Übungen zum Thema „{title}“ vorschlagen" :en "Draft exercises for “{title}”"}
    ;; --- the ontology interview (wiki/Profiles.md §CQ) ---
-   :chat/mode-ontology {:ru "режим модели" :de "Modellmodus" :en "model mode"}
-   :chat/onto-opening {:ru "Соберём модель этого графа. Для чего он: кто будет им пользоваться — программы, которые читают граф, новые сотрудники, поддержка? Опишите в двух словах, и я задам пару уточняющих вопросов." :de "Bauen wir das Modell dieses Graphen. Wofür ist er: wer wird ihn nutzen — Programme, die den Graphen lesen, neue Mitarbeiter, der Support? Beschreiben Sie es kurz, dann stelle ich ein paar Rückfragen." :en "Let's build this graph's model. What is it for: who will use it — programs that read the graph, new hires, support? Describe it briefly and I will ask a few follow-up questions."}
-   :chat/onto-doc-later {:ru "Документы — после модели: сначала договоримся о типах и связях, потом разберу документ." :de "Dokumente kommen nach dem Modell: erst die Typen und Verknüpfungen, dann das Dokument." :en "Documents come after the model: the types and links first, then the document."}
+   :chat/mode-ontology {:ru "режим онтологии" :de "Ontologiemodus" :en "ontology mode"}
+   :chat/onto-opening {:ru "Соберём онтологию этого графа. Для чего он: кто будет им пользоваться — программы, которые читают граф, новые сотрудники, поддержка? Опишите в двух словах, и я задам пару уточняющих вопросов." :de "Bauen wir die Ontologie dieses Graphen. Wofür ist er: wer wird ihn nutzen — Programme, die den Graphen lesen, neue Mitarbeiter, der Support? Beschreiben Sie es kurz, dann stelle ich ein paar Rückfragen." :en "Let's build this graph's ontology. What is it for: who will use it — programs that read the graph, new hires, support? Describe it briefly and I will ask a few follow-up questions."}
+   :chat/onto-doc-later {:ru "Документы — после онтологии: сначала договоримся о типах и связях, потом разберу документ." :de "Dokumente kommen nach der Ontologie: erst die Typen und Verknüpfungen, dann das Dokument." :en "Documents come after the ontology: the types and links first, then the document."}
    :chat/cq-tag {:ru "вопрос к графу" :de "Frage an den Graphen" :en "question to the graph"}
    :chat/cq-asks-from {:ru "спрашивают о:" :de "gefragt über:" :en "asked about:"}
-   :chat/profile-next-tag {:ru "Модель" :de "Modell" :en "Model"}
-   :chat/profile-next-lead {:ru "Принято вопросов: {n}. Из принятых соберётся модель: типы узлов и связи, каждая — ради вопроса." :de "Angenommene Fragen: {n}. Aus ihnen entsteht das Modell: Knotentypen und Verknüpfungen, jede für eine Frage." :en "Questions accepted: {n}. The model is built from them: node types and links, each for a question."}
+   :chat/profile-next-tag {:ru "Онтология" :de "Ontologie" :en "Ontology"}
+   :chat/profile-next-lead {:ru "Принято вопросов: {n}. Из принятых соберётся онтология: типы узлов и связи, каждая — ради вопроса." :de "Angenommene Fragen: {n}. Aus ihnen entsteht die Ontologie: Knotentypen und Verknüpfungen, jede für eine Frage." :en "Questions accepted: {n}. The ontology is built from them: node types and links, each for a question."}
    :chat/relation-ordering {:ru "задаёт порядок шагов" :de "ordnet die Schritte" :en "orders the steps"}
    :chat/sig-sentence {:ru "оба названы в одном предложении" :de "beide im selben Satz genannt" :en "both named in one sentence"}
-   :chat/onto-decide-rest {:ru "Осталось решить вопросов: {n} — примите или отклоните их, тогда модель можно записать." :de "Noch offene Fragen: {n} — übernehmen oder verwerfen Sie sie, dann lässt sich das Modell festlegen." :en "Questions still to decide: {n} — accept or discard them, then the model can be written."}
-   :chat/compose-profile {:ru "Сохранить модель" :de "Modell festlegen" :en "Write the model"}
+   :chat/onto-decide-rest {:ru "Осталось решить вопросов: {n} — примите или отклоните их, тогда онтологию можно записать." :de "Noch offene Fragen: {n} — übernehmen oder verwerfen Sie sie, dann lässt sich die Ontologie festlegen." :en "Questions still to decide: {n} — accept or discard them, then the ontology can be written."}
+   :chat/compose-profile {:ru "Сохранить онтологию" :de "Ontologie festlegen" :en "Write the ontology"}
    :chat/onto-accept-first {:ru "Сначала примите хотя бы один вопрос." :de "Nehmen Sie zuerst mindestens eine Frage an." :en "Accept at least one question first."}
-   :chat/onto-problems {:ru "Модель пока не сходится: " :de "Das Modell geht noch nicht auf: " :en "The model does not hold together yet: "}
-   :chat/onto-done {:ru "Модель «{title}» создана: типов узлов — {t}, связей — {r}, вопросов к графу — {q}. Граф теперь на ней; ваши ответы читаю как его содержимое — узлы и связи придут карточками." :de "Modell „{title}“ angelegt: {t} Knotentypen, {r} Verknüpfungen, {q} Fragen an den Graphen. Der Graph nutzt es jetzt; Ihre Antworten lese ich als seinen Inhalt — Knoten und Verknüpfungen kommen als Karten." :en "Model «{title}» created: {t} node types, {r} links, {q} questions to the graph. The graph now uses it; I'm reading your answers as its content — nodes and links will come as cards."}
+   :chat/onto-problems {:ru "Онтология пока не сходится: " :de "Die Ontologie geht noch nicht auf: " :en "The ontology does not hold together yet: "}
+   :chat/onto-done {:ru "Онтология «{title}» создана: типов узлов — {t}, связей — {r}, вопросов к графу — {q}. Граф теперь на ней; ваши ответы читаю как его содержимое — узлы и связи придут карточками." :de "Ontologie „{title}“ angelegt: {t} Knotentypen, {r} Verknüpfungen, {q} Fragen an den Graphen. Der Graph nutzt sie jetzt; Ihre Antworten lese ich als seinen Inhalt — Knoten und Verknüpfungen kommen als Karten." :en "Ontology «{title}» created: {t} node types, {r} links, {q} questions to the graph. The graph now uses it; I'm reading your answers as its content — nodes and links will come as cards."}
    :chat/interview-door {:ru "Построить граф в разговоре" :de "Den Graphen im Gespräch aufbauen" :en "Build the graph by talking"}
    :chat/interview-answers {:ru "Ответы в разговоре" :de "Antworten im Chat" :en "Answers in the chat"}
    ;; --- gaps the competency questions leave (wiki/Profiles.md §CQ) ---
@@ -313,8 +313,8 @@
    :chat/gap-ask {:ru "«{node}»: {q}" :de "„{node}“: {q}" :en "“{node}”: {q}"}
    :chat/gap-found {:ru "Предложение — карточками ниже." :de "Vorschlag — als Karten unten." :en "A proposal — as cards below."}
    :chat/gap-nothing {:ru "Ответа не нашлось: ни в источнике, ни среди существующих узлов." :de "Keine Antwort gefunden: weder in der Quelle noch unter den vorhandenen Knoten." :en "No answer found: neither in the source nor among existing nodes."}
-   :chat/probe-ask {:ru "Проверь модель графа: на какие вопросы она ещё не может ответить, что смоделировано неверно?" :de "Prüfe das Modell des Graphen: welche Fragen kann es noch nicht beantworten, was ist falsch modelliert?" :en "Check the graph's model: which questions can it not answer yet, what is modelled wrong?"}
-   :chat/probe-pitfalls {:ru "Что ИИ-модель считает ошибками моделирования (ничего не меняется само):" :de "Was das KI-Modell für Modellierungsfehler hält (nichts ändert sich von selbst):" :en "What the AI model sees as modelling pitfalls (nothing changes by itself):"}
+   :chat/probe-ask {:ru "Проверь онтологию графа: на какие вопросы она ещё не может ответить, что описано неверно?" :de "Prüfe die Ontologie des Graphen: welche Fragen kann sie noch nicht beantworten, was ist falsch beschrieben?" :en "Check the graph's ontology: which questions can it not answer yet, what is described wrong?"}
+   :chat/probe-pitfalls {:ru "Что ИИ-модель считает ошибками проектирования (ничего не меняется само):" :de "Was das KI-Modell für Entwurfsfehler hält (nichts ändert sich von selbst):" :en "What the AI model sees as design pitfalls (nothing changes by itself):"}
    :chat/cq-new-relation {:ru "новая связь" :de "neue Relation" :en "new relation"}
    :guide/title {:ru "Ассистент"
                  :de "Assistent"
@@ -359,7 +359,7 @@
    :chat/cmd-back {:ru "Шаг назад по виду" :de "Einen Schritt zurück in der Ansicht" :en "One step back in the view"}
    :chat/cmd-graph {:ru "Открыть граф по названию" :de "Graph nach Titel öffnen" :en "Open a graph by its title"}
    :chat/cmd-graphs {:ru "Страница графов" :de "Seite der Graphen" :en "The Graphs page"}
-   :chat/cmd-interview {:ru "Построить модель в разговоре" :de "Das Modell im Gespräch aufbauen" :en "Build the model by talking"}
+   :chat/cmd-interview {:ru "Построить онтологию в разговоре" :de "Die Ontologie im Gespräch aufbauen" :en "Build the ontology by talking"}
    :chat/cmd-budget {:ru "Расход дневного лимита ассистента" :de "Verbrauch des Tageslimits des Assistenten" :en "Today's use of the assistant's daily limit"}
    :chat/cmd-help {:ru "Действия" :de "Befehle" :en "The commands"}
    :chat/arg-words {:ru "слова" :de "Wörter" :en "words"}
@@ -370,7 +370,7 @@
    :chat/cmd-view-need {:ru "Назовите вид: {cmd} Мой вид" :de "Nennen Sie die Ansicht: {cmd} Meine Ansicht" :en "Name the view: {cmd} My view"}
    :chat/cmd-save-need {:ru "Назовите вид: {cmd} Мой вид" :de "Nennen Sie die Ansicht: {cmd} Meine Ansicht" :en "Name the view: {cmd} My view"}
    :chat/cmd-graph-need {:ru "Назовите граф: {cmd} Склад" :de "Nennen Sie den Graphen: {cmd} Lager" :en "Name the graph: {cmd} Warehouse"}
-   :chat/cmd-ontology-need {:ru "Назовите модель: {cmd} Склад" :de "Nennen Sie das Modell: {cmd} Lager" :en "Name the model: {cmd} Warehouse"}
+   :chat/cmd-ontology-need {:ru "Назовите онтологию: {cmd} Склад" :de "Nennen Sie die Ontologie: {cmd} Lager" :en "Name the ontology: {cmd} Warehouse"}
    :chat/cmd-help-head {:ru "Действия — выполняются здесь, без ИИ-модели и не тратя дневной лимит ассистента:" :de "Befehle — laufen hier, ohne KI-Modell und ohne das Tageslimit des Assistenten:" :en "Commands — run here, with no AI model and none of the assistant's daily limit:"}
    :chat/cmd-budget-line {:ru "Сегодня ассистент использовал {used} из {budget} (единиц текста), осталось {left}." :de "Heute hat der Assistent {used} von {budget} verbraucht (Texteinheiten), übrig {left}." :en "Today the assistant used {used} of {budget} (units of text), {left} left."}
    :chat/cmd-views-head {:ru "Сохранённые виды (открыть: /view название):" :de "Gespeicherte Ansichten (öffnen: /view Titel):" :en "Saved views (open one: /view title):"}
@@ -391,4 +391,6 @@
    :chat/change-patch {:ru " · правка" :de " · Korrektur" :en " · patch"}
    :chat/change-material {:ru " · по существу" :de " · wesentlich" :en " · material"}
    :chat/apply {:ru "Применить" :de "Anwenden" :en "Apply"}
-   :guide/build-unreadable {:ru "Не смог прочитать «{name}»: {error}. Ничего не создано." :de "„{name}“ konnte nicht gelesen werden: {error}. Nichts wurde angelegt." :en "Could not read “{name}”: {error}. Nothing was created."}})
+   :guide/build-unreadable {:ru "Не смог прочитать «{name}»: {error}. Ничего не создано." :de "„{name}“ konnte nicht gelesen werden: {error}. Nichts wurde angelegt." :en "Could not read “{name}”: {error}. Nothing was created."}
+   :chat/filter-tag {:ru "фильтр" :de "Filter" :en "filter"}
+   :chat/filter-saved {:ru "Фильтр «{title}» сохранён — он под кнопкой фильтра на карте." :de "Filter „{title}“ gespeichert — er liegt unter der Filter-Schaltfläche der Karte." :en "Filter «{title}» saved — it is under the map's Filter button."}})

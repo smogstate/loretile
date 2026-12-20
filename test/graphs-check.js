@@ -73,7 +73,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(chips0.some(([f, n, on]) => f === 'all' && n === 8 && on) && chips0.some(([f, n]) => f === 'examples' && n === 8)
     && chips0.map((c) => c[0]).join() === 'all,models,data,courses,examples', `the list's chips count what they show; one that would show nothing is absent (${JSON.stringify(chips0)})`);
   check(await page.$eval('.first-visit input.new-graph-kind:checked', (e) => e.value).catch(() => '') === 'model',
-    'the form starts on «Свою модель», never on a course');
+    'the form starts on «Свою онтологию», never on a course');
   check(await page.$('.graph-switch') === null && await page.title() === 'Loretile', 'the top bar and the tab name no graph');
   await page.type('.first-visit .new-graph-title', 'Мой граф'); await sleep(200);
   check(await page.$eval('.first-visit .new-graph-id', (e) => e.value) === 'urn:local:moy-graf', 'its form offers a URN from the title: urn:local:<slug> by default');
@@ -273,11 +273,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.evaluate(() => [...document.querySelectorAll('.graph-list .demo-row')].find((r) => /продакшен/.test(r.textContent)).click());
   await app.loaded(page); await sleep(1200);
   b = await bar();
-  check(b.title === 'Платформа — продакшен' && b.tag === 'данные · Модель платформы' && await page.$('.app.read-only') !== null, `the original, read-only; a data graph's tag names its ontology (${b.tag})`);
+  check(b.title === 'Платформа — продакшен' && b.tag === 'данные · Онтология платформы' && await page.$('.app.read-only') !== null, `the original, read-only; a data graph's tag names its ontology (${b.tag})`);
   // duplicated: a data graph keeps its model
   check(await G.makeCopy(page), 'duplicated');
   b = await bar();
-  check(b.title === 'Платформа — продакшен (2)' && b.tag === 'данные · Модель платформы', `the duplicate stays on the same model (${b.title} · ${b.tag})`);
+  check(b.title === 'Платформа — продакшен (2)' && b.tag === 'данные · Онтология платформы', `the duplicate stays on the same model (${b.title} · ${b.tag})`);
   // the dropdown: the recent graphs, the latest first, and «All graphs…»
   await page.click('.graph-name'); await sleep(250);
   const menu = await page.$$eval('.graph-menu a', (as) => as.map((a) => a.textContent));
@@ -326,11 +326,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
                   acts: ['.open-graph', '.rename', '.archive', '.more-menu'].filter((s) => r.querySelector(s)).length,
                   hidden: !!r.querySelector('.more-menu .export-log') && !r.querySelector('.more-menu').open };
   }, t);
-  const model = await listRow('Модель платформы');
-  check(model && model.server && model.tag === 'модель' && /узлов: 8/.test(model.meta) && /графов с ней/.test(model.meta),
+  const model = await listRow('Онтология платформы');
+  check(model && model.server && model.tag === 'онтология' && /узлов: 8/.test(model.meta) && /графов с ней/.test(model.meta),
     `a server graph never opened here is in the one list: its kind, its size, who uses it (${JSON.stringify(model)})`);
   const prod = await listRow('Платформа — продакшен (2)');
-  check(prod && !prod.server && prod.tag === 'данные · Модель платформы' && /узлов: 31/.test(prod.meta) && /изменён \d{4}-/.test(prod.meta),
+  check(prod && !prod.server && prod.tag === 'данные · Онтология платформы' && /узлов: 31/.test(prod.meta) && /изменён \d{4}-/.test(prod.meta),
     `a device graph (a demo's duplicate): its kind, size and last change (${JSON.stringify(prod)})`);
   check(model.acts === 2 && prod.acts === 4 && prod.hidden, 'a demo row opens and downloads only (it is everyone\'s); a graph of one\'s own has every action; the exports wait behind «⋯»');
   check(await page.$('.server-graphs') === null, 'no separate «На сервере» block');
@@ -366,8 +366,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.click('.graphs-page .new-graph'); await page.waitForSelector('.new-graph-form');
   const kindOpt = '.new-graph-form input.new-graph-kind[value="urn:loretile:demo:platform-model"]';
   for (let i = 0; i < 40 && !(await page.$(kindOpt)); i++) await sleep(150);
-  check(await page.$(kindOpt) !== null && /По готовой модели: Модель платформы/.test(await page.$eval('.new-graph-form', (e) => e.textContent)),
-    'the form offers «По готовой модели» for an ontology graph the server holds and this browser never opened');
+  check(await page.$(kindOpt) !== null && /По готовой онтологии: Онтология платформы/.test(await page.$eval('.new-graph-form', (e) => e.textContent)),
+    'the form offers «По готовой онтологии» for an ontology graph the server holds and this browser never opened');
   await page.type('.new-graph-title', 'Карта сервисов'); await sleep(200);
   check(await page.$eval('.new-graph-id', (e) => e.value) === 'urn:test:karta-servisov' && await page.$('.new-graph-form .form-problem') === null,
     'the URN is offered from the title, under the org of the last URN typed (urn:test:<slug>)');
@@ -381,7 +381,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await G.pickKind(page, 'urn:loretile:demo:platform-model');
   await page.click('.new-graph-create'); await sleep(2500); await app.loaded(page);
   b = await bar();
-  check(b.title === 'Карта сервисов' && b.tag === 'данные · Модель платформы', `the new graph opens on that ontology (${b.title} · ${b.tag})`);
+  check(b.title === 'Карта сервисов' && b.tag === 'данные · Онтология платформы', `the new graph opens on that ontology (${b.title} · ${b.tag})`);
   check(/:id "urn:acme:services"[^}]*:ontology "urn:loretile:demo:platform-model"|:ontology "urn:loretile:demo:platform-model"[^}]*:id "urn:acme:services"/.test(await page.evaluate(() => localStorage.getItem('loretile-graphs'))),
     'under the URN typed, bound to the server\'s ontology');
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
@@ -432,12 +432,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // any graph duplicates from its row's «⋯» — a model is just another model
     await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(600);
     await page.evaluate(() => [...document.querySelectorAll('.graph-list .entity-row')]
-      .find((r) => r.querySelector('.entity-title').textContent === 'Модель платформы').querySelector('.more-menu .duplicate-graph').click());
+      .find((r) => r.querySelector('.entity-title').textContent === 'Онтология платформы').querySelector('.more-menu .duplicate-graph').click());
     await page.waitForSelector('.duplicate-form');
-    check(await page.$eval('.duplicate-name', (e) => e.value) === 'Модель платформы (2)', 'a row\'s «⋯» offers «Дублировать…» too');
+    check(await page.$eval('.duplicate-name', (e) => e.value) === 'Онтология платформы (2)', 'a row\'s «⋯» offers «Дублировать…» too');
     await page.click('.duplicate-go'); await app.loaded(page); await sleep(1000);
     b = await bar();
-    check(b.title === 'Модель платформы (2)' && b.tag === 'модель' && await page.$('.app.read-only') === null && await page.$('.rail .nav-add') !== null,
+    check(b.title === 'Онтология платформы (2)' && b.tag === 'онтология' && await page.$('.app.read-only') === null && await page.$('.rail .nav-add') !== null,
       `a model duplicated is a model of the person's own (${b.title} · ${b.tag})`);
     check(await page.$('.model-copy-note') === null, 'and nothing says it is a copy');
   }
@@ -453,7 +453,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       `the chips count all, models, data, courses and examples — no «copies» (${JSON.stringify(cs)})`);
     await page.click('.filter-chip[data-filter="models"]'); await sleep(200);
     let rows = await shown();
-    check(rows.length === n('models') && rows.includes('Модель платформы (2)') && !rows.includes('Мой виноградник'), `«Модели» shows the models only (${rows.join(' | ')})`);
+    check(rows.length === n('models') && rows.includes('Онтология платформы (2)') && !rows.includes('Мой виноградник'), `«Онтологии» shows the models only (${rows.join(' | ')})`);
     await page.reload({ waitUntil: 'networkidle0' }); await sleep(800);
     cs = await chips();
     check(cs.some(([f, , on]) => f === 'models' && on) && (await shown()).length === n('models'), 'the choice is remembered in this browser');

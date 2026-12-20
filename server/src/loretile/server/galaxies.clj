@@ -75,10 +75,24 @@
         {:n n :ids ord :hashes hashes :kind kind :kinds (vec kind-names)
          :src (int-list src) :dst (int-list dst) :m (.size src)}))))
 
+(defn- canonical!
+  "Links `src`/`dst` (their first `m`) sorted by (src, dst), in place: the
+   clustering's input in ONE order whatever order the database returned the
+   rows in — an index added or a plan changed must never change the
+   galaxies (2026-12-19: an index on links' targets did)."
+  [^ints src ^ints dst m]
+  (let [m (long m) packed (long-array m)]
+    (dotimes [i m] (aset packed i (bit-or (bit-shift-left (long (aget src i)) 32) (long (aget dst i)))))
+    (Arrays/sort packed)
+    (dotimes [i m]
+      (let [x (aget packed i)]
+        (aset src i (int (unsigned-bit-shift-right x 32)))
+        (aset dst i (int (bit-and x 0xFFFFFFFF)))))))
+
 (defn read-input
   "`input` for graph `graph` read off the projection: its current topics and
-   accepted links, streamed — no row kept, only the arrays. Call under the
-   graph's lock (one state)."
+   accepted links, streamed — no row kept, only the arrays, the links in
+   canonical order (`canonical!`). Call under the graph's lock (one state)."
   [db graph]
   (let [ids (ArrayList.) kinds (ArrayList.)]
     (proj/each-row! db (fn [^ResultSet rs]
@@ -99,6 +113,7 @@
                              (when (and (>= a 0) (>= b 0) (< e m))
                                (aset src e a) (aset dst e b) (aset k 0 (unchecked-inc-int e)))))
                       "SELECT \"from\", \"to\" FROM edges WHERE graph=? AND to_seq IS NULL AND status='accepted' AND type<>'grounded-in'" graph)
+      (canonical! src dst (aget k 0))
       (assoc in :src src :dst dst :m (aget k 0) :n n))))
 
 (defn- csr

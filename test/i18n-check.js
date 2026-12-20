@@ -47,19 +47,27 @@ const where = [...entries].filter(([k, v]) => !whereAllowed.has(k) && /устр�
 check(where.length === 0, `no string says «this device»${where.length ? ': ' + where.join(', ') : ''}`);
 
 // 6. plain words (novice walk 2026-12-05, glossary in wiki/Code.md § Words): the
-//    UI says «модель», «общие поля», «формат значения»; a term a user meets in
+//    UI says «формат значения»; «интерфейс» is the product's own word again
+//    (Denis 2026-12-19: «get back interfaces on ui»); a term a user meets in
 //    the docs stays only in brackets after the plain one, in the allowed keys;
 //    the courses walk (2026-12-06): no «пререквизит», «учебный объект», «cloze»
 //    (de/en alike), and the assistant is «Ассистент» — never a tutor or helper;
 //    2026-12-09: no «токен» / token — the daily limit counts «единицы текста»
-const jargon = /движок|Engine\b|grounded-in|grounded in|тип(а|ы|ов)? значени|онтолог|Ontologie|\bontology\b|интерфейс|Schnittstelle|\binterfaces?\b|компетенци|Kompetenzfrage|competency|порядок слоёв|Schichtordnung|layer order|токен|\bTokens?\b|пререквизит|учебн[а-я]* объект|Lernobjekt|learning object|cloze|prerequisite|репетитор|\bTutor|Helfer|\bhelper\b/i;
+const jargon = /движок|Engine\b|grounded-in|grounded in|тип(а|ы|ов)? значени|компетенци|Kompetenzfrage|competency|порядок слоёв|Schichtordnung|layer order|токен|\bTokens?\b|пререквизит|учебн[а-я]* объект|Lernobjekt|learning object|cloze|prerequisite|репетитор|\bTutor|Helfer|\bhelper\b/i;
 const jargonAllowed = new Set([':ui/interfaces', ':ui/value-types', ':ui/cqs', ':ui/onto-id-hint']);
 const jargonHits = [...entries].filter(([k, v]) => !jargonAllowed.has(k) && jargon.test(v.body.replace(/\{[a-z-]+\}/g, ""))).map(([k]) => k);
 check(jargonHits.length === 0, `no jargon in user-facing strings${jargonHits.length ? ': ' + jargonHits.join(', ') : ''}`);
 
+// 7. the ontology is «онтология» / Ontologie / ontology in everything a person
+//    reads (Denis 2026-12-19); «модель» / Modell / model names only the AI
+//    model — «ИИ-модель» / KI-Modell / AI model — in the keys listed here
+const aiModel = new Set([':ui/budget-unrecorded', ':learn/tutor-nokey', ':guide/nokey', ':chat/doc-truncated', ':chat/model-prefix', ':chat/reply-not-json', ':chat/gaps-lead', ':chat/probe-pitfalls', ':chat/cmd-help-head']);
+const modelHits = [...entries].filter(([k, v]) => !aiModel.has(k) && /модел|model/i.test(v.body.replace(/\{[a-z-]+\}/g, ''))).map(([k]) => k);
+check(modelHits.length === 0, `the ontology is never called a model${modelHits.length ? ': ' + modelHits.join(', ') : ''}`);
+
 const used = new Set();
 const cyr = [];
-for (const f of ['ui.cljs', 'chat.cljs', 'learn.cljs', 'tour.cljs', 'fold.cljc', 'session.cljs', 'store.cljs', 'llm.cljs', 'guide.cljs', 'tools.cljs', 'tool_defs.cljs', 'conversations.cljs']) {
+for (const f of ['ui.cljs', 'chat.cljs', 'learn.cljs', 'tour.cljs', 'fold.cljc', 'session.cljs', 'store.cljs', 'llm.cljs', 'guide.cljs', 'tools.cljs', 'tool_defs.cljs', 'conversations.cljs', 'filters.cljs']) {
   const src = read(f);
   for (const m of src.matchAll(/\((?:i18n\/)?tn?\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)/g)) used.add(m[1]);
   for (const m of src.matchAll(/\(pop\*\s+"[^"]*"\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)(?:\s+[^\s()]+)?\)/g)) { used.add(m[1]); used.add(m[2]); }
@@ -73,6 +81,16 @@ for (const f of ['ui.cljs', 'chat.cljs', 'learn.cljs', 'tour.cljs', 'fold.cljc',
     if (/"[^"]*[А-Яа-яЁё][^"]*"/.test(line) && !/i18n-ignore/.test(lines[i - 1] || '') && !/i18n-ignore/.test(line)) cyr.push(`${f}:${i + 1}`);
   });
 }
+// 8. a query's problems are worded by a key made at run time (filters/problem-text):
+//    every key of query.cljc's `messages` table needs its :q/<key> in ru, de and en
+{
+  const q = read('query.cljc');
+  const table = q.slice(q.indexOf('(def messages'), q.indexOf('(defn- problem'));
+  const qkeys = [...table.matchAll(/^\s+\{?:([a-z-]+)\s+"/gm)].map((m) => `:q/${m[1]}`);
+  const qmissing = qkeys.filter((k) => !entries.has(k) || entries.get(k).langs.size < 3);
+  check(qkeys.length > 0 && qmissing.length === 0, `every query problem is worded in ru+de+en (${qkeys.length} keys)${qmissing.length ? ' — missing: ' + qmissing.join(', ') : ''}`);
+}
+
 const missing = [...used].filter((k) => !entries.has(k));
 check(missing.length === 0, `every key the UI uses exists (${used.size} used)${missing.length ? ' — missing: ' + missing.join(', ') : ''}`);
 check(cyr.length === 0, `no stray Russian literals in ui/chat${cyr.length ? ' — ' + cyr.slice(0, 8).join(', ') + (cyr.length > 8 ? ` +${cyr.length - 8}` : '') : ''}`);

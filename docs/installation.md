@@ -182,10 +182,10 @@ leave `:embed-url` unset and the local model makes the vectors.
 
 With `[:app :demos true]` (the default) the server seeds seven demo graphs —
 three to learn from (SQL for analysts, information security, vineyard basics),
-an ontology with a data graph on it (the platform model, the platform in
+an ontology with a data graph on it (the platform ontology, the platform in
 production), «Loretile guides» (two courses on Loretile itself, with
 screenshots: «Loretile for your team», which Help opens, and «Running and
-connecting Loretile», for whoever runs it) and «Business», a ready model of how
+connecting Loretile», for whoever runs it) and «Business», a ready ontology of how
 a business works (processes and steps, roles and teams, systems, business
 objects, documents, rules, measures) to put a graph on — at every start, each demo it lacks and never deleted (a
 demo added in a later release reaches a database that already holds graphs; a
@@ -203,7 +203,7 @@ shipped log differs from the one it was seeded from is replaced by the new one
 with this check replaces every demo once). Nobody can edit a demo and learners'
 progress lives in their browsers, so nothing is lost; saved views on a demo are
 kept, an open page picks up the new version by itself. A demo you deleted stays
-gone. With `[:app :demos false]` only the Learning model is refreshed.
+gone. With `[:app :demos false]` only the Learning ontology is refreshed.
 
 - `[:app :demos-locale]` — their language: `"ru"` (default), `"de"` or `"en"`.
 - `[:app :demos false]` — no demo graphs, and the app offers none.
@@ -513,7 +513,7 @@ checks every write to the graphs that use it.
   `/api/schema` gives them as `x-enum-labels`. A label for a value outside the
   enum is refused at the copy (`label-not-in-enum`).
 
-A model that does not calculate is refused where it is written (`bad-model`,
+An ontology that does not calculate is refused where it is written (`bad-model`,
 naming the type, the field and the rule). A data graph bound to the ontology
 checks each node's `properties` against its type — a closed record: a
 missing required field, an unknown field or a value outside its type is
@@ -522,8 +522,8 @@ its relation's fields (`422 edge-misfit`). A relation whose end is
 an interface accepts every type implementing it. `"set": {"ontology":
 "latest"}` moves a data graph to the ontology's current version, refused —
 naming the nodes — when they no longer fit; `"set": {"ontology":
-"urn:…"}` (another ontology graph) moves it onto that model in the same
-change — send the nodes of a type the new model lacks with their new
+"urn:…"}` (another ontology graph) moves it onto that ontology in the same
+change — send the nodes of a type the new ontology lacks with their new
 `"type"` — refused whole while anything would not fit. MCP's `describe-ontology` lists
 what each type must hold.
 

@@ -61,7 +61,7 @@ fs.writeFileSync(BAD, '@prefix : <http://x#> .\n:a :b "unclosed .\n');
   // a broken file: refused in words, no graph made
   const graphsBefore = await page.evaluate(() => localStorage.getItem('loretile-graphs') || '');
   await upload(BAD);
-  check(/Модель не прочитана: unclosed string/.test(await text('div.error')), 'a broken file is refused in words');
+  check(/Онтология не прочитана: unclosed string/.test(await text('div.error')), 'a broken file is refused in words');
   check((await page.evaluate(() => localStorage.getItem('loretile-graphs') || '')) === graphsBefore, 'and no graph is made for it');
   await page.evaluate(() => { const b = document.querySelector('div.error button'); if (b) b.click(); });
 

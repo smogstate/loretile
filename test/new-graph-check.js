@@ -1,5 +1,5 @@
 // The «new graph» form as a novice meets it (the novice walk, 2026-12-05):
-// a title, then WHAT the graph describes. «Свою модель» makes TWO graphs —
+// a title, then WHAT the graph describes. «Свою онтологию» makes TWO graphs —
 // the model (an ontology graph) and the data graph bound to it — and opens
 // the model: Маша adds the types «Сервис» and «Человек» and the relation
 // «владеет», follows the top bar's «Заполнить» to the data graph, adds «Иван»
@@ -66,8 +66,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(/Системы нашей команды/.test(form.ph) && !/учебник/.test(form.ph), `the title's example is a team's systems (${form.ph})`);
     check(form.kinds[0] === 'model*' && form.kinds.includes('urn:loretile:demo:learning-model') && form.kinds.includes('urn:loretile:demo:platform-model')
           && !form.kinds.includes('learning'),
-      `«Свою модель» chosen, «По готовой модели» per model the server holds — «Обучение» one of them, no «Учебный курс» (${form.kinds.join(' ')})`);
-    check(/Что будете описывать\?/.test(form.text) && !/Онтология|встроенная/.test(form.text), 'it asks what you will describe, in plain words');
+      `«Свою онтологию» chosen, «По готовой онтологии» per model the server holds — «Обучение» one of them, no «Учебный курс» (${form.kinds.join(' ')})`);
+    check(/Что будете описывать\?/.test(form.text) && !/встроенная/.test(form.text), 'it asks what you will describe, in plain words');
     check(form.urnHidden, 'the URN waits under «Дополнительно»');
     // at 1280×800 the examples are on the first screen beside the form (novice walk 2026-12-11)
     await page.setViewport({ width: 1280, height: 800 }); await sleep(300);
@@ -78,14 +78,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(fold && fold[0] < 700 && fold[1] < 800, `a first visit at 1280×800 sees the form and an example without scrolling (${fold})`);
     await page.setViewport({ width: 1280, height: 860 }); await sleep(200);
 
-    // «Свою модель»: two graphs, the model open on its map
+    // «Свою онтологию»: two graphs, the model open on its map
     await page.type('.first-visit .new-graph-title', 'Системы нашей команды');
     await page.click('.first-visit .new-graph-create'); await sleep(1500); await app.loaded(page);
     let b = await bar();
-    check(b.title === 'Системы нашей команды — модель' && b.tag === 'модель' && await page.evaluate(() => location.hash.replace(/^#\/g\/[^/]+/, '#').replace(/^#$/, '#/')) === '#/',
+    check(b.title === 'Системы нашей команды — онтология' && b.tag === 'онтология' && await page.evaluate(() => location.hash.replace(/^#\/g\/[^/]+/, '#').replace(/^#$/, '#/')) === '#/',
       `the model opens on its map (${b.title} · ${b.tag})`);
     const reg = await registry();
-    const oid = ((reg.match(/\{[^}]*Системы нашей команды — модель[^}]*\}/) || [''])[0].match(/:id "([^"]+)"/) || [])[1];
+    const oid = ((reg.match(/\{[^}]*Системы нашей команды — онтология[^}]*\}/) || [''])[0].match(/:id "([^"]+)"/) || [])[1];
     check(!!oid && new RegExp(`:id "urn:local:sistemy-nashey-komandy"[^}]*:ontology "${oid}"|:ontology "${oid}"[^}]*:id "urn:local:sistemy-nashey-komandy"`).test(reg),
       'and the data graph, under the URN from the title, bound to it');
     check(await page.$('.saving-sign') === null || (await sleep(1500), await page.$('.saving-sign') === null), 'nothing is left «saving…»');
@@ -103,7 +103,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.click('.to-data'); await sleep(1200); await app.loaded(page);
     check(await page.$('.snack') === null, 'and it does not follow into the data graph');
     b = await bar();
-    check(b.title === 'Системы нашей команды' && b.tag === 'данные · Системы нашей команды — модель', `the data graph on its model (${b.title} · ${b.tag})`);
+    check(b.title === 'Системы нашей команды' && b.tag === 'данные · Системы нашей команды — онтология', `the data graph on its model (${b.title} · ${b.tag})`);
 
     // the data: nodes of the model's types, linked by its relation
     await page.click('.rail .nav-add'); await page.waitForSelector('.modal select');
@@ -127,7 +127,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
     // the model grows: the data graph follows by itself
     await page.click('.graph-name'); await sleep(250);
-    await page.evaluate(() => [...document.querySelectorAll('.graph-menu .graph-pick')].find((a) => /модель/.test(a.textContent)).click());
+    await page.evaluate(() => [...document.querySelectorAll('.graph-menu .graph-pick')].find((a) => /онтология/.test(a.textContent)).click());
     await sleep(900); await app.loaded(page);
     await add('Команда'); await sleep(800);
     await page.click('.to-data'); await sleep(1200); await app.loaded(page);

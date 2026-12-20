@@ -277,21 +277,21 @@ TOPICS = [
                "de": "Ein System anbinden: der erste Patch",
                "en": "Connecting a system: the first patch"},
         definition={
-            "ru": "Первые шаги интеграции: один POST /api/patch создаёт граф по модели и сразу его наполняет, повтор "
+            "ru": "Первые шаги интеграции: один POST /api/patch создаёт граф по онтологии и сразу его наполняет, повтор "
                   "узнаётся, а POST /api/changes читает граф обратно. Граф всегда называется в теле запроса, не в "
                   "адресе.",
-            "de": "Die ersten Schritte einer Integration: ein POST /api/patch legt einen Graphen nach einem Modell an "
+            "de": "Die ersten Schritte einer Integration: ein POST /api/patch legt einen Graphen nach einer Ontologie an "
                   "und füllt ihn gleich, eine Wiederholung wird erkannt, und POST /api/changes liest den Graphen "
                   "zurück. Der Graph steht immer im Body, nie in der Adresse.",
-            "en": "The first steps of an integration: one POST /api/patch creates a graph on a model and fills it, a "
+            "en": "The first steps of an integration: one POST /api/patch creates a graph on an ontology and fills it, a "
                   "resend is recognised, and POST /api/changes reads the graph back. The graph is always named in the "
                   "body, never in the URL.",
         },
         explain={
             "ru": "Три шага, которые стоит пройти руками через curl, прежде чем писать саму интеграцию."
                   "\n\n"
-                  "1. Создайте граф по модели и сразу положите узлы и рёбра — одним патчем:\n\n" + PATCH + "\n\n"
-                  "create.ontology — URN графа-модели: новый граф берёт копию её типов. Патч к графу, которого нет, без "
+                  "1. Создайте граф по онтологии и сразу положите узлы и рёбра — одним патчем:\n\n" + PATCH + "\n\n"
+                  "create.ontology — URN графа онтологии: новый граф берёт копию её типов. Патч к графу, которого нет, без "
                   "create получает 404 «… send \"create\" to start it». id патча обязателен — это id вашего запроса, "
                   "а не узла.\n"
                   "2. Представьте, что ответ потерялся, и пошлите то же тело ещё раз. Ответ {\"stored\": false} — "
@@ -307,9 +307,9 @@ TOPICS = [
                   "каждым шагом — ключи узлов, режимы, base, страницы ленты — в следующих двух темах.",
             "de": "Drei Schritte, die Sie von Hand mit curl gehen sollten, bevor Sie die Integration selbst schreiben."
                   "\n\n"
-                  "1. Legen Sie den Graphen nach dem Modell an und schreiben Sie gleich Knoten und Kanten — in einem "
+                  "1. Legen Sie den Graphen nach der Ontologie an und schreiben Sie gleich Knoten und Kanten — in einem "
                   "Patch:\n\n" + PATCH + "\n\n"
-                  "create.ontology ist die URN eines Modell-Graphen: der neue Graph nimmt eine Kopie seiner Typen. Ein "
+                  "create.ontology ist die URN eines Ontologie-Graphen: der neue Graph nimmt eine Kopie seiner Typen. Ein "
                   "Patch an einen Graphen, den es nicht gibt, ohne create bekommt 404 „… send \"create\" to start it“. "
                   "Die id des Patches ist Pflicht — die id Ihrer Anfrage, nicht eines Knotens.\n"
                   "2. Tun Sie so, als sei die Antwort verloren gegangen, und schicken Sie denselben Body noch einmal. "
@@ -327,9 +327,9 @@ TOPICS = [
                   "stehen in den nächsten zwei Themen.",
             "en": "Three steps worth trying by hand with curl before you write the integration itself."
                   "\n\n"
-                  "1. Create the graph on the model and put nodes and edges in at once — one patch:\n\n" + PATCH +
+                  "1. Create the graph on the ontology and put nodes and edges in at once — one patch:\n\n" + PATCH +
                   "\n\n"
-                  "create.ontology is a model graph's URN: the new graph takes a copy of its types. A patch to a graph "
+                  "create.ontology is an ontology graph's URN: the new graph takes a copy of its types. A patch to a graph "
                   "that does not exist, without create, gets 404 “… send \"create\" to start it”. The patch's id is "
                   "required — your request's own id, not a node's.\n"
                   "2. Pretend the answer was lost and send the same body again. The answer is {\"stored\": false} — "
@@ -370,21 +370,21 @@ TOPICS = [
         },
         items=[
             sc(ru=("Вы шлёте патч в urn:acme:platform:qa, которого на сервере нет, и не указываете create. Ответ?",
-                   ["Граф создастся пустым, по встроенной модели",
+                   ["Граф создастся пустым, по встроенной онтологии",
                     "404: графа нет — нужно прислать create",
                     "Патч уйдёт в changesets этого URN",
-                    "Граф создастся по модели, указанной в узлах"], 1),
+                    "Граф создастся по онтологии, указанной в узлах"], 1),
                de=("Sie schicken einen Patch an urn:acme:platform:qa, den es auf dem Server nicht gibt, ohne create. "
                    "Die Antwort?",
-                   ["Der Graph wird leer mit dem eingebauten Modell angelegt",
+                   ["Der Graph wird leer mit der eingebauten Ontologie angelegt",
                     "404: den Graphen gibt es nicht — create mitschicken",
                     "Der Patch landet bei den Changesets dieser URN",
-                    "Der Graph wird nach dem Modell aus den Knoten angelegt"], 1),
+                    "Der Graph wird nach der Ontologie aus den Knoten angelegt"], 1),
                en=("You send a patch to urn:acme:platform:qa, which the server does not hold, without create. The answer?",
-                   ["The graph is made empty, on the built-in model",
+                   ["The graph is made empty, on the built-in ontology",
                     "404: no such graph — send create",
                     "The patch goes to that URN's changesets",
-                    "The graph is made on the model the nodes name"], 1)),
+                    "The graph is made on the ontology the nodes name"], 1)),
             sc(ru=("Патч из трёх узлов; у одного tier: \"gold\", которого нет в перечислении. Что запишется?",
                    ["Два верных узла, третий отвергнут",
                     "Все три, tier у третьего — пустой",
@@ -648,13 +648,13 @@ TOPICS = [
                "en": "Checking before writing, and connecting an agent"},
         definition={
             "ru": "Прежде чем писать, интеграция может спросить: POST /api/validate проверяет пачку на сервере, "
-                  "POST /api/schema отдаёт модель как JSON Schema для проверки у себя. Агент подключается к тем же "
+                  "POST /api/schema отдаёт онтологию как JSON Schema для проверки у себя. Агент подключается к тем же "
                   "графам через /api/mcp.",
             "de": "Bevor eine Integration schreibt, kann sie fragen: POST /api/validate prüft einen Stapel auf dem "
-                  "Server, POST /api/schema liefert das Modell als JSON Schema für die Prüfung bei Ihnen. Ein Agent "
+                  "Server, POST /api/schema liefert die Ontologie als JSON Schema für die Prüfung bei Ihnen. Ein Agent "
                   "bindet sich über /api/mcp an dieselben Graphen an.",
             "en": "Before an integration writes, it can ask: POST /api/validate checks a batch on the server, POST "
-                  "/api/schema hands out the model as a JSON Schema to check locally. An agent connects to the same "
+                  "/api/schema hands out the ontology as a JSON Schema to check locally. An agent connects to the same "
                   "graphs at /api/mcp.",
         },
         explain={
@@ -662,7 +662,7 @@ TOPICS = [
                   "\n\n"
                   "1. Спросите сервер об одном объекте. /api/validate прогоняет ту же проверку, что и запись, ничего не "
                   "сохраняет и называет все проблемы сразу:\n\n" + VALIDATE + "\n\n"
-                  "2. Один раз возьмите схему для проверки у себя. /api/schema отдаёт модель одним JSON Schema (draft "
+                  "2. Один раз возьмите схему для проверки у себя. /api/schema отдаёт онтологию одним JSON Schema (draft "
                   "2020-12) — его компилирует любой стандартный валидатор; в JavaScript это ajv 8 (Ajv2020, "
                   "strict: false):\n\n" + SCHEMA_PY + "\n\n"
                   "3. Дайте графы агенту: добавьте в его клиент MCP-адрес сервера (ниже — Claude Code; заголовок "
@@ -672,12 +672,12 @@ TOPICS = [
                   "больше схемы: существует ли узел, занят ли ключ, число связей, циклы."
                   "\n\n"
                   "Совет: прогоните шаг 1 на настоящей пачке из своей системы ещё до того, как писать код "
-                  "синхронизации, — ответ назовёт каждое поле, которое модель не примет.",
+                  "синхронизации, — ответ назовёт каждое поле, которое онтология не примет.",
             "de": "Drei erste Aufrufe, die Sie von Hand machen sollten; die Regeln folgen in den nächsten Themen."
                   "\n\n"
                   "1. Fragen Sie den Server nach einem Objekt. /api/validate führt dieselbe Prüfung wie ein "
                   "Schreibvorgang aus, speichert nichts und nennt alle Probleme auf einmal:\n\n" + VALIDATE + "\n\n"
-                  "2. Holen Sie einmal das Schema für die Prüfung bei Ihnen. /api/schema liefert das Modell als ein "
+                  "2. Holen Sie einmal das Schema für die Prüfung bei Ihnen. /api/schema liefert die Ontologie als ein "
                   "JSON Schema (draft 2020-12), das jeder Standard-Validator kompiliert; in JavaScript ajv 8 (Ajv2020, "
                   "strict: false):\n\n" + SCHEMA_PY + "\n\n"
                   "3. Geben Sie einem Agenten die Graphen: tragen Sie die MCP-Adresse des Servers in seinen Client ein "
@@ -688,12 +688,12 @@ TOPICS = [
                   "der Verknüpfungen, Zyklen."
                   "\n\n"
                   "Tipp: Lassen Sie Schritt 1 über einen echten Stapel aus Ihrem System laufen, bevor Sie Code für den "
-                  "Abgleich schreiben — die Antwort nennt jedes Feld, das das Modell ablehnen wird.",
+                  "Abgleich schreiben — die Antwort nennt jedes Feld, das die Ontologie ablehnen wird.",
             "en": "Three first calls worth making by hand; the rules come in the next topics."
                   "\n\n"
                   "1. Ask the server about one object. /api/validate runs the very check a write meets, stores nothing "
                   "and names every problem at once:\n\n" + VALIDATE + "\n\n"
-                  "2. Fetch the schema once, to check locally. /api/schema answers the model as one JSON Schema (draft "
+                  "2. Fetch the schema once, to check locally. /api/schema answers the ontology as one JSON Schema (draft "
                   "2020-12) that any standard validator compiles; in JavaScript, ajv 8 (Ajv2020, strict: false):\n\n" +
                   SCHEMA_PY + "\n\n"
                   "3. Give an agent the graphs: add the server's MCP address to its client (Claude Code below; the "
@@ -703,7 +703,7 @@ TOPICS = [
                   "than the schema: whether a node exists, whether a key is taken, link counts, cycles."
                   "\n\n"
                   "Tip: run step 1 on a real batch from your system before you write any sync code — the answer names "
-                  "every field the model will refuse.",
+                  "every field the ontology will refuse.",
         },
         example={
             "ru": "Разработчица подключает каталог сервисов к «Платформе — продакшен» и в первое утро делает три "
@@ -752,19 +752,19 @@ TOPICS = [
                     "All three problems; nothing stored"], 3)),
             sc(ru=("Сборка каталога должна проверять выгрузку у себя, без запроса на каждую запись. Что ей взять один "
                    "раз?",
-                   ["POST /api/schema — модель как JSON Schema (draft 2020-12)",
+                   ["POST /api/schema — онтология как JSON Schema (draft 2020-12)",
                     "POST /api/validate с пустым телом",
                     "Экспорт графа в RDF",
                     "POST /api/changes с since: 0"], 0),
                de=("Der Build des Katalogs soll den Export bei sich prüfen, ohne Anfrage je Datensatz. Was holt er "
                    "einmal?",
-                   ["POST /api/schema — das Modell als JSON Schema (draft 2020-12)",
+                   ["POST /api/schema — die Ontologie als JSON Schema (draft 2020-12)",
                     "POST /api/validate mit leerem Body",
                     "Den RDF-Export des Graphen",
                     "POST /api/changes mit since: 0"], 0),
                en=("The catalog's build should check its export locally, with no request per record. What does it "
                    "fetch once?",
-                   ["POST /api/schema — the model as a JSON Schema (draft 2020-12)",
+                   ["POST /api/schema — the ontology as a JSON Schema (draft 2020-12)",
                     "POST /api/validate with an empty body",
                     "The graph's RDF export",
                     "POST /api/changes with since: 0"], 0)),
@@ -799,7 +799,7 @@ TOPICS = [
         },
         explain={
             "ru": p(
-                """Назовите граф данных (`"graph"`: его копия и его узлы — связи могут к ним вести, их связи считаются к максимуму, их ключи заняты) или граф-модель (`"ontology"`: только модель, связи лишь между присланным). И одна из трёх форм:""",
+                """Назовите граф данных (`"graph"`: его копия и его узлы — связи могут к ним вести, их связи считаются к максимуму, их ключи заняты) или граф онтологии (`"ontology"`: только онтология, связи лишь между присланным). И одна из трёх форм:""",
                 """  {"graph": "urn:acme:platform:prod", "nodes": […], "edges": […]}
   {"graph": "urn:acme:platform:prod", "type": "Service", "object": {…}}
   {"ontology": "urn:acme:ontology:platform", "type": "Service", "objects": [{…}, {…}]}""",
@@ -811,7 +811,7 @@ TOPICS = [
                 """`ref` — `nodes[i]`, `edges[i]`, `object` или `objects[i]` (у узла есть и `id`). Коды правил: `required`, `kind`, `min`, `max`, `pattern`, `enum`, `distinct`, `unknown-field`, `unknown-type`, `unknown-relation`, `relation-not-allowed`, `unknown-node`, `too-many-links`, `identity-taken`, `no-identity`, `cycle` (для предложений ещё `duplicate`, `was-rejected`). ==Невыполненные минимумы связей приходят в `gaps`, никогда не в problems.== `problems` рядом с `items` — то, что не принадлежит одному элементу. Доступ — как у `/api/patch`: открыт, пока не задан `[:api :token]` (или `:clients`). Агентам MCP — инструмент чтения `validate-json`.""",
             ),
             "de": p(
-                """Nennen Sie einen Datengraphen (`"graph"`: seine Kopie und seine Knoten — Kanten dürfen zu ihnen führen, ihre Kanten zählen zum Maximum, ihre Schlüssel sind belegt) oder einen Modell-Graphen (`"ontology"`: nur das Modell, Kanten nur zwischen dem Gesendeten). Dazu eine von drei Formen:""",
+                """Nennen Sie einen Datengraphen (`"graph"`: seine Kopie und seine Knoten — Kanten dürfen zu ihnen führen, ihre Kanten zählen zum Maximum, ihre Schlüssel sind belegt) oder einen Ontologie-Graphen (`"ontology"`: nur die Ontologie, Kanten nur zwischen dem Gesendeten). Dazu eine von drei Formen:""",
                 """  {"graph": "urn:acme:platform:prod", "nodes": […], "edges": […]}
   {"graph": "urn:acme:platform:prod", "type": "Service", "object": {…}}
   {"ontology": "urn:acme:ontology:platform", "type": "Service", "objects": [{…}, {…}]}""",
@@ -823,7 +823,7 @@ TOPICS = [
                 """`ref` ist `nodes[i]`, `edges[i]`, `object` oder `objects[i]` (ein Knoten hat auch seine `id`). Die Regelcodes: `required`, `kind`, `min`, `max`, `pattern`, `enum`, `distinct`, `unknown-field`, `unknown-type`, `unknown-relation`, `relation-not-allowed`, `unknown-node`, `too-many-links`, `identity-taken`, `no-identity`, `cycle` (für Vorschläge außerdem `duplicate`, `was-rejected`). ==Nicht erreichte Minima von Verbindungen kommen unter `gaps`, nie als Problem.== `problems` neben `items` hält, was zu keinem einzelnen Element gehört. Zugang wie bei `/api/patch`: offen, bis `[:api :token]` (oder `:clients`) gesetzt ist. MCP-Agenten haben das Lesewerkzeug `validate-json`.""",
             ),
             "en": p(
-                """Name a data graph (`"graph"`: its copy and its nodes — edges may reach them, their links count toward a max, their identities are taken) or a model graph (`"ontology"`: that model alone, edges only among what you send). Then one of three shapes:""",
+                """Name a data graph (`"graph"`: its copy and its nodes — edges may reach them, their links count toward a max, their identities are taken) or an ontology graph (`"ontology"`: that ontology alone, edges only among what you send). Then one of three shapes:""",
                 """  {"graph": "urn:acme:platform:prod", "nodes": […], "edges": […]}
   {"graph": "urn:acme:platform:prod", "type": "Service", "object": {…}}
   {"ontology": "urn:acme:ontology:platform", "type": "Service", "objects": [{…}, {…}]}""",
@@ -900,33 +900,33 @@ TOPICS = [
         kind=":procedure",
         requires=["api-validate"],
         source="src-install",
-        title={"ru": "Модель как JSON Schema", "de": "Das Modell als JSON Schema", "en": "The model as JSON Schema"},
+        title={"ru": "Онтология как JSON Schema", "de": "Die Ontologie als JSON Schema", "en": "The ontology as JSON Schema"},
         definition={
-            "ru": "`POST /api/schema` отдаёт модель графа одним документом JSON Schema (draft 2020-12), который проверяет целый патч. У документа есть версия: клиент берёт его один раз и проверяет у себя.",
-            "de": "`POST /api/schema` liefert das Modell eines Graphen als ein JSON-Schema-Dokument (Draft 2020-12), das einen ganzen Patch prüft. Es ist versioniert: Ein Client holt es einmal und prüft lokal.",
-            "en": "`POST /api/schema` answers a graph's model as one JSON Schema document (draft 2020-12) that validates a whole patch. It is versioned, so a client fetches it once and checks locally.",
+            "ru": "`POST /api/schema` отдаёт онтологию графа одним документом JSON Schema (draft 2020-12), который проверяет целый патч. У документа есть версия: клиент берёт его один раз и проверяет у себя.",
+            "de": "`POST /api/schema` liefert die Ontologie eines Graphen als ein JSON-Schema-Dokument (Draft 2020-12), das einen ganzen Patch prüft. Es ist versioniert: Ein Client holt es einmal und prüft lokal.",
+            "en": "`POST /api/schema` answers a graph's ontology as one JSON Schema document (draft 2020-12) that validates a whole patch. It is versioned, so a client fetches it once and checks locally.",
         },
         explain={
             "ru": p(
-                """Запрос — `{"graph": "urn:acme:platform:prod"}` (копия, которую держит граф данных), `{"ontology": "urn:acme:ontology:platform"}` (модель такой, какой её возьмёт граф данных), плюс `"type": "Service"` — только свойства одного типа. Токен тот же, что у `/api/patch`.""",
-                """Документ проверяет `{"nodes": […], "edges": […]}` так, как их принимает `/api/patch`; `$defs/node` и `$defs/edge` работают и поодиночке. `types.<T>` — свойства нового узла, с обязательными полями; `relations` — свойства связи, правила связей в `x-rules`; подписи enum — `x-enum-labels`. `x-version` (он же в `$id`) — хеш схемы: меняется ровно тогда, когда меняется модель (у графа данных — когда он берёт новую копию). Перед пакетом пошлите `{"graph": …, "version": "…"}` → `{"unchanged": true}` или `If-None-Match` → 304.""",
-                """Схема проверяет: у узла только свои поля; его тип — из модели; свойства подходят к типу так, как их встречает merge (ничего не обязательно, `null` убирает свойство); связь, её свойства; область и диапазон — но только для конца, названного `{"type", "key"}`. ==Всё, для чего нужен сам граф, проверяет только сервер:== новый ли узел (тогда заголовок и обязательные поля — сверяйте с `types.<T>` сами), есть ли узлы и концы, занят ли ключ, счёт связей, циклы, тип конца, данного id. Что схема отклонит, отклонит и сервер, — но не наоборот.""",
+                """Запрос — `{"graph": "urn:acme:platform:prod"}` (копия, которую держит граф данных), `{"ontology": "urn:acme:ontology:platform"}` (онтология такой, какой её возьмёт граф данных), плюс `"type": "Service"` — только свойства одного типа. Токен тот же, что у `/api/patch`.""",
+                """Документ проверяет `{"nodes": […], "edges": […]}` так, как их принимает `/api/patch`; `$defs/node` и `$defs/edge` работают и поодиночке. `types.<T>` — свойства нового узла, с обязательными полями; `relations` — свойства связи, правила связей в `x-rules`; подписи enum — `x-enum-labels`. `x-version` (он же в `$id`) — хеш схемы: меняется ровно тогда, когда меняется онтология (у графа данных — когда он берёт новую копию). Перед пакетом пошлите `{"graph": …, "version": "…"}` → `{"unchanged": true}` или `If-None-Match` → 304.""",
+                """Схема проверяет: у узла только свои поля; его тип — из онтологии; свойства подходят к типу так, как их встречает merge (ничего не обязательно, `null` убирает свойство); связь, её свойства; область и диапазон — но только для конца, названного `{"type", "key"}`. ==Всё, для чего нужен сам граф, проверяет только сервер:== новый ли узел (тогда заголовок и обязательные поля — сверяйте с `types.<T>` сами), есть ли узлы и концы, занят ли ключ, счёт связей, циклы, тип конца, данного id. Что схема отклонит, отклонит и сервер, — но не наоборот.""",
                 """Рабочий порядок: локальная схема → `/api/validate` → `/api/patch`. Python (jsonschema ≥ 4.18; в ajv 8 — `ajv/dist/2020` со `strict: false`):""",
                 """  v = Draft202012Validator(schema)
   for e in v.iter_errors(patch): print(e.json_path, e.message)""",
             ),
             "de": p(
-                """Die Anfrage: `{"graph": "urn:acme:platform:prod"}` (die Kopie, die der Datengraph hält), `{"ontology": "urn:acme:ontology:platform"}` (das Modell, wie ein Datengraph es übernähme), dazu `"type": "Service"` — nur die Eigenschaften eines Typs. Derselbe Token wie für `/api/patch`.""",
-                """Das Dokument prüft `{"nodes": […], "edges": […]}`, wie `/api/patch` sie annimmt; `$defs/node` und `$defs/edge` funktionieren auch einzeln. `types.<T>` sind die Eigenschaften eines neuen Knotens samt Pflichtfeldern; `relations` die einer Kante, Verbindungsregeln unter `x-rules`; enum-Labels als `x-enum-labels`. `x-version` (auch in `$id`) ist ein Hash des Schemas: Er ändert sich genau dann, wenn sich das Modell ändert (bei einem Datengraphen: wenn er eine neue Kopie übernimmt). Vor einem Stapel senden Sie `{"graph": …, "version": "…"}` → `{"unchanged": true}`, oder `If-None-Match` → 304.""",
-                """Das Schema prüft: Ein Knoten trägt nur seine eigenen Felder; sein Typ gehört zum Modell; seine Eigenschaften passen zum Typ, wie ein Merge sie antrifft (nichts ist Pflicht, `null` entfernt eine Eigenschaft); die Relation einer Kante und ihre Eigenschaften; Domäne und Wertebereich — aber nur für ein Ende, das als `{"type", "key"}` benannt ist. ==Alles, wofür es den Graphen selbst braucht, prüft nur der Server:== ob ein Knoten neu ist (dann Titel und Pflichtfelder — gegen `types.<T>` prüfen Sie selbst), ob Knoten und Enden existieren, ob ein Schlüssel belegt ist, die Zahl der Verbindungen, Zyklen, der Typ eines als id genannten Endes. Was das Schema ablehnt, lehnt auch der Server ab — nicht umgekehrt.""",
+                """Die Anfrage: `{"graph": "urn:acme:platform:prod"}` (die Kopie, die der Datengraph hält), `{"ontology": "urn:acme:ontology:platform"}` (die Ontologie, wie ein Datengraph sie übernähme), dazu `"type": "Service"` — nur die Eigenschaften eines Typs. Derselbe Token wie für `/api/patch`.""",
+                """Das Dokument prüft `{"nodes": […], "edges": […]}`, wie `/api/patch` sie annimmt; `$defs/node` und `$defs/edge` funktionieren auch einzeln. `types.<T>` sind die Eigenschaften eines neuen Knotens samt Pflichtfeldern; `relations` die einer Kante, Verbindungsregeln unter `x-rules`; enum-Labels als `x-enum-labels`. `x-version` (auch in `$id`) ist ein Hash des Schemas: Er ändert sich genau dann, wenn sich die Ontologie ändert (bei einem Datengraphen: wenn er eine neue Kopie übernimmt). Vor einem Stapel senden Sie `{"graph": …, "version": "…"}` → `{"unchanged": true}`, oder `If-None-Match` → 304.""",
+                """Das Schema prüft: Ein Knoten trägt nur seine eigenen Felder; sein Typ gehört zur Ontologie; seine Eigenschaften passen zum Typ, wie ein Merge sie antrifft (nichts ist Pflicht, `null` entfernt eine Eigenschaft); die Relation einer Kante und ihre Eigenschaften; Domäne und Wertebereich — aber nur für ein Ende, das als `{"type", "key"}` benannt ist. ==Alles, wofür es den Graphen selbst braucht, prüft nur der Server:== ob ein Knoten neu ist (dann Titel und Pflichtfelder — gegen `types.<T>` prüfen Sie selbst), ob Knoten und Enden existieren, ob ein Schlüssel belegt ist, die Zahl der Verbindungen, Zyklen, der Typ eines als id genannten Endes. Was das Schema ablehnt, lehnt auch der Server ab — nicht umgekehrt.""",
                 """Der Ablauf: lokales Schema → `/api/validate` → `/api/patch`. Python (jsonschema ≥ 4.18; in ajv 8 `ajv/dist/2020` mit `strict: false`):""",
                 """  v = Draft202012Validator(schema)
   for e in v.iter_errors(patch): print(e.json_path, e.message)""",
             ),
             "en": p(
-                """The request: `{"graph": "urn:acme:platform:prod"}` (the copy the data graph holds), `{"ontology": "urn:acme:ontology:platform"}` (the model as a data graph would take it), plus `"type": "Service"` for one type's properties alone. The same token as `/api/patch`.""",
-                """The document validates `{"nodes": […], "edges": […]}` as `/api/patch` takes them; `$defs/node` and `$defs/edge` work alone too. `types.<T>` holds a new node's properties, required fields included; `relations` an edge's, link rules under `x-rules`; enum labels come as `x-enum-labels`. `x-version` (also in `$id`) is a hash of the schema: it changes exactly when the model does (for a data graph: when it takes a new copy). Before a batch send `{"graph": …, "version": "…"}` → `{"unchanged": true}`, or `If-None-Match` → 304.""",
-                """The schema checks: a node carries only its own fields; its type is one of the model's; its properties fit the type as a merge meets them (nothing required, `null` removes a property); an edge's relation and properties; domain and range — but only for an end named `{"type", "key"}`. ==Whatever needs the graph itself only the server checks:== whether a node is new (then its title and required fields — check those against `types.<T>` yourself), whether nodes and ends exist, identities taken, link counts, cycles, the type of an end given as an id. What the schema refuses the server refuses too — not the other way round.""",
+                """The request: `{"graph": "urn:acme:platform:prod"}` (the copy the data graph holds), `{"ontology": "urn:acme:ontology:platform"}` (the ontology as a data graph would take it), plus `"type": "Service"` for one type's properties alone. The same token as `/api/patch`.""",
+                """The document validates `{"nodes": […], "edges": […]}` as `/api/patch` takes them; `$defs/node` and `$defs/edge` work alone too. `types.<T>` holds a new node's properties, required fields included; `relations` an edge's, link rules under `x-rules`; enum labels come as `x-enum-labels`. `x-version` (also in `$id`) is a hash of the schema: it changes exactly when the ontology does (for a data graph: when it takes a new copy). Before a batch send `{"graph": …, "version": "…"}` → `{"unchanged": true}`, or `If-None-Match` → 304.""",
+                """The schema checks: a node carries only its own fields; its type is one of the ontology's; its properties fit the type as a merge meets them (nothing required, `null` removes a property); an edge's relation and properties; domain and range — but only for an end named `{"type", "key"}`. ==Whatever needs the graph itself only the server checks:== whether a node is new (then its title and required fields — check those against `types.<T>` yourself), whether nodes and ends exist, identities taken, link counts, cycles, the type of an end given as an id. What the schema refuses the server refuses too — not the other way round.""",
                 """The workflow: local schema → `/api/validate` → `/api/patch`. Python (jsonschema ≥ 4.18; in ajv 8, `ajv/dist/2020` with `strict: false`):""",
                 """  v = Draft202012Validator(schema)
   for e in v.iter_errors(patch): print(e.json_path, e.message)""",
@@ -937,7 +937,7 @@ TOPICS = [
                 """Ночная синхронизация шлёт в «Платформу — продакшен» сервисы из реестра.""",
                 """1. Один раз: `POST /api/schema {"graph": "urn:acme:platform:prod"}`, файл и его `x-version` сохранены.""",
                 """2. Перед каждым пакетом — `{"graph": …, "version": "<сохранённая>"}`: `{"unchanged": true}`, файл годится.""",
-                """3. Локально схема ловит `"replicas": "12"` (текст вместо целого) и связь `"relation": "depends-on"` — такой связи в модели нет. Чинится без единого запроса к графу.""",
+                """3. Локально схема ловит `"replicas": "12"` (текст вместо целого) и связь `"relation": "depends-on"` — такой связи в онтологии нет. Чинится без единого запроса к графу.""",
                 """4. `/api/validate` ловит то, чего схема не видит: slug, который уже занят (`identity-taken`), второй `owned-by` (`too-many-links`).""",
                 """5. Чистый пакет уходит в `/api/patch` со своим `id` → 200.""",
             ),
@@ -945,7 +945,7 @@ TOPICS = [
                 """Ein nächtlicher Abgleich schreibt Dienste aus einem Register nach «Plattform — Produktion».""",
                 """1. Einmal: `POST /api/schema {"graph": "urn:acme:platform:prod"}`, Datei und `x-version` werden aufbewahrt.""",
                 """2. Vor jedem Stapel `{"graph": …, "version": "<aufbewahrte>"}`: `{"unchanged": true}`, die Datei gilt noch.""",
-                """3. Lokal fängt das Schema `"replicas": "12"` (Text statt Ganzzahl) und `"relation": "depends-on"` — diese Relation hat das Modell nicht. Behoben ohne eine einzige Anfrage an den Graphen.""",
+                """3. Lokal fängt das Schema `"replicas": "12"` (Text statt Ganzzahl) und `"relation": "depends-on"` — diese Relation hat die Ontologie nicht. Behoben ohne eine einzige Anfrage an den Graphen.""",
                 """4. `/api/validate` fängt, was das Schema nicht sieht: einen schon vergebenen slug (`identity-taken`), ein zweites `owned-by` (`too-many-links`).""",
                 """5. Der saubere Stapel geht mit seiner `id` an `/api/patch` → 200.""",
             ),
@@ -953,7 +953,7 @@ TOPICS = [
                 """A nightly sync writes services from a registry into «Platform — production».""",
                 """1. Once: `POST /api/schema {"graph": "urn:acme:platform:prod"}`; the file and its `x-version` are kept.""",
                 """2. Before each batch, `{"graph": …, "version": "<kept>"}`: `{"unchanged": true}`, the file still holds.""",
-                """3. Locally the schema catches `"replicas": "12"` (text instead of an integer) and `"relation": "depends-on"` — the model has no such relation. Fixed without a single request to the graph.""",
+                """3. Locally the schema catches `"replicas": "12"` (text instead of an integer) and `"relation": "depends-on"` — the ontology has no such relation. Fixed without a single request to the graph.""",
                 """4. `/api/validate` catches what the schema cannot see: a slug already taken (`identity-taken`), a second `owned-by` (`too-many-links`).""",
                 """5. The clean batch goes to `/api/patch` with its `id` → 200.""",
             ),
@@ -986,17 +986,17 @@ TOPICS = [
             sc(ru=("Когда меняется `x-version` у схемы графа данных?",
                    ["При каждой записи: голова графа ведь сдвигается",
                     "Раз в сутки, чтобы клиенты регулярно обновлялись",
-                    "С моделью (граф данных — с новой копией)",
+                    "С онтологией (граф данных — с новой копией)",
                     "Когда сервер перезапускается и заново читает графы"], 2),
                de=("Wann ändert sich die `x-version` des Schemas eines Datengraphen?",
                    ["Bei jeder Schreiboperation, weil der Kopf des Graphen wandert",
                     "Einmal am Tag, damit Clients regelmäßig auffrischen",
-                    "Mit dem Modell (Datengraph: mit neuer Kopie)",
+                    "Mit der Ontologie (Datengraph: mit neuer Kopie)",
                     "Wenn der Server neu startet und die Graphen neu liest"], 2),
                en=("When does a data graph's schema `x-version` change?",
                    ["On every write, since the graph's head moves",
                     "Once a day, so that clients refresh regularly",
-                    "With the model (a data graph: on a new copy)",
+                    "With the ontology (a data graph: on a new copy)",
                     "Whenever the server restarts and rereads its graphs"], 2)),
         ],
     ),
@@ -1016,19 +1016,19 @@ TOPICS = [
         },
         explain={
             "ru": ("Конвейер деплоя присылает каждый релиз патчем. Рабочий порядок — четыре шага."
-                   "\n\n1. Один раз взять схему: `POST /api/schema {\"graph\": \"urn:acme:platform:prod\"}`. Хранить вместе с `x-version`; перед пакетом слать `\"version\"` — пока модель не менялась, ответ `{\"unchanged\": true, …}`.\n"
+                   "\n\n1. Один раз взять схему: `POST /api/schema {\"graph\": \"urn:acme:platform:prod\"}`. Хранить вместе с `x-version`; перед пакетом слать `\"version\"` — пока онтология не менялась, ответ `{\"unchanged\": true, …}`.\n"
                    "2. Проверить локально любым валидатором draft 2020-12. Он ловит форму, типы, виды полей, границы, шаблоны, enum, а для концов вида `{\"type\", \"key\"}` — ещё домен и диапазон связи.\n"
                    "3. `POST /api/validate` с патчем как есть (`id` и `mode` принимаются; `base`, `remove`, `set`, `create` — нет). Сервер прогоняет ту же проверку, что и запись, и отвечает о КАЖДОЙ проблеме каждого элемента — включая то, что знает только граф: новый ли узел (тогда нужны `title` и обязательные поля), существуют ли концы, занята ли идентичность, максимум связей, цикл. Недобор минимума связей приходит в `gaps` и отказом не считается.\n"
                    "4. `POST /api/patch`."
                    "\n\nОтвет `422` называет несоответствия: `{\"error\": \"property-misfit\", \"detail\": [[id узла, тип, {поле: [причины]}]], \"event\": ваш id}`. Ничего не сохранено, поэтому ==после исправления шлите с тем же `id`==: он свободен, и потерянный ответ потом всё равно узнается. В очереди `422`, `400`, `409 id-reused` и `410` идут в очередь недоставленных — повтор не поможет; `5xx` и сетевые ошибки повторяют."),
             "de": ("Eine Deploy-Pipeline schickt jedes Release als Patch. Der Ablauf hat vier Schritte."
-                   "\n\n1. Einmal das Schema holen: `POST /api/schema {\"graph\": \"urn:acme:platform:prod\"}`. Mit seiner `x-version` aufbewahren; vor einem Stapel `\"version\"` senden — solange das Modell gleich ist, kommt `{\"unchanged\": true, …}`.\n"
+                   "\n\n1. Einmal das Schema holen: `POST /api/schema {\"graph\": \"urn:acme:platform:prod\"}`. Mit seiner `x-version` aufbewahren; vor einem Stapel `\"version\"` senden — solange die Ontologie gleich ist, kommt `{\"unchanged\": true, …}`.\n"
                    "2. Lokal prüfen, mit jedem Validator für Draft 2020-12. Er fängt die Form, Typen, Feldarten, Grenzen, Muster, Enums und für Enden der Form `{\"type\", \"key\"}` auch Domain und Range der Beziehung.\n"
                    "3. `POST /api/validate` mit dem Patch, wie er ist (`id` und `mode` werden angenommen; `base`, `remove`, `set`, `create` nicht). Der Server führt dieselbe Prüfung aus wie ein Schreibvorgang und meldet JEDES Problem jedes Elements — auch was nur der Graph weiß: ist der Knoten neu (dann braucht er `title` und die Pflichtfelder), gibt es die Enden, ist eine Identität vergeben, ein Verknüpfungsmaximum, ein Zyklus. Ein nicht erreichtes Minimum kommt in `gaps` und ist keine Ablehnung.\n"
                    "4. `POST /api/patch`."
                    "\n\nEine `422` nennt die Abweichungen: `{\"error\": \"property-misfit\", \"detail\": [[Knoten-id, Typ, {Feld: [Gründe]}]], \"event\": Ihre id}`. Nichts wurde gespeichert, darum ==nach der Korrektur mit derselben `id` senden==: sie ist frei, und eine später verlorene Antwort wird trotzdem erkannt. In einer Queue gehen `422`, `400`, `409 id-reused` und `410` in die Dead-Letter-Queue — Wiederholen hilft nicht; `5xx` und Netzfehler werden wiederholt."),
             "en": ("A deploy pipeline sends each release as a patch. The workflow has four steps."
-                   "\n\n1. Fetch the schema once: `POST /api/schema {\"graph\": \"urn:acme:platform:prod\"}`. Keep it with its `x-version`; before a batch send `\"version\"` — while the model is unchanged the answer is `{\"unchanged\": true, …}`.\n"
+                   "\n\n1. Fetch the schema once: `POST /api/schema {\"graph\": \"urn:acme:platform:prod\"}`. Keep it with its `x-version`; before a batch send `\"version\"` — while the ontology is unchanged the answer is `{\"unchanged\": true, …}`.\n"
                    "2. Validate locally with any draft 2020-12 validator. It catches the shape, the types, field kinds, limits, patterns, enums, and for ends named `{\"type\", \"key\"}` the relation's domain and range.\n"
                    "3. `POST /api/validate` with the patch as it is (`id` and `mode` are taken; `base`, `remove`, `set`, `create` are not). The server runs the very check a write meets and answers EVERY problem of every item — including what only the graph knows: is the node new (then it needs `title` and its required fields), do the ends exist, is an identity taken, a link maximum, a cycle. A link minimum not met comes back in `gaps`, never as a refusal.\n"
                    "4. `POST /api/patch`."
@@ -1337,17 +1337,17 @@ TOPICS = [
                    ["Все инструменты; запись откажет при вызове",
                     "Только чтение; ни `change`, ни `create-graph`",
                     "Ничего, пока не включена запись",
-                    "Запись только в графах моделей, чтение везде"], 1),
+                    "Запись только в графах онтологий, чтение везде"], 1),
                de=("Der Betreiber hat `[:mcp :token]` gesetzt, `[:mcp :writes]` aber nicht angerührt. Was sieht der Agent in der Werkzeugliste?",
                    ["Alle Werkzeuge; Schreiben scheitert beim Aufruf",
                     "Nur Lesen; weder `change` noch `create-graph`",
                     "Nichts, bis Schreiben eingeschaltet ist",
-                    "Schreiben nur in Modell-Graphen"], 1),
+                    "Schreiben nur in Ontologie-Graphen"], 1),
                en=("The operator set `[:mcp :token]` and left `[:mcp :writes]` alone. What does the agent see in its tool list?",
                    ["Every tool; a write is refused when it is called",
                     "Read tools only; no `change`, no `create-graph`",
                     "Nothing until writes are turned on",
-                    "Writes in model graphs only"], 1)),
+                    "Writes in ontology graphs only"], 1)),
             sc(ru=("Агент впервые видит граф и должен добавить в него узлы. С чего ему начать?",
                    ["С `describe-ontology`: типы, связи, обязательные поля",
                     "С `change` с пробным узлом — отказ покажет правила",
@@ -1386,29 +1386,29 @@ TOPICS = [
         kind=":procedure",
         requires=[],
         source="src-readme",
-        title={"ru": "Модель из другого редактора: импорт Turtle",
-               "de": "Ein Modell aus einem anderen Editor: Turtle-Import",
-               "en": "A model from another editor: Turtle import"},
+        title={"ru": "Онтология из другого редактора: импорт Turtle",
+               "de": "Eine Ontologie aus einem anderen Editor: Turtle-Import",
+               "en": "An ontology from another editor: Turtle import"},
         definition={
-            "ru": "Редакторы онтологий — Protégé, TopBraid, VocBench — сохраняют модель в Turtle (.ttl). Приложенный в ассистенте, такой файл становится типами и связями, предложенными карточками в графе-модели. Вместе с экспортом в RDF (следующая тема) это путь, которым модели и графы ходят между Loretile и другими инструментами.",
-            "de": "Ontologie-Editoren — Protégé, TopBraid, VocBench — speichern ein Modell als Turtle (.ttl). Im Assistenten angehängt, wird eine solche Datei zu Typen und Relationen, als Karten in einem Modell-Graphen vorgeschlagen. Zusammen mit dem RDF-Export (nächstes Thema) ist das der Weg, auf dem Modelle und Graphen zwischen Loretile und anderen Werkzeugen wandern.",
-            "en": "Ontology editors — Protégé, TopBraid, VocBench — save a model as Turtle (.ttl). Attached in the assistant, such a file becomes types and relations proposed as cards in a model graph. Together with the RDF export (the next topic), this is how models and graphs travel between Loretile and other tools.",
+            "ru": "Редакторы онтологий — Protégé, TopBraid, VocBench — сохраняют онтологию в Turtle (.ttl). Приложенный в ассистенте, такой файл становится типами и связями, предложенными карточками в графе онтологии. Вместе с экспортом в RDF (следующая тема) это путь, которым онтологии и графы ходят между Loretile и другими инструментами.",
+            "de": "Ontologie-Editoren — Protégé, TopBraid, VocBench — speichern eine Ontologie als Turtle (.ttl). Im Assistenten angehängt, wird eine solche Datei zu Typen und Relationen, als Karten in einem Ontologie-Graphen vorgeschlagen. Zusammen mit dem RDF-Export (nächstes Thema) ist das der Weg, auf dem Ontologien und Graphen zwischen Loretile und anderen Werkzeugen wandern.",
+            "en": "Ontology editors — Protégé, TopBraid, VocBench — save an ontology as Turtle (.ttl). Attached in the assistant, such a file becomes types and relations proposed as cards in an ontology graph. Together with the RDF export (the next topic), this is how ontologies and graphs travel between Loretile and other tools.",
         },
         explain={
             "ru": p(
-                """Сохраните модель в Turtle (RDF/XML не читается — только Turtle) и приложите файл в ассистенте. В графе-модели он читается сразу. Везде ещё — в графе данных, в пустом графе, на странице «Графы» — ассистент сначала спросит «Что сделать с «platform.ttl»?», и уже выбрано «Извлечь из него модель»: «Продолжить» создаёт новый граф-модель, названный по файлу, и читает файл туда (в пустом графе вариант зовётся «Свою модель из этого документа»: модель называется по графу, и сам граф встаёт на неё). ИИ-модель не участвует: файл разбирает парсер, типы и связи приходят карточками — «Предложено типов: 6, связей: 9. Примите нужные — связь приводит свои типы с собой.»""",
+                """Сохраните онтологию в Turtle (RDF/XML не читается — только Turtle) и приложите файл в ассистенте. В графе онтологии он читается сразу. Везде ещё — в графе данных, в пустом графе, на странице «Графы» — ассистент сначала спросит «Что сделать с «platform.ttl»?», и уже выбрано «Извлечь из него онтологию»: «Продолжить» создаёт новый граф онтологии, названный по файлу, и читает файл туда (в пустом графе вариант зовётся «Свою онтологию из этого документа»: онтология называется по графу, и сам граф встаёт на неё). ИИ-модель не участвует: файл разбирает парсер, типы и связи приходят карточками — «Предложено типов: 6, связей: 9. Примите нужные — связь приводит свои типы с собой.»""",
                 """Что читается: классы (`owl:Class`, `rdfs:Class`) → типы; `owl:ObjectProperty` и `rdf:Property`, чей диапазон — класс из файла → связи; подпись — `rdfs:label` / `skos:prefLabel` на языке приложения, потом английская, потом без тега, иначе локальное имя словами; описание — `rdfs:comment` / `skos:definition` / `dcterms:description`; концы — `rdfs:domain` / `rdfs:range` (и именованные классы `owl:unionOf`; `owl:Thing` или ничего — любой тип); `owl:inverseOf` даёт одну связь с подписью обратного направления; `owl:TransitiveProperty` → ацикличная. Id — слаги локальных имён (`OrderLine` → `order-line`), зарезервированный id переименован (`implements` → `implements-x`).""",
-                """Чего нет: свойств данных (`owl:DatatypeProperty`), свойств-аннотаций, индивидов, понятий SKOS, ограничений OWL — импорт их считает и оставляет за бортом. ==Объявления полей, ключи и правила связей из файла не приходят: их добавляют в графе-модели после импорта.== Связь без области или диапазона не соединяет два типа и карточкой не становится. Сломанный файл отклоняется словами.""",
+                """Чего нет: свойств данных (`owl:DatatypeProperty`), свойств-аннотаций, индивидов, понятий SKOS, ограничений OWL — импорт их считает и оставляет за бортом. ==Объявления полей, ключи и правила связей из файла не приходят: их добавляют в графе онтологии после импорта.== Связь без области или диапазона не соединяет два типа и карточкой не становится. Сломанный файл отклоняется словами.""",
             ),
             "de": p(
-                """Speichern Sie das Modell als Turtle (RDF/XML wird nicht gelesen — nur Turtle) und hängen Sie die Datei im Assistenten an. In einem Modell-Graphen wird sie sofort gelesen. Überall sonst — in einem Datengraphen, einem leeren Graphen, auf der Seite «Graphen» — fragt der Assistent zuerst „Was soll mit „platform.ttl“ geschehen?“, und «Ein Modell daraus gewinnen» ist schon gewählt: «Weiter» legt einen neuen Modell-Graphen an, nach der Datei benannt, und liest die Datei dort hinein (in einem leeren Graphen heißt die Wahl «Ihr eigenes Modell aus diesem Dokument»: das Modell wird nach dem Graphen benannt, und der Graph selbst kommt darauf). Kein KI-Modell ist beteiligt: Ein Parser liest die Datei, Typen und Relationen kommen als Karten — «Vorgeschlagen: 6 Typen, 9 Beziehungen. Nehmen Sie an, was passt — eine Beziehung bringt ihre Typen mit.»""",
+                """Speichern Sie die Ontologie als Turtle (RDF/XML wird nicht gelesen — nur Turtle) und hängen Sie die Datei im Assistenten an. In einem Ontologie-Graphen wird sie sofort gelesen. Überall sonst — in einem Datengraphen, einem leeren Graphen, auf der Seite «Graphen» — fragt der Assistent zuerst „Was soll mit „platform.ttl“ geschehen?“, und «Eine Ontologie daraus gewinnen» ist schon gewählt: «Weiter» legt einen neuen Ontologie-Graphen an, nach der Datei benannt, und liest die Datei dort hinein (in einem leeren Graphen heißt die Wahl «Ihre eigene Ontologie aus diesem Dokument»: die Ontologie wird nach dem Graphen benannt, und der Graph selbst kommt darauf). Kein KI-Modell ist beteiligt: Ein Parser liest die Datei, Typen und Relationen kommen als Karten — «Vorgeschlagen: 6 Typen, 9 Beziehungen. Nehmen Sie an, was passt — eine Beziehung bringt ihre Typen mit.»""",
                 """Was gelesen wird: Klassen (`owl:Class`, `rdfs:Class`) → Typen; `owl:ObjectProperty` und eine `rdf:Property`, deren Wertebereich eine Klasse der Datei ist → Relationen; das Label aus `rdfs:label` / `skos:prefLabel` in der Sprache der App, dann Englisch, dann ohne Tag, sonst der lokale Name in Worten; die Beschreibung aus `rdfs:comment` / `skos:definition` / `dcterms:description`; die Enden aus `rdfs:domain` / `rdfs:range` (auch die benannten Klassen eines `owl:unionOf`; `owl:Thing` oder nichts heißt: jeder Typ); `owl:inverseOf` ergibt eine Relation mit dem Label der Gegenrichtung; `owl:TransitiveProperty` → azyklisch. Ids sind Slugs der lokalen Namen (`OrderLine` → `order-line`), eine reservierte id wird umbenannt (`implements` → `implements-x`).""",
-                """Was nicht: Dateneigenschaften (`owl:DatatypeProperty`), Annotationseigenschaften, Individuen, SKOS-Konzepte, OWL-Restriktionen — der Import zählt sie und lässt sie weg. ==Felddeklarationen, Schlüssel und Verbindungsregeln kommen nicht aus der Datei: Sie ergänzen sie nach dem Import im Modell-Graphen.== Eine Relation ohne Domäne oder Wertebereich verbindet keine zwei Typen und wird keine Karte. Eine kaputte Datei wird mit Worten abgelehnt.""",
+                """Was nicht: Dateneigenschaften (`owl:DatatypeProperty`), Annotationseigenschaften, Individuen, SKOS-Konzepte, OWL-Restriktionen — der Import zählt sie und lässt sie weg. ==Felddeklarationen, Schlüssel und Verbindungsregeln kommen nicht aus der Datei: Sie ergänzen sie nach dem Import im Ontologie-Graphen.== Eine Relation ohne Domäne oder Wertebereich verbindet keine zwei Typen und wird keine Karte. Eine kaputte Datei wird mit Worten abgelehnt.""",
             ),
             "en": p(
-                """Save the model as Turtle (RDF/XML is not read — Turtle only) and attach the file in the assistant. In a model graph it is read at once. Anywhere else — a data graph, an empty graph, the “Graphs” page — the assistant first asks “What should I do with "platform.ttl"?”, with “Extract a model from it” already chosen: “Continue” makes a new model graph named after the file and reads the file there (in an empty graph the choice is “Your own model from this document”: the model is named after the graph, and the graph itself is put on it). No AI model is involved: a parser reads the file, and the types and relations come as cards — “Proposed: 6 types, 9 relations. Accept what fits — a relation brings its types along.”""",
+                """Save the ontology as Turtle (RDF/XML is not read — Turtle only) and attach the file in the assistant. In an ontology graph it is read at once. Anywhere else — a data graph, an empty graph, the “Graphs” page — the assistant first asks “What should I do with "platform.ttl"?”, with “Extract an ontology from it” already chosen: “Continue” makes a new ontology graph named after the file and reads the file there (in an empty graph the choice is “Your own ontology from this document”: the ontology is named after the graph, and the graph itself is put on it). No AI model is involved: a parser reads the file, and the types and relations come as cards — “Proposed: 6 types, 9 relations. Accept what fits — a relation brings its types along.”""",
                 """What is read: classes (`owl:Class`, `rdfs:Class`) → types; `owl:ObjectProperty`, and an `rdf:Property` whose range is a class of the file → relations; the label from `rdfs:label` / `skos:prefLabel` in the app's language, then English, then untagged, else the local name in words; the description from `rdfs:comment` / `skos:definition` / `dcterms:description`; the ends from `rdfs:domain` / `rdfs:range` (also the named classes of an `owl:unionOf`; `owl:Thing` or nothing means any type); `owl:inverseOf` makes one relation carrying the other direction's label; `owl:TransitiveProperty` → acyclic. Ids are slugs of the local names (`OrderLine` → `order-line`); a reserved id is renamed (`implements` → `implements-x`).""",
-                """What is not: data properties (`owl:DatatypeProperty`), annotation properties, individuals, SKOS concepts, OWL restrictions — the import counts them and leaves them out. ==Field declarations, identities and link rules do not come from the file: you add them in the model graph after the import.== A relation with no domain or no range joins no two types and does not become a card. A broken file is refused in words.""",
+                """What is not: data properties (`owl:DatatypeProperty`), annotation properties, individuals, SKOS concepts, OWL restrictions — the import counts them and leaves them out. ==Field declarations, identities and link rules do not come from the file: you add them in the ontology graph after the import.== A relation with no domain or no range joins no two types and does not become a card. A broken file is refused in words.""",
             ),
         },
         example={
@@ -1418,10 +1418,10 @@ TOPICS = [
   :Team a owl:Class .
   :ownedBy a owl:ObjectProperty ; rdfs:domain :Service ; rdfs:range :Team .
   :replicas a owl:DatatypeProperty ; rdfs:domain :Service .""",
-                """1. Открываем граф-модель «Модель платформы», прикладываем файл в ассистенте. Приложение по-русски — тип называется «Сервис»; у `:Team` подписи нет — «team».""",
+                """1. Открываем граф онтологии «Онтология платформы», прикладываем файл в ассистенте. Приложение по-русски — тип называется «Сервис»; у `:Team` подписи нет — «team».""",
                 """2. Карточки: типы service и team, связь owned-by («owned by» — локальное имя словами). `replicas` карточкой не стал: это свойство данных.""",
                 """3. Принимаем только owned-by — она приводит с собой оба типа одним изменением.""",
-                """4. Поле `replicas` (целое, 1–200) объявляем у типа уже в графе-модели.""",
+                """4. Поле `replicas` (целое, 1–200) объявляем у типа уже в графе онтологии.""",
             ),
             "de": p(
                 """Ein Ausschnitt aus `platform.ttl`:""",
@@ -1429,10 +1429,10 @@ TOPICS = [
   :Team a owl:Class .
   :ownedBy a owl:ObjectProperty ; rdfs:domain :Service ; rdfs:range :Team .
   :replicas a owl:DatatypeProperty ; rdfs:domain :Service .""",
-                """1. Wir öffnen den Modell-Graphen «Plattformmodell» und hängen die Datei im Assistenten an. Die App ist auf Deutsch — der Typ heißt «Dienst»; `:Team` hat kein Label — «team».""",
+                """1. Wir öffnen den Ontologie-Graphen «Plattformontologie» und hängen die Datei im Assistenten an. Die App ist auf Deutsch — der Typ heißt «Dienst»; `:Team` hat kein Label — «team».""",
                 """2. Die Karten: Typen service und team, Relation owned-by («owned by» — der lokale Name in Worten). `replicas` wurde keine Karte: Es ist eine Dateneigenschaft.""",
                 """3. Wir nehmen nur owned-by an — sie bringt beide Typen in einer Änderung mit.""",
-                """4. Das Feld `replicas` (ganzzahlig, 1–200) deklarieren wir danach am Typ im Modell-Graphen.""",
+                """4. Das Feld `replicas` (ganzzahlig, 1–200) deklarieren wir danach am Typ im Ontologie-Graphen.""",
             ),
             "en": p(
                 """A piece of `platform.ttl`:""",
@@ -1440,10 +1440,10 @@ TOPICS = [
   :Team a owl:Class .
   :ownedBy a owl:ObjectProperty ; rdfs:domain :Service ; rdfs:range :Team .
   :replicas a owl:DatatypeProperty ; rdfs:domain :Service .""",
-                """1. We open the model graph «Platform model» and attach the file in the assistant. The app is in English — the type is called “Service”; Team has no label — “team”.""",
+                """1. We open the ontology graph «Platform ontology» and attach the file in the assistant. The app is in English — the type is called “Service”; Team has no label — “team”.""",
                 """2. The cards: types service and team, relation owned-by (“owned by” — the local name in words). `replicas` did not become a card: it is a data property.""",
                 """3. We accept only owned-by — it brings both types along in one change.""",
-                """4. The field `replicas` (integer, 1–200) we then declare on the type in the model graph.""",
+                """4. The field `replicas` (integer, 1–200) we then declare on the type in the ontology graph.""",
             ),
         },
         items=[
@@ -1471,15 +1471,15 @@ TOPICS = [
                    ["A relation card “from any type to any type”",
                     "The import refuses the whole file as incomplete",
                     "No card: it joins no two types"], 2)),
-            sc(ru=("Вы прикладываете .ttl в ассистенте, пока открыт граф-модель. Что происходит?",
+            sc(ru=("Вы прикладываете .ttl в ассистенте, пока открыт граф онтологии. Что происходит?",
                    ["Его читает парсер, без ИИ-модели; потом карточки",
                     "ИИ-модель читает файл по частям и предлагает карточки",
                     "Типы и связи записываются сразу, без карточек"], 0),
-               de=("Sie hängen eine .ttl im Assistenten an, während ein Modell-Graph offen ist. Was passiert?",
+               de=("Sie hängen eine .ttl im Assistenten an, während ein Ontologie-Graph offen ist. Was passiert?",
                    ["Ein Parser liest sie, ohne KI-Modell; dann Karten",
                     "Das KI-Modell liest die Datei in Teilen und schlägt Karten vor",
                     "Typen und Relationen werden sofort geschrieben, ohne Karten"], 0),
-               en=("You attach a .ttl in the assistant while a model graph is open. What happens?",
+               en=("You attach a .ttl in the assistant while an ontology graph is open. What happens?",
                    ["A parser reads it, no AI model; cards follow",
                     "The AI model reads the file part by part and proposes cards",
                     "Types and relations are written at once, without cards"], 0)),
@@ -1493,24 +1493,24 @@ TOPICS = [
         source="src-readme",
         title={"ru": "Экспорт графа в RDF", "de": "Einen Graphen als RDF exportieren", "en": "Exporting a graph as RDF"},
         definition={
-            "ru": "Любой граф можно скачать одним документом Turtle (`graph.ttl`) для RDF-хранилища, редактора онтологий или других инструментов вашей организации: модель — как OWL, узлы и связи — как тройки. Это путь только наружу: своим форматом Loretile RDF не делает.",
-            "de": "Jeder Graph lässt sich als ein Turtle-Dokument (`graph.ttl`) für einen RDF-Store, einen Ontologie-Editor oder andere Werkzeuge Ihrer Organisation herunterladen: das Modell als OWL, Knoten und Kanten als Tripel. Ein Weg nur hinaus — Loretile macht RDF nicht zu seinem Format.",
-            "en": "Any graph can be downloaded as one Turtle document (`graph.ttl`) for an RDF store, an ontology editor or your organisation's other tools: its model as OWL, its nodes and edges as triples. A way out only — Loretile never makes RDF its own format.",
+            "ru": "Любой граф можно скачать одним документом Turtle (`graph.ttl`) для RDF-хранилища, редактора онтологий или других инструментов вашей организации: онтология — как OWL, узлы и связи — как тройки. Это путь только наружу: своим форматом Loretile RDF не делает.",
+            "de": "Jeder Graph lässt sich als ein Turtle-Dokument (`graph.ttl`) für einen RDF-Store, einen Ontologie-Editor oder andere Werkzeuge Ihrer Organisation herunterladen: die Ontologie als OWL, Knoten und Kanten als Tripel. Ein Weg nur hinaus — Loretile macht RDF nicht zu seinem Format.",
+            "en": "Any graph can be downloaded as one Turtle document (`graph.ttl`) for an RDF store, an ontology editor or your organisation's other tools: its ontology as OWL, its nodes and edges as triples. A way out only — Loretile never makes RDF its own format.",
         },
         explain={
             "ru": p(
                 """На странице «Графы» у графа, который вы уже открывали, за «⋯» есть «Для других программ (RDF/Turtle)». IRI графа — URN из его id: `urn:loretile:<id в процентной кодировке>/`; ничто не притворяется размещённым в сети. Файл берёт любой читатель Turtle — RDF-хранилище, Protégé, TopBraid.""",
-                """Что пишется: сам граф (`lt:Graph`, `dcterms:title`, владелец); модель как `owl:Ontology`, каждый тип — `owl:Class` (подпись, `rdfs:comment` из описания), каждая связь — `owl:ObjectProperty` (подпись с языковым тегом, `lt:inverseLabel`, `rdfs:domain` / `rdfs:range`, класс-объединение для нескольких типов, `owl:SymmetricProperty`, `lt:acyclic`); вопросы компетенции — `lt:CompetencyQuestion` со своим шаблоном; источники; каждый ПРИНЯТЫЙ узел — с классом своего типа, `rdfs:label`, `skos:definition`, свободными свойствами под `vp:`, материалом `lt:material`, `prov:wasDerivedFrom`, `lt:stale`, `owl:deprecated`, `dcterms:creator`, `dcterms:modified`; каждая связь — тройка, а связь со свойствами или выведенная ИИ-моделью — ещё и `rdf:Statement` о ней (`lt:inferred`, `lt:justification`).""",
+                """Что пишется: сам граф (`lt:Graph`, `dcterms:title`, владелец); онтология как `owl:Ontology`, каждый тип — `owl:Class` (подпись, `rdfs:comment` из описания), каждая связь — `owl:ObjectProperty` (подпись с языковым тегом, `lt:inverseLabel`, `rdfs:domain` / `rdfs:range`, класс-объединение для нескольких типов, `owl:SymmetricProperty`, `lt:acyclic`); вопросы компетенции — `lt:CompetencyQuestion` со своим шаблоном; источники; каждый ПРИНЯТЫЙ узел — с классом своего типа, `rdfs:label`, `skos:definition`, свободными свойствами под `vp:`, материалом `lt:material`, `prov:wasDerivedFrom`, `lt:stale`, `owl:deprecated`, `dcterms:creator`, `dcterms:modified`; каждая связь — тройка, а связь со свойствами или выведенная ИИ-моделью — ещё и `rdf:Statement` о ней (`lt:inferred`, `lt:justification`).""",
                 """==Объявления полей в экспорт не попадают: типы — голые классы, без типов значений, интерфейсов, ключей и правил связей; значения свойств — текстовые литералы с языковым тегом графа (12 становится "12"@ru).== Предложения не выгружаются. Если инструментам нужны сами объявления — для этого `POST /api/schema`.""",
             ),
             "de": p(
                 """Auf der Seite «Graphen» steht bei einem Graphen, den Sie schon geöffnet haben, hinter «⋯» «Für andere Programme (RDF/Turtle)». Die IRI des Graphen ist eine URN aus seiner id: `urn:loretile:<id, prozentkodiert>/`; nichts gibt vor, irgendwo gehostet zu sein. Die Datei nimmt jeder Turtle-Leser — ein RDF-Store, Protégé, TopBraid.""",
-                """Was geschrieben wird: der Graph selbst (`lt:Graph`, `dcterms:title`, Eigentümer); das Modell als `owl:Ontology`, jeder Typ als `owl:Class` (Label, `rdfs:comment` aus der Beschreibung), jede Relation als `owl:ObjectProperty` (Label mit Sprach-Tag, `lt:inverseLabel`, `rdfs:domain` / `rdfs:range`, eine Vereinigungsklasse bei mehreren Typen, `owl:SymmetricProperty`, `lt:acyclic`); Kompetenzfragen als `lt:CompetencyQuestion` mit ihrem Muster; Quellen; jeder ANGENOMMENE Knoten mit der Klasse seines Typs, `rdfs:label`, `skos:definition`, freien Eigenschaften unter `vp:`, Material als `lt:material`, `prov:wasDerivedFrom`, `lt:stale`, `owl:deprecated`, `dcterms:creator`, `dcterms:modified`; jede Kante als Tripel, und eine Kante mit Eigenschaften oder vom KI-Modell erschlossen zusätzlich als `rdf:Statement` über sie (`lt:inferred`, `lt:justification`).""",
+                """Was geschrieben wird: der Graph selbst (`lt:Graph`, `dcterms:title`, Eigentümer); die Ontologie als `owl:Ontology`, jeder Typ als `owl:Class` (Label, `rdfs:comment` aus der Beschreibung), jede Relation als `owl:ObjectProperty` (Label mit Sprach-Tag, `lt:inverseLabel`, `rdfs:domain` / `rdfs:range`, eine Vereinigungsklasse bei mehreren Typen, `owl:SymmetricProperty`, `lt:acyclic`); Kompetenzfragen als `lt:CompetencyQuestion` mit ihrem Muster; Quellen; jeder ANGENOMMENE Knoten mit der Klasse seines Typs, `rdfs:label`, `skos:definition`, freien Eigenschaften unter `vp:`, Material als `lt:material`, `prov:wasDerivedFrom`, `lt:stale`, `owl:deprecated`, `dcterms:creator`, `dcterms:modified`; jede Kante als Tripel, und eine Kante mit Eigenschaften oder vom KI-Modell erschlossen zusätzlich als `rdf:Statement` über sie (`lt:inferred`, `lt:justification`).""",
                 """==Felddeklarationen kommen nicht in den Export: Typen sind nackte Klassen, ohne Werttypen, Schnittstellen, Schlüssel und Verbindungsregeln; Eigenschaftswerte sind Textliterale mit Sprach-Tag (aus 12 wird "12"@de).== Vorschläge werden nicht exportiert. Brauchen Ihre Werkzeuge die Deklarationen selbst, ist `POST /api/schema` der Weg.""",
             ),
             "en": p(
                 """On the “Graphs” page a graph you have opened before has “For other programs (RDF/Turtle)” behind its “⋯”. The graph's IRI is a URN of its id: `urn:loretile:<id, percent-encoded>/`; nothing pretends to be hosted anywhere. Any Turtle reader takes the file — an RDF store, Protégé, TopBraid.""",
-                """What it writes: the graph itself (`lt:Graph`, `dcterms:title`, its owner); the model as an `owl:Ontology`, each type an `owl:Class` (label, `rdfs:comment` from its description), each relation an `owl:ObjectProperty` (label with a language tag, `lt:inverseLabel`, `rdfs:domain` / `rdfs:range`, a union class for several types, `owl:SymmetricProperty`, `lt:acyclic`); competency questions as `lt:CompetencyQuestion` with their pattern; sources; every ACCEPTED node typed by its class, with `rdfs:label`, `skos:definition`, free properties under `vp:`, material as `lt:material`, `prov:wasDerivedFrom`, `lt:stale`, `owl:deprecated`, `dcterms:creator`, `dcterms:modified`; every edge as a triple, and an edge with properties or inferred by the AI model also as an `rdf:Statement` about it (`lt:inferred`, `lt:justification`).""",
+                """What it writes: the graph itself (`lt:Graph`, `dcterms:title`, its owner); the ontology as an `owl:Ontology`, each type an `owl:Class` (label, `rdfs:comment` from its description), each relation an `owl:ObjectProperty` (label with a language tag, `lt:inverseLabel`, `rdfs:domain` / `rdfs:range`, a union class for several types, `owl:SymmetricProperty`, `lt:acyclic`); competency questions as `lt:CompetencyQuestion` with their pattern; sources; every ACCEPTED node typed by its class, with `rdfs:label`, `skos:definition`, free properties under `vp:`, material as `lt:material`, `prov:wasDerivedFrom`, `lt:stale`, `owl:deprecated`, `dcterms:creator`, `dcterms:modified`; every edge as a triple, and an edge with properties or inferred by the AI model also as an `rdf:Statement` about it (`lt:inferred`, `lt:justification`).""",
                 """==Field declarations are not exported: types are bare classes, with no value types, interfaces, identities or link rules; property values are text literals with a language tag (12 becomes "12"@en).== Proposals are not exported. When your tools need the declarations themselves, `POST /api/schema` is the way.""",
             ),
         },
@@ -1565,15 +1565,15 @@ TOPICS = [
                    ["Only the triple: once accepted, an edge is an edge",
                     "Nothing: inferred edges stay out until a source states them",
                     "The triple plus an `rdf:Statement` marking it inferred"], 2)),
-            sc(ru=("Команде нужны объявления полей модели (replicas 1–200, обязательный tier) для своих инструментов. Где их взять?",
+            sc(ru=("Команде нужны объявления полей онтологии (replicas 1–200, обязательный tier) для своих инструментов. Где их взять?",
                    ["В `POST /api/schema`; в экспорте их нет",
                     "В экспорте RDF — они записаны там как ограничения OWL",
                     "В экспорте RDF — они записаны там как формы SHACL"], 0),
-               de=("Ein Team braucht die Felddeklarationen des Modells (replicas 1–200, Pflichtfeld tier) für seine Werkzeuge. Wo bekommt es sie?",
+               de=("Ein Team braucht die Felddeklarationen der Ontologie (replicas 1–200, Pflichtfeld tier) für seine Werkzeuge. Wo bekommt es sie?",
                    ["Über `POST /api/schema`; der Export hat sie nicht",
                     "Im RDF-Export — dort stehen sie als OWL-Restriktionen",
                     "Im RDF-Export — dort stehen sie als SHACL-Shapes"], 0),
-               en=("A team needs the model's field declarations (replicas 1–200, a required tier) for its tools. Where do they get them?",
+               en=("A team needs the ontology's field declarations (replicas 1–200, a required tier) for its tools. Where do they get them?",
                    ["From `POST /api/schema`; the export has none",
                     "From the RDF export, written there as OWL restrictions",
                     "From the RDF export, written there as SHACL shapes"], 0)),

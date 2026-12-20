@@ -58,7 +58,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(/:ontology-copy/.test(await log()), 'the data graph carries a copy of its ontology, as a graph property');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' });
   await sleep(300);
-  check(await page.$('.bound-note button.open-model') !== null, 'its ontology page names the ontology graph, with «Открыть модель»');
+  check(await page.$('.bound-note button.open-model') !== null, 'its ontology page names the ontology graph, with «Открыть онтологию»');
   check(await page.$('.node-type-form') === null && await page.$('.relation-form') === null,
     'and offers no vocabulary forms there: they live in the ontology graph');
 
@@ -152,7 +152,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(/:поставляет-для "[^"]+" \{:label "снабжает"\}/.test(await log()), 'renaming a relation writes its edges');
   await page.evaluate(() => [...document.querySelectorAll('.relation-row')].find((x) => x.querySelector('.rel-id').value === 'поставляет-для').querySelector('.rel-ordering').click());
   await sleep(400);
-  check(/порядк|ordering|bad-profile|Модель/i.test(await page.$eval('.error', (e) => e.textContent).catch(() => '')),
+  check(/порядк|ordering|bad-profile|Онтология/i.test(await page.$eval('.error', (e) => e.textContent).catch(() => '')),
     'a second ordering relation is refused, in words');
   await page.evaluate(() => { const b = document.querySelector('div.error button'); if (b) b.click(); });
   // an edge's own properties: from its chip in the popup, or by tapping the relation's name on the map
@@ -202,7 +202,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const tables = await page.$eval('.ontology-page', (e) => e.textContent);
   check(/Поставщик/.test(tables) && /снабжает/.test(tables), 'the bound graph took the new copy: the type and the renamed relation');
   const cqRow = await page.$eval('.cq-row', (e) => e.textContent).catch(() => '');
-  check(/Кто выполняет процесс/.test(cqRow) && /из модели/.test(cqRow) && /отвечено/.test(cqRow),
+  check(/Кто выполняет процесс/.test(cqRow) && /из онтологии/.test(cqRow) && /отвечено/.test(cqRow),
     `the graph using it inherits the question and checks it over its data (${cqRow.slice(0, 80)})`);
   check(/:ontology-copy \{[^}]*:icon "person"/.test(await log()) || /:icon "person"/.test((await log()).split(':ontology-copy').pop()),
     'the type\'s icon travels in the copy to the graph using it');
@@ -322,13 +322,13 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   // the Learning model is the server's: offered once its rows have come
   await page.waitForSelector('.new-graph-form input.new-graph-kind[value="urn:loretile:demo:learning-model"]', { timeout: 10000 }).catch(() => {});
   const opts =await page.$$eval('.new-graph-form label.kind-choice', (ls) => ls.map((l) => l.querySelector('input').value + '=' + l.textContent));
-  check(opts.some((o) => /^model=Свою модель/.test(o)) && opts.some((o) => /^urn:loretile:demo:learning-model=По готовой модели: Обучение/.test(o)) && opts.some((o) => /^urn:loretile:graph:.*=По готовой модели: Онтология: Магазин/.test(o)),
+  check(opts.some((o) => /^model=Свою онтологию/.test(o)) && opts.some((o) => /^urn:loretile:demo:learning-model=По готовой онтологии: Обучение/.test(o)) && opts.some((o) => /^urn:loretile:graph:.*=По готовой онтологии: Онтология: Магазин/.test(o)),
     `the form offers your own model, the Learning model (a course) and the graphs that describe types (${opts.join(" | ")})`);
   // your own model: the model (an ontology graph) and its data graph; a fresh model needs a type before data
   await formCreate('Склад', 'model');
   check(await page.evaluate(() => location.hash.replace(/^#\/g\/[^/]+/, '#').replace(/^#$/, '#/')) === '#/', 'the model opens on its map');
   const reg0 = await registry();
-  check(/Склад — модель"(?:, :server\? true)?, :ontology "ontology"/.test(reg0), 'its ontology is the built-in types one — a property, not a kind');
+  check(/Склад — онтология"(?:, :server\? true)?, :ontology "ontology"/.test(reg0), 'its ontology is the built-in types one — a property, not a kind');
   check(/:title "Склад", :server\? true, :ontology "urn:/.test(reg0), 'and the data graph made with it names it');
   check(await nodes() === 0, 'and it is empty');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(300);
@@ -370,7 +370,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     'and no longer lists graphs, makes them, imports or exports');
   await page.keyboard.press('Escape'); await sleep(200);
   const rows = await G.listRows(page, BASE);
-  check(['Магазин', 'Онтология: Магазин', 'Склад — модель', 'Склад', 'Склад: данные'].every((t) => rows.some((r) => r.replace('*', '') === t)),
+  check(['Магазин', 'Онтология: Магазин', 'Склад — онтология', 'Склад', 'Склад: данные'].every((t) => rows.some((r) => r.replace('*', '') === t)),
     `the Graphs view lists every graph, ontologies included (${rows.join(' | ')})`);
   // rows opened here (the Learning model every server holds is a server row:
   // its md and Turtle come once it is opened)
@@ -415,7 +415,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const before = (await registry()).match(/:id "/g).length;
   await fromPalette('Новый граф', 'Из палитры: граф');
   const reg2 = await registry();
-  check(/Из палитры: граф — модель"/.test(reg2) && /Из палитры: граф"/.test(reg2) && reg2.match(/:id "/g).length === before + 2 && await nodes() === 0,
+  check(/Из палитры: граф — онтология"/.test(reg2) && /Из палитры: граф"/.test(reg2) && reg2.match(/:id "/g).length === before + 2 && await nodes() === 0,
     'the palette\'s «new graph» opens the form on «your own model»: a model and its data graph');
 
   await browser.close();

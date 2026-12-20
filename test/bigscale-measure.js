@@ -88,7 +88,10 @@ const du = (p) => { try { return fs.readdirSync(p).reduce((s, f) => s + fs.statS
   let exited = null; server.on('exit', (c, s) => { exited = `the server exited (${c ?? s})`; });
   let peak = 0; const sampler = setInterval(() => { peak = Math.max(peak, rssMB(server.pid)); }, 500);
   try {
-    for (let i = 0; i < 240; i++) { if (await fetch(BASE + 'api/health').then((r) => r.ok, () => false)) break; await sleep(500); }
+    const t0 = Date.now(); let up = false;
+    for (let i = 0; i < 1200 && !exited; i++) { if (await fetch(BASE + 'api/health').then((r) => r.ok, () => false)) { up = true; break; } await sleep(500); }
+    if (!up) throw new Error(exited || `the server did not answer in ${Date.now() - t0} ms`);
+    row('server up (api/health answers)', `${Date.now() - t0} ms`);
     row('server memory at start', rss(server.pid));
     let r = await call('api/graph/structure', { graph: G }, false);
     row('projection built on first access', `${r.ms} ms (status ${r.status})`);
@@ -129,6 +132,21 @@ const du = (p) => { try { return fs.readdirSync(p).reduce((s, f) => s + fs.statS
     for (const k of [1, 2]) {   // every topic and link read (an acyclic graph is the whole O(topics + links) walk too)
       s = await scene('api/graph/cycles', {});
       row(`cycles over the whole graph (${k === 1 ? 'first' : 'again'})`, `${s.ms} ms: ${s.info.count} components, ${s.info.topics} topics on cycles, ${s.ids} shown; server RSS ${rssMB(server.pid)} MB`);
+    }
+    // views as queries (wiki/Views.md § Queries): one SQL statement each, under a 3 s budget
+    const M = Math.floor(N / 2);
+    for (const [what, text] of [
+      ['query: a topic and what it requires, 1..3 steps', `MATCH (a {id: 't${M}'})-[:requires*1..3]->(b) RETURN a, b`],
+      ['query: what requires the first topic (one step back)', "MATCH (a)-[:requires]->(b {id: 't0'}) RETURN a"],
+      ['query: walked back 1..2 from a narrow end', "MATCH (a)-[:requires*1..2]->(b {id: 't5'}) RETURN a"],
+      ['query: a path of 3 from a topic', `MATCH p = (a {id: 't${M}'})-[:requires*3]->(b) RETURN p LIMIT 50`],
+      ['query: titles containing words (a scan)', `MATCH (a) WHERE a.title CONTAINS 'Тема ${M} ' RETURN a`],
+      ['query: two steps from anywhere, LIMIT 100', 'MATCH (a)-[:requires]->(b)-[:requires]->(c) RETURN a, c LIMIT 100'],
+      ['query: a walk after a one-step link (seeded from it)', `MATCH (a {id: 't${M}'})-[:requires]->(b)-[:requires*1..3]->(c) RETURN c`],
+      ['query: a walk whose start WHERE narrows', `MATCH (a)-[:requires*1..3]->(b) WHERE a.id = 't${M}' RETURN b`],
+      ['query: 1..6 steps from anywhere (stopped)', 'MATCH (a)-[:requires*1..6]->(b) RETURN b']]) {
+      s = await scene('api/graph/query', { text });
+      row(what, `${s.ms} ms: ${s.ids} topics${s.info.problems ? ' — ' + s.info.problems[0].slice(0, 60) : ''}`);
     }
     if (BROWSER) await browserRun(row);
     // guarded edits: a property on a node, then a new link (the cycle check)

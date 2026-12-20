@@ -287,7 +287,9 @@ const STATE = () => {
     await p2.close();
 
     // (6) pin, rename from the drop-down: behind the row's «⋯»
-    await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-more');
+    // the menu is remembered open: a click on «Views» then would CLOSE it — open it only when it is closed
+    if (!(await page.$eval('details.views-dd', (d) => d.open))) await page.click('.views-btn');
+    await page.waitForSelector('.views-menu .view-more', { visible: true });
     check(!(await page.$('.views-menu .view-pin')), 'pin, rename and delete wait behind the row\'s «⋯»');
     await page.click('.views-menu .view-more'); await page.waitForSelector('.views-menu .view-pin');
     await page.click('.views-menu .view-pin'); await sleep(500);

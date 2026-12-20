@@ -473,7 +473,30 @@
 
 (defn- when-said [at] (when at (.toLocaleString (js/Date. at) (name @i18n/locale) #js {:dateStyle "medium" :timeStyle "short"})))
 
-(defn- who [{:keys [author name]}] (if (= "assistant" author) (t :ui/conv-ai) name))
+(defn- who [{:keys [author name]}] (case author "assistant" (t :ui/conv-ai) "watch" (t :ui/watch-author) name))
+
+(defn- watch-said
+  "A watch's report (loretile.server.watches) in this person's words: what it
+   watches, the nodes that came in (links) and the ones that went — the
+   counts whole, the first ones named — or that the watch ended, or cannot
+   follow what it watches, and why."
+  [{:keys [what title added removed added-count removed-count named ended problem]}]
+  (let [nm (fn [id] (or (get named (keyword id)) (get named id) id))
+        what-k (if (= "question" what) :ui/watch-said-question :ui/watch-said-view)]
+    (cond
+      ended [:span (t :ui/watch-ended {"{why}" ended})]
+      problem [:span (t :ui/watch-problem {"{why}" problem})]
+      :else
+      [:<>
+       [:span (t what-k {"{title}" title})]
+       (when (seq added)
+         [:span.watch-added " " (t :ui/watch-added {"{n}" (or added-count (count added))}) " "
+          (for [id added] ^{:key id} [:a {:href (str "#/c/" (js/encodeURIComponent id))} (nm id) " "])
+          (when (> (or added-count 0) (count added)) (t :ui/watch-more {"{n}" (- added-count (count added))}))])
+       (when (seq removed)
+         [:span.watch-removed " " (t :ui/watch-removed {"{n}" (or removed-count (count removed))}) " "
+          (interpose ", " (for [id removed] ^{:key id} [:span (nm id)]))
+          (when (> (or removed-count 0) (count removed)) (str " " (t :ui/watch-more {"{n}" (- removed-count (count removed))})))])])))
 
 (defn- said
   "A message's text, the «@Name» of each person it mentions (`ps`, the
@@ -500,7 +523,7 @@
        ^{:key mid}
        [:div.conv-msg {:class (when (= "assistant" (:author m)) "ai")}
         [:div.conv-meta [:span.conv-who (who m)] " · " [:span.conv-when (when-said at)]]
-        [:p.conv-said (said ps m)]
+        [:p.conv-said (if (:watch m) [watch-said (:watch m)] (said ps m))]
         (when (seq source) [:blockquote.conv-source [:span.muted (t :ui/conv-source)] " «" source "»"])
         (when (seq (:cards m))
           [:div.conv-chgs

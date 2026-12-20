@@ -76,7 +76,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   check(/ПОЛЯ ТИПОВ/.test(first) && /manifest_ref: text, required/.test(first) && /digest: sha256, required, matching \^\[a-f0-9\]\{64\}\$ — from Digested, Candidate/.test(first),
     "and every type's fields, with where each comes from");
   check(/check-model/.test(first) && /describe-ontology/.test(first), 'check-model and describe-ontology are among its tools');
-  check(calls.length === 2 && /The model calculates/.test(calls[1]), 'the model asked check-model, and read its answer');
+  check(calls.length === 2 && /The ontology calculates/.test(calls[1]), 'the model asked check-model, and read its answer');
   await accept();
   check(/"manifest_ref" "manifests\/8\.json"/.test(await app.events(DEL)), 'a proposed node is stored with its fields, under properties');
   await say('Кандидат 9, окружение не знаю', [node('c9', { digest, manifest_ref: 'manifests/9.json' })]);
@@ -188,9 +188,9 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
     types: [{ id: 'Build', label: 'Build', description: 'Сборка.', implements: ['Hashed'], fields: { release_hash: { required: true } } }],
     interfaces: [{ id: 'Hashed', label: 'Hashed', description: 'Помечено хешем.', fields: { release_hash: { value: 'hex64' } } }],
     value_types: [{ id: 'hex64', label: 'hex64', description: '64 шестнадцатеричные цифры.', base: 'text', pattern: '^[a-f0-9]{64}$' }],
-    relations: [], note: 'модель сборки' }]);
+    relations: [], note: 'онтология сборки' }]);
   const p2 = (await page.evaluate(() => window.__calls))[0] || '';
-  check(/объявления модели/.test(p2) && /Digested/.test(p2) && /digest: sha256/.test(p2), 'the assistant sees the model as declared (a field is introduced once)');
+  check(/объявления онтологии/.test(p2) && /Digested/.test(p2) && /digest: sha256/.test(p2), 'the assistant sees the model as declared (a field is introduced once)');
   const buildCardText = () => page.evaluate(() => {
     const c = [...document.querySelectorAll('.card-type')].find((x) => /Build/.test(x.querySelector('b').textContent));
     return c ? c.textContent : '';

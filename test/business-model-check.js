@@ -1,7 +1,7 @@
 // «Бизнес», the ready model of how a business works (2026-12-11,
 // kg/demo/build_business_model.py): an example like the others — listed in the
 // Graphs view, among the ready models of the «new graph» form and of the file
-// card, a target of «Сменить модель…»; its original read-only, «Дублировать…»
+// card, a target of «Сменить онтологию…»; its original read-only, «Дублировать…»
 // makes a model of one's own. A data graph on it takes a business document's
 // content IN ITS TYPES: processes, steps, roles, systems and business objects
 // come back as nodes, with links of its relations. The model is faked in the page.
@@ -76,12 +76,12 @@ const EDGES = { edges: [
     .find((r) => r.t === 'Бизнес'));
   check(!!row && row.ex && /процессы и шаги, роли и команды, системы, бизнес-объекты/.test(row.meta), 'the Graphs view lists «Бизнес», tagged as an example: ' + JSON.stringify(row));
   check(await page.$(`.new-graph-form input.new-graph-kind[value="${BIZ}"]`) !== null
-    && /По готовой модели: Бизнес/.test(await page.$eval(`.new-graph-form input.new-graph-kind[value="${BIZ}"]`, (e) => e.closest('label').textContent).catch(() => '')),
+    && /По готовой онтологии: Бизнес/.test(await page.$eval(`.new-graph-form input.new-graph-kind[value="${BIZ}"]`, (e) => e.closest('label').textContent).catch(() => '')),
     'the «new graph» form offers it among the ready models');
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(400);
   await (await page.$('.composer input[type=file]')).uploadFile(DOC); await sleep(1200);
-  check(/По готовой модели: Бизнес/.test(await page.$eval(`.card-triage .triage-choice[value="${BIZ}"]`, (e) => e.closest('label').textContent).catch(() => '')),
-    'a file dropped with no graph open: «On a ready model: Бизнес»');
+  check(/По готовой онтологии: Бизнес/.test(await page.$eval(`.card-triage .triage-choice[value="${BIZ}"]`, (e) => e.closest('label').textContent).catch(() => '')),
+    'a file dropped with no graph open: «On a ready ontology: Бизнес»');
   await page.evaluate(() => [...document.querySelectorAll('.card-triage button')].pop().click()); await sleep(200);
 
   // --- the original: read-only, its types there; refused over the API too ---------------
@@ -101,14 +101,14 @@ const EDGES = { edges: [
     && /:node-set "BusinessObject"/.test(await logOf(dup)) && await page.$('.app.read-only') === null,
     'the duplicate is an ordinary model: its types, editable');
 
-  // --- «Сменить модель…» offers it ----------------------------------------------------
+  // --- «Сменить онтологию…» offers it ----------------------------------------------------
   await G.newGraph(page, BASE, 'Курс продаж', 'learning');
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
   await page.evaluate(() => [...document.querySelectorAll('.graph-list .entity-row')]
     .find((r) => r.querySelector('.entity-title').textContent === 'Курс продаж').querySelector('.rebind-graph').click());
   await page.waitForSelector('.rebind-target', { timeout: 10000 }).catch(() => {});
   for (let i = 0; i < 40 && !(await page.$(`.rebind-target option[value="${BIZ}"]`)); i++) await sleep(150);
-  check(await page.$(`.rebind-target option[value="${BIZ}"]`) !== null, '«Change the model…» offers it as a target');
+  check(await page.$(`.rebind-target option[value="${BIZ}"]`) !== null, '«Change the ontology…» offers it as a target');
 
   // --- a data graph on it: a business document read IN ITS TYPES -----------------------
   await G.newGraph(page, BASE, 'Продажи', BIZ);

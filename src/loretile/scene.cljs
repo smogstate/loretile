@@ -20,6 +20,7 @@
             [promesa.core :as p]
             [reagent.core :as r]
             [loretile.graph-store :as gs]
+            [loretile.query :as query]
             [loretile.store :as store]
             [loretile.sync :as sync]))
 
@@ -145,9 +146,11 @@
 
 (defn show! "Only topics `ids`." [ids] (step! {:step "show" :ids (vec ids)}))
 (defn expand!
-  "Topic `id` and its neighbours; `opts` {:relation id :direction \"out\"|\"in\"|\"both\" :depth 1–3 :limit n}."
+  "Topic `id` and its neighbours — the STAR SYSTEM around it — as a query
+   (`query/star-text`: the view's step is its text, saved as written); `opts`
+   {:relation id :direction \"out\"|\"in\"|\"both\" :depth 1–3 :limit n (50)}."
   [id & [opts]]
-  (step! (merge {:step "expand" :id id} opts)))
+  (step! {:step "query" :text (query/star-text id (update opts :limit #(or % 50)))}))
 (defn path!
   "The shortest chains between `from` and `to`; `opts` {:max-length :max-paths :relation :directed}."
   [from to & [opts]]

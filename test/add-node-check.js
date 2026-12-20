@@ -139,7 +139,7 @@ const SHOTS = process.env.SHOTS;
 
   // --- the ontology graph's own add dialog is unchanged ---------------------------------------
   await page.goto(app.base + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
-  await page.evaluate(() => [...document.querySelectorAll('.demo-row, .graph-row')].find((b) => /Модель платформы/.test(b.textContent)).click());
+  await page.evaluate(() => [...document.querySelectorAll('.demo-row, .graph-row')].find((b) => /Онтология платформы/.test(b.textContent)).click());
   await app.loaded(page); await G.makeCopy(page);  // the original is read-only: its duplicate takes the add dialog
   await sleep(700);
   await addDialog();

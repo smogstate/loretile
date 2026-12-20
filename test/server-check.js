@@ -174,7 +174,10 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
     if (st.etag !== `"${nDemo}"`) fail('the structure ETag is the head: ' + st.etag);
     r = await op('structure', { graph: 'urn:test:sql' }, { 'If-None-Match': st.etag });
     if (r.status !== 304) fail('If-None-Match with the head answers 304: ' + r.status);
-    const [from, , to] = S.edges.find((e) => e[1] === 'requires');
+    // a FIXED link, never «the first» the answer lists: what follows (a search by meaning
+    // on the fake 16-bucket vectors after the definition is replaced) holds for this
+    // topic's words; it held for the first listed only while SQLite happened to list it first
+    const [from, , to] = S.edges.find((e) => e[0] === 'select' && e[1] === 'requires');
     r = await op('node', { graph: 'urn:test:sql', id: from });
     const N = r.status === 200 && JSON.parse(r.text);
     if (!N || N.node[0] !== 'concepts' || !N.out.some((d) => JSON.parse(d).to === to)) fail('node detail with its edges: ' + r.status + ' ' + r.text.slice(0, 300));

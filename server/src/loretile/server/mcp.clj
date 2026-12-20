@@ -24,6 +24,7 @@
             [loretile.server.conversations :as conversations]
             [loretile.server.graphs :as graphs]
             [loretile.server.patch :as patch]
+            [loretile.server.questions :as questions]
             [loretile.server.scenes :as scenes]))
 
 (def versions "The protocol versions this server speaks, newest last." ["2025-03-26" "2025-06-18"])
@@ -101,19 +102,23 @@
                         title #(or (get-in (graphs/part-kg gid [%]) [:concepts % :title]) %)]
                     ;; the same report as graph-tools/check-cqs: gaps first, then the
                     ;; relations no question needs — counted in SQL over the whole graph
-                    (let [checked (sort-by (fn [[id _ c]] [(- (- (or (:asked c) 0) (or (:answered c) 0))) id])
-                                           (for [[id cq] (:cqs kg)] [id cq (graphs/cq-check gid p cq 20)]))
+                    (let [checked (sort-by (fn [[id _ c]] [(- (or (:count c) (- (or (:asked c) 0) (or (:answered c) 0)))) id])
+                                           (for [[id cq] (:cqs kg)] [id cq (if (:query cq) (questions/query-check gid (:query cq)) (graphs/cq-check gid p cq 20))]))
                           loose (fold/unjustified-relations kg)]
                       (if (and (empty? checked) (empty? loose))
                         "no competency questions in this graph"
                         (str/join "\n" (concat
-                                        (for [[id {:keys [question pattern]} c] checked]
-                                          (str id " — " question
+                                        (for [[id {:keys [question pattern query]} c] checked]
+                                          (str id " — " question (when query (str " [asked as a query: " query "]"))
                                                (when pattern (str " [" (name (:relation pattern)) (when (:from-type pattern) (str " from " (name (:from-type pattern)))) "]"))
-                                               (if c
+                                               (cond
+                                                 (seq (:problems c)) (str ": the ontology no longer answers it — " (str/join "; " (:problems c)))
+                                                 (:count c) (str ": " (:count c) " without an answer"
+                                                                 (when (seq (:gaps c)) (str " (first " (count (:gaps c)) "): " (str/join ", " (map title (:gaps c))))))
+                                                 c
                                                  (str ": answered " (:answered c) "/" (:asked c)
                                                       (when (seq (:gaps c)) (str "; gaps (first " (count (:gaps c)) "): " (str/join ", " (map title (:gaps c))))))
-                                                 ": no pattern — a person judges it")))
+                                                 :else ": no pattern — a person judges it")))
                                         (when (seq loose) [(str "relations no question needs: " (str/join ", " (map name loose)))]))))))
       (run (part []) args {}))))
 
@@ -236,6 +241,14 @@
                :limit {:type "integer" :description "at most this many (default 200)"}
                :from {:type "integer" :description "skip this many (the next page)"}}
               ["type"])
+   (step-tool "query-graph" "query" (str "Nodes a QUERY returns — a read-only subset of Cypher / ISO GQL over the graph: MATCH patterns of typed nodes and links "
+                                         "((s:Service)-[:calls*1..3]->(t), several MATCH or comma patterns that share a node), WHERE (= <> < <= > >= IN [..] IS [NOT] NULL "
+                                         "STARTS WITH, ENDS WITH, CONTAINS, v:Type, NOT AND OR), RETURN [DISTINCT] vars | paths | *, ORDER BY, SKIP, LIMIT; the graph's own "
+                                         "algorithms as CALL find('words') | galaxy('node id'[, border]) | cycles(['relation']) YIELD n, a MATCH going on from n. Names — types, "
+                                         "interfaces, relations, fields — as describe-ontology gives them; built-in node fields: title, id, reviewed. Checked against the "
+                                         "ontology first: every problem is named. Answers the nodes (at most 2000), the links among them, how many lead out.")
+              {:text {:type "string" :description "the query, e.g. MATCH (s:Service)-[:calls]->(t:Store) WHERE s.team = \"alpha\" RETURN s, t"}}
+              ["text"])
    {:name "list-views"
     :description "A graph's pinned views: ways of looking at it the team saved (a title, the request it was made from, its steps). open-view replays one on the graph as it stands."
     :inputSchema {:type "object" :properties {:graph graph-arg} :required ["graph"]}
@@ -342,7 +355,7 @@
                                  " People discuss nodes, links and the graph in conversations; questions a reading could not settle wait there as open conversations: list-conversations lists the open ones, search-conversations finds them by words and meaning («was this discussed?»), open-conversation reads one whole."
                                  (when (writes?) " Writes (change, create-graph, start-conversation, reply-to-conversation) are judged by the graph's rules like any author's edit and are visible to every user at once.")
                                  ;; the design principles (loretile.design): the same advice the in-app assistant gives
-                                 "\n\nDESIGNING AN ONTOLOGY (check-model judges a model and names the principle a problem breaks):\n"
+                                 "\n\nDESIGNING AN ONTOLOGY (check-model judges an ontology and names the principle a problem breaks):\n"
                                  (design/lines design/ontology :en)
                                  "\n\nFILLING A GRAPH (describe-ontology lists every type's fields; a write that misses a required one is refused):\n"
                                  (design/lines design/data :en))})

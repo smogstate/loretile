@@ -104,6 +104,28 @@
   [owner]
   (change [[:graph-set {:owner (into {} (keep (fn [[k v]] (let [v (str/trim (str v))] (when (seq v) [k v])))) owner)}]]))
 
+;; --- acting on a view's results (wiki/Views.md § Acting on results): ONE change
+;; each, so the guard judges it whole and Undo takes it back whole
+
+(defn set-field
+  "Field `field` (a free property's name) set to `value` on nodes `ids` — nil
+   takes it off."
+  [ids field value]
+  (change (mapv (fn [id] [:node-set id {:properties {field value}}]) ids)))
+
+(defn retype
+  "Nodes `ids` made of type `kind` (a keyword)."
+  [ids kind]
+  (change (mapv (fn [id] [:node-set id {:kind kind}]) ids)))
+
+(defn link-each
+  "Each of nodes `ids` linked by relation `type` (a keyword) to node `target`:
+   `direction` :out (id → target) or :in (target → id); written by hand."
+  [ids type target direction]
+  (change (vec (for [id ids :when (not= id target)]
+                 (let [[from to] (if (= :in direction) [target id] [id target])]
+                   (edge-op :edge-set {:from from :type type :to to} {:provenance :authored :status :accepted}))))))
+
 ;; --- reviewed: a person looked at it (2026-12-09) ------------------------------
 
 (defn- review-ops [v ids edge-keys]

@@ -269,6 +269,33 @@
                                                                                     (loretile.profile/node-types p)))))))]
                         (proj/cq-count db gid kinds (subs (str relation) 1) (if inverse? "to" "from") cap))))))
 
+(defn head
+  "Graph `gid`'s event count: what a value computed from it is kept by."
+  [gid]
+  (read-graph gid (fn [_ g] (event-count g))))
+
+(defn- recorded-times
+  "Graph `gid`'s events' transaction times in log order (`:ev/recorded`,
+   else `:ev/ts`), as a vector — kept between asks and grown by the batches
+   written since (`events/batches-after`): a compare never re-reads the
+   whole log."
+  [gid]
+  (let [k [:recorded gid]
+        [_ {:keys [batch times]}] (cache/fetch k)
+        more (events/batches-after (event-store) gid (or batch 0))
+        times (into (or times []) (for [[_ evs] more e evs] (long (or (:ev/recorded e) (:ev/ts e) 0))))
+        v {:batch (or (first (last more)) batch 0) :times times}]
+    (when (seq more) (cache/keep! k [nil v] (* 8 (count times))))
+    times))
+
+(defn seq-at
+  "How many events graph `gid` had taken in by time `ms` (transaction time:
+   `:ev/recorded`, else `:ev/ts`) — the log up to the first event recorded
+   after it, in log order: the version «as recorded on that date» (the
+   projection's rows stood so: from_seq ≤ n < to_seq)."
+  [gid ms]
+  (count (take-while #(<= % ms) (recorded-times gid))))
+
 (defn report
   "The ontology page's whole-graph sections for a graph read in parts
    (wiki/Big-Graphs.md slice 4), counted in SQL: {:cqs [{:id :question :pattern
@@ -282,6 +309,7 @@
       v
       (let [kg (part-kg gid [])
             p (fold/profile kg)
+            ;; a question asked as a query is counted by loretile.server.questions (it runs queries)
             cqs (->> (for [[id cq] (:cqs kg)] (assoc cq :id id :check (cq-check gid p cq 20)))
                      (sort-by (fn [{:keys [id check]}] [(- (count (:gaps check))) id])) vec)
             symmetric (for [r (loretile.profile/relations p) :when (:symmetric? r)] (subs (str (:id r)) 1))
@@ -616,7 +644,7 @@
     (cond
       (not (some #{gid} (events/graph-ids st))) {:status 404 :error (str "no graph " gid)}
       (seq users) {:status 409 :error (str "graphs use " gid " as their ontology: " (str/join ", " users))}
-      (= gid fold/learning-model-id) {:status 409 :error "the Learning model is kept: courses and older graphs bind to it"}
+      (= gid fold/learning-model-id) {:status 409 :error "the Learning ontology is kept: courses and older graphs bind to it"}
       :else
       (locking (lock-of gid)
         (events/delete-graph! st gid (keep #(when (= gid (:graph %)) (:id %)) (vals (headers st))))

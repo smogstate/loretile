@@ -141,7 +141,7 @@ const client = (base, token = 'secret') => {
     // a typed ontology: describe-ontology names what a node of each type must hold
     await call('change', { graph: O, nodes: [{ id: 'Named', type: 'interface', title: 'Named', properties: { fields: { name: { value: 'text', required: true } } } }],
                            edges: [{ from: 'role', relation: 'implements', to: 'Named' }] });
-    check(/The model calculates/.test((await call('check-model', { graph: O })).text), 'check-model judges the model');
+    check(/The ontology calculates/.test((await call('check-model', { graph: O })).text), 'check-model judges the model');
     const desc = (await call('describe-ontology', { graph: O })).text;
     check(/interfaces/.test(desc) && /- role \(implements Named\)/.test(desc) && /name: text, required — from Named/.test(desc),
       'describe-ontology lists interfaces and each type\'s calculated fields: ' + desc.split('\n').filter((l) => /role|name:/.test(l)).join(' / '));

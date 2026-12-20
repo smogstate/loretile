@@ -1,4 +1,4 @@
-// Moving a graph onto another model (2026-12-06): «Сменить модель…» in the
+// Moving a graph onto another model (2026-12-06): «Сменить онтологию…» in the
 // Graphs view's row menu and on a data graph's model page; the types the new
 // model lacks mapped to its types (offered: the same label, else a type of
 // the same interface); a PREVIEW, nothing written, of what would still break,
@@ -64,7 +64,7 @@ const COPY = 'urn:test:my-model';
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' });
   await page.waitForFunction(() => document.querySelectorAll('.graph-list .entity-row').length >= 2, { timeout: 10000 });
   const offered = await page.$$eval('.graph-list .entity-row', (rs) => rs.map((r) => [r.querySelector('.entity-title').textContent, !!r.querySelector('.rebind-graph')]));
-  check(offered.some(([t, b]) => t === 'Базы данных' && b), '«Сменить модель…» in the data graph\'s menu');
+  check(offered.some(([t, b]) => t === 'Базы данных' && b), '«Сменить онтологию…» in the data graph\'s menu');
   check(offered.filter(([t]) => t !== 'Базы данных').every(([, b]) => !b), 'and in no model\'s');
   await page.evaluate(() => [...document.querySelectorAll('.graph-list .entity-row')]
     .find((r) => r.querySelector('.entity-title').textContent === 'Базы данных').querySelector('.rebind-graph').click());
@@ -115,7 +115,7 @@ const COPY = 'urn:test:my-model';
     'and the registry back on «Обучение»');
 
   // the model page's own button opens and closes the panel
-  check(await has('.bound-note .rebind-open'), '«Сменить модель…» on the model page');
+  check(await has('.bound-note .rebind-open'), '«Сменить онтологию…» on the model page');
   await page.click('.rebind-open'); await page.waitForSelector('.rebind', { timeout: 5000 });
   await page.click('.rebind-cancel'); await sleep(200);
   check(!(await has('.rebind')), 'and «Отмена» closes the panel');
@@ -137,7 +137,7 @@ const COPY = 'urn:test:my-model';
   check(JSON.stringify(back) === '["Claim"]', 'back onto «Обучение»: only «Утверждение» is asked, «Процедура» (Rule) matched by name: ' + JSON.stringify(back));
   await pick('.rebind-type', 'Misconception');
   const ro = (await texts('.rebind-problem')).join(' | ');
-  check(/продублируйте модель/.test(ro) && !/поправьте связь в модели/.test(ro), 'a read-only target: «продублируйте модель», never «поправьте связь в модели»: ' + ro);
+  check(/продублируйте онтологию/.test(ro) && !/поправьте связь в онтологии/.test(ro), 'a read-only target: «продублируйте онтологию», never «поправьте связь в онтологии»: ' + ro);
   await page.click('.rebind-cancel'); await sleep(200);
 
   // «Обучение» from the Graphs view: its ORIGINAL, read-only; to extend it, duplicate it —
@@ -153,7 +153,7 @@ const COPY = 'urn:test:my-model';
   check(await page.$eval('.original-note .duplicate-open', (e) => e.textContent).catch(() => '') === 'Дублировать…', 'its note offers «Дублировать…»');
   check(await G.makeCopy(page, 'Наше обучение'), 'duplicated under a name of one\'s own');
   check(await held() === held0 + 1 && await page.$eval('.graph-name .graph-title', (e) => e.textContent).catch(() => '') === 'Наше обучение'
-    && await page.$eval('.graph-name .kind-tag', (e) => e.textContent).catch(() => '') === 'модель',
+    && await page.$eval('.graph-name .kind-tag', (e) => e.textContent).catch(() => '') === 'онтология',
     'a model of the person\'s own, opened');
   check(!(await has('.app.read-only')) && await has('.rail .nav-add') && !(await has('.model-copy-note')), 'it takes edits, and nothing says it is a copy');
 

@@ -4,7 +4,9 @@
                 ;; not 12.0.1: its p/handle and .catch reject after a handler recovers
                 ;; (funcool/promesa#171, #172) — exercise.cljs queues runs on p/handle
                 [funcool/promesa "11.0.678"]
-                [metosin/malli "0.20.3"]]
+                [metosin/malli "0.20.3"]
+                ;; the view query language's grammar (loretile.query): one parser, browser and server
+                [instaparse "1.5.0"]]
 
  :jvm-opts ["--sun-misc-unsafe-memory-access=allow"]
 

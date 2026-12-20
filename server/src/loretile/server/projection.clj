@@ -19,7 +19,8 @@
             [loretile.server.cache :as cache])
   (:import (java.nio ByteBuffer ByteOrder)
            (java.security MessageDigest)
-           (java.sql Connection DriverManager PreparedStatement ResultSet)))
+           (java.sql Connection DriverManager PreparedStatement ResultSet SQLException)
+           (org.sqlite ProgressHandler)))
 
 (def ^:private schema
   ["CREATE TABLE IF NOT EXISTS nodes (graph TEXT, id TEXT, from_seq INTEGER, to_seq INTEGER,
@@ -77,6 +78,45 @@
 
 (declare rows key-indexes!)
 
+;; two functions the graph language's SQL uses (loretile.server.query-sql):
+;;   ufold(x) — x lower-cased in EVERY alphabet (SQLite's own lower() and LIKE
+;;              fold ASCII only: «Платёж» never met «платёж»)
+;;   qtext(x) — a stored text as it was written: `graph-store/encode` puts «'»
+;;              before a text that begins with «:» or «'»
+;; sqlite-jdbc's Function reads its arguments and gives its result through
+;; PROTECTED FINAL methods, which a Clojure proxy (it overrides xFunc) cannot
+;; call: the two are reached by reflection, opened once here.
+(def ^:private fn-text (doto (.getDeclaredMethod org.sqlite.Function "value_text" (into-array Class [Integer/TYPE])) (.setAccessible true)))
+(def ^:private fn-result (doto (.getDeclaredMethod org.sqlite.Function "result" (into-array Class [String])) (.setAccessible true)))
+(def ^:private fn-null (doto (.getDeclaredMethod org.sqlite.Function "result" (into-array Class [])) (.setAccessible true)))
+
+(defn- text-fn
+  "A one-argument SQL function of a text: `f` on it, NULL stays NULL."
+  [f]
+  (proxy [org.sqlite.Function] []
+    (xFunc []
+      (let [x (.invoke ^java.lang.reflect.Method fn-text this (object-array [(int 0)]))]
+        (if (nil? x)
+          (.invoke ^java.lang.reflect.Method fn-null this (object-array 0))
+          (.invoke ^java.lang.reflect.Method fn-result this (object-array [(f x)])))))))
+
+(defn- text-functions! [^Connection c]
+  (org.sqlite.Function/create c "ufold" (text-fn #(.toLowerCase ^String % java.util.Locale/ROOT)) 1 org.sqlite.Function/FLAG_DETERMINISTIC)
+  (org.sqlite.Function/create c "qtext" (text-fn #(if (str/starts-with? % "'") (subs % 1) %)) 1 org.sqlite.Function/FLAG_DETERMINISTIC))
+
+(defn- reader-connection
+  "A READ-ONLY connection to `path` for the statements people write (a view's
+   query, a filter, a question — `rows-within`): with its own lock, so one of
+   them running its 3 s never holds the connection every graph's reads and
+   writes share (WAL: readers and the writer go on side by side)."
+  [path]
+  (let [c (.createConnection (doto (org.sqlite.SQLiteConfig.) (.setReadOnly true)) (str "jdbc:sqlite:" path))]
+    (with-open [s (.createStatement c)]
+      (.execute s "PRAGMA cache_size=-16384")
+      (.execute s "PRAGMA mmap_size=268435456"))
+    (text-functions! c)
+    {:conn c :lock (Object.)}))
+
 (defn open
   "The projection in SQLite file `path` (created with its tables). A file
    whose tables an earlier layout made (`CREATE … IF NOT EXISTS` never
@@ -118,8 +158,12 @@
           (.close rs)
           (when-not has? (.executeUpdate s (str "ALTER TABLE " t " ADD COLUMN reviewed TEXT")))))
       ;; the counter and the queue to review: covered, in title order
-      (.executeUpdate s "CREATE INDEX IF NOT EXISTS nodes_review ON nodes (graph, class, status, reviewed, title, id) WHERE to_seq IS NULL"))
-    (let [db {:conn c :stmts (atom {}) :lock (Object.)}]
+      (.executeUpdate s "CREATE INDEX IF NOT EXISTS nodes_review ON nodes (graph, class, status, reviewed, title, id) WHERE to_seq IS NULL")
+      ;; a link by its target in ANY version: the graph as it stood (a compare's
+      ;; walk back) — edges_to holds the current rows only
+      (.executeUpdate s "CREATE INDEX IF NOT EXISTS edges_to_any ON edges (graph, \"to\")"))
+    (text-functions! c)
+    (let [db {:conn c :stmts (atom {}) :lock (Object.) :reader (delay (reader-connection path))}]
       ;; the identity indexes of the graphs already here (a file from before them)
       (doseq [[props] (rows db "SELECT props FROM heads WHERE props IS NOT NULL")]
         (key-indexes! db (:profile (edn/read-string props))))
@@ -149,6 +193,31 @@
           (if (.next rs)
             (recur (conj! acc (mapv #(.getObject rs (int %)) (range 1 (inc n)))))
             (persistent! acc)))))))
+
+(defn rows-within
+  "`rows` for a statement a person wrote (a view's query, loretile.query):
+   on the READ-ONLY connection (`reader-connection`: never the lock the app's
+   reads and writes share), prepared for this run only — never kept in the
+   statement cache — and stopped once it has run `ms` milliseconds (SQLite's
+   progress handler): → the rows, or throws ex-info {:timeout ms}."
+  [db ms sql params]
+  (let [{:keys [lock] :as r} @(:reader db)]
+  (locking lock
+    (let [^Connection c (:conn r)
+          deadline (+ (System/currentTimeMillis) ms)]
+      (ProgressHandler/setHandler c 10000 (proxy [ProgressHandler] [] (progress [] (if (> (System/currentTimeMillis) deadline) 1 0))))
+      (try
+        (with-open [s (.prepareStatement c sql)]
+          (dorun (map-indexed (fn [i p] (.setObject s (int (inc i)) p)) params))
+          (with-open [^ResultSet rs (.executeQuery s)]
+            (let [n (.getColumnCount (.getMetaData rs))]
+              (loop [acc (transient [])]
+                (if (.next rs)
+                  (recur (conj! acc (mapv #(.getObject rs (int %)) (range 1 (inc n)))))
+                  (persistent! acc))))))
+        (catch SQLException e
+          (if (>= (System/currentTimeMillis) deadline) (throw (ex-info (str "the query ran longer than " ms " ms") {:timeout ms})) (throw e)))
+        (finally (ProgressHandler/clearHandler c)))))))
 
 (defn- value [db sql & params] (ffirst (apply rows db sql params)))
 (defn exec! [db sql & params] (locking (:lock db) (.executeUpdate (bind db sql params))))
@@ -474,11 +543,13 @@
 ;; --- reads (the shapes graphstore.js answers, as JSON) -----------------------------
 
 (defn structure
-  "The structure as one JSON string, built by SQLite."
+  "The structure as one JSON string, built by SQLite — nodes by id, links by
+   their ends: ONE order whatever plan SQLite takes (the current rows'
+   indexes hold it, no sort)."
   [db graph]
   (locked db
-    (str "{\"nodes\":" (value db "SELECT json_group_array(json_array(id, class, status, title, short, parent)) FROM nodes WHERE graph=? AND to_seq IS NULL" graph)
-         ",\"edges\":" (value db "SELECT json_group_array(json_array(\"from\", type, \"to\", status)) FROM edges WHERE graph=? AND to_seq IS NULL" graph)
+    (str "{\"nodes\":" (value db "SELECT json_group_array(json_array(id, class, status, title, short, parent)) FROM (SELECT id, class, status, title, short, parent FROM nodes WHERE graph=? AND to_seq IS NULL ORDER BY id)" graph)
+         ",\"edges\":" (value db "SELECT json_group_array(json_array(\"from\", type, \"to\", status)) FROM (SELECT \"from\", type, \"to\", status FROM edges WHERE graph=? AND to_seq IS NULL ORDER BY \"from\", type, \"to\")" graph)
          "}")))
 
 (defn dump-json
@@ -489,8 +560,9 @@
   (locked db
     (let [[n last-id] (first (rows db "SELECT seq, last_id FROM heads WHERE graph=?" graph))]
       (str "{\"head\":" (or n 0) ",\"lastId\":" (json/write-str last-id)
-           ",\"nodes\":" (value db "SELECT json_group_array(json_array(id, class, json(data))) FROM nodes WHERE graph=? AND to_seq IS NULL" graph)
-           ",\"edges\":" (value db "SELECT json_group_array(json_array(status, json(data))) FROM edges WHERE graph=? AND to_seq IS NULL" graph)
+           ;; one order whatever plan SQLite takes: nodes by id, links by their ends
+           ",\"nodes\":" (value db "SELECT json_group_array(json_array(id, class, json(data))) FROM (SELECT id, class, data FROM nodes WHERE graph=? AND to_seq IS NULL ORDER BY id)" graph)
+           ",\"edges\":" (value db "SELECT json_group_array(json_array(status, json(data))) FROM (SELECT status, data FROM edges WHERE graph=? AND to_seq IS NULL ORDER BY \"from\", type, \"to\")" graph)
            ",\"discarded\":" (value db "SELECT json_group_array(key) FROM discarded WHERE graph=?" graph)
            ",\"heads\":" (json/write-str (value db "SELECT props FROM heads WHERE graph=?" graph)) "}"))))
 
@@ -822,6 +894,26 @@
     (locked db
       {:ids (mapv first (apply rows db (str "SELECT id FROM nodes WHERE " where-sql " ORDER BY title, id LIMIT " (long limit) " OFFSET " (long from)) params))
        :total (apply value db (str "SELECT count(*) FROM nodes WHERE " where-sql) params)})))
+
+(defn titles-at
+  "{id title} of these ids as their rows stood after event `n`."
+  [db graph ids n]
+  (locked db (into {} (in-chunks db "SELECT id, title FROM nodes WHERE graph=? AND from_seq <= ? AND (to_seq IS NULL OR to_seq > ?) AND id"
+                                 [graph n n] ids))))
+
+(defn data-at
+  "{id data} of these ids — the stored JSON text of each — as their rows
+   stood after event `n` (`n` nil: as they stand)."
+  [db graph ids n]
+  (locked db (into {} (if n
+                        (in-chunks db "SELECT id, data FROM nodes WHERE graph=? AND from_seq <= ? AND (to_seq IS NULL OR to_seq > ?) AND id" [graph n n] ids)
+                        (in-chunks db "SELECT id, data FROM nodes WHERE graph=? AND to_seq IS NULL AND id" [graph] ids)))))
+
+(defn changed-since
+  "Those of `ids` whose current row was written after event `n` (their
+   content changed since), as a set."
+  [db graph ids n]
+  (locked db (set (map first (in-chunks db "SELECT id FROM nodes WHERE graph=? AND to_seq IS NULL AND from_seq > ? AND id" [graph n] ids)))))
 
 (defn kg->dump-json
   "A folded kg in `dump-json`'s shape (nodes [id class data], edges [status

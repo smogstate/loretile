@@ -77,6 +77,8 @@
                          (exec! db "INSERT OR IGNORE INTO deleted (graph, at) VALUES (?,?)" gid (System/currentTimeMillis))
                          (doseq [id changeset-ids] (exec! db "DELETE FROM changesets WHERE id=?" id))
                          (exec! db "DELETE FROM views WHERE graph=?" gid)
+                         (exec! db "DELETE FROM filters WHERE scope=?" gid)
+                         (exec! db "DELETE FROM watches WHERE graph=?" gid)
                          (exec! db "DELETE FROM conversations WHERE graph=?" gid)
                          (exec! db "DELETE FROM conversations_fts WHERE graph=?" gid)
                          nil)))
@@ -104,6 +106,19 @@
   (exec! db "CREATE TABLE IF NOT EXISTS views (id TEXT PRIMARY KEY, graph TEXT, title TEXT, prompt TEXT, recipe TEXT,
              owner TEXT, pinned INTEGER, created INTEGER, changed INTEGER)")
   (exec! db "CREATE INDEX IF NOT EXISTS views_graph ON views (graph)")
+  ;; saved filters (loretile.server.scenes § saved filters): a named condition,
+  ;; kept under the ONTOLOGY it was checked against (scope: the ontology's id,
+  ;; or the graph's own when it is on none) — gone with that graph
+  (exec! db "CREATE TABLE IF NOT EXISTS filters (id TEXT PRIMARY KEY, scope TEXT, title TEXT, text TEXT, owner TEXT,
+             created INTEGER, changed INTEGER)")
+  (exec! db "CREATE INDEX IF NOT EXISTS filters_scope ON filters (scope)")
+  ;; watches (loretile.server.watches): a person watching a saved view or a
+  ;; question — what it showed when last checked and up to which event; gone with the graph
+  (exec! db "CREATE TABLE IF NOT EXISTS watches (id TEXT PRIMARY KEY, graph TEXT, kind TEXT, ref TEXT, owner TEXT, owner_name TEXT,
+             last_ids TEXT, last_seq INTEGER, conversation TEXT, created INTEGER, problem TEXT, reported INTEGER)")
+  ;; one watch per person and thing, held by the table itself
+  (exec! db "CREATE UNIQUE INDEX IF NOT EXISTS watches_one ON watches (graph, kind, ref, owner)")
+  (exec! db "CREATE INDEX IF NOT EXISTS watches_graph ON watches (graph)")
   ;; conversations (loretile.server.conversations): people talking about an
   ;; entity — beside the graph, never in its events; gone with the graph.
   ;; `opened`, `resolved`, `target` and the append-only `messages` are JSON

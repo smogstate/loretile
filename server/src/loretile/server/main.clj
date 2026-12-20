@@ -31,6 +31,10 @@
                                 loretile.server.scenes): a window's rows of its topics + \"scene\" {ids steps hidden}
      POST /api/graph/scene      {:graph :recipe [steps]} → the scene the steps make, in order
      POST /api/graph/views      {:graph :owner?} → saved views: every pinned one and the owner's
+     POST /api/graph/filters    {:graph} → the saved filters of the graph's ontology (each :problems when it no longer fits)
+     POST /api/graph/filter-check {:graph :text} → {ok} or {problems}: a filter's text against the ontology
+     POST /api/graph/filter-save {:graph :filter {id? title text owner?}} → the filter; 400 with :problems when the ontology does not answer it
+     POST /api/graph/filter-delete {:graph :id}
      POST /api/graph/view-save  {:graph :view {id? title prompt? recipe pinned? owner?}} → the view (created or updated)
      POST /api/graph/view-delete {:graph :id} → {:deleted id}
      POST /api/graph/tools      {:graph} → the graph read tools MCP offers (names, descriptions, JSON schemas);
@@ -77,7 +81,9 @@
             [loretile.server.mcp :as mcp]
             [loretile.server.migrate :as migrate]
             [loretile.server.patch :as patch]
+            [loretile.server.questions :as questions]
             [loretile.server.scenes :as scenes]
+            [loretile.server.watches :as watches]
             [loretile.server.token :as token]
             [loretile.schema :as schema]
             [loretile.fold :as fold])
@@ -301,7 +307,7 @@
           (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
 (def ^:private graph-ops #{"events" "append" "delete" "copy" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"
-                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "tools" "review" "conversations"})
+                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "query" "filter" "filters" "filter-check" "filter-save" "filter-delete" "watches" "compare" "result" "check-change" "tools" "review" "conversations"})
 
 (defn- scene!
   "A recipe (wiki/Views.md, loretile.server.scenes) replayed on graph `gid`:
@@ -361,7 +367,7 @@
         ;; 2 000 topics, else the window around :centre
         "window" (send-json! ex 200 (graphs/window-json gid (some-> (:centre b) str)))
         ;; the ontology page's competency questions and pitfalls for a graph held as a window
-        "report" (send-edn! ex 200 (graphs/report gid))
+        "report" (send-edn! ex 200 (questions/report gid))
         ;; the whole picture of a big graph: its galaxies, then one galaxy up close
         "galaxies" (send-json! ex 200 (json/write-str (graphs/galaxies gid (some-> (:topic b) str))))
         "galaxy" (if-let [r (graphs/galaxy gid {:id (some-> (:id b) str) :hub (some-> (:hub b) str) :from (n :from) :limit (n :limit)})]
@@ -382,13 +388,27 @@
         ;; the review counter (fold/reviewed?): {topics, reviewed} off the projection
         "review" (send-json! ex 200 (json/write-str (graphs/review gid)))
         ;; scenes (wiki/Views.md): one step, or a whole recipe, → a window's rows
-        ("expand" "path" "select" "find" "cycles") (scene! ex gid [(-> b (dissoc :graph) (assoc :step op))])
+        ("expand" "path" "select" "find" "cycles" "filter" "query") (scene! ex gid [(-> b (dissoc :graph) (assoc :step op))])
         "scene" (scene! ex gid (:recipe b))
         ;; saved views: beside the graph, not in its events
         "views" (send-json! ex 200 (json/write-str (scenes/views gid (:owner b))))
         "view-save" (let [[status body] (scenes/save! gid (cond-> (:view b) (and (map? (:view b)) (:owner b)) (update :owner #(or % (:owner b)))))]
                       (send-json! ex status (json/write-str body)))
         "view-delete" (let [[status body] (scenes/delete! gid (:id b))] (send-json! ex status (json/write-str body)))
+        ;; saved filters: under the graph's ontology, verified against it before stored
+        "filters" (send-json! ex 200 (json/write-str (scenes/filters gid) :escape-unicode false))
+        "filter-check" (send-json! ex 200 (json/write-str (scenes/check-filter gid (:text b)) :escape-unicode false))
+        "filter-save" (let [[status body] (scenes/save-filter! gid (cond-> (:filter b) (and (map? (:filter b)) (:owner b)) (update :owner #(or % (:owner b)))))]
+                        (send-json! ex status (json/write-str body :escape-unicode false)))
+        "filter-delete" (let [[status body] (scenes/delete-filter! gid (:id b))] (send-json! ex status (json/write-str body)))
+        ;; watches: a person told in a conversation when a view's or a question's nodes change
+        ;; a view's COMPLETE result (an action on it), and a change judged without writing it
+        "result" (let [[r problems] (scenes/checked (:recipe b))]
+                   (send-edn! ex 200 (if problems {:problems [(pr-str problems)]} (scenes/result gid r (min scenes/act-cap (or (:cap b) scenes/act-cap))))))
+        "check-change" (send-edn! ex 200 (scenes/check-change gid (:ops b) (:actor b)))
+        ;; a query or filter now against the graph as recorded on a date
+        "compare" (let [r (scenes/compare-at gid b)] (send-json! ex (if (:problems r) 400 200) (json/write-str r :escape-unicode false)))
+        "watches" (let [[status body] (watches/api gid b)] (send-json! ex status (json/write-str body :escape-unicode false)))
         ;; conversations: beside the graph, not in its events
         "conversations" (let [[status body] (conversations/api gid b)] (send-json! ex status (json/write-str body :escape-unicode false)))
         ;; the in-app assistant's graph reads: MCP's read tools, the same run as
@@ -657,5 +677,7 @@
     (conversations/migrate!)
     ;; their search index: a database from before it, the migration's — once
     (conversations/index-all!)
-    (embedder/start! graphs/db))
+    (embedder/start! graphs/db)
+    ;; watches: one background loop over the graphs that have them
+    (watches/start!))
   (start!))

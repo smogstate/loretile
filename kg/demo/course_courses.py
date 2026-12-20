@@ -36,8 +36,8 @@ TOPICS = [
                   "any graph with nodes and published once every target has 1 material and 3 questions at its level.",
         },
         explain={
-            "ru": "Курс собирают на любом графе с узлами, кроме самой модели; общий демо-граф менять нельзя — сначала "
-                  "«Дублировать…» → «Создать», и курс собирайте в своём графе. Этот курс собран так же — в модели «Обучение»."
+            "ru": "Курс собирают на любом графе с узлами, кроме самой онтологии; общий демо-граф менять нельзя — сначала "
+                  "«Дублировать…» → «Создать», и курс собирайте в своём графе. Этот курс собран так же — в онтологии «Обучение»."
                   "\n\n"
                   "1. Откройте «Новый курс»: в меню (☰), в палитре (Ctrl+K) или кнопкой «Курс» на панели у карты.\n"
                   "2. Впишите «Название курса», задайте «Порог сдачи, %» (по умолчанию 80) и «Язык»: курс показывает "
@@ -65,10 +65,10 @@ TOPICS = [
                   "Осторожно: опубликованный курс — снимок. Правки его тем после публикации считаются в «Издать "
                   "обновление (N)», а под кнопкой написано, что изменилось: «Что изменилось: правки тем курса (2), "
                   "порядок или части курса». Пока они не изданы, учащиеся видят прежнюю версию.",
-            "de": "Ein Kurs entsteht auf jedem Graphen mit Knoten, nur nicht auf dem Modell selbst; einen "
+            "de": "Ein Kurs entsteht auf jedem Graphen mit Knoten, nur nicht auf der Ontologie selbst; einen "
                   "gemeinsamen Demo-Graphen kann man nicht ändern — erst «Duplizieren…» → «Erstellen», dann den Kurs im "
                   "eigenen Graphen bauen. Dieser Kurs ist genauso gebaut — "
-                  "im Modell «Lernen»."
+                  "in der Ontologie «Lernen»."
                   "\n\n"
                   "1. Öffnen Sie «Neuer Kurs»: im Menü (☰), in der Palette (Strg+K) oder mit der Schaltfläche «Kurs» in "
                   "der Leiste an der Karte.\n"
@@ -101,8 +101,8 @@ TOPICS = [
                   "«Update veröffentlichen (N)», und darunter steht, was sich geändert hat: «Was sich geändert hat: "
                   "Änderungen an den Themen des Kurses (2), Reihenfolge oder Teile des Kurses». Bis sie erscheinen, sehen "
                   "Lernende die alte Fassung.",
-            "en": "A course is composed on any graph with nodes, just not on the model itself; a shared demo graph cannot be "
-                  "changed — first “Duplicate…” → “Create”, then compose the course in your own graph. This very course was built the same way — in the “Learning” model."
+            "en": "A course is composed on any graph with nodes, just not on the ontology itself; a shared demo graph cannot be "
+                  "changed — first “Duplicate…” → “Create”, then compose the course in your own graph. This very course was built the same way — in the “Learning” ontology."
                   "\n\n"
                   "1. Open “New course”: in the menu (☰), in the palette (Ctrl+K), or with the “Course” button in the "
                   "bar by the map.\n"
@@ -174,19 +174,19 @@ TOPICS = [
         items=[
             sc(ru=("Вы отметили цель уровня «практик»; у неё 1 материал и 1 вопрос этого уровня. «Опубликовать курс» не "
                    "срабатывает. Почему?",
-                   ["Курс публикуют только в модели «Обучение»",
+                   ["Курс публикуют только в онтологии «Обучение»",
                     "Каждой цели нужны 1 материал и 3 вопроса её уровня, а вопрос пока один",
                     "Сначала нужно выбрать «Части»",
                     "Порог сдачи должен быть ниже 80 %"], 1),
                de=("Sie haben ein Ziel auf Niveau «Fortgeschritten» angehakt; es hat 1 Material und 1 Frage auf diesem "
                    "Niveau. «Kurs veröffentlichen» geht nicht. Warum?",
-                   ["Kurse lassen sich nur im Modell «Lernen» veröffentlichen",
+                   ["Kurse lassen sich nur in der Ontologie «Lernen» veröffentlichen",
                     "Jedes Ziel braucht 1 Material und 3 Fragen auf seinem Niveau, und es gibt erst eine Frage",
                     "Zuerst müssen «Teile» gewählt werden",
                     "Die Bestehensschwelle muss unter 80 % liegen"], 1),
                en=("You ticked a target at level “apprentice”; it has 1 material and 1 question at that level. “Publish "
                    "course” does nothing. Why?",
-                   ["Courses can be published only in the “Learning” model",
+                   ["Courses can be published only in the “Learning” ontology",
                     "Every target needs 1 material and 3 questions at its level, and there is only one question so far",
                     "You must choose “Parts” first",
                     "The pass threshold must be below 80 %"], 1)),

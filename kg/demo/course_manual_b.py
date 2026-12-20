@@ -36,7 +36,7 @@ TOPICS = [
                   "4. Разберите карточки. Пока они ждут, предложения видны на карте пунктирными призраками. «Принять» — "
                   "предложение становится узлом графа, с той же проверкой, что и правка на карте. «Отклонить» — "
                   "карточка и её призрак исчезают. Черновик материала принимается кнопкой «Принять (черновик)».\n"
-                  "5. Поправьте карточку до принятия. Если в модели графа у типа есть поля, карточка узла — это форма "
+                  "5. Поправьте карточку до принятия. Если в онтологии графа у типа есть поля, карточка узла — это форма "
                   "этих полей. Пока обязательное поле пусто, кнопки «Принять» нет, а внизу написано «Не хватает "
                   "обязательных полей: … — заполните, чтобы принять.» Название и определение правятся уже на карте."
                   "\n\n"
@@ -44,7 +44,7 @@ TOPICS = [
                   "«Принять все темы (N)» принимает пачку разом, но оставляет вам карточки с пометкой «Похоже на «…» — "
                   "не дубликат ли?» и «вывод, не цитата»: рядом написано «N — посмотрите сами»."
                   "\n\n"
-                  "Осторожно: проверка графа работает и после «Принять». Если связь нарушает правило модели, "
+                  "Осторожно: проверка графа работает и после «Принять». Если связь нарушает правило онтологии, "
                   "карточка помечается отказом и снова принять её нельзя — остаётся «Отклонить». Подробнее — в части "
                   "«Графы», тема «Документы в карточки».",
             "de": "Der Assistent bringt in den Graphen, was schon in Dokumenten steht: Beschreibungen, Notizen, "
@@ -61,7 +61,7 @@ TOPICS = [
                   "Karte. «Annehmen» macht den Vorschlag zum Knoten des Graphen, mit derselben Prüfung wie eine "
                   "Bearbeitung auf der Karte. «Verwerfen» entfernt Karte und Geist. Ein Materialentwurf wird mit "
                   "«Annehmen (Entwurf)» übernommen.\n"
-                  "5. Korrigieren Sie vor dem Annehmen. Hat ein Typ im Modell des Graphen Felder, ist eine Knotenkarte "
+                  "5. Korrigieren Sie vor dem Annehmen. Hat ein Typ in der Ontologie des Graphen Felder, ist eine Knotenkarte "
                   "das Formular dieser Felder. Solange ein Pflichtfeld leer ist, fehlt «Annehmen», und unten steht «Es "
                   "fehlen Pflichtfelder: … — ausfüllen, um anzunehmen.» Titel und Definition ändern Sie danach auf der "
                   "Karte."
@@ -72,7 +72,7 @@ TOPICS = [
                   "steht «N — selbst prüfen»."
                   "\n\n"
                   "Achtung: Die Prüfung des Graphen gilt auch nach «Annehmen». Verletzt eine Verknüpfung eine Regel des "
-                  "Modells, wird die Karte als abgelehnt markiert und lässt sich nicht noch einmal annehmen — es bleibt "
+                  "Ontologie, wird die Karte als abgelehnt markiert und lässt sich nicht noch einmal annehmen — es bleibt "
                   "«Verwerfen». Mehr im Teil «Graphen», Thema «Dokumente zu Karten».",
             "en": "The assistant brings into the graph what is already written down: descriptions, notes, runbooks."
                   "\n\n"
@@ -85,7 +85,7 @@ TOPICS = [
                   "4. Go through the cards. While they wait, the proposals show on the map as dashed ghosts. “Accept” "
                   "makes a proposal a node of the graph, with the same check as an edit on the map. “Discard” drops "
                   "the card and its ghost. A draft of material is taken with “Accept (draft)”.\n"
-                  "5. Fix a card before you accept it. When a type in the graph's model has fields, a node card is the "
+                  "5. Fix a card before you accept it. When a type in the graph's ontology has fields, a node card is the "
                   "form of those fields. While a required field is empty there is no “Accept”, and the card says "
                   "“Required fields missing: … — fill them in to accept.” The title and definition you edit later, on "
                   "the map."
@@ -94,7 +94,7 @@ TOPICS = [
                   "all topics (N)” takes a batch at once, but leaves you the cards marked “Looks like «…» — a "
                   "duplicate?” and “inference, not a quote”: beside it, “N to check yourself”."
                   "\n\n"
-                  "Pitfall: the graph's check still runs after “Accept”. If a link breaks a rule of the model, the "
+                  "Pitfall: the graph's check still runs after “Accept”. If a link breaks a rule of the ontology, the "
                   "card is marked refused and cannot be accepted again — only “Discard” is left. More in the part "
                   "“Graphs”, topic “Documents into cards”.",
         },

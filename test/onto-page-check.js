@@ -27,7 +27,7 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
     slo: { value: 'number', min: 90, max: 100, example: 99.9, description: 'Availability target, in percent' },
     on_call_rota: { value: 'text' }, replicas: { value: 'integer', min: 0 } };
   // a model with one problem the ontology graph keeps while it is written: «tier» narrows nothing
-  check((await patch({ graph: ONT, id: 'm1', create: { title: 'Модель', ontology: 'ontology' },
+  check((await patch({ graph: ONT, id: 'm1', create: { title: 'Онтология', ontology: 'ontology' },
     nodes: [{ id: 'Service', title: 'Service', properties: { fields: { ...fields, tier: { required: true } } } },
             { id: 'Operated', type: 'interface', title: 'Operated', properties: { fields: { oncall: { value: 'text' } } } },
             { id: 'pct', type: 'value-type', title: 'Процент', properties: { base: 'number', min: 0, max: 100 } },
@@ -64,7 +64,7 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
       localStorage.clear(); sessionStorage.clear(); localStorage.setItem('loretile-locale', locale || 'ru');
       for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
       if (theme) localStorage.setItem('loretile-theme', theme);
-      localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Парк" :ontology "${o2}"} {:id "${o}" :title "Модель" :ontology "ontology"} {:id "${o2}" :title "Сервисы" :ontology "ontology"}]`);
+      localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Парк" :ontology "${o2}"} {:id "${o}" :title "Онтология" :ontology "ontology"} {:id "${o2}" :title "Сервисы" :ontology "ontology"}]`);
       localStorage.setItem('loretile-graph', `"${g}"`); sessionStorage.setItem('loretile-graph', `"${g}"`);
     }, g, DATA, ONT, ONT2, theme, locale);
     await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
@@ -90,8 +90,8 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
   check(/например: v1\.2/.test(vts) && !plain.text.includes('^v[0-9]') && plain.info.some((x) => x.includes('^v[0-9]+[.][0-9]+$')),
     'a pattern shows as its example, the regex only in its ⓘ: ' + JSON.stringify(plain.info));
   const once = (s) => plain.text.split(s).length - 1;
-  check(plain.h2 === 'Модель графа' && once('(интерфейсы)') === 1 && once('(типы значений)') === 1 && once('(вопросы компетенции)') === 1
-    && /Общие поля для нескольких типов/.test(plain.text) && /Форматы значений/.test(plain.text) && /Вопросы, на которые граф должен отвечать/.test(plain.text),
+  check(plain.h2 === 'Онтология графа' && once('(типы значений)') === 1 && once('(вопросы компетенции)') === 1
+    && once('Интерфейсы — поля, общие для нескольких типов') === 1 && /Форматы значений/.test(plain.text) && /Вопросы, на которые граф должен отвечать/.test(plain.text),
     'plain headings, each technical term once in brackets: ' + plain.h2);
   check(!/движок|grounded-in/i.test(plain.text), 'no «движок», no grounded-in on the page');
   const mp = await page.$$eval('.graph-props .map-prop option', (os) => os.map((o) => o.value));
@@ -104,7 +104,7 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
   await shot('ontology-page-model-check');
   await page.evaluate(() => document.querySelector('.model-check').scrollIntoView()); await shot('ontology-page-model-check-top');
   await page.click('.model-problem a.mp-where'); await sleep(900);
-  check(/\/c\/Service$/.test(page.url()) && /Проблем модели: 1/.test(await page.$eval('.gpopup .problem-badge', (e) => e.textContent).catch(() => '')),
+  check(/\/c\/Service$/.test(page.url()) && /Проблем онтологии: 1/.test(await page.$eval('.gpopup .problem-badge', (e) => e.textContent).catch(() => '')),
     'the link opens the type, whose popup carries the problem badge');
   check(!(await page.$('.gpopup .links:not(.relation-row .links)')), 'a type\'s links are not listed twice (only in its relation rows)');
   await shot('type-popup-tree');
@@ -124,7 +124,7 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
     '{:ev/type :change :ops [[:node-set "Service" {:properties {"fields" {"x" {"value" "text" "pattern" "^(a+)+$"}}}}]]}')));
   await sleep(1500);
   const banner = await page.$eval('.error', (e) => e.textContent).catch(() => '');
-  check(/Das Modell geht nicht auf/.test(banner) && /keine Gruppen/.test(banner) && !kw.test(banner),
+  check(/Die Ontologie geht nicht auf/.test(banner) && /keine Gruppen/.test(banner) && !kw.test(banner),
     'the refusal banner on a German page says why in German: ' + banner.slice(0, 200));
 
   // the problem fixed: the section goes
@@ -137,13 +137,13 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
   const dp = await page.$eval('.ontology-page', (p) => ({ text: p.innerText, bound: (p.querySelector('.bound-note') || {}).textContent,
     tip: (p.querySelector('.bound-note .bound-title') || {}).title, open: !!p.querySelector('.bound-note button.open-model'),
     names: [...p.querySelectorAll('table.onto td.onto-name')].map((td) => [td.firstChild.textContent, (td.querySelector('.onto-id') || {}).textContent || null]) }));
-  check(/Модель этого графа: «Сервисы»/.test(dp.bound) && dp.open && !/urn:/.test(dp.text) && dp.tip === ONT2,
-    'the head names the model in words with «Открыть модель», the URN only in its tooltip: ' + dp.bound);
+  check(/Онтология этого графа: «Сервисы»/.test(dp.bound) && dp.open && !/urn:/.test(dp.text) && dp.tip === ONT2,
+    'the head names the model in words with «Открыть онтологию», the URN only in its tooltip: ' + dp.bound);
   check(dp.names.some(([l, id]) => l === 'вызывает' && id === 'calls') && dp.names.some(([l, id]) => l === 'Service' && id === null),
     'a relation by its words, its id a second line; an id equal to its label not repeated: ' + JSON.stringify(dp.names));
-  check(!/движок|grounded-in|онтолог|Словарь/i.test(dp.text), 'no «движок», «онтология», «словарь» or grounded-in on a data graph\'s page');
+  check(!/движок|grounded-in|Словарь/i.test(dp.text), 'no «движок», «словарь» or grounded-in on a data graph\'s page');
   await page.click('.bound-note button.open-model'); await sleep(1200);
-  check(await page.evaluate(() => loretile.store.current.state) === ONT2, '«Открыть модель» opens the model graph');
+  check(await page.evaluate(() => loretile.store.current.state) === ONT2, '«Открыть онтологию» opens the model graph');
 
   // --- the popup on a data node ---------------------------------------------------------
   await open(DATA, '#/c/s0');
@@ -179,7 +179,7 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
     'a chip opens its node, which reads the relation back: ' + JSON.stringify(await groups()));
 
   // --- a model's own kinds in the UI's words (2026-12-09: «interface» / «value type» in every language)
-  for (const [loc, iface, vt, ty] of [['ru', 'Общие поля', 'Формат значения', 'Тип'], ['en', 'Shared fields', 'Value format', 'Type'], ['de', 'Gemeinsame Felder', 'Werteformat', 'Typ']]) {
+  for (const [loc, iface, vt, ty] of [['ru', 'Интерфейс', 'Формат значения', 'Тип'], ['en', 'Interface', 'Value format', 'Type'], ['de', 'Schnittstelle', 'Werteformat', 'Typ']]) {
     await open(ONT, '#/c/Team', null, loc);
     const b0 = await page.$eval('.gpopup .node-type-badge', (e) => e.textContent).catch(() => '');
     await open(ONT, '#/c/Operated', null, loc);

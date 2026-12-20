@@ -134,7 +134,7 @@ const COURSE = {
     check(r.ok, 'a material, a question and a course land on the data graph');
     await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(900);
     const tag = await page.$eval('.graph-name .kind-tag', (e) => e.textContent).catch(() => '');
-    check(/^данные · Модель платформы.* · 1 курс$/.test(tag) && !/обучение/.test(tag), 'the top bar keeps the model\'s name and counts the course: ' + tag);
+    check(/^данные · Онтология платформы.* · 1 курс$/.test(tag) && !/обучение/.test(tag), 'the top bar keeps the model\'s name and counts the course: ' + tag);
     const seen = await walk('ru', 'payment-service', ['payment-service', 'fraud-scoring']);
     // the top bar's tag counts the courses («· 1 курс») — the one place a course is named
     clean(seen.map(([w, t]) => [w, t.replace(/данные · [^\n]*/g, '')]), 'ru', 'a data graph with a course');
@@ -170,7 +170,7 @@ const COURSE = {
   check(tourEn.length >= 2 && tourEn.every((x) => !COURSE.en.test(x)), `en: the data graph's tour has no course words (${tourEn.length} steps)`);
 
   // --- an ontology graph: the platform model --------------------------------------------------
-  await open('ru', 'Модель платформы');
+  await open('ru', 'Онтология платформы');
   const ontoRu = await walk('ru', 'Service', ['Service', 'Team'], 'onto-ru');
   clean(ontoRu, 'ru', 'an ontology');
   check(/выберите первый тип, затем второй/.test(ontoRu.find(([w]) => w === 'link mode')[1]), 'an ontology\'s link hint: «первый тип, затем второй»');

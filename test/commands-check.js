@@ -105,7 +105,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', p1: 'Платёжн
 
     // (3b) a command missing its argument says how, with an example (novice walk 2026-12-11)
     await run('/ontology');
-    check(await lastSys() === 'Назовите модель: /ontology Склад', '/ontology alone: ' + await lastSys());
+    check(await lastSys() === 'Назовите онтологию: /ontology Склад', '/ontology alone: ' + await lastSys());
     await run('/find');
     check(await lastSys() === 'Скажите, что найти: /find склад', '/find alone: ' + await lastSys());
 

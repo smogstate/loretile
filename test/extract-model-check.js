@@ -1,11 +1,11 @@
 // A model from a document or from words, wherever the assistant is (Denis
 // 2026-12-07: «user create ontology. Also from AI assistant»; «upload files to
 // extract ontology in AI assistant»). A file dropped in a data graph asks what
-// to do: extract a model (a new model graph «<file> — модель», type cards, then
+// to do: extract a model (a new model graph «<file> — онтология», type cards, then
 // a graph on it filled from the same document), add its content (the default),
 // add its types to this graph's model (only when that model is editable here).
 // With no graph open the assistant stands beside the Graphs view and extracts.
-// The «new graph» form's «Model only»; the assistant's create-model card; the
+// The «new graph» form's «Ontology only»; the assistant's create-model card; the
 // /ontology command (ru /онтология). A reading INTO a model (extract, its types)
 // asks what the model describes — the document's data (the default), how the
 // business works, or the person's own words — and the choice rides with every
@@ -102,16 +102,16 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   check(/Граф не открыт/.test(await msgs()) && (await calls()).length === 0, 'typed words with no graph: it says what it can do, no model call');
   await drop(DOC, [TYPES]);
   const c0 = await choices();
-  check(c0[0] === 'model*' && !c0.includes('content') && !c0.includes('types'), 'a file with no graph open: «Extract a model» (chosen), never content or types: ' + c0.join(','));
-  check(/Извлечь из него модель/.test(await page.$eval('.card-triage', (e) => e.textContent)) && /склад — модель/.test(await page.$eval('.card-triage', (e) => e.textContent)),
+  check(c0[0] === 'model*' && !c0.includes('content') && !c0.includes('types'), 'a file with no graph open: «Extract an ontology» (chosen), never content or types: ' + c0.join(','));
+  check(/Извлечь из него онтологию/.test(await page.$eval('.card-triage', (e) => e.textContent)) && /склад — онтология/.test(await page.$eval('.card-triage', (e) => e.textContent)),
     'the card says so, naming the new model after the file');
-  check((await lenses()).join(',') === 'data*,business,own' && /Что должна описывать модель\?/.test(await page.$eval('.card-triage', (e) => e.textContent)),
+  check((await lenses()).join(',') === 'data*,business,own' && /Что должна описывать онтология\?/.test(await page.$eval('.card-triage', (e) => e.textContent)),
     'and asks what the model should describe: the document\'s data (chosen), how the business works, own words: ' + (await lenses()).join(','));
   check(await page.$eval('.card-triage .triage-auto', (e) => !e.checked).catch(() => false) && /Принять всё, что предложит/.test(await page.$eval('.card-triage', (e) => e.textContent)),
     '«Accept everything it proposes» is offered, unticked');
   await page.click('.card-triage .triage-go'); await sleep(1500);
-  const m0 = await idOf('склад — модель');
-  check(!!m0 && await current() === m0 && /:ontology "ontology"/.test((await reg()).split(m0)[1] || ''), 'a model graph «склад — модель» is made and open');
+  const m0 = await idOf('склад — онтология');
+  check(!!m0 && await current() === m0 && /:ontology "ontology"/.test((await reg()).split(m0)[1] || ''), 'a model graph «склад — онтология» is made and open');
   check((await page.$$('.card-type')).length === 3 && /ВИДЫ вещей/.test(((await calls())[0] || {}).system || ''), 'the document is read there as type cards');
   check(!/КАК РАБОТАЕТ БИЗНЕС|словами автора/.test(((await calls())[0] || {}).system || ''), 'its data: the reading as it always was, no perspective block');
   check(/Названия типов, связей и полей[^\n]*на языке: ru/.test(((await calls())[0] || {}).system || ''), 'the model is told to name types and links in the graph\'s language (2026-12-15: an English spec came back in Russian)');
@@ -141,7 +141,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
                       relations: [{ id: 'on-rack', label: 'стоит на', from: 'cell', to: 'rack' }] }]);
   const c1 = await choices();
   check(c1.join(',') === 'model,content*,types', 'a document in a data graph: extract, content (chosen), types into its model: ' + c1.join(','));
-  check(/склад — модель/.test(await page.$eval('.card-triage', (e) => e.textContent)), 'the types choice names the model');
+  check(/склад — онтология/.test(await page.$eval('.card-triage', (e) => e.textContent)), 'the types choice names the model');
   await G.passTriage(page, 'types'); await sleep(1500);
   check(await current() === m0 && (await page.$$('.card-type')).length === 1, 'its types: the model graph opens with the new type as a card');
   check(/Уже в онтологии — типы:[\s\S]*role/.test(((await calls())[0] || {}).system || ''), 'and the model is told the types it has');
@@ -164,40 +164,40 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
 
   // --- «MODEL ONLY» in the «new graph» form --------------------------------------
   const before = (await reg()).match(/:id "/g).length;
-  await G.newGraph(page, BASE, 'Только модель', 'model-only');
-  const mo = await idOf('Только модель');
+  await G.newGraph(page, BASE, 'Только онтология', 'model-only');
+  const mo = await idOf('Только онтология');
   check(!!mo && await current() === mo && (await reg()).match(/:id "/g).length === before + 1 && /:ontology "ontology"/.test((await reg()).split(mo)[1] || ''),
-    '«Model only»: one model graph, opened — no data graph');
+    '«Ontology only»: one model graph, opened — no data graph');
   check(await page.evaluate(() => location.hash.replace(/^#\/g\/[^/]+/, '#').replace(/^#$/, '#/')) === '#/', 'on its map');
 
   // --- the assistant creates a model from words: one tap, then the design as cards ----
   await G.openGraph(page, BASE, /^склад$/);
   await newChat();
-  await script([{ concepts: [], note: 'Создам модель.', actions: [{ name: 'create-model', args: { title: 'Библиотека', about: 'книги и читатели', data: 'yes' } }] }]);
+  await script([{ concepts: [], note: 'Создам онтологию.', actions: [{ name: 'create-model', args: { title: 'Библиотека', about: 'книги и читатели', data: 'yes' } }] }]);
   await page.type('.composer textarea', 'создай онтологию для библиотеки'); await page.click('.composer .chat-sendbtn'); await sleep(1500);
   check(/create-model/.test(((await calls())[0] || {}).system || ''), 'the assistant is offered create-model');
   const card = await page.$eval('.card-action', (e) => e.textContent).catch(() => '');
-  check(/Создать модель «Библиотека» и граф данных по ней/.test(card), 'an action card: «Create the model … and a data graph on it»: ' + card);
-  check(!(await idOf('Библиотека — модель')), 'nothing is made before the tap');
+  check(/Создать онтологию «Библиотека» и граф данных по ней/.test(card), 'an action card: «Create the model … and a data graph on it»: ' + card);
+  check(!(await idOf('Библиотека — онтология')), 'nothing is made before the tap');
   await script([{ types: [{ id: 'book', label: 'книга', description: 'Что выдают.', implements: ['catalogued'], fields: { isbn: { value: 'isbn', required: true } } },
                           { id: 'reader', label: 'читатель', description: 'Кто берёт.' }],
                   interfaces: [{ id: 'catalogued', label: 'в каталоге', description: 'Есть в каталоге.', fields: { shelf: { value: 'text' } } }],
                   value_types: [{ id: 'isbn', label: 'ISBN', description: 'Номер книги.', base: 'text', pattern: '^[0-9-]{10,17}$' }],
-                  relations: [{ id: 'borrows', label: 'берёт', inverse: 'выдана', from: 'reader', to: 'book' }], note: 'Модель библиотеки.' }]);
+                  relations: [{ id: 'borrows', label: 'берёт', inverse: 'выдана', from: 'reader', to: 'book' }], note: 'Онтология библиотеки.' }]);
   await page.click('.card-action .action-do'); await sleep(2000);
-  const lm = await idOf('Библиотека — модель'), ld = await idOf('Библиотека');
+  const lm = await idOf('Библиотека — онтология'), ld = await idOf('Библиотека');
   check(!!lm && !!ld && await current() === lm && new RegExp(':title "Библиотека"(?:, :server\\? true)?, :ontology "' + lm + '"').test(await reg()),
-    'one tap: the model «Библиотека — модель» open, its data graph «Библиотека» bound to it');
+    'one tap: the model «Библиотека — онтология» open, its data graph «Библиотека» bound to it');
   const dc = (await calls())[0] || {};
-  check(/Спроектируй модель «Библиотека — модель»: книги и читатели/.test(dc.user || '') && /Принципы проектирования/.test(dc.system || ''),
+  check(/Спроектируй онтологию «Библиотека — онтология»: книги и читатели/.test(dc.user || '') && /Принципы проектирования/.test(dc.system || ''),
     'the model is asked to design it by the principles');
   const kinds = await page.$$eval('.card-type', (cs) => cs.map((c) => c.className));
   check(kinds.length === 4 && kinds.some((k) => /card-interface/.test(k)) && kinds.some((k) => /card-value-type/.test(k)) && (await page.$$('.card-relation')).length === 1,
     'types, shared fields, a value format and a relation come as cards');
-  check(/Проверю модель, когда карточки разобраны/.test(await page.$eval('.card-model-check', (e) => e.textContent).catch(() => '')), 'the model check waits for them');
+  check(/Проверю онтологию, когда карточки разобраны/.test(await page.$eval('.card-model-check', (e) => e.textContent).catch(() => '')), 'the model check waits for them');
   await acceptAll(); await sleep(500);
   const mc = await page.$eval('.card-model-check', (e) => e.textContent).catch(() => '');
-  check(/Модель считается: типов 2/.test(mc), 'decided: the model check says the model calculates: ' + mc.slice(0, 120));
+  check(/Онтология считается: типов 2/.test(mc), 'decided: the model check says the model calculates: ' + mc.slice(0, 120));
   await page.click('.card-model-check .model-check-data'); await sleep(800);
   check(await current() === ld, '«Open «Библиотека»» opens the data graph');
 
@@ -213,7 +213,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   await page.type(box, '/онтология Гостиница'); await page.keyboard.press('Escape'); await page.keyboard.press('Enter'); await sleep(1500);
   const hm = await idOf('Гостиница');
   check(!!hm && await current() === hm && /:ontology "ontology"/.test((await reg()).split(hm)[1] || ''), '/онтология Гостиница: a model graph «Гостиница», open');
-  check(/Спроектируй модель «Гостиница»/.test(((await calls())[0] || {}).user || '') && (await page.$$('.card-type')).length === 1 && await page.$('.card-model-check') !== null,
+  check(/Спроектируй онтологию «Гостиница»/.test(((await calls())[0] || {}).user || '') && (await page.$$('.card-type')).length === 1 && await page.$('.card-model-check') !== null,
     'and its design comes as cards, the model check pinned');
   await clear();
   await script([{ types: [], relations: [], note: 'ок' }]);
@@ -230,12 +230,12 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   await page.click('.card-triage .triage-choice[value="types"]'); await sleep(200);
   check((await lenses()).join(',') === 'data*,business,own', '«Add its types to this graph\'s model»: it asks');
   await page.click('.card-triage .triage-choice[value="model"]'); await sleep(200);
-  check((await lenses()).join(',') === 'data*,business,own', '«Extract a model from it»: it asks');
+  check((await lenses()).join(',') === 'data*,business,own', '«Extract an ontology from it»: it asks');
   await page.click('.card-triage .triage-own'); await page.type('.card-triage .triage-own', 'кто согласует скидки и в какой системе');
   check((await lenses()).join(',') === 'data,business,own*', 'typing into «In my own words…» picks it');
   await page.click('.card-triage .triage-go'); await sleep(1500);
   const oc = (await calls())[0] || {};
-  check(!!(await idOf('скидки — модель')) && /словами автора: «кто согласует скидки и в какой системе»/.test(oc.system || '') && !/КАК РАБОТАЕТ БИЗНЕС/.test(oc.system || ''),
+  check(!!(await idOf('скидки — онтология')) && /словами автора: «кто согласует скидки и в какой системе»/.test(oc.system || '') && !/КАК РАБОТАЕТ БИЗНЕС/.test(oc.system || ''),
     'own words reach the model call with the document');
 
   // how the business works: its block in every part's call, the words typed before
@@ -293,7 +293,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   await page.click('.card-triage .triage-go'); await sleep(1500);
   for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);
   await sleep(800);
-  const rm = await idOf('аренда — модель');
+  const rm = await idOf('аренда — онтология');
   const rml = await logOf(rm);
   check(!!rm && /:node-set "party"/.test(rml) && /:node-set "tenant"/.test(rml) && /:node-set "premises"/.test(rml) && /:edge-set "tenant" :rents "premises"/.test(rml),
     'ticked: the interface, the types and the relation are accepted with no taps');

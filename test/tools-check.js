@@ -148,6 +148,9 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   check((await msgs()).some((x) => /30 кругов поиска — предел/.test(x)), 'and, as it still asked, the chat says so');
 
   // --- actions: proposed as one-tap cards, never run by the model -------------
+  // (a fresh day's count: the 30-round limit above spends most of a day's budget —
+  // with the view-query, filter and query-help tools of 2026-12-19, the calls below reached it)
+  await page.evaluate(() => localStorage.removeItem('loretile-llm-usage'));
   await say([{ concepts: [], note: 'Вот куда стоит пойти.',
                actions: [{ name: 'go-to-node', args: { id: 'group-by' } },
                          { name: 'start-course', args: { course: 'sql-analyst' } },

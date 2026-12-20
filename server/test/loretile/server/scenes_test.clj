@@ -13,7 +13,12 @@
             [loretile.server.mcp :as mcp]
             [loretile.server.patch :as patch]
             [loretile.server.projection :as proj]
+            [loretile.server.query-sql :as qsql]
+            [loretile.server.questions :as questions]
+            [loretile.query :as query]
             [loretile.server.scenes :as scenes]
+            [loretile.server.conversations :as conversations]
+            [loretile.server.watches :as watches]
             [loretile.server.test-model :as tm])
   (:import (java.io PushbackReader)
            (java.nio.file Files)
@@ -158,13 +163,119 @@
         (is (= [] (hide "Service")))
         (is (= ["pay" "auth"] (hide "Other")))))))
 
+(deftest a-filter-is-a-condition-checked-against-the-ontology
+  (is (nil? (:error typed-made)) (pr-str typed-made))
+  (let [run (fn [& steps] (let [[r p] (scenes/checked (vec steps))] (is (nil? p) (pr-str p)) (scenes/replay typed r)))
+        f (fn [text] (:ids (run {:step "filter" :where text})))]
+    (is (= ["auth" "pay"] (f "team = \"alpha\"")))
+    (is (= ["auth" "pay"] (f "where type = Service and team = 'alpha'")) "a leading WHERE, a bare word as a value")
+    (is (= ["mail" "pay" "ship"] (f "replicas >= 2")))
+    (is (= ["pay" "ship"] (f "team = \"alpha\" and replicas > 1 or team = 'gamma'")) "AND binds tighter than OR")
+    (is (= ["auth"] (f "team = \"alpha\" and not (replicas > 1)")))
+    (is (= ["mail" "ship"] (f "team in ('beta', 'gamma')")))
+    (is (= ["auth" "pay"] (f "team not in ('beta', 'gamma')")))
+    (is (= ["mail" "ship"] (f "team != \"alpha\"")))
+    (is (= ["mail"] (f "title like \"%mail\"")))
+    (is (= ["pay"] (f "name = \"pay\"")))
+    (is (= [] (f "team is null")))
+    (is (= 4 (count (f "team is not null and not reviewed"))))
+    (is (= [] (f "reviewed")))
+    (testing "a type by its title, any case"
+      (is (= 4 (count (f "type = service")))))
+    (testing "after other steps it narrows the scene; first, it makes it"
+      (is (= ["pay"] (:ids (run {:step "show" :ids ["pay" "mail"]} {:step "filter" :where "team = \"alpha\""}))))
+      (is (= {:total 2 :step "filter"} (last (:steps (run {:step "filter" :where "team = \"alpha\""}))))))
+    (testing "text that does not read is no step; a name the ontology lacks matches nothing and says why"
+      (is (some? (second (scenes/checked [{:step "filter" :where "team = "}]))))
+      (is (some? (second (scenes/checked [{:step "filter" :where "team = \"a\" replicas = 1"}]))))
+      (let [r (run {:step "filter" :where "tean = \"alpha\""})]
+        (is (= [] (:ids r)))
+        (is (re-find #"no field «tean»" (first (:problems (first (:steps r))))))))
+    (testing "every problem is named: an unknown type, a number compared with text"
+      (is (= 2 (count (:problems (scenes/check-filter typed "type = Server and replicas = \"three\"")))))
+      (is (= {:ok true} (scenes/check-filter typed "type = Service and replicas = 3"))))))
+
+(deftest a-query-is-read-checked-and-run-as-one-statement
+  (is (nil? (:error typed-made)) (pr-str typed-made))
+  (let [q (fn [g text] (let [r (scenes/run-query g text)] (is (empty? (get-in r [:info :problems])) (str text " → " (pr-str (:info r)))) (:ids r)))
+        why (fn [g text] (get-in (scenes/run-query g text) [:info :problems]))]
+    (testing "typed nodes, their fields, the built-ins"
+      (is (= ["auth" "pay"] (q typed "MATCH (s:Service) WHERE s.team = 'alpha' RETURN s ORDER BY s.title")))
+      (is (= ["auth" "mail" "pay" "ship"] (q typed "MATCH (s) WHERE s:Service RETURN s ORDER BY s.id")) "a type test in WHERE")
+      (is (= ["auth" "mail" "pay" "ship"] (q typed "MATCH (s) WHERE s.type = Service RETURN s ORDER BY s.id")) "the same as s.type")
+      (is (= [] (q typed "MATCH (s) WHERE s.type <> Service RETURN s")))
+      (is (= ["mail"] (q typed "MATCH (s:service {team: \"beta\"}) RETURN s")) "a type by any case; {field: value}")
+      (is (= ["ship" "pay"] (q typed "MATCH (s:Service) WHERE s.replicas >= 3 RETURN s ORDER BY s.replicas DESC")))
+      (is (= ["auth"] (q typed "MATCH (s) WHERE s.title STARTS WITH 'Сервис a' RETURN s")))
+      (is (= ["mail" "ship"] (q typed "match (s:Service) where not s.team in ['alpha'] return s order by s.id")))
+      (is (= ["auth" "mail" "pay" "ship"] (q typed "MATCH (s:Service) WHERE NOT s.reviewed AND s.name IS NOT NULL RETURN DISTINCT s ORDER BY s.id")))
+      (is (= ["pay"] (q typed "MATCH (s:Service) WHERE s.name = 'pay' OR s.replicas > 4 AND s.team = 'nobody' RETURN s")) "AND binds tighter"))
+    (testing "the ontology answers first: every problem named, nothing run"
+      (let [ps (why typed "MATCH (s:Servise) WHERE s.tean = 1 RETURN s, t")]
+        (is (= 3 (count ps)) (pr-str ps))
+        (is (some #(re-find #"no type «Servise»" %) ps))
+        (is (some #(re-find #"«t» is not in any MATCH" %) ps)))
+      (is (re-find #"«replicas» is number" (first (why typed "MATCH (s:Service) WHERE s.replicas = 'three' RETURN s"))))
+      (is (re-find #"share a node" (first (why typed "MATCH (a:Service), (b:Service) RETURN a")))))
+    (testing "links of one step and of several, each way, paths"
+      (is (= ["c3" "c2"] (q gen "MATCH (a {id: 'c3'})-[:requires]->(b) RETURN a, b")))
+      (is (= ["c1" "c0"] (q gen "MATCH (a)-[:requires]->(b {id: 'c0'}) RETURN a, b")))
+      (is (= #{"c3" "c4" "c5"} (set (q gen "MATCH (a)-[:requires*1..3]->(b {id: 'c2'}) RETURN a"))) "walked back from the end that is narrow")
+      (is (= #{"c1" "c0"} (set (q gen "MATCH (a {id: 'c2'})-[*..2]->(b) RETURN b"))) "any relation, up to 2")
+      (is (= #{"c3" "c1"} (set (q gen "MATCH (a {id: 'c2'})-[:requires]-(b) RETURN b"))) "either way")
+      (is (= #{"d2" "d1a" "d1b" "d0"} (set (q gen "MATCH p = (a {id: 'd2'})-[:requires*2]->(b {id: 'd0'}) RETURN p"))) "a path's every node")
+      (is (= ["x"] (q gen "MATCH (h {id: 'h'})-[r:`see-also`]->(t) RETURN t")) "a relation by id, in backticks")
+      (is (re-find #"no relation «see_also»" (first (why gen "MATCH (h)-[:see_also]->(t) RETURN t"))))
+      (is (= 120 (count (q gen "MATCH (s)-[:requires]->(h {id: 'h'}) RETURN DISTINCT s"))))
+      (is (= 5 (count (q gen "MATCH (s)-[:requires]->(h {id: 'h'}) RETURN s LIMIT 5")))))
+    (testing "as a view's step: it makes the scene; the text must read"
+      (let [[r p] (scenes/checked [{:step "query" :text "MATCH (s:Service) WHERE s.team = 'alpha' RETURN s ORDER BY s.id"}])]
+        (is (nil? p))
+        (is (= ["auth" "pay"] (:ids (scenes/replay typed r)))))
+      (is (some? (second (scenes/checked [{:step "query" :text "MATCH (s RETURN s"}])))))
+    (testing "a query that runs too long is stopped and says so"
+      (with-redefs [scenes/query-ms 0]
+        (is (re-find #"ran longer" (str (first (why gen "MATCH (a)-[*1..6]-(b) RETURN a, b")))))))))
+
+(deftest filters-are-kept-under-the-ontology
+  (is (nil? (:error typed-made)) (pr-str typed-made))
+  (let [[st made] (scenes/save-filter! typed {:title "Альфа" :text "team = \"alpha\"" :owner "Аня"})]
+    (is (= 200 st) (pr-str made))
+    (is (= {:title "Альфа" :text "team = \"alpha\"" :owner "Аня" :scope "urn:test:scenes:onto"} (select-keys made [:title :text :owner :scope])))
+    (is (= [(:id made)] (map :id (scenes/filters typed))))
+    (testing "refused before it is stored when the ontology does not answer it"
+      (let [[st2 body] (scenes/save-filter! typed {:title "Нет" :text "tean = 1"})]
+        (is (= 400 st2))
+        (is (re-find #"no field «tean»" (first (:problems body))))
+        (is (= 1 (count (scenes/filters typed))))))
+    (testing "updated in place by its id; another ontology's graph does not list it"
+      (is (= "replicas > 2" (:text (second (scenes/save-filter! typed {:id (:id made) :title "Большие" :text "replicas > 2"})))))
+      (is (= ["Большие"] (map :title (scenes/filters typed))))
+      (is (= [] (scenes/filters gen)))
+      (is (= 409 (first (scenes/save-filter! gen {:id (:id made) :title "x" :text "not reviewed"})))))
+    (is (= 200 (first (scenes/delete-filter! typed (:id made)))))
+    (is (= [] (scenes/filters typed)))
+    (is (= 404 (first (scenes/delete-filter! typed (:id made)))))))
+
+;; a graph to search: two topics about deployment (one through its material), one not
+(def find-g "urn:test:scenes:find")
+(defonce find-made
+  (graphs/append! find-g (tm/learning [(e find-g "f1" [:node-set "dep" {:title "Deployment pipeline"}] [:node-set "roll" {:title "Rollout"}]
+                                          [:node-set "other" {:title "Billing"}]
+                                          [:node-set "o1" {:concept-id "roll" :kind :explanation :level :novice :locale "en" :origin :authored
+                                                           :text "a rollout is a staged deployment" :is :object}])])
+                  0))
+
+;; two cliques of 12 joined by one link: two galaxies, a5's with b0 on its border
+(def galaxy-g "urn:test:scenes:galaxy")
+(defonce galaxy-made
+  (let [topics (fn [p] (for [i (range 12)] [:node-set (str p i) {:title (str "Тема " p i) :kind :Concept}]))
+        clique (fn [p] (for [i (range 12) j (range i)] (req (str p i) (str p j))))]
+    (graphs/append! galaxy-g (tm/learning [(apply e galaxy-g "e1" (concat (topics "a") (topics "b") (clique "a") (clique "b") [(req "a11" "b0")]))]) 0)))
+
 (deftest find-says-why-each-matched
-  (let [g "urn:test:scenes:find"]
-    (graphs/append! g (tm/learning [(e g "f1" [:node-set "dep" {:title "Deployment pipeline"}] [:node-set "roll" {:title "Rollout"}]
-                          [:node-set "other" {:title "Billing"}]
-                          [:node-set "o1" {:concept-id "roll" :kind :explanation :level :novice :locale "en" :origin :authored
-                                           :text "a rollout is a staged deployment" :is :object}])])
-                    0)
+  (is (nil? (:error find-made)) (pr-str find-made))
+  (let [g find-g]
     (let [r (step g {:step "find" :query "deployment"})
           info (info r)]
       (is (= #{"dep" "roll"} (set (:ids r))) "a hit on material counts for its topic")
@@ -172,10 +283,8 @@
       (is (every? #(= "words" (second %)) (:hits info))))))
 
 (deftest galaxy-step-takes-members-and-border
-  (let [gid "urn:test:scenes:galaxy"
-        topics (fn [p] (for [i (range 12)] [:node-set (str p i) {:title (str "Тема " p i) :kind :Concept}]))
-        clique (fn [p] (for [i (range 12) j (range i)] (req (str p i) (str p j))))]
-    (graphs/append! gid (tm/learning [(apply e gid "e1" (concat (topics "a") (topics "b") (clique "a") (clique "b") [(req "a11" "b0")]))]) 0)
+  (is (nil? (:error galaxy-made)) (pr-str galaxy-made))
+  (let [gid galaxy-g]
     (let [r (step gid {:step "galaxy" :hub "a5"})
           info (info r)]
       (is (= (set (concat (map #(str "a" %) (range 12)) ["b0"])) (set (:ids r))))
@@ -392,3 +501,244 @@
     (is (= {:topics 4 :reviewed 1 } (graphs/review rev)))
     (is (not (fold/reviewed? (get-in (:kg (graphs/kg-of rev)) [:concepts "a"]))))
     (is (fold/reviewed? (get-in (:kg (graphs/kg-of rev)) [:concepts "b"])) "what it did not change keeps its mark")))
+
+(deftest a-query-calls-the-graphs-algorithms
+  (is (nil? (:error cyc-made)) (pr-str cyc-made))
+  (is (nil? (:error find-made)) (pr-str find-made))
+  (is (nil? (:error galaxy-made)) (pr-str galaxy-made))
+  (let [q (fn [g text] (let [r (scenes/run-query g text)] (is (empty? (get-in r [:info :problems])) (str text " → " (pr-str (:info r)))) r))]
+    (testing "cycles: the nodes in the procedure's order, what it found kept for the map"
+      (let [r (q cyc "CALL cycles() YIELD n RETURN n")]
+        (is (= ["a1" "a2" "a3" "a4" "a5" "b1" "b2" "b3" "p1" "p2" "me"] (:ids r)))
+        (is (= [["a1" "a2" "a3" "a4" "a5"] ["b1" "b2" "b3"] ["p1" "p2"] ["me"]] (get-in r [:info :cycles]))))
+      (is (= [["p1" "p2"]] (get-in (q cyc "CALL cycles('part-of') YIELD n RETURN n") [:info :cycles])) "a relation by id"))
+    (testing "find, then a pattern from what it found"
+      (let [g find-g]
+        (is (= #{"dep" "roll"} (set (:ids (q g "CALL find('deployment') YIELD n RETURN n")))))
+        (is (= ["roll"] (:ids (q g "CALL find('deployment') YIELD n WHERE n.title STARTS WITH 'Roll' RETURN n"))) "WHERE right after YIELD"))))
+  (testing "galaxy: its members and border; a pattern on from them"
+    (let [gid galaxy-g]
+      (is (= (set (concat (map #(str "a" %) (range 12)) ["b0"])) (set (:ids (scenes/run-query gid "CALL galaxy('a5') YIELD n RETURN n")))))
+      (is (= 12 (count (:ids (scenes/run-query gid "CALL galaxy('a5', false) YIELD n RETURN n")))))
+      (is (= ["b0"] (:ids (scenes/run-query gid "CALL galaxy('a5', false) YIELD n MATCH (n)-[:requires]->(o) WHERE o.id STARTS WITH 'b' RETURN o"))) "where the galaxy links out")
+      (is (re-find #"no node «solo»" (first (get-in (scenes/run-query gid "CALL galaxy('solo') YIELD n RETURN n") [:info :problems]))))))
+  (testing "a CALL is checked first"
+    (let [ps #(mapv :msg (:problems (query/check % (query/vocabulary (fold/profile (graphs/heads cyc))))))]
+      (is (re-find #"no procedure «galaxi»" (first (ps "CALL galaxi('x') YIELD n RETURN n"))))
+      (is (re-find #"takes" (first (ps "CALL galaxy() YIELD n RETURN n"))))
+      (is (re-find #"is text, not 3" (first (ps "CALL find(3) YIELD n RETURN n"))) "find takes words, not 3")
+      (is (re-find #"no relation «parts»" (first (ps "CALL cycles('parts') YIELD n RETURN n")))))))
+
+(deftest the-star-system-is-a-query
+  (is (nil? (:error gen-made)) (pr-str gen-made))
+  (let [ids #(:ids (scenes/run-query gen %))]
+    (is (= "MATCH (c {id: 'c3'})-[]-(n) RETURN DISTINCT c, n ORDER BY n.id LIMIT 50" (query/star-text "c3" {:limit 50})))
+    (is (= #{"c3" "c2" "c4"} (set (ids (query/star-text "c3" {:limit 50})))) "both ways, one link")
+    (is (= #{"c3" "c2" "c1"} (set (ids (query/star-text "c3" {:direction "out" :depth 2})))) "out, two links")
+    (is (= #{"h" "x"} (set (ids (query/star-text "h" {:relation "see-also"})))) "one relation (a name in backticks)")
+    (is (= 51 (count (ids (query/star-text "h" {:limit 50})))) "a hub cut at its limit: rows, the centre in each")
+    (is (true? (get-in (scenes/run-query gen (query/star-text "h" {:limit 50})) [:info :more])) "and said so")
+    (is (= {:id "it's" :relation "see-also" :direction "in" :depth 3}
+           (query/star-of (query/star-text "it's" {:relation "see-also" :direction "in" :depth 3}))) "read back: the map lays it out around its centre")
+    (is (nil? (query/star-of "MATCH (c {id: 'x'})-[]-(n) WHERE n.title = 'y' RETURN c, n")) "a condition: not a plain star")
+    (testing "after other steps it ADDS, as Add neighbours always did"
+      (let [[r p] (scenes/checked [{:step "show" :ids ["d0"]} {:step "query" :text (query/star-text "c3" {})}])]
+        (is (nil? p))
+        (is (= #{"d0" "c3" "c2" "c4"} (set (:ids (scenes/replay gen r)))))))))
+
+(deftest exists-and-tables
+  (is (nil? (:error gen-made)) (pr-str gen-made))
+  (is (nil? (:error typed-made)) (pr-str typed-made))
+  (let [run #(scenes/run-query %1 %2)
+        ids #(:ids (run %1 %2))
+        tbl #(get-in (run %1 %2) [:info :table])]
+    (testing "EXISTS { … } and NOT EXISTS { … }: a pattern from a node outside"
+      (is (= #{"c0" "d0" "h" "x" "lone"} (set (filter #(not (str/starts-with? % "s")) (ids gen "MATCH (a) WHERE NOT EXISTS { (a)-[:requires]->() } RETURN a"))))
+          "requires nothing: the chain's end, the diamond's foot, the hub, its see-also, the lone one")
+      (is (= ["h"] (ids gen "MATCH (a) WHERE EXISTS { (a)-[:`see-also`]->(b) WHERE b.id = 'x' } RETURN a")) "a WHERE inside")
+      (is (= #{"d1a" "d1b"} (set (ids gen "MATCH (a) WHERE EXISTS { (a)-[:requires]->(z {id: 'd0'}) } AND EXISTS { (:Concept {id: 'd2'})-[:requires]->(a) } RETURN a"))))
+      (let [ps (get-in (run gen "MATCH (a) WHERE EXISTS { (b)-[:requires]->(c) } RETURN a") [:info :problems])]
+        (is (re-find #"starts from a node outside it|share a node" (first ps))))
+      (is (re-find #"one step" (first (get-in (run gen "MATCH (a) WHERE EXISTS { (a)-[:requires*1..2]->() } RETURN a") [:info :problems])))))
+    (testing "a TABLE: counts grouped by fields, by type, ordered by a count"
+      (is (= {:columns ["team" "services"] :rows [["alpha" 2] ["beta" 1] ["gamma" 1]]}
+             (tbl typed "MATCH (s:Service) RETURN s.team AS team, count(*) AS services ORDER BY services DESC, team")))
+      (is (= {:columns ["labels(s)" "count(*)"] :rows [["Service" 4]]} (tbl typed "MATCH (s) RETURN labels(s), count(*)")))
+      (is (= [[11]] (:rows (tbl typed "MATCH (s:Service) RETURN sum(s.replicas)"))))
+      (is (= [[5 1]] (:rows (tbl typed "MATCH (s:Service) RETURN max(s.replicas), min(s.replicas)"))))
+      (is (= [[3]] (:rows (tbl typed "MATCH (s:Service) RETURN count(DISTINCT s.team)"))))
+      (testing "a node in a table: its id and title; it is shown on the map too"
+        (let [r (run gen "MATCH (h {id: 'h'})<-[:requires]-(s) RETURN h, count(s) AS spokes")]
+          (is (= [[{:id "h" :title "Тема h"} 120]] (:rows (get-in r [:info :table]))))
+          (is (= ["h"] (:ids r)))))
+      (is (= [["Сервис auth" "alpha"]] (:rows (tbl typed "MATCH (s:Service) WHERE s.replicas = 1 RETURN s.title, s.team")))) "fields alone: a table too")
+    (testing "checked: a sum of text, a count of a name no MATCH binds"
+      (is (re-find #"not a number" (first (get-in (run typed "MATCH (s:Service) RETURN sum(s.team)") [:info :problems]))))
+      (is (re-find #"«z» is not in any MATCH" (first (get-in (run typed "MATCH (s:Service) RETURN count(z)") [:info :problems])))))))
+
+(deftest a-competency-question-can-be-a-query
+  (is (nil? (:error typed-made)) (pr-str typed-made))
+  (let [cq (fn [id q] {:ev/id id :ev/ns typed :ev/actor "t" :ev/ts 1 :ev/type :change
+                       :ops [[:node-set id {:question (str "Q " id) :query q :is :cq}]]})
+        stored (fn [id q] (graphs/append! typed [(cq id q)] 0))]
+    (testing "checked against the ontology at the write: a misfit is refused"
+      (let [r (stored "cq-bad" "MATCH (s:Service) WHERE s.tean = 'x' RETURN s")]
+        (is (= :bad-query (get-in r [:error :error] (:error r))) (pr-str r))))
+    (testing "the nodes it returns are its gaps, counted by the server's report"
+      (is (nil? (:error (stored "cq-team" "MATCH (s:Service) WHERE s.team = 'beta' OR s.team = 'gamma' RETURN s"))))
+      (let [row (some #(when (= "cq-team" (:id %)) %) (:cqs (questions/report typed)))]
+        (is (= 2 (get-in row [:check :count])))
+        (is (= #{"mail" "ship"} (set (get-in row [:check :gaps]))))))))
+
+;; a graph whose events carry their recorded times: 1000, 2000, 3000
+(def history-g "urn:test:scenes:history")
+(defn- at [id ms & ops] {:ev/id id :ev/ns history-g :ev/actor "t" :ev/ts ms :ev/recorded ms :ev/type :change :ops (vec ops)})
+(defonce history-made
+  (do (graphs/append! history-g (tm/learning [(at "h1" 1000 [:graph-set {:title "История"}] (topic "a") (topic "b") (req "a" "b"))]) 0)
+      (graphs/append! history-g [(at "h2" 2000 (topic "c") (req "c" "b") [:node-set "a" {:title "Тема a, переименована"}])] 0)
+      (graphs/append! history-g [(at "h3" 3000 [:node-remove "b"])] 0)))
+
+(deftest a-view-is-compared-with-the-graph-as-recorded-then
+  (is (nil? (:error history-made)) (pr-str history-made))
+  (is (= [0 1 2 3] (map #(graphs/seq-at history-g %) [500 1500 2500 3500])) "a date → how many events were taken in by then")
+  (let [r (scenes/compare-at history-g {:text "MATCH (t) RETURN t" :at 1500})]
+    (is (= {:then 2 :now 2} (select-keys r [:then :now])))
+    (is (= [["c" "Тема c"]] (:added r)))
+    (is (= [["b" "Тема b"]] (:removed r)) "gone since: named as it was")
+    (is (= [["a" "Тема a, переименована"]] (:changed r)) "in both, its content written since"))
+  (testing "a filter, a table, and what is refused"
+    (is (= [["c" "Тема c"]] (:added (scenes/compare-at history-g {:text "title like 'Тема%'" :filter? true :at 1500}))))
+    (let [r (scenes/compare-at history-g {:text "MATCH (t)-[:requires]->(u) RETURN u.title AS target, count(*) AS n" :at 2500})]
+      (is (= {:columns ["target" "n"] :rows [["Тема b" 2]]} (:then-table r)))
+      (is (= {:columns ["target" "n"] :rows []} (:now-table r))))
+    (is (re-find #"CALL reads the graph as it is now" (first (:problems (scenes/compare-at history-g {:text "CALL cycles() YIELD n RETURN n" :at 1500})))))))
+
+(deftest a-watch-reports-what-came-and-went-in-a-conversation
+  (is (nil? (:error gen-made)) (pr-str gen-made))
+  ;; reports here follow each other at once: no quiet minute between them
+  (with-redefs [watches/quiet-ms 0]
+  (let [g "urn:test:scenes:watched"
+        made (graphs/append! g (tm/learning [(e g "w1" [:graph-set {:title "Наблюдаемый"}] (topic "p") (topic "q") (req "p" "q"))]) 0)
+        author {:id "a-vera" :name "Вера"}
+        [_ v] (scenes/save! g {:title "Без зависимостей" :recipe [{:step "query" :text "MATCH (t) WHERE NOT EXISTS { (t)-[:requires]->() } RETURN t"}] :owner "Вера"})
+        [st w] (watches/watch! g {:kind "view" :ref (:id v) :author author})]
+    (is (nil? (:error made)) (pr-str made))
+    (is (= 200 st) (pr-str w))
+    (is (= [(:id w)] (map :id (watches/listed g "a-vera"))))
+    (is (= (:id w) (:id (second (watches/watch! g {:kind "view" :ref (:id v) :author author})))) "once per person and thing")
+    (watches/check-graph! g)
+    (is (empty? (:conversations (conversations/listed {:graph g}))) "nothing changed: nothing said")
+    (graphs/append! g [(e g "w2" (topic "r"))] 0)
+    (watches/check-graph! g)
+    (let [[c :as cs] (:conversations (conversations/listed {:graph g}))
+          m (last (:messages c))]
+      (is (= 1 (count cs)))
+      (is (= {:kind "view" :id (:id v)} (:target c)) "on the view")
+      (is (= "watch" (:author m)))
+      (is (= ["a-vera"] (:mentions m)) "the person watching is told")
+      (is (= {:added ["r"] :removed []} (select-keys (:watch m) [:added :removed])))
+      (is (re-find #"\+1: Тема r" (:text m))))
+    (graphs/append! g [(e g "w3" (req "r" "q"))] 0)
+    (watches/check-graph! g)
+    (let [cs (:conversations (conversations/listed {:graph g}))]
+      (is (= 1 (count cs)) "the same conversation while it is open")
+      (is (= ["r"] (:removed (:watch (last (:messages (first cs))))))))
+    (is (= 200 (first (watches/unwatch! g (:id w)))))
+    (is (empty? (watches/listed g "a-vera"))))))
+
+;; the language's meaning, pinned (the reviews of 2026-12-19): a typed graph
+;; with a list field, a text that begins with «:», Cyrillic titles, a node
+;; missing fields, one undirected link
+(def sem "urn:test:scenes:semantics")
+(defonce sem-made
+  (let [okg (fold/kg [(e "o" "s1" [:graph-set {:ontology "ontology" :title "Смысл"}]
+                         [:node-set "Service" {:title "Service" :properties {"fields" {"team" {"value" "text"} "note" {"value" "text"}
+                                                                                     "tags" {"value" "list" "items" {"value" "text"}}}}}]
+                         [:edge-set "Service" :calls "Service" {:label "вызывает"}])])]
+    (graphs/append! sem [(e sem "m1" [:graph-set {:title "Смысл"}] (fold/ontology-copy-op okg "urn:test:scenes:semantics-onto" "v1"))
+                         (e sem "m2"
+                            [:node-set "s1" {:title "Платёжный шлюз" :kind :Service :properties {"team" "alpha" "tags" ["x" "y"] "note" ":colon"}}]
+                            [:node-set "s2" {:title "Почта" :kind :Service :properties {"tags" ["y"]}}]
+                            [:node-set "s3" {:title "Склад" :kind :Service}]
+                            [:edge-set "s1" :calls "s2" {}])]
+                    0)))
+
+(deftest the-languages-meaning-is-pinned
+  (is (nil? (:error sem-made)) (pr-str sem-made))
+  (let [ids #(:ids (scenes/run-query sem %))
+        why #(first (get-in (scenes/run-query sem %) [:info :problems]))]
+    (testing "three-valued, as SQL and Cypher: a node without the field is neither equal nor unequal"
+      (is (= [] (ids "MATCH (s:Service) WHERE s.team <> 'alpha' RETURN s")))
+      (is (= [] (ids "MATCH (s:Service) WHERE NOT s.team = 'alpha' RETURN s")))
+      (is (= #{"s2" "s3"} (set (ids "MATCH (s:Service) WHERE s.team IS NULL RETURN s")))))
+    (testing "a list field: 'v' IN n.list holds it; = is refused on a list"
+      (is (= ["s1"] (ids "MATCH (s:Service) WHERE 'x' IN s.tags RETURN s")))
+      (is (= #{"s1" "s2"} (set (ids "MATCH (s:Service) WHERE 'y' IN s.tags RETURN s"))))
+      (is (= ["s2"] (ids "MATCH (s:Service) WHERE NOT 'x' IN s.tags RETURN s")) "s3 has no list: neither")
+      (is (re-find #"is a list" (str (why "MATCH (s:Service) WHERE s.tags = 'x' RETURN s"))))
+      (is (re-find #"is not a list" (str (why "MATCH (s:Service) WHERE 'x' IN s.team RETURN s")))))
+    (testing "LIKE folds case in every alphabet; STARTS WITH reads a stored text as written"
+      (is (= ["s1"] (ids "MATCH (s) WHERE s.title LIKE '%платёж%' RETURN s")))
+      (is (= ["s1"] (:ids (scenes/run-query sem "MATCH (s) WHERE s.note STARTS WITH ':co' RETURN s"))))
+      (is (= ["s1"] (ids "MATCH (s) WHERE s.note LIKE ':col%' RETURN s"))))
+    (testing "one link is never used twice in a pattern; a walk never revisits a node"
+      (is (= [] (ids "MATCH (a {id: 's1'})-[:calls]-(b)-[:calls]-(c) RETURN c")))
+      (is (= [] (ids "MATCH (a {id: 's1'})-[:calls*2..2]-(b) RETURN b")) "not back along the link it came by")
+      (is (= (set (ids "MATCH (a {id: 's1'})-[:calls*1..3]-(b) RETURN b"))
+             (disj (set (ids "MATCH p = (a {id: 's1'})-[:calls*1..3]-(b) RETURN p")) "s1"))
+          "its path returned or not, a walk reaches the same nodes"))
+    (testing "a table: a stored field as it was written, a list as a list, a title as it is"
+      (is (= [[":colon" ["x" "y"] "Платёжный шлюз"]] (:rows (get-in (scenes/run-query sem "MATCH (s {id: 's1'}) RETURN s.note, s.tags, s.title") [:info :table])))))
+    (testing "a CALL's nodes start the walk"
+      (is (= ["s1" "s2"] (ids "CALL find('Платёжный') YIELD n MATCH (n)-[:calls*1..2]->(m) RETURN n, m"))))))
+
+(deftest a-change-is-judged-and-a-view-run-whole-before-an-action
+  (is (nil? (:error sem-made)) (pr-str sem-made))
+  (testing "check-change: every problem, nothing written"
+    (is (empty? (:problems (scenes/check-change sem [[:node-set "s3" {:properties {"team" "beta"}}]] "a-t"))))
+    (is (seq (:problems (scenes/check-change sem [[:node-set "s3" {:properties {"team" 7}}] [:node-set "s2" {:properties {"team" 8}}]] "a-t"))))
+    (is (nil? (get-in (graphs/part-kg sem ["s3"]) [:concepts "s3" :properties "team"])) "nothing written"))
+  (testing "result: the complete result past the map's cap, cut and said at the bound"
+    (is (= {:ids ["s1" "s2" "s3"]} (scenes/result sem [{:step "query" :text "MATCH (s:Service) RETURN s ORDER BY s.id"}] 5000)))
+    (is (true? (:truncated (scenes/result sem [{:step "query" :text "MATCH (s:Service) RETURN s"}] 2))))))
+
+(deftest a-watch-follows-only-its-graph-ends-with-its-view-and-tells-a-problem-once
+  (with-redefs [watches/quiet-ms 0]
+    (let [g "urn:test:scenes:watched2"
+          _ (graphs/append! g (tm/learning [(e g "v1" [:graph-set {:title "Второй"}] (topic "p"))]) 0)
+          author {:id "a-ann" :name "Аня"}
+          [_ other] (scenes/save! sem {:title "Чужой" :recipe [{:step "query" :text "MATCH (s:Service) RETURN s"}]})
+          [_ v] (scenes/save! g {:title "Свой" :recipe [{:step "query" :text "MATCH (t) RETURN t"}]})]
+      (is (= 400 (first (watches/watch! g {:kind "view" :ref (:id other) :author author}))) "another graph's view is no view here")
+      (is (= 400 (first (watches/watch! g {:kind "view" :ref "x" :author {:id "watch"}}))) "the server's signature is no person")
+      (let [[_ f] (scenes/save! g {:title "Поиск" :recipe [{:step "find" :query "p"}]})]
+        (is (re-find #"search by meaning" (:error (second (watches/watch! g {:kind "view" :ref (:id f) :author author}))))))
+      (let [[st w] (watches/watch! g {:kind "view" :ref (:id v) :author author})]
+        (is (= 200 st))
+        (is (= (:id w) (:id (second (watches/watch! g {:kind "view" :ref (:id v) :author author})))) "one per person and thing")
+        (scenes/delete! g (:id v))
+        (graphs/append! g [(e g "v2" (topic "q"))] 0)
+        (watches/check-graph! g)
+        (is (empty? (watches/listed g "a-ann")) "the view gone: the watch ended")
+        (let [m (last (:messages (first (:conversations (conversations/listed {:graph g})))))]
+          (is (re-find #"the watch ended" (:text m)))
+          (is (:ended (:watch m))))))))
+
+(deftest a-walk-starts-from-what-the-statement-narrowed
+  (is (nil? (:error gen-made)) (pr-str gen-made))
+  (let [ids #(:ids (scenes/run-query gen %))
+        plan #(:plan (query/check % (scenes/vocabulary gen)))
+        sql #(:sql (qsql/statement (plan %) gen {}))]
+    (testing "a walk after a narrow start is seeded from the nodes its near end can be — not every link"
+      (let [q "MATCH (a {id: 'c5'})-[:requires]->(b)-[:requires*1..2]->(c) RETURN c"]
+        (is (= #{"c3" "c2"} (set (ids q))))
+        (is (re-find #"p1\(id\) AS \(SELECT DISTINCT n1\.id FROM nodes n0 CROSS JOIN edges e0" (sql q)) (sql q))
+        (is (re-find #"FROM p1 sy CROSS JOIN g1" (sql q)) "the walk seeds from p1")))
+    (testing "WHERE narrows the start as {field: value} does"
+      (let [q "MATCH (a)-[:requires*1..3]->(b) WHERE a.id = 'c5' RETURN b"]
+        (is (= #{"c4" "c3" "c2"} (set (ids q))))
+        (is (re-find #"p0\(id\) AS \(SELECT DISTINCT n0\.id FROM nodes n0  WHERE .*n0\.id IN \(\?\)" (sql q)) (sql q))))
+    (testing "the same answers as before: the walk's own end, a back-walk"
+      (is (= #{"c3" "c4" "c5"} (set (ids "MATCH (a)-[:requires*1..3]->(b {id: 'c2'}) RETURN a"))))
+      (is (= 120 (count (ids "MATCH (s)-[:requires*1..1]->(h {id: 'h'}) RETURN DISTINCT s")))))))
+

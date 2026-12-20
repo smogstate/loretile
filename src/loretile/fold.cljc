@@ -8,6 +8,7 @@
   (:require [clojure.string :as str]
             [clojure.set]
             [loretile.profile :as profile]
+            [loretile.query :as query]
             [loretile.typing :as typing]
             [loretile.schema :as schema]))
 
@@ -183,6 +184,13 @@
    stamps, the mark itself, a type's colour and icon."
   #{:changed-by :changed-at :version :stale? :reviewed :added-by :color :icon})
 
+(defn content-changed?
+  "Does node or link `new` say something other than `old` — beyond the
+   fold's stamps, the review mark, a colour or an icon? (A compare's
+   «changed», a review re-opened.)"
+  [old new]
+  (not= (apply dissoc old not-content) (apply dissoc new not-content)))
+
 (defn- review-stamped
   "Op map `w` with `:reviewed true` as the mark: who wrote the event, when."
   [w e]
@@ -195,7 +203,7 @@
   (cond-> new
     (and (:reviewed old) (not (contains? w :reviewed))
          (not= (:ev/actor e) (get-in old [:reviewed :by]))
-         (not= (apply dissoc old not-content) (apply dissoc new not-content)))
+         (content-changed? old new))
     (dissoc :reviewed)))
 
 (defn- review-problem
@@ -664,7 +672,12 @@
             accepted? (and (nil? cls) (= :accepted (cond (contains? b :status) (:status b)
                                                          (= :concepts at) (:status n)
                                                          (nil? at) :accepted)))
-            review (when (contains? b :reviewed) (review-problem e (:reviewed b) accepted?))]
+            review (when (contains? b :reviewed) (review-problem e (:reviewed b) accepted?))
+            ;; a question asked as a query: what it does not fit in the vocabulary it asks of (checked once)
+            ;; checked when the write sets it — an edit of a question's other words never re-judges its query
+            query-misfit (when (and (= :cq cls) (contains? b :query) (:query merged))
+                           (some->> (:problems (query/check (:query merged) (query/vocabulary (if (:ontology-graph? h) (vocabulary (materialize r)) p))))
+                                    (mapv :msg)))]
         (cond
           (some managed (keys b)) {:error :invalid-schema :detail {:node [(str "managed: " (pr-str (filterv managed (keys b))))]}}
           review review
@@ -694,6 +707,8 @@
                      v (if (:ontology-graph? h) (vocabulary (materialize r)) p)]
                  (and relation (or (nil? (profile/relation v relation))
                                    (and from-type (nil? (profile/node-type-of v from-type))))))) {:error :unknown-relation :detail (:pattern b)}
+          ;; a question asked as a query: it must fit the vocabulary it asks of, now
+          query-misfit {:error :bad-query :detail query-misfit}
           (and (= :cq cls) (nil? at)
                (let [norm #(-> (str %) str/lower-case str/trim (str/replace #"\s+" " "))
                      q (norm (:question b))]
@@ -1402,8 +1417,9 @@
 
 (defn cq-check
   "{:asked n :answered n :gaps [ids]} for one competency question over the
-   graph; nil when it has no pattern (a question only a person can judge)."
-  [kg {:keys [pattern]}]
+   graph; nil when it has no pattern (a question only a person can judge) or
+   is a QUERY (the server counts it: graphs/report)."
+  [kg {:keys [pattern query]}]
   (when-let [{:keys [relation from-type inverse?]} pattern]
     (let [p (profile kg)
           ;; a type, or an interface: every type implementing it (typed ontologies)
@@ -1428,7 +1444,12 @@
   "Relations no competency question needs — the «no edge type without a
    reader» rule in mechanical form; only once the graph asks questions."
   [kg]
-  (let [asked (set (keep (comp :relation :pattern) (vals (:cqs kg))))]
+  (let [voc (delay (query/vocabulary (profile kg)))
+        asked (into (set (keep (comp :relation :pattern) (vals (:cqs kg))))
+                    ;; a question asked as a query needs the relations its checked plan reads
+                    (for [q (keep :query (vals (:cqs kg)))
+                          rel (some-> (query/check q @voc) :plan query/relations-used)]
+                      (keyword rel)))]
     (for [r (when (seq (:cqs kg)) (profile/relations (profile kg)))
           :when (and (not (:reserved? r)) (not= :grounded-in (:id r)) (not (asked (:id r))))]
       (:id r))))

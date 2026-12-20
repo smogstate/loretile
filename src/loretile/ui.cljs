@@ -12,6 +12,7 @@
             [loretile.exercise :as ex]
             [loretile.guide :as guide]
             [loretile.fields :as fields]
+            [loretile.filters :as filters]
             [loretile.fold :as fold]
             [loretile.ops :as ops]
             [loretile.graph-tools :as gt]
@@ -20,6 +21,9 @@
             [loretile.learn :as learn]
             [loretile.llm :as llm]
             [loretile.profile :as profile]
+            [loretile.query :as query]
+            [loretile.results :as results]
+            [loretile.watches :as watches]
             [loretile.typing :as typing]
             [loretile.changesets :as cs]
             [loretile.conversations :as conv]
@@ -33,7 +37,8 @@
 ;; --- routing ---------------------------------------------------------------
 
 (declare fly-to! graph-sel)   ; the route watcher brings an opened topic into view (and selects it)
-(declare prop-filter prop-keys filter-passes? undo-asked! redo-asked! dialog-open? error-banner link-written!)   ; the map's property filter (with the rail, below)
+(declare prop-filter prop-keys filter-passes? undo-asked! redo-asked! dialog-open? error-banner link-written!)
+(declare writable? error-text)   ; the views menu and the view bar (watch, act) use them; defined below   ; the map's property filter (with the rail, below)
 (defonce route (r/atom {:view :map}))
 ;; the topic tapped on the map (node-click); a route to another topic clears it
 (defonce graph-sel (r/atom nil))
@@ -1624,14 +1629,17 @@
             st (peek rc)
             paths (seq (filter seq (get (peek (get i "steps")) "paths")))
             cycles (seq (filter seq (map #(filterv known? %) (get (peek (get i "steps")) "cycles"))))
+            star (when (= "query" (:step st)) (query/star-of (:text st)))
             kind (cond (empty? ids) :keep
                        (= "cycles" (:step st)) (if cycles :cycles :keep)
-                       (= "expand" (:step st)) :ego
+                       ;; CALL cycles() alone: its rings
+                       (and (= "query" (:step st)) cycles) :cycles
+                       (or (= "expand" (:step st)) star) :ego
                        (= "path" (:step st)) (if paths :path :keep)
-                       (#{"select" "find" "galaxy"} (:step st)) :grid
+                       (#{"select" "find" "galaxy" "filter" "query"} (:step st)) :grid
                        (and (= "show" (:step st)) (= 1 (count ids))) :ego
                        :else :keep)
-            centre (let [c (case (:step st) "expand" (:id st) "path" (:from st) "galaxy" (:hub st) nil)]
+            centre (let [c (case (:step st) "expand" (:id st) "path" (:from st) "galaxy" (:hub st) "query" (:id star) nil)]
                      (if (known? c) c (first ids)))
             v (case kind
                 :ego (let [adj (adjacency kg) in? (set ids)
@@ -2252,7 +2260,11 @@
                      (some (fn [[x y rr]] (let [dx (- x (max x0 (min x x1))) dy (- y (max y0 (min y y1)))]
                                             (< (+ (* dx dx) (* dy dy)) (* rr rr))))
                            discs))
-        meets? (fn [[a0 b0 a1 b1] [c0 d0 c1 d1]] (and (< a0 c1) (< c0 a1) (< b0 d1) (< d0 b1)))
+        ;; names keep a GAP between them (a fifth of a line): the box is an estimate of
+        ;; what the browser draws, and two names placed edge to edge touched by a
+        ;; fraction of a pixel once drawn (2026-12-19, universe-check)
+        g (* 0.2 fs)
+        meets? (fn [[a0 b0 a1 b1] [c0 d0 c1 d1]] (and (< a0 (+ c1 g)) (< c0 (+ a1 g)) (< b0 (+ d1 g)) (< d0 (+ b1 g))))
         h (* 1.4 fs)]   ; a line's box as the browser measures it
     (loop [[[id x y rr nm in? must?] & more :as all] items boxes (vec boxes) out {}]
       (if (or (empty? all) (>= (count out) most))
@@ -2574,7 +2586,7 @@
    topic the step before was about does not name it again."
   [rc]
   (let [kg (store/kg)
-        subject (fn [{:keys [step id ids from]}] (case step "expand" id "path" from "show" (when (= 1 (count ids)) (first ids)) nil))]
+        subject (fn [{:keys [step id ids from text]}] (case step "expand" id "path" from "show" (when (= 1 (count ids)) (first ids)) "query" (:id (query/star-of text)) nil))]
     (->> (map vector rc (cons nil (map subject rc)))
          (mapcat (fn [[{:keys [step] :as st} prev]]
                    (let [named #(when (not= % prev) (title-of %))]
@@ -2586,6 +2598,11 @@
                        "path" [(named (:from st)) (t :ui/view-path {"{to}" (title-of (:to st))})]
                        "select" [(t :ui/view-select {"{type}" (profile/kind-label (store/profile-of kg) (keyword (:type st)))})]
                        "find" [(t :ui/view-find {"{q}" (:query st)})]
+                       "query" (if-let [{:keys [id relation]} (query/star-of (:text st))]
+                                 ;; the star system: as «add neighbours» always read
+                                 [(named id) (if relation (t :ui/view-neighbours-by {"{rel}" (edge-label kg (keyword relation))}) (t :ui/view-neighbours))]
+                                 [(t :ui/view-query {"{q}" (let [q (str/replace (str (:text st)) #"\s+" " ")] (if (> (count q) 60) (str (subs q 0 60) "…") q))})])
+                       "filter" [(t :ui/view-filter {"{f}" (or (some #(when (= (:where st) (:text %)) (:title %)) (filters/of-graph)) (:where st))})]
                        "cycles" [(if-let [rel (:relation st)] (t :ui/view-cycles-by {"{rel}" (edge-label kg (keyword rel))}) (t :ui/view-cycles))]
                        "galaxy" [(t :ui/view-galaxy {"{name}" (title-of (:hub st))})]
                        "hide" [(t :ui/view-hidden {"{n}" (count (:ids st))})]
@@ -2602,9 +2619,12 @@
   "What the scene's last step could not do — no path, topics not found, cut
    at the window's size — or that it failed; nil when nothing to say."
   [{:keys [steps error]}]
-  (let [{:strs [reason missing]} (peek steps) i (scene/info) kind (fold/graph-kind (store/kg))]
+  (let [{:strs [reason missing problems why]} (peek steps) i (scene/info) kind (fold/graph-kind (store/kg))]
     (cond
       error (t :ui/view-failed {"{why}" error})
+      (seq problems) (t :ui/view-problems {"{why}" (filters/problems-text problems why)})
+      ;; a table says what it found itself (`query-table`)
+      (get (peek steps) "table") nil
       reason (t :ui/view-no-path {"{why}" reason})
       (seq missing) (i18n/tk kind :ui/view-missing {"{ids}" (str/join ", " missing)})
       (and i (empty? (get i "ids")) (= "cycles" (get (peek (scene/recipe)) :step))) (t :ui/view-no-cycles)
@@ -2630,6 +2650,8 @@
         listed @scene/listed
         vs (get listed gid)
         on (:id (:saved (scene/current)))
+        ;; read once here: the rows below are a lazy `for`
+        ws (watches/of-graph)
         open? @views-open
         more @view-more
         ;; the review count is asked when the pointer reaches the button (or it
@@ -2655,14 +2677,17 @@
       (t :ui/views)]
      (when open?
        [:div.views-menu
+        ;; a view written as a query (loretile.query): the editor over the map — FIRST, as it is
+        ;; always there: the rows that arrive late (the counts below) never shift it under a tap
+        ^{:key "new-query"} [:button.view-new-query {:on-click #(reset! filters/query-open {:text ""})} (t :ui/query-new)]
         ;; what no person reviewed yet, counted by the server: a view like any (savable); absent at 0
         (when-let [n unreviewed]
-          [:button.view-unreviewed {:on-click #(scene/draft! [{:step "unreviewed"}])}
-           (t :ui/review-view {"{n}" (.toLocaleString n)})])
+          ^{:key "unreviewed"} [:button.view-unreviewed {:on-click #(scene/draft! [{:step "unreviewed"}])}
+                                (t :ui/review-view {"{n}" (.toLocaleString n)})])
         ;; the open conversations (an expert question is one), the same way: a view of their nodes
         (when-let [n talks]
-          [:button.view-conversations {:on-click #(scene/draft! [{:step "conversations"}])}
-           (t :ui/conv-open-view {"{n}" (.toLocaleString n)})])
+          ^{:key "conversations"} [:button.view-conversations {:on-click #(scene/draft! [{:step "conversations"}])}
+                                   (t :ui/conv-open-view {"{n}" (.toLocaleString n)})])
         (if (empty? vs)
           [:div.views-none [:p (t :ui/views-none)] [:p.muted (i18n/tk (fold/graph-kind (store/kg)) :ui/views-none-hint)]]
           [:ul
@@ -2689,6 +2714,11 @@
                  [:button.view-rename {:on-click #(when-let [s (js/prompt (t :ui/view-rename) title)]
                                                     (when-not (str/blank? s) (scene/rename! v (str/trim s))))}
                   [icons/icon :pencil] (t :ui/view-rename)]
+                 ;; told in a conversation when its nodes change
+                 (when (writable?)
+                   (let [w (watches/watching ws "view" id)]
+                     [:button.view-watch {:class (when w "on") :on-click #(p/catch (watches/toggle! "view" id) (fn [e] (snack! (ex-message e))))}
+                      [icons/icon :eye] (t (if w :ui/unwatch :ui/watch))]))
                  [:button.view-del {:on-click #(when (js/confirm (t :ui/view-delete-confirm {"{title}" title})) (scene/delete! v))}
                   [icons/icon :trash] (t :ui/view-delete)]])])])
         ;; a big graph's star map: a tap builds the map around one (the window moves there too: `hood`)
@@ -2759,6 +2789,25 @@
                        :when (and (in? from) (in? to) (not= :grounded-in type) (not (fold/reviewed? e)))]
                    [from type to]))}))
 
+(defn- query-table
+  "A query's TABLE (RETURN with counts or fields — loretile.query): its
+   columns and rows under the view bar; a node a link to it. The first 200 rows."
+  [{:strs [columns rows]}]
+  [:div.query-table-wrap
+   [:table.query-table
+    [:thead [:tr (for [[i c] (map-indexed vector columns)] ^{:key i} [:th c])]]
+    [:tbody
+     (for [[i row] (map-indexed vector (take 200 rows))]
+       ^{:key i}
+       [:tr (for [[j c] (map-indexed vector row)]
+              ^{:key j}
+              [:td {:class (when (number? c) "num")}
+               (cond (map? c) [:a {:href (str "#/c/" (js/encodeURIComponent (get c "id")))} (or (get c "title") (get c "id"))]
+                     (nil? c) [:span.muted "—"]
+                     (number? c) (.toLocaleString c)
+                     :else (str c))])])]]
+   (when (> (count rows) 200) [:p.muted (t :ui/query-table-more {"{n}" (count rows)})])])
+
 (defn- view-bar
   "Over the map, top-left: what the scene shows in words, back / forward,
    Save, Home, its link; at a galaxy level, «save as view». The saved views
@@ -2793,6 +2842,14 @@
          [icons/icon :link]])
       (when (and cur (writable?) (seq rids))
         [:button.vb-btn.vb-review-all {:on-click #(reset! bulk-ask recipe)} (t :ui/review-all {"{n}" (count rids)})])
+      ;; a view of one query or filter: what changed since a date
+      (when (and cur (results/comparable))
+        [:button.vb-btn.vb-compare {:on-click results/open-compare!} (t :ui/cmp-btn)])
+      ;; act on what the view shows: one change, asked with its count
+      (when (and cur (writable?) (seq (:ids cur)) (not (:ontology-graph? (store/kg))))
+        [:button.vb-btn.vb-act {:on-click #(reset! results/act-open {:kind :field})} (t :ui/act-btn {"{n}" (count (:ids cur))})])
+      (when cur
+        [:button.vb-btn.vb-query {:title (t :ui/query-title) :on-click #(reset! filters/query-open {:text (or (filters/query-of) "")})} (t :ui/query-btn)])
       (when cur
         [:button.vb-btn.vb-home {:title (t :ui/view-home-hint) :on-click scene/home!} (t :ui/view-home)])
       (when gal
@@ -2810,7 +2867,10 @@
                                                                  (fn [err] (when (nil? err) (snack! (t :ui/review-marked {"{n}" (count rids)}))))))}
          (t :ui/review-all-yes)]
         [:button.vb-btn.review-no {:on-click #(reset! bulk-ask nil)} (t :ui/cancel)]])
-     (when-let [n (and cur (scene-note cur))] [:div.vb-note n])])))
+     (when-let [n (and cur (scene-note cur))] [:div.vb-note n])
+     (when-let [tb (and cur (get (peek (:steps cur)) "table"))] [query-table tb])
+     (when cur [results/compare-panel query-table])
+     (when cur [results/act-panel error-text])])))
 
 (defn- node-menu-view
   "The node menu (views): show only this topic, add its neighbours (by one
@@ -3282,6 +3342,8 @@
            [asof-banner]
            ;; (not over an empty graph, nor in the past view: a scene is of the graph as it stands)
            (when (and (nil? @store/as-of) (or kind (seq (:concepts kg)))) [view-bar])
+           ;; a view written as a query: its editor (opened from the bar or the Views menu)
+           (when-let [q (and (nil? @store/as-of) @filters/query-open)] ^{:key (:text q)} [filters/query-panel (:text q)])
            (when home-hood? [levels-crumb kg centre])
            (when (and (nil? @store/as-of) (or kind (seq (:concepts kg)))) [views-dd kg centre (and home-hood? (not @level))])]])
        [node-menu-view kg]
@@ -5475,6 +5537,7 @@
        :relation-exists (t :ui/error-relation-exists {"{id}" detail})
        :invalid-schema (t :ui/error-invalid-schema {"{detail}" (schema-words detail)})
        :unknown-relation (t :ui/error-unknown-relation {"{detail}" (id-words detail)})
+       :bad-query (t :ui/error-bad-query {"{detail}" (str/join "; " detail)})
        :relation-misfit (t :ui/error-relation-misfit {"{detail}" (edge-words detail)})
        :unknown-node-type (t :ui/error-unknown-node-type {"{detail}" (id-words detail)})
        :profile-locked (t :ui/error-profile-locked)
@@ -5904,17 +5967,24 @@
    so the fold can CHECK it — the relation that answers it, from which node
    type, read from which end. Semi-controlled like every form on the map."
   [_]
-  (let [q (r/atom "") rel (r/atom "") from (r/atom "") dir (r/atom "out")]
+  (let [q (r/atom "") rel (r/atom "") from (r/atom "") dir (r/atom "out") as-query (r/atom false) qtext (r/atom "")]
     (fn [kg]
-      (let [p (fold/defined kg)]
+      (let [p (fold/defined kg)
+            query-ok? (and @as-query (not (str/blank? @qtext)) (:plan (filters/check-query @qtext)))]
       [:div.onto-form.cq-form
        [:input.cq-q {:placeholder (t :ui/cq-question-placeholder) :default-value @q :aria-label (t :ui/cq-question-placeholder)
                      :on-change #(reset! q (.. % -target -value))}]
+       ;; asked as a QUERY (loretile.query): the nodes it returns are where the graph is silent
+       [:label.check.cq-as-query [:input {:type "checkbox" :checked @as-query :on-change #(swap! as-query not)}] " " (t :ui/cq-as-query)]
+       (when @as-query
+         [:<> [:p.muted.cq-query-hint (t :ui/cq-query-hint)]
+          [filters/editor {:lang :query :rows 4 :initial @qtext :on-change #(reset! qtext %)}]])
+       (when-not @as-query
        [:select.cq-rel {:value @rel :on-change #(reset! rel (.. % -target -value))}
         [:option {:value ""} (t :ui/cq-no-pattern-opt)]
         (for [r (profile/relations p) :when (not= :grounded-in (:id r))]
-          ^{:key (:id r)} [:option {:value (name (:id r))} (str (t :ui/cq-pattern) " " (:label r))])]
-       (when (seq @rel)
+          ^{:key (:id r)} [:option {:value (name (:id r))} (str (t :ui/cq-pattern) " " (:label r))])])
+       (when (and (not @as-query) (seq @rel))
          [:<>
           [:select.cq-dir {:value @dir :on-change #(reset! dir (.. % -target -value))}
            [:option {:value "out"} (t :ui/cq-dir-out)]
@@ -5923,18 +5993,19 @@
            [:option {:value ""} (t :ui/cq-any-type)]
            (for [nt (profile/node-types p)]
              ^{:key (:id nt)} [:option {:value (name (:id nt))} (:label nt)])]])
-       ;; absent until there is a question to add (never a disabled button)
-       (when-not (str/blank? @q)
+       ;; absent until there is a question to add (never a disabled button) — and, asked as a query, one that fits
+       (when (and (not (str/blank? @q)) (or (not @as-query) query-ok?))
        [:button.primary.cq-add
         {:on-click (fn [_]
                      (store/after! (store/append!
                                     (ops/raise-cq (cond-> {:id (str "cq-" (random-uuid)) :question (str/trim @q)}
-                                                    (seq @rel) (assoc :pattern (cond-> {:relation (keyword @rel)}
+                                                    @as-query (assoc :query (str/trim @qtext))
+                                                    (and (not @as-query) (seq @rel)) (assoc :pattern (cond-> {:relation (keyword @rel)}
                                                                                  (seq @from) (assoc :from-type (keyword @from))
                                                                                  (= "in" @dir) (assoc :inverse? true))))))
                                    #(when (nil? %)
                                       (snack! (t :ui/cq-added))
-                                      (reset! q ""))))}
+                                      (reset! q "") (reset! qtext ""))))}
         (t :ui/add-cq)])]))))
 
 (defn- whole-graph-report
@@ -5960,14 +6031,19 @@
    where it is silent. Computed by the fold (never the model's opinion) — by
    the server over the whole graph when the browser holds a window of it."
   [kg]
-  (let [report (if-let [r (whole-graph-report)] (:cqs r) (fold/cq-report kg))
+  (let [;; a question asked as a query is counted by the server (it runs queries): the server's report then
+        server? (or (store/windowed?) (some :query (vals (:cqs kg))))
+        report (if server? (:cqs (sync/report @store/current)) (fold/cq-report kg))
         answered (reduce + (keep (comp :answered :check) report))
-        asked (reduce + (keep (comp :asked :check) report))]
+        asked (reduce + (keep (comp :asked :check) report))
+        ;; read once here: the rows below are a lazy `for`
+        ws (watches/of-graph)]
     [:section.cqs
      [:h3 (t :ui/cqs) (when (pos? asked) [:span.muted.cq-tracker " · " (t :ui/cq-tracker {"{a}" answered "{n}" asked})])]
      [:p.muted (t :ui/cqs-hint)]
-     (report-note)
-     (for [{:keys [id question pattern check]} report
+     (when (and server? (nil? (sync/report @store/current)))
+       [:p.muted.report-note (t (if (sync/report-failed? @store/current) :ui/report-failed :ui/server-graphs-loading))])
+     (for [{:keys [id question pattern query check]} report
            :let [inherited? (get-in kg [:cqs id :inherited?])
                  check (when-not (:ontology-graph? kg) check)]]
        ^{:key id}
@@ -5975,7 +6051,19 @@
         [:span.q question
          (when pattern [:span.muted (str " [" (edge-label kg (:relation pattern))
                                         (when (:from-type pattern) (str " · " (profile/kind-label (store/profile-of kg) (:from-type pattern))))
-                                        (when (:inverse? pattern) " ←") "]")])]
+                                        (when (:inverse? pattern) " ←") "]")])
+         (when query [:code.cq-query query])]
+        (cond
+          ;; asked as a query: what it returns, counted
+          (and query (seq (:problems check))) [:span.gap (t :ui/cq-query-broken {"{why}" (filters/problems-text (:problems check) (:why check))})]
+          (and query (:ontology-graph? kg)) [:span.muted (t :ui/cq-checked-in-graphs)]
+          (and query (zero? (:count check 0)) check) [:span.ok (t :ui/cq-query-none)]
+          (and query check)
+          [:span.gap (t :ui/cq-query-gaps {"{n}" (:count check)})
+           (for [g (:gaps check)]
+             ^{:key g} [:a {:href (str "#/c/" (js/encodeURIComponent g))} (title-in kg g) " "])]
+          query nil
+          :else
         (if check
           [:span {:class (if (seq (:gaps check)) "gap" "ok")}
            (t :ui/cq-answered {"{a}" (:answered check) "{n}" (:asked check)})
@@ -5984,7 +6072,13 @@
               (for [g (:gaps check)]
                 ^{:key g} [:a {:href (str "#/c/" (js/encodeURIComponent g))} (title-in kg g) " "])])]
           (cond (:ontology-graph? kg) [:span.muted (t :ui/cq-checked-in-graphs)]
-                :else [:span.muted (t :ui/cq-no-pattern)]))
+                :else [:span.muted (t :ui/cq-no-pattern)])))
+        ;; told in a conversation when its gaps change (not on an ontology graph: asked of the graphs on it)
+        (when (and check (writable?) (not (:ontology-graph? kg)))
+          (let [w (watches/watching ws "question" id)]
+            [:button.link.cq-watch {:class (when w "on") :title (t (if w :ui/unwatch :ui/watch))
+                                    :on-click #(p/catch (watches/toggle! "question" id) (fn [e] (snack! (ex-message e))))}
+             (t (if w :ui/unwatch :ui/watch))]))
         (if inherited?
           [:span.muted.cq-inherited (t :ui/cq-inherited)]
           [rm-btn id (ops/retire-cq id)])])
@@ -6148,12 +6242,12 @@
                                          #(if % (reset! store/last-error %) (snack! (t :ui/migration-done))))))}
             (t :ui/migration-go)]])))))
 
-(defonce ^{:doc "«Сменить модель…» open: {:graph gid :target oid?} — the panel on
+(defonce ^{:doc "«Сменить онтологию…» open: {:graph gid :target oid?} — the panel on
   graph gid's model page (2026-12-06), `target` preselected."}
   rebind (r/atom nil))
 
 (defn- rebind-asked!
-  "«Сменить модель…» for graph `gid` (onto `target`, when given): its model
+  "«Сменить онтологию…» for graph `gid` (onto `target`, when given): its model
    page with the panel open — the graph brought here first if it is not."
   [gid & [target]]
   (let [go! #(do (reset! rebind {:graph gid :target target})
@@ -6190,7 +6284,7 @@
      problems)))
 
 (defn- rebind-section
-  "«Сменить модель…» (2026-12-06): any whole model the server holds, the
+  "«Сменить онтологию…» (2026-12-06): any whole model the server holds, the
    types this graph uses that it lacks — each mapped to one of its types
    (offered: the same label, else a type of the same interface) — and a
    PREVIEW, nothing written: what would still break, in words. «Сменить»
@@ -6868,42 +6962,48 @@
        [:option {:value "no"} (t :ui/filter-no)]])))
 
 (defn- filter-btn
-  "Dim every node whose property is not the chosen value (2026-11-20); a
-   declared field (typed ontologies) is filtered by its kind — a number's
-   range, an enum's values, yes / no. Present only when some node has a
-   property."
+  "The map's filters: the saved filters of the graph's ontology (written
+   by hand or by the assistant, applied as a view — loretile.filters), and
+   below them the quick property filter (2026-11-20): dim every node whose
+   property is not the chosen value; a declared field (typed ontologies) by
+   its kind — a number's range, an enum's values, yes / no. Present when the
+   graph has nodes."
   []
   (r/with-let [open (r/atom false)]
-    ;; present when ANY node has a property (`some-props?`); the whole key
-    ;; list only once the menu opens (per edit it cost 0.25 s at 40k)
+    ;; the quick filter's keys only once the menu opens (per edit it cost 0.25 s at 40k)
     (let [kg (store/kg)
           flt @prop-filter
-          fk (:k flt)]
-      (when (some-props? kg)
+          fk (:k flt)
+          saved? (not (:ontology-graph? kg))]
+      (when (and (seq (:concepts kg)) (or saved? (some-props? kg)))
         [:div.filter-wrap
          [:button.rbtn.nav-filter {:title (t :ui/prop-filter) :aria-label (t :ui/prop-filter)
                                    :class (when (or @open fk) "on") :on-click #(swap! open not)}
           [icons/icon :filter]]
          (when @open
-           (let [decl (declared-fields kg)
-                 ks (sort (distinct (concat (map name (prop-keys kg)) (keys decl))))
-                 k (or fk (first ks))
-                 typed (some-> (get decl k) (typed-filter flt (fn [g] (swap! prop-filter #(g (assoc % :k k))))))]
-             [:div.filter-card
-              [:select.filter-key {:value k
-                                   :on-change #(reset! prop-filter {:k (.. % -target -value)})}
-               (for [x ks] ^{:key x} [:option {:value x} x])]
-              (if typed
-                ^{:key k} [:div.filter-typed typed]
-                [:select.filter-value {:value (or (:v flt) "")
-                                       :on-change #(let [v (.. % -target -value)]
-                                                     (reset! prop-filter (when (seq v) {:k k :v v})))}
-                 [:option {:value ""} (t :ui/prop-filter-any)]
-                 (for [v (sort (distinct (keep #(some-> (get-in % [:properties k]) str) (vals (:concepts kg)))))]
-                   ^{:key v} [:option {:value v} v])])
-              (when (store/windowed?) [:p.muted.filter-note (t :ui/filter-windowed)])
-              (when fk
-                [:button.filter-clear {:on-click #(reset! prop-filter nil)} (t :ui/prop-filter-clear)])]))]))))
+           [:div.filter-card
+            (when saved? [filters/panel])
+            (when (some-props? kg)
+              (let [decl (declared-fields kg)
+                    ks (sort (distinct (concat (map name (prop-keys kg)) (keys decl))))
+                    k (or fk (first ks))
+                    typed (some-> (get decl k) (typed-filter flt (fn [g] (swap! prop-filter #(g (assoc % :k k))))))]
+                [:div.filter-quick
+                 (when saved? [:b (t :ui/fx-quick)])
+                 [:select.filter-key {:value k
+                                      :on-change #(reset! prop-filter {:k (.. % -target -value)})}
+                  (for [x ks] ^{:key x} [:option {:value x} x])]
+                 (if typed
+                   ^{:key k} [:div.filter-typed typed]
+                   [:select.filter-value {:value (or (:v flt) "")
+                                          :on-change #(let [v (.. % -target -value)]
+                                                        (reset! prop-filter (when (seq v) {:k k :v v})))}
+                    [:option {:value ""} (t :ui/prop-filter-any)]
+                    (for [v (sort (distinct (keep #(some-> (get-in % [:properties k]) str) (vals (:concepts kg)))))]
+                      ^{:key v} [:option {:value v} v])])
+                 (when (store/windowed?) [:p.muted.filter-note (t :ui/filter-windowed)])
+                 (when fk
+                   [:button.filter-clear {:on-click #(reset! prop-filter nil)} (t :ui/prop-filter-clear)])]))])]))))
 
 (defn rail []
   ;; on an empty graph only the two doors that CAN do something are shown

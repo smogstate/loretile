@@ -1,11 +1,11 @@
 # Loretile
 
 **A self-hosted knowledge-graph tool: you define the ontology, people and an AI
-assistant fill the graph, and every change is checked against the model.**
+assistant fill the graph, and every change is checked against the ontology.**
 
 Loretile keeps a graph of typed nodes and typed relations on your own server.
 The ontology is a graph you edit like any other. Documents, other systems and
-an AI assistant feed it, and nothing is stored that the model does not allow.
+an AI assistant feed it, and nothing is stored that the ontology does not allow.
 It is built for big graphs too, and measured with up to a million topics.
 
 <picture>
@@ -17,7 +17,7 @@ Website: [loretile.com](https://loretile.com) · run it yourself: [Quick start](
 
 ## Key features
 
-- **[Your ontology, as a graph](#ontologies)**: types, relations, typed fields and link rules, with a model check that says which design principle a mistake breaks.
+- **[Your ontology, as a graph](#ontologies)**: types, relations, typed fields and link rules, with an ontology check that says which design principle a mistake breaks.
 - **[Every change judged](#graphs)**: one event per change, checked by schema and guard before it is stored. Refusals come in words. Undo, and the graph as it stood at any time.
 - **[Big graphs you can navigate](#big-graphs)**: universe → galaxies → star systems. The browser holds a window, the server holds everything in SQLite.
 - **[Views](#views)**: show only this, neighbours, paths, cycles, find by words and meaning. Saved on the server, shared by link, built by talking.
@@ -44,7 +44,7 @@ checked against that copy.
   fields on its edges, and how many links a node must or may have
   (`min` / `max`). A write past `max` is refused. A node below `min` is shown
   as a gap.
-- **A model check that explains.** Two owners of one field name, a loosened
+- **An ontology check that explains.** Two owners of one field name, a loosened
   rule, a label for an enum value that does not exist: each problem is named,
   with the design principle it breaks and how to fix it.
 - **Competency questions.** Write down what the graph must answer. The
@@ -138,7 +138,7 @@ next things being worked on.
 - **Views by talking.** «Find everything about deployment», «show its
   neighbours», «save this as Payments overview».
 - **Reads the whole graph on the server**, with the same read tools MCP
-  offers: search, open a node, list edges, find cycles, check the model,
+  offers: search, open a node, list edges, find cycles, check the ontology,
   check the competency questions. Native tool calling where the model
   supports it.
 - **Answers with small interactive views.** A list of the nodes found, a
@@ -192,12 +192,12 @@ Until a token is configured these endpoints are open; with one, send it as
   came from, so an answer can cite its source and say when the source changed.
 - **An ontology for a new domain.** Built by talking with the assistant,
   imported from Turtle, or written by hand, then held to its design
-  principles by the model check.
+  principles by the ontology check.
 - **A curated source for AI agents.** Agents read a graph over MCP: the
   vocabulary in words, typed fields, saved views, competency questions with
   their gaps.
 - **A gate for incoming data.** Other systems check their JSON against the
-  model before it lands, locally with the versioned schema or on the server
+  ontology before it lands, locally with the versioned schema or on the server
   with `/api/validate`.
 - **Courses on the graph.** Learning is one profile among others: courses
   as targets in the graph, a per-learner mastery model, an AI tutor, and

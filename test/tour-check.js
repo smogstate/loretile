@@ -94,7 +94,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await page.$('.hats') === null, 'and it has no learner\'s hat to tour');
 
   // an ontology graph: each circle is a type
-  await G.openDemo(page, BASE, /^Модель платформы$/);
+  await G.openDemo(page, BASE, /^Онтология платформы$/);
   await app.loaded(page); await sleep(1500);
   await replay();
   check(/каждый круг — тип/.test(await page.$eval('.driver-popover', (e) => e.textContent).catch(() => '')), 'an ontology graph\'s tour: each circle is a type');

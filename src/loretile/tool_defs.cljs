@@ -11,6 +11,8 @@
             [loretile.chat :as chat]
             [loretile.changesets :as cs]
             [loretile.exercise :as ex]
+            [loretile.filters :as filters]
+            [loretile.query :as query]
             [loretile.fold :as fold]
             [loretile.sync :as sync]
             [loretile.graph-tools :as gt]
@@ -106,7 +108,7 @@
   [{:keys [id ontology]}]
   (let [l @sync/listed
         ontology (or ontology (when (sequential? l) (some #(when (= id (:id %)) (:ontology %)) l)))]
-  (cond (nil? ontology) "no model yet"
+  (cond (nil? ontology) "no ontology yet"
         (= fold/types-ontology ontology) "ontology (this graph describes types and relations)"
         :else (str "bound to ontology graph " ontology " «" (store/graph-title ontology) "»"))))
 
@@ -174,7 +176,7 @@
  {:name "create-graph" :confirm :action
   :args {:title "the new graph's name" :ontology "urn:loretile:demo:learning-model | ontology | <ontology graph id from list-graphs>"}
   ;; i18n-ignore
-  :doc "создать новый граф и открыть его: ontology — urn:loretile:demo:learning-model (модель «Обучение», по умолчанию), ontology (граф, описывающий типы и связи) или id графа-онтологии этого устройства (данные по ней)"
+  :doc "создать новый граф и открыть его: ontology — urn:loretile:demo:learning-model (онтология «Обучение», по умолчанию), ontology (граф, описывающий типы и связи) или id графа-онтологии этого устройства (данные по ней)"
   ;; the title is model text on a button: capped
   :label (fn [_ {:keys [title ontology]}]
            (let [tt (str/trim (str title)) o (ontology-choice ontology)]
@@ -189,9 +191,9 @@
 
 (tools/register!
  {:name "create-model" :confirm :action
-  :args {:title "the model's name" :about "what it describes, in the user's words" :data "yes | no — also a data graph on it"}
+  :args {:title "the ontology's name" :about "what it describes, in the user's words" :data "yes | no — also a data graph on it"}
   ;; i18n-ignore
-  :doc "создать модель (онтологию: типы, поля, связи) по просьбе «создай онтологию / модель для …» и открыть её; затем предложу её типы, интерфейсы, форматы значений и связи карточками и проверю модель. data: yes — ещё и граф данных по ней, если пользователь хочет сразу заполнять"
+  :doc "создать онтологию (типы, поля, связи) по просьбе «создай онтологию / модель для …» и открыть её; затем предложу её типы, интерфейсы, форматы значений и связи карточками и проверю онтологию. data: yes — ещё и граф данных по ней, если пользователь хочет сразу заполнять"
   :label (fn [_ {:keys [title data]}]
            (let [tt (str/trim (str title))
                  tt (if (> (count tt) 60) (str (subs tt 0 60) "…") tt)]
@@ -393,13 +395,20 @@
 
 (defn- step-note
   "What the last step found or could not do, in a line."
-  [{:strs [step reason missing paths hits meaning more total border cycles topics] n "count"} tt]
+  [{:strs [step reason missing paths hits meaning more total border cycles topics] n "count" :as step-info} tt]
   (cond
     (= "cycles" step) (if (zero? (or n 0))
                         "no cycles: no node can be reached back from itself along the links"
                         (str n (if (= 1 n) " cycle" " cycles") ", " topics " nodes on them; biggest first, each in the order its links run: "
                              (str/join "; " (for [c (take 5 cycles)] (str (str/join " → " (map tt (take 8 c))) (when (> (count c) 8) " …"))))
                              (when (> (count cycles) 5) (str "; … " (- (count cycles) 5) " more"))))
+    (seq (get step-info "problems")) (str "it found nothing: " (str/join "; " (get step-info "problems")))
+    (get step-info "table") (let [{:strs [columns rows]} (get step-info "table")
+                                  cell #(if (map? %) (str (get % "title") " (" (get % "id") ")") (str %))]
+                              (str "a table, " (count rows) " row" (when (not= 1 (count rows)) "s") " (shown under the view bar):\n"
+                                   (str/join " | " columns) "\n"
+                                   (str/join "\n" (for [r (take 30 rows)] (str/join " | " (map cell r))))
+                                   (when (> (count rows) 30) (str "\n… " (- (count rows) 30) " more"))))
     reason (str "it could not: " reason)
     (seq missing) (str "not found: " (str/join ", " missing))
     (seq paths) (str "chains (" (count paths) "): "
@@ -494,6 +503,43 @@
                                                            (cond-> {}
                                                              (map? where) (assoc :where (into {} (map (fn [[k v]] [(name k) v])) where))
                                                              (num limit 1 2000) (assoc :limit (num limit 1 2000))))))))})
+
+(tools/register!
+ {:name "query-help" :confirm :auto
+  :args {}
+  ;; i18n-ignore
+  :doc "справка по языку запросов и фильтров — прочитай перед первым запросом или фильтром"
+  :handler (fn [_ _] query/reference)})
+
+(tools/register!
+ {:name "view-query" :confirm :auto
+  :args {:query "MATCH … RETURN … (the view query language)"}
+  ;; i18n-ignore
+  :doc "показать на карте вид, заданный ЗАПРОСОМ (подмножество Cypher/GQL); запрос сначала проверяется по онтологии — ошибки вернутся, исправь и повтори; вид — черновик, как всегда"
+  :handler (view-step (fn [{:keys [query]}]
+                        (let [{:keys [problems]} (filters/check-query (str query))]
+                          (if problems
+                            (str "the query does not fit — fix it and call view-query again:\n" (str/join "\n" (map :msg problems)))
+                            (stepped true #(filters/run-query! (str query)))))))})
+
+(tools/register!
+ {:name "filter-propose" :confirm :auto
+  :args {:title "the filter's short name" :text "the condition in the filter language" :why "one line for the user, optional"}
+  ;; i18n-ignore
+  :doc "предложить пользователю ФИЛЬТР карточкой: он сам поправит текст, применит к карте или сохранит; текст сначала проверяется по онтологии"
+  :handler (fn [_ args] (if (str/blank? (str (:text args))) "say the filter's text" (filters/propose! args)))})
+
+(tools/register!
+ {:name "filter-list" :confirm :auto
+  :args {}
+  ;; i18n-ignore
+  :doc "сохранённые фильтры онтологии этого графа: название и текст"
+  :handler (fn [_ _]
+             (-> (p/let [fs (filters/list!)]
+                   (if (seq fs)
+                     (str/join "\n" (for [f fs] (str "«" (:title f) "»: " (:text f) (when (seq (:problems f)) (str " — BROKEN: " (str/join "; " (:problems f)))))))
+                     "no saved filters for this graph's ontology"))
+                 (p/catch (fn [e] (str "the server did not answer: " (ex-message e))))))})
 
 (tools/register!
  {:name "view-find" :confirm :auto

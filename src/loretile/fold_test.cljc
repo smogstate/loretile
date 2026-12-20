@@ -9,6 +9,7 @@
             #?(:cljs [cljs.reader :as reader] :clj [clojure.edn :as reader])
             [loretile.agent-md :as export]
             [loretile.design :as design]
+            [loretile.query :as query]
             [loretile.fold :as f]
             [loretile.graph-tools :as gt]
             [loretile.ops :as ops]
@@ -1223,7 +1224,7 @@
           (is (nil? (f/guard bound (ch [:graph-set {:ontology-version "v2"
                                                     :ontology-copy (update (assoc v :id "o-shop") :node-types conj {:id :metric :label "метрика"})}])))))))))
 
-;; «Свою модель» (2026-12-05): a model and its data graph made together — the
+;; «Свою онтологию» (2026-12-05): a model and its data graph made together — the
 ;; data graph names the model before the model has a type to copy
 (deftest a-graph-waits-for-its-model
   (let [k (f/kg [(ch [:graph-set {:title "Системы" :ontology "urn:test:model"}])])]
@@ -2282,7 +2283,7 @@ its processes and roles.'''@en .
       (is (seq (:fix (design/explain {:error kind} :de))) kind)
       (is (not= (:fix (design/explain {:error kind} :de)) (:fix (design/explain {:error kind} :en))) kind))))
   (testing "check-model: a sound model calculates; a broken one names the principle it breaks and how to fix it"
-    (is (re-find #"The model calculates" (gt/check-model (f/kg release-ontology))))
+    (is (re-find #"The ontology calculates" (gt/check-model (f/kg release-ontology))))
     (let [broken (f/kg (conj release-ontology (ch [:node-set "Build" {:title "Build" :properties {"fields" {"digest" {"value" "text"}}}}])))
           out (gt/check-model broken)]
       (is (re-find #"two-owners digest" out))
@@ -2362,3 +2363,160 @@ its processes and roles.'''@en .
       (is (str/includes? d "- t-0 «Тема 0»") "the most linked")
       (is (not (str/includes? d "- t-50 «")) "an old, little linked one left out")
       (is (re-find #"…и ещё \d+$" d)))))
+
+(deftest a-filter-is-a-condition-in-the-query-language
+  (let [voc (query/vocabulary (f/profile (release-data)))
+        w #(get-in (query/check-filter % voc) [:plan :where])
+        probs #(mapv :msg (:problems (query/check-filter % voc)))]
+    (testing "a condition on one node, n: its fields named bare, type a type's name"
+      (is (= [:or [:and [:label "n" #{"Candidate"}] [:cmp ">=" [:prop "n" "version"] [:val 7]]] [:not [:in [:prop "n" "environment"] ["DEV13" "PROD"]]]]
+             (w "type = Candidate AND version >= 7 or environment not in ('DEV13', \"PROD\")")))
+      (is (= [:and [:cmp "=" [:prop "n" "inventory_complete"] [:val true]] [:not [:null [:prop "n" "account"]]]] (w "inventory_complete and account is not null")))
+      (is (= [:like [:prop "n" "environment"] :pattern "D%"] (w "WHERE environment LIKE 'D%'")) "LIKE, and a leading WHERE")
+      (is (= [:label "n" #{"Candidate"}] (w "type = 'candidate'")) "a type by any case, quoted or bare")
+      (is (= [:not [:label "n" #{"Candidate" "Person"}]] (w "type not in (Candidate, Person)")))
+      (is (= [:not [:label "n" #{"Release"}]] (w "type <> Release")))
+      (is (= [:cmp "=" [:prop "n" "title"] [:val "say \"hi\""]] (w "title = \"say \\\"hi\\\"\"")) "an escaped quote")
+      (is (= [:cmp "=" [:prop "n" "environment"] [:val "x"]] (w "n.environment = 'x'")) "n named, as in a query")
+      (is (some? (w "EXISTS { (n)<-[:approves]-(:Person) }")) "EXISTS from n"))
+    (testing "where the reading stopped"
+      (doseq [bad ["" "version =" "version = 1 version = 2" "(version = 1" "version in 1" "title like x" "version is 1" "and" "title = \"x"]]
+        (is (:pos (first (:problems (query/check-filter bad voc)))) bad)))
+    (testing "every problem the ontology names"
+      (is (= 1 (count (probs "type = Build"))))
+      (is (= ["«environment» is text, not 3"] (probs "environment = 3")) "a text field takes text")
+      (is (= 1 (count (probs "version = 'seven'"))))
+      (is (= 2 (count (probs "inventory_complete > 1"))) "a yes/no has no order, and 1 is not yes or no")
+      (is (= 1 (count (probs "version like '7%'"))) "LIKE reads text")
+      (is (= ["reviewed is yes or no"] (probs "reviewed = 3")))
+      (is (= ["type is compared with =, <> or IN"] (probs "type > Candidate")))
+      (is (re-find #"has no field «alpha».*\(a value is quoted: \"alpha\"\)"
+                   (:msg (first (:problems (query/check-filter "team = alpha" {:types {"Service" {:title "Service" :fields {"team" {:bases #{"text"}}} :open? false}} :interfaces {} :relations {}})))))
+          "a bare word meant as a value (every type declared)")
+      (is (empty? (probs "anything = 1")) "a type that declares nothing is open: a free field cannot be refused"))
+    (testing "colouring: bare names are fields; what type is compared with, a type"
+      (let [voc2 {:types {"Service" {:title "Service" :fields {"team" {:bases #{"text"}}} :open? false}} :interfaces {} :relations {}}]
+        (doseq [x ["team = \"al" "type in (a, 'b') AND tean > 3" "`x y` like \"%\"" "!!" ""]]
+          (is (= x (apply str (map second (query/spans x voc2 {:filter? true})))) x))
+        (is (= [:builtin :op :label :kw :field :kw :kw :punct :str :punct :str :punct :kw :unknown :op :num]
+               (remove #{:space} (map first (query/spans "type = Service and team not in ('a', 'b') AND tean > 3" voc2 {:filter? true})))))))))
+
+(deftest a-query-reads-into-a-plan-checked-against-the-ontology
+  (let [voc (query/vocabulary (f/profile (release-data)))
+        plan #(:plan (query/check % voc))
+        probs #(mapv :msg (:problems (query/check % voc)))]
+    (is (= #{"Candidate" "Person" "Release"} (set (keys (:types voc)))))
+    (is (= #{"Candidate"} (get-in voc [:interfaces "Versioned"])) "an interface stands for the types implementing it")
+    (let [p (plan "MATCH (a:Actor)-[:approves]->(r:Release) WHERE a.name STARTS WITH 'А' RETURN a, r ORDER BY a.title DESC LIMIT 5")]
+      (is (= #{"Person"} (get-in p [:nodes "a" :types])) "Actor → Person")
+      (is (= [{:var nil :from "a" :to "r" :dir :out :types ["approves"] :min 1 :max 1 :props nil}] (:rels p)))
+      (is (= [:like [:prop "a" "name"] :starts "А"] (:where p)))
+      (is (= [[[:prop "a" "title"] :desc]] (:order p)))
+      (is (= 5 (:limit p))))
+    (testing "a link pointing back is turned round; a range; a path"
+      (let [p (plan "MATCH p = (r:Release)<-[:approves*1..2]-(x) RETURN p")]
+        (is (= {:from "x" :to "r" :dir :out :min 1 :max 2} (select-keys (first (:rels p)) [:from :to :dir :min :max])))
+        (is (= {"p" [[:node "r"] [:rel 0] [:node "x"]]} (:paths p))))
+      (is (= 3 (:max (first (:rels (plan "MATCH (a)-[*]-(b) RETURN a"))))) "* alone: 1..3")
+      (is (= [:out :both] (map :dir (:rels (plan "MATCH (a)-->(b)--(c) RETURN a"))))))
+    (testing "what the ontology does not answer — every problem"
+      (is (= 4 (count (probs "MATCH (c:Candidat)-[:approve]->(r) WHERE c.version = 'seven' RETURN c, z"))) (pr-str (probs "MATCH (c:Candidat)-[:approve]->(r) WHERE c.version = 'seven' RETURN c, z")))
+      (is (seq (probs "MATCH (c:Candidate) WHERE c.verson > 1 RETURN c")) "a typed type's unknown field")
+      (is (= ["«environment» is text, not 3"] (probs "MATCH (c:Candidate) WHERE c.environment = 3 RETURN c")) "a text field takes text")
+      (is (empty? (probs "MATCH (c:Candidate) WHERE c.environment CONTAINS 'DEV' RETURN c")))
+      (is (empty? (probs "MATCH (r:Release) WHERE r.anything = 1 RETURN r")) "a type that declares nothing is open")
+      (is (seq (probs "MATCH (a)-[*1..9]->(b) RETURN a")) (str "at most " query/max-hops " steps"))
+      (is (seq (probs "MATCH (a), (b) RETURN a")) "patterns share a node")
+      (is (seq (probs "MATCH (a) RETURN a LIMIT 999999"))))
+    (testing "text that does not read says where"
+      (is (= 9 (:pos (first (:problems (query/parse "MATCH (a RETURN a"))))))
+      (is (:problems (query/parse "MATCH (a) DELETE a")) "no writes: not in the grammar"))
+    (testing "CALL: the graph's algorithms yield nodes a query goes on from"
+      (let [p (plan "CALL find('release') YIELD n WHERE n.title CONTAINS 'R' MATCH (n)<-[:approves]-(a) RETURN n, a")]
+        (is (= [{:proc "find" :var "n" :args ["release"]}] (:calls p)))
+        (is (= 0 (get-in p [:nodes "n" :call])))
+        (is (= [:like [:prop "n" "title"] :contains "R"] (:where p)) "a WHERE right after YIELD"))
+      (is (= [{:proc "cycles" :var "n" :args ["approves"]}] (:calls (plan "call CYCLES('approves') yield n return n"))) "any case")
+      (is (seq (probs "CALL galaxy() YIELD n RETURN n")) "its arguments")
+      (is (seq (probs "CALL nope('x') YIELD n RETURN n")))
+      (is (seq (probs "CALL cycles('nothing') YIELD n RETURN n")) "a relation it names is the ontology's")
+      (is (= :proc (first (second (remove #(= :space (first %)) (query/spans "CALL galaxy('x') YIELD n" voc)))))))
+    (testing "inside EXISTS { … } a pattern is coloured as a pattern, not a {field: value} map"
+      (is (= :label (some (fn [[k p]] (when (= p "Person") k)) (query/spans "MATCH (r) WHERE EXISTS { (r)<-[:approves]-(:Person) } RETURN r" voc))))
+      (is (= :field (some (fn [[k p]] (when (= p "version") k)) (query/spans "MATCH (c {version: 7}) RETURN c" voc)))))
+    (testing "the star system is a query, and reads back as one"
+      (let [t (query/star-text "a b" {:relation "see-also" :direction "out" :depth 2 :limit 50})]
+        (is (= "MATCH (c {id: 'a b'})-[:`see-also`*1..2]->(n) RETURN DISTINCT c, n ORDER BY n.id LIMIT 50" t))
+        (is (= {:id "a b" :relation "see-also" :direction "out" :depth 2} (query/star-of t))))
+      (is (= "it's" (:id (query/star-of (query/star-text "it's" {})))) "a quote in an id")
+      (is (nil? (query/star-of "MATCH (c {id: 'x'})-[]-(n)-[]-(m) RETURN c")) "two links: not a star"))
+    (testing "colouring cuts any text into pieces that join back"
+      (doseq [x ["MATCH (a:Rel" "MATCH (a)-[:approves*1..]->(b {name: 'x" "" "`odd"]]
+        (is (= x (apply str (map second (query/spans x voc)))) x))
+      (is (= [:kw :punct :var :op :label :punct :op :punct :op :rel :punct :op :punct :var :punct]
+             (remove #{:space} (map first (query/spans "MATCH (a:Candidate)-[:approves]->(b)" voc))))))))
+
+(deftest a-views-results-are-acted-on-in-one-change
+  (let [kg (release-data (ch [:node-set "p1" {:title "Аня" :kind :Person :properties {"name" "Аня"}}]
+                             [:node-set "p2" {:title "Боря" :kind :Person :properties {"name" "Боря"}}]
+                             [:node-set "r1" {:title "R1" :kind :Release}]))
+        ;; the store stamps an event (id, actor, time) as it appends it: here `ch-ops` does
+        ev #(ch-ops (:ops %))
+        ok? #(nil? (f/guard kg (ev %)))]
+    (testing "a field on every node: one change; a misfit refuses all of it"
+      (let [e (ops/set-field ["p1" "p2"] "name" "X")]
+        (is (= 2 (count (:ops e))))
+        (is (ok? e))
+        (is (= #{"X"} (set (map #(get-in (f/apply-event kg (ev e)) [:concepts % :properties "name"]) ["p1" "p2"])))))
+      (is (not (ok? (ops/set-field ["p1" "p2"] "name" 7))) "a number where text is declared")
+      (is (not (ok? (ops/set-field ["p1"] "name" nil))) "a required field cannot be taken off"))
+    (testing "a type for every node, checked against its fields"
+      (is (ok? (ops/retype ["r1"] :Release)))
+      (is (not (ok? (ops/retype ["p1" "r1"] :Candidate))) "Candidate requires fields they lack"))
+    (testing "each linked to one node, written by hand"
+      (let [e (ops/link-each ["p1" "p2"] :approves "r1" :out)
+            kg2 (f/apply-event kg (ev e))]
+        (is (ok? e))
+        (is (= #{["p1" :approves "r1"] ["p2" :approves "r1"]} (set (map (juxt :from :type :to) (filter #(= :approves (:type %)) (:edges kg2))))))
+        (is (every? #(= :authored (:provenance %)) (filter #(= :approves (:type %)) (:edges kg2)))))
+      (is (empty? (:ops (ops/link-each ["r1"] :approves "r1" :out))) "never to itself")
+      (is (not (ok? (ops/link-each ["r1"] :approves "p1" :out))) "a Release approves nothing: refused"))))
+
+(deftest a-query-reads-names-and-numbers-as-meant
+  (let [voc {:types {"S" {:title "S" :fields {"note" {:bases #{"text"}} "notes" {:bases #{"text"}} "order" {:bases #{"integer"}}
+                                              "tags" {:bases #{"list"}}} :open? false}}
+             :interfaces {} :relations {"calls" {:label "c" :fields {}}}}
+        w #(get-in (query/check-filter % voc) [:plan :where])
+        probs #(mapv :msg (:problems (query/check % voc)))]
+    (testing "a keyword ends where a name could not go on: «note» is a name, never NOT + «e»"
+      (is (= [:cmp "=" [:prop "n" "note"] [:val "x"]] (w "note = 'x'")))
+      (is (= [:like [:prop "n" "notes"] :contains "a"] (w "notes CONTAINS 'a'")))
+      (is (empty? (probs "MATCH (notes:S) WHERE notes.note = 'a' RETURN notes")))
+      (is (empty? (probs "MATCH (a:S) RETURN a ORDER BY a.order ASCENDING")) "ASC is no prefix of ASCENDING")
+      (is (re-find #"«order» is a word of the language" (:msg (first (:problems (query/check-filter "order > 1" voc))))) "a reserved word as a field: told how")
+      (is (= [:cmp ">" [:prop "n" "order"] [:val 1]] (w "`order` > 1")) "in backticks it is a name"))
+    (testing "a number has at most 9 digits where it counts; never a crash"
+      (is (= ["a number here has at most 9 digits"] (probs "MATCH (a) RETURN a LIMIT 99999999999999999999"))))
+    (testing "a link has its fields, no title, id or type; no count, no order of a link or a path"
+      (is (re-find #"a link has no title" (first (probs "MATCH (a)-[r:calls]->(b) WHERE r.title = 'x' RETURN a"))))
+      (is (re-find #"count\(\*\) counts the rows" (first (probs "MATCH (a)-[r:calls]->(b) RETURN count(r)"))))
+      (is (re-find #"has no order" (first (probs "MATCH p = (a)-[:calls]->(b) RETURN a ORDER BY p")))))
+    (testing "a second CALL is joined by a pattern"
+      (is (re-find #"second CALL" (first (probs "CALL find('a') YIELD x CALL find('b') YIELD y RETURN x, y"))))
+      (is (empty? (probs "CALL find('a') YIELD x CALL find('b') YIELD y MATCH (x)-[:calls]->(y) RETURN x, y"))))
+    (testing "a list is asked by IN, a value by ="
+      (is (= [:has [:prop "n" "tags"] [:val "x"]] (w "'x' IN tags")))
+      (is (re-find #"is a list" (first (probs "MATCH (s:S) WHERE s.tags = 'x' RETURN s"))))
+      (is (re-find #"is not a list" (first (probs "MATCH (s:S) WHERE 'x' IN s.note RETURN s")))))
+    (testing "an ontology's own field «type» wins over the built-in"
+      (let [voc2 (assoc-in voc [:types "S" :fields "type"] {:bases #{"text"}})]
+        (is (= [:cmp "=" [:prop "n" "type"] [:val "big"]] (get-in (query/check-filter "type = 'big'" voc2) [:plan :where])))
+        (is (= [:label "n" #{"S"}] (get-in (query/check-filter "n:S" voc2) [:plan :where])) "a type test, then, is n:Type")
+        (is (= [:label "n" #{"S"}] (w "type = S")) "without the field, type is the built-in")))
+    (testing "a question's other words are saved without re-judging its query"
+      (let [kg (release-data (ch [:node-set "q1" {:question "Q?" :query "MATCH (c:Candidate) RETURN c" :is :cq}]))]
+        (is (nil? (f/guard kg (ch [:node-set "q1" {:question "Q, reworded?"}]))))
+        (is (= :bad-query (:error (f/guard kg (ch [:node-set "q1" {:query "MATCH (c:Nope) RETURN c"}])))))))
+    (testing "*1.. in a star query reaches as far as a range may"
+      (is (= query/max-hops (:depth (query/star-of "MATCH (c {id: 'x'})-[*1..]-(n) RETURN c, n")))))))
+

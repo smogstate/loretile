@@ -262,6 +262,8 @@
 
 (defn- author-problem [{:keys [id name]}]
   (cond (not (and (string? id) (<= 1 (count id) 64))) "author: {id (1–64 characters), name}"
+        ;; the server's own signatures: a client never writes as the assistant or a watch
+        (#{"assistant" "watch"} id) "author: a person, not «assistant» or «watch»"
         (and (some? name) (not (and (string? name) (<= (count name) 100)))) "author name: at most 100 characters"))
 
 (defn- text-problem [text]
@@ -369,6 +371,37 @@
                     id gid (w t) "open" (w by) nil (w ms) now)
                 (index! (fetch gid id))
                 [200 (one gid id)])))))))
+
+(def watch-author "A watch's messages are signed so (loretile.server.watches)." {:id "watch" :name "Watch"})
+
+(defn notify!
+  "A WATCH's report (loretile.server.watches) — server code only, never an
+   API op, so no client writes one: into conversation `id` of graph `gid`
+   when it is still open, else a new conversation on `target` → its id.
+   `text` the words (search, agents), `data` what the browser shows in its
+   own words ({:what :ref :title :added [≤ 30 ids] :removed [≤ 30 ids] :added-count
+   :removed-count :named {id title}}, or {:ended why} / {:problem why}),
+   `mentions` who is told. Nothing when the graph is gone or holds
+   `max-per-graph` conversations already (logged) → the conversation's id or nil."
+  [gid {:keys [id target text data mentions]}]
+  (locking wlock
+    (when (graphs/exists? gid)          ; a graph deleted meanwhile takes nothing
+    (let [extra (cond-> {:watch data} (mentions-of mentions) (assoc :mentions (mentions-of mentions)))
+          m (message watch-author text extra)
+          c (when id (one gid id))]
+      (if (and c (= "open" (:status c)) (< (count (:messages c)) max-messages))
+        (do (x! "UPDATE conversations SET messages=?, changed=? WHERE graph=? AND id=?"
+                (w (conj (:messages c) m)) (System/currentTimeMillis) gid (str id))
+            (index! (fetch gid id))
+            id)
+        (if (>= (or (ffirst (q "SELECT count(*) FROM conversations WHERE graph=?" gid)) 0) max-per-graph)
+          (do (log "watch report not written: graph" gid "holds" max-per-graph "conversations") nil)
+          (let [now (System/currentTimeMillis)
+                nid (subs (str/replace (str (random-uuid)) "-" "") 0 12)]
+            (x! (str "INSERT INTO conversations (" cols ") VALUES (?,?,?,?,?,?,?,?)")
+                nid gid (w (target-of target)) "open" (w {:by (:id watch-author) :name (:name watch-author) :at now}) nil (w [m]) now)
+            (index! (fetch gid nid))
+            nid)))))))
 
 (defn- changed!
   "Conversation `id` of `gid` through `f` (the stored one → the new one, or

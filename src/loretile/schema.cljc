@@ -135,6 +135,9 @@
 ;; can CHECK it over the graph, not a model
 (def cq-payload
   [:map [:id :string] [:question :string]
+   ;; or a QUERY (loretile.query, 2026-12-19): the nodes it returns are where
+   ;; the graph is silent — the server counts it; checked against the ontology at the write
+   [:query {:optional true} [:string {:min 1 :max 4000}]]
    [:pattern {:optional true}
     ;; :inverse? = the node is the relation's `to` end («who performs X?»)
     [:map [:relation :keyword] [:from-type {:optional true} :keyword]

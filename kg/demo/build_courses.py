@@ -37,7 +37,7 @@ SOURCES = [
                      "de": "Loretile installieren und einrichten"}, "docs/installation.md"),
     ("src-design", {"ru": "Принципы проектирования", "en": "The design principles", "de": "Die Gestaltungsprinzipien"},
      "src/loretile/design.cljc"),
-    ("src-typing", {"ru": "Типизированные модели", "en": "Typed models", "de": "Typisierte Modelle"},
+    ("src-typing", {"ru": "Типизированные онтологии", "en": "Typed ontologies", "de": "Typisierte Ontologien"},
      "src/loretile/typing.cljc"),
 ]
 SOURCE_IDS = {s[0] for s in SOURCES}
@@ -50,10 +50,10 @@ PARTS = [
       "de": "Das praktische Handbuch: wie Sie einen Graphen öffnen und bearbeiten, eine Ansicht bauen, den Assistenten fragen und Loretile für sich einrichten.",
       "en": "The hands-on manual: how to open and edit a graph, build a view, ask the assistant and set Loretile up for yourself."}),
     ("part-ontologies", ["course_onto_a", "course_onto_b", "course_onto_c"],
-     {"ru": "Часть 2. Модели", "de": "Teil 2. Modelle", "en": "Part 2. Models"},
-     {"ru": "Модели подробно: типы и связи, поля и их форматы, общие поля, правила связей, каждый принцип проектирования, проверка модели, вопросы, на которые модель должна отвечать, и версии.",
-      "de": "Modelle im Detail: Typen und Beziehungen, Felder und ihre Formate, gemeinsame Felder, Regeln für Verbindungen, jedes Gestaltungsprinzip, die Modellprüfung, die Fragen, die das Modell beantworten soll, und Versionen.",
-      "en": "Models in depth: types and relations, fields and their formats, shared fields, rules for links, every design principle, the model check, the questions a model must answer, and versions."}),
+     {"ru": "Часть 2. Онтологии", "de": "Teil 2. Ontologien", "en": "Part 2. Ontologies"},
+     {"ru": "Онтологии подробно: типы и связи, поля и их форматы, общие поля, правила связей, каждый принцип проектирования, проверка онтологии, вопросы, на которые онтология должна отвечать, и версии.",
+      "de": "Ontologien im Detail: Typen und Beziehungen, Felder und ihre Formate, gemeinsame Felder, Regeln für Verbindungen, jedes Gestaltungsprinzip, die Ontologieprüfung, die Fragen, die die Ontologie beantworten soll, und Versionen.",
+      "en": "Ontologies in depth: types and relations, fields and their formats, shared fields, rules for links, every design principle, the ontology check, the questions an ontology must answer, and versions."}),
     ("part-graphs", ["course_graphs_a", "course_graphs_b"],
      {"ru": "Часть 3. Графы", "de": "Teil 3. Graphen", "en": "Part 3. Graphs"},
      {"ru": "Графы подробно: заполнение, карта, виды, большие графы, ассистент, история изменений и просмотр — что уже проверил человек.",

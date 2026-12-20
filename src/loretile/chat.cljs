@@ -1138,7 +1138,7 @@
 ;; what the map shows (wiki/Views.md § The assistant): the map stands beside the chat
 (def ^:private view-reads
   #{"view-show" "view-expand" "view-path" "view-select" "view-find" "view-cycles" "view-galaxy" "view-hide" "view-back" "view-home"
-    "view-current" "view-save" "view-list" "view-open" "view-rename" "view-pin"})
+    "view-current" "view-save" "view-list" "view-open" "view-rename" "view-pin" "filter-propose" "filter-list" "view-query" "query-help"})
 (defn- intake-reads []
   (cond-> (into view-reads #{"search-nodes" "open-node" "list-nodes" "list-edges" "find-cycles" "check-cqs" "describe-ontology"
                              "check-model" "validate-json" "list-graphs" "list-changesets" "list-conversations" "search-conversations" "open-conversation"})
@@ -1170,6 +1170,12 @@
    " После шага скажи в note одной строкой, что теперь на карте; сохранить или закрепить предлагай, только когда пользователь, похоже, закончил."
    ;; i18n-ignore
    " Просьба про карту — не материал: ничего не предлагай (concepts, types, relations — пустые)."
+   ;; i18n-ignore
+   " ФИЛЬТР (условие на узлы под рукой: «сделай фильтр…», «отбирать сервисы alpha») — карточка filter-propose, сохранённые — filter-list;"
+   ;; i18n-ignore
+   " ВИД ЗАПРОСОМ (условия, связи и подсчёты сразу: «сервисы alpha и что они вызывают», «сколько сервисов у каждой команды») — view-query."
+   ;; i18n-ignore
+   " Язык — подмножество Cypher/GQL, только чтение: ПЕРЕД первым запросом или фильтром в беседе прочитай справку query-help. Имена типов, связей и полей — из describe-ontology; текст проверяется по онтологии до запуска — исправь по названным ошибкам и повтори."
    ;; i18n-ignore
    " «Всё, кроме X» — view-hide X (с целого графа). «Соседи X без самого X» — view-expand X, затем view-hide X; длинные списки id не перечисляй. Ответ — ОДИН объект JSON."
    (when-let [i (when (scene/on?) (scene/info))]
@@ -1878,7 +1884,7 @@
                               ;; is introduced once, a value type reused — never a second owner
                               (when-let [d (gt/declared-lines v)]
                                 ;; i18n-ignore
-                                (str "\nобъявления модели (поле, которое уже есть, не вводи второй раз; общее нескольким типам — через интерфейс):" d)))))
+                                (str "\nобъявления онтологии (поле, которое уже есть, не вводи второй раз; общее нескольким типам — через интерфейс):" d)))))
           card-key (fn [{:keys [card data]}] [card (:id data) (:from data) (:to data)])
           ;; what the earlier parts proposed: this run's cards after the ones a
           ;; continued reading found in the pile, each card once
@@ -2044,8 +2050,8 @@
 
 (defn triage-go!
   "The author's answer. \"model\": with nothing open, a model graph «<title>
-   — модель» is made and this graph bound to it (`store/model-for!`); with a
-   data graph open, or none, a NEW model «<file> — модель» — the open graph
+   — онтология» is made and this graph bound to it (`store/model-for!`); with a
+   data graph open, or none, a NEW model «<file> — онтология» — the open graph
    keeps its own. Either way the document is read THERE as types and
    relations (a vocabulary file parsed) and a pinned card fills a graph from
    the same document once they are decided. \"content\": the document read
@@ -2120,7 +2126,7 @@
       (ontology-intake! oid nil nil
                         (str
                          ;; i18n-ignore
-                         "Спроектируй модель «" title "»" (when (seq about) (str ": " about)) ". Материала нет — предложи сам, по принципам:"
+                         "Спроектируй онтологию «" title "»" (when (seq about) (str ": " about)) ". Материала нет — предложи сам, по принципам:"
                          ;; i18n-ignore
                          " основные типы (виды вещей), общие для нескольких типов поля — через интерфейсы, форматы значений (value_types) там, где у значения есть правило,"
                          ;; i18n-ignore
@@ -2449,7 +2455,7 @@
 
 (defn- drop-card! [c] (swap! cards (fn [cs] (vec (remove #(= % c) cs)))))
 
-(defn- resolve-card! [c]
+(defn resolve-card! [c]
   (drop-card! c)
   (swap! decided inc))
 

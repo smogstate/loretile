@@ -7,11 +7,11 @@
   "../kg/demo/business-model.ru.edn"
   {:events "031b0bc333595878", :rows "9f19f5f98b434bd3"},
   "../kg/demo/guide.de.edn"
-  {:events "4599f86c414a4c64", :rows "1077291283ad8540"},
+  {:events "3be52dbe96f0b649", :rows "3b7784ace5e42072"},
   "../kg/demo/guide.en.edn"
-  {:events "85fdfffed7d856b7", :rows "5796d60928de1b5e"},
+  {:events "426a1d54e65c777a", :rows "3769809e4a15cbe5"},
   "../kg/demo/guide.ru.edn"
-  {:events "adbe93ca796dde46", :rows "73e748d75dba36ff"},
+  {:events "a5182a9cfc775162", :rows "866322738340b2ba"},
   "../kg/demo/infosec.de.edn"
   {:events "5607234696cbc04d", :rows "847ba052272106dd"},
   "../kg/demo/infosec.en.edn"

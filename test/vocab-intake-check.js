@@ -117,9 +117,9 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   };
 
   // an ontology graph, then a document dropped into its assistant
-  await G.newGraph(page, BASE, 'Магазин: онтология', 'model');   // the model «… — модель» opens, its data graph beside it
+  await G.newGraph(page, BASE, 'Магазин: онтология', 'model');   // the model «… — онтология» opens, its data graph beside it
   await drop(DOC, [REPLY]);
-  check(lastCard && /Добавить его типы в эту модель/.test(lastCard.text) && /Извлечь из него модель/.test(lastCard.text) && lastCard.lens,
+  check(lastCard && /Добавить его типы в эту онтологию/.test(lastCard.text) && /Извлечь из него онтологию/.test(lastCard.text) && lastCard.lens,
     'a model graph asks too: «Add its types to this model» (preselected) or a new model, and what the model should describe');
   const calls = await page.evaluate(() => window.__calls);
   check(calls.length === 1 && /ВИДЫ вещей/.test(calls[0].system) && /Бухгалтер выполняет/.test(calls[0].user),
@@ -245,9 +245,9 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   const data = (await page.evaluate(() => localStorage.getItem('loretile-graphs')).then((r) => r.match(/:id "([^"]+)", :title "Магазин: онтология"/)) || [])[1];
   await page.evaluate((id) => loretile.store.switch_graph_BANG_(id), data);
   await sleep(2500);
-  check(/чтение остановлено/.test(await msgs()) && /Магазин: онтология — модель/.test(await msgs()), 'a graph switch mid-reading says reading stopped and where the cards wait');
+  check(/чтение остановлено/.test(await msgs()) && /Магазин: онтология — онтология/.test(await msgs()), 'a graph switch mid-reading says reading stopped and where the cards wait');
   // the unread parts wait in the reading's card, which names the graph they belong to
-  check(await page.$eval('.reading-resume .resume-open', (e) => e.textContent).catch(() => '') === 'Откройте «Магазин: онтология — модель», чтобы продолжить'
+  check(await page.$eval('.reading-resume .resume-open', (e) => e.textContent).catch(() => '') === 'Откройте «Магазин: онтология — онтология», чтобы продолжить'
         && await page.$('.reading-resume .resume-go') === null,
     'in another graph the interrupted reading says which graph to open to continue');
   await page.evaluate(() => { window.__delay = 0; });
@@ -416,13 +416,13 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check(await page.$('.card-triage') !== null && (await page.evaluate(() => window.__calls.length)) === 0,
     'a document dropped while nothing is open is asked about first — no model call yet');
   const choices = await page.$$eval('.card-triage .triage-choice', (es) => es.map((e) => ({ v: e.value, on: e.checked, text: e.closest('label').textContent })));
-  check(choices.length >= 3 && choices[0].v === 'model' && choices[0].on && /Свою модель из этого документа/.test(choices[0].text)
+  check(choices.length >= 3 && choices[0].v === 'model' && choices[0].on && /Свою онтологию из этого документа/.test(choices[0].text)
         && choices.filter((c) => c.on).length === 1,
-    'the card offers the «new graph» form\'s choices, «Свою модель из этого документа» first and chosen');
+    'the card offers the «new graph» form\'s choices, «Свою онтологию из этого документа» first and chosen');
   // a course is a graph on the Learning model, «Обучение», one of the ready models every server holds
   check(choices.some((c) => c.v === 'urn:loretile:demo:learning-model' && !c.on && /Обучение/.test(c.text)), 'a course is offered, never the default');
-  const oid = (await page.evaluate(() => localStorage.getItem('loretile-graphs')).then((r) => r.match(/:id "([^"]+)", :title "Магазин: онтология — модель"/)) || [])[1];
-  check(choices.some((c) => c.v === oid && /По готовой модели: Магазин: онтология — модель/.test(c.text)), 'and each ready model by name');
+  const oid = (await page.evaluate(() => localStorage.getItem('loretile-graphs')).then((r) => r.match(/:id "([^"]+)", :title "Магазин: онтология — онтология"/)) || [])[1];
+  check(choices.some((c) => c.v === oid && /По готовой онтологии: Магазин: онтология — онтология/.test(c.text)), 'and each ready model by name');
   await G.passTriage(page, oid); await sleep(1200);
   check(new RegExp(':title "Пустой"(?:, :server\\? true)?, :ontology "' + oid + '"').test(await page.evaluate(() => localStorage.getItem('loretile-graphs'))),
     'content on a chosen ontology: the graph takes that ontology');
@@ -433,7 +433,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await drop(path.join(__dirname, '..', 'kg', 'ontologies', 'business.edn'), [REPLY]);
   const fileChoices = await page.$$eval('.card-triage .triage-choice', (es) => es.map((e) => e.value + (e.checked ? '*' : '')));
   check(fileChoices.join(',') === 'model*,types' && (await page.evaluate(() => window.__calls.length)) === 0,
-    'an ontology file in a data graph: «Extract a model» chosen, «its types into this graph\'s model» offered, no content: ' + fileChoices.join(','));
+    'an ontology file in a data graph: «Extract an ontology» chosen, «its types into this graph\'s model» offered, no content: ' + fileChoices.join(','));
   await page.evaluate(() => [...document.querySelectorAll('.card-triage button')].pop().click()); await sleep(200);
 
   // SLICE 4: a kind the ontology lacks — its nodes wait, a card offers to add the type to the ontology graph
@@ -492,9 +492,9 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await drop(DOC, [DREPLY, { concepts: [{ id: 'buh2', title: 'Бухгалтер', type: 'role', definition: 'Ведёт счета.' }] }]);
   await page.click('.card-triage .triage-go'); await sleep(1500);
   const reg3 = await page.evaluate(() => localStorage.getItem('loretile-graphs'));
-  const oid3 = (reg3.match(/:id "([^"]+)", :title "Пустой 3 — модель"(?:, :server\? true)?, :ontology "ontology"/) || [])[1];
+  const oid3 = (reg3.match(/:id "([^"]+)", :title "Пустой 3 — онтология"(?:, :server\? true)?, :ontology "ontology"/) || [])[1];
   const gid3 = (reg3.match(/:id "([^"]+)", :title "Пустой 3"/) || [])[1];
-  check(!!oid3, 'own model: a model graph «Пустой 3 — модель» is made from the document');
+  check(!!oid3, 'own model: a model graph «Пустой 3 — онтология» is made from the document');
   check(!!oid3 && new RegExp(':title "Пустой 3"(?:, :server\\? true)?, :ontology "' + oid3 + '"').test(reg3)
         && new RegExp(':graph-set \\{:ontology "' + oid3 + '"\\}').test(await page.evaluate((id) => loretileLog(id) || '', gid3)),
     'and the graph the document was dropped in is bound to it at once, in its log');
@@ -521,13 +521,13 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check(((await log()).match(/:node-set "buh2" \{[^}]*\}/g) || []).some((x) => /:kind :role/.test(x) && /:status :accepted/.test(x)),
     'accepted into the data graph, with the model\'s type');
 
-  // a vocabulary file: «Свою модель» reads it as the model directly — no model call, no fill step
+  // a vocabulary file: «Свою онтологию» reads it as the model directly — no model call, no fill step
   await fresh('Пустой 2');
   await drop(path.join(__dirname, '..', 'kg', 'ontologies', 'business.edn'), [REPLY]);
   check(await page.$eval('.card-triage .triage-choice[value="model"]', (e) => e.checked).catch(() => false), 'an ontology file\'s choice: own model');
   await page.click('.card-triage .triage-go'); await sleep(800);
   const reg2 = await page.evaluate(() => localStorage.getItem('loretile-graphs'));
-  const oid2 = (reg2.match(/:id "([^"]+)", :title "Пустой 2 — модель"/) || [])[1];
+  const oid2 = (reg2.match(/:id "([^"]+)", :title "Пустой 2 — онтология"/) || [])[1];
   check(!!oid2 && new RegExp(':title "Пустой 2"(?:, :server\\? true)?, :ontology "' + oid2 + '"').test(reg2)
         && /Предложено типов: 7, связей: 15/.test(await msgs()) && (await page.evaluate(() => window.__calls.length)) === 0
         && await page.$('.card-derive-next') === null,
