@@ -1,4 +1,4 @@
-.PHONY: install engines model test-server dev release test checks mcp server docker smoke bundle check-landing clean-tree deploy-landing publish
+.PHONY: install engines model test-server dev release test checks mcp server docker smoke bundle check-landing clean-tree deploy-landing deploy-contact publish
 
 # loretile.com — AWS: a private S3 bucket (eu-central-1) behind CloudFront
 # EI8ICMECY7YR4 (ACM cert for apex + www, auto-renewed through CNAMEs in the
@@ -129,12 +129,20 @@ check-landing:
 
 deploy-landing: clean-tree check-landing
 	@echo "Deploying landing to s3://$(BUCKET) (v=$(GIT_COMMIT))..." && \
-	sed 's|@VERSION@|$(GIT_COMMIT)|' landing/index.html > .landing.html && \
+	sed -e 's|@VERSION@|$(GIT_COMMIT)|' -e "s|@CONTACT_URL@|$$(cat landing/contact/url.txt 2>/dev/null || echo @CONTACT_URL@)|" landing/index.html > .landing.html && \
 	$(call put,.landing.html,index.html,text/html; charset=utf-8,no-cache) && \
 	$(call put,public/icon.svg,icon.svg,image/svg+xml,max-age=86400) && \
 	for f in docs/img/*.png; do $(call put,$$f,img/$$(basename $$f),image/png,max-age=86400) || exit 1; done && \
 	rm -f .landing.html && \
 	echo "Deployed: https://loretile.com (v $(GIT_COMMIT))"
+
+# The contact form's function (landing/contact): setup.sh makes it once, as an
+# account admin (`aws login`); this updates its code alone.
+deploy-contact:
+	@node test/contact-check.js >/dev/null && \
+	zip -qj .contact.zip landing/contact/index.mjs && \
+	aws --region eu-central-1 lambda update-function-code --function-name loretile-contact --zip-file fileb://.contact.zip >/dev/null; \
+	s=$$?; rm -f .contact.zip; [ $$s -eq 0 ] && echo "Deployed the contact function"
 
 # Public AGPL copy: one squashed "Snapshot <hash>" commit per publish, wiki/
 # left out (design notes stay private). This repo stays the working one.

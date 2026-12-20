@@ -35,10 +35,32 @@
   (add-watch store/current ::scene (fn [_ _ o n] (when (not= o n) (reset! state nil) (reset! shown nil)))))
 
 (defn recipe
-  "The open graph's scene's steps, nil on Home."
+  "The open graph's scene — EVERY VIEW IS A QUERY: [{:step \"query\" :text}],
+   its text the view (wiki/Views.md) — nil on Home."
   []
   (let [{:keys [gid recipe]} @state]
     (when (= gid @store/current) (not-empty recipe))))
+
+(defn steps
+  "Recipe `rc` (the scene's, by default) read back as steps — what the map's
+   words and layouts read (`query/steps-of`; a part it does not recognise is
+   a `query` step of its own text, a step not yet a view stays as it is)."
+  ([] (steps (recipe)))
+  ([rc] (vec (mapcat (fn [st]
+                       (if-let [[p & ps] (when (= "query" (:step st)) (query/steps-of (:text st)))]
+                         ;; a query's first part joins as the step it came in (its :op, else by its
+                         ;; place: `query/step-op`) — never «begins anew» only because it was first in its text
+                         (cons (if (contains? st :op) (assoc p :op (:op st)) (dissoc p :op)) ps)
+                         [st]))
+                     rc))))
+
+(defn as-view
+  "Recipe `rc` — steps, or a view already — as ONE query step: the view's text
+   (`query/view-text`); [] for Home."
+  [rc]
+  (cond (empty? rc) []
+        (and (= 1 (count rc)) (= "query" (:step (first rc)))) (vec rc)
+        :else [{:step "query" :text (query/view-text (steps rc))}]))
 
 (declare back!)
 
@@ -101,17 +123,19 @@
   []
   (:scene (drawn)))
 (defn drawn-recipe "The recipe of what is drawn (the one on, once answered)." [] (:recipe (drawn)))
+(defn drawn-steps "The steps of what is drawn (`steps`)." [] (steps (drawn-recipe)))
 (defn hidden "Topic → its links leading out of the scene." [] (get (info) "hidden"))
 (defn error "Why the scene on could not be replayed, or nil." [] (:error (answer)))
 
 (defn current
   "What is on screen, for whoever acts on it (the bar, the assistant): nil on
-   Home, else {:gid :recipe :saved (the view it came from) :dirty? (changed
-   since saved) :ids :steps :hidden :error}."
+   Home, else {:gid :recipe :parts (the recipe read back as steps, `steps`)
+   :saved (the view it came from) :dirty? (changed since saved) :ids :steps
+   :hidden :error}."
   []
   (when-let [rc (recipe)]
     (let [{:keys [saved]} @state i (info)]
-      {:gid @store/current :recipe rc :saved saved :dirty? (not= rc (:recipe saved))
+      {:gid @store/current :recipe rc :parts (steps rc) :saved saved :dirty? (not= rc (:recipe saved))
        :ids (get i "ids") :steps (get i "steps") :hidden (get i "hidden") :error (error)})))
 
 ;; --- moving: every step a new state of the draft ------------------------------------
@@ -120,8 +144,8 @@
   "The scene becomes recipe `rc` (from view `saved`, if any); the state
    before goes onto `:back`. A promise of the answer (nil for Home)."
   [rc saved]
-  (let [gid @store/current]
-    (swap! state (fn [s] {:gid gid :recipe (vec rc) :saved saved :fwd []
+  (let [gid @store/current rc (as-view rc)]
+    (swap! state (fn [s] {:gid gid :recipe rc :saved saved :fwd []
                           ;; the first step of a graph's scene: Back is Home
                           :back (if (= gid (:gid s)) (conj (:back s) (select-keys s [:recipe :saved])) [{:recipe [] :saved nil}])}))
     (if (seq rc) (ask! (key-of (vec rc))) (do (reset! shown nil) (p/resolved nil)))))
@@ -134,10 +158,11 @@
    the scene so far becomes one `show` of its topics (≤ 2 000) and `st` after it
    — a long session never grows a recipe the server refuses."
   [rc st]
-  (let [r (if (#{"show" "all"} (:step st)) [st] (conj (vec rc) st))]
-    (if (<= (count r) max-steps)
-      r
-      [{:step "show" :ids (vec (take 2000 (get (info) "ids")))} st])))
+  ;; the view's steps and the new one, as ONE view (`as-view`: how each joins is its own)
+  (let [r (conj (steps rc) st)]
+    (as-view (if (<= (count r) max-steps)
+               r
+               [{:step "show" :ids (vec (take 2000 (get (info) "ids")))} (dissoc st :op)]))))
 
 (defn step!
   "Add step `st` to the scene on (from Home: a new draft of that step)."
@@ -170,19 +195,21 @@
   "The scene without topics `ids` (or `opts` {:type t}). From Home, a new draft
    of «everything but them»: the whole graph (`all`) when it is held whole —
    topics added later join the view — else the window the map holds (a big
-   graph cannot be one scene), fixed."
+   graph cannot be one scene: `CALL window(centre)`)."
   [ids & [opts]]
   (let [h (merge {:step "hide"} (when (seq ids) {:ids (vec ids)}) opts)]
     (if (recipe)
       (step! h)
-      ;; the window's own topics (≤ 2 000, a scene's cap) — not every topic held: the
-      ;; far ends of its links come along and passed the cap (2026-12-03: refused)
-      (go! [(if (store/windowed?) {:step "show" :ids (vec (take 2000 (:ids (store/window-of))))} {:step "all"}) h] nil))))
+      ;; the window the map holds (≤ 2 000, a scene's cap) — CALL window(centre): not every
+      ;; topic held, the far ends of its links came along and passed the cap (2026-12-03: refused)
+      (go! [(if (store/windowed?) {:step "window" :id (:centre (store/window-of))} {:step "all"}) h] nil))))
 (defn add!
   "Topics `ids` added to what is shown (with their links to it): a `show` of
-   the scene's topics and those."
+   them joined by UNION — from Home, a draft of them."
   [ids]
-  (show! (distinct (concat (get (info) "ids") ids))))
+  (if (recipe)
+    (step! {:step "show" :ids (vec (distinct (remove (set (get (info) "ids")) ids))) :op "union"})
+    (show! ids)))
 (defn open-alone! "A new draft of topic `id` alone." [id] (go! [{:step "show" :ids [id]}] nil))
 (defn rewrite!
   "The scene's recipe replaced by `rc`, still the view it came from (Save
@@ -302,4 +329,6 @@
 
 ;; the checks drive a scene as the release build can be driven
 (set! (.-loretileScene js/window) (fn [] (clj->js (current))))
+;; a recipe (as the server keeps it: one query step) read back as steps — for the checks
+(set! (.-loretileStepsOf js/window) (fn [rc] (clj->js (steps (js->clj rc :keywordize-keys true)))))
 (set! (.-loretileSceneStep js/window) (fn [edn] (step! (reader/read-string edn))))

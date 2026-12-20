@@ -9,8 +9,19 @@ const path = require('path');
 const puppeteer = require('puppeteer-core');
 
 const ROOT = path.join(__dirname, '..', 'landing');
+const posted = [];
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
+  // the contact function, stood in for: what the form sends, kept
+  if (url === '/contact' && req.method === 'POST') {
+    let b = ''; req.on('data', (c) => { b += c; });
+    return req.on('end', () => { posted.push(JSON.parse(b)); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"ok":true}'); });
+  }
+  // the page as deployed with a contact URL (make deploy-landing puts landing/contact/url.txt in)
+  if (url === '/with-contact') {
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace('@CONTACT_URL@', 'http://localhost:8432/contact');
+    res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(html);
+  }
   // the screenshots are the README's (docs/img), uploaded to img/ by make deploy-landing
   const file = url === '/icon.svg' ? path.join(__dirname, '..', 'public', 'icon.svg')
              : url.startsWith('/img/') ? path.join(__dirname, '..', 'docs', 'img', path.basename(url))
@@ -70,6 +81,25 @@ server.listen(8432, async () => {
   await page.click('#burger');
   await sleep(300);
   await page.screenshot({ path: 'test/shot-landing-mobile-menu.png' });
+
+  // the contact form: absent while the page has no function URL; deployed, it sends and says so
+  await page.setViewport({ width: 1280, height: 800 });
+  check(await page.evaluate(() => document.getElementById('contact-form').hidden), 'no contact URL: no form');
+  await page.goto('http://localhost:8432/with-contact', { waitUntil: 'networkidle0' });
+  await page.evaluate(() => localStorage.setItem('loretile-locale', 'en'));
+  await page.reload({ waitUntil: 'networkidle0' });
+  check(await page.evaluate(() => !document.getElementById('contact-form').hidden), 'with its URL: the form is there');
+  await page.click('#contact-form button');
+  check(/how to reach you/.test(await page.$eval('#contact-said', (e) => e.textContent)) && posted.length === 0, 'empty: asks for a message and a contact, sends nothing');
+  await page.type('#contact-form [name=contact]', 'vera@example.org');
+  await page.type('#contact-form [name=message]', 'We would like a pilot');
+  await page.click('#contact-form button');
+  await page.waitForFunction(() => /Thank you/.test(document.getElementById('contact-said').textContent), { timeout: 5000 }).catch(() => {});
+  check(posted.length === 1 && posted[0].message === 'We would like a pilot' && posted[0].locale === 'en' && posted[0].website === '',
+    'sent: the message, the language, the hidden field empty — ' + JSON.stringify(posted[0] || {}));
+  check(/Thank you/.test(await page.$eval('#contact-said', (e) => e.textContent)), 'the page says it is with us');
+  await page.evaluate(() => document.getElementById('contact').scrollIntoView());
+  await page.screenshot({ path: 'test/shot-landing-contact.png' });
 
   await browser.close();
   server.close();

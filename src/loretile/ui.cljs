@@ -77,14 +77,17 @@
   "A link names graph `g`, not the open one: this device's opened at once
    (true), else the server's brought here (`open-entry-graph!`, an example
    as its read-only original) and the address `h` read again once it is open
-   (false meanwhile). A graph the server does not hold — deleted, mistyped —
-   leaves for the Graphs view with the «deleted» notice."
+   (false meanwhile); the server's list asked again when it lacks `g`. A graph
+   the server does not hold — deleted, mistyped — leaves for the Graphs view
+   with the «deleted» notice."
   [g h]
   (if (store/graph-on-device? g)
     (boolean (store/switch-graph! g))
     (let [gone! #(when (= h js/location.hash) (.replace js/location "#/graphs"))]
       (reset! store/opening g)   ; «loading» meanwhile; the history writes nothing (`remember!`)
-      (-> (p/let [_ (when-not (sequential? @sync/listed) (sync/refresh-list!))]
+      ;; the list asked again when it lacks `g`: a graph made since it was read (a teammate's,
+      ;; a link from a conversation) is no deleted one (the exploratory test 2026-12-20)
+      (-> (p/let [_ (when-not (and (sequential? @sync/listed) (listed-row g)) (sync/refresh-list!))]
             (if (and (schema/graph-id? g) (or (not (sequential? @sync/listed)) (listed-row g)))
               (open-entry-graph! g)
               (do (reset! store/last-error {:error :graph-deleted :detail g}) nil)))
@@ -1626,7 +1629,7 @@
       (let [i (scene/info)
             known? #(contains? (:concepts kg) %)
             ids (filterv known? (get i "ids"))
-            st (peek rc)
+            st (peek (scene/steps rc))
             paths (seq (filter seq (get (peek (get i "steps")) "paths")))
             cycles (seq (filter seq (map #(filterv known? %) (get (peek (get i "steps")) "cycles"))))
             star (when (= "query" (:step st)) (query/star-of (:text st)))
@@ -2594,12 +2597,16 @@
    topic the step before was about does not name it again."
   [rc]
   (let [kg (store/kg)
+        ;; every view is a query: its parts read back as steps
+        rc (scene/steps rc)
         subject (fn [{:keys [step id ids from text]}] (case step "expand" id "path" from "show" (when (= 1 (count ids)) (first ids)) "query" (:id (query/star-of text)) nil))]
     (->> (map vector rc (cons nil (map subject rc)))
          (mapcat (fn [[{:keys [step] :as st} prev]]
                    (let [named #(when (not= % prev) (title-of %))]
                      (case step
-                       "show" (if (= 1 (count (:ids st))) [(named (first (:ids st)))] [(i18n/tk (fold/graph-kind kg) :ui/view-topics {"{n}" (count (:ids st))})])
+                       "show" (cond (= "union" (:op st)) [(t :ui/view-added {"{n}" (count (:ids st))})]
+                                    (= 1 (count (:ids st))) [(named (first (:ids st)))]
+                                    :else [(i18n/tk (fold/graph-kind kg) :ui/view-topics {"{n}" (count (:ids st))})])
                        "expand" [(named (:id st)) (if-let [rel (:relation st)]
                                                     (t :ui/view-neighbours-by {"{rel}" (edge-label kg (keyword rel))})
                                                     (t :ui/view-neighbours))]
@@ -2615,6 +2622,7 @@
                        "galaxy" [(t :ui/view-galaxy {"{name}" (title-of (:hub st))})]
                        "hide" [(t :ui/view-hidden {"{n}" (count (:ids st))})]
                        "all" [(t :ui/view-all)]
+                       "window" [(t :ui/view-window {"{name}" (title-of (:id st))})]
                        ("conversations" "questions") [(t :ui/view-conversations)]
                        "unreviewed" [(if-let [ty (:type st)]
                                        (str (t :ui/view-select {"{type}" (profile/kind-label (store/profile-of kg) (keyword ty))}) " · " (t :ui/view-unreviewed))
@@ -2635,7 +2643,7 @@
       (get (peek steps) "table") nil
       reason (t :ui/view-no-path {"{why}" reason})
       (seq missing) (i18n/tk kind :ui/view-missing {"{ids}" (str/join ", " missing)})
-      (and i (empty? (get i "ids")) (= "cycles" (get (peek (scene/recipe)) :step))) (t :ui/view-no-cycles)
+      (and i (empty? (get i "ids")) (= "cycles" (:step (peek (scene/steps))))) (t :ui/view-no-cycles)
       (get i "truncated") (i18n/tk kind :ui/view-truncated {"{n}" (count (get i "ids")) "{m}" (get i "truncated")})
       (and i (empty? (get i "ids"))) (i18n/tk kind :ui/view-empty))))
 
@@ -2694,7 +2702,10 @@
                                 (t :ui/review-view {"{n}" (.toLocaleString n)})])
         ;; the open conversations (an expert question is one), the same way: a view of their nodes
         (when-let [n talks]
-          ^{:key "conversations"} [:button.view-conversations {:on-click #(scene/draft! [{:step "conversations"}])}
+          ;; none about a node (all about the graph or a view): their page, never an empty map
+          ^{:key "conversations"} [:button.view-conversations {:on-click #(if (pos? (- n (conv/open-on-graph)))
+                                                                             (scene/draft! [{:step "conversations"}])
+                                                                             (goto! "#/conversations/graph"))}
                                    (t :ui/conv-open-view {"{n}" (.toLocaleString n)})])
         (if (empty? vs)
           [:div.views-none [:p (t :ui/views-none)] [:p.muted (i18n/tk (fold/graph-kind (store/kg)) :ui/views-none-hint)]]
@@ -2725,11 +2736,7 @@
                  ;; told in a conversation when its nodes change
                  (when (writable?)
                    (let [w (watches/watching ws "view" id)]
-                     [:button.view-watch {:class (when w "on") :on-click #(-> (watches/toggle! "view" id)
-                                              ;; started: say where the report will come
-                                              (p/then (fn [_] (when-not w (snack! (t :ui/watch-started)))))
-                                              (p/catch (fn [e] (snack! (ex-message e)))))}
-                      [icons/icon :eye] (t (if w :ui/unwatch :ui/watch))]))
+                     [watches/choice "view" id w snack!]))
                  [:button.view-del {:on-click #(when (js/confirm (t :ui/view-delete-confirm {"{title}" title})) (scene/delete! v))}
                   [icons/icon :trash] (t :ui/view-delete)]])])])
         ;; a big graph's star map: a tap builds the map around one (the window moves there too: `hood`)
@@ -2760,7 +2767,7 @@
                                      (reset! save-open false)
                                      (p/then (scene/save! title {:pinned pinned}) #(snack! (t :ui/view-saved {"{title}" (:title %)}))))))}
    ;; a short title to start with: the first step's words, not the whole recipe
-   [:input {:name "title" :ref focus! :default-value (or (:title saved) (when-not (= "query" (:step (first recipe))) (short-title (step-words (take 1 recipe)) 40))) :aria-label (t :ui/view-title)
+   [:input {:name "title" :ref focus! :default-value (or (:title saved) (when-not (= "query" (:step (first (scene/steps recipe)))) (short-title (step-words [(first (scene/steps recipe))]) 40))) :aria-label (t :ui/view-title)
             :placeholder (t :ui/view-title) :max-length 200}]
    [:label.view-pinned-label [:input {:type "checkbox" :name "pinned" :default-checked (boolean (:pinned saved))}] (t :ui/view-pinned-label)]
    [:button.primary {:type "submit"} (t :ui/view-save)]])
@@ -2843,7 +2850,7 @@
             ;; a view as saved reads its title; changed since, the steps
             (if (and saved (not dirty?)) [:b.vb-title (:title saved)] (step-words recipe))])])
       ;; the open conversations' view shows their nodes; those about the whole graph have none — linked here
-      (when-let [n (and cur (some #(#{"conversations" "questions"} (:step %)) recipe)
+      (when-let [n (and cur (some #(#{"conversations" "questions"} (:step %)) (scene/steps recipe))
                         (let [n (conv/open-on-graph)] (when (pos? n) n)))]
         [:a.vb-btn.vb-graph-convs {:href "#/conversations/graph"} (t :ui/conv-plus-graph {"{n}" n})])
       ;; nothing to keep in an empty scene — but a query's table of counts is something
@@ -2869,7 +2876,8 @@
         [:button.vb-btn.vb-save-galaxy
          {:on-click #(let [nm (or (get (answered (sync/galaxy @store/current gal)) "name") (title-of gal))]
                        (p/then (scene/save-recipe! [{:step "galaxy" :hub gal :border true}] (t :ui/view-galaxy {"{name}" nm}))
-                               (fn [v] (snack! (t :ui/view-saved {"{title}" (:title v)})))))}
+                               ;; opened at its address: it is plainly saved, and a second tap saves no twin
+                               (fn [v] (snack! (t :ui/view-saved {"{title}" (:title v)})) (open-view! v))))}
          (t :ui/view-save-galaxy)])]
      (when (and cur @save-open) [save-view-form cur])
      (when (and cur (seq rids) (= recipe @bulk-ask))
@@ -5406,7 +5414,7 @@
                        :else ((:run a)))))]
         [:div.cmd-scrim {:on-click #(reset! palette-open false)}
          [:div.cmd-palette {:on-click #(.stopPropagation %)}
-          [:div.cmd-title (t :ui/palette-title)
+          [:div.cmd-title (i18n/tk (graph-kind kg) :ui/palette-title)
            (when in-view
              [:span.cmd-scope {:role "group" :aria-label (t :ui/view-scope-hint) :title (t :ui/view-scope-hint)}
               [:button {:class (when (= :view scope) "on") :aria-pressed (= :view scope) :on-click #(when (not= :view scope) (flip!))} (t :ui/view-scope-view)]
@@ -6091,12 +6099,7 @@
         ;; told in a conversation when its gaps change (not on an ontology graph: asked of the graphs on it)
         (when (and check (writable?) (not (:ontology-graph? kg)))
           (let [w (watches/watching ws "question" id)]
-            [:button.link.cq-watch {:class (when w "on") :title (t (if w :ui/unwatch :ui/watch))
-                                    :on-click #(-> (watches/toggle! "question" id)
-                                              ;; started: say where the report will come
-                                              (p/then (fn [_] (when-not w (snack! (t :ui/watch-started)))))
-                                              (p/catch (fn [e] (snack! (ex-message e)))))}
-             (t (if w :ui/unwatch :ui/watch))]))
+            [:span.cq-watch [watches/choice "question" id w snack!]]))
         (if inherited?
           [:span.muted.cq-inherited (t :ui/cq-inherited)]
           [rm-btn id (ops/retire-cq id)])])

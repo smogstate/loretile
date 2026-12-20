@@ -141,8 +141,17 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', g: 'База зак
     await page.click('.views-menu .view-more');
     await page.waitForSelector('.views-menu .view-watch');
     await page.click('.views-menu .view-watch');
+    // what to report: nodes come and go (by default), they change too, or their number crosses a line
+    await page.waitForSelector('.views-menu .watch-form', { timeout: 5000 }).catch(() => {});
+    check((await page.$$('.views-menu .watch-form input[type=radio]')).length === 3, 'Watch asks what to report: three choices');
+    await page.click('.views-menu .watch-report-count');
+    await page.waitForSelector('.views-menu .watch-form .watch-n', { timeout: 3000 }).catch(() => {});
+    check(!!(await page.$('.views-menu .watch-form .watch-n')), 'a count asks for its line');
+    await page.click('.views-menu .watch-report-changes');
+    await page.click('.views-menu .watch-start');
     await page.waitForFunction(() => /Не следить/.test((document.querySelector('.views-menu .view-watch') || {}).textContent || ''), { timeout: 10000 }).catch(() => {});
-    check(/Не следить/.test(await text('.views-menu .view-watch')), 'watched: the menu now offers to stop');
+    check(/Не следить/.test(await text('.views-menu .view-watch')) && /и когда узел меняется/.test(await text('.views-menu .watch-what')),
+      'watched for changes: the menu says so and offers to stop — ' + await text('.views-menu .watch-what'));
     check((await patch({ graph: DATA, id: 'd2', nodes: [svc('n', 'gamma')] })).stored, 'a new Service written by another system');
     // the server's loop looks every 5 s
     let reported = null;

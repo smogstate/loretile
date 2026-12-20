@@ -286,9 +286,12 @@
 
 (declare keyed)
 
-(defrecord SqlReader [db graph]
+(defrecord SqlReader [db graph head]
   fold/Reader
-  (heads [_] (heads-of db graph))
+  ;; read once per reader: a reader lives for one check or one projected event, and
+  ;; the graph does not move under it — a check asked it per node (a patch of 10 000
+  ;; typed nodes spent 7.5 s of 11.5 decoding the profile 10 000 times, 2026-12-20)
+  (heads [_] @head)
   (node [_ id] (when-let [[c d] (first (rows db "SELECT class, data FROM nodes WHERE graph=? AND id=? AND to_seq IS NULL" graph id))]
                  (gs/row->node c d)))
   (edge [_ from type to] (edge-data db graph "accepted" from type to))
@@ -326,7 +329,11 @@
   (keyed [_ kind field value] (keyed db graph kind field value))
   (materialize [_] (gs/rows->kg (dump db graph))))
 
-(defn reader [db graph] (->SqlReader db graph))
+(defn reader
+  "A `fold/Reader` over graph `graph`'s current rows — for ONE check or one
+   projected event (its heads read once, on first ask)."
+  [db graph]
+  (->SqlReader db graph (delay (heads-of db graph))))
 
 (defn- key-expr
   "A type's identity value in a node row — the SAME text in the index and the
@@ -767,25 +774,6 @@
   (locked db (let [[t r] (first (rows db (str "SELECT count(*), count(reviewed) FROM nodes WHERE " accepted-topics) graph))]
                {:topics (or t 0) :reviewed (or r 0)})))
 
-(defn unreviewed-page
-  "The accepted topics no person reviewed — of node type `kind` (its id
-   string) when given — by title, id: {:ids — `limit` of them from offset
-   `from` — :total n}."
-  [db graph kind from limit]
-  (locked db
-    (let [where (str accepted-topics " AND reviewed IS NULL" (when kind " AND json_extract(data, '$.kind')=?"))
-          params (cond-> [graph] kind (conj (str ":" kind)))]
-      {:ids (mapv first (apply rows db (str "SELECT id FROM nodes WHERE " where " ORDER BY title, id LIMIT " (long limit) " OFFSET " (long from)) params))
-       :total (apply value db (str "SELECT count(*) FROM nodes WHERE " where) params)})))
-
-(defn unreviewed-of
-  "Those of `ids` that are accepted topics no person reviewed — of node type
-   `kind` when given — as a set."
-  [db graph ids kind]
-  (locked db (set (map first (in-chunks db (str "SELECT id FROM nodes WHERE graph=? AND +class='concepts' AND status='accepted' AND reviewed IS NULL AND to_seq IS NULL"
-                                                (when kind " AND json_extract(data, '$.kind')=?") " AND id")
-                                        (cond-> [graph] kind (conj (str ":" kind))) ids)))))
-
 (defn cq-count
   "One competency question's check in SQL (fold/cq-check's rule over the
    whole graph): topics of `kinds` (strings; nil: every topic), those with an
@@ -855,45 +843,6 @@
                                     (if rel [graph rel] [graph]) ids (str " LIMIT " (long cap))))]
     (locked db (vec (concat (when (#{"out" "both"} dir) (q "from" "to"))
                             (when (#{"in" "both"} dir) (q "to" "from")))))))
-
-(defn some-topics
-  "Up to `n` current topics of the graph, by title, id — and how many there are: {:ids :total}."
-  [db graph n]
-  (locked db
-    {:ids (mapv first (rows db (str "SELECT id FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL ORDER BY title, id LIMIT " (long n)) graph))
-     :total (value db "SELECT count(*) FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL" graph)}))
-
-(defn of-kind
-  "Those of `ids` that are current topics of node type `kind` (its id string), as a set."
-  [db graph ids kind]
-  (locked db (set (map first (in-chunks db "SELECT id FROM nodes WHERE graph=? AND +class='concepts' AND to_seq IS NULL AND json_extract(data, '$.kind')=? AND id"
-                                        [graph (str ":" kind)] ids)))))
-
-(defn- select-where
-  "`select-page`'s WHERE and its params."
-  [graph kind where]
-  (let [conds (for [[f v] where]
-                (cond (map? v) [(str/join " AND " (concat (when (contains? v :min) [(str (key-expr f) " >= ?")])
-                                                          (when (contains? v :max) [(str (key-expr f) " <= ?")])))
-                                (keep #(when (contains? v %) (gs/encode (get v %))) [:min :max])]
-                      (sequential? v) [(str (key-expr f) " IN (" (str/join "," (repeat (count v) "?")) ")") (map gs/encode v)]
-                      :else [(str (key-expr f) " = ?") [(gs/encode v)]]))
-        conds (remove (comp str/blank? first) conds)
-        where-sql (str "graph=? AND json_extract(data, '$.kind')=? AND " (apply str (map #(str (first %) " AND ") conds))
-                       "to_seq IS NULL AND class='concepts'")]
-    [where-sql (concat [graph (str ":" kind)] (mapcat second conds))]))
-
-(defn select-page
-  "Current topics of node type `kind` (its id string) whose properties match
-   `where` — {field value | {:min :max} | [values]} — ordered by title, id:
-   {:ids — `limit` of them from offset `from` — :total n}. A property is read
-   as the identity index reads it (`key-expr`): a type's identity field is
-   looked up through its index."
-  [db graph kind where from limit]
-  (let [[where-sql params] (select-where graph kind where)]
-    (locked db
-      {:ids (mapv first (apply rows db (str "SELECT id FROM nodes WHERE " where-sql " ORDER BY title, id LIMIT " (long limit) " OFFSET " (long from)) params))
-       :total (apply value db (str "SELECT count(*) FROM nodes WHERE " where-sql) params)})))
 
 (defn titles-at
   "{id title} of these ids as their rows stood after event `n`."

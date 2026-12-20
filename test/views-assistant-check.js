@@ -101,7 +101,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     cs = await say('как связаны Альфа и Эпсилон', [{ tools: [{ name: 'view-path', args: { from: 'Альфа', to: 'Эпсилон' } }] }, note('Две цепочки через Фи и Икс.')]);
     await drawn();
     s = await scene();
-    check(s.recipe.length === 3 && s.recipe[2].step === 'path' && s.recipe[2].from === 'a' && s.recipe[2].to === 'e', 'names resolved to ids: path a → e');
+    check(s.parts.length === 3 && s.parts[2].step === 'path' && s.parts[2].from === 'a' && s.parts[2].to === 'e', 'names resolved to ids: path a → e ' + JSON.stringify(s.parts));
     check((await titles()).includes(T.e) && /chains \(2\): Альфа → (Фи|Икс) → Эпсилон; Альфа → (Фи|Икс) → Эпсилон/.test(cs[1]),
       'the chains, in titles: ' + ((cs[1] || '').match(/chains[^\\"]*/) || [''])[0]);
 
@@ -109,7 +109,8 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     cs = await say('сохрани как Пути', [{ tools: [{ name: 'view-save', args: { title: 'Пути' } }] }, note('Сохранила вид «Пути».')]);
     const vs = JSON.parse(await (await app.op('views', { graph: DATA, owner: 'Вера' })).text());
     const v = vs.find((x) => x.title === 'Пути');
-    check(v && v.recipe.length === 3 && v.recipe[2].step === 'path' && !v.pinned, 'saved on the server: the recipe of three steps, personal');
+    const vparts = v ? await page.evaluate((r) => window.loretileStepsOf(r), v.recipe) : [];
+    check(v && vparts.length === 3 && vparts[2].step === 'path' && !v.pinned, 'saved on the server: the view of three parts, personal');
     check(v && v.prompt === 'покажи Альфа\nпокажи соседей\nкак связаны Альфа и Эпсилон', 'its prompt: the requests that built it — ' + JSON.stringify(v && v.prompt));
     check(/saved: .* — «Пути» \[personal\]/.test(cs[1]) && /#\/v\//.test(cs[1]), 'the model reads it was saved, with its address');
     await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-open');
@@ -128,7 +129,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     cs = await say('найди всё про deployment', [{ tools: [{ name: 'view-home', args: {} }, { name: 'view-find', args: { query: 'deployment' } }] }, note('Нашлась Выкатка.')]);
     await drawn();
     s = await scene();
-    check(s.recipe.length === 1 && s.recipe[0].step === 'find' && s.ids.includes('k') && (await titles()).includes(T.k),
+    check(s.parts.length === 1 && s.parts[0].step === 'find' && s.ids.includes('k') && (await titles()).includes(T.k),
       `view-home then view-find «deployment» → a scene of what it found (${await titles()})`);
     check(/steps: найдено: deployment|steps: .*deployment/.test(cs[1]) && /1 found/.test(cs[1]), 'the result: what was found');
 
@@ -204,7 +205,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     await drawn(); await sleep(1500);
     s = await scene();
     check(/view-cycles/.test(cs[0]) && /циклах/.test(cs[0]), 'the prompt names view-cycles for «узлы в циклах»');
-    check(s && s.recipe.length === 1 && s.recipe[0].step === 'cycles' && s.ids.join() === 'c1,c2,c3,c4,c5,r1,r2,r3',
+    check(s && s.parts.length === 1 && s.parts[0].step === 'cycles' && s.ids.join() === 'c1,c2,c3,c4,c5,r1,r2,r3',
       `view-cycles → exactly the topics on cycles, the 5-cycle first, each along its links (${s && s.ids})`);
     check(/2 cycles, 8 nodes on them/.test(cs[1]) && /Цикл 1 → Цикл 2 → Цикл 3 → Цикл 4 → Цикл 5; Круг 1 → Круг 2 → Круг 3/.test(cs[1]),
       'the result names the cycles in titles: ' + ((cs[1] || '').match(/\d+ cycles?[^\\"]*/) || [''])[0]);

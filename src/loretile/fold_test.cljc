@@ -2175,7 +2175,18 @@ its processes and roles.'''@en .
         (is (= :bad-model (:error (f/guard onto (ch [:node-set "T" {:title "T" :properties {"fields" {"x" {"value" "text" "pattern" "^(a+)+$"}}}}]))))
             "an unsafe pattern can never become right: refused at once")
         (is (= :bad-model (:error (f/guard onto (ch [:node-set "T" {:title "T" :properties {"fields" {"x" {"value" "text" "required" "yes"}}}}]))))
-            "nor a malformed declaration")))
+            "nor a malformed declaration")
+      (testing "a problem already there refuses only what adds one (issue #13): a later edit elsewhere goes through"
+        ;; a model problem left by an earlier write (folded without the guard, as a log from before can hold one)
+        (let [stuck (f/kg [(ch [:graph-set {:ontology "ontology" :title "O"}] [:node-set "Release" {:title "Release"}]
+                               [:node-set "T" {:title "T" :properties {"fields" {"x" {"value" "text" "required" "yes"}}}}])])]
+          (is (seq (typing/draft-problems (f/vocabulary stuck))) "the ontology holds a malformed declaration")
+          (is (nil? (f/guard stuck (ch [:node-set "Release" {:title "Release" :properties {"fields" {"version" {"value" "text" "required" true}}}}])))
+              "an unrelated field made required: written, not refused for T's problem")
+          (is (nil? (f/guard stuck (ch [:node-set "T" {:title "T" :properties {"fields" {"x" {"value" "text" "required" true}}}}])))
+              "the edit that fixes it: written")
+          (is (= :bad-model (:error (f/guard stuck (ch [:node-set "U" {:title "U" :properties {"fields" {"y" {"value" "text" "pattern" "^(a+)+$"}}}}]))))
+              "a NEW problem is still refused, while the old one stands")))))
     (is (some? (f/guard okg (ch [:node-set "Release" {:properties {"fields" "digest: text"}}])))
         "fields given as text (as the app's property grid writes) are refused, not silently ignored")
     (testing "a new copy that adds an optional field passes; one that requires a missing field lists the nodes"
@@ -2401,6 +2412,49 @@ its processes and roles.'''@en .
         (is (= [:builtin :op :label :kw :field :kw :kw :punct :str :punct :str :punct :kw :unknown :op :num]
                (remove #{:space} (map first (query/spans "type = Service and team not in ('a', 'b') AND tean > 3" voc2 {:filter? true})))))))))
 
+(deftest every-view-is-a-query
+  ;; wiki/Views.md § Every view is a query: each kind of step is a part of ONE text
+  (let [voc (query/vocabulary (f/profile (release-data)))
+        rcs [[{:step "all"} {:step "hide" :ids ["a" "b"]}]
+             [{:step "show" :ids ["x" "y's"]} {:step "expand" :id "x" :relation "approves" :direction "out" :depth 2 :limit 50}]
+             [{:step "select" :type "Candidate" :where {"environment" "DEV" "version" {:min 1 :max 3}} :limit 20}
+              {:step "find" :query "build" :limit 10 :mode "verbatim"} {:step "galaxy" :hub "c1" :border false}]
+             [{:step "path" :from "a" :to "b" :max-length 4 :relation "approves" :directed true}]
+             [{:step "cycles" :relation "approves" :limit 30}]
+             [{:step "filter" :where "environment = 'DEV' and not reviewed"} {:step "hide" :type "Person"}
+              {:step "unreviewed"} {:step "conversations"}]
+             [{:step "unreviewed" :type "Release" :limit 50 :from 100}]
+             [{:step "window" :id "c1"} {:step "hide" :ids ["c2"] :type "Release"}]
+             [{:step "query" :text "MATCH (r:Release)<-[:approves]-(p) RETURN r, p"} {:step "filter" :where "type = Release"}]]]
+    (doseq [rc rcs]
+      (let [text (query/view-text rc)
+            {:keys [parts problems]} (query/check-view text voc)]
+        (is (nil? problems) (str text " — " (pr-str problems)))
+        (is (= (count parts) (inc (count (remove #(#{"all" "show" "window"} (:step %)) (rest rc))))) "one part a step (all, show and window begin anew)")
+        (is (= text (query/view-text (query/steps-of text))) (str "read back to the same text: " text))))
+    (testing "the steps read back as they were written"
+      (is (= [{:step "all" :op nil} {:step "hide" :ids ["a" "b"] :op "except"}] (query/steps-of (query/view-text [{:step "all"} {:step "hide" :ids ["a" "b"]}]))))
+      (is (= {:step "expand" :id "x" :relation "approves" :direction "out" :depth 2 :limit 50 :op nil}
+             (first (query/steps-of (query/star-text "x" {:relation "approves" :direction "out" :depth 2 :limit 50})))))
+      (is (= {:step "filter" :where "environment = 'DEV' and not reviewed" :op "intersect"}
+             (second (query/steps-of (query/view-text [{:step "all"} {:step "filter" :where "environment = 'DEV' and not reviewed"}])))))
+      (is (= "show" (:step (first (query/steps-of "MATCH (n) WHERE n.id IN ['a'] RETURN n")))))
+      (is (= {:step "query" :text "MATCH (c:Candidate) RETURN c" :op "union"} (second (query/steps-of "MATCH (n) RETURN n ORDER BY n.title, n.id UNION MATCH (c:Candidate) RETURN c")))))
+    (testing "how parts join; a table answers alone"
+      (is (= ["union" "except" "intersect"] (keep :op (:parts (query/parse-view "MATCH (a) RETURN a union MATCH (b) RETURN b Except MATCH (c) RETURN c INTERSECT MATCH (d) RETURN d")))))
+      (is (= ["a table (counts, fields) answers alone: it is joined to no other part by UNION, EXCEPT or INTERSECT"]
+             (mapv :msg (:problems (query/check-view "MATCH (a) RETURN count(*) AS n UNION MATCH (b) RETURN b" voc)))))
+      (is (= :union (keyword (:op (second (:parts (query/check-view "MATCH (a:Release) RETURN a UNION CALL path('a', 'b') YIELD n RETURN n" voc))))))))
+    (testing "a query of one node reads a bare name as its field — a filter's way"
+      (is (empty? (:problems (query/check "MATCH (n:Candidate) WHERE environment = 'DEV' RETURN n" voc))))
+      (is (= ["«environment»: say whose field it is — v.environment"] (mapv :msg (:problems (query/check "MATCH (n:Candidate)-->(m) WHERE environment = 'DEV' RETURN n" voc))))))
+    (testing "the new procedures are checked like the others"
+      (is (empty? (:problems (query/check "CALL path('a', 'b', 4, 'approves', true) YIELD n RETURN n" voc))))
+      (is (= "approves" (get-in (:plan (query/check "CALL path('a', 'b', 4, 'APPROVES') YIELD n RETURN n" voc)) [:calls 0 :args 3])) "a relation by id or title, any case")
+      (is (seq (:problems (query/check "CALL path('a', 'b', 4, 'approve') YIELD n RETURN n" voc))))
+      (is (empty? (:problems (query/check "CALL conversations() YIELD n RETURN n" voc))))
+      (is (empty? (:problems (query/check "CALL window('c1') YIELD n RETURN n" voc)))))))
+
 (deftest a-query-takes-the-names-a-person-sees
   ;; the novice walk 2026-12-20: the map says «Сервис» and «принадлежит» — a query may too
   (let [voc {:types {"Service" {:title "Сервис" :open? false
@@ -2418,6 +2472,7 @@ its processes and roles.'''@en .
     (is (= ["no field «тип» — fields here: tier"] (fprobs "тип = \"x\"")) "the left of = is a field: no «a value is quoted» there")
     (is (= ["«tier» is one of critical, standard — not \"критичный\"" "did you mean «critical»?"] (fprobs "tier = \"критичный\"")) "a value's label leads to its code")
     (is (re-find #"a filter is a condition" (first (fprobs "сервисы и что они"))) "a sentence: what a filter looks like")
+    (is (= ["it breaks off: finish it"] (fprobs "tier >")) "a text cut short says so — never quotes nothing")
     (is (= ["no type «Servise» in the ontology — it has: Service, Team" "did you mean «Service»?"] (probs "MATCH (s:Servise) RETURN s"))))
   (testing "examples in the ontology's own words all read and check"
     (let [p (f/profile (release-data)) voc (query/vocabulary p) ex (query/examples p)]

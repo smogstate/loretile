@@ -60,10 +60,11 @@
   "An edges row `e`'s conditions: the graph, accepted, live, of `types` (else
    any but grounded-in). `walk?`: the type is not offered to an index (+type) —
    a walk looks a node's edges up by its end (edges_now / edges_to), never
-   every edge of a type."
-  [e graph as-of types & [walk?]]
+   every edge of a type. `by-rowid?`: nor the graph (+graph) — the row is
+   taken by its rowid from a list its ends' indexes made (`one-step`)."
+  [e graph as-of types & [walk? by-rowid?]]
   (join-parts " AND "
-              [[(str e ".graph=? AND " e ".status='accepted'") [graph]]
+              [[(str (when by-rowid? "+") e ".graph=? AND " e ".status='accepted'") [graph]]
                (live e as-of)
                (if (seq types)
                  [(str (when walk? "+") e ".type IN (" (qs (count types)) ")") (vec types)]
@@ -106,15 +107,23 @@
    the edge joined by `a`'s end, then the far node by the edge → [[sql params] …]."
   [r e near a b far?]
   (let [{:keys [graph as-of]} *ctx*
-        [ec ep] (edge-conds e graph as-of (:types r))
+        ;; a link either way from a node (below): its rows by rowid, the graph no index's
+        either (and far? (= :both (:dir r)) (nil? as-of))
+        [ec ep] (edge-conds e graph as-of (:types r) false either)
         [pc pp] (join-parts " AND " (for [[f v] (sort-by key (:props r))] [(str "json_extract(" e ".data, " (prop-path f) ") = ?") [(gs/encode v)]]))
         [near-col far-col] (if (= near (:from r)) ["\"from\"" "\"to\""] ["\"to\"" "\"from\""])
+        ;; a link either way from a node: its rows found by each end's own index and taken by
+        ;; rowid — an OR of the two ends was read through (graph) alone, every link of the
+        ;; graph per node (1M topics: «add neighbours» stopped at the 3 s budget, 2026-12-20).
+        ;; The graph as it stood keeps the OR: only `to` has an index over every version.
         on (cond
              (not= :both (:dir r)) (str e "." near-col " = " a ".id" (when-not far? (str " AND " e "." far-col " = " b ".id")))
+             either (str e ".rowid IN (SELECT rowid FROM edges WHERE graph = ? AND \"from\" = " a ".id AND to_seq IS NULL"
+                         " UNION ALL SELECT rowid FROM edges WHERE graph = ? AND \"to\" = " a ".id AND to_seq IS NULL)")
              far? (str "(" e ".\"from\" = " a ".id OR " e ".\"to\" = " a ".id)")
              :else (str "((" e ".\"from\" = " a ".id AND " e ".\"to\" = " b ".id) OR (" e ".\"from\" = " b ".id AND " e ".\"to\" = " a ".id))"))]
     (remove nil?
-            [[(str "CROSS JOIN edges " e " ON " on " AND " ec (when (seq pc) (str " AND " pc))) (into ep pp)]
+            [[(str "CROSS JOIN edges " e " ON " on " AND " ec (when (seq pc) (str " AND " pc))) (into (if either [graph graph] []) (into ep pp))]
              (when far?
                [(str "CROSS JOIN nodes " b " ON " b ".graph = ? AND " b ".id = "
                      (if (= :both (:dir r)) (str "CASE WHEN " e ".\"from\" = " a ".id THEN " e ".\"to\" ELSE " e ".\"from\" END") (str e "." far-col)))

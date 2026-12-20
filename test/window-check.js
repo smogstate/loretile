@@ -184,8 +184,9 @@ const N = 3000;
     await page.click('.node-menu .nm-hide').catch(() => {});
     await page.waitForFunction(() => { const s = window.loretileScene(); return s && s.ids && s.ids.length > 0; }, { timeout: 20000 }).catch(() => {});
     const hid = await page.evaluate(() => window.loretileScene());
-    check(hid && hid.recipe[0].ids.length <= 2000 && hid.ids.length > 1000 && !(await page.$('.vb-note')),
-      `Hide on a windowed graph: a view of the window less it, not refused (${hid && hid.recipe[0].ids.length} sent, ${hid && hid.ids && hid.ids.length} shown)`);
+    // the window named by its centre — CALL window(id) — never its 2 000 ids written out
+    check(hid && hid.parts[0].step === 'window' && hid.parts[1].step === 'hide' && hid.ids.length > 1000 && hid.ids.length <= 2000 && !(await page.$('.vb-note')),
+      `Hide on a windowed graph: a view of the window less it, not refused (${hid && JSON.stringify(hid.parts.map((p) => p.step))}, ${hid && hid.ids && hid.ids.length} shown)`);
 
     // a deep link to a topic outside the window, in a fresh browser (2026-12-15): the
     // graph comes from the server and its window re-centres on the linked topic

@@ -937,6 +937,8 @@
    :ui/type-lower {:ru "тип" :de "Typ" :en "type"}
    :ui/node-lower {:ru "узел" :de "Knoten" :en "node"}
    :ui/palette-in-material {:ru "в материале темы" :de "im Material eines Themas" :en "in a topic's material"}
+   :ui/palette-title-data {:ru "Найти узел или команду — ↑↓, Enter" :de "Knoten oder Befehl finden — ↑↓, Enter" :en "Find a node or command — ↑↓, Enter"}
+   :ui/palette-title-onto {:ru "Найти тип, связь или команду — ↑↓, Enter" :de "Typ, Beziehung oder Befehl finden — ↑↓, Enter" :en "Find a type, relation or command — ↑↓, Enter"}
    :ui/palette-title {:ru "Найти тему, курс или команду — ↑↓, Enter" :de "Thema, Kurs oder Befehl finden — ↑↓, Enter" :en "Find a topic, course or command — ↑↓, Enter"}
    :ui/palette-placeholder {:ru "например: название темы или «настройки»" :de "z. B. ein Thema oder «Einstellungen»" :en "e.g. a topic name or “settings”"}
    :ui/palette-placeholder-node {:ru "например: название узла или «настройки»" :de "z. B. ein Knoten oder «Einstellungen»" :en "e.g. a node name or “settings”"}
@@ -1016,6 +1018,8 @@
    :ui/view-hide {:ru "Скрыть" :de "Ausblenden" :en "Hide"}
    :ui/view-hidden {:ru "скрыто: {n}" :de "{n} ausgeblendet" :en "{n} hidden"}
    :ui/view-centre {:ru "Центр здесь" :de "Hier zentrieren" :en "Centre here"}
+   :ui/view-window {:ru "окрестность «{name}»" :de "Umgebung von „{name}“" :en "around «{name}»"}
+   :ui/view-added {:ru "+ ещё {n}" :de "+ {n} weitere" :en "+ {n} more"}
    :ui/view-all {:ru "весь граф" :de "ganzer Graph" :en "whole graph"}
    :ui/view-topics {:ru "тем: {n}" :de "{n} Themen" :en "{n} topics"}
    :ui/view-select {:ru "все «{type}»" :de "alle „{type}“" :en "every «{type}»"}
@@ -1039,7 +1043,7 @@
    :ui/conv-graph-empty {:ru "Здесь обсуждают граф целиком: что он охватывает, для чего он, чего в нём не хватает — то, что не относится к одному узлу или связи."
                          :de "Hier geht es um den Graphen als Ganzes: was er umfasst, wofür er da ist, was ihm fehlt — was zu keinem einzelnen Knoten oder keiner Verbindung gehört."
                          :en "Here people talk about the graph as a whole: what it covers, what it is for, what it lacks — anything no single node or link holds."}
-   :ui/conv-plus-graph {:ru "+{n} о графе целиком" :de "+{n} zum ganzen Graphen" :en "+{n} about the whole graph"}
+   :ui/conv-plus-graph {:ru "+{n} о графе и его видах" :de "+{n} zum Graphen und seinen Ansichten" :en "+{n} about the graph and its views"}
    :ui/conv-mark-title {:ru "Открытое обсуждение — нажмите на узел, чтобы прочитать" :de "Offene Diskussion — Knoten antippen, um sie zu lesen" :en "Open conversation — tap the node to read it"}
    :ui/conv-demo-read-only {:ru "Пример только для чтения — продублируйте его, чтобы обсуждать." :de "Das Beispiel ist schreibgeschützt — duplizieren Sie es, um es zu besprechen." :en "Duplicate this example to discuss it — the example itself is read-only."}
    :ui/conv-your-name {:ru "Ваше имя — так его увидят коллеги" :de "Ihr Name, so wie Kollegen ihn sehen" :en "Your name, as colleagues will see it"}
@@ -1457,6 +1461,10 @@
    :ui/cq-query-gaps {:ru "без ответа: {n} — " :de "ohne Antwort: {n} — " :en "without an answer: {n} — "}
    :ui/cq-query-broken {:ru "Онтология больше не отвечает на этот запрос: {why}" :de "Die Ontologie beantwortet diese Abfrage nicht mehr: {why}" :en "The ontology no longer answers this query: {why}"}
    :ui/query-table-more {:ru "Показаны первые 200 строк из {n}." :de "Die ersten 200 von {n} Zeilen." :en "The first 200 of {n} rows."}
+   :ui/watch-report-nodes {:ru "когда узлы приходят и уходят" :de "wenn Knoten hinzukommen oder gehen" :en "when nodes come in or go"}
+   :ui/watch-report-changes {:ru "и когда узел меняется" :de "und wenn sich ein Knoten ändert" :en "and when a node changes"}
+   :ui/watch-report-count {:ru "когда их число" :de "wenn ihre Zahl" :en "when their number is"}
+   :ui/watch-report-count-is {:ru "когда их число {op} {n}" :de "wenn ihre Zahl {op} {n} ist" :en "when their number is {op} {n}"}
    :ui/watch {:ru "Следить" :de "Beobachten" :en "Watch"}
    :ui/unwatch {:ru "Не следить" :de "Nicht mehr beobachten" :en "Stop watching"}
    :ui/watch-author {:ru "Наблюдение" :de "Beobachtung" :en "Watch"}
@@ -1464,6 +1472,9 @@
    :ui/watch-said-view {:ru "В виде «{title}» изменились узлы." :de "In der Ansicht „{title}“ haben sich die Knoten geändert." :en "The nodes of the view «{title}» changed."}
    :ui/watch-said-question {:ru "У вопроса «{title}» изменились узлы без ответа." :de "Bei der Frage „{title}“ haben sich die unbeantworteten Knoten geändert." :en "The nodes without an answer to «{title}» changed."}
    :ui/watch-added {:ru "Добавились ({n}):" :de "Neu ({n}):" :en "Came in ({n}):"}
+   :ui/watch-changed {:ru "Изменились ({n}):" :de "Geändert ({n}):" :en "Changed ({n}):"}
+   :ui/watch-said-count {:ru "В «{title}» теперь {n} — это {op} {line}." :de "In „{title}“ sind jetzt {n} — das ist {op} {line}." :en "«{title}» now has {n} — that is {op} {line}."}
+   :ui/watch-said-count-back {:ru "В «{title}» теперь {n} — уже не {op} {line}." :de "In „{title}“ sind jetzt {n} — nicht mehr {op} {line}." :en "«{title}» now has {n} — no longer {op} {line}."}
    :ui/watch-removed {:ru "Ушли ({n}):" :de "Weg ({n}):" :en "Went ({n}):"}
    :ui/cmp-btn {:ru "Сравнить" :de "Vergleichen" :en "Compare"}
    :ui/cmp-title {:ru "Что изменилось с даты" :de "Was sich seit dem Datum geändert hat" :en "What changed since a date"}
@@ -1505,6 +1516,7 @@
    :q/empty-filter {:ru "пустой фильтр: team = \"alpha\"" :de "ein leerer Filter: team = \"alpha\"" :en "an empty filter: team = \"alpha\""}
    :q/reserved-word {:ru "«{word}» — слово языка: поле или имя с таким названием пишется так: `{word}`" :de "«{word}» ist ein Wort der Sprache: ein Feld oder Name dieses Namens wird `{word}` geschrieben" :en "«{word}» is a word of the language: a field or a name so called is written `{word}`"}
    :q/long-number {:ru "число здесь — не длиннее 9 цифр" :de "eine Zahl hat hier höchstens 9 Ziffern" :en "a number here has at most 9 digits"}
+   :q/ends-early {:ru "текст обрывается — допишите его" :de "der Text bricht ab — schreiben Sie ihn zu Ende" :en "it breaks off: finish it"}
    :q/cannot-read {:ru "не получается читать дальше «{at}»" :de "ab «{at}» nicht lesbar" :en "cannot read on from «{at}»"}
    :q/cannot-read-expected {:ru "не получается читать дальше «{at}» — ожидалось: {expected}" :de "ab «{at}» nicht lesbar — erwartet: {expected}" :en "cannot read on from «{at}» — expected {expected}"}
    :q/cannot-read-expected-name {:ru "не получается читать дальше «{at}» — ожидалось: {tokens}, имя или значение" :de "ab «{at}» nicht lesbar — erwartet: {tokens}, ein Name oder ein Wert" :en "cannot read on from «{at}» — expected {expected}"}
@@ -1515,6 +1527,7 @@
    :q/filter-no-field-bare {:ru "нет поля «{field}» (значение пишется в кавычках: \"{field}\")" :de "kein Feld «{field}» (ein Wert steht in Anführungszeichen: \"{field}\")" :en "no field «{field}» (a value is quoted: \"{field}\")"}
    :q/filter-no-field-has-bare {:ru "нет поля «{field}» — поля здесь: {has} (значение пишется в кавычках: \"{field}\")" :de "kein Feld «{field}» — Felder hier: {has} (ein Wert steht in Anführungszeichen: \"{field}\")" :en "no field «{field}» — fields here: {has} (a value is quoted: \"{field}\")"}
    :q/filter-cannot-read {:ru "не получается читать дальше «{at}» — фильтр — это условие: поле = \"значение\", через AND / OR" :de "ab «{at}» nicht lesbar — ein Filter ist eine Bedingung: Feld = \"Wert\", verbunden mit AND / OR" :en "cannot read on from «{at}» — a filter is a condition: field = \"value\", joined by AND / OR"}
+   :q/table-alone {:ru "таблица (подсчёты, поля) отвечает одна: её не соединяют с другими частями через UNION, EXCEPT или INTERSECT" :de "eine Tabelle (Zählungen, Felder) antwortet allein: sie wird mit keinem anderen Teil durch UNION, EXCEPT oder INTERSECT verbunden" :en "a table (counts, fields) answers alone: it is joined to no other part by UNION, EXCEPT or INTERSECT"}
    :q/did-you-mean {:ru "может быть, «{name}»?" :de "vielleicht «{name}»?" :en "did you mean «{name}»?"}
    :q/no-field {:ru "у «{var}» нет поля «{field}»" :de "«{var}» hat kein Feld «{field}»" :en "«{var}» has no field «{field}»"}
    :q/no-field-has {:ru "у «{var}» нет поля «{field}» — есть: {has}" :de "«{var}» hat kein Feld «{field}» — vorhanden: {has}" :en "«{var}» has no field «{field}» — it has: {has}"}

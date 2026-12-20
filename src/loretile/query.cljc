@@ -29,7 +29,10 @@
             [loretile.typing :as typing]))
 
 (def max-hops "A variable-length link's longest reach." 6)
-(def max-length "A query's text, at most." 4000)
+(def max-length
+  "A query's or a view's text, at most: room for a view that names its nodes — 2 000 ids
+   read in ~0.3 s (2026-12-20) — while a reading still ends in a bounded time."
+  64000)
 (def max-limit "Rows a query may ask for (LIMIT), at most." 10000)
 
 (def messages
@@ -43,6 +46,7 @@
    :reserved-word "«{word}» is a word of the language: a field or a name so called is written `{word}`"
    :long-number "a number here has at most 9 digits"
    :cannot-read "cannot read on from «{at}»"
+   :ends-early "it breaks off: finish it"
    ;; {expected} the English list; {tokens} the same without «a name or a value»
    :cannot-read-expected "cannot read on from «{at}» — expected {expected}"
    :cannot-read-expected-name "cannot read on from «{at}» — expected {expected}"
@@ -110,7 +114,8 @@
    :field-quote "a field name cannot hold a double quote: {field}"
    :return-nothing "RETURN names nothing to show"
    :limit-max "LIMIT at most {max}"
-   :order-count "ORDER BY a count needs the count in RETURN"})
+   :order-count "ORDER BY a count needs the count in RETURN"
+   :table-alone "a table (counts, fields) answers alone: it is joined to no other part by UNION, EXCEPT or INTERSECT"})
 
 (defn- problem
   "Problem `k` with values `args` ({\"{name}\" value}) → {:msg :key :args}."
@@ -120,6 +125,8 @@
 
 (def ^:private grammar
   "query = (match | call)+ return order? skip? limit?
+   view = query (setop query)*
+   setop = 'UNION' | 'EXCEPT' | 'INTERSECT'
    call = <'CALL'> name <'('> (value (<','> value)*)? <')'> <'YIELD'> var where?
    match = <'MATCH'> patterns where?
    where = <'WHERE'> expr
@@ -195,7 +202,8 @@
   "Words a bare name cannot be (a variable, a filter's field): the language's
    own. A name after «:» or «.», a key in {…}, or anything in backticks may be any."
   #{"match" "where" "return" "and" "or" "not" "in" "is" "null" "true" "false" "order" "by" "skip" "limit"
-    "distinct" "as" "exists" "call" "yield" "like" "starts" "ends" "with" "contains" "asc" "desc" "ascending" "descending"})
+    "distinct" "as" "exists" "call" "yield" "like" "starts" "ends" "with" "contains" "asc" "desc" "ascending" "descending"
+    "union" "except" "intersect"})
 
 (defn- any-case [w] (apply str (map (fn [c] (let [u (str/upper-case (str c)) l (str/lower-case (str c))] (if (= u l) u (str "[" u l "]")))) w)))
 
@@ -358,6 +366,8 @@
                                  ;; the two readings a person most likely meant
                                  (and word (reserved (str/lower-case word))) (problem :reserved-word {"{word}" word})
                                  (and digits (> (count digits) 9)) (problem :long-number {})
+                                 ;; nothing left to read: it breaks off — never «cannot read on from «»»
+                                 (str/blank? at) (problem :ends-early {"{expected}" (str/join ", " tokens)})
                                  (empty? expected) (problem :cannot-read {"{at}" at})
                                  :else (problem (cond (= (count tokens) (count expected)) :cannot-read-expected
                                                       (seq tokens) :cannot-read-expected-name
@@ -430,10 +440,21 @@
    [kind what optional?]."
   {"galaxy" {:args [[:text "a node id of the galaxy (its hub or any member)"] [:yes-no "border: the nodes linked to it from outside" true]]
              :doc "the galaxy (a cluster of densely linked nodes) a node is in, most linked first"}
-   "find" {:args [[:text "words to search for"] [:number "how many, at most (20)" true]]
+   "find" {:args [[:text "words to search for"] [:number "how many, at most (20)" true]
+                  [:text "how: 'hybrid' (words and meaning), 'semantic' or 'verbatim'" true]]
            :doc "nodes found by words and by meaning, best first"}
    "cycles" {:args [[:text "a relation (any but grounded-in when left out)" true]]
-             :doc "the nodes on a directed cycle of links"}})
+             :doc "the nodes on a directed cycle of links"}
+   "path" {:args [[:text "the node id it starts from"] [:text "the node id it ends at"]
+                  [:number "the longest chain, in links (6)" true] [:text "a relation (any when left out or '')" true]
+                  [:yes-no "directed: links followed only from → to" true] [:number "how many chains, at most (3)" true]]
+           :doc "the nodes on the shortest chains between two nodes, chain by chain"}
+   "window" {:args [[:text "the node id at its centre"]]
+             :doc "the 2 000 nodes nearest a node — what the map of a big graph holds around it"}
+   "conversations" {:args []
+                    :doc "the nodes an open conversation is about, the latest first"}})
+(def ^:private rel-arg "A procedure's argument that names a relation, by position." {"cycles" 0 "path" 3})
+
 (defn- distance
   "Edit distance of `a` and `b`, case aside."
   [a b]
@@ -669,23 +690,9 @@
 
 (defn- agg-name [[_ f d arg]] (str f "(" (when d "DISTINCT ") (if arg (item-name arg) "*") ")"))
 
-(defn check
-  "Query `text` read and verified against vocabulary `voc` → {:plan} or
-   {:problems [{:msg :pos?}]} — every problem, not only the first.
-
-   The PLAN (what a backend reads): {:nodes {var {:types #{type-id}|nil
-   :props {f v} :call i?}} :rels [{:var :from :to :dir :out|:both :types
-   [rel-id]|nil :min :max :props}] :paths {var [[:node v] | [:rel i] …]}
-   :calls [{:proc :args :var}] :where expr :return {:vars [var …] :distinct
-   bool} — NODES to show — or {:columns [{:expr :name}] :distinct :group
-   [expr …]} — a TABLE, when RETURN names properties, labels(…) or counts —
-   :order [[expr :asc|:desc]] :skip :limit}. An :in link is turned round into
-   :out; expr as `expr-of` makes it, types resolved to ids in [:label v
-   #{ids}], EXISTS { … } a sub-plan [:exists {:nodes :rels :outer :where}]."
-  [text voc]
-  (let [{:keys [query problems]} (parse text)]
-    (if problems
-      {:problems problems}
+(defn- check-query
+  "A read query (`parse`'s :query) verified against vocabulary `voc` — `check`'s body."
+  [query voc]
       (let [found (volatile! [])
             bad! (fn [& ms] (vswap! found into (keep identity ms)))
             acc (fresh-acc)
@@ -702,18 +709,26 @@
                                               "{need}" need "{most}" (count specs)})))
                 (doseq [[i [k w] a] (map vector (range) specs args) :when (and (some? a) (not= k (kind-of a)))]
                   (bad! (problem (keyword (str "call-arg-" (name k))) {"{proc}" proc "{what}" w "{n}" (inc i) "{value}" (pr-str a)})))
-                (when (and (= "cycles" proc) (string? (first args)) (nil? (resolve-rel voc (first args))))
-                  (bad! (problem :no-relation {"{rel}" (first args) "{has}" (str/join ", " (sort (keys (:relations voc))))})))))
+                (when-let [i (rel-arg proc)]
+                  (let [r (get args i)]
+                    (when (and (string? r) (seq r) (nil? (resolve-rel voc r)))
+                      (bad! (problem :no-relation {"{rel}" r "{has}" (str/join ", " (sort (keys (:relations voc))))})
+                            (maybe r (concat (keys (:relations voc)) (keep :label (vals (:relations voc)))))))))))
             (when (contains? @(:nodes acc) var) (bad! (problem :yield-used {"{var}" var})))
             (vswap! calls conj {:proc proc :var var
-                                :args (if (and (= "cycles" proc) (string? (first args))) (assoc (vec args) 0 (or (resolve-rel voc (first args)) (first args))) (vec args))})
+                                ;; a relation argument as the ontology names it (by id or title)
+                                :args (let [i (rel-arg proc) r (when i (get args i))]
+                                        (if (and (string? r) (seq r)) (assoc (vec args) i (or (resolve-rel voc r) r)) (vec args)))})
             (vswap! (:nodes acc) assoc var {:types nil :props nil :call (dec (count @calls))})
             (vswap! (:seen acc) conj var)))
         (read-patterns! voc bad! acc (mapcat :patterns (:matches query)) #{})
         (let [nodes @(:nodes acc) rels @(:rels acc) paths @(:paths acc)
               sc (scope voc nodes rels)
               where (let [ws (keep :where (:matches query))] (cond (empty? ws) nil (= 1 (count ws)) (first ws) :else (into [:and] ws)))
-              where (when where (check-expr voc bad! sc (bind-fields where nil bad! (type-field? voc))))
+              ;; a query of ONE node reads a bare name as that node's field — a filter's way
+              ;; (`team = 'alpha'`); with more than one the name must say whose (`v.team`)
+              where (when where (check-expr voc bad! sc (bind-fields where (when (and (= 1 (count nodes)) (empty? rels)) (key (first nodes)))
+                                                                     bad! (type-field? voc))))
               defined (into (set (keys nodes)) (concat (keys (:rel-vars sc)) (keys paths)))
               ret (:return query)
               ;; v.type in RETURN or ORDER BY is labels(v)
@@ -772,7 +787,64 @@
                               {:vars (vec (distinct (map (comp second :expr) items))) :distinct (:distinct ret)})
                     ;; an ORDER BY an alias reads that column
                     :order (mapv (fn [[e d]] [(if (and (= :var (first e)) (contains? aliases (second e))) [:col (second e)] e) d]) (:order query))
-                    :skip (:skip query) :limit (:limit query)}}))))))
+                    :skip (:skip query) :limit (:limit query)}}))))
+
+(defn check
+  "Query `text` read and verified against vocabulary `voc` → {:plan} or
+   {:problems [{:msg :pos?}]} — every problem, not only the first.
+
+   The PLAN (what a backend reads): {:nodes {var {:types #{type-id}|nil
+   :props {f v} :call i?}} :rels [{:var :from :to :dir :out|:both :types
+   [rel-id]|nil :min :max :props}] :paths {var [[:node v] | [:rel i] …]}
+   :calls [{:proc :args :var}] :where expr :return {:vars [var …] :distinct
+   bool} — NODES to show — or {:columns [{:expr :name}] :distinct :group
+   [expr …]} — a TABLE, when RETURN names properties, labels(…) or counts —
+   :order [[expr :asc|:desc]] :skip :limit}. An :in link is turned round into
+   :out; expr as `expr-of` makes it, types resolved to ids in [:label v
+   #{ids}], EXISTS { … } a sub-plan [:exists {:nodes :rels :outer :where}]."
+  [text voc]
+  (let [{:keys [query problems]} (parse text)]
+    (if problems {:problems problems} (check-query query voc))))
+
+;; --- a VIEW: queries joined by UNION / EXCEPT / INTERSECT (ISO GQL's composite query) ----
+
+(def set-ops
+  "How a view's part joins what the parts before it showed: UNION adds its
+   nodes after them, EXCEPT takes its nodes away, INTERSECT keeps only theirs
+   that are among its. Read left to right."
+  #{"union" "except" "intersect"})
+
+(defn parse-view
+  "View `text` — one query, or several joined by UNION / EXCEPT / INTERSECT —
+   → {:parts [{:op nil|\"union\"|\"except\"|\"intersect\" :query :text}]}
+   (each part's own text, as written) or {:problems}."
+  [text]
+  (let [{:keys [tree problems]} (read-text text :view :empty-query)]
+    (if problems
+      {:problems problems}
+      (let [s (str text)]
+        {:parts (loop [[x & more] (rest tree) op nil out []]
+                  (cond (nil? x) out
+                        (= :setop (first x)) (recur more (str/lower-case (second x)) out)
+                        :else (let [[a b] (insta/span x)]
+                                (recur more nil (conj out {:op op :query (tree->query x) :text (str/trim (subs s a b))})))))}))))
+
+(declare step-of)
+
+(defn check-view
+  "View `text` verified against vocabulary `voc`, part by part → {:parts [{:op
+   :text :plan :step}]} (:step: the step the part reads as, `step-of`) or {:problems} — every part's. A TABLE (counts, fields)
+   answers alone: it joins no other part."
+  [text voc]
+  (let [{:keys [parts problems]} (parse-view text)]
+    (if problems
+      {:problems problems}
+      (let [checked (mapv #(assoc % :checked (check-query (:query %) voc)) parts)
+            ps (vec (distinct (mapcat (comp :problems :checked) checked)))
+            table? (some #(get-in % [:checked :plan :return :columns]) checked)]
+        (cond (seq ps) {:problems ps}
+              (and table? (> (count parts) 1)) {:problems [(problem :table-alone {})]}
+              :else {:parts (mapv (fn [{:keys [op text checked] :as part}] {:op op :text text :plan (:plan checked) :step (step-of part)}) checked)})))))
 
 (defn check-filter
   "A FILTER's text (`parse-filter`) verified against vocabulary `voc` → {:plan}
@@ -803,7 +875,7 @@
 (def ^:private keywords
   #{"match" "where" "return" "and" "or" "not" "in" "is" "null" "true" "false" "order" "by" "skip" "limit"
     "distinct" "asc" "desc" "ascending" "descending" "starts" "ends" "with" "contains" "call" "yield"
-    "exists" "as" "count" "sum" "avg" "min" "max" "labels"})
+    "exists" "as" "count" "sum" "avg" "min" "max" "labels" "union" "except" "intersect"})
 
 (def ^:private span-re
   #"(\s+)|(\"(?:[^\"\\]|\\.)*\"?)|('(?:[^'\\]|\\.)*'?)|(`(?:[^`]|``)*`?)|(<-|->|<>|!=|<=|>=|\.\.|[=<>.:|*,(){}\[\]-])|(-?[0-9]+(?:\.[0-9]+)?)|([A-Za-zЀ-ӿ_][A-Za-z0-9Ѐ-ӿ_]*(?:-[A-Za-z0-9Ѐ-ӿ_]+)*)|([\s\S])")
@@ -894,6 +966,155 @@
            ;; *1.. reaches as far as a range may
            :depth (or (:max r) (if (:var-length? r) max-hops 1))})))))
 
+;; --- every view is a query (wiki/Views.md § Every view is a query) -----------------------
+;; A view's steps — show, expand, path, select, find, galaxy, cycles, hide, filter,
+;; unreviewed, conversations — are each a PART of one query text, joined by UNION /
+;; EXCEPT / INTERSECT (`set-ops`). `step-text` writes a step as its part, `view-text` a
+;; recipe as its view; `steps-of` reads a view back as steps — what the map's words
+;; and layouts read — every part it does not recognise a `query` step of its own text.
+
+(def ^:private by-title " RETURN n ORDER BY n.title, n.id")
+(defn- lit [v] (cond (string? v) (quote-str v) (boolean? v) (if v "true" "false") (nil? v) "null" :else (str v)))
+(defn- page [limit from] (str (when (and from (pos? from)) (str " SKIP " (long from))) (when limit (str " LIMIT " (long limit)))))
+(defn- ids-in [ids] (str "n.id IN [" (str/join ", " (map quote-str ids)) "]"))
+(defn- field-of [f] (str "n." (quote-name f)))
+
+(defn step-text
+  "Step `st` (as `scenes/step-schema` reads it) as a query — the part of a view
+   it is. `first?`: it begins the view (a filter, an unreviewed or a
+   conversations step then pages the graph's, by title, as its step did)."
+  [{:keys [step] :as st} first?]
+  (case step
+    "all" (str "MATCH (n)" by-title)
+    "show" (str "MATCH (n) WHERE " (ids-in (:ids st)) " RETURN n")
+    ;; at most 50 neighbours unless asked — the map's own «add neighbours» (`scene/expand!`)
+    "expand" (star-text (:id st) (update st :limit #(or % 50)))
+    "path" (let [{:keys [from to max-length relation directed max-paths]} st
+                 more (cond max-paths [(or max-length 6) (or relation "") (boolean directed) max-paths]
+                            directed [(or max-length 6) (or relation "") true]
+                            (seq relation) [(or max-length 6) relation]
+                            max-length [max-length])]
+             (str "CALL path(" (str/join ", " (map lit (concat [from to] more))) ") YIELD n RETURN n"))
+    "select" (let [{:keys [type where limit from]} st
+                   conds (for [[f v] (sort-by key where)]
+                           (cond (vector? v) (str (field-of f) " IN [" (str/join ", " (map lit v)) "]")
+                                 (map? v) (str/join " AND " (concat (when (some? (:min v)) [(str (field-of f) " >= " (lit (:min v)))])
+                                                                    (when (some? (:max v)) [(str (field-of f) " <= " (lit (:max v)))])))
+                                 :else (str (field-of f) " = " (lit v))))]
+               (str "MATCH (n:" (quote-name type) ")" (when (seq conds) (str " WHERE " (str/join " AND " conds))) by-title (page (or limit 200) from)))
+    "find" (let [{:keys [query limit mode]} st]
+             (str "CALL find(" (str/join ", " (map lit (concat [query] (cond mode [(or limit 20) mode] limit [limit])))) ") YIELD n RETURN n"))
+    "galaxy" (str "CALL galaxy(" (quote-str (:hub st)) (when (false? (:border st)) ", false") ") YIELD n RETURN n")
+    "cycles" (str "CALL cycles(" (when (seq (:relation st)) (quote-str (:relation st))) ") YIELD n RETURN n" (page (:limit st) nil))
+    "window" (str "CALL window(" (quote-str (:id st)) ") YIELD n RETURN n")
+    "hide" (let [{:keys [ids type]} st]
+             (str "MATCH (n" (when (and type (empty? ids)) (str ":" (quote-name type))) ")"
+                  (cond (and (seq ids) type) (str " WHERE " (ids-in ids) " OR n:" (quote-name type))
+                        (seq ids) (str " WHERE " (ids-in ids))
+                        type nil
+                        :else " WHERE n.id IN []")
+                  " RETURN n"))
+    "query" (str/trim (:text st))
+    "filter" (str "MATCH (n) WHERE " (str/replace (str/trim (:where st)) #"^(?i:where)\s+" "") (if first? (str by-title (page (or (:limit st) 2000) (:from st))) " RETURN n"))
+    "unreviewed" (str "MATCH (n" (when (:type st) (str ":" (quote-name (:type st)))) ") WHERE NOT n.reviewed"
+                      (if first? (str by-title (page (or (:limit st) 200) (:from st))) " RETURN n"))
+    ("conversations" "questions") (str "CALL conversations() YIELD n RETURN n" (when first? (page (or (:limit st) 200) (:from st))))))
+
+(defn step-op
+  "How step `st` joins the view so far: nil — it begins the view anew (`all`,
+   `show` alone, or the first step) — else one of `set-ops`."
+  [{:keys [step]} first?]
+  (cond (or first? (#{"all" "show" "window"} step)) nil
+        (= "hide" step) "except"
+        (#{"filter" "unreviewed" "conversations" "questions"} step) "intersect"
+        :else "union"))
+
+(defn join-parts
+  "Parts [{:op :text}] as one view's text."
+  [parts]
+  (str/join "\n" (map (fn [{:keys [op text]}] (str (when op (str (str/upper-case op) " ")) text)) parts)))
+
+(defn view-text
+  "Recipe `rc` (steps) as ONE view: each step its part, joined by how it
+   joins (its :op when it has one, else `step-op`); a step that begins anew
+   drops what came before it."
+  [rc]
+  (join-parts
+   (reduce (fn [parts st]
+             ;; a step read back from a view keeps how it joined (`steps-of`: a show ADDED is a union)
+             (let [first? (empty? parts) op (cond first? nil (contains? st :op) (:op st) :else (step-op st first?))]
+               (if (nil? op) [{:op nil :text (step-text st true)}] (conj parts {:op op :text (step-text st false)}))))
+           [] rc)))
+
+(defn- where-text
+  "A part's WHERE as written, when the part is «MATCH (n) WHERE … RETURN n …»."
+  [text]
+  (second (re-find #"(?s)^MATCH \(n\) WHERE (.*?) RETURN n(?: ORDER BY n\.title, n\.id)?(?: SKIP \d+)?(?: LIMIT \d+)?$" text)))
+
+(defn- conj-of [w] (if (= :and (first w)) (rest w) (when w [w])))
+
+(defn- select-where
+  "A select's conditions read back: {field value | [values] | {:min :max}}, or nil when they are no select's."
+  [w]
+  (reduce (fn [m c]
+            (let [[t x y z] c
+                  field (fn [p] (when (and (vector? p) (= :prop (first p)) (= "n" (second p))) (nth p 2)))]
+              (cond (nil? m) nil
+                    (and (= :cmp t) (field y) (= :val (first z)))
+                    (case x "=" (assoc m (field y) (second z)) ">=" (assoc-in m [(field y) :min] (second z)) "<=" (assoc-in m [(field y) :max] (second z)) nil)
+                    (and (= :in t) (field x) (every? (complement vector?) y)) (assoc m (field x) (vec y))
+                    :else nil)))
+          {} (conj-of w)))
+
+(defn- step-of
+  "A view's part {:op :query :text} → the step it was written from, with :op —
+   or {:step \"query\" :text} for any other query."
+  [{:keys [op query text]}]
+  (let [{:keys [matches order skip limit]} query
+        [m & more] matches
+        els (when (and m (nil? more) (= 1 (count (:patterns m)))) (:elements (first (:patterns m))))
+        node (when (and (= 1 (count els)) (= "n" (:var (first els))) (empty? (:props (first els)))) (first els))
+        [ty & tys] (:labels node)
+        w (:where m)
+        titled? (= [[[:prop "n" "title"] :asc] [[:prop "n" "id"] :asc]] order)
+        ids (when (and (= :in (first w)) (= [:prop "n" "id"] (second w))) (vec (nth w 2)))
+        unrev? (= w [:not [:cmp "=" [:prop "n" "reviewed"] [:val true]]])
+        {:keys [proc args]} (:call m)
+        [a b c d e] args
+        st (cond
+             (and (:call m) (nil? more)) (case proc
+                                           "find" (cond-> {:step "find" :query a} b (assoc :limit b) c (assoc :mode c))
+                                           "galaxy" {:step "galaxy" :hub a :border (not (false? b))}
+                                           "cycles" (cond-> {:step "cycles"} (seq a) (assoc :relation a) limit (assoc :limit limit))
+                                           "path" (cond-> {:step "path" :from a :to b} c (assoc :max-length c) (seq d) (assoc :relation d) e (assoc :directed true)
+                                                    (get args 5) (assoc :max-paths (get args 5)))
+                                           "window" {:step "window" :id a}
+                                           "conversations" {:step "conversations"}
+                                           nil)
+             (star-of text) (let [{:keys [id relation direction depth]} (star-of text)]
+                              (cond-> {:step "expand" :id id :direction direction :depth depth} relation (assoc :relation relation) limit (assoc :limit limit)))
+             (nil? node) nil
+             (and (nil? w) (nil? ty) titled?) {:step "all"}
+             (and (= "except" op) (nil? w) ty (nil? tys)) {:step "hide" :type ty}
+             (and (= "except" op) (nil? ty) ids) {:step "hide" :ids ids}
+             (and (= "except" op) (nil? ty) (= :or (first w)) (= 3 (count w)) (= [:prop "n" "id"] (second (second w))) (= :label (first (nth w 2))))
+             {:step "hide" :ids (vec (nth (second w) 2)) :type (first (nth (nth w 2) 2))}
+             (and ids (nil? ty)) {:step "show" :ids ids}
+             (and unrev? (nil? tys)) (cond-> {:step "unreviewed"} ty (assoc :type ty))
+             (and ty (nil? tys) titled? (or (nil? w) (select-where w))) (cond-> {:step "select" :type ty} (seq (select-where w)) (assoc :where (select-where w)))
+             (and (nil? ty) w (where-text text)) {:step "filter" :where (where-text text)}
+             :else nil)]
+    (assoc (or (when st (cond-> st
+                          (and skip (#{"select" "filter" "unreviewed" "conversations"} (:step st))) (assoc :from skip)
+                          (and limit (#{"select" "filter" "unreviewed" "conversations"} (:step st))) (assoc :limit limit)))
+               {:step "query" :text text})
+           :op op)))
+
+(defn steps-of
+  "View `text` read back as steps [{:step … :op}] (`step-of`), or nil when it does not read."
+  [text]
+  (when-let [parts (:parts (parse-view text))] (mapv step-of parts)))
+
 (defn relations-used
   "The relation ids a checked PLAN reads — its links, those inside EXISTS,
    a CALL cycles' relation — as the ontology names them (strings): the
@@ -905,7 +1126,7 @@
                                    :else nil))]
     (vec (distinct (concat (mapcat :types (:rels plan))
                            (in-expr (:where plan))
-                           (keep (fn [{:keys [proc args]}] (when (= "cycles" proc) (first args))) (:calls plan)))))))
+                           (keep (fn [{:keys [proc args]}] (when-let [i (rel-arg proc)] (not-empty (get args i)))) (:calls plan)))))))
 
 (defn examples
   "Example texts in the words of profile `p` — what an empty editor shows:

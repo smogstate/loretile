@@ -1,31 +1,26 @@
 (ns loretile.server.scenes
-  "Scenes and saved views (wiki/Views.md): what the map shows is a SCENE — a
-   recipe of steps, replayed against the graph as it stands. The steps read
-   the projection (`proj/links-from`, `proj/select-page`, the search, the
-   galaxies); a recipe's answer is a window's rows (`proj/scene-json`), so a
-   browser shows a scene as it shows a window.
+  "Scenes and saved views (wiki/Views.md): what the map shows is a SCENE —
+   EVERY VIEW IS A QUERY (2026-12-20): one text of the graph's language
+   (loretile.query), queries joined by UNION / EXCEPT / INTERSECT, run part by
+   part against the graph as it stands (`run-view`); a view's answer is a
+   window's rows (`proj/scene-json`), so a browser shows a scene as it shows a window.
+   The STEPS a client may still send are each a part of that text
+   (`query/step-text`, `checked` makes every recipe ONE query step):
 
-     all {}                                       the scene is the whole graph (its first `scene-cap` topics)
-     show {ids}                                   the scene is those topics
-     expand {id relation? direction? depth? limit?}  + the topic and its neighbours
-     path {from to max-length? max-paths? relation? directed?}  + the shortest chains between two topics
-     select {type where? limit? from?}            + topics of a type whose properties match
-     find {query limit? mode?}                    + the search's hits (words + meaning), why each matched
-     galaxy {hub border?}                         + a galaxy's members and its border
-     cycles {relation? limit?}                    + the topics on a directed cycle, biggest first
-     hide {ids? type?}                            − those topics, or those of a type
-     query {text}                                 + the nodes a QUERY returns (loretile.query: a read-only subset of
-                                                  Cypher / GQL with CALL galaxy | find | cycles, checked against the
-                                                  ontology; its plan turned into SQL by loretile.server.query-sql) —
-                                                  a view of one query IS that query; the star system is one
-     filter {where limit? from?}                  the topics matching a filter's text (loretile.filter, checked
-                                                  against the ontology): first, a page of the graph's, by title;
-                                                  after other steps, those of the scene
-     unreviewed {type? limit? from?}              the topics no person reviewed (fold/reviewed?): first, a page
-                                                  of the graph's, by title; after other steps, the scene's own
-     conversations {limit? from?}                 the topics an open conversation is on (a link's ends, material's
-                                                  topic), the latest activity first: the same way; `questions`
-                                                  (saved before 2026-12-16) reads as it
+     all {}                                       MATCH (n) RETURN n ORDER BY n.title, n.id
+     show {ids}                                   MATCH (n) WHERE n.id IN [...] RETURN n
+     expand {id relation? direction? depth? limit?}  UNION the star system (`query/star-text`)
+     path {from to max-length? max-paths? relation? directed?}  UNION CALL path(from, to, …)
+     select {type where? limit? from?}            UNION MATCH (n:Type) WHERE n.field = … RETURN n ORDER BY …
+     find {query limit? mode?}                    UNION CALL find(words, limit, mode)
+     galaxy {hub border?}                         UNION CALL galaxy(hub, border)
+     cycles {relation? limit?}                    UNION CALL cycles(relation)
+     window {id}                                  CALL window(id): the 2 000 nodes the map of a big graph holds there
+     hide {ids? type?}                            EXCEPT MATCH (n) WHERE n.id IN [...] OR n:Type RETURN n
+     query {text}                                 the text itself — a query or a whole view
+     filter {where limit? from?}                  INTERSECT MATCH (n) WHERE <the filter> RETURN n (first: a page, by title)
+     unreviewed {type? limit? from?}              INTERSECT MATCH (n) WHERE NOT n.reviewed RETURN n (the same way)
+     conversations {limit? from?}                 INTERSECT CALL conversations() (`questions`, saved before 2026-12-16, reads as it)
    A SAVED VIEW is a recipe with a title, kept in the `views` table beside the
    graph (loretile.server.events) — never in its events: a way of looking, not
    knowledge. No sign-in yet: `owner` is the name a client states; a personal
@@ -81,7 +76,8 @@
    ["hide" [:map {:closed true} [:step :string] [:ids {:optional true} [:vector {:max scene-cap} id-s]] [:type {:optional true} id-s]]]
    ["query" [:map {:closed true} [:step :string]
              [:text [:and [:string {:min 1 :max query/max-length}]
-                     [:fn {:error/fn (fn [{:keys [value]} _] (:msg (first (:problems (query/parse value)))))} #(nil? (:problems (query/parse %)))]]]]]
+                     [:fn {:error/fn (fn [{:keys [value]} _] (:msg (first (:problems (query/parse-view value)))))} #(nil? (:problems (query/parse-view %)))]]]]]
+   ["window" [:map {:closed true} [:step :string] [:id id-s]]]
    ["filter" [:map {:closed true} [:step :string]
               [:where [:and [:string {:min 1 :max query/max-length}]
                        [:fn {:error/fn (fn [{:keys [value]} _] (:msg (first (:problems (query/parse-filter value)))))} #(nil? (:problems (query/parse-filter %)))]]]
@@ -89,7 +85,7 @@
    ["unreviewed" [:map {:closed true} [:step :string] [:type {:optional true} id-s] [:limit {:optional true} lim] [:from {:optional true} [:int {:min 0}]]]]
    ["conversations" [:map {:closed true} [:step :string] [:limit {:optional true} lim] [:from {:optional true} [:int {:min 0}]]]]
    ["questions" [:map {:closed true} [:step :string] [:limit {:optional true} lim] [:from {:optional true} [:int {:min 0}]]]]
-   [::m/default [:map [:step [:enum "all" "show" "expand" "path" "select" "find" "galaxy" "cycles" "hide" "query" "filter" "unreviewed" "conversations" "questions"]]]]])
+   [::m/default [:map [:step [:enum "all" "show" "expand" "path" "select" "find" "galaxy" "cycles" "hide" "query" "filter" "unreviewed" "conversations" "questions" "window"]]]]])
 
 (def recipe-schema [:vector {:min 1 :max 50} step-schema])
 
@@ -106,10 +102,18 @@
       (map? (:where step)) (update :where #(into {} (map (fn [[k v]] [(kw->s k) (if (sequential? v) (vec v) v)])) %)))))
 
 (defn checked
-  "`recipe` normalized → [recipe nil], or [nil problems] (malli's, humanized)."
+  "`recipe` normalized → [recipe nil], or [nil problems] (malli's, humanized).
+   EVERY VIEW IS A QUERY (wiki/Views.md): the checked recipe is ONE query step,
+   its steps written as the parts of one view (`query/view-text`) — however
+   it was sent (a step, the assistant's, MCP's, a view saved before)."
   [recipe]
   (let [r (if (sequential? recipe) (mapv normalize recipe) recipe)]
-    (if-let [e (m/explain recipe-schema r)] [nil (me/humanize e)] [r nil])))
+    (if-let [e (m/explain recipe-schema r)]
+      [nil (me/humanize e)]
+      (let [text (query/view-text r)]
+        (if (> (count text) query/max-length)
+          [nil [(str "the view is longer than " query/max-length " characters: fewer steps, or fewer nodes named")]]
+          [[{:step "query" :text text}] nil])))))
 
 ;; --- the steps -------------------------------------------------------------------------
 ;; each → {:ids [topic …] :info {…}}: its own topics (hide: the scene left)
@@ -117,24 +121,6 @@
 (defn- reading [gid f] (graphs/read-graph gid (fn [db _] (f db))))
 
 (defn- missing [db gid ids] (not-empty (vec (remove (proj/topics-of db gid ids) (distinct ids)))))
-
-(defn- expand
-  "The topic and its neighbours, nearest first (by depth, then id): of
-   `relation` only, `direction` out / in / both (default), up to `depth`
-   links away (1–3), at most `limit` neighbours (default `proj/hub-cap`);
-   :more when some were left out."
-  [db gid {:keys [id relation direction depth limit]}]
-  (let [dir (or direction "both") depth (or depth 1) limit (or limit proj/hub-cap)]
-    (if-let [m (missing db gid [id])]
-      {:ids [] :info {:missing m}}
-      (loop [out [id] seen #{id} frontier [id] d 0 more false]
-        (if (or (= d depth) (empty? frontier) (>= (dec (count out)) limit))
-          {:ids out :info {:shown (dec (count out)) :more more}}
-          (let [cand (->> (proj/links-from db gid frontier relation dir visit-cap) (map second) (remove seen) distinct sort vec)
-                cand (filterv (proj/topics-of db gid cand) cand)
-                room (- (inc limit) (count out))
-                nxt (vec (take room cand))]
-            (recur (into out nxt) (into seen cand) nxt (inc d) (or more (> (count cand) room)))))))))
 
 (defn- layer
   "One breadth-first layer from `frontier`: {neighbour #{parents}} of the
@@ -189,15 +175,6 @@
                     {:ids (vec (distinct (apply concat paths)))
                      :info {:paths paths :length len :visited (+ (count (:dist s)) (count (:dist o)))}})
                   (if a? (recur s o) (recur o s)))))))))))
-
-(defn- select
-  "Topics of `type` whose properties match `where`, by title: a page of
-   `limit` (200) from `from`; :total, and :next while there are more."
-  [db gid {:keys [type where limit from]}]
-  (let [limit (or limit 200) from (or from 0)
-        {:keys [ids total]} (proj/select-page db gid type where from limit)
-        end (+ from (count ids))]
-    {:ids ids :info (cond-> {:total total} (< end total) (assoc :next end))}))
 
 (defn- find-step
   "The search's hits (`graphs/search-why`: words and, with vectors, meaning)
@@ -260,19 +237,6 @@
     {:ids (vec (apply concat cycles))
      :info (cond-> (select-keys r [:cycles :count :topics]) truncated? (assoc :truncated true) partial? (assoc :partial true))}))
 
-(defn- unreviewed
-  "The topics no person reviewed (of `type`, when given): as the first step
-   (`scene` nil), a page of the graph's — `limit` (200) from `from`, by
-   title; :total, and :next while there are more — else those of the scene so far."
-  [db gid {:keys [type limit from]} scene]
-  (if (nil? scene)
-    (let [limit (or limit 200) from (or from 0)
-          {:keys [ids total]} (proj/unreviewed-page db gid type from limit)
-          end (+ from (count ids))]
-      {:ids ids :info (cond-> {:total total} (< end total) (assoc :next end))})
-    (let [ids (filterv (proj/unreviewed-of db gid scene type) scene)]
-      {:ids ids :info {:total (count ids)}})))
-
 (def query-ms "A query's or a filter's time on the database, at most." 3000)
 
 (defn- person-rows
@@ -297,93 +261,123 @@
   [ps]
   (mapv #(select-keys % [:key :args]) ps))
 
-(defn- filtered
-  "The topics matching the filter's text `where` — a condition on one node in
-   the query language (`query/check-filter`: «MATCH (n) WHERE …»), checked
-   against the graph's ontology as it stands and run as its plan: as the
-   first step (`scene` nil) a page of the graph's, by title, and how many
-   there are; after other steps, those of the scene. A filter the ontology no
-   longer answers (a type or field gone) matches nothing and says why."
-  [gid {:keys [where limit from]} scene]
-  (let [{:keys [plan problems]} (query/check-filter where (vocabulary gid))
-        run (fn [p opts] (let [{:keys [sql params]} (qsql/statement p gid opts)]
-                           (person-rows gid sql params)))]
-    (cond
-      problems {:ids [] :info {:total 0 :problems (mapv :msg problems) :why (why problems)}}
-      (nil? scene) (let [limit (or limit scene-cap) from (or from 0)
-                         ids (mapv first (run (assoc plan :limit limit :skip from) {}))
-                         ;; how many in all: the same plan, counted
-                         total (ffirst (run (assoc plan :return {:columns [{:expr [:agg "count" false nil] :name "n"}]} :order [] :limit nil :skip nil) {}))
-                         end (+ from (count ids))]
-                     {:ids ids :info (cond-> {:total total} (< end total) (assoc :next end))})
-      :else (let [in (set (mapv first (run plan {:within [["n" scene]] :rows (count scene)})))
-                  ids (filterv in scene)]
-              {:ids ids :info {:total (count ids)}}))))
-
-(defn- conversed
-  "The topics an open conversation is on (`conversations/node-ids`, the
-   latest activity first): as the first step (`scene` nil), a page of the
-   graph's (`unreviewed`'s way); after other steps, those of the scene so far."
-  [db gid {:keys [limit from]} scene]
-  (let [on (conversations/node-ids gid)
-        live (proj/topics-of db gid on)]
-    (if (nil? scene)
-      (let [limit (or limit 200) from (or from 0)
-            all (filterv live on)
-            end (min (count all) (+ from limit))]
-        {:ids (subvec all (min from end) end) :info (cond-> {:total (count all)} (< end (count all)) (assoc :next end))})
-      (let [ids (filterv live scene)]
-        {:ids ids :info {:total (count ids)}}))))
-
 (defn- call!
   "A query's CALL on graph `gid` → {:ids :info}: the graph's own algorithms
-   (loretile.query/procedures), the same as their steps."
+   (loretile.query/procedures)."
   [gid {:keys [proc args]}]
-  (case proc
-    "galaxy" (galaxy-step gid {:hub (first args) :border (if (some? (second args)) (second args) true)})
-    "find" (find-step gid {:query (first args) :limit (some-> (second args) long (max 1) (min 200))})
-    "cycles" (cycles-step gid {:relation (first args)})))
+  (let [[a b c d e f] args]
+    (case proc
+      "galaxy" (galaxy-step gid {:hub a :border (if (some? b) b true)})
+      "find" (if (and c (not (#{"hybrid" "semantic" "verbatim"} c)))
+               {:ids [] :info {:problems [(str "find(…): how is 'hybrid', 'semantic' or 'verbatim', not '" c "'")]}}
+               (find-step gid {:query a :limit (some-> b long (max 1) (min 200)) :mode c}))
+      "cycles" (cycles-step gid {:relation a})
+      "path" (reading gid #(path % gid {:from a :to b :max-length (some-> c long (max 1) (min 12)) :relation (not-empty d) :directed (true? e)
+                                       :max-paths (some-> f long (max 1) (min 10))}))
+      "window" (reading gid #(if-let [m (missing % gid [a])]
+                               {:ids [] :info {:missing m}}
+                               {:ids (vec (:ids (proj/window-ids % gid a graphs/window-limit)))}))
+      "conversations" (reading gid #(let [on (conversations/node-ids gid) live (proj/topics-of % gid on)]
+                                      {:ids (filterv live on) :info {}})))))
 
-(defn run-query
-  "Query `text` on graph `gid` as it stands: checked against its ontology,
-   its CALLs run (their nodes, in their order, what the query goes on from),
-   planned, run as ONE SQL statement under the graph's lock → {:ids (in the
-   order met, once each, at most `scene-cap`) :info {:total :rows :more? —
-   its LIMIT reached; :cycles / :galaxy … what a lone CALL found}} or {:ids []
-   :info {:problems [msg …]}} — a text the ontology does not answer, a CALL
-   that found no such node, or one that ran too long, finds nothing and says why."
-  [gid text & [{:keys [cap] :or {cap scene-cap}}]]
-  (let [{:keys [plan problems]} (query/check text (query/vocabulary (fold/profile (or (graphs/heads gid) fold/empty-kg))))]
-    (if problems
-      {:ids [] :info {:total 0 :problems (mapv :msg problems) :why (why problems)}}
-      (let [called (mapv #(call! gid %) (:calls plan))
-            missing (seq (mapcat #(get-in % [:info :missing]) called))]
-        (if missing
-          {:ids [] :info {:total 0 :problems [(str "no node «" (first missing) "»")]}}
-          (let [row-cap (* 5 cap)
-                {:keys [sql params cols table]} (qsql/statement plan gid {:rows row-cap
-                                                                    :within (mapv (fn [c r] [(:var c) (:ids r)]) (:calls plan) called)})
-                lone (when (and (= 1 (count called)) (empty? (:rels plan))) (:info (first called)))]
-            (try
-              (if table
-                ;; a TABLE (counts, fields): its rows, and the nodes it names on the map
-                (let [t (qsql/table table (person-rows gid sql params))
-                      ids (qsql/table-ids t)]
-                  {:ids (vec (take cap ids))
-                   :info (cond-> {:total (count (:rows t)) :table t}
-                           (and (:limit plan) (>= (count (:rows t)) (:limit plan))) (assoc :more true))})
+(defn- run-part
+  "One part of a view — its checked `plan` — on graph `gid` → {:ids :info}:
+   its CALLs run (their nodes, in their order, what it goes on from), then ONE
+   SQL statement on the projection's read-only connection under the time
+   budget. `scene` (the nodes the parts before it showed, for EXCEPT /
+   INTERSECT) narrows it when it returns one node — the same answer, read only
+   among them; `as-of` reads the graph as recorded then (a CALL refused: the
+   graph's algorithms read it as it is now). {:ids (in the order met, once
+   each, at most `cap`) :info {:total :rows :more? :truncated? :table?, what a
+   lone CALL found}}, or {:ids [] :info {:problems}}."
+  [gid plan {:keys [cap as-of scene]}]
+  (if (and as-of (seq (:calls plan)))
+    {:ids [] :info {:total 0 :problems ["CALL reads the graph as it is now: a view with CALL is not compared"]}}
+    (let [called (mapv #(call! gid %) (:calls plan))
+          missing (seq (mapcat #(get-in % [:info :missing]) called))
+          refused (seq (mapcat #(get-in % [:info :problems]) called))]
+      (cond
+        refused {:ids [] :info {:total 0 :problems (vec refused)}}
+        missing {:ids [] :info {:total 0 :missing (vec missing) :problems [(str "no node «" (first missing) "»")]}}
+        :else
+        (let [row-cap (* 5 cap)
+              [one & more] (get-in plan [:return :vars])
+              narrowed (when (and scene one (nil? more) (contains? (:nodes plan) one) (not (get-in plan [:nodes one :call]))) [[one scene]])
+              {:keys [sql params cols table]} (qsql/statement plan gid {:rows row-cap :as-of as-of
+                                                                        :within (into (mapv (fn [c r] [(:var c) (:ids r)]) (:calls plan) called) narrowed)})
+              lone (when (and (= 1 (count called)) (empty? (:rels plan))) (:info (first called)))]
+          (try
+            (if table
+              ;; a TABLE (counts, fields): its rows, and the nodes it names on the map
+              (let [t (qsql/table table (person-rows gid sql params))
+                    ids (qsql/table-ids t)]
+                {:ids (vec (take cap ids))
+                 :info (cond-> {:total (count (:rows t)) :table t}
+                         (and (:limit plan) (>= (count (:rows t)) (:limit plan))) (assoc :more true))})
               (let [rows (person-rows gid sql params)
                     ids (qsql/ids cols rows)]
                 {:ids (vec (take cap ids))
-                 :info (cond-> (merge (select-keys lone [:cycles :count :topics :galaxy :name :border :hits :meaning])
+                 :info (cond-> (merge (select-keys lone [:cycles :count :topics :galaxy :name :shown :border :hits :meaning :paths :length :reason :visited])
                                       {:total (count ids) :rows (count rows)})
                          ;; cut: more nodes than the cap, or the rows ran out before the plan did
                          (or (> (count ids) cap) (and (nil? (:limit plan)) (>= (count rows) row-cap))) (assoc :truncated true)
                          (and (:limit plan) (>= (count rows) (:limit plan))) (assoc :more true))}))
-              (catch clojure.lang.ExceptionInfo e
-                (if (:timeout (ex-data e))
-                  {:ids [] :info {:total 0 :problems [(str (ex-message e) ": narrow it — a type, a field's value, a shorter range")]}}
-                  (throw e))))))))))
+            (catch clojure.lang.ExceptionInfo e
+              (if (:timeout (ex-data e))
+                {:ids [] :info {:total 0 :problems [(str (ex-message e) ": narrow it — a type, a field's value, a shorter range")]}}
+                (throw e)))))))))
+
+(defn run-view
+  "View `text` — one query, or several joined by UNION / EXCEPT / INTERSECT
+   (`query/check-view`) — on graph `gid`, checked against its ontology as it
+   stands, part by part, left to right: the first part's nodes, then UNION
+   adds a part's nodes after them, EXCEPT takes its nodes away, INTERSECT
+   keeps those among its → {:ids (at most `cap`) :steps [info …] — one per
+   part — :truncated n|true?}. A text the ontology does not answer finds
+   nothing and says why (its one step's :problems / :why). `opts` {:cap :as-of}."
+  [gid text & [{:keys [cap as-of] :or {cap scene-cap}}]]
+  (let [{:keys [parts problems]} (query/check-view (str text) (vocabulary gid))]
+    (if problems
+      {:ids [] :steps [{:step "query" :total 0 :problems (mapv :msg problems) :why (why problems)}]}
+      (let [{:keys [ids] :as r}
+            (reduce (fn [{:keys [ids] :as acc} {:keys [op plan step]}]
+                      (let [{new :ids info :info} (run-part gid plan {:cap cap :as-of as-of :scene (when (#{"except" "intersect"} op) ids)})
+                            has (set new)
+                            ;; the nodes a part names by id that the graph does not have, said
+                            named (case (:step step) "show" (:ids step) "expand" [(:id step)] nil)
+                            gone (when (seq named) (reading gid #(missing % gid named)))]
+                        (-> acc
+                            (assoc :ids (case op
+                                          nil new
+                                          "union" (into ids (remove (set ids)) new)
+                                          "except" (filterv (complement has) ids)
+                                          "intersect" (filterv has ids)))
+                            (update :steps conj (cond-> (assoc info :step (:step step))
+                                                  (= "except" op) (assoc :hidden (count (filter has ids)))
+                                                  gone (assoc :missing gone))))))
+                    {:ids [] :steps []} parts)]
+        (cond-> (assoc r :ids (vec (take cap ids)))
+          (> (count ids) cap) (assoc :truncated (count ids))
+          (some :truncated (:steps r)) (update :truncated #(or % true)))))))
+
+(defn run-query
+  "Query or view `text` on graph `gid` (`run-view`) → {:ids :info} — the info
+   of its last part, every problem when it does not read."
+  [gid text & [{:keys [cap] :or {cap scene-cap}}]]
+  (let [{:keys [ids steps truncated]} (run-view gid text {:cap cap})]
+    {:ids ids :info (cond-> (peek steps) truncated (assoc :truncated true))}))
+
+(defn changed-in
+  "Of nodes `ids` of graph `gid`, those whose CONTENT changed after event `n`
+   (`fold/content-changed?` on the row then and now: what a node SAYS — not a
+   review mark, a stamp or a colour) — compare's «changed», a watch's changes.
+   Call inside a read of the graph (`db` its projection)."
+  [db gid ids n]
+  (let [written (vec (proj/changed-since db gid ids n))
+        then-data (proj/data-at db gid written n)
+        now-data (proj/data-at db gid written nil)
+        read-node #(some-> % json/read-str gs/decode)]
+    (set (filter #(fold/content-changed? (read-node (then-data %)) (read-node (now-data %))) written))))
 
 (defn compare-at
   "What query `text` (a FILTER's with `filter?`) shows now against what it
@@ -396,18 +390,24 @@
    the graph's algorithms read the graph only as it is now."
   [gid {:keys [text filter? at]}]
   (let [voc (vocabulary gid)
-        {:keys [plan problems]} (if filter? (query/check-filter (str text) voc) (query/check (str text) voc))]
+        ;; a filter is the query of the one node it is a condition on
+        ;; (its problems worded as a filter's: no «n» named)
+        fproblems (when filter? (:problems (query/check-filter (str text) voc)))
+        text (if filter? (str "MATCH (n) WHERE " (str/trim (str text)) " RETURN n") (str text))
+        {:keys [parts problems]} (if fproblems {:problems fproblems} (query/check-view text voc))
+        table? (some #(get-in % [:plan :return :columns]) parts)]
     (cond
       problems {:problems (mapv :msg problems) :why (why problems)}
-      (seq (:calls plan)) {:problems ["CALL reads the graph as it is now: a query with CALL is not compared"]}
+      (some #(seq (get-in % [:plan :calls])) parts) {:problems ["CALL reads the graph as it is now: a view with CALL is not compared"]}
       (not (number? at)) {:problems ["at: a time (ms)"]}
       :else
       (let [n (graphs/seq-at gid (long at)) head (graphs/head gid)
-            run (fn [opts] (let [{:keys [sql params cols table]} (qsql/statement plan gid (assoc opts :rows (* 5 scene-cap)))
-                                 rows (person-rows gid sql params)]
-                             (if table (qsql/table table rows) (qsql/ids cols rows))))]
+            ;; the view run at that version and at the head: every node, up to five maps' worth
+            run (fn [opts] (let [{:keys [ids steps]} (run-view gid text (merge {:cap (* 5 scene-cap)} opts))]
+                             (when-let [ps (seq (mapcat :problems steps))] (throw (ex-info (first ps) {:timeout true})))
+                             (if table? (:table (peek steps)) ids)))]
         (try
-          (if (:columns (:return plan))
+          (if table?
             {:seq n :head head :then-table (run {:as-of n}) :now-table (run {})}
             (let [then (run {:as-of n}) now (run {})
                   was (set then) is (set now)
@@ -415,12 +415,7 @@
                   removed (filterv (complement is) then)
                   both (filterv was now)
                   {:keys [changed now-titles then-titles]}
-                  (reading gid (fn [db] {:changed (let [written (vec (proj/changed-since db gid both n))
-                                                        then-data (proj/data-at db gid written n)
-                                                        now-data (proj/data-at db gid written nil)
-                                                        read-node #(some-> % json/read-str gs/decode)]
-                                                    ;; changed in what it SAYS — not a review mark, a stamp or a colour
-                                                    (set (filter #(fold/content-changed? (read-node (then-data %)) (read-node (now-data %))) written)))
+                  (reading gid (fn [db] {:changed (changed-in db gid both n)
                                          :now-titles (into {} (for [[id _ t] (proj/rows-of db gid (concat added both))] [id t]))
                                          :then-titles (proj/titles-at db gid removed n)}))]
               {:seq n :head head :then (count then) :now (count now)
@@ -430,51 +425,13 @@
           (catch clojure.lang.ExceptionInfo e
             (if (:timeout (ex-data e)) {:problems [(ex-message e)]} (throw e))))))))
 
-(defn run-step
-  "One step on graph `gid` with the scene so far (`scene`: topic ids; nil
-   before the first step) → {:ids :info}. `cap`: the most nodes a step that
-   reads the whole graph (all, query, filter) answers — `scene-cap` for the
-   map; more for a watch or an action, which need the COMPLETE result."
-  ([gid st scene] (run-step gid st scene scene-cap))
-  ([gid {:keys [step] :as st} scene cap]
-  (case step
-    ;; «everything but …»: the whole graph, then hides; a graph past the cap is cut (:total)
-    "all" (reading gid #(let [{:keys [ids total]} (proj/some-topics % gid cap)] {:ids ids :info (cond-> {:total total} (> total cap) (assoc :truncated true))}))
-    "show" (reading gid (fn [db] (let [t (proj/topics-of db gid (:ids st))]
-                                {:ids (filterv t (distinct (:ids st))) :info (if-let [m (missing db gid (:ids st))] {:missing m} {})})))
-    "expand" (reading gid #(expand % gid st))
-    "path" (reading gid #(path % gid st))
-    "select" (reading gid #(select % gid st))
-    "find" (find-step gid st)
-    "galaxy" (galaxy-step gid st)
-    "cycles" (cycles-step gid st)
-    "query" (run-query gid (:text st) {:cap cap})
-    "filter" (filtered gid (update st :limit #(or % cap)) scene)
-    "unreviewed" (reading gid #(unreviewed % gid st scene))
-    ("conversations" "questions") (reading gid #(conversed % gid st scene))
-    "hide" (let [gone (into (set (:ids st)) (when (:type st) (reading gid #(proj/of-kind % gid scene (:type st)))))]
-             {:ids (filterv (complement gone) scene) :info {:hidden (- (count scene) (count (remove gone scene)))}}))))
-
 (defn replay
-  "A checked recipe's steps in order on graph `gid` → {:ids [topic …] :steps
-   [info …] :truncated n?}: `all` and `show` make the scene, `hide`,
-   `filter`, `unreviewed` and `conversations` take from it (first: make it), every
-   other step adds its topics after those already shown. At most `cap`
-   topics (`scene-cap` unless given; :truncated: how many there were, or
-   true when a step was itself cut at the cap)."
+  "A checked recipe (`checked`: ONE query step, the view's text) on graph
+   `gid` → `run-view`'s {:ids :steps :truncated?}. At most `cap` nodes
+   (`scene-cap` unless given — a watch or an action asks more: the COMPLETE result)."
   ([gid recipe] (replay gid recipe {}))
   ([gid recipe {:keys [cap] :or {cap scene-cap}}]
-  (let [{:keys [ids] :as r}
-        (reduce (fn [{:keys [ids] :as acc} st]
-                  (let [{new :ids info :info} (run-step gid st (when (seq (:steps acc)) ids) cap)
-                        shown (set ids)]
-                    (-> acc
-                        (assoc :ids (if (#{"all" "show" "hide" "filter" "unreviewed" "conversations" "questions"} (:step st)) new (into ids (remove shown) new)))
-                        (update :steps conj (assoc info :step (:step st))))))
-                {:ids [] :steps []} recipe)]
-    (cond-> (assoc r :ids (vec (take cap ids)))
-      (> (count ids) cap) (assoc :truncated (count ids))
-      (some :truncated (:steps r)) (update :truncated #(or % true))))))
+   (run-view gid (:text (first recipe)) {:cap cap})))
 
 (defn result
   "The COMPLETE result of `recipe` on graph `gid`, up to `cap` nodes — what a
@@ -583,14 +540,16 @@
 
 (defn save!
   "Create or update a view of graph `gid` → [status view-or-{:error}]. An id
-   already taken by another graph's view: 409. Its owner stays who made it."
+   already taken by another graph's view: 409. Its owner stays who made it.
+   Kept as its QUERY (`checked`: one query step, its text), however it was sent."
   [gid view]
-  (let [v (cond-> view (sequential? (:recipe view)) (update :recipe #(mapv normalize %)))]
-    (if-let [p (some-> (m/explain view-schema v) me/humanize)]
+  (let [v (cond-> view (sequential? (:recipe view)) (update :recipe #(mapv normalize %)))
+        [as-query qp] (when (sequential? (:recipe v)) (checked (:recipe v)))]
+    (if-let [p (or (some-> (m/explain view-schema v) me/humanize) qp)]
       [400 {:error "not a view: {title, recipe [steps], prompt?, pinned?, owner?, id?}" :problems p}]
       (let [old (when (:id v) (saved-view (:id v)))
             now (System/currentTimeMillis)
-            recipe (json/write-str (:recipe v))]
+            recipe (json/write-str as-query)]
         (cond
           (not (graphs/exists? gid)) [404 {:error (str "no graph " gid)}]
           (and old (not= gid (:graph old))) [409 {:error (str "view " (:id v) " belongs to another graph")}]
@@ -602,6 +561,17 @@
                   (x! (str "INSERT INTO views (" cols ") VALUES (?,?,?,?,?,?,?,?,?)")
                       id gid (:title v) (:prompt v) recipe (not-empty (:owner v)) (if (:pinned v) 1 0) now now)
                   [200 (saved-view id)]))))))
+
+(defn as-queries!
+  "Every saved view kept as its query (`checked`) — the views saved before
+   2026-12-20 held steps. Once per start; a view already one query step is
+   left as it is, one that no longer reads is left too (it says why when opened)."
+  []
+  (doseq [[id recipe] (q "SELECT id, recipe FROM views")
+          :let [rc (try (json/read-str recipe :key-fn keyword) (catch Exception _ nil))
+                [r _] (when (sequential? rc) (checked rc))]
+          :when (and r (not= r (mapv normalize rc)))]
+    (x! "UPDATE views SET recipe=? WHERE id=?" (json/write-str r) id)))
 
 (defn delete!
   "View `id` of graph `gid` gone → [status body]."

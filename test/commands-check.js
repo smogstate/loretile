@@ -117,7 +117,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', p1: 'Платёжн
     await run('/find Платёжный');
     await page.waitForFunction(() => { const s = window.loretileScene(); return s && s.ids && s.ids.length; }, { timeout: 15000 }).catch(() => {});
     let scene = await page.evaluate(() => window.loretileScene());
-    check(scene && scene.recipe.some((st) => st.step === 'find' && st.query === 'Платёжный') && scene.ids.includes('p1'), '/find → a view whose recipe has a find step: ' + JSON.stringify(scene && scene.recipe));
+    check(scene && scene.parts.some((st) => st.step === 'find' && st.query === 'Платёжный') && scene.ids.includes('p1'), '/find → a view whose recipe has a find step: ' + JSON.stringify(scene && scene.recipe));
     check(/На карте — что нашлось по «Платёжный»/.test(await lastSys()), 'it says what was found');
 
     // (6) /save while a view is on
@@ -126,7 +126,8 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', p1: 'Платёжн
     await run('/save Платежи');
     await sleep(500);
     const vs = JSON.parse(await (await app.op('views', { graph: DATA, owner: 'Вера' })).text());
-    check(vs.some((v) => v.title === 'Платежи' && v.recipe.some((st) => st.step === 'find')), '/save stores the view on the server');
+    const vsteps = await Promise.all(vs.map((v) => page.evaluate((r) => window.loretileStepsOf(r), v.recipe)));
+    check(vs.some((v, i) => v.title === 'Платежи' && vsteps[i].some((st) => st.step === 'find')), '/save stores the view on the server');
 
     // (7) /home, then /view completes and opens it
     await run('/home');
@@ -149,7 +150,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', p1: 'Платёжн
     await page.waitForFunction((o) => cljs.core.deref(loretile.store.current) === o, { timeout: 15000 }, ONT).catch(() => {});
     const cur = await page.evaluate(() => { try { return String(cljs.core.deref(loretile.store.current)); } catch (_) { return ''; } });
     check(cur === ONT, '/graph Сервисы opens it: ' + cur);
-    check(/Открыт граф «Сервисы»/.test(await lastSys()), 'it says so');
+    check(/Открыт граф «Сервисы»/.test(await lastSys()), 'it says so: ' + await lastSys());
     await run('/graph Парк');
     await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length >= 5, { timeout: 15000 }).catch(() => {});
 

@@ -80,9 +80,11 @@
 (deftest expand-filters-and-caps
   (let [ex (fn [m] (let [r (step gen (merge {:step "expand"} m))] [(:ids r) (info r)]))]
     (testing "depth: nearest first"
-      (is (= [["c5" "c4" "c6"] {:shown 2 :more false}] (ex {:id "c5"})))
-      (is (= ["c5" "c4" "c6" "c3" "c7"] (first (ex {:id "c5" :depth 2}))))
-      (is (= [["c5" "c4" "c6" "c3"] {:shown 3 :more true}] (ex {:id "c5" :depth 2 :limit 3}))))
+      ;; the star system as a query: the centre, then its neighbours by id (a query has no
+      ;; «nearest first» — at depth 2 a LIMIT cuts by id; the map's own expand is depth 1)
+      (is (= [["c5" "c4" "c6"] {:total 3 :rows 2}] (ex {:id "c5"})))
+      (is (= ["c5" "c3" "c4" "c6" "c7"] (first (ex {:id "c5" :depth 2}))))
+      (is (= [["c5" "c3" "c4" "c6"] {:total 4 :rows 3 :more true}] (ex {:id "c5" :depth 2 :limit 3}))))
     (testing "direction and relation"
       (is (= ["c5" "c4"] (first (ex {:id "c5" :direction "out"}))) "c5 requires c4")
       (is (= ["c5" "c6"] (first (ex {:id "c5" :direction "in"}))))
@@ -91,12 +93,12 @@
       (let [[ids info] (ex {:id "h"})
             d (json/read-str (scenes/scene-json gen (step gen {:step "expand" :id "h"})))]
         (is (= 51 (count ids)))
-        (is (= {:shown 50 :more true} info))
+        (is (= {:total 51 :rows 50 :more true} info) "at most 50 neighbours unless asked")
         (is (= ids (get-in d ["scene" "ids"])))
         (is (= 71 (get-in d ["scene" "hidden" "h"])) "120 spokes + x, 50 shown")
         (is (= 50 (count (d "edges"))) "only the links among the scene")
         (is (= (set ids) (set (keep (fn [[id c]] (when (= "concepts" c) id)) (d "nodes")))) "its topics' rows, no far ends")))
-    (is (= {:missing ["nope"]} (second (ex {:id "nope"}))))))
+    (is (= ["nope"] (:missing (second (ex {:id "nope"})))) "a node named by id that is not there: said")))
 
 (deftest a-recipe-replays-as-its-steps-one-by-one
   (let [recipe [{:step "show" :ids ["c0" "lone" "nope"]}
@@ -106,11 +108,13 @@
                 {:step "expand" :id "h" :limit 5}
                 {:step "hide" :ids ["s0"]}]
         [r p] (scenes/checked recipe)
-        by-hand (reduce (fn [ids st] (let [{new :ids} (scenes/run-step gen st ids)]
-                                       (case (:step st) ("show" "hide") new (vec (distinct (concat ids new))))))
-                        [] r)
+        ;; by hand: each step's part run alone, joined as the view joins them
+        by-hand (reduce (fn [ids st] (let [{new :ids} (scenes/run-query gen (query/step-text st (empty? ids)))]
+                                       (case (:step st) "show" new "hide" (vec (remove (set new) ids)) (vec (distinct (concat ids new))))))
+                        [] (map scenes/normalize recipe))
         out (scenes/replay gen r)]
     (is (nil? p))
+    (is (= 1 (count r)) "every view is a query: one step, its text")
     (is (= by-hand (:ids out)))
     (is (= ["c0" "c1" "d0" "d1a" "d2" "d1b" "h" "s1" "s10" "s100" "s101"] (:ids out)) "ids sort as text")
     (is (= ["nope"] (:missing (first (:steps out)))))
@@ -146,22 +150,27 @@
 (deftest select-by-typed-fields
   (is (nil? (:error typed-made)) (pr-str typed-made))
   (let [sel (fn [m] (let [r (step typed (merge {:step "select" :type "Service"} m))] [(:ids r) (info r)]))]
-    (is (= [["auth" "mail" "pay" "ship"] {:total 4}] (sel {})) "by title")
+    (is (= [["auth" "mail" "pay" "ship"] {:total 4 :rows 4}] (sel {})) "by title")
     (is (= ["auth" "pay"] (first (sel {:where {:team "alpha"}}))) "a value (a JSON key comes keywordized)")
     (is (= ["auth" "mail" "pay"] (first (sel {:where {"team" ["alpha" "beta"]}}))) "one of values")
     (is (= ["mail" "pay"] (first (sel {:where {"replicas" {:min 2 :max 3}}}))) "a range")
     (is (= ["pay"] (first (sel {:where {"team" "alpha" "replicas" {:min 2}}}))) "both")
-    (is (= [["mail"] {:total 4 :next 2}] (sel {:limit 1 :from 1})) "paged")
-    (is (= [[] {:total 0}] (sel {:where {"team" "nobody"}})))
+    ;; a view's info is its query's: what this page holds, and that there is more
+    (is (= [["mail"] {:total 1 :rows 1 :more true}] (sel {:limit 1 :from 1})) "paged")
+    (is (= [[] {:total 0 :rows 0}] (sel {:where {"team" "nobody"}})))
     (testing "the identity field is read through its index"
-      (let [[w ps] (#'proj/select-where typed "Service" {"name" "pay"})
-            plan (str/join " " (map last (apply proj/rows @graphs/db (str "EXPLAIN QUERY PLAN SELECT id FROM nodes WHERE " w) ps)))]
+      (let [{:keys [sql params]} (qsql/statement (:plan (query/check (query/step-text {:step "select" :type "Service" :where {"name" "pay"}} true)
+                                                                   (scenes/vocabulary typed)))
+                                                 typed {:rows 100})
+            plan (str/join " " (map last (apply proj/rows @graphs/db (str "EXPLAIN QUERY PLAN " sql) params)))]
         (is (re-find #"USING INDEX nodes_key_" plan) plan)
         (is (= ["pay"] (first (sel {:where {"name" "pay"}}))))))
     (testing "hide a type"
       (let [hide (fn [t] (:ids (scenes/replay typed (first (scenes/checked [{:step "show" :ids ["pay" "auth"]} {:step "hide" :type t}])))))]
         (is (= [] (hide "Service")))
-        (is (= ["pay" "auth"] (hide "Other")))))))
+        ;; a type the ontology lacks is a problem the view says, not a hide that does nothing
+        (is (= [] (hide "Other")))
+        (is (re-find #"no type «Other»" (first (:problems (first (:steps (scenes/replay typed (first (scenes/checked [{:step "show" :ids ["pay"]} {:step "hide" :type "Other"}])))))))))))))
 
 (deftest a-filter-is-a-condition-checked-against-the-ontology
   (is (nil? (:error typed-made)) (pr-str typed-made))
@@ -184,7 +193,7 @@
       (is (= 4 (count (f "type = service")))))
     (testing "after other steps it narrows the scene; first, it makes it"
       (is (= ["pay"] (:ids (run {:step "show" :ids ["pay" "mail"]} {:step "filter" :where "team = \"alpha\""}))))
-      (is (= {:total 2 :step "filter"} (last (:steps (run {:step "filter" :where "team = \"alpha\""}))))))
+      (is (= {:total 2 :rows 2 :step "filter"} (last (:steps (run {:step "filter" :where "team = \"alpha\""}))))))
     (testing "text that does not read is no step; a name the ontology lacks matches nothing and says why"
       (is (some? (second (scenes/checked [{:step "filter" :where "team = "}]))))
       (is (some? (second (scenes/checked [{:step "filter" :where "team = \"a\" replicas = 1"}]))))
@@ -289,7 +298,7 @@
     (let [r (step gid {:step "galaxy" :hub "a5"})
           info (info r)]
       (is (= (set (concat (map #(str "a" %) (range 12)) ["b0"])) (set (:ids r))))
-      (is (= [12 12] [(:total info) (:shown info)]))
+      (is (= 13 (:total info)) "its 12 members and its border")
       (is (= [["b0"]] (map :ids (:border info))))
       (is (= 12 (count (:ids (step gid {:step "galaxy" :hub "a5" :border false}))))))
     (is (= ["solo"] (:missing (info (step gid {:step "galaxy" :hub "solo"})))))))
@@ -325,7 +334,7 @@
     (testing "cut at the limit, the last component too"
       (let [[ids i] (run {:limit 6})]
         (is (= ["a1" "a2" "a3" "a4" "a5" "b1"] ids))
-        (is (true? (:truncated i)))
+        (is (true? (:more i)) "its LIMIT reached")
         (is (= 4 (:count i)))))
     (testing "deterministic: two runs, and the fold's graph (the stdio server) give the same answer"
       (let [kg (:kg (graphs/kg-of cyc))]
@@ -371,6 +380,39 @@
                 (doseq [p (:paths info) [x y] (partition 2 1 p)] (is (contains? (get nbrs x) y))))
             (is (empty? (:paths info)))))))))
 
+(deftest every-view-is-one-query
+  (is (= 1 (:seq gen-made)) (pr-str gen-made))
+  (let [ids #(:ids (scenes/run-view gen %))]
+    (testing "parts joined left to right: UNION adds, EXCEPT takes away, INTERSECT keeps"
+      (is (= ["c0" "c1" "d0" "d1a" "d2" "d1b"]
+             (ids "MATCH (n) WHERE n.id IN ['c0', 'c1'] RETURN n UNION CALL path('d0', 'd2') YIELD n RETURN n")))
+      (is (= ["c0" "c1" "d0" "d1a" "d2"]
+             (ids "MATCH (n) WHERE n.id IN ['c0', 'c1'] RETURN n UNION CALL path('d0', 'd2') YIELD n RETURN n EXCEPT MATCH (n) WHERE n.id IN ['d1b'] RETURN n")))
+      (is (= ["c1"] (ids "MATCH (n) WHERE n.id IN ['c0', 'c1', 'd0'] RETURN n INTERSECT MATCH (n)-[:requires]->(:Concept) RETURN n"))
+          "INTERSECT read among the nodes shown so far")
+      (is (= ["c0" "d0"] (ids "MATCH (n) WHERE n.id IN ['c0'] RETURN n UNION MATCH (n) WHERE n.id IN ['d0'] RETURN n"))
+          "UNION adds nodes not yet shown (never read only among them)"))
+    (testing "CALL window: the nodes the map holds around a node, it first"
+      (let [w (ids "CALL window('c5') YIELD n RETURN n")]
+        (is (= "c5" (first w)))
+        (is (= (count w) (count (set w))))
+        (is (= #{"c4" "c6"} (set (take 2 (rest w)))) "its neighbours next")))
+    (testing "each part's info names its step; EXCEPT says how many it took"
+      (let [{:keys [steps]} (scenes/run-view gen "MATCH (n) WHERE n.id IN ['c0', 'nope'] RETURN n EXCEPT MATCH (n) WHERE n.id IN ['c0'] RETURN n")]
+        (is (= ["show" "hide"] (map :step steps)))
+        (is (= ["nope"] (:missing (first steps))) "a node named that is not there: said")
+        (is (= 1 (:hidden (second steps))))))
+    (testing "a part the ontology does not answer: nothing, and why"
+      (is (re-find #"no type «Nope»" (first (:problems (first (:steps (scenes/run-view gen "MATCH (n) RETURN n UNION MATCH (x:Nope) RETURN x")))))))))
+  (testing "a view saved as steps (before 2026-12-20) is kept as its query at the next start"
+    (let [[_ v] (scenes/save! gen {:title "Старый" :recipe [{:step "show" :ids ["c0"]}]})
+          old [{:step "show" :ids ["c0"]} {:step "expand" :id "c0"}]]
+      (#'scenes/x! "UPDATE views SET recipe=? WHERE id=?" (json/write-str old) (:id v))
+      (is (= old (:recipe (scenes/saved-view (:id v)))) "as stored before")
+      (scenes/as-queries!)
+      (is (= [{:step "query" :text (query/view-text old)}] (:recipe (scenes/saved-view (:id v)))))
+      (is (= ["c0" "c1"] (:ids (scenes/replay gen (:recipe (scenes/saved-view (:id v))))))))))
+
 ;; --- saved views ---------------------------------------------------------------------------
 
 (deftest views-are-kept-beside-the-graph
@@ -380,7 +422,8 @@
         [_ team] (save {:title "Для всех" :prompt "покажи хаб" :recipe recipe :owner "Аня" :pinned true})
         [_ other] (save {:title "Чужой" :recipe recipe :owner "Борис"})]
     (is (= 200 s1))
-    (is (= {:title "Хаб" :owner "Аня" :pinned false :graph gen :recipe recipe} (select-keys mine [:title :owner :pinned :graph :recipe])))
+    (is (= {:title "Хаб" :owner "Аня" :pinned false :graph gen :recipe [{:step "query" :text (query/view-text recipe)}]}
+           (select-keys mine [:title :owner :pinned :graph :recipe])) "kept as its query")
     (is (= 12 (count (:id mine))))
     (testing "listed: every pinned one and the caller's own; another's is unlisted, not hidden"
       (is (= [(:id team) (:id mine)] (filterv #{(:id team) (:id mine) (:id other)} (map :id (scenes/views gen "Аня")))) "pinned first")
@@ -481,7 +524,7 @@
   (testing "the counter and the queue, off the projection"
     (is (= {:topics 4 :reviewed 2 } (graphs/review rev)))
     (is (= ["c" "d"] (:ids (step rev {:step "unreviewed"}))) "first: the graph's unreviewed topics, by title")
-    (is (= 2 (:total (info (step rev {:step "unreviewed" :limit 1})))))
+    (is (= {:total 1 :rows 1 :more true} (info (step rev {:step "unreviewed" :limit 1}))) "a page, and that there is more")
     (is (= ["c"] (:ids (scenes/replay rev (first (scenes/checked [{:step "show" :ids ["a" "b" "c"]} {:step "unreviewed"}]))))) "after a step: the scene's own")
     (is (= [] (:ids (step rev {:step "unreviewed" :type "Nope"})))))
   (testing "a reader asks for reviewed nodes only; by default everything, marked"
@@ -703,6 +746,46 @@
     (is (= {:ids ["s1" "s2" "s3"]} (scenes/result sem [{:step "query" :text "MATCH (s:Service) RETURN s ORDER BY s.id"}] 5000)))
     (is (true? (:truncated (scenes/result sem [{:step "query" :text "MATCH (s:Service) RETURN s"}] 2))))))
 
+(deftest a-watch-reports-changes-or-a-count-crossing-its-line
+  (with-redefs [watches/quiet-ms 0]
+    (let [g "urn:test:scenes:watched3"
+          _ (graphs/append! g (tm/learning [(e g "c1" [:graph-set {:title "Третий"}] (topic "p") (topic "q"))]) 0)
+          author {:id "a-ivan" :name "Иван"}
+          [_ v] (scenes/save! g {:title "Все" :recipe [{:step "query" :text "MATCH (t:Concept) RETURN t"}]})
+          last-msg #(last (:messages (first (:conversations (conversations/listed {:graph g})))))
+          n-msgs #(count (:messages (first (:conversations (conversations/listed {:graph g})))))]
+      (testing "changes: a node in it that changes what it says is reported"
+        (let [[st w] (watches/watch! g {:kind "view" :ref (:id v) :author author :report "changes"})]
+          (is (= [200 "changes"] [st (:report w)]) (pr-str w))
+          (graphs/append! g [(e g "c2" [:node-set "p" {:title "Тема p, переименована"}])] 0)
+          (watches/check-graph! g)
+          (is (= {:changed ["p"] :added [] :report "changes"} (select-keys (:watch (last-msg)) [:changed :added :report])))
+          (is (re-find #"~1: Тема p, переименована" (:text (last-msg))))
+          ;; marked reviewed — by a person, as only one may
+          (graphs/append! g [(assoc (e g "c3" [:node-set "q" {:reviewed true}]) :ev/actor "a-ivan")] 0)
+          (watches/check-graph! g)
+          (is (= 1 (n-msgs)) "a review mark is no change of what it says: nothing said")))
+      (testing "the same watch with another report starts again from now"
+        (let [[st w] (watches/watch! g {:kind "view" :ref (:id v) :author author :report "count" :line {:op ">" :n 2}})]
+          (is (= [200 "count" {:op ">" :n 2}] [st (:report w) (:line w)]) (pr-str w))
+          (is (= 1 (count (watches/listed g "a-ivan"))) "still one watch")))
+      (testing "count: told when it crosses its line, either way — not on every change"
+        (graphs/append! g [(e g "c4" (topic "r"))] 0)
+        (watches/check-graph! g)
+        (is (= {:count 3 :holds true :line {:op ">" :n 2}} (select-keys (:watch (last-msg)) [:count :holds :line])))
+        (is (re-find #"3 nodes: > 2" (:text (last-msg))))
+        (let [k (n-msgs)]
+          (graphs/append! g [(e g "c5" (topic "s"))] 0)
+          (watches/check-graph! g)
+          (is (= k (n-msgs)) "4 is still past the line: nothing said")
+          (graphs/append! g [(e g "c6" [:node-remove "r"] [:node-remove "s"])] 0)
+          (watches/check-graph! g)
+          (is (= (inc k) (n-msgs)))
+          (is (= {:count 2 :holds false} (select-keys (:watch (last-msg)) [:count :holds])) "back under it: said once")))
+      (testing "a line that does not read is refused"
+        (is (= 400 (first (watches/watch! g {:kind "view" :ref (:id v) :author author :report "count" :line {:op "=" :n 2}}))))
+        (is (= 400 (first (watches/watch! g {:kind "view" :ref (:id v) :author author :report "often"}))))))))
+
 (deftest a-watch-follows-only-its-graph-ends-with-its-view-and-tells-a-problem-once
   (with-redefs [watches/quiet-ms 0]
     (let [g "urn:test:scenes:watched2"
@@ -724,6 +807,19 @@
         (let [m (last (:messages (first (:conversations (conversations/listed {:graph g})))))]
           (is (re-find #"the watch ended" (:text m)))
           (is (:ended (:watch m))))))))
+
+(deftest a-link-either-way-is-found-by-its-ends
+  ;; «add neighbours» is a query (-[]- from a node by id): its links found through each
+  ;; end's own index and taken by rowid — an OR of the ends read every link of the graph
+  ;; (1M topics: stopped at the 3 s budget, 2026-12-20)
+  (is (nil? (:error gen-made)) (pr-str gen-made))
+  (let [text (query/star-text "h" {:limit 50})
+        {:keys [sql params]} (qsql/statement (:plan (query/check text (scenes/vocabulary gen))) gen {:rows 1000})
+        plan (str/join " | " (map last (apply proj/rows @graphs/db (str "EXPLAIN QUERY PLAN " sql) params)))]
+    (is (re-find #"SEARCH e0 USING INTEGER PRIMARY KEY" plan) plan)
+    (is (not (re-find #"SEARCH e0 USING INDEX \w+ \(graph=\?\)" plan)) "never every link of the graph")
+    (is (= 51 (count (:ids (scenes/run-query gen text)))) "the hub and 50 of its neighbours, as before")
+    (is (= ["c5" "c4" "c6"] (:ids (scenes/run-query gen (query/star-text "c5" {})))) "both ways")))
 
 (deftest a-walk-starts-from-what-the-statement-narrowed
   (is (nil? (:error gen-made)) (pr-str gen-made))

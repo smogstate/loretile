@@ -183,7 +183,7 @@ const SURFACE = [{ version: '1.0', createSurface: {
     await page.waitForFunction(() => { const s = window.loretileScene(); return s && s.ids && s.ids.length === 2; }, { timeout: 15000 }).catch(() => {});
     const s = await page.evaluate(() => window.loretileScene());
     const saved = JSON.parse(await (await app.op('views', { graph: DATA, owner: 'Вера' })).text());
-    check(s && s.recipe.length === 1 && s.recipe[0].step === 'show' && s.ids.sort().join() === 'a,b' && !s.saved && saved.length === 0,
+    check(s && s.parts.length === 1 && s.parts[0].step === 'show' && s.ids.sort().join() === 'a,b' && !s.saved && saved.length === 0,
       `the ViewButton builds the view (${s && s.ids}) and saves nothing (${saved.length} saved)`);
 
     // (7) an unsupported ui: the text stays, a muted note, no crash

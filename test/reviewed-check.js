@@ -89,7 +89,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     check(await until(() => { const s = window.loretileScene(); return s && s.ids && s.ids.length === 7 && document.querySelectorAll('svg.graph .node:not(.node-ghost)').length === 7; }, 15000),
       'a view of the seven not reviewed');
     let s = await page.evaluate(() => window.loretileScene());
-    check(s.recipe.length === 1 && s.recipe[0].step === 'unreviewed' && !s.ids.includes('a') && !s.ids.includes('b'), `its recipe: ${JSON.stringify(s.recipe)}`);
+    check(s.parts.length === 1 && s.parts[0].step === 'unreviewed' && !s.ids.includes('a') && !s.ids.includes('b'), `its recipe: ${JSON.stringify(s.recipe)}`);
     check(/непросмотренные/.test(await text('.vb-words')), `the bar: «${await text('.vb-words')}»`);
     await page.click('.vb-save'); await page.waitForSelector('.view-save input[name=title]');
     await page.$eval('.view-save input[name=title]', (i) => { i.value = 'Проверить'; });

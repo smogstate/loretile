@@ -21,6 +21,7 @@
             [loretile.i18n :refer [t]]
             [loretile.ops :as ops]
             [loretile.profile :as profile]
+            [loretile.query :as query]
             [loretile.scene :as scene]
             [loretile.store :as store]
             [loretile.sync :as sync]))
@@ -28,15 +29,13 @@
 ;; --- compare ---------------------------------------------------------------------------
 
 (defn comparable
-  "The scene's one query or filter, as compare takes it — {:text :filter?} —
-   or nil (a view of other steps, or of a CALL, is not compared)."
+  "The scene on, as compare takes it — {:text} (every view is a query) — or
+   nil when a part CALLs the graph's algorithms (they read it only as it is now)."
   []
-  (let [rc (scene/recipe) st (first rc)]
-    (when (= 1 (count rc))
-      (case (:step st)
-        "query" (when-not (re-find #"(?i)\bcall\s" (:text st)) {:text (:text st)})
-        "filter" {:text (:where st) :filter? true}
-        nil))))
+  (when-let [text (:text (first (scene/recipe)))]
+    (let [{:keys [parts]} (query/parse-view text)]
+      (when (and (seq parts) (not-any? (fn [p] (some :call (:matches (:query p)))) parts))
+        {:text text}))))
 
 (defonce compare-open (r/atom nil))   ; nil | {:at ms :answer … :error …}
 (defonce act-open (r/atom nil))       ; nil | {:kind :field|:type|:link …}

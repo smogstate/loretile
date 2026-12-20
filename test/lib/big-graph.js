@@ -1,10 +1,13 @@
 // A synthetic graph of N topics as log.edn events (wiki/Graph-Store.md): one
 // source, topics drafted from it (≈ 30-word definitions), an explanation on
 // every 4th topic, 2 `requires` links per topic to earlier ones (acyclic), a
-// course on the first six. Deterministic.
+// course on the first six. Deterministic. `{ typed: true }`: the topics typed as
+// today's graphs are (a Concept of «Обучение», the Learning model) — the
+// caller binds the graph to it (test/bigscale-measure.js writes its copy first).
 const WORDS = 'анализ данные модель процесс правило система роль метрика решение запрос таблица отчёт поле ключ индекс связь группа фильтр порядок итог счёт сумма среднее период клиент заказ товар склад поставка договор риск контроль аудит доступ политика версия журнал событие источник цель шаг этап проверка ошибка'.split(' ');
 function rng(seed) { return () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }; }
-function bigGraph(n, gid = 'urn:test:big') {
+function bigGraph(n, gid = 'urn:test:big', { typed = false } = {}) {
+  const kind = typed ? ':Concept' : ':definition';
   const r = rng(7);
   const words = (k) => Array.from({ length: k }, () => WORDS[Math.floor(r() * WORDS.length)]).join(' ');
   const ev = [];
@@ -13,7 +16,7 @@ function bigGraph(n, gid = 'urn:test:big') {
   push(`[:graph-set {:title "Большой граф"}]`);
   push(`[:node-set "src" {:title "Справочник" :is :source}]`);
   for (let i = 0; i < n; i++) {
-    push(`[:node-set "t${i}" {:title "Тема ${i} ${words(2)}" :definition "${words(30)}" :kind :definition :source-id "src"}]`);
+    push(`[:node-set "t${i}" {:title "Тема ${i} ${words(2)}" :definition "${words(30)}" :kind ${kind} :source-id "src"}]`);
     if (i % 4 === 0)
       push(`[:node-set "o${i}" {:concept-id "t${i}" :kind :explanation :level :novice :locale "ru" :origin :authored :text "${words(60)}" :grounded-in "src" :is :object}]`);
   }

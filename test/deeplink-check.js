@@ -127,6 +127,20 @@ const enc = encodeURIComponent;
     check(await p.$('.app.read-only') !== null, 'its original, read-only');
     await p.close();
 
+    // ---- a graph made AFTER the page read the server's list: opened, not «deleted» ----
+    // (the exploratory test 2026-12-20: a stale list said a teammate's new graph was gone)
+    {
+      p = await fresh();
+      await p.goto(app.base + '#/g/' + enc(A), { waitUntil: 'networkidle0' });
+      await on(p, A);
+      const NEW = 'urn:test:delta';
+      check((await patch({ graph: NEW, id: 'c-delta', create: { title: 'Дельта' },
+        nodes: [{ id: 'n1', type: 'Concept', title: 'Дельта один' }, { id: 'n2', type: 'Concept', title: 'Дельта два' }] })).stored, 'a graph made after the page loaded');
+      await p.evaluate((g) => { location.hash = '#/g/' + encodeURIComponent(g); }, NEW);
+      check(await on(p, NEW) && !/:graph-deleted/.test(await error(p)), 'its link opens it — the list asked again, no «deleted» notice: ' + await error(p));
+      await p.close();
+    }
+
     // ---- a deleted graph, a mistyped one: the Graphs view with the notice ----
     for (const [g, what] of [[C, 'a deleted graph'], ['urn:test:typo', 'a graph the server never had'], ['not a urn', 'not a URN']]) {
       p = await fresh();
@@ -142,7 +156,7 @@ const enc = encodeURIComponent;
     // ---- the link wins over the tab's graph; the other tab stays ----
     await t1.bringToFront();
     await t1.evaluate((b) => { location.hash = '#/g/' + encodeURIComponent(b); }, B);
-    check(await on(t1, B), 'tab 1 on graph B ' + await t1.evaluate(() => [location.hash, cljs.core.deref(loretile.store.current), loretile.store.loading_QMARK_(), document.querySelectorAll('svg.graph .node').length].join(' ')));
+    check(await on(t1, B), 'tab 1 on graph B ' + await t1.evaluate(() => [location.hash, cljs.core.deref(loretile.store.current), loretile.store.loading_QMARK_(), document.querySelectorAll('svg.graph .node').length, JSON.stringify(window.loretileScene()), Object.keys(cljs.core.clj__GT_js(loretile.store.kg()).concepts || {}).length, document.querySelector('.empty') ? 'EMPTY' : '', (document.querySelector('.error') || {}).textContent, document.visibilityState].join(' ')));
     const t2 = await tab(ctx1);
     await t2.goto(nodeLink, { waitUntil: 'networkidle0' });
     check(await on(t2, A), 'a new tab opens the linked graph A, not the last one opened (B)');

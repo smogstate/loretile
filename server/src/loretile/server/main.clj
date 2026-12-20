@@ -667,17 +667,28 @@
          (log "cannot load config:" (ex-message e))
          (System/exit 1)))
   (config/start-reloading!)
+  (when (graphs/configured?) (demos/seed!))
+  ;; listening FIRST: the passes below read every graph, and the first read of a graph
+  ;; builds its projection (a 1M-topic graph: ~22 min, 2026-12-20 — the port stayed
+  ;; shut that long). They run after, in order, on one thread; a request to a graph
+  ;; one of them is projecting waits on that graph's lock, as any first access does.
+  (start!)
   (when (graphs/configured?)
-    (demos/seed!)
-    ;; a release that changed the fold: every graph rebuilt aside, its old rows answering meanwhile
-    (graphs/rebuild-stale!)
-    ;; graphs written before models existed bind to the Learning model
-    (migrate/migrate!)
-    ;; expert questions (2026-12-15) become conversations, once per graph
-    (conversations/migrate!)
-    ;; their search index: a database from before it, the migration's — once
-    (conversations/index-all!)
-    (embedder/start! graphs/db)
-    ;; watches: one background loop over the graphs that have them
-    (watches/start!))
-  (start!))
+    (future
+      (try
+        (let [t0 (System/currentTimeMillis)]
+          ;; a release that changed the fold: every graph rebuilt aside, its old rows answering meanwhile
+          (graphs/rebuild-stale!)
+          ;; graphs written before models existed bind to the Learning model
+          (migrate/migrate!)
+          ;; expert questions (2026-12-15) become conversations, once per graph
+          (conversations/migrate!)
+          ;; every view is a query (2026-12-20): views saved as steps kept as their text
+          (scenes/as-queries!)
+          ;; their search index: a database from before it, the migration's — once
+          (conversations/index-all!)
+          (embedder/start! graphs/db)
+          ;; watches: one background loop over the graphs that have them
+          (watches/start!)
+          (log "start-up passes done in" (- (System/currentTimeMillis) t0) "ms"))
+        (catch Throwable e (log "a start-up pass failed:" (ex-message e)))))))

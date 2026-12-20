@@ -1004,12 +1004,18 @@
                  [{:error :bad-split :detail :material-unassigned}])
                (cond
                  (:ontology-graph? (heads after))
-                 (some-> (let [v (vocabulary (materialize after))]
-                           (if-let [why (profile/draft-problems v)]
+                 ;; the CHANGE is judged, not the whole ontology (issue #13, 2026-12-20): a problem
+                 ;; already there before it refuses nothing — one left anywhere blocked every
+                 ;; later edit, unrelated ones too, and so the very edit that would fix it
+                 (some-> (let [v (vocabulary (materialize after))
+                               was (when (:ontology-graph? (heads r)) (delay (vocabulary (materialize r))))
+                               why (profile/draft-problems v)]
+                           (if (and why (not (and was (= why (profile/draft-problems @was)))))
                              {:error :bad-profile :detail why}
                              ;; the model check (loretile.typing) while the model is WRITTEN: only
                              ;; what can never become right is refused; the rest waits for the copy
-                             (when-let [why (typing/draft-problems v)]
+                             (when-let [why (not-empty (let [now (typing/draft-problems v)]
+                                                         (if (and (seq now) was) (vec (remove (set (typing/draft-problems @was)) now)) now)))]
                                {:error :bad-model :detail (vec (take 20 why))})))
                          vector)
                  ;; a migration (2026-11-20): the new copy and the retyped data,

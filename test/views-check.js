@@ -118,7 +118,7 @@ const STATE = () => {
     // (0) hide from Home: the map becomes a draft of everything but it
     await menu(T.h, 'nm-hide');
     s = await drawn(8);
-    check(s.scene && s.scene.recipe.map((x) => x.step).join() === 'all,hide' && !s.titles.includes(T.h) && s.titles.length === 8,
+    check(s.scene && s.scene.parts.map((x) => x.step).join() === 'all,hide' && !s.titles.includes(T.h) && s.titles.length === 8,
       `hide on Home → «whole graph · hidden 1»: everything but «${T.h}» (${s.titles.length}; «${s.words}»)`);
     check(s.words === 'весь граф · скрыто: 1' && s.home, `the bar: «${s.words}», with Home`);
     await page.click('.vb-home'); s = await drawn(9);
@@ -127,7 +127,7 @@ const STATE = () => {
     // (1) show only this
     await menu(T.a, 'nm-only');
     s = await drawn(1);
-    check(s.titles.join() === T.a && s.scene.recipe.length === 1, `«show only this» → only «${T.a}» on the map (${s.titles})`);
+    check(s.titles.join() === T.a && s.scene.parts.length === 1, `«show only this» → only «${T.a}» on the map (${s.titles})`);
     check(s.words === T.a && s.home && s.back, `the bar names it («${s.words}»), with Back and Home`);
     const badge = s.nodes[0].badge;
     check(badge === '+4', `its «+N» says how many links lead out of the scene (${badge})`);
@@ -202,11 +202,12 @@ const STATE = () => {
     {
       const before = JSON.stringify((await state()).scene.recipe);
       let asked = 0; const onReq = (r) => { if (r.url().includes('api/graph/scene')) asked++; }; page.on('request', onReq);
-      await page.evaluate(() => loretile.scene.show_BANG_(Array.from({ length: 2001 }, (_, i) => 'x' + i)));
+      // a view past what the server reads (64 000 characters: every view is a query, its text bounded)
+      await page.evaluate(() => loretile.scene.show_BANG_(Array.from({ length: 3000 }, (_, i) => 'a-node-id-long-enough-' + i)));
       await page.waitForSelector('.error', { timeout: 10000 }).catch(() => {});
       const banner = await page.$eval('.error', (e) => e.textContent).catch(() => '');
       s = await drawn(5);
-      check(/Вид не построен/.test(banner) && /2000/.test(banner) && !/HTTP 400/.test(banner),
+      check(/Вид не построен/.test(banner) && /64000/.test(banner) && !/HTTP 400/.test(banner),
         'a refused step: the server\'s reason in the error banner — ' + banner.slice(0, 140));
       check(JSON.stringify(s.scene.recipe) === before && !(await page.$('.vb-note')), 'and the step is taken back, no note left on the map');
       const n = asked; await sleep(6000);
@@ -223,10 +224,10 @@ const STATE = () => {
       for (let i = 0; i < 55; i++) await page.evaluate((i) => loretile.scene.hide_BANG_(['nope' + i]), i);
       await sleep(1500);
       const long = await page.evaluate(() => window.loretileScene());
-      check(long.recipe.length <= 50 && !(await page.$('.error')), `55 more steps: the recipe stays at ${long.recipe.length} ≤ 50, no refusal`);
+      check(long.parts.length <= 50 && !(await page.$('.error')), `55 more steps: the view stays at ${long.parts.length} ≤ 50 parts, no refusal`);
       await page.evaluate(() => loretile.scene.show_BANG_(['a']));
       s = await drawn(1);
-      check(s.scene.recipe.length === 1 && s.scene.recipe[0].step === 'show', '«show only this» starts the recipe anew: ' + JSON.stringify(s.scene.recipe));
+      check(s.scene.parts.length === 1 && s.scene.parts[0].step === 'show', '«show only this» starts the view anew: ' + JSON.stringify(s.scene.recipe));
       // back to where the session was (56 steps back), for the cases after
       for (let i = 0; i < 60 && JSON.stringify((await page.evaluate(() => window.loretileScene())).recipe) !== was; i++) await page.evaluate(() => loretile.scene.back_BANG_());
       s = await drawn(5);
@@ -246,7 +247,9 @@ const STATE = () => {
     const vid = s.hash.slice(4);
     check(/^#\/v\/\w+$/.test(s.hash) && s.scene.saved && s.scene.saved.title === 'Пути к Эпсилону' && !s.scene['dirty?'], `saved: its address is ${s.hash}`);
     const listed = JSON.parse(await (await app.op('views', { graph: DATA, owner: 'Вера' })).text());
-    check(listed.length === 1 && listed[0].owner === 'Вера' && listed[0].recipe.length === 4 && !listed[0].pinned, 'the server keeps it, the Settings name its owner, not pinned');
+    const listedSteps = listed.length ? await page.evaluate((r) => window.loretileStepsOf(r), listed[0].recipe) : [];
+    check(listed.length === 1 && listed[0].owner === 'Вера' && listed[0].recipe.length === 1 && listed[0].recipe[0].step === 'query' && listedSteps.length === 4 && !listed[0].pinned,
+      'the server keeps it as its query (four parts), the Settings name its owner, not pinned ' + JSON.stringify(listedSteps));
     await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-open', { timeout: 5000 }).catch(() => {});
     check(await page.$$eval('.views-menu .view-open', (bs) => bs.map((b) => b.textContent).join()) === 'Пути к Эпсилону', 'it is in the Views drop-down');
     check(await page.evaluate(() => localStorage.getItem('loretile-views-open')) === '1', 'the drop-down open is remembered on this device');
@@ -319,7 +322,7 @@ const STATE = () => {
     await page.type('.cmd-input', T.h); await sleep(300);
     await page.keyboard.press('Enter');
     s = await drawn(6);
-    check(s.titles.includes(T.h) && s.scene['dirty?'] && !/^#\/v\//.test(s.hash), `Enter on a topic outside: added to the view (a draft now, off its address: ${s.hash})`);
+    check(s.titles.includes(T.h) && s.scene['dirty?'] && !/^#\/v\//.test(s.hash), `Enter on a topic outside: added to the view (a draft now, off its address: ${s.hash}; ${s.titles}; ${JSON.stringify(s.scene.parts)})`);
 
     // (8) Escape twice → Home
     await page.keyboard.press('Escape'); await sleep(150);
@@ -346,11 +349,11 @@ const STATE = () => {
     check(its.some(([c, t]) => /nm-type/.test(c) && t === 'Все узлы типа «Service»') && its.some(([c, t]) => /nm-cycles/.test(c) && t === 'Найти циклы'),
       'the node menu offers «every node of its type» and «find cycles»: ' + JSON.stringify(its.slice(-2)));
     s = await drawn(7);
-    check(s.scene.recipe.slice(-1)[0].step === 'select' && s.scene.recipe.slice(-1)[0].type === 'Service' && s.titles.length === 7,
+    check(s.scene.parts.slice(-1)[0].step === 'select' && s.scene.parts.slice(-1)[0].type === 'Service' && s.titles.length === 7,
       `«every node of its type» shows the seven services (${s.titles.length}; «${s.words}»)`);
     await menu(T.a, 'nm-cycles');
     s = await drawn(0);
-    check(s.scene.recipe.length === 1 && s.scene.recipe[0].step === 'cycles' && s.note === 'Циклов нет' && !(await page.$('.vb-save')),
+    check(s.scene.parts.length === 1 && s.scene.parts[0].step === 'cycles' && s.note === 'Циклов нет' && !(await page.$('.vb-save')),
       `«find cycles» on a graph with none: the note «${s.note}», no Save for an empty scene`);
     await shot('views-no-cycles');
     await page.click('.vb-home'); await drawn(9);
@@ -392,7 +395,8 @@ const STATE = () => {
     check(!!(await page.$('.vb-save-galaxy')), 'at a galaxy level the bar offers «Сохранить как вид»');
     await page.click('.vb-save-galaxy'); await sleep(800);
     const gv = JSON.parse(await (await app.op('views', { graph: BIG, owner: 'Вера' })).text());
-    check(gv.length === 1 && gv[0].recipe.length === 1 && gv[0].recipe[0].step === 'galaxy' && gv[0].recipe[0].border === true && gv[0].recipe[0].hub === home,
+    const gvs = gv.length ? await page.evaluate((r) => window.loretileStepsOf(r), gv[0].recipe) : [];
+    check(gv.length === 1 && gvs.length === 1 && gvs[0].step === 'galaxy' && gvs[0].border === true && gvs[0].hub === home,
       'saved in one shot: galaxy {hub, border: true} — ' + JSON.stringify(gv[0] && gv[0].recipe));
     await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-open');
     await page.click('.views-menu .view-open');

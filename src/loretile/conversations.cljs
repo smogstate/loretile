@@ -475,17 +475,42 @@
 
 (defn- who [{:keys [author name]}] (case author "assistant" (t :ui/conv-ai) "watch" (t :ui/watch-author) name))
 
+(defn- watch-line
+  "A watch's report as ONE line in this person's words — what a card or a
+   thread's head shows (the server's own text is for agents and logs)."
+  [{:keys [what title added-count removed-count changed-count ended problem report line holds] n-now :count}]
+  (cond
+    ended (t :ui/watch-ended {"{why}" ended})
+    problem (t :ui/watch-problem {"{why}" problem})
+    (= "count" report) (t (if holds :ui/watch-said-count :ui/watch-said-count-back)
+                          {"{title}" title "{n}" n-now "{op}" (:op line) "{line}" (:n line)})
+    :else (str/join " " (remove nil? [(t (if (= "question" what) :ui/watch-said-question :ui/watch-said-view) {"{title}" title})
+                                      (when (pos? (or added-count 0)) (t :ui/watch-added {"{n}" added-count}))
+                                      (when (pos? (or changed-count 0)) (t :ui/watch-changed {"{n}" changed-count}))
+                                      (when (pos? (or removed-count 0)) (t :ui/watch-removed {"{n}" removed-count}))]))))
+
+(defn- text-of
+  "Message `m`'s text as this person reads it: a watch's report in their words."
+  [m]
+  (if (:watch m) (watch-line (:watch m)) (:text m)))
+
 (defn- watch-said
   "A watch's report (loretile.server.watches) in this person's words: what it
-   watches (a view: a link to it), the nodes that came in (links) and the ones that went — the
-   counts whole, the first ones named — or that the watch ended, or cannot
-   follow what it watches, and why."
-  [{:keys [what ref title added removed added-count removed-count named ended problem]}]
+   watches (a view: a link to it), the nodes that came in (links), those that
+   changed (a watch of changes) and the ones that went — the counts whole,
+   the first ones named — or, for a count, that it crossed its line; or that
+   the watch ended, or cannot follow what it watches, and why."
+  [{:keys [what ref title added removed added-count removed-count named ended problem report changed changed-count line holds] n-now :count}]
   (let [nm (fn [id] (or (get named (keyword id)) (get named id) id))
         what-k (if (= "question" what) :ui/watch-said-question :ui/watch-said-view)]
     (cond
       ended [:span (t :ui/watch-ended {"{why}" ended})]
       problem [:span (t :ui/watch-problem {"{why}" problem})]
+      (= "count" report)
+      [:<>
+       [:span.watch-count (t (if holds :ui/watch-said-count :ui/watch-said-count-back)
+                             {"{title}" title "{n}" n-now "{op}" (:op line) "{line}" (:n line)})]
+       (when (and (= "view" what) ref) [:<> " " [:a.watch-view {:href (str "#/v/" (js/encodeURIComponent ref))} (t :ui/watch-open-view)]])]
       :else
       [:<>
        [:span (t what-k {"{title}" title})]
@@ -495,6 +520,10 @@
          [:span.watch-added " " (t :ui/watch-added {"{n}" (or added-count (count added))}) " "
           (for [id added] ^{:key id} [:a {:href (str "#/c/" (js/encodeURIComponent id))} (nm id) " "])
           (when (> (or added-count 0) (count added)) (t :ui/watch-more {"{n}" (- added-count (count added))}))])
+       (when (seq changed)
+         [:span.watch-changed " " (t :ui/watch-changed {"{n}" (or changed-count (count changed))}) " "
+          (for [id changed] ^{:key id} [:a {:href (str "#/c/" (js/encodeURIComponent id))} (nm id) " "])
+          (when (> (or changed-count 0) (count changed)) (t :ui/watch-more {"{n}" (- changed-count (count changed))}))])
        (when (seq removed)
          [:span.watch-removed " " (t :ui/watch-removed {"{n}" (or removed-count (count removed))}) " "
           (interpose ", " (for [id removed] ^{:key id} [:span (nm id)]))
@@ -562,7 +591,7 @@
                                     (js/setTimeout #(.scrollIntoView el #js {:block "nearest"}) 250)))}
      [:button.conv-head {:aria-expanded open? :on-click #(swap! opened (if open? disj conj) id)}
       (when (new? c) [:span.conv-new {:title (t :ui/conv-new) :aria-label (t :ui/conv-new)}])
-      [:span.conv-first (clip (:text (first messages)) 140)]
+      [:span.conv-first (clip (text-of (first messages)) 140)]
       [:span.conv-n [icons/icon :chat] (count messages)]
       [:span.conv-status (t (if (= "open" status) :ui/conv-open :ui/conv-resolved))]]
      (when open? [thread gid c])]))
@@ -678,8 +707,8 @@
                 [:span.conv-card-about (when (new? c) [:span.conv-new {:title (t :ui/conv-new) :aria-label (t :ui/conv-new)}]) (about c)]
                 (when (not= graph cur) [:span.conv-card-graph (graph-name graph)])
                 (if said
-                  [:span.conv-card-first [:b.conv-card-who (who said)] ": " (clip (:text said) 200)]
-                  [:span.conv-card-first (clip (:text (first messages)) 200)])
+                  [:span.conv-card-first [:b.conv-card-who (who said)] ": " (clip (text-of said) 200)]
+                  [:span.conv-card-first (clip (text-of (first messages)) 200)])
                 ;; a search's hit: why it was found, the message that matched best
                 (when-let [{:keys [why words message]} (:match c)]
                   [:span.conv-card-why

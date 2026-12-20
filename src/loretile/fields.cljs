@@ -1195,7 +1195,10 @@
             write! (fn [nv & [then]] (reset! bad nil)
                      (when (not= nv v)
                        (store/after! (put! (out nv)) #(do (if (some? %)
-                                                            (do (reset! ed nil) (swap! refused-vals assoc [scope where] {:v nv :over v}) (swap! gen inc))
+                                                            ;; refused: put back as stored, and ALWAYS said why — a problem
+                                                            ;; elsewhere in the ontology was silent here (issue #13)
+                                                            (do (reset! ed nil) (swap! refused-vals assoc [scope where] {:v nv :over v}) (swap! gen inc)
+                                                                (reset! bad (refusal-words %)))
                                                             (swap! refused-vals dissoc [scope where]))
                                                           (when then (then %))))))
             hook (when hook

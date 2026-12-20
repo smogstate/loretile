@@ -19,6 +19,7 @@
             [loretile.fold :as fold]
             [loretile.graph-tools :as gt]
             [loretile.profile :as profile]
+            [loretile.query :as query]
             [loretile.schema :as schema]
             [loretile.server.config :as config]
             [loretile.server.conversations :as conversations]
@@ -206,6 +207,11 @@
 
 ;; --- traversal: a scene's steps, saved views (wiki/Views.md, loretile.server.scenes) ---
 
+(defn- view-steps
+  "A saved view's steps as they read (`query/steps-of` its query) — a view saved as steps, as written."
+  [recipe]
+  (mapcat #(if (= "query" (:step %)) (or (query/steps-of (:text %)) [%]) [%]) recipe))
+
 (defn- replayed
   "A recipe replayed on graph `gid` as a tool's [text error?]."
   [gid recipe]
@@ -257,14 +263,16 @@
              [(if (empty? vs)
                 "No pinned views of this graph."
                 (str/join "\n" (for [{:keys [id title prompt recipe]} vs]
-                                 (str id " — " title (when (seq prompt) (str " («" prompt "»)")) " · " (str/join ", " (map :step recipe))))))
+                                 (str id " — " title (when (seq prompt) (str " («" prompt "»)")) " · " (str/join ", " (map :step (view-steps recipe)))))))
               false]))}
    {:name "open-view"
     :description "Open a saved view by its id (list-views): its steps replayed on the graph as it stands now — the nodes it shows, the links among them, what each step found."
     :inputSchema {:type "object" :properties {:id {:type "string" :description "the view's id"}} :required ["id"]}
     :run (fn [{:keys [id]}]
            (if-let [{:keys [graph title recipe]} (scenes/saved-view id)]
-             (let [[text error?] (replayed graph recipe)] [(str title " (" graph ")\n" text) error?])
+             ;; every view is a query: its text first — what an agent can run or change itself (query-graph)
+             (let [[text error?] (replayed graph recipe)]
+               [(str title " (" graph ")\nQuery: " (str/replace (str (:text (first (first (scenes/checked recipe))))) #"\s*\n\s*" " ") "\n" text) error?])
              [(str "No view " id ".") true]))}])
 
 (def ^:private graph-reads

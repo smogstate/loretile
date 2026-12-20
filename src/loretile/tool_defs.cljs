@@ -517,7 +517,7 @@
   ;; i18n-ignore
   :doc "показать на карте вид, заданный ЗАПРОСОМ (подмножество Cypher/GQL); запрос сначала проверяется по онтологии — ошибки вернутся, исправь и повтори; вид — черновик, как всегда"
   :handler (view-step (fn [{:keys [query]}]
-                        (let [{:keys [problems]} (filters/check-query (str query))]
+                        (let [{:keys [problems]} (filters/check-view (str query))]
                           (if problems
                             (str "the query does not fit — fix it and call view-query again:\n" (str/join "\n" (map :msg problems)))
                             (stepped true #(filters/run-query! (str query)))))))})

@@ -6,6 +6,7 @@
    `POST /api/graph/watches {graph op …}`."
   (:require [promesa.core :as p]
             [reagent.core :as r]
+            [loretile.i18n :refer [t]]
             [loretile.identity :as identity]
             [loretile.store :as store]
             [loretile.sync :as sync]))
@@ -37,17 +38,57 @@
   (some #(when (and (= kind (:kind %)) (= ref (:ref %))) %) ws))
 
 (defn watch!
-  "Watch the view or question `ref`. A promise of the watch; rejected with the server's reason."
-  [kind ref]
+  "Watch the view or question `ref`; `opts` {:report \"nodes\" | \"changes\" |
+   \"count\", :line {:op :n}} (the server's `watches/reports`). A promise of the
+   watch; rejected with the server's reason."
+  [kind ref & [{:keys [report line]}]]
   (let [gid @store/current]
-    (-> (sync/graph-op "watches" {:graph gid :op "watch" :kind kind :ref ref :author (identity/current)})
+    (-> (sync/graph-op "watches" (cond-> {:graph gid :op "watch" :kind kind :ref ref :author (identity/current)}
+                                   report (assoc :report report)
+                                   line (assoc :line line)))
         (p/then (fn [text] (list! gid) (json text))))))
 
 (defn unwatch! [w]
   (let [gid @store/current]
     (-> (sync/graph-op "watches" {:graph gid :op "unwatch" :id (:id w)}) (p/then #(list! gid)))))
 
-(defn toggle!
-  "Watch `ref` when it is not watched, else stop. A promise."
-  [kind ref]
-  (if-let [w (watching (get @listed @store/current) kind ref)] (unwatch! w) (watch! kind ref)))
+(defn what-text
+  "What watch `w` reports, in words."
+  [{:keys [report line]}]
+  (case report
+    "changes" (t :ui/watch-report-changes)
+    "count" (t :ui/watch-report-count-is {"{op}" (:op line) "{n}" (:n line)})
+    (t :ui/watch-report-nodes)))
+
+(defn choice
+  "The watch of the view or question `ref` (`kind`): watched — what it reports
+   and «Stop watching»; else «Watch», which opens what to report: nodes come
+   and go, they change too, or their number crosses a line. `w` the watch
+   (`watching`, read once by the caller); `said!` shows a line to the person."
+  [kind ref w said!]
+  (r/with-let [open (r/atom false) report (r/atom "nodes") op (r/atom ">") n (r/atom "5")]
+    ;; every atom read ONCE here — never inside the lazy `for` below (it would not re-render)
+    (let [fail #(said! (ex-message %)) opened @open chosen @report]
+      (cond
+        w [:span.watch-choice
+           [:span.muted.watch-what (what-text w)] " "
+           [:button.link.view-watch.on {:on-click #(p/catch (unwatch! w) fail)} (t :ui/unwatch)]]
+        (not opened) [:button.link.view-watch {:on-click #(reset! open true)} (t :ui/watch)]
+        :else
+        [:span.watch-choice.watch-form
+         (for [[v k] [["nodes" :ui/watch-report-nodes] ["changes" :ui/watch-report-changes] ["count" :ui/watch-report-count]]]
+           ^{:key v} [:label.check [:input {:type "radio" :name (str "watch-" ref) :value v :checked (= v chosen)
+                                            :class (str "watch-report-" v) :on-change #(reset! report v)}] " " (t k)])
+         (when (= "count" chosen)
+           [:span.watch-line
+            [:select.watch-op {:value @op :on-change #(reset! op (.. % -target -value))}
+             (for [o [">" ">=" "<" "<="]] ^{:key o} [:option {:value o} o])]
+            [:input.watch-n {:type "number" :min 0 :value @n :on-change #(reset! n (.. % -target -value))}]])
+         [:span.row
+          [:button.primary.watch-start
+           {:on-click #(-> (watch! kind ref (cond-> {:report @report}
+                                              (= "count" @report) (assoc :line {:op @op :n (js/parseInt @n 10)})))
+                           (p/then (fn [_] (reset! open false) (said! (t :ui/watch-started))))
+                           (p/catch fail))}
+           (t :ui/watch)]
+          [:button.link {:on-click #(reset! open false)} (t :ui/cancel)]]]))))

@@ -124,7 +124,24 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     await page.click('.query-run');
     await drawn(2);
     check((await titles()).join() === [T.g, T.h].sort().join(), `edited and shown again: the stores read (${await titles()})`);
+
+    // (5b) a view of several parts — what «add neighbours» or «hide» make — reads and shows
+    // (the exploratory test 2026-12-20: the editor checked ONE query and refused UNION / EXCEPT)
     await page.click('.query-close');
+    await page.waitForFunction(() => !document.querySelector('.query-panel'));
+    await page.click('.vb-query');
+    await page.waitForSelector('.query-panel .fx-input');
+    await retype('.query-panel .fx-input', 'MATCH (s:Service)-[:reads]->(st:Store) RETURN DISTINCT st\nUNION MATCH (s:Service) WHERE s.team = "alpha" RETURN s\nEXCEPT MATCH (n) WHERE n.id IN [\'h\'] RETURN n');
+    check(/Подходит к онтологии/.test(await text('.query-panel .fx-ok')) && await has('.query-run'), 'a view of three parts fits and can be shown: ' + await text('.query-panel .fx-problems'));
+    await page.click('.query-run');
+    await drawn(3);
+    check((await titles()).join() === [T.a, T.b, T.g].sort().join(), `UNION adds, EXCEPT takes away (${await titles()})`);
+    await page.waitForFunction(() => !document.querySelector('.query-panel')).catch(() => {});
+    await page.click('.vb-query');
+    await page.waitForSelector('.query-panel .fx-input');
+    check(/UNION/.test(await page.evaluate(() => document.querySelector('.query-panel .fx-input').value)) && await has('.query-run'),
+      'the bar\'s «Query» on a view of several parts: its text, and it can be shown again');
+    await page.evaluate(() => document.querySelector('.query-close').click());   // the panel redraws as it settles: no element handle
 
     // (6) the assistant writes one: a misfit goes back with why, a fit is shown
     await page.evaluate((s) => { window.__script = s; window.__calls = []; }, [

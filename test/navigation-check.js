@@ -350,7 +350,7 @@ const shot = (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.
     n = nodeOf(s, 'Shipping service');
     await page.mouse.click(n.x, n.y); await sleep(600);
     const a1 = await page.evaluate(H);
-    check(a1.sel === 'shipping' && /expand/.test(a1.rc), `history: on A a scene step and a selection (${a1.rc}, sel ${a1.sel})`);
+    check(a1.sel === 'shipping' && /MATCH \(c \{id: 'order'\}\)/.test(a1.rc), `history: on A a scene step and a selection (${a1.rc}, sel ${a1.sel})`);
     // to B (its model) by the top bar's link
     await page.evaluate((g) => { location.hash = '#/g/' + encodeURIComponent(g) + '/'; }, ONT);
     await onGraph(ONT); await settle(page);

@@ -54,7 +54,9 @@ const du = (p) => { try { return fs.readdirSync(p).reduce((s, f) => s + fs.statS
   const batch = path.join(dir, 'big.edn');
   row('load average (1/5/15 min) at the start', load());
   let t = Date.now();
-  let evs = bigGraph(N, G);
+  // typed as today's graphs are, and bound to the Learning model below (its copy first):
+  // a graph with no model is bound by a migration at start, the whole graph folded first
+  let evs = bigGraph(N, G, { typed: true });
   const fd = fs.openSync(batch, 'w');   // line by line: one joined string past ≈ 500 MB is more than V8 holds
   for (let i = 0; i < evs.length; i += 10000) fs.writeSync(fd, evs.slice(i, i + 10000).join('\n') + '\n');
   fs.closeSync(fd);
@@ -67,8 +69,12 @@ const du = (p) => { try { return fs.readdirSync(p).reduce((s, f) => s + fs.statS
   // batches of 50 000 events (one SQLite row each — a row is at most 1 GB), each
   // in a transaction, the graph's summary (graphs/meta-of: title, count, time) with it
   execFileSync('java', [`-Xmx${HEAP}`, '--enable-native-access=ALL-UNNAMED', '-cp', cp, 'clojure.main', '-e', `
-    (require '[clojure.edn :as edn] '[clojure.java.io :as io] '[clojure.string :as str] '[loretile.server.events :as ev] '[loretile.server.projection :as proj])
-    (let [db (proj/open ${JSON.stringify(DB)}) st (ev/sqlite db)]
+    (require '[clojure.edn :as edn] '[clojure.java.io :as io] '[clojure.string :as str] '[loretile.fold :as fold] '[loretile.server.events :as ev] '[loretile.server.projection :as proj])
+    (let [db (proj/open ${JSON.stringify(DB)}) st (ev/sqlite db)
+          ;; the graph bound to «Обучение» as the server binds one: the model's copy (fold/ontology-copy-op)
+          model (mapv edn/read-string (remove #(or (str/blank? %) (str/starts-with? % ";")) (line-seq (io/reader "../kg/demo/learning-model.ru.edn"))))
+          copy (fold/ontology-copy-op (fold/kg model) fold/learning-model-id (:ev/id (peek model)))
+          bind {:ev/id "b0" :ev/ns "${G}" :ev/actor "gen" :ev/ts 1790000000000 :ev/type :change :ops [copy]}]
       (with-open [r (io/reader ${JSON.stringify(batch)})]
         (reduce (fn [[n m] lines]
                   (let [evs (mapv edn/read-string lines)
@@ -76,7 +82,8 @@ const du = (p) => { try { return fs.readdirSync(p).reduce((s, f) => s + fs.statS
                     (proj/transact! db #(do (ev/write-batch! st "${G}" n evs m) nil))
                     [(inc n) m]))
                 [1 {:id "${G}" :title "Большой граф" :events 0 :updated 0}]
-                (partition-all 50000 (remove str/blank? (line-seq r))))))`],
+                ;; the binding first, then the generated log
+                (partition-all 50000 (cons (pr-str bind) (remove str/blank? (line-seq r)))))))`],
     { cwd: path.join(ROOT, 'server'), stdio: ['ignore', 'inherit', 'inherit'] });
   row('events written to the store', `${Date.now() - t} ms (${mb(du(dir) - fs.statSync(batch).size)} of SQLite)`);
   fs.rmSync(batch);
@@ -122,11 +129,12 @@ const du = (p) => { try { return fs.readdirSync(p).reduce((s, f) => s + fs.statS
     const paths = [];
     for (const [a, b] of [[N - 1, 0], [Math.floor(N / 2), Math.floor(N / 3)], [N - 7, N - 9000], [12345 % N, N - 3], [1, 2]]) {
       s = await scene('api/graph/path', { from: 't' + a, to: 't' + b });
-      paths.push(`t${a}→t${b}: ${s.ms} ms, ${s.info.paths.length ? 'length ' + s.info.length + ', ' + s.info.paths.length + ' paths' : s.info.reason}, ${s.info.visited} visited`);
+      const ps = s.info.paths || [];   // a missing end: no paths, said in :problems
+      paths.push(`t${a}→t${b}: ${s.ms} ms, ${ps.length ? 'length ' + s.info.length + ', ' + ps.length + ' paths' : s.info.reason || (s.info.problems || []).join('; ')}, ${s.info.visited} visited`);
     }
     row('path between two topics (max-length 6)', paths.join('; '));
     s = await scene('api/graph/path', { from: 't' + (N - 1), to: 't' + Math.floor(N / 2), 'max-length': 12 });
-    row('path, max-length 12', `${s.ms} ms, ${s.info.paths.length ? 'length ' + s.info.length : s.info.reason}, ${s.info.visited} visited`);
+    row('path, max-length 12', `${s.ms} ms, ${(s.info.paths || []).length ? 'length ' + s.info.length : s.info.reason}, ${s.info.visited} visited`);
     s = await scene('api/graph/path', { from: 't' + (N - 1), to: 't' + Math.floor(N / 2), 'max-length': 2 });
     row('path not within max-length 2', `${s.ms} ms, ${s.info.reason}, ${s.info.visited} visited`);
     for (const k of [1, 2]) {   // every topic and link read (an acyclic graph is the whole O(topics + links) walk too)
@@ -152,14 +160,14 @@ const du = (p) => { try { return fs.readdirSync(p).reduce((s, f) => s + fs.statS
     // guarded edits: a property on a node, then a new link (the cycle check)
     const edits = [];
     for (let i = 0; i < 3; i++) {
-      r = await call('api/patch', { graph: G, id: 'edit-' + i, nodes: [{ id: 't' + (i * 1000 + 7), properties: { checked: String(i) } }] });
+      r = await call('api/patch', { graph: G, id: 'edit-' + i, nodes: [{ id: 't' + (i * 1000 + 7), title: 'Тема, правленная ' + i }] });   // a typed node: its title
       edits.push(r.json().stored ? r.ms : 'refused ' + r.text.slice(0, 80));
     }
     row('a guarded edit (patch, one node)', edits.join(', ') + ' ms');
     r = await call('api/patch', { graph: G, id: 'link-1', edges: [{ from: 't' + (N - 1), relation: 'requires', to: 't3' }] });
     row('a guarded new link (cycle check)', `${r.ms} ms${r.json().stored ? '' : ' (refused: ' + r.text.slice(0, 80) + ')'}`);
     // a patch of 10 000 nodes
-    const many = Array.from({ length: 10000 }, (_, i) => ({ id: 'p' + i, title: 'Patched ' + i, definition: 'a node written by the measurement, number ' + i }));
+    const many = Array.from({ length: 10000 }, (_, i) => ({ id: 'p' + i, type: 'Concept', title: 'Patched ' + i, definition: 'a node written by the measurement, number ' + i }));
     r = await call('api/patch', { graph: G, id: 'many-1', nodes: many });
     row('a patch of 10 000 nodes', `${r.ms} ms${r.json().stored ? '' : ' (refused: ' + r.text.slice(0, 80) + ')'}`);
     // word search
@@ -186,12 +194,12 @@ const du = (p) => { try { return fs.readdirSync(p).reduce((s, f) => s + fs.statS
       return [x.ms, x.json()]; };
     let [ms, m] = await mcp(1, 'анализ');
     row('the first MCP read (search-nodes)', `${ms} ms${m.error ? ' (error ' + JSON.stringify(m.error).slice(0, 80) + ')' : ''}`);
-    await call('api/patch', { graph: G, id: 'before-mcp', nodes: [{ id: 't1', properties: { touched: 'mcp' } }] });
+    await call('api/patch', { graph: G, id: 'before-mcp', nodes: [{ id: 't1', title: 'Тема 1, перед MCP' }] });
     [ms] = await mcp(2, 'данные');
     row('an MCP read right after a write', `${ms} ms`);
     [ms] = await mcp(3, 'риск');
     row('the next MCP read (nothing written between)', `${ms} ms`);
-    await call('api/patch', { graph: G, id: 'before-schema', nodes: [{ id: 't2', properties: { touched: 'schema' } }] });
+    await call('api/patch', { graph: G, id: 'before-schema', nodes: [{ id: 't2', title: 'Тема 2, перед схемой' }] });
     r = await call('api/schema', { graph: G }, false);
     row('/api/schema right after a write', `${r.ms} ms`);
     row('server memory before the whole-graph download', rss(server.pid));

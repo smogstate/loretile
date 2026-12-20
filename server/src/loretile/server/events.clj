@@ -117,6 +117,11 @@
   (exec! db "CREATE TABLE IF NOT EXISTS watches (id TEXT PRIMARY KEY, graph TEXT, kind TEXT, ref TEXT, owner TEXT, owner_name TEXT,
              last_ids TEXT, last_seq INTEGER, conversation TEXT, created INTEGER, problem TEXT, reported INTEGER)")
   ;; one watch per person and thing, held by the table itself
+  ;; what it reports (2026-12-20): `report` nodes | changes | count, `line` the count's
+  ;; {op n} — columns a file made before gains, its watches then report nodes
+  (doseq [c ["report" "line"]]
+    (when (empty? (rows db "SELECT 1 FROM pragma_table_info('watches') WHERE name=?" c))
+      (exec! db (str "ALTER TABLE watches ADD COLUMN " c " TEXT"))))
   (exec! db "CREATE UNIQUE INDEX IF NOT EXISTS watches_one ON watches (graph, kind, ref, owner)")
   (exec! db "CREATE INDEX IF NOT EXISTS watches_graph ON watches (graph)")
   ;; conversations (loretile.server.conversations): people talking about an

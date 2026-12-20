@@ -95,7 +95,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта' }
     check(await until(() => { const s = window.loretileScene(); return s && s.ids && s.ids.length === 1 && document.querySelectorAll('svg.graph .node:not(.node-ghost)').length === 1; }, 15000),
       'a view of the node whose question waits');
     const s = await page.evaluate(() => window.loretileScene());
-    check(s.recipe.length === 1 && s.recipe[0].step === 'conversations' && s.ids[0] === 'a', `its recipe: ${JSON.stringify(s.recipe)} → ${s.ids}`);
+    check(s.parts.length === 1 && s.parts[0].step === 'conversations' && s.ids[0] === 'a', `its recipe: ${JSON.stringify(s.recipe)} → ${s.ids}`);
     check(/открытые обсуждения/.test(await text('.vb-words') || ''), `the bar: «${await text('.vb-words')}»`);
     await page.click('.vb-save'); await page.waitForSelector('.view-save input[name=title]');
     await page.$eval('.view-save input[name=title]', (i) => { i.value = 'Спросить'; });

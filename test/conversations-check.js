@@ -214,7 +214,7 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
     check(await until(() => { const s = window.loretileScene(); return s && s.ids && s.ids.length === 3; }, 15000),
       'its view: the nodes open conversations are on (Альфа, Бета, Гамма — a link\'s ends among them)');
     const s = await page.evaluate(() => window.loretileScene());
-    check(s.recipe[0].step === 'conversations' && /открытые обсуждения/.test(await text('.vb-words') || ''), `the step: ${JSON.stringify(s.recipe)}, «${await text('.vb-words')}»`);
+    check(s.parts[0].step === 'conversations' && /открытые обсуждения/.test(await text('.vb-words') || ''), `the step: ${JSON.stringify(s.recipe)}, «${await text('.vb-words')}»`);
 
     // (10) THE ASSISTANT, asked (slice 2): «Спросить ассистента» — it reads the whole conversation and
     // the node it is on, «thinking…» meanwhile, and answers in it as «Ассистент»; it never resolves
@@ -427,7 +427,7 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
     if (!(await page.$('.views-dd[open]'))) await page.click('.views-btn');
     await page.waitForSelector('.view-conversations', { timeout: 10000 });
     await page.click('.view-conversations');
-    check(await until(() => /^\+1 о графе целиком$/.test((document.querySelector('.vb-graph-convs') || {}).textContent || ''), 10000),
+    check(await until(() => /^\+1 о графе и его видах$/.test((document.querySelector('.vb-graph-convs') || {}).textContent || ''), 10000),
       `the view bar: «${await text('.vb-graph-convs')}»`);
     await page.click('.vb-graph-convs');
     check(await until(() => location.hash === '#/conversations/graph' && /Кто отвечает за граф/.test((document.querySelector('.conv-page') || {}).textContent || ''), 10000),

@@ -69,6 +69,7 @@
 
 (defn check "A filter's text against the open graph's ontology: {:plan} | {:problems}." [text] (query/check-filter text (vocabulary)))
 (defn check-query "Query `text` against the open graph's ontology: {:plan} | {:problems}." [text] (query/check text (vocabulary)))
+(defn check-view "View `text` — one query or several joined — against the open graph's ontology: {:parts} | {:problems}." [text] (query/check-view text (vocabulary)))
 
 ;; --- a problem in the reader's words ---------------------------------------------------
 
@@ -96,16 +97,18 @@
 ;; ONE language: a filter is a condition on one node in it (query/check-filter)
 (def ^:private langs
   {:filter {:spans #(query/spans %1 %2 {:filter? true}) :check query/check-filter :placeholder :ui/fx-placeholder}
-   :query {:spans query/spans :check query/check :placeholder :ui/query-placeholder}})
+   :query {:spans query/spans :check query/check :placeholder :ui/query-placeholder}
+   ;; a VIEW: one query, or several joined by UNION / EXCEPT / INTERSECT (every view is a query)
+   :view {:spans query/spans :check query/check-view :placeholder :ui/query-placeholder}})
 
 (defn apply!
   "Filter text `text` on the map: a scene step — from Home a view of what
    matches, in a view it narrows it; over a filter it replaces that one."
   [text]
-  (let [st {:step "filter" :where (str/trim text)} rc (scene/recipe)]
+  (let [st {:step "filter" :where (str/trim text)} ss (scene/steps)]
     ;; a filter applied over a filter takes its place — filters never pile up unseen
-    (if (and (seq rc) (= "filter" (:step (peek (vec rc)))))
-      (scene/rewrite! (conj (pop (vec rc)) st))
+    (if (and (seq ss) (= "filter" (:step (peek ss))))
+      (scene/rewrite! (conj (pop ss) (assoc st :op (:op (peek ss)))))
       (scene/step! st))))
 
 ;; --- the editor ------------------------------------------------------------------------
@@ -142,10 +145,10 @@
   [lang]
   (let [ex (examples)]
     [:div.fx-help
-     (when ex [:pre.query-example (if (= :query lang)
+     (when ex [:pre.query-example (if (#{:query :view} lang)
                                      (str (:query ex) "\n" (:gap ex) "\n" (t :ui/query-count-example))
                                      (:filter ex))])
-     [:pre.query-example (t (if (= :query lang) :ui/query-example :ui/fx-example))]
+     [:pre.query-example (t (if (#{:query :view} lang) :ui/query-example :ui/fx-example))]
      [words]]))
 
 (defn editor
@@ -168,9 +171,9 @@
         [:pre.fx-shadow {:aria-hidden true :style {:transform (str "translateY(-" @scroll "px)")}}
          (coloured spans @text voc (:pos (first problems)))]
         [:textarea.fx-input {:default-value @text :spell-check false :auto-complete "off" :auto-capitalize "off"
-                             :auto-focus autofocus :rows (or rows 3) :aria-label (t (if (= :query lang) :ui/query-text :ui/fx-text))
+                             :auto-focus autofocus :rows (or rows 3) :aria-label (t (if (#{:query :view} lang) :ui/query-text :ui/fx-text))
                              ;; an example in this graph's own words (`query/examples`), else the general one
-                             :placeholder (or (get (examples) (or example (if (= :query lang) :query :filter))) (t placeholder))
+                             :placeholder (or (get (examples) (or example (if (#{:query :view} lang) :query :filter))) (t placeholder))
                              :on-scroll #(reset! scroll (.. % -target -scrollTop))
                              :on-change #(let [v (.. % -target -value)] (reset! text v) (when on-change (on-change v)))}]]
        (if (seq problems)
@@ -254,9 +257,9 @@
     (if edit? (scene/rewrite! rc) (scene/draft! rc))))
 
 (defn query-of
-  "The text of the scene on when it is one query, else nil."
+  "The text of the scene on — every view is a query — or nil on Home."
   []
-  (let [rc (scene/recipe)] (when (and (= 1 (count rc)) (= "query" (:step (first rc)))) (:text (first rc)))))
+  (:text (first (scene/recipe))))
 
 (defn query-panel
   "The query editor over the map: the text coloured and checked against the
@@ -264,11 +267,11 @@
    any view)."
   [text edit?]
   (r/with-let [cur (r/atom text)]
-      (let [ok? (and (not (str/blank? @cur)) (:plan (check-query @cur)))]
+      (let [ok? (and (not (str/blank? @cur)) (:parts (check-view @cur)))]
         [:div.query-panel {:role "dialog" :aria-label (t :ui/query-title)
                            :on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (reset! query-open nil))}
          [:div.fx-head [:b (t :ui/query-title)]]
-         [editor {:initial text :lang :query :rows 5 :autofocus true :on-change #(reset! cur %)}]
+         [editor {:initial text :lang :view :rows 5 :autofocus true :on-change #(reset! cur %)}]
          [:div.row
           (when ok? [:button.primary.query-run {:on-click #(run-query! @cur edit?)} (t :ui/query-run)])
           [:button.query-close {:on-click #(reset! query-open nil)} (t :ui/fx-cancel)]]
