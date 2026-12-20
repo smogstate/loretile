@@ -2390,7 +2390,7 @@ its processes and roles.'''@en .
       (is (= 1 (count (probs "version like '7%'"))) "LIKE reads text")
       (is (= ["reviewed is yes or no"] (probs "reviewed = 3")))
       (is (= ["type is compared with =, <> or IN"] (probs "type > Candidate")))
-      (is (re-find #"has no field «alpha».*\(a value is quoted: \"alpha\"\)"
+      (is (re-find #"^no field «alpha».*\(a value is quoted: \"alpha\"\)"
                    (:msg (first (:problems (query/check-filter "team = alpha" {:types {"Service" {:title "Service" :fields {"team" {:bases #{"text"}}} :open? false}} :interfaces {} :relations {}})))))
           "a bare word meant as a value (every type declared)")
       (is (empty? (probs "anything = 1")) "a type that declares nothing is open: a free field cannot be refused"))
@@ -2400,6 +2400,30 @@ its processes and roles.'''@en .
           (is (= x (apply str (map second (query/spans x voc2 {:filter? true})))) x))
         (is (= [:builtin :op :label :kw :field :kw :kw :punct :str :punct :str :punct :kw :unknown :op :num]
                (remove #{:space} (map first (query/spans "type = Service and team not in ('a', 'b') AND tean > 3" voc2 {:filter? true})))))))))
+
+(deftest a-query-takes-the-names-a-person-sees
+  ;; the novice walk 2026-12-20: the map says «Сервис» and «принадлежит» — a query may too
+  (let [voc {:types {"Service" {:title "Сервис" :open? false
+                                :fields {"tier" {:bases #{"text"} :enum #{"critical" "standard"} :labels {"critical" {"ru" "Критичный" "en" "Critical"}}}}}
+                     "Team" {:title "Команда" :open? false :fields {}}}
+             :interfaces {} :interface-titles {}
+             :relations {"owned-by" {:label "принадлежит"}}}
+        probs #(mapv :msg (:problems (query/check % voc)))
+        fprobs #(mapv :msg (:problems (query/check-filter % voc)))]
+    (is (= #{"Service"} (get-in (:plan (query/check "MATCH (s:Сервис) RETURN s" voc)) [:nodes "s" :types])) "a type by the title the map shows")
+    (is (empty? (probs "MATCH (s:Service)-[:owned-by]->(t:Team) RETURN s, t")) "a hyphen inside a name, no backticks")
+    (is (empty? (probs "MATCH (s:Сервис)-[:принадлежит]->(t:Команда) RETURN s, t")))
+    (is (empty? (fprobs "type = Сервис AND tier = \"critical\"")))
+    (is (= ["no field «teir» — fields here: tier" "did you mean «tier»?"] (fprobs "teir = \"critical\"")) "a filter never names «n»; a slip is named")
+    (is (= ["no field «тип» — fields here: tier"] (fprobs "тип = \"x\"")) "the left of = is a field: no «a value is quoted» there")
+    (is (= ["«tier» is one of critical, standard — not \"критичный\"" "did you mean «critical»?"] (fprobs "tier = \"критичный\"")) "a value's label leads to its code")
+    (is (re-find #"a filter is a condition" (first (fprobs "сервисы и что они"))) "a sentence: what a filter looks like")
+    (is (= ["no type «Servise» in the ontology — it has: Service, Team" "did you mean «Service»?"] (probs "MATCH (s:Servise) RETURN s"))))
+  (testing "examples in the ontology's own words all read and check"
+    (let [p (f/profile (release-data)) voc (query/vocabulary p) ex (query/examples p)]
+      (is (every? #(empty? (:problems (query/check % voc))) [(:query ex) (:gap ex)]) (pr-str ex))
+      (is (empty? (:problems (query/check-filter (:filter ex) voc))) (:filter ex))
+      (is (re-find #"NOT EXISTS" (:gap ex)) "a competency question's sample finds the nodes WITHOUT an answer"))))
 
 (deftest a-query-reads-into-a-plan-checked-against-the-ontology
   (let [voc (query/vocabulary (f/profile (release-data)))
@@ -2420,7 +2444,9 @@ its processes and roles.'''@en .
       (is (= 3 (:max (first (:rels (plan "MATCH (a)-[*]-(b) RETURN a"))))) "* alone: 1..3")
       (is (= [:out :both] (map :dir (:rels (plan "MATCH (a)-->(b)--(c) RETURN a"))))))
     (testing "what the ontology does not answer — every problem"
-      (is (= 4 (count (probs "MATCH (c:Candidat)-[:approve]->(r) WHERE c.version = 'seven' RETURN c, z"))) (pr-str (probs "MATCH (c:Candidat)-[:approve]->(r) WHERE c.version = 'seven' RETURN c, z")))
+      (is (= ["no type «Candidat» in the ontology — it has: Actor, Candidate, Digested, Person, Release, Scoped, Versioned" "did you mean «Candidate»?"
+              "no relation «approve» in the ontology — it has: approves" "did you mean «approves»?" "«c» has no field «version»" "«z» is not in any MATCH"]
+             (probs "MATCH (c:Candidat)-[:approve]->(r) WHERE c.version = 'seven' RETURN c, z")) "every problem, a slip with the name meant")
       (is (seq (probs "MATCH (c:Candidate) WHERE c.verson > 1 RETURN c")) "a typed type's unknown field")
       (is (= ["«environment» is text, not 3"] (probs "MATCH (c:Candidate) WHERE c.environment = 3 RETURN c")) "a text field takes text")
       (is (empty? (probs "MATCH (c:Candidate) WHERE c.environment CONTAINS 'DEV' RETURN c")))

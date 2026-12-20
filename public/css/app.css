@@ -1088,6 +1088,7 @@ textarea.json-raw, .kv-row textarea.json-raw { margin: 0; min-width: 0; min-heig
 .filter-quick { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px; }
 
 /* saved filters and their editor (loretile.filters): a transparent textarea over its coloured copy */
+.fx { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .fx-panel { display: flex; flex-direction: column; gap: 6px; }
 .fx-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .fx-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -1143,6 +1144,11 @@ p.fx-problems { padding-left: 0; }
 .query-panel { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 10px; width: min(520px, calc(100vw - 32px));
   background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.12); pointer-events: auto; }
 .query-example { margin: 0; padding: 8px; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; background: var(--bg); border-radius: 8px; color: var(--muted); }
+.fx > .query-help { align-self: flex-end; font-size: 12px; }
+.fx-help { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow: auto; }
+.fx-words { margin: 0; font-size: 12px; }
+.fx-words dt { font-weight: 600; margin-top: 4px; }
+.fx-words dd { margin: 0 0 0 8px; }
 /* a query's table under the view bar (ui/query-table) */
 .query-table-wrap { margin-top: 6px; max-height: 40vh; overflow: auto; max-width: min(560px, calc(100vw - 32px));
   background: var(--card); border: 1px solid var(--line); border-radius: 12px; pointer-events: auto; }
@@ -1155,6 +1161,8 @@ p.fx-problems { padding-left: 0; }
 .cq-query { display: block; margin-top: 2px; font: 12px/1.4 ui-monospace, Menlo, monospace; color: var(--muted); white-space: pre-wrap; }
 .cq-form .cq-as-query { display: block; margin: 4px 0; }
 .cq-query-hint { margin: 0; font-size: 12px; }
+/* the query takes the whole row, never a column squeezed beside the question */
+.cq-form .fx, .cq-form .cq-query-hint { flex: 1 1 100%; min-width: 0; width: 100%; }
 /* compare and act (loretile.results): panels under the view bar */
 .compare-panel, .act-panel { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 10px; width: min(520px, calc(100vw - 32px));
   background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.12); pointer-events: auto; }
@@ -1575,6 +1583,7 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); tex
 .cmd-head { padding: 10px 8px 0; font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .kind-choices { border: 0; padding: 0; margin: 4px 0 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .kind-choices legend { padding: 0; margin-bottom: 4px; font-size: 14px; font-weight: 600; }
+.kind-choices .onto-gloss { margin: 0 0 2px; font-size: 12px; }
 .new-graph-form label.kind-choice, .card-triage label.kind-choice { flex-direction: row; align-items: flex-start; gap: 10px; padding: 9px 12px; cursor: pointer;
   border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg); font-size: 14px; }
 .new-graph-form label.kind-choice.on, .card-triage label.kind-choice.on { border-color: var(--accent); background: var(--accent-soft); }
@@ -1701,3 +1710,9 @@ a.vb-graph-convs { text-decoration: none; }
 .conv-acts { gap: 6px; flex-wrap: wrap; }
 .conv-ask { display: inline-flex; align-items: center; gap: 6px; }
 .conv-ask .ico { width: 15px; height: 15px; }
+/* a phone: the panels over the map stop short of the right rail (40 px buttons at 12 px) — novice walk 2026-12-20 */
+@media (max-width: 600px) {
+  .query-panel, .act-panel, .compare-panel { width: calc(100vw - 84px); }
+  .query-table-wrap { max-width: calc(100vw - 84px); }
+}
+.act-panel select, .act-panel input:not([type="checkbox"]), .compare-panel input { max-width: 100%; min-width: 0; }

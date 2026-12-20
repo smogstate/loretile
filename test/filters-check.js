@@ -151,6 +151,9 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     await page.click('.nav-filter');
     await page.waitForSelector('.fx-item .fx-delete');
     await page.click('.fx-item .fx-delete');
+    await page.waitForSelector('.fx-item .fx-delete-yes');
+    check((await stored()).length === 2, 'Delete asks first: nothing removed yet');
+    await page.click('.fx-item .fx-delete-yes');
     await page.waitForFunction(() => document.querySelectorAll('.fx-item').length === 1, { timeout: 10000 }).catch(() => {});
     check((await stored()).length === 1, 'Delete removes it from the server');
   } finally {

@@ -282,6 +282,7 @@
    :ui/new-graph-prompt {:ru "Название — например, «Системы нашей команды»" :de "Name — z. B. «Systeme unseres Teams»" :en "Name — e.g. «Our team's systems»"}
    :ui/new-graph-name {:ru "Название графа" :de "Name des Graphen" :en "Graph name"}
    :ui/new-graph-what {:ru "Что будете описывать?" :de "Was möchten Sie beschreiben?" :en "What will you describe?"}
+   :ui/ontology-gloss {:ru "Онтология — какие бывают вещи, их поля и связи; граф данных — сами вещи." :de "Ontologie — welche Dinge es gibt, ihre Felder und Verbindungen; Datengraph — die Dinge selbst." :en "Ontology — the kinds of things, their fields and links; data graph — the things themselves."}
    :ui/new-graph-model {:ru "Свою онтологию" :de "Ihre eigene Ontologie" :en "Your own ontology"}
    :ui/new-graph-model-hint {:ru "Сервисы, люди, системы — какие бывают вещи и как они связаны. Будет два графа: онтология и сами данные." :de "Dienste, Menschen, Systeme — welche Dinge es gibt und wie sie zusammenhängen. Es entstehen zwei Graphen: die Ontologie und die Daten." :en "Services, people, systems — what kinds of things there are and how they connect. Two graphs: the ontology and the data itself."}
    :ui/new-graph-model-only {:ru "Только онтология" :de "Nur die Ontologie" :en "Ontology only"}
@@ -1353,6 +1354,12 @@
    :ui/filter-search {:ru "Найти по названию" :de "Nach Titel suchen" :en "Search by title"}
    :ui/filter-none {:ru "Под этот выбор ни один граф не подходит." :de "Kein Graph passt zu dieser Auswahl." :en "No graph matches this choice."}
    :ui/filter-show-all {:ru "Показать все" :de "Alle zeigen" :en "Show all"}
+   :ui/original-read-only-data {:ru "Это общий пример — его нельзя менять. Чтобы добавлять и править узлы, продублируйте его: получится ваш граф."
+                                :de "Das ist ein gemeinsames Beispiel — es lässt sich nicht ändern. Um Knoten hinzuzufügen und zu bearbeiten, duplizieren Sie es: So entsteht Ihr eigener Graph."
+                                :en "This is a shared example — it cannot be changed. To add and edit nodes, duplicate it: you get a graph of your own."}
+   :ui/original-read-only-onto {:ru "Это общий пример — его нельзя менять. Чтобы добавлять типы и связи, продублируйте его: получится ваша онтология."
+                                :de "Das ist ein gemeinsames Beispiel — es lässt sich nicht ändern. Um Typen und Beziehungen hinzuzufügen, duplizieren Sie es: So entsteht Ihre eigene Ontologie."
+                                :en "This is a shared example — it cannot be changed. To add types and relations, duplicate it: you get an ontology of your own."}
    :ui/original-read-only {:ru "Это общий пример — его нельзя менять. Чтобы добавлять узлы и собирать курсы, продублируйте его: получится ваш граф."
                            :de "Das ist ein gemeinsames Beispiel — es lässt sich nicht ändern. Um Knoten hinzuzufügen und Kurse zu bauen, duplizieren Sie es: So entsteht Ihr eigener Graph."
                            :en "This is a shared example — it cannot be changed. To add nodes and make courses, duplicate it: you get a graph of your own."}
@@ -1432,12 +1439,20 @@
    :ui/query-placeholder {:ru "MATCH (s:Service)-[:calls]->(t) RETURN s, t" :de "MATCH (s:Service)-[:calls]->(t) RETURN s, t" :en "MATCH (s:Service)-[:calls]->(t) RETURN s, t"}
    :ui/query-run {:ru "Показать" :de "Zeigen" :en "Show"}
    :ui/query-help {:ru "Как писать" :de "Wie schreiben" :en "How to write one"}
-   :ui/query-example {:ru "MATCH (s:Service)-[:calls*1..3]->(t)\nWHERE s.team = \"alpha\" AND NOT t.reviewed\nRETURN s, t\n\n(a:Тип) — узел типа; -[:связь]-> — связь; *1..3 — от 1 до 3 шагов;\nWHERE: = <> < > IN [..] IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR;\nRETURN — что показать; у каждого узла есть title, id, reviewed."
-                      :de "MATCH (s:Service)-[:calls*1..3]->(t)\nWHERE s.team = \"alpha\" AND NOT t.reviewed\nRETURN s, t\n\n(a:Typ) — ein Knoten des Typs; -[:beziehung]-> — eine Verbindung; *1..3 — 1 bis 3 Schritte;\nWHERE: = <> < > IN [..] IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR;\nRETURN — was gezeigt wird; jeder Knoten hat title, id, reviewed."
-                      :en "MATCH (s:Service)-[:calls*1..3]->(t)\nWHERE s.team = \"alpha\" AND NOT t.reviewed\nRETURN s, t\n\n(a:Type) — a node of a type; -[:relation]-> — a link; *1..3 — 1 to 3 steps;\nWHERE: = <> < > IN [..] IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR;\nRETURN — what to show; every node has title, id, reviewed."}
+   :ui/query-example {:ru "(a:Тип) — узел типа; -[:связь]-> — связь; *1..3 — от 1 до 3 шагов;\nWHERE: = <> < > IN [..] IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR, NOT EXISTS { … };\nRETURN — что показать; RETURN a.поле, count(*) — таблица с числами;\nу каждого узла есть title, id, reviewed. Типы и связи — по имени или по-русски, как ниже."
+                      :de "(a:Typ) — ein Knoten des Typs; -[:beziehung]-> — eine Verbindung; *1..3 — 1 bis 3 Schritte;\nWHERE: = <> < > IN [..] IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR, NOT EXISTS { … };\nRETURN — was zu zeigen ist; RETURN a.feld, count(*) — eine Tabelle mit Zahlen;\njeder Knoten hat title, id, reviewed. Typen und Verbindungen beim Namen oder beim Titel, wie unten."
+                      :en "(a:Type) — a node of a type; -[:relation]-> — a link; *1..3 — 1 to 3 steps;\nWHERE: = <> < > IN [..] IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR, NOT EXISTS { … };\nRETURN — what to show; RETURN a.field, count(*) — a table of numbers;\nevery node has title, id, reviewed. Types and relations by name or by title, as below."}
+   :ui/query-count-example {:ru "MATCH (a) RETURN labels(a) AS тип, count(*) AS сколько" :de "MATCH (a) RETURN labels(a) AS typ, count(*) AS anzahl" :en "MATCH (a) RETURN labels(a) AS type, count(*) AS n"}
+   :ui/fx-example {:ru "поле = \"значение\" — условие на узел; type = Тип — его тип;\n= <> < > IN (..) IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR;\nEXISTS { (n)-[:связь]->() } — есть такая связь." :de "feld = \"wert\" — eine Bedingung an den Knoten; type = Typ — sein Typ;\n= <> < > IN (..) IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR;\nEXISTS { (n)-[:beziehung]->() } — eine solche Verbindung besteht." :en "field = \"value\" — a condition on the node; type = Type — its type;\n= <> < > IN (..) IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR;\nEXISTS { (n)-[:relation]->() } — such a link exists."}
+   :ui/fx-name-to-save {:ru "Чтобы сохранить фильтр, дайте ему название." :de "Um den Filter zu speichern, geben Sie ihm einen Namen." :en "Give the filter a name to save it."}
+   :ui/fx-delete-yes {:ru "Удалить?" :de "Löschen?" :en "Delete?"}
+   :ui/watch-started {:ru "Слежу: когда узлы изменятся, напишу в «Обсуждениях» с упоминанием вас." :de "Beobachtet: Ändern sich die Knoten, steht es unter «Diskussionen», mit Erwähnung von Ihnen." :en "Watching: when its nodes change, you are mentioned in Conversations."}
+   :ui/query-ask {:ru "Или скажите словами, что показать, — ассистент напишет запрос" :de "Oder sagen Sie in Worten, was zu zeigen ist — der Assistent schreibt die Abfrage" :en "Or say in words what to show — the assistant writes the query"}
+   :ui/fx-words-types {:ru "Типы и их поля" :de "Typen und ihre Felder" :en "Types and their fields"}
+   :ui/fx-words-relations {:ru "Связи" :de "Verbindungen" :en "Relations"}
    :ui/error-bad-query {:ru "Запрос не подходит к онтологии: {detail}" :de "Die Abfrage passt nicht zur Ontologie: {detail}" :en "The query does not fit the ontology: {detail}"}
    :ui/cq-as-query {:ru "Задать запросом" :de "Als Abfrage stellen" :en "Ask it as a query"}
-   :ui/cq-query-hint {:ru "Узлы, которые вернёт запрос, — те, о которых граф пока молчит." :de "Die Knoten, die die Abfrage liefert, sind die, zu denen der Graph noch schweigt." :en "The nodes the query returns are those the graph is still silent about."}
+   :ui/cq-query-hint {:ru "Напишите запрос, который находит узлы БЕЗ ответа: каждый найденный считается пробелом. Образец — в поле, в словах этого графа." :de "Schreiben Sie eine Abfrage, die die Knoten OHNE Antwort findet: jeder gefundene zählt als Lücke. Ein Muster steht im Feld, in den Wörtern dieses Graphen." :en "Write a query that finds the nodes WITHOUT an answer: each one it finds counts as a gap. The field shows a sample in this graph's words."}
    :ui/cq-query-none {:ru "ответ есть везде" :de "überall beantwortet" :en "answered everywhere"}
    :ui/cq-query-gaps {:ru "без ответа: {n} — " :de "ohne Antwort: {n} — " :en "without an answer: {n} — "}
    :ui/cq-query-broken {:ru "Онтология больше не отвечает на этот запрос: {why}" :de "Die Ontologie beantwortet diese Abfrage nicht mehr: {why}" :en "The ontology no longer answers this query: {why}"}
@@ -1445,6 +1460,7 @@
    :ui/watch {:ru "Следить" :de "Beobachten" :en "Watch"}
    :ui/unwatch {:ru "Не следить" :de "Nicht mehr beobachten" :en "Stop watching"}
    :ui/watch-author {:ru "Наблюдение" :de "Beobachtung" :en "Watch"}
+   :ui/watch-open-view {:ru "Открыть вид" :de "Ansicht öffnen" :en "Open the view"}
    :ui/watch-said-view {:ru "В виде «{title}» изменились узлы." :de "In der Ansicht „{title}“ haben sich die Knoten geändert." :en "The nodes of the view «{title}» changed."}
    :ui/watch-said-question {:ru "У вопроса «{title}» изменились узлы без ответа." :de "Bei der Frage „{title}“ haben sich die unbeantworteten Knoten geändert." :en "The nodes without an answer to «{title}» changed."}
    :ui/watch-added {:ru "Добавились ({n}):" :de "Neu ({n}):" :en "Came in ({n}):"}
@@ -1466,6 +1482,8 @@
    :ui/act-pick-field {:ru "Какое поле" :de "Welches Feld" :en "Which field"}
    :ui/act-pick-type {:ru "Какой тип" :de "Welcher Typ" :en "Which type"}
    :ui/act-pick-relation {:ru "Какая связь" :de "Welche Verknüpfung" :en "Which link"}
+   :ui/act-pick-value {:ru "Какое значение" :de "Welcher Wert" :en "Which value"}
+   :ui/act-more-like {:ru "— и ещё {n} так же" :de "— und {n} weitere ebenso" :en "— and {n} more like it"}
    :ui/act-clear {:ru "— убрать поле —" :de "— Feld entfernen —" :en "— take the field off —"}
    :ui/act-out {:ru "от каждого к узлу" :de "von jedem zum Knoten" :en "from each to the node"}
    :ui/act-in {:ru "от узла к каждому" :de "vom Knoten zu jedem" :en "from the node to each"}
@@ -1492,6 +1510,12 @@
    :q/cannot-read-expected-name {:ru "не получается читать дальше «{at}» — ожидалось: {tokens}, имя или значение" :de "ab «{at}» nicht lesbar — erwartet: {tokens}, ein Name oder ein Wert" :en "cannot read on from «{at}» — expected {expected}"}
    :q/cannot-read-name {:ru "не получается читать дальше «{at}» — ожидалось имя или значение" :de "ab «{at}» nicht lesbar — erwartet: ein Name oder ein Wert" :en "cannot read on from «{at}» — expected {expected}"}
    :q/reviewed-yes-no {:ru "reviewed — это да или нет" :de "reviewed ist ja oder nein" :en "reviewed is yes or no"}
+   :q/filter-no-field {:ru "нет поля «{field}»" :de "kein Feld «{field}»" :en "no field «{field}»"}
+   :q/filter-no-field-has {:ru "нет поля «{field}» — поля здесь: {has}" :de "kein Feld «{field}» — Felder hier: {has}" :en "no field «{field}» — fields here: {has}"}
+   :q/filter-no-field-bare {:ru "нет поля «{field}» (значение пишется в кавычках: \"{field}\")" :de "kein Feld «{field}» (ein Wert steht in Anführungszeichen: \"{field}\")" :en "no field «{field}» (a value is quoted: \"{field}\")"}
+   :q/filter-no-field-has-bare {:ru "нет поля «{field}» — поля здесь: {has} (значение пишется в кавычках: \"{field}\")" :de "kein Feld «{field}» — Felder hier: {has} (ein Wert steht in Anführungszeichen: \"{field}\")" :en "no field «{field}» — fields here: {has} (a value is quoted: \"{field}\")"}
+   :q/filter-cannot-read {:ru "не получается читать дальше «{at}» — фильтр — это условие: поле = \"значение\", через AND / OR" :de "ab «{at}» nicht lesbar — ein Filter ist eine Bedingung: Feld = \"Wert\", verbunden mit AND / OR" :en "cannot read on from «{at}» — a filter is a condition: field = \"value\", joined by AND / OR"}
+   :q/did-you-mean {:ru "может быть, «{name}»?" :de "vielleicht «{name}»?" :en "did you mean «{name}»?"}
    :q/no-field {:ru "у «{var}» нет поля «{field}»" :de "«{var}» hat kein Feld «{field}»" :en "«{var}» has no field «{field}»"}
    :q/no-field-has {:ru "у «{var}» нет поля «{field}» — есть: {has}" :de "«{var}» hat kein Feld «{field}» — vorhanden: {has}" :en "«{var}» has no field «{field}» — it has: {has}"}
    :q/no-field-bare {:ru "у «{var}» нет поля «{field}» (значение пишется в кавычках: \"{field}\")" :de "«{var}» hat kein Feld «{field}» (ein Wert steht in Anführungszeichen: \"{field}\")" :en "«{var}» has no field «{field}» (a value is quoted: \"{field}\")"}

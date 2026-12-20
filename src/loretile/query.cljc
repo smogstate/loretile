@@ -52,6 +52,13 @@
    :no-field-has "«{var}» has no field «{field}» — it has: {has}"
    :no-field-bare "«{var}» has no field «{field}» (a value is quoted: \"{field}\")"
    :no-field-has-bare "«{var}» has no field «{field}» — it has: {has} (a value is quoted: \"{field}\")"
+   ;; a filter's own node is unnamed: «n» is never shown
+   :filter-no-field "no field «{field}»"
+   :filter-no-field-has "no field «{field}» — fields here: {has}"
+   :filter-no-field-bare "no field «{field}» (a value is quoted: \"{field}\")"
+   :filter-no-field-has-bare "no field «{field}» — fields here: {has} (a value is quoted: \"{field}\")"
+   :filter-cannot-read "cannot read on from «{at}» — a filter is a condition: field = \"value\", joined by AND / OR"
+   :did-you-mean "did you mean «{name}»?"
    :link-no-field "the link has no field «{field}»"
    :link-no-field-has "the link has no field «{field}» — it has: {has}"
    :field-text "«{field}» is text, not {value}"
@@ -180,7 +187,7 @@
    var = ident
    field = ident
    ident = #'IDENT' | #'`(?:[^`]|``)+`'
-   name = #'[A-Za-z\\u0400-\\u04FF_][A-Za-z0-9\\u0400-\\u04FF_]*' | #'`(?:[^`]|``)+`'
+   name = #'[A-Za-z\\u0400-\\u04FF_][A-Za-z0-9\\u0400-\\u04FF_]*(?:-[A-Za-z0-9\\u0400-\\u04FF_]+)*' | #'`(?:[^`]|``)+`'
    int = #'[0-9]{1,9}'
    filter = <'WHERE'>? expr")
 
@@ -195,7 +202,7 @@
 (def ^:private ident-re
   ;; a name, but not a reserved word standing alone (any case)
   (str "(?!(?:" (str/join "|" (map any-case (sort-by (comp - count) reserved))) ")(?![A-Za-z0-9\\u0400-\\u04FF_]))"
-       "[A-Za-z\\u0400-\\u04FF_][A-Za-z0-9\\u0400-\\u04FF_]*"))
+       "[A-Za-z\\u0400-\\u04FF_][A-Za-z0-9\\u0400-\\u04FF_]*(?:-[A-Za-z0-9\\u0400-\\u04FF_]+)*"))
 
 (def ^:private word-end
   ;; a keyword ends where a name could not go on: «note» is a name, never NOT + «e»
@@ -345,7 +352,7 @@
                 expected (->> reason (keep :expecting) (map #(if (string? %) (str/upper-case %) name-or-value)) distinct (take 6))
                 tokens (remove #{name-or-value} expected)
                 at (subs s index (min (count s) (+ index 12)))
-                word (re-find #"^[A-Za-z\u0400-\u04FF_][A-Za-z0-9\u0400-\u04FF_]*" (subs s index))
+                word (re-find #"^[A-Za-z\u0400-\u04FF_][A-Za-z0-9\u0400-\u04FF_]*(?:-[A-Za-z0-9\u0400-\u04FF_]+)*" (subs s index))
                 digits (re-find #"^[0-9]+" (subs s index))]
             {:problems [(assoc (cond
                                  ;; the two readings a person most likely meant
@@ -376,18 +383,20 @@
 
 (defn vocabulary
   "What a query may name under profile `p`: {:types {id {:title :fields {name
-   {:bases :enum}} :open?}} :interfaces {id #{type …}} :relations {id {:label
+   {:bases :enum :labels}} :open?}} :interfaces {id #{type …}} :relations {id {:label
    :fields}}} — ids as strings."
   [p]
-  (let [fields (fn [fs] (reduce (fn [m {:keys [name base enum item-enum]}]
+  (let [fields (fn [fs] (reduce (fn [m {:keys [name base enum item-enum labels item-labels]}]
                                   (-> m (update-in [name :bases] (fnil conj #{}) base)
-                                      (update-in [name :enum] (fnil into #{}) (concat enum item-enum))))
+                                      (update-in [name :enum] (fnil into #{}) (concat enum item-enum))
+                                      (update-in [name :labels] merge labels item-labels)))
                                 {} fs))
         types (for [t (:node-types p)]
                 (let [d (typing/describe p (:id t))]
-                  [(name (:id t)) {:title (:title t) :fields (fields (:fields d)) :open? (not (typing/checked? p (:id t)))
+                  [(name (:id t)) {:title (:label t) :fields (fields (:fields d)) :open? (not (typing/checked? p (:id t)))
                                    :interfaces (set (:interfaces d))}]))]
     {:types (into {} types)
+     :interface-titles (into {} (map (fn [i] [(name (:id i)) (:label i)])) (:interfaces p))
      :interfaces (reduce (fn [m [tid {:keys [interfaces]}]] (reduce #(update %1 %2 (fnil conj #{}) tid) m interfaces))
                          (into {} (map (fn [i] [(name (:id i)) #{}])) (:interfaces p)) types)
      :relations (into {} (for [r (profile/relations p) :when (not= :grounded-in (:id r))]
@@ -400,7 +409,7 @@
    types), or nil."
   [voc l]
   (or (some (fn [[id t]] (when (or (= id l) (ci= id l) (ci= (:title t) l)) #{id})) (:types voc))
-      (some (fn [[id ts]] (when (ci= id l) ts)) (:interfaces voc))))
+      (some (fn [[id ts]] (when (or (ci= id l) (ci= (get-in voc [:interface-titles id]) l)) ts)) (:interfaces voc))))
 
 (defn- resolve-rel [voc r] (some (fn [[id x]] (when (or (= id r) (ci= id r) (ci= (:label x) r)) id)) (:relations voc)))
 
@@ -425,6 +434,25 @@
            :doc "nodes found by words and by meaning, best first"}
    "cycles" {:args [[:text "a relation (any but grounded-in when left out)" true]]
              :doc "the nodes on a directed cycle of links"}})
+(defn- distance
+  "Edit distance of `a` and `b`, case aside."
+  [a b]
+  (let [a (str/lower-case a) b (str/lower-case b)]
+    (peek (reduce (fn [prev [i ca]]
+                    (reduce (fn [row [j cb]]
+                              (conj row (min (inc (peek row)) (inc (nth prev (inc j))) (+ (nth prev j) (if (= ca cb) 0 1)))))
+                            [(inc i)] (map-indexed vector b)))
+                  (vec (range (inc (count b)))) (map-indexed vector a)))))
+
+(defn- maybe
+  "«did you mean …?» for a name not found among `names` — the closest one
+   within a slip (two letters, or half of a short one), else nil."
+  [nm names]
+  (let [d #(distance nm %)
+        best (first (sort-by d names))]
+    (when (and best (pos? (d best)) (<= (d best) (min 2 (max 1 (quot (count nm) 2)))))
+      (problem :did-you-mean {"{name}" best}))))
+
 (defn- kind-of [v] (cond (string? v) :text (number? v) :number (boolean? v) :yes-no))
 (def ^:private base-kind {"text" :text "date-time" :text "integer" :number "number" :number "boolean" :yes-no "list" :list})
 
@@ -442,8 +470,10 @@
       (and (builtins f) (not (and (= "type" f) (seq decls)))) (when (and (= "reviewed" f) (some #(not (boolean? %)) vs)) [(problem :reviewed-yes-no {})])
       (and (empty? decls) (not open?))
       (let [all (seq (sort (distinct (mapcat (comp keys :fields) holders))))]
-        [(problem (keyword (str (if var "no-field" "link-no-field") (when all "-has")))
-                  (cond-> (assoc fa "{var}" var) all (assoc "{has}" (str/join ", " all))))])
+        (keep identity
+              [(problem (keyword (str (if var "no-field" "link-no-field") (when all "-has")))
+                        (cond-> (assoc fa "{var}" var) all (assoc "{has}" (str/join ", " all))))
+               (maybe f (concat all builtins))]))
       (empty? decls) nil
       :else (concat
              (for [v vs :when (and (some? v) (= 1 (count kinds)) (first kinds) (not= :list (first kinds)) (not= :like op) (not= (first kinds) (kind-of v)))]
@@ -453,8 +483,14 @@
              (when (and (= "=" op) (some #{"list"} (mapcat :bases decls)) (some some? vs)) [(problem :is-a-list fa)])
              (when (and (#{"<" "<=" ">" ">="} op) (= #{:yes-no} kinds)) [(problem :field-no-order fa)])
              (when (#{"=" "<>" :in} op)
-               (for [v vs :when (and (string? v) (seq enum) (not (contains? enum v)))]
-                 (problem :not-in-enum (assoc fa "{enum}" (str/join ", " (sort enum)) "{value}" (pr-str v)))))))))
+               (for [v vs :when (and (string? v) (seq enum) (not (contains? enum v)))
+                     ;; a value's LABEL typed for it (any language): the code it names, suggested
+                     :let [labels (apply merge (keep :labels decls))
+                           named (some (fn [[code l]] (when (some #(ci= % v) (if (map? l) (vals l) [l])) (str code))) labels)]
+                     p [(problem :not-in-enum (assoc fa "{enum}" (str/join ", " (sort enum)) "{value}" (pr-str v)))
+                        (if named (problem :did-you-mean {"{name}" named}) (maybe v (map str enum)))]
+                     :when p]
+                 p))))))
 
 (defn- expr-vars [x]
   (cond (and (vector? x) (= :prop (first x))) #{(second x)}
@@ -482,7 +518,8 @@
                     (when (or (seq ls) (seq ps)) (bad! (problem :exists-outer-typed {"{var}" v}))))
                 (let [ts (when (seq ls) (let [rs (map #(resolve-label voc %) ls)]
                                           (doseq [[l r] (map vector ls rs) :when (nil? r)]
-                                            (bad! (problem :no-type {"{type}" l "{has}" (str/join ", " (sort (concat (keys (:types voc)) (keys (:interfaces voc)))))})))
+                                            (bad! (problem :no-type {"{type}" l "{has}" (str/join ", " (sort (concat (keys (:types voc)) (keys (:interfaces voc)))))})
+                                                  (maybe l (concat (keys (:types voc)) (keep :title (vals (:types voc))) (keys (:interfaces voc))))))
                                           (reduce into #{} (remove nil? rs))))
                       prev (get @nodes v)
                       ts (if (and ts (:types prev))
@@ -496,7 +533,8 @@
                   [from to] (let [a (:var (nth elements (dec i))) b (:var (nth elements (inc i)))] (if (= :in dir) [b a] [a b]))
                   rids (when (seq types) (let [rs (map #(resolve-rel voc %) types)]
                                            (doseq [[t r] (map vector types rs) :when (nil? r)]
-                                             (bad! (problem :no-relation {"{rel}" t "{has}" (str/join ", " (sort (keys (:relations voc))))})))
+                                             (bad! (problem :no-relation {"{rel}" t "{has}" (str/join ", " (sort (keys (:relations voc))))})
+                                                   (maybe t (concat (keys (:relations voc)) (keep :label (vals (:relations voc)))))))
                                            (vec (distinct (remove nil? rs)))))
                   max (if (and var-length? (nil? max)) max-hops max)]
               (when (< min 1) (bad! (problem :range-min {})))
@@ -544,10 +582,11 @@
    ontology declares a field named «type» — then `type` is THAT field (a
    type test is written v:Type), never the built-in."
   [x implicit bad! & [type-field?]]
-  (let [bind (fn [o] (if (= :field (first o))
+  (let [bind (fn [o & [value-place?]]
+                (if (= :field (first o))
                        (if implicit
-                         ;; marked: a bare word that is no field was most likely meant as a value
-                         (with-meta [:prop implicit (second o)] {:bare true})
+                         ;; marked: a bare word where a VALUE goes (the right of field = …) that is no field was most likely meant as one
+                         (with-meta [:prop implicit (second o)] {:bare (boolean value-place?)})
                          (do (bad! (problem :whose-field {"{field}" (second o)})) [:val nil]))
                        o))
         type? (fn [o] (and (not type-field?) (= :prop (first o)) (= "type" (nth o 2))))
@@ -570,7 +609,7 @@
                           (= "=" a) [:label v [nm]]
                           (= "<>" a) [:not [:label v [nm]]]
                           :else (do (bad! (problem :type-ops {})) x)))
-                  [:cmp a (bind b) (bind c)]))
+                  [:cmp a (bind b) (bind c (#{:field :prop} (first b)))]))
          :in (let [o (bind a)]
                (if (type? o)
                  [:label (second o) (vec (keep #(or (type-name %) (do (bad! (problem :type-in-names {})) nil)) b))]
@@ -742,13 +781,20 @@
   [text voc]
   (let [{:keys [where problems]} (parse-filter text)]
     (if problems
-      {:problems problems}
+      ;; a filter is a condition: where reading stops, say what one looks like, not the parser's tokens
+      {:problems (mapv #(if (#{:cannot-read :cannot-read-expected :cannot-read-expected-name :cannot-read-name} (:key %))
+                          (assoc (problem :filter-cannot-read (select-keys (:args %) ["{at}"])) :pos (:pos %))
+                          %)
+                       problems)}
       (let [found (volatile! [])
             bad! (fn [& ms] (vswap! found into (keep identity ms)))
             nodes {"n" {:types nil :props nil}}
             w (check-expr voc bad! (scope voc nodes []) (bind-fields where "n" bad! (type-field? voc)))]
         (if (seq @found)
-          {:problems (vec (distinct @found))}
+          {:problems (vec (distinct (map #(if (#{:no-field :no-field-has :no-field-bare :no-field-has-bare} (:key %))
+                                             (problem (keyword (str "filter-" (name (:key %)))) (:args %))
+                                             %)
+                                          @found)))}
           {:plan {:nodes nodes :rels [] :paths {} :calls [] :where w :return {:vars ["n"] :distinct false}
                   :order [[[:prop "n" "title"] :asc] [[:prop "n" "id"] :asc]]}})))))
 
@@ -760,7 +806,7 @@
     "exists" "as" "count" "sum" "avg" "min" "max" "labels"})
 
 (def ^:private span-re
-  #"(\s+)|(\"(?:[^\"\\]|\\.)*\"?)|('(?:[^'\\]|\\.)*'?)|(`(?:[^`]|``)*`?)|(<-|->|<>|!=|<=|>=|\.\.|[=<>.:|*,(){}\[\]-])|(-?[0-9]+(?:\.[0-9]+)?)|([A-Za-zЀ-ӿ_][A-Za-z0-9Ѐ-ӿ_]*)|([\s\S])")
+  #"(\s+)|(\"(?:[^\"\\]|\\.)*\"?)|('(?:[^'\\]|\\.)*'?)|(`(?:[^`]|``)*`?)|(<-|->|<>|!=|<=|>=|\.\.|[=<>.:|*,(){}\[\]-])|(-?[0-9]+(?:\.[0-9]+)?)|([A-Za-zЀ-ӿ_][A-Za-z0-9Ѐ-ӿ_]*(?:-[A-Za-z0-9Ѐ-ӿ_]+)*)|([\s\S])")
 
 (defn spans
   "Query `text` — or, with `opts` {:filter? true}, a FILTER's — cut into
@@ -861,13 +907,28 @@
                            (in-expr (:where plan))
                            (keep (fn [{:keys [proc args]}] (when (= "cycles" proc) (first args))) (:calls plan)))))))
 
+(defn examples
+  "Example texts in the words of profile `p` — what an empty editor shows:
+   {:query :gap :filter}, or nil when it has no type. `:gap` is a competency
+   question asked as a query: the nodes WITHOUT an answer."
+  [p]
+  (when-let [t0 (first (:node-types p))]
+    (let [r (or (first (filter #(and (seq (:from %)) (seq (:to %)) (not (:reserved? %))) (profile/relations p)))
+                (first (remove #(or (:reserved? %) (= :grounded-in (:id %))) (profile/relations p))))
+          types (set (map :id (:node-types p)))
+          t (name (or (first (filter types (sort (:from r)))) (:id t0)))
+          f (first (filter #(seq (:enum %)) (:fields (typing/describe p (keyword t)))))]
+      {:query (if r (str "MATCH (a:" t ")-[:" (name (:id r)) "]->(b) RETURN a, b") (str "MATCH (a:" t ") RETURN a"))
+       :gap (if r (str "MATCH (a:" t ") WHERE NOT EXISTS { (a)-[:" (name (:id r)) "]->() } RETURN a") (str "MATCH (a:" t ") RETURN a"))
+       :filter (str "type = " t (when f (str " AND " (:name f) " = \"" (first (:enum f)) "\"")))})))
+
 (def reference
   "The language in short, for a model that writes it (the assistant's
    `query-help`): read ON DEMAND, never part of every prompt."
   (str/join "\n"
    ["THE GRAPH QUERY LANGUAGE — a read-only subset of Cypher / ISO GQL, checked against the ontology before it runs."
     "A VIEW is one query:  MATCH (s:Service)-[:calls*1..3]->(t) WHERE s.team = \"alpha\" AND NOT t.reviewed RETURN s, t"
-    "- Nodes (v:Type|Other {field: value}); a type or an interface, by id or title, any case. Links -[r:rel|other]->  <-[…]-  -[…]-; a range *1..3 (at most 6; * alone is 1..3)."
+    "- Nodes (v:Type|Other {field: value}); a type or an interface, by id or title, any case. Links -[r:rel|other]-> (a relation by id or title; a hyphen in a name needs no quoting: -[:owned-by]->)  <-[…]-  -[…]-; a range *1..3 (at most 6; * alone is 1..3)."
     "- Several MATCH, or patterns separated by commas, each sharing a node with what came before."
     "- WHERE: = <> < <= > >=, IN ['a', 'b'], 'x' IN v.listField, IS [NOT] NULL, LIKE '%part%' (any case), STARTS WITH / ENDS WITH / CONTAINS (exact), v:Type, EXISTS { (v)-[:rel]->(:Type) }, NOT, AND, OR, brackets; a yes/no field alone is true."
     "- A missing field is unknown: it matches neither = nor <>; ask IS NULL."

@@ -184,6 +184,12 @@
   [ids]
   (show! (distinct (concat (get (info) "ids") ids))))
 (defn open-alone! "A new draft of topic `id` alone." [id] (go! [{:step "show" :ids [id]}] nil))
+(defn rewrite!
+  "The scene's recipe replaced by `rc`, still the view it came from (Save
+   writes that view in place). A promise of the answer."
+  [rc]
+  (go! rc (:saved @state)))
+
 (defn draft! "A new draft of recipe `rc` (an answer's ViewButton) — never saved." [rc] (go! rc nil))
 
 (defn back!

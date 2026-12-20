@@ -59,6 +59,14 @@
   (let [p (fold/profile (store/kg)) [k v] @voc-of]
     (if (identical? k p) v (let [v (query/vocabulary p)] (reset! voc-of [p v]) v))))
 
+(defonce ^:private examples-of (atom nil))   ; [profile examples]
+
+(defn examples
+  "`query/examples` of the open graph's ontology, kept per profile."
+  []
+  (let [p (fold/profile (store/kg)) [k v] @examples-of]
+    (if (identical? k p) v (let [v (query/examples p)] (reset! examples-of [p v]) v))))
+
 (defn check "A filter's text against the open graph's ontology: {:plan} | {:problems}." [text] (query/check-filter text (vocabulary)))
 (defn check-query "Query `text` against the open graph's ontology: {:plan} | {:problems}." [text] (query/check text (vocabulary)))
 
@@ -92,9 +100,13 @@
 
 (defn apply!
   "Filter text `text` on the map: a scene step — from Home a view of what
-   matches, in a view it narrows it."
+   matches, in a view it narrows it; over a filter it replaces that one."
   [text]
-  (scene/step! {:step "filter" :where (str/trim text)}))
+  (let [st {:step "filter" :where (str/trim text)} rc (scene/recipe)]
+    ;; a filter applied over a filter takes its place — filters never pile up unseen
+    (if (and (seq rc) (= "filter" (:step (peek (vec rc)))))
+      (scene/rewrite! (conj (pop (vec rc)) st))
+      (scene/step! st))))
 
 ;; --- the editor ------------------------------------------------------------------------
 
@@ -109,24 +121,56 @@
         (recur more (+ at (count piece))
                (conj out ^{:key at} [:span {:class (str "fx-" (name kind) (when (and bad-at (<= at bad-at) (< bad-at (+ at (max 1 (count piece))))) " fx-stop"))} piece]))))))
 
+(defn- words
+  "The open graph's own words, for help: «title (id)» each — types with their
+   fields, relations."
+  []
+  (let [voc (vocabulary)
+        nm (fn [id title] (if (and (seq title) (not= title id)) (str title " (" id ")") id))]
+    [:dl.fx-words
+     [:dt (t :ui/fx-words-types)]
+     [:dd (for [[id {:keys [title fields]}] (sort-by key (:types voc))]
+            ^{:key id} [:div [:code (nm id title)]
+                        (when (seq fields) [:span.muted " — " (str/join ", " (sort (keys fields)))])])]
+     (when (seq (:relations voc))
+       [:<> [:dt (t :ui/fx-words-relations)]
+        [:dd (str/join ", " (for [[id {:keys [label]}] (sort-by key (:relations voc))] (nm id label)))]])]))
+
+(defn- help
+  "How to write `lang` (:query | :filter): the shape, a sample in this graph's
+   words, and the words themselves."
+  [lang]
+  (let [ex (examples)]
+    [:div.fx-help
+     (when ex [:pre.query-example (if (= :query lang)
+                                     (str (:query ex) "\n" (:gap ex) "\n" (t :ui/query-count-example))
+                                     (:filter ex))])
+     [:pre.query-example (t (if (= :query lang) :ui/query-example :ui/fx-example))]
+     [words]]))
+
 (defn editor
   "The filter's text, coloured as typed (a transparent textarea over its
    coloured copy), checked against the ontology at every keystroke — what is
    wrong said under it. `on-change` gets the text; semi-controlled: `initial`
    is read once."
-  [{:keys [initial on-change autofocus lang rows]}]
+  [{:keys [initial on-change autofocus lang rows example]}]
   (r/with-let [text (r/atom (str initial))
-               scroll (r/atom 0)]
+               scroll (r/atom 0)
+               helping (r/atom false)]
     (let [{:keys [spans check placeholder]} (langs (or lang :filter))
           voc (vocabulary)
           {:keys [problems]} (when-not (str/blank? @text) (check @text voc))]
       [:div.fx
+       [:a.muted.query-help {:href "#" :role "button" :aria-expanded @helping
+                             :on-click #(do (.preventDefault %) (swap! helping not))} (t :ui/query-help)]
+       (when @helping [help (or lang :filter)])
        [:div.fx-box
         [:pre.fx-shadow {:aria-hidden true :style {:transform (str "translateY(-" @scroll "px)")}}
          (coloured spans @text voc (:pos (first problems)))]
         [:textarea.fx-input {:default-value @text :spell-check false :auto-complete "off" :auto-capitalize "off"
                              :auto-focus autofocus :rows (or rows 3) :aria-label (t (if (= :query lang) :ui/query-text :ui/fx-text))
-                             :placeholder (t placeholder)
+                             ;; an example in this graph's own words (`query/examples`), else the general one
+                             :placeholder (or (get (examples) (or example (if (= :query lang) :query :filter))) (t placeholder))
                              :on-scroll #(reset! scroll (.. % -target -scrollTop))
                              :on-change #(let [v (.. % -target -value)] (reset! text v) (when on-change (on-change v)))}]]
        (if (seq problems)
@@ -158,15 +202,19 @@
                                                        (p/catch (fn [e] (reset! err (ex-message e))))
                                                        (p/finally (fn [] (reset! busy false)))))}
            (or save-label (t :ui/fx-save))])
-        [:button.fx-cancel {:on-click #(done nil)} (t :ui/fx-cancel)]]])))
+        [:button.fx-cancel {:on-click #(done nil)} (t :ui/fx-cancel)]]
+       ;; Save appears with a name: say so, rather than leave it to be guessed
+       (when (and ok? (str/blank? @title)) [:p.muted.fx-name-hint (t :ui/fx-name-to-save)])])))
 
 (defn panel
   "The Filter button's saved filters: each applies with a tap, opens for
    editing, is deleted; a filter the ontology no longer answers is marked
    with why. «New filter» opens an empty form."
   []
-  (r/with-let [editing (r/atom nil)]   ; nil | :new | a filter's id
-    (let [fs (of-graph)]
+  (r/with-let [editing (r/atom nil)    ; nil | :new | a filter's id
+               deleting (r/atom nil)]  ; the filter asked «delete?» about
+    (let [fs (of-graph)
+          asked @deleting]   ; read once: never inside the lazy `for` below
       [:div.fx-panel
        [:div.fx-head [:b (t :ui/fx-saved)]
         (when-not (= :new @editing) [:button.link.fx-new {:on-click #(reset! editing :new)} (t :ui/fx-new)])]
@@ -185,7 +233,10 @@
                    [:span.fx-name (:title f)]
                    [:button.link.fx-name {:title (:text f) :on-click #(apply! (:text f))} (:title f)])
                  [:button.link.fx-edit {:on-click #(reset! editing (:id f))} (t :ui/fx-edit)]
-                 [:button.link.fx-delete {:on-click #(delete! f)} (t :ui/fx-delete)]]
+                 (if (= (:id f) asked)
+                   [:<> [:button.link.fx-delete-yes {:on-click #(do (reset! deleting nil) (delete! f))} (t :ui/fx-delete-yes)]
+                    [:button.link {:on-click #(reset! deleting nil)} (t :ui/fx-cancel)]]
+                   [:button.link.fx-delete {:on-click #(reset! deleting (:id f))} (t :ui/fx-delete)])]
                 [:code.fx-text (:text f)]
                 (when (seq (:problems f))
                   [:p.fx-problems (t :ui/fx-broken {"{why}" (problems-text (:problems f) (:why f))})])])])])])))
@@ -196,9 +247,11 @@
 
 (defn run-query!
   "Query `text` on the map: a new draft whose one step is the query — a view
-   IS its query (saved, it is replayed as written)."
-  [text]
-  (scene/draft! [{:step "query" :text (str/trim text)}]))
+   IS its query (saved, it is replayed as written). `edit?`: the scene's own
+   query changed — the view it came from stays its view, so Save keeps it in place."
+  [text & [edit?]]
+  (let [rc [{:step "query" :text (str/trim text)}]]
+    (if edit? (scene/rewrite! rc) (scene/draft! rc))))
 
 (defn query-of
   "The text of the scene on when it is one query, else nil."
@@ -209,17 +262,18 @@
   "The query editor over the map: the text coloured and checked against the
    ontology as typed; «Show» runs it as a draft view (Save keeps it, as for
    any view)."
-  [text]
+  [text edit?]
   (r/with-let [cur (r/atom text)]
       (let [ok? (and (not (str/blank? @cur)) (:plan (check-query @cur)))]
         [:div.query-panel {:role "dialog" :aria-label (t :ui/query-title)
                            :on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (reset! query-open nil))}
-         [:div.fx-head [:b (t :ui/query-title)] [:a.muted.query-help {:href "#/help/query" :on-click #(do (.preventDefault %) (swap! query-open assoc :help (not (:help @query-open))))} (t :ui/query-help)]]
-         (when (:help @query-open) [:pre.query-example (t :ui/query-example)])
+         [:div.fx-head [:b (t :ui/query-title)]]
          [editor {:initial text :lang :query :rows 5 :autofocus true :on-change #(reset! cur %)}]
          [:div.row
-          (when ok? [:button.primary.query-run {:on-click #(run-query! @cur)} (t :ui/query-run)])
-          [:button.query-close {:on-click #(reset! query-open nil)} (t :ui/fx-cancel)]]])))
+          (when ok? [:button.primary.query-run {:on-click #(run-query! @cur edit?)} (t :ui/query-run)])
+          [:button.query-close {:on-click #(reset! query-open nil)} (t :ui/fx-cancel)]]
+         ;; the other way in: say what to see, the assistant writes the query
+         [:p.muted.query-ask [:a {:href "#/chat"} (t :ui/query-ask)]]])))
 
 ;; --- the assistant's card ----------------------------------------------------------------
 

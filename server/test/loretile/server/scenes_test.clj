@@ -212,8 +212,9 @@
       (is (= ["pay"] (q typed "MATCH (s:Service) WHERE s.name = 'pay' OR s.replicas > 4 AND s.team = 'nobody' RETURN s")) "AND binds tighter"))
     (testing "the ontology answers first: every problem named, nothing run"
       (let [ps (why typed "MATCH (s:Servise) WHERE s.tean = 1 RETURN s, t")]
-        (is (= 3 (count ps)) (pr-str ps))
+        (is (= 4 (count ps)) (pr-str ps))
         (is (some #(re-find #"no type «Servise»" %) ps))
+        (is (some #{"did you mean «Service»?"} ps) "a slip names the type meant")
         (is (some #(re-find #"«t» is not in any MATCH" %) ps)))
       (is (re-find #"«replicas» is number" (first (why typed "MATCH (s:Service) WHERE s.replicas = 'three' RETURN s"))))
       (is (re-find #"share a node" (first (why typed "MATCH (a:Service), (b:Service) RETURN a")))))

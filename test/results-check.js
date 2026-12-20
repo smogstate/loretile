@@ -63,6 +63,16 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', g: 'База зак
     await page.evaluate(() => window.loretileSceneStep('{:step "query" :text "MATCH (s:Service) RETURN s"}'));
     await drawn(3);
 
+    // ONE panel at a time: the query editor open, «Change…» takes its place
+    await page.waitForSelector('.vb-query');
+    await page.click('.vb-query');
+    await page.waitForSelector('.query-panel');
+    await page.click('.vb-act');
+    await page.waitForSelector('.act-panel');
+    check(!(await page.$('.query-panel')), 'opening «Change…» closes the query editor: one panel at a time');
+    await page.click('.act-panel .act-close');
+    await page.waitForFunction(() => !document.querySelector('.act-panel'));
+
     // ACT (1): a field on every node, asked with its count, one change, undone whole
     await page.waitForSelector('.vb-act');
     check(/Изменить 3/.test(await text('.vb-act')), 'the bar offers «Change 3…»: ' + await text('.vb-act'));
@@ -151,6 +161,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', g: 'База зак
     check(/Наблюдение/.test(said) && /В виде «Сервисы» изменились узлы/.test(said) && /Добавились \(1\):/.test(said) && said.includes(T.n),
       'on the person\'s page, in their words, the node named: ' + said.slice(0, 160));
     check(await page.$('.conv-thread .watch-added a'), 'the node that came in is a link');
+    check(await page.$('.conv-thread a.watch-view[href^="#/v/"]'), 'the report links back to the view');
     await shot('watch-report');
   } finally {
     await browser.close();

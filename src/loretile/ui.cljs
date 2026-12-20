@@ -2546,6 +2546,14 @@
 (defonce ^:private view-more (r/atom nil))   ; the view whose «⋯» is open
 (defonce ^:private views-asked (atom #{}))   ; graphs whose views the open list asked for
 (defonce ^:private save-open (r/atom false))
+;; ONE panel under the view bar at a time (novice walk 2026-12-20: the save form, the
+;; query editor, a table, Compare and Change piled up over half the map): opening
+;; one closes the others — whichever control opened it
+(defonce ^:private one-panel
+  (let [panels [save-open filters/query-open results/compare-open results/act-open]]
+    (doseq [a panels]
+      (add-watch a ::one-panel (fn [_ this o n] (when (and n (not o))
+                                                   (doseq [b panels :when (not (identical? this b))] (reset! b nil))))))))
 ;; another graph: the save form closes; an open views list lists the new graph's
 (defonce ^:private views-close-watch
   (add-watch store/current ::views-close (fn [_ _ a b] (when (not= a b)
@@ -2717,7 +2725,10 @@
                  ;; told in a conversation when its nodes change
                  (when (writable?)
                    (let [w (watches/watching ws "view" id)]
-                     [:button.view-watch {:class (when w "on") :on-click #(p/catch (watches/toggle! "view" id) (fn [e] (snack! (ex-message e))))}
+                     [:button.view-watch {:class (when w "on") :on-click #(-> (watches/toggle! "view" id)
+                                              ;; started: say where the report will come
+                                              (p/then (fn [_] (when-not w (snack! (t :ui/watch-started)))))
+                                              (p/catch (fn [e] (snack! (ex-message e)))))}
                       [icons/icon :eye] (t (if w :ui/unwatch :ui/watch))]))
                  [:button.view-del {:on-click #(when (js/confirm (t :ui/view-delete-confirm {"{title}" title})) (scene/delete! v))}
                   [icons/icon :trash] (t :ui/view-delete)]])])])
@@ -2739,7 +2750,8 @@
   "Save the scene on: its title (the steps in words to start with) and
    whether it is pinned for everyone; in place when it came from a view."
   [{:keys [saved recipe]}]
-  [:form.view-save {:on-submit (fn [^js e]
+  [:form.view-save {:on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (reset! save-open false))
+                    :on-submit (fn [^js e]
                                  (.preventDefault e)
                                  (let [els (.. e -target -elements)
                                        title (str/trim (.-value (.namedItem els "title")))
@@ -2748,7 +2760,7 @@
                                      (reset! save-open false)
                                      (p/then (scene/save! title {:pinned pinned}) #(snack! (t :ui/view-saved {"{title}" (:title %)}))))))}
    ;; a short title to start with: the first step's words, not the whole recipe
-   [:input {:name "title" :ref focus! :default-value (or (:title saved) (short-title (step-words (take 1 recipe)) 40)) :aria-label (t :ui/view-title)
+   [:input {:name "title" :ref focus! :default-value (or (:title saved) (when-not (= "query" (:step (first recipe))) (short-title (step-words (take 1 recipe)) 40))) :aria-label (t :ui/view-title)
             :placeholder (t :ui/view-title) :max-length 200}]
    [:label.view-pinned-label [:input {:type "checkbox" :name "pinned" :default-checked (boolean (:pinned saved))}] (t :ui/view-pinned-label)]
    [:button.primary {:type "submit"} (t :ui/view-save)]])
@@ -2834,8 +2846,9 @@
       (when-let [n (and cur (some #(#{"conversations" "questions"} (:step %)) recipe)
                         (let [n (conv/open-on-graph)] (when (pos? n) n)))]
         [:a.vb-btn.vb-graph-convs {:href "#/conversations/graph"} (t :ui/conv-plus-graph {"{n}" n})])
-      ;; nothing to keep in an empty scene
-      (when (and cur (or dirty? (nil? saved)) (not (and (:ids cur) (empty? (:ids cur)))))
+      ;; nothing to keep in an empty scene — but a query's table of counts is something
+      (when (and cur (or dirty? (nil? saved))
+                 (or (not (and (:ids cur) (empty? (:ids cur)))) (get (peek (:steps cur)) "table")))
         [:button.vb-btn.vb-save {:on-click #(swap! save-open not)} (t :ui/view-save)])
       (when (and cur saved (not dirty?))
         [:button.vb-btn.vb-link {:title (t :ui/view-copy-link) :aria-label (t :ui/view-copy-link) :on-click #(copy-link! saved)}
@@ -2849,7 +2862,7 @@
       (when (and cur (writable?) (seq (:ids cur)) (not (:ontology-graph? (store/kg))))
         [:button.vb-btn.vb-act {:on-click #(reset! results/act-open {:kind :field})} (t :ui/act-btn {"{n}" (count (:ids cur))})])
       (when cur
-        [:button.vb-btn.vb-query {:title (t :ui/query-title) :on-click #(reset! filters/query-open {:text (or (filters/query-of) "")})} (t :ui/query-btn)])
+        [:button.vb-btn.vb-query {:title (t :ui/query-title) :on-click #(reset! filters/query-open {:text (or (filters/query-of) "") :edit? (some? (filters/query-of))})} (t :ui/query-btn)])
       (when cur
         [:button.vb-btn.vb-home {:title (t :ui/view-home-hint) :on-click scene/home!} (t :ui/view-home)])
       (when gal
@@ -3343,7 +3356,7 @@
            ;; (not over an empty graph, nor in the past view: a scene is of the graph as it stands)
            (when (and (nil? @store/as-of) (or kind (seq (:concepts kg)))) [view-bar])
            ;; a view written as a query: its editor (opened from the bar or the Views menu)
-           (when-let [q (and (nil? @store/as-of) @filters/query-open)] ^{:key (:text q)} [filters/query-panel (:text q)])
+           (when-let [q (and (nil? @store/as-of) @filters/query-open)] ^{:key (:text q)} [filters/query-panel (:text q) (:edit? q)])
            (when home-hood? [levels-crumb kg centre])
            (when (and (nil? @store/as-of) (or kind (seq (:concepts kg)))) [views-dd kg centre (and home-hood? (not @level))])]])
        [node-menu-view kg]
@@ -5137,6 +5150,8 @@
                                                 (when-not @typed? (reset! urn (if (str/blank? v) "" (urn-of v)))))}]
          [:fieldset.kind-choices
           [:legend (t :ui/new-graph-what)]
+          ;; the word first met here, said once (novice walk 2026-12-20)
+          [:p.muted.onto-gloss (t :ui/ontology-gloss)]
           (choice "model" (t :ui/new-graph-model) (t :ui/new-graph-model-hint))
           (choice "model-only" (t :ui/new-graph-model-only) (t :ui/new-graph-model-only-hint))
           ;; realised here: the labels read atoms, a lazy seq warned (and missed updates)
@@ -5918,7 +5933,7 @@
   (let [id @store/current]
     (when (store/demo-original? id)
       [:div.hint.original-note {:role "note"}
-       [:span (t :ui/original-read-only)] " "
+       [:span (i18n/tk (fold/graph-kind (store/kg)) :ui/original-read-only)] " "
        [:button.primary.duplicate-open {:on-click #(duplicate-asked! id)} (t :ui/duplicate)]])))
 
 (defn- app-version
@@ -5978,7 +5993,7 @@
        [:label.check.cq-as-query [:input {:type "checkbox" :checked @as-query :on-change #(swap! as-query not)}] " " (t :ui/cq-as-query)]
        (when @as-query
          [:<> [:p.muted.cq-query-hint (t :ui/cq-query-hint)]
-          [filters/editor {:lang :query :rows 4 :initial @qtext :on-change #(reset! qtext %)}]])
+          [filters/editor {:lang :query :example :gap :rows 4 :initial @qtext :on-change #(reset! qtext %)}]])
        (when-not @as-query
        [:select.cq-rel {:value @rel :on-change #(reset! rel (.. % -target -value))}
         [:option {:value ""} (t :ui/cq-no-pattern-opt)]
@@ -6077,7 +6092,10 @@
         (when (and check (writable?) (not (:ontology-graph? kg)))
           (let [w (watches/watching ws "question" id)]
             [:button.link.cq-watch {:class (when w "on") :title (t (if w :ui/unwatch :ui/watch))
-                                    :on-click #(p/catch (watches/toggle! "question" id) (fn [e] (snack! (ex-message e))))}
+                                    :on-click #(-> (watches/toggle! "question" id)
+                                              ;; started: say where the report will come
+                                              (p/then (fn [_] (when-not w (snack! (t :ui/watch-started)))))
+                                              (p/catch (fn [e] (snack! (ex-message e)))))}
              (t (if w :ui/unwatch :ui/watch))]))
         (if inherited?
           [:span.muted.cq-inherited (t :ui/cq-inherited)]
@@ -6969,9 +6987,11 @@
    its kind — a number's range, an enum's values, yes / no. Present when the
    graph has nodes."
   []
-  (r/with-let [open (r/atom false)]
+  (r/with-let [open (r/atom false) open-on (atom nil)]
     ;; the quick filter's keys only once the menu opens (per edit it cost 0.25 s at 40k)
     (let [kg (store/kg)
+          ;; another graph: the card closes (its filters were the other ontology's)
+          _ (when (not= @open-on @store/current) (reset! open-on @store/current) (reset! open false))
           flt @prop-filter
           fk (:k flt)
           saved? (not (:ontology-graph? kg))]
@@ -6981,7 +7001,7 @@
                                    :class (when (or @open fk) "on") :on-click #(swap! open not)}
           [icons/icon :filter]]
          (when @open
-           [:div.filter-card
+           [:div.filter-card {:on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (reset! open false))}
             (when saved? [filters/panel])
             (when (some-props? kg)
               (let [decl (declared-fields kg)

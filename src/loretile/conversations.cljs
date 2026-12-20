@@ -477,10 +477,10 @@
 
 (defn- watch-said
   "A watch's report (loretile.server.watches) in this person's words: what it
-   watches, the nodes that came in (links) and the ones that went — the
+   watches (a view: a link to it), the nodes that came in (links) and the ones that went — the
    counts whole, the first ones named — or that the watch ended, or cannot
    follow what it watches, and why."
-  [{:keys [what title added removed added-count removed-count named ended problem]}]
+  [{:keys [what ref title added removed added-count removed-count named ended problem]}]
   (let [nm (fn [id] (or (get named (keyword id)) (get named id) id))
         what-k (if (= "question" what) :ui/watch-said-question :ui/watch-said-view)]
     (cond
@@ -489,6 +489,8 @@
       :else
       [:<>
        [:span (t what-k {"{title}" title})]
+       ;; back to what is watched: a view opens by its own link
+       (when (and (= "view" what) ref) [:<> " " [:a.watch-view {:href (str "#/v/" (js/encodeURIComponent ref))} (t :ui/watch-open-view)]])
        (when (seq added)
          [:span.watch-added " " (t :ui/watch-added {"{n}" (or added-count (count added))}) " "
           (for [id added] ^{:key id} [:a {:href (str "#/c/" (js/encodeURIComponent id))} (nm id) " "])
