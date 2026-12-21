@@ -5390,7 +5390,9 @@
             ;; «онтология» ran «Новая онтология» on Enter (novice walk 2026-12-05);
             ;; nothing typed: the commands lead, as before
             typed? (not (str/blank? lq))
-            acts (reduce add [] (keep match (if typed? (remove :cmd pool) pool)))
+            ;; this graph's own nodes before what is found elsewhere (a course, a graph):
+            ;; «граф» found the guide's «Запросы: как спросить граф» above «Граф платежей»
+            acts (reduce add [] (keep match (if typed? (sort-by #(if (:topic %) 0 1) (remove :cmd pool)) pool)))
             ;; a window's topics are found here; the rest of the graph by the server
             acts (let [{fq :q rows :rows} @found]
                    (if (and (= fq @q) (= :graph scope)) (reduce add acts rows) acts))

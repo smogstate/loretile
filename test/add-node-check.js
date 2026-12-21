@@ -1,7 +1,7 @@
 // The add dialog asks for a type's REQUIRED fields (novice walk 2026-12-05: a
 // «Сервис» was refused for the slug and tier the dialog never asked for). In the
 // platform demo: choosing «Сервис» shows its required fields (inherited «tier»
-// too) with labels in words; Add with them empty writes nothing and names the
+// too, and «oncall», which Service narrows to required) with labels in words; Add with them empty writes nothing and names the
 // first; a wrong value is said while typed and nothing is written; filled — ONE
 // change with title + properties, and the new node's popup opens; a switch of
 // type keeps a same-named value; a server-only refusal (the slug, the type's
@@ -59,7 +59,7 @@ const SHOTS = process.env.SHOTS;
       await page.screenshot({ path: `${SHOTS}/${w}-${theme}-empty.png` });
       await add(); await sleep(200);
       await page.screenshot({ path: `${SHOTS}/${w}-${theme}-missing.png` });
-      await typeIn('slug', 'reports-api');
+      await typeIn('slug', 'reports-api'); await typeIn('oncall', 'reports-primary');
       await page.select(`.modal select#${await (await fieldEl('tier')).evaluate((e) => e.id)}`, 'standard'); await sleep(300);
       await page.screenshot({ path: `${SHOTS}/${w}-${theme}-filled.png` });
       const over = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth
@@ -75,22 +75,24 @@ const SHOTS = process.env.SHOTS;
   check((await fields()).length === 0, 'no type chosen: no fields');
   await page.select('.modal select.node-type', 'Service'); await sleep(300);
   const fs = await fields();
-  check(JSON.stringify(fs.map((f) => f[0]).sort()) === '["slug","tier"]', 'Service: its required fields only, the inherited «tier» too: ' + JSON.stringify(fs));
-  check(fs.some(([n, l]) => n === 'slug' && l === 'Слаг') && fs.some(([n, l]) => n === 'tier' && l === 'Насколько плох простой'), 'labelled in words');
+  check(JSON.stringify(fs.map((f) => f[0]).sort()) === '["oncall","slug","tier"]', 'Service: its required fields only, the inherited «tier» and the narrowed «oncall» too: ' + JSON.stringify(fs));
+  check(fs.some(([n, l]) => n === 'slug' && l === 'Слаг') && fs.some(([n, l]) => n === 'tier' && l === 'Насколько плох простой')
+    && fs.some(([n, l]) => n === 'oncall' && l === 'Дежурная смена, которую будят'), 'labelled in words');
   check(await page.$$eval('.modal .field-info', (b) => b.length) >= 2, 'each with its ⓘ');
   check(await (await fieldEl('tier')).evaluate((e) => e.tagName === 'SELECT' && [...e.options].some((o) => o.textContent === 'Критичный')),
     'the enum is a select with labels');
   const before = await count();
   await add();
   check(await count() === before, '«Добавить сервис» with them empty writes nothing');
-  check(/^Заполните: Слаг, Насколько плох простой\.$/.test(await alert() || ''), 'the alert sums up what is missing, in words: ' + await alert());
+  check(/^Заполните: Дежурная смена, которую будят, Слаг, Насколько плох простой\.$/.test(await alert() || ''), 'the alert sums up what is missing, in words: ' + await alert());
   check(!/обязательное поле/.test(await alert() || '') && await page.$$eval('.modal .field-problem', (p) => p.some((e) => /обязательное поле/.test(e.textContent))),
     'each field\'s own message stays under it, never repeated in the alert');
   check(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('field-input')
-    && document.querySelector(`.modal label[for="${document.activeElement.id}"]`).dataset.field === 'slug'), 'and it is focused');
-  check(await page.$$eval('.modal .field-problem', (p) => p.length) === 2, 'both empty fields marked');
+    && document.querySelector(`.modal label[for="${document.activeElement.id}"]`).dataset.field === 'oncall'), 'and the first is focused');
+  check(await page.$$eval('.modal .field-problem', (p) => p.length) === 3, 'every empty field marked');
 
   // a wrong value: said while typed, nothing written
+  await typeIn('oncall', 'reports-primary');
   await typeIn('slug', 'Bad Slug');
   await sleep(300);
   check(/Формат/i.test(await page.$eval('.modal .field-why', (e) => e.textContent).catch(() => '')), 'a value off the pattern: the live message');
@@ -104,6 +106,7 @@ const SHOTS = process.env.SHOTS;
   check(JSON.stringify((await fields()).map((f) => f[0]).sort()) === '["engine","tier"]', 'Store: engine and tier');
   check(await (await fieldEl('tier')).evaluate((e) => e.value) === 'standard', 'the tier chosen for Service is kept');
   await page.select('.modal select.node-type', 'Service'); await sleep(300);
+  if (!await (await fieldEl('oncall')).evaluate((e) => e.value)) await typeIn('oncall', 'reports-primary');
 
   // a server-only refusal: the slug is Service's identity, «checkout-api» is taken
   await typeIn('slug', 'checkout-api');

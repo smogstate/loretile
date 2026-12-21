@@ -298,26 +298,16 @@ const SCENES = {
 
 // topic → scene; a topic not here has no picture
 const SHOT = {
-  // «Loretile for your team» — part 1, the manual (part 4: courses)
-  'use-first-visit': 'first-visit', 'use-graphs-page': 'graphs-page', 'use-top-bar': 'graph-switch', 'use-map-navigate': 'map',
-  'use-keyboard': 'palette', 'use-add-link': 'selected', 'use-popup': 'popup', 'use-remove-save': 'remove-ring',
-  'use-build-ontology': 'onto-service-tree', 'use-views': 'node-menu', 'use-views-save': 'views-dd', 'use-big-graphs': 'big-star', 'use-assistant-open': 'intake',
-  'use-assistant-ask': 'commands', 'use-course-learners': 'learn', 'use-settings': 'settings',
-  // part 2 — ontologies
-  'onto-is-graph': 'ontology-map', 'relation-reading': 'popup-links', 'typed-fields': 'onto-service-tree', 'field-bases': 'popup',
-  'value-types': 'onto-slug', 'field-flags': 'popup-info', 'enums-labels': 'popup-enum', 'identity': 'onto-service-tree',
-  'interfaces': 'onto-operated', 'narrowing': 'onto-model-check', 'relation-rules': 'onto-team', 'model-check': 'onto-model-check',
-  'principle-kernel': 'onto-operated', 'principle-kinds': 'ontology-map', 'principle-dry': 'onto-slug',
-  'principle-narrowing': 'onto-operated', 'principle-sound': 'onto-sound', 'principle-open-closed': 'ontology-page', 'principle-relations': 'onto-team',
-  'principle-references': 'popup-links', 'principle-questions': 'onto-ontology-page', 'principle-names': 'onto-release',
-  'data-one-node': 'popup', 'data-fields': 'popup-info', 'data-edges': 'popup-links', 'data-search': 'find',
-  'competency-questions': 'onto-ontology-page', 'data-graphs': 'ontology-page', 'ontology-versions': 'ontology-page',
-  'write-judged': 'popup-info', 'live-checks': 'popup-info',
-  // part 3 — graphs
-  'map-basics': 'selected', 'typed-form': 'popup', 'removal-undo': 'remove-ring', 'views-scene': 'expand', 'views-paths': 'path', 'views-find': 'find',
-  'views-save': 'views-dd', 'big-window': 'big-star', 'galaxies': 'big-universe', 'assistant-intake': 'intake',
-  'assistant-commands': 'commands', 'assistant-tools': 'tools', 'views-by-talking': 'talk', 'guard-rails': 'intake',
-  'history-events': 'asof', 'as-of': 'asof',
+  // «Loretile for your team» — part 1, your team's graph
+  'graph-why': 'map', 'graph-move': 'popup', 'graph-edit': 'selected', 'graph-graphs': 'graphs-page',
+  // part 2 — the ontology
+  'onto-why': 'ontology-map', 'onto-relations': 'popup-links', 'onto-fields': 'onto-service-tree', 'onto-interfaces': 'onto-operated',
+  'onto-implements': 'popup-info', 'onto-extends': 'ontology-map', 'onto-narrowing': 'onto-model-check', 'onto-good': 'ontology-page',
+  'onto-build': 'onto-service-tree',
+  // part 3 — working with the graph (queries, conversations: no picture yet)
+  'work-views': 'expand', 'work-share': 'views-dd', 'work-big': 'big-star', 'work-history': 'asof',
+  // part 4 — the assistant
+  'ai-documents': 'intake', 'ai-asking': 'talk', 'ai-limits': 'settings',
 };
 
 // downscale/quantize into public/img/guide/<loc>/<scene>.png, ≤ ~80 KB

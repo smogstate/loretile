@@ -327,7 +327,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
                   hidden: !!r.querySelector('.more-menu .export-log') && !r.querySelector('.more-menu').open };
   }, t);
   const model = await listRow('Онтология платформы');
-  check(model && model.server && model.tag === 'онтология' && /узлов: 8/.test(model.meta) && /графов с ней/.test(model.meta),
+  check(model && model.server && model.tag === 'онтология' && /узлов: 9/.test(model.meta) && /графов с ней/.test(model.meta),
     `a server graph never opened here is in the one list: its kind, its size, who uses it (${JSON.stringify(model)})`);
   const prod = await listRow('Платформа — продакшен (2)');
   check(prod && !prod.server && prod.tag === 'данные · Онтология платформы' && /узлов: 31/.test(prod.meta) && /изменён \d{4}-/.test(prod.meta),

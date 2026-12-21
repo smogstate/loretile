@@ -168,7 +168,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const G = 'urn:loretile:graph:bigdata';
     // through api/patch: a graph made on an ontology carries a copy of its vocabulary
     const nodes = [], edges = [];
-    for (let i = 0; i < 620; i++) nodes.push({ id: 's' + i, type: 'Service', title: 'Сервис ' + i, properties: { slug: 's-' + i, tier: 'standard' } });
+    for (let i = 0; i < 620; i++) nodes.push({ id: 's' + i, type: 'Service', title: 'Сервис ' + i, properties: { slug: 's-' + i, tier: 'standard', oncall: 'rota-' + i } });
     for (let i = 1; i < 620; i++) edges.push({ from: 's' + i, relation: 'calls', to: 's' + Math.floor(i / 3) });
     const res = await fetch(BASE + 'api/patch', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ graph: G, id: 'big1', create: { title: 'Большие данные', ontology: 'urn:loretile:demo:platform-model' }, nodes, edges }) });

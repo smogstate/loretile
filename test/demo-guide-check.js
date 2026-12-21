@@ -1,8 +1,10 @@
 // The guide demo (kg/demo/build_courses.py): the server seeds it with the
-// other demos and offers it; it holds TWO courses — «Loretile для вашей
-// команды» (the team's, four parts, what «Справка» opens; not a word of
-// servers, settings, tokens or other systems' interfaces in any language) and
-// «Запуск и подключение Loretile» (for IT, two parts); the team's course lists its parts in order;
+// other demos and offers it; it holds THREE courses — «Loretile для вашей
+// команды» (the team's, four parts — the graph, the ontology, working with it,
+// the assistant — what «Справка» opens; not a word of servers, settings,
+// tokens or other systems' interfaces in any language), «Запуск и подключение
+// Loretile» (for IT, two parts) and «Запросы: как спросить граф»; the team's
+// course lists its parts in order;
 // the learner feed walks the questions and a topic shows its explanation with
 // its screenshot (the image loads, 200, from img/guide/…); the author's popup
 // shows the picture too; the guard refuses a picture from anywhere else.
@@ -23,6 +25,8 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
   const opts = [...m[2].matchAll(new RegExp(S, 'g'))].map((x) => JSON.parse(x[0]));
   KEY[JSON.parse(m[1])] = opts[+m[3]];
 }
+// the team's course's :diagnostic-items, as the builder wrote them
+const DIAG = +((LOG.split('\n').find((l) => l.includes('[:node-set "loretile-guide" {')) || '').match(/:diagnostic-items (\d+)/) || [])[1];
 
 (async () => {
   const app = await startApp({ shape: 'anthropic', demos: true });
@@ -37,26 +41,28 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
       check(log.includes(name) && log.includes(graph) && !/Payment service|Checkout API|Platform — production/.test(log),
         `the ${loc} guide uses the ${loc} example names (${name}, ${graph}), not the English ones`);
     }
-    // two courses; the team's says nothing technical, in any language
+    // three courses; the team's says nothing technical, in any language
     const BIZ = /docker|LORETILE_CONFIG|token|токен|endpoint|\/api\/|MCP|JSON|сервер|server/i;
     for (const loc of ['ru', 'de', 'en']) {
       const log = fs.readFileSync(`${__dirname}/../kg/demo/guide.${loc}.edn`, 'utf8').split('\n');
       const course = (id) => log.find((l) => l.includes(`[:node-set "${id}" {`) && l.includes(':is :course'));
-      const team = course('loretile-guide'), ops = course('loretile-ops');
+      const team = course('loretile-guide'), ops = course('loretile-ops'), q = course('loretile-queries');
       const targets = (l) => [...(l || '').matchAll(/\["([a-z0-9-]+)" :apprentice\]/g)].map((m) => m[1]);
       const mine = new Set(targets(team));
       const own = (id) => mine.has(id) || [...mine].some((t) => id === `o-lt-${t}` || id === `o-lt-${t}-x` || new RegExp(`^i-lt-${t}-\\d$`).test(id));
       const lines = log.filter((l) => { const m = l.match(/\[:node-set "([^"]+)"/); return m && own(m[1]); });
       const bad = lines.map((l) => (l.match(BIZ) || [])[0]).filter(Boolean);
-      check(team && ops && mine.size > 40 && targets(ops).length > 10 && !targets(ops).some((t) => mine.has(t)),
-        `${loc}: two courses — the team's (${mine.size} topics) and IT's (${targets(ops).length})`);
+      check(team && ops && mine.size > 15 && targets(ops).length > 10 && !targets(ops).some((t) => mine.has(t)),
+        `${loc}: the team's course (${mine.size} topics) and IT's (${targets(ops).length})`);
+      check(q && targets(q).length >= 10 && targets(q).every((t) => t.startsWith('q-')),
+        `${loc}: the queries course (${targets(q).length} topics)`);
       check(lines.length > 4 * mine.size && bad.length === 0, `${loc}: the team's course says nothing technical (${lines.length} lines; found: ${[...new Set(bad)].join(', ') || 'none'})`);
       // a demo opens read-only and «Дублировать…» makes one's own graph (2026-12-09): the
       // team's course never says «your copy» opens (novice walk 2026-12-11)
       const STALE = /мо[яюей] копи|сво[яюей] копи|ваш[аейу]* копи|my copy|own copy|your copy|meine Kopie|eigene Kopie|Ihre Kopie/i;
       const stale = lines.map((l) => (l.match(STALE) || [])[0]).filter(Boolean);
       const dup = { ru: '«Дублировать…»', de: '«Duplizieren…»', en: '“Duplicate…”' }[loc];
-      check(stale.length === 0 && log.some((l) => l.includes('[:node-set "o-lt-use-first-visit"') && l.includes(dup)),
+      check(stale.length === 0 && log.some((l) => l.includes('[:node-set "o-lt-graph-graphs"') && l.includes(dup)),
         `${loc}: the team's course says an example opens read-only and ${dup} makes your own graph (stale: ${[...new Set(stale)].join(', ') || 'none'})`);
       check(/docker/i.test(log.filter((l) => /\[:node-set "o-lt-use-run-docker"/.test(l)).join('')), `${loc}: Docker is in the IT course`);
     }
@@ -101,7 +107,7 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
     check(await page.$('.take-course') !== null, 'the course offers «take the course»');
     await page.click('.take-course'); await sleep(500);
     const parts = await page.$$eval('.start-targets .start-part', (els) => els.map((e) => e.textContent));
-    check(parts.length === 4 && parts.every((p, i) => p.includes(`Часть ${i + 1}`)) && /Курсы/.test(parts[3]),
+    check(parts.length === 4 && parts.every((p, i) => p.includes(`Часть ${i + 1}`)) && /Онтология/.test(parts[1]) && /Ассистент/.test(parts[3]),
       'the start page lists the targets under the four parts, in order: ' + parts.join(' | '));
     const lists = await page.$$eval('.start-targets ul', (uls) => uls.map((u) => u.querySelectorAll('li').length));
     check(lists.length === 4 && lists.every((n) => n >= 2), 'each part lists its topics: ' + lists.join(', '));
@@ -110,8 +116,8 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
     await page.click('.learn .start'); await sleep(400);
     const stage = () => page.$eval('.learn', (e) => e.dataset.stage).catch(() => '');
     const LIVE = '.qcard:not(.done)';
-    // the course sets :diagnostic-items (24 of the closure's 66 topics): the
-    // first few answered from here, each checked against the log
+    // the course sets :diagnostic-items (min(24, its topics)): the first few
+    // answered from here, each checked against the log
         let n = 0, keyed = 0;
     while ((await stage()) === 'diagnostic' && n < 6) {
       n++;
@@ -139,8 +145,8 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
       }
       return out;
     }, LIVE);
-    check(n + times.length === 24 && (await stage()) === 'plan',
-      `the diagnostic asks the course's :diagnostic-items (24 of 66 topics), then the plan: ${n + times.length}`);
+    check(n + times.length === DIAG && (await stage()) === 'plan',
+      `the diagnostic asks the course's :diagnostic-items (${DIAG}), then the plan: ${n + times.length}`);
     const med = (xs) => xs.slice().sort((a, b) => a - b)[xs.length >> 1];
     const head = med(times.slice(0, 3)), tail = med(times.slice(-4, -1));   // the very last answer also builds the plan
     check(tail < 2 * head + 100 && tail < 1500, `an answer costs about the same late in the diagnostic as early (ms: ${times.join(' ')})`);
@@ -148,14 +154,14 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
     // guide — two topics of two parts, the later part listed first and against
     // the alphabet: the parts' order must win where requires leaves a choice
     // (learn/learning-order)
-    const keep = new Set(['part-graphs', 'part-manual', 'views-paths', 'use-first-visit', 'src-readme', 'src-install', 'src-design', 'src-typing']);
+    const keep = new Set(['part-work', 'part-team', 'work-views', 'graph-graphs', 'src-readme', 'src-install', 'src-design', 'src-typing', 'src-query']);
     const mini = LOG.split('\n').filter((l) => {
       const m = l.match(/\[:(node-set|edge-set) "([^"]+)"(?: :[a-z-]+ "([^"]+)")?/);
       if (!m) return false;
-      const own = (id) => keep.has(id) || /^(o|i)-lt-(views-paths|use-first-visit)(-|$)/.test(id);
+      const own = (id) => keep.has(id) || /^(o|i)-lt-(work-views|graph-graphs)(-|$)/.test(id);
       return own(m[2]) && (!m[3] || own(m[3]));
     });
-    mini.push(`{:ev/id "mini-course" :ev/ns "demo" :ev/actor "demo-author" :ev/ts ${Date.now()} :ev/type :change :ops [[:node-set "mini" {:title "Mini" :targets [["views-paths" :apprentice] ["use-first-visit" :apprentice]] :locale "ru" :pass-threshold 80 :order :requires :part :part-of :is :course}]]}`);
+    mini.push(`{:ev/id "mini-course" :ev/ns "demo" :ev/actor "demo-author" :ev/ts ${Date.now()} :ev/type :change :ops [[:node-set "mini" {:title "Mini" :targets [["work-views" :apprentice] ["graph-graphs" :apprentice]] :locale "ru" :pass-threshold 80 :order :requires :part :part-of :is :course}]]}`);
     const MINI = 'urn:acme:guide:mini';
     await app.seed(MINI, '[' + mini.join('\n') + ']');
     await page.evaluate((gid) => {
@@ -177,7 +183,7 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
     const plan = await page.$$eval('.plan-card ol.plan li', (els) => els.map((e) => e.textContent));
     const titleOf = (id) => { const m = LOG.match(new RegExp(`\\[:node-set "${id}" \\{:title (${S})`)); return m && JSON.parse(m[1]); };
     const at = (id) => plan.findIndex((x) => x.includes(titleOf(id)));
-    check(at('views-paths') === 0 && at('use-first-visit') === 1, 'the plan walks the parts in the order the targets list them: ' + plan.join(' | '));
+    check(at('work-views') === 0 && at('graph-graphs') === 1, 'the plan walks the parts in the order the targets list them: ' + plan.join(' | '));
 
     // the first topic card: its part, its explanation, its screenshot
     await page.click('.plan-card button.primary'); await sleep(800);
@@ -209,18 +215,18 @@ for (const m of LOG.matchAll(new RegExp(`:stem (${S}) :options \\[((?:${S} ?)+)\
     }
 
     // the author's popup shows the picture under the object's text
-    await page.goto(BASE + '#/c/views-paths', { waitUntil: 'networkidle0' }); await sleep(1200);
+    await page.goto(BASE + '#/c/work-views', { waitUntil: 'networkidle0' }); await sleep(1200);
     check(await page.$('.panel .lo .lo-media img') !== null, 'the author\'s popup shows the object\'s picture');
 
     // the guide is learned on the ORIGINAL above (attempts stay on the device):
     // the original itself is read-only — a change to it is refused in words
-    const ro = await (await app.append(GID, '[{:ev/id "ev-ro" :ev/ns "t" :ev/actor "t" :ev/ts 1 :ev/type :change :ops [[:node-set "use-popup" {:title "x"}]]}]', 0)).text();
+    const ro = await (await app.append(GID, '[{:ev/id "ev-ro" :ev/ns "t" :ev/actor "t" :ev/ts 1 :ev/type :change :ops [[:node-set "graph-move" {:title "x"}]]}]', 0)).text();
     check(/:demo-read-only/.test(ro) && !/:stored 1/.test(ro), 'the guide original is read-only: a change to it is refused');
     // the guard: a picture from elsewhere, or a way out of demo/, is refused on the server (in a copy of the guide)
     const COPY = 'urn:test:guide-copy';
     check((await app.op('copy', { graph: GID, to: COPY })).ok, 'the guide is copied into a graph of its own');
     for (const ref of ['https://evil.example/x.png', 'demo/../index.html']) {
-      const ev = `{:ev/id "ev-media-${ref.length}" :ev/ns "t" :ev/actor "t" :ev/ts 1 :ev/type :change :ops [[:node-set "o-evil" {:is :object :concept-id "use-popup" :kind :explanation :level :apprentice :locale "ru" :origin :authored :text "x" :media-ref ${JSON.stringify(ref)}}]]}`;
+      const ev = `{:ev/id "ev-media-${ref.length}" :ev/ns "t" :ev/actor "t" :ev/ts 1 :ev/type :change :ops [[:node-set "o-evil" {:is :object :concept-id "graph-move" :kind :explanation :level :apprentice :locale "ru" :origin :authored :text "x" :media-ref ${JSON.stringify(ref)}}]]}`;
       const t = await (await app.append(COPY, `[${ev}]`, 0)).text();
       check(/:error :invalid-schema/.test(t) && !/:stored 1/.test(t), `the guard refuses :media-ref ${ref}`);
     }

@@ -142,7 +142,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control'); await sleep(300);
     await page.type('.cmd-input', 'граф'); await sleep(300);
     const pal = await page.$eval('.cmd-palette', (e) => [...e.querySelectorAll('.cmd-list li, .cmd-head')].map((l) => (l.classList.contains('cmd-head') ? '#' : '') + l.textContent));
-    check(/^Граф платежей/.test(pal[0]) && pal[1] === '#Действия' && pal.slice(2).some((r) => /Новый граф/.test(r)),
+    // the graph's node first; other found rows (the guide's «Запросы: как спросить граф») before the commands
+    const acts = pal.indexOf('#Действия');
+    check(/^Граф платежей/.test(pal[0]) && acts > 0 && pal.slice(acts + 1).some((r) => /Новый граф/.test(r)),
       `a node found leads, the commands follow under «Действия» (${pal.join(' | ')})`);
     await page.keyboard.press('Enter'); await sleep(600);
     check(/^#\/c\//.test(await page.evaluate(() => location.hash.replace(/^#\/g\/[^/]+/, '#').replace(/^#$/, '#/'))) && await page.$('.new-graph-form') === null, 'Enter opens the node, not «Новый граф»');

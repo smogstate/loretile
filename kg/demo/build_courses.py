@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Builds the demo graph that teaches Loretile itself,
-kg/demo/guide.{ru,de,en}.edn — ONE course, «Loretile: the complete guide», in
-three parts: Using Loretile (a hands-on manual), Ontologies and Graphs (the
-deep dives). The content lives in course_*.py beside this file (one TOPICS
+kg/demo/guide.{ru,de,en}.edn — three courses over one graph: «Loretile for
+your team» (four parts, one idea a topic on the platform demo; what «Справка»
+opens), «Running and connecting Loretile» (for IT) and «Queries: asking the
+graph». The content lives in course_*.py beside this file (one TOPICS
 list per module, translations inline, written natively per language); a
 missing translation, a dangling `requires`, a cycle or a malformed question
 fails the build. The three locales share event ids and timestamps.
@@ -10,8 +11,7 @@ fails the build. The three locales share event ids and timestamps.
 Each part is a Section (the Learning model's type) — a hub on the map that its
 topics are `part-of` (the course's `:part`), not a course target; the course's targets run part by part, and the
 learner feed takes them in that order wherever `requires` allows
-(learn/course-scope). `requires` also runs ACROSS parts (CROSS): the manual's
-basics come before the deep dives that build on them.
+(learn/course-scope). `requires` also runs ACROSS parts of one course.
 
 A topic's explanation carries its screenshot as `:media-ref`
 img/guide/<locale>/<scene>.png (public/img/guide; kg/demo/shots.json: topic →
@@ -21,6 +21,7 @@ Regenerate: python3 kg/demo/build_courses.py"""
 import importlib
 import json
 import re
+import zlib
 import os
 import sys
 
@@ -39,31 +40,34 @@ SOURCES = [
      "src/loretile/design.cljc"),
     ("src-typing", {"ru": "Типизированные онтологии", "en": "Typed ontologies", "de": "Typisierte Ontologien"},
      "src/loretile/typing.cljc"),
+    ("src-query", {"ru": "Язык запросов", "en": "The query language", "de": "Die Abfragesprache"},
+     "src/loretile/query.cljc"),
 ]
 SOURCE_IDS = {s[0] for s in SOURCES}
 
 PARTS = [
-    # «Loretile for your team» — the business course
-    ("part-manual", ["course_manual_a", "course_manual_b"],
-     {"ru": "Часть 1. Как пользоваться Loretile", "de": "Teil 1. Loretile benutzen", "en": "Part 1. Using Loretile"},
-     {"ru": "Практическое руководство: как открыть граф и отредактировать его, построить вид, спросить ассистента и настроить Loretile под себя.",
-      "de": "Das praktische Handbuch: wie Sie einen Graphen öffnen und bearbeiten, eine Ansicht bauen, den Assistenten fragen und Loretile für sich einrichten.",
-      "en": "The hands-on manual: how to open and edit a graph, build a view, ask the assistant and set Loretile up for yourself."}),
-    ("part-ontologies", ["course_onto_a", "course_onto_b", "course_onto_c"],
-     {"ru": "Часть 2. Онтологии", "de": "Teil 2. Ontologien", "en": "Part 2. Ontologies"},
-     {"ru": "Онтологии подробно: типы и связи, поля и их форматы, общие поля, правила связей, каждый принцип проектирования, проверка онтологии, вопросы, на которые онтология должна отвечать, и версии.",
-      "de": "Ontologien im Detail: Typen und Beziehungen, Felder und ihre Formate, gemeinsame Felder, Regeln für Verbindungen, jedes Gestaltungsprinzip, die Ontologieprüfung, die Fragen, die die Ontologie beantworten soll, und Versionen.",
-      "en": "Ontologies in depth: types and relations, fields and their formats, shared fields, rules for links, every design principle, the ontology check, the questions an ontology must answer, and versions."}),
-    ("part-graphs", ["course_graphs_a", "course_graphs_b"],
-     {"ru": "Часть 3. Графы", "de": "Teil 3. Graphen", "en": "Part 3. Graphs"},
-     {"ru": "Графы подробно: заполнение, карта, виды, большие графы, ассистент, история изменений и просмотр — что уже проверил человек.",
-      "de": "Graphen im Detail: das Füllen, die Karte, Ansichten, große Graphen, der Assistent, die Geschichte der Änderungen und das Prüfen — was ein Mensch schon angesehen hat.",
-      "en": "Graphs in depth: filling one, the map, views, big graphs, the assistant, the history of changes and reviewing — what a person has already looked at."}),
-    ("part-courses", ["course_courses"],
-     {"ru": "Часть 4. Курсы", "de": "Teil 4. Kurse", "en": "Part 4. Courses"},
-     {"ru": "Курс на графе: как его составить, как его проходят и что видно о прохождении.",
-      "de": "Ein Kurs auf dem Graphen: wie Sie ihn zusammenstellen, wie man ihn durchläuft und was man über den Fortschritt sieht.",
-      "en": "A course on a graph: how to make one, how people take it and what you see of their progress."}),
+    # «Loretile for your team» — the business course: one idea a topic, the platform demo throughout
+    ("part-team", ["course_team"],
+     {"ru": "Часть 1. Граф вашей команды", "de": "Teil 1. Der Graph Ihres Teams", "en": "Part 1. Your team's graph"},
+     {"ru": "Что такое граф Loretile и зачем он команде, как его читать и менять, и как завести свой.",
+      "de": "Was ein Loretile-Graph ist und wozu ein Team ihn braucht, wie man ihn liest und ändert und wie man einen eigenen anlegt.",
+      "en": "What a Loretile graph is and why a team wants one, how to read and change it, and how to start your own."}),
+    ("part-ontology", ["course_ontology"],
+     {"ru": "Часть 2. Онтология: язык вашего графа", "de": "Teil 2. Die Ontologie: die Sprache Ihres Graphen",
+      "en": "Part 2. The ontology: your graph's language"},
+     {"ru": "Зачем онтология, связи и поля, интерфейсы как роли, «реализует интерфейс», «расширяет», сужение, правила хорошей онтологии и как её собрать.",
+      "de": "Wozu eine Ontologie, Verbindungen und Felder, Schnittstellen als Rollen, «implementiert», «erweitert», Einengen, die Regeln einer guten Ontologie und wie man eine baut.",
+      "en": "Why an ontology, relations and fields, interfaces as roles, “implements”, “extends”, narrowing, the rules of a good ontology and how to build one."}),
+    ("part-work", ["course_work"],
+     {"ru": "Часть 3. Работа с графом", "de": "Teil 3. Mit dem Graphen arbeiten", "en": "Part 3. Working with the graph"},
+     {"ru": "Виды, запросы и фильтры, сохранить и следить, большие графы, история и просмотр, обсуждения.",
+      "de": "Ansichten, Abfragen und Filter, speichern und beobachten, große Graphen, Geschichte und Prüfen, Diskussionen.",
+      "en": "Views, queries and filters, saving and watching, big graphs, history and review, conversations."}),
+    ("part-assistant", ["course_assistant"],
+     {"ru": "Часть 4. Ассистент", "de": "Teil 4. Der Assistent", "en": "Part 4. The assistant"},
+     {"ru": "Документ в карточки, как спрашивать ассистента и где его границы.",
+      "de": "Ein Dokument in Karten, wie man den Assistenten fragt und wo seine Grenzen sind.",
+      "en": "A document into cards, how to ask the assistant and where its limits are."}),
     # «Running and connecting Loretile» — for IT
     ("part-run", ["course_ops_a"],
      {"ru": "Часть 1. Запуск Loretile", "de": "Teil 1. Loretile betreiben", "en": "Part 1. Running Loretile"},
@@ -75,15 +79,16 @@ PARTS = [
      {"ru": "Другие системы и агенты: токены, запись через patch и changes, проверка и схема, наборы изменений, MCP для агентов, Turtle и RDF.",
       "de": "Andere Systeme und Agenten: Tokens, Schreiben über patch und changes, Prüfung und Schema, Änderungssätze, MCP für Agenten, Turtle und RDF.",
       "en": "Other systems and agents: tokens, writing through patch and changes, validation and the schema, changesets, MCP for agents, Turtle and RDF."}),
+    # «Queries: asking the graph» — the query language, step by step
+    ("part-query", ["course_query"],
+     {"ru": "Язык запросов", "de": "Die Abfragesprache", "en": "The query language"},
+     {"ru": "Как спросить граф словами запроса: узлы и условия, связи и их направление, пути, отсутствие, счёт, части вида и фильтры — на графе платформы.",
+      "de": "Wie Sie den Graphen mit einer Abfrage fragen: Knoten und Bedingungen, Verbindungen und ihre Richtung, Pfade, Fehlendes, Zählen, Teile einer Ansicht und Filter — am Plattform-Graphen.",
+      "en": "How to ask the graph with a query: nodes and conditions, links and their direction, paths, what is missing, counting, the parts of a view and filters — on the platform graph."}),
 ]
 PART_IDS = [p[0] for p in PARTS]
-# requires ACROSS parts of one course: the manual's basics before the deep dives on them
+# requires ACROSS modules of one course, added here (the team's modules name theirs directly)
 CROSS = [
-    ("onto-is-graph", "use-build-ontology"), ("data-graphs", "use-graphs-page"),
-    ("live-checks", "use-popup"),
-    ("map-basics", "use-popup"), ("views-scene", "use-views"), ("views-save", "use-views-save"),
-    ("big-window", "use-big-graphs"), ("assistant-intake", "use-assistant-open"),
-    ("assistant-commands", "use-assistant-ask"),
     ("api-validate", "use-connect-validate"), ("patch-api", "use-connect-patch"), ("mcp", "use-connect-validate"),
 ]
 T0 = 1764000000000
@@ -94,11 +99,13 @@ DEMO = "guide"  # urn:loretile:demo:guide, kg/demo/guide.{loc}.edn
 # lead — no word of servers, settings or other systems (BUSINESS_WORDS); the
 # second is for whoever runs Loretile and connects other systems to it.
 COURSES = [
-    {"id": "loretile-guide", "parts": ["part-manual", "part-ontologies", "part-graphs", "part-courses"],
+    {"id": "loretile-guide", "parts": ["part-team", "part-ontology", "part-work", "part-assistant"],
      "title": {"ru": "Loretile для вашей команды", "de": "Loretile für Ihr Team", "en": "Loretile for your team"}},
     {"id": "loretile-ops", "parts": ["part-run", "part-connect"],
      "title": {"ru": "Запуск и подключение Loretile", "de": "Loretile betreiben und anbinden",
                "en": "Running and connecting Loretile"}},
+    {"id": "loretile-queries", "parts": ["part-query"],
+     "title": {"ru": "Запросы: как спросить граф", "de": "Abfragen: den Graphen fragen", "en": "Queries: asking the graph"}},
 ]
 # never in the business course, in any language (test/demo-guide-check.js asserts it too)
 BUSINESS_WORDS = re.compile(r"docker|LORETILE_CONFIG|token|токен|endpoint|/api/|MCP|JSON|HTTP|сервер|server"
@@ -108,25 +115,19 @@ BUSINESS_WORDS = re.compile(r"docker|LORETILE_CONFIG|token|токен|endpoint|/
 # app's words for competency questions and views (the bracketed heading aside)
 STALE_WORDS = re.compile(r"мо[яюей] копи|сво[яюей] копи|ваш[аейу]* копи|my copy|own copy|your copy|meine Kopie"
                          r"|eigene Kopie|Ihre Kopie|вопрос[а-я]* компетенции(?!\))|competency question(?!s?\))"
-                         r"|Kompetenzfrage(?!n?\))|\bсцен[аыуеой]\b|\bscenes?\b|\bSzenen?\b", re.I)
+                         r"|Kompetenzfrage(?!n?\))|\bсцен[аыуеой]\b|\bscenes?\b|\bSzenen?\b"
+                         # an interface is a ROLE several types share, never «shared fields» (2026-12-21)
+                         r"|общи[ех] пол|берёт общие|shared fields|takes? fields from|gemeinsame[mnrs]? Felder", re.I)
 
 # every topic id (the outline), so one module checks alone
 PLANNED = set("""
-onto-is-graph relation-reading typed-fields field-bases value-types field-flags enums-labels identity
-interfaces narrowing relation-rules
-model-check principle-kernel principle-kinds principle-dry principle-narrowing principle-sound principle-open-closed
-principle-relations principle-references principle-questions principle-names
-data-one-node data-fields data-edges data-search
-competency-questions data-graphs ontology-versions write-judged live-checks api-validate json-schema
-turtle-import rdf-export
-map-basics typed-form removal-undo views-scene views-paths views-find views-save big-window galaxies
-assistant-intake assistant-commands assistant-tools views-by-talking guard-rails history-events as-of
-patch-api change-feed mcp validation-practice
-use-first-visit use-graphs-page use-top-bar use-map-navigate use-keyboard use-add-link use-popup use-remove-save
-use-build-ontology use-views use-views-save use-big-graphs
-use-assistant-open use-assistant-ask use-assistant-history use-changesets use-learning use-settings
-use-run-docker use-config use-operate use-tokens use-connect-patch use-connect-validate
-use-review use-course-learners use-ai-gateway use-backups
+graph-why graph-move graph-edit graph-graphs
+onto-why onto-relations onto-fields onto-interfaces onto-implements onto-extends onto-narrowing onto-good onto-build
+work-views work-queries work-share work-big work-history work-conversations
+ai-documents ai-asking ai-limits
+use-run-docker use-config use-operate use-tokens use-connect-patch use-connect-validate use-ai-gateway use-backups
+patch-api change-feed api-validate json-schema validation-practice use-changesets mcp turtle-import rdf-export
+q-what q-nodes q-where q-links q-direction q-steps q-missing q-count q-parts q-filters q-help
 """.split())
 
 
@@ -294,6 +295,10 @@ def build(loc, parted):
         for n, it in enumerate(t["items"], 1):
             stem, opts, key = it[loc]
             iid = f"i-{P}-{t['id']}-{n}"
+            # the app shows options as written: turn each question's by its id, the same
+            # in every locale, so the right one is not always first (authors write it first)
+            r = zlib.crc32(iid.encode()) % len(opts)
+            opts, key = opts[r:] + opts[:r], (key - r) % len(opts)
             ev("item-added", item={"id": iid, "primary-concept-id": t["id"], "level": ":apprentice",
                                    "kind": ":single-choice", "locale": loc,
                                    "spec": {"stem": stem, "options": opts, "key": key}})

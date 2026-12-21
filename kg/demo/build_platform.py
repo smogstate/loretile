@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Builds kg/demo/platform-model.{ru,de,en}.edn and platform.{ru,de,en}.edn —
 the ONTOLOGY + DATA demo: «Platform model», a typed ontology graph (two value
-types, an interface, enums with labels, an identity, relations with link
-rules), and «Platform — production», a data graph of 31 nodes on it (teams,
+types; two interfaces, one extending the other, a type narrowing a field, a
+relation ending at an interface; enums with labels, an identity, link rules), and «Platform — production», a data graph of 31 nodes on it (teams,
 services, stores, queues, releases). Not learning: nothing here is a topic.
 
 The data log's first op names its ontology graph — [:graph-set {:ontology
@@ -81,6 +81,10 @@ TYPES = [
     ("semver", ":value-type", L("Версия", "Version", "Version"),
      L("Номер релиза vX.Y.Z.", "A release number vX.Y.Z.", "Eine Versionsnummer vX.Y.Z."),
      lambda loc: {"base": "text", "pattern": "^v[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}$", "example": "v1.4.2"}),
+    ("Owned", ":interface", L("С владельцем", "Owned", "Mit Eigentümer"),
+     L("То, за что отвечает ровно одна команда.", "Something exactly one team answers for.",
+       "Etwas, für das genau ein Team verantwortlich ist."),
+     lambda loc: {}),
     ("Operated", ":interface", L("Эксплуатируемое", "Operated", "Betrieben"),
      L("То, что команда держит в продакшене и за что её будят.", "Something a team runs in production and answers pages for.",
        "Etwas, das ein Team in Produktion betreibt und für das es Alarme annimmt."),
@@ -95,6 +99,8 @@ TYPES = [
        "Ein deploybares Programm, das Anfragen beantwortet oder im Hintergrund arbeitet."),
      lambda loc: {"identity": "slug", "fields": {
          "slug": {"value": "slug", "required": True, **w("slug", loc)},
+         # narrows Operated's oncall: a service always names the rota that is paged
+         "oncall": {"required": True},
          "language": {"value": "text", "enum": list(LANGS), "labels": LANGS, **w("language", loc)},
          "replicas": {"value": "integer", "min": 1, "max": 200,
                       "description": tr(L("Экземпляров в продакшене", "Instances running in production", "Instanzen in Produktion"), "replicas")[loc]},
@@ -134,12 +140,14 @@ TYPES = [
 RELATIONS = [
     ("Service", "implements", "Operated", None, None, None),
     ("Store", "implements", "Operated", None, None, None),
+    ("Queue", "implements", "Owned", None, None, None),
+    ("Operated", "extends", "Owned", None, None, None),
     ("Service", "calls", "Service", L("вызывает", "calls", "ruft auf"), L("вызывается из", "is called by", "wird aufgerufen von"), None),
     ("Service", "reads", "Store", L("читает из", "reads from", "liest aus"), L("читается", "is read by", "wird gelesen von"), None),
     ("Service", "writes", "Store", L("пишет в", "writes to", "schreibt in"), L("пишет сюда", "is written by", "wird beschrieben von"), None),
     ("Service", "publishes", "Queue", L("публикует в", "publishes to", "veröffentlicht in"), L("получает от", "is published to by", "erhält von"), None),
     ("Service", "consumes", "Queue", L("читает очередь", "consumes", "konsumiert"), L("читается сервисом", "is consumed by", "wird konsumiert von"), None),
-    ("Service", "owned-by", "Team", L("принадлежит", "owned by", "gehört zu"), L("владеет", "owns", "besitzt"), {"min": 1, "max": 1}),
+    ("Owned", "owned-by", "Team", L("принадлежит", "owned by", "gehört zu"), L("владеет", "owns", "besitzt"), {"min": 1, "max": 1}),
     ("Release", "ships", "Service", L("выпускает", "ships", "liefert"), L("выпущен в", "is shipped by", "ausgeliefert durch"), {"min": 1}),
 ]
 
@@ -257,6 +265,11 @@ OWNER = {"team-payments": ["checkout-api", "payment-service", "fraud-scoring", "
          "team-shop": ["cart-service", "catalog-api", "search-service", "pricing-engine", "recommendations"],
          "team-fulfilment": ["inventory-service", "shipping-service", "order-service"],
          "team-platform": ["edge-gateway", "identity-service", "notification-service"]}
+# stores and queues are Owned too: each has its one team, or it is a gap
+OWNER["team-payments"] += ["payments-db", "invoice-archive", "payment-events"]
+OWNER["team-shop"] += ["catalog-db", "search-index", "catalog-changes"]
+OWNER["team-fulfilment"] += ["orders-db", "order-events"]
+OWNER["team-platform"] += ["session-cache"]
 
 LINKS = [(s, "owned-by", t) for t, ss in OWNER.items() for s in ss] + [
     ("edge-gateway", "calls", "checkout-api"), ("edge-gateway", "calls", "catalog-api"), ("edge-gateway", "calls", "identity-service"),

@@ -322,7 +322,7 @@
    :ui/edge-grounds {:ru "основание для" :de "Grundlage für" :en "grounds"}
    :ui/edge-implements {:ru "реализует интерфейс" :de "implementiert die Schnittstelle" :en "implements"}
    :ui/edge-implemented-by {:ru "интерфейс для" :de "Schnittstelle für" :en "interface of"}
-   :ui/edge-extends {:ru "дополняет" :de "erweitert" :en "extends"}
+   :ui/edge-extends {:ru "расширяет" :de "erweitert" :en "extends"}
    :ui/edge-extended-by {:ru "дополнено в" :de "erweitert durch" :en "extended by"}
    :ui/no-relation-fits {:ru "Ни одна связь онтологии не соединяет узлы этих типов." :de "Keine Verknüpfung der Ontologie verbindet Knoten dieser Typen." :en "No link of the ontology joins nodes of these types."}
    :ui/error-unknown-relation {:ru "Такой связи нет в онтологии графа: {detail}" :de "Diese Verknüpfung kennt die Ontologie nicht: {detail}" :en "The graph's ontology has no such link: {detail}"}

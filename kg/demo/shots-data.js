@@ -65,10 +65,11 @@ function at(loc) {
   // loosens an inherited required field — stored, not refused): the «Model check» scene
   const draft = {
     graph: DRAFT, id: 'draft-1', create: { title: title(DRAFT), ontology: 'ontology' },
-    nodes: ['slug', 'Operated', 'Service', 'Team'].map((id) => byId[id]).concat([
+    nodes: ['slug', 'Owned', 'Operated', 'Service', 'Team'].map((id) => byId[id]).concat([
       { ...byId.Store, properties: { fields: { tier: { required: false }, engine: { value: 'text', enum: ['relational', 'key-value', 'document'], required: true,
         description: byId.Store.properties.fields.engine.description } } } }]),
-    edges: ontology.edges.filter((e) => e.relation === 'implements' || ['owned-by', 'reads'].includes(e.relation)),
+    edges: ontology.edges.filter((e) => ['implements', 'extends', 'owned-by', 'reads'].includes(e.relation)
+      && [e.from, e.to].every((id) => ['Owned', 'Operated', 'Service', 'Team', 'Store'].includes(id))),
   };
   const cqs = [{ id: 'cq-owner', question: CQ[loc], pattern: '{:relation :owned-by :from-type :Service}' }];
   const N = (type) => ([id, tt, def, props]) => ({ id, type, title: t(tt), definition: t(def), properties: type === 'Service' ? { slug: id, ...props } : props });

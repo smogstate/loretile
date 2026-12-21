@@ -440,7 +440,22 @@
          (is (some? copy) "and a whole one: a data graph can take it")
          (is (= 31 (count (:concepts data))))
          (is (= oid (get-in data [:ontology :graph])) "the data graph is bound to the model")
-         (is (empty? (f/link-gaps data)) "every service has its owner, every release ships")))))
+         (is (empty? (f/link-gaps data)) "every service, store and queue has its owner, every release ships")
+         ;; the shapes the team's course teaches on it: an interface extends one, a
+         ;; relation ends at an interface, a type narrows an inherited field
+         (let [v (f/vocabulary model)
+               ch (fn [& ops] (e :change :ops (vec ops)))]
+           (is (nil? (typing/problems v)) "the model check finds nothing")
+           (is (= #{:Owned} (:extends (some #(when (= :Operated (:id %)) %) (:interfaces v)))) "Operated extends Owned")
+           (is (= #{:Owned} (:from (profile/relation v :owned-by))) "owned-by starts at the interface")
+           (is (some? (f/guard data (ch [:edge-set "fraud-scoring" :owned-by "team-shop" {}]))) "one owner: a second is refused")
+           (is (some? (f/guard data (ch [:edge-set "team-shop" :owned-by "team-payments" {}]))) "a team is not Owned")
+           (is (some? (f/guard data (ch [:node-set "svc-x" {:kind :Service :status :accepted :title "x"
+                                                             :properties {"slug" "svc-x" "tier" "standard"}}])))
+               "a service names its on-call rota: Service narrows it to required")
+           (is (nil? (f/guard data (ch [:node-set "db-x" {:kind :Store :status :accepted :title "x"
+                                                          :properties {"tier" "standard" "engine" "document"}}])))
+               "a store may leave it out"))))))
 
 ;; «Бизнес», the ready model of how a business works (kg/demo/build_business_model.py):
 ;; a model only, so not course-shaped like demo-log-is-sound's logs — it replays
