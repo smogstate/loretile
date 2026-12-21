@@ -70,6 +70,15 @@ jobs:
           curl -sfLO https://github.com/clojure/brew-install/releases/download/1.12.6.1673/linux-install.sh
           chmod +x linux-install.sh && sudo ./linux-install.sh
 
+      # the server's dependencies resolved ONCE, before the smoke asks for its classpath: the
+      # resolver can crash on a fresh machine (2026-12-21, «HashMap$Node cannot be cast to
+      # HashMap$TreeNode» failed 0.122.0's first build) — retried here, the smoke then reads
+      # the cached classpath (server/.cpcache) and resolves nothing
+      - name: Server dependencies
+        working-directory: server
+        run: |
+          for i in 1 2 3; do clojure -P && clojure -Spath > /dev/null && exit 0; echo "resolving failed (try $i), again"; sleep 5; done; exit 1
+
       - run: npm ci
 
       - name: Test, build, smoke
