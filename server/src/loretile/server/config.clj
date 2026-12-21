@@ -45,6 +45,16 @@
    [[:api :clients] :clients nil]               ; one token per system: {name token} — its writes are recorded under its name, removing it revokes it
    [[:api :open] :boolean nil]                  ; unset: open while no token is configured (any caller is «api»); false: a token always (absent without one); true: open even with tokens
    [[:auth :trust-headers] :boolean false]      ; a sign-in (SSO) proxy in front names the person on every request: LORETILE_USER, LORETILE_ROLES — ONLY when nothing reaches the server but through it
+   [[:auth :oidc] :boolean false]               ; sign-in through your identity provider (OpenID Connect, loretile.server.oidc) — needs the four below; not with :trust-headers
+   [[:auth :bearer] :boolean false]             ; an OAuth2 access token — Authorization: Bearer <JWT> the IdP signed (RS256, its jwks_uri) — names the person; needs :issuer and :audience (or :client-id)
+   [[:auth :audience] :string nil]              ; the bearer token's aud; unset: the client id
+   [[:auth :public-url] :string nil]            ; the site as people reach it, e.g. https://loretile.acme.com — the callback is <public-url>/auth/callback
+   [[:auth :issuer] :string nil]                ; the IdP's issuer url (its /.well-known/openid-configuration)
+   [[:auth :client-id] :string nil]             ; this server's client id at the IdP
+   [[:auth :client-secret] :string nil]         ; … and its secret: from the environment (AUTH_CLIENT_SECRET), never a committed file
+   [[:auth :scopes] :string "openid profile email"]
+   [[:auth :roles-claim] :string "roles"]       ; the ID-token claim listing the person's roles (viewer, admin — as LORETILE_ROLES)
+   [[:auth :session-hours] :int 12]             ; a session's lifetime; then the IdP is asked again
    [[:graphs :url] :string "sqlite://data/loretile.sqlite3"]])   ; the event store and the projection (relative: the working dir)
 
 (defn env-name [path]

@@ -1,0 +1,82 @@
+(ns loretile.server.oidc-test
+  "Sign-in through the identity provider (loretile.server.oidc): a Bearer JWT
+   names the person only when the IdP signed it, for us, and it is still valid."
+  (:require [clojure.data.json :as json]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [loretile.server.config :as config]
+            [loretile.server.oidc :as oidc])
+  (:import (java.nio.charset StandardCharsets)
+           (java.security KeyPairGenerator Signature)
+           (java.util Base64)))
+
+(def ^:private iss "https://login.acme.test")
+(def ^:private cfg {:auth {:bearer true :issuer iss :client-id "loretile" :roles-claim "roles"}})
+
+(defn- b64 [^bytes b] (.encodeToString (.withoutPadding (Base64/getUrlEncoder)) b))
+(defn- b64s [s] (b64 (.getBytes ^String s StandardCharsets/UTF_8)))
+(defn- big [^java.math.BigInteger n] (let [b (.toByteArray n)] (b64 (if (zero? (aget b 0)) (java.util.Arrays/copyOfRange b 1 (alength b)) b))))
+
+(def ^:private kp (.generateKeyPair (doto (KeyPairGenerator/getInstance "RSA") (.initialize 2048))))
+(def ^:private other (.generateKeyPair (doto (KeyPairGenerator/getInstance "RSA") (.initialize 2048))))
+
+(defn- jwt
+  "A token with `claims`, signed by key pair `k` (default: the IdP's), header `hd`."
+  [claims & {:keys [k hd] :or {k kp hd {"alg" "RS256" "kid" "k1"}}}]
+  (let [si (str (b64s (json/write-str hd)) "." (b64s (json/write-str claims)))
+        sig (.sign (doto (Signature/getInstance "SHA256withRSA") (.initSign (.getPrivate k)) (.update (.getBytes si StandardCharsets/US_ASCII))))]
+    (str si "." (b64 sig))))
+
+(defn- claims [& kvs]
+  (merge {"iss" iss "aud" "loretile" "sub" "s-42" "name" "Denis" "roles" ["viewer"]
+          "exp" (+ 600 (quot (System/currentTimeMillis) 1000))}
+         (apply hash-map kvs)))
+
+(defn- person [token]
+  (reset! @#'oidc/jwks* {:at 0 :keys {}})
+  (reset! @#'oidc/discovery* nil)
+  (with-redefs [config/get-in-config (fn [path] (get-in cfg path))
+                oidc/get-json (fn [url]
+                                (cond (str/ends-with? url "/.well-known/openid-configuration") {:jwks_uri (str iss "/jwks")}
+                                      (str/ends-with? url "/jwks")
+                                      {:keys [{:kty "RSA" :kid "k1" :use "sig" :n (big (.getModulus (.getPublic kp))) :e (big (.getPublicExponent (.getPublic kp)))}]}))]
+    (oidc/bearer-person (str "Bearer " token))))
+
+(deftest a-bearer-token-names-the-person
+  (testing "signed by the IdP, for us, valid: the person, the roles from the claim"
+    (let [p (person (jwt (claims)))]
+      (is (re-matches #"u-[0-9a-f]{16}" (:id p)))
+      (is (= "Denis" (:name p)))
+      (is (= ["viewer"] (:roles p)))
+      (is (= :bearer (:via (meta p))))
+      (is (= (:id p) (:id (person (jwt (claims "name" "Renamed"))))) "the id is the subject's, not the name's")))
+  (testing "refused: another key, another audience or issuer, expired, no subject"
+    (is (nil? (person (jwt (claims) :k other))))
+    (is (nil? (person (jwt (claims "aud" "someone-else")))))
+    (is (nil? (person (jwt (claims "iss" "https://evil.test")))))
+    (is (nil? (person (jwt (claims "exp" (- (quot (System/currentTimeMillis) 1000) 10))))))
+    (is (nil? (person (jwt (claims "sub" ""))))))
+  (testing "refused: an algorithm other than RS256 — «none» above all"
+    (let [[h p] (str/split (jwt (claims)) #"\.")]
+      (is (nil? (person (str (b64s (json/write-str {"alg" "none"})) "." p "."))))
+      (is (nil? (person (str h "." p ".")))))
+    (is (nil? (person (jwt (claims) :hd {"alg" "HS256" "kid" "k1"})))))
+  (testing "a tampered payload breaks the signature"
+    (let [[h _ s] (str/split (jwt (claims)) #"\.")]
+      (is (nil? (person (str h "." (b64s (json/write-str (claims "roles" ["admin"]))) "." s))))))
+  (testing "roles as one string are split"
+    (is (= ["admin" "viewer"] (:roles (person (jwt (claims "roles" "admin viewer"))))))))
+
+(deftest a-return-stays-on-the-site
+  (is (= "/#/g/x" (#'oidc/safe-return "/#/g/x")))
+  (is (= "/" (#'oidc/safe-return "//evil.test/")))
+  (is (= "/" (#'oidc/safe-return "https://evil.test/")))
+  (is (= "/" (#'oidc/safe-return "/\\evil.test"))))
+
+(deftest sign-in-not-set-up-refuses-to-start
+  (with-redefs [config/get-in-config (fn [path] (get-in {:auth {:oidc true :issuer iss}} path))]
+    (is (= [:public-url :client-id :client-secret] (oidc/missing))))
+  (with-redefs [config/get-in-config (fn [path] (get-in {:auth {:bearer true :issuer iss}} path))]
+    (is (= [:audience] (oidc/missing))))
+  (with-redefs [config/get-in-config (fn [path] (get-in {:auth {:bearer true :issuer iss :client-id "x"}} path))]
+    (is (empty? (oidc/missing)))))

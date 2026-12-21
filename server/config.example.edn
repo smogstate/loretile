@@ -56,6 +56,14 @@
  ;; your sign-in (SSO) proxy names the person on every request: LORETILE_USER, LORETILE_ROLES —
  ;; ONLY when nothing reaches the server but through that proxy, and it strips these headers from clients
  ;; :auth {:trust-headers true}                     ; env: AUTH_TRUST_HEADERS
+ ;; … or Loretile signs people in through your identity provider itself (OpenID Connect),
+ ;; and/or takes its OAuth2 access tokens (Authorization: Bearer <JWT>) — not with :trust-headers
+ ;; :auth {:oidc true                               ; env: AUTH_OIDC — the login flow, a session cookie
+ ;;        :bearer true                             ; env: AUTH_BEARER — access tokens (RS256, the IdP's jwks_uri)
+ ;;        :public-url "https://loretile.acme.com"  ; env: AUTH_PUBLIC_URL — register <public-url>/auth/callback
+ ;;        :issuer "https://login.acme.com/realms/acme" ; env: AUTH_ISSUER
+ ;;        :client-id "loretile"                    ; env: AUTH_CLIENT_ID — the secret: AUTH_CLIENT_SECRET, env only
+ ;;        :roles-claim "roles"}                    ; env: AUTH_ROLES_CLAIM — viewer, admin
 
  ;; graphs kept by the server: the event store (the truth) and the projection
  ;; the server judges and answers reads from, in one SQLite file

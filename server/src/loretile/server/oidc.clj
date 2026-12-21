@@ -1,0 +1,246 @@
+(ns loretile.server.oidc
+  "Sign-in through the company's identity provider: OpenID Connect, the
+   authorization code flow with PKCE, this server the confidential client
+   (wiki/Sign-In.md § 2). On with [:auth :oidc]. The browser never sees a
+   token from the IdP: the server swaps the code for the ID token on a request
+   its client secret authenticates, reads the claims, drops every token and
+   keeps a session — a random id in an HttpOnly cookie, only its hash here.
+
+   The person it makes is the one the header mode makes (main/person):
+   {:id \"u-<16 hex>\" :name :roles} — the id from issuer + subject, the roles
+   from [:auth :roles-claim], so «viewer» and «admin» mean the same in both."
+  (:require [clojure.data.json :as json]
+            [clojure.string :as str]
+            [loretile.server.config :as config])
+  (:import (java.net URI URLEncoder)
+           (java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse$BodyHandlers)
+           (java.nio.charset StandardCharsets)
+           (java.math BigInteger)
+           (java.security KeyFactory MessageDigest SecureRandom Signature)
+           (java.security.spec RSAPublicKeySpec)
+           (java.time Duration)
+           (java.util Base64)))
+
+(defn on? "Sign-in here: the login flow and its session cookie." [] (boolean (config/get-in-config [:auth :oidc])))
+(defn bearer? "An OAuth2 access token (a JWT the IdP signed) names the person." [] (boolean (config/get-in-config [:auth :bearer])))
+
+(defn missing
+  "What sign-in cannot work without — a server started with one missing refuses
+   to start (main/-main), never open by accident: the login flow needs all four;
+   bearer tokens the issuer and an audience (theirs, else the client id)."
+  []
+  (let [blank? #(str/blank? (str (config/get-in-config [:auth %])))]
+    (vec (distinct (concat (when (on?) (filter blank? [:public-url :issuer :client-id :client-secret]))
+                           (when (bearer?) (concat (filter blank? [:issuer])
+                                                   (when (and (blank? :audience) (blank? :client-id)) [:audience]))))))))
+
+(def ^:private http (delay (-> (HttpClient/newBuilder) (.connectTimeout (Duration/ofSeconds 10)) .build)))
+(def ^:private rng (SecureRandom.))
+
+(defn- b64url [^bytes b] (.encodeToString (.withoutPadding (Base64/getUrlEncoder)) b))
+(defn- random [] (let [b (byte-array 32)] (.nextBytes ^SecureRandom rng b) (b64url b)))
+(defn- sha256 ^bytes [^String s] (.digest (MessageDigest/getInstance "SHA-256") (.getBytes s StandardCharsets/UTF_8)))
+(defn- hex [^bytes b] (apply str (map #(format "%02x" %) b)))
+(defn- enc [s] (URLEncoder/encode (str s) StandardCharsets/UTF_8))
+(defn- query [m] (str/join "&" (for [[k v] m] (str (enc (name k)) "=" (enc v)))))
+(defn- base [] (str/replace (str (config/get-in-config [:auth :public-url])) #"/+$" ""))
+(defn redirect-uri [] (str (base) "/auth/callback"))
+
+;; --- the IdP's discovery document, cached an hour -----------------------------------------
+
+(defonce ^:private discovery* (atom nil))   ; {:issuer :at :doc}
+
+(defn- get-json [^String url]
+  (let [r (.send ^HttpClient @http (-> (HttpRequest/newBuilder (URI. url)) (.timeout (Duration/ofSeconds 10)) .GET .build)
+                 (HttpResponse$BodyHandlers/ofString))]
+    (when-not (= 200 (.statusCode r)) (throw (ex-info (str "the identity provider answered " (.statusCode r) " for " url) {})))
+    (json/read-str (.body r) :key-fn keyword)))
+
+(defn- discovery []
+  (let [iss (str/replace (config/get-in-config [:auth :issuer]) #"/+$" "")
+        {:keys [issuer at doc]} @discovery*]
+    (if (and (= iss issuer) (< (- (System/currentTimeMillis) at) 3600000))
+      doc
+      (let [doc (get-json (str iss "/.well-known/openid-configuration"))]
+        (reset! discovery* {:issuer iss :at (System/currentTimeMillis) :doc doc})
+        doc))))
+
+;; --- logins in flight: state → {:verifier :nonce :return :at}, 10 minutes -----------------
+;; ponytail: in memory — one server process per database (CLAUDE.md); a restart
+;; loses only logins in flight. Capped so a flood of /auth/login cannot grow it.
+
+(defonce ^:private logins (atom {}))
+(def ^:private login-ttl 600000)
+
+(defn- safe-return
+  "Only a path on this site: «/…», never «//…» (off the site) — else «/»."
+  [r]
+  (let [r (str r)] (if (and (str/starts-with? r "/") (not (str/starts-with? r "//")) (not (str/includes? r "\\"))) r "/")))
+
+(defn login-url
+  "Where GET /auth/login sends the browser: the IdP's authorization endpoint,
+   with a fresh state, nonce and PKCE challenge; `return` — where to land after."
+  [return]
+  (let [now (System/currentTimeMillis)
+        state (random) verifier (random) nonce (random)]
+    (swap! logins (fn [m] (let [m (into {} (filter #(< (- now (:at (val %))) login-ttl)) m)]
+                            (if (< (count m) 10000) (assoc m state {:verifier verifier :nonce nonce :return (safe-return return) :at now}) m))))
+    (str (:authorization_endpoint (discovery)) "?"
+         (query {:response_type "code" :client_id (config/get-in-config [:auth :client-id])
+                 :redirect_uri (redirect-uri) :scope (config/get-in-config [:auth :scopes])
+                 :state state :nonce nonce :code_challenge (b64url (sha256 verifier)) :code_challenge_method "S256"}))))
+
+;; --- sessions: sha256(id) → {:person :expires} ----------------------------------------------
+;; ponytail: in memory, as the logins — a restart signs everyone out, and the next
+;; page load bounces through the IdP's own session (usually without a prompt).
+;; A table in the projection's file when sessions must outlive a restart.
+
+(defonce ^:private sessions (atom {}))
+(def cookie-name "__Host-loretile-session")
+
+(defn- claims
+  "The ID token's payload. Its signature is not checked: the token came straight
+   from the token endpoint over TLS on a request our client secret authenticated
+   (OIDC Core § 3.1.3.7)."
+  [^String id-token]
+  (let [[_ payload] (str/split id-token #"\.")]
+    (json/read-str (String. (.decode (Base64/getUrlDecoder) ^String payload) StandardCharsets/UTF_8))))
+
+(defn person-of
+  "The person a set of ID-token claims names: {:id :name :roles}."
+  [c]
+  (let [roles (get c (config/get-in-config [:auth :roles-claim]))]
+    {:id (str "u-" (subs (hex (sha256 (str (get c "iss") "\n" (get c "sub")))) 0 16))
+     :name (or (some #(not-empty (str (get c %))) ["name" "preferred_username" "email"]) (str (get c "sub")))
+     :roles (->> (cond (sequential? roles) roles (string? roles) (str/split roles #"[,\s]+") :else [])
+                 (map str) (remove str/blank?) vec)}))
+
+(defn- problem
+  "Why claims `c` are not a token for this server — nil when they are. `aud`:
+   who it must be for; `nonce` (the login flow's): the sign-in it answers."
+  [c aud nonce]
+  (let [iss (str/replace (str (config/get-in-config [:auth :issuer])) #"/+$" "")
+        a (get c "aud")
+        now (System/currentTimeMillis)]
+    (cond (not= iss (str/replace (str (get c "iss")) #"/+$" "")) "the token's issuer is not ours"
+          (not (if (sequential? a) (some #{aud} a) (= a aud))) "the token is not for this client"
+          (not (and (number? (get c "exp")) (> (* 1000 (long (get c "exp"))) now))) "the token has expired"
+          (and (number? (get c "nbf")) (> (* 1000 (long (get c "nbf"))) (+ now 60000))) "the token is not valid yet"
+          (and nonce (not= nonce (get c "nonce"))) "the token answers another sign-in"
+          (str/blank? (str (get c "sub"))) "the token names nobody")))
+
+(defn callback!
+  "GET /auth/callback?code&state → {:cookie value :max-age s :return path} on a
+   sign-in, else {:error why}."
+  [{:strs [code state error]}]
+  (let [{:keys [verifier nonce return at]} (get @logins (str state))]
+    (swap! logins dissoc (str state))
+    (cond
+      error {:error (str "the identity provider refused: " error)}
+      (or (nil? verifier) (> (- (System/currentTimeMillis) at) login-ttl)) {:error "this sign-in expired or was never started — sign in again"}
+      :else
+      (let [{:keys [client-id client-secret]} (config/get-in-config [:auth])
+            basic (.encodeToString (Base64/getEncoder) (.getBytes (str (enc client-id) ":" (enc client-secret)) StandardCharsets/UTF_8))
+            r (.send ^HttpClient @http
+                     (-> (HttpRequest/newBuilder (URI. (:token_endpoint (discovery))))
+                         (.timeout (Duration/ofSeconds 15))
+                         (.header "Content-Type" "application/x-www-form-urlencoded")
+                         (.header "Authorization" (str "Basic " basic))
+                         (.POST (HttpRequest$BodyPublishers/ofString
+                                 (query {:grant_type "authorization_code" :code code :redirect_uri (redirect-uri) :code_verifier verifier})))
+                         .build)
+                     (HttpResponse$BodyHandlers/ofString))
+            tok (when (= 200 (.statusCode r)) (json/read-str (.body r)))
+            c (some-> (get tok "id_token") claims)]
+        (if-let [why (if c (problem c (config/get-in-config [:auth :client-id]) nonce) (str "the identity provider gave no ID token (" (.statusCode r) ")"))]
+          {:error why}
+          (let [id (random)
+                hours (config/get-in-config [:auth :session-hours])
+                now (System/currentTimeMillis)]
+            (swap! sessions (fn [m] (assoc (into {} (filter #(> (:expires (val %)) now)) m)
+                                           (hex (sha256 id)) {:person (person-of c) :expires (+ now (* hours 3600000))})))
+            {:cookie id :max-age (* hours 3600) :return return}))))))
+
+;; --- bearer tokens: a JWT the IdP signed (RS256), checked against its keys --------------
+;; Agents and other systems — or a gateway — send Authorization: Bearer <JWT>. The
+;; signature against the IdP's published keys (jwks_uri; fetched again for a key id
+;; not seen, at most once a minute), then issuer, audience, expiry: the person its
+;; claims name, as a signed-in one. ponytail: RS256 only — what Keycloak, Entra,
+;; Okta and Auth0 sign with by default; ES256 is a DER conversion away when asked.
+
+(defonce ^:private jwks* (atom {:at 0 :keys {}}))   ; kid → PublicKey
+
+(defn- b64d ^bytes [^String s] (.decode (Base64/getUrlDecoder) s))
+
+(defn- rsa-key [{:keys [n e]}]
+  (.generatePublic (KeyFactory/getInstance "RSA")
+                   (RSAPublicKeySpec. (BigInteger. 1 (b64d n)) (BigInteger. 1 (b64d e)))))
+
+(defn- signing-key
+  "The IdP's key `kid` (nil: its only RSA key), fetched again when not known."
+  [kid]
+  (let [find (fn [ks] (if kid (get ks kid) (when (= 1 (count ks)) (val (first ks)))))]
+    (or (find (:keys @jwks*))
+        (when (> (- (System/currentTimeMillis) (:at @jwks*)) 60000)
+          (let [ks (into {} (for [k (:keys (get-json (:jwks_uri (discovery))))
+                                  :when (and (= "RSA" (:kty k)) (not= "enc" (:use k)))]
+                              [(:kid k) (rsa-key k)]))]
+            (reset! jwks* {:at (System/currentTimeMillis) :keys ks})
+            (find ks))))))
+
+(defn token-person
+  "The person a Bearer JWT `token` names — its signature, issuer, audience
+   ([:auth :audience], else the client id) and expiry checked — or nil."
+  [^String token]
+  (let [[h p sig :as parts] (str/split (str token) #"\.")]
+    (when (= 3 (count parts))
+      (try
+        (let [hd (json/read-str (String. (b64d h) StandardCharsets/UTF_8))
+              c (json/read-str (String. (b64d p) StandardCharsets/UTF_8))
+              k (when (= "RS256" (get hd "alg")) (signing-key (get hd "kid")))
+              ok? (and k (let [v (doto (Signature/getInstance "SHA256withRSA") (.initVerify k)
+                                   (.update (.getBytes (str h "." p) StandardCharsets/US_ASCII)))]
+                           (.verify v (b64d sig))))
+              aud (or (not-empty (config/get-in-config [:auth :audience])) (config/get-in-config [:auth :client-id]))]
+          (when (and ok? (nil? (problem c aud nil)))
+            (with-meta (person-of c) {:via :bearer})))
+        (catch Exception _ nil)))))
+
+(defn bearer-person
+  "The person of an Authorization header «Bearer <JWT>», or nil."
+  [header]
+  (when-let [t (second (re-find #"^Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$" (str header)))]
+    (token-person t)))
+
+(defn- cookie [^String header]
+  (some (fn [part] (let [[k v] (str/split (str/trim part) #"=" 2)] (when (= k cookie-name) v)))
+        (str/split (str header) #";")))
+
+(defn session-person
+  "The person of the request whose Cookie header is `header`, or nil."
+  [header]
+  (when-let [id (cookie header)]
+    (let [k (hex (sha256 id)) s (get @sessions k)]
+      (cond (nil? s) nil
+            (< (:expires s) (System/currentTimeMillis)) (do (swap! sessions dissoc k) nil)
+            :else (:person s)))))
+
+(defn logout!
+  "The session of Cookie header `header` ended → where the browser goes next:
+   the IdP's end_session_endpoint when it has one, else the site."
+  [header]
+  (when-let [id (cookie header)] (swap! sessions dissoc (hex (sha256 id))))
+  (if-let [end (try (:end_session_endpoint (discovery)) (catch Exception _ nil))]
+    (str end "?" (query {:client_id (config/get-in-config [:auth :client-id]) :post_logout_redirect_uri (str (base) "/")}))
+    "/"))
+
+(defn same-origin?
+  "A cookie-authenticated write must come from this site (wiki/Sign-In.md § 7):
+   Origin is the public url's, or the browser says same-origin."
+  [origin fetch-site]
+  (or (= "same-origin" fetch-site)
+      (and origin (= (str/replace (str origin) #"/+$" "")
+                     (let [u (URI. (base))] (str (.getScheme u) "://" (.getAuthority u)))))))
+
+(defn set-cookie [value max-age]
+  (str cookie-name "=" value "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=" max-age))

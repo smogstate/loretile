@@ -57,6 +57,7 @@
       (is (= ["editor" "admin"] (:roles p)))
       (is (re-matches #"u-[0-9a-f]{16}" (:id p)))
       (is (= (:id p) (:id (person-under true {"LORETILE_USER" "denis@acme.com"}))))
+      (is (= p (person-under true {"LORETILE_USER" "Denis@ACME.com" "LORETILE_ROLES" "editor, admin"})) "an email in any case: one person")
       (is (not= (:id p) (:id (person-under true {"LORETILE_USER" "robert@acme.com"}))))))
   (testing "on, but no user named: nobody"
     (is (nil? (person-under true {"LORETILE_ROLES" "admin"})))

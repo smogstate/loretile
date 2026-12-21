@@ -6891,6 +6891,14 @@
                  :on-click (fn [] (close!) (goto! "#/") (js/setTimeout #(tour/start-map-tour! (graph-kind (store/kg))) 200))}
              [icons/icon :info] (t :ui/show-tour)]])
          [:a {:role "button" :tab-index 0 :on-click #(go "#/settings")} [icons/icon :gear] (t :ui/settings)]
+         ;; signed in here (not by a proxy): the session ends on the server, then at the IdP
+         (when (:sign-out llm/backend)
+           [:a.nav-sign-out {:role "button" :tab-index 0
+                             :on-click #(-> (js/fetch "auth/logout" #js {:method "POST"})
+                                            (.then (fn [r] (.json r)))
+                                            (.then (fn [d] (set! (.-location js/window) (or (.-to d) "/"))))
+                                            (.catch (fn [_] (set! (.-location js/window) "/"))))}
+            [icons/icon :back] (t :ui/sign-out)])
          ;; the guide course, on its map (novice walk 2026-12-05) — absent without it
          (when-let [{:keys [run]} (help-command)]
            [:a.nav-help {:role "button" :tab-index 0 :on-click #(do (close!) (run))} [icons/icon :info] (t :ui/help)])]

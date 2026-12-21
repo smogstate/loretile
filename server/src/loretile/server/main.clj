@@ -82,6 +82,7 @@
             [loretile.server.migrate :as migrate]
             [loretile.server.patch :as patch]
             [loretile.server.questions :as questions]
+            [loretile.server.oidc :as oidc]
             [loretile.server.scenes :as scenes]
             [loretile.server.watches :as watches]
             [loretile.server.token :as token]
@@ -155,17 +156,27 @@
 (defn- sha256-hex [^String s]
   (format "%064x" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes s StandardCharsets/UTF_8)))))
 
+(defn signing-in?
+  "Does this server know who each person is — the proxy's headers trusted, or
+   its own sign-in (OpenID Connect, [:auth :oidc])? Then /api/ answers no one else."
+  []
+  (boolean (or (config/get-in-config [:auth :trust-headers]) (oidc/on?) (oidc/bearer?))))
+
 (defn person
-  "{:id \"u-<16 hex>\" :name login :roles [..]} from the proxy's headers, when
-   [:auth :trust-headers] is on and LORETILE_USER is set; else nil. The id is
-   opaque (a login can be an email; events carry the id), stable per login."
+  "{:id \"u-<16 hex>\" :name login :roles [..]}: from the proxy's headers, when
+   [:auth :trust-headers] is on and LORETILE_USER is set (the id opaque — a login
+   can be an email; events carry the id — stable per login); else from the
+   session cookie, when [:auth :oidc] is on (loretile.server.oidc); else nil."
   [^HttpExchange ex]
-  (when (config/get-in-config [:auth :trust-headers])
-    (let [h (.getRequestHeaders ex)
-          u (some-> (.getFirst h "LORETILE_USER") str/trim not-empty)]
-      (when u
+  (let [h (.getRequestHeaders ex)]
+    (cond
+      (config/get-in-config [:auth :trust-headers])
+      ;; usually an email: one person whatever the case the proxy sends it in
+      (when-let [u (some-> (.getFirst h "LORETILE_USER") str/trim str/lower-case not-empty)]
         {:id (str "u-" (subs (sha256-hex u) 0 16)) :name u
-         :roles (->> (str/split (or (.getFirst h "LORETILE_ROLES") "") #",") (map str/trim) (remove str/blank?) vec)}))))
+         :roles (->> (str/split (or (.getFirst h "LORETILE_ROLES") "") #",") (map str/trim) (remove str/blank?) vec)})
+      :else (or (when (oidc/bearer?) (oidc/bearer-person (.getFirst h "Authorization")))
+                (when (oidc/on?) (oidc/session-person (.getFirst h "Cookie")))))))
 
 (defn foreign-write
   "The first event of an append that is not `p`'s own — another actor, or a
@@ -237,7 +248,9 @@
       max-output (assoc :max-output max-output)
       (false? native-tools) (assoc :native-tools false)
       em (assoc :embed-model em)
-      p (assoc :person p))))
+      p (assoc :person p)
+      ;; signed in here (not by a proxy): the app offers «Sign out»
+      (and p (get-in cfg [:auth :oidc])) (assoc :sign-out true))))
 
 (defn index-html [^String html cfg & [p]]
   (str/replace-first
@@ -268,6 +281,14 @@
       (not (#{"GET" "HEAD"} (.getRequestMethod ex))) (send-text! ex 405 "Method not allowed")
       (not (str/starts-with? (.getPath f) (str (.getPath root) File/separator))) (send-text! ex 404 "Not found")
       (not (.isFile f)) (send-text! ex 404 "Not found")
+      ;; our own sign-in and nobody signed in: the page sends the browser to it, keeping
+      ;; where it was going (the hash too — the server never sees it)
+      (and (= "index.html" (.getName f)) (oidc/on?) (nil? *person*))
+      (do (.set (.getResponseHeaders ex) "Cache-Control" "no-store")
+          (send! ex 200 "text/html; charset=utf-8"
+                 (.getBytes (str "<!doctype html><meta charset=\"utf-8\"><title>Loretile</title>"
+                                 "<script>location.replace('auth/login?return='+encodeURIComponent(location.pathname+location.search+location.hash))</script>")
+                            StandardCharsets/UTF_8)))
       (= "index.html" (.getName f))
       (do (.set (.getResponseHeaders ex) "Cache-Control" "no-cache")
           (send! ex 200 (type-of f) (.getBytes ^String (index-html (slurp f) @config/current *person*) StandardCharsets/UTF_8)))
@@ -708,6 +729,35 @@
             (send-edn! ex 201 r))))
       :else (send-text! ex 405 "Method not allowed"))))
 
+(defn- auth!
+  "/auth/login (GET ?return=) → the IdP; /auth/callback (GET, the IdP's answer)
+   → a session cookie and back where the person was going; /auth/logout (POST)
+   → the session ended, {\"to\": where next}."
+  [^HttpExchange ex path]
+  (let [q (into {} (for [kv (str/split (or (.getRawQuery (.getRequestURI ex)) "") #"&")
+                         :let [[k v] (str/split kv #"=" 2)] :when (seq k)]
+                     [(URLDecoder/decode k StandardCharsets/UTF_8) (URLDecoder/decode (str v) StandardCharsets/UTF_8)]))
+        h (.getResponseHeaders ex)
+        go! (fn [url] (.set h "Location" url) (.set h "Cache-Control" "no-store") (.sendResponseHeaders ex 302 -1))]
+    (case path
+      "/auth/login" (try (go! (oidc/login-url (get q "return")))
+                         (catch Exception e
+                           (log "sign-in unavailable:" (ex-message e))
+                           (send-text! ex 503 "Sign-in is unavailable: the identity provider does not answer. Try again in a minute.")))
+      "/auth/callback" (let [r (try (oidc/callback! q) (catch Exception e (log "sign-in failed:" (ex-message e)) {:error "the identity provider does not answer"}))]
+                         (if (:error r)
+                           (do (log "sign-in refused:" (:error r))
+                               (send-text! ex 403 (str "Not signed in: " (:error r) ".")))
+                           (do (.add h "Set-Cookie" (oidc/set-cookie (:cookie r) (:max-age r)))
+                               (go! (:return r)))))
+      "/auth/logout" (if (and (= "POST" (.getRequestMethod ex))
+                              (oidc/same-origin? (.getFirst (.getRequestHeaders ex) "Origin") (.getFirst (.getRequestHeaders ex) "Sec-Fetch-Site")))
+                       (let [to (oidc/logout! (.getFirst (.getRequestHeaders ex) "Cookie"))]
+                         (.add h "Set-Cookie" (oidc/set-cookie "" 0))
+                         (send-json! ex 200 (json/write-str {:to to})))
+                       (send-text! ex 405 "POST from this site"))
+      (send-text! ex 404 "Not found"))))
+
 (def ^:private token-doors
   "Where other systems and agents come in with their own tokens, not through
    the sign-in proxy: they need no person."
@@ -721,10 +771,18 @@
       (= path "/api/version") (if (#{"GET" "HEAD"} (.getRequestMethod ex))
                                 (send-json! ex 200 (json/write-str {:version @version*}))
                                 (send-text! ex 405 "GET the version"))
-      ;; the proxy is trusted but named nobody: the request did not come through it
-      (and (config/get-in-config [:auth :trust-headers]) (nil? *person*)
+      (and (oidc/on?) (str/starts-with? path "/auth/")) (auth! ex path)
+      ;; signing in, and nobody signed in: not through the proxy, or no session
+      (and (signing-in?) (nil? *person*)
            (str/starts-with? path "/api/") (not (token-doors path)))
-      (send-text! ex 401 "no LORETILE_USER: the sign-in proxy names the person on every request")
+      (send-text! ex 401 (cond (config/get-in-config [:auth :trust-headers]) "no LORETILE_USER: the sign-in proxy names the person on every request"
+                               (oidc/on?) "sign in first: /auth/login, or send Authorization: Bearer <token>"
+                               :else "send Authorization: Bearer <token> — an access token from the identity provider"))
+      ;; a write the session cookie authenticates comes from this site, never another (CSRF);
+      ;; a bearer token is no cookie a browser sends by itself
+      (and (oidc/on?) *person* (not= :bearer (:via (meta *person*))) (not= "GET" (.getRequestMethod ex)) (str/starts-with? path "/api/") (not (token-doors path))
+           (not (oidc/same-origin? (.getFirst (.getRequestHeaders ex) "Origin") (.getFirst (.getRequestHeaders ex) "Sec-Fetch-Site"))))
+      (send-text! ex 403 "a write from another site")
       (= path "/api/llm") (proxy! ex :url)
       (= path "/api/embed") (embed! ex)
       (= path "/api/mcp") (mcp! ex)
@@ -766,6 +824,14 @@
        (catch Exception e
          (log "cannot load config:" (ex-message e))
          (System/exit 1)))
+  ;; sign-in on but not set up, or both ways at once: refuse to start — never open by accident
+  (when (or (oidc/on?) (oidc/bearer?))
+    (when-let [m (seq (oidc/missing))]
+      (log "sign-in ([:auth :oidc] / [:auth :bearer]) is on but these are not set:" (str/join ", " (map #(str "[:auth " % "]") m)))
+      (System/exit 1))
+    (when (config/get-in-config [:auth :trust-headers])
+      (log "[:auth :trust-headers] and the server's own sign-in ([:auth :oidc] / [:auth :bearer]) are both on: choose one")
+      (System/exit 1)))
   (config/start-reloading!)
   (when (graphs/configured?) (demos/seed!))
   ;; listening FIRST: the passes below read every graph, and the first read of a graph

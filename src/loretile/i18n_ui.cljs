@@ -1178,6 +1178,7 @@
 
    ;; settings page
    :ui/settings {:ru "Настройки" :de "Einstellungen" :en "Settings"}
+   :ui/sign-out {:ru "Выйти" :de "Abmelden" :en "Sign out"}
    :ui/general {:ru "Общие" :de "Allgemein" :en "General"}
    :ui/color-theme {:ru "Тема" :de "Design" :en "Theme"}
    :ui/language {:ru "Язык" :de "Sprache" :en "Language"}

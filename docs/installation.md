@@ -3,8 +3,10 @@
 Loretile is one server that serves the app and its `api/`: it holds the
 model gateway and its token, keeps every graph in one SQLite file and judges
 every change. The browser holds no key and no data of its own. There is no
-login of its own: run it behind your sign-in proxy — which can name the person
-([Sign-in through your proxy](#sign-in-through-your-proxy)).
+login of its own unless you turn one on: run it behind your sign-in proxy —
+which can name the person ([Sign-in through your proxy](#sign-in-through-your-proxy))
+— or let it sign people in through your identity provider itself
+([Sign-in with OpenID Connect and OAuth2 tokens](#sign-in-with-openid-connect-and-oauth2-tokens)).
 
 - [Run it with Docker](#run-it-with-docker)
 - [Configuration](#configuration)
@@ -49,7 +51,7 @@ names the person on every request it passes on:
 
 | header | what |
 |---|---|
-| `LORETILE_USER` | the person's login (or email) — their name on every change they make |
+| `LORETILE_USER` | the person's email (or login) — their name on every change they make, in lower case: `Denis@Acme.com` and `denis@acme.com` are one person |
 | `LORETILE_ROLES` | their roles, comma-separated: `viewer`, `admin` (any other is shown, nothing more) |
 
 Then:
@@ -72,6 +74,51 @@ Then:
 the proxy REMOVES these headers from what a client sends: anyone who can reach
 the server directly can then be anyone. Some proxies drop header names with an
 underscore by default — nginx needs `underscores_in_headers on;`.
+
+## Sign-in with OpenID Connect and OAuth2 tokens
+
+Instead of a proxy, Loretile can sign people in through your identity provider
+(Keycloak, Entra ID, Okta, Auth0, Google … — anything that speaks OpenID
+Connect), and accept OAuth2 access tokens from agents and other systems. Two
+switches, either or both:
+
+- **`[:auth :oidc]`** (`AUTH_OIDC=true`) — people in the browser. A first visit
+  goes to the IdP's login page and comes back signed in (authorization code with
+  PKCE; Loretile is a confidential client). The session is a cookie
+  (`__Host-loretile-session`, HttpOnly, Secure, SameSite=Lax) for
+  `[:auth :session-hours]` (12); «Sign out» in the menu ends it, at the IdP too
+  when it offers an `end_session_endpoint`. Register the client with the
+  redirect URI `<public-url>/auth/callback`.
+- **`[:auth :bearer]`** (`AUTH_BEARER=true`) — every request may carry
+  `Authorization: Bearer <access token>`: a JWT your IdP signed (RS256, checked
+  against its `jwks_uri`), for `[:auth :audience]` (else the client id), not
+  expired. Its subject is the person.
+
+Either way the person is the same as with the proxy: their name on every
+change, and their roles — from the token's claim `[:auth :roles-claim]`
+(`roles`; Entra: `roles`, Keycloak: map realm roles into a claim) — mean the
+same: `viewer` changes nothing but views of their own, `admin` deletes graphs
+(and only an admin does). The doors for other systems with their own tokens
+(`/api/mcp`, `/api/patch`, `/api/changes`, `/api/schema`, `/api/validate`,
+`/api/changesets`) are unchanged.
+
+| setting | environment | default | what |
+|---|---|---|---|
+| `[:auth :oidc]` | `AUTH_OIDC` | `false` | sign people in through the IdP |
+| `[:auth :bearer]` | `AUTH_BEARER` | `false` | accept the IdP's access tokens (JWT) |
+| `[:auth :public-url]` | `AUTH_PUBLIC_URL` | — | the site as people reach it, e.g. `https://loretile.acme.com` (oidc) |
+| `[:auth :issuer]` | `AUTH_ISSUER` | — | the IdP's issuer URL (its `/.well-known/openid-configuration`) |
+| `[:auth :client-id]` | `AUTH_CLIENT_ID` | — | Loretile's client id at the IdP |
+| `[:auth :client-secret]` | `AUTH_CLIENT_SECRET` | — | its secret — from the environment or a secret store, never a committed file (oidc) |
+| `[:auth :audience]` | `AUTH_AUDIENCE` | the client id | what an access token must be for (bearer) |
+| `[:auth :scopes]` | `AUTH_SCOPES` | `openid profile email` | what the login asks for |
+| `[:auth :roles-claim]` | `AUTH_ROLES_CLAIM` | `roles` | the claim listing a person's roles |
+| `[:auth :session-hours]` | `AUTH_SESSION_HOURS` | `12` | a session's lifetime |
+
+A server started with a switch on and a setting it needs missing refuses to
+start, and so does one with `trust-headers` on as well: choose the proxy or
+these. Sessions live in the server's memory: a restart signs everyone out, and
+the next page load passes through the IdP again (usually without a prompt).
 
 ## Configuration
 
@@ -655,6 +702,7 @@ opens a demo this way (one copy per browser).
 | setting | environment | default | what |
 |---|---|---|---|
 | `[:server :port]` | `SERVER_PORT` | `8080` | port (read at start) |
+| `[:auth :oidc]` · `[:auth :bearer]` and the rest of `[:auth …]` | `AUTH_…` | off | sign-in through your identity provider — [their table](#sign-in-with-openid-connect-and-oauth2-tokens) |
 | `[:auth :trust-headers]` | `AUTH_TRUST_HEADERS` | `false` | trust `LORETILE_USER` / `LORETILE_ROLES` from your sign-in proxy ([Sign-in through your proxy](#sign-in-through-your-proxy)) — only when nothing reaches the server but through it |
 | `[:server :public-dir]` | `SERVER_PUBLIC_DIR` | `"public"` | the app's files |
 | `[:server :max-request-mb]` | `SERVER_MAX_REQUEST_MB` | `64` | a request body at most, after unzipping (a patch, an append) |
