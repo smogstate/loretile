@@ -2728,17 +2728,21 @@
                 "⋯"]]
               (when (= id more)
                 [:div.view-acts
-                 [:button.view-pin {:class (when pinned "on") :on-click #(scene/pin! v (not pinned))}
-                  [icons/icon :pin] (t (if pinned :ui/view-unpin :ui/view-pin))]
+                 ;; a viewer pins nothing for everyone, and changes only views of their own
+                 (when-not store/viewer?
+                   [:button.view-pin {:class (when pinned "on") :on-click #(scene/pin! v (not pinned))}
+                    [icons/icon :pin] (t (if pinned :ui/view-unpin :ui/view-pin))])
+                 (when (scene/own? v)
                  [:button.view-rename {:on-click #(when-let [s (js/prompt (t :ui/view-rename) title)]
                                                     (when-not (str/blank? s) (scene/rename! v (str/trim s))))}
-                  [icons/icon :pencil] (t :ui/view-rename)]
+                  [icons/icon :pencil] (t :ui/view-rename)])
                  ;; told in a conversation when its nodes change
                  (when (writable?)
                    (let [w (watches/watching ws "view" id)]
                      [watches/choice "view" id w snack!]))
-                 [:button.view-del {:on-click #(when (js/confirm (t :ui/view-delete-confirm {"{title}" title})) (scene/delete! v))}
-                  [icons/icon :trash] (t :ui/view-delete)]])])])
+                 (when (scene/own? v)
+                   [:button.view-del {:on-click #(when (js/confirm (t :ui/view-delete-confirm {"{title}" title})) (scene/delete! v))}
+                    [icons/icon :trash] (t :ui/view-delete)])])])])
         ;; a big graph's star map: a tap builds the map around one (the window moves there too: `hood`)
         (when-let [hs (and hubs? (seq (top-hubs kg)))]
           [:details.hubs {:open @hubs-open
@@ -2762,19 +2766,20 @@
                                  (.preventDefault e)
                                  (let [els (.. e -target -elements)
                                        title (str/trim (.-value (.namedItem els "title")))
-                                       pinned (.-checked (.namedItem els "pinned"))]
+                                       pinned (some-> (.namedItem els "pinned") .-checked)]
                                    (when-not (str/blank? title)
                                      (reset! save-open false)
                                      (p/then (scene/save! title {:pinned pinned}) #(snack! (t :ui/view-saved {"{title}" (:title %)}))))))}
    ;; a short title to start with: the first step's words, not the whole recipe
    [:input {:name "title" :ref focus! :default-value (or (:title saved) (when-not (= "query" (:step (first (scene/steps recipe)))) (short-title (step-words [(first (scene/steps recipe))]) 40))) :aria-label (t :ui/view-title)
             :placeholder (t :ui/view-title) :max-length 200}]
-   [:label.view-pinned-label [:input {:type "checkbox" :name "pinned" :default-checked (boolean (:pinned saved))}] (t :ui/view-pinned-label)]
+   (when-not store/viewer?
+     [:label.view-pinned-label [:input {:type "checkbox" :name "pinned" :default-checked (boolean (:pinned saved))}] (t :ui/view-pinned-label)])
    [:button.primary {:type "submit"} (t :ui/view-save)]])
 
 ;; --- reviewed (loretile.review): marked on a topic, or all of a view at once -----------
 
-(defn- writable? [] (not (or (store/demo-original? @store/current) @store/as-of)))
+(defn- writable? [] (not (or (store/read-only? @store/current) @store/as-of)))
 
 (defn- review-row
   "Whether a person reviewed topic `c` (id `id`) since it last changed, and the
@@ -3195,7 +3200,7 @@
        (when (and selected? (not @link-mode) (nil? @store/as-of))
          (let [pending? (contains? @del-pending id)
                ;; a demo's original takes no write: no link or remove chip on it
-               ro? (store/demo-original? @store/current)]
+               ro? (store/read-only? @store/current)]
            [:<>
             (when-not ro?
               [orbit-chip "orbit-link" -35 rr (t :ui/link) #(reset! link-mode {:from id})
@@ -3223,7 +3228,7 @@
                         (case status
                           :minimum-viable :notes :stale :clock :deprecated :minus
                           (cond (not empty?) :pencil
-                                (not (or @store/as-of (store/demo-original? @store/current))) :plus)))]
+                                (not (or @store/as-of (store/read-only? @store/current))) :plus)))]
            [glyph g "var(--card)" rr]))
        ;; the selected node shows its whole title; every node tells it on hover
        [:title (:title c)]
@@ -5011,7 +5016,7 @@
   (r/with-let [_ (js/setTimeout #(fit-all! 90) 80)]
   (if (nil? id)
     ;; no composer on a read-only original: its publish could only fail
-    (if (store/demo-original? @store/current)
+    (if (store/read-only? @store/current)
       [:div.panel [own-copy-note]]
       [new-course-form kg])
     (if-let [course (get-in kg [:courses id])]
@@ -5234,7 +5239,7 @@
    ;; «Курсы» where a course is, «Новый курс» where one can be made; the new
    ;; node is named as the add dialog names it (`node-words`)
    ;; a read-only original offers nothing that writes (novice walk 2026-12-06)
-   (let [writable? (and @store/current (not (store/demo-original? @store/current)))
+   (let [writable? (and @store/current (not (store/read-only? @store/current)))
          courseable? (and writable? (fold/courseable? kg))]
      (keep #(some-> % (assoc :cmd true))
              [(when @store/current {:label (t :ui/map) :icon :graph :run #(goto! "#/")})
@@ -5247,7 +5252,7 @@
         (remove nil?
                 [{:label (t :ui/graphs) :icon :graphs :run #(goto! "#/graphs")}
                  {:label (t :ui/conversations) :icon :chat :run #(goto! "#/conversations")}
-                 {:label (t :ui/new-graph) :icon :graph :run #(new-graph-asked!)}
+                 (when-not store/viewer? {:label (t :ui/new-graph) :icon :graph :run #(new-graph-asked!)})
                  {:label (t :ui/undo) :icon :back :hint "Ctrl+Z" :run #(undo-asked!)}
                  {:label (t :ui/redo) :icon :back :hint "Ctrl+Shift+Z" :run #(redo-asked!)}
                  {:label (t :ui/export-copy) :icon :open-ext :run store/export-edn!}
@@ -5941,7 +5946,7 @@
    «Дублировать…» (2026-12-09): a graph of the person's own, named by them."
   []
   (let [id @store/current]
-    (when (store/demo-original? id)
+    (when (and (store/demo-original? id) (not store/viewer?))
       [:div.hint.original-note {:role "note"}
        [:span (i18n/tk (fold/graph-kind (store/kg)) :ui/original-read-only)] " "
        [:button.primary.duplicate-open {:on-click #(duplicate-asked! id)} (t :ui/duplicate)]])))
@@ -5966,6 +5971,8 @@
   []
   (let [d (r/atom nil)]
     (fn []
+      ;; signed in by the proxy: nothing to set — the top bar names the person
+      (when-not store/signed-in
       [:section.author
        [:h3 (t :ui/author-heading)]
        [:p.muted (t :ui/author-lead)]
@@ -5974,7 +5981,7 @@
                              :on-change #(reset! d (.. % -target -value))}]
         [:button.primary.author-save
          {:on-click (fn [_] (when (store/set-author-name! (or @d (:name @store/author) "")) (snack! (t :ui/author-saved))))}
-         (t :ui/owner-save)]]])))
+         (t :ui/owner-save)]]]))))
 
 (defn- budget-section
   "Caps day one (Ethics): the day's tokens against the budget, editable."
@@ -6144,7 +6151,7 @@
   (let [team (r/atom nil) contact (r/atom nil)]
     (fn [kg]
       (let [o (:owner kg)]
-        (if (store/demo-original? @store/current)
+        (if (store/read-only? @store/current)
           ;; a shared original takes no write: who answers for it, read only — or nothing
           (when (seq (:team o))
             [:section.owner
@@ -6523,7 +6530,7 @@
          [:button.open-model {:on-click #(open-graph! bound)} (t :ui/open-model)]]
         [:p.muted (t :ui/bound-lead)]
         ;; another model (2026-12-06) — never for a shared original
-        (when-not (or (store/demo-original? @store/current) (= @store/current (:graph @rebind)))
+        (when-not (or (store/read-only? @store/current) (= @store/current (:graph @rebind)))
           [:button.rebind-open {:on-click #(reset! rebind {:graph @store/current})} (t :ui/rebind-open)])
         ;; what the newest version would break, in words — never a code (2026-12-09: «property-misfit» showed)
         (when-let [{:keys [error detail] :as err} (get @store/sync-refused @store/current)]
@@ -6531,7 +6538,7 @@
             [:p.sync-refused (t :ui/sync-refused {"{detail}" (str/join " · " (rebind-words kg old (or (some-> bound store/ontology-latest profile/normalize) old) {}
                                                                                           [(if (= :server-refused error) detail err)] nil))})]))]
        [:p.muted (if onto? (t :ui/ontology-graph-hint) (t :ui/ontology-hint))])
-     (when (and bound (= @store/current (:graph @rebind)) (not (store/demo-original? @store/current))) [rebind-section kg])
+     (when (and bound (= @store/current (:graph @rebind)) (not (store/read-only? @store/current))) [rebind-section kg])
      (when bound [migration-section])
      (when onto? [:p.edit-on-map (t :ui/ontology-edit-on-map)])
      (when onto? [ontology-users-section])
@@ -6674,14 +6681,15 @@
        [:span.entity-actions
         (when-not open?
           [:button.open-graph {:class (when-not here? "open-server") :on-click open!} (t :ui/open)])
-        ;; a demo is everyone's and read-only: no rename, archive or delete (its copy has them)
-        (when-not slug
+        ;; a demo is everyone's and read-only: no rename, archive or delete (its copy has them);
+        ;; a viewer changes none
+        (when-not (or slug store/viewer?)
           [:<>
            [:button.rename {:title (t :ui/rename) :aria-label (t :ui/rename) :on-click #(swap! editing not)}
             [icons/icon :pencil]]
            [:button.archive {:on-click #(-> (store/archive-graph! id (not (:archived g))) (p/then refresh!))}
             (t (if (:archived g) :ui/unarchive :ui/archive))]])
-        (when (and (empty? users) (not slug))
+        (when (and (empty? users) (not slug) (not store/viewer?) (store/may-delete?))
           [:button.delete {:title (t :ui/delete) :aria-label (t :ui/delete) :aria-expanded @asking
                            :on-click #(swap! asking not)}
            [icons/icon :trash]])
@@ -6690,10 +6698,12 @@
          [:summary {:title (t :ui/more) :aria-label (t :ui/more)} "⋯"]
          [:div.more-items
           ;; a data graph moves onto another model (2026-12-06) — never a shared original
-          (when (and (schema/graph-id? (:ontology g)) (not slug) (not (store/demo-original? id)))
+          (when (and (schema/graph-id? (:ontology g)) (not slug) (not (store/read-only? id)))
             [:button.rebind-graph {:on-click #(rebind-asked! id)} (t :ui/rebind-open)])
           ;; any graph that opens can be duplicated: a new id, a name of the person's own (2026-12-09)
-          [:button.duplicate-graph {:on-click #(duplicate-asked! id)} (t :ui/duplicate)]
+          ;; — not by a viewer, who makes no graph
+          (when-not store/viewer?
+            [:button.duplicate-graph {:on-click #(duplicate-asked! id)} (t :ui/duplicate)])
           [:button.export-log {:on-click #(store/export-edn! id)} (t :ui/export-copy)]
           ;; md and Turtle are written from the graph's rows, held for a graph opened here
           (when here?
@@ -6775,12 +6785,12 @@
          ;; a first visit on a wide screen: the form beside the list, the examples on the
          ;; first screen too (novice walk 2026-12-11: at 1280×800 the form pushed them below)
          [:div.graphs-body {:class (when first? "with-form")}
-         (when first? [first-visit])
+         (when (and first? (not store/viewer?)) [first-visit])
          [:div.graphs-rest
          [:div.page-actions
-          (when-not first?
+          (when-not (or first? store/viewer?)
             [:button.primary.new-graph {:on-click #(new-graph-asked!)} [icons/icon :plus] (t :ui/new-graph)])
-          [import-graph-button]
+          (when-not store/viewer? [import-graph-button])
           ;; no graph open: the assistant is reached from here (a document → a model)
           (when (and (nil? @store/current) (llm/ready?) (not= :chat (:view @route)))
             [:a.btn.graphs-assistant {:href "#/chat"} [icons/icon :chat] (t :ui/assistant)])]
@@ -6874,7 +6884,7 @@
          (when open?
            [:<>
             [:a {:role "button" :tab-index 0 :on-click #(go "#/chat")} [icons/icon :chat] (t :ui/assistant)]
-            (when (and (fold/courseable? (store/kg)) (not (store/demo-original? @store/current)))
+            (when (and (fold/courseable? (store/kg)) (not (store/read-only? @store/current)))
               [:a {:role "button" :tab-index 0 :on-click #(go "#/course/new")} [icons/icon :notes] (t :ui/new-course)])
             [:a.nav-ontology {:role "button" :tab-index 0 :on-click #(go "#/ontology")} [icons/icon :lineage] (t :ui/ontology)]
             [:a {:role "button" :tab-index 0
@@ -7043,7 +7053,7 @@
   (let [kg (store/kg)
         empty? (empty? (:concepts kg))
         ;; a demo's original takes no write: no add, link or course door (`own-copy-note` instead)
-        writable? (not (store/demo-original? @store/current))
+        writable? (not (store/read-only? @store/current))
         named (fn [k] (let [s (i18n/tk (fold/graph-kind kg) k)] {:title s :aria-label s}))]
     [:div.rail
      ;; present only while this session has an edit of this graph to undo (absence, never disabled)
@@ -7293,7 +7303,7 @@
        [:div.empty
         [icons/icon :notes "empty-ico"]
         [:p (t :ui/cat-none)]
-        (when (and (fold/courseable? (store/kg)) (not (store/demo-original? @store/current)))
+        (when (and (fold/courseable? (store/kg)) (not (store/read-only? @store/current)))
           [:a.btn.primary {:href "#/course/new"} [icons/icon :plus] (t :ui/new-course)])]
        (empty? hits) [:p.muted (t :ui/nothing-found)]
        :else
@@ -7400,7 +7410,7 @@
         mkg (or (when (nil? @store/as-of) (scene/kg)) kg)]
     ;; .past: the as-of view — CSS removes every control that writes; .read-only:
     ;; a demo's shared original, the same (novice walk 2026-12-06)
-    [:div.app {:class (str (when @store/as-of "past") (when (store/demo-original? @store/current) " read-only"))}
+    [:div.app {:class (str (when @store/as-of "past") (when (store/read-only? @store/current) " read-only"))}
      [:header
       [:button.rbtn.sm.burger {:title (t :ui/menu) :aria-label (t :ui/menu)
                               :on-click #(do (reset! drawer-open true) (conv/refresh-mine!))}
@@ -7417,11 +7427,15 @@
       ;; turned her own graph into «0 / 3 готовы к публикации», a person counted);
       ;; never on a read-only original — nothing there is the person's to ready
       (when (and (fold/coursed? kg)
-                 (not (store/demo-original? @store/current))
+                 (not (store/read-only? @store/current))
                  (not (#{:catalog :learn} (:view @route)))
                  ;; a window's count would be the window's, not the graph's
                  (not (store/windowed?)))
-        [tracker kg])]
+        [tracker kg])
+      ;; signed in by the company's proxy: who, on the right; their roles on hover
+      (when-let [p store/signed-in]
+        [:span.header-user {:title (when (seq (:roles p)) (t :ui/author-roles {"{roles}" (str/join ", " (:roles p))}))}
+         [icons/icon :person] [:span.header-user-name (:name p)]])]
      [drawer]
      [new-graph-modal]
      [duplicate-modal]

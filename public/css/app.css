@@ -55,6 +55,10 @@ textarea { min-height: 70px; resize: none; field-sizing: content; overflow: hidd
 header { display: flex; align-items: center; gap: 12px; padding: 10px 18px;
   background: var(--card); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 header h1 { font-size: 19px; margin: 0; letter-spacing: .4px; cursor: pointer; }
+/* the person the sign-in proxy names, on the right (after the tracker when there is one) */
+.header-user { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.header-user svg { width: 16px; height: 16px; }
+.tracker ~ .header-user { margin-left: 12px; }
 .ns { color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 .tracker { margin-left: auto; color: var(--muted); font-size: 13px;
   font-variant-numeric: tabular-nums; }
@@ -553,6 +557,7 @@ button.primary.chat-sendbtn:hover:not(:disabled) { filter: brightness(1.08); }
   /* the rail sits over the map's right edge — keep the empty-state text clear of it */
   .empty { padding: 0 64px 0 16px; text-align: center; }
   .tracker { display: none; }
+  .tracker ~ .header-user { margin-left: auto; }
 }
 
 /* demo chooser rows: title + blurb, one per subject */

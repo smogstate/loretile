@@ -53,6 +53,10 @@
  ;;       :clients {"billing" "tok-1"}}           ; env: API_CLIENTS — one token per system, writes carry its name
  ;; :api {:open false}                            ; env: API_OPEN — unset: open while no token; true: open always; false: a token always
 
+ ;; your sign-in (SSO) proxy names the person on every request: LORETILE_USER, LORETILE_ROLES —
+ ;; ONLY when nothing reaches the server but through that proxy, and it strips these headers from clients
+ ;; :auth {:trust-headers true}                     ; env: AUTH_TRUST_HEADERS
+
  ;; graphs kept by the server: the event store (the truth) and the projection
  ;; the server judges and answers reads from, in one SQLite file
  :graphs {:url "sqlite:///var/lib/loretile/loretile.sqlite3"}}

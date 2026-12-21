@@ -346,9 +346,9 @@
        decided
        [:p.muted.conv-chg-decided
         (t (if (= "accepted" decided) :ui/conv-card-accepted-by :ui/conv-card-discarded-by) {"{name}" (:name card)})
-        (when (and (= "accepted" decided) (:change card) (= "open" status) (not (store/demo-original? gid)))
+        (when (and (= "accepted" decided) (:change card) (= "open" status) (not (store/read-only? gid)))
           [:button.conv-resolve-with {:on-click #(resolve! gid cid (card-line card siblings) (:change card))} (t :ui/conv-resolve-with)])]
-       (and (= gid @store/current) (:apply! @assistant) (not (store/demo-original? gid)))
+       (and (= gid @store/current) (:apply! @assistant) (not (store/read-only? gid)))
        [:div.row
         [:button.primary.conv-chg-accept {:disabled (contains? @deciding k) :on-click #(decide! gid c m card "accepted")} (t :ui/conv-card-accept)]
         [:button.conv-chg-discard {:disabled (contains? @deciding k) :on-click #(decide! gid c m card "discarded")} (t :ui/conv-card-discard)]])
@@ -548,7 +548,7 @@
   (when (> (count messages) (get @seen id 0)) (js/setTimeout #(seen! c) 0))
   ;; read once here, never inside the lazy `for` (it would not re-render)
   (let [ps (people-of gid)
-        ro? (store/demo-original? gid)]
+        ro? (store/read-only? gid)]
     [:div.conv-thread
      (for [{mid :id :keys [at source] :as m} messages]
        ^{:key mid}
@@ -608,7 +608,7 @@
       (let [cs (filter pred (:conversations (of-graph gid)))
             open (filter #(= "open" (:status %)) cs)
             done (remove #(= "open" (:status %)) cs)
-            ro? (store/demo-original? gid)]
+            ro? (store/read-only? gid)]
         [:div.conversations
          (when (seq cs) [:h3 [icons/icon :chat] (t (or heading :ui/conv-heading) {"{n}" (count open)})])
          (when (and empty (empty? cs)) [:p.muted.conv-empty empty])

@@ -175,9 +175,10 @@
 
 (defn person?
   "Is `actor` a person — the app's author id (store/author: «a-» and the
-   device's own id) — not an API client, an agent or the app itself?"
+   device's own id, or «u-» for one the sign-in proxy named) — not an API
+   client, an agent or the app itself?"
   [actor]
-  (str/starts-with? (str actor) "a-"))
+  (let [a (str actor)] (or (str/starts-with? a "a-") (str/starts-with? a "u-"))))
 
 (def ^:private not-content
   "What changes a node or a link without changing what it SAYS: the fold's

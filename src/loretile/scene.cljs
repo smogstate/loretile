@@ -245,7 +245,17 @@
 
 (defonce listed (r/atom {}))   ; gid → [view …] as last listed: the owner's and the pinned ones
 
-(defn- owner [] (not-empty (:name @store/author)))
+(declare owner)
+
+(defn own?
+  "May this person change saved view `v` — anyone may, but a viewer (the
+   sign-in proxy's role) only their own, unpinned ones (main/role-refusal)."
+  [v]
+  (or (not store/viewer?) (and (not (:pinned v)) (= (owner) (:owner v)))))
+
+;; whose views: the name set in Settings — signed in by the proxy, the person's id
+;; (the server keeps that as the owner: main/as-person)
+(defn- owner [] (if store/signed-in (:id @store/author) (not-empty (:name @store/author))))
 
 (defn- json
   "A view (or views) as the server answers: keys keywordized — but a
@@ -282,7 +292,9 @@
    assistant for — «Ask again» re-sends it}). A promise of the view."
   [title & [{:keys [pinned as-new prompt]}]]
   (when-let [rc (recipe)]
-    (let [from (when-not as-new (:saved @state))]
+    ;; a viewer saves another's or a pinned view as a new one of their own
+    (let [from (when-not as-new (let [sv (:saved @state)] (when (and sv (own? sv)) sv)))
+          pinned (when-not store/viewer? pinned)]
       (put! (cond-> {:title title :recipe rc}
               from (assoc :id (:id from))
               (seq prompt) (assoc :prompt prompt)

@@ -7,9 +7,10 @@
             [loretile.store :as store]))
 
 (defn current
-  "The person: {:id :name} — the name \"\" until they give one."
+  "The person: {:id :name} — the name \"\" until they give one; signed in
+   through the company's proxy, also their :roles."
   []
-  (select-keys @store/author [:id :name]))
+  (merge (select-keys @store/author [:id :name]) (select-keys store/signed-in [:roles])))
 
 (defn named?
   "Has the person said their name?"

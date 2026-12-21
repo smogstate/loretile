@@ -44,6 +44,7 @@
    [[:api :token] :string nil]                  ; Bearer token for POST /api/patch and /api/changes (other systems); none: open to any caller (see :open)
    [[:api :clients] :clients nil]               ; one token per system: {name token} — its writes are recorded under its name, removing it revokes it
    [[:api :open] :boolean nil]                  ; unset: open while no token is configured (any caller is «api»); false: a token always (absent without one); true: open even with tokens
+   [[:auth :trust-headers] :boolean false]      ; a sign-in (SSO) proxy in front names the person on every request: LORETILE_USER, LORETILE_ROLES — ONLY when nothing reaches the server but through it
    [[:graphs :url] :string "sqlite://data/loretile.sqlite3"]])   ; the event store and the projection (relative: the working dir)
 
 (defn env-name [path]

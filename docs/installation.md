@@ -3,7 +3,8 @@
 Loretile is one server that serves the app and its `api/`: it holds the
 model gateway and its token, keeps every graph in one SQLite file and judges
 every change. The browser holds no key and no data of its own. There is no
-login: run it behind your auth proxy.
+login of its own: run it behind your sign-in proxy — which can name the person
+([Sign-in through your proxy](#sign-in-through-your-proxy)).
 
 - [Run it with Docker](#run-it-with-docker)
 - [Configuration](#configuration)
@@ -39,6 +40,38 @@ Open http://localhost:8080/. `GET /api/health` answers `ok` once it is up;
   file, a rolling deploy included: stop the old one, then start the new one.
 - **Access:** anyone who reaches the server can read, change, archive and
   delete every graph. Put it behind an auth proxy.
+
+## Sign-in through your proxy
+
+Your company's SSO proxy (oauth2-proxy, an ingress with OIDC, …) signs people
+in. Turn on `[:auth :trust-headers]` (`AUTH_TRUST_HEADERS=true`) and the proxy
+names the person on every request it passes on:
+
+| header | what |
+|---|---|
+| `LORETILE_USER` | the person's login (or email) — their name on every change they make |
+| `LORETILE_ROLES` | their roles, comma-separated: `viewer`, `admin` (any other is shown, nothing more) |
+
+Then:
+- every change the app writes is signed with that person (an id `u-…` made from
+  the login) and their name; the server refuses a change signed as anyone else
+  (403). Conversations, saved views and filters are theirs the same way. The top
+  bar names them (their roles on hover); nobody is asked for a name.
+- **`viewer`** reads every graph and changes none: no edits, no new graphs or
+  duplicates, no conversations started or answered, no watches. They do keep
+  views of their own — save, rename and delete them, never pinned for everyone.
+- **`admin`** may delete any graph — and only an admin may: with the proxy
+  trusted, nobody else deletes a graph. Admin wins over viewer.
+- neither: reads and edits everything, as before, but deletes no graph.
+- a request to `/api/` without `LORETILE_USER` gets 401 — it did not come
+  through the proxy. The doors for other systems and agents (`/api/mcp`,
+  `/api/patch`, `/api/changes`, `/api/schema`, `/api/validate`,
+  `/api/changesets`) keep their own tokens and need no person.
+
+**Only turn it on when nothing reaches the server but through the proxy**, and
+the proxy REMOVES these headers from what a client sends: anyone who can reach
+the server directly can then be anyone. Some proxies drop header names with an
+underscore by default — nginx needs `underscores_in_headers on;`.
 
 ## Configuration
 
@@ -622,6 +655,7 @@ opens a demo this way (one copy per browser).
 | setting | environment | default | what |
 |---|---|---|---|
 | `[:server :port]` | `SERVER_PORT` | `8080` | port (read at start) |
+| `[:auth :trust-headers]` | `AUTH_TRUST_HEADERS` | `false` | trust `LORETILE_USER` / `LORETILE_ROLES` from your sign-in proxy ([Sign-in through your proxy](#sign-in-through-your-proxy)) — only when nothing reaches the server but through it |
 | `[:server :public-dir]` | `SERVER_PUBLIC_DIR` | `"public"` | the app's files |
 | `[:server :max-request-mb]` | `SERVER_MAX_REQUEST_MB` | `64` | a request body at most, after unzipping (a patch, an append) |
 | `[:server :cache-percent]` | `SERVER_CACHE_PERCENT` | `40` | the in-memory caches together, % of the JVM's max heap ([Memory](#memory)) |

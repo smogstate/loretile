@@ -429,18 +429,28 @@
 ;; — what every event carries — never changes.
 (def ^:private author-key "loretile-author")
 
+(def signed-in
+  "The person the company's sign-in proxy named ({:id \"u-…\" :name :roles}),
+   written by the server into the page's loretile-backend meta
+   ([:auth :trust-headers]); nil otherwise. Then they are the author: no
+   device id, no name typed in Settings — the server refuses any other."
+  (some-> (js/document.querySelector "meta[name=loretile-backend]")
+          (.getAttribute "content") reader/read-string :person))
+
 (defonce author
   (r/atom (let [a (read-ls author-key nil)]
-            (if (and (map? a) (seq (:id a)))
-              a
+            (cond
+              signed-in (select-keys signed-in [:id :name])
+              (and (map? a) (seq (:id a))) a
               ;; written on the first change, not here: a page that only reads writes nothing
-              {:id (str "a-" (subs (str (random-uuid)) 0 8)) :name ""}))))
+              :else {:id (str "a-" (subs (str (random-uuid)) 0 8)) :name ""}))))
 
 (defn set-author-name!
-  "The person's name for every change from this device. true when saved."
+  "The person's name for every change from this device. true when saved —
+   never when signed in: the sign-in names them."
   [n]
   (let [a (assoc @author :name (str/trim (str n)))]
-    (when (write! author-key (pr-str a))
+    (when (and (not signed-in) (write! author-key (pr-str a)))
       (reset! author a)
       true)))
 
@@ -770,6 +780,24 @@
    duplicate? A duplicate takes an id of its own."
   [id]
   (and (string? id) (str/starts-with? id (schema/demo-id ""))))
+
+;; the roles the sign-in proxy names (LORETILE_ROLES; the server enforces them —
+;; main/role-refusal): «viewer» reads only, «admin» may delete any graph. With no
+;; sign-in, or neither role, a person edits as before.
+(defn- role? [r] (boolean (some #(= r (str/lower-case %)) (:roles signed-in))))
+(def admin? (role? "admin"))
+(def viewer? "Reads only (admin wins over viewer)." (and (role? "viewer") (not admin?)))
+
+(defn read-only?
+  "May this person write nothing into graph `id` — a demo's original, or they
+   are a viewer?"
+  [id]
+  (or viewer? (demo-original? id)))
+
+(defn may-delete?
+  "May this person delete a graph for good? Signed in by the proxy: admins only."
+  []
+  (or (not signed-in) admin?))
 
 (defn add-graph-row!
   "A graph the server made for this person (a duplicate, sync/duplicate!):

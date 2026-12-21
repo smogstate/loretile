@@ -401,6 +401,7 @@
    :ui/onto-skipped-enumerations {:ru "перечисления" :de "Aufzählungen" :en "enumerations"}
    :ui/authorship {:ru "Добавлено: {a} · изменено: {b}, {d}" :de "Hinzugefügt von {a} · zuletzt geändert von {b} am {d}" :en "Added by {a} · last changed by {b} on {d}"}
    :ui/author-heading {:ru "Автор" :de "Autor·in" :en "Author"}
+   :ui/author-roles {:ru "Роли: {roles}" :de "Rollen: {roles}" :en "Roles: {roles}"}
    :ui/author-lead {:ru "Ваше имя стоит на каждом вашем изменении — видно, кто что добавил." :de "Ihr Name steht an jeder Ihrer Änderungen — man sieht, wer was hinzugefügt hat." :en "Your name is on every change you make — everyone sees who added what."}
    :ui/author-placeholder {:ru "имя" :de "Name" :en "name"}
    :ui/author-saved {:ru "Имя записано" :de "Name gespeichert" :en "Name saved"}

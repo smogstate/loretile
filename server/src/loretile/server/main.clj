@@ -144,22 +144,106 @@
 (defn- html-attr [s]
   (-> s (str/replace "&" "&amp;") (str/replace "\"" "&quot;") (str/replace "<" "&lt;")))
 
+;; --- the person, as the sign-in proxy names them ([:auth :trust-headers]) ----------
+;; A company's SSO proxy in front of Loretile signs the person in and sends who they
+;; are on EVERY request: LORETILE_USER (their login) and LORETILE_ROLES (comma-
+;; separated). Trusted only when the operator says nothing reaches the server but
+;; through that proxy — which must also drop these headers when a client sends them.
+
+(def ^:dynamic *person* "The person this request comes from, or nil." nil)
+
+(defn- sha256-hex [^String s]
+  (format "%064x" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes s StandardCharsets/UTF_8)))))
+
+(defn person
+  "{:id \"u-<16 hex>\" :name login :roles [..]} from the proxy's headers, when
+   [:auth :trust-headers] is on and LORETILE_USER is set; else nil. The id is
+   opaque (a login can be an email; events carry the id), stable per login."
+  [^HttpExchange ex]
+  (when (config/get-in-config [:auth :trust-headers])
+    (let [h (.getRequestHeaders ex)
+          u (some-> (.getFirst h "LORETILE_USER") str/trim not-empty)]
+      (when u
+        {:id (str "u-" (subs (sha256-hex u) 0 16)) :name u
+         :roles (->> (str/split (or (.getFirst h "LORETILE_ROLES") "") #",") (map str/trim) (remove str/blank?) vec)}))))
+
+(defn foreign-write
+  "The first event of an append that is not `p`'s own — another actor, or a
+   name given to someone, or another name than theirs — else nil. An import
+   or a copy (`create?`) replays its history with its own actors."
+  [p events create?]
+  (when-not create?
+    (first (filter (fn [e] (or (not= (:id p) (:ev/actor e))
+                               (some (fn [[op a]] (and (= :graph-set op) (contains? a :authors)
+                                                       (not= {(:id p) (:name p)} (:authors a))))
+                                     (:ops e))))
+                   events))))
+
+(def ^:private writes
+  "What each graph op writes: true — always; a set — the body's :op values that write."
+  {"append" true "copy" true "delete" true
+   "filter-save" true "filter-delete" true
+   "conversations" #{"start" "post" "decide" "release" "reopen" "resolve"}
+   "watches" #{"watch" "unwatch"}})
+
+(defn- own-view?
+  "May person `p` change saved view `id` as a viewer: none yet by that id, or
+   their own and not pinned?"
+  [p id]
+  (let [v (when id (scenes/saved-view id))]
+    (or (nil? v) (and (= (:id p) (:owner v)) (not (:pinned v))))))
+
+(defn role-refusal
+  "Why person `p` may not run graph op `op` with body `b`, as [status text] — nil
+   when they may. Roles from LORETILE_ROLES: «viewer» changes no graph but keeps
+   views of their own (saved, renamed, deleted — never pinned for everyone);
+   «admin» (who wins over viewer) may delete; signed in, only an admin deletes a
+   graph. No person (the proxy not trusted): no rule here."
+  [p op b]
+  (when p
+    (let [has? (fn [r] (some #(= r (str/lower-case %)) (:roles p)))
+          admin? (has? "admin")
+          viewer? (and (has? "viewer") (not admin?))
+          w (writes op)
+          write? (if (set? w) (contains? w (some-> (:op b) name)) (boolean w))]
+      (cond
+        (and (= "delete" op) (not admin?)) [403 "only an admin deletes a graph"]
+        (and viewer? write?) [403 "a viewer changes nothing"]
+        (and viewer? (= "view-save" op) (or (get-in b [:view :pinned]) (not (own-view? p (get-in b [:view :id])))))
+        [403 "a viewer saves views of their own, never pinned for everyone"]
+        (and viewer? (= "view-delete" op) (or (nil? (:id b)) (nil? (scenes/saved-view (:id b))) (not (own-view? p (:id b)))))
+        [403 "a viewer deletes only views of their own"]))))
+
+(defn- as-person
+  "A browser's request body with who it is taken from the proxy, never from the
+   body: a conversation's author, a view's or filter's owner, «mine»."
+  [b]
+  (if (and *person* (map? b))
+    (cond-> (assoc b :author (select-keys *person* [:id :name]))
+      (contains? b :owner) (assoc :owner (:id *person*))
+      (:mine b) (assoc :mine (:id *person*))
+      (map? (:view b)) (assoc-in [:view :owner] (:id *person*))
+      (map? (:filter b)) (assoc-in [:filter :owner] (when (get-in b [:filter :owner]) (:id *person*))))
+    b))
+
 (defn browser-config
-  "What the browser may know: no gateway url, no token."
-  [cfg]
+  "What the browser may know: no gateway url, no token — and who the person is,
+   when the sign-in proxy says so."
+  [cfg & [p]]
   (let [{:keys [shape model max-output native-tools]} (:llm cfg)
         em (embedder/model cfg)]
     (cond-> {:shape shape :model model
              :graphs? (boolean (get-in cfg [:graphs :url]))}
       max-output (assoc :max-output max-output)
       (false? native-tools) (assoc :native-tools false)
-      em (assoc :embed-model em))))
+      em (assoc :embed-model em)
+      p (assoc :person p))))
 
-(defn index-html [^String html cfg]
+(defn index-html [^String html cfg & [p]]
   (str/replace-first
    html "<meta charset=\"utf-8\">"
    (str "<meta charset=\"utf-8\">\n"
-        "<meta name=\"loretile-backend\" content=\"" (html-attr (pr-str (browser-config cfg))) "\">"
+        "<meta name=\"loretile-backend\" content=\"" (html-attr (pr-str (browser-config cfg p))) "\">"
         (when-not (get-in cfg [:app :demos]) "\n<meta name=\"loretile-demos\" content=\"off\">"))))
 
 (defn version
@@ -186,7 +270,7 @@
       (not (.isFile f)) (send-text! ex 404 "Not found")
       (= "index.html" (.getName f))
       (do (.set (.getResponseHeaders ex) "Cache-Control" "no-cache")
-          (send! ex 200 (type-of f) (.getBytes ^String (index-html (slurp f) @config/current) StandardCharsets/UTF_8)))
+          (send! ex 200 (type-of f) (.getBytes ^String (index-html (slurp f) @config/current *person*) StandardCharsets/UTF_8)))
       :else (send! ex 200 (type-of f) (Files/readAllBytes (.toPath f))))))
 
 ;; --- the gateway --------------------------------------------------------------------
@@ -324,7 +408,7 @@
    ever in a URL (Denis 2026-11-30). A deleted graph answers 410 to all but
    delete."
   [^HttpExchange ex op]
-  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))
+  (let [b (as-person (when (= "POST" (.getRequestMethod ex)) (read-body ex)))
         gid (when (map? b) (:graph b))
         n (fn [k] (let [v (get b k)] (cond (integer? v) v (string? v) (parse-long v))))]
     (cond
@@ -335,6 +419,8 @@
       (= ::too-big b) (send-text! ex 413 (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped)"))
       (or (= ::bad b) (not (map? b))) (send-text! ex 400 "the body is a map, in EDN or JSON, naming the graph")
       (not (schema/graph-id? gid)) (send-text! ex 400 ":graph names the graph by its URN: urn:<namespace>:<name>[:<name>…]")
+      ;; the person's roles (the sign-in proxy's LORETILE_ROLES)
+      (role-refusal *person* op b) (let [[st text] (role-refusal *person* op b)] (send-edn! ex st {:error text}))
       ;; a deleted graph stays deleted: no edit brings it back, no read finds it
       (graphs/deleted? gid) (if (= "delete" op)
                               (send-edn! ex 200 {:deleted gid})
@@ -351,6 +437,10 @@
                    ;; the browser has taken those edits back, so they are not stored
                    (some-> (n :deadline) (< (System/currentTimeMillis)))
                    (send-edn! ex 408 {:error "the request came after its deadline: the browser took these edits back"})
+                   ;; signed in by the proxy: every new edit is the person's own, under their true name
+                   (and *person* (foreign-write *person* (:events b) (:create b)))
+                   (send-edn! ex 403 {:error (str "an edit is signed as someone else than " (:name *person*))
+                                      :event (:ev/id (foreign-write *person* (:events b) (:create b)))})
                    :else
                    (let [r (graphs/append! gid (vec (:events b)) (n :after) (n :since) (:create b))]
                      ;; stored: the new texts are embedded now, not at the next poll
@@ -435,7 +525,7 @@
    conversations of EVERY graph (`conversations/listed`): a person's own list
    — those they wrote in, those they are mentioned in."
   [^HttpExchange ex]
-  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))]
+  (let [b (as-person (when (= "POST" (.getRequestMethod ex)) (read-body ex)))]
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (not (map? b)) (send-text! ex 400 "POST {:mine? :mentioned? :status? :q?}")
@@ -618,13 +708,23 @@
             (send-edn! ex 201 r))))
       :else (send-text! ex 405 "Method not allowed"))))
 
+(def ^:private token-doors
+  "Where other systems and agents come in with their own tokens, not through
+   the sign-in proxy: they need no person."
+  #{"/api/mcp" "/api/patch" "/api/changes" "/api/schema" "/api/validate" "/api/changesets"})
+
 (defn- route! [^HttpExchange ex]
+  (binding [*person* (person ex)]
   (let [path (.getPath (.getRequestURI ex))]
     (cond
       (= path "/api/health") (send-text! ex 200 "ok")
       (= path "/api/version") (if (#{"GET" "HEAD"} (.getRequestMethod ex))
                                 (send-json! ex 200 (json/write-str {:version @version*}))
                                 (send-text! ex 405 "GET the version"))
+      ;; the proxy is trusted but named nobody: the request did not come through it
+      (and (config/get-in-config [:auth :trust-headers]) (nil? *person*)
+           (str/starts-with? path "/api/") (not (token-doors path)))
+      (send-text! ex 401 "no LORETILE_USER: the sign-in proxy names the person on every request")
       (= path "/api/llm") (proxy! ex :url)
       (= path "/api/embed") (embed! ex)
       (= path "/api/mcp") (mcp! ex)
@@ -641,7 +741,7 @@
                                (send-text! ex (if (graphs/configured?) 405 404) "GET the list of graphs"))
       (str/starts-with? path "/api/graph/") (graph-api! ex (subs path (count "/api/graph/")))
       (str/starts-with? path "/api/") (send-text! ex 404 "Not found")
-      :else (serve-file! ex))))
+      :else (serve-file! ex)))))
 
 (defn- handler []
   (reify HttpHandler
