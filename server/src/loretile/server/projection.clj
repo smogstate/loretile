@@ -57,7 +57,7 @@
    guards or read-only helpers. Forgotten, `projection_test`'s fingerprint
    fails (the rows of the logs in kg/demo and kg/ontologies, hashed:
    server/test/loretile/server/projection-fingerprint.edn)."
-  4)   ; 4: who reviewed a node or an edge, its own column (2026-12-09)
+  5)   ; 5: a typed graph's search fields from its ontology (typing/search-fields, 2026-12-20); 4: who reviewed (2026-12-09)
 
 (def ^:private version (str projection-version))   ; as `heads.fold` holds it
 

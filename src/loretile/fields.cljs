@@ -574,7 +574,7 @@
 
 (def decl-key-names
   "The keys a declaration takes (typing's), in the order «+ add key» offers them."
-  ["value" "required" "nullable" "enum" "labels" "pattern" "min" "max" "items" "values" "fields" "distinct" "description" "example"])
+  ["value" "required" "nullable" "enum" "labels" "pattern" "min" "max" "items" "values" "fields" "distinct" "description" "example" "search"])
 
 (def ^:private decl-key-words
   "A declaration key as the tree's key column and «+ add key» name it (novice
@@ -583,7 +583,11 @@
    "enum" :ui/decl-k-enum "labels" :ui/decl-k-labels "pattern" :ui/decl-pattern-cap
    "min" :ui/decl-min "max" :ui/decl-max "items" :ui/decl-items "values" :ui/decl-values
    "fields" :ui/decl-k-fields "distinct" :ui/decl-k-distinct "description" :ui/decl-description
-   "example" :ui/decl-example-cap})
+   "example" :ui/decl-example-cap "search" :ui/decl-k-search})
+
+(def ^:private search-modes
+  "How a field is found (typing's `search`), in words."
+  [["words" :ui/decl-search-words] ["meaning" :ui/decl-search-meaning] ["none" :ui/decl-search-none]])
 
 (def ^:private decl-flags #{"required" "nullable" "distinct"})
 
@@ -609,6 +613,8 @@
       "enum" [(if num? 0 "")]
       ("labels" "fields") {}
       ("items" "values" "value") "text"
+      ;; how it is found: what its kind would choose anyway, made explicit to be changed
+      "search" "words"
       "")))
 
 (declare refused-vals)
@@ -652,6 +658,11 @@
                           (cond
                             (and (= "value" (peek path)) (decl-key? path) (or (nil? v) (string? v)))
                             [type-select "json-value-select" v vts nil put-v!]
+                            ;; how it is found: a choice in words
+                            (and (= "search" (peek path)) (decl-key? path) (string? v))
+                            [:select.json-search-select {:value v :aria-label (t :ui/decl-k-search)
+                                                         :on-change #(put-v! (.. % -target -value))}
+                             (for [[m k] search-modes] ^{:key m} [:option {:value m} (t k)])]
                             ;; a flag (required, nullable, distinct): a checkbox, never «true»
                             (and (decl-flags (peek path)) (decl-key? path) (boolean? v))
                             [:input.json-flag {:type "checkbox" :checked v :aria-label (t (decl-key-words (peek path)))

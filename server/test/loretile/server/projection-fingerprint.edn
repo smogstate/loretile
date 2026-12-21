@@ -1,4 +1,4 @@
-{:projection-version 4,
+{:projection-version 5,
  :logs
  {"../kg/demo/business-model.de.edn"
   {:events "1ca5a7c5aaf2c12c", :rows "37ba30144b234c65"},

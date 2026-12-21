@@ -11,6 +11,7 @@
   (:require [clojure.string :as str]
             [promesa.core :as p]
             [loretile.fold :as fold]
+            [loretile.typing :as typing]
             #?(:cljs [cljs.reader :as edn] :clj [clojure.edn :as edn])
             #?(:clj [clojure.data.json :as json])))
 
@@ -137,12 +138,23 @@
   ([n embed]
    (str/join ". " (remove str/blank? [(some-> (:title n) str str/trim) (body-text n) (fields-text n embed)]))))
 
+(def ^:private derived (atom [nil nil]))   ; [profile its typing/search-fields]: one profile at a time
+
 (defn search-config
-  "A graph's search settings, from its graph properties (heads :graph):
-   {:search [property names] :embed [property names]} — what full-text
-   search indexes beside a node's own words, and what goes into its vector."
+  "A graph's search settings — {:search [property names] :embed [property
+   names]}: what full-text search indexes beside a node's own words, and what
+   goes into its vector. The ONTOLOGY decides (each field's `search`,
+   `typing/search-fields`; 2026-12-20); the graph's own :search-fields /
+   :embed-fields, when it sets either, override it for that graph."
   [heads]
-  {:search (get-in heads [:graph :search-fields]) :embed (get-in heads [:graph :embed-fields])})
+  (let [g (:graph heads)]
+    (if (or (seq (:search-fields g)) (seq (:embed-fields g)))
+      {:search (:search-fields g) :embed (:embed-fields g)}
+      (let [p (:profile heads) [k v] @derived]
+        ;; asked once per event at a projection's build: the profile's answer kept
+        (if (identical? k p)
+          (or v {:search nil :embed nil})
+          (let [v (typing/search-fields p)] (reset! derived [p v]) (or v {:search nil :embed nil})))))))
 
 (defn- short-of [n]
   (let [s (or (:definition n) (:text n) (:question n) "")]

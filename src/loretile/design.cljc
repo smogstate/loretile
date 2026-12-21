@@ -33,6 +33,10 @@
     :en "Grow by ADDING: new types, interfaces, value types, optional fields, relations. Do not change a published declaration (an optional field made required breaks stored data): add a new interface or type and deprecate the old one."
     :ru "Расти ДОБАВЛЕНИЕМ: новые типы, интерфейсы, типы значений, необязательные поля, связи. Не меняй опубликованное объявление (необязательное поле, ставшее обязательным, ломает данные): добавь новый интерфейс или тип, а старый выведи из употребления."
     :de "Wachse durch HINZUFÜGEN: neue Typen, Schnittstellen, Werttypen, optionale Felder, Beziehungen. Ändere keine veröffentlichte Deklaration (ein optionales Feld, das Pflicht wird, bricht gespeicherte Daten): füge eine neue Schnittstelle oder einen neuen Typ hinzu und stelle den alten ein."}
+   {:id :findable
+    :en "Say how a field is found when its kind would guess wrong (`search`): words for codes, names and short labels (text's default), meaning for prose (it is embedded, and costs vectors), none for what is never looked for."
+    :ru "Скажи, как искать поле, если его вид угадает неверно (`search`): words — коды, имена, короткие метки (так по умолчанию для текста), meaning — связный текст (он встраивается, это стоит векторов), none — то, что не ищут."
+    :de "Sag, wie ein Feld gefunden wird, wenn seine Art falsch raten würde (`search`): words für Codes, Namen und kurze Bezeichnungen (Standard für Text), meaning für Fließtext (er wird eingebettet und kostet Vektoren), none für das, was nie gesucht wird."}
    {:id :relations
     :en "A relation reads from → to as a verb phrase («role performs process»), with its inverse («is performed by»). End it at an interface when every type implementing it may take it. At most one ordering relation (from comes AFTER to), and it stays acyclic."
     :ru "Связь читается от from к to глагольной фразой («роль выполняет процесс») и обратно («выполняется»). Заканчивай её на интерфейсе, если её может принять каждый тип, который его реализует. Связь порядка — не больше одной (from идёт ПОСЛЕ to), без циклов."
@@ -62,8 +66,8 @@
     :en "A link to another node is an edge of a relation the ontology defines, not a property."
     :ru "Связь с другим узлом — ребро связи из онтологии, а не свойство."}
    {:id :search
-    :en "Codes and names are found by word search (the graph's search fields); only prose belongs in what is embedded for meaning."
-    :ru "Коды и имена находит поиск по словам (поля поиска графа); в то, что встраивается по смыслу, идёт только связный текст."}])
+    :en "Codes and names are found by their words; only prose is embedded for meaning — as each field's `search` in the ontology says."
+    :ru "Коды и имена находит поиск по словам; по смыслу встраивается только связный текст — как говорит `search` каждого поля в онтологии."}])
 
 (defn lines
   "Principles `ps` in `lang` (:ru or :en) as «- …» lines."

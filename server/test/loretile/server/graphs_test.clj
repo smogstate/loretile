@@ -75,6 +75,35 @@
     (is (= :invalid-schema (:error (:error (graphs/append! g [(ev "e4" [:graph-set {:search-fields "owner"}])] 3))))
         "search fields are a list of names")))
 
+(deftest the-ontology-says-what-is-searched
+  ;; 2026-12-20: a typed graph's search fields come from its ontology (typing/search-fields) —
+  ;; the graph names none; a new copy that changes them re-indexes it in the same write
+  (let [g "urn:test:fields:typed"
+        onto (fn [about-search]
+               (loretile.fold/kg [{:ev/id "o1" :ev/ns "o" :ev/actor "t" :ev/ts 1 :ev/type :change
+                                   :ops [[:graph-set {:ontology "ontology" :title "Сервисы"}]
+                                         [:node-set "Service" {:title "Service" :properties {"identity" "code"
+                                                                                             "fields" {"code" {"value" "text" "required" true}
+                                                                                                       "about" {"value" "text" "search" about-search}
+                                                                                                       "replicas" {"value" "integer"}}}}]]}]))
+        copy #(loretile.fold/ontology-copy-op (onto %) "urn:test:fields:onto" "v1")
+        ev (fn [id & ops] {:ev/id id :ev/ns g :ev/actor "t" :ev/ts 1 :ev/type :change :ops (vec ops)})
+        text-of (fn [id] (ffirst (proj/rows @graphs/db "SELECT text FROM nodes WHERE graph=? AND id=? AND to_seq IS NULL" g id)))
+        found (fn [q] (set (map first (graphs/search g q 20 "verbatim"))))]
+    (is (nil? (:error (graphs/append! g [(ev "t1" [:graph-set {:title "Парк"}] (copy "meaning")
+                                            [:node-set "pay" {:title "Платежи" :kind :Service
+                                                              :properties {"code" "SVC-PAY-7" "about" "принимает оплату картой" "replicas" 3}}])]
+                                      0))))
+    (is (contains? (found "SVC-PAY-7") "pay") "the key: found by its words, no graph setting")
+    (is (contains? (found "картой") "pay") "a field found by meaning is words too")
+    (is (re-find #"принимает оплату картой" (text-of "pay")) "and goes into the text its vector is made of")
+    (is (not (re-find #"SVC-PAY-7" (text-of "pay"))) "a code is never embedded")
+    (testing "the ontology says «none» now: the new copy re-indexes the graph in the same write"
+      (graphs/append! g [(ev "t2" (copy "none"))] 1)
+      (is (empty? (found "картой")) "no longer found")
+      (is (not (re-find #"картой" (text-of "pay"))) "nor embedded")
+      (is (contains? (found "SVC-PAY-7") "pay") "the key still is"))))
+
 (deftest a-graph-stored-before-summaries-is-listed-and-written
   ;; a site's database from an earlier release: events but no summary — the
   ;; list reads its events once, makes the summary, and writes go on from it

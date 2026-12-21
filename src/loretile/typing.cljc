@@ -76,7 +76,7 @@
   [p]
   #?(:clj (re-pattern (as-js p)) :cljs (re-pattern p)))
 
-(def ^:private decl-keys #{:value :required :nullable :enum :pattern :min :max :items :values :fields :distinct :description :labels :example})
+(def ^:private decl-keys #{:value :required :nullable :enum :pattern :min :max :items :values :fields :distinct :description :labels :example :search})
 
 ;; --- JSON in: property names as sent ------------------------------------------------
 
@@ -386,6 +386,8 @@
    :values [map? "a value or a declaration"]
    :fields [map? "an object of field declarations"]
    :description [string? "text"]
+   ;; how the field is found (2026-12-20): by its words, by its meaning (it is embedded too), or not
+   :search [#{"words" "meaning" "none"} "words, meaning or none"]
    ;; a value a reader is shown as a model (a form's placeholder, «for example»)
    :example [#(or (string? %) (number? %)) "a text or a number"]
    :labels [#(and (map? %) (every? (fn [l] (or (string? l) (and (map? l) (seq l) (every? string? (vals l))))) (vals %)))
@@ -852,6 +854,7 @@
       (:max decl) (assoc :max (:max decl))
       (seq (:patterns decl)) (assoc :patterns (:patterns decl))
       (:description decl) (assoc :description (:description decl))
+      (:search decl) (assoc :search (:search decl))
       (labels-of decl) (assoc :labels (labels-of decl))
       (:items decl) (assoc :items (:base (:items decl)))
       (:enum (:items decl)) (assoc :item-enum (:enum (:items decl)))
@@ -911,3 +914,31 @@
         ifs (interfaces-of c (:implements (get (:types c) type-id)))]
     {:interfaces (if (:cycle ifs) [] (vec (sort (map name ifs))))
      :fields (describe-fields c (fields-of c type-id))}))
+
+;; --- how a field is found (2026-12-20) -------------------------------------------------
+
+(defn search-of
+  "How field `f` (`describe`'s) of a type whose key is `identity` is found:
+   its declared `search`, else by its kind — the key, text, a closed set of
+   values, a list of texts by their words; numbers, dates and yes/no not at
+   all. Meaning is chosen, never guessed: a declaration cannot tell a short
+   code from a long description, and every embedded field costs vectors."
+  [f identity]
+  (or (:search f)
+      (cond (= identity (:name f)) "words"
+            (or (= "text" (:base f)) (seq (:enum f))) "words"
+            (and (= "list" (:base f)) (= "text" (:items f))) "words"
+            :else "none")))
+
+(defn search-fields
+  "What the graph on profile `p` indexes beside each node's own words —
+   {:search [field names found by their words] :embed [those found by
+   meaning: in its vector, and its words too]} over every type's fields
+   (`search-of`), names sorted; nil for a profile that types nothing."
+  [p]
+  (when (typed? p)
+    (let [modes (for [t (:node-types p) :when (checked? p (:id t))
+                      f (:fields (describe p (:id t)))]
+                  [(:name f) (search-of f (:identity t))])
+          names (fn [m] (vec (sort (distinct (keep (fn [[n x]] (when (= m x) n)) modes)))))]
+      {:search (names "words") :embed (names "meaning")})))

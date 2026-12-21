@@ -83,6 +83,10 @@
    :ui/field-unset {:ru "— не задано —" :de "— nicht gesetzt —" :en "— not set —"}
    :ui/fields-stray {:ru "Нет в типе" :de "Nicht im Typ" :en "Not in the type"}
    :ui/fields-stray-hint {:ru "Тип не объявляет эти свойства. Правки других полей их не трогают; удалите их — или добавьте поле в онтологию." :de "Der Typ deklariert diese Eigenschaften nicht. Änderungen anderer Felder lassen sie stehen; entfernen Sie sie — oder nehmen Sie das Feld in die Ontologie auf." :en "The type does not declare these properties. Edits to other fields leave them be; remove them — or add the field to the ontology."}
+   :ui/decl-k-search {:ru "поиск" :de "Suche" :en "search"}
+   :ui/decl-search-words {:ru "по словам" :de "nach Wörtern" :en "by its words"}
+   :ui/decl-search-meaning {:ru "по смыслу (и по словам)" :de "nach Bedeutung (und Wörtern)" :en "by meaning (and words)"}
+   :ui/decl-search-none {:ru "не искать" :de "nicht suchen" :en "not searched"}
    :ui/field-required {:ru "обязательное" :de "Pflichtfeld" :en "required"}
    ;; a typed field's rules in words: its ⓘ (fields/about) and the line under it as one types (fields/check)
    :ui/field-about {:ru "Что вводить в «{name}»" :de "Was in „{name}“ gehört" :en "What “{name}” takes"}

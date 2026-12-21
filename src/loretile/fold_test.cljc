@@ -11,6 +11,7 @@
             [loretile.design :as design]
             [loretile.query :as query]
             [loretile.fold :as f]
+            [loretile.graph-store :as gs]
             [loretile.graph-tools :as gt]
             [loretile.ops :as ops]
             [loretile.patch :as lp]
@@ -2454,6 +2455,26 @@ its processes and roles.'''@en .
       (is (seq (:problems (query/check "CALL path('a', 'b', 4, 'approve') YIELD n RETURN n" voc))))
       (is (empty? (:problems (query/check "CALL conversations() YIELD n RETURN n" voc))))
       (is (empty? (:problems (query/check "CALL window('c1') YIELD n RETURN n" voc)))))))
+
+(deftest the-ontology-says-how-each-field-is-found
+  ;; 2026-12-20: a field's `search` — words, meaning or none — with defaults by its kind
+  (let [p (f/profile (release-data))]
+    (is (= {:search ["account" "digest" "environment" "manifest_ref" "name"] :embed []} (typing/search-fields p))
+        "by kind: the key and text by their words; a number, a yes/no not at all; meaning only when chosen")
+    (let [onto (conj release-ontology (ch [:node-set "Person" {:title "Person" :properties {"fields" {"name" {"value" "text" "required" true "search" "meaning"}}}}]
+                                          [:node-set "Candidate" {:properties {"identity" "digest"
+                                                                               "fields" {"digest" {"required" true} "environment" {"required" true "search" "none"}
+                                                                                         "manifest_ref" {"value" "text" "min" 1 "required" true}
+                                                                                         "inventory_complete" {"value" "boolean" "required" true}}}}]))
+          p2 (f/profile (f/kg [(ch [:graph-set {:title "Поставка"}] (f/ontology-copy-op (f/kg onto) "urn:test:releases" "v2"))]))]
+      (is (= {:search ["account" "digest" "manifest_ref"] :embed ["name"]} (typing/search-fields p2))
+          "declared: a name found by meaning (and its words), an environment not searched"))
+    (is (= :bad-model (:error (f/guard (f/kg release-ontology) (ch [:node-set "T" {:title "T" :properties {"fields" {"x" {"value" "text" "search" "often"}}}}]))))
+        "a search that is none of the three is refused as written")
+    (is (= {:search ["owner"] :embed nil} (gs/search-config {:graph {:search-fields ["owner"]} :profile p}))
+        "a graph's own settings override its ontology's")
+    (is (= {:search ["account" "digest" "environment" "manifest_ref" "name"] :embed []} (gs/search-config {:graph {} :profile p}))
+        "else the ontology decides")))
 
 (deftest a-query-takes-the-names-a-person-sees
   ;; the novice walk 2026-12-20: the map says «Сервис» and «принадлежит» — a query may too

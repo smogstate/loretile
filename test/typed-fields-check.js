@@ -460,6 +460,14 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     check((await props()).fields.env.required === false, 'unticked: written as not required — ' + JSON.stringify((await props()).fields.env.required));
     await inDecl(`sub('env', 'required').querySelector('.json-flag').click()`); await sleep(900);
     check((await props()).fields.env.required === true, 'ticked again: required');
+    // how the field is found (2026-12-20): «поиск» added from the menu, a choice in words, written
+    await addIn('env'); await sleep(300);
+    await page.evaluate(() => [...document.querySelectorAll('.node-props .decl-tree [role=menuitem]')].find((b) => b.dataset.k === 'search').click()); await sleep(900);
+    check((await props()).fields.env.search === 'words', 'search added as its default, by words: ' + (await props()).fields.env.search);
+    const opts = await inDecl(`const s = sub('env', 'search').querySelector('select.json-search-select'); return s ? [...s.options].map((o) => o.textContent) : null`);
+    check(JSON.stringify(opts) === JSON.stringify(['по словам', 'по смыслу (и по словам)', 'не искать']), 'a choice in words: ' + JSON.stringify(opts));
+    await inDecl(`const s = sub('env', 'search').querySelector('select.json-search-select'); s.value = 'meaning'; s.dispatchEvent(new Event('change', { bubbles: true }))`); await sleep(900);
+    check((await props()).fields.env.search === 'meaning', 'chosen «by meaning»: written');
     check(worded.adds.filter(([d]) => d === '0').every(([, t]) => t === '+ Добавить поле') && worded.adds.some(([d]) => d === '0')
       && worded.adds.filter(([d]) => d === '1').every(([, t]) => t === '+ добавить ключ'),
       'the type-level add says «+ Добавить поле», a field\'s own «+ добавить ключ» — never two identical: ' + JSON.stringify(worded.adds));
