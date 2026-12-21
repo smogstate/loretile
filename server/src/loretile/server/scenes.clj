@@ -280,6 +280,8 @@
       "conversations" (reading gid #(let [on (conversations/node-ids gid) live (proj/topics-of % gid on)]
                                       {:ids (filterv live on) :info {}})))))
 
+(defn clock "This moment, epoch ms — what now() is when a run is not given one." [] (System/currentTimeMillis))
+
 (defn- run-part
   "One part of a view — its checked `plan` — on graph `gid` → {:ids :info}:
    its CALLs run (their nodes, in their order, what it goes on from), then ONE
@@ -287,10 +289,10 @@
    budget. `scene` (the nodes the parts before it showed, for EXCEPT /
    INTERSECT) narrows it when it returns one node — the same answer, read only
    among them; `as-of` reads the graph as recorded then (a CALL refused: the
-   graph's algorithms read it as it is now). {:ids (in the order met, once
+   graph's algorithms read it as it is now); `now` the instant now() is. {:ids (in the order met, once
    each, at most `cap`) :info {:total :rows :more? :truncated? :table?, what a
    lone CALL found}}, or {:ids [] :info {:problems}}."
-  [gid plan {:keys [cap as-of scene]}]
+  [gid plan {:keys [cap as-of scene now]}]
   (if (and as-of (seq (:calls plan)))
     {:ids [] :info {:total 0 :problems ["CALL reads the graph as it is now: a view with CALL is not compared"]}}
     (let [called (mapv #(call! gid %) (:calls plan))
@@ -303,7 +305,7 @@
         (let [row-cap (* 5 cap)
               [one & more] (get-in plan [:return :vars])
               narrowed (when (and scene one (nil? more) (contains? (:nodes plan) one) (not (get-in plan [:nodes one :call]))) [[one scene]])
-              {:keys [sql params cols table]} (qsql/statement plan gid {:rows row-cap :as-of as-of
+              {:keys [sql params cols table]} (qsql/statement plan gid {:rows row-cap :as-of as-of :now now
                                                                         :within (into (mapv (fn [c r] [(:var c) (:ids r)]) (:calls plan) called) narrowed)})
               lone (when (and (= 1 (count called)) (empty? (:rels plan))) (:info (first called)))]
           (try
@@ -334,14 +336,17 @@
    adds a part's nodes after them, EXCEPT takes its nodes away, INTERSECT
    keeps those among its → {:ids (at most `cap`) :steps [info …] — one per
    part — :truncated n|true?}. A text the ontology does not answer finds
-   nothing and says why (its one step's :problems / :why). `opts` {:cap :as-of}."
-  [gid text & [{:keys [cap as-of] :or {cap scene-cap}}]]
-  (let [{:keys [parts problems]} (query/check-view (str text) (vocabulary gid))]
+   nothing and says why (its one step's :problems / :why). `opts` {:cap :as-of
+   :now} — now() is ONE instant for the whole run, every part: `now`, else
+   this moment (`clock`), read once here; a watch's next run reads it anew."
+  [gid text & [{:keys [cap as-of now] :or {cap scene-cap}}]]
+  (let [{:keys [parts problems]} (query/check-view (str text) (vocabulary gid))
+        now (or now (clock))]
     (if problems
       {:ids [] :steps [{:step "query" :total 0 :problems (mapv :msg problems) :why (why problems)}]}
       (let [{:keys [ids] :as r}
             (reduce (fn [{:keys [ids] :as acc} {:keys [op plan step]}]
-                      (let [{new :ids info :info} (run-part gid plan {:cap cap :as-of as-of :scene (when (#{"except" "intersect"} op) ids)})
+                      (let [{new :ids info :info} (run-part gid plan {:cap cap :as-of as-of :now now :scene (when (#{"except" "intersect"} op) ids)})
                             has (set new)
                             ;; the nodes a part names by id that the graph does not have, said
                             named (case (:step step) "show" (:ids step) "expand" [(:id step)] nil)
@@ -383,7 +388,8 @@
   "What query `text` (a FILTER's with `filter?`) shows now against what it
    showed on graph `gid` AS RECORDED at time `at` (ms; `graphs/seq-at`: what
    the graph had taken in by then, not what was true then) —
-   the same plan run at that version and at the head → {:seq :head :then n
+   the same plan run at that version (now() = `at`: «older than 2 days» then)
+   and at the head → {:seq :head :then n
    :now n :added [[id title]] :removed [[id title]] :changed [[id title]]}
    (changed: in both, its content written since), or, for a TABLE, {:seq
    :head :then-table :now-table}; or {:problems [msg …]}. A CALL is refused:
@@ -408,8 +414,8 @@
                              (if table? (:table (peek steps)) ids)))]
         (try
           (if table?
-            {:seq n :head head :then-table (run {:as-of n}) :now-table (run {})}
-            (let [then (run {:as-of n}) now (run {})
+            {:seq n :head head :then-table (run {:as-of n :now (long at)}) :now-table (run {})}
+            (let [then (run {:as-of n :now (long at)}) now (run {})
                   was (set then) is (set now)
                   added (filterv (complement was) now)
                   removed (filterv (complement is) then)
@@ -482,7 +488,7 @@
      (concat
       [(str (count ids) " topics in the scene" (when truncated (str " (the first " (count ids) " of " truncated ")")) ":")]
       (for [id (take cap ids) :let [c (get-in kg [:concepts id])]]
-        (str "- " (named id) (when (:kind c) (str " [" (name (:kind c)) "]"))
+        (str "- " (named id) (when (:kind c) (str " [" (subs (str (:kind c)) 1) "]"))
              (when-let [h (get hidden id)] (str " · " h " more links outside the scene"))))
       (when (> (count ids) cap) [(str "… " (- (count ids) cap) " more")])
       (when (seq ids) ["Links among them:" (let [e (gt/list-edges kg nil nil cap)] (if (str/blank? e) "(none)" e))])

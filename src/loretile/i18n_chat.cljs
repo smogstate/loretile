@@ -57,6 +57,7 @@
    :chat/type-tag {:ru "тип" :de "Typ" :en "type"}
    :chat/relation-tag {:ru "связь онтологии" :de "Verknüpfung der Ontologie" :en "ontology link"}
    :chat/vocab-exists {:ru "Такой тип уже есть — принять значит обновить его слова." :de "Diesen Typ gibt es schon — annehmen aktualisiert seine Wörter." :en "This type exists — accepting updates its words."}
+   :chat/ttl-imports {:ru "Файл подключает другие онтологии (owl:imports) — их он не приносит: {list}. Опубликованную версию онтологии включают на странице онтологии." :de "Die Datei bindet andere Ontologien ein (owl:imports) — sie bringt sie nicht mit: {list}. Eine veröffentlichte Version bindet man auf der Ontologie-Seite ein." :en "The file imports other ontologies (owl:imports) — it does not bring them: {list}. A published version is included on the ontology page."}
    :chat/vocab-proposed {:ru "Предложено типов: {t}, связей: {r}. Примите нужные — связь приводит свои типы с собой." :de "Vorgeschlagen: {t} Typen, {r} Beziehungen. Nehmen Sie an, was passt — eine Beziehung bringt ihre Typen mit." :en "Proposed: {t} types, {r} relations. Accept what fits — a relation brings its types along."}
    :chat/interface-tag {:ru "интерфейс" :de "Schnittstelle" :en "interface"}
    :chat/value-type-tag {:ru "формат значения" :de "Werteformat" :en "value format"}

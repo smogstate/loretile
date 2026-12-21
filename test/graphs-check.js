@@ -65,12 +65,15 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   }));
   check(!/устройств|сервер/i.test(first.text), 'the first visit says nothing of a device or a server');
   check(!first.lead, 'no lead above a list that has graphs in it');
-  check(first.rows.length === 8 && first.rows.every((r) => r.ex && r.meta.length > 20)
-    && new Set(first.rows.map((r) => r.t)).size === 8 && (first.text.match(/SQL для аналитиков/g) || []).length === 1,
+  // the shipped pack «Основа» is listed too — a read-only ontology, no example (wiki/Ontology-Includes.md slice 5)
+  const demoRows = first.rows.filter((r) => r.t !== 'Основа');
+  check(first.rows.length === 9 && demoRows.length === 8 && demoRows.every((r) => r.ex && r.meta.length > 20)
+    && first.rows.some((r) => r.t === 'Основа' && r.ex === false)
+    && new Set(demoRows.map((r) => r.t)).size === 8 && (first.text.match(/SQL для аналитиков/g) || []).length === 1,
     `the demos are shown ONCE: rows of the one list, tagged «пример», each with its line (${first.rows.map((r) => r.t).join(' | ')})`);
   check(first.extra === 0, 'no demo cards, no «Демо-графы» button, no dialog');
   const chips0 = await chips();
-  check(chips0.some(([f, n, on]) => f === 'all' && n === 8 && on) && chips0.some(([f, n]) => f === 'examples' && n === 8)
+  check(chips0.some(([f, n, on]) => f === 'all' && n === 9 && on) && chips0.some(([f, n]) => f === 'examples' && n === 8)
     && chips0.map((c) => c[0]).join() === 'all,models,data,courses,examples', `the list's chips count what they show; one that would show nothing is absent (${JSON.stringify(chips0)})`);
   check(await page.$eval('.first-visit input.new-graph-kind:checked', (e) => e.value).catch(() => '') === 'model',
     'the form starts on «Свою онтологию», never on a course');

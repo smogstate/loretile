@@ -35,7 +35,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.waitForSelector('.graphs-page', { timeout: 10000 }).catch(() => null);
     check(await page.evaluate(() => !!document.querySelector('.graphs-page')), 'a first visit opens the Graphs view');
     await page.waitForSelector('.server-row', { timeout: 10000 }).catch(() => null);
-    check((await page.$$('.graph-list .server-row')).length === 8, 'it lists the eight demo graphs the server seeded (the Learning model one of them), in the one list');
+    // and the shipped pack «Основа» (urn:loretile:pack:core, wiki/Ontology-Includes.md slice 5): no example, seeded too
+    check((await page.$$('.graph-list .server-row')).length === 9, 'it lists the eight demo graphs the server seeded (the Learning model one of them) and the shipped pack, in the one list');
     check(await page.evaluate(() => localStorage.getItem('loretile-graphs')) === null && await page.$('.graph-switch') === null,
       'no graph is made for a first visit: the registry is empty, the top bar names none');
     check(await page.$('.first-visit .new-graph-form') !== null

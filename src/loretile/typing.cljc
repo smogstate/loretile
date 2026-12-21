@@ -133,8 +133,8 @@
 ;; --- the context: a profile's value types, interfaces and types ------------------
 
 (defn- ctx [p]
-  {:vts (into {} (for [v (:value-types p)] [(name (:id v)) (:decl v)]))
-   :vt-words (into {} (for [v (:value-types p)] [(name (:id v)) (select-keys v [:label :description])]))
+  {:vts (into {} (for [v (:value-types p)] [(key-name (:id v)) (:decl v)]))
+   :vt-words (into {} (for [v (:value-types p)] [(key-name (:id v)) (select-keys v [:label :description])]))
    :ifaces (into {} (for [i (:interfaces p)] [(:id i) i]))
    :types (into {} (for [t (:node-types p)] [(:id t) t]))
    :rels (into {} (for [r (:relations p)] [(:id r) r]))})
@@ -496,37 +496,41 @@
     (and (some? max) (not (count? max))) "max is a whole number, 0 or more"
     (and min max (> min max)) "min above max"))
 
-(defn problems
-  "The model check: every problem of profile `p`'s declarations, each
-   {:error kind :detail [holder field …]}, or nil when it calculates."
+(defn staged-problems
+  "The model check in its three STAGES — :shape (what the declarations name
+   exists, no cycle), :model (who owns each field, narrowing only), :effect
+   (each field's calculated declaration holds) — each run only when the one
+   before passes: [stage problems] of the first that fails, or nil. An
+   include compares before and after (loretile.fold, the include check): an
+   earlier stage's problems hide a later one's."
   [p]
   (let [c (ctx p)
         types (:types c) ifaces (:ifaces c)
         all-ids (set (concat (keys types) (keys ifaces)))
         shape (concat
                (for [[t h] types i (:implements h) :when (not (contains? ifaces i))]
-                 {:error :implements-no-interface :detail [(name t) (name i)]})
+                 {:error :implements-no-interface :detail [(key-name t) (key-name i)]})
                (for [[i h] ifaces x (:extends h) :when (not (contains? ifaces x))]
-                 {:error :extends-no-interface :detail [(name i) (name x)]})
-               (when-let [i (extends-cycle c)] [{:error :extends-cycle :detail [(name i)]}])
+                 {:error :extends-no-interface :detail [(key-name i) (key-name x)]})
+               (when-let [i (extends-cycle c)] [{:error :extends-cycle :detail [(key-name i)]}])
                (for [[id vd] (:vts c) :let [ch (chain c (:value vd))] :when (:error ch)]
                  (assoc ch :detail [id (:detail ch)]))
                (for [[id vd] (:vts c) pr (decl-problems c (dissoc vd :value) id (written-base c vd))] pr)
                (for [hid all-ids [n d] (:fields (holder c hid))
                      pr (if (map? d)
-                          (decl-problems c d (str (name hid) "." n))
-                          [{:error :bad-declaration :detail [(str (name hid) "." n) "a declaration is an object"]}])]
+                          (decl-problems c d (str (key-name hid) "." n))
+                          [{:error :bad-declaration :detail [(str (key-name hid) "." n) "a declaration is an object"]}])]
                  pr)
                (for [[rid r] (:rels c) [n d] (:fields r)
                      pr (if (map? d)
-                          (decl-problems c d (str (name rid) "." n))
-                          [{:error :bad-declaration :detail [(str (name rid) "." n) "a declaration is an object"]}])]
+                          (decl-problems c d (str (key-name rid) "." n))
+                          [{:error :bad-declaration :detail [(str (key-name rid) "." n) "a declaration is an object"]}])]
                  pr)
                (for [[rid r] (:rels c) {:keys [from to] :as rule} (:rules r)
                      :let [why (rule-problem rule)] :when why]
-                 {:error :bad-link-rule :detail [(name rid) (some-> from name) (some-> to name) why]}))]
+                 {:error :bad-link-rule :detail [(key-name rid) (some-> from key-name) (some-> to key-name) why]}))]
     (if (seq shape)
-      (vec shape)
+      [:shape (vec shape)]
       (let [memo (atom {})
             ;; who introduces each name, and is every other declaration a narrowing?
             inherited (fn [hid] (inherited-fields c (concat (:implements (holder c hid)) (:extends (holder c hid))) memo))
@@ -534,41 +538,47 @@
             by-name (group-by first intros)
             model (concat
                    (for [[n xs] by-name :when (< 1 (count xs))]
-                     {:error :two-owners :detail [n (vec (sort (map (comp name second) xs)))]})
+                     {:error :two-owners :detail [n (vec (sort (map (comp key-name second) xs)))]})
                    (for [[n hid d] intros :when (not (:value d))]
-                     {:error :narrows-nothing :detail [(name hid) n]})
+                     {:error :narrows-nothing :detail [(key-name hid) n]})
                    (for [hid all-ids [n d] (:fields (holder c hid))
                          :let [up (get (inherited hid) n)] :when up
                          :let [[why at] (loosening (expand c d) (:decl up))] :when why]
-                     {:error why :detail [(name hid) (str n at)]})
+                     {:error why :detail [(key-name hid) (str n at)]})
                    ;; a declaration over a value type narrows it: never a looser limit
                    (for [hid (concat all-ids (keys (:rels c)))
                          [n d] (:fields (or (holder c hid) (get (:rels c) hid))) :when (map? d)
                          [why at] (vt-loosenings c d)]
-                     {:error why :detail [(name hid) (str n at)]})
+                     {:error why :detail [(key-name hid) (str n at)]})
                    (for [[id vd] (:vts c) [why at] (vt-loosenings c vd)]
                      {:error why :detail (cond-> [id] (seq at) (conj (subs at 1)))})
                    ;; a relation's field is declared there, once: it names its value
                    (for [[rid r] (:rels c) [n d] (:fields r) :when (not (:value d))]
-                     {:error :narrows-nothing :detail [(name rid) n]}))]
+                     {:error :narrows-nothing :detail [(key-name rid) n]}))]
         (if (seq model)
-          (vec model)
+          [:model (vec model)]
           (let [eff (concat
                      (for [hid (concat all-ids (keys (:rels c)))
                            [n {:keys [decl]}] (if (contains? (:rels c) hid) (relation-fields c hid) (fields-of c hid memo))
                            :let [why (or (some-> (first-error decl) :error) (contradiction decl))] :when why]
-                       {:error why :detail [(name hid) n]})
+                       {:error why :detail [(key-name hid) n]})
                      (for [[t h] types :let [idf (:identity h)] :when idf
                            :let [f (get (fields-of c t memo) idf)]
                            :when (not (and f (:required (:decl f)) (not (:nullable (:decl f)))))]
-                       {:error :bad-identity :detail [(name t) idf]})
+                       {:error :bad-identity :detail [(key-name t) idf]})
                      ;; a label names a value the field allows (after its narrowing)
-                     (for [[id vd] (:vts c) pr (label-problems vd (expand c vd) (name id))] pr)
+                     (for [[id vd] (:vts c) pr (label-problems vd (expand c vd) (key-name id))] pr)
                      (for [hid all-ids [n d] (:fields (holder c hid)) :when (map? d)
-                           pr (label-problems d (get-in (fields-of c hid memo) [n :decl]) (str (name hid) "." n))] pr)
+                           pr (label-problems d (get-in (fields-of c hid memo) [n :decl]) (str (key-name hid) "." n))] pr)
                      (for [[rid r] (:rels c) [n d] (:fields r) :when (map? d)
-                           pr (label-problems d (get-in (relation-fields c rid) [n :decl]) (str (name rid) "." n))] pr))]
-            (when (seq eff) (vec eff))))))))
+                           pr (label-problems d (get-in (relation-fields c rid) [n :decl]) (str (key-name rid) "." n))] pr))]
+            (when (seq eff) [:effect (vec eff)])))))))
+
+(defn problems
+  "The model check: every problem of profile `p`'s declarations, each
+   {:error kind :detail [holder field …]}, or nil when it calculates."
+  [p]
+  (second (staged-problems p)))
 
 ;; --- draft and whole (Denis 2026-12-01: «the draft/whole split») -------------------
 ;; An ontology is WRITTEN in its graph one change at a time: an interface comes
@@ -866,7 +876,7 @@
 
 (defn- describe-fields [c fs]
   (vec (for [[n {:keys [decl origin]}] (sort-by key fs)]
-         (assoc (describe-decl c n decl) :origin (mapv name origin)))))
+         (assoc (describe-decl c n decl) :origin (mapv key-name origin)))))
 
 (defn describe-relation
   "Relation `rid`'s edge fields (as `describe`'s) and its link rules."
@@ -878,7 +888,7 @@
 (defn rule-text
   "A link rule in words: «Candidate → Build: exactly 1»."
   [{:keys [from to min max]}]
-  (str (name from) " → " (name to) ": "
+  (str (key-name from) " → " (key-name to) ": "
        (cond (and min max (= min max)) (str "exactly " min)
              (and min max) (str min " to " max)
              min (str "at least " min)
@@ -892,7 +902,7 @@
     (merge {"$schema" "https://json-schema.org/draft/2020-12/schema" "title" (:label r)}
            (when (seq (:description r)) {"description" (:description r)})
            (when (seq (:rules r)) {"x-rules" (vec (for [{:keys [from to min max]} (:rules r)]
-                                                     (cond-> {"from" (name from) "to" (name to)}
+                                                     (cond-> {"from" (key-name from) "to" (key-name to)}
                                                        min (assoc "min" min) max (assoc "max" max))))})
            (if-not (relation-checked? p rid)
              {"type" "object"}
@@ -912,7 +922,7 @@
   [p type-id]
   (let [c (ctx p)
         ifs (interfaces-of c (:implements (get (:types c) type-id)))]
-    {:interfaces (if (:cycle ifs) [] (vec (sort (map name ifs))))
+    {:interfaces (if (:cycle ifs) [] (vec (sort (map key-name ifs))))
      :fields (describe-fields c (fields-of c type-id))}))
 
 ;; --- how a field is found (2026-12-20) -------------------------------------------------

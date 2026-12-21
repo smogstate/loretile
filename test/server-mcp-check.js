@@ -73,7 +73,8 @@ const client = (base, token = 'secret') => {
     check((await op('expand', { id: 'join', relaton: 'x' })).status === 400, 'a misspelt step argument: 400');
     const saved = await (await op('view-save', { view: { title: 'Вокруг JOIN', recipe: [{ step: 'expand', id: 'join' }], pinned: true } })).json();
     const back = await (await fetch(app.base + 'api/saved-view', { method: 'POST', body: JSON.stringify({ id: saved.id }) })).json();
-    check(back.graph === SQL && back.recipe[0].step === 'expand', 'view-save, and /api/saved-view reads it by its id');
+    // every view is kept as its query since 2026-12-20 (scenes/checked): the expand step is its text
+    check(back.graph === SQL && back.recipe[0].step === 'query' && /join/.test(back.recipe[0].text || ''), 'view-save, and /api/saved-view reads it by its id (kept as its query)');
     check((await call('list-views', { graph: SQL })).text.includes(saved.id) && /topics in the scene/.test((await call('open-view', { id: saved.id })).text),
       'list-views names the pinned view, open-view replays it');
     check((await (await op('views', {})).json()).some((v) => v.id === saved.id), 'POST /api/graph/views lists it');

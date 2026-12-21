@@ -10,6 +10,7 @@
    primary key makes a second writer of the same batch fail, not corrupt the log."
   (:require [clojure.edn :as edn]
             [clojure.string :as str]
+            [loretile.server.conversation-store :as conversation-store]
             [loretile.server.projection :as proj]))
 
 (defprotocol Events
@@ -23,7 +24,7 @@
   (changeset-ids [s] "the ids of every stored changeset (wiki/Changesets.md)")
   (changeset [s id] "a changeset's text, or nil")
   (put-changeset! [s id text] "store a changeset; throws when the id is taken")
-  (delete-graph! [s gid changeset-ids] "a graph's batches, its saved views, its conversations and these changesets, gone for good; its id kept as deleted")
+  (delete-graph! [s gid changeset-ids] "a graph's batches, its saved views, its conversations, its published versions, its ontology-sync refusal and these changesets, gone for good; its id kept as deleted")
   (deleted-ids [s] "the ids of every deleted graph — never stored again")
   (clear-graph! [s gid] "a graph's batches, ids and summary gone, NOT kept as deleted, its views and conversations kept (a demo replaced, graphs/replace!) — call inside a transaction")
   (demo-log [s gid] "the fingerprint of the shipped log a demo was last seeded from (loretile.server.demos), or nil")
@@ -79,9 +80,12 @@
                          (exec! db "DELETE FROM views WHERE graph=?" gid)
                          (exec! db "DELETE FROM filters WHERE scope=?" gid)
                          (exec! db "DELETE FROM watches WHERE graph=?" gid)
-                         (exec! db "DELETE FROM conversations WHERE graph=?" gid)
-                         (exec! db "DELETE FROM conversations_fts WHERE graph=?" gid)
-                         nil)))
+                         (exec! db "DELETE FROM versions WHERE graph=?" gid)
+                         (exec! db "DELETE FROM sync_refusals WHERE graph=?" gid)
+                         nil))
+    ;; its conversations: their own file, after (cut apart by a crash, the next
+    ;; start's conversations/moved! takes them)
+    (conversation-store/forget-graph! gid))
   (deleted-ids [_] (set (map first (rows db "SELECT graph FROM deleted"))))
   (clear-graph! [_ gid]
     (doseq [t ["events" "event_ids" "graph_summary"]]
@@ -124,19 +128,14 @@
       (exec! db (str "ALTER TABLE watches ADD COLUMN " c " TEXT"))))
   (exec! db "CREATE UNIQUE INDEX IF NOT EXISTS watches_one ON watches (graph, kind, ref, owner)")
   (exec! db "CREATE INDEX IF NOT EXISTS watches_graph ON watches (graph)")
-  ;; conversations (loretile.server.conversations): people talking about an
-  ;; entity — beside the graph, never in its events; gone with the graph.
-  ;; `opened`, `resolved`, `target` and the append-only `messages` are JSON
-  (exec! db "CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, graph TEXT, target TEXT, status TEXT,
-             opened TEXT, resolved TEXT, messages TEXT, changed INTEGER)")
-  (exec! db "CREATE INDEX IF NOT EXISTS conversations_graph ON conversations (graph)")
-  ;; their search index (conversations/index!): a row for the title (msg ''),
-  ;; one per message — its text, its author's name, and the hash its vector
-  ;; is kept under in the projection's `vectors` (the first messages only)
-  (exec! db "CREATE VIRTUAL TABLE IF NOT EXISTS conversations_fts USING fts5(title, text, name,
-             conv UNINDEXED, graph UNINDEXED, msg UNINDEXED, hash UNINDEXED)")
-  ;; the graphs whose expert questions became conversations (once each)
-  (exec! db "CREATE TABLE IF NOT EXISTS conversations_migrated (graph TEXT PRIMARY KEY, at INTEGER)")
+  ;; conversations: their own database (loretile.server.conversation-store, E19)
+  ;; published versions (loretile.server.versions): immutable snapshots beside
+  ;; the graph, never in its events — no update, no delete but the graph's own
+  (exec! db "CREATE TABLE IF NOT EXISTS versions (graph TEXT, version TEXT, kind TEXT, event_id TEXT, hash TEXT,
+             snapshot TEXT, who TEXT, at INTEGER, note TEXT, PRIMARY KEY (graph, version))")
+  ;; what a data graph refused of its ontology's newest copy (graphs/sync-one!): one row
+  ;; per data graph, gone once a copy reaches it, or with the graph
+  (exec! db "CREATE TABLE IF NOT EXISTS sync_refusals (graph TEXT PRIMARY KEY, ontology TEXT, version TEXT, problem TEXT, at INTEGER)")
   ;; a demo's shipped log, fingerprinted when seeded: a release that changes it replaces the original
   (exec! db "CREATE TABLE IF NOT EXISTS demo_logs (graph TEXT PRIMARY KEY, fingerprint TEXT)")
   (when (and (seq (rows db "SELECT 1 FROM events LIMIT 1")) (empty? (rows db "SELECT 1 FROM event_ids LIMIT 1")))

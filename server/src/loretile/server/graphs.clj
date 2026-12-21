@@ -16,6 +16,7 @@
    ponytail: one server process — the per-graph lock and the cache of known
    ids live in memory."
   (:require [clojure.data.json :as json]
+            [clojure.edn :as edn]
             [clojure.string :as str]
             [loretile.server.cache :as cache]
             [loretile.server.config :as config]
@@ -66,7 +67,13 @@
               (cond-> (-> m (update :events (fnil inc 0)) (update :updated #(max (or % 0) (or (:ev/ts e) 0))))
                 (last-set :title) (assoc :title (second (last-set :title)))
                 (last-set :ontology) (assoc :ontology (second (last-set :ontology)))
-                (last-set :archived) (assoc :archived (boolean (second (last-set :archived)))))))
+                (last-set :archived) (assoc :archived (boolean (second (last-set :archived))))
+                ;; the versioned URNs it includes, roots and what they bring — kept after
+                ;; their source is deleted: the Graphs view's «included by N»
+                (last-set :includes) (assoc :includes (not-empty (vec (distinct (for [x (second (last-set :includes)) :when (map? x)
+                                                                                      u (cons (:urn x) (map :urn (:brings x)))
+                                                                                      :when (string? u)]
+                                                                                  u))))))))
           m events))
 
 ;; what the server keeps of a graph in memory: its summary only — the last
@@ -317,9 +324,10 @@
             pits (vec (concat
                        (for [[a b t] both-ways] {:kind :symmetric-use :detail [a b (keyword t)]})
                        (for [id isolated] {:kind :isolated :detail id})
-                       (when (pos? topics) (for [t (loretile.profile/node-types p) :when (not (contains? kinds (str ":" (subs (str (:id t)) 1))))]
+                       ;; an included declaration nothing uses is no pitfall (fold/included-name?)
+                       (when (pos? topics) (for [t (loretile.profile/node-types p) :when (and (not (contains? kinds (str ":" (subs (str (:id t)) 1)))) (not (fold/included-name? (:id t))))]
                                            {:kind :unused-type :detail (:id t)}))
-                       (when (seq types) (for [r (loretile.profile/relations p) :when (and (not= :grounded-in (:id r)) (not (contains? types (subs (str (:id r)) 1))))]
+                       (when (seq types) (for [r (loretile.profile/relations p) :when (and (not= :grounded-in (:id r)) (not (contains? types (subs (str (:id r)) 1))) (not (fold/included-name? (:id r))))]
                                            {:kind :unused-relation :detail (:id r)}))))
             ids (distinct (concat (mapcat (comp :gaps :check) cqs) isolated (mapcat (fn [[a b]] [a b]) both-ways)))
             titles (read-graph gid (fn [db _] (into {} (for [[id _ title] (proj/rows-of db gid ids)] [id title]))))
@@ -656,7 +664,7 @@
 
 ;; --- writes from outside (loretile.server.patch) ---------------------------------
 
-(declare append!)
+(declare append! written!)
 
 (defn patch!
   "One patch — event `e` without its ops, `build` making them — onto graph
@@ -708,11 +716,12 @@
   false)
 
 (defn demo?
-  "Is `gid` a demo original (`schema/demo-id`)? Read-only: everyone shares it
-   (a novice's edits landed in the shared demo, 2026-12-05) — a person edits
-   their COPY of it (`copy!`)."
+  "Is `gid` a demo original (`schema/demo-id`) or a shipped pack
+   (`schema/pack-id`, wiki/Ontology-Includes.md § 2.6)? Read-only: everyone
+   shares it (a novice's edits landed in the shared demo, 2026-12-05) — a
+   person edits their COPY of it (`copy!`)."
   [gid]
-  (str/starts-with? (str gid) (schema/demo-id "")))
+  (schema/shipped? gid))
 
 (def demo-refusal
   "Why a change to a demo original is refused, for a client: the error the
@@ -742,7 +751,9 @@
                               #(do (events/clear-graph! st gid) (proj/clear-rows! @db gid)))]
           ;; answers kept by event count: the new log may reach the old one's
           (cache/forget-graph! gid)
-          (or r (do (swap! graphs assoc gid {:seq n :meta meta}) {:stored (count fresh)})))))))
+          (or r (do (swap! graphs assoc gid {:seq n :meta meta})
+                    (written! gid meta fresh)
+                    {:stored (count fresh)})))))))
 
 
 (defn append!
@@ -794,6 +805,7 @@
               (let [g (if (seq fresh) (assoc g :seq n :meta meta) g)
                     sent (set ids)]
                 (swap! graphs assoc gid g)
+                (when (seq fresh) (written! gid (:meta g) fresh))
                 (cond-> {:seq (:seq g)
                          :stored (count fresh)
                          :events (vec (remove #(sent (:ev/id %)) (mapcat second (events/batches-after st gid (or after 0)))))
@@ -833,11 +845,104 @@
             last-ev (when (seq props) {:ev/id (str (random-uuid)) :ev/ns to :ev/actor (or actor "copy") :ev/ts now :ev/recorded now
                                        :ev/type :change :ops [[:graph-set props]]})
             chunks (partition-all copy-batch (cond-> (mapv #(assoc % :ev/ns to) evs) last-ev (conj last-ev)))]
+        ;; the log as written: what an include wrote passes again (fold/*including*)
         (loop [[c & more] chunks after 0 first? true]
-          (let [r (append! to (vec c) after nil first?)]
+          (let [r (binding [fold/*including* true] (append! to (vec c) after nil first?))]
             (cond
               (:error r) r
               more (recur more (:seq r) false)
               :else (cond-> {:id to :head (:head r)}
                       (seq title) (assoc :title title)
                       ontology (assoc :ontology ontology)))))))))
+
+;; --- data graphs take their ontology's new copy: ONE path, here -------------------
+;; (wiki/Ontology-Includes.md § 2.5) After every write to an ONTOLOGY graph —
+;; an include, an edit through any door — each data graph on it gets the new
+;; copy by never-break sync: one change through `append!` (its own lock only,
+;; never two held), off the request thread on one executor. What a data graph
+;; refuses (the copy would break its data) is kept per graph in
+;; `sync_refusals` until a copy reaches it; the browser writes no copy.
+
+(def sync-actor "Who a copy the server gives a data graph is written by." "ontology-sync")
+
+(defonce ^:private syncer (delay (java.util.concurrent.Executors/newSingleThreadExecutor)))
+(defonce ^:private sync-queued (atom #{}))   ; ontology graphs queued, not yet started
+
+(defn- db* [] (event-store) @db)   ; the store made: `sync_refusals` with it
+
+(defn sync-refusal
+  "Why data graph `gid` refused its ontology's newest copy — the guard's
+   {:error :detail}, with :ontology :version — or nil."
+  [gid]
+  (when-let [[o v p] (first (let [d (db*)] (locking (:lock d) (proj/rows d "SELECT ontology, version, problem FROM sync_refusals WHERE graph=?" gid))))]
+    (assoc (edn/read-string p) :ontology o :version v)))
+
+(defn- refusal! [gid oid version problem]
+  (let [d (db*)]
+    (locking (:lock d)
+      (if problem
+        (proj/exec! d "INSERT OR REPLACE INTO sync_refusals (graph, ontology, version, problem, at) VALUES (?,?,?,?,?)"
+                    gid oid (str version) (pr-str (select-keys problem [:error :detail])) (System/currentTimeMillis))
+        (proj/exec! d "DELETE FROM sync_refusals WHERE graph=?" gid)))))
+
+(defn data-graphs-of
+  "The data graphs on ontology graph `oid` the server gives its copy: by the
+   list (`meta-of`'s :ontology), never a demo original or a shipped pack —
+   read-only, seeded with their model's copy."
+  [oid]
+  (vec (for [g (list-graphs) :let [id (:id g)]
+             :when (and (= oid (:ontology g)) (not= oid id) (not (demo? id)))]
+         id)))
+
+(defn sync-one!
+  "Give data graph `gid` copy op `op` of ontology `oid` (version `version`),
+   its links of relations renamed by `plan` moved in the same change — unless
+   it is on that version already, or no longer on `oid`. Its refusal kept, or
+   cleared. → :synced | :refused | nil (nothing to do)."
+  [gid oid version op plan]
+  (let [h (heads gid)]
+    (when (and h (= oid (get-in h [:ontology :graph])) (not= version (get-in h [:ontology :version])) (not (deleted? gid)))
+      (let [now (System/currentTimeMillis)
+            ops (fold/sync-ops (when (seq plan) (:kg (kg-of gid))) op plan)
+            r (append! gid [{:ev/id (str (random-uuid)) :ev/ns gid :ev/actor sync-actor :ev/ts now :ev/recorded now
+                             :ev/type :change :ops ops}] nil)]
+        (cond (map? (:error r)) (do (refusal! gid oid version (:error r)) :refused)
+              (:error r) nil
+              :else :synced)))))
+
+(defn- sync-data-graphs!
+  "Ontology `oid` as it stands now, copied into each data graph on it."
+  [oid]
+  (swap! sync-queued disj oid)
+  (try
+    (when-let [{:keys [kg last-id]} (when-not (deleted? oid) (kg-of oid))]
+      (when (:ontology-graph? kg)
+        (when-let [op (fold/ontology-copy-op kg oid last-id)]
+          (let [plan (fold/rename-plan (fold/relation-renames kg) op)]
+            (doseq [d (data-graphs-of oid)]
+              (try (sync-one! d oid last-id op plan)
+                   (catch Throwable e (log "ontology sync of" d "from" oid "failed:" (ex-message e)))))))))
+    (catch Throwable e (log "ontology sync from" oid "failed:" (ex-message e)))))
+
+(defn sync-later!
+  "Queue the copy of ontology graph `oid` into its data graphs (once, while
+   queued and not yet started)."
+  [oid]
+  (when-not (contains? (first (swap-vals! sync-queued conj oid)) oid)
+    (.submit ^java.util.concurrent.ExecutorService @syncer ^Runnable #(sync-data-graphs! oid))))
+
+(defn sync-settled!
+  "Wait (at most `ms`) until every sync queued before now has run. true when it has."
+  [ms]
+  (try (.get (.submit ^java.util.concurrent.ExecutorService @syncer ^java.util.concurrent.Callable (fn [] true))
+             (long ms) java.util.concurrent.TimeUnit/MILLISECONDS)
+       (catch java.util.concurrent.TimeoutException _ false)))
+
+(defn- written!
+  "After `fresh` was stored in graph `gid` (its summary `meta`): an ontology
+   graph's data graphs take its copy; a data graph that took a copy (any way:
+   the sync, a migration, a move) holds no refusal any more."
+  [gid meta fresh]
+  (when (= fold/types-ontology (:ontology meta)) (sync-later! gid))
+  (when (some (fn [e] (some (fn [[op a]] (and (= :graph-set op) (map? a) (:ontology-copy a))) (:ops e))) fresh)
+    (refusal! gid nil nil nil)))

@@ -277,7 +277,66 @@
    :ui/bound-to {:ru "Онтология этого графа:" :de "Die Ontologie dieses Graphen:" :en "This graph's ontology:"}
    :ui/sync-refused {:ru "Последнюю версию онтологии граф не принял — она сломала бы данные: {detail}" :de "Die neueste Version der Ontologie hat dieser Graph nicht übernommen — sie würde Daten brechen: {detail}" :en "This graph did not take the newest version of the ontology — it would break data: {detail}"}
    :ui/ontology-users {:ru "Графы на этой онтологии" :de "Graphen auf dieser Ontologie" :en "Graphs on this ontology"}
-   :ui/ontology-users-none {:ru "Эту онтологию пока не использует ни один граф." :de "Noch verwendet kein Graph diese Ontologie." :en "No graph uses this ontology yet."}
+   ;; published versions (wiki/Ontology-Includes.md § 2.0)
+   :ui/versions {:ru "Версии" :de "Versionen" :en "Versions"}
+   :ui/releases {:ru "Релизы" :de "Releases" :en "Releases"}
+   :ui/versions-hint {:ru "Опубликованная версия не меняется — другие онтологии включают её по номеру. Только добавления — младший номер; всё, что может сломать включающих, — старший."
+                      :de "Eine veröffentlichte Version ändert sich nie — andere Ontologien binden sie mit ihrer Nummer ein. Nur Ergänzungen: Neben-Version; was Einbindende brechen kann: Haupt-Version."
+                      :en "A published version never changes — other ontologies include it by its number. Additions only: a minor number; anything that could break an includer: a major one."}
+   :ui/releases-hint {:ru "Релиз — неизменный снимок графа; номер даёт сервер." :de "Ein Release ist ein unveränderlicher Schnappschuss des Graphen; die Nummer vergibt der Server." :en "A release is an unchanging snapshot of the graph; the server numbers it."}
+   :ui/versions-none {:ru "Пока ничего не опубликовано." :de "Noch nichts veröffentlicht." :en "Nothing published yet."}
+   :ui/publish-version {:ru "Опубликовать версию…" :de "Version veröffentlichen…" :en "Publish version…"}
+   :ui/publish-release {:ru "Опубликовать релиз" :de "Release veröffentlichen" :en "Publish release"}
+   :ui/publish {:ru "Опубликовать" :de "Veröffentlichen" :en "Publish"}
+   :ui/version-number {:ru "Номер" :de "Nummer" :en "Number"}
+   :ui/version-note {:ru "Заметка" :de "Notiz" :en "Note"}
+   :ui/vr-needs-major {:ru "Это может сломать онтологии, которые её включают, — нужна старшая версия ({v}):" :de "Das kann einbindende Ontologien brechen — eine Haupt-Version ist nötig ({v}):" :en "This could break the ontologies that include it — it needs a major version ({v}):"}
+   :ui/vr-not-semver {:ru "Номер версии — три числа через точку: 1.2.0." :de "Eine Versionsnummer sind drei Zahlen mit Punkten: 1.2.0." :en "A version number is three numbers with dots: 1.2.0."}
+   :ui/vr-unchanged {:ru "Ничего не изменилось с версии {v}." :de "Seit Version {v} hat sich nichts geändert." :en "Nothing changed since {v}."}
+   :ui/vr-not-greater {:ru "Номер должен быть больше {v}." :de "Die Nummer muss größer als {v} sein." :en "The number must be greater than {v}."}
+   :ui/vr-model-problems {:ru "Проверка онтологии находит ошибки — сначала исправьте их." :de "Die Prüfung der Ontologie findet Fehler — beheben Sie sie zuerst." :en "The ontology check finds problems — fix them first."}
+   :ui/vr-removed {:ru "удалено: {what}" :de "entfernt: {what}" :en "removed: {what}"}
+   :ui/vr-kind-changed {:ru "стало другим видом: {what}" :de "zu einer anderen Art geworden: {what}" :en "turned into another kind: {what}"}
+   :ui/vr-identity-changed {:ru "изменён ключ: {what}" :de "Schlüssel geändert: {what}" :en "its key changed: {what}"}
+   :ui/vr-implements {:ru "{what} больше не реализует {iface}" :de "{what} implementiert {iface} nicht mehr" :en "{what} no longer implements {iface}"}
+   :ui/vr-field-removed {:ru "удалено поле {what}" :de "Feld entfernt: {what}" :en "field removed: {what}"}
+   :ui/vr-required {:ru "поле стало обязательным: {what}" :de "Feld wurde Pflicht: {what}" :en "field made required: {what}"}
+   :ui/vr-narrowed {:ru "сужено: {what}" :de "eingeschränkt: {what}" :en "narrowed: {what}"}
+   :ui/vr-ends-narrowed {:ru "у связи {what} меньше типов на концах" :de "die Beziehung {what} verbindet weniger Typen" :en "the relation {what} joins fewer types"}
+   :ui/vr-question-removed {:ru "удалён вопрос: {what}" :de "Frage entfernt: {what}" :en "question removed: {what}"}
+   ;; includes (wiki/Ontology-Includes.md § 2.4)
+   :ui/includes {:ru "Включает" :de "Bindet ein" :en "Includes"}
+   :ui/includes-hint {:ru "Опубликованные версии других онтологий: их типы и связи доступны здесь под префиксом, но правятся только у себя."
+                      :de "Veröffentlichte Versionen anderer Ontologien: ihre Typen und Beziehungen stehen hier unter einem Präfix bereit, geändert werden sie nur dort."
+                      :en "Published versions of other ontologies: their types and relations are usable here under a prefix, changed only where they live."}
+   :ui/includes-none {:ru "Пока ничего не включено." :de "Noch nichts eingebunden." :en "Nothing included yet."}
+   :ui/include-prefix-is {:ru "префикс {p}" :de "Präfix {p}" :en "prefix {p}"}
+   :ui/include-brings {:ru "приносит {list}" :de "bringt {list} mit" :en "brings {list}"}
+   :ui/include-newer {:ru "есть новая версия {v}" :de "neuere Version {v} verfügbar" :en "newer version {v} available"}
+   :ui/include-update {:ru "Обновить" :de "Aktualisieren" :en "Update"}
+   :ui/include-update-all {:ru "Обновить все" :de "Alle aktualisieren" :en "Update all"}
+   :ui/include-remove {:ru "Убрать" :de "Entfernen" :en "Remove"}
+   :ui/include-open {:ru "Включить онтологию…" :de "Ontologie einbinden…" :en "Include an ontology…"}
+   :ui/include-which {:ru "Онтология" :de "Ontologie" :en "Ontology"}
+   :ui/include-version {:ru "Версия" :de "Version" :en "Version"}
+   :ui/include-prefix {:ru "Префикс" :de "Präfix" :en "Prefix"}
+   :ui/include-preview {:ru "Проверить" :de "Vorschau" :en "Preview"}
+   :ui/include-apply {:ru "Применить" :de "Anwenden" :en "Apply"}
+   :ui/include-ok {:ru "Ничего не ломается." :de "Nichts bricht." :en "Nothing breaks."}
+   :ui/include-none-available {:ru "На сервере нет других онтологий с опубликованными версиями." :de "Auf dem Server gibt es keine anderen Ontologien mit veröffentlichten Versionen." :en "The server holds no other ontology with published versions."}
+   :ui/include-data-refuses {:ru "Граф «{graph}» не примет новую версию:" :de "Der Graph «{graph}» würde die neue Version nicht übernehmen:" :en "The graph «{graph}» would not take the new version:"}
+   :ui/inc-in-use {:ru "Это ещё используют собственные объявления онтологии: {what}" :de "Das verwenden die eigenen Deklarationen der Ontologie noch: {what}" :en "The ontology's own declarations still use it: {what}"}
+   :ui/inc-diamond {:ru "{what} оказалась бы включена в двух версиях — обновите их вместе." :de "{what} wäre in zwei Versionen eingebunden — aktualisieren Sie sie zusammen." :en "{what} would be included at two versions — update them together."}
+   :ui/inc-prefix-taken {:ru "Префикс «{prefix}» уже обозначает другую онтологию." :de "Das Präfix «{prefix}» bezeichnet schon eine andere Ontologie." :en "The prefix «{prefix}» already names another ontology."}
+   :ui/inc-cycle {:ru "Онтология не может включать саму себя." :de "Eine Ontologie kann sich nicht selbst einbinden." :en "An ontology cannot include itself."}
+   ;; includes, slices 3–4: a deleted source, «included by», the map and the popup
+   :ui/include-source-deleted {:ru "источник удалён; копия сохранена" :de "Quelle gelöscht; die Kopie bleibt" :en "source deleted; the copy is kept"}
+   :ui/included-by {:ru "включена в онтологии: {n}" :de "in Ontologien eingebunden: {n}" :en "included by {n}"}
+   :ui/hide-included {:ru "Скрыть включённое" :de "Eingebundenes ausblenden" :en "Hide included"}
+   :ui/show-included {:ru "Показать включённое" :de "Eingebundenes zeigen" :en "Show included"}
+   :ui/included-from-version {:ru "Из «{title}», версия {v} — здесь только для чтения." :de "Aus «{title}», Version {v} — hier nur lesbar." :en "From «{title}», version {v} — read-only here."}
+   :ui/inc-model-first {:ru "Проверка этой онтологии находит ошибки — сначала исправьте их." :de "Die Prüfung dieser Ontologie findet Fehler — beheben Sie sie zuerst." :en "This ontology's check finds problems — fix them first."}
+   :ui/ontology-users-none{:ru "Эту онтологию пока не использует ни один граф." :de "Noch verwendet kein Graph diese Ontologie." :en "No graph uses this ontology yet."}
    :ui/new-graph-from-ontology {:ru "Новый граф на этой онтологии" :de "Neuer Graph auf dieser Ontologie" :en "New graph on this ontology"}
    :ui/error-ontology-graph-only {:ru "В графе онтологии живут только типы и связи." :de "Ein Ontologie-Graph enthält nur Typen und Verknüpfungen." :en "An ontology graph holds only types and links."}
    :ui/error-ontology-elsewhere {:ru "Онтология этого графа правится в графе «{title}»." :de "Die Ontologie dieses Graphen wird im Graphen «{title}» bearbeitet." :en "This graph's ontology is edited in the graph «{title}»."}
@@ -970,6 +1029,9 @@
                         :de "Dieses Thema ist Ziel eines Kurses — erst aus den Kurszielen entfernen"
                         :en "A course teaches this topic — remove it from the course targets first"}
    :ui/error-bad-import {:ru "Файл не импортирован: событие в нём не прошло проверку — граф не изменился. {detail}" :de "Datei nicht importiert: ein Ereignis darin hat die Prüfung nicht bestanden — der Graph ist unverändert. {detail}" :en "File not imported: an event in it failed the check — the graph is unchanged. {detail}"}
+   :ui/error-included-read-only {:ru "Не сохранено: {detail} — из подключённой онтологии; её объявления здесь только читаются." :de "Nicht gespeichert: {detail} stammt aus einer eingebundenen Ontologie — ihre Deklarationen sind hier nur lesbar." :en "Not saved: {detail} comes from an included ontology — its declarations are read-only here."}
+   :ui/error-own-name-slash {:ru "Имя «{detail}» содержит «/» — так называются объявления подключённых онтологий (префикс/имя). Назовите без «/»." :de "Der Name „{detail}“ enthält „/“ — so heißen Deklarationen eingebundener Ontologien (Präfix/Name). Wählen Sie einen Namen ohne „/“." :en "The name “{detail}” holds a “/” — that is how an included ontology's declarations are named (prefix/name). Name it without “/”."}
+   :ui/import-forked {:ru "Онтология импортирована как самостоятельная: подключённые объявления стали её собственными и больше не обновляются." :de "Ontologie als eigenständige importiert: die eingebundenen Deklarationen sind jetzt ihre eigenen und werden nicht mehr aktualisiert." :en "Ontology imported on its own: its included declarations are now its own and are no longer updated."}
    :ui/error-bad-edn {:ru "Файл не прочитан: это не log.edn — граф не изменился." :de "Datei nicht gelesen: das ist kein log.edn — der Graph ist unverändert." :en "File not read: this is not a log.edn — the graph is unchanged."}
    :ui/graph-gone-elsewhere {:ru "Граф «{title}» удалён в другой вкладке" :de "Der Graph „{title}“ wurde in einem anderen Tab gelöscht" :en "The graph “{title}” was deleted in another tab"}
    :ui/error-bad-object-link {:ru "Связать можно только два разных материала одной темы." :de "Verknüpfen lassen sich nur zwei verschiedene Materialien desselben Themas." :en "Only two different materials of the same topic can be linked."}
@@ -1548,6 +1610,12 @@
    :q/not-text {:ru "«{field}» — не текст: LIKE, STARTS WITH, ENDS WITH и CONTAINS читают текст" :de "«{field}» ist kein Text: LIKE, STARTS WITH, ENDS WITH und CONTAINS lesen Text" :en "«{field}» is not text: LIKE, STARTS WITH, ENDS WITH and CONTAINS read text"}
    :q/not-a-list {:ru "«{field}» — не список: «'x' IN {field}» спрашивает о списке; одно значение сравнивают через =" :de "«{field}» ist keine Liste: «'x' IN {field}» fragt nach einer Liste; ein einzelner Wert wird mit = verglichen" :en "«{field}» is not a list: «'x' IN {field}» asks a list; a single value is compared with ="}
    :q/is-a-list {:ru "«{field}» — список: есть ли в нём значение, спрашивает «'x' IN {field}»" :de "«{field}» ist eine Liste: ob sie einen Wert enthält, fragt «'x' IN {field}»" :en "«{field}» is a list: «'x' IN {field}» asks whether it holds a value"}
+   :q/duration-months {:ru "{value}: месяцы и годы разной длины — длительность считают в неделях, днях, часах, минутах, секундах: P30D" :de "{value}: Monate und Jahre sind verschieden lang — eine Dauer zählt Wochen, Tage, Stunden, Minuten, Sekunden: P30D" :en "{value}: months and years differ in length — a duration counts weeks, days, hours, minutes, seconds: P30D"}
+   :q/bad-duration {:ru "{value} — не длительность: P2D, PT12H, P1W, P1DT12H" :de "{value} ist keine Dauer: P2D, PT12H, P1W, P1DT12H" :en "{value} is no duration: P2D, PT12H, P1W, P1DT12H"}
+   :q/bad-date {:ru "{value} — не дата: date(\"2026-12-01\")" :de "{value} ist kein Datum: date(\"2026-12-01\")" :en "{value} is no date: date(\"2026-12-01\")"}
+   :q/bad-datetime {:ru "{value} — не дата и время: datetime(\"2026-12-01T10:00:00Z\")" :de "{value} ist kein Datum mit Uhrzeit: datetime(\"2026-12-01T10:00:00Z\")" :en "{value} is no date and time: datetime(\"2026-12-01T10:00:00Z\")"}
+   :q/time-not-field {:ru "now(), date(…) и datetime(…) сравнивают с полем даты и времени: r.started < now() - duration(\"P2D\")" :de "now(), date(…) und datetime(…) werden mit einem Datums-Zeit-Feld verglichen: r.started < now() - duration(\"P2D\")" :en "now(), date(…) and datetime(…) are compared with a date-time field: r.started < now() - duration(\"P2D\")"}
+   :q/not-date-time {:ru "«{field}» — не дата и время: now(), date(…) и datetime(…) сравнивают с полем даты и времени" :de "«{field}» ist kein Datum mit Uhrzeit: now(), date(…) und datetime(…) werden mit einem Datums-Zeit-Feld verglichen" :en "«{field}» is not a date-time: now(), date(…) and datetime(…) are compared with a date-time field"}
    :q/field-no-order {:ru "«{field}» — да или нет: порядка у него нет" :de "«{field}» ist ja oder nein: es hat keine Reihenfolge" :en "«{field}» is yes or no: it has no order"}
    :q/not-in-enum {:ru "«{field}» — одно из: {enum}; не {value}" :de "«{field}» ist eines von {enum} — nicht {value}" :en "«{field}» is one of {enum} — not {value}"}
    :q/unjoined {:ru "каждый шаблон должен делить узел с предыдущими (с ними ничто не связывает «{vars}»)" :de "jedes Muster muss einen Knoten mit den vorherigen teilen (nichts verbindet «{vars}» mit ihnen)" :en "every pattern must share a node with the ones before it (nothing joins «{vars}» to them)"}

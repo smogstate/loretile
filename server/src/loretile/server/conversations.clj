@@ -3,8 +3,8 @@
    entity of a graph — a node, a link, a piece of material, a test question,
    a saved view, the graph itself. A conversation is OPEN or RESOLVED and
    holds its messages, append only. It is not knowledge: it lives in the
-   `conversations` table beside the graph (made by loretile.server.events,
-   gone with the graph) — never in its events, so a graph's log, export and
+   `conversations` table of its own database (loretile.server.conversation-
+   store, E19; gone with the graph) — never in the graph's events, so a graph's log, export and
    fold know nothing of it. An entity removed later keeps its conversations
    (listed as removed).
 
@@ -31,6 +31,7 @@
             [loretile.fold :as fold]
             [loretile.graph-store :as gs]
             [loretile.profile :as profile]
+            [loretile.server.conversation-store :as cs]
             [loretile.server.embedder :as embedder]
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
@@ -42,9 +43,11 @@
 (def max-per-graph "conversations of one graph" 10000)
 (def ai "the assistant's author id" "assistant")
 
-(defn- db [] (graphs/event-store) @graphs/db)   ; the store made: its tables with it
-(defn- q [sql & ps] (let [d (db)] (locking (:lock d) (apply proj/rows d sql ps))))
-(defn- x! [sql & ps] (let [d (db)] (locking (:lock d) (apply proj/exec! d sql ps))))
+;; every statement on the conversations' own database (E19); `pq` reads the
+;; projection's file — saved views, the events the migration reads
+(def ^:private q cs/rows)
+(def ^:private x! cs/exec!)
+(defn- pq [sql & ps] (graphs/event-store) (apply proj/rows @graphs/db sql ps))
 (defn- w [x] (json/write-str x :escape-unicode false))
 (defn- r [s] (when s (json/read-str s :key-fn keyword)))
 
@@ -81,7 +84,7 @@
         kg (when (graphs/exists? gid) (graphs/part-kg gid ids))
         title #(get-in kg [:concepts % :title])
         views (into {} (when (some #(= "view" (get-in % [:target :kind])) cs)
-                         (q "SELECT id, title FROM views WHERE graph=?" gid)))]
+                         (pq "SELECT id, title FROM views WHERE graph=?" gid)))]
     (for [{{:keys [kind id from type to node]} :target :as c} cs]
       (let [rel (when type (or (:label (profile/relation (fold/profile kg) (keyword type))) type))
             [t there?] (case kind
@@ -109,8 +112,8 @@
 ;; `conversations_fts` (made by events/sqlite): per conversation a row for what
 ;; it is on (its :title, msg ''), and one per message — its text and its
 ;; author's name; the first `embed-cap` messages carry the hash of their text,
-;; under which the embedder keeps a vector in the projection's `vectors` (a
-;; node and a message saying the same share it). Rewritten whole on every
+;; under which the embedder keeps a vector in this database's `vectors`.
+;; Rewritten whole on every
 ;; write: a conversation is ≤ 500 messages.
 ;; ponytail: the title as it was at the conversation's last write — a node
 ;; renamed since is found under its old name until then
@@ -129,7 +132,7 @@
   "Conversation `c` (`annotated`: its :title) in the search index, its rows
    replaced. Call under `wlock`. The embedder is nudged, never waited for."
   [{:keys [id graph title messages]}]
-  (proj/transact! (db) (fn []
+  (cs/transact! (fn []
                          (x! "DELETE FROM conversations_fts WHERE conv=?" id)
                          ;; the words as the node index holds them: «ё» as «е» (graph-store/fold-yo);
                          ;; the vector's hash from the text as written
@@ -300,7 +303,7 @@
     "target: {kind: node|edge|object|item|view|graph, id | from type to, node (material and questions)}"
     (when-not (case kind
                 "graph" true
-                "view" (seq (q "SELECT 1 FROM views WHERE graph=? AND id=?" gid id))
+                "view" (seq (pq "SELECT 1 FROM views WHERE graph=? AND id=?" gid id))
                 (let [kg (graphs/part-kg gid (anchors t))]
                   (case kind
                     "node" (get-in kg [:concepts id])
@@ -581,15 +584,15 @@
    `conversations_migrated`, in the same transaction: once per graph.
    → {gid n-conversations} for the graphs that had questions."
   []
-  (let [st (graphs/event-store) d (db)
+  (let [st (graphs/event-store)
         done (set (map first (q "SELECT graph FROM conversations_migrated")))]
     (into {}
           (for [gid (events/graph-ids st) :when (not (done gid))]
-            (let [has? (seq (q "SELECT 1 FROM events WHERE graph=? AND body LIKE '%:is :question%' LIMIT 1" gid))
+            (let [has? (seq (pq "SELECT 1 FROM events WHERE graph=? AND body LIKE '%:is :question%' LIMIT 1" gid))
                   qs (when has? (questions-of st gid))
                   names (when (seq qs) (names-in st gid))
                   nm #(let [n (get names %)] (if (str/blank? (str n)) % n))]
-              (proj/transact! d (fn []
+              (cs/transact! (fn []
                                   (doseq [{:keys [node question by at answer]} qs :when (and (seq node) (seq question))]
                                     (let [m1 {:id (subs (str/replace (str (random-uuid)) "-" "") 0 12) :author ai :name "AI" :at (or at 0) :text question}
                                           m2 (when answer {:id (subs (str/replace (str (random-uuid)) "-" "") 0 12) :author (:by answer)
@@ -603,3 +606,41 @@
                                   nil))
               (when (seq qs) (log "graph" gid ":" (count qs) "expert questions became conversations"))
               [gid (count qs)])))))
+
+;; --- out of the projection's file, once (E19) ----------------------------------------
+
+(defn moved!
+  "Conversations a file from before E19 kept in the projection's file moved
+   into their own database, once, at start: the rows, `conversations_migrated`
+   and the messages' vectors copied (INSERT OR IGNORE: a move a crash cut
+   short runs again), every row checked there, only then the old tables
+   dropped; `index-all!` makes the index again. Every start also sweeps the
+   conversations of a deleted graph (a crash between the two files' deletes).
+   → how many moved, or nil when there was nothing to move."
+  []
+  (let [p (do (graphs/event-store) @graphs/db)
+        has? #(seq (proj/rows p "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?" %))
+        deleted (events/deleted-ids (graphs/event-store))]
+    (doseq [[gid] (q "SELECT DISTINCT graph FROM conversations") :when (deleted gid)] (cs/forget-graph! gid))
+    (when (has? "conversations")
+      (let [old (proj/rows p (str "SELECT " cols " FROM conversations"))
+            done (when (has? "conversations_migrated") (proj/rows p "SELECT graph, at FROM conversations_migrated"))
+            hashes (distinct (for [row old [i m] (map-indexed vector (r (nth row 6))) :when (< i embed-cap)]
+                               (gs/text-hash (embed-text (:text m)))))
+            vecs (mapcat #(apply proj/rows p (str "SELECT hash, model, vec FROM vectors WHERE hash IN ("
+                                                  (str/join "," (repeat (count %) "?")) ")") %)
+                         (partition-all 500 hashes))]
+        (cs/transact! (fn []
+                        (doseq [row old] (apply x! (str "INSERT OR IGNORE INTO conversations (" cols ") VALUES (?,?,?,?,?,?,?,?)") row))
+                        (doseq [row done] (apply x! "INSERT OR IGNORE INTO conversations_migrated (graph, at) VALUES (?,?)" row))
+                        (doseq [row vecs] (apply x! "INSERT OR IGNORE INTO vectors (hash, model, vec) VALUES (?,?,?)" row))
+                        nil))
+        (let [here (set (map first (q "SELECT id FROM conversations")))
+              lost (remove #(here (first %)) old)]
+          (when (seq lost)
+            (throw (ex-info (str (count lost) " conversations missing from their database after the move: the old tables kept") {})))
+          (proj/transact! p #(do (doseq [t ["conversations_fts" "conversations" "conversations_migrated"]]
+                                   (proj/exec! p (str "DROP TABLE IF EXISTS " t)))
+                                 nil))
+          (log (count old) "conversations moved into their own database")
+          (count old))))))

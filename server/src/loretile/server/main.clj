@@ -50,6 +50,11 @@
      POST /api/conversations    {:mine? :mentioned? :status? :q?|:query? :node-ids?} → the conversations of every graph
                                 ({:stamp true} → {:stamp}: what moves when any conversation does — a browser's poll)
                                 (a person's own list; `q` searches them: best first, each with its match)
+     POST /api/graph/publish    {:graph :version? :note?} → a published VERSION, immutable (loretile.server.versions):
+                                an ontology's semver checked against the last (additions: minor/patch; breaking:
+                                major), a data graph's release r1, r2 … → {graph version urn hash at}, else
+                                {error reasons? text} | versions {:graph} → its versions, newest first |
+                                version {:urn <base>:<x.y.z>} or {:graph :version} → one version with its snapshot
      POST /api/saved-view       {:id} → one saved view (a shared link names only the view)
      POST /api/changesets       (markdown, front matter `graph:`) → 201; Bearer [:changesets :token] once set; open before
      POST /api/changeset        {:id} → {:id :graph :title :source :text}
@@ -86,6 +91,8 @@
             [loretile.server.scenes :as scenes]
             [loretile.server.watches :as watches]
             [loretile.server.token :as token]
+            [loretile.server.versions :as versions]
+            [loretile.server.includes :as includes]
             [loretile.schema :as schema]
             [loretile.fold :as fold])
   (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
@@ -192,7 +199,7 @@
 
 (def ^:private writes
   "What each graph op writes: true — always; a set — the body's :op values that write."
-  {"append" true "copy" true "delete" true
+  {"append" true "copy" true "delete" true "publish" true "include" true
    "filter-save" true "filter-delete" true
    "conversations" #{"start" "post" "decide" "release" "reopen" "resolve"}
    "watches" #{"watch" "unwatch"}})
@@ -412,7 +419,7 @@
           (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
 (def ^:private graph-ops #{"events" "append" "delete" "copy" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"
-                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "query" "filter" "filters" "filter-check" "filter-save" "filter-delete" "watches" "compare" "result" "check-change" "tools" "review" "conversations"})
+                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "query" "filter" "filters" "filter-check" "filter-save" "filter-delete" "watches" "compare" "result" "check-change" "tools" "review" "conversations" "publish" "versions" "version" "include" "synced"})
 
 (defn- scene!
   "A recipe (wiki/Views.md, loretile.server.scenes) replayed on graph `gid`:
@@ -430,7 +437,8 @@
    delete."
   [^HttpExchange ex op]
   (let [b (as-person (when (= "POST" (.getRequestMethod ex)) (read-body ex)))
-        gid (when (map? b) (:graph b))
+        ;; one version is named by its versioned URN: the graph is its base
+        gid (when (map? b) (or (:graph b) (when (= "version" op) (some-> (:urn b) str schema/urn-base))))
         n (fn [k] (let [v (get b k)] (cond (integer? v) v (string? v) (parse-long v))))]
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
@@ -520,6 +528,21 @@
         ;; a query or filter now against the graph as recorded on a date
         "compare" (let [r (scenes/compare-at gid b)] (send-json! ex (if (:problems r) 400 200) (json/write-str r :escape-unicode false)))
         "watches" (let [[status body] (watches/api gid b)] (send-json! ex status (json/write-str body :escape-unicode false)))
+        ;; published versions: beside the graph, not in its events
+        "publish" (let [[status body] (versions/publish! gid {:version (:version b) :note (:note b)
+                                                               :who (or (get-in b [:author :name]) (get-in b [:author :id]) (:actor b))})]
+                    (send-edn! ex status body))
+        "versions" (send-edn! ex 200 (versions/versions gid))
+        ;; an ontology includes published versions of others (wiki/Ontology-Includes.md § 2.4)
+        "include" (let [[status body] (includes/include! gid {:includes (:includes b) :remove (:remove b) :preview (:preview b)
+                                                              :actor (or (get-in b [:author :id]) (:actor b))})]
+                    (send-edn! ex status body))
+        ;; a data graph as the server's ontology sync leaves it: the syncs queued so far run, its refusal
+        "synced" (do (graphs/sync-settled! 15000)
+                     (send-edn! ex 200 {:graph gid :refused (graphs/sync-refusal gid)}))
+        "version" (if-let [v (versions/version (if (:urn b) {:urn (str (:urn b))} {:graph gid :version (:version b)}))]
+                    (send-json! ex 200 (json/write-str v :escape-unicode false))
+                    (send-text! ex 404 "no such version"))
         ;; conversations: beside the graph, not in its events
         "conversations" (let [[status body] (conversations/api gid b)] (send-json! ex status (json/write-str body :escape-unicode false)))
         ;; the in-app assistant's graph reads: MCP's read tools, the same run as
@@ -795,7 +818,8 @@
       (= path "/api/saved-view") (saved-view-api! ex)
       (= path "/api/conversations") (conversations-api! ex)
       (= path "/api/graphs") (if (and (= "GET" (.getRequestMethod ex)) (graphs/configured?))
-                               (send-edn! ex 200 (graphs/list-graphs))
+                               (send-edn! ex 200 (let [vs (versions/latest-all)]
+                                                   (mapv #(if-let [v (get vs (:id %))] (assoc % :version v) %) (graphs/list-graphs))))
                                (send-text! ex (if (graphs/configured?) 405 404) "GET the list of graphs"))
       (str/starts-with? path "/api/graph/") (graph-api! ex (subs path (count "/api/graph/")))
       (str/starts-with? path "/api/") (send-text! ex 404 "Not found")
@@ -834,6 +858,8 @@
       (System/exit 1)))
   (config/start-reloading!)
   (when (graphs/configured?) (demos/seed!))
+  ;; conversations a file from before E19 kept beside the graphs: into their own database, once
+  (when (graphs/configured?) (conversations/moved!))
   ;; listening FIRST: the passes below read every graph, and the first read of a graph
   ;; builds its projection (a 1M-topic graph: ~22 min, 2026-12-20 — the port stayed
   ;; shut that long). They run after, in order, on one thread; a request to a graph

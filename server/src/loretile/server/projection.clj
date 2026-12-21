@@ -598,9 +598,10 @@
           (partition-all 500 ids)))
 
 (defn concept-counts
-  "{graph topics} for every projected graph — one scan of the class index (the Graphs view's list)."
+  "{graph topics} for every projected graph — one scan of the class index (the Graphs view's list).
+   An include's declarations (`reviewed` «include») are not the graph's own: left out."
   [db]
-  (locked db (into {} (rows db "SELECT graph, count(*) FROM nodes WHERE class='concepts' AND to_seq IS NULL GROUP BY graph"))))
+  (locked db (into {} (rows db "SELECT graph, sum(reviewed IS NOT 'include') FROM nodes WHERE class='concepts' AND to_seq IS NULL GROUP BY graph"))))
 
 (defn course-list
   "{graph [{:id :title :targets n}]} — every projected graph's courses, for
@@ -733,7 +734,9 @@
   [db graph cap symmetric]
   (locked db
     (let [isolated-sql (str "FROM nodes n WHERE n.graph=? AND n.class='concepts' AND n.to_seq IS NULL"
-                            " AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.graph=n.graph AND e.to_seq IS NULL AND e.status='accepted' AND e.type<>'grounded-in' AND (e.\"from\"=n.id OR e.\"to\"=n.id))")]
+                            " AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.graph=n.graph AND e.to_seq IS NULL AND e.status='accepted' AND e.type<>'grounded-in' AND (e.\"from\"=n.id OR e.\"to\"=n.id))"
+                            ;; an included declaration nothing uses is no pitfall (wiki/Ontology-Includes.md § 2.6)
+                            " AND json_extract(n.data, '$.\"included-from\"') IS NULL")]
       {:kinds (set (keep first (rows db "SELECT DISTINCT json_extract(data, '$.kind') FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL" graph)))
        :types (set (map first (rows db "SELECT DISTINCT type FROM edges WHERE graph=? AND status='accepted' AND to_seq IS NULL AND type<>'grounded-in'" graph)))
        :isolated (mapv first (rows db (str "SELECT n.id " isolated-sql " ORDER BY n.id LIMIT " (long cap)) graph))
@@ -993,7 +996,7 @@
                          AND NOT EXISTS (SELECT 1 FROM vectors v WHERE v.hash = n.text_hash AND v.model = ?)
                        LIMIT ?" model limit)))
 
-(defn- f32-bytes ^bytes [v]
+(defn f32-bytes ^bytes [v]
   (let [b (.order (ByteBuffer/allocate (* 4 (count v))) ByteOrder/LITTLE_ENDIAN)]   ; = a JS Float32Array
     (doseq [x v] (.putFloat b (float x)))
     (.array b)))

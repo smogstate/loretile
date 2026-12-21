@@ -15,7 +15,13 @@
    projection keeps them (`json_extract(data, '$.properties.\"''name\"')`).
 
    `as-of` (an event count): the rows as they stood after that event —
-   from_seq ≤ n < to_seq — instead of the current ones."
+   from_seq ≤ n < to_seq — instead of the current ones.
+
+   TIME: a plan's [:time :now ms] is `now` (epoch ms, ONE instant for the
+   statement — the caller binds it once per run; under `as-of`, that cut's
+   instant) plus ms, [:time nil ms] a fixed instant; the field it is compared
+   with read as an instant by `unixepoch(…, 'subsec')` (ISO text, no zone:
+   UTC; no date: NULL, unknown)."
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
             [loretile.graph-store :as gs]))
@@ -98,7 +104,7 @@
   (let [[x xp path] (operand-sql alias-of o)] [(if path (str "qtext(" x ")") x) xp]))
 
 (def ^:dynamic ^:private *ctx*
-  "The statement being written: {:graph :as-of :n (an atom: EXISTS numbered)} — `statement` binds it."
+  "The statement being written: {:graph :as-of :now (epoch ms) :n (an atom: EXISTS numbered)} — `statement` binds it."
   nil)
 
 (defn- one-step
@@ -181,8 +187,14 @@
               :ends [(str "substr(" s ", -length(?)) = ?") (into ps [c c])]
               :contains [(str "instr(" s ", ?) > 0") (conj ps c)]))
     ;; [:cmp op left right]
-    :cmp (let [op a [l r] [b c]]
+    :cmp (let [op a [l r] [b c]
+               ;; a time is a ? of epoch ms; the field beside it read as one
+               time (fn [[k base ms :as o]]
+                      (if (= :time k)
+                        ["?" [(+ ms (if (= :now base) (:now *ctx*) 0))]]
+                        (let [[s ps] (operand-sql alias-of o)] [(str "(unixepoch(" s ", 'subsec') * 1000)") ps])))]
            (cond
+             (some #(= :time (first %)) [l r]) (let [[ls lp] (time l) [rs rp] (time r)] [(str ls " " op " " rs) (into lp rp)])
              (and (= "=" op) (= :val (first r))) (among alias-of l [(second r)])
              (and (= "=" op) (= :val (first l))) (among alias-of r [(second l)])
              (= "<>" op) (let [[s ps] (cond-sql alias-of [:cmp "=" l r])] [(str "NOT (" s ")") ps])
@@ -293,9 +305,10 @@
    statistics to choose by, and left to itself it scanned every topic).
    `within` {var [id …]}: those variables only take those nodes, in that
    order (a CALL's, the scene a filter narrows); `rows` caps the rows (the
-   plan's LIMIT under it); `as-of` an event count."
-  [plan graph {:keys [as-of rows within]}]
-  (binding [*ctx* {:graph graph :as-of as-of :n (atom 0)}]
+   plan's LIMIT under it); `as-of` an event count; `now` the instant now()
+   is (epoch ms; this moment when not given)."
+  [plan graph {:keys [as-of rows within now]}]
+  (binding [*ctx* {:graph graph :as-of as-of :now (or now (System/currentTimeMillis)) :n (atom 0)}]
   (let [{:keys [nodes rels paths where return order skip limit calls]} plan
         within (vec within)
         [start steps] (join-order plan (map first within))

@@ -55,7 +55,8 @@
    [[:auth :scopes] :string "openid profile email"]
    [[:auth :roles-claim] :string "roles"]       ; the ID-token claim listing the person's roles (viewer, admin — as LORETILE_ROLES)
    [[:auth :session-hours] :int 12]             ; a session's lifetime; then the IdP is asked again
-   [[:graphs :url] :string "sqlite://data/loretile.sqlite3"]])   ; the event store and the projection (relative: the working dir)
+   [[:graphs :url] :string "sqlite://data/loretile.sqlite3"]   ; the event store and the projection (relative: the working dir)
+   [[:conversations :url] :string nil]])        ; the conversations' own SQLite file (sqlite://…); unset: conversations.sqlite3 beside the graphs file
 
 (defn env-name [path]
   (-> (str/join "_" (map name path)) (str/replace "-" "_") str/upper-case))

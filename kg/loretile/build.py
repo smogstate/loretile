@@ -222,6 +222,7 @@ for short, m in modules.items():
 ops_text = open(os.path.join(SRC, 'ops.cljc'), encoding='utf-8').read()
 OPS_SRC = source('src-ops', 'src/loretile/ops.cljc', 'src/loretile/ops.cljc')
 node('e-change', 'change', 'A raw `change` event: a list of ops (graph-set, node-set, node-remove, edge-set, edge-remove) applied atomically and guarded together.', 'event', OPS_SRC)
+node('e-include', 'include', 'An include change: the pins (:includes) and the included declarations as prefix/name, marked :included-from — built by fold/include-ops from published snapshots, on the server, under fold/*including* (POST /api/graph/include, the seeding of include intents).', 'event', source('src-includes-md', 'wiki/Ontology-Includes.md', 'wiki/Ontology-Includes.md'))
 for m in re.finditer(r'\(defn ([\w\-!?]+)\s+(?:"((?:[^"\\]|\\.)*)"\s+)?\[', ops_text):
     name, doc = m.group(1), m.group(2)
     if name == 'change':
@@ -264,6 +265,7 @@ for short, m in modules.items():
     for k in m['keys']:
         edge('m-' + short, 's-' + k, 'stores-in', 'inferred-from-data', 'names the key "' + k + '"')
 edge('m-blobs', 's-opfs', 'stores-in', 'inferred-from-data', 'navigator.storage.getDirectory')
+edge('m-fold', 'e-include', 'emits', 'inferred-from-data', 'fold/include-ops builds it (the server writes it)')
 
 # ---------------------------------------------------------------- MECHANICAL: gates
 gates = {}
@@ -302,6 +304,7 @@ DECISIONS = [
     ('d-assistant', 'Assistant design 2026-10-02', 'wiki/Assistant-Design-2026-10-02.md', 'One assistant, mode by screen; look-don\'t-touch tools; actions only on tap; the tutor\'s fence.'),
     ('d-review-b', 'Review 2026-10-02 (b)', 'wiki/Review-2026-10-02-b.md', 'Verdict hardening for Python asserts, honest items, generated questions ruling, batched question drafting.'),
     ('d-profiles', 'Profiles', 'wiki/Profiles.md', 'One graph tool, several ontologies; competency questions checked by the fold; the coding agent as the second consumer.'),
+    ('d-includes', 'Ontology includes', 'wiki/Ontology-Includes.md', 'An ontology includes PUBLISHED, immutable versions of others as a pinned read-only copy under a prefix; the server alone builds the include and syncs data graphs; shipped packs at urn:loretile:pack:*.'),
 ]
 for did, title, ref, d in DECISIONS:
     node(did, title, d, 'decision', source('src-' + did, ref, ref))
@@ -405,6 +408,9 @@ F = [
     ('f-onto-import', 'Ontology import from Turtle',
      'A Turtle file from an ontology editor starts a graph: classes become node types, object properties relations; the order only when stated; what Loretile does not model is counted and shown.',
      ['turtle', 'store', 'ui'], ['import-check', 'g-fold-tests'], 'd-profiles', 'f-profiles'),
+    ('f-includes', 'Ontology includes and published versions',
+     'An ontology publishes immutable versions (semver checked against the last: a breaking change only in a major) and includes other ontologies\' published versions: their declarations copied in as `prefix/name`, marked :included-from, read-only (the guard\'s :included-read-only), pinned in the graph property :includes, built by fold/include-ops on the server (POST /api/graph/include, preview first) — which also gives every data graph its ontology\'s new copy. The ontology page\'s Versions and Includes, the map\'s prefix badge and «Hide included», a read-only popup, «included by N» in the Graphs view, RDF owl:imports; shipped packs (urn:loretile:pack:core) seeded read-only with their version, include intents expanded at seed.',
+     ['fold', 'schema', 'ui', 'store', 'sync', 'rdf', 'turtle', 'design', 'patch'], ['includes-check', 'versions-check', 'g-fold-tests'], 'd-includes', 'f-profiles'),
     ('f-settings', 'Settings page',
      '#/settings (ui/settings-page): kintale-shaped sections — Общие (language, theme), Ассистент (the model the server names), the token budget (ui/budget-section).',
      ['ui', 'chat', 'llm'], ['budget-check', 'lang-check'], 'd-ux', None),
@@ -490,6 +496,20 @@ R = [
     ('r-questions-counted', 'Questions are counted, never shown',
      'Tools give a model question counts per kind and level, never a stem, option or key — the tutor must not give a check away.',
      ['f-tools', 'm-graph-tools'], 'd-assistant'),
+]
+R += [
+    ('r-included-read-only', 'Included declarations are the include\'s alone',
+     'A node, edge or question marked :included-from and the graph property :includes are written only under fold/*including* (an include, a copy, the seeding); every other path is refused by the guard. Names are prefix/name: read with profile/qname, never name.',
+     ['f-includes', 'm-fold'], 'd-includes'),
+    ('r-version-immutable', 'A published version never changes',
+     'A version is an immutable snapshot beside the graph, written by INSERT only; its hash is SHA-256 of the canonical snapshot; an include pins a version, never a head.',
+     ['f-includes'], 'd-includes'),
+    ('r-server-syncs-copies', 'The server alone gives data graphs their ontology\'s copy',
+     'After every write to an ontology graph the server syncs the data graphs on it (never-break, refusals kept); no browser path writes a copy but a person\'s own bind, migrate or move.',
+     ['f-includes', 'm-store', 'm-sync'], 'd-includes'),
+    ('r-shipped-read-only', 'Shipped graphs are read-only',
+     'Demo originals (urn:loretile:demo:*) and packs (urn:loretile:pack:*) — schema/shipped? — are written only while the server seeds them; a person duplicates one to change it.',
+     ['f-includes', 'm-schema', 'm-store'], 'd-includes'),
 ]
 # rules an edit elsewhere can break live in CLAUDE.md; the rest in wiki/Code.md
 IN_CODE_MD = {'r-generated-private', 'r-publication-cut', 'r-mastery-key', 'r-staleness-on-material'}

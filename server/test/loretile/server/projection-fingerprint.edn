@@ -7,11 +7,11 @@
   "../kg/demo/business-model.ru.edn"
   {:events "031b0bc333595878", :rows "380567ea1f43a50f"},
   "../kg/demo/guide.de.edn"
-  {:events "5b72da11cc7308cc", :rows "276105d039619a24"},
+  {:events "891b2ec3a315f976", :rows "6492bf983ebb50da"},
   "../kg/demo/guide.en.edn"
-  {:events "73dd940f4c8f8a03", :rows "30e704323e4ed8a4"},
+  {:events "e579946364b03c6f", :rows "bace787bf9a516fb"},
   "../kg/demo/guide.ru.edn"
-  {:events "467242c4416ce763", :rows "dfac2111d35cc506"},
+  {:events "90bd04ccb8b7ffdd", :rows "157a35295c058d02"},
   "../kg/demo/infosec.de.edn"
   {:events "5607234696cbc04d", :rows "847ba052272106dd"},
   "../kg/demo/infosec.en.edn"
@@ -32,6 +32,12 @@
   {:events "0e1c9e80f0ebbf10", :rows "2c442ebf8ca65962"},
   "../kg/demo/log.ru.edn"
   {:events "d0d5a44e612fd1a4", :rows "8f357d90e7ce74a5"},
+  "../kg/demo/pack-core.de.edn"
+  {:events "d53ef0892bd4cd41", :rows "9d388fbd06a9283f"},
+  "../kg/demo/pack-core.en.edn"
+  {:events "1e2673880ea34309", :rows "3a7c6a7b7ee8768d"},
+  "../kg/demo/pack-core.ru.edn"
+  {:events "5ee5a0c79b4199a3", :rows "cce2ebe40cd02a94"},
   "../kg/demo/platform-model.de.edn"
   {:events "34fed7fb3f57b27b", :rows "f86fb4b8de4aa2d7"},
   "../kg/demo/platform-model.en.edn"

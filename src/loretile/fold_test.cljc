@@ -2637,3 +2637,412 @@ its processes and roles.'''@en .
     (testing "*1.. in a star query reaches as far as a range may"
       (is (= query/max-hops (:depth (query/star-of "MATCH (c {id: 'x'})-[*1..]-(n) RETURN c, n")))))))
 
+(deftest a-time-is-an-instant-and-now-is-the-runs
+  (let [voc {:types {"Step" {:title "Step" :fields {"started" {:bases #{"date-time"}} "name" {:bases #{"text"}}} :open? false}}
+             :interfaces {} :relations {}}
+        w #(get-in (query/check-filter % voc) [:plan :where])
+        probs #(set (map :key (:problems (query/check-filter % voc))))
+        day 86400000]
+    (testing "now() ± a duration: the plan keeps now's offset, bound by the backend per run"
+      (is (= [:cmp "<" [:prop "n" "started"] [:time :now (* -2 day)]] (w "started < now() - duration('P2D')")))
+      (is (= [:cmp ">" [:prop "n" "started"] [:time :now (+ day (* 12 3600000))]] (w "started > NOW() + duration('P1DT12H')")))
+      (is (= [:cmp "<" [:time :now 0] [:prop "n" "started"]] (w "now() < started")) "either side"))
+    (testing "date(…) / datetime(…): a fixed instant, epoch ms UTC (no zone: UTC)"
+      (is (= [:time nil 1796083200000] (nth (w "started >= date('2026-12-01')") 3)))
+      (is (= [:time nil (+ 1796083200000 (* 7 day))] (nth (w "started >= date('2026-12-01') + duration('P1W')") 3)))
+      (is (= [:time nil (+ 1796083200000 (* 8 3600000))] (nth (w "started >= datetime('2026-12-01T10:00:00+02:00')") 3)))
+      (is (= [:time nil (+ 1796083200000 (* 10 3600000))] (nth (w "started >= datetime('2026-12-01T10:00')") 3)))
+      (is (= 1709251199500 (query/instant-ms "2024-02-29T23:59:59.5Z")) "a leap day, a fraction")
+      (is (= #{:bad-date} (probs "started > date('2026-02-30')")) "no rolling over into March")
+      (is (= #{:bad-datetime} (probs "started > datetime('soon')"))))
+    (testing "durations: weeks, days, hours, minutes, seconds — never months or years"
+      (is (= [(* 7 day) 300000 1500] (map query/duration-ms ["P1W" "PT5M" "PT1.5S"])))
+      (is (= #{:duration-months} (probs "started < now() - duration('P1M')")))
+      (is (= #{:duration-months} (probs "started < now() - duration('P1Y')")))
+      (is (= #{:bad-duration} (probs "started < now() - duration('PT')"))))
+    (testing "a time is compared only with a date-time field"
+      (is (= #{:not-date-time} (probs "name < now()")))
+      (is (= #{:not-date-time} (probs "title < now()")) "a built-in is no date-time")
+      (is (= #{:not-date-time} (set (map :key (:problems (query/check "MATCH (s:Step) WHERE s.name > date('2026-01-01') RETURN s" voc))))))
+      (is (seq (:problems (query/check-filter "now() < now()" voc))) "two times: no field — it does not read"))
+    (testing "the words are the language's only before «(»: a field may be called now or date"
+      (let [voc2 (assoc-in voc [:types "Step" :fields "date"] {:bases #{"text"}})]
+        (is (= [:cmp "=" [:prop "n" "date"] [:val "x"]] (get-in (query/check-filter "date = 'x'" voc2) [:plan :where]))))
+      (is (= [[:kw "now"] [:punct "("] [:punct ")"] [:space " "] [:op "-"]] (take 5 (drop 4 (query/spans "started < now() - duration('P2D')" voc {:filter? true}))))))))
+
+
+;; --- ontology includes, slice 1 (wiki/Ontology-Includes.md) -----------------------
+;; The include itself (fold/include-ops, POST /api/graph/include) is slice 2: these
+;; write its change by hand, under the flag only an include binds.
+
+(def ^:private flow-g "urn:loretile:pack:flow")
+(def ^:private flow-pin {:urn "urn:loretile:pack:flow:1.0.0" :prefix "flow"})
+(def ^:private flow-mark {:included-from {:graph flow-g}})
+(defn- marked [m] (merge m flow-mark))
+
+(defn- lending-ns [ev] (assoc ev :ev/ns "urn:acme:lending" :ev/actor "a-anna"))
+
+(def ^:private lending-base
+  [(lending-ns (ch [:graph-set {:ontology "ontology" :title "Lending"}]
+                   [:node-set "Loan" {:title "Loan"}]
+                   [:node-set "Case" {:title "Case"}]))])
+
+(def ^:private flow-include
+  (lending-ns
+   (ch [:graph-set {:includes [flow-pin]}]
+       [:node-set "flow/Stateful" (marked {:title "Stateful" :kind :interface
+                                           :properties {"fields" {"flow/state" {"value" "text" "enum" ["open" "closed"]}}}})]
+       [:node-set "flow/Case" (marked {:title "Case"})]
+       [:node-set "flow/Step" (marked {:title "Step"})]
+       [:edge-set "flow/Case" :implements "flow/Stateful" flow-mark]
+       [:edge-set "flow/Case" :flow/next "flow/Step" (marked {:label "next" :inverse "comes after"})]
+       [:node-set "flow/cq-steps" (marked {:is :cq :question "Which steps does a case go through?"
+                                           :pattern {:relation :flow/next :from-type :flow/Case}})])))
+
+(defn- including [kg ev] (binding [f/*including* true] (f/guard kg ev)))
+(defn- err [kg & ops] (:error (f/guard kg (lending-ns (ch-ops ops)))))
+
+(deftest an-ontology-includes-another-read-only
+  (let [base (f/kg lending-base)
+        lending (f/kg (conj lending-base flow-include))]
+    (testing "an include is written only under the flag an include binds"
+      (is (nil? (including base flow-include)))
+      (is (= :included-read-only (:error (f/guard base flow-include))) "unbound: refused at its pins"))
+    (testing "the mark is the engine's own field, never a property"
+      (is (= {:graph flow-g} (get-in lending [:concepts "flow/Case" :included-from])))
+      (is (f/included? (first (filter #(= :flow/next (:type %)) (:edges lending)))))
+      (is (f/included? (get-in lending [:cqs "flow/cq-steps"])))
+      (is (= [flow-pin] (get-in lending [:graph :includes]))))
+    (testing "A uses what it included: implements, narrows, links — ordinary edges and fields of its own"
+      (is (nil? (err lending [:edge-set "Loan" :implements "flow/Stateful" {}]
+                             [:node-set "Loan" {:properties {"fields" {"flow/state" {"required" true}}}}])))
+      (is (nil? (err lending [:edge-set "Loan" :flow/next "flow/Step" {}])) "an included relation between A's own type and an included one")
+      (is (nil? (err lending [:edge-set "flow/Case" :handles "Loan" {:label "handles"}])) "A's own relation from an included type"))
+    (testing "read-only, op by op"
+      (is (= :included-read-only (err lending [:node-set "flow/Case" {:title "Fall"}])) "node-set")
+      (is (= :included-read-only (err lending [:node-set "Loan" flow-mark])) "the mark set by hand")
+      (is (= :included-read-only (err lending [:node-remove "flow/Case"])) "node-remove")
+      (is (= :included-read-only (err lending [:node-remove "flow/cq-steps"])) "an included question")
+      (is (= :included-read-only (err lending [:edge-set "flow/Case" :flow/next "flow/Step" {:label "then"}])) "edge-set on an included edge")
+      (is (= :included-read-only (err lending [:edge-remove "flow/Case" :implements "flow/Stateful"])) "edge-remove")
+      (is (= :included-read-only (err lending [:edge-set "flow/Step" :implements "flow/Stateful" {}])) "an included type implements only what it brought")
+      (is (= :included-read-only (err lending [:edge-set "Loan" :flow/next "flow/Step" {:label "goes to"}])) "an included relation's words are its own")
+      (is (= :included-read-only (err lending [:edge-set "Loan" :flow/next "flow/Step" {:properties {"fields" {"why" {"value" "text"}}}}])) "and its fields")
+      (is (= :included-read-only (err lending [:edge-set "flow/Case" :handles "Loan" {:properties {"max" 1}}])) "a link rule from a type not A's own")
+      (is (= :included-read-only (err lending [:graph-set {:includes []}])) "the pins"))
+    (testing "every path to a write meets the same guard: review marks, results actions, undo"
+      (is (= :included-read-only (:error (f/guard lending (lending-ns (merge (ch) (ops/mark-reviewed ["flow/Case"])))))))
+      (is (= :included-read-only (:error (f/guard lending (lending-ns (merge (ch) (ops/set-field ["flow/Case"] "color" "red")))))))
+      (is (= :included-read-only (:error (f/guard lending (lending-ns (merge (ch) (ops/retype ["flow/Step"] :interface)))))))
+      (let [undo (f/undo-ops base flow-include)]
+        (is (seq undo))
+        (is (= :included-read-only (:error (f/guard lending (lending-ns (ch-ops undo))))) "an include is never undone by an undo")))
+    (testing "a pending proposal an include wrote is read-only too"
+      (let [k (f/kg (conj lending-base flow-include
+                          (lending-ns (ch [:node-set "flow/Draft" (marked {:title "Draft" :status :proposed :provenance :llm-drafted})]))))]
+        (is (f/included? (get-in k [:proposals "flow/Draft"])))
+        (is (= :included-read-only (err k [:node-set "flow/Draft" {:status :accepted}])))))
+    (testing "an ontology's OWN names hold no «/»"
+      (is (= :own-name-slash (err lending [:node-set "my/Thing" {:title "Thing"}])))
+      (is (= :own-name-slash (err lending [:edge-set "Loan" :my/rel "Case" {}])) "nor its relations")
+      (is (= :own-name-slash (err lending [:node-set "q/1" {:is :cq :question "Who?"}])) "nor its questions")
+      (is (nil? (err lending [:node-set "Thing" {:title "Thing" :properties {"fields" {"note/x" {"value" "text"}}}}])) "field names are no own names")
+      (is (nil? (f/guard (f/kg [(ch [:graph-set {:ontology "custom" :ontology-copy {:id "custom" :title "" :node-types [{:id :T :label "T"}] :relations []}}])])
+                         (ch [:node-set "a/b" {:title "AB" :kind :T}])))
+          "and a data graph names its nodes as it likes"))))
+
+(deftest included-names-are-qualified
+  (let [lending (f/kg (conj lending-base flow-include
+                            (lending-ns (ch [:edge-set "Loan" :implements "flow/Stateful" {}]
+                                            [:edge-set "Loan" :flow/next "flow/Step" {}]))))
+        v (f/vocabulary lending)]
+    (testing "the vocabulary keeps the prefix: prefix/name beside A's own bare names"
+      (is (= #{:Loan :Case :flow/Case :flow/Step} (set (map :id (:node-types v)))))
+      (is (= [:flow/Stateful] (mapv :id (:interfaces v))))
+      (is (= {:label "next" :from #{:flow/Case :Loan} :to #{:flow/Step}} (select-keys (profile/relation v :flow/next) [:label :from :to])))
+      (is (= "flow/next" (profile/label (assoc-in v [:relations 0 :label] nil) (:id (first (:relations v))))))
+      (is (nil? (typing/problems v))))
+    (testing "typing: an inherited prefixed field, its origin by its whole name"
+      (let [d (typing/describe v :Loan)
+            st (first (filter #(= "flow/state" (:name %)) (:fields d)))]
+        (is (= ["flow/Stateful"] (:interfaces d)))
+        (is (= ["flow/Stateful"] (:origin st)))
+        (is (= ["open" "closed"] (:enum st)))))
+    (let [copy (f/ontology-copy-op lending "urn:acme:lending" "v1")
+          data (f/kg [(ch [:graph-set {:title "Loans"}]) (ch copy)])]
+      (testing "a data graph's copy carries them; nodes and edges name them; the copy's questions lose the mark"
+        (is (some? copy))
+        (is (not (f/included? (first (:ontology-cqs (second copy))))))
+        (is (nil? (f/guard data (ch [:node-set "c1" {:title "C1" :kind :flow/Case :properties {"flow/state" "open"}}]
+                                    [:node-set "s1" {:title "S1" :kind :flow/Step}]
+                                    [:edge-set "c1" :flow/next "s1" {}]))))
+        (is (= :property-misfit (:error (f/guard data (ch [:node-set "c1" {:title "C1" :kind :flow/Case :properties {"flow/state" "lost"}}]))))))
+      (testing "the row codec keeps them"
+        (let [n {:kind :flow/Case :properties {"flow/state" "open"} :included-from {:graph flow-g}}]
+          (is (= n (gs/<-json (gs/->json n))))))
+      (testing "the query language: a label, a relation and a field with one «/»"
+        (let [voc (query/vocabulary (:profile data))
+              r (query/check "MATCH (c:flow/Case)-[:flow/next]->(s) WHERE c.flow/state = 'open' RETURN c" voc)]
+          (is (empty? (:problems r)) (pr-str (:problems r)))
+          (is (= ["flow/next"] (vec (query/relations-used (:plan r)))))
+          (is (seq (:problems (query/check "MATCH (c:flow/Nope) RETURN c" voc))) "an unknown one is still unknown")
+          (is (some #{[:label "flow/Case"]} (query/spans "MATCH (c:flow/Case) RETURN c" voc)))
+          (is (some #{[:rel "flow/next"]} (query/spans "MATCH (c)-[:flow/next]->(s) RETURN c" voc)))))
+      (testing "the patch's JSON: type \"flow/Case\", a property \"flow/state\""
+        (let [r (f/map-reader data)
+              ops (lp/->ops {:nodes [{:id "c2" :type "flow/Case" :title "C2" :properties {:flow/state "closed"}}]
+                             :edges [{:from "c2" :relation "flow/next" :to "s1"}]}
+                            (lp/reader-ctx r))]
+          (is (= [:node-set "c2" {:status :accepted :kind :flow/Case :title "C2" :properties {"flow/state" "closed"}}] (first ops)))
+          (is (= :flow/next (nth (second ops) 2)))))
+      (testing "the read tools name them whole"
+        (is (str/includes? (gt/describe-ontology data) "flow/Case"))
+        (is (str/includes? (gt/describe-ontology data) "flow/next"))))))
+
+(deftest an-include-is-checked-whole
+  (let [base (f/kg lending-base)
+        lending (f/kg (conj lending-base flow-include))
+        pins (fn [& xs] [:graph-set {:includes (vec xs)}])
+        incl (fn [kg & ops] (:error (including kg (lending-ns (ch-ops ops)))))
+        incl* (fn [kg & ops] (including kg (lending-ns (ch-ops ops))))]
+    (testing "the pins' shape"
+      (is (= :invalid-schema (incl base (pins {:urn "urn:loretile:pack:flow" :prefix "flow"}))) "a pin names a published version")
+      (is (= :invalid-schema (incl base (pins {:urn "urn:loretile:pack:flow:1.0.0" :prefix "fl/ow"}))))
+      (is (= :invalid-schema (incl (f/kg [(ch [:graph-set {:title "data"}])]) (pins flow-pin))) "only an ontology includes"))
+    (testing "NAMES: one prefix names one URN; a marked declaration under its graph's prefix"
+      (is (= :include-prefix-taken (incl base (pins flow-pin {:urn "urn:other:flow:1.0.0" :prefix "flow"}))))
+      (is (= :include-prefix-taken (incl base (pins {:urn "urn:xx:b:1.0.0" :prefix "b" :brings [{:urn "urn:other:flow:2.0.0" :prefix "b"}]}))))
+      (is (= :include-bad-name (incl base (pins flow-pin) [:node-set "Step" (marked {:title "Step"})])) "an included name has its prefix")
+      (is (= :include-bad-name (incl base (pins flow-pin {:urn "urn:xx:b:1.0.0" :prefix "b"}) [:node-set "b/Step" (marked {:title "Step"})]))
+          "the prefix of the graph that declares it")
+      (is (= :include-edge-taken (incl (f/apply-event lending (lending-ns (ch [:edge-set "flow/Case" :flow/handles "flow/Step" {}])))
+                                       (pins flow-pin) [:edge-set "flow/Case" :flow/handles "flow/Step" flow-mark]))
+          "an included edge never lands on one of A's own"))
+    (testing "DIAMONDS and CYCLES"
+      (is (= :include-diamond (incl base (pins {:urn "urn:xx:b:1.0.0" :prefix "b" :brings [{:urn "urn:xx:c:1.0.0" :prefix "c"}]}
+                                               {:urn "urn:xx:c:2.0.0" :prefix "c"}))))
+      (is (nil? (incl base (pins {:urn "urn:xx:b:1.0.0" :prefix "b" :brings [{:urn "urn:xx:c:2.0.0" :prefix "c"}]}
+                                 {:urn "urn:xx:c:2.0.0" :prefix "c"})))
+          "one version of each, both roots moved together")
+      (is (= :include-cycle (incl base (pins {:urn "urn:xx:b:1.0.0" :prefix "b" :brings [{:urn "urn:acme:lending:1.0.0" :prefix "l"}]}))))
+      (is (= :include-cycle (incl base (pins {:urn "urn:acme:lending:2.0.0" :prefix "l"}))) "directly"))
+    (testing "IN USE, read before the change: A's own edges, relations and questions"
+      (let [using (f/apply-event lending (lending-ns (ch [:edge-set "Loan" :implements "flow/Stateful" {}])))
+            r (incl* using (pins flow-pin) [:node-remove "flow/Stateful"])]
+        (is (= :include-in-use (:error r)))
+        (is (= {:edges [["Loan" "flow/Stateful" :implements]]} (:detail r)) "the edge the removal would have taken along"))
+      (let [using (f/apply-event lending (lending-ns (ch [:edge-set "Loan" :flow/next "flow/Step" {}])))]
+        (is (= {:edges [["Loan" "flow/Step" :flow/next]]}
+               (:detail (incl* using (pins flow-pin) [:edge-remove "flow/Case" :flow/next "flow/Step"])))
+            "a relation gone that A's own edge still is"))
+      (let [asking (f/apply-event lending (lending-ns (ch [:node-set "cq-loans" {:is :cq :question "Which steps does a loan take?"
+                                                                                  :pattern {:relation :flow/next}}]
+                                                          [:node-set "cq-cases" {:is :cq :question "Which cases are there?"
+                                                                                 :query "MATCH (c:flow/Case) RETURN c"}])))]
+        (is (= {:questions ["cq-loans"]} (:detail (incl* asking (pins flow-pin) [:edge-remove "flow/Case" :flow/next "flow/Step"]))))
+        (is (= {:questions ["cq-cases" "cq-loans"]} (:detail (incl* asking (pins flow-pin) [:node-remove "flow/Case"]))) "by pattern and by query"))
+      (is (nil? (incl lending (pins flow-pin) [:node-remove "flow/Stateful"])) "nothing of A's uses it: removed"))
+    (testing "the model: a draft after it, and only NEW problems — staged"
+      (is (= :bad-profile (incl (f/apply-event lending (lending-ns (ch [:edge-set "Loan" :follows "Case" {:ordering? true}])))
+                                (pins flow-pin) [:edge-set "flow/Step" :flow/after "flow/Case" (marked {:ordering? true})]))
+          "two ordering relations: no vocabulary")
+      (let [two-owners (f/kg (conj lending-base flow-include
+                                   (lending-ns (ch [:node-set "Loan" {:properties {"fields" {"x" {"value" "text"}}}}]
+                                                   [:node-set "Case" {:properties {"fields" {"x" {"value" "text"}}}}]))))]
+        (is (= [:model] (take 1 (typing/staged-problems (f/vocabulary two-owners)))))
+        (is (= :include-model-first (incl two-owners (pins flow-pin))) "an earlier stage failing before: fix the model first"))
+      (let [bad-id (f/kg (conj lending-base flow-include (lending-ns (ch [:node-set "Loan" {:properties {"identity" "nope"}}]))))]
+        (is (= [:effect] (take 1 (typing/staged-problems (f/vocabulary bad-id)))))
+        (is (nil? (incl bad-id (pins flow-pin))) "the last stage's problems left as they were: no new one")
+        (is (= :bad-model (incl bad-id (pins flow-pin) [:node-set "flow/Step" (marked {:properties {"identity" "nada"}})]))
+            "a new one refuses it")))))
+
+(deftest an-imported-including-ontology-is-a-fork
+  (let [[evs forked?] (f/fork-includes (into lending-base [flow-include (lending-ns (ch [:edge-set "Loan" :implements "flow/Stateful" {}]))]))
+        r (f/replay f/empty-kg evs)
+        k (:kg r)]
+    (is forked?)
+    (is (nil? (:error r)) (pr-str (:error r)))
+    (is (some? k) "replayed through the guard, unbound")
+    (is (= {"flow" flow-g} (get-in k [:graph :forked])))
+    (is (nil? (get-in k [:graph :includes])))
+    (is (not-any? f/included? (vals (:concepts k))) "its declarations its own")
+    (is (nil? (f/guard k (ch [:node-set "flow/Case" {:title "Fall"}]))) "and editable")
+    (is (= :own-name-slash (:error (f/guard k (ch [:node-set "other/X" {:title "X"}])))) "a prefix it never forked stays refused")
+    (is (= :include-prefix-taken (:error (including k (lending-ns (ch [:graph-set {:includes [flow-pin]}])))))
+        "its forked prefix names its own declarations: no include takes it")
+    (is (= [lending-base false] (f/fork-includes lending-base)) "a log with no include is left alone")))
+
+(deftest a-versioned-urn-names-a-version-never-a-graph
+  (is (schema/versioned-urn? "urn:loretile:pack:flow:1.3.0"))
+  (is (not (schema/graph-id? "urn:loretile:pack:flow:1.3.0")) "no graph's own URN ends in a version")
+  (is (schema/graph-id? "urn:loretile:pack:flow"))
+  (is (schema/graph-id? "urn:acme:v1.3") "a part that is no x.y.z is a name")
+  (is (= "urn:loretile:pack:flow" (schema/urn-base "urn:loretile:pack:flow:1.3.0")))
+  (is (= "1.3.0" (schema/urn-version "urn:loretile:pack:flow:1.3.0")))
+  (is (= "urn:acme:x" (schema/urn-base "urn:acme:x"))))
+
+;; --- ontology includes, slice 2: the include's change (fold/include-ops) ---------
+;; Snapshots as loretile.server.versions stores them: canonical, string keys.
+
+(def ^:private gb "urn:xx:b")
+(def ^:private gc "urn:xx:c")
+
+(defn- c-snap [v]
+  {"nodes" (cond-> [{"id" "Named" "kind" "interface" "title" "Named" "definition" ""
+                     "properties" {"fields" {"name" {"value" "text"}}}}]
+             (= v 2) (conj {"id" "Tag" "title" "Tag" "definition" ""}))
+   "edges" (cond-> [] (= v 2) (conj {"from" "Tag" "type" "implements" "to" "Named"}))
+   "cqs" []})
+
+(defn- b-snap
+  "B including C at version `cv` (B's own prefix for it: «core»)."
+  [cv & [{:keys [note?]}]]
+  (let [cm {"included-from" {"graph" gc}}]
+    {"nodes" (concat [{"id" "Case" "title" "Case" "definition" "" "properties" (cond-> {"fields" {"state" {"value" "text" "enum" ["open" "closed"]}}}
+                                                                                   note? (assoc "note" "a property"))}
+                      {"id" "Step" "title" "Step" "definition" ""}]
+                     (map #(merge (update % "id" (fn [x] (str "core/" x))) cm) (get (c-snap cv) "nodes")))
+     "edges" (concat [{"from" "Case" "type" "implements" "to" "core/Named"}
+                      {"from" "Case" "type" "next" "to" "Step" "label" "next"}]
+                     (map #(merge (-> % (update "from" (fn [x] (str "core/" x))) (update "to" (fn [x] (str "core/" x)))) cm) (get (c-snap cv) "edges")))
+     "cqs" [{"id" "cq-steps" "question" "Which steps does a case take?" "pattern" {"relation" "next" "from-type" "Case"}
+             "query" "MATCH (c:Case)-[:next]->(s) WHERE c.state = 'open' RETURN s"}]
+     "includes" [{"urn" (str gc ":" cv ".0.0") "prefix" "core" "hash" (str "hc" cv)}]
+     "renames" {"follows" "next"}
+     "prefix" "flow"
+     "title" "B"}))
+
+(defn- b-add [v cv & [o]] {:urn (str gb ":" v ".0.0") :hash (str "hb" v) :snapshot (b-snap cv o)})
+(defn- c-add [cv] {:urn (str gc ":" cv ".0.0") :hash (str "hc" cv) :snapshot (c-snap cv)})
+
+(def ^:private a-base
+  (f/kg [(assoc (ch [:graph-set {:ontology "ontology" :title "A"}] [:node-set "Loan" {:title "Loan"}])
+                :ev/ns "urn:acme:a" :ev/actor "a-anna")]))
+
+(defn- include
+  "Ops of include-ops on `kg`, judged under the flag: [kg' ops error]."
+  [kg adds removes]
+  (let [{:keys [ops]} (f/include-ops kg adds removes)
+        ev (assoc (ch-ops ops) :ev/ns "urn:acme:a" :ev/actor "a-anna")
+        err (binding [f/*including* true] (f/guard kg ev))]
+    [(if err kg (f/apply-event kg ev)) ops err]))
+
+(defn- marked-ids [kg g] (set (concat (for [[id n] (:concepts kg) :when (= g (get-in n [:included-from :graph]))] id)
+                                     (for [[id q] (:cqs kg) :when (= g (get-in q [:included-from :graph]))] id))))
+
+(deftest an-include-is-built-from-published-snapshots
+  (let [[k1 ops1 err1] (include a-base [(b-add 1 1)] nil)]
+    (testing "step 1: include B 1.0 bringing C 1.0 — pins, declarations named and marked by who DECLARES them"
+      (is (nil? err1) (pr-str err1))
+      (is (= [:graph-set {:includes [{:urn "urn:xx:b:1.0.0" :prefix "flow" :hash "hb1" :title "B"
+                                      :brings [{:urn "urn:xx:c:1.0.0" :prefix "core" :hash "hc1"}]
+                                      :renames {:flow/follows :flow/next}}]}]
+             (first ops1))
+          "B's suggested prefix; C under the prefix B gave it; B's renames inside its pin")
+      (is (= #{"flow/Case" "flow/Step" "flow/cq-steps"} (marked-ids k1 gb)))
+      (is (= #{"core/Named"} (marked-ids k1 gc)) "what B brings, marked with C — its declaring graph")
+      (is (= {"flow/state" {"value" "text" "enum" ["open" "closed"]}} (get-in k1 [:concepts "flow/Case" :properties "fields"])) "fields qualified")
+      (is (some #(= [:from "flow/Case" :to "core/Named" :type :implements] [:from (:from %) :to (:to %) :type (:type %)]) (:edges k1)))
+      (is (= {:relation :flow/next :from-type :flow/Case} (get-in k1 [:cqs "flow/cq-steps" :pattern])))
+      (is (= "MATCH (c:flow/Case)-[:flow/next]->(s) WHERE c.flow/state = 'open' RETURN s" (get-in k1 [:cqs "flow/cq-steps" :query])))
+      (is (= [:pins :node :edge :cq] (vec (dedupe (for [[o _ b] ops1] (cond (= :graph-set o) :pins (= :edge-set o) :edge (= :cq (:is b)) :cq :else :node)))))
+          "order: pins, nodes, edges, questions"))
+    (testing "the data graph's copy carries what it was built on"
+      (is (= [{:urn gb :version "1.0.0" :hash "hb1"} {:urn gc :version "1.0.0" :hash "hc1"}]
+             (:ontology-includes (second (f/ontology-copy-op k1 "urn:acme:a" "v1")))))
+      (is (= {:flow/follows :flow/next} (f/relation-renames k1)) "renames read out of the pins"))
+    (testing "step 2: C directly at the version B brings — only the pins change; at another, a diamond"
+      (let [[k2 ops2 err2] (include k1 [(c-add 1)] nil)]
+        (is (nil? err2))
+        (is (= 1 (count ops2)) "no node op")
+        (is (= [gb gc] (map #(schema/urn-base (:urn %)) (get-in k2 [:graph :includes]))))
+        (is (= :include-diamond (:error (nth (include k1 [(c-add 2)] nil) 2))))
+        (testing "step 3: C moved to c2 and B re-pinned to b2: alone refused, together written"
+          (is (= :include-diamond (:error (nth (include k2 [(c-add 2)] nil) 2))))
+          (is (= :include-diamond (:error (nth (include k2 [(b-add 2 2)] nil) 2))))
+          (let [[k3 _ err3] (include k2 [(b-add 2 2) (c-add 2)] nil)]
+            (is (nil? err3) (pr-str err3))
+            (is (= #{"core/Named" "core/Tag"} (marked-ids k3 gc)) "C compared c1→c2: Tag added")
+            (is (some #(and (= "core/Tag" (:from %)) (= :implements (:type %))) (:edges k3)))
+            (testing "step 4: remove B — B's go, C's stay (the C root brings them)"
+              (let [[k4 ops4 err4] (include k3 nil [gb])]
+                (is (nil? err4) (pr-str err4))
+                (is (empty? (marked-ids k4 gb)))
+                (is (= #{"core/Named" "core/Tag"} (marked-ids k4 gc)))
+                (is (not-any? #(= "flow/Case" (second %)) (filter #(= :edge-remove (first %)) ops4))
+                    "an edge a removed node takes along is not removed again")))
+            (testing "step 5: remove C, B stays — only the root entry goes"
+              (let [[k5 ops5 err5] (include k3 nil [gc])]
+                (is (nil? err5))
+                (is (= 1 (count ops5)))
+                (is (= #{"core/Named" "core/Tag"} (marked-ids k5 gc)))))
+            (testing "step 6: remove B and C together — everything goes"
+              (let [[k6 _ err6] (include k3 nil [gb gc])]
+                (is (nil? err6))
+                (is (empty? (concat (marked-ids k6 gb) (marked-ids k6 gc))))
+                (is (nil? (get-in k6 [:graph :includes])))
+                (is (= #{"Loan"} (set (keys (:concepts k6)))))))))))
+    (testing "an update rewrites what changed: a property gone is written nil"
+      (let [[kn _ errn] (include k1 [(b-add 2 1 {:note? true})] nil)
+            [_ ops back] (include kn [(b-add 3 1)] nil)]
+        (is (nil? errn))
+        (is (= "a property" (get-in kn [:concepts "flow/Case" :properties "note"])))
+        (is (nil? back))
+        (is (= [[:node-set "flow/Case" {:properties {"note" nil}}]] (filter #(= :node-set (first %)) ops)))))
+    (testing "in use: A's own edge to a declaration an update drops refuses it"
+      (let [using (f/apply-event k1 (assoc (ch [:edge-set "Loan" :implements "core/Named" {}]) :ev/ns "urn:acme:a" :ev/actor "a-anna"))]
+        (is (= :include-in-use (:error (nth (include using nil [gb]) 2))))))
+    (testing "the includer's prefix: asked, else the root's suggestion"
+      (is (= "fl" (:prefix (first (:includes (f/include-ops a-base [(assoc (b-add 1 1) :prefix "fl")] nil))))))
+      (is (= "b" (f/suggested-prefix "urn:xx:b")))
+      (is (= "flow" (f/suggested-prefix "urn:xx:b" "flow"))))))
+
+(deftest a-data-graph-takes-a-renamed-relation-with-its-copy
+  (let [plan (f/rename-plan {:a :b :b :c} [:graph-set {:ontology-copy {:relations [{:id :c}]}}])
+        k {:edges #{{:from "x" :to "y" :type :a :properties {"w" 1}}}}]
+    (is (= {:a :c :b :c} plan) "followed to the last name the copy has")
+    (is (= [[:graph-set {}] [:edge-remove "x" :a "y"] [:edge-set "x" :c "y" {:properties {"w" 1}}]]
+           (f/sync-ops k [:graph-set {}] plan)))
+    (is (= [[:graph-set {}]] (f/sync-ops nil [:graph-set {}] {})) "no plan: the data graph is not read")))
+
+(deftest included-declarations-leave-review-and-pitfalls-alone
+  (let [[k1] (include a-base [(b-add 1 1)] nil)
+        pits (set (map :detail (f/ontology-pitfalls k1)))]
+    (is (contains? pits "Loan") "A's own isolated type is a pitfall")
+    (is (not-any? #(and (string? %) (str/includes? % "/")) pits) "an included one nothing uses is none"))
+  (let [old {:node-types [{:id :Loan :label "Loan" :implements #{:a :b}}]}
+        new {:node-types [{:id :X :label "X" :implements #{:a}} {:id :Y :label "Y" :implements #{:a :b}}]}]
+    (is (= :Y (f/rebind-suggestion old new :Loan)) "ranked by the interfaces they share")))
+
+;; --- ontology includes, slices 3 and 6: noise, RDF ----------------------------------
+
+(deftest an-including-ontology-exports-its-imports-not-their-declarations
+  (let [[k1] (include a-base [(b-add 1 1)] nil)
+        ttl (rdf/turtle k1 {:title "A" :base (rdf/graph-iri "urn:acme:a") :lang "en" :version "urn:acme:a:1.2.0"})]
+    (is (str/includes? ttl "owl:imports <urn:xx:b:1.0.0>") "each root pinned: its version IRI")
+    (is (not (str/includes? ttl "owl:imports <urn:xx:c")) "what a root brings is ITS import, not A's")
+    (is (str/includes? ttl "owl:versionIRI <urn:acme:a:1.2.0>"))
+    (is (str/includes? ttl "node/Loan>") "A's own declarations")
+    (is (not (str/includes? ttl "flow%2FCase")) "an included declaration is never repeated under A's vocabulary")
+    (is (not (str/includes? ttl "rdfs:label \"Step\"")) "nor its node"))
+  (testing "Turtle import names owl:imports and follows none"
+    (let [{:keys [report]} (turtle/profile
+                            (turtle/parse (str "@prefix owl: <http://www.w3.org/2002/07/owl#> .\n"
+                                                        "<urn:x:o> a owl:Ontology ; owl:imports <urn:loretile:pack:core:1.0.0> .\n"
+                                                        "<urn:x:o#Thing> a owl:Class .\n"))
+                            {:lang "en"})]
+      (is (= ["urn:loretile:pack:core:1.0.0"] (:imports report))))))
+
+(deftest an-included-relation-is-its-own-ontologys-to-justify
+  (let [[k1] (include a-base [(b-add 1 1)] nil)
+        k2 (f/apply-event k1 (assoc (ch [:node-set "cq-loan" {:question "Which loans?" :pattern {:relation :flow/next :from-type :flow/Case}}])
+                                    :ev/ns "urn:acme:a" :ev/actor "a-anna"))]
+    (is (not-any? #(str/includes? (profile/qname %) "/") (f/unjustified-relations k2)))))
+
+(deftest a-pack-is-shipped-read-only
+  (is (= "urn:loretile:pack:core" (schema/pack-id "core")))
+  (is (schema/pack? "urn:loretile:pack:core"))
+  (is (schema/shipped? "urn:loretile:pack:core"))
+  (is (schema/shipped? (schema/demo-id "sql")))
+  (is (not (schema/shipped? "urn:acme:pack:core"))))

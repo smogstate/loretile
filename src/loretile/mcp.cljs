@@ -80,8 +80,9 @@
       (try
         (let [evs (fold/bound (read-log path) #(sibling-model path %))
               bad (first (remove schema/valid? evs))
-              ;; and the guard, replayed in order, as the app's import does
-              r (when-not bad (fold/replay fold/empty-kg evs))]
+              ;; and the guard, replayed in order, as the app's import does — what an
+              ;; include wrote read as written (only read here: nothing is stored)
+              r (when-not bad (binding [fold/*including* true] (fold/replay fold/empty-kg evs)))]
           (cond
             bad (swap! state assoc :mtime now :bad (str "invalid event " (:ev/id bad) ": " (pr-str (schema/explain bad))))
             (:error r) (swap! state assoc :mtime now :bad (str "refused event " (:ev/id (:bad r)) ": " (pr-str (:error r))))

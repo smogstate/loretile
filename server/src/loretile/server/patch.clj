@@ -216,7 +216,7 @@
   "A node or edge as a patch names it: its own fields under their patch
    names (`own`), values that are names as text, its free properties."
   [x own]
-  (cond-> (into {} (for [[pk k] own :let [v (get x k)] :when (some? v)] [pk (if (keyword? v) (name v) v)]))
+  (cond-> (into {} (for [[pk k] own :let [v (get x k)] :when (some? v)] [pk (if (keyword? v) (typing/key-name v) v)]))
     (seq (:properties x)) (assoc :properties (:properties x))))
 
 (def feed-limit
@@ -242,7 +242,7 @@
              (assoc (->json-item (second (gs/row->node class data)) lp/node-fields) :id id))
         es (for [[status data] edges :when (#{"accepted" "proposed"} status)
                  :let [e (gs/row->edge data)] :when (not= :grounded-in (:type e))]
-             (merge {:from (:from e) :relation (name (:type e)) :to (:to e)} (->json-item e lp/edge-fields)))
+             (merge {:from (:from e) :relation (typing/key-name (:type e)) :to (:to e)} (->json-item e lp/edge-fields)))
         current (set (map (juxt :from :relation :to) es))]
     {:graph gid :since since :head head :lastId last-id :more (boolean more)
      :nodes (vec ns) :edges (vec es)

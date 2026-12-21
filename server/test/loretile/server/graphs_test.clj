@@ -535,8 +535,10 @@
     (let [was @config/current]
       (swap! config/current #(-> % (assoc-in [:app :demos] false) (assoc-in [:server :public-dir] "../public")))
       (try
-        (is (= (if (graphs/exists? model) [] [model]) (loretile.server.demos/seed!)) "seeded with demos off, into a database with graphs")
+        ;; the shipped packs too, demos on or off (wiki/Ontology-Includes.md § 2.6)
+        (is (= (if (graphs/exists? model) [] [model]) (remove loretile.schema/pack? (loretile.server.demos/seed!))) "seeded with demos off, into a database with graphs")
         (is (graphs/exists? model))
+        (is (graphs/exists? (loretile.schema/pack-id "core")) "a pack is no example: seeded with demos off")
         (is (= [] (loretile.server.demos/seed!)) "once")
         (finally (reset! config/current was))))
     (is (:ontology-graph? (:kg (graphs/kg-of model))))

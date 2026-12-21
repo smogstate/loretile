@@ -111,7 +111,7 @@
                         (str/join "\n" (concat
                                         (for [[id {:keys [question pattern query]} c] checked]
                                           (str id " — " question (when query (str " [asked as a query: " query "]"))
-                                               (when pattern (str " [" (name (:relation pattern)) (when (:from-type pattern) (str " from " (name (:from-type pattern)))) "]"))
+                                               (when pattern (str " [" (profile/qname (:relation pattern)) (when (:from-type pattern) (str " from " (profile/qname (:from-type pattern)))) "]"))
                                                (cond
                                                  (seq (:problems c)) (str ": the ontology no longer answers it — " (str/join "; " (:problems c)))
                                                  (:count c) (str ": " (:count c) " without an answer"
@@ -120,7 +120,7 @@
                                                  (str ": answered " (:answered c) "/" (:asked c)
                                                       (when (seq (:gaps c)) (str "; gaps (first " (count (:gaps c)) "): " (str/join ", " (map title (:gaps c))))))
                                                  :else ": no pattern — a person judges it")))
-                                        (when (seq loose) [(str "relations no question needs: " (str/join ", " (map name loose)))]))))))
+                                        (when (seq loose) [(str "relations no question needs: " (str/join ", " (map profile/qname loose)))]))))))
       (run (part []) args {}))))
 
 (defn- list-graphs-text []

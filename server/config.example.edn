@@ -67,4 +67,8 @@
 
  ;; graphs kept by the server: the event store (the truth) and the projection
  ;; the server judges and answers reads from, in one SQLite file
- :graphs {:url "sqlite:///var/lib/loretile/loretile.sqlite3"}}
+ :graphs {:url "sqlite:///var/lib/loretile/loretile.sqlite3"}
+
+ ;; conversations: their own SQLite file, so their writes never wait for a graph's;
+ ;; unset: conversations.sqlite3 beside the graphs file — back up the two together
+ :conversations {:url "sqlite:///var/lib/loretile/conversations.sqlite3"}}

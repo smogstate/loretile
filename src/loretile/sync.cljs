@@ -154,10 +154,9 @@
    whose queue was empty when the list was asked (`idle`) and still is: a
    graph stored meanwhile is kept, an edit waiting is never dropped."
   [srv idle]
-  (let [ids (set (map :id srv))
-        demo (schema/demo-id "")]
+  (let [ids (set (map :id srv))]
     (doseq [{:keys [id server?]} @store/graphs
-            :when (and (or server? (str/starts-with? id demo))
+            :when (and (or server? (schema/shipped? id))
                        (idle id) (not (ids id)) (empty? (store/graph-events id)))]
       (store/delete-graph! id))))
 
@@ -653,6 +652,19 @@
                        (swap! busy disj gid)
                        (when (@again gid) (swap! again disj gid) (sync! gid))))))))
 
+;; --- ontology sync: the server's (wiki/Ontology-Includes.md § 2.5) -------------------
+
+(defn copy-settled!
+  "Data graph `gid` as the server's ontology sync leaves it: asks once the
+   syncs queued so far have run (`POST api/graph/synced`) — its refusal, if
+   the newest copy would break its data, kept in `store/sync-refused` — then
+   pulls its rows. The browser writes no copy. A promise, settled either way."
+  [gid]
+  (-> (p/let [{:keys [refused]} (graph-edn "synced" {:graph gid} {:timeout 20000})]
+        (swap! store/sync-refused (if refused #(assoc % gid refused) #(dissoc % gid)))
+        (sync! gid))
+      (p/catch (fn [_] nil))))
+
 ;; --- the loop (vintry's rhythm) ---------------------------------------------------
 
 (defn start!
@@ -665,6 +677,7 @@
   ;; the store asks here for what the server holds: a graph's seed, its whole log
   (reset! store/fetch-seed fetch-seed!)
   (reset! store/fetch-log fetch-log!)
+  (reset! store/await-copy copy-settled!)
   ;; the past view: the server folds the log as it stood (…/view)
   (add-watch store/as-of ::view
              (fn [_ _ _ at]

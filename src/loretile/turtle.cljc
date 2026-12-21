@@ -275,7 +275,8 @@
    whose name says order between one type and itself, else the only
    relation from a type to itself. The reserved ids (implements,
    extends) are renamed (-x). What does not fit — data properties, individuals, SKOS concepts,
-   restrictions — is counted in :report, never silently dropped."
+   restrictions — is counted in :report, never silently dropped; the
+   ontologies it owl:imports are named in :report :imports, never read."
   [{:keys [triples]} {:keys [lang id title]}]
   (let [ix (index triples)
         subjects (:order ix)
@@ -361,7 +362,9 @@
                                  :enumerations (count (typed (str upper "Enumeration")))
                                 :individuals (count (filter #(some class-set (types-of ix %)) subjects))
                                 :skos-concepts (count (typed (str skos "Concept")))
-                                :restrictions (count (filter #((types-of ix %) (str owl "Restriction")) subjects))})}
+                                :restrictions (count (filter #((types-of ix %) (str owl "Restriction")) subjects))})
+                ;; the ontologies it imports: reported, never resolved (wiki/Ontology-Includes.md § 4 slice 6)
+                :imports (vec (when onto (filter string? (objs ix onto (str owl "imports")))))}
         p {:id (or id (some-> onto local-name slug not-empty) "imported")
            :title (or title (some-> onto (#(pick-literal (concat (objs ix % (str rdfs "label")) (objs ix % (str dcterms "title"))) lang)))
                       (some-> onto local-name) "Imported ontology")

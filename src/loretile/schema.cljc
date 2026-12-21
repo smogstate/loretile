@@ -12,12 +12,49 @@
 ;; (no «/»: an id sits in a URL path). Browser and server check the same rule.
 (def graph-id-re #"urn:[a-z0-9][a-z0-9-]{0,30}[a-z0-9](?::[A-Za-z0-9._~-]+)+")
 
-(defn graph-id?
-  "Is `s` a graph id — a URN by the rule above, at most 255 chars?"
+(defn- urn? [s] (boolean (and (string? s) (<= (count s) 255) (re-matches graph-id-re s))))
+
+;; A VERSIONED URN (wiki/Ontology-Includes.md § 2.0a): a last part shaped like a
+;; version names one published version of the ontology the rest names (its
+;; BASE URN, the namespace of its names) — so no graph's own URN ends in one
+(def ^:private version-part #"(.*):(\d+\.\d+\.\d+)")
+
+(defn versioned-urn?
+  "Is `s` a URN naming one published version — `urn:…:flow:1.3.0`?"
   [s]
-  (boolean (and (string? s) (<= (count s) 255) (re-matches graph-id-re s))))
+  (boolean (and (urn? s) (re-matches version-part s))))
+
+(defn urn-base
+  "The base URN of a versioned URN (`urn:…:flow:1.3.0` → `urn:…:flow`); any
+   other string as it is."
+  [s]
+  (or (when (versioned-urn? s) (second (re-matches version-part s))) s))
+
+(defn urn-version "The version a versioned URN names (\"1.3.0\"), or nil." [s]
+  (when (versioned-urn? s) (nth (re-matches version-part s) 2)))
+
+(defn graph-id?
+  "Is `s` a graph id — a URN by the rule above, at most 255 chars, whose
+   last part is no version (`versioned-urn?`)?"
+  [s]
+  (and (urn? s) (not (versioned-urn? s))))
 
 (defn demo-id "The demo graph of `slug` (sql, infosec, vineyard)." [slug] (str "urn:loretile:demo:" slug))
+
+(defn pack-id
+  "The shipped pack `n` (core): an ontology of declarations others include
+   (wiki/Ontology-Includes.md § 2.6), seeded with its version, read-only."
+  [n]
+  (str "urn:loretile:pack:" n))
+
+(defn pack? [id] (let [p (pack-id "")] (= p (subs (str id) 0 (min (count (str id)) (count p))))))
+
+(defn shipped?
+  "Is graph `id` one the server ships and seeds — a demo original or a pack?
+   Read-only: only the seeding writes it."
+  [id]
+  (let [d (demo-id "") s (str id)]
+    (or (pack? s) (= d (subs s 0 (min (count s) (count d)))))))
 
 (def level [:enum :novice :apprentice :professional])
 ;; node types and relations come from the graph's model (wiki/Profiles.md):

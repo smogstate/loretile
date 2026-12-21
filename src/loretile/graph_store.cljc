@@ -167,6 +167,13 @@
   (let [s (or (:definition n) (:text n) (:question n) "")]
     (if (> (count s) 120) (subs s 0 120) s)))
 
+(defn- reviewer
+  "The `reviewed` column: who reviewed node or edge `x` — and for what an
+   INCLUDE wrote, read-only here, the include itself (wiki/Ontology-Includes.md
+   § 2.6): out of «Not reviewed (N)» and the review queue."
+  [x]
+  (or (get-in x [:reviewed :by]) (when (:included-from x) "include")))
+
 (defn node-row
   "A node filed under `at` as the columns of `nodes`, and its full-text
    columns — title, the graph's search fields, the rest (with the embed
@@ -178,7 +185,7 @@
      {:id id :class (name at) :status (some-> (:status n) kw-str)
       :title (:title n) :short (short-of n)
       :parent (or (:concept-id n) (:primary-concept-id n))
-      :text text :text_hash (text-hash text) :data (->json n) :reviewed (get-in n [:reviewed :by])
+      :text text :text_hash (text-hash text) :data (->json n) :reviewed (reviewer n)
       :fts-title (fold-yo (str (:title n))) :fts-fields (fold-yo (fields-text n search))
       :fts-text (fold-yo (str/join ". " (remove str/blank? [(body-text n) (fields-text n embed)])))})))
 
@@ -186,7 +193,7 @@
   "An edge (status \"accepted\"), a proposed edge (\"proposed\") or an object
    link (\"link\") as the columns of `edges`. Its identity is [from type to]."
   [e status]
-  {:from (:from e) :type (kw-str (:type e)) :to (:to e) :status status :data (->json e) :reviewed (get-in e [:reviewed :by])})
+  {:from (:from e) :type (kw-str (:type e)) :to (:to e) :status status :data (->json e) :reviewed (reviewer e)})
 
 (def head-keys [:graph :profile :ontology :ontology-graph? :authors :owner])
 

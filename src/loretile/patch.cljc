@@ -36,9 +36,10 @@
 
 (def ^:private keep-on-replace
   "What `replace` leaves on a node or edge whatever the patch says: the
-   fold's own keys, the class, the identity."
+   fold's own keys, the class, the identity — and an include's mark (the write
+   is then refused as read-only, not as an unknown key)."
   #{:id :is :version :changed-by :changed-at :added-by :stale? :reviewed :provenance :from :to :type
-    :concept-id :primary-concept-id :updated})
+    :concept-id :primary-concept-id :updated :included-from})
 
 (defn id? [x] (and (string? x) (not (str/blank? x))))
 (defn- names? [x] (or (nil? x) (and (sequential? x) (every? id? x))))
@@ -80,7 +81,7 @@
   (let [props (:properties m)
         stray (stray-fields m own ident)]
     (cond
-      (seq stray) (str "unknown field " (name (first stray)) " on " what ": free properties go in \"properties\"")
+      (seq stray) (str "unknown field " (typing/key-name (first stray)) " on " what ": free properties go in \"properties\"")
       (and (some? props) (not (map? props))) (str "\"properties\" of " what " is an object"))))
 
 (defn- shape-problem
@@ -140,14 +141,14 @@
   (let [t (some #(when (= kind (:id %)) %) (:node-types prof))
         f (:identity t)]
     (cond
-      (nil? t) {:error (str "no type " (name kind) " in the graph's ontology") :rule "unknown-type"}
-      (not (string? f)) {:error (str "type " (name kind) " declares no identity: name its nodes by \"id\"") :rule "no-identity"}
-      (nil? value) {:error (str "a " (name kind) " named by its key needs \"" f "\" in its properties") :rule "required"}
+      (nil? t) {:error (str "no type " (profile/qname kind) " in the graph's ontology") :rule "unknown-type"}
+      (not (string? f)) {:error (str "type " (profile/qname kind) " declares no identity: name its nodes by \"id\"") :rule "no-identity"}
+      (nil? value) {:error (str "a " (profile/qname kind) " named by its key needs \"" f "\" in its properties") :rule "required"}
       :else (let [ids (keyed kind f value)]
               (cond (< 1 (count ids)) {:error (str "nodes " (str/join ", " (take 5 ids)) " all have " f " = " (pr-str value) ": name the one meant by its id")
                                        :rule "identity-taken"}
                     (seq ids) (first ids)
-                    :else (str (name kind) ":" (if (string? value) value (pr-str value))))))))
+                    :else (str (profile/qname kind) ":" (if (string? value) value (pr-str value))))))))
 
 (defn- resolve-ends
   "The patch with every node and edge end named by its type's identity given
@@ -190,17 +191,18 @@
                              props (merge status (own+props e edge-fields))]]
                    [:edge-set from rel to (if whole? (replaced (edge from rel to) props) props)])
         ;; a snapshot: every topic and edge it does not name goes (a topic with its material)
+        ;; — but what an include wrote: only an include removes it (fold/*including*)
         [drop-edges drop-nodes]
         (if (= "snapshot" mode)
           (let [k @kg
                 named (set (map :id nodes))
                 named-edges (set (map (fn [{:keys [from relation to]}] [from (keyword relation) to]) edges))
-                gone (set (remove named (keys (:concepts k))))
+                gone (set (for [[id c] (:concepts k) :when (not (or (named id) (fold/included? c)))] id))
                 material (for [[_ xs] (select-keys k [:objects :items]) [xid x] xs
                                :when (gone (or (:concept-id x) (:primary-concept-id x)))]
                            xid)]
-            [(for [{:keys [from type to]} (:edges k)
-                   :when (and (not= :grounded-in type) (not (named-edges [from type to])))]
+            [(for [{:keys [from type to] :as e} (:edges k)
+                   :when (and (not= :grounded-in type) (not (named-edges [from type to])) (not (fold/included? e)))]
                [:edge-remove from type to])
              (concat (for [x material] [:node-remove x]) (for [id (sort gone)] [:node-remove id]))])
           [nil nil])]
@@ -307,20 +309,20 @@
     :unknown-node-type
     (if (nil? detail)
       [{:field "type" :rule "required" :message "a node of this ontology names its type"}]
-      [{:field "type" :rule "unknown-type" :value (name detail) :message (str "no type " (name detail) " in the ontology")}])
-    :unknown-relation [{:field "relation" :rule "unknown-relation" :value (name detail) :message (str "no relation " (name detail) " in the ontology")}]
+      [{:field "type" :rule "unknown-type" :value (profile/qname detail) :message (str "no type " (profile/qname detail) " in the ontology")}])
+    :unknown-relation [{:field "relation" :rule "unknown-relation" :value (profile/qname detail) :message (str "no relation " (profile/qname detail) " in the ontology")}]
     :relation-misfit
     (let [[from to rel] detail r (profile/relation p rel)
-          ends #(if (seq %) (str/join " or " (sort (map name %))) "any type")
-          k #(or (some-> (kind-of %) name) "a node with no type")]
-      [{:field "relation" :rule "relation-not-allowed" :value (name rel)
-        :message (str (name rel) " joins " (ends (:from r)) " → " (ends (:to r)) "; this edge joins " (k from) " → " (k to))}])
+          ends #(if (seq %) (str/join " or " (sort (map profile/qname %))) "any type")
+          k #(or (some-> (kind-of %) profile/qname) "a node with no type")]
+      [{:field "relation" :rule "relation-not-allowed" :value (profile/qname rel)
+        :message (str (profile/qname rel) " joins " (ends (:from r)) " → " (ends (:to r)) "; this edge joins " (k from) " → " (k to))}])
     :missing-endpoint
     (let [[from to] detail
           gone (for [[f id] [["from" from] ["to" to]] :when (not (known? id))]
                  {:field f :rule "unknown-node" :value id :message (str "no node " id)})]
       (or (seq gone) [{:rule "unknown-node" :message "an end of this edge is no node of the graph"}]))
-    :requires-cycle [{:rule "cycle" :message (str (name (nth detail 2)) " may not run in a circle: this edge closes one")}]
+    :requires-cycle [{:rule "cycle" :message (str (profile/qname (nth detail 2)) " may not run in a circle: this edge closes one")}]
     :duplicate [{:rule "duplicate" :message "proposed twice, or proposing what is already there"}]
     :was-discarded [{:rule "was-rejected" :message "an author rejected this proposal before"}]
     [{:rule (name error) :message (str (name error) (when (some? detail) (str ": " (pr-str detail))))}]))
@@ -396,12 +398,12 @@
                (let [[from rel to max n] detail]
                  (for [ref (or (ref-of-out [from (keyword rel)]) (ref-of-id from))]
                    [ref {:field "relation" :rule "too-many-links" :value rel
-                         :message (str "a " (some-> (kind-of from) name) " has at most " max " " rel " link" (when (not= 1 max) "s")
+                         :message (str "a " (some-> (kind-of from) profile/qname) " has at most " max " " rel " link" (when (not= 1 max) "s")
                                        " to a " to "; this makes " n)}]))
                :requires-cycle
                (let [[a b rel] detail]
                  (for [ref (or (ref-of-edge [a rel b]) [nil])]
-                   [ref {:rule "cycle" :message (str (name rel) " may not run in a circle: " a " → " b " closes one")}]))
+                   [ref {:rule "cycle" :message (str (profile/qname rel) " may not run in a circle: " a " → " b " closes one")}]))
                [[nil {:rule (name error) :message (str (name error) (when (some? detail) (str ": " (pr-str detail))))}]])))
          problems)
         by-ref (reduce (fn [m [ref y]] (update m ref (fnil conj []) y)) {} placed)
@@ -411,9 +413,9 @@
                      (-> (cond-> {:ref ref} (:id n) (assoc :id (:id n)))
                          (assoc :ok (empty? ps) :problems ps))))
         gap-list (vec (for [[ref n] kept-n g (get gaps (:id n))]
-                        {:ref ref :id (:id n) :relation (name (:relation g)) :to (name (:to g)) :min (:min g) :have (:have g)
-                         :message (str "at least " (:min g) " " (name (:relation g)) " link" (when (not= 1 (:min g)) "s")
-                                       " to a " (name (:to g)) "; it has " (:have g))}))
+                        {:ref ref :id (:id n) :relation (profile/qname (:relation g)) :to (profile/qname (:to g)) :min (:min g) :have (:have g)
+                         :message (str "at least " (:min g) " " (profile/qname (:relation g)) " link" (when (not= 1 (:min g)) "s")
+                                       " to a " (profile/qname (:to g)) "; it has " (:have g))}))
         loose (vec (distinct (get by-ref nil)))]
     (cond-> {:ok (and (every? :ok items) (empty? loose)) :items items}
       (seq gap-list) (assoc :gaps gap-list)
@@ -490,7 +492,7 @@
    nil for any."
   [p ends]
   (when (seq ends)
-    (vec (sort (for [t (profile/node-types p) :when (some ends (profile/kinds-of p (:id t)))] (name (:id t)))))))
+    (vec (sort (for [t (profile/node-types p) :when (some ends (profile/kinds-of p (:id t)))] (profile/qname (:id t)))))))
 
 (defn json-schema
   "Profile `p` as ONE JSON Schema document (draft 2020-12) — POST
@@ -501,15 +503,15 @@
    own text (`x-version`, `$id` urn:loretile:schema:<version>). Sorted all
    the way down."
   [p]
-  (let [types (sort-by (comp name :id) (profile/node-types p))
-        rels (sort-by (comp name :id) (profile/relations p))
-        keyed (vec (sort (for [t types :when (string? (:identity t))] (name (:id t)))))
+  (let [types (sort-by (comp profile/qname :id) (profile/node-types p))
+        rels (sort-by (comp profile/qname :id) (profile/relations p))
+        keyed (vec (sort (for [t types :when (string? (:identity t))] (profile/qname (:id t)))))
         id-schema {"type" "string" "pattern" "\\S"}
         type-branch
         (fn [t]
           (let [f (:identity t)
                 props (as-merged (typing/json-schema p (:id t)))]
-            {"if" {"properties" {"type" {"const" (name (:id t))}} "required" ["type"]}
+            {"if" {"properties" {"type" {"const" (profile/qname (:id t))}} "required" ["type"]}
              "then" (merge {"properties" {"properties" props}}
                            ;; with no id, its key names it: the type's identity, in its properties
                            (if (string? f)
@@ -528,7 +530,7 @@
                        rng (assoc-in ["properties" "to"] (end rng))
                        rs (assoc-in ["properties" "properties"] rs))]
             (when (seq then)
-              {"if" {"properties" {"relation" {"const" (name (:id r))}} "required" ["relation"]} "then" then})))
+              {"if" {"properties" {"relation" {"const" (profile/qname (:id r))}} "required" ["relation"]} "then" then})))
         rel-branches (vec (keep rel-branch rels))
         own (fn [fields] (for [k (keys fields)] [(name k) {}]))
         node (cond-> {"type" "object"
@@ -536,7 +538,7 @@
                       "properties" (into {"id" id-schema "properties" {"type" "object"}
                                           "status" {"enum" ["accepted" "deprecated" "proposed"]}}
                                          (concat (remove #(#{"status"} (first %)) (own node-fields))
-                                                 [["type" {"enum" (mapv (comp name :id) types)}]]))
+                                                 [["type" {"enum" (mapv (comp profile/qname :id) types)}]]))
                       "additionalProperties" false
                       "anyOf" (cond-> [{"required" ["id"]}]
                                 (seq keyed) (conj {"required" ["type" "properties"] "properties" {"type" {"enum" keyed}}}))}
@@ -545,7 +547,7 @@
                       "description" (str "An edge as a patch sends it. An end is a node id or {type, key}; the relation's domain and range "
                                          "are checked here for an end named {type, key} only — an end given as an id is checked by POST /api/validate.")
                       "properties" (into {"from" {"$ref" "#/$defs/end"} "to" {"$ref" "#/$defs/end"}
-                                          "relation" {"enum" (mapv (comp name :id) rels)} "properties" {"type" "object"}}
+                                          "relation" {"enum" (mapv (comp profile/qname :id) rels)} "properties" {"type" "object"}}
                                          (own edge-fields))
                       "required" ["from" "relation" "to"]
                       "additionalProperties" false}
@@ -562,8 +564,8 @@
                                                        "properties" {"type" {"enum" keyed} "key" {"not" {"type" "null"}}}
                                                        "required" ["key" "type"] "additionalProperties" false}))
              ;; a new node's properties (required included), and an edge's with its link rules
-             "types" (into {} (for [t types] [(name (:id t)) (typing/json-schema p (:id t))]))
-             "relations" (into {} (for [r rels :when (not= :grounded-in (:id r))] [(name (:id r)) (typing/relation-json-schema p (:id r))]))}
+             "types" (into {} (for [t types] [(profile/qname (:id t)) (typing/json-schema p (:id t))]))
+             "relations" (into {} (for [r rels :when (not= :grounded-in (:id r))] [(profile/qname (:id r)) (typing/relation-json-schema p (:id r))]))}
         doc (sorted-deep doc)
         v (version-of doc)]
     (sorted-deep (assoc doc "$id" (str "urn:loretile:schema:" v) "x-version" v))))

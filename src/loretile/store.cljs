@@ -37,7 +37,7 @@
 ;; are announced once it ends, so its events reach the server as ONE batch
 (defonce ^:private held (atom nil))
 (defn- appended! [gid e] (if @held (swap! held conj gid) (some-> @on-append (apply [gid e]))))
-(declare import-edn! read-log sync-bound! load-registry! kg-of)
+(declare import-edn! read-log load-registry! kg-of)
 
 ;; AS-OF VIEW (2026-10-31): {:valid ms :recorded ms} or nil. While set, EVERY
 ;; reader of `kg` sees the graph as it stood then (the server folds it) and
@@ -52,6 +52,9 @@
 ;; hooks loretile.sync fills (it requires this namespace, not the other way):
 (defonce fetch-seed (atom nil))   ; gid → fetch its seed (the server's rows)
 (defonce fetch-log (atom nil))    ; gid → promise of its whole log, from the server
+;; gid → a promise, settled once the server's ontology sync reached data graph gid
+;; (its copy taken or refused — `sync-refused` — and its rows pulled): sync/copy-settled!
+(defonce await-copy (atom nil))
 
 (defn after!
   "`f` on a write's answer `r`: at once for a value (a refusal at the door),
@@ -311,7 +314,7 @@
                                             ontology (assoc :ontology ontology)))))
       ;; the title is a graph property too, so it travels with the log (a
       ;; server lists graphs by it — wiki/Graph-Sync.md); `ontology`: an
-      ;; ontology graph not whole yet, named now, copied once it is (`sync-bound!`)
+      ;; ontology graph not whole yet, named now, copied by the server once it is (graphs/sync-later!)
       (append! {:ev/type :change :ops [[:graph-set (cond-> {:title title} ontology (assoc :ontology ontology))]]})
       id)))
 
@@ -615,7 +618,7 @@
       (when-not (or older? (and (identical? after before) (= (:head rows) seed-head)))
         (swap! seeds assoc gid (assoc (get @seeds gid) :kg after :head (:head rows) :last-id (:last-id rows)))
         ;; the registry follows the model the graph is on — a move (`rebind!`), its
-        ;; undo, another tab's: `sync-bound!` copies by the registry's binding
+        ;; undo, another tab's
         (when-let [o (get-in after [:ontology :graph])]
           (when (some #(and (= gid (:id %)) (not= o (:ontology %))) @graphs)
             (reset! graphs (mapv #(cond-> % (= gid (:id %)) (assoc :ontology o)) @graphs))
@@ -639,9 +642,7 @@
       ;; which rides along with a session's first edit and wiped its refusal at once
       ;; — nor an edit made BEFORE a refusal it shared a batch with («accept all»: the
       ;; others' confirmations wiped the one refusal, split-check 2026-12-15)
-      (when (some #(and (not (naming? (:ev %))) (> (or (:ev/ts (:ev %)) 0) @refused-at)) mine) (reset! last-error nil))
-      ;; an ontology graph's change flows into the graphs bound to it
-      (when (:ontology-graph? after) (sync-bound! gid)))))
+      (when (some #(and (not (naming? (:ev %))) (> (or (:ev/ts (:ev %)) 0) @refused-at)) mine) (reset! last-error nil)))))
 
 (defn add-part!
   "Topics and links of graph `gid` the server sent beside its window (a
@@ -718,7 +719,7 @@
 
 ;; --- the ontology as its own graph (wiki/Ontology-Graph.md) ------------------
 
-(defonce sync-refused (r/atom {}))   ; data graph id -> guard error of the last copy it refused
+(defonce sync-refused (r/atom {}))   ; data graph id -> guard error of the last copy it refused (the server's, sync/copy-settled!)
 
 (defn- stamp [gid e]
   (merge {:ev/id (str (random-uuid)) :ev/ns gid :ev/actor (:id @author) :ev/ts (js/Date.now)} e))
@@ -776,10 +777,11 @@
     (when (open! id (vec evs) @graphs) id)))
 
 (defn demo-original?
-  "Is graph `id` a demo's shared original (read-only on the server), never a
-   duplicate? A duplicate takes an id of its own."
+  "Is graph `id` a demo's shared original or a shipped pack (read-only on
+   the server, `schema/shipped?`), never a duplicate? A duplicate takes an
+   id of its own."
   [id]
-  (and (string? id) (str/starts-with? id (schema/demo-id ""))))
+  (and (string? id) (schema/shipped? id)))
 
 ;; the roles the sign-in proxy names (LORETILE_ROLES; the server enforces them —
 ;; main/role-refusal): «viewer» reads only, «admin» may delete any graph. With no
@@ -836,19 +838,6 @@
       (when-let [latest (some-> (ontology-latest oid) profile/normalize)]
         (when-let [b (fold/sync-breaks k latest)] {:breaks b :latest latest})))))
 
-(defn- relink-ops
-  "The ops that move every edge of `k` whose relation is in `relations`
-   {old new-or-:remove} to the new relation (its own properties kept), or
-   remove it."
-  [k relations]
-  (mapcat (fn [{:keys [from to type] :as edge}]
-            (when-let [n (get relations type)]
-              (cond-> [[:edge-remove from type to]]
-                (not= :remove n)
-                (conj [:edge-set from n to (cond-> (select-keys edge [:justification :inferred?])
-                                             (seq (:properties edge)) (assoc :properties (:properties edge)))]))))
-          (:edges k)))
-
 (defn migrate!
   "Unstick the open graph (2026-11-20): it refused its ontology's newest
    version because the version drops types or relations its data uses.
@@ -860,7 +849,7 @@
   (let [k (kg)
         oid (get-in k [:ontology :graph])
         e (copy-event oid)
-        relink (relink-ops k (:relations plan))]
+        relink (fold/relink-ops k (:relations plan))]
     (if-not e
       {:error :no-whole-ontology}
       (let [gid @current]
@@ -896,8 +885,8 @@
    (2026-11-20). ONE change — every edge of it moved to the new id, its
    words kept — and the rename recorded in the graph property
    `:relation-renames`, so a graph using the ontology moves its own links
-   when it takes the new copy (`sync-bound!`). nil when done or nothing to
-   do, else the error."
+   when the server gives it the new copy (`fold/sync-ops`). nil when done or
+   nothing to do, else the error."
   [old text]
   (let [k (kg)
         new (keyword (str/replace (str/lower-case (str/trim (str text))) #"\s+" "-"))
@@ -923,14 +912,19 @@
 
 (defn add-to-ontology!
   "Write ops into the ontology graph `oid` — another graph of this device —
-   and copy it to every graph bound to it (slice 4: a missing type joins the
-   ontology from a data graph's intake). nil on success, else the error."
+   (slice 4: a missing type joins the ontology from a data graph's intake);
+   the server copies it to every graph bound to it. nil on success, else the
+   error."
   [oid ops]
   ;; a vector: callers build ops with concat, and the schema refuses a seq
-  (after! (append-to-log! oid (stamp oid {:ev/type :change :ops (vec ops)}))
-          ;; answered once the bound graphs hold the copy: what the caller writes
-          ;; next may use what the ontology just gained (backend mode judges it there)
-          (fn [err] (if err err (after-all! (sync-bound! oid) (constantly nil))))))
+  (let [gid @current]
+    (after! (append-to-log! oid (stamp oid {:ev/type :change :ops (vec ops)}))
+            ;; answered once the open graph, bound to it, holds the server's copy: what
+            ;; the caller writes next may use what the ontology just gained
+            (fn [err] (cond err err
+                            (and (= oid (get-in (kg) [:ontology :graph])) @await-copy)
+                            (after! (@await-copy gid) (constantly nil))
+                            :else nil)))))
 
 (defn bind!
   "Give graph `gid` the ontology graph `oid`: its copy goes into gid's log
@@ -945,49 +939,6 @@
                 (persist-registry!))
               err))
     {:error :no-whole-ontology}))
-
-(defonce ^:private copying (atom {}))   ; [graph ontology-version] → the copy's write, in flight
-
-(defn sync-bound!
-  "After a change in the ontology graph `oid`: every graph bound to it on
-   this device takes the new copy — or refuses it when it would break data,
-   and stays on its version (`sync-refused` says why). A bound graph this
-   browser has not loaded yet has its seed fetched first (2026-12-03: the
-   copy went to a graph with no seed, was refused «not loaded», and that
-   banner followed every edit of the ontology). The answers of the copies'
-   writes (a copy already on its way is not written twice)."
-  [oid]
-  (when-let [e (copy-event oid)]
-    ;; the ontology graph folded once, not once per bound graph
-    (let [renames (delay (get-in (kg-of oid) [:graph :relation-renames]))
-          version (get-in e [:ops 0 1 :ontology-version])
-          copy! (fn [id]
-                  (let [k (or (kg-of id) {})]
-                    (when (not= (get-in k [:ontology :version]) version)
-                      (or (get @copying [id version])
-                          ;; a RENAMED relation (2026-11-20): the graph's own links move to the new
-                          ;; id in the same change that takes the copy — never a stuck graph
-                          (let [renames @renames
-                                now (set (map :id (get-in e [:ops 0 1 :ontology-copy :relations])))
-                                follow (fn [r] (loop [r r seen #{}] (if-let [n (and (not (seen r)) (get renames r))] (recur n (conj seen r)) r)))
-                                plan (into {} (for [{:keys [type]} (:edges k)
-                                                    :let [n (follow type)]
-                                                    :when (and (not= n type) (now n) (not (now type)))]
-                                                [type n]))
-                                e (update e :ops (fn [ops] (vec (concat ops (relink-ops k plan)))))
-                                r (after! (append-to-log! id (assoc e :ev/ns id :ev/id (str (random-uuid))))
-                                          (fn [err]
-                                            (swap! copying dissoc [id version])
-                                            (swap! sync-refused (if (and err (:error err)) #(assoc % id err) #(dissoc % id)))
-                                            err))]
-                            (when (p/promise? r) (swap! copying assoc [id version] r))
-                          r)))))]
-      ;; never a demo original: read-only, the server gives it its model's copy
-      (vec (for [{:keys [id]} (filter #(and (= oid (:ontology %)) (not (demo-original? (:id %)))) @graphs)]
-             (if (get @seeds id)
-               (copy! id)
-               (-> (p/let [_ (some-> @fetch-seed (apply [id]))] (copy! id))
-                   (p/catch (fn [_] {:error :server-unreachable :detail 0})))))))))
 
 (defn- vocabulary-ops
   "A vocabulary written as an ontology graph's nodes and edges — what an
@@ -1039,8 +990,8 @@
 (defn create-model-and-data!
   "«Свою онтологию» (2026-12-05): an ontology graph titled `model-title` and the
    data graph `title` (URN `id`) bound to it — named in its first event, its
-   copy taken when the model gets its first type and every change after
-   (`sync-bound!`, as for any graph bound here). The model is left open. Its
+   copy given by the server when the model gets its first type and after
+   every change (graphs/sync-later!). The model is left open. Its
    id, or nil when a graph could not be shelved."
   [title model-title id]
   (when-let [oid (new-ontology-graph! model-title)]
@@ -1052,7 +1003,7 @@
    assistant's triage card, 2026-12-05 — the «new graph» form's default):
    an ontology graph `model-title` made and opened, and gid named bound to
    it in its log, as `create-model-and-data!` names its data graph — the
-   copy comes once the model has a type (`sync-bound!`). A promise of the
+   copy comes from the server once the model has a type. A promise of the
    model's id, or nil (a graph could not be shelved, or the naming was
    refused — then `last-error`)."
   [gid model-title]
@@ -1142,11 +1093,15 @@
    (loretile.rdf). The graph's IRI is a URN of its id: nothing pretends to
    be hosted anywhere."
   ([] (export-ttl! @current))
-  ([id] (let [k (kg-of id)]
-          (download! (rdf/turtle k {:title (graph-title id)
-                                    :base (str "urn:loretile:" (js/encodeURIComponent id) "/")
-                                    :lang (or (fold/content-locale k) (name @i18n/locale))})
-                     "text/turtle" "graph.ttl"))))
+  ([id] (export-ttl! id nil))
+  ([id version]
+   (let [k (kg-of id)]
+     (download! (rdf/turtle k {:title (graph-title id)
+                               :base (rdf/graph-iri id)
+                               :lang (or (fold/content-locale k) (name @i18n/locale))
+                               ;; an ontology's latest published version (its owl:versionIRI)
+                               :version (when (and version (:ontology-graph? k)) (str id ":" version))})
+                "text/turtle" "graph.ttl"))))
 
 ;; --- managing graphs (the Graphs and Ontologies views) -----------------------
 
@@ -1190,6 +1145,9 @@
     (do (swap! sync-refused dissoc id)
         (boolean (forget-graph! id)))))
 
+(defonce ^{:doc "Did the last import FORK an including ontology (`fold/fork-includes`)? The Graphs view says so."}
+  last-import-forked (atom false))
+
 (defn- read-log
   "log.edn text → {:events evs} or {:error e}. A log from another device is
    untrusted (security review 2026-10-03): every event must pass the
@@ -1199,7 +1157,8 @@
    2026-10-16 A3). `skip` = ids already in the graph, not replayed."
   [text & [base skip]]
   (try
-    (let [evs (vec (reader/read-string (str "[" text "]")))]
+    (let [[evs fork?] (fold/fork-includes (vec (reader/read-string (str "[" text "]"))))]
+      (reset! last-import-forked fork?)
       (if-let [bad (first (remove schema/valid? evs))]
         {:error {:error :bad-import :detail {:event (:ev/id bad) :why (schema/explain bad)}}}
         (let [fresh (vec (remove #(contains? (or skip #{}) (:ev/id %)) evs))

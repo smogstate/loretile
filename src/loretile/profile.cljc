@@ -84,6 +84,13 @@
    [:interfaces {:optional true} [:vector interface-schema]]
    [:value-types {:optional true} [:vector value-type-schema]]])
 
+(defn qname
+  "An id's whole name: a keyword without its colon, its prefix kept — an
+   INCLUDED declaration is `prefix/name` (wiki/Ontology-Includes.md § 2.0b),
+   and `name` would drop the prefix. A string stays as it is."
+  [x]
+  (if (keyword? x) (subs (str x) 1) (str x)))
+
 (defn relations [p] (:relations p))
 (defn node-types [p] (:node-types p))
 (defn relation [p type] (first (filter #(= type (:id %)) (relations p))))
@@ -127,10 +134,10 @@
   ([p type] (label p type false))
   ([p type inverse?]
    (let [r (relation p type)]
-     (or (when inverse? (:inverse r)) (:label r) (name type)))))
+     (or (when inverse? (:inverse r)) (:label r) (qname type)))))
 
 (defn kind-label [p kind]
-  (or (:label (node-type-of p kind)) (some-> kind name)))
+  (or (:label (node-type-of p kind)) (some-> kind qname)))
 
 (defn reserved-ids
   "Relation ids no profile may use: the two that build a typed ontology. A
@@ -209,12 +216,12 @@
   [p]
   (str/join "\n"
             (for [r (relations p) :when (not= :grounded-in (:id r))]
-              (str "- " (name (:id r)) " — " (:label r)
-                   (when (seq (:from r)) (str " (" (str/join "|" (map name (:from r))) " → "
-                                              (str/join "|" (map name (:to r))) ")"))
+              (str "- " (qname (:id r)) " — " (:label r)
+                   (when (seq (:from r)) (str " (" (str/join "|" (map qname (:from r))) " → "
+                                              (str/join "|" (map qname (:to r))) ")"))
                    (when (:ordering? r) " [ordering]")
                    (when (seq (:description r)) (str ": " (:description r)))))))
 
 (defn node-type-lines [p]
-  (str/join "\n" (for [t (node-types p)] (str "- " (name (:id t)) " — " (:label t)
+  (str/join "\n" (for [t (node-types p)] (str "- " (qname (:id t)) " — " (:label t)
                                               (when (seq (:description t)) (str ": " (:description t)))))))

@@ -36,8 +36,9 @@ Open http://localhost:8080/. `GET /api/health` answers `ok` once it is up;
 
 - **Image:** `ghcr.io/smogstate/loretile:<version>` (or `:latest`). Each
   release on GitHub names its image.
-- **Data:** the graphs live in `/var/lib/loretile/loretile.sqlite3`. Mount a
-  volume there, or every graph is gone with the container.
+- **Data:** the graphs live in `/var/lib/loretile/loretile.sqlite3`, the
+  conversations beside them in `/var/lib/loretile/conversations.sqlite3`.
+  Mount a volume there, or every graph is gone with the container.
 - **One process per database.** Never run two containers on the same SQLite
   file, a rolling deploy included: stop the old one, then start the new one.
 - **Access:** anyone who reaches the server can read, change, archive and
@@ -224,8 +225,16 @@ leave `:embed-url` unset and the local model makes the vectors.
   log says so) and each graph rebuilt from its events on first read: an
   upgrade needs no step of yours. Large graphs answer slower for that first
   read.
-- **Backup:** copy the file while the server is stopped, or use SQLite's
-  online backup (`sqlite3 loretile.sqlite3 ".backup backup.sqlite3"`).
+- **Conversations** (people's discussions of nodes and links, the
+  assistant's proposed changes in them) have a file of their own, so their
+  writes never wait for a graph's: `[:conversations :url]`, by default
+  `conversations.sqlite3` in the graphs file's folder. A database from an
+  earlier release has its conversations moved there once, at start. Like the
+  graphs file, a write told «stored» survives a power cut.
+- **Backup:** there are TWO files — back them up together: copy both while
+  the server is stopped, or use SQLite's online backup on each
+  (`sqlite3 loretile.sqlite3 ".backup backup.sqlite3"`,
+  `sqlite3 conversations.sqlite3 ".backup conversations-backup.sqlite3"`).
 - **Default:** `sqlite://data/loretile.sqlite3`, relative to the working
   directory; the image sets `/var/lib/loretile/loretile.sqlite3`.
 - In the Graphs view a graph can be **archived** (out of the list, kept
@@ -736,6 +745,7 @@ opens a demo this way (one copy per browser).
 | `[:api :open]` | `API_OPEN` | — | unset: open while no token is set (writes as «api»); `true`: open always; `false`: a token always (absent without one) |
 | `[:mcp :clients]` | `MCP_CLIENTS` | — | one token per agent, `{name token}`; writes carry the name |
 | `[:graphs :url]` | `GRAPHS_URL` | `"sqlite://data/loretile.sqlite3"` | the SQLite file |
+| `[:conversations :url]` | `CONVERSATIONS_URL` | — | the conversations' own SQLite file (`sqlite://…`); unset: `conversations.sqlite3` in the graphs file's folder |
 
 ## Build and run from source
 

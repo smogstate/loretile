@@ -13,6 +13,7 @@
    5 s as catch-up (a rebuild, a restart, texts a failed call left)."
   (:require [clojure.data.json :as json]
             [loretile.server.config :as config]
+            [loretile.server.conversation-store :as conversation-store]
             [loretile.server.embed :as local]
             [loretile.server.log :refer [log]]
             [loretile.server.projection :as proj]
@@ -108,29 +109,22 @@
     (gateway-model) (gateway-embed! db texts)
     (model) (mapv :vec (local/embed texts))))
 
-(defn- messages-pending
-  "[[hash text]] — conversations' messages (loretile.server.conversations'
-   index, the first of each, as `embed-text` cuts them) with no vector for `model`."
-  [db model limit]
-  (locking (:lock db)
-    (proj/rows db "SELECT DISTINCT f.hash, substr(f.text, 1, 1000) FROM conversations_fts f
-                   WHERE f.hash IS NOT NULL AND NOT EXISTS (SELECT 1 FROM vectors v WHERE v.hash = f.hash AND v.model = ?)
-                   LIMIT ?" model limit)))
-
 (defn- run-once!
-  "Embed pending texts — the nodes', then the conversations' — batch by
-   batch until none are left or the cap stops it."
+  "Embed pending texts — the nodes', then the conversations' messages (their
+   own database's `vectors`) — batch by batch until none are left or the cap
+   stops it."
   [db]
   (when-let [m (model)]
     (loop []
-      (let [p (or (seq (proj/pending db m 64)) (messages-pending db m 64))]
-        (when (seq p)
+      (let [nodes (seq (proj/pending db m 64))
+            p (or nodes (seq (conversation-store/pending m 64)))]
+        (when p
           (when-let [vs (embed! db (map second p))]
             ;; fewer vectors than texts left some pending, and the loop asked
             ;; for them again at once — the cap gone in seconds
             (when (not= (count vs) (count p))
               (throw (ex-info (str "the gateway returned " (count vs) " vectors for " (count p) " texts") {})))
-            (proj/put-vectors! db m (map vector (map first p) vs))
+            ((if nodes (partial proj/put-vectors! db) conversation-store/put-vectors!) m (map vector (map first p) vs))
             (recur)))))))
 
 (defonce ^:private nudges (LinkedBlockingQueue.))

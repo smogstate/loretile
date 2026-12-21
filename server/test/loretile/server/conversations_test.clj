@@ -8,6 +8,7 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [loretile.server.config :as config]
+            [loretile.server.conversation-store :as cstore]
             [loretile.server.conversations :as conv]
             [loretile.server.embedder :as embedder]
             [loretile.server.graphs :as graphs]
@@ -244,14 +245,13 @@
     (is (some #{(:id c)} (map :id (:conversations (second (conv/api g {:op "search" :query "бухгалтерию" :scope "all"}))))) "scope all: every graph")
     (is (empty? (:conversations (second (conv/api g {:op "search" :query "бухгалтерию"})))) "scope graph: that one only")
     (testing "by meaning: the vectors the embedder keeps for the messages, a floor below which nothing is similar"
-      (let [d @graphs/db
-            texts (map :text (:messages (conv/one s-g (:id c))))
+      (let [texts (map :text (:messages (conv/one s-g (:id c))))
             far (ok (conv/start! s-g {:target {:kind "node" :id "b"} :text "Погода на складе" :author anna}))]
-        (is (some #(= [(gs/text-hash "Погода на складе") "Погода на складе"] %) (#'embedder/messages-pending d "m" 10000))
+        (is (some #(= [(gs/text-hash "Погода на складе") "Погода на складе"] %) (cstore/pending "m" 10000))
             "the embedder's queue holds the messages' texts")
-        (proj/put-vectors! d "m" (concat (map #(vector (gs/text-hash (conv/embed-text %1)) %2) texts [[0.0 1.0] [1.0 0.1]])
+        (cstore/put-vectors! "m" (concat (map #(vector (gs/text-hash (conv/embed-text %1)) %2) texts [[0.0 1.0] [1.0 0.1]])
                                          [[(gs/text-hash "Погода на складе") [0.0 1.0]]]))
-        (is (not-any? #(= (gs/text-hash "Погода на складе") (first %)) (#'embedder/messages-pending d "m" 10000)) "and not once embedded")
+        (is (not-any? #(= (gs/text-hash "Погода на складе") (first %)) (cstore/pending "m" 10000)) "and not once embedded")
         (let [hits (found {:q "инвойсы" :model "m" :vec [1.0 0.0]})]
           (is (= [(:id c)] (map :id hits)) "found by meaning alone, the far one below the floor")
           (is (= "meaning" (get-in (first hits) [:match :why])))
@@ -288,10 +288,45 @@
 
 (deftest the-index-is-backfilled-once
   (let [c (ok (conv/start! s-g {:target {:kind "node" :id "b"} :text "Старая беседа про архив" :author anna}))
-        d @graphs/db]
+        ]
     ;; a database from before the index: the conversation is there, its rows are not
-    (proj/exec! d "DELETE FROM conversations_fts WHERE conv=?" (:id c))
+    (cstore/exec! "DELETE FROM conversations_fts WHERE conv=?" (:id c))
     (is (empty? (found {:q "архив"})))
     (is (pos? (conv/index-all!)))
     (is (= [(:id c)] (map :id (found {:q "архив"}))))
     (is (zero? (conv/index-all!)) "once: what is indexed is left")))
+
+;; --- their own database (E19) -----------------------------------------------------------
+
+(deftest conversations-live-in-their-own-file
+  (let [c (ok (conv/start! g {:target {:kind "graph"} :text "Где мы храним беседы?" :author anna}))
+        gfile (subs (get-in @config/current [:graphs :url]) (count "sqlite://"))]
+    (is (= (str (.getParent (java.io.File. gfile)) "/conversations.sqlite3") (cstore/path-of @config/current))
+        "unset: conversations.sqlite3 beside the graphs file")
+    (is (= "/x/c.db" (cstore/path-of {:conversations {:url "sqlite:///x/c.db"} :graphs {:url "sqlite:///y/g.db"}})))
+    (is (= [[1]] (cstore/rows "SELECT 1 FROM conversations WHERE id=?" (:id c))))
+    (is (empty? (proj/rows @graphs/db "SELECT 1 FROM sqlite_master WHERE name IN ('conversations','conversations_fts','conversations_migrated')"))
+        "nothing of them in the projection's file")))
+
+(deftest a-file-from-before-has-its-conversations-moved-once
+  (let [p @graphs/db
+        old-id "old-conv-1"
+        msgs "[{\"id\":\"m1\",\"author\":\"a-anna\",\"name\":\"Анна\",\"at\":1,\"text\":\"Старый разговор о складе\"}]"
+        h (gs/text-hash (conv/embed-text "Старый разговор о складе"))]
+    ;; the projection's file as a release before E19 left it
+    (proj/exec! p "CREATE TABLE conversations (id TEXT PRIMARY KEY, graph TEXT, target TEXT, status TEXT, opened TEXT, resolved TEXT, messages TEXT, changed INTEGER)")
+    (proj/exec! p "CREATE VIRTUAL TABLE conversations_fts USING fts5(title, text, name, conv UNINDEXED, graph UNINDEXED, msg UNINDEXED, hash UNINDEXED)")
+    (proj/exec! p "CREATE TABLE conversations_migrated (graph TEXT PRIMARY KEY, at INTEGER)")
+    (proj/exec! p "INSERT INTO conversations VALUES (?,?,?,?,?,?,?,?)" old-id s-g "{\"kind\":\"node\",\"id\":\"c\"}" "open"
+                "{\"by\":\"a-anna\",\"name\":\"Анна\",\"at\":1}" nil msgs 1)
+    (proj/exec! p "INSERT INTO conversations_migrated VALUES (?,?)" "urn:test:conv:long-ago" 1)
+    (proj/put-vectors! p "old-model" [[h [0.5 0.5]]])
+    (is (= 1 (conv/moved!)))
+    (is (empty? (proj/rows p "SELECT 1 FROM sqlite_master WHERE name IN ('conversations','conversations_fts','conversations_migrated')"))
+        "the old tables dropped, once every row is there")
+    (is (= ["Старый разговор о складе"] (map :text (:messages (conv/one s-g old-id)))))
+    (is (= [[1]] (cstore/rows "SELECT 1 FROM conversations_migrated WHERE graph=?" "urn:test:conv:long-ago")))
+    (is (= [[1]] (cstore/rows "SELECT 1 FROM vectors WHERE hash=? AND model=?" h "old-model")) "its vectors with it")
+    (is (nil? (conv/moved!)) "once: nothing left to move")
+    (conv/index-all!)
+    (is (= [old-id] (map :id (found {:q "складе"}))) "and found once indexed")))

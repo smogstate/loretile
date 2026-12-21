@@ -18,6 +18,7 @@
             [loretile.graph-tools :as gt]
             [loretile.i18n :as i18n :refer [t tn]]
             [loretile.icons :as icons]
+            [loretile.identity :as who]
             [loretile.learn :as learn]
             [loretile.llm :as llm]
             [loretile.profile :as profile]
@@ -337,6 +338,30 @@
   (swap! places (fn [m] (assoc m @store/current (merge (when-not replace? (get m @store/current)) xy))))
   (save-places!))
 (defn- forget-places! [] (swap! places dissoc @store/current) (save-places!))
+
+;; «Hide included» (wiki/Ontology-Includes.md § 2.6): an ontology's map without
+;; the declarations its includes wrote — per graph, remembered on this device
+(def ^:private hide-included-key "loretile-hide-included")
+(defonce ^:private hide-included
+  (r/atom (try (set (js->clj (js/JSON.parse (or (.getItem js/localStorage hide-included-key) "[]")))) (catch :default _ #{}))))
+(defn- includes-here? "An ontology graph holding includes?" [kg] (and (:ontology-graph? kg) (seq (get-in kg [:graph :includes]))))
+(defonce ^:private own-only-memo (atom nil))
+(defn- without-included
+  "`kg` as the map draws it: with «Hide included» on for the open graph, its
+   included nodes and every link touching them left out (the fold's indexes
+   dropped: rebuilt from what is left)."
+  [kg]
+  (if-not (and (includes-here? kg) (contains? @hide-included @store/current))
+    kg
+    (let [[k r] @own-only-memo]
+      (if (identical? k kg)
+        r
+        (let [gone (set (keep (fn [[id c]] (when (fold/included? c) id)) (:concepts kg)))
+              r (-> (apply dissoc kg (filter #(= "loretile.fold" (namespace %)) (filter keyword? (keys kg))))
+                    (update :concepts #(apply dissoc % gone))
+                    (update :edges #(into #{} (remove (fn [e] (or (gone (:from e)) (gone (:to e))))) %)))]
+          (reset! own-only-memo [kg r])
+          r)))))
 
 (defonce ^:private depths-cache (atom [nil nil]))
 
@@ -2808,9 +2833,10 @@
   (let [skg (scene/kg)
         ids (get (scene/info) "ids")
         in? (set ids)]
-    {:ids (filterv #(let [c (get-in skg [:concepts %])] (and (= :accepted (:status c)) (not (fold/reviewed? c)))) ids)
+    ;; what an include wrote is read-only — nobody reviews it here (wiki/Ontology-Includes.md § 2.6)
+    {:ids (filterv #(let [c (get-in skg [:concepts %])] (and (= :accepted (:status c)) (not (fold/reviewed? c)) (not (fold/included? c)))) ids)
      :edges (vec (for [{:keys [from type to] :as e} (:edges skg)
-                       :when (and (in? from) (in? to) (not= :grounded-in type) (not (fold/reviewed? e)))]
+                       :when (and (in? from) (in? to) (not= :grounded-in type) (not (fold/reviewed? e)) (not (fold/included? e)))]
                    [from type to]))}))
 
 (defn- query-table
@@ -2925,7 +2951,7 @@
             (item "nm-centre" (t :ui/view-centre) #(centre-on! id))))
         ;; reviewed: marked (or the mark taken off) on an accepted topic
         (when-let [c (let [c (or (get-in skg [:concepts id]) (get-in kg [:concepts id]))]
-                       (when (and (= :accepted (:status c)) (writable?)) c))]
+                       (when (and (= :accepted (:status c)) (writable?) (not (fold/included? c))) c))]
           (item "nm-review" (t (if (fold/reviewed? c) :ui/review-unmark :ui/review-mark))
                 #(store/after! (review/mark! [id] nil (fold/reviewed? c))
                                (fn [err] (when (and (nil? err) (not (fold/reviewed? c))) (snack! (t :ui/review-marked {"{n}" 1})))))))
@@ -3199,8 +3225,9 @@
          [:circle.pending-ring {:r (+ rr 7) :fill "none" :stroke-width 2.2 :stroke-dasharray "5 4"}])
        (when (and selected? (not @link-mode) (nil? @store/as-of))
          (let [pending? (contains? @del-pending id)
-               ;; a demo's original takes no write: no link or remove chip on it
-               ro? (store/read-only? @store/current)]
+               ;; a demo's original takes no write: no link or remove chip on it;
+               ;; nor an included declaration (only its include changes it)
+               ro? (or (store/read-only? @store/current) (fold/included? c))]
            [:<>
             (when-not ro?
               [orbit-chip "orbit-link" -35 rr (t :ui/link) #(reset! link-mode {:from id})
@@ -3219,6 +3246,9 @@
                   [:circle.rel-ring {:r 11 :fill "none" :transform "rotate(-90)" :pathLength 100}]
                   [:text {:y 0.5 :text-anchor "middle" :dominant-baseline "middle" :font-size 11} "↺"]]
                  [glyph :trash "currentColor" 13])])]))
+       ;; an included declaration carries its pack's badge: the prefix it lives under
+       (when (fold/included? c)
+         [:text.pack-badge {:y (- (+ rr 5)) :text-anchor "middle"} (first (str/split (str id) #"/"))])
        ;; a style's icon draws in the node; else learning's status glyph
        (if-let [ic (:icon (node-style kg c))]
          [glyph (keyword ic) "var(--card)" rr]
@@ -3301,7 +3331,7 @@
        [:text.node-label {:y (+ R 16) :opacity 0.75} (:title prop)]
        [:text.node-sub {:y (+ R 30)} (t :ui/ghost-hint)]])))
 
-(declare catalog-entries open-course! own-copy-note graph-kind guarded-x rail fullscreen-btn legend-btn layout-btn demos demos-on? open-example! demos-here changeset-badge asof-btn asof-banner color-scheme node-words edge-label edge-open filter-btn prop-filter)
+(declare catalog-entries open-course! own-copy-note graph-kind guarded-x rail fullscreen-btn legend-btn layout-btn hide-included-btn demos demos-on? open-example! demos-here changeset-badge asof-btn asof-banner color-scheme node-words edge-label edge-open filter-btn prop-filter)
 
 (defonce ^:private tour-looked (atom nil)) ; the graph whose opening map was looked at for the tour
 
@@ -3351,7 +3381,7 @@
       ;; the map's colour scheme is a graph property (Denis 2026-11-19); a
       ;; graph describing types defaults to the blueprint look
       [:div.map-wrap {:class (str "scheme-" (color-scheme kg))}
-       [:div.map-tools [legend-btn] [layout-btn] [fit-btn] [fullscreen-btn] [asof-btn] [filter-btn] [changeset-badge]]
+       [:div.map-tools [legend-btn] [layout-btn] [hide-included-btn] [fit-btn] [fullscreen-btn] [asof-btn] [filter-btn] [changeset-badge]]
        ;; backend mode: the graph's seed is on its way from the server
        (when (store/loading?) [:div.hood-note.graph-loading (t :ui/server-graphs-loading)])
        ;; a big graph says what part of it the map shows, and how to move;
@@ -4595,6 +4625,16 @@
           ;; its links from and to this type, once: here, under its words
           [relation-groups kg id rt]])])))
 
+(defn- include-origin
+  "Where included declaration `c` comes from: {:title :version} of the pin
+   of the graph that declares it (a root of the ontology's includes or what
+   one brings), nil for one of the graph's own."
+  [kg c]
+  (when-let [g (get-in c [:included-from :graph])]
+    (let [pins (filter map? (get-in kg [:graph :includes]))
+          pin (some #(when (= g (schema/urn-base (:urn %))) %) (concat pins (mapcat :brings pins)))]
+      {:title (or (:title pin) (graph-name g)) :version (some-> (:urn pin) schema/urn-version)})))
+
 (defn concept-panel [kg id]
   (let [c (get-in kg [:concepts id])]
     (if-not c
@@ -4616,8 +4656,10 @@
             ;; or one that already has a course (novice walk 2026-12-11: course words on a data graph)
             teach? (and data? (or (fold/learning-model? kg) (fold/coursed? kg)))
             ;; its status means something where it is taught or a course deals it
-            statused? (or taught? (and data? (contains? (in-courses kg) id)))]
-        [:div.panel
+            statused? (or taught? (and data? (contains? (in-courses kg) id)))
+            ;; an included declaration: read-only, from its pinned version (no edit control, CSS `.panel.included`)
+            from (include-origin kg c)]
+        [:div.panel {:class (when from "included")}
          [:div.panel-head
           [win-title win-size (:title c)]
           ;; the node's type — in a model: Тип, Общие поля or Формат значения (store/profile-of)
@@ -4636,6 +4678,8 @@
                                       :on-click #(copy-link! (href-of (with-graph (str "#/c/" (js/encodeURIComponent id)) @store/current)))}
            [icons/icon :link]]
           [win-tools win-size]]
+         (when from
+           [:p.include-origin (t :ui/included-from-version {"{title}" (:title from) "{v}" (or (:version from) "?")})])
          [:div.def-row
           [editable concept-edit-form c
            [:p.def (:definition c)]]]
@@ -4657,7 +4701,7 @@
                                "{b}" (fold/author-name kg (:changed-by c))
                                "{d}" (or (gt/day (:changed-at c)) "")})])
          ;; whether a person looked at it since it last changed (loretile.review)
-         (when (= :accepted (:status c)) [review-row kg c id])
+         (when (and (= :accepted (:status c)) (not (fold/included? c))) [review-row kg c id])
          ;; links grouped by relation and direction (an ontology graph's are in its relation rows)
          (when-not (:ontology-graph? kg) [relation-groups kg id])
          ;; the open edge's own properties, under the chips
@@ -5505,7 +5549,7 @@
   "Ids as a reader sees them: a type or relation by its name (never «:Service»),
    several joined."
   [x]
-  (cond (keyword? x) (name x)
+  (cond (keyword? x) (typing/key-name x)
         (map? x) (str/join "; " (for [[k v] x :when (some? v)] (str (name k) ": " (id-words v))))
         (sequential? x) (str/join ", " (map id-words x))
         :else (str x)))
@@ -5590,6 +5634,9 @@
        :bad-edn (t :ui/error-bad-edn)
        :duplicate-failed (t :ui/error-duplicate-failed)
        :demo-read-only (t :ui/error-demo-read-only)
+       ;; an ontology's included declarations (wiki/Ontology-Includes.md): only an include changes them
+       :included-read-only (t :ui/error-included-read-only {"{detail}" (if (vector? detail) (edge-words detail) (id-words detail))})
+       :own-name-slash (t :ui/error-own-name-slash {"{detail}" (str detail)})
        :bad-object-link (t :ui/error-bad-object-link)
        :past-view (t :ui/error-past-view)
        :not-loaded (t :ui/error-not-loaded)
@@ -5706,6 +5753,21 @@
                                             (try (.setItem js/localStorage layout-key (name next)) (catch :default _ nil))
                                             (js/setTimeout #(fit-all! 90) 900)))}
      [icons/icon (if layers? :rows :graph)]])))
+
+(defn- hide-included-btn
+  "«Hide included» on an ontology's map that holds includes: its own
+   declarations alone, or with what its includes brought. Per graph,
+   remembered on this device."
+  []
+  (when (includes-here? (store/kg))
+    (let [gid @store/current
+          on? (contains? @hide-included gid)
+          label (t (if on? :ui/show-included :ui/hide-included))]
+      [:button.rbtn.nav-included {:title label :aria-label label :aria-pressed on?
+                                  :on-click (fn []
+                                              (let [v (swap! hide-included #(if on? (disj % gid) (conj % gid)))]
+                                                (store/write! hide-included-key (js/JSON.stringify (clj->js (vec v))))))}
+       [icons/icon :eye]])))
 
 (defn fly-to!
   "Bring a topic into view when it is off screen or under the open panel
@@ -6506,6 +6568,211 @@
           (when (seq description)
             [:tr.desc-row [:td.desc-cell {:col-span 2} [:span.describe [:span.desc description]]]])])]]]))
 
+(defn- version-refusal
+  "Why the server refused to publish (loretile.server.versions), in words."
+  [{:keys [error reasons last suggest text]}]
+  (let [reason (fn [{:keys [code what field]}]
+                 (let [w (if (and field (not= :implements code)) (str what "." field) what)]
+                   (case code
+                     :removed (t :ui/vr-removed {"{what}" w})
+                     :kind-changed (t :ui/vr-kind-changed {"{what}" w})
+                     :identity-changed (t :ui/vr-identity-changed {"{what}" w})
+                     :implements (t :ui/vr-implements {"{what}" what "{iface}" field})
+                     :field-removed (t :ui/vr-field-removed {"{what}" w})
+                     :required (t :ui/vr-required {"{what}" w})
+                     :ends-narrowed (t :ui/vr-ends-narrowed {"{what}" w})
+                     :question-removed (t :ui/vr-question-removed {"{what}" w})
+                     (t :ui/vr-narrowed {"{what}" w}))))]
+    (case error
+      :needs-major [:<> [:p (t :ui/vr-needs-major {"{v}" suggest})] [:ul (for [[i x] (map-indexed vector reasons)] ^{:key i} [:li (reason x)])]]
+      :not-semver [:p (t :ui/vr-not-semver)]
+      :unchanged [:p (t :ui/vr-unchanged {"{v}" last})]
+      :not-greater [:p (t :ui/vr-not-greater {"{v}" last})]
+      :model-problems [:p (t :ui/vr-model-problems)]
+      [:p (or text (str error))])))
+
+(defn- versions-section
+  "Published versions (wiki/Ontology-Includes.md § 2.0): the list, newest
+   first, and — for whoever may write the graph — «Publish version…» (an
+   ontology: a number, the next minor offered, checked by the server against
+   the last) or «Publish release» (a data graph: the server counts). A
+   version is never changed: the server keeps it beside the graph."
+  [kg]
+  (r/with-let [gid @store/current
+               state (r/atom {:list nil :form false :refusal nil})
+               num (atom nil) note (atom "")
+               load! (fn [] (-> (sync/graph-op "versions" {:graph gid})
+                                (p/then #(swap! state assoc :list (reader/read-string %)))
+                                (p/catch (fn [_] nil))))
+               _ (load!)]
+    (let [onto? (:ontology-graph? kg)
+          {:keys [list form refusal]} @state
+          next-minor (if-let [[_ a b] (re-matches #"(\d+)\.(\d+)\.\d+" (str (:version (first list))))] (str a "." (inc (js/parseInt b 10)) ".0") "1.0.0")
+          publish! (fn [version note]
+                     (-> (sync/graph-op "publish" (cond-> {:graph gid :actor (let [{:keys [id name]} (who/current)] (or (not-empty name) id))}
+                                                    version (assoc :version version)
+                                                    (seq note) (assoc :note note)))
+                         (p/then (fn [_] (swap! state assoc :form false :refusal nil) (load!)))
+                         (p/catch (fn [e] (let [d (ex-data e)
+                                                body (or (:body d) (try (reader/read-string (:text d)) (catch :default _ nil)))]
+                                            (swap! state assoc :refusal (if (map? body) body {:text (ex-message e)})))))))]
+      [:section.versions
+       [:h3 (t (if onto? :ui/versions :ui/releases))]
+       [:p.muted (t (if onto? :ui/versions-hint :ui/releases-hint))]
+       (if (seq list)
+         [:ul.version-list
+          (for [v list]
+            ^{:key (:version v)}
+            [:li.version-row
+             [:b.version-number (:version v)] " "
+             [:span.muted (str/join " · " (remove str/blank? [(gt/day (:at v)) (:who v) (:note v)]))] " "
+             [:code.version-hash {:title (:hash v)} (subs (str (:hash v)) 0 8)]])]
+         (when (some? list) [:p.muted (t :ui/versions-none)]))
+       (when-not (store/read-only? gid)
+         (cond
+           (not onto?) [:<>
+                        [:button.publish-release {:on-click #(publish! nil nil)} (t :ui/publish-release)]
+                        (when refusal [:div.version-refusal [version-refusal refusal]])]
+           (not form) [:button.publish-version-open {:on-click #(do (reset! num nil) (reset! note "") (swap! state assoc :form true :refusal nil))} (t :ui/publish-version)]
+           :else
+           [:div.publish-version-form
+              [:label (t :ui/version-number) " "
+               [:input.version-input {:default-value next-minor :on-change #(reset! num (.. % -target -value))}]]
+              [:label (t :ui/version-note) " "
+               [:input.version-note {:on-change #(reset! note (.. % -target -value))}]]
+              [:div.row
+               [:button.publish-version {:on-click #(publish! (str/trim (or @num next-minor)) (str/trim @note))} (t :ui/publish)]
+               [:button.cancel {:on-click #(swap! state assoc :form false :refusal nil)} (t :ui/cancel)]]
+              (when refusal [:div.version-refusal [version-refusal refusal]])]))])))
+
+(defn- include-problem-words
+  "An include's refusal (loretile.server.includes) in the app's words; else the server's."
+  [{:keys [error detail text]}]
+  (case error
+    :include-in-use (t :ui/inc-in-use {"{what}" (str/join ", " (concat (for [[a b r] (:edges detail)] (str a " —" (profile/qname r) "→ " b))
+                                                                       (:questions detail)))})
+    :include-diamond (t :ui/inc-diamond {"{what}" (graph-name (first detail))})
+    :include-prefix-taken (t :ui/inc-prefix-taken {"{prefix}" (first detail)})
+    :include-cycle (t :ui/inc-cycle)
+    :include-model-first (t :ui/inc-model-first)
+    (or text (str error))))
+
+(defn- semver-newer?
+  "Is version text `a` (x.y.z) past `b`?"
+  [a b]
+  (let [n #(mapv js/parseInt (str/split (str %) #"\."))]
+    (and (re-matches #"\d+\.\d+\.\d+" (str a)) (re-matches #"\d+\.\d+\.\d+" (str b)) (pos? (compare (n a) (n b))))))
+
+(defn- includes-section
+  "An ontology's INCLUDES (wiki/Ontology-Includes.md § 2.4): each root pinned
+   at a published version — its URN, prefix, what it brings, «newer version»
+   when the server holds a higher one — and, for whoever may write it, Update
+   / Update all / Remove and «Include an ontology…» (a graph, a version, a
+   prefix). Every action is PREVIEWED first (`preview`: nothing written) —
+   the ontology's problems and what its data graphs would refuse, in words —
+   then applied. The server builds the change; the data graphs follow."
+  [kg]
+  (r/with-let [gid @store/current
+               state (r/atom {})
+               prefix (atom "")]
+    (let [{:keys [pick versions version previewed problems data busy]} @state
+          pins (filter map? (get-in kg [:graph :includes]))
+          rows (when (sequential? @sync/listed) @sync/listed)
+          latest (into {} (for [r rows :when (:version r)] [(:id r) (:version r)]))
+          write? (not (store/read-only? gid))
+          newer (fn [x] (let [l (get latest (schema/urn-base (:urn x)))]
+                          (when (semver-newer? l (schema/urn-version (:urn x))) l)))
+          updates (vec (keep (fn [x] (when-let [l (newer x)] {:urn (str (schema/urn-base (:urn x)) ":" l)})) pins))
+          taken (set (map (comp schema/urn-base :urn) pins))
+          choices (filter #(and (= fold/types-ontology (:ontology %)) (:version %) (not= gid (:id %)) (not (taken (:id %)))) rows)
+          act! (fn [body]
+                 (swap! state assoc :busy true :problems nil :data nil)
+                 (-> (sync/graph-op "include" (assoc body :graph gid :actor (:id @store/author)))
+                     (p/then (fn [text]
+                               (let [r (reader/read-string text)]
+                                 (if (:preview body)
+                                   (swap! state assoc :previewed body :problems (:problems r) :data (:data r))
+                                   (do (reset! state {}) (sync/sync! gid))))))
+                     (p/catch (fn [e] (let [d (ex-data e)
+                                            b (or (:body d) (try (reader/read-string (:text d)) (catch :default _ nil)))]
+                                        (swap! state assoc :problems (or (:problems b) [{:text (or (:text b) (ex-message e))}])))))
+                     (p/finally #(swap! state assoc :busy false))))
+          preview! (fn [body] (act! (assoc body :preview true)))]
+      [:section.includes
+       [:h3 (t :ui/includes)]
+       [:p.muted (t :ui/includes-hint)]
+       (if (seq pins)
+         [:ul.include-list
+          (for [x pins :let [b (schema/urn-base (:urn x)) l (newer x)
+                             ;; its source deleted on the server: the pinned copy stays (§ 2.6)
+                             gone? (and rows (not-any? #(= b (:id %)) rows))]]
+            ^{:key b}
+            [:li.include-row
+             [:b.include-title (or (:title x) (graph-name b))] " "
+             [:code.include-urn (:urn x)] " "
+             [:span.muted (t :ui/include-prefix-is {"{p}" (:prefix x)})]
+             (when (seq (:brings x)) [:span.muted " · " (t :ui/include-brings {"{list}" (str/join ", " (map :urn (:brings x)))})])
+             (when l [:span.include-newer " · " (t :ui/include-newer {"{v}" l})])
+             (when gone? [:span.include-gone " · " (t :ui/include-source-deleted)])
+             (when (and write? (not busy))
+               [:<>
+                (when l [:button.include-update {:on-click #(preview! {:includes [{:urn (str b ":" l)}]})} (t :ui/include-update)])
+                [:button.include-remove {:on-click #(preview! {:remove [b]})} (t :ui/include-remove)]])])]
+         [:p.muted (t :ui/includes-none)])
+       (when (and write? (not busy) (< 1 (count updates)))
+         [:button.include-update-all {:on-click #(preview! {:includes updates})} (t :ui/include-update-all)])
+       (when write?
+         (cond
+           (nil? pick) [:button.include-open {:on-click #(do (reset! prefix "") (swap! state assoc :pick ""))} (t :ui/include-open)]
+           (empty? choices) [:p.muted (t :ui/include-none-available)]
+           :else
+           [:div.include-form
+            [:label (t :ui/include-which) " "
+             [:select.include-graph
+              {:value pick
+               :on-change (fn [e]
+                            (let [b (.. e -target -value)]
+                              (swap! state assoc :pick b :versions nil :version nil)
+                              (when (seq b)
+                                (-> (sync/graph-op "versions" {:graph b})
+                                    (p/then #(let [vs (filterv (fn [v] (= "ontology" (:kind v))) (reader/read-string %))]
+                                               (swap! state assoc :versions vs :version (:version (first vs)))))
+                                    (p/catch (fn [_] nil))))))}
+              [:option {:value ""} "—"]
+              (for [r choices] ^{:key (:id r)} [:option {:value (:id r)} (or (:title r) (:id r))])]]
+            (when (seq versions)
+              [:label (t :ui/include-version) " "
+               [:select.include-version {:value version :on-change #(swap! state assoc :version (.. % -target -value))}
+                (for [v versions] ^{:key (:version v)} [:option {:value (:version v)} (:version v)])]])
+            (when (seq versions)
+              [:label (t :ui/include-prefix) " "
+               [:input.include-prefix {:placeholder (fold/suggested-prefix pick) :on-change #(reset! prefix (.. % -target -value))}]])
+            [:div.row
+             (when (and (seq versions) (not busy))
+               [:button.include-preview {:on-click #(preview! {:includes [(cond-> {:urn (str pick ":" version)}
+                                                                             (seq (str/trim @prefix)) (assoc :prefix (str/trim @prefix)))]})}
+                (t :ui/include-preview)])
+             [:button.cancel {:on-click #(reset! state {})} (t :ui/cancel)]]]))
+       ;; the preview — or a refusal — in words, then Apply
+       (when (or previewed (seq problems))
+         [:div.include-result
+          (if (seq problems)
+            [:ul.include-problems (for [[i x] (map-indexed vector problems)] ^{:key i} [:li (include-problem-words x)])]
+            [:p.include-ok (t :ui/include-ok)])
+          (for [{g :graph ps :problems} data]
+            ^{:key g}
+            [:p.include-data (t :ui/include-data-refuses {"{graph}" (graph-name g)}) " " (str/join "; " (map :text ps))])
+          [:div.row
+           (when (and previewed (empty? problems) (not busy))
+             [:button.include-apply {:on-click #(act! (dissoc previewed :preview))} (t :ui/include-apply)])
+           [:button.cancel {:on-click #(reset! state {})} (t :ui/cancel)]]])])))
+
+(defn- copy-settled
+  "A data graph's page asks the server how its ontology's newest copy went
+   (`sync/copy-settled!`): taken, or refused and why (`store/sync-refused`)."
+  [gid]
+  (r/with-let [_ (sync/copy-settled! gid)] nil))
+
 (defn ontology-page
   "The graph's vocabulary, read like Settings (sections, no modals): node
    types and relations with their inverse, endpoints, and how many nodes
@@ -6529,6 +6796,7 @@
         [:p (t :ui/bound-to) " " [:b.bound-title {:title bound} "«" (graph-name bound) "»"] " "
          [:button.open-model {:on-click #(open-graph! bound)} (t :ui/open-model)]]
         [:p.muted (t :ui/bound-lead)]
+        ^{:key @store/current} [copy-settled @store/current]
         ;; another model (2026-12-06) — never for a shared original
         (when-not (or (store/read-only? @store/current) (= @store/current (:graph @rebind)))
           [:button.rebind-open {:on-click #(reset! rebind {:graph @store/current})} (t :ui/rebind-open)])
@@ -6592,7 +6860,11 @@
      [value-types-section kg p]
      ;; questions and pitfalls are checked over DATA — in the graphs that use it
      [cq-section kg]
-     (when-not onto? [pitfalls-section kg])]))
+     (when-not onto? [pitfalls-section kg])
+     ;; a demo original publishes nothing and lists nothing of its own here
+     ;; a pack's versions are what includers pin: listed (its buttons absent, read-only)
+     (when (or (not (store/demo-original? @store/current)) (schema/pack? @store/current)) ^{:key @store/current} [versions-section kg])
+     (when onto? ^{:key (str "inc-" @store/current)} [includes-section kg])]))
 
 ;; --- graphs and ontologies, managed (Denis 2026-11-19) -------------------------
 ;; The drawer only navigates; the Graphs view is where a graph is opened,
@@ -6611,7 +6883,7 @@
   (let [l @sync/listed
         srv (when (sequential? l) (into {} (map (juxt :id identity)) l))
         here (for [g @store/graphs :let [s (get srv (:id g))]]
-               (merge g (select-keys s [:nodes :updated :courses])
+               (merge g (select-keys s [:nodes :updated :courses :includes :version])
                       {:here? true
                        ;; the server's title, else a demo's in the UI's language
                        :title (or (:title s) (demo-title (:id g)) (:title g))
@@ -6677,13 +6949,14 @@
                                       (courses-word (count (:courses g)))
                                       (when (:updated g) (t :ui/graph-changed {"{d}" (gt/day (:updated g))}))
                                       (when (seq users) (t :ui/used-by {"{n}" (count users)}))
+                                      (when-let [n (:included-by g)] (t :ui/included-by {"{n}" n}))
                                       (when open? (t :ui/open-now))]))]
        [:span.entity-actions
         (when-not open?
           [:button.open-graph {:class (when-not here? "open-server") :on-click open!} (t :ui/open)])
         ;; a demo is everyone's and read-only: no rename, archive or delete (its copy has them);
         ;; a viewer changes none
-        (when-not (or slug store/viewer?)
+        (when-not (or slug store/viewer? (store/demo-original? id))
           [:<>
            [:button.rename {:title (t :ui/rename) :aria-label (t :ui/rename) :on-click #(swap! editing not)}
             [icons/icon :pencil]]
@@ -6709,7 +6982,7 @@
           (when here?
             [:<>
              [:button.export-agent {:on-click #(store/export-md! id)} (t :ui/export-text)]
-             [:button.export-ttl {:on-click #(store/export-ttl! id)} (t :ui/export-rdf)]])]]]
+             [:button.export-ttl {:on-click #(store/export-ttl! id (:version g))} (t :ui/export-rdf)]])]]]
        ;; asked in the row, never window.confirm (novice walk 2026-12-05)
        (when (and @asking (empty? users))
          [:div.confirm-new.delete-confirm {:role "alertdialog" :aria-label (t :ui/delete)}
@@ -6727,7 +7000,9 @@
                          (when-let [f (aget (.. ev -target -files) 0)]
                            (-> (.text f)
                                (.then #(store/after! (store/import-as-new-graph! (str/replace (.-name f) #"\.edn$" "") %)
-                                                     (fn [id] (when id (goto! "#/"))))))))}]])
+                                                     (fn [id] (when id
+                                                                (when @store/last-import-forked (snack! (t :ui/import-forked)))
+                                                                (goto! "#/"))))))))}]])
 
 (defn- first-visit
   "No graph opened here yet (Denis 2026-12-04: no «My graph» made behind
@@ -6774,8 +7049,10 @@
             rows (filter #(and (ok? %) (or (empty? q) (str/includes? (str/lower-case (row-title %)) q))) all)
             row (fn [g]
                   (let [id (:id g)
-                        users (filter #(and (= id (:ontology %)) (not= id (:id %))) all)]
-                    ^{:key id} [graph-row g users refresh!]))]
+                        users (filter #(and (= id (:ontology %)) (not= id (:id %))) all)
+                        ;; the ontologies that include it (wiki/Ontology-Includes.md § 2.6)
+                        by (count (filter (fn [r] (some #(= id (schema/urn-base %)) (:includes r))) all))]
+                    ^{:key id} [graph-row (cond-> g (pos? by) (assoc :included-by by)) users refresh!]))]
         [:div.settings-page.graphs-page
          (when @store/current [:a.back {:href "#/"} (t :ui/back-to-map)])
          [:h2 (t :ui/graphs)]
@@ -7415,7 +7692,7 @@
   (let [kg (store/kg)
         ;; the map draws the scene on, when there is one (wiki/Views.md; the
         ;; past view is the graph as it stood); everything else reads the graph
-        mkg (or (when (nil? @store/as-of) (scene/kg)) kg)]
+        mkg (without-included (or (when (nil? @store/as-of) (scene/kg)) kg))]
     ;; .past: the as-of view — CSS removes every control that writes; .read-only:
     ;; a demo's shared original, the same (novice walk 2026-12-06)
     [:div.app {:class (str (when @store/as-of "past") (when (store/read-only? @store/current) " read-only"))}

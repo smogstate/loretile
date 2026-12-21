@@ -122,7 +122,7 @@ STALE_WORDS = re.compile(r"мо[яюей] копи|сво[яюей] копи|в�
 # every topic id (the outline), so one module checks alone
 PLANNED = set("""
 graph-why graph-move graph-edit graph-graphs
-onto-why onto-relations onto-fields onto-interfaces onto-implements onto-extends onto-narrowing onto-good onto-build
+onto-why onto-relations onto-fields onto-interfaces onto-implements onto-extends onto-narrowing onto-good onto-build onto-includes
 work-views work-queries work-share work-big work-history work-conversations
 ai-documents ai-asking ai-limits
 use-run-docker use-config use-operate use-tokens use-connect-patch use-connect-validate use-ai-gateway use-backups

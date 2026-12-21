@@ -1872,10 +1872,13 @@
   (reset! graph home) (reset! doc nil)
   (when (empty? @cards) (reset! decided 0))
   (if (and d (ontology-file? d))
-    (let [{:keys [profile error]} (store/read-profile (:text d) (:name d))]
+    (let [{:keys [profile error report]} (store/read-profile (:text d) (:name d))]
       (if error
         (swap! msgs conj {:who :sys :text (str (t :chat/error-prefix) (pr-str (:detail error)))})
-        (let [cs (profile->cards profile (store/kg))
+        (let [_ (when-let [xs (seq (:imports report))]
+                  ;; owl:imports named, not followed: a published version is included on the ontology page
+                  (swap! msgs conj {:who :sys :text (t :chat/ttl-imports {"{list}" (str/join ", " xs)})}))
+              cs (profile->cards profile (store/kg))
               said! #(swap! msgs conj {:who :llm :text (with-tally d % (t :chat/vocab-proposed {"{t}" (count (filter (fn [c] (= :type (:card c))) cs))
                                                                                                 "{r}" (count (filter (fn [c] (= :relation (:card c))) cs))}))})]
           (swap! cards into cs)
@@ -1890,6 +1893,10 @@
           known (fn [] (let [v (fold/defined (store/kg))]
                          ;; i18n-ignore
                          (str "\n\nУже в онтологии — типы:\n" (profile/node-type-lines v)
+                              ;; what its includes wrote (wiki/Ontology-Includes.md § 2.6): implemented or narrowed, never changed
+                              (when-let [xs (seq (sort (keep (fn [[id c]] (when (fold/included? c) (str id))) (:concepts (store/kg)))))]
+                                ;; i18n-ignore
+                                (str "\nВКЛЮЧЕНО из других онтологий (только читать — реализуй или сужай, не меняй и не предлагай заново): " (str/join ", " xs)))
                               ;; i18n-ignore
                               "\nсвязи:\n" (profile/relation-lines v)
                               ;; the typed model as declared (graph-tools/declared-lines): a field

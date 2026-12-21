@@ -52,10 +52,10 @@
           deg (frequencies (mapcat (juxt :from :to) links))
           item-line (fn [{:keys [id title meaning kind]}]
                       (str "- " id (when (and (seq title) (not= title id)) (str " «" title "»"))
-                           (when kind (str " [" (name kind) "]"))
+                           (when kind (str " [" (profile/qname kind) "]"))
                            (when (seq (str/trim (str meaning))) (str ": " (clip meaning 120)))))
           link-line (fn [{:keys [from rel to label]}]
-                      (str "- " from " —" (name rel) "→ " to (when (and (seq label) (not= label (name rel))) (str " («" label "»)"))))
+                      (str "- " from " —" (profile/qname rel) "→ " to (when (and (seq label) (not= label (profile/qname rel))) (str " («" label "»)"))))
           ;; an end outside the items (a node already in the graph) never holds a link back
           shown? (fn [kept {:keys [from to]}] (and (or (kept from) (not (ids from))) (or (kept to) (not (ids to)))))
           recent (reverse items)
@@ -155,7 +155,7 @@
                             :let [head (fold-text (str (:title c) " " (:definition c)))
                                   only-mat? (not-any? #(str/includes? head %) q)]]
                         (str id " — " (:title c)
-                             (when (:kind c) (str " [" (name (:kind c)) "]"))
+                             (when (:kind c) (str " [" (profile/qname (:kind c)) "]"))
                              ": " (clip (:definition c) 120) (review-note kg c)
                              (when only-mat? (when-let [s (snippet (mat id) q 140)] (str "\n    material: " s))))))))))
 
@@ -176,7 +176,7 @@
       (str/join "\n" (for [[cid mat] lines
                            :let [c (get-in kg [:concepts cid])]]
                        (str cid " — " (:title c)
-                            (when (:kind c) (str " [" (name (:kind c)) "]"))
+                            (when (:kind c) (str " [" (profile/qname (:kind c)) "]"))
                             ": " (clip (:definition c) 120) (review-note kg c)
                             (when mat (str "\n    material: " (clip mat 140)))))))))
 
@@ -184,7 +184,7 @@
   "An edge's own properties, inline after its endpoint: « {since = 2024}»."
   [e]
   (when-let [ps (seq (fold/edge-props e))]
-    (str " {" (str/join "; " (for [[k v] ps] (str (name k) " = " v))) "}")))
+    (str " {" (str/join "; " (for [[k v] ps] (str (profile/qname k) " = " v))) "}")))
 
 (defn open-node
   "One node for the model: definition, every relation both ways (the
@@ -212,12 +212,12 @@
                 (remove nil?
                         (concat
                          [(str id " — " (:title c) (when (fold/stale? kg id) " [STALE]")
-                               (let [k (name (or (:kind c) "node")) l (profile/kind-label p (:kind c))]
+                               (let [k (profile/qname (or (:kind c) "node")) l (profile/kind-label p (:kind c))]
                                  (str " [" k (when (and l (not= l k)) (str ": " l)) "]")))
                           (str "definition: " (:definition c))
                           ;; what a person set on the node (2026-11-19)
                           (when-let [ps (seq (fold/node-props c))]
-                            (str "properties: " (str/join "; " (for [[k v] ps] (str (name k) " = " v)))))
+                            (str "properties: " (str/join "; " (for [[k v] ps] (str (profile/qname k) " = " v)))))
                           ;; the passage it was written from, as it read then: after an
                           ;; update, set it beside read-source to see what changed
                           (when (seq (:evidence c)) (str "quote from its source: «" (clip (:evidence c) 400) "»"))
@@ -265,10 +265,10 @@
     (if (empty? ids)
       (cond stale? "no stale nodes: no source changed under what the graph says"
             reviewed? "no node a person has reviewed"
-            type (str "no nodes of type " (name type))
+            type (str "no nodes of type " (profile/qname type))
             :else "the graph is empty")
       (str/join "\n" (for [id ids :let [c (get-in kg [:concepts id])]]
-                       (str id " — " (:title c) (when (:kind c) (str " [" (name (:kind c)) "]")) (review-note kg c))))))))
+                       (str id " — " (:title c) (when (:kind c) (str " [" (profile/qname (:kind c)) "]")) (review-note kg c))))))))
 
 (defn list-edges
   "Relations as lines «from-title (id) —reads as→ to-title (id)», optionally
@@ -284,13 +284,13 @@
                  (filter #(if relation (= relation (:type %)) (not= :grounded-in (:type %))))
                  (filter #(or (nil? node) (= node (:from %)) (= node (:to %))))
                  (filter #(or (not reviewed?) (fold/reviewed? %)))
-                 (sort-by (juxt (comp name :type) :from :to)))
+                 (sort-by (juxt (comp profile/qname :type) :from :to)))
          label (fn [id] (str (or (get-in kg [:concepts id :title]) (get-in kg [:sources id :title]) id) " (" id ")"))
          lines (for [{:keys [from to type] :as e} (take cap es)]
                  (str (label from) " —" (profile/label p type) "→ " (label to) (edge-props-note e) (inferred-note e)
                       (when-not (= :grounded-in type) (review-note kg e))))]
      (cond
-       (and relation (nil? (profile/relation p relation))) (str "no relation " (name relation) " in this ontology (see describe-ontology)")
+       (and relation (nil? (profile/relation p relation))) (str "no relation " (profile/qname relation) " in this ontology (see describe-ontology)")
        (empty? es) "no such edges"
        :else (str (str/join "\n" lines)
                   (when (> (count es) cap) (str "\n… and " (- (count es) cap) " more (narrow by relation or node)")))))))
@@ -322,17 +322,17 @@
   [p]
   (when (typing/typed? p)
     (str "\ninterfaces (roles a type implements; a relation that ends at one accepts every type implementing it): "
-         (str/join ", " (for [i (:interfaces p)] (str (name (:id i)) (when (seq (:extends i)) (str " (extends " (str/join ", " (map name (sort (:extends i)))) ")")))))
+         (str/join ", " (for [i (:interfaces p)] (str (profile/qname (:id i)) (when (seq (:extends i)) (str " (extends " (str/join ", " (map profile/qname (sort (:extends i)))) ")")))))
          "\nfields of each type (free properties, under \"properties\"; a type with none is open):\n"
          (str/join "\n" (for [t (:node-types p) :when (typing/checked? p (:id t))
                                :let [{:keys [interfaces fields]} (typing/describe p (:id t))]]
-                           (str "- " (name (:id t)) (when (seq interfaces) (str " (implements " (str/join ", " interfaces) ")"))
+                           (str "- " (profile/qname (:id t)) (when (seq interfaces) (str " (implements " (str/join ", " interfaces) ")"))
                                 (when (:identity t) (str ", identified by " (:identity t))) ":\n"
                                 (str/join "\n" (map field-line fields)))))
          (when-let [rs (seq (filter #(or (seq (:fields %)) (seq (:rules %))) (:relations p)))]
            (str "\nrelations with rules (how many edges of it a node has: max is refused at the write, min is a gap to fill; fields of the edge under \"properties\"):\n"
                 (str/join "\n" (for [r rs :let [{:keys [fields rules]} (typing/describe-relation p (:id r))]]
-                                  (str "- " (name (:id r))
+                                  (str "- " (profile/qname (:id r))
                                        (when (seq rules) (str ": " (str/join "; " (map typing/rule-text rules))))
                                        (when (seq fields) (str "\n" (str/join "\n" (map field-line fields))))))))))))
 
@@ -351,22 +351,22 @@
                               (when (:pattern d) (str ", matching " (:pattern d)))
                               (when (:min d) (str ", min " (:min d))) (when (:max d) (str ", max " (:max d))))))
           fields (fn [fs] (if (map? fs) (str/join "; " (for [[n d] (sort-by key fs)] (str n ": " (decl d)))) (pr-str fs)))
-          names (fn [xs] (str/join ", " (map name (sort xs))))]
-      (str "\nvalue types: " (or (not-empty (str/join ", " (for [v (:value-types p)] (str (name (:id v)) " (" (decl (:decl v)) ")")))) "none")
+          names (fn [xs] (str/join ", " (map profile/qname (sort xs))))]
+      (str "\nvalue types: " (or (not-empty (str/join ", " (for [v (:value-types p)] (str (profile/qname (:id v)) " (" (decl (:decl v)) ")")))) "none")
            "\ninterfaces: " (or (not-empty (str/join "; " (for [i (:interfaces p)]
-                                                            (str (name (:id i)) (when (seq (:extends i)) (str " extends " (names (:extends i))))
+                                                            (str (profile/qname (:id i)) (when (seq (:extends i)) (str " extends " (names (:extends i))))
                                                                  (when (seq (:fields i)) (str " {" (fields (:fields i)) "}"))))))
                                "none")
            "\ntypes with declarations: "
            (or (not-empty (str/join "; " (for [t (:node-types p) :when (or (seq (:fields t)) (seq (:implements t)) (:identity t))]
-                                          (str (name (:id t)) (when (seq (:implements t)) (str " implements " (names (:implements t))))
+                                          (str (profile/qname (:id t)) (when (seq (:implements t)) (str " implements " (names (:implements t))))
                                                (when (:identity t) (str ", identity " (:identity t)))
                                                (when (seq (:fields t)) (str " {" (fields (:fields t)) "}"))))))
                "none")
            (when-let [rs (seq (filter #(or (seq (:fields %)) (seq (:rules %))) (:relations p)))]
              (str "\nrelations with declarations: "
                   (str/join "; " (for [r rs]
-                                   (str (name (:id r))
+                                   (str (profile/qname (:id r))
                                         (when (seq (:rules r)) (str " (" (str/join ", " (map #(try (typing/rule-text %) (catch #?(:clj Exception :cljs :default) _ (pr-str %))) (:rules r))) ")"))
                                         (when (seq (:fields r)) (str " {" (fields (:fields r)) "}")))))))))))
 
@@ -459,14 +459,14 @@
                 (concat
                  (for [{:keys [id question pattern check]} report]
                    (str id " — " question
-                        (when pattern (str " [" (name (:relation pattern))
-                                           (when (:from-type pattern) (str " from " (name (:from-type pattern)))) "]"))
+                        (when pattern (str " [" (profile/qname (:relation pattern))
+                                           (when (:from-type pattern) (str " from " (profile/qname (:from-type pattern)))) "]"))
                         (if check
                           (str ": answered " (:answered check) "/" (:asked check)
                                (when (seq (:gaps check)) (str "; gaps: " (str/join ", " (map #(title kg %) (:gaps check))))))
                           ": no pattern — a person judges it")))
                  (when (seq loose)
-                   [(str "relations no question needs: " (str/join ", " (map name loose)))]))))))
+                   [(str "relations no question needs: " (str/join ", " (map profile/qname loose)))]))))))
 
 ;; --- the source behind a node (2026-10-21) ----------------------------------
 ;; Measured: on one handbook page an agent reading the raw document scored
@@ -685,7 +685,7 @@
   (cycles (sort (keys (:concepts kg)))
           (->> (:edges kg)
                (filter #(if relation (= relation (:type %)) (not= :grounded-in (:type %))))
-               (map (juxt :from (comp name :type) :to)) sort
+               (map (juxt :from (comp profile/qname :type) :to)) sort
                (map (fn [[f _ t]] [f t])))
           limit))
 
@@ -776,7 +776,7 @@
     :run (fn [kg {:keys [relation]} _]
            (let [rel (some-> relation not-empty keyword)]
              (if (and rel (nil? (profile/relation (fold/profile kg) rel)))
-               (str "no relation " (name rel) " in this ontology (see describe-ontology)")
+               (str "no relation " (profile/qname rel) " in this ontology (see describe-ontology)")
                (cycles-text #(title kg %) (kg-cycles kg rel 2000)))))}
    {:name "check-model"
     :description "The ontology check: whether its value types, interfaces and types' field declarations calculate, and for each problem the design principle it breaks and how to fix it. Computed, never a model's opinion. Call it before and after changing an ontology."

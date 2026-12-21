@@ -24,7 +24,7 @@
   "An edge's own properties, inline: « {since: 2024; share: 30 %}»."
   [e]
   (when-let [ps (seq (fold/edge-props e))]
-    (str " {" (str/join "; " (for [[k v] ps] (str (name k) ": " v))) "}")))
+    (str " {" (str/join "; " (for [[k v] ps] (str (profile/qname k) ": " v))) "}")))
 
 (defn- node-section [kg p {:keys [id definition kind] :as c}]
   (let [es (remove #(= :grounded-in (:type %)) (:edges kg))
@@ -36,12 +36,12 @@
     (str/join "\n"
               (remove nil?
                       [(str "## " (:title c) " `" id "`")
-                       (str "- type: " (name (or kind :concept))
+                       (str "- type: " (profile/qname (or kind :concept))
                             (when (fold/stale? kg id) " · **STALE** (its source changed; re-check before relying on it)")
                             (gt/review-note kg c))
                        (when-let [a (gt/authorship kg c)] (str "- " a))
                        (when-let [ps (seq (fold/node-props c))]
-                         (str/join "\n" (for [[k v] ps] (str "- " (name k) ": " v))))
+                         (str/join "\n" (for [[k v] ps] (str "- " (profile/qname k) ": " v))))
                        (when (seq definition) (str "\n" (fold/plain-text definition)))
                        (when (or (seq out) (seq in)) "")
                        (when (seq out)
@@ -72,10 +72,10 @@
          "Ontology: " (:title p) (when (seq (:brief p)) (str " — " (:brief p))) "\n\n"
          "Node types:\n"
          (str/join "\n" (for [t (profile/node-types p)]
-                          (str "- `" (name (:id t)) "` " (:label t) (when (seq (:description t)) (str ": " (:description t))))))
+                          (str "- `" (profile/qname (:id t)) "` " (:label t) (when (seq (:description t)) (str ": " (:description t))))))
          "\n\nRelations:\n"
          (str/join "\n" (for [r (profile/relations p) :when (not= :grounded-in (:id r))]
-                          (str "- `" (name (:id r)) "` " (:label r)
+                          (str "- `" (profile/qname (:id r)) "` " (:label r)
                                (when (:inverse r) (str " / " (:inverse r)))
                                (when (seq (:description r)) (str ": " (:description r))))))
          "\n\nEach node below says whether a person reviewed it since it last changed; a node marked STALE was written from a source that has since changed; "

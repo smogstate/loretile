@@ -15,7 +15,8 @@
   (:require [clojure.string :as str]
             [loretile.fold :as fold]
             [loretile.graph-tools :as gt]
-            [loretile.profile :as profile]))
+            [loretile.profile :as profile]
+            [loretile.schema :as schema]))
 
 (def lt "https://loretile.com/ns#")
 
@@ -38,17 +39,30 @@
 
 (defn- iri [s] (str "<" s ">"))
 
+(def ^:dynamic *included*
+  "{prefix base-URN} of the ontology's includes while `turtle` writes one:
+   an included name is an IRI in ITS ontology's vocabulary."
+  {})
+
+(defn graph-iri "The IRI of graph `gid` as an export names it (`base` ends in «/»)." [gid]
+  (str "urn:loretile:" (enc gid) "/"))
+
 (defn- term
-  "A vocabulary id as `v:id` when it is a plain name, else a full IRI."
+  "A vocabulary id as `v:id` when it is a plain name; an included `prefix/name`
+   in its own ontology's vocabulary (`*included*`); else a full IRI."
   [base id]
-  (let [n (name id)]
-    (if (re-matches #"[A-Za-z][A-Za-z0-9_-]*" n) (str "v:" n) (iri (str base "vocab#" (enc n))))))
+  (let [n (profile/qname id)
+        [pf local] (str/split n #"/" 2)]
+    (cond
+      (re-matches #"[A-Za-z][A-Za-z0-9_-]*" n) (str "v:" n)
+      (and local (get *included* pf)) (iri (str (graph-iri (get *included* pf)) "vocab#" (enc local)))
+      :else (iri (str base "vocab#" (enc n))))))
 
 (defn- prop-term
   "A free property's key as `vp:key` when it is a plain name, else a full IRI
    (its own namespace: a property never collides with a type or relation)."
   [base k]
-  (let [n (name k)]
+  (let [n (profile/qname k)]
     (if (re-matches #"[A-Za-z][A-Za-z0-9_-]*" n) (str "vp:" n) (iri (str base "vocab/prop#" (enc n))))))
 
 (defn- block
@@ -63,12 +77,26 @@
     1 (term base (first types))
     (str "[ a owl:Class ; owl:unionOf ( " (str/join " " (map #(term base %) (sort types))) " ) ]")))
 
+(declare turtle*)
+
 (defn turtle
   "The graph as one Turtle document. `base` is the graph's IRI (ending in
    «/»); `lang` tags the profile's words and the nodes' titles and
-   definitions (material carries its own locale)."
-  [kg {:keys [title base lang]}]
+   definitions (material carries its own locale); `version` (a published
+   version's URN) its owl:versionIRI. An ontology that includes others
+   names each pinned version (owl:imports) and leaves their declarations out:
+   an included name is an IRI in its own ontology (`*included*`)."
+  [kg {:keys [title base lang version] :as opts}]
+  (let [pins (filter map? (get-in kg [:graph :includes]))]
+    (binding [*included* (into {} (for [x (concat pins (mapcat :brings pins)) :when (:prefix x)]
+                                    [(:prefix x) (schema/urn-base (:urn x))]))]
+      (turtle* kg opts pins))))
+
+(defn- turtle*
+  [kg {:keys [title base lang version]} pins]
   (let [p (fold/profile kg)
+        ;; an including ontology names what it includes (owl:imports), never repeats it
+        mine? (fn [id] (not (and (seq pins) (fold/included-name? id))))
         node (fn [id] (iri (str base "node/" (enc id))))
         source (fn [id] (iri (str base "source/" (enc id))))
         es (:edges kg)
@@ -95,17 +123,21 @@
                                           " ]")])])
      "\n# --- the ontology ---\n"
      (block (iri (str base "vocab"))
-            [["a" "owl:Ontology"]
+            (concat
+             [["a" "owl:Ontology"]
+             ;; a published version: its versioned URN; each include: the version pinned
+             (when (seq version) ["owl:versionIRI" (iri version)])
              ["rdfs:label" (lit (:title p) plang)]
-             (when (seq (:brief p)) ["rdfs:comment" (lit (:brief p) plang)])])
+             (when (seq (:brief p)) ["rdfs:comment" (lit (:brief p) plang)])]
+             (for [x pins] ["owl:imports" (iri (:urn x))])))
      (str/join
-      (for [t (profile/node-types p)]
+      (for [t (profile/node-types p) :when (mine? (:id t))]
         (block (term base (:id t))
                [["a" "owl:Class"]
                 ["rdfs:label" (lit (:label t) plang)]
                 (when (seq (:description t)) ["rdfs:comment" (lit (:description t) plang)])])))
      (str/join
-      (for [r (profile/relations p) :when (not= :grounded-in (:id r))]
+      (for [r (profile/relations p) :when (and (not= :grounded-in (:id r)) (mine? (:id r)))]
         (block (term base (:id r))
                [["a" (if (:symmetric? r) "owl:ObjectProperty , owl:SymmetricProperty" "owl:ObjectProperty")]
                 ["rdfs:label" (lit (:label r) plang)]
@@ -116,10 +148,10 @@
                 ;; the layout's order: it reads from the LATER node to the EARLIER one
                 (when (:ordering? r) ["lt:ordering" "true"])
                 (when (or (:acyclic? r) (:ordering? r)) ["lt:acyclic" "true"])])))
-     (when (seq (:cqs kg))
+     (when (seq (remove (comp fold/included? val) (:cqs kg)))
        (str "\n# --- competency questions: what the graph must answer ---\n"
             (str/join
-             (for [[id {:keys [question pattern]}] (sort-by key (:cqs kg))]
+             (for [[id {:keys [question pattern] :as q}] (sort-by key (:cqs kg)) :when (not (fold/included? q))]
                (block (iri (str base "cq/" (enc id)))
                       [["a" "lt:CompetencyQuestion"]
                        ["rdfs:label" (lit question lang)]
@@ -137,6 +169,7 @@
      "\n# --- nodes: every one accepted by a person ---\n"
      (str/join
       (for [[id c] (sort-by key (:concepts kg))
+            :when (not (fold/included? c))
             :let [srcs (for [e es :when (and (= id (:from e)) (= :grounded-in (:type e)))] (:to e))]]
         (block (node id)
                (concat
@@ -156,14 +189,16 @@
                 (for [s srcs] ["prov:wasDerivedFrom" (source s)])))))
      "\n# --- edges ---\n"
      (str/join
-      (for [{:keys [from to type]} (sort-by (juxt (comp name :type) :from :to) es)
-            :when (and (not= :grounded-in type) (get-in kg [:concepts from]) (get-in kg [:concepts to]))]
-        (str (node from) " " (term base type) " " (node to) " .\n")))
+      (for [{:keys [from to type]} (sort-by (juxt (comp profile/qname :type) :from :to) es)
+            :when (and (not= :grounded-in type) (get-in kg [:concepts from]) (get-in kg [:concepts to])
+                       (not (fold/included? (get-in kg [:concepts from]))))]
+        ;; to an included declaration: its IRI in its own ontology
+        (str (node from) " " (term base type) " " (if (fold/included? (get-in kg [:concepts to])) (term base to) (node to)) " .\n")))
      ;; what is said ABOUT an edge — a link the source does not state, or the
      ;; properties a person set on it: the triple above, and a statement about
      ;; it — RDF 1.1 reification, so every Turtle reader takes it
      (str/join
-      (for [{:keys [from to type justification] :as e} (sort-by (juxt (comp name :type) :from :to) es)
+      (for [{:keys [from to type justification] :as e} (sort-by (juxt (comp profile/qname :type) :from :to) es)
             :let [ps (fold/edge-props e)]
             :when (and (not= :grounded-in type) (or (:inferred? e) (seq ps))
                        (get-in kg [:concepts from]) (get-in kg [:concepts to]))]

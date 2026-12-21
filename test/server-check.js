@@ -135,7 +135,8 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
       { method: 'POST', headers: { 'content-type': 'application/edn' }, body: `{:graph "${id}" ` + body.slice(1) }).then(answer);
     let r = await list();
     // every server holds «Обучение», the Learning model, and nothing else to begin with
-    if (r.status !== 200 || !/^\[\{:id "urn:loretile:demo:learning-model"[^{}]*\}\]$/.test(r.text.trim())) fail('an empty store lists only the Learning model: ' + r.status + ' ' + r.text);
+    // an empty store holds what is always seeded: the Learning model and the shipped packs (Core)
+    if (r.status !== 200 || !/^\[\{:id "urn:loretile:demo:learning-model"[^{}]*\} \{:id "urn:loretile:pack:core"[^{}]*\}\]$/.test(r.text.trim())) fail('an empty store lists only the Learning model and the Core pack: ' + r.status + ' ' + r.text);
     const ev = (id, ts, ops) => `{:ev/id "${id}" :ev/ns "urn:test:g-1" :ev/actor "a" :ev/ts ${ts} :ev/type :change :ops ${ops}}`;
     r = await post('urn:test:g-1', `{:after 0 :events [${ev('e1', 1, '[[:graph-set {:title "Магазин"}]]')} ${ev('e2', 2, '[[:node-set "x" {:title "Икс" :kind :Concept}]]')}]}`);
     if (!/:seq 1/.test(r.text) || !/:stored 2/.test(r.text) || !/:events \[\]/.test(r.text)) fail('a first batch is stored as seq 1: ' + r.text);

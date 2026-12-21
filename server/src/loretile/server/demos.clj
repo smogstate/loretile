@@ -15,7 +15,19 @@
    never the generator's.
    «Обучение», the Learning model (urn:loretile:demo:learning-model), is
    seeded ALWAYS when absent — demos on or off, the database empty or not:
-   courses and the graphs written before models existed bind to it."
+   courses and the graphs written before models existed bind to it.
+
+   PACKS (wiki/Ontology-Includes.md § 2.6, slice 5): ontologies of
+   declarations others include, urn:loretile:pack:<name> from
+   kg/demo/pack-<name>.<locale>.edn — seeded FIRST and ALWAYS, demos on or
+   off (a pack is no example: an ontology including it needs it on every
+   server), read-only like a demo original, and their VERSION (the log's
+   graph property :pack-version) published at seed. A shipped log may carry
+   an include INTENT, [:graph-set {:includes [\"urn:loretile:pack:core:1.0.0\"]}],
+   expanded at seed into the real include change (`fold/include-ops` from the
+   published snapshot) — the builders never compute a hash. A graph's seed
+   fingerprint chains those of its model and of the packs it includes: a
+   re-seeded pack re-seeds its includers."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -23,12 +35,16 @@
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
             [loretile.server.log :refer [log]]
+            [loretile.server.versions :as versions]
             [loretile.fold :as fold]
             [loretile.schema :as schema]))
 
 ;; an ontology before the data graphs on it (kg/demo/build_platform.py,
 ;; build_learning_model.py); a model no data demo uses goes anywhere (build_business_model.py)
 (def slugs ["learning-model" "sql" "infosec" "vineyard" "platform-model" "platform" "guide" "business-model"])
+
+;; shipped packs, before everything that may include them (kg/demo/build_pack_core.py)
+(def packs ["core"])
 
 (defn- read-log [text]
   (into [] (comp (remove #(or (str/blank? %) (str/starts-with? % ";"))) (map edn/read-string))
@@ -39,7 +55,7 @@
    tests see it) and is only logged into one that holds graphs (a data demo
    whose model an operator deleted): a start never fails over a demo."
   [gid evs strict?]
-  (let [r (binding [graphs/*seeding* true] (graphs/append! gid evs 0))]
+  (let [r (binding [graphs/*seeding* true fold/*including* true] (graphs/append! gid evs 0))]
     (cond
       (not (:error r)) (do (log "demo graph" gid "seeded:" (:stored r) "events") gid)
       strict? (throw (ex-info (str "demo " gid " was refused: " (pr-str r)) {}))
@@ -49,10 +65,55 @@
   "An original seeded from another shipped log than this one: replaced
    (`graphs/replace!`). Refused — logged, the stored one kept."
   [gid evs]
-  (let [r (binding [graphs/*seeding* true] (graphs/replace! gid evs))]
+  (let [r (binding [graphs/*seeding* true fold/*including* true] (graphs/replace! gid evs))]
     (if (:error r)
       (do (log "demo graph" gid "not replaced, the stored one kept:" (pr-str r)) nil)
       (do (log "demo graph" gid "replaced:" (:stored r) "events") gid))))
+
+(defn- intents
+  "The versioned URNs a shipped log's include intents name, in order."
+  [evs]
+  (vec (for [e evs [op a] (:ops e) :when (and (= :graph-set op) (map? a))
+             u (:includes a) :when (string? u)]
+         u)))
+
+(defn expand-intents
+  "`evs` with each include INTENT — a graph-set whose :includes are versioned
+   URNs — turned into the real include change: `fold/include-ops` on the graph
+   as the log stands before it, from each version's published snapshot. A
+   version not published → {:error}."
+  [evs]
+  (loop [[e & more] evs kg fold/empty-kg out []]
+    (if-not e
+      out
+      (let [ops (:ops e)
+            intent? (fn [[op a]] (and (= :graph-set op) (map? a) (seq (:includes a)) (every? string? (:includes a))))]
+        (if-not (some intent? ops)
+          (recur more (fold/apply-event kg e) (conj out e))
+          (let [res (reduce (fn [acc [op a :as o]]
+                              (if-not (intent? o)
+                                (update acc :ops conj o)
+                                (let [vs (for [u (:includes a)] [u (versions/version {:urn u})])]
+                                  (if-let [[u] (first (remove #(= "ontology" (:kind (second %))) vs))]
+                                    (reduced {:error (str "include intent: no published version " u)})
+                                    (let [{built :ops} (fold/include-ops (fold/apply-event kg (assoc e :ops (:ops acc)))
+                                                                         (vec (for [[u v] vs] {:urn u :hash (:hash v) :snapshot (:snapshot v)})) [])
+                                          rest-a (dissoc a :includes)]
+                                      (update acc :ops into (concat (when (seq rest-a) [[:graph-set rest-a]]) built)))))))
+                            {:ops []} ops)]
+            (if (:error res)
+              res
+              (let [e2 (assoc e :ops (:ops res))]
+                (recur more (fold/apply-event kg e2) (conj out e2))))))))))
+
+(defn- publish-pack!
+  "A pack's version, as its log names it (:pack-version), published from the
+   graph as seeded — once: the same declarations again answer «unchanged»."
+  [gid evs]
+  (when-let [v (some (fn [e] (some (fn [[op a]] (when (= :graph-set op) (:pack-version a))) (:ops e))) (reverse evs))]
+    (let [[st body] (binding [graphs/*seeding* true] (versions/publish! gid {:version v :who "seed" :note "shipped"}))]
+      (when-not (or (= 200 st) (= :unchanged (:error body)))
+        (log "pack" gid "version" v "not published:" (:text body))))))
 
 (defn- sha256 [^String s]
   (format "%064x" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes s "UTF-8")))))
@@ -75,19 +136,27 @@
           on? (config/get-in-config [:app :demos])
           loc (config/get-in-config [:app :demos-locale])
           dir (io/file (config/get-in-config [:server :public-dir]) "demo")]
-      (loop [[slug & more] slugs fps {} done []]
-        (if-not slug
+      (loop [[[gid file always?] & more] (concat (for [p packs] [(schema/pack-id p) (str "pack-" p) true])
+                                                 (for [s slugs] [(schema/demo-id s) s (= s "learning-model")]))
+             fps {} done []]
+        (if-not gid
           done
-          (let [gid (schema/demo-id slug)
-                f (io/file dir (str slug "." loc ".edn"))]
-            (if-not (and (or on? (= slug "learning-model")) (not (gone gid)) (.isFile f))
+          (let [f (io/file dir (str file "." loc ".edn"))]
+            (if-not (and (or on? always?) (not (gone gid)) (.isFile f))
               (recur more fps done)
               (let [text (slurp f :encoding "UTF-8")
-                    evs (read-log text)
-                    model (some (fn [[op a]] (when (= :graph-set op) (:ontology a))) (:ops (first evs)))
-                    fp (sha256 (str text (get fps model)))
+                    shipped (read-log text)
+                    model (some (fn [[op a]] (when (= :graph-set op) (:ontology a))) (:ops (first shipped)))
+                    fp (sha256 (apply str text (get fps model) (map #(get fps (schema/urn-base %)) (intents shipped))))
+                    stale? (or (not (graphs/exists? gid)) (not= fp (events/demo-log st gid)))
+                    evs (when stale? (expand-intents shipped))
                     written (cond
+                              (not stale?) nil
+                              (:error evs) (if strict? (throw (ex-info (str "demo " gid ": " (:error evs)) {}))
+                                               (do (log "demo graph" gid "not seeded:" (:error evs)) nil))
                               (not (graphs/exists? gid)) (seed-one! gid evs strict?)
-                              (not= fp (events/demo-log st gid)) (replace-one! gid evs))]
-                (when written (events/put-demo-log! st gid fp))
+                              :else (replace-one! gid evs))]
+                (when written
+                  (events/put-demo-log! st gid fp)
+                  (when (schema/pack? gid) (publish-pack! gid shipped)))
                 (recur more (assoc fps gid fp) (cond-> done written (conj written)))))))))))

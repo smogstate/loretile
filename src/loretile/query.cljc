@@ -17,7 +17,8 @@
    links -[r:rel|other *min..max {field: value}]-> <-[…]- -[…]- (a range at
    most `max-hops`; * alone 1..3); WHERE with = <> != < <= > >=, IN [..],
    IS [NOT] NULL, STARTS WITH, ENDS WITH, CONTAINS, v:Type, NOT AND OR,
-   brackets, a yes/no property alone; RETURN [DISTINCT] vars | *; ORDER BY;
+   brackets, a yes/no property alone; a date-time field compared with now(),
+   date(\"…\") or datetime(\"…\"), ± duration(\"P2D\"); RETURN [DISTINCT] vars | *; ORDER BY;
    SKIP; LIMIT. A name is a type, an interface (its types), a relation, a
    field — by id or title, any case. No writes: nothing here can change a
    graph (CREATE / SET / DELETE are not in the grammar).
@@ -115,6 +116,13 @@
    :return-nothing "RETURN names nothing to show"
    :limit-max "LIMIT at most {max}"
    :order-count "ORDER BY a count needs the count in RETURN"
+   ;; relative time: now(), date(…), datetime(…) ± duration(…)
+   :duration-months "{value}: months and years differ in length — a duration counts weeks, days, hours, minutes, seconds: P30D"
+   :bad-duration "{value} is no duration: P2D, PT12H, P1W, P1DT12H"
+   :bad-date "{value} is no date: date(\"2026-12-01\")"
+   :bad-datetime "{value} is no date and time: datetime(\"2026-12-01T10:00:00Z\")"
+   :time-not-field "now(), date(…) and datetime(…) are compared with a date-time field: r.started < now() - duration(\"P2D\")"
+   :not-date-time "«{field}» is not a date-time: now(), date(…) and datetime(…) are compared with a date-time field"
    :table-alone "a table (counts, fields) answers alone: it is joined to no other part by UNION, EXCEPT or INTERSECT"})
 
 (defn- problem
@@ -168,7 +176,13 @@
    negated = <'NOT'> neg
    <test> = exists | cmp | inlist | notinlist | isnull | notnull | starts | ends | contains | like | notlike | labeltest | bare
    exists = <'EXISTS'> <'{'> <'MATCH'>? patterns where? <'}'>
-   cmp = operand op operand
+   cmp = operand op operand | operand op time | time op operand
+   time = (now | date | datetime) (sign duration)?
+   now = <'NOW'> <'('> <')'>
+   date = <'DATE'> <'('> string <')'>
+   datetime = <'DATETIME'> <'('> string <')'>
+   duration = <'DURATION'> <'('> string <')'>
+   sign = '+' | '-'
    op = '=' | '<>' | '!=' | '<=' | '>=' | '<' | '>'
    inlist = operand <'IN'> (list | propref | field)
    notinlist = operand <'NOT'> <'IN'> list
@@ -194,7 +208,7 @@
    var = ident
    field = ident
    ident = #'IDENT' | #'`(?:[^`]|``)+`'
-   name = #'[A-Za-z\\u0400-\\u04FF_][A-Za-z0-9\\u0400-\\u04FF_]*(?:-[A-Za-z0-9\\u0400-\\u04FF_]+)*' | #'`(?:[^`]|``)+`'
+   name = #'[A-Za-z\\u0400-\\u04FF_][A-Za-z0-9\\u0400-\\u04FF_]*(?:-[A-Za-z0-9\\u0400-\\u04FF_]+)*(?:/[A-Za-z\\u0400-\\u04FF_][A-Za-z0-9\\u0400-\\u04FF_]*(?:-[A-Za-z0-9\\u0400-\\u04FF_]+)*)?' | #'`(?:[^`]|``)+`'
    int = #'[0-9]{1,9}'
    filter = <'WHERE'>? expr")
 
@@ -248,6 +262,9 @@
 
 (defn- operand [x]
   (case (first x)
+    ;; a time as written — `time-of` checks and reads it
+    :time (let [[[f arg] [_ sign] [_ d]] (rest x)]
+            [:time {:fn (name f) :arg (some-> arg value-of) :sign sign :duration (some-> d value-of)}])
     :propref [:prop (name-of (second (second x))) (name-of (nth x 2))]
     ;; a bare name: a FIELD of a filter's node; refused in a query (`bind-fields`)
     :field [:field (name-of (second x))]
@@ -389,6 +406,69 @@
   (let [{:keys [tree problems]} (read-text text :filter :empty-filter)]
     (if problems {:problems problems} {:where (binding [*pattern* (pattern-reader)] (expr-of (second tree)))})))
 
+;; --- relative time ----------------------------------------------------------------------
+;; A time is an INSTANT in epoch milliseconds, UTC: date(…) / datetime(…) read here
+;; (a date-time without a zone is UTC, a date its midnight UTC — as SQLite reads a
+;; stored one), a duration a count of milliseconds (no months or years: their
+;; length varies). The plan keeps [:time :now ms] — now() plus ms, now bound by the
+;; backend ONCE per run (the graph's as-of instant under Compare) — or [:time nil
+;; ms], a fixed instant.
+
+(def ^:private day-ms 86400000)
+
+(defn- days-from-civil
+  "Days since 1970-01-01 of a proleptic Gregorian date (H. Hinnant's algorithm; years ≥ 0)."
+  [y m d]
+  (let [y (if (<= m 2) (dec y) y)
+        era (quot y 400)
+        yoe (- y (* era 400))
+        doy (+ (quot (+ (* 153 (+ m (if (> m 2) -3 9))) 2) 5) (dec d))
+        doe (+ (* yoe 365) (quot yoe 4) (- (quot yoe 100)) doy)]
+    (+ (* era 146097) doe -719468)))
+
+(defn- parse-num [s] #?(:clj (Double/parseDouble s) :cljs (js/parseFloat s)))
+
+(defn instant-ms
+  "An ISO date or date-time (YYYY-MM-DD, optionally THH:MM[:SS[.s]] and Z or
+   ±HH:MM; none: UTC) → epoch ms, or nil when it is no real one."
+  [s]
+  (when-let [[_ y mo d h mi sec frac zone zs zh zm]
+             (re-matches #"(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(\.\d{1,9})?)?(Z|([+-])(\d{2}):(\d{2}))?)?" (str s))]
+    (let [[y mo d h mi sec zh zm] (map #(if % (long (parse-num %)) 0) [y mo d h mi sec zh zm])
+          leap? (and (zero? (mod y 4)) (or (pos? (mod y 100)) (zero? (mod y 400))))
+          month-days (get [0 31 (if leap? 29 28) 31 30 31 30 31 31 30 31 30 31] mo 0)]
+      (when (and (<= 1 mo 12) (<= 1 d month-days) (< h 24) (< mi 60) (< sec 60) (< zh 24) (< zm 60))
+        (- (+ (* (days-from-civil y mo d) day-ms) (* h 3600000) (* mi 60000) (* sec 1000)
+              (if frac (long (Math/round (* 1000 (parse-num (str "0" frac))))) 0))
+           (* (if (= "-" zs) -1 1) (+ (* zh 3600000) (* zm 60000))))))))
+
+(defn duration-ms
+  "An ISO 8601 duration of weeks, days, hours, minutes, seconds (P2D, PT12H,
+   P1DT12H, PT1.5S) → ms; :months when it counts months or years; nil when it is none."
+  [s]
+  (let [s (str/upper-case (str s))]
+    (if-let [[_ w d h m sec] (re-matches #"P(?:(\d{1,9})W)?(?:(\d{1,9})D)?(?:T(?:(\d{1,9})H)?(?:(\d{1,9})M)?(?:(\d{1,9}(?:\.\d{1,9})?)S)?)?" s)]
+      (when (and (some some? [w d h m sec]) (not (str/ends-with? s "T")))
+        (long (Math/round (reduce + (map (fn [x k] (if x (* k (parse-num x)) 0)) [w d h m sec] [(* 7 day-ms) day-ms 3600000 60000 1000])))))
+      (when (re-find #"^P[^T]*[YM]" s) :months))))
+
+(defn- time-of
+  "A time as read ({:fn :arg :sign :duration}) → as the plan keeps it, [:time
+   :now ms] or [:time nil ms]; a misfit through `bad!`."
+  [bad! {f :fn :keys [arg sign duration]}]
+  (let [d (when duration
+            (let [ms (duration-ms duration)]
+              (case ms
+                :months (do (bad! (problem :duration-months {"{value}" (pr-str duration)})) 0)
+                nil (do (bad! (problem :bad-duration {"{value}" (pr-str duration)})) 0)
+                ms)))
+        d (if (= "-" sign) (- (or d 0)) (or d 0))]
+    (if (= "now" f)
+      [:time :now d]
+      (let [t (when (or (= "datetime" f) (re-matches #"\d{4}-\d{2}-\d{2}" (str arg))) (instant-ms arg))]
+        (when-not t (bad! (problem (if (= "date" f) :bad-date :bad-datetime) {"{value}" (pr-str arg)})))
+        [:time nil (+ (or t 0) d)]))))
+
 ;; --- the ontology's words --------------------------------------------------------------
 
 (defn vocabulary
@@ -403,14 +483,14 @@
                                 {} fs))
         types (for [t (:node-types p)]
                 (let [d (typing/describe p (:id t))]
-                  [(name (:id t)) {:title (:label t) :fields (fields (:fields d)) :open? (not (typing/checked? p (:id t)))
+                  [(profile/qname (:id t)) {:title (:label t) :fields (fields (:fields d)) :open? (not (typing/checked? p (:id t)))
                                    :interfaces (set (:interfaces d))}]))]
     {:types (into {} types)
-     :interface-titles (into {} (map (fn [i] [(name (:id i)) (:label i)])) (:interfaces p))
+     :interface-titles (into {} (map (fn [i] [(profile/qname (:id i)) (:label i)])) (:interfaces p))
      :interfaces (reduce (fn [m [tid {:keys [interfaces]}]] (reduce #(update %1 %2 (fnil conj #{}) tid) m interfaces))
-                         (into {} (map (fn [i] [(name (:id i)) #{}])) (:interfaces p)) types)
+                         (into {} (map (fn [i] [(profile/qname (:id i)) #{}])) (:interfaces p)) types)
      :relations (into {} (for [r (profile/relations p) :when (not= :grounded-in (:id r))]
-                           [(name (:id r)) {:label (:label r) :fields (fields (:fields (typing/describe-relation p (:id r))))}]))}))
+                           [(profile/qname (:id r)) {:label (:label r) :fields (fields (:fields (typing/describe-relation p (:id r))))}]))}))
 
 (defn- ci= [a b] (and a b (= (str/lower-case (str a)) (str/lower-case (str b)))))
 
@@ -588,6 +668,19 @@
                                        :else (field-problems v f (rel-holders (rel-vars v)) vs op)))
         :else [(problem :not-in-match {"{var}" v})]))
 
+(defn- time-problems
+  "A time compared with operand `o` in scope `sc` → problems: only a
+   date-time field takes one (a field the ontology does not declare, on an
+   open type, is read as a date-time — anything else there is unknown)."
+  [sc [k v f]]
+  (if (not= :prop k)
+    [(problem :time-not-field {})]
+    (let [holders (cond (contains? (:nodes sc) v) ((:holders sc) v)
+                        (contains? (:rel-vars sc) v) ((:rel-holders sc) ((:rel-vars sc) v)))
+          bases (set (mapcat :bases (keep #(get-in % [:fields f]) holders)))]
+      (when (or (and (builtins f) (empty? bases)) (and (seq bases) (not= #{"date-time"} bases)))
+        [(problem :not-date-time {"{field}" f})]))))
+
 (defn- inline-problems [voc bad! {:keys [nodes rels] :as sc}]
   (doseq [[v {:keys [props]}] nodes [f x] props]
     (apply bad! (field-problems v f ((:holders sc) v) [x] "=")))
@@ -660,7 +753,11 @@
                   (apply bad! (prop-problems sc o (when (= :val (first other)) [(second other)]) a)))
                 (when (and (#{"<" "<=" ">" ">="} a) (some #(and (= :val (first %)) (boolean? (second %))) [b c]))
                   (bad! (problem :yes-no-order {})))
-                x)
+                ;; a time: read into the plan's instant, compared only with a date-time field
+                (if-let [[t o] (cond (= :time (first b)) [b c] (= :time (first c)) [c b])]
+                  (do (apply bad! (time-problems sc o))
+                      (let [pt (time-of bad! (second t))] (if (= t b) [:cmp a pt c] [:cmp a b pt])))
+                  x))
        :in (do (when (= :prop (first a)) (apply bad! (prop-problems sc a b :in))) x)
        :null (do (when (= :prop (first a)) (apply bad! (prop-problems sc a nil :null))) x)
        :has (do (if (= :prop (first a))
@@ -877,8 +974,10 @@
     "distinct" "asc" "desc" "ascending" "descending" "starts" "ends" "with" "contains" "call" "yield"
     "exists" "as" "count" "sum" "avg" "min" "max" "labels" "union" "except" "intersect"})
 
+(def ^:private time-fns "Words that are the language's only before «(»: a field may be called so." #{"now" "date" "datetime" "duration"})
+
 (def ^:private span-re
-  #"(\s+)|(\"(?:[^\"\\]|\\.)*\"?)|('(?:[^'\\]|\\.)*'?)|(`(?:[^`]|``)*`?)|(<-|->|<>|!=|<=|>=|\.\.|[=<>.:|*,(){}\[\]-])|(-?[0-9]+(?:\.[0-9]+)?)|([A-Za-zЀ-ӿ_][A-Za-z0-9Ѐ-ӿ_]*(?:-[A-Za-z0-9Ѐ-ӿ_]+)*)|([\s\S])")
+  #"(\s+)|(\"(?:[^\"\\]|\\.)*\"?)|('(?:[^'\\]|\\.)*'?)|(`(?:[^`]|``)*`?)|(<-|->|<>|!=|<=|>=|\.\.|[=<>.:|*,(){}\[\]+-])|(-?[0-9]+(?:\.[0-9]+)?)|([A-Za-zЀ-ӿ_][A-Za-z0-9Ѐ-ӿ_]*(?:-[A-Za-z0-9Ѐ-ӿ_]+)*(?:/[A-Za-zЀ-ӿ_][A-Za-z0-9Ѐ-ӿ_]*(?:-[A-Za-z0-9Ѐ-ӿ_]+)*)?)|([\s\S])")
 
 (defn spans
   "Query `text` — or, with `opts` {:filter? true}, a FILTER's — cut into
@@ -911,6 +1010,8 @@
                          (and word (= "call" p)) (if (or (nil? voc) (contains? procedures (str/lower-case word))) :proc :unknown)
                          op (if (#{"(" ")" "[" "]" "{" "}" "," "."} op) :punct :op)
                          nm (cond (and word (keywords (str/lower-case word)) (not (#{":" "." "|"} p))) :kw
+                                  (and word (time-fns (str/lower-case word)) (not (#{":" "." "|"} p))
+                                       (= "(" (some #(when-not (nth % 1) (first %)) more))) :kw
                                   (#{":" "|"} p) (let [k (if (and in-brack? (not in-list?)) :rel (if (and in-brace? (not= "|" p)) :var :label))]
                                                    (if (or (= :var k) (known? k nm)) k :unknown))
                                   (= "." p) (field-kind nm)
@@ -1137,10 +1238,10 @@
     (let [r (or (first (filter #(and (seq (:from %)) (seq (:to %)) (not (:reserved? %))) (profile/relations p)))
                 (first (remove #(or (:reserved? %) (= :grounded-in (:id %))) (profile/relations p))))
           types (set (map :id (:node-types p)))
-          t (name (or (first (filter types (sort (:from r)))) (:id t0)))
+          t (profile/qname (or (first (filter types (sort (:from r)))) (:id t0)))
           f (first (filter #(seq (:enum %)) (:fields (typing/describe p (keyword t)))))]
-      {:query (if r (str "MATCH (a:" t ")-[:" (name (:id r)) "]->(b) RETURN a, b") (str "MATCH (a:" t ") RETURN a"))
-       :gap (if r (str "MATCH (a:" t ") WHERE NOT EXISTS { (a)-[:" (name (:id r)) "]->() } RETURN a") (str "MATCH (a:" t ") RETURN a"))
+      {:query (if r (str "MATCH (a:" t ")-[:" (profile/qname (:id r)) "]->(b) RETURN a, b") (str "MATCH (a:" t ") RETURN a"))
+       :gap (if r (str "MATCH (a:" t ") WHERE NOT EXISTS { (a)-[:" (profile/qname (:id r)) "]->() } RETURN a") (str "MATCH (a:" t ") RETURN a"))
        :filter (str "type = " t (when f (str " AND " (:name f) " = \"" (first (:enum f)) "\"")))})))
 
 (def reference
@@ -1153,6 +1254,7 @@
     "- Several MATCH, or patterns separated by commas, each sharing a node with what came before."
     "- WHERE: = <> < <= > >=, IN ['a', 'b'], 'x' IN v.listField, IS [NOT] NULL, LIKE '%part%' (any case), STARTS WITH / ENDS WITH / CONTAINS (exact), v:Type, EXISTS { (v)-[:rel]->(:Type) }, NOT, AND, OR, brackets; a yes/no field alone is true."
     "- A missing field is unknown: it matches neither = nor <>; ask IS NULL."
+    "- TIME: a date-time field compared with now(), date('2026-12-01') or datetime('2026-12-01T10:00:00Z'), ± duration('P2D') (ISO: PnW, PnD, PTnH, PTnM, PTnS, P1DT12H; no months or years): r.started < now() - duration('P2D'). now() is one instant per run."
     "- Built-in node fields: title, id, reviewed, type (v.type = Service is a type test unless the ontology declares a field «type»). A link has its own fields, no title or id."
     "- RETURN [DISTINCT] variables, a path p = (…)…, or *; ORDER BY, SKIP, LIMIT."
     "- COUNTS make a TABLE: RETURN s.team AS team, count(*) AS n ORDER BY n DESC — count(*), count(DISTINCT x), sum / avg / min / max of a field, labels(v); grouped by the rest of RETURN."

@@ -502,7 +502,7 @@
               (:ontology-cqs g))
       ;; bound to an ontology graph that is not whole yet (a model made with
       ;; its data graph, 2026-12-05): an EMPTY vocabulary until the first
-      ;; copy comes (`store/sync-bound!`)
+      ;; copy comes (the server's, graphs/sync-later!)
       (and (string? (:ontology g)) (not= types-ontology (:ontology g)))
       (-> d (d-heads {:profile (profile/normalize {:id (:ontology g) :title "" :node-types [] :relations []})
                       :ontology {:graph (:ontology g)}})
@@ -596,6 +596,63 @@
   "Bound by `change-problem` to an atom: the change's new edges of acyclic
    relations, [from to type], gathered for ONE check at its end." nil)
 
+;; --- includes (wiki/Ontology-Includes.md, slice 1) ------------------------------
+;; An ontology INCLUDES another: the included declarations are written INTO it
+;; as ordinary nodes, edges and questions carrying the ENGINE's mark
+;; `:included-from {:graph G}` (G the graph that declares it; never a free
+;; property, as `:reviewed`), named `prefix/name`. Only an include writes or
+;; removes them — under `*including*`; every other write that would touch one
+;; is refused (`:included-read-only`), so A implements, extends, narrows and
+;; links what it included, never changes it. The pins live in the graph
+;; property `:includes`, written the same way.
+
+(def ^:dynamic *including*
+  "Bound true by the writers an include's marks may pass through: the include
+   itself, a copy of a graph (graphs/copy!), a demo seeded or replaced
+   (demos/seed-one!, replace-one!). Unbound, the guard keeps included
+   declarations read-only." nil)
+
+(defn included?
+  "Was node or edge `x` written by an include (its engine mark)?"
+  [x]
+  (some? (:included-from x)))
+
+(defn included-name?
+  "Does id `x` name an included declaration — `prefix/name` (an ontology's own
+   names hold no «/»)?"
+  [x]
+  (str/includes? (profile/qname x) "/"))
+
+(defn include-closure
+  "Every pin of `includes` — each root, then what it brings."
+  [includes]
+  (mapcat #(when (map? %) (cons % (:brings %))) includes))
+
+(def ^:private relation-words
+  "What an ontology edge says of its RELATION — an included relation's own:
+   an edge of A may not say it for it."
+  [:label :inverse :description :ordering? :acyclic? :symmetric?])
+
+(defn- own-name-problem
+  "An ontology's own names hold no «/» — `prefix/name` is an included one's —
+   but under a prefix the graph FORKED (`:forked` {prefix base-urn}: an
+   including ontology imported, its included declarations made its own)."
+  [h x]
+  (let [nm (profile/qname x)]
+    (when (and (str/includes? nm "/") (not (contains? (get-in h [:graph :forked]) (first (str/split nm #"/")))))
+      {:error :own-name-slash :detail nm})))
+
+(defn- mark-problem
+  "Why `v`, written as `:included-from`, is no include's mark, or nil."
+  [v]
+  (when-not (or (nil? v) (and (map? v) (= #{:graph} (set (keys v))) (schema/graph-id? (:graph v))))
+    {:error :invalid-schema :detail {:included-from ["{:graph <the declaring graph's URN>}"]}}))
+
+(defn- included-relation?
+  "Is `type` a relation the graph included — has it an edge an include wrote?"
+  [r type]
+  (boolean (some #(included? (edge r (:from %) type (:to %))) (edges-of-type r type))))
+
 (defn- new-edge-on-cycle
   "Among `cands` — new edges [from to type] of acyclic relation `type` — one
    that lies on a cycle of that relation as `r` stands, or nil. The graph had
@@ -644,6 +701,10 @@
       :graph-set
       (let [g (merge-props (:graph h) a)]
         (cond
+          (and (contains? a :includes) (not *including*)) {:error :included-read-only :detail :includes}
+          (and (contains? a :forked) (not (or (nil? (:forked a)) (and (map? (:forked a)) (every? string? (keys (:forked a)))
+                                                                         (every? schema/graph-id? (vals (:forked a)))))))
+          {:error :invalid-schema :detail {:forked ["{prefix base-URN}: the prefixes an import made the graph's own"]}}
           (and (not migration?) (contains? a :ontology-copy) (:ontology-copy g))
           (let [v (profile/normalize (:ontology-copy g))]
             (cond (profile/problems v) {:error :bad-profile :detail (profile/problems v)}
@@ -680,6 +741,10 @@
                            (some->> (:problems (query/check (:query merged) (query/vocabulary (if (:ontology-graph? h) (vocabulary (materialize r)) p))))
                                     (mapv :msg)))]
         (cond
+          (and (not *including*) (or (contains? b :included-from) (included? n))) {:error :included-read-only :detail a}
+          (and (contains? b :included-from) (mark-problem (:included-from b))) (mark-problem (:included-from b))
+          (and (:ontology-graph? h) (nil? at) (contains? #{nil :cq} cls) (not (contains? b :included-from)) (own-name-problem h a))
+          (own-name-problem h a)
           (some managed (keys b)) {:error :invalid-schema :detail {:node [(str "managed: " (pr-str (filterv managed (keys b))))]}}
           review review
           (and (contains? b :properties) (properties-problem (:properties b)))
@@ -718,13 +783,15 @@
 
       :node-remove
       (cond (nil? at) {:error :missing :detail a}
+            (and (included? n) (not *including*)) {:error :included-read-only :detail a}
             (and (= :concepts at) (some (fn [[_ crs]] (some #(= a (first %)) (:targets crs))) (all-of r :courses))) {:error :in-course :detail a}
             (and (= :cqs at) (:inherited? n)) {:error :ontology-elsewhere :detail (get-in h [:ontology :graph])})
 
       :edge-set
       (let [obj (fn [id] (let [[k x] (node r id)] (when (= :objects k) x)))
             oa (obj a) oc (obj c)
-            new? (nil? (edge r a b c))
+            old-e (edge r a b c)
+            new? (nil? old-e)
             proposing? (and new? (= :proposed (:status d)))
             known? #(#{:concepts :proposals} (first (node r %)))
             bad (when (and new? (not onto?)) (bad-edge-for-profile r p {:from a :to c :type b}))
@@ -735,8 +802,34 @@
             review (when (contains? d :reviewed)
                      (if (and new? (= [:reviewed] (keys d)) (nil? (edge-proposal r a b c)))
                        {:error :missing :detail [a c b]}
-                       (review-problem e (:reviewed d) (not (or oa oc (= :proposed (:status d)))))))]
+                       (review-problem e (:reviewed d) (not (or oa oc (= :proposed (:status d)))))))
+            ;; included declarations are read-only (wiki/Ontology-Includes.md § 2.2)
+            marked-op? (contains? d :included-from)
+            marked-end? #(included? (second (node r %)))
+            sets? (fn [ks] (some #(some? (get d %)) ks))
+            read-only
+            (when-not *including*
+              (cond
+                ;; (marks live in ontology graphs: a data graph's big patch asks no more of its store)
+                (or marked-op? (included? old-e) (and (:ontology-graph? h) (included? (edge-proposal r a b c))))
+                {:error :included-read-only :detail [a c b]}
+                ;; an included type or interface implements and extends only what it brought
+                (and new? (#{:implements :extends} b) (marked-end? a))
+                {:error :included-read-only :detail [a c b]}
+                ;; an own edge of an included relation: its words and fields are the relation's own
+                (and (:ontology-graph? h) (namespace b) (or (sets? relation-words) (some? (get-in d [:properties "fields"])))
+                     (included-relation? r b))
+                {:error :included-read-only :detail [a c b]}
+                ;; a link rule counts the links of a type: only of A's own
+                (and (:ontology-graph? h) (marked-end? a) (or (some? (get-in d [:properties "min"])) (some? (get-in d [:properties "max"]))))
+                {:error :included-read-only :detail [a c b]}))
+            ;; an own edge naming «prefix/x» names a relation an include brought
+            own-name (when (and (:ontology-graph? h) (namespace b) (not marked-op?) (not (included-relation? r b)))
+                       (own-name-problem h b))]
         (cond
+          read-only read-only
+          (and (contains? d :included-from) (mark-problem (:included-from d))) (mark-problem (:included-from d))
+          own-name own-name
           review review
           (and (contains? d :properties) (properties-problem (:properties d)))
           {:error :invalid-schema :detail {:properties [(properties-problem (:properties d))]}}
@@ -758,8 +851,10 @@
           {:error :requires-cycle :detail [a c b]}))
 
       :edge-remove
-      (when-not (or (edge r a b c) (edge-proposal r a b c) (link? r {:from a :to c :type b}))
-        {:error :missing :detail [a c b]}))))
+      (cond (not (or (edge r a b c) (edge-proposal r a b c) (link? r {:from a :to c :type b})))
+            {:error :missing :detail [a c b]}
+            (and (not *including*) (:ontology-graph? h) (or (included? (edge r a b c)) (included? (edge-proposal r a b c))))
+            {:error :included-read-only :detail [a c b]}))))
 ;; --- undo (2026-11-20): an edit is never erased, it is reversed ---------------
 ;; The log is append-only, so an undo is a NEW `change` whose ops put back
 ;; what an event changed, computed from the graph as it stood BEFORE it.
@@ -868,7 +963,7 @@
    (let [bad (for [[id at n] nodes
                    :let [why (check p n (= :proposals at))
                          why (if (and why judge) (judge id at n why) why)] :when why]
-               [id (some-> (:kind n) name) why])]
+               [id (some-> (:kind n) profile/qname) why])]
      (when (seq bad) {:error :property-misfit :detail (vec (cond->> bad cap (take cap)))}))))
 
 (defn- broken
@@ -901,7 +996,7 @@
   "[type field value [ids]] of each identity value two of `ks` (`keys-of`) hold."
   [ks]
   (for [[[kind f v] xs] (group-by #(subvec % 1) ks) :when (< 1 (count xs))]
-    [(name kind) f v (vec (sort (map first xs)))]))
+    [(profile/qname kind) f v (vec (sort (map first xs)))]))
 
 (defn- identity-taken
   "A type's identity names ONE node (2026-12-02): the topics and proposals
@@ -916,7 +1011,7 @@
         ks (vec (keys-of p (for [[id [at n]] dn :when (and n (#{:concepts :proposals} at))] [id n])))
         stored (fn [[id kind f v]]
                  (when-let [other (first (remove #(or (= id %) (contains? dn %)) (keyed r kind f v)))]
-                   [(name kind) f v [other id]]))
+                   [(profile/qname kind) f v [other id]]))
         hits (if all?
                (concat (shared-keys ks) (keep stored ks))
                (some-> (or (first (shared-keys ks)) (some stored ks)) vector))]
@@ -935,7 +1030,7 @@
           broke (fn [{:keys [to max] :as rule}]
                   (when (contains? mine (:from rule))
                     (let [n (count (filter #(contains? % to) tos))]
-                      (when (> n max) {:error :too-many-links :detail [from (name rel) (name to) max n]}))))]
+                      (when (> n max) {:error :too-many-links :detail [from (profile/qname rel) (profile/qname to) max n]}))))]
       (if all? (seq (keep broke rules)) (some broke rules)))))
 
 (defn- edge-misfits
@@ -943,11 +1038,11 @@
    — {:error :edge-misfit :detail [[from rel to why coded] …]}, the first 50
    — or nil (`coded` as `misfits`')."
   ([p edges] (some-> (edge-misfits p edges typing/edge-problem 50)
-                     (update :detail (fn [d] (let [by (into {} (for [e edges] [[(:from e) (name (:type e)) (:to e)] e]))]
+                     (update :detail (fn [d] (let [by (into {} (for [e edges] [[(:from e) (profile/qname (:type e)) (:to e)] e]))]
                                                (mapv (fn [[from rel to why :as x]] (conj x (coded why (typing/edge-problems p (by [from rel to]))))) d))))))
   ([p edges check cap]
    (let [bad (for [e edges :let [why (check p e)] :when why]
-               [(:from e) (name (:type e)) (:to e) why])]
+               [(:from e) (profile/qname (:type e)) (:to e) why])]
      (when (seq bad) {:error :edge-misfit :detail (vec (cond->> bad cap (take cap)))}))))
 
 (defn- typed-edges-problem
@@ -960,6 +1055,124 @@
             (mapcat (fn [[from rel]] (link-excess r p from rel true)) (distinct (map (juxt :from :type) es))))
     (or (edge-misfits p es)
         (some (fn [[from rel]] (link-excess r p from rel)) (distinct (map (juxt :from :type) es))))))
+
+(def ^:private prefix-re #"[A-Za-z][A-Za-z0-9_-]{0,31}")
+
+(defn- include-entry-problem
+  "Why `x` is no entry of `:includes` (or of an entry's `:brings`), or nil."
+  [x]
+  (cond (not (map? x)) "an include is a map {:urn :prefix :brings? …}"
+        (not (schema/versioned-urn? (:urn x))) "an include names a published version by its URN: urn:…:name:1.3.0"
+        (not (and (string? (:prefix x)) (re-matches prefix-re (:prefix x)))) "a prefix is a short name: a letter, then letters, digits, _ or -"
+        (not (or (nil? (:brings x)) (sequential? (:brings x)))) ":brings is a list of the includes it brings"))
+
+(defn- cq-fits?
+  "Does competency question `q` ask only of what vocabulary `v` names?"
+  [v q]
+  (let [{:keys [relation from-type]} (:pattern q)]
+    (and (or (nil? relation) (and (profile/relation v relation) (or (nil? from-type) (profile/node-type-of v from-type))))
+         (or (nil? (:query q)) (empty? (:problems (query/check (:query q) (query/vocabulary v))))))))
+
+(defn- include-problem
+  "The INCLUDE CHECK (wiki/Ontology-Includes.md § 2.3): a change that writes
+   `:includes`, judged whole — `r` the ontology graph before it, `after` as
+   it would leave it, `e` the event (its `:ev/ns` the graph's URN). In turn:
+   the pins' shape; NAMES — one prefix one URN, every marked declaration
+   named `prefix/name` under its declaring graph's prefix, no included edge
+   over one of A's own; one VERSION of each URN across every root's closure
+   (no diamond) and never A itself (no cycle); IN USE — a marked
+   declaration removed that A's own edges touch (read BEFORE the change: a
+   node-remove takes its edges along) or a relation gone that A's own edges
+   or questions still name; then the vocabulary as a draft, and the model
+   check staged: an earlier stage failing BEFORE refuses (fix the model
+   first — it would hide the include's problems), else every problem AFTER
+   that was not there before. The first problem, or nil."
+  [r after ops e]
+  (let [incs (get-in (heads after) [:graph :includes])
+        closure (when (sequential? incs) (mapcat #(when (map? %) (cons % (:brings %))) incs))
+        base (comp schema/urn-base :urn)
+        kb (materialize r)
+        ka (materialize after)
+        shape (cond (not (:ontology-graph? ka)) "only an ontology graph includes another"
+                    (not (or (nil? incs) (sequential? incs))) ":includes is a list of the roots included"
+                    :else (some include-entry-problem (concat incs closure)))]
+    (or
+     (when shape {:error :invalid-schema :detail {:includes [shape]}})
+     (let [forked (get-in (heads after) [:graph :forked])]
+       (some (fn [[pfx xs]] (let [us (sort (distinct (concat (map base xs) (some-> (get forked pfx) vector))))]
+                              (when (or (< 1 (count us)) (contains? forked pfx)) {:error :include-prefix-taken :detail [pfx (vec us)]})))
+             (group-by :prefix closure)))
+     (some (fn [[b xs]] (let [vs (sort (distinct (map :urn xs)))]
+                          (when (< 1 (count vs)) {:error :include-diamond :detail [b (vec vs)]})))
+           (group-by base closure))
+     (some #(when (= (schema/urn-base (:ev/ns e)) (base %)) {:error :include-cycle :detail (:urn %)}) closure)
+     (let [ns-of (into {} (map (juxt :prefix base)) closure)
+           bases (set (vals ns-of))
+           named? (fn [nm] (let [[p x & more] (str/split (profile/qname nm) #"/" -1)]
+                             (when (and (seq x) (empty? more)) (ns-of p))))]
+       (some (fn [[op a b c d]]
+               (case op
+                 :node-set (when-let [m (:included-from b)]
+                             (when-not (= (:graph m) (named? a)) {:error :include-bad-name :detail a}))
+                 :edge-set (when-let [m (:included-from d)]
+                             (cond (not (and (bases (:graph m)) (if (namespace b) (named? b) (#{:implements :extends} b))))
+                                   {:error :include-bad-name :detail [a c b]}
+                                   (some-> (edge r a b c) included? not) {:error :include-edge-taken :detail [a c b]}))
+                 nil))
+             ops))
+     (let [gone (set (for [[op a] ops :when (and (= :node-remove op) (included? (second (node-at kb a))))] a))
+           cut (set (for [[op a b c] ops :when (= :edge-remove op)] [a c b]))
+           touching (for [id (sort gone) x (edges-at kb id) :when (not (or (included? x) (cut (edge-key x))))] x)
+           marked-of (fn [k t] (some #(and (= t (:type %)) (included? %)) (:edges k)))
+           lost-rels (set (for [x (:edges kb) :let [t (:type x)] :when (and (namespace t) (included? x) (not (marked-of ka t)))] t))
+           stranded (for [x (:edges ka) :when (and (lost-rels (:type x)) (not (included? x)))] x)
+           vb (when (:ontology-graph? kb) (vocabulary kb))
+           va (vocabulary ka)
+           cqs (when vb (for [[id q] (sort-by key (:cqs ka)) :when (and (not (included? q)) (cq-fits? vb q) (not (cq-fits? va q)))] id))
+           es (vec (distinct (map edge-key (concat touching stranded))))]
+       (when (or (seq es) (seq cqs))
+         {:error :include-in-use :detail (cond-> {} (seq es) (assoc :edges es) (seq cqs) (assoc :questions (vec cqs)))}))
+     (let [va (vocabulary ka)]
+       (or (when-let [why (profile/draft-problems va)] {:error :bad-profile :detail why})
+           (let [[stage was] (when (:ontology-graph? kb) (typing/staged-problems (vocabulary kb)))]
+             (if (and stage (not= :effect stage))
+               {:error :include-model-first :detail (vec (take 20 was))}
+               (when-let [new (seq (remove (set was) (typing/problems va)))]
+                 {:error :bad-model :detail (vec (take 20 new))}))))))))
+
+(defn fork-includes
+  "An imported log (store/read-log) made the graph's OWN (wiki/Ontology-Includes.md § 2.2): only
+   an include writes what it marks, and an import is none — so every
+   `:included-from` mark is taken off and every `:includes` (the pins) becomes
+   `:forked` {prefix base-URN} — the prefixes its declarations keep, now its
+   own names. [events forked?]."
+  [evs]
+  (let [seen (volatile! {})
+        hit (volatile! false)
+        op (fn [[o a b c d :as x]]
+             (case o
+               :graph-set (if (and (map? a) (contains? a :includes))
+                            (do (vreset! hit true)
+                                (doseq [i (mapcat #(when (map? %) (cons % (:brings %))) (:includes a))
+                                        :when (and (string? (:prefix i)) (string? (:urn i)))]
+                                  (vswap! seen assoc (:prefix i) (schema/urn-base (:urn i))))
+                                [o (-> a (dissoc :includes) (assoc :forked @seen))])
+                            x)
+               :node-set (if (and (map? b) (contains? b :included-from)) (do (vreset! hit true) [o a (dissoc b :included-from)]) x)
+               :edge-set (if (and (map? d) (contains? d :included-from)) (do (vreset! hit true) [o a b c (dissoc d :included-from)]) x)
+               x))
+        ;; the prefixes first: the declarations after them in the change are named under them
+        first? (fn [[o a]] (and (= :graph-set o) (map? a) (contains? a :forked)))
+        out (mapv #(if (vector? (:ops %))
+                     (update % :ops (fn [ops] (let [xs (mapv op ops)] (into (filterv first? xs) (remove first? xs)))))
+                     %)
+                  evs)]
+    [out @hit]))
+
+(defn- includes-change?
+  "Does change `ops` write the pins (`:includes`)?"
+  [ops]
+  (some (fn [[op a]] (and (= :graph-set op) (map? a) (contains? a :includes))) ops))
 
 (defn- change-problems
   "The problems of change `ops` read through `r`, in the order the guard
@@ -1003,6 +1216,8 @@
                ;; split): no object or item is left about nothing
                (when (and (seq gone) (some #(seq (children after %)) gone))
                  [{:error :bad-split :detail :material-unassigned}])
+               ;; an include, judged whole (wiki/Ontology-Includes.md § 2.3)
+               (when (includes-change? ops) (some-> (include-problem r after ops e) vector))
                (cond
                  (:ontology-graph? (heads after))
                  ;; the CHANGE is judged, not the whole ontology (issue #13, 2026-12-20): a problem
@@ -1200,7 +1415,7 @@
                               rules (vec (for [e es :let [mn (ps e "min") mx (ps e "max")] :when (or (some? mn) (some? mx))]
                                            (cond-> {:from (keyword (:from e)) :to (keyword (:to e))}
                                              (some? mn) (assoc :min mn) (some? mx) (assoc :max mx))))]]
-                    (cond-> {:id t :label (or (not-empty (:label w)) (name t))
+                    (cond-> {:id t :label (or (not-empty (:label w)) (profile/qname t))
                              :from (set (map (comp keyword :from) es)) :to (set (map (comp keyword :to) es))}
                       (seq fields) (assoc :fields fields)
                       (seq rules) (assoc :rules rules)
@@ -1239,9 +1454,263 @@
   [okg oid last-id]
   (let [p (assoc (vocabulary okg) :id oid)
         ;; its competency questions travel too, to be checked over each graph's data
-        cqs (vec (for [[id q] (sort-by key (:cqs okg))] (assoc (dissoc q :inherited?) :id id)))]
+        cqs (vec (for [[id q] (sort-by key (:cqs okg))] (assoc (dissoc q :inherited? :included-from) :id id)))
+        ;; what the ontology includes, each {urn version hash}: a module's adapter checks what a graph was built on
+        incs (vec (for [[b x] (sort-by key (into {} (for [x (reverse (include-closure (get-in okg [:graph :includes])))] [(schema/urn-base (:urn x)) x])))]
+                    (cond-> {:urn b :version (schema/urn-version (:urn x))} (:hash x) (assoc :hash (:hash x)))))]
     (when (and (seq (:node-types p)) (not (profile/problems p)) (not (typing/problems p)))
-      [:graph-set {:ontology oid :ontology-version last-id :ontology-copy p :ontology-cqs cqs}])))
+      [:graph-set (cond-> {:ontology oid :ontology-version last-id :ontology-copy p :ontology-cqs cqs}
+                    (seq incs) (assoc :ontology-includes incs))])))
+
+;; --- a data graph takes its ontology's new copy (wiki/Ontology-Includes.md § 2.5) ---
+;; ONE path, the server's (graphs/sync-later!): after every write to an ontology
+;; graph each data graph on it gets the copy and, in the same change, its own
+;; links of a RENAMED relation moved to the new id — never a stuck graph.
+
+(defn relation-renames
+  "Every relation rename a data graph follows when it takes ontology graph
+   `okg`'s copy {old new}: what each include brought (kept inside its pin,
+   wiki/Ontology-Includes.md § 2.4), then the ontology's own
+   `:relation-renames` over them."
+  [okg]
+  (apply merge (concat (keep #(when (map? %) (:renames %)) (get-in okg [:graph :includes]))
+                       [(get-in okg [:graph :relation-renames])])))
+
+(defn rename-plan
+  "{old new} of each relation in `renames` that copy op `copy-op` no longer
+   has while it has its last name (renames followed in a chain)."
+  [renames copy-op]
+  (let [now (set (map :id (get-in copy-op [1 :ontology-copy :relations])))
+        follow (fn [r] (loop [r r seen #{}] (if-let [n (and (not (seen r)) (get renames r))] (recur n (conj seen r)) r)))]
+    (into {} (for [r (keys renames) :let [n (follow r)] :when (and (not= n r) (now n) (not (now r)))] [r n]))))
+
+(defn relink-ops
+  "The ops that move every edge of `k` whose relation is in `relations`
+   {old new-or-:remove} to the new relation (its own properties kept), or
+   remove it."
+  [k relations]
+  (mapcat (fn [{:keys [from to type] :as edge}]
+            (when-let [n (get relations type)]
+              (cond-> [[:edge-remove from type to]]
+                (not= :remove n)
+                (conj [:edge-set from n to (cond-> (select-keys edge [:justification :inferred?])
+                                             (seq (:properties edge)) (assoc :properties (:properties edge)))]))))
+          (:edges k)))
+
+(defn sync-ops
+  "The ops of the ONE change that takes copy op `copy-op` into data graph `k`:
+   the copy, then its links of each relation renamed by `plan`
+   (`rename-plan`) moved — `k` is read only when there is a plan."
+  [k copy-op plan]
+  (vec (cons copy-op (when (seq plan) (relink-ops k plan)))))
+
+;; --- the include's change (wiki/Ontology-Includes.md § 2.4, slice 2) -------------
+;; Built from published versions' SNAPSHOTS (loretile.server.versions: canonical,
+;; string keys) by the server, under the including graph's lock and the flag.
+
+(defn suggested-prefix
+  "The prefix an ontology suggests for itself: its `:prefix` property, else
+   its base URN's last segment made a name (letters, digits, _ and -,
+   starting with a letter)."
+  [base & [declared]]
+  (or (when (and (string? declared) (re-matches #"[A-Za-z][A-Za-z0-9_-]{0,31}" declared)) declared)
+      (let [s (str/replace (str (last (str/split (str base) #":"))) #"[^A-Za-z0-9_-]" "")
+            s (str/replace s #"^[^A-Za-z]+" "")]
+        (if (seq s) (subs s 0 (min 32 (count s))) "inc"))))
+
+(defn- snap-pins
+  "A snapshot's `includes` (its graph's own pins, canonical) with keyword keys."
+  [xs]
+  (vec (for [x xs :when (map? x)
+             :let [x (into {} (for [[k v] x] [(keyword k) v]))]]
+         (cond-> x
+           (:brings x) (update :brings (fn [bs] (mapv #(into {} (for [[k v] %] [(keyword k) v])) bs)))
+           (:renames x) (update :renames (fn [r] (into {} (for [[a b] r] [(keyword (profile/qname a)) (keyword (profile/qname b))]))))))))
+
+(defn- renamer
+  "A name in root `rb`'s snapshot → as the including ontology names it: one
+   under a prefix the root gave graph G (its `pins`) → under A's prefix for G
+   (`pfx` base → prefix); a bare one is the root's own → under A's prefix for it."
+  [rb pins pfx]
+  (let [r-pfx (into {} (for [x (include-closure pins)] [(:prefix x) (schema/urn-base (:urn x))]))]
+    (fn [s] (let [s (profile/qname s)
+                  [p x] (str/split s #"/" 2)]
+              (if-let [g (and x (r-pfx p))] (str (pfx g) "/" x) (str (pfx rb) "/" s))))))
+
+(defn- vt-ref [rn v] (if (and (string? v) (not (typing/base-types v))) (rn v) v))
+
+(defn- qualified-decl
+  "A field declaration (JSON, string keys) with the value types it names renamed."
+  [rn d]
+  (if-not (map? d)
+    d
+    (into {} (for [[k v] d]
+               [k (case k
+                    "value" (vt-ref rn v)
+                    ("items" "values") (if (map? v) (qualified-decl rn v) (vt-ref rn v))
+                    ;; a map value's own shape: its names stay, the types it names move
+                    "fields" (if (map? v) (into {} (for [[n x] v] [n (qualified-decl rn x)])) v)
+                    v)]))))
+
+(defn- qualified-props
+  "A declaration's free properties renamed: its fields' names and the value
+   types they name, its identity field, a value type's base."
+  [rn props]
+  (into {} (for [[k v] props]
+             [k (case k
+                  "fields" (if (map? v) (into {} (for [[n d] v] [(rn n) (qualified-decl rn d)])) v)
+                  "identity" (if (string? v) (rn v) v)
+                  "base" (vt-ref rn v)
+                  v)])))
+
+(defn- qualified-query
+  "A question's query with its labels, relations and fields renamed.
+   ponytail: a type named in a string (`type = 'Case'`) stays as written."
+  [rn text]
+  (apply str (for [[k piece] (query/spans text nil)]
+               (if (and (#{:label :rel :field} k) (not (str/starts-with? piece "`"))) (rn piece) piece))))
+
+(defn- snap-decls
+  "Graph `g`'s declarations in snapshot `snap` of root `rb` (an unmarked one
+   is the root's own), named by `rn` and marked {:graph g}:
+   {:nodes {id m} :edges {[from to type] m} :cqs {id m}}."
+  [snap rb g rn]
+  (let [of (fn [x] (or (get-in x ["included-from" "graph"]) rb))
+        rk #(keyword (rn %))
+        mark {:included-from {:graph g}}
+        kw (fn [m ks] (reduce (fn [m k] (if-some [v (get m k)] (assoc m k (keyword v)) m)) m ks))]
+    {:nodes (into {} (for [n (get snap "nodes") :when (= g (of n))]
+                       [(rn (get n "id"))
+                        (merge (-> (into {} (for [[k v] (dissoc n "id" "included-from")] [(keyword k) v]))
+                                   (kw [:kind :status])
+                                   (cond-> (map? (get n "properties")) (update :properties #(qualified-props rn %))))
+                               mark)]))
+     :edges (into {} (for [e (get snap "edges") :when (= g (of e))
+                           :let [t (get e "type")
+                                 t (if (#{"implements" "extends"} t) (keyword t) (rk t))]]
+                       [[(rn (get e "from")) (rn (get e "to")) t]
+                        (merge (-> (into {} (for [[k v] (dissoc e "from" "to" "type" "included-from")] [(keyword k) v]))
+                                   (cond-> (map? (get e "properties")) (update :properties #(qualified-props rn %))))
+                               mark)]))
+     :cqs (into {} (for [q (get snap "cqs") :when (= g (of q))
+                         :let [pat (get q "pattern")]]
+                     [(rn (get q "id"))
+                      (merge (cond-> {:is :cq :question (get q "question")}
+                               (string? (get q "query")) (assoc :query (qualified-query rn (get q "query")))
+                               (map? pat) (assoc :pattern (cond-> (into {} (for [[k v] pat] [(keyword k) v]))
+                                                            (get pat "relation") (assoc :relation (rk (get pat "relation")))
+                                                            (get pat "from-type") (assoc :from-type (rk (get pat "from-type"))))))
+                             mark)]))}))
+
+(defn- diff-map
+  "What node-set / edge-set writes to turn `old` (a stored node or edge) into
+   `new`: each key of `ks` that differs (nil for one gone) and, one level down,
+   each property that differs (nil for one gone)."
+  [old new ks]
+  (let [po (or (:properties old) {}) pn (or (:properties new) {})
+        props (into {} (concat (for [[k v] pn :when (not= v (get po k))] [k v])
+                               (for [k (keys po) :when (not (contains? pn k))] [k nil])))]
+    (cond-> (into {} (for [k ks :when (and (not= (get old k) (get new k))
+                                           ;; a status is never taken away, only changed
+                                           (or (some? (get new k)) (not= :status k)))]
+                       [k (get new k)]))
+      (seq props) (assoc :properties props))))
+
+(def ^:private node-words [:title :definition :kind :status :color :icon])
+(def ^:private edge-words [:label :inverse :description :ordering? :acyclic? :symmetric?])
+
+(defn include-ops
+  "The ONE change that moves ontology `kg`'s includes (wiki/Ontology-Includes.md
+   § 2.4): `adds` — roots to include or re-pin, each {:urn (a versioned URN)
+   :prefix (asked, or nil) :hash :snapshot (its published version's, as
+   loretile.server.versions stores it)} — and `removes`, base URNs of roots to
+   drop. → {:ops :includes}: the new pins first (`:includes`, each root with
+   what it `:brings` and the relation renames it carries), then, for every
+   graph G whose pinned version changes, G's declarations as A names them —
+   `prefix/name`, marked {:graph G} — written, rewritten (a property gone is
+   written nil) or removed: edge-removes (of edges no removed node takes
+   along), node-removes, then node-sets, edge-sets, questions (a question is
+   checked against the vocabulary as it stands at its op). A graph stays while
+   some remaining root's closure holds it (reference counting by `:brings`);
+   what a root brings comes from ITS snapshot, keeping the declaring graph in
+   the mark. A prefix A already gives a graph stays; else the one asked, else
+   the root's suggestion, else the prefix the root itself gave it. Diamonds,
+   cycles, names in use and the model are the guard's (`include-problem`)."
+  [kg adds removes]
+  (let [base (comp schema/urn-base :urn)
+        old (vec (filter map? (get-in kg [:graph :includes])))
+        old-pfx (into {} (for [x (include-closure old)] [(base x) (:prefix x)]))
+        removing (set removes)
+        adds (vec (for [{:keys [urn prefix snapshot] :as a} adds
+                        :let [b (schema/urn-base urn)]]
+                    (assoc a :base b :pins (snap-pins (get snapshot "includes"))
+                           :asked (suggested-prefix b (or prefix (get snapshot "prefix"))))))
+        ;; A's prefix of every graph: A's own, the roots' asked, then what each root gave
+        pfx (as-> old-pfx m
+              (reduce (fn [m a] (update m (:base a) #(or % (:asked a)))) m adds)
+              (reduce (fn [m [b p]] (update m b #(or % p))) m
+                      (for [a adds x (include-closure (:pins a))] [(base x) (:prefix x)])))
+        rn-of (into {} (for [a adds] [(:base a) (renamer (:base a) (:pins a) pfx)]))
+        entry (fn [{:keys [urn hash snapshot pins] b :base}]
+                (let [rn (rn-of b)
+                      rk #(keyword (rn %))
+                      renames (into {} (concat (for [[o n] (get snapshot "renames")] [(rk o) (rk n)])
+                                               (for [p pins [o n] (:renames p)] [(rk o) (rk n)])))
+                      brings (vals (into (sorted-map) (for [x (reverse (include-closure pins))] [(base x) x])))]
+                  (cond-> {:urn urn :prefix (pfx b)}
+                    hash (assoc :hash hash)
+                    (string? (get snapshot "title")) (assoc :title (get snapshot "title"))
+                    (seq brings) (assoc :brings (vec (for [x brings]
+                                                       (cond-> {:urn (:urn x) :prefix (pfx (base x))}
+                                                         (:hash x) (assoc :hash (:hash x))
+                                                         (:title x) (assoc :title (:title x))))))
+                    (seq renames) (assoc :renames renames))))
+        added (into {} (for [a adds] [(:base a) (entry a)]))
+        new (vec (remove (comp removing base)
+                         (concat (for [x old] (get added (base x) x))
+                                 (for [a adds :when (not-any? #(= (:base a) (base %)) old)] (get added (:base a))))))
+        urns (fn [es] (into {} (for [x (reverse (include-closure es))] [(base x) (:urn x)])))
+        old-urn (urns old)
+        new-urn (urns new)
+        moved (sort (filter #(not= (old-urn %) (new-urn %)) (distinct (concat (keys old-urn) (keys new-urn)))))
+        ;; G's declarations from a snapshot that holds it at its new version: its own root's first
+        source (fn [g] (or (first (filter #(and (= g (:base %)) (= (new-urn g) (:urn %))) adds))
+                           (first (filter (fn [a] (some #(and (= g (base %)) (= (new-urn g) (:urn %))) (include-closure (:pins a)))) adds))))
+        want (into {} (for [g moved :when (new-urn g) :let [a (source g)] :when a]
+                        [g (snap-decls (:snapshot a) (:base a) g (rn-of (:base a)))]))
+        mark-of #(get-in % [:included-from :graph])
+        moved? (set moved)
+        have-nodes (into {} (for [[id n] (:concepts kg) :when (moved? (mark-of n))] [id n]))
+        have-cqs (into {} (for [[id q] (:cqs kg) :when (moved? (mark-of q))] [id q]))
+        have-edges (into {} (for [e (:edges kg) :when (moved? (mark-of e))] [(edge-key e) e]))
+        want-nodes (apply merge {} (map :nodes (vals want)))
+        want-cqs (apply merge {} (map :cqs (vals want)))
+        want-edges (apply merge {} (map :edges (vals want)))
+        gone-nodes (sort (remove #(contains? want-nodes %) (keys have-nodes)))
+        gone? (set gone-nodes)
+        ops (concat
+             [[:graph-set {:includes (not-empty new)}]]
+             (for [[a c t :as k] (sort-by str (keys have-edges))
+                   :when (and (not (contains? want-edges k)) (not (gone? a)) (not (gone? c)))]
+               [:edge-remove a t c])
+             (for [id gone-nodes] [:node-remove id])
+             (for [id (sort (keys have-cqs)) :when (not (contains? want-cqs id))] [:node-remove id])
+             (for [[id m] (sort-by key want-nodes)
+                   :let [n (get have-nodes id)
+                         d (if n (diff-map n m node-words) (into {} (remove (comp nil? val)) m))]
+                   :when (seq d)]
+               [:node-set id d])
+             (for [[[a c t :as k] m] (sort-by (comp str key) want-edges)
+                   :let [e (get have-edges k)
+                         d (if e (diff-map e m edge-words) (into {} (remove (comp nil? val)) m))]
+                   :when (or (nil? e) (seq d))]
+               [:edge-set a t c d])
+             (for [[id m] (sort-by key want-cqs)
+                   :let [q (get have-cqs id)
+                         d (if q (into {} (for [k [:question :query :pattern] :when (not= (get q k) (get m k))] [k (get m k)])) m)]
+                   :when (seq d)]
+               [:node-set id d]))]
+    {:ops (vec ops) :includes new}))
 
 ;; a graph-set naming a whole ontology graph without its copy gets the copy
 ;; filled in — the demos as seeded, and any POST that names its model
@@ -1308,9 +1777,12 @@
   [old new kind]
   (let [norm #(str/lower-case (str/trim (str %)))
         label (norm (profile/kind-label old kind))
-        ifaces (set (:implements (profile/node-type-of old kind)))]
+        ifaces (set (:implements (profile/node-type-of old kind)))
+        shared #(count (filter ifaces (:implements %)))]
     (:id (or (first (filter #(= label (norm (:label %))) (profile/node-types new)))
-             (first (filter #(some ifaces (:implements %)) (profile/node-types new)))))))
+             ;; the type sharing the most interfaces (an included pack's, most often) — the first of equals
+             (let [best (reduce (fn [b t] (if (> (shared t) (shared b)) t b)) nil (profile/node-types new))]
+               (when (and best (pos? (shared best))) best))))))
 
 (defn rebind-ops
   "The ops of ONE change that moves data graph `kg` onto another model: its
@@ -1458,7 +1930,8 @@
                           rel (some-> (query/check q @voc) :plan query/relations-used)]
                       (keyword rel)))]
     (for [r (when (seq (:cqs kg)) (profile/relations (profile kg)))
-          :when (and (not (:reserved? r)) (not= :grounded-in (:id r)) (not (asked (:id r))))]
+          ;; an included relation is its own ontology's to justify (wiki/Ontology-Includes.md § 2.6)
+          :when (and (not (:reserved? r)) (not= :grounded-in (:id r)) (not (asked (:id r))) (not (included-name? (:id r))))]
       (:id r))))
 
 ;; --- pitfalls the fold can see without a model (VSPO/OOPS!-style, the
@@ -1477,14 +1950,16 @@
                                    (ekeys [to from type]))]
                     {:kind :symmetric-use :detail [from to type]})
         touched (set (mapcat (juxt :from :to) es))
-        isolated (for [id (sort (keys (:concepts kg))) :when (not (touched id))]
+        ;; an INCLUDED declaration nothing uses is no pitfall (wiki/Ontology-Includes.md § 2.6):
+        ;; marked in an ontology, `prefix/name` in a data graph's copy
+        isolated (for [id (sort (keys (:concepts kg))) :when (not (or (touched id) (included? (get-in kg [:concepts id]))))]
                    {:kind :isolated :detail id})
         kinds (set (map :kind (vals (:concepts kg))))
-        unused-types (for [t (profile/node-types p) :when (and (seq (:concepts kg)) (not (kinds (:id t))))]
+        unused-types (for [t (profile/node-types p) :when (and (seq (:concepts kg)) (not (kinds (:id t))) (not (included-name? (:id t))))]
                        {:kind :unused-type :detail (:id t)})
         used-rels (set (map :type es))
         unused-rels (for [r (profile/relations p)
-                          :when (and (seq es) (not= :grounded-in (:id r)) (not (used-rels (:id r))))]
+                          :when (and (seq es) (not= :grounded-in (:id r)) (not (used-rels (:id r))) (not (included-name? (:id r))))]
                       {:kind :unused-relation :detail (:id r)})]
     (vec (concat both-ways isolated unused-types unused-rels))))
 

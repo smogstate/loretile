@@ -85,8 +85,8 @@
                                                                              :version {:value "integer" :min 1 :max 99}}}}]})
     (let [v1 (get (second (schema {:ontology O})) "x-version")]
       (is (not= v0 v1) "a type's field changed in the ontology graph: a new version")
-      (is (= v0 (get (second (schema {:graph D})) "x-version")) "the data graph keeps its copy until it takes the new one")
-      (write! {:graph D :id "d3" :set {:ontology "latest"}})
+      ;; the server gives every data graph on it the new copy (wiki/Ontology-Includes.md § 2.5)
+      (is (graphs/sync-settled! 10000))
       (is (= v1 (get (second (schema {:graph D})) "x-version")) "taken: the data graph's version is the ontology's")
       (is (= 99 (get-in (second (schema {:graph D})) ["types" "Candidate" "properties" "version" "maximum"]))))))
 

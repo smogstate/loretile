@@ -49,6 +49,10 @@
     :en "Every relation answers a competency question — a question the graph must answer. A relation no question needs is a candidate to drop."
     :ru "Каждая связь отвечает на вопрос компетенции — вопрос, на который граф обязан отвечать. Связь, не нужная ни одному вопросу, — кандидат на удаление."
     :de "Jede Beziehung beantwortet eine Kompetenzfrage — eine Frage, die der Graph beantworten muss. Eine Beziehung, die keine Frage braucht, ist ein Kandidat zum Streichen."}
+   {:id :included
+    :en "A name with a prefix (`core/Owned`, `flow/state`) is INCLUDED from another ontology's published version: read-only here. Implement it, extend it, narrow its fields on your own type, link to it — never change, rename or remove it; a change belongs in its own ontology and a new version. Your own names hold no «/»."
+    :ru "Имя с префиксом (`core/Owned`, `flow/state`) ВКЛЮЧЕНО из опубликованной версии другой онтологии: здесь оно только читается. Реализуй его, расширяй, сужай его поля на своём типе, ссылайся на него — но не меняй, не переименовывай и не удаляй: изменение — в его собственной онтологии и новой версии. В своих именах «/» нет."
+    :de "Ein Name mit Präfix (`core/Owned`, `flow/state`) ist aus einer veröffentlichten Version einer anderen Ontologie EINGEBUNDEN: hier nur lesbar. Implementiere ihn, erweitere ihn, verenge seine Felder an deinem eigenen Typ, verweise auf ihn — aber ändere, benenne oder entferne ihn nie: eine Änderung gehört in seine eigene Ontologie und eine neue Version. Eigene Namen enthalten kein «/»."}
    {:id :names
     :en "Copy the names of types, relations and fields from the source model unchanged — the code, the source and the graph use one name. No aliases."
     :ru "Имена типов, связей и полей бери из исходной модели без изменений — код, источник и граф говорят одним именем. Без синонимов."

@@ -736,6 +736,54 @@
     (testing "a CALL's nodes start the walk"
       (is (= ["s1" "s2"] (ids "CALL find('Платёжный') YIELD n MATCH (n)-[:calls*1..2]->(m) RETURN n, m"))))))
 
+;; relative time: steps started on 1, 10 and 20 December 2026, one never; the last recorded on the 26th, the rest on the 6th
+(def timed "urn:test:scenes:timed")
+(def dec-1 1796083200000)
+(def day-ms 86400000)
+(defn- dec-n [n] (+ dec-1 (* (dec n) day-ms)))
+(defonce timed-made
+  (let [okg (fold/kg [(e "o" "t1" [:graph-set {:ontology "ontology" :title "Шаги"}]
+                         [:node-set "Step" {:title "Step" :properties {"fields" {"started" {"value" "date-time"} "name" {"value" "text"}}}}])])]
+    [(graphs/append! timed [(assoc (e timed "d1" [:graph-set {:title "Шаги"}] (fold/ontology-copy-op okg "urn:test:scenes:timed-onto" "v1")) :ev/recorded (dec-n 6))
+                            (assoc (e timed "d2"
+                                      [:node-set "a" {:title "A" :kind :Step :properties {"started" "2026-12-01T00:00:00Z" "name" "a"}}]
+                                      [:node-set "b" {:title "B" :kind :Step :properties {"started" "2026-12-10"}}]
+                                      [:node-set "c" {:title "C" :kind :Step}])
+                                   :ev/recorded (dec-n 6))]
+                     0)
+     (graphs/append! timed [(assoc (e timed "d3" [:node-set "d" {:title "D" :kind :Step :properties {"started" "2026-12-20T12:00+01:00"}}]) :ev/recorded (dec-n 26))] 0)]))
+
+(deftest now-is-one-instant-per-run-and-a-time-reads-a-date-time-field
+  (is (every? #(nil? (:error %)) timed-made) (pr-str timed-made))
+  (let [ids (fn [text now] (set (:ids (scenes/run-view timed text {:now now}))))
+        older "MATCH (s:Step) WHERE s.started < now() - duration('P2D') RETURN s"]
+    (testing "now() minus a duration: older than 2 days on 12 December is a (1st) and b (10th, midnight UTC)"
+      (is (= #{"a"} (ids older (+ dec-1 (* 11 day-ms)))))
+      (is (= #{"a" "b"} (ids older (+ dec-1 (* 12 day-ms)))))
+      (is (= #{"a" "b" "d"} (ids older (+ dec-1 (* 30 day-ms)))) "a zone read: 12:00+01:00 is 11:00 UTC")
+      (is (= #{"a" "b" "d"} (ids "MATCH (s:Step) WHERE NOT s.started < now() RETURN s" dec-1)) "a: equal, not less; c has none: unknown, neither")
+      (is (= #{"b" "d"} (ids "MATCH (s:Step) WHERE s.started > date('2026-12-01') + duration('PT1H') RETURN s" nil)) "a date ± a duration")
+      (let [[r p] (scenes/checked [{:step "filter" :where "started <= datetime('2026-12-01T01:00:00+01:00')"}])]
+        (is (nil? p) (pr-str p))
+        (is (= ["a"] (:ids (scenes/replay timed r))) "a filter takes it too"))
+      (is (= #{"c"} (ids "MATCH (s:Step) WHERE s.started IS NULL RETURN s" nil))))
+    (testing "now() is bound ONCE per run — every part of a view the same instant; the next run reads it anew (a watch moves)"
+      (let [calls (atom 0)]
+        (with-redefs [scenes/clock (fn [] (dec-n (inc (* 10 (swap! calls inc)))))]
+          ;; the 11th: a is older than 2 days; were a second part read on the 21st, b would be too
+          (is (= ["a"] (:ids (scenes/run-view timed (str older " UNION " older)))))
+          (is (= 1 @calls))
+          (is (= #{"a" "b"} (set (:ids (scenes/run-view timed older)))) "the next run: the 21st")
+          (is (= 2 @calls)))))
+    (testing "under Compare (as recorded on a date), now() is that date's instant: «older than 2 days» THEN"
+      ;; on the 12th only a was; by any later clock b is too
+      (let [r (scenes/compare-at timed {:text older :at (dec-n 12)})]
+        (is (= 1 (:then r)) (pr-str r))))
+    (testing "refused by the check, said why"
+      (let [why #(first (get-in (scenes/run-query timed %) [:info :problems]))]
+        (is (re-find #"months and years" (str (why "MATCH (s:Step) WHERE s.started < now() - duration('P1M') RETURN s"))))
+        (is (re-find #"«name» is not a date-time" (str (why "MATCH (s:Step) WHERE s.name < now() RETURN s"))))))))
+
 (deftest a-change-is-judged-and-a-view-run-whole-before-an-action
   (is (nil? (:error sem-made)) (pr-str sem-made))
   (testing "check-change: every problem, nothing written"
