@@ -179,6 +179,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(await page.$('div.error') === null, 'and opening another graph clears it');
     await page.click('.burger'); await sleep(300);
     check(await page.$eval('.drawer .nav-help', (e) => e.textContent).catch(() => '') === 'Справка', 'the drawer has «Справка»');
+    // the source offered to every user, as AGPL §13 asks of a network service (LICENSING.md)
+    const src = await page.$eval('.drawer .source-link', (a) => [a.textContent, a.href, a.closest('.dmeta').textContent]).catch(() => null);
+    check(src && src[0] === 'Исходный код' && src[1] === 'https://github.com/smogstate/loretile' && /AGPL-3\.0/.test(src[2]),
+      'the drawer links the source and names the licence: ' + JSON.stringify(src));
     await page.click('.drawer .nav-help'); await sleep(1200); await app.loaded(page);
     check((await bar()).title === 'Руководства по Loretile' && /^#\/learn\/loretile-guide$/.test(await page.evaluate(() => location.hash)) && await page.$('.drawer') === null && await page.$('.learn') !== null, 'and it opens the guide course too');
 

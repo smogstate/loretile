@@ -298,6 +298,12 @@ Copyright © 2026 Denis Muraviev. Licensed under the GNU Affero General Public
 License v3.0 or later — see [LICENSE](LICENSE). Third-party files are listed
 in [THIRD_PARTY.md](THIRD_PARTY.md).
 
+A **commercial licence** is also available, for using Loretile without the
+AGPL's obligations (in a closed product, as a modified service, or where
+AGPL software isn't allowed): see [LICENSING.md](LICENSING.md).
+Contributions are welcome under the [Contributor License
+Agreement](CLA.md) — see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 Additional permission under GNU AGPL version 3 section 7: if you modify this
 Program, or any covered work, by linking or combining it with ClojureScript,
 malli, or any other library licensed under the Eclipse Public License 1.0 or

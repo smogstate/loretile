@@ -156,6 +156,13 @@
           (or v {:search nil :embed nil})
           (let [v (typing/search-fields p)] (reset! derived [p v]) (or v {:search nil :embed nil})))))))
 
+(defn fold-yo
+  "Text as the word index holds it and is asked: «ё» as «е» — Russian writes
+   either, and the index (fts5 unicode61) folds diacritics in Latin letters
+   only («платеж» found no «Платёжный», the exploratory test 2026-12-20)."
+  [s]
+  (some-> s (str/replace #"[ёЁ]" #(if (= "ё" %) "е" "Е"))))
+
 (defn- short-of [n]
   (let [s (or (:definition n) (:text n) (:question n) "")]
     (if (> (count s) 120) (subs s 0 120) s)))
@@ -172,8 +179,8 @@
       :title (:title n) :short (short-of n)
       :parent (or (:concept-id n) (:primary-concept-id n))
       :text text :text_hash (text-hash text) :data (->json n) :reviewed (get-in n [:reviewed :by])
-      :fts-title (str (:title n)) :fts-fields (fields-text n search)
-      :fts-text (str/join ". " (remove str/blank? [(body-text n) (fields-text n embed)]))})))
+      :fts-title (fold-yo (str (:title n))) :fts-fields (fold-yo (fields-text n search))
+      :fts-text (fold-yo (str/join ". " (remove str/blank? [(body-text n) (fields-text n embed)])))})))
 
 (defn edge-row
   "An edge (status \"accepted\"), a proposed edge (\"proposed\") or an object

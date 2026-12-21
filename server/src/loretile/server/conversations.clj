@@ -131,10 +131,12 @@
   [{:keys [id graph title messages]}]
   (proj/transact! (db) (fn []
                          (x! "DELETE FROM conversations_fts WHERE conv=?" id)
-                         (x! "INSERT INTO conversations_fts (title, text, name, conv, graph, msg, hash) VALUES (?,'','',?,?,'',NULL)" (str title) id graph)
+                         ;; the words as the node index holds them: «ё» as «е» (graph-store/fold-yo);
+                         ;; the vector's hash from the text as written
+                         (x! "INSERT INTO conversations_fts (title, text, name, conv, graph, msg, hash) VALUES (?,'','',?,?,'',NULL)" (gs/fold-yo (str title)) id graph)
                          (doseq [[i {mid :id :keys [text name]}] (map-indexed vector messages)]
                            (x! "INSERT INTO conversations_fts (title, text, name, conv, graph, msg, hash) VALUES ('',?,?,?,?,?,?)"
-                               (str text) (str name) id graph (str mid) (when (< i embed-cap) (gs/text-hash (embed-text text)))))
+                               (gs/fold-yo (str text)) (gs/fold-yo (str name)) id graph (str mid) (when (< i embed-cap) (gs/text-hash (embed-text text)))))
                          nil))
   (embedder/nudge!))
 
@@ -539,10 +541,13 @@
 
 (defn index-all!
   "Every conversation not in the search index yet — a database from before
-   it, the migration's — indexed, once (idempotent: the indexed are left).
+   it, the migration's — indexed, once (idempotent: the indexed are left);
+   and one indexed before «ё» was folded (its rows still hold one) again.
    → how many."
   []
-  (let [done (set (map first (q "SELECT conv FROM conversations_fts WHERE msg=''")))
+  (let [unfolded (set (map first (q "SELECT DISTINCT conv FROM conversations_fts WHERE title GLOB '*[ёЁ]*' OR text GLOB '*[ёЁ]*' OR name GLOB '*[ёЁ]*'")))
+        done (remove unfolded (set (map first (q "SELECT conv FROM conversations_fts WHERE msg=''"))))
+        done (set done)
         todo (remove (comp done second) (q "SELECT graph, id FROM conversations"))]
     (doseq [[gid id] todo] (locking wlock (some-> (fetch gid id) index!)))
     (when (seq todo) (log (count todo) "conversations indexed for search"))

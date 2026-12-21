@@ -216,8 +216,28 @@
                         :else (str " FROM g" i " g WHERE g.s <> g.t")))
         step (str "SELECT r.start, g.t, r.depth + 1, r.path || g.t || char(31)"
                   " FROM r" i " r CROSS JOIN g" i " g ON g.s = r.node WHERE r.depth < " (long max)
-                  " AND instr(r.path, char(31) || g.t || char(31)) = 0")]
-    [g [(str "r" i "(start, node, depth, path) AS (" seed " UNION ALL " step ")") (or np [])]]))
+                  " AND instr(r.path, char(31) || g.t || char(31)) = 0")
+        ;; EITHER WAY: each step two selects, one per end, each on `edges` through that end's
+        ;; own index — through g's UNION ALL a step read every link of the graph (1M topics:
+        ;; «add neighbours» at depth 3 stopped at the 3 s budget, 2026-12-21). A recursive CTE
+        ;; takes several recursive selects; the graph as it stood (`as-of`) keeps g
+        either (and (= :both dir) (nil? as-of))
+        sides [["\"from\"" "\"to\""] ["\"to\"" "\"from\""]]
+        seed-of (fn [[a b]]
+                  (str "SELECT e." a ", e." b ", 1, char(31) || e." a " || char(31) || e." b " || char(31)"
+                       (cond seed-y (str " FROM " seed-y " sy CROSS JOIN edges e ON e." a " = sy.id WHERE " ec)
+                             constrained? (str " FROM nodes sn CROSS JOIN edges e ON e." a " = sn.id WHERE " nc " AND " ec)
+                             :else (str " FROM edges e WHERE " ec))
+                       " AND e." a " <> e." b))
+        seed-params (fn [] (if (and constrained? (not seed-y)) (into (vec np) ep) ep))
+        step-of (fn [[a b]]
+                  (str "SELECT r.start, e." b ", r.depth + 1, r.path || e." b " || char(31)"
+                       " FROM r" i " r CROSS JOIN edges e ON e." a " = r.node WHERE " ec " AND r.depth < " (long max)
+                       " AND instr(r.path, char(31) || e." b " || char(31)) = 0"))]
+    (if either
+      [g [(str "r" i "(start, node, depth, path) AS (" (str/join " UNION ALL " (concat (map seed-of sides) (map step-of sides))) ")")
+          (vec (concat (seed-params) (seed-params) ep ep))]]
+      [g [(str "r" i "(start, node, depth, path) AS (" seed " UNION ALL " step ")") (or np [])]])))
 
 (defn- conjuncts
   "The plan's condition as the parts that must ALL hold (its top-level AND)."

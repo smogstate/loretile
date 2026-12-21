@@ -98,8 +98,14 @@
     (is (contains? (found "картой") "pay") "a field found by meaning is words too")
     (is (re-find #"принимает оплату картой" (text-of "pay")) "and goes into the text its vector is made of")
     (is (not (re-find #"SVC-PAY-7" (text-of "pay"))) "a code is never embedded")
+    (testing "«ё» and «е» are one letter to search (the exploratory test 2026-12-20: «платеж» found no «Платёжный»)"
+      (graphs/append! g [(ev "t1b" [:node-set "yo" {:title "Платёжный шлюз" :kind :Service :properties {"code" "SVC-YO"}}])] 1)
+      (is (contains? (found "платежный") "yo") "«е» finds «ё»")
+      (is (contains? (found "платёжи") "pay") "«ё» finds «е»: «Платежи»")
+      (is (= "Платёжный шлюз" (ffirst (proj/rows @graphs/db "SELECT title FROM nodes WHERE graph=? AND id='yo' AND to_seq IS NULL" g)))
+          "the title shown stays as written"))
     (testing "the ontology says «none» now: the new copy re-indexes the graph in the same write"
-      (graphs/append! g [(ev "t2" (copy "none"))] 1)
+      (graphs/append! g [(ev "t2" (copy "none"))] 2)
       (is (empty? (found "картой")) "no longer found")
       (is (not (re-find #"картой" (text-of "pay"))) "nor embedded")
       (is (contains? (found "SVC-PAY-7") "pay") "the key still is"))))

@@ -238,6 +238,7 @@
       (is (= ["Борис" true] ((juxt :name #(str/includes? (:text %) "бухгалтерию")) (get-in hit [:match :message]))) "the best-matching message quoted"))
     (is (some #{(:id c)} (map :id (found {:q "Тема"}))) "what it is on, by its title (no message says it)")
     (is (= [(:id c)] (map :id (found {:q "борис"}))) "who wrote")
+    (is (= [(:id c)] (map :id (found {:q "счет-фактура"}))) "«е» finds a message written with «ё» (graph-store/fold-yo)")
     (is (= [(:id c)] (map :id (:conversations (second (conv/api s-g {:op "search" :query "бухгалтерию"})))))  "the op")
     (is (= 400 (first (conv/api s-g {:op "search" :query " "}))) "nothing to find")
     (is (some #{(:id c)} (map :id (:conversations (second (conv/api g {:op "search" :query "бухгалтерию" :scope "all"}))))) "scope all: every graph")

@@ -98,9 +98,12 @@
    [reason]} — in words, «field — why; …»; only the field names (`why`'s
    keys) when no reasons came."
   [coded why]
-  (str/join "; " (if (seq coded)
-                   (for [[f xs] coded] (str f " — " (str/join ", " (map why-text xs))))
-                   (map key why))))
+  ;; a check of every problem (POST check-change, validate) brings the reasons with their
+  ;; rules as `why` itself: read them so — never only the field names («Сменить тип», 2026-12-21)
+  (let [coded (or (not-empty coded) (when (and (map? why) (seq why) (every? map? (mapcat val why))) why))]
+    (str/join "; " (if (seq coded)
+                     (for [[f xs] coded] (str f " — " (str/join ", " (map why-text xs))))
+                     (map key why)))))
 
 (declare explained)
 

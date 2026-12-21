@@ -27,12 +27,12 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', g: 'База зак
   const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
     body: JSON.stringify(body) }).then((r) => r.json());
   check((await patch({ graph: ONT, id: 'o1', create: { title: 'Сервисы', ontology: 'ontology' },
-    nodes: [{ id: 'Service', title: 'Service', properties: { fields: { team: { value: 'text' } } } }, { id: 'Store', title: 'Store' }],
+    nodes: [{ id: 'Service', title: 'Service', properties: { fields: { team: { value: 'text' } } } }, { id: 'Store', title: 'Store', properties: { fields: { engine: { value: 'text', required: true } } } }],
     edges: [{ from: 'Service', relation: 'calls', to: 'Service', label: 'вызывает' }, { from: 'Service', relation: 'reads', to: 'Store', label: 'читает' }] })).stored,
   'a typed ontology: Service calls Service, Service reads Store');
   const svc = (id, team) => ({ id, type: 'Service', title: T[id], properties: { team } });
   check((await patch({ graph: DATA, id: 'd1', create: { title: 'Парк', ontology: ONT },
-    nodes: [svc('a', 'alpha'), svc('b', 'alpha'), svc('c', 'beta'), { id: 'g', type: 'Store', title: T.g }, { id: 'h', type: 'Store', title: T.h }],
+    nodes: [svc('a', 'alpha'), svc('b', 'alpha'), svc('c', 'beta'), { id: 'g', type: 'Store', title: T.g, properties: { engine: 'pg' } }, { id: 'h', type: 'Store', title: T.h, properties: { engine: 'pg' } }],
     edges: [{ from: 'a', relation: 'calls', to: 'c' }] })).stored, 'a data graph of three services and two stores');
   const rows = async () => JSON.parse(await (await app.op('rows', { graph: DATA })).text());
   const nodeOf = async (id) => { const r = await rows(); const n = (r.nodes || []).find((x) => x[0] === id); return n && n[2]; };
@@ -119,6 +119,22 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', g: 'База зак
     await page.waitForFunction(() => !document.querySelector('.act-panel'), { timeout: 15000 }).catch(() => {});
     const reads = (await edgesOf('reads')).map((d) => d.from + '→' + d.to).sort();
     check(reads.join() === 'a→g,b→g,c→g', 'each linked by «reads» to the store found: ' + reads.join());
+
+    // ACT (3): a type that would not fit — counted by NODES, each field said why
+    // (the exploratory test 2026-12-20: «(1)» for 16 nodes, bare field names)
+    await page.click('.vb-act');
+    await page.waitForSelector('.act-panel .act-kind');
+    await select('.act-panel .act-kind', 'type');
+    await page.waitForSelector('.act-panel .act-type');
+    await select('.act-panel .act-type', 'Store');
+    await page.waitForSelector('.act-panel .act-apply');
+    await page.click('.act-panel .act-apply');
+    await page.waitForSelector('.act-panel .act-problems', { timeout: 15000 }).catch(() => {});
+    const misfit = await text('.act-panel .act-problems');
+    check(/ничего не записано \(3\)/.test(misfit) && /engine — обязательное/.test(misfit) && /team — /.test(misfit) && !(await page.$('.act-panel .act-do')),
+      'a Service made a Store: all 3 counted, each field with why: ' + misfit.slice(0, 200));
+    await page.click('.act-panel .act-close');
+    await page.waitForFunction(() => !document.querySelector('.act-panel'));
 
     // COMPARE: a week ago there was nothing — every node came in
     await page.waitForSelector('.vb-compare');

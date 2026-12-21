@@ -57,7 +57,7 @@
    guards or read-only helpers. Forgotten, `projection_test`'s fingerprint
    fails (the rows of the logs in kg/demo and kg/ontologies, hashed:
    server/test/loretile/server/projection-fingerprint.edn)."
-  5)   ; 5: a typed graph's search fields from its ontology (typing/search-fields, 2026-12-20); 4: who reviewed (2026-12-09)
+  6)   ; 6: «ё» indexed as «е» (graph-store/fold-yo, 2026-12-21); 5: a typed graph's search fields from its ontology (typing/search-fields, 2026-12-20); 4: who reviewed (2026-12-09)
 
 (def ^:private version (str projection-version))   ; as `heads.fold` holds it
 
@@ -272,8 +272,20 @@
                        graph from (kw-str type) to status)))
 (defn- id-nodes [rs] (map (fn [[id d]] [id (gs/<-json d)]) rs))
 
-(defn heads-of [db graph]
-  (or (some-> (value db "SELECT props FROM heads WHERE graph=?" graph) edn/read-string) {}))
+(defonce ^:private heads-read (atom {}))   ; graph → [its heads' props text, read]
+
+(defn heads-of
+  "Graph `graph`'s heads ({:graph :profile :ontology …}) as its row holds them.
+   Read again only when the text changed: a bound graph's heads carry its
+   ontology's whole copy, and a build asked for them once per event — re-read
+   each time, they were half a typed graph's build (100k topics: 80 s of 155,
+   2026-12-21), and every read a new profile, so nothing keyed by it was kept."
+  [db graph]
+  (let [t (value db "SELECT props FROM heads WHERE graph=?" graph)
+        [was v] (get @heads-read graph)]
+    (cond (nil? t) {}
+          (= t was) v
+          :else (let [v (or (edn/read-string t) {})] (swap! heads-read assoc graph [t v]) v))))
 
 (defn dump
   "Every current row of a graph — what `graph-store/rows->kg` takes."
@@ -898,7 +910,7 @@
 (defn fts-query
   "Words → an FTS5 query: every word as a prefix, any of them (graphstore.js `ftsQuery`)."
   [text]
-  (->> (str/split (str/lower-case (or text "")) #"[^\p{L}\p{N}_]+")
+  (->> (str/split (gs/fold-yo (str/lower-case (or text ""))) #"[^\p{L}\p{N}_]+")
        (filter #(> (count %) 1))
        (map #(str "\"" (str/replace % "\"" "") "\"*"))
        (str/join " OR ")))
@@ -906,7 +918,7 @@
 (defn phrase-query
   "The text as written → an FTS5 phrase: its words, adjacent, in order."
   [text]
-  (let [ws (filter seq (str/split (str/lower-case (or text "")) #"[^\p{L}\p{N}_]+"))]
+  (let [ws (filter seq (str/split (gs/fold-yo (str/lower-case (or text ""))) #"[^\p{L}\p{N}_]+"))]
     (when (seq ws) (str "\"" (str/join " " (map #(str/replace % "\"" "") ws)) "\""))))
 
 (defn- fts

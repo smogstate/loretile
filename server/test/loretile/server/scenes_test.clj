@@ -819,7 +819,13 @@
     (is (re-find #"SEARCH e0 USING INTEGER PRIMARY KEY" plan) plan)
     (is (not (re-find #"SEARCH e0 USING INDEX \w+ \(graph=\?\)" plan)) "never every link of the graph")
     (is (= 51 (count (:ids (scenes/run-query gen text)))) "the hub and 50 of its neighbours, as before")
-    (is (= ["c5" "c4" "c6"] (:ids (scenes/run-query gen (query/star-text "c5" {})))) "both ways")))
+    (is (= ["c5" "c4" "c6"] (:ids (scenes/run-query gen (query/star-text "c5" {})))) "both ways")
+    (testing "a WALK either way too: each step through each end's index, never a scan of every link"
+      (let [text (query/star-text "c5" {:depth 3 :limit 2000})
+            {:keys [sql params]} (qsql/statement (:plan (query/check text (scenes/vocabulary gen))) gen {:rows 1000})
+            plan (str/join " | " (map last (apply proj/rows @graphs/db (str "EXPLAIN QUERY PLAN " sql) params)))]
+        (is (re-find #"RECURSIVE STEP.*SEARCH e USING INDEX edges_now \(graph=\? AND from=\?\).*SEARCH e USING INDEX edges_to\w* \(graph=\? AND to=\?\)" plan) plan)
+        (is (= ["c5" "c2" "c3" "c4" "c6" "c7" "c8"] (:ids (scenes/run-query gen text))) "three steps each way, as before")))))
 
 (deftest a-walk-starts-from-what-the-statement-narrowed
   (is (nil? (:error gen-made)) (pr-str gen-made))

@@ -6890,7 +6890,9 @@
              (str/upper-case (name l))])
           [:button {:on-click toggle-theme! :title (t :ui/theme-title)}
            [icons/icon (if (dark?) :sun :moon)]]]
-         [:span.muted.dmeta "© 2026 Loretile · v " (app-version)]]]])))
+         ;; the source, as AGPL §13 asks of a network service — offered to every user
+         [:span.muted.dmeta "© 2026 Loretile · v " (app-version) " · AGPL-3.0 · "
+          [:a.source-link {:href "https://github.com/smogstate/loretile" :target "_blank" :rel "noopener"} (t :ui/source-code)]]]]])))
 
 ;; the map's property filter, a view, never saved: {:k key} and ONE of :v (a
 ;; property's text), :lo / :hi (a declared number's range), :in (a declared

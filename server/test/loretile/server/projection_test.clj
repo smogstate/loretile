@@ -272,6 +272,18 @@
                    :fts (q "SELECT n.id, n.from_seq, v.col, v.term, v.\"offset\" FROM fts_instances v JOIN nodes n ON n.rowid = v.doc WHERE n.graph=?"
                            identity)})))))
 
+(deftest a-graphs-heads-are-read-once-while-they-stand
+  ;; a bound graph's heads carry its ontology's copy; a build asks for them once per
+  ;; event — read again only when they changed (100k typed topics: 155 s → 35 s, 2026-12-21)
+  (let [db (temp-db)
+        evs (tm/bound (read-log "../kg/demo/sql.ru.edn"))]
+    (proj/rebuild! db "urn:test:heads" evs)
+    (let [a (proj/heads-of db "urn:test:heads") b (proj/heads-of db "urn:test:heads")]
+      (is (seq (:profile a)) "a bound graph's heads hold its profile")
+      (is (identical? a b) "unchanged: the same value, not read again — what is keyed by it stays found"))
+    (proj/transact! db #(proj/exec! db "UPDATE heads SET props=? WHERE graph=?" (pr-str {:graph {:title "Другой"}}) "urn:test:heads"))
+    (is (= "Другой" (get-in (proj/heads-of db "urn:test:heads") [:graph :title])) "changed: read again")))
+
 (deftest the-rows-match-their-fingerprint
   (let [db (temp-db)
         _ (proj/exec! db "CREATE VIRTUAL TABLE IF NOT EXISTS temp.fts_instances USING fts5vocab(main, nodes_fts, 'instance')")

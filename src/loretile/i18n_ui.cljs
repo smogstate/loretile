@@ -469,6 +469,7 @@
    :ui/cat-threshold {:ru "порог {n}%" :de "Schwelle {n}%" :en "pass mark {n}%"}
    :ui/cat-graph-title {:ru "Граф, в котором живёт курс" :de "Der Graph, in dem der Kurs liegt" :en "The graph this course lives in"}
    :ui/cat-history {:ru "Прошлые сессии" :de "Frühere Sitzungen" :en "Past sessions"}
+   :ui/source-code {:ru "Исходный код" :de "Quellcode" :en "Source code"}
    :ui/show-tour {:ru "Показать тур" :de "Tour zeigen" :en "Show the tour"}
    ;; --- closed vocabularies (i18n/enum-label) ---
    :ui/level-novice {:ru "новичок" :de "Einsteiger" :en "novice"}

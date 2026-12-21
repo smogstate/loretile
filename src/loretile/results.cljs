@@ -215,6 +215,12 @@
                                                     (swap! act-open assoc :busy false :confirm nil :error (error-text err))))))))
         (p/catch #(swap! act-open assoc :busy false :error (ex-message %))))))
 
+(defn- misfit-count
+  "How many NODES or links the problems name: a misfit is one problem for all
+   it refuses (it said «(1)» for 16 nodes, the exploratory test 2026-12-20)."
+  [problems]
+  (reduce + (map #(if (#{:property-misfit :edge-misfit} (:error %)) (count (:detail %)) 1) problems)))
+
 (defn- act-form
   [error-text]
   (r/with-let [picked (r/atom nil)]
@@ -263,7 +269,7 @@
        (when error [:p.fx-problems error])
        ;; judged before it is asked: what would not fit, each said why — nothing written
        (when (seq problems)
-         [:div.act-problems [:p.fx-problems (t :ui/act-would-not-fit {"{n}" (count problems)})]
+         [:div.act-problems [:p.fx-problems (t :ui/act-would-not-fit {"{n}" (misfit-count problems)})]
           [:ul.fx-problems (for [[i [x more]] (map-indexed vector (:reasons st))]
                              ^{:key i} [:li x (when (pos? more) [:span.muted " " (t :ui/act-more-like {"{n}" more})])])]])
        (cond
