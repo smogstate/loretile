@@ -138,6 +138,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     'colour and a free property are node-set ops in the log');
   check(await page.$eval('.prop-row .prop-value', (e) => e.value).catch(() => '') === 'ООО Ромашка', 'the free property shows as a row');
   await page.click('.node-props .icon-current'); await sleep(200);
+  // public issue #16: a company customer, geography and an alert have their own icons
+  check((await page.$$eval('.icon-picker .icon-pick', (bs) => bs.map((b) => b.title)))
+    .filter((n) => ['customer', 'globe', 'alert'].includes(n)).length === 3, 'the picker offers customer, globe and alert');
+  if (process.env.SHOTS) await (await page.$('.icon-picker')).screenshot({ path: process.env.SHOTS + '/icon-picker.png' });
   await page.click('.icon-picker .icon-pick[title="person"]'); await sleep(400);
   check(/:node-set "[^"]+" \{:icon "person"\}/.test(await log()), 'an icon is chosen for the type from the app\'s set');
   check(await page.$('.node.selected g path, .node g path') !== null, 'and draws in the node');

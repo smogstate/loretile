@@ -454,6 +454,12 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     check(worded.req[0] === 'обязательное' && /required/.test(worded.req[1]) && worded.val[0] === 'формат значения' && worded.en[0] === 'допустимые значения' && worded.lab[0] === 'подписи значений',
       'a field\'s keys read as words, the key itself in the tooltip: ' + JSON.stringify(worded));
     check(JSON.stringify(worded.flag) === '["checkbox",true]' && !worded.bool, 'a declaration flag is a checkbox, never «true»: ' + JSON.stringify(worded.flag));
+    // the checkbox WRITES, both ways (public issue #15: its handler called `set!` — the special
+    // form, not the local — and nothing was ever sent)
+    await inDecl(`sub('env', 'required').querySelector('.json-flag').click()`); await sleep(900);
+    check((await props()).fields.env.required === false, 'unticked: written as not required — ' + JSON.stringify((await props()).fields.env.required));
+    await inDecl(`sub('env', 'required').querySelector('.json-flag').click()`); await sleep(900);
+    check((await props()).fields.env.required === true, 'ticked again: required');
     check(worded.adds.filter(([d]) => d === '0').every(([, t]) => t === '+ Добавить поле') && worded.adds.some(([d]) => d === '0')
       && worded.adds.filter(([d]) => d === '1').every(([, t]) => t === '+ добавить ключ'),
       'the type-level add says «+ Добавить поле», a field\'s own «+ добавить ключ» — never two identical: ' + JSON.stringify(worded.adds));

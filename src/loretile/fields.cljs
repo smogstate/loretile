@@ -641,18 +641,21 @@
    (its value types), `own` the holder's id, `eff` the calculated fields (the
    ones its interfaces bring are named under the tree), `x` (fn [path rm]) a
    guarded removal; a type also chooses its key field (`identity`), made
-   required by the same write (`as-key`)."
-  [{:keys [fields eff vts identity? own put! x p problems] idf :identity}]
+   required by the same write (`as-key`). `explain` (fn [err]) words a
+   refusal the tree has no words of its own for."
+  [{:keys [fields eff vts identity? own put! x p problems explain] idf :identity}]
   (let [fields (if (map? fields) fields {})
         decl-key? (fn [path] (and (seq path) (decl-path? (pop path))))
-        hook {:value-of (fn [path v set!]
+        ;; `put-v!`, never `set!`: in ClojureScript `(set! x)` is the assignment special
+        ;; form, whatever a local is called — the flags below wrote NOTHING (public issue #15)
+        hook {:value-of (fn [path v put-v!]
                           (cond
                             (and (= "value" (peek path)) (decl-key? path) (or (nil? v) (string? v)))
-                            [type-select "json-value-select" v vts nil set!]
+                            [type-select "json-value-select" v vts nil put-v!]
                             ;; a flag (required, nullable, distinct): a checkbox, never «true»
                             (and (decl-flags (peek path)) (decl-key? path) (boolean? v))
                             [:input.json-flag {:type "checkbox" :checked v :aria-label (t (decl-key-words (peek path)))
-                                               :on-change #(set! (.. % -target -checked))}]))
+                                               :on-change #(put-v! (.. % -target -checked))}]))
               ;; a declaration's keys in words; the key itself stays its tooltip
               :key-label (fn [path] (when (decl-key? path) (some-> (decl-key-words (peek path)) t)))
               ;; a new key here is a field (the type's own, a record's nested one)
@@ -684,7 +687,7 @@
                              (str fix (when (and (#{:bad-declaration :unknown-declaration-key} (:error pr)) (string? k) (not (not-a-declaration? pr)))
                                         (str " (" k (when (string? why) (str ": " why)) ")")))))))}]
     [:div.decls.decl-tree
-     [json-tree {:v fields :put! #(put! {"fields" %}) :scope own :where [:decl own] :hook hook :x x}]
+     [json-tree {:v fields :put! #(put! {"fields" %}) :scope own :where [:decl own] :hook hook :x x :explain explain}]
      ;; the fields its interfaces bring, which it does not narrow
      (when-let [up (seq (remove #(or (contains? fields (:name %)) (= [own] (:origin %))) eff))]
        [:p.muted.decl-inherited
@@ -1171,7 +1174,7 @@
    kind (`draft-row`). Renders the head (fold, preview,
    «{ }»), then `end` (the property's own ×), then the body — three cells of
    the caller's grid. `hook` (optional, a schema-aware caller): {:value-of
-   (fn [path v set!]) its own control for a value, or nil; :keys-of (fn
+   (fn [path v put-v!]) its own control for a value, or nil; :keys-of (fn
    [path]) the keys an object there is known to take, offered by «+ add key»,
    and :key-default (fn [path k]) a new one's value; :new-value (fn [path])
    what «+ add key» puts under a new key there (else an empty text);
@@ -1184,7 +1187,7 @@
    reads its heads, not every row; a declaration's tree opens."
   [_]
   (let [gen (r/atom 0) bad (r/atom nil) ed (r/atom nil) mn (r/atom nil)]
-    (fn [{:keys [v text put! x scope where end decl hook folded?]}]
+    (fn [{:keys [v text put! x scope where end decl hook folded? explain]}]
       (let [o @opened why @bad e @ed m @mn tr (let [r (get @refused-vals [scope where])] (when (= v (:over r)) (:v r))) ; deref'd here, never inside a lazy `for`
             dr (get @drafts [scope where])
             raw? (toggled? o scope [where :raw])
@@ -1198,7 +1201,11 @@
                                                             ;; refused: put back as stored, and ALWAYS said why — a problem
                                                             ;; elsewhere in the ontology was silent here (issue #13)
                                                             (do (reset! ed nil) (swap! refused-vals assoc [scope where] {:v nv :over v}) (swap! gen inc)
-                                                                (reset! bad (refusal-words %)))
+                                                                ;; its own words for a misfit or a model problem; else the
+                                                                ;; caller's (`explain`: the app's — bound data a change would break …)
+                                                                (reset! bad (let [{:keys [error]} (if (= :server-refused (:error %)) (:detail %) %)]
+                                                                              (or (when (and explain (not (#{:property-misfit :edge-misfit :bad-model} error))) (explain %))
+                                                                                  (refusal-words %)))))
                                                             (swap! refused-vals dissoc [scope where]))
                                                           (when then (then %))))))
             hook (when hook

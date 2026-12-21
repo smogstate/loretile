@@ -101,6 +101,7 @@
                                    :en "Describe the course: for whom, about what, how much time…"}
    :chat/pick-targets {:ru "Подобрать цели" :de "Ziele vorschlagen" :en "Suggest targets"}
    :chat/file-tag {:ru "файл: " :de "Datei: " :en "file: "}
+   :chat/nothing-proposed {:ru "Предложений нет." :de "Keine Vorschläge." :en "Nothing proposed."}
    :chat/proposals-note {:ru "Предложения готовы." :de "Vorschläge sind fertig." :en "Proposals are ready."}
    :chat/dropped-prefix {:ru "Пропущено (дубли/уже отклонённое): "
                           :de "Übersprungen (Duplikate/bereits verworfen): "

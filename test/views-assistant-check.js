@@ -219,6 +219,17 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     check(Math.hypot(big.cx - small.cx, big.cy - small.cy) > big.max + small.max && big.cx < small.cx,
       `the rings do not overlap, the bigger first (centres ${Math.round(big.cx)},${Math.round(big.cy)} and ${Math.round(small.cx)},${Math.round(small.cy)})`);
     if (process.env.SHOTS) await page.screenshot({ path: require('path').join(process.env.SHOTS, 'two-rings.png') });
+    // (last) public issue #14: after a lookup the model answers in PROSE — the answer is
+    // shown as written, never «the AI model's reply is not in the expected form»
+    {
+      cs = await say('кто есть на карте?', [{ tools: [{ name: 'view-show', args: { nodes: ['Альфа'] } }] }, 'На карте сейчас только Альфа.']);
+      await drawn();
+      check(await lastLlm() === 'На карте сейчас только Альфа.', 'a reply in prose after a view: shown as the answer — ' + await lastLlm());
+      check(!(await page.evaluate(() => [...document.querySelectorAll('.msg')].some((m) => /не в нужном виде|expected form/.test(m.textContent)))),
+        'no «not in the expected form» error');
+      check(!/Предложения готовы/.test(await lastLlm()), 'and no «Proposals are ready» for nothing proposed');
+    }
+
   } finally {
     await browser.close();
     await app.stop();

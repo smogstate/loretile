@@ -1268,13 +1268,23 @@
    (when-let [sid (:surface m)] [a2ui/surface (assoc ctx :sid sid)])
    (when (:ui-invalid m) [:div.muted.a2ui-invalid (t :chat/ui-invalid)])])
 
+(defn- text-or-json
+  "`parse-reply`, a reply with no JSON taken as a written answer ({:note}) —
+   after a lookup or a view a model may answer in prose (public issue #14:
+   a right answer drawn on the map, then «not in the expected form»)."
+  [raw]
+  (try (parse-reply raw)
+       (catch :default e (if (:not-json (ex-data e)) {:note (str/trim (str raw))} (throw e)))))
+
 (defn- ask-with-tools!
   "An intake call in which the model may LOOK first (tools/converse!). The
    chat shows each lookup and a notice when the rounds run out. `max-tokens`
-   (optional) raises the reply cap for this call."
-  [system user & [max-tokens]]
+   (optional) raises the reply cap for this call. `prose?`: a reply in prose
+   is the answer (`text-or-json`) — to what a person typed; a part of a
+   document answered in prose FAILED (retried, never read as a note)."
+  [system user & [max-tokens prose?]]
   (tools/converse!
-   {:system system :user user :parse parse-reply :max-tokens max-tokens
+   {:system system :user user :parse (if prose? text-or-json parse-reply) :max-tokens max-tokens
     ;; a short request (a map request, a question) whose reply could not be
     ;; read is asked once more; a long part's is cut — it is split instead
     :reparse? (<= (count user) min-split-chars)
@@ -1443,7 +1453,9 @@
                                      " Узлы этой части, связанные с узлами из сводки, называй так, чтобы связь была видна (тот же термин, что в сводке).")))
                          material
                          ;; one node per entity of a dense part answers long
-                         (llm/long-reply-cap))]
+                         (llm/long-reply-cap)
+                         ;; typed words (no document): an answer in prose is the answer
+                         (nil? d))]
     (if-not (store/append-to? home)
       (p/rejected (ex-info "wrong graph" {:wrong-graph true}))
       (let [src (:source-id d)
@@ -1910,7 +1922,9 @@
                                           (cond-> (or said text)
                                             ;; i18n-ignore
                                             d (str "\n\nМатериал из файла «" (:name d) "»" (when (> n 1) (str ", часть " (inc i) " из " n)) ":\n" part))
-                                          (llm/long-reply-cap))
+                                          (llm/long-reply-cap)
+                                          ;; typed words (no document): an answer in prose is the answer
+                                          (nil? d))
                          (p/then (fn [ops]
                                    (if-not (store/append-to? home)
                                      (assoc acc :moved true)
@@ -2189,7 +2203,8 @@
                                            (cond
                                              (< i n) (i18n/tk (fold/graph-kind (store/kg)) :chat/parts-stopped {"{i}" i "{n}" n "{c}" c})
                                              (> n 1) (i18n/tk (fold/graph-kind (store/kg)) :chat/parts-done {"{n}" n "{c}" c})
-                                             :else (or (some not-empty notes) (if @ui "" (t :chat/proposals-note)))))}
+                                             ;; «ready» only when something was proposed (issue #14)
+                                             :else (or (some not-empty notes) (cond @ui "" (pos? c) (t :chat/proposals-note) :else (t :chat/nothing-proposed)))))}
                                   (a2ui/take! surfaces @ui)))
                     (when (pos? dropped)
                       (swap! msgs conj {:who :sys :text (str (t :chat/dropped-prefix) dropped)}))
@@ -3160,8 +3175,7 @@
                   ;; i18n-ignore
                   :user (str "КАК ЭТО В ГРАФЕ СЕЙЧАС:\n" about "\n\nОБСУЖДЕНИЕ:\n" (conv-transcript c))
                   ;; a plain-text answer is an answer too
-                  :parse (fn [raw] (try (parse-reply raw)
-                                        (catch :default e (if (:not-json (ex-data e)) {:note (str/trim (str raw))} (throw e)))))
+                  :parse text-or-json
                   :reparse? true
                   :ctx {:kg (store/kg) :graph-id gid :allowed conv-reads}})]
     (let [cards (conv-cards (store/kg) reply)

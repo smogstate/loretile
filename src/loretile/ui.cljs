@@ -842,7 +842,7 @@
 (defn type-color [p kind] (:color (type-style p kind)))
 
 (def ^:private type-icons
-  [:person :pin :clock :notes :link :photo :chat :graph :rows :mic :camera :inbox :info :gear :question :bug :clip :filter :locate :lineage])
+  [:person :customer :globe :alert :pin :clock :notes :link :photo :chat :graph :rows :mic :camera :inbox :info :gear :question :bug :clip :filter :locate :lineage])
 
 (defn- icon-picker
   "The app's icons as a row of buttons; «—» clears."
@@ -4423,7 +4423,7 @@
                [:h4.decl-head (t :ui/decl-fields)]
                ;; the JSON tree, schema-aware (Denis 2026-12-04: «keep the JSON editor»)
               [fields/decl-tree {:fields (get (:properties c) "fields") :identity (get (:properties c) "identity")
-                                 :identity? type? :own id :vts (value-types p) :p p :problems (typing/problems p)
+                                 :identity? type? :own id :vts (value-types p) :p p :problems (typing/problems p) :explain error-text
                                  :eff (try (:fields (typing/describe p (keyword id))) (catch :default _ nil))
                                  :put! #(put! {:properties %})
                                  ;; a field's removal also drops it as the key
@@ -4471,7 +4471,7 @@
            (when decl?
              [:<>
               [:h4.decl-head (t :ui/decl-fields)]
-              [fields/decl-tree {:fields f :own (name type) :vts (value-types p) :p p :problems (typing/problems p)
+              [fields/decl-tree {:fields f :own (name type) :vts (value-types p) :p p :problems (typing/problems p) :explain error-text
                                  :eff (try (:fields (typing/describe-relation p type)) (catch :default _ nil))
                                  :put! put!
                                  :x (fn [path rm]

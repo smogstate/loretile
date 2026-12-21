@@ -10,6 +10,10 @@
    :pin ["M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"
          "M12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"]
    :clock ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z" "M12 8v4l3 2"]
+   ;; types of a risk or market ontology (public issue #16): geography, an alert, a company customer
+   :globe ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z" "M3 12h18" "M12 3a14 14 0 0 1 0 18" "M12 3a14 14 0 0 0 0 18"]
+   :alert ["M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" "M12 9v4" "M12 17h.01"]
+   :customer ["M4 21V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v16" "M15 9h4a1 1 0 0 1 1 1v11" "M2 21h20" "M8 8h3" "M8 12h3" "M8 16h3"]
    ;; watching (loretile.watches)
    :eye ["M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"]
    :notes ["M5 4h10l4 4v12H5z" "M15 4v4h4" "M8 12h8" "M8 16h6"]
