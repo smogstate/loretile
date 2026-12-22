@@ -1833,7 +1833,9 @@
    limits — names as the model sent them."
   [x kind]
   (let [ps (case kind
-             :value-type (dissoc x :id :label :description :evidence :extends :implements)
+             ;; the card's own words (unsure, look) are no declaration: an unsure
+             ;; value type was refused for ever as «unknown declaration key»
+             :value-type (dissoc x :id :label :description :evidence :extends :implements :unsure :color :icon)
              (select-keys x [:fields :identity]))]
     (not-empty (typing/json-props ps))))
 
@@ -1847,7 +1849,21 @@
   (let [tid #(let [s (str/trim (str %))] (when (seq s) s))
         titles (merge (into {} (for [[id c] (:concepts kg)] [id (:title c)]))
                       (into {} (for [t (concat types interfaces value-types) :let [id (tid (:id t))] :when id] [id (or (not-empty (:label t)) id)])))
-        reserved (set (map name (profile/reserved-ids)))]
+        reserved (set (map name (profile/reserved-ids)))
+        ;; a relation's END as the model named it → the id of a type or interface
+        ;; this reply or the graph has: its id, else the same name in another case
+        ;; or spelling («Portfolio segment», PortfolioSegment, portfolio_segment), id
+        ;; or title; several ends (a list, «a|b») → one card per pair. Before
+        ;; (2026-12-22) an end not spelt as the id became a bare new type, so the
+        ;; real types stayed with no relations between them.
+        ;; i18n-ignore — letters of a name, no words
+        slug #(-> (str %) str/trim (str/replace #"([a-zа-яё0-9])([A-ZА-ЯЁ])" "$1-$2") str/lower-case (str/replace #"[\s_-]+" "-"))
+        ends-of (into {} (for [[id c] (:concepts kg) :when (not= :value-type (:kind c))
+                               k [id (:title c)] :when (seq (str k))] [(slug k) id]))
+        ends-of (into ends-of (for [t (concat types interfaces) :let [id (tid (:id t))] :when id
+                                    k [id (:label t)] :when (seq (str k))] [(slug k) id]))
+        end (fn [x] (when-let [s (tid x)] (or (when (contains? titles s) s) (ends-of (slug s)) s)))
+        ends (fn [x] (distinct (keep end (if (sequential? x) x (str/split (str x) #"\s*\|\s*")))))]
     (concat
      (for [[kind xs] [[nil types] [:interface interfaces] [:value-type value-types]]
            t xs :let [id (tid (:id t))] :when id
@@ -1863,8 +1879,9 @@
                 (:color t) (assoc :color (:color t))
                 (:icon t) (assoc :icon (:icon t)))})
      (for [r relations
-           :let [id (tid (:id r)) from (tid (:from r)) to (tid (:to r))]
-           :when (and id from to (not (reserved id)) (not= "grounded-in" id))]
+           :let [id (tid (:id r))]
+           from (ends (:from r)) to (ends (:to r))
+           :when (and id (not (reserved id)) (not= "grounded-in" id))]
        {:card :relation
         :data (cond-> {:id id :from from :to to :label (or (not-empty (:label r)) id)
                        :from-title (get titles from from) :to-title (get titles to to)}
@@ -2052,7 +2069,9 @@
                                                 :proposed (into (:proposed acc) fresh) :accepted (+ (:accepted acc) n)))))))))]
       (reset! busy true) (reset! stop? false)
       (when d (start-reading! d [:types :relations] parts))
-      (-> (read-parts! {:ps parts :cuts (:cuts resume []) :todo (:todo resume :waiting) :step :types :track? track?}
+      ;; a reply cut at the output cap is read again in halves, as a data graph's
+      ;; is: a typed design of a dense document (fields, enums) passes 4096 tokens
+      (-> (read-parts! {:ps parts :cuts (:cuts resume []) :todo (:todo resume :waiting) :step :types :track? track? :split? true}
                        {:types [] :relations [] :interfaces [] :value-types [] :notes [] :proposed [] :accepted 0
                         :seen (set (map card-key @cards))}
                        read-part)

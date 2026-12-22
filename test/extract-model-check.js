@@ -367,6 +367,89 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   const rv = await (await app.op('review', { graph: rd })).json();
   check(rv.topics === 2 && rv.reviewed === 0, 'nothing accepted by itself is marked reviewed: ' + JSON.stringify(rv));
 
+  // --- A TYPED DOCUMENT'S RELATIONS (2026-12-22: «types appear, no relations between them») ---
+  // test/fixtures/cew.docx, a process description that names ten kinds of things, their fields and,
+  // in its own section, how they link. The reply is what a capable model writes, with the ends of
+  // its relations spelt as real ones do: a label («Portfolio segment»), another case (THRESHOLD,
+  // ActionPlan, action_plan), a list (an array, «a|b»), an interface's label, no inverse. Before,
+  // every such end became a bare new type and the real types stayed unlinked.
+  const CEW = path.join(__dirname, 'fixtures', 'cew.docx');
+  const f = (value, more) => Object.assign({ value }, more || {});
+  const T = (id, label, description, fields, more) => Object.assign({ id, label, description, evidence: label + '. ' + description, identity: Object.keys(fields)[0], fields }, more || {});
+  const CEW_TYPES = {
+    types: [T('borrower', 'Borrower', 'A bank customer whose credit quality is monitored.', { 'borrower-id': f('text', { required: true }), name: f('text'), 'borrower-type': f('text', { required: true, enum: ['corporate', 'financial institution', 'sovereign'] }), 'customer-status': f('customer-status', { required: true }) }, { implements: ['monitored-subject'] }),
+            T('portfolio-segment', 'Portfolio segment', 'A group of borrowers monitored as a whole.', { 'segment-code': f('text', { required: true }), name: f('text'), 'segment-kind': f('text', { required: true, enum: ['industry', 'country'] }) }, { implements: ['monitored-subject'] }),
+            T('indicator', 'Indicator', 'A measurable early-warning metric of credit deterioration.', { 'indicator-code': f('text', { required: true }), name: f('text', { required: true }), unit: f('text') }),
+            T('threshold', 'Threshold', 'A limit value of an indicator.', { 'threshold-id': f('text', { required: true }), 'limit-value': f('number', { required: true }), direction: f('text', { required: true, enum: ['above', 'below'] }), severity: f('severity', { required: true }), 'target-status': f('customer-status') }),
+            T('signal', 'Signal', 'A single observed breach of a threshold.', { 'signal-id': f('text', { required: true }), 'observed-value': f('number', { required: true }), 'observed-at': f('date-time', { required: true }) }),
+            T('alert', 'Alert', 'A notification raised from signals that needs review by a role.', { 'alert-id': f('text', { required: true }), 'raised-at': f('date-time', { required: true }), 'alert-state': f('text', { required: true, enum: ['open', 'in review', 'closed'] }), severity: f('severity', { required: true }) }),
+            T('action-plan', 'Action plan', 'A set of measures that follows an alert.', { 'plan-id': f('text', { required: true }), 'due-date': f('date-time', { required: true }), description: f('text') }),
+            T('role', 'Role', 'A reviewing function in the bank.', { 'role-code': f('text', { required: true }), name: f('text', { required: true }) }),
+            T('person', 'Person', 'A bank employee who holds roles.', { 'person-id': f('text', { required: true }), name: f('text', { required: true }) }),
+            T('internal-policy', 'Internal policy', 'A bank policy that governs thresholds and action plans.', { 'policy-id': f('text', { required: true }), name: f('text', { required: true }) })],
+    interfaces: [{ id: 'monitored-subject', label: 'Monitored subject', description: 'What signals and alerts are about.', evidence: 'Borrowers and portfolio segments share one role' }],
+    // «Severity: low, medium, high, critical (to confirm)» — the model is unsure, as it should be
+    value_types: [{ id: 'severity', label: 'Severity', description: 'One shared scale.', base: 'text', enum: ['low', 'medium', 'high', 'critical'], unsure: 'the scale is marked «to confirm»' },
+                  { id: 'customer-status', label: 'Customer status', description: 'A borrower\'s status.', base: 'text', enum: ['standard', 'watch', 'pre-workout', 'early workout', 'late workout'] }],
+    relations: [{ id: 'belongs-to', label: 'belongs to', inverse: 'includes', from: 'Borrower', to: 'Portfolio segment', evidence: 'A borrower belongs to portfolio segments.' },
+                { id: 'has-threshold', label: 'has threshold', inverse: 'is the threshold of', from: 'Indicator', to: 'THRESHOLD', evidence: 'An indicator has thresholds.' },
+                { id: 'breaches', label: 'breaches', inverse: 'is breached by', from: 'signal', to: 'threshold', evidence: 'A signal breaches a threshold.' },
+                { id: 'observed-on', label: 'is observed on', from: 'Signal', to: 'Monitored subject', evidence: 'A signal is observed on a borrower or a portfolio segment.' },
+                { id: 'raised-from', label: 'is raised from', inverse: 'raises', from: 'alert', to: 'signal', evidence: 'An alert is raised from signals.' },
+                { id: 'concerns', label: 'concerns', from: 'alert', to: ['borrower', 'portfolio-segment'], evidence: 'An alert concerns a borrower or a portfolio segment.' },
+                { id: 'reviews', label: 'reviews', inverse: 'is reviewed by', from: 'Role', to: 'Alert', evidence: 'A role reviews alerts.' },
+                { id: 'holds', label: 'holds', inverse: 'is held by', from: 'PERSON', to: 'role', evidence: 'A person holds roles.' },
+                { id: 'follows', label: 'follows', inverse: 'is followed by', from: 'ActionPlan', to: 'alert', evidence: 'An action plan follows an alert.' },
+                { id: 'responsible', label: 'is the responsibility of', inverse: 'is responsible for', from: 'action_plan', to: 'Person', evidence: 'An action plan is the responsibility of a person.' },
+                { id: 'governed-by', label: 'is governed by', inverse: 'governs', from: 'threshold|action-plan', to: 'Internal policy', evidence: 'Thresholds and action plans are governed by an internal policy.' }],
+    note: 'Credit early warning.' };
+  const RELS = ['"borrower" :belongs-to "portfolio-segment"', '"indicator" :has-threshold "threshold"', '"signal" :breaches "threshold"', '"signal" :observed-on "monitored-subject"',
+    '"alert" :raised-from "signal"', '"alert" :concerns "borrower"', '"alert" :concerns "portfolio-segment"', '"role" :reviews "alert"', '"person" :holds "role"',
+    '"action-plan" :follows "alert"', '"action-plan" :responsible "person"', '"threshold" :governed-by "internal-policy"', '"action-plan" :governed-by "internal-policy"'];
+  const OWN = ['borrower', 'portfolio-segment', 'indicator', 'threshold', 'signal', 'alert', 'action-plan', 'role', 'person', 'internal-policy', 'monitored-subject', 'severity', 'customer-status'];
+  const settled = async (re) => { for (let i = 0; i < 80 && (await page.$('.intake-progress') || !re.test(await msgs())); i++) await sleep(250); await sleep(500); };
+  const cewOf = async (title) => {
+    const id = await idOf(title); const l = await logOf(id);
+    const rels = RELS.filter((r) => l.includes(':edge-set ' + r));
+    const extra = [...new Set((l.match(/:node-set "[^"]+"/g) || []).map((x) => x.slice(11, -1)))].filter((n) => !OWN.includes(n));
+    return { id, l, rels, extra };
+  };
+  await G.openGraph(page, BASE, /^склад$/);
+  await newChat();
+  await drop(CEW, [CEW_TYPES]);
+  await page.click('.card-triage .triage-choice[value="model"]'); await page.click('.card-triage .triage-auto'); await page.click('.card-triage .triage-go');
+  await settled(/Принято \d+, осталось \d+/);
+  const cc = (await calls())[0] || {};
+  check(/"relations":\[\{"id":"slug"[^\n]*"from":"id типа или интерфейса"/.test(cc.system || '') && /How these things are linked/.test(cc.user || '') && /A signal breaches a threshold/.test(cc.user || ''),
+    'the docx is read as text and the model is asked for relations between the types');
+  let cw = await cewOf('cew — онтология');
+  check(cw.rels.length === RELS.length, 'every relation joins the types it names — by label, another case, a list: ' + cw.rels.length + '/' + RELS.length);
+  check(cw.extra.length === 0, 'and no end becomes a bare type of its own: ' + cw.extra.join(', '));
+  // an unsure value type, accepted by hand, goes in — its doubt is no declaration key
+  await page.evaluate(() => { const c = [...document.querySelectorAll('.cards .card-value-type')].find((c) => /Severity/.test(c.textContent)); if (c) c.querySelector('.type-accept').click(); });
+  await sleep(900);
+  check(/:node-set "severity"/.test(await logOf(cw.id)), 'the unsure value type, accepted by hand, is written');
+  await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(2500);
+  const drawn = await page.evaluate(() => [document.querySelectorAll('svg.graph line.edge').length, [...document.querySelectorAll('svg.graph .edge-text')].map((e) => e.textContent)]);
+  check(drawn[0] >= RELS.length + 2 && ['belongs to', 'breaches', 'concerns', 'is governed by'].every((w) => drawn[1].includes(w)), 'the ontology\'s map draws them: ' + drawn[0] + ' links');
+
+  // a reply cut at the output cap: the document is read again in halves, and the second half's
+  // relations (by label) join the first half's types — the whole part failed before
+  await G.openGraph(page, BASE, /^склад$/);
+  await newChat();
+  const half1 = { types: CEW_TYPES.types.map((t) => ({ id: t.id, label: t.label, description: t.description })), relations: CEW_TYPES.relations.slice(0, 8).map((r) => Object.assign({}, r, { to: r.to === 'Monitored subject' ? 'borrower|portfolio-segment' : r.to })) };
+  const half2 = { types: [], relations: CEW_TYPES.relations.slice(8) };
+  const whole = JSON.stringify(CEW_TYPES);
+  await drop(CEW, [whole.slice(0, whole.indexOf('"follows"')), half1, half2]);   // cut among the relations
+  await page.click('.card-triage .triage-choice[value="model"]'); await page.click('.card-triage .triage-auto'); await page.click('.card-triage .triage-go');
+  await settled(/Принято \d+, осталось \d+/);
+  const ids = [...(await reg()).matchAll(/:id "([^"]+)", :title "cew — онтология"/g)].map((m) => m[1]);
+  const l2 = await logOf(await current());
+  check(ids.length === 2 && ids[1] === await current() && /ответ не уместился — читаю эту часть двумя половинами/.test(await msgs()) && (await calls()).length >= 3,
+    'a second model from the same file; the cut reply said, the part read again in smaller parts: ' + ids.length + ' models, ' + (await calls()).length + ' calls');
+  check(['"action-plan" :follows "alert"', '"action-plan" :responsible "person"', '"threshold" :governed-by "internal-policy"', '"borrower" :belongs-to "portfolio-segment"'].every((r) => l2.includes(':edge-set ' + r)),
+    'a cut reply: read in halves, the second half\'s relations join the first half\'s types: ' + ((await calls()).length) + ' calls');
+
   await browser.close();
   await app.stop();
   fs.rmSync(dir, { recursive: true, force: true });
