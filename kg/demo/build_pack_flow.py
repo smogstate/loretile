@@ -17,9 +17,14 @@ pack version `core/semver` — Core's words, not a second copy of them.
 
 What 1.0.0 holds is what slice 3 runs first (sequential steps, loops, human
 tasks with forms, decision tables, a call on one channel, receipts) plus the
-AI step's task (cheap, consistent); wizards, triggers, harnesses and
-sandboxes, AI sessions and eval sets, fork/join and saga fields wait for
-1.1 (wiki/Flow.md § 2.3).
+AI step's task (cheap, consistent). 1.1.0 ADDS fork/join and the saga
+(slice 5): a step's `split` (parallel) or `split-over` (one branch per item
+of a list field of the case), a join step's `join` (all / first / n-of-m
+with `join-n`) and `branch-errors` (fail-fast / collect), a call step's
+compensating operation (`undo`, its request mapped from the original's
+reply by `undo-with`) or `pivot` («undo: none»), a step run's `branch` and
+a receipt's `compensates`. Wizards, triggers, harnesses and sandboxes, AI
+sessions and eval sets wait (wiki/Flow.md § 2.3).
 
 Same conventions as build_platform.py: every translatable string next to its
 Russian original, the same ids in every locale. Regenerate:
@@ -27,7 +32,7 @@ python3 kg/demo/build_pack_flow.py"""
 from build_platform import L, LOCS, edn, log, tr
 
 T0 = 1757250000000
-VERSION = "1.0.1"   # 1.0.1: TestCase `copy: false` (a key added, no includer broken)
+VERSION = "1.1.0"   # 1.0.1: TestCase `copy: false`; 1.1.0: fork/join and saga fields and relations, ADDED only
 CORE = "urn:loretile:pack:core:1.0.0"   # included, prefix «core»
 WRITER = "flow"                          # the named client Flow writes as (Sign-In slice 2)
 
@@ -47,6 +52,12 @@ HIT = {"first": L("Первая подходящая строка", "First match
 BUDGET = {"escalate": L("Передать человеку", "Hand to a person", "An einen Menschen geben"),
           "fail": L("Завершить со сбоем", "Fail", "Fehlschlagen")}
 METHOD = {m: m for m in ("GET", "POST", "PUT", "PATCH", "DELETE")}
+SPLIT = {"parallel": L("Параллельно", "In parallel", "Parallel")}
+JOIN = {"all": L("Все ветви", "Every branch", "Alle Zweige"),
+        "first": L("Первая ветвь", "The first branch", "Der erste Zweig"),
+        "n-of-m": L("N ветвей", "N of the branches", "N der Zweige")}
+BRANCH_ERRORS = {"fail-fast": L("Прервать при первой ошибке", "Stop at the first error", "Beim ersten Fehler abbrechen"),
+                 "collect": L("Собрать ошибки и ждать", "Collect the errors and wait", "Fehler sammeln und warten")}
 DAYS = {"mon": L("Пн", "Mon", "Mo"), "tue": L("Вт", "Tue", "Di"), "wed": L("Ср", "Wed", "Mi"),
         "thu": L("Чт", "Thu", "Do"), "fri": L("Пт", "Fri", "Fr"), "sat": L("Сб", "Sat", "Sa"), "sun": L("Вс", "Sun", "So")}
 
@@ -96,7 +107,22 @@ DECLS = [
     ("Step", ":interface", L("Шаг", "Step", "Schritt"),
      L("Одна часть процесса; шаги связаны переходами «дальше».", "One part of a process; steps are joined by «next».",
        "Ein Teil eines Prozesses; Schritte sind durch „weiter“ verbunden."),
-     {"fields": {"deadline": f(L("Сколько шаг может ждать", "How long the step may wait", "Wie lange der Schritt warten darf"), value="duration")}}),
+     {"fields": {"deadline": f(L("Сколько шаг может ждать", "How long the step may wait", "Wie lange der Schritt warten darf"), value="duration"),
+                 # 1.1.0 — fork and join (wiki/Flow.md § 8b)
+                 "split": f(L("Пути после шага идут параллельно: каждый подходящий переход «дальше» — ветвь",
+                              "The ways forward run in parallel: each «next» the outcome takes is a branch",
+                              "Die Wege danach laufen parallel: jedes „weiter“, das das Ergebnis nimmt, ist ein Zweig"),
+                            value="text", enum=list(SPLIT), labels=SPLIT),
+                 "split-over": f(L("Поле дела со списком: по ветви на каждый элемент", "A list field of the case: one branch per item",
+                                   "Ein Listenfeld des Falls: ein Zweig je Element"), value="text", min=1),
+                 "join": f(L("Шаг ждёт ветви: все, первую или N", "The step waits for the branches: every one, the first, or n of them",
+                             "Der Schritt wartet auf die Zweige: alle, den ersten oder n davon"),
+                           value="text", enum=list(JOIN), labels=JOIN),
+                 "join-n": f(L("Сколько ветвей ждать при «N ветвей»", "How many branches «n of the branches» waits for",
+                               "Auf wie viele Zweige „N der Zweige“ wartet"), value="integer", min=1, max=1000),
+                 "branch-errors": f(L("Что делает ошибка ветви; нет — прервать при первой", "What a branch's error does; absent — stop at the first",
+                                      "Was der Fehler eines Zweigs bewirkt; fehlt — beim ersten abbrechen"),
+                                    value="text", enum=list(BRANCH_ERRORS), labels=BRANCH_ERRORS)}}),
     ("Channel", ":interface", L("Канал", "Channel", "Kanal"),
      L("Граница, через которую Flow что-то отправляет или получает: разговор, граф, API, почта. Экземпляр канала не хранит секретов.",
        "A boundary Flow sends or receives through: a conversation, a graph, an API, mail. A channel instance holds no secrets.",
@@ -148,7 +174,11 @@ DECLS = [
                             value="type-ref", kinds=["type"])}}),
     ("CallStep", None, L("Шаг вызова", "Call step", "Aufrufschritt"),
      L("Шаг, который вызывает операцию канала; ответ — результат шага.", "A step that calls a channel's operation; the reply is the step's result.",
-       "Ein Schritt, der eine Operation eines Kanals aufruft; die Antwort ist sein Ergebnis."), {}),
+       "Ein Schritt, der eine Operation eines Kanals aufruft; die Antwort ist sein Ergebnis."),
+     # 1.1.0 — the saga (wiki/Flow.md § 8c): `undo` / `undo-with` are relations; the pivot is «undo: none»
+     {"fields": {"pivot": f(L("Точка невозврата (undo: none): после неё сделанное раньше не откатывается",
+                              "The pivot (undo: none): once it is done, nothing done before it is undone",
+                              "Der Wendepunkt (undo: none): ist er getan, wird nichts davor rückgängig gemacht"), value="boolean")}}),
     ("AIStep", None, L("Шаг ИИ", "AI step", "KI-Schritt"),
      L("Шаг, который делает ИИ по своей задаче, в пределах её бюджета.", "A step an AI does by its task, within the task's budget.",
        "Ein Schritt, den eine KI nach ihrer Aufgabe erledigt, im Rahmen ihres Budgets."), {}),
@@ -239,7 +269,8 @@ DECLS = [
      {"record": True, "fields": {
          "started-at": f(L("Когда начался", "When it started", "Wann er begann"), value="date-time", required=True),
          "ended-at": f(L("Когда кончился", "When it ended", "Wann er endete"), value="date-time"),
-         "outcome": f(L("Исход шага", "The step's outcome", "Das Ergebnis des Schritts"), value="text", min=1)}}),
+         "outcome": f(L("Исход шага", "The step's outcome", "Das Ergebnis des Schritts"), value="text", min=1),
+         "branch": f(L("Ветвь, в которой шёл шаг", "The branch the step ran in", "Der Zweig, in dem der Schritt lief"), value="text", min=1)}}),
     ("Decision", None, L("Решение", "Decision", "Entscheidung"),
      L("Что таблица решила для дела: строка, входы и ход вычисления.", "What a table decided for a case: the row, the inputs and the trace.",
        "Was eine Tabelle für einen Fall entschied: die Zeile, die Eingaben und der Verlauf."),
@@ -261,7 +292,9 @@ DECLS = [
          "by": f(L("Кто решил (id человека)", "Who decided (a person's id)", "Wer entschied (die Id einer Person)"), value="text", min=1),
          "pack-version": f(L("Версия пакета канала", "The channel pack's version", "Die Version des Kanalpakets"), value="core/semver"),
          "mapping-hash": f(L("Отпечаток сопоставления", "The mapping's hash", "Der Hash der Zuordnung"), value="text"),
-         "at": f(L("Когда", "When", "Wann"), value="date-time")}}),
+         "at": f(L("Когда", "When", "Wann"), value="date-time"),
+         "compensates": f(L("Команда, которую откатила эта компенсация", "The command this compensation undid", "Der Befehl, den diese Kompensation rückgängig machte"),
+                          value="text", min=1)}}),
 ]
 
 STEPS = ["HumanStep", "DecisionStep", "PutStep", "TakeStep", "CallStep", "AIStep"]
@@ -313,6 +346,9 @@ RELATIONS = [
     ("Decision", "caused-by", "StepRun", ONE),
     ("Receipt", "caused-by", "StepRun", ONE),
     ("StepRun", "decided-by", "Decision", ONE),
+    # 1.1.0 — the saga
+    ("CallStep", "undo", "Operation", ONE),
+    ("CallStep", "undo-with", "Mapping", ONE),
 ]
 
 # relation → (label, inverse, description)
@@ -378,6 +414,14 @@ WORDS = {
     "decided-by": (L("решено", "decided by", "entschieden durch"), L("решило", "decided", "entschied"),
                    L("A → B: выполнение шага A решено решением B.", "A → B: step run A was decided by decision B.",
                      "A → B: Schrittlauf A wurde durch Entscheidung B entschieden.")),
+    "undo": (L("откатывается операцией", "is undone by", "wird rückgängig gemacht durch"), L("откатывает", "undoes", "macht rückgängig"),
+             L("A → B: если дело откатывается, сделанное шагом A отменяет операция B.",
+               "A → B: when the case is compensated, operation B undoes what step A did.",
+               "A → B: wird der Fall kompensiert, macht Operation B rückgängig, was Schritt A tat.")),
+    "undo-with": (L("откат по сопоставлению", "undoes with", "macht rückgängig mit"), L("сопоставление отката", "maps the undo of", "ordnet die Kompensation zu von"),
+                  L("A → B: запрос отката шага A строится по сопоставлению B из ответа исходного вызова (reply).",
+                    "A → B: the request undoing step A is mapped by B from the original call's reply (reply).",
+                    "A → B: die Anfrage, die Schritt A rückgängig macht, wird nach B aus der Antwort des ursprünglichen Aufrufs (reply) gebildet.")),
 }
 
 

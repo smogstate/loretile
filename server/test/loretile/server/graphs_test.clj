@@ -459,17 +459,17 @@
       (testing "«Lending»: its ontology includes «Core» and «Flow», the definitions graph is on it"
         (let [lm (loretile.schema/demo-id "lending-model")
               k (:kg (graphs/kg-of (loretile.schema/demo-id "lending")))]
-          (is (= #{"urn:loretile:pack:core:1.0.0" "urn:loretile:pack:flow:1.0.1"}
+          (is (= #{"urn:loretile:pack:core:1.0.0" "urn:loretile:pack:flow:1.1.0"}
                  (set (map :urn (get-in (graphs/heads lm) [:graph :includes])))))
           (is (= lm (get-in k [:ontology :graph])))
-          (is (= 24 (count (:concepts k))))))
-      (testing "«Lending» is published at seed: its ontology 1.0.1, then its definitions' release r1 ON it — what Flow runs"
+          (is (= 36 (count (:concepts k))))))
+      (testing "«Lending» is published at seed: its ontology 1.1.0, then its definitions' release r1 ON it — what Flow runs"
         (let [lm (loretile.schema/demo-id "lending-model")
               r (loretile.server.versions/version {:graph (loretile.schema/demo-id "lending") :version "r1"})]
-          (is (= ["1.0.1"] (mapv :version (loretile.server.versions/versions lm))))
+          (is (= ["1.1.0"] (mapv :version (loretile.server.versions/versions lm))))
           (is (= "data" (:kind r)))
-          (is (= (str lm ":1.0.1") (get-in r [:ontology :urn])) "the release's ontology pin holds")
-          (is (= 24 (count (get-in r [:snapshot "nodes"]))))
+          (is (= (str lm ":1.1.0") (get-in r [:ontology :urn])) "the release's ontology pin holds")
+          (is (= 36 (count (get-in r [:snapshot "nodes"]))))
           (is (= [403 :read-only] (update (vec (loretile.server.versions/publish! (loretile.schema/demo-id "lending") {})) 1 :error))
               "only the seeding publishes a demo")))
       (is (= {:deleted vineyard} (graphs/delete! vineyard)))

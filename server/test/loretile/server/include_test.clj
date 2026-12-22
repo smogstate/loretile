@@ -217,7 +217,7 @@
       (is (empty? (graphs/data-graphs-of core)))
       (testing "«Flow», a pack including «Core»: seeded after it, its intent expanded, published"
         (let [flow (schema/pack-id "flow")]
-          (is (= "1.0.1" (:version (first (versions/versions flow)))))
+          (is (= "1.1.0" (:version (first (versions/versions flow)))))
           (is (= [(str core ":1.0.0")] (map :urn (pins flow))))
           (is (= {:graph core} (:included-from (node flow "core/Party"))))
           (is (graphs/demo? flow))))
