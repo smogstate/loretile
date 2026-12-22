@@ -6,7 +6,7 @@
 // nodes outside. The ontology and the data go in over the API.
 // Usage: node test/typed-fields-check.js
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, graphOp } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -607,6 +607,40 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
     });
     check(armed.join(' ') === '{"t":["a","b","d"]} {"t":["a","d"]} {"t":["a","b"]} {"t":["a","b"]}',
       'an armed list removal takes its own item after a move or another removal: ' + armed.join(' '));
+  }
+
+  // a VIEWER (sign-in through the proxy, role «viewer»): the values read, no input
+  // (the Docker walkthrough 2026-12-22: the read-only rule hid the inputs, and with them every value)
+  {
+    const sso = await startApp({ config: ':auth {:trust-headers true} :api {:clients {"svc" "tok-svc"}}' });
+    const put = (body) => fetch(sso.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer tok-svc', 'content-type': 'application/json' },
+      body: JSON.stringify(body) }).then((r) => r.json());
+    await put({ graph: ONT, id: 'o1', create: { title: 'Services', ontology: 'ontology' },
+      nodes: [{ id: 'Service', title: 'Service', properties: { fields: { env: { value: 'text', enum: ['dev', 'prod'], labels }, replicas: { value: 'integer' },
+        public: { value: 'boolean' }, notes: { value: 'text' } } } }] });
+    await put({ graph: DATA, id: 'd1', create: { title: 'Парк', ontology: ONT },
+      nodes: [{ id: 's2', type: 'Service', title: 'Бета', properties: { env: 'prod', replicas: 5, public: true } }] });
+    const admin = { LORETILE_USER: 'boss@acme.com', LORETILE_ROLES: 'admin' };
+    for (const g of [DATA, ONT]) await graphOp(sso.base, 'grant', { graph: g, principal: '*', role: 'viewer' }, admin);
+    const ctx = await browser.createBrowserContext();
+    const vp = await ctx.newPage();
+    vp.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+    await vp.setViewport({ width: 1280, height: 900 });
+    await vp.setExtraHTTPHeaders({ LORETILE_USER: 'viewer@acme.com', LORETILE_ROLES: 'viewer' });
+    await vp.goto(sso.base, { waitUntil: 'networkidle0' });
+    await vp.evaluate(() => {
+      localStorage.setItem('loretile-locale', 'ru');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
+    });
+    await vp.reload({ waitUntil: 'networkidle0' });
+    await vp.goto(sso.base + '#/g/' + encodeURIComponent(DATA) + '/c/s2', { waitUntil: 'networkidle0' });
+    await vp.waitForSelector('.node-props .field-shown', { timeout: 15000 }).catch(() => {}); await sleep(500);
+    const shown = await vp.$$eval('.node-props .field-shown', (rs) => rs.map((r) => [r.dataset.field, r.querySelector('.field-value').textContent]).sort());
+    check(await vp.$('.app.read-only') !== null && JSON.stringify(shown) === JSON.stringify([['env', 'Production'], ['public', 'да'], ['replicas', '5']]),
+      'a viewer reads a typed node\'s values as text — the label, the number, yes (an unset field absent): ' + JSON.stringify(shown));
+    check(await vp.$('.node-props .fields-form input, .node-props .fields-form select') === null, '… with no input that looks editable');
+    await ctx.close();
+    await sso.stop();
   }
 
   await browser.close();

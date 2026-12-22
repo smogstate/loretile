@@ -315,8 +315,10 @@
   "The add-ons' actions on node `node` of graph `gid` that apply for this
    person (wiki/Flow.md § 14, E2 — `POST /api/graph/addon-actions`):
    [{:addon :id :label :url :form? :fields?}], asked once per head; [] before
-   the answer, after a failure and with no add-on configured. ponytail: a
-   release published (no new head) shows on the next change or reload."
+   the answer, after a failure and with no add-on configured. An answer
+   with `:again-ms` (an add-on that did not answer for its declarations —
+   still starting) is asked again then. ponytail: a release published (no
+   new head) shows on the next change or reload."
   [gid node]
   (let [head (store/seed-head gid)
         k [gid node]
@@ -324,7 +326,9 @@
     (when (and addons? gid node (not= head (:head s)) (not (:asking? s)))
       (swap! action-asks assoc-in [k :asking?] true)
       (-> (graph-edn "addon-actions" {:graph gid :node node :locale (name @i18n/locale)})
-          (p/then #(swap! action-asks update k assoc :head head :asking? false :actions (vec (:actions %))))
+          (p/then (fn [{:keys [actions again-ms]}]
+                    (swap! action-asks update k assoc :head head :asking? false :actions (vec actions))
+                    (when (pos-int? again-ms) (js/setTimeout #(swap! action-asks update k dissoc :head) again-ms))))
           (p/catch #(swap! action-asks update k assoc :head head :asking? false))))
     (or (:actions s) [])))
 

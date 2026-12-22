@@ -114,3 +114,24 @@
             (#'main/as-person {:graph "urn:test:q" :text "MATCH (n) RETURN n"}))]
     (is (contains? b :author))
     (is (nil? (second (loretile.server.scenes/checked [(main/step-of "query" b)]))))))
+
+(deftest a-reload-is-said-only-when-something-changed
+  ;; the Docker walkthrough 2026-12-22: on environment variables alone
+  ;; «config reloaded» was logged every 10 s
+  (let [saved @config/current
+        f (doto (java.io.File/createTempFile "loretile-config" ".edn") .deleteOnExit)]
+    (try
+      (with-redefs [config/location (constantly nil)]
+        (reset! config/current nil)
+        (is (true? (config/load!)) "the first load is new")
+        (is (false? (config/load!)) "environment variables alone: nothing new, nothing said"))
+      (with-redefs [config/location (constantly (str f))]
+        (spit f "{:server {:max-request-mb 7}}")
+        (is (true? (config/load!)) "a file: new")
+        (.setLastModified f (+ 2000 (.lastModified f)))
+        (is (false? (config/load!)) "touched, its text the same: nothing new")
+        (spit f "{:server {:max-request-mb 8}}")
+        (.setLastModified f (+ 4000 (.lastModified f)))
+        (is (true? (config/load!)) "changed: new")
+        (is (= 8 (config/get-in-config [:server :max-request-mb]))))
+      (finally (reset! config/current saved)))))

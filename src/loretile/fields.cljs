@@ -7,6 +7,7 @@
    (ui) and the assistant's node card (chat) both use it: the app's property
    grid wrote text only, so a typed integer or boolean could not be set."
   (:require [clojure.string :as str]
+            [promesa.core :as p]
             [reagent.core :as r]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
@@ -261,6 +262,60 @@
   [:span.unsaved-mark {:role "status"} (t :ui/unsaved)
    [:button.unsaved-retry {:on-click #(store/retry!)} (t :ui/retry)]])
 
+(defn upload!
+  "File `file` sent to an add-on's edge (wiki/Flow.md slice 7): an E18
+   ticket for the person (`api/ticket`, for the add-on's `client`), then
+   `POST url` with the bytes — Authorization, Content-Type, X-File-Name
+   (percent-encoded) and `headers` (X-Graph + X-Process for an action's
+   form, X-Card for a task card). A promise of the edge's {ref name type
+   size}; a refusal rejects with its words (too large, a type it does not
+   take, else what it said)."
+  [{:keys [client url headers]} ^js file]
+  (-> (p/let [^js tr (js/fetch "api/ticket" #js {:method "POST" :headers #js {"content-type" "application/edn"} :body (pr-str {:client client})})
+              tt (.text tr)
+              _ (when-not (.-ok tr) (p/rejected (ex-info (str "HTTP " (.-status tr)) {})))
+              ^js r (js/fetch url #js {:method "POST" :body file
+                                       :headers (clj->js (merge {"authorization" (str "Bearer " (.-ticket (js/JSON.parse tt)))
+                                                                 "content-type" (or (not-empty (.-type file)) "application/octet-stream")
+                                                                 "x-file-name" (js/encodeURIComponent (.-name file))}
+                                                                headers))})
+              text (.text r)
+              v (try (js->clj (js/JSON.parse text) :keywordize-keys true) (catch :default _ nil))]
+        (cond (and (.-ok r) (map? v) (string? (:ref v))) v
+              (= 413 (.-status r)) (p/rejected (ex-info (t :ui/upload-too-large) {}))
+              (= 415 (.-status r)) (p/rejected (ex-info (t :ui/upload-bad-type) {}))
+              :else (p/rejected (ex-info (t :ui/upload-failed {"{why}" (or (when (map? v) (some #(when (string? %) %) [(:error v) (:message v)]))
+                                                                           (not-empty text) (str "HTTP " (.-status r)))})
+                                         {}))))
+      (p/catch (fn [e] (p/rejected (if (instance? js/TypeError e) (ex-info (t :ui/action-unreachable) {}) e))))))
+
+(defn- bytes-text "A size in the reader's words: 12 kB, 1.4 MB." [n]
+  (let [[x u] (cond (< n 1024) [n "byte"] (< n 1048576) [(/ n 1024) "kilobyte"] :else [(/ n 1048576) "megabyte"])]
+    (.format (js/Intl.NumberFormat. (name @i18n/locale) #js {:style "unit" :unit u :maximumFractionDigits 1}) x)))
+
+(defn- upload-input
+  "A field whose value type declares `upload`: a file input; the chosen file
+   goes to the add-on's edge (`upload!` with `to`), its answer's `ref` becomes
+   the value, its name and size shown; a refusal said in the form."
+  [_ _ _ _]
+  (let [st (r/atom {})]
+    (fn [id {:keys [required]} v put to]
+      (let [{:keys [busy? error shown]} @st]
+        [:span.field-input.field-upload
+         [:input {:id id :type "file" :aria-required required :disabled busy?
+                  :on-change (fn [^js e]
+                               (when-let [file (some-> e .-target .-files (aget 0))]
+                                 (reset! st {:busy? true})
+                                 (-> (upload! to file)
+                                     (p/then (fn [{:keys [ref name size]}]
+                                               (reset! st {:shown [ref (str (or name (.-name file)) " · " (bytes-text (or size (.-size file))))]})
+                                               (put ref)))
+                                     (p/catch (fn [e] (reset! st {:error (ex-message e)}))))))}]
+         (cond busy? [:span.muted.upload-busy (t :ui/upload-busy)]
+               (and shown (= v (first shown))) [:span.upload-done (second shown)]
+               (some? v) [:span.upload-done.muted (str v)])
+         (when error [:span.field-why.upload-error {:role "alert"} error])]))))
+
 (defn field-row
   "One field: `f` from typing/describe, its value `v`, `put` (fn [value-or-nil]),
    `problem` — the write check's reasons for it (typing/node-problems',
@@ -272,10 +327,12 @@
    values) is edited as a JSON tree: `scope` its popup's node, `x` (fn [path
    rm]) a guarded removal inside it; `on-why` (fn [words-or-nil]) hears what
    the live check says of the text typed (the add dialog holds its values
-   locally and must not take a stale one for a wrong text)."
+   locally and must not take a stale one for a wrong text). With `upload`
+   (an add-on's edge, `upload!`'s first argument) a field whose value type
+   declares `upload` takes a file."
   [_ _ _ _ & _]
   (let [id (str "fld-" (swap! row-n inc)) msg (r/atom nil) timer (atom nil)]
-    (fn [f v put problem & [{:keys [scope x unsaved? on-why]}]]
+    (fn [f v put problem & [{:keys [scope x unsaved? on-why upload]}]]
       (let [;; a personal value (E14): the graph holds its vault reference — the value read
             ;; for this viewer; typed over, the raw value goes back and the server vaults it
             got (when (typing/vault-ref? v) (sync/personal @store/current scope v))
@@ -303,6 +360,8 @@
            (when (:personal f) [:span.field-personal {:title (t :ui/field-personal-about)} (t :ui/field-personal)])]
           (when (seq lines) [info (str id "-tip") (t :ui/field-about {"{name}" name}) lines])]
          (cond
+           (and (:upload f) upload)
+           ^{:key name} [upload-input id f v put upload]
            (= "boolean" base)
            ^{:key k} [:input.field-input {:id id :type "checkbox" :checked (true? v)
                                           :on-change #(put (.. % -target -checked))}]
@@ -376,17 +435,44 @@
       (cond (nil? got) "…" (= ::sync/erased got) (t :ui/field-erased) :else (str got)))
     (if (string? v) v (js/JSON.stringify (clj->js v)))))
 
+(defn shown-text
+  "Field `f`'s value `v` as a reader reads it: an enum value by its label,
+   a yes/no in words, a list item by item, the rest as `shown-value` says."
+  [node f v]
+  (cond (boolean? v) (t (if v :ui/field-yes :ui/field-no))
+        (and (sequential? v) (seq (:item-labels f))) (str/join ", " (map #(label (:item-labels f) %) v))
+        (and (some? v) (seq (:labels f))) (label (:labels f) v)
+        :else (shown-value node v)))
+
+(defn shown-row
+  "Field `f` with its value `v`, read only — its label and the value as text,
+   no input (a viewer, a demo's original, the graph as it stood, a field an
+   engine writes)."
+  [node f v]
+  [:div.field-row.field-shown {:data-field (:name f)}
+   [:span.field-name (field-label f)]
+   [:span.field-value (shown-text node f v)]])
+
 (defn form
   "Every field of `fields` (typing/describe's), values from `props`, `put`
    (fn [name value-or-nil]), `problems` {name [reason]} (typing/node-problems).
    `opts` {:scope the popup's node, :x (fn [name path rm]) a guarded removal
    inside a map or list field, :unsaved the names held «not saved», :on-why
-   (fn [name words-or-nil]) what the live check says of a typed text}."
-  [fields props put problems & [{:keys [scope x unsaved on-why]}]]
+   (fn [name words-or-nil]) what the live check says of a typed text,
+   :read-only? every field's value shown as text, no input
+   :upload where a file field's file goes — `upload!`'s {client url headers},
+   the field's name added as X-Field}. A field a
+   client writes (`:written-by`, the engine's — Flow's state, initiator,
+   release) is never a person's input: its value shown, absent while unset."
+  [fields props put problems & [{:keys [scope x unsaved on-why upload read-only?]}]]
   [:div.fields-form
-   (for [f fields :let [n (:name f)]]
-     ^{:key n} [field-row f (get props n) #(put n %) (get problems n)
-                {:scope scope :x (when x (partial x n)) :unsaved? (contains? unsaved n) :on-why (when on-why (partial on-why n))}])])
+   (for [f fields :let [n (:name f) v (get props n) shown? (or read-only? (:written-by f))]
+         :when (or (not shown?) (some? v))]
+     (if shown?
+       ^{:key n} [shown-row scope f v]
+       ^{:key n} [field-row f v #(put n %) (get problems n)
+                  {:scope scope :x (when x (partial x n)) :unsaved? (contains? unsaved n) :on-why (when on-why (partial on-why n))
+                   :upload (when upload (assoc-in upload [:headers "x-field"] n))}]))])
 
 (defn stray
   "A typed node's free properties its type does NOT declare — written before

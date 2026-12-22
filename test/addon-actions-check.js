@@ -5,9 +5,17 @@
 // is released, only on a node without gaps, only for a person with the role
 // (signed in by the proxy: LORETILE_USER, LORETILE_ROLES); running it opens
 // the form, posts to the fake edge with a valid E18 ticket and shows the
-// answer — a link to the new case — or the edge's refusal in its words.
+// answer — a link to the new case — or the edge's refusal in its words. A field
+// the engine writes (`written-by`) is never in the form. A
+// FILE FIELD (Flow slice 7): the form's `payslip` is of a value type that
+// declares `upload` — a file input; the chosen file goes to the edge's
+// /upload with a ticket, the graph and the node; its answer's ref is the
+// value the action sends, its name shown; a 413 is said in the form.
 // Usage: node test/addon-actions-check.js (it starts the server: test/lib/app.js)
 const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const http = require('http');
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
@@ -28,9 +36,10 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     res.setHeader('access-control-allow-origin', '*');
     res.setHeader('access-control-allow-headers', req.headers['access-control-request-headers'] || 'authorization, content-type');
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-    let body = '';
-    req.on('data', (c) => { body += c; });
+    const chunks = [];
+    req.on('data', (c) => { chunks.push(c); });
     req.on('end', () => {
+      const bytes = Buffer.concat(chunks), body = req.url === '/upload' ? '' : bytes.toString();
       res.setHeader('content-type', 'application/json');
       if (req.url === '/problems') return res.end('[]');
       const [h, p, s] = String(req.headers.authorization || '').replace(/^Bearer /, '').split('.');
@@ -40,6 +49,13 @@ const b64 = (s) => Buffer.from(s, 'base64url');
       const d = JSON.parse(body || '{}');
       got.push({ url: req.url, ok, claims, d });
       if (!ok) { res.writeHead(401); return res.end('{"error":"bad ticket"}'); }
+      if (req.url === '/upload') {
+        const name = decodeURIComponent(req.headers['x-file-name'] || '');
+        got[got.length - 1].h = { ...req.headers, size: bytes.length };
+        if (/^big/.test(name)) { res.writeHead(413); return res.end('{"error":"too large"}'); }
+        return res.end(JSON.stringify({ ref: 'sha256:' + crypto.createHash('sha256').update(bytes).digest('hex'), name,
+          type: req.headers['content-type'], size: bytes.length }));
+      }
       if (d.action === 'where-is-it') return res.end(JSON.stringify({ case: d.node, title: 'At the first step', 'view-text': 'MATCH (n:Step) RETURN n' }));
       if (!(d.values && d.values.amount)) { res.writeHead(422); return res.end('{"error":"the application names no amount"}'); }
       res.end(JSON.stringify({ case: 'case-1', graph: CASES, release: 'r1' }));
@@ -59,7 +75,11 @@ const b64 = (s) => Buffer.from(s, 'base64url');
 
   check((await patch({ graph: ONT, id: 'o1', create: { title: 'Processes', ontology: 'ontology' },
     nodes: [{ id: 'Process', title: 'Process', properties: { fields: { 'case-type': { value: 'type-ref' } } } },
-            { id: 'Application', title: 'Application', properties: { fields: { amount: { value: 'integer', min: 1 }, note: { value: 'text' } } } },
+            { id: 'doc', type: 'value-type', title: 'Document', properties: { base: 'text', pattern: '^sha256:[0-9a-f]{64}$', upload: true } },
+            { id: 'Application', title: 'Application', properties: { fields: { amount: { value: 'integer', min: 1 }, note: { value: 'text' },
+              payslip: { value: 'doc' },
+              // the engine's own (Flow's state): never in a person's form
+              state: { value: 'text', 'written-by': 'flow' } } } },
             { id: 'Step', title: 'Step' }],
     edges: [{ from: 'Process', relation: 'starts-with', to: 'Step', properties: { label: 'starts with', min: 1 } }] })).stored, 'an ontology: Process, Application, Step');
   const pub = await admin('publish', { graph: ONT, version: '1.0.0' });
@@ -116,13 +136,32 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     await click('.panel .addon-action[data-action="start"]');
     check(await page.waitForSelector('.addon-action-form .fields-form', { timeout: 5000 }).then(() => true, () => false), 'the form opens');
     const names = await page.$$eval('.addon-action-form .field-name', (es) => es.map((e) => e.dataset.field).join(','));
-    check(names === 'amount,note', 'its fields are Application\'s: ' + names);
+    check(names === 'amount,note,payslip', 'its fields are Application\'s, but the one the engine writes: ' + names);
     // the edge refuses: its words shown
     await click('.addon-action-send');
     const refused = await page.waitForFunction(() => /names no amount/.test((document.querySelector('.addon-action-error') || {}).textContent || ''), { timeout: 5000 }).then(() => true, () => false);
     check(refused, 'the edge\'s refusal in its words: ' + await page.$eval('.addon-actions', (e) => e.textContent).catch(() => '(none)'));
     await click('.panel .addon-action[data-action="start"]');
     await page.waitForSelector('.addon-action-form .field-input[type=number]', { timeout: 5000 });
+    // the file field: a file input; a file too large is said in the form, another one uploaded
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'upload-'));
+    const big = path.join(dir, 'big.pdf'), slip = path.join(dir, 'payslip 11.pdf');
+    fs.writeFileSync(big, 'x'.repeat(2000)); fs.writeFileSync(slip, '%PDF-1.4 a payslip');
+    const file = await page.$('.addon-action-form .field-upload input[type=file]');
+    check(file !== null, 'the payslip, a document, is a file input');
+    await file.uploadFile(big);
+    const tooBig = await page.waitForFunction(() => /слишком большой/.test((document.querySelector('.addon-action-form .upload-error') || {}).textContent || ''),
+      { timeout: 5000 }).then(() => true, () => false);
+    check(tooBig, 'a 413 is said in the form: ' + await page.$eval('.addon-action-form', (e) => e.textContent).catch(() => '(none)'));
+    await file.uploadFile(slip);
+    const shown = await page.waitForFunction(() => /payslip 11\.pdf/.test((document.querySelector('.addon-action-form .upload-done') || {}).textContent || ''),
+      { timeout: 5000 }).then(() => true, () => false);
+    check(shown, 'uploaded: its name and size shown: ' + await page.$eval('.addon-action-form .field-upload', (e) => e.textContent).catch(() => '(none)'));
+    const up = got.filter((x) => x.url === '/upload').pop() || {};
+    const ref = 'sha256:' + crypto.createHash('sha256').update(fs.readFileSync(slip)).digest('hex');
+    check(up.ok && up.claims.sub === ADA && up.h && up.h['x-graph'] === DATA && up.h['x-process'] === 'p1' && up.h['x-file-name'] === 'payslip%2011.pdf'
+      && up.h['content-type'] === 'application/pdf' && up.h['x-field'] === 'payslip' && up.h.size === fs.statSync(slip).size,
+      'the edge got the bytes with a valid ticket, the graph, the node, the field and the name: ' + JSON.stringify(up.h && { graph: up.h['x-graph'], node: up.h['x-process'], name: up.h['x-file-name'], field: up.h['x-field'], size: up.h.size }));
     await page.type('.addon-action-form .field-input[type=number]', '50000');
     await page.$eval('.addon-action-form .field-input[type=number]', (e) => e.blur());
     await click('.addon-action-send');
@@ -132,7 +171,7 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     check(href === '#/g/' + encodeURIComponent(CASES) + '/c/case-1', 'the link names the new case: ' + href);
     const g = got.filter((x) => x.url === '/action').pop() || {};
     check(Array.isArray(g.claims && g.claims.roles) && g.claims.roles.join() === 'Advisor', 'the ticket carries her roles: ' + JSON.stringify(g.claims));
-    check(g.ok && g.claims.sub === ADA && g.d.action === 'start' && g.d.node === 'p1' && g.d.graph === DATA && g.d.values.amount === 50000,
+    check(g.ok && g.claims.sub === ADA && g.d.action === 'start' && g.d.node === 'p1' && g.d.graph === DATA && g.d.values.amount === 50000 && g.d.values.payslip === ref,
       'the edge got a valid ticket naming her and {action node graph values}: ' + JSON.stringify(g));
     // an answer with a view: «where is it» opens its query as a view on the map
     await at(page, 's1');

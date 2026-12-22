@@ -8,9 +8,12 @@
    what the provider reports (else the request and reply sizes) when it
    answers; a call that never answers keeps its worst case counted. Past the
    cap, and when the count cannot be read, a call is refused (fails closed).
-   With no cap every call is still counted, and none refused."
+   With no cap every call is still counted, and none refused. The cap is ONE
+   count across every provider ([:llm :providers]); each call is counted
+   again under its provider (the row `<day>/<provider>`), for `usage`."
   (:require [clojure.data.json :as json]
             [loretile.server.config :as config]
+            [loretile.server.llm-route :as route]
             [loretile.server.log :refer [log]]
             [loretile.server.projection :as proj])
   (:import (java.nio.charset StandardCharsets)
@@ -27,12 +30,12 @@
 (defn- json-of [^bytes b] (try (json/read-str (String. b StandardCharsets/UTF_8)) (catch Exception _ nil)))
 
 (defn worst
-  "The most request `body` can cost: its size plus its max_tokens (else the
-   provider's [:llm :max-output], else 4096)."
-  [^bytes body]
+  "The most request `body` can cost: its size plus its max_tokens (else
+   `max-output`, the provider's, else [:llm :max-output], else 4096)."
+  [^bytes body & [max-output]]
   (let [mx (get (json-of body) "max_tokens")]
     (+ (estimate (alength body))
-       (if (and (integer? mx) (pos? mx)) mx (or (config/get-in-config [:llm :max-output]) 4096)))))
+       (if (and (integer? mx) (pos? mx)) mx (or max-output (config/get-in-config [:llm :max-output]) 4096)))))
 
 (defn used
   "What reply bytes `resp` cost for request bytes `req`: the provider's usage
@@ -49,11 +52,14 @@
 (def ^:private lock (Object.))
 (defonce ^:private closed-day (atom nil))
 
+(defn- row [day provider] (str day "/" provider))
+
 (defn admit!
-  "Hold `n` tokens against today's cap → {:day :held} to `settle!` with, or
-   {:refused code} — \"llm-daily-cap\" past the cap, \"llm-cap-unreadable\"
-   when the count cannot be read or written while a cap is set."
-  [db n]
+  "Hold `n` tokens against today's cap → {:day :held :provider} to `settle!`
+   with, or {:refused code} — \"llm-daily-cap\" past the cap,
+   \"llm-cap-unreadable\" when the count cannot be read or written while a
+   cap is set. `provider` (default \"default\") is counted on its own too."
+  [db n & [provider]]
   (let [cap (config/get-in-config [:llm :daily-tokens])
         day (str (today))]
     (locking lock
@@ -62,22 +68,29 @@
                    (reset! closed-day day)
                    (log "llm cap reached:" cap "tokens on" day "(UTC) — calls are refused until tomorrow"))
                  {:refused "llm-daily-cap"})
-             (do (proj/spend! db table day n) {:day day :held n}))
+             (let [pn (or provider "default")]
+               (proj/spend! db table day n)
+               (proj/spend! db table (row day pn) n)
+               {:day day :held n :provider pn}))
            (catch Exception e
              (log "llm cap: the count cannot be read —" (.getMessage e))
              (if cap {:refused "llm-cap-unreadable"} {}))))))
 
 (defn settle!
   "A call admitted by `admit!` cost `n`: the day it was held on counts that."
-  [db {:keys [day held]} n]
+  [db {:keys [day held provider]} n]
   (when day
     (try (proj/spend! db table day (- n held))
+         (proj/spend! db table (row day provider) (- n held))
          (catch Exception e (log "llm cap: a call's cost not recorded —" (.getMessage e))))))
 
 (defn usage
-  "Today: {:used :cap :resets} (cap nil: none set); throws when the count
-   cannot be read."
+  "Today: {:used :cap :resets :providers {name used}} (cap nil: none set;
+   :providers each one a task routes to); throws when the count cannot be
+   read."
   [db]
-  {:used (proj/spent db table (str (today)))
-   :cap (config/get-in-config [:llm :daily-tokens])
-   :resets (resets)})
+  (let [day (str (today))]
+    {:used (proj/spent db table day)
+     :cap (config/get-in-config [:llm :daily-tokens])
+     :resets (resets)
+     :providers (into {} (for [p (route/providers-used (config/get-in-config [:llm]))] [p (proj/spent db table (row day p))]))}))

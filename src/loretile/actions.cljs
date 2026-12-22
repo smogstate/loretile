@@ -4,11 +4,13 @@
    the condition, the roles, the requirements judged there), in the node's
    popup and its menu. Running one: its form first when it has one (the
    type's fields, `fields/form`), then `POST <edge>/action` with an E18
-   ticket for the person (`api/ticket`) and {action node graph values}; the
+   ticket for the person (`api/ticket`) and {action node graph values} — a
+   file field's file first to `<edge>/upload` (`fields/upload!`); the
    answer said under the buttons — done, with a link to what it made ({graph
    case|node}), a `view-text` opened as a query view, or the edge's refusal
    in its words."
-  (:require [promesa.core :as p]
+  (:require [clojure.string :as str]
+            [promesa.core :as p]
             [reagent.core :as r]
             [loretile.fields :as fields]
             [loretile.i18n :as i18n :refer [t]]
@@ -96,7 +98,10 @@
           [:button.btn.addon-action {:data-action (:id a) :disabled busy? :on-click #(begin! gid node a)} (label a)])]
        (when open
          [:div.addon-action-form
-          [fields/form (:fields open) values (fn [n v] (swap! forms update-in [k :values] #(if (nil? v) (dissoc % n) (assoc % n v)))) {}]
+          [fields/form (:fields open) values (fn [n v] (swap! forms update-in [k :values] #(if (nil? v) (dissoc % n) (assoc % n v)))) {}
+           ;; a file field's file goes to the same edge: <edge>/upload, the graph and the node it is on
+           {:upload {:client (:addon open) :url (str/replace (:url open) #"/action$" "/upload")
+                     :headers {"x-graph" gid "x-process" node}}}]
           [:div.row
            [:button.btn.primary.addon-action-send {:on-click #(run-action! gid node open (get-in @forms [k :values]))} (t :ui/action-send {"{label}" (label open)})]
            [:button.btn.addon-action-cancel {:on-click #(swap! forms dissoc k)} (t :ui/cancel)]]])

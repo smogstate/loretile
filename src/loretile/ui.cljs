@@ -16,6 +16,7 @@
             [loretile.filters :as filters]
             [loretile.fold :as fold]
             [loretile.ops :as ops]
+            [loretile.person :as person]
             [loretile.graph-tools :as gt]
             [loretile.i18n :as i18n :refer [t tn]]
             [loretile.icons :as icons]
@@ -4492,6 +4493,10 @@
                                                               (put! {k nil nk v})))}])
             x-btn (fn [k] [:button.icon-btn.prop-x {:title (t :ui/delete) :aria-label (t :ui/delete) :on-click #(put! {k nil})}
                            [icons/icon :close]])]
+        (if-not (writable?)
+          ;; read only (a viewer, a demo's original, the graph as it stood): the values as text
+          [:dl.record-props
+           (doall (for [[k v] props] ^{:key (str rkey k)} [:<> [:dt k] [:dd (fields/shown-value scope v)]]))]
         [:div.kv-grid
          (for [[k v] props :let [jt (fields/json-in-text v)]]
            (if (or (coll? v) jt)
@@ -4519,7 +4524,7 @@
                                   :on-change #(reset! new-v (.. % -target -value))
                                   :on-key-down #(when (= "Enter" (.-key %)) (add!))}]
           [:button.icon-btn.prop-add-btn {:title (t :ui/add) :aria-label (t :ui/add) :on-click #(add!)}
-           [icons/icon :plus]]]]))))
+           [icons/icon :plus]]]])))))
 
 (defn- value-types
   "An ontology's value types for a declaration's choice: [{:id :label :value}]."
@@ -4564,7 +4569,7 @@
          (let [fs (:fields (typing/describe p (:kind c))) put-prop! (fn [n v] (put! {:properties {n v}}))]
            [:<>
             [fields/form fs (:properties c) put-prop! (typing/node-problems p c false)
-             {:scope id :unsaved (set (keys held))
+             {:scope id :unsaved (set (keys held)) :read-only? (not (writable?))
               ;; a map or list field's key or item: guarded, built from the value as it stands
               :x (fn [n path rm] [guarded-x [:json-field id n path]
                                   (fn [] {:ev/type :change
@@ -4637,7 +4642,7 @@
        [:<>
         [fields/form [{:name "min" :base "integer" :value "integer" :min 0 :description (t :ui/link-min)}
                       {:name "max" :base "integer" :value "integer" :min 0 :description (t :ui/link-max)}]
-         props (fn [n v] (put! {n v})) nil {:unsaved (:unsaved kv)}]
+         props (fn [n v] (put! {n v})) nil {:unsaved (:unsaved kv) :read-only? (not (writable?))}]
         (let [f (get props "fields") decl? (or (nil? f) (map? f))]
           [:<>
            [kv-editor (str from type to) (sort-by key (apply dissoc props "min" "max" (when decl? ["fields"]))) kv]
@@ -4655,7 +4660,7 @@
        ;; a relation that declares fields (typed ontologies): its form
        (typing/relation-checked? p type)
        [fields/form (:fields (typing/describe-relation p type)) props (fn [n v] (put! {n v})) (typing/edge-problems p e)
-        {:scope from :unsaved (:unsaved kv) :x (fn [n path rm] [guarded-x [:json-edge-field from type to n path] #(ev-of {n (rm (get ((:now kv)) n))})])}]
+        {:scope from :unsaved (:unsaved kv) :read-only? (not (writable?)) :x (fn [n path rm] [guarded-x [:json-edge-field from type to n path] #(ev-of {n (rm (get ((:now kv)) n))})])}]
        :else [kv-editor (str from type to) (sort-by key props) kv]))
    ^{:key (str "conv-" from type to)}
    [conv/section {:gid @store/current :target {:kind "edge" :from from :type (name type) :to to}
@@ -7422,9 +7427,17 @@
        [:button {:class (when (= theme-val @theme) "on") :on-click #(set-theme! theme-val)} (t label-key)])]]
    [:section
     [:h3 [icons/icon :chat] (t :ui/assistant-heading)]
-    [:p.muted (t :chat/model-prefix) (:model (llm/config))]]
+    (if-let [ts (:tasks llm/backend)]
+      ;; several providers (loretile.server.llm-route): which serves each task, read-only — never a key
+      [:table.llm-tasks
+       [:tbody
+        (for [k (cons :default llm/tasks) :let [{:keys [provider model]} (get ts k)]]
+          ^{:key k} [:tr [:td (i18n/enum-label "llm-task" k)] [:td.muted (str provider " · " model)]])]]
+      [:p.muted (t :chat/model-prefix) (:model (llm/config))])]
    [budget-section]
-   [author-section]])
+   [author-section]
+   ;; signed in: your absence and stand-in, your channels (E9, E10)
+   [person/settings-sections]])
 
 (defn drawer []
   (when @drawer-open

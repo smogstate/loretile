@@ -61,7 +61,7 @@
                      status TEXT, title TEXT, form TEXT, outcomes TEXT, roles TEXT, exclude TEXT, deadline INTEGER,
                      decidable_until INTEGER, context_ref TEXT, decider TEXT, decider_name TEXT, decision TEXT,
                      outcome TEXT, claimed_at INTEGER, values_ref TEXT, reason TEXT, client TEXT, via TEXT,
-                     external_id TEXT, created INTEGER, changed INTEGER)"
+                     external_id TEXT, created INTEGER, changed INTEGER, decided_for TEXT)"
                    "CREATE INDEX IF NOT EXISTS cards_open ON cards (status, deadline)"
                    "CREATE INDEX IF NOT EXISTS cards_decider ON cards (decider)"
                    "CREATE INDEX IF NOT EXISTS cards_conversation ON cards (conversation)"
@@ -85,6 +85,9 @@
       (when-not (with-open [rs (.executeQuery s "SELECT 1 FROM pragma_table_info('commands') WHERE name='graph'")] (.next rs))
         (.executeUpdate s "ALTER TABLE commands ADD COLUMN graph TEXT"))
       (.executeUpdate s "CREATE INDEX IF NOT EXISTS commands_graph ON commands (graph)")
+      ;; E9: whom a card was decided FOR — the absent person whose roles a delegate used
+      (when-not (with-open [rs (.executeQuery s "SELECT 1 FROM pragma_table_info('cards') WHERE name='decided_for'")] (.next rs))
+        (.executeUpdate s "ALTER TABLE cards ADD COLUMN decided_for TEXT"))
       (.executeUpdate s "CREATE INDEX IF NOT EXISTS conversations_key ON conversations (graph, key)")
       (.executeUpdate s "CREATE INDEX IF NOT EXISTS conversations_prev ON conversations (prev)"))
     {:conn c :stmts (atom {}) :lock (Object.)}))

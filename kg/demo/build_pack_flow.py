@@ -37,7 +37,18 @@ a data graph it follows — its case is then a shadow case in the records
 graph), a case's `entity-graph` and `entity-node` (the shadow case names
 the entity it follows, in another graph), and a step run's
 `caused-by-event` (the id of the event, in that other graph, that started
-it — an edge cannot cross graphs). Wizards, triggers, harnesses and sandboxes, AI
+it — an edge cannot cross graphs). 1.4.0 ADDS working time, documents and
+message templates (slice 7): the value types `date`, `clock-time` and
+`document` (a document a person uploaded — its bytes in the document store,
+never in the graph; `upload: true`: the value is the reference an add-on's
+edge returns for an uploaded file), a calendar's `holidays`, `opens` and
+`closes`, a step's `business-deadline` (counted in WORKING time on its
+process's calendar), the interface `DocumentStore` (a ChannelOut:
+`max-bytes`, `media-types`) and a process's `keeps-documents-in`, the record
+`Document` (`attached-to` its case, `caused-by` its step run), the type
+`MessageTemplate` (`subject`, `text`, `html` — {{name}} placeholders filled
+from the step's mapping) and a put step's `sends`, and a receipt's
+`recipient-hash` and `on-behalf-of`. Wizards, triggers, harnesses and sandboxes, AI
 sessions and eval sets wait (wiki/Flow.md § 2.3).
 
 Same conventions as build_platform.py: every translatable string next to its
@@ -46,7 +57,8 @@ python3 kg/demo/build_pack_flow.py"""
 from build_platform import L, LOCS, edn, log, tr
 
 T0 = 1757250000000
-VERSION = "1.3.0"   # 1.0.1: TestCase `copy: false`; 1.1.0: fork/join and saga; 1.2.0: the HTTP channel; 1.3.0: entity workflows — each ADDED only
+VERSION = "1.4.0"   # 1.0.1: TestCase `copy: false`; 1.1.0: fork/join and saga; 1.2.0: the HTTP channel; 1.3.0: entity workflows;
+                    # 1.4.0: working time, documents, message templates — each ADDED only
 CORE = "urn:loretile:pack:core:1.0.0"   # included, prefix «core»
 WRITER = "flow"                          # the named client Flow writes as (Sign-In slice 2)
 
@@ -105,6 +117,19 @@ DECLS = [
      L("Длительность по ISO 8601: P2D, PT10M, P1DT12H.", "An ISO 8601 duration: P2D, PT10M, P1DT12H.",
        "Eine ISO-8601-Dauer: P2D, PT10M, P1DT12H."),
      {"base": "text", "pattern": "^P[0-9YMWDTHS]{1,24}$", "example": "P2D"}),
+    # 1.4.0 — working time and documents
+    ("date", ":value-type", L("Дата", "Date", "Datum"),
+     L("Календарная дата, ГГГГ-ММ-ДД.", "A calendar date, YYYY-MM-DD.", "Ein Kalenderdatum, JJJJ-MM-TT."),
+     {"base": "text", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "example": "2026-12-24"}),
+    ("clock-time", ":value-type", L("Время суток", "Time of day", "Uhrzeit"),
+     L("Время на часах, ЧЧ:ММ, 24 часа.", "A time on the clock, HH:MM, 24 hours.", "Eine Uhrzeit, HH:MM, 24 Stunden."),
+     # no groups in a pattern (typing/pattern-problem): ^([01][0-9]|2[0-3]):[0-5][0-9]$ as an alternation
+     {"base": "text", "pattern": "^[01][0-9]:[0-5][0-9]$|^2[0-3]:[0-5][0-9]$", "example": "09:00"}),
+    ("document", ":value-type", L("Документ", "Document", "Dokument"),
+     L("Документ, который загрузил человек: его байты в хранилище документов, в графе — только отпечаток.",
+       "A document a person uploaded: its bytes in the document store, only its hash in the graph.",
+       "Ein Dokument, das ein Mensch hochgeladen hat: seine Bytes im Dokumentenspeicher, im Graphen nur sein Hash."),
+     {"base": "text", "pattern": "^sha256:[0-9a-f]{64}$", "upload": True}),
     # --- interfaces a client's types implement (§ 2.2) ---
     ("Case", ":interface", L("Дело", "Case", "Fall"),
      L("То, что проходит процесс от начала до конца: заявка, заказ, обращение. Тип дела в онтологии клиента реализует его; его поля пишет только Flow.",
@@ -132,6 +157,11 @@ DECLS = [
      L("Одна часть процесса; шаги связаны переходами «дальше».", "One part of a process; steps are joined by «next».",
        "Ein Teil eines Prozesses; Schritte sind durch „weiter“ verbunden."),
      {"fields": {"deadline": f(L("Сколько шаг может ждать", "How long the step may wait", "Wie lange der Schritt warten darf"), value="duration"),
+                 # 1.4.0 — counted in WORKING time on the process's calendar: days whole working days, hours working hours
+                 "business-deadline": f(L("Сколько шаг может ждать в рабочем времени календаря процесса: дни — рабочие дни, часы — рабочие часы",
+                                          "How long the step may wait in its process calendar's working time: days are working days, hours working hours",
+                                          "Wie lange der Schritt in der Arbeitszeit des Prozesskalenders warten darf: Tage sind Arbeitstage, Stunden Arbeitsstunden"),
+                                        value="duration"),
                  # 1.1.0 — fork and join (wiki/Flow.md § 8b)
                  "split": f(L("Пути после шага идут параллельно: каждый подходящий переход «дальше» — ветвь",
                               "The ways forward run in parallel: each «next» the outcome takes is a branch",
@@ -176,6 +206,15 @@ DECLS = [
     ("Interactive", ":interface", L("Интерактивный канал", "Interactive channel", "Interaktiver Kanal"),
      L("Канал наружу, где человек может решить карточку задачи.", "An outbound channel where a person can decide a task card.",
        "Ein ausgehender Kanal, in dem ein Mensch eine Aufgabenkarte entscheiden kann."), {}),
+    # 1.4.0 — where uploaded documents are kept (a store module, S3 first): address and credentials bound per environment
+    ("DocumentStore", ":interface", L("Хранилище документов", "Document store", "Dokumentenspeicher"),
+     L("Канал, в котором Flow хранит загруженные документы. Адрес и учётные данные задаются для каждой среды, не здесь.",
+       "A channel Flow keeps uploaded documents in. Its address and credentials are bound per environment, never here.",
+       "Ein Kanal, in dem Flow hochgeladene Dokumente aufbewahrt. Adresse und Zugangsdaten werden je Umgebung gebunden, nie hier."),
+     {"fields": {
+         "max-bytes": f(L("Самый большой документ, в байтах", "The largest document, in bytes", "Das größte Dokument, in Bytes"), value="integer", min=1),
+         "media-types": f(L("Какие типы файлов принимаются", "The file types it takes", "Welche Dateitypen angenommen werden"),
+                          value="list", distinct=True, items={"value": "text", "min": 1})}}),
     ("Recorded", ":interface", L("Запись Flow", "Flow record", "Flow-Eintrag"),
      L("То, что Flow записал по одной своей команде.", "What Flow wrote for one of its commands.", "Was Flow für einen seiner Befehle geschrieben hat."),
      {"fields": {
@@ -299,7 +338,21 @@ DECLS = [
      L("Рабочее время, по которому считаются сроки.", "The working time deadlines are counted in.", "Die Arbeitszeit, in der Fristen gezählt werden."),
      {"fields": {"zone": f(L("Часовой пояс", "The time zone", "Die Zeitzone"), value="text", min=1, example="Europe/Berlin"),
                  "workdays": f(L("Рабочие дни", "The working days", "Die Arbeitstage"),
-                               value="list", distinct=True, items={"value": "text", "enum": list(DAYS), "labels": DAYS})}}),
+                               value="list", distinct=True, items={"value": "text", "enum": list(DAYS), "labels": DAYS}),
+                 # 1.4.0 — the working hours, and the days off
+                 "holidays": f(L("Нерабочие праздничные дни", "The holidays: no working time", "Die Feiertage: keine Arbeitszeit"),
+                               value="list", distinct=True, items={"value": "date"}),
+                 "opens": f(L("Когда начинается рабочий день", "When the working day starts", "Wann der Arbeitstag beginnt"), value="clock-time"),
+                 "closes": f(L("Когда кончается рабочий день", "When the working day ends", "Wann der Arbeitstag endet"), value="clock-time")}}),
+    # 1.4.0 — a message a put step sends: {{name}} placeholders, each a target of the step's mapping
+    ("MessageTemplate", None, L("Шаблон сообщения", "Message template", "Nachrichtenvorlage"),
+     L("Тема и текст сообщения; {{имя}} заполняется из сопоставления шага — каждое имя одна из его целей.",
+       "A message's subject and text; each {{name}} is filled from the step's mapping — every name one of its targets.",
+       "Betreff und Text einer Nachricht; jedes {{name}} wird aus der Zuordnung des Schritts gefüllt — jeder Name eines ihrer Ziele."),
+     {"fields": {
+         "subject": f(L("Тема", "The subject", "Der Betreff"), value="text", min=1, required=True),
+         "text": f(L("Текст", "The plain text", "Der Text"), value="text", min=1, required=True),
+         "html": f(L("Текст в HTML", "The HTML text", "Der HTML-Text"), value="text")}}),
     ("TestCase", None, L("Тестовый случай", "Test case", "Testfall"),
      L("Дело с заданными входами, заглушками каналов и ожидаемым путём; выпуск проходит его перед публикацией.",
        "A case with given inputs, stubbed channels and the expected path; a release passes it before it is published.",
@@ -347,11 +400,32 @@ DECLS = [
          "mapping-hash": f(L("Отпечаток сопоставления", "The mapping's hash", "Der Hash der Zuordnung"), value="text"),
          "at": f(L("Когда", "When", "Wann"), value="date-time"),
          "compensates": f(L("Команда, которую откатила эта компенсация", "The command this compensation undid", "Der Befehl, den diese Kompensation rückgängig machte"),
-                          value="text", min=1)}}),
+                          value="text", min=1),
+         # 1.4.0 — never the address itself; a delegate's decision names whom it stood in for
+         "recipient-hash": f(L("Отпечаток адреса, на который ушло сообщение (не сам адрес)", "The hash of the address a message went to (never the address)",
+                               "Der Hash der Adresse, an die eine Nachricht ging (nie die Adresse)"),
+                             value="text", pattern="^sha256:[0-9a-f]{64}$"),
+         "on-behalf-of": f(L("Отсутствующий, за которого решил заместитель", "The absent person a delegate decided for",
+                             "Die abwesende Person, für die eine Vertretung entschied"), value="text", min=1)}}),
+    # 1.4.0 — a document a person uploaded: its bytes in the document store, this record in the cases graph
+    ("Document", None, L("Документ", "Document", "Dokument"),
+     L("Документ, загруженный в дело: имя, тип, размер и отпечаток; байты — в хранилище документов.",
+       "A document uploaded into a case: its name, type, size and hash; the bytes are in the document store.",
+       "Ein in einen Fall hochgeladenes Dokument: Name, Typ, Größe und Hash; die Bytes liegen im Dokumentenspeicher."),
+     {"record": True, "fields": {
+         "file-name": f(L("Имя файла", "The file's name", "Der Dateiname"), value="text", min=1, required=True),
+         "media-type": f(L("Тип файла", "The file's type", "Der Dateityp"), value="text", min=1, required=True),
+         "size-bytes": f(L("Размер, в байтах", "Its size, in bytes", "Die Größe, in Bytes"), value="integer", min=0, required=True),
+         "sha256": f(L("Отпечаток SHA-256 байтов", "The SHA-256 of its bytes", "Der SHA-256 seiner Bytes"),
+                     value="text", pattern="^[0-9a-f]{64}$", required=True),
+         "store-key": f(L("Ключ документа в хранилище", "The document's key in the store", "Der Schlüssel des Dokuments im Speicher"),
+                        value="text", min=1, required=True),
+         "form-field": f(L("Поле формы, в которое его загрузили", "The form field it was uploaded into", "Das Formularfeld, in das es hochgeladen wurde"),
+                         value="text", min=1)}}),
 ]
 
 STEPS = ["HumanStep", "DecisionStep", "PutStep", "TakeStep", "CallStep", "AIStep"]
-RECORDS = ["StepRun", "Decision", "Receipt"]
+RECORDS = ["StepRun", "Decision", "Receipt", "Document"]
 
 # (from, relation, to, link rules); a relation's words once, in WORDS
 IMPLEMENTS = ([(s, "implements", "Step") for s in STEPS] + [(r, "implements", "Recorded") for r in RECORDS] + [
@@ -359,7 +433,8 @@ IMPLEMENTS = ([(s, "implements", "Step") for s in STEPS] + [(r, "implements", "R
     ("Conversation", "implements", "Interactive"), ("Conversation", "implements", "ChannelIn"),
     ("LoretileGraph", "implements", "ChannelOut")])
 EXTENDS = [("Performer", "extends", "core/Party"), ("ChannelOut", "extends", "Channel"),
-           ("ChannelIn", "extends", "Channel"), ("Interactive", "extends", "ChannelOut")]
+           ("ChannelIn", "extends", "Channel"), ("Interactive", "extends", "ChannelOut"),
+           ("DocumentStore", "extends", "ChannelOut")]   # 1.4.0
 
 ONE = {"max": 1}
 EXACTLY = {"min": 1, "max": 1}
@@ -404,6 +479,11 @@ RELATIONS = [
     ("CallStep", "undo-with", "Mapping", ONE),
     # 1.2.0 — the HTTP channel
     ("Operation", "reply-with", "Mapping", ONE),
+    # 1.4.0 — documents and message templates
+    ("Document", "attached-to", "Case", EXACTLY),
+    ("Document", "caused-by", "StepRun", ONE),
+    ("PutStep", "sends", "MessageTemplate", ONE),
+    ("Process", "keeps-documents-in", "DocumentStore", ONE),
 ]
 
 # relation → (label, inverse, description)
@@ -481,6 +561,16 @@ WORDS = {
                    L("A → B: ответ операции A (reply) переводится сопоставлением B в её тип ответа.",
                      "A → B: operation A's reply (reply) is mapped by B into its reply type.",
                      "A → B: die Antwort von Operation A (reply) wird nach B in ihren Antworttyp übertragen.")),
+    "attached-to": (L("приложен к", "attached to", "angehängt an"), L("приложенный документ", "has the document", "hat das Dokument"),
+                    L("A → B: документ A загружен в дело B.", "A → B: document A was uploaded into case B.", "A → B: Dokument A wurde in Fall B hochgeladen.")),
+    "sends": (L("отправляет", "sends", "sendet"), L("отправляется шагом", "is sent by", "wird gesendet von"),
+              L("A → B: шаг A отправляет сообщение по шаблону B.", "A → B: step A sends a message by template B.",
+                "A → B: Schritt A sendet eine Nachricht nach Vorlage B.")),
+    "keeps-documents-in": (L("хранит документы в", "keeps documents in", "bewahrt Dokumente auf in"),
+                           L("хранит документы процесса", "keeps the documents of", "bewahrt die Dokumente auf von"),
+                           L("A → B: документы, загруженные в дела процесса A, хранятся в B.",
+                             "A → B: the documents uploaded into process A's cases are kept in B.",
+                             "A → B: die in die Fälle von Prozess A hochgeladenen Dokumente liegen in B.")),
 }
 
 

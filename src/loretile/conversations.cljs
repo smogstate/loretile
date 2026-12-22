@@ -726,13 +726,17 @@
    button per outcome, why a decision was refused."
   [_ _]
   (let [values (r/atom {})]
-    (fn [{:keys [id title deadline fields outcomes graph conversation decide-url] :as c} graph-name]
+    (fn [{:keys [id title deadline fields outcomes graph conversation decide-url upload-url client] :as c} graph-name]
       (let [busy? (contains? @task-busy id)]
         [:li.task-card {:data-id id}
          [:b.task-title title]
-         [:span.task-meta.muted (graph-name graph) (when deadline [:<> " · " (t :ui/task-due {"{when}" (when-said deadline)})])]
+         [:span.task-meta.muted (graph-name graph) (when deadline [:<> " · " (t :ui/task-due {"{when}" (when-said deadline)})])
+          ;; E9: it reached the person through someone they stand in for
+          (when-let [f (:for c)] [:span.task-for " · " (t :ui/task-for {"{name}" (:name f)})])]
          (when (and decide-url (seq fields))
-           [fields/form fields @values (fn [n v] (swap! values #(if (nil? v) (dissoc % n) (assoc % n v)))) {}])
+           [fields/form fields @values (fn [n v] (swap! values #(if (nil? v) (dissoc % n) (assoc % n v)))) {}
+            ;; a file field's file goes to the client's upload door, named by the card
+            {:upload (when upload-url {:client client :url upload-url :headers {"x-card" id}})}])
          [:div.row.task-outcomes
           (for [o outcomes]
             ^{:key o} [:button.task-outcome {:data-outcome o :disabled busy? :on-click #(decide-task! c o @values)} o])

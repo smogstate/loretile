@@ -24,6 +24,13 @@
    roles (none listed: anyone); with sign-in off there are no verified
    people, so roles are NOT checked (documented) — exclusions always are.
 
+   DELEGATION (E9, sign-in on): while a person is absent (people/delegators,
+   one hop) their delegate also gets the cards the ABSENT person's roles meet
+   and that do not exclude them — in the inbox («for <name>», `:for`) and the
+   stamp — and may decide one through them: the delegate never excluded
+   themselves, the route refused when the card excludes the delegator. The
+   card records whom it was decided for (`decided_for`).
+
    THE INBOX (`inbox`, `stamp`): open cards whose roles meet the person's and
    that do not exclude them, by deadline — through `card_roles`' index and
    the (status, deadline) index, never by loading conversations."
@@ -83,15 +90,15 @@
 
 (def ^:private card-cols
   "id, conversation, graph, message, status, title, form, outcomes, roles, exclude, deadline, decidable_until,
-   context_ref, decider, decider_name, decision, outcome, claimed_at, values_ref, reason, client, via, external_id, created, changed")
+   context_ref, decider, decider_name, decision, outcome, claimed_at, values_ref, reason, client, via, external_id, created, changed, decided_for")
 
-(defn- ->card [[id conv graph msg status title form outs roles excl dl until ctx who nm dec out at vref why client via ext created changed]]
+(defn- ->card [[id conv graph msg status title form outs roles excl dl until ctx who nm dec out at vref why client via ext created changed dfor]]
   (cond-> {:id id :conversation conv :graph graph :message msg :status status :title title
            :outcomes (r outs) :roles (r roles) :exclude (r excl) :client client :created created :changed changed}
     form (assoc :form form) dl (assoc :deadline dl) until (assoc :decidable-until until) ctx (assoc :context-ref ctx)
     who (assoc :decided-by who :decider-name nm :decision dec :claimed-at at)
     out (assoc :outcome out) vref (assoc :values-ref vref) why (assoc :reason why)
-    via (assoc :via via) ext (assoc :external-id ext)))
+    via (assoc :via via) ext (assoc :external-id ext) dfor (assoc :decided-for dfor)))
 
 (defn card-of "Card `id` as stored, or nil." [id]
   (some-> (first (q (str "SELECT " card-cols " FROM cards WHERE id=?") (str id))) ->card))
@@ -124,9 +131,9 @@
   "Card `c` (command `id`) of message `mid` in conversation `cid` stored, its roles indexed."
   [id cid gid mid client via ext {:keys [title form outcomes roles exclude deadline decidable-until context-ref]}]
   (let [t (now)]
-    (x! (str "INSERT INTO cards (" card-cols ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    (x! (str "INSERT INTO cards (" card-cols ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
         id cid gid mid "open" (str/trim title) form (w (vec outcomes)) (w (vec roles)) (w (vec (distinct exclude)))
-        deadline decidable-until context-ref nil nil nil nil nil nil nil client via ext t t)
+        deadline decidable-until context-ref nil nil nil nil nil nil nil client via ext t t nil)
     (doseq [role (or (seq (distinct (map str/lower-case roles))) [""])]
       (x! "INSERT OR IGNORE INTO card_roles (role, card) VALUES (?,?)" role id))))
 
@@ -244,7 +251,7 @@
 (defn- taken "A claim's 409 for card `c`, decided or withdrawn already: who, and the decision." [c]
   [409 {:error (str "card " (:id c) " is " (:status c) " already") :status (:status c)
         :decided-by (:decided-by c) :decider-name (:decider-name c) :decision (:decision c)
-        :outcome (:outcome c) :claimed-at (:claimed-at c)}])
+        :outcome (:outcome c) :claimed-at (:claimed-at c) :decided-for (:decided-for c)}])
 
 (defn- roles-problem
   "Why `person` (their `roles`, or nil: never signed in) may not decide card
@@ -255,14 +262,21 @@
           (and (seq want) (not-any? want (map str/lower-case roles)))
           (str "not-allowed: decided by " (str/join ", " (:roles c))))))
 
+(defn- excluded? [c id] (boolean (some #{id} (:exclude c))))
+
 (defn- claim!
   "Card `card-id` claimed by command `cmd`: `status` decided (with `outcome`
    by `person`) or withdrawn — inside the caller's transaction (`once`), one
    conditional UPDATE, the core's clock → [status body]. `roles` the
-   person's (nil: unknown) when `check-roles?`."
-  [cmd card-id status {:keys [person outcome values-ref reason roles check-roles? via]}]
+   person's (nil: unknown) when `check-roles?`; `delegators` [{:id :roles}]
+   those absent whom the person stands in for — tried when their own roles
+   do not suffice."
+  [cmd card-id status {:keys [person outcome values-ref reason roles check-roles? via delegators]}]
   (let [c (card-of card-id)
-        t (now)]
+        t (now)
+        own? (not (and (= "decided" status) check-roles? c (roles-problem c roles)))
+        fits (when-not own? (filter #(nil? (roles-problem c (:roles %))) delegators))
+        stand-in (when-not own? (first (remove #(excluded? c (:id %)) fits)))]
     (cond
       (nil? c) [404 {:error (str "no card " card-id)}]
       (#{"decided" "withdrawn"} (:status c)) (taken c)
@@ -271,17 +285,25 @@
           [409 {:error "expired" :deadline (until-of c)}])
       (and (= "decided" status) (seq (:outcomes c)) (not (some #{outcome} (:outcomes c))))
       (refused (str "outcome: one of " (str/join ", " (:outcomes c))))
-      (and (= "decided" status) check-roles? (roles-problem c roles)) [403 {:error (roles-problem c roles)}]
-      (and (= "decided" status) (some #{(:id person)} (:exclude c))) [403 {:error "excluded: this person may not decide this card"}]
+      (and (= "decided" status) (excluded? c (:id person))) [403 {:error "excluded: this person may not decide this card"}]
+      (and (not own?) (nil? stand-in) (seq fits))
+      [403 {:error "excluded: the person this one stands in for may not decide this card"}]
+      (and (not own?) (nil? stand-in)) [403 {:error (roles-problem c roles)}]
       :else
       (let [n (x! "UPDATE cards SET status=?, decider=?, decider_name=?, decision=?, outcome=?, claimed_at=?, values_ref=?, reason=?, changed=?,
-                   via=coalesce(?, via) WHERE id=? AND status IN ('open', 'expired')"
-                  status (:id person) (:name person) cmd outcome t values-ref reason t via card-id)]
+                   via=coalesce(?, via), decided_for=? WHERE id=? AND status IN ('open', 'expired')"
+                  status (:id person) (:name person) cmd outcome t values-ref reason t via (:id stand-in) card-id)]
         (if (= 1 n)
           (if (= "decided" status)
-            [200 {:decision {:card card-id :id cmd :outcome outcome :decided-by (:id person) :claimed-at t} :claimed-at t}]
+            [200 {:decision (cond-> {:card card-id :id cmd :outcome outcome :decided-by (:id person) :claimed-at t} stand-in (assoc :for (:id stand-in)))
+                  :claimed-at t}]
             [200 {:withdrawn {:card card-id :id cmd :by (:id person) :reason reason :claimed-at t} :claimed-at t}])
           (taken (card-of card-id)))))))
+
+(defn- delegators-of
+  "Whom person `id` stands in for now, each with their roles (E9, one hop)."
+  [id]
+  (mapv #(assoc % :roles (vec (or (people/roles-of (:id %)) []))) (people/delegators id)))
 
 (defn- name-of "Person `id`'s name as known here (`people`), else the id." [id]
   (or (not-empty (str (:name (people/person id)))) id))
@@ -298,9 +320,10 @@
     (not (string? outcome)) (refused "outcome: what was decided")
     (and (some? values-ref) (not (and (string? values-ref) (re-matches #"v-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" values-ref))))
     (refused "values-ref: a vault reference, v-<uuid>")
-    :else (let [roles (when check-roles? (people/roles-of (:id person)))]   ; read before the claim's lock
+    :else (let [roles (when check-roles? (people/roles-of (:id person)))   ; read before the claim's lock
+                ds (when check-roles? (delegators-of (:id person)))]
             (once client id b #(claim! id (str card) "decided" {:person person :outcome outcome :values-ref values-ref
-                                                                :roles roles :check-roles? check-roles? :via via})
+                                                                :roles roles :check-roles? check-roles? :via via :delegators ds})
                   (:graph (card-of card))))))
 
 (defn- withdraw!
@@ -369,29 +392,45 @@
   [{:keys [id roles]} check-roles?]
   (when check-roles? (vec (or (people/roles-of id) roles []))))
 
-(defn client-settings "Client `n`'s settings, [:clients <n>] — {:ticket-key :decide-url}." [n]
+(defn client-settings "Client `n`'s settings, [:clients <n>] — {:ticket-key :decide-url :upload-url}." [n]
   (some (fn [[k v]] (when (= (name k) (str n)) v)) (config/get-in-config [:clients])))
+
+(defn- open-cards
+  "Open cards not past their deadline whose roles meet `roles` (nil: every
+   one) and that exclude none of `ids`, by deadline (none last), at most 200."
+  [roles ids]
+  (let [[rsql rps] (when roles (roles-in roles))]
+    (map ->card (apply q (str "SELECT " (str/join ", " (map #(str "c." (str/trim %)) (str/split card-cols #","))) " FROM cards c
+                              WHERE c.status='open' AND (coalesce(c.decidable_until, c.deadline) IS NULL OR coalesce(c.decidable_until, c.deadline) > ?)"
+                              rsql
+                              " AND NOT EXISTS (SELECT 1 FROM json_each(c.exclude) WHERE value IN (" (str/join "," (repeat (count ids) "?")) "))
+                               ORDER BY c.deadline IS NULL, c.deadline, c.created LIMIT 200")
+                       (concat [(now)] rps ids)))))
 
 (defn inbox
   "«My tasks»: the open cards `person` may decide — their roles meet the
    card's (`check-roles?`), they are not excluded, not past their deadline
-   — by deadline (none last), at most 200. Each with its form's fields
+   — and, while someone they stand in for is absent (E9), the cards THAT
+   person's roles meet (excluding neither of them), each `:for` {id name};
+   by deadline (none last), at most 200. Each with its form's fields
    (typing/describe of its graph's ontology) and, when its client takes
-   decisions at its own edge, that client's `decide-url`."
+   decisions at its own edge, that client's `decide-url` (and `upload-url`)."
   [person check-roles?]
   (let [roles (person-roles person check-roles?)
-        [rsql rps] (when roles (roles-in roles))
-        cs (map ->card (apply q (str "SELECT " (str/join ", " (map #(str "c." (str/trim %)) (str/split card-cols #","))) " FROM cards c
-                                     WHERE c.status='open' AND (coalesce(c.decidable_until, c.deadline) IS NULL OR coalesce(c.decidable_until, c.deadline) > ?)"
-                                     rsql
-                                     " AND NOT EXISTS (SELECT 1 FROM json_each(c.exclude) WHERE value = ?)
-                                      ORDER BY c.deadline IS NULL, c.deadline, c.created LIMIT 200")
-                              (concat [(now)] rps [(:id person)])))
+        own (open-cards roles [(:id person)])
+        seen (set (map :id own))
+        theirs (when roles
+                 (for [d (delegators-of (:id person)) c (open-cards (:roles d) [(:id person) (:id d)])]
+                   (assoc c :for (select-keys d [:id :name]))))
+        cs (->> (concat own (vals (reduce (fn [m c] (if (or (seen (:id c)) (m (:id c))) m (assoc m (:id c) c))) {} theirs)))
+                (sort-by (juxt #(nil? (:deadline %)) #(or (:deadline %) 0) :created))
+                (take 200))
         profiles (memoize #(fold/profile (graphs/heads %)))]
-    (vec (for [c cs]
+    (vec (for [c cs :let [cl (client-settings (:client c))]]
            (cond-> c
              (:form c) (assoc :fields (:fields (typing/describe (profiles (:graph c)) (keyword (:form c)))))
-             (:decide-url (client-settings (:client c))) (assoc :decide-url (:decide-url (client-settings (:client c)))))))))
+             (:decide-url cl) (assoc :decide-url (:decide-url cl))
+             (:upload-url cl) (assoc :upload-url (:upload-url cl)))))))
 
 (defn stamp
   "What moves when a card that may be `person`'s does — posted, decided,
@@ -400,10 +439,13 @@
    graphs `visible?` lets them view (default every one)."
   [person check-roles? & [visible?]]
   (let [roles (person-roles person check-roles?)
-        [rsql rps] (when roles (roles-in roles))
+        ;; E9: the cards of those they stand in for too — and who those are, so it moves when an absence begins or ends
+        ds (when roles (delegators-of (:id person)))
+        [rsql rps] (when roles (roles-in (distinct (concat roles (mapcat :roles ds)))))
         per (filter #((or visible? any?) (first %))
                     (apply q (str "SELECT c.graph, count(*), max(c.changed) FROM cards c WHERE 1=1" rsql " GROUP BY c.graph") rps))]
-    (str (reduce + 0 (map second per)) ":" (reduce max 0 (keep #(nth % 2) per)))))
+    (str (reduce + 0 (map second per)) ":" (reduce max 0 (keep #(nth % 2) per))
+         (when (seq ds) (str ":" (str/join "," (map :id ds)))))))
 
 (defn tasks-api
   "POST /api/tasks {op …} — the BROWSER's: `person` the signed-in one (or,

@@ -6,9 +6,11 @@
 // «Disburse» the pivot, the loop back from «Collect documents» to «Score», the
 // bureau's callback with its deadline (by hand past it) and the screening's
 // reply mapping (pack 1.2.0); «Borrower watch», an entity process following
-// a Borrower of a data graph (pack 1.3.0); the
-// «Loan application» type marks its three personal fields; the ontology page
-// names the Flow pack's version it includes, and the pack's own page lists 1.3.0.
+// a Borrower of a data graph (pack 1.3.0); the bank's calendar, Approve's
+// business deadline, the mail templates and the document store (pack 1.4.0,
+// r5); the «Loan application» type marks its three personal fields and has a
+// payslip, a document; the ontology page names the Flow pack's version it
+// includes, and the pack's own page lists 1.4.0.
 // Usage: node test/lending-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
@@ -67,6 +69,19 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   check(titles.includes('Borrower watch') && /:node-set "borrower-watch" \{[^\n]*"flow\/entity" "Borrower"/.test(log)
     && /:edge-set "assess" :flow\/next "watch"/.test(log),
   'Borrower watch (pack 1.3.0): an entity process, following a Borrower, back to Watch until it is closed');
+  // the log is one line: a node's properties are its first {…} after its own
+  const props = (id) => (log.match(new RegExp(':node-set "' + id + '" \\{[^{]*\\{[^}]*\\}')) || [''])[0];
+  const cal = props('bank-calendar'), approve = props('approve');
+  check(/"flow\/zone" "Europe\/Vienna"/.test(cal) && /"flow\/holidays" \[[^\]]*"2026-12-24"/.test(cal) && /"flow\/opens" "09:00"/.test(cal)
+    && /:edge-set "loan-approval" :flow\/calendar "bank-calendar"/.test(log)
+    && /"flow\/business-deadline" "P2D"/.test(approve) && !/"flow\/deadline"/.test(approve),
+  'working time (pack 1.4.0): the bank calendar, Approve\'s deadline two working days');
+  check(/:node-set "loan-decision-mail" \{[^\n]*"flow\/subject" "Your loan application: \{\{decision\}\}"/.test(log)
+    && /:edge-set "notify" :flow\/sends "loan-decision-mail"/.test(log) && /:edge-set "notify" :flow\/uses "notify-mapping"/.test(log)
+    && /:edge-set "farewell" :flow\/sends "borrower-closed-mail"/.test(log),
+  'message templates: Notify sends the decision mail by its mapping, Farewell the closed mail');
+  check(/:node-set "documents" \{[^\n]*:kind :S3Store[^\n]*"flow\/max-bytes" 10485760/.test(log) && /:edge-set "loan-approval" :flow\/keeps-documents-in "documents"/.test(log),
+    'the document store: S3, 10 MB, the process keeps its documents there');
   const linked = await page.evaluate(() => document.querySelectorAll('svg.graph line.edge').length);
   check(linked >= 12, 'its transitions are drawn: ' + linked + ' links');
 
@@ -79,9 +94,11 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
     .filter((x) => /personal/.test(x.getAttribute('aria-label') || '') && x.checked).length);
   check(personal === 3, 'Loan application marks three fields personal (name, birth date, IBAN): ' + personal);
   check(/applicant_name/.test(await text('.panel')) && /iban/.test(await text('.panel')), 'its personal fields are named in the popup');
+  check(/payslip/.test(await text('.panel')) && /"payslip" \{[^}]*"value" "flow\/document"/.test(await page.evaluate((id) => loretileLog(id), ONTO)),
+    'and its payslip, a flow/document (an uploaded file)');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(1200);
   const incl = await text('.includes');
-  check(/urn:loretile:pack:flow:1\.3\.0/.test(incl) && /urn:loretile:pack:core:1\.0\.0/.test(incl), 'it includes Flow 1.3.0 and Core 1.0.0: ' + incl);
+  check(/urn:loretile:pack:flow:1\.4\.0/.test(incl) && /urn:loretile:pack:core:1\.0\.0/.test(incl), 'it includes Flow 1.4.0 and Core 1.0.0: ' + incl);
 
   // --- the pack's own page: its published version ------------------------------------------
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(500);
@@ -89,7 +106,7 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   await app.loaded(page); await sleep(800);
   check(await current() === FLOW, 'the Flow pack opens');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(1200);
-  check(/1\.3\.0/.test(await text('.version-list')), 'its page lists version 1.3.0: ' + await text('.version-list'));
+  check(/1\.4\.0/.test(await text('.version-list')), 'its page lists version 1.4.0: ' + await text('.version-list'));
 
   await browser.close();
   await app.stop();

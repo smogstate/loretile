@@ -33,7 +33,16 @@
        ;; or {:token … :expires-in-ms n}; without an expiry:
        :token-ttl-ms 3600000
        :auth-header "Authorization"
-       :auth-prefix "Bearer "}
+       :auth-prefix "Bearer "
+       ;; several providers, the model chosen per task (docs/installation.md §
+       ;; Several providers): the keys from the environment — LLM_KEYS
+       ;; '{"anthropic":"…","kimi":"…"}' or LLM_PROVIDER_<NAME>_TOKEN
+       ;; :tasks {:extract {:provider "anthropic" :model "claude-opus-5-6"}
+       ;;         :design  {:provider "anthropic" :model "claude-opus-5-6"}
+       ;;         :chat    {:provider "kimi" :model "kimi-k3.1-pro"}
+       ;;         :default {:provider "anthropic" :model "claude-sonnet-5-6"}}
+       ;; :providers {"kimi" {:max-output 16000}}   ; over the presets anthropic, openrouter, kimi
+       }
 
  ;; concept vectors without :llm :embed-url: the server's local model, from
  ;; <public-dir>/models/<id>/ (`make model`; the image has it).
@@ -76,6 +85,15 @@
  ;; with any of them on, every graph has roles (viewer, editor, owner); its maker owns it, and everyone
  ;; signed in gets this on a new graph — :none (private until shared), :viewer or :editor
  ;; :auth {… :new-graph-access :viewer}             ; env: AUTH_NEW_GRAPH_ACCESS
+ ;; a person's roles from the IdP's DIRECTORY (E9), cached per person; a failure keeps the last sign-in's
+ ;; :auth {… :directory {:source "cognito"           ; env: AUTH_DIRECTORY_SOURCE — "cognito" or "scim"
+ ;;                      :region "eu-central-1"       ; env: AUTH_DIRECTORY_REGION — keys: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN (env only)
+ ;;                      :user-pool-id "eu-central-1_AbCdEf" ; env: AUTH_DIRECTORY_USER_POOL_ID
+ ;;                      :username "sub"              ; env: AUTH_DIRECTORY_USERNAME — "sub" or "email"
+ ;;                      :cache-s 300}}               ; env: AUTH_DIRECTORY_CACHE_S
+ ;; :auth {… :directory {:source "scim" :url "https://idp.acme.com/scim/v2"   ; env: AUTH_DIRECTORY_URL
+ ;;                      :token-ref "env:SCIM_TOKEN"  ; env: AUTH_DIRECTORY_TOKEN_REF — env:NAME or file:/path
+ ;;                      :match "userName" :by "email"}} ; env: AUTH_DIRECTORY_MATCH, AUTH_DIRECTORY_BY ("email" or "sub")
 
  ;; graphs kept by the server: the event store (the truth) and the projection
  ;; the server judges and answers reads from, in one SQLite file
@@ -103,7 +121,9 @@
  ;; per client, the key its E18 tickets are signed with and where the app sends a
  ;; card's decision (https — the page's CSP; none: the app decides through the server)
  ;; :clients {"flow" {:ticket-key "…at least 32 characters, from the environment…"   ; env: CLIENTS (EDN)
- ;;                   :decide-url "https://flow.acme.com/decide"}}
+ ;;                   :decide-url "https://flow.acme.com/decide"
+ ;;                   :upload-url "https://flow.acme.com/upload"}}   ; where a card's file field sends its file
+ ;; — an entry also lets the client read a person's channels: POST /api/people {op channels person}
 
  ;; releases (E11, docs/installation.md § Releases): with sign-in on a data graph's release is
  ;; approved by a second editor; these checks must have passed first, each posted only by the

@@ -53,7 +53,7 @@
       (swap! msgs conj shown)
       (reset! busy true)
       (-> (tools/converse!
-           {:system (system) :user said :parse parse
+           {:system (system) :user said :parse parse :task :tutor
             :ctx {:kg (store/kg) :graph-id @store/current :allowed reads}
             :on-call (fn [{:keys [name args]}]
                        (swap! msgs conj {:who :trace :text (t :chat/tool-used {"{tool}" (tools/trace-text name args)})}))

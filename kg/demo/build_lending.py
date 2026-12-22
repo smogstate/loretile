@@ -4,7 +4,7 @@
 «Keep demo in English»), with Russian and German as the other demos have.
 
 - «Lending ontology» (urn:loretile:demo:lending-model), a typed ontology
-  that INCLUDES «Core» 1.0.0 and «Flow» 1.3.0 (build_pack_core.py,
+  that INCLUDES «Core» 1.0.0 and «Flow» 1.4.0 (build_pack_core.py,
   build_pack_flow.py — include intents, expanded at seed): the case type
   «Loan application» implementing `flow/Case`, its applicant's name, birth
   date and IBAN PERSONAL (kept in the server's vault, with a retention
@@ -35,7 +35,13 @@
   «Borrower watch»: it follows a Borrower of a data graph (wiki/Flow.md § 8a)
   — Watch (a take of the borrower's own changes) → Assess (a table on its
   status) → back to Watch, or, closed, a Farewell mail and the end; its case
-  is a «Borrower file», the shadow case in the records graph.
+  is a «Borrower file», the shadow case in the records graph. Since r5
+  (pack 1.4.0, Flow slice 7): the bank's working-time calendar (Vienna,
+  Monday to Friday 09:00–17:00, the Austrian bank holidays), Approve's
+  deadline counted in working days, the decision mail and the farewell
+  mail as message templates (the decision's filled from Notify's mapping),
+  an optional payslip on the application (a document a person uploads) and
+  the S3 document store the process keeps documents in.
 
 Same conventions as build_platform.py: the same ids in every locale.
 Regenerate: python3 kg/demo/build_lending.py"""
@@ -44,7 +50,7 @@ from build_platform import L, LOCS, edn, log, tr
 T0 = 1757260000000
 MODEL_ID = "urn:loretile:demo:lending-model"   # schema/demo-id "lending-model"
 CORE = "urn:loretile:pack:core:1.0.0"
-FLOW = "urn:loretile:pack:flow:1.3.0"
+FLOW = "urn:loretile:pack:flow:1.4.0"
 
 
 def E(en, ru, de):
@@ -78,6 +84,10 @@ CHECK = {"clear": E("Clear", "Чисто", "Unauffällig"), "review": E("Needs r
 BORROWER = {"open": E("Open", "Действует", "Aktiv"), "watch": E("On the watch list", "Под наблюдением", "Unter Beobachtung"),
             "closed": E("Closed", "Закрыт", "Geschlossen")}
 KEEP = "P10Y"   # anti-money-laundering records: kept ten years, erasure refused until then
+# the Austrian bank holidays, December 2026 and 2027 (24 and 31 December the banks' own; Good Friday too)
+HOLIDAYS = ["2026-12-08", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-31",
+            "2027-01-01", "2027-01-06", "2027-03-26", "2027-03-29", "2027-05-01", "2027-05-06", "2027-05-17", "2027-05-27",
+            "2027-08-15", "2027-10-26", "2027-11-01", "2027-12-08", "2027-12-24", "2027-12-25", "2027-12-26", "2027-12-31"]
 
 # (id, kind, title, definition, properties)
 TYPES = [
@@ -107,7 +117,10 @@ TYPES = [
          "birth_date": {**f(E("The applicant's date of birth", "Дата рождения заявителя", "Das Geburtsdatum des Antragstellers"),
                             value="date", required=True), "personal": True, "retention": KEEP},
          "iban": {**f(E("The account the loan is paid into", "Счёт, на который выдаётся кредит", "Das Konto, auf das der Kredit ausgezahlt wird"),
-                      value="iban", required=True), "personal": True, "retention": KEEP}}}),
+                      value="iban", required=True), "personal": True, "retention": KEEP},
+         # r5 (pack 1.4.0): an uploaded document — its bytes in the document store, its hash here
+         "payslip": f(E("The applicant's latest payslip, uploaded", "Последний расчётный лист заявителя, загруженный",
+                        "Die letzte Gehaltsabrechnung des Antragstellers, hochgeladen"), value="flow/document")}}),
     ("ApprovalDecision", None, E("Approval decision", "Решение об одобрении", "Genehmigungsentscheidung"),
      E("The form a credit officer fills to decide an application.", "Форма, которую кредитный специалист заполняет, решая заявку.",
        "Das Formular, das ein Kreditsachbearbeiter ausfüllt, um einen Antrag zu entscheiden."),
@@ -170,11 +183,15 @@ TYPES = [
      E("Where Flow sends mail through. Its address and credentials are bound per environment, never here.",
        "Через что Flow отправляет почту. Адрес и учётные данные задаются для каждой среды, не здесь.",
        "Worüber Flow Mail versendet. Adresse und Zugangsdaten werden je Umgebung gebunden, nie hier."), {}),
+    ("S3Store", None, E("Document store", "Хранилище документов", "Dokumentenspeicher"),
+     E("An S3 bucket Flow keeps uploaded documents in. Its address and credentials are bound per environment, never here.",
+       "Бакет S3, в котором Flow хранит загруженные документы. Адрес и учётные данные задаются для каждой среды, не здесь.",
+       "Ein S3-Bucket, in dem Flow hochgeladene Dokumente aufbewahrt. Adresse und Zugangsdaten werden je Umgebung gebunden, nie hier."), {}),
 ]
 
 MODEL_EDGES = [("LoanApplication", "implements", "flow/Case"), ("BorrowerFile", "implements", "flow/Case"), ("Role", "implements", "flow/Performer"),
                ("HttpApi", "implements", "flow/ChannelOut"), ("HttpApi", "implements", "flow/ChannelIn"),
-               ("MailServer", "implements", "flow/ChannelOut")]
+               ("MailServer", "implements", "flow/ChannelOut"), ("S3Store", "implements", "flow/DocumentStore")]
 
 # --- the definitions graph ---------------------------------------------------------------
 
@@ -216,7 +233,7 @@ NODES = [
      E("A credit officer — never the one who started the case — approves, rejects or asks for documents.",
        "Кредитный специалист — не тот, кто начал дело, — одобряет, отклоняет или запрашивает документы.",
        "Ein Kreditsachbearbeiter — nie der, der den Fall begann — genehmigt, lehnt ab oder fordert Unterlagen an."),
-     {"flow/deadline": "P2D"}),
+     {"flow/business-deadline": "P2D"}),   # r5: two WORKING days on the bank's calendar
     ("collect-documents", "flow/HumanStep", E("Collect documents", "Сбор документов", "Unterlagen sammeln"),
      E("An advisor collects what the credit officer asked for; then the application is scored again.",
        "Консультант собирает то, что запросил кредитный специалист; затем заявку оценивают снова.",
@@ -364,6 +381,37 @@ NODES = [
     ("watch-on", "flow/DecisionRow", E("Still a borrower", "Всё ещё заёмщик", "Weiter Kreditnehmer"),
      E("Anything else: the watch goes on.", "Всё остальное: наблюдение продолжается.", "Alles andere: die Beobachtung geht weiter."),
      {"flow/order": 2, "flow/cells": ["-"], "flow/result": "on"}),
+    # --- r5 (pack 1.4.0, Flow slice 7): working time, message templates, the document store ---
+    ("bank-calendar", "flow/Calendar", E("Bank calendar", "Календарь банка", "Bankkalender"),
+     E("The bank's working time in Vienna: Monday to Friday, nine to five, never on an Austrian bank holiday.",
+       "Рабочее время банка в Вене: с понедельника по пятницу, с девяти до пяти, кроме банковских праздников Австрии.",
+       "Die Arbeitszeit der Bank in Wien: Montag bis Freitag, neun bis fünf, nie an einem österreichischen Bankfeiertag."),
+     {"flow/zone": "Europe/Vienna", "flow/workdays": ["mon", "tue", "wed", "thu", "fri"],
+      "flow/holidays": HOLIDAYS, "flow/opens": "09:00", "flow/closes": "17:00"}),
+    ("loan-decision-mail", "flow/MessageTemplate", E("Loan decision mail", "Письмо о решении", "Mail zur Kreditentscheidung"),
+     E("Tells whoever started the case what was decided, for how much and how long.",
+       "Сообщает тому, кто начал дело, что решено, на какую сумму и срок.",
+       "Teilt dem, der den Fall begann, mit, was entschieden wurde, über welchen Betrag und welche Laufzeit."),
+     {"flow/subject": "Your loan application: {{decision}}",
+      "flow/text": "The decision on the loan application: {{decision}}.\nAmount: {{amount}} EUR, term: {{term}} months.",
+      "flow/html": "<p>The decision on the loan application: <b>{{decision}}</b>.</p><p>Amount: {{amount}} EUR, term: {{term}} months.</p>"}),
+    ("notify-mapping", "flow/Mapping", E("Decision to mail", "Решение в письмо", "Entscheidung zu Mail"),
+     E("What the decision mail's placeholders are filled with: the decision, the amount and the term.",
+       "Чем заполняются места в письме о решении: решение, сумма и срок.",
+       "Womit die Platzhalter der Entscheidungsmail gefüllt werden: die Entscheidung, der Betrag und die Laufzeit."),
+     {"flow/entries": {"decision": "steps.approve.outcome", "amount": "amount", "term": "term_months"}}),
+    ("borrower-closed-mail", "flow/MessageTemplate", E("Borrower closed mail", "Письмо о закрытии заёмщика", "Mail zum geschlossenen Kreditnehmer"),
+     E("Tells whoever opened the watch that the borrower is closed; it names nothing of the borrower.",
+       "Сообщает тому, кто начал наблюдение, что заёмщик закрыт; ничего о заёмщике не называет.",
+       "Teilt dem, der die Beobachtung begann, mit, dass der Kreditnehmer geschlossen ist; es nennt nichts über ihn."),
+     {"flow/subject": "A borrower watch has ended",
+      "flow/text": "The borrower you were watching is closed, and the watch has ended."}),
+    ("documents", "S3Store", E("Documents", "Документы", "Dokumente"),
+     E("Where the applications' uploaded documents are kept: PDFs and pictures up to 10 MB.",
+       "Где хранятся загруженные документы заявок: PDF и изображения до 10 МБ.",
+       "Wo die hochgeladenen Dokumente der Anträge liegen: PDFs und Bilder bis 10 MB."),
+     {"flow/max-bytes": 10485760, "flow/media-types": ["application/pdf", "image/png", "image/jpeg"],
+      "flow/timeout": "PT30S", "flow/retries": 3}),
 ]
 
 APPLICANT = '"applicant_name": "Erika Mustermann", "birth_date": "1984-03-17", "iban": "DE89370400440532013000"'
@@ -464,6 +512,12 @@ LINKS = ([(s, "flow/step-of", "loan-approval", None) for s in STEPS]
     ("farewell", "flow/uses", "mail", None),
     ("borrower-watch", "flow/decidable-by", "credit-officer", None),
     ("borrower-watch", "core/owned-by", "credit-officer", None),
+    # r5 (pack 1.4.0)
+    ("loan-approval", "flow/calendar", "bank-calendar", None),
+    ("notify", "flow/sends", "loan-decision-mail", None),
+    ("notify", "flow/uses", "notify-mapping", None),
+    ("farewell", "flow/sends", "borrower-closed-mail", None),
+    ("loan-approval", "flow/keeps-documents-in", "documents", None),
 ] + [(t, "flow/tests", "loan-approval", None) for t, *_ in TESTS])
 
 
@@ -471,7 +525,7 @@ def model(loc):
     events, ev = log("lnm", T0)
     # the include intents: Core's and Flow's declarations arrive as `core/…`, `flow/…`
     # published at seed (demos.clj :shipped-version): a release of the definitions is made on a published ontology
-    ev([":graph-set", {":ontology": "ontology", ":shipped-version": "1.3.0"}], [":graph-set", {":includes": [CORE, FLOW]}])
+    ev([":graph-set", {":ontology": "ontology", ":shipped-version": "1.4.0"}], [":graph-set", {":includes": [CORE, FLOW]}])
     for tid, kind, title, definition, props in TYPES:
         n = {":status": ":accepted", ":title": tr(title, tid)[loc], ":definition": tr(definition, tid)[loc]}
         if kind:
@@ -491,8 +545,8 @@ def data(loc):
     # graph's release is COUNTED: "r1" only marks it shipped — a fresh server makes r1 on the ontology
     # 1.1.0; one that seeded r1 on an older ontology re-seeds the graph and makes the next release on 1.1.0
     # (the old ones stay). "r2": fork/join and saga (Flow slice 5); "r3": the HTTP channel (slice 6);
-    # "r4": «Borrower watch», an entity workflow (slice 6b)
-    ev([":graph-set", {":ontology": MODEL_ID}], [":graph-set", {":shipped-version": "r4"}])
+    # "r4": «Borrower watch», an entity workflow (slice 6b); "r5": working time, templates, documents (slice 7)
+    ev([":graph-set", {":ontology": MODEL_ID}], [":graph-set", {":shipped-version": "r5"}])
     for nid, kind, title, definition, props in NODES + [(t, "flow/TestCase", ti, d, p) for t, ti, d, p in TESTS]:
         n = {":status": ":accepted", ":kind": ":" + kind, ":title": tr(title, nid)[loc], ":definition": tr(definition, nid)[loc]}
         if props:

@@ -86,6 +86,8 @@
    :ui/error-edge-misfit {:ru "Не сохранено: свойства связи не подходят под её поля ({n}) — {detail}" :de "Nicht gespeichert: Eigenschaften der Verbindung passen nicht zu ihren Feldern ({n}) — {detail}" :en "Not saved: a link's properties do not fit its fields ({n}) — {detail}"}
    :ui/error-too-many-links {:ru "Не сохранено: у {node} не больше {max} связей «{relation}» к типу {type}" :de "Nicht gespeichert: {node} hat höchstens {max} Verbindungen «{relation}» zum Typ {type}" :en "Not saved: {node} has at most {max} «{relation}» links to type {type}"}
    :ui/field-unset {:ru "— не задано —" :de "— nicht gesetzt —" :en "— not set —"}
+   :ui/field-yes {:ru "да" :de "ja" :en "yes"}
+   :ui/field-no {:ru "нет" :de "nein" :en "no"}
    :ui/fields-stray {:ru "Нет в типе" :de "Nicht im Typ" :en "Not in the type"}
    :ui/fields-stray-hint {:ru "Тип не объявляет эти свойства. Правки других полей их не трогают; удалите их — или добавьте поле в онтологию." :de "Der Typ deklariert diese Eigenschaften nicht. Änderungen anderer Felder lassen sie stehen; entfernen Sie sie — oder nehmen Sie das Feld in die Ontologie auf." :en "The type does not declare these properties. Edits to other fields leave them be; remove them — or add the field to the ontology."}
    :ui/decl-k-search {:ru "поиск" :de "Suche" :en "search"}
@@ -1091,6 +1093,11 @@
    :ui/action-open {:ru "Открыть" :de "Öffnen" :en "Open"}
    :ui/action-failed {:ru "{label}: не получилось — {why}" :de "{label}: hat nicht geklappt — {why}" :en "{label}: it did not work — {why}"}
    :ui/action-unreachable {:ru "подключённая система не отвечает" :de "das angebundene System antwortet nicht" :en "the connected system does not answer"}
+   ;; a file field (a value type that declares `upload`): the file goes to the add-on's edge
+   :ui/upload-busy {:ru "Загружается…" :de "Wird hochgeladen…" :en "Uploading…"}
+   :ui/upload-too-large {:ru "файл слишком большой" :de "die Datei ist zu groß" :en "the file is too large"}
+   :ui/upload-bad-type {:ru "файлы такого типа не принимаются" :de "Dateien dieser Art werden nicht angenommen" :en "files of this type are not accepted"}
+   :ui/upload-failed {:ru "файл не загружен — {why}" :de "die Datei wurde nicht hochgeladen — {why}" :en "the file was not uploaded — {why}"}
    :ui/error-own-name-slash {:ru "Имя «{detail}» содержит «/» — так называются объявления подключённых онтологий (префикс/имя). Назовите без «/»." :de "Der Name „{detail}“ enthält „/“ — so heißen Deklarationen eingebundener Ontologien (Präfix/Name). Wählen Sie einen Namen ohne „/“." :en "The name “{detail}” holds a “/” — that is how an included ontology's declarations are named (prefix/name). Name it without “/”."}
    :ui/import-forked {:ru "Онтология импортирована как самостоятельная: подключённые объявления стали её собственными и больше не обновляются." :de "Ontologie als eigenständige importiert: die eingebundenen Deklarationen sind jetzt ihre eigenen und werden nicht mehr aktualisiert." :en "Ontology imported on its own: its included declarations are now its own and are no longer updated."}
    :ui/error-bad-edn {:ru "Файл не прочитан: это не log.edn — граф не изменился." :de "Datei nicht gelesen: das ist kein log.edn — der Graph ist unverändert." :en "File not read: this is not a log.edn — the graph is unchanged."}
@@ -1212,6 +1219,25 @@
    ;; task cards a client posts and a person decides (wiki/Cards.md)
    :ui/tasks-heading {:ru "Мои задачи ({n})" :de "Meine Aufgaben ({n})" :en "My tasks ({n})"}
    :ui/task-due {:ru "срок: {when}" :de "fällig: {when}" :en "due {when}"}
+   :ui/task-for {:ru "за {name}" :de "für {name}" :en "for {name}"}
+   ;; Settings, signed in: absence and a stand-in (E9), channels (E10)
+   :ui/absence-heading {:ru "Отсутствие" :de "Abwesenheit" :en "Absence"}
+   :ui/absence-lead {:ru "Пока вас нет, ваши задачи получает заместитель — и может их решить." :de "Während Sie abwesend sind, bekommt Ihre Vertretung Ihre Aufgaben — und darf sie entscheiden." :en "While you are away, your stand-in gets your tasks — and may decide them."}
+   :ui/absence-from {:ru "С" :de "Von" :en "From"}
+   :ui/absence-to {:ru "По" :de "Bis" :en "To"}
+   :ui/absence-delegate {:ru "Заместитель" :de "Vertretung" :en "Stand-in"}
+   :ui/absence-search {:ru "Найти по имени" :de "Nach Namen suchen" :en "Search by name"}
+   :ui/absence-current {:ru "Вас нет с {from} по {to}, замещает {name}" :de "Abwesend von {from} bis {to}, Vertretung: {name}" :en "Away from {from} to {to}, {name} stands in"}
+   :ui/absence-clear {:ru "Отменить отсутствие" :de "Abwesenheit beenden" :en "End the absence"}
+   :ui/absence-standing-in {:ru "Вы замещаете {name} с {from} по {to}" :de "Sie vertreten {name} von {from} bis {to}" :en "You are standing in for {name} from {from} to {to}"}
+   :ui/absence-one-hop {:ru "Замещение не передаётся дальше: задачи тех, кого замещаете вы, к вашему заместителю не попадут." :de "Eine Vertretung wird nicht weitergereicht: die Aufgaben derer, die Sie vertreten, gehen nicht an Ihre eigene Vertretung." :en "Standing in is not passed on: the tasks of those you stand in for do not go to your own stand-in."}
+   :ui/channels-heading {:ru "Каналы" :de "Kanäle" :en "Channels"}
+   :ui/channels-mail {:ru "Почта" :de "E-Mail" :en "Mail"}
+   :ui/channels-mail-hint {:ru "Пусто — адрес, с которым вы вошли: {mail}" :de "Leer — die Adresse Ihrer Anmeldung: {mail}" :en "Empty — the address you signed in with: {mail}"}
+   :ui/channels-preferred {:ru "Куда писать" :de "Bevorzugter Kanal" :en "Preferred channel"}
+   :ui/channel-loretile {:ru "Loretile" :de "Loretile" :en "Loretile"}
+   :ui/channel-mail {:ru "Почта" :de "E-Mail" :en "Mail"}
+   :ui/people-refused {:ru "Не сохранено: {why}" :de "Nicht gespeichert: {why}" :en "Not saved: {why}"}
    :ui/task-open-conv {:ru "Открыть обсуждение" :de "Diskussion öffnen" :en "Open the conversation"}
    :ui/task-expired {:ru "Срок истёк — решение не принято." :de "Die Frist ist abgelaufen — nicht entschieden." :en "Past its deadline — not decided."}
    :ui/task-taken {:ru "Уже решено: {name}." :de "Schon entschieden: {name}." :en "Already decided by {name}."}
@@ -1355,6 +1381,15 @@
    :ui/theme-dark {:ru "Тёмная" :de "Dunkel" :en "Dark"}
    :ui/theme-system {:ru "Как в системе" :de "Systemeinstellung" :en "System default"}
    :ui/assistant-heading {:ru " Ассистент" :de " Assistent" :en " Assistant"}
+   ;; Settings: which provider serves each task ([:llm :tasks], llm/tasks) — i18n/enum-label "llm-task"
+   :ui/llm-task-default {:ru "Всё остальное" :de "Alles andere" :en "Everything else"}
+   :ui/llm-task-chat {:ru "Ответы на ваши сообщения" :de "Antworten auf Ihre Nachrichten" :en "Answers to what you type"}
+   :ui/llm-task-extract {:ru "Чтение документов в граф" :de "Dokumente in einen Graphen lesen" :en "Reading documents into a graph"}
+   :ui/llm-task-design {:ru "Проектирование онтологии" :de "Entwurf einer Ontologie" :en "Designing an ontology"}
+   :ui/llm-task-conversation {:ru "Ассистент в обсуждениях" :de "Der Assistent in Diskussionen" :en "The assistant in conversations"}
+   :ui/llm-task-course {:ru "Черновики курса" :de "Kursentwürfe" :en "Course drafts"}
+   :ui/llm-task-tutor {:ru "Объяснения при учёбе" :de "Erklärungen beim Lernen" :en "Explanations while learning"}
+   :ui/llm-task-summary {:ru "Сжатие длинных бесед" :de "Zusammenfassung langer Gespräche" :en "Summaries of long conversations"}
 
    ;; drawer
    :ui/theme-title {:ru "Тема оформления" :de "Design-Thema" :en "Color theme"}

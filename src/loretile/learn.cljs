@@ -794,7 +794,8 @@
                   "Не хвали, не извиняйся, не задавай вопросов. Ответь на языке ученика ("
                   (name (or (keyword (:locale course)) @i18n/locale)) ").")
              ;; i18n-ignore
-             (str "Вопрос: " stem "\nОтвет ученика: " chosen "\nВерный ответ: " right))
+             (str "Вопрос: " stem "\nОтвет ученика: " chosen "\nВерный ответ: " right)
+             {:task :tutor})
             (p/then (fn [a] (when (here?) (say! {:kind :tutor :text (str/trim (str a))}))))
             (p/catch (fn [_] (when (here?) (say-answer! item right))))
             ;; the way forward comes AFTER the explanation, never before it
@@ -831,7 +832,7 @@
                     ;; i18n-ignore
                     "\nЕсли смотреть не нужно — отвечай обычным текстом, не JSON.")]
     (p/let [reply (tools/converse!
-                   {:system system :user text :ctx ctx
+                   {:system system :user text :ctx ctx :task :tutor
                     :parse (fn [raw] (if-let [calls (tool-request raw)] {:tools calls} {:text raw}))
                     :on-call (fn [{:keys [name args]}]
                                (say! {:kind :sys :text (t :learn/tutor-looked {"{name}" name "{args}" (js/JSON.stringify (clj->js args))})}))})]

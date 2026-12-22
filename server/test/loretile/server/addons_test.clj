@@ -176,3 +176,24 @@
       (is (= [{:graph "urn:test:addons:lang" :locale "de"} {:graph "urn:test:addons:lang"}] (mapv first @seen))
           "ru, de or en sent along; another language not")
       (finally (reset! config/current before) (.stop s 0)))))
+
+(deftest a-down-addons-declarations-are-asked-again-soon
+  ;; the Docker walkthrough 2026-12-22: Flow not up yet at Loretile's start, its
+  ;; empty answer was kept 60 s — «Start» absent for a minute
+  (let [seen (atom [])
+        s (fake-addon seen (fn [_] []))
+        up {:url (str "http://127.0.0.1:" (.getPort (.getAddress s)))}
+        down {:url (str "http://127.0.0.1:" (free-port))}
+        before @config/current]
+    (try
+      (swap! config/current assoc :addons {"booting" down})
+      (is (= [] (addons/declarations "booting" down)) "down: no actions")
+      (is (addons/unknown?) "… said as not known, so the browser asks again")
+      (is (= [] (addons/declarations "booting" up)) "kept a moment: not asked on every popup")
+      (with-redefs [addons/unknown-ms 0]
+        (is (= ["where-is-it"] (mapv :id (addons/declarations "booting" up))) "past `unknown-ms`: asked again, its actions"))
+      (swap! config/current assoc :addons {"booting" up})
+      (is (not (addons/unknown?)))
+      (is (= ["where-is-it"] (mapv :id (addons/declarations "booting" up))))
+      (is (= 1 (count (filter #(= :actions (first %)) @seen))) "a real answer kept")
+      (finally (reset! config/current before) (.stop s 0)))))

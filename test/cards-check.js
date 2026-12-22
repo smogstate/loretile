@@ -7,9 +7,14 @@
 // HMAC, then claims as her through the door); a card of a client without one
 // is claimed straight through the server. Past its deadline the decision is
 // refused in her words; a card that excludes her is not hers and its decide
-// answers 403.
+// answers 403. A file field on the card's form (a value type declaring
+// `upload`) sends its file to the client's `upload-url` with a ticket and
+// X-Card; the decision carries the edge's ref.
 // Usage: node test/cards-check.js (it starts the server: test/lib/app.js)
 const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const http = require('http');
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
@@ -25,20 +30,27 @@ const b64 = (s) => Buffer.from(s, 'base64url');
 
 (async () => {
   // Flow's edge, faked: checks the ticket, then claims as the person it names
-  const edge = { got: [] };
+  const edge = { got: [], uploads: [] };
   let base = null;
   const srv = http.createServer((req, res) => {
     res.setHeader('access-control-allow-origin', '*');
     // the page's own headers (the proxy's, faked by puppeteer) come along: allow what is asked
     res.setHeader('access-control-allow-headers', req.headers['access-control-request-headers'] || 'authorization, content-type');
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-    let body = '';
-    req.on('data', (c) => { body += c; });
+    const chunks = [];
+    req.on('data', (c) => { chunks.push(c); });
     req.on('end', async () => {
+      const bytes = Buffer.concat(chunks), body = bytes.toString();
       const [h, p, s] = String(req.headers.authorization || '').replace(/^Bearer /, '').split('.');
       const sig = crypto.createHmac('sha256', KEY).update(h + '.' + p).digest();
       const claims = JSON.parse(b64(p || '').toString() || '{}');
       const ok = s && crypto.timingSafeEqual(sig, b64(s)) && claims.aud === 'flow' && claims.exp > Date.now() / 1000;
+      if (req.url === '/upload') {
+        edge.uploads.push({ ok, card: req.headers['x-card'], name: req.headers['x-file-name'], size: bytes.length });
+        res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' });
+        return res.end(ok ? JSON.stringify({ ref: 'sha256:' + crypto.createHash('sha256').update(bytes).digest('hex'),
+          name: decodeURIComponent(req.headers['x-file-name']), type: req.headers['content-type'], size: bytes.length }) : '{"error":"bad ticket"}');
+      }
       const d = JSON.parse(body);
       edge.got.push({ ok, claims, d });
       if (!ok) { res.writeHead(401); return res.end('{"error":"bad ticket"}'); }
@@ -50,9 +62,9 @@ const b64 = (s) => Buffer.from(s, 'base64url');
   });
   await new Promise((ok) => srv.listen(0, ok));
   // the page's CSP lets it reach https: and http://localhost:* — an edge is one of them
-  const EDGE = `http://localhost:${srv.address().port}/decide`;
+  const EDGE = `http://localhost:${srv.address().port}/decide`, UPLOAD = `http://localhost:${srv.address().port}/upload`;
 
-  const app = await startApp({ config: `:auth {:trust-headers true} :api {:clients {"flow" "tok-f" "crm" "tok-c"}} :clients {"flow" {:ticket-key "${KEY}" :decide-url "${EDGE}"}}` });
+  const app = await startApp({ config: `:auth {:trust-headers true} :api {:clients {"flow" "tok-f" "crm" "tok-c"}} :clients {"flow" {:ticket-key "${KEY}" :decide-url "${EDGE}" :upload-url "${UPLOAD}"}}` });
   base = app.base;
   const as = (tok) => (body) => fetch(app.base + 'api/cards', { method: 'POST', headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' },
     body: JSON.stringify(body) }).then(async (r) => ({ http: r.status, ...(await r.json()) }));
@@ -61,7 +73,9 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     body: JSON.stringify(body) }).then((r) => r.json());
   check((await patch({ graph: ONT, id: 'o1', create: { title: 'Кредиты', ontology: 'ontology' },
     nodes: [{ id: 'Loan', title: 'Loan' },
-            { id: 'LoanDecision', title: 'LoanDecision', properties: { fields: { amount: { value: 'integer', min: 1 }, note: { value: 'text' } } } }] })).stored,
+            { id: 'doc', type: 'value-type', title: 'Document', properties: { base: 'text', pattern: '^sha256:[0-9a-f]{64}$', upload: true } },
+            { id: 'LoanDecision', title: 'LoanDecision', properties: { fields: { amount: { value: 'integer', min: 1 }, note: { value: 'text' },
+              scan: { value: 'doc' } } } }] })).stored,
   'an ontology: Loan and a typed LoanDecision');
   check((await patch({ graph: DATA, id: 'd1', create: { title: 'Заявки', ontology: ONT }, nodes: [{ id: 'case1', type: 'Loan', title: 'Заявка 1' }] })).stored,
     'a cases graph with one case');
@@ -115,15 +129,23 @@ const b64 = (s) => Buffer.from(s, 'base64url');
 
     // the form from its type, then a decision at Flow's edge with a ticket
     const a = '.task-card[data-id="A"]';
-    check(await page.$$eval(`${a} .fields-form .field-name`, (es) => es.map((e) => e.dataset.field).join(',')) === 'amount,note',
+    check(await page.$$eval(`${a} .fields-form .field-name`, (es) => es.map((e) => e.dataset.field).join(',')) === 'amount,note,scan',
       'the card\'s form: its type\'s fields');
     check(await page.$('.task-card[data-id="B"] .fields-form') === null, 'a client without an edge keeps no values: no form');
     await page.type(`${a} .field-input[type=number]`, '50000');
     await page.$eval(`${a} .field-input[type=number]`, (e) => e.blur());
+    const scan = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'card-')), 'scan.png');
+    fs.writeFileSync(scan, 'not really a png');
+    await (await page.$(`${a} .field-upload input[type=file]`)).uploadFile(scan);
+    check(await until(() => /scan\.png/.test((document.querySelector('.task-card[data-id="A"] .upload-done') || {}).textContent || '')),
+      'the card\'s file field uploads to the client\'s upload door: ' + JSON.stringify(edge.uploads));
+    const u = edge.uploads[0] || {};
+    check(u.ok && u.card === 'A' && u.name === 'scan.png', 'with a valid ticket and the card named: ' + JSON.stringify(u));
     await page.click(`${a} .task-outcome[data-outcome="approve"]`);
     check(await until(() => !document.querySelector('.task-card[data-id="A"]')), 'decided: it leaves her tasks');
     const g = edge.got[0] || {};
-    check(g.ok && g.claims.sub === OLGA && g.d.outcome === 'approve' && g.d.values && g.d.values.amount === 50000,
+    check(g.ok && g.claims.sub === OLGA && g.d.outcome === 'approve' && g.d.values && g.d.values.amount === 50000
+      && g.d.values.scan === 'sha256:' + crypto.createHash('sha256').update(fs.readFileSync(scan)).digest('hex'),
       'Flow\'s edge got a valid ticket naming her, the outcome and the form\'s values: ' + JSON.stringify(g));
     const A = await flow({ op: 'get', id: 'g-1', card: 'A' });
     check(A.status === 'decided' && A['decided-by'] === OLGA && A.decision === 'edge-A' && A['claimed-at'] > 0,

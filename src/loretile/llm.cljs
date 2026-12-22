@@ -4,7 +4,9 @@
    a key or a provider. index.html carries <meta name=\"loretile-backend\"
    content=\"{:shape … :model … :embed-model …}\">, written by the server:
    which shape the calls take (:anthropic or :openai-compat) and the names
-   of its models."
+   of its models. A call names only its TASK (`tasks`); with several
+   providers the meta's :tasks says each task's shape, reply cap and tools,
+   and the server picks the provider and model (loretile.server.llm-route)."
   (:require [cljs.reader :as reader]
             [promesa.core :as p]
             [loretile.i18n :refer [t]]))
@@ -19,7 +21,24 @@
   (cond-> (assoc (select-keys backend [:shape :model :max-output]) :url "api/llm")
     (:embed-model backend) (assoc :embed-url "api/embed" :embed-model (:embed-model backend))))
 
-(defn ready? "Does the server name a model?" [] (boolean (:model backend)))
+(def tasks
+  "The jobs a model call is for — the server's [:llm :tasks] keys
+   (loretile.server.llm-route/tasks): what a person types to the assistant,
+   a document read into a graph, an ontology designed (a document read into
+   one, the interview, gaps, probe), the assistant in a conversation, course
+   drafts (targets, exercises, questions), the tutor, a conversation's summary."
+  [:chat :extract :design :conversation :course :tutor :summary])
+
+(defn route
+  "Task `task`'s {:shape :max-output :native-tools} (and, for Settings,
+   :provider :model): the meta's :tasks entry when the server has several
+   routes, else the one provider's."
+  [task]
+  (if-let [ts (:tasks backend)]
+    (or (get ts task) (get ts :default))
+    (select-keys backend [:shape :model :max-output :native-tools])))
+
+(defn ready? "Does the server name a model?" [] (boolean (or (:model backend) (:model (route :default)))))
 
 (defn context-tokens
   "How many tokens of conversation a turn may carry ([:llm :context-tokens])."
@@ -173,15 +192,16 @@
    tokens per 20k-char part (business dogfood 2026-10-15); at 4096 it is
    read in 32 small parts, at 16k in 3. A provider that still cuts the
    reply short gets the part read again in halves (chat/send!)."
-  []
-  (or (:max-output backend) max-reply-tokens))
+  [& [task]]
+  (or (:max-output (route task)) max-reply-tokens))
 
 (defn native-tools?
   "Does the server's model take native tool calls? Unless the operator says
    it does not ([:llm :native-tools] false): then the assistant asks for its
-   reads in the reply's text (loretile.tools)."
-  []
-  (not (false? (:native-tools backend))))
+   reads in the reply's text (loretile.tools). Per `task` when the server
+   routes tasks to several providers."
+  [& [task]]
+  (not (false? (:native-tools (route task)))))
 
 ;; A conversation is a list of TURNS, provider-neutral:
 ;;   {:role :user :text s}
@@ -269,21 +289,23 @@
 
 (defn ask!
   "system + turns (+ `tools` the model may call natively) → promise of
-   {:text :calls}, through the server's api/llm in the shape it names. Every
+   {:text :calls}, through the server's api/llm in the shape it names for
+   `task` (one of `tasks`; none: :default) — the body names the task, never
+   a model or provider: the server picks them. Every
    reply is capped at `max-reply-tokens` (`max-tokens` lowers it for one
    call); a call that could cross today's budget is refused before it is
    sent; one that fails, is aborted or cannot be parsed still counts its
    prompt."
-  [system turns {:keys [max-tokens tools]}]
+  [system turns {:keys [max-tokens tools task]}]
   (let [cap (or max-tokens max-reply-tokens)
         texts (cons system (concat (mapcat turn-texts turns) (when (seq tools) [(js/JSON.stringify (clj->js tools))])))
         prompt (apply estimate texts) worst (+ prompt cap)]
   (or (admit worst)
-  (let [{:keys [shape url model]} (config)
+  (let [{:keys [shape]} (route task)
         n (atom prompt)
         headers (cond-> {"content-type" "application/json"} (= :anthropic shape) (assoc "anthropic-version" "2023-06-01"))
-        body (merge {:model model :max_tokens cap} (wire shape system turns tools))]
-    (-> (js/fetch url (clj->js {:method "POST"
+        body (merge {:task (name (or task :default)) :max_tokens cap} (wire shape system turns tools))]
+    (-> (js/fetch "api/llm" (clj->js {:method "POST"
                                 :headers headers
                                 :signal (js/AbortSignal.timeout call-timeout-ms)
                                 :body (js/JSON.stringify (clj->js body))}))

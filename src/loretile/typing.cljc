@@ -82,7 +82,9 @@
 
 (def ^:private decl-keys #{:value :required :nullable :enum :pattern :min :max :items :values :fields :distinct :description :labels :example :search :implements :kinds
                             ;; wiki/Flow.md § 14: E8 (who writes the field), E14 (a personal value, kept in the vault, how long)
-                            :written-by :personal :retention})
+                            :written-by :personal :retention
+                            ;; a VALUE TYPE's alone (Flow slice 7): the value is the reference an add-on's edge returns for an uploaded file
+                            :upload})
 
 ;; --- JSON in: property names as sent ------------------------------------------------
 
@@ -424,6 +426,7 @@
    :written-by [#(and (string? %) (not (str/blank? %))) "a client's name"]
    ;; E14: the value is kept in the vault, a reference in the graph; how long it is kept
    :personal [boolean? "true or false"]
+   :upload [boolean? "true or false"]
    :retention [#(and (string? %) (or (= "erasable" %) (boolean (re-matches #"P(?=\d)(\d+Y)?(\d+M)?(\d+D)?" %))))
                "erasable, or how long it is kept: P10Y, P6M, P30D"]
    :labels [#(and (map? %) (every? (fn [l] (or (string? l) (and (map? l) (seq l) (every? string? (vals l))))) (vals %)))
@@ -555,6 +558,10 @@
                (for [[id vd] (:vts c) :let [ch (chain c (:value vd))] :when (:error ch)]
                  (assoc ch :detail [id (:detail ch)]))
                (for [[id vd] (:vts c) pr (decl-problems c (dissoc vd :value) id (written-base c vd))] pr)
+               ;; `upload` says what a VALUE TYPE's values are: a field names such a value type, never declares it
+               (for [hid (concat all-ids (keys (:rels c)))
+                     [n d] (:fields (or (holder c hid) (get (:rels c) hid))) :when (and (map? d) (contains? d :upload))]
+                 {:error :upload-on-field :detail [(str (key-name hid) "." n)]})
                (for [hid all-ids [n d] (:fields (holder c hid))
                      pr (if (map? d)
                           (decl-problems c d (str (key-name hid) "." n))
@@ -630,7 +637,7 @@
   "Model problems the ontology graph refuses at once: malformed as written."
   #{:bad-declaration :unknown-declaration-key :bad-pattern :value-type-cycle
     :extends-cycle :implements-no-interface :extends-no-interface :bad-link-rule
-    :crossed-limits :example-misfit :label-without-value})
+    :crossed-limits :example-misfit :label-without-value :upload-on-field})
 
 (defn draft-problems
   "The problems of profile `p` an ontology graph refuses while it is written
@@ -930,6 +937,8 @@
       (:personal decl) (assoc :personal true)
       (:retention decl) (assoc :retention (:retention decl))
       (:written-by decl) (assoc :written-by (:written-by decl))
+      ;; its value type declares `upload`: a form takes a file, the add-on's edge answers its reference
+      (:upload decl) (assoc :upload true)
       (labels-of decl) (assoc :labels (labels-of decl))
       (:items decl) (assoc :items (:base (:items decl)))
       (:enum (:items decl)) (assoc :item-enum (:enum (:items decl)))

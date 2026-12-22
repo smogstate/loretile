@@ -13,9 +13,21 @@
    `sessions` — the OIDC sessions, so a restart signs nobody out: only the
    SHA-256 of a session id is kept (a stolen file holds no live session),
    with the person, their groups at sign-in, and when it ends. Expired rows
-   are swept at every new session and when one is met."
+   are swept at every new session and when one is met.
+
+   E9 (wiki/Sign-In.md § 3b): `roles-of` asks the IdP's DIRECTORY when
+   [:auth :directory] names a source (loretile.server.directory), cached per
+   person; a failure falls back to `people.groups`. ABSENCE AND DELEGATION —
+   `absences` (one per person, set by themselves) and the append-only
+   `absence_log`; `delegators` is who stands in for whom right now, ONE hop.
+   E10: `channels` — a person's links (mail, teams, telegram) and preferred
+   channel, the mail defaulting to `people.email`. Never logged."
   (:require [clojure.data.json :as json]
+            [clojure.string :as str]
+            [loretile.server.config :as config]
+            [loretile.server.directory :as directory]
             [loretile.server.graphs :as graphs]
+            [loretile.server.log :refer [log]]
             [loretile.server.projection :as proj]))
 
 (defonce ^:private made (atom #{}))   ; the connections whose tables exist
@@ -27,6 +39,12 @@
                      groups TEXT, oid TEXT, first_seen INTEGER, last_seen INTEGER)")
       (proj/exec! d "CREATE TABLE IF NOT EXISTS sessions (id_hash TEXT PRIMARY KEY, person TEXT, groups TEXT, created INTEGER, expires INTEGER)")
       (proj/exec! d "CREATE INDEX IF NOT EXISTS sessions_expires ON sessions (expires)")
+      ;; E9: one absence per person (set by themselves), and every set and clear, append only
+      (proj/exec! d "CREATE TABLE IF NOT EXISTS absences (person TEXT PRIMARY KEY, delegate TEXT, from_ms INTEGER, to_ms INTEGER, at INTEGER)")
+      (proj/exec! d "CREATE INDEX IF NOT EXISTS absences_delegate ON absences (delegate)")
+      (proj/exec! d "CREATE TABLE IF NOT EXISTS absence_log (person TEXT, delegate TEXT, from_ms INTEGER, to_ms INTEGER, action TEXT, by TEXT, at INTEGER)")
+      ;; E10: a person's channel links and preferred channel
+      (proj/exec! d "CREATE TABLE IF NOT EXISTS channels (person TEXT PRIMARY KEY, mail TEXT, teams TEXT, telegram TEXT, preferred TEXT, changed INTEGER)")
       (swap! made conj (:conn d)))
     d))
 
@@ -59,16 +77,34 @@
         (signed-in! p)
         (swap! seen assoc (:id p) k)))))
 
-(defn roles-of
-  "Person `id`'s groups as of their last sign-in, or nil for nobody known."
-  [id]
-  (some-> (ffirst (q "SELECT groups FROM people WHERE id=?" (str id))) json/read-str))
-
 (defn person
   "One person's row: {:id :issuer :sub :name :email :groups :oid :first-seen :last-seen}, or nil."
   [id]
   (when-let [[id iss sub n e g oid f l] (first (q "SELECT id, issuer, sub, name, email, groups, oid, first_seen, last_seen FROM people WHERE id=?" (str id)))]
     {:id id :issuer iss :sub sub :name n :email e :groups (some-> g json/read-str) :oid oid :first-seen f :last-seen l}))
+
+(defonce ^:private looked-up (atom {}))   ; id → {:at ms :groups} — the directory's answers
+
+(defn roles-of
+  "Person `id`'s groups, or nil for nobody known — THE one place a person's
+   roles are read (the cards' claim and inbox, the stamp, tickets, actions).
+   With [:auth :directory] on: the directory's, cached `:cache-s` per person;
+   a person it does not know has none; a failure → their groups as of the
+   last sign-in (the log names the reason only). Else those groups."
+  [id]
+  (when-let [p (person id)]
+    (let [cfg (config/get-in-config [:auth :directory])
+          now (System/currentTimeMillis)
+          hit (get @looked-up (:id p))]
+      (cond
+        (not (:source cfg)) (:groups p)
+        (and hit (< (- now (:at hit)) (* 1000 (or (:cache-s cfg) 300)))) (:groups hit)
+        :else (let [r (directory/lookup cfg p)
+                    g (cond (:groups r) (vec (:groups r))
+                            (:not-found r) []
+                            :else (do (log "directory: roles as of the last sign-in —" (:error r)) (:groups p)))]
+                (swap! looked-up assoc (:id p) {:at now :groups g})
+                g)))))
 
 ;; --- sessions ----------------------------------------------------------------------------
 ;; the table is the truth; `live` a cache of it (one process per database), so a
@@ -109,3 +145,151 @@
 (defn end-session! "Session `id-hash` ended (signed out)." [id-hash]
   (x! "DELETE FROM sessions WHERE id_hash=?" id-hash)
   (swap! live dissoc id-hash))
+
+;; --- E9: absence and delegation ------------------------------------------------------------
+
+(defn- name-of [id] (or (not-empty (str (ffirst (q "SELECT name FROM people WHERE id=?" (str id))))) (str id)))
+
+(defn absence-of
+  "Person `id`'s absence {:from :to :delegate :delegate-name}, or nil — set,
+   whether it holds yet, holds now or has passed."
+  [id]
+  (when-let [[d f t] (first (q "SELECT delegate, from_ms, to_ms FROM absences WHERE person=?" (str id)))]
+    {:from f :to t :delegate d :delegate-name (name-of d)}))
+
+(defn delegators
+  "Who person `id` stands in for at `now`: [{:id :name :from :to}] of those
+   absent then with `id` their delegate. ONE hop: a delegator's own delegate
+   is not followed (an absent delegate's cards go to their delegate, not on)."
+  [id & [now]]
+  (let [now (or now (System/currentTimeMillis))]
+    (vec (for [[p f t] (q "SELECT person, from_ms, to_ms FROM absences WHERE delegate=? AND from_ms <= ? AND to_ms > ? ORDER BY person" (str id) now now)]
+           {:id p :name (name-of p) :from f :to t}))))
+
+(defn- log! [person delegate from to action by]
+  (x! "INSERT INTO absence_log (person, delegate, from_ms, to_ms, action, by, at) VALUES (?,?,?,?,?,?,?)"
+      person delegate from to action by (System/currentTimeMillis)))
+
+(defn absence-problem
+  "Why person `id` may not be absent `from`–`to` with `delegate`, or nil."
+  [id {:keys [from to delegate]}]
+  (cond
+    (not (and (integer? from) (integer? to))) "from, to: epoch milliseconds"
+    (<= to from) "to: after from"
+    (<= to (System/currentTimeMillis)) "to: in the future"
+    (not (and (string? delegate) (<= 1 (count delegate) 64))) "delegate: a person's id"
+    (= delegate id) "delegate: someone else"
+    (nil? (person delegate)) "delegate: nobody known here — they must have signed in once"))
+
+(defn set-absence!
+  "Person `id` absent `from`–`to`, `delegate` standing in — replacing one set
+   before; logged. → nil, or why not."
+  [id {:keys [from to delegate] :as a}]
+  (or (absence-problem id a)
+      (proj/transact! (db) (fn []
+                             (x! "INSERT OR REPLACE INTO absences (person, delegate, from_ms, to_ms, at) VALUES (?,?,?,?,?)"
+                                 id delegate from to (System/currentTimeMillis))
+                             (log! id delegate from to "set" id)
+                             nil))))
+
+(defn clear-absence!
+  "Person `id`'s absence ended (none: nothing happens); logged."
+  [id]
+  (proj/transact! (db) (fn []
+                         (when-let [[d f t] (first (q "SELECT delegate, from_ms, to_ms FROM absences WHERE person=?" id))]
+                           (x! "DELETE FROM absences WHERE person=?" id)
+                           (log! id d f t "clear" id))
+                         nil)))
+
+(defn absence-log "Person `id`'s absences as set and cleared, oldest first." [id]
+  (vec (for [[d f t a by at] (q "SELECT delegate, from_ms, to_ms, action, by, at FROM absence_log WHERE person=? ORDER BY rowid" (str id))]
+         {:delegate d :from f :to t :action a :by by :at at})))
+
+;; --- E10: channel links and the preferred channel -------------------------------------------
+
+(def channel-names #{"loretile" "mail" "teams" "telegram"})
+
+(defn- mail? [s] (and (string? s) (<= 3 (count s) 254) (re-matches #"[^@\s]+@[^@\s]+\.[^@\s]+" s)))
+
+(defn channels-of
+  "Person `id`'s channels {:preferred :links {:mail? :teams? :telegram?}}
+   (`mail` their own, else people.email) with :mail-set? (their own), or nil
+   for nobody known."
+  [id]
+  (when-let [p (person id)]
+    (let [[m tm tg pref] (first (q "SELECT mail, teams, telegram, preferred FROM channels WHERE person=?" (str id)))
+          mail (or m (when (mail? (:email p)) (:email p)))]
+      {:preferred (or pref "loretile")
+       :links (cond-> {} mail (assoc :mail mail) tm (assoc :teams tm) tg (assoc :telegram tg))
+       :mail-set? (some? m)})))
+
+(defn set-channels!
+  "Person `id`'s own mail link (blank: back to people.email) and preferred
+   channel. → nil, or why not."
+  [id {:keys [links preferred]}]
+  (let [mail (some-> (:mail links) str str/trim not-empty)
+        email (:email (person id))]
+    (cond
+      (and (some? links) (not (map? links))) "links: {mail}"
+      (and mail (not (mail? mail))) "links.mail: an email address"
+      (not (contains? channel-names (str preferred))) "preferred: loretile, mail, teams or telegram"
+      (and (= "mail" preferred) (not (or mail (mail? email)))) "preferred mail: needs a mail address"
+      :else (do (x! "INSERT INTO channels (person, mail, preferred, changed) VALUES (?,?,?,?)
+                     ON CONFLICT(person) DO UPDATE SET mail=excluded.mail, preferred=excluded.preferred, changed=excluded.changed"
+                    id mail (str preferred) (System/currentTimeMillis))
+                nil))))
+
+;; --- the door: POST /api/people ---------------------------------------------------------------
+
+(defn search
+  "At most 20 people whose name holds `q` (any case), never `except` — names
+   only, never an email: for picking a delegate."
+  [q-text except]
+  (let [needle (str/lower-case (str/trim (str q-text)))]
+    (if (str/blank? needle)
+      []
+      ;; ponytail: a scan of every name — fine for an organisation's people; an FTS index if it grows past ~100k
+      (->> (q "SELECT id, name FROM people WHERE id <> ? ORDER BY name" (str except))
+           (filter (fn [[_ n]] (str/includes? (str/lower-case (str n)) needle)))
+           (take 20)
+           (mapv (fn [[id n]] {:id id :name n}))))))
+
+(defn me
+  "What the person's own Settings show: who, their absence, whom they stand in
+   for (now or later), their channels — and the IdP's mail as the default."
+  [{:keys [id]}]
+  (let [now (System/currentTimeMillis)]
+    (cond-> {:person {:id id :name (name-of id)}
+             :delegations-to-me (vec (for [[p f t] (q "SELECT person, from_ms, to_ms FROM absences WHERE delegate=? AND to_ms > ? ORDER BY from_ms" id now)]
+                                       {:person p :name (name-of p) :from f :to t}))
+             :channels (assoc (or (channels-of id) {:preferred "loretile" :links {}})
+                              :idp-mail (:email (person id)))}
+      (absence-of id) (assoc :absence (absence-of id)))))
+
+(defn api
+  "POST /api/people {op …} from signed-in `who` ({:id :name}) → [status
+   body]: me | absence {from to delegate} | absence-clear | search {q} |
+   channels-set {links {mail} preferred}."
+  [who {:keys [op] :as b}]
+  (let [id (:id who)
+        done (fn [why] (if why [400 {:error why}] [200 (me who)]))]
+    (if (nil? (person id))
+      [400 {:error "sign in once first"}]
+      (case (some-> op name)
+        "me" [200 (me who)]
+        "absence" (done (set-absence! id (select-keys b [:from :to :delegate])))
+        "absence-clear" (done (clear-absence! id))
+        "search" [200 {:people (search (:q b) id)}]
+        "channels-set" (done (set-channels! id b))
+        [400 {:error "op: me, absence, absence-clear, search or channels-set"}]))))
+
+(defn client-api
+  "POST /api/people {op \"channels\" person} from named client `client` (its
+   [:clients <client>] entry exists — main checks) → 200 {person preferred
+   links}, 404 for a person never seen here."
+  [{:keys [op] p :person}]
+  (if (not= "channels" (some-> op name))
+    [400 {:error "op: channels (a client reads a person's channels)"}]
+    (if-let [c (when (string? p) (channels-of p))]
+      [200 {:person p :preferred (:preferred c) :links (:links c)}]
+      [404 {:error "no such person"}])))

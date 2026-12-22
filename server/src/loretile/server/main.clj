@@ -5,7 +5,8 @@
 
      GET  /api/health
      GET  /api/version            → {\"version\": \"0.63.0\"} — the release (the bundle's stamp), \"dev\" from source
-     POST /api/llm                → [:llm :url] with the gateway token, inside [:llm :daily-tokens]
+     POST /api/llm                → the provider and model of the body's `task` ([:llm :tasks], loretile.server.llm-route;
+                                    none: [:llm :url]) with its token, inside [:llm :daily-tokens]
                                     (loretile.server.llm-cap; past it 429 {:error \"llm-daily-cap\" :used :cap :resets})
      POST /api/llm/usage          → today's {:used :cap :resets} of that cap (cap null: none set)
      POST /api/embed              → [:llm :embed-url] with the gateway token, else
@@ -32,7 +33,8 @@
      POST /api/graph/addon-problems {:graph :node? :locale?} → {problems [{addon node? text severity}]}: what the
                                 configured add-ons ([:addons]) say of it (E13), kept per head
      POST /api/graph/addon-actions {:graph :node :locale?} → EDN {:actions [{:addon :id :label :url :form? :fields?}]}: the
-                                add-ons' actions (E2) that apply to the node for the signed-in person
+                                add-ons' actions (E2) that apply to the node for the signed-in person; :again-ms
+                                while an add-on's declarations did not answer (ask again then)
      POST /api/graph/vault      {:graph :op read|find|erase …} → personal values (E14, loretile.server.vault)
      POST /api/graph/expand|path|select|find {:graph + the step's arguments} → a SCENE (wiki/Views.md,
                                 loretile.server.scenes): a window's rows of its topics + \"scene\" {ids steps hidden}
@@ -78,6 +80,9 @@
                                 idempotent by the command id; the /api/patch door
      POST /api/tasks            {op inbox|stamp|decide} → the person's task cards («My tasks»)
      POST /api/ticket           {client} → {ticket exp}: an E18 ticket for the signed-in person (loretile.server.ticket)
+     POST /api/people           {op me|absence|absence-clear|search|channels-set …} → the signed-in person's absence,
+                                delegate and channels (E9, E10 — loretile.server.people); a named client with a
+                                [:clients <name>] entry: {op channels person} → {person preferred links}; sign-in on only
      POST /api/graph/access     {:graph} → its grants {:graph :grants [{principal role granted-by granted-at}]} (owners;
                                 sign-in on only — loretile.server.access)
      POST /api/graph/grant      {:graph :principal :role} → a role given (nil revokes; the last owner stays) → the grants
@@ -113,6 +118,7 @@
             [loretile.server.embedder :as embedder]
             [loretile.server.graphs :as graphs]
             [loretile.server.llm-cap :as llm-cap]
+            [loretile.server.llm-route :as llm-route]
             [loretile.server.log :refer [log]]
             [loretile.server.mcp :as mcp]
             [loretile.server.migrate :as migrate]
@@ -328,6 +334,8 @@
              :graphs? (boolean (get-in cfg [:graphs :url]))}
       max-output (assoc :max-output max-output)
       (false? native-tools) (assoc :native-tools false)
+      ;; several providers: each task's shape, cap and tools (and, for Settings, who serves it) — never a url or a key
+      (llm-route/browser-tasks (:llm cfg)) (assoc :tasks (llm-route/browser-tasks (:llm cfg)))
       em (assoc :embed-model em)
       ;; add-ons to ask for a graph's problems (E13): the app asks only when there are
       (seq (:addons cfg)) (assoc :addons? true)
@@ -383,8 +391,11 @@
 
 (def ^:private passed-headers ["Content-Type" "anthropic-version" "anthropic-beta"])
 
-(defn- forward [^HttpExchange ex url ^bytes body tok]
-  (let [{:keys [auth-header auth-prefix timeout-ms]} (config/get-in-config [:llm])
+(defn- forward
+  "POST `body` to `url` with token `tok`, the auth header and timeout of
+   `route` (llm-route/route; nil: the single-provider keys')."
+  [^HttpExchange ex url ^bytes body tok & [route]]
+  (let [{:keys [auth-header auth-prefix timeout-ms shape]} (or route (config/get-in-config [:llm]))
         b (-> (HttpRequest/newBuilder (URI. url))
               (.timeout (Duration/ofMillis timeout-ms))
               (.POST (HttpRequest$BodyPublishers/ofByteArray body)))]
@@ -392,6 +403,8 @@
             :let [v (.getFirst (.getRequestHeaders ex) h)]
             :when v]
       (.header b h v))
+    (when (and route (= :anthropic shape) (nil? (.getFirst (.getRequestHeaders ex) "anthropic-version")))
+      (.header b "anthropic-version" "2023-06-01"))
     (when tok (.header b auth-header (str auth-prefix (:token tok))))
     (.send ^HttpClient @http (.build b) (HttpResponse$BodyHandlers/ofByteArray))))
 
@@ -402,32 +415,52 @@
    cannot be opened — the cap then refuses, if one is set."
   [] (try (graphs/event-store) @graphs/db (catch Exception _ nil)))
 
+(defn- routed
+  "A model call's body → [route body']: the provider and model its `task`
+   names (llm-route/route), the task taken out and the model put in — the
+   browser never names one. A body that is not a JSON object goes as it is,
+   to the :default task's provider."
+  [^bytes body]
+  (let [llm (config/get-in-config [:llm])
+        m (try (json/read-str (String. body StandardCharsets/UTF_8)) (catch Exception _ nil))
+        r (llm-route/route llm (when (map? m) (get m "task")))]
+    [r (if (map? m)
+         (.getBytes ^String (json/write-str (cond-> (dissoc m "task") (:model r) (assoc "model" (:model r)))) StandardCharsets/UTF_8)
+         body)]))
+
+(defn- route-token
+  "The token for `route`: the provider \"default\"'s through loretile.server.token
+   (a provider, refreshed), a named provider's as configured."
+  [route]
+  (if (:legacy route) (token/current) (when-let [t (:token route)] {:token t})))
+
 (defn- proxy! [^HttpExchange ex url-key]
-  (let [url (config/get-in-config [:llm url-key])
-        body (when (= "POST" (.getRequestMethod ex)) (read-bytes ex))]
+  (let [body (when (= "POST" (.getRequestMethod ex)) (read-bytes ex))
+        [route body] (if (and (= :url url-key) (bytes? body)) (routed body) [nil body])
+        url (if route (:url route) (config/get-in-config [:llm url-key]))]
     (cond
       (not= "POST" (.getRequestMethod ex)) (send-text! ex 405 "Method not allowed")
       (str/blank? url) (send-text! ex 404 (str "llm " (name url-key) " is not configured"))
       (= ::too-big body) (send-text! ex 413 (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped)"))
       :else
-      (let [held (when (= :url url-key) (llm-cap/admit! (llm-db) (llm-cap/worst body)))]
+      (let [held (when route (llm-cap/admit! (llm-db) (llm-cap/worst body (:max-output route)) (:provider route)))]
       (if-let [code (:refused held)]
         ;; the browser says it in its words, by the code (llm/server-refusal)
         (send-json! ex (if (= code "llm-daily-cap") 429 503)
                     (json/write-str (merge {:error code} (try (llm-cap/usage (llm-db)) (catch Exception _ nil)))))
       (let [t0 (System/nanoTime)
-            tok (token/current)
-            ^HttpResponse r (forward ex url body tok)
-            ^HttpResponse r (if (and tok (= 401 (.statusCode r)))
+            tok (if route (route-token route) (token/current))
+            ^HttpResponse r (forward ex url body tok route)
+            ^HttpResponse r (if (and tok (:gen tok) (= 401 (.statusCode r)))
                               (do (token/invalidate! (:gen tok))
-                                  (forward ex url body (token/current)))
+                                  (forward ex url body (token/current) route))
                               r)]
         (when held (llm-cap/settle! (llm-db) held (llm-cap/used body (.body r))))
         ;; one line per model call (2026-12-07: «it hangs, no progress» — the
         ;; operator sees what the gateway answered and how long it took; a
         ;; call past [:llm :timeout-ms] is logged as failed by the handler)
-        (when (= :url url-key)
-          (log "llm call:" (.statusCode r) "in" (quot (- (System/nanoTime) t0) 1000000) "ms," (alength ^bytes body) "bytes sent," (alength ^bytes (.body r)) "received"))
+        (when route
+          (log "llm call:" (name (:task route)) "→" (:provider route) (str (:model route)) (.statusCode r) "in" (quot (- (System/nanoTime) t0) 1000000) "ms," (alength ^bytes body) "bytes sent," (alength ^bytes (.body r)) "received"))
         (send! ex (.statusCode r)
                (.orElse (.firstValue (.headers r) "content-type") "application/json")
                (.body r))))))))
@@ -708,7 +741,8 @@
         ;; the add-ons' problems on the graph (E13), shown with its gaps, kept per head
         "addon-problems" (send-json! ex 200 (json/write-str {:problems (addons/problems gid (graphs/head gid) (some-> (:node b) str) (some-> (:locale b) name))} :escape-unicode false))
         ;; the add-ons' actions on a node (E2) that apply for the signed-in person
-        "addon-actions" (send-edn! ex 200 {:actions (addons/actions gid (str (:node b)) *person* (some-> (:locale b) name))})
+        "addon-actions" (send-edn! ex 200 (cond-> {:actions (addons/actions gid (str (:node b)) *person* (some-> (:locale b) name))}
+                                             (addons/unknown?) (assoc :again-ms addons/unknown-ms)))
         ;; personal values (E14): read for a viewer, found by an exact value, erased
         "vault" (let [[status body] (graphs/vault-api gid b *person*)] (send-json! ex status (json/write-str body :escape-unicode false)))
         ;; a data graph as the server's ontology sync leaves it: the syncs queued so far run, its refusal
@@ -959,6 +993,23 @@
                                      :roles (vec (or (people/roles-of (:id *person*)) (:roles *person*) []))})]
               (send-json! ex 200 (json/write-str {:ticket t :exp (:exp (ticket/verify k t {:aud (str (:client b))}))}))))))
 
+(defn- people-api!
+  "POST /api/people {op …} (wiki/Sign-In.md § 3b): the signed-in person's own
+   absence and delegate, a delegate search, their channels (people/api); a
+   NAMED CLIENT — its [:api :clients] Bearer (`graph-client`) and a [:clients
+   <name>] entry — reads a person's channels, op channels (people/client-api:
+   Flow's mail module). Absent (404) while no sign-in mode is on: then nobody
+   is verified, so there is nobody to be absent or to mail."
+  [^HttpExchange ex]
+  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))
+        out (fn [[st body]] (send-json! ex st (json/write-str body :escape-unicode false)))]
+    (cond
+      (not (and (signing-in?) (graphs/configured?))) (send-text! ex 404 "Not found")
+      (not (map? b)) (send-text! ex 400 "POST {op …}")
+      *person* (out (people/api (select-keys *person* [:id :name]) b))
+      (nil? (cards/client-settings *client*)) (out [403 {:error (str "client " *client* " has no [:clients " (pr-str *client*) "] entry")}])
+      :else (out (people/client-api b)))))
+
 (defn- changes-api!
   "POST /api/changes — {graph, since, limit?} → what changed in the graph after
    event `since`, in the patch's shape (`patch/feed`): nodes and edges as they
@@ -1109,9 +1160,11 @@
 
 (defn- graph-client
   "The named client of [:api :clients] whose token request `ex` bears, when it
-   asks for a graph op of `client-graph-ops` — else nil."
+   asks for a graph op of `client-graph-ops` — or /api/people (a person's
+   channels, E10) — else nil."
   [^HttpExchange ex path]
-  (when (and (str/starts-with? path "/api/graph/") (client-graph-ops (subs path (count "/api/graph/"))))
+  (when (or (= path "/api/people")
+            (and (str/starts-with? path "/api/graph/") (client-graph-ops (subs path (count "/api/graph/")))))
     (some (fn [[n tk]] (when (and (string? tk) (seq tk) (bearer? ex tk)) (name n)))
           (config/get-in-config [:api :clients]))))
 
@@ -1151,6 +1204,7 @@
       (= path "/api/cards") (cards-api! ex)
       (= path "/api/tasks") (tasks-api! ex)
       (= path "/api/ticket") (ticket-api! ex)
+      (= path "/api/people") (people-api! ex)
       (= path "/api/changeset") (changeset-api! ex)
       (= path "/api/saved-view") (saved-view-api! ex)
       (= path "/api/conversations") (conversations-api! ex)

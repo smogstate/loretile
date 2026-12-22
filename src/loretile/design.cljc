@@ -154,6 +154,9 @@
    :unknown-declaration-key [:dry "a declaration has value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description, labels, example, search, implements, kinds"
                              "у объявления бывают value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description, labels, example, search, implements, kinds"
                              "eine Deklaration hat value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description, labels, example, search, implements, kinds"]
+   :upload-on-field   [:dry "upload (the value is an uploaded file's reference) is a VALUE TYPE's: declare it on a value type and name that value type in the field"
+                       "upload (значение — ссылка на загруженный файл) объявляется у ТИПА ЗНАЧЕНИЯ: объяви его там и укажи этот тип значения в поле"
+                       "upload (der Wert ist der Verweis auf eine hochgeladene Datei) gehört zu einem WERTTYP: deklariere es dort und nenne diesen Werttyp im Feld"]
    :bad-declaration   [:dry "a declaration's value has the wrong type"
                        "значение в объявлении не того вида"
                        "ein Wert in der Deklaration hat die falsche Art"]

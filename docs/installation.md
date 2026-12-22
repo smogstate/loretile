@@ -144,6 +144,16 @@ sent, first and last seen.
 | `[:auth :allowed-domains]` | `AUTH_ALLOWED_DOMAINS` | — | admit only verified emails of these domains: `["acme.com"]`, in the environment `acme.com,acme.de` |
 | `[:auth :allowed-groups]` | `AUTH_ALLOWED_GROUPS` | — | admit only members of these groups (the roles claim): a vector, in the environment comma-separated |
 | `[:auth :new-graph-access]` | `AUTH_NEW_GRAPH_ACCESS` | `:viewer` | what everyone signed in gets on a NEW graph ([Access per graph](#access-per-graph)): `:none`, `:viewer` or `:editor` — any sign-in mode |
+| `[:auth :directory :source]` | `AUTH_DIRECTORY_SOURCE` | — | read a person's roles from the IdP's directory ([Roles from the directory](#roles-from-the-directory-absence-and-channels)): `"cognito"` or `"scim"`; unset: the roles of the last sign-in |
+| `[:auth :directory :region]` | `AUTH_DIRECTORY_REGION` | — | cognito: the user pool's region |
+| `[:auth :directory :user-pool-id]` | `AUTH_DIRECTORY_USER_POOL_ID` | — | cognito: the user pool's id |
+| `[:auth :directory :username]` | `AUTH_DIRECTORY_USERNAME` | `"sub"` | cognito: the person's username in the pool — `"sub"` (also for pools that sign in by email: their username is the sub) or `"email"` |
+| `[:auth :directory :endpoint]` | `AUTH_DIRECTORY_ENDPOINT` | — | cognito: another endpoint than `https://cognito-idp.<region>.amazonaws.com/` |
+| `[:auth :directory :url]` | `AUTH_DIRECTORY_URL` | — | scim: the SCIM 2.0 base URL, e.g. `https://idp.acme.com/scim/v2` |
+| `[:auth :directory :token-ref]` | `AUTH_DIRECTORY_TOKEN_REF` | — | scim: where its Bearer token is — `env:NAME` or `file:/path`, never the token itself |
+| `[:auth :directory :match]` | `AUTH_DIRECTORY_MATCH` | `"userName"` | scim: the attribute the filter matches |
+| `[:auth :directory :by]` | `AUTH_DIRECTORY_BY` | `"email"` | scim: the person's value it matches — `"email"` or `"sub"` |
+| `[:auth :directory :cache-s]` | `AUTH_DIRECTORY_CACHE_S` | `300` | how long a person's groups are kept before the directory is asked again |
 
 **Amazon Cognito** works as the IdP: the issuer is
 `https://cognito-idp.<region>.amazonaws.com/<pool id>`, the app client is
@@ -157,6 +167,49 @@ in: `GET /auth/check?role=<role>` (with `[:auth :oidc]`) answers 204 when the
 session's person holds the role (any signed-in person without `role`), 403 when
 they do not, and sends nobody signed in to the login and back to the
 `X-Forwarded-Uri` — Caddy's `forward_auth loretile:8080 { uri /auth/check?role=… }`.
+
+### Roles from the directory, absence and channels
+
+**Roles from the directory.** A person's roles are, by default, their groups
+as of their last sign-in (the roles claim, or `LORETILE_ROLES`). With
+`[:auth :directory]` the server asks the IdP's directory instead, per person
+at most every `:cache-s` seconds — for the task cards' inbox and claim and
+for tickets:
+
+- `:source "cognito"` — `AdminListGroupsForUser` on `:user-pool-id` in
+  `:region`. The AWS keys come ONLY from the environment —
+  `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary
+  credentials, `AWS_SESSION_TOKEN` — and need
+  `cognito-idp:AdminListGroupsForUser` on the pool.
+- `:source "scim"` — `GET <url>/Users?filter=<match> eq "<the person's email or sub>"&attributes=groups`
+  with `Authorization: Bearer` read from `:token-ref`; the groups' `display`
+  names are the roles.
+
+A person the directory does not know has no roles. When it fails
+(unreachable, an error, an answer it cannot read) the person keeps the groups
+of their last sign-in and the log names the reason — never the person.
+
+**Absence and stand-ins.** Signed in, a person marks themselves absent in
+Settings («Absence»: from, to, a stand-in picked by name — someone who has
+signed in here once). While the absence holds, the stand-in gets the absent
+person's task cards in «My tasks» (marked «for <name>») and may decide them —
+never one that excludes either of them; the card records whom it was decided
+for. It goes ONE step: the cards of someone you stand in for never pass on to
+your own stand-in. Every absence set or ended is kept in an audit table
+(`absence_log`, beside `people`).
+
+**Channels.** «Channels» in Settings: the person's mail address (their
+sign-in's by default) and where they want to be told — Loretile or Mail. A
+named client with a `[:clients <name>]` entry reads them with its
+`[:api :clients]` token:
+
+```json
+POST /api/people {"op": "channels", "person": "u-…"}
+→ 200 {"person": "u-…", "preferred": "mail", "links": {"mail": "o.petrova@acme.com"}}
+```
+
+`404` for a person never signed in here; `403` for a client without a
+`[:clients]` entry. `/api/people` answers `404` with no sign-in mode on.
 
 A server started with a switch on and a setting it needs missing refuses to
 start, and so does one with `trust-headers` on as well: choose the proxy or
@@ -268,6 +321,49 @@ the token and forwards it to `[:llm :url]`.
   shown in the app's language) until 00:00 UTC. It fails closed: a count that
   cannot be read refuses the call. `POST /api/llm/usage` answers today's
   `{used, cap, resets}`; Settings shows it beside the browser's limit.
+
+### Several providers, a model per task
+
+The server can use several providers at once and pick the provider and model
+for each TASK the app asks a model for. The browser names only the task; it
+never sees a provider, a url or a key.
+
+```edn
+:llm {:tasks {:extract {:provider "anthropic" :model "claude-opus-5-6"}   ; a document read into a graph
+              :design  {:provider "anthropic" :model "claude-opus-5-6"}   ; an ontology: from a document, the interview, gaps, probe
+              :chat    {:provider "kimi"      :model "kimi-k3.1-pro"}     ; answers to what a person types
+              :default {:provider "anthropic" :model "claude-sonnet-5-6"}} ; every other task
+      ;; optional: change a preset, or add a provider of your own
+      :providers {"kimi" {:max-output 16000}
+                  "local" {:url "http://vllm:8000/v1/chat/completions" :token "…" :native-tools false}}}
+```
+
+- **Tasks:** `chat` (what a person types to the assistant, its views and
+  queries included), `extract` (a document read into a data graph, and the
+  links judged over its topics), `design` (an ontology — a document read
+  into one, the interview, gaps, probe), `conversation` (the assistant in a
+  conversation), `course` (targets, exercises, questions drafted), `tutor`
+  (the learner's explanations and guide), `summary` (an assistant
+  conversation compacted), and `:default` for the rest. A task left out
+  uses `:default`; without `:default`, the single-provider keys above are
+  the default (the provider `"default"`).
+- **Presets** — a name the server knows needs only its key:
+  `anthropic` (`https://api.anthropic.com/v1/messages`, Anthropic's shape,
+  the key in `x-api-key`), `openrouter`
+  (`https://openrouter.ai/api/v1/chat/completions`, Bearer), `kimi`
+  (Moonshot's international `https://api.moonshot.ai/v1/chat/completions`,
+  Bearer; in mainland China set `:url` to the `api.moonshot.cn` one). An
+  entry in `:providers` overrides any of `:shape :url :token :auth-header
+  :auth-prefix :native-tools :max-output :timeout-ms`.
+- **Keys**, from the environment, never the file: `LLM_KEYS` — a JSON map
+  provider name → key, e.g. `{"anthropic":"sk-ant-…","kimi":"sk-…"}`, as a
+  secret store holds it — and `LLM_PROVIDER_<NAME>_TOKEN` (e.g.
+  `LLM_PROVIDER_KIMI_TOKEN`) over it. A task routed to a provider without a
+  key, or to one nothing declares, stops the server at start with an error
+  naming the provider and the task — never a key.
+- **Spend:** `:daily-tokens` is ONE cap across every provider;
+  `POST /api/llm/usage` adds `providers`, today's count per provider.
+  Settings lists which provider and model serve each task.
 
 ## Concept vectors (embeddings)
 
@@ -737,7 +833,17 @@ sends `{card, graph, outcome, values}` there with an E18 ticket as
 signed with that client's key over `base64url(header).base64url(payload)`,
 `exp − iat` at most 300 s; check the signature, `aud`, `exp` and that the
 `nonce` is new — and the system decides through the door with `on-behalf-of` the ticket's `sub`.
-Without a `:decide-url` the app decides through the server itself.
+Without a `:decide-url` the app decides through the server itself. With
+`:upload-url` the inbox entries of that client's cards carry it too: a file
+field of the card's form sends its file there.
+
+While a person is absent their stand-in also decides their cards
+([Absence and stand-ins](#roles-from-the-directory-absence-and-channels)):
+`decide` with the stand-in as `on-behalf-of` is accepted when the stand-in's
+own roles do not suffice but the absent person's do, and the answer's
+`decision` names whom it was for — `{"card", "id", "outcome", "decided-by":
+"u-<stand-in>", "for": "u-<absent>", "claimed-at"}`; `get` and a later `409`
+say `decided-for`.
 
 ## Releases: approval, checks, environments
 
@@ -946,6 +1052,9 @@ opens a demo this way (one copy per browser).
 | `[:llm :token-ttl-ms]` | `LLM_TOKEN_TTL_MS` | `3600000` | a token's life when the provider gives none |
 | `[:llm :auth-header]` | `LLM_AUTH_HEADER` | `"Authorization"` | the header the token goes in |
 | `[:llm :auth-prefix]` | `LLM_AUTH_PREFIX` | `"Bearer "` | what precedes it |
+| `[:llm :providers]` | `LLM_PROVIDERS` (EDN) | — | named providers over the presets `anthropic`, `openrouter`, `kimi`: `{name {:shape :url :token :auth-header :auth-prefix :native-tools :max-output :timeout-ms}}` (§ Several providers) |
+| `[:llm :tasks]` | `LLM_TASKS` (EDN) | — | `{task {:provider name :model "…"}}` — `chat`, `extract`, `design`, `conversation`, `course`, `tutor`, `summary`, `:default`; unset: the single provider above serves every task |
+| `[:llm :keys]` | `LLM_KEYS` (JSON) | — | the providers' keys, `{"anthropic":"…","kimi":"…"}`; set it from the environment; `LLM_PROVIDER_<NAME>_TOKEN` overrides one |
 | `[:llm :embed-url]` | `LLM_EMBED_URL` | — | an OpenAI-style `/embeddings` (with `embed-model`); unset: the local model |
 | `[:llm :embed-model]` | `LLM_EMBED_MODEL` | — | its model's name |
 | `[:llm :embed-daily-tokens]` | `LLM_EMBED_DAILY_TOKENS` | `1000000` | the server's daily embedding cap |
@@ -966,7 +1075,7 @@ opens a demo this way (one copy per browser).
 | `[:vault :key]` | `VAULT_KEY` | — | ENVIRONMENT ONLY (refused in the file): 32 random bytes, base64 (`openssl rand -base64 32`) — the key the vault encrypts with; unset: writes of personal fields are refused |
 | `[:addons]` | `ADDONS` | — | add-ons asked for a graph's problems, `{name {:url "https://…" :token "…"}}` (EDN): `POST <url>/problems {graph, node?, locale?}` → `[{node?, text, severity}]`, shown with the graph's gaps; their actions per type: `GET <url>/actions` → `[{id, type, title, when?, form?, roles?, requires?}]` (or `:actions [...]` here, the same shape), posted by the browser to `<:edge, else :url>/action` with a ticket (`[:clients <name> :ticket-key]` needed); `:pack "urn:…"` the pack whose names they use |
 | `[:releases :required-checks]` | `RELEASES_REQUIRED_CHECKS` | — | the checks a data graph's release must have passed before it is approved, each bound to the named client that posts it: `{"flow-tests" "flow"}` (EDN in the environment); a plain list (comma-separated) lets any named client post them ([Releases](#releases-approval-checks-environments)) |
-| `[:clients]` | `CLIENTS` | — | per named client, `{name {:ticket-key "…" :decide-url "https://…"}}` (EDN): the key (≥ 32 characters) its E18 tickets are signed with, and where the app sends the decision of a task card that client posted; no `:decide-url` — the app decides through the server |
+| `[:clients]` | `CLIENTS` | — | per named client, `{name {:ticket-key "…" :decide-url "https://…" :upload-url "https://…"}}` (EDN): the key (≥ 32 characters) its E18 tickets are signed with, where the app sends the decision of a task card that client posted (no `:decide-url` — the app decides through the server), and where a card's file field sends its file; an entry also lets the client read people's channels (`POST /api/people {op channels}`) |
 
 ## Build and run from source
 

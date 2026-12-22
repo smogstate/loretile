@@ -123,7 +123,11 @@
   #{:no-gaps :released})
 
 (def declared-ms "How long an add-on's served declarations are kept." 60000)
-(defonce ^:private declared (atom {}))   ; name → {:at :actions}
+(def unknown-ms
+  "How long a failed or empty answer is kept: an add-on still starting (the
+   Docker walkthrough 2026-12-22 — «Start» absent for a minute after boot) is
+   asked again soon." 5000)
+(defonce ^:private declared (atom {}))   ; name → {:at :actions :failed?}
 
 (defn- normal
   "A declaration in one shape — {:id :label :on-type :when :form :roles
@@ -159,16 +163,23 @@
 
 (defn declarations
   "Add-on `name`'s actions: its config's `:actions`, else what it serves,
-   kept `declared-ms` (a failure kept too: it is not asked again meanwhile)."
+   kept `declared-ms` — a failure or an empty answer only `unknown-ms`."
   [name a]
   (if (some? (:actions a))
     (vec (keep normal (:actions a)))
     (let [{:keys [at actions]} (get @declared name)]
-      (if (and at (< (- (System/currentTimeMillis) at) declared-ms))
+      (if (and at (< (- (System/currentTimeMillis) at) (if (seq actions) declared-ms unknown-ms)))
         actions
-        (let [xs (or (fetch-actions name a) [])]
-          (swap! declared assoc name {:at (System/currentTimeMillis) :actions xs})
-          xs)))))
+        (let [xs (fetch-actions name a)]
+          (swap! declared assoc name {:at (System/currentTimeMillis) :actions (or xs []) :failed? (nil? xs)})
+          (or xs []))))))
+
+(defn unknown?
+  "Did a configured add-on's served declarations fail when last asked? The
+   browser then asks again (`unknown-ms`) instead of keeping «no actions»."
+  []
+  (boolean (some (fn [[n a]] (and (nil? (:actions a)) (:failed? (get @declared (clojure.core/name n)))))
+                 (config/get-in-config [:addons]))))
 
 (defn- renamer
   "Pack `pack`'s names (under its own suggested prefix) → as graph `kg`'s

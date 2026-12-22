@@ -582,12 +582,16 @@
              app (fn [props] (ch [:node-set "loan-1" {:title "Loan 1" :status :accepted :kind :LoanApplication :properties props}]))]
          (testing "the pack: a whole model of its own, including Core"
            (is (nil? (typing/problems (f/vocabulary pack))) "the model check finds nothing")
-           (is (= "1.3.0" (get-in pack [:graph :pack-version])))
+           (is (= "1.4.0" (get-in pack [:graph :pack-version])))
+           (is (true? (get-in pack [:concepts "document" :properties "upload"])) "a document is an uploaded file's reference (pack 1.4.0)")
+           (is (true? (:record (some #(when (= :Document (:id %)) %) (:node-types (f/vocabulary pack))))) "an uploaded document is a record")
            (is (= {:graph "urn:loretile:pack:core"} (get-in pack [:concepts "core/Party" :included-from])))
            (is (true? (:record (some #(when (= :StepRun (:id %)) %) (:node-types (f/vocabulary pack))))) "a step run is a record"))
          (testing "the ontology includes Core and Flow, and its model check passes"
            (is (:ontology-graph? model))
-           (is (= #{"urn:loretile:pack:core:1.0.0" "urn:loretile:pack:flow:1.3.0"} (set (map :urn (get-in model [:graph :includes])))))
+           (is (= #{"urn:loretile:pack:core:1.0.0" "urn:loretile:pack:flow:1.4.0"} (set (map :urn (get-in model [:graph :includes])))))
+           (is (true? (:upload (some #(when (= "payslip" (:name %)) %) (:fields (typing/describe v :LoanApplication)))))
+               "the payslip is a document field: a form takes a file")
            (is (= {:graph "urn:loretile:pack:flow"} (get-in model [:concepts "flow/Case" :included-from])))
            (is (nil? (typing/problems v)) "the model check finds nothing")
            (is (contains? (:implements (some #(when (= :LoanApplication (:id %)) %) (:node-types v))) :flow/Case))
@@ -595,7 +599,7 @@
                "a type-ref's interface is renamed with the include")
            (is (some? copy) "whole: a data graph can take it"))
          (testing "the process: its steps and transitions fit, a loop allowed"
-           (is (= 48 (count (:concepts data))))
+           (is (= 53 (count (:concepts data))))
            (is (= oid (get-in data [:ontology :graph])))
            (is (empty? (f/link-gaps data)) "every step in its process, every task, table, operation and row where it belongs")
            (is (= 10 (count (filter #(= "loan-approval" (:to %)) (filter #(= :flow/step-of (:type %)) (:edges data))))))
@@ -606,6 +610,21 @@
            (is (some? (f/guard data (ch [:node-set "p3" {:title "P" :status :accepted :kind :flow/Process
                                                           :properties {"flow/case-type" "BorrowerFile" "flow/entity" "flow/Case"}}])))
                "an entity is a type, not an interface")
+           (let [to (fn [from rel] (keep #(when (and (= rel (:type %)) (= from (:from %))) (:to %)) (:edges data)))]
+             (testing "working time, message templates and the document store (pack 1.4.0, r5)"
+               (is (= ["bank-calendar"] (to "loan-approval" :flow/calendar)))
+               (is (= "17:00" (get-in data [:concepts "bank-calendar" :properties "flow/closes"])))
+               (is (some #{"2026-12-24"} (get-in data [:concepts "bank-calendar" :properties "flow/holidays"])))
+               (is (= "P2D" (get-in data [:concepts "approve" :properties "flow/business-deadline"])) "Approve's deadline in working days")
+               (is (nil? (get-in data [:concepts "approve" :properties "flow/deadline"])))
+               (is (= ["loan-decision-mail"] (to "notify" :flow/sends)))
+               (is (= ["borrower-closed-mail"] (to "farewell" :flow/sends)))
+               (is (= ["documents"] (to "loan-approval" :flow/keeps-documents-in)))
+               (is (some? (f/guard data (ch [:node-set "bank-calendar" {:title "C" :status :accepted :kind :flow/Calendar :properties {"flow/opens" "9:00"}}])))
+                   "a clock time is HH:MM")
+               (is (some? (f/guard data (ch [:node-set "t2" {:title "T" :status :accepted :kind :flow/MessageTemplate :properties {"flow/subject" "S"}}])))
+                   "a template has its text")
+               (is (some? (f/guard data (ch [:edge-set "loan-approval" :flow/keeps-documents-in "mail" {}]))) "documents are kept in a document store")))
            (is (= ["fraud-reply-mapping"] (keep #(when (and (= :flow/reply-with (:type %)) (= "screen-fraud" (:from %))) (:to %)) (:edges data)))
                "the HTTP channel (pack 1.2.0): the screening's reply mapped into a check result")
            (is (= "CheckResult" (get-in data [:concepts "check-credit" :properties "flow/callback"])) "the bureau answers by a callback")
@@ -630,6 +649,8 @@
          (testing "a loan application: required fields, personal values only by reference, Flow's fields Flow's"
            (is (nil? (f/guard data (app loan))) "whole, its personal values in the vault: accepted")
            (is (some? (f/guard data (app (dissoc loan "amount")))) "without its amount: refused")
+           (is (nil? (f/guard data (app (assoc loan "payslip" (str "sha256:" (apply str (repeat 64 "a"))))))) "a payslip is its upload's reference")
+           (is (some? (f/guard data (app (assoc loan "payslip" "payslip.pdf")))) "never a file name")
            (is (= :personal-not-vaulted (:error (f/guard data (app (assoc loan "iban" "DE89370400440532013000"))))) "a personal value written raw: refused")
            (is (= :field-written-by (:error (f/guard data (app (assoc loan "flow/state" "running"))))) "its state is written by Flow alone")
            (is (= :field-written-by (:error (f/guard data (app (assoc loan "flow/entity-graph" "urn:x:y"))))) "the shadow case's entity names too"))))))
@@ -2304,11 +2325,18 @@ its processes and roles.'''@en .
           "examples that fit"))
     (testing "a label names only a value its own enum has"
       (is (= #{:label-without-value} (draft {"value" "text" "enum" ["a"] "labels" {"a" "A" "b" "B"}}))))
+    (testing "upload is a value type's: a field names such a value type, never declares it"
+      (let [p (prof {:types {:T {:fields {"doc" {"value" "file"}}}} :vts {:file {"base" "text" "upload" true}}})]
+        (is (nil? (typing/problems p)))
+        (is (true? (:upload (first (:fields (typing/describe p :T)))))))
+      (is (= #{:upload-on-field} (draft {"value" "text" "upload" true})))
+      (is (= #{:bad-declaration} (set (map :error (typing/draft-problems (prof {:types {} :vts {:file {"base" "text" "upload" "yes"}}})))))))
     (testing "every one of them explained: the principle it breaks and the fix, in Russian, German and English"
       (doseq [kind [:crossed-limits :example-misfit :label-without-value]
               lang [:ru :de :en]]
         (is (seq (:fix (design/explain {:error kind :detail ["T.x"]} lang))) (str kind lang))
-        (is (= :sound (:principle (design/explain {:error kind :detail ["T.x"]} lang))))))))
+        (is (= :sound (:principle (design/explain {:error kind :detail ["T.x"]} lang)))))
+      (doseq [lang [:ru :de :en]] (is (seq (:fix (design/explain {:error :upload-on-field :detail ["T.x"]} lang))))))))
 
 (deftest an-ontology-graph-refuses-an-unsound-model-and-a-copy-is-migrated
   (let [okg (f/kg release-ontology)]

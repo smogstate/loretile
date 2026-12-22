@@ -778,7 +778,8 @@
   [kg cands]
   (-> (p/let [raw (llm/chat! (str (edges-instruction) (answer-language) "\n\n" (pairs-block kg cands))
                              ;; i18n-ignore
-                             "Оцени каждую пару.")]
+                             "Оцени каждую пару."
+                             {:task :extract})]
         (let [ops (parse-reply raw)
               by-pair (into {} (map (fn [c] [#{(:a c) (:b c)} c]) cands))]
           (vec (for [e (:edges ops)
@@ -954,7 +955,7 @@
                   ops (tools/converse!
                        {:system (str targets-instruction (tools/prompt-block {:only course-reads}) (answer-language)
                                      "\n\n" (candidates-block kg ids))
-                        :user goal :parse parse-reply
+                        :user goal :parse parse-reply :task :course
                         :ctx {:kg kg :graph-id @store/current :allowed course-reads}
                         :on-call (fn [{:keys [name args]}]
                                    (swap! course-msgs conj {:who :trace :text (t :chat/tool-used {"{tool}" (tools/trace-text name args)})}))
@@ -1344,7 +1345,7 @@
                       (swap! msgs context/folded cut s)
                       true))]
         (reset! compacting true)
-        (-> (llm/chat! context/compact-system (context/transcript covered outcome-of) {:max-tokens 1500})
+        (-> (llm/chat! context/compact-system (context/transcript covered outcome-of) {:max-tokens 1500 :task :summary})
             (p/then (fn [s] (if (str/blank? s)
                               (p/rejected (ex-info "empty summary" {}))
                               (fold! {:who :summary :text (context/clip (str/trim s) context/summary-chars)}))))
@@ -1375,10 +1376,11 @@
    (optional) raises the reply cap for this call. `prose?`: a reply in prose
    is the answer (`text-or-json`) — to what a person typed; a part of a
    document answered in prose FAILED (retried, never read as a note).
-   `hist` = the conversation's prior turns (`history`)."
-  [system user & [max-tokens prose? hist]]
+   `hist` = the conversation's prior turns (`history`); `task` the job
+   (llm/tasks) the server routes."
+  [system user & [max-tokens prose? hist task]]
   (tools/converse!
-   {:system system :user user :history hist :parse (if prose? text-or-json parse-reply) :max-tokens max-tokens
+   {:system system :user user :history hist :task task :parse (if prose? text-or-json parse-reply) :max-tokens max-tokens
     ;; a short request (a map request, a question) whose reply could not be
     ;; read is asked once more; a long part's is cut — it is split instead
     :reparse? (<= (count user) min-split-chars)
@@ -1550,10 +1552,12 @@
                                      " Узлы этой части, связанные с узлами из сводки, называй так, чтобы связь была видна (тот же термин, что в сводке).")))
                          material
                          ;; one node per entity of a dense part answers long
-                         (llm/long-reply-cap)
+                         (llm/long-reply-cap (if d :extract :chat))
                          ;; typed words (no document): an answer in prose is the answer
                          (nil? d)
-                         hist)]
+                         hist
+                         ;; a document read into the graph, or what a person typed
+                         (if d :extract :chat))]
     (if-not (store/append-to? home)
       (p/rejected (ex-info "wrong graph" {:wrong-graph true}))
       (let [src (:source-id d)
@@ -2053,10 +2057,12 @@
                                           (cond-> (or said text)
                                             ;; i18n-ignore
                                             d (str "\n\nМатериал из файла «" (:name d) "»" (when (> n 1) (str ", часть " (inc i) " из " n)) ":\n" part))
-                                          (llm/long-reply-cap)
+                                          (llm/long-reply-cap :design)
                                           ;; typed words (no document): an answer in prose is the answer
                                           (nil? d)
-                                          hist)
+                                          hist
+                                          ;; the ontology designed — from a document or from words
+                                          :design)
                          (p/then (fn [ops]
                                    (if-not (store/append-to? home)
                                      (assoc acc :moved true)
@@ -2588,7 +2594,7 @@
       (reset! graph home)
       (reset! busy true)
       (swap! msgs conj {:who :user :text (t :chat/draft-exercises-request {"{title}" title})})
-      (-> (p/let [raw (llm/chat! (exercises-system rt seed) (topic-brief kg cid))
+      (-> (p/let [raw (llm/chat! (exercises-system rt seed) (topic-brief kg cid) {:task :course})
                   drafts (vec (:exercises (parse-reply raw)))
                   judged (reduce (fn [acc d]
                                    (p/let [done acc
@@ -2745,7 +2751,8 @@
                                             ;; i18n-ignore
                                             (str "Тема " cid ": " (:title c) "\nОпределение: " (:definition c)
                                                  ;; i18n-ignore
-                                                 "\nМатериалы: " (str/join " | " (map #(fold/plain-text (:text %)) (fold/concept-objects kg cid)))))))
+                                                 "\nМатериалы: " (str/join " | " (map #(fold/plain-text (:text %)) (fold/concept-objects kg cid))))))
+                         {:task :course})
           qs (vec (:questions (parse-reply raw)))
           good (filter #(valid-question? (set cids) %) qs)]
     (swap! cards into (for [q good]
@@ -3342,6 +3349,7 @@
                   ;; a plain-text answer is an answer too
                   :parse text-or-json
                   :reparse? true
+                  :task :conversation
                   :ctx {:kg (store/kg) :graph-id gid :allowed conv-reads}})]
     (let [cards (conv-cards (store/kg) reply)
           note (some-> (:note reply) str str/trim)
@@ -3503,7 +3511,7 @@
   (reset! busy true)
   (-> (p/let [{raw :text} (llm/ask! (str (ontology-instruction (:asks @onto)) (model-language) (answer-language))
                                     (llm/joined (conj hist {:role :user :text (or said text)}))
-                                    nil)]
+                                    {:task :design})]
         (when (store/append-to? home)
           (let [ops (parse-reply raw)]
             (if (and (seq (:ask ops)) (< (:asks @onto) max-asks) (empty? (:cqs ops)))
@@ -3670,7 +3678,8 @@
         (-> (p/let [text (when src (-> (blobs/get-text (str src ".md")) (p/catch (fn [_] nil))))
                     raw (llm/chat! (str (gap-instruction kg node cq text) (content-language) (answer-language))
                                    ;; i18n-ignore
-                                   "Найди ответ.")]
+                                   "Найди ответ."
+                                   {:task :design})]
               (when (store/append-to? home)
                 (let [ops (parse-reply raw)
                       want-type (keyword (name (or (first (if (:inverse? pattern) (:from r) (:to r))) (:kind node) "node")))
@@ -3796,7 +3805,8 @@
         (swap! msgs conj {:who :user :text (t :chat/probe-ask)})
         (-> (p/let [raw (llm/chat! (str (probe-instruction kg) (model-language) (answer-language))
                                    ;; i18n-ignore
-                                   "Проверь онтологию.")]
+                                   "Проверь онтологию."
+                                   {:task :design})]
               (when (store/append-to? home)
                 (let [ops (parse-reply raw)
                       cqs (filter #(and (seq (:question %)) (seq (get-in % [:relation :id]))) (:cqs ops))

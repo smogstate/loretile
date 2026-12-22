@@ -894,6 +894,9 @@ select.node-type { margin-bottom: 8px; }
    maximized popup gives the room to the values, not to empty space */
 .fields-form { display: grid; grid-template-columns: fit-content(min(16em, 40%)) minmax(0, 1fr); gap: 6px 12px; align-items: center; }
 .field-row { display: contents; }
+/* a field read only (a viewer, a demo original, the past, an engine's field): its value as text, no input */
+.field-shown .field-name { color: var(--muted); }
+.field-value { font-size: 13.5px; overflow-wrap: anywhere; min-width: 0; }
 .field-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
 /* a label in words (fields/field-label); the raw name is in the ⓘ, and a stray property keeps its name in mono */
 .field-name { font-size: 13.5px; overflow-wrap: anywhere; min-width: 0; }
