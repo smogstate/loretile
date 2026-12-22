@@ -20,8 +20,8 @@
 (def logs
   (sort (for [d ["../kg/demo" "../kg/loretile" "../kg/ontologies"]
               ^File f (.listFiles (io/file d))
-              ;; a demo ontology's shipped filters (<slug>.filters.edn) are no log
-              :when (and (.endsWith (.getName f) ".edn") (not (.endsWith (.getName f) ".filters.edn")))]
+              ;; a demo ontology's shipped filters and tiles (<slug>.filters.edn, .tiles.edn) are no log
+              :when (and (.endsWith (.getName f) ".edn") (not (.endsWith (.getName f) ".filters.edn")) (not (.endsWith (.getName f) ".tiles.edn")))]
           (.getPath f))))
 
 (defn read-log [path]

@@ -658,12 +658,14 @@
 
 (defn- hh-mm [at] (when at (.toLocaleTimeString (js/Date. at) (name @i18n/locale) #js {:hour "2-digit" :minute "2-digit"})))
 
-(defn- initials [nm]
+(defn initials
+  "«someone.with.long@x» → «SW», «Robert P» → «RP» (the account button too)."
+  [nm]
   (let [ws (remove str/blank? (str/split (str/replace (str nm) #"@.*$" "") #"[\s._-]+"))]
     (str/upper-case (apply str (map first (take 2 (or (seq ws) [(str nm)])))))))
 
-(defn- hue
-  "A person's colour, the same everywhere: a hue from their id."
+(defn hue
+  "A person's colour, the same everywhere: a hue from their id (the account button too)."
   [id]
   (mod (reduce #(+ (* 31 %1) (.charCodeAt %2 0)) 7 (str id)) 360))
 

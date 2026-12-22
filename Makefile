@@ -115,7 +115,7 @@ bundle: release
 	@grep -q '<meta name="loretile-version" content="$(VERSION)">' $(BUNDLE)/index.html || { echo "index.html: the version was not written"; exit 1; }
 	@for d in $(DEMOS); do for l in $(LOCALES); do cp kg/demo/$$d.$$l.edn $(BUNDLE)/demo/ || exit 1; done; done
 	@# the saved filters demo ontologies ship with (loretile.server.demos/seed-filters!)
-	@cp kg/demo/*.filters.edn $(BUNDLE)/demo/
+	@cp kg/demo/*.filters.edn kg/demo/*.tiles.edn $(BUNDLE)/demo/
 	@# the app's own images: the guide's screenshots (kg/demo/shots-courses.js; its log names them img/guide/…)
 	@cp -R public/img $(BUNDLE)/
 	@echo "$(BUNDLE) ($$(du -sh $(BUNDLE) | cut -f1))"

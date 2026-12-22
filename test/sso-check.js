@@ -63,11 +63,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
     // the top bar names them, their roles on hover; Settings asks no name
     await page.goto(BASE + '#/settings', { waitUntil: 'networkidle0' }); await sleep(300);
-    const u = await page.$eval('header .header-user .account-btn', (e) => [e.querySelector('.header-user-name').textContent, e.title, e.getBoundingClientRect().right]);
+    const u = await page.$eval('header .header-user .account-btn', (e) => [e.getAttribute('aria-label'), e.title, e.getBoundingClientRect().right]);
     await page.click('header .account-btn'); await page.waitForSelector('.account-menu').catch(() => {});
     const radios = await page.$$eval('.account-menu [role=menuitemradio]', (es) => es.length);
     await page.keyboard.press('Escape');
-    check(u[0] === 'denis@acme.com' && /editor, Team/.test(u[1]) && u[2] > 1100 && radios === 3,
+    check(u[0] === 'Аккаунт: denis@acme.com' && /editor, Team/.test(u[1]) && u[2] > 1100 && radios === 3,
       `the top bar names the person on the right, roles on hover, two roles: «act as» in the account menu (${u.join(' | ')} | ${radios})`);
     check(await page.$('section.author') === null && await page.$('input.author-name') === null, 'Settings asks no name');
 

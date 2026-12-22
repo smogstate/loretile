@@ -54,7 +54,8 @@ const KEY = 'k'.repeat(40);
   });
   const BTN = '.header-user .account-btn';
   const menu = (page) => page.evaluate(() => { const m = document.querySelector('.account-menu[role=menu]');
-    return m && { who: m.querySelector('.account-who')?.textContent,
+    return m && { who: m.querySelector('.account-name')?.textContent, email: m.querySelector('.account-email')?.textContent ?? null,
+      big: !!m.querySelector('.account-who .account-avatar.lg'),
       radios: [...m.querySelectorAll('[role=menuitemradio]')].map((e) => e.textContent.replace('✓', '') + (e.getAttribute('aria-checked') === 'true' ? '*' : '')),
       items: [...m.querySelectorAll('[role^=menuitem]')].map((e) => e.textContent.replace('✓', '')),
       note: m.querySelector('.account-note')?.textContent, focus: document.activeElement?.textContent.replace('✓', '') }; });
@@ -64,14 +65,26 @@ const KEY = 'k'.repeat(40);
     const items = await page.$$('.account-menu [role=menuitemradio]');
     await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle0' }), items[i].click()]);
   };
-  const badge = (page) => page.$eval(BTN + ' .role-badge', (e) => e.textContent).catch(() => null);
+  // acting as one role: the ring and the dot, and the role's name in the label (never colour alone)
+  const badge = (page) => page.$eval(BTN, (e) => e.querySelector('.account-avatar.acting .role-dot')
+    ? (e.getAttribute('aria-label').match(/«(.+)»/) || [])[1] || '?' : null).catch(() => null);
+  // Gmail-like: the button is the round avatar, its initials, nothing else
+  const bar = (page) => page.$eval(BTN, (e) => { const a = e.querySelector('.account-avatar'), b = a.getBoundingClientRect();
+    return { text: e.textContent, initials: a.textContent, round: getComputedStyle(a).borderRadius === '50%' && Math.abs(b.width - b.height) < 1 && b.width >= 32 && b.width <= 36,
+      caret: !!e.querySelector('.caret, svg'), label: e.getAttribute('aria-label'), popup: e.getAttribute('aria-haspopup'), expanded: e.getAttribute('aria-expanded') }; });
   try {
     const olga = await as('olga@acme.com', 'credit-officer, clerk');
     check(await until(olga, () => document.querySelectorAll('.tasks .task-card').length === 2), `all my roles: both cards (${await cards(olga)})`);
-    check(await badge(olga) === null && await olga.$('.account-menu') === null, 'all my roles: no badge, the menu closed');
+    check(await badge(olga) === null && await olga.$('.account-menu') === null, 'all my roles: no ring or dot, the menu closed');
+    const b0 = await bar(olga);
+    check(b0.text === 'O' && b0.initials === 'O' && b0.round && !b0.caret, `the button is a round avatar with the initials only, no chevron, no name (${JSON.stringify(b0)})`);
+    check(b0.label === 'Аккаунт: olga@acme.com' && b0.popup === 'menu' && b0.expanded === 'false', `aria-label, aria-haspopup, aria-expanded (${b0.label} ${b0.popup} ${b0.expanded})`);
     await olga.click(BTN); await olga.waitForSelector('.account-menu');
     const m0 = await menu(olga);
-    check(m0.who === 'olga@acme.com', `the button opens the menu: the full address on top (${m0.who})`);
+    check(m0.who === 'olga@acme.com' && m0.big && await olga.$eval(BTN, (e) => e.getAttribute('aria-expanded')) === 'true',
+      `the button opens the card: the avatar larger, the name/address on top, expanded (${m0.who})`);
+    const right = await olga.evaluate(() => [document.querySelector('.account-menu').getBoundingClientRect().right, document.querySelector('.account-btn').getBoundingClientRect().right]);
+    check(Math.abs(right[0] - right[1]) < 3, `the card is anchored under the avatar on the right edge (${right.join(' / ')})`);
     check(m0.radios.join('|') === 'Все мои роли*|Credit officer|Clerk', `«Act as»: «Все мои роли» checked, each role readable (${m0.radios.join('|')})`);
     check(/нельзя утвердить/.test(m0.note || ''), `the muted line: still you (${m0.note})`);
     check(m0.items.includes('Настройки') && !m0.items.includes('Выйти'), `Settings, no Sign out with the proxy's sign-in (${m0.items.join('|')})`);
@@ -96,11 +109,14 @@ const KEY = 'k'.repeat(40);
     check(await until(olga, () => document.querySelectorAll('.tasks .task-card').length === 1), `acting as clerk: the clerk's card only (${await cards(olga)})`);
     check(await cards(olga) === 'E', 'and it is the clerk\'s');
     check(await ticketRoles(olga) === 'clerk', 'a ticket carries the active role only');
-    check(await badge(olga) === 'Clerk', `the button carries the role's badge (${await badge(olga)})`);
+    check(await badge(olga) === 'Clerk', `the avatar carries the role's ring and dot, the label names it (${await badge(olga)})`);
+    check((await bar(olga)).text === 'O', 'acting: still only the initials in the bar');
     const title = await olga.$eval(BTN, (e) => e.title);
     check(/olga@acme\.com/.test(title) && /Clerk/.test(title), `the tooltip: the address and the role (${title})`);
     await olga.click(BTN); await olga.waitForSelector('.account-menu');
-    check((await menu(olga)).radios.join('|') === 'Все мои роли|Credit officer|Clerk*', 'the menu checks the active role');
+    const m1 = await menu(olga);
+    check(m1.radios.join('|') === 'Все мои роли|Credit officer|Clerk*', 'the menu checks the active role');
+    check(await olga.$eval('.account-menu .account-acting', (e) => e.textContent).catch(() => '') === 'в роли «Clerk»', 'the card names the role it acts as');
     await olga.keyboard.press('Escape');
 
     await olga.reload({ waitUntil: 'networkidle0' });
@@ -108,7 +124,7 @@ const KEY = 'k'.repeat(40);
     check(await until(olga, () => document.querySelectorAll('.tasks .task-card').length === 1), 'and its tasks with it');
 
     await choose(olga, 'Все мои роли');
-    check(await badge(olga) === null, '«Все мои роли» removes the badge');
+    check(await badge(olga) === null, '«Все мои роли» removes the ring and the dot');
     await olga.goto(app.base + '#/conversations', { waitUntil: 'networkidle0' });
     check(await until(olga, () => document.querySelectorAll('.tasks .task-card').length === 2), `«Все мои роли»: both cards again (${await cards(olga)})`);
     check(await ticketRoles(olga) === 'credit-officer,clerk', '… and every role on a ticket');
@@ -118,10 +134,10 @@ const KEY = 'k'.repeat(40);
     check(await ticketRoles(olga) === 'credit-officer,clerk', 'a role not held never adds one: ignored');
 
     const ivan = await as('ivan@acme.com', 'clerk');
-    check(await ivan.$(BTN) !== null && await badge(ivan) === null, 'one role: the button, no badge');
+    check(await ivan.$(BTN) !== null && await badge(ivan) === null, 'one role: the avatar, no ring or dot');
     await ivan.click(BTN); await ivan.waitForSelector('.account-menu');
     const mi = await menu(ivan);
-    check(mi.who === 'ivan@acme.com' && !mi.radios.length && !mi.note && mi.items.join('|') === 'Настройки', `one role: a menu without «Act as» (${mi.items.join('|')})`);
+    check(mi.who === 'ivan@acme.com' && mi.email === null && !mi.radios.length && !mi.note && mi.items.join('|') === 'Настройки', `one role: a menu without «Act as» (${mi.items.join('|')})`);
   } finally {
     await browser.close();
     await app.stop();

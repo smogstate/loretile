@@ -164,8 +164,9 @@ const ONT = 'urn:test:pal:services', DATA = 'urn:test:pal:fleet';
     check(rs.join('|') === '*Все мои роли|Credit officer|Clerk', 'All my roles, then each role, the active one marked: ' + rs.join('|'));
     await olga.type('.cmd-sub .cmd-input', 'clerk'); await sleep(200);
     await Promise.all([olga.waitForNavigation({ waitUntil: 'networkidle0' }).catch(() => {}), olga.keyboard.press('Enter')]);
-    await olga.waitForFunction(() => document.querySelector('.header-user .role-badge')?.textContent === 'Clerk', { timeout: 10000 }).catch(() => {});
-    check(await olga.$eval('.header-user .role-badge', (e) => e.textContent).catch(() => '') === 'Clerk', 'a pick acts as that role (the top bar\'s badge agrees)');
+    const acting = () => !!document.querySelector('.header-user .account-avatar.acting') && /«Clerk»/.test(document.querySelector('.header-user .account-btn').getAttribute('aria-label'));
+    await olga.waitForFunction(acting, { timeout: 10000 }).catch(() => {});
+    check(await olga.evaluate(acting), 'a pick acts as that role (the top bar\'s avatar agrees)');
   } finally {
     await browser2.close();
     await app2.stop();

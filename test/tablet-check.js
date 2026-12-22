@@ -46,7 +46,7 @@ const measure = () => {
 const inView = (b, m) => b && b.top >= 0 && b.left >= 0 && b.bottom <= m.H + 0.5 && b.right <= m.W + 0.5 && b.w > 0;
 
 // the top bar, signed in (the proxy's headers) with two roles and acting as one (the account button's
-// role badge; under 700 px the initials with a dot), on the guide demo (three courses: the hats
+// round initials avatar at every width, a ring and a dot while acting), on the guide demo (three courses: the hats
 // and «данные · Learning · 3 курса») and on a graph of a long title
 const HEADER_SIZES = [[600, 1000], [768, 1024], [800, 1280], [1000, 600], [390, 844]];
 const WHO = { LORETILE_USER: 'someone.with.a.long.name@example.com', LORETILE_ROLES: 'editor,reviewer' };
@@ -93,12 +93,12 @@ async function header(browser) {
         if (gid !== LONG) check(m.items.some((x) => /hats/.test(x.cls)), `${at}: the hats are there`);
         const acct = await page.evaluate(() => { const b = document.querySelector('header .account-btn');
           const shown = (s) => { const e = b?.querySelector(s); return !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0; };
-          return b && { title: b.title, badge: shown('.role-badge') && b.querySelector('.role-badge').textContent, name: shown('.header-user-name'),
-            avatar: shown('.account-avatar'), dot: shown('.role-dot') }; });
+          return b && { title: b.title, text: b.textContent, label: b.getAttribute('aria-label'),
+            avatar: shown('.account-avatar.acting'), dot: shown('.role-dot'), w: b.querySelector('.account-avatar').getBoundingClientRect().width }; });
         check(acct && /someone\.with\.a\.long\.name@example\.com/.test(acct.title) && /Reviewer/.test(acct.title),
           `${at}: the account button's title holds the full address and the role (${acct && acct.title.replace(/\n/g, ' / ')})`);
-        check(acct && (width < 700 ? acct.avatar && acct.dot && !acct.name && !acct.badge : acct.name && acct.badge === 'Reviewer' && !acct.avatar),
-          `${at}: ${width < 700 ? 'the initials avatar with the role\'s dot' : 'the name and the «Reviewer» badge'} (${JSON.stringify(acct && { ...acct, title: undefined })})`);
+        check(acct && acct.avatar && acct.dot && acct.text === 'SW' && acct.w >= 32 && acct.w <= 36 && /«Reviewer»/.test(acct.label),
+          `${at}: the round initials avatar only, the role's ring and dot, the label names it (${JSON.stringify(acct && { ...acct, title: undefined })})`);
         SHOTS && await page.screenshot({ path: `${SHOTS}/header-${width}x${height}-${gid === LONG ? 'long' : 'guide'}.png`, clip: { x: 0, y: 0, width, height: 140 } });
         await page.close();
       }

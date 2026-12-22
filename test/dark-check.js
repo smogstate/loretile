@@ -190,6 +190,21 @@ const LOOK = (sels) => {
           '.conv-when', '.conv-msg.other .conv-said code', '.conv-msg.other .conv-said a', '.conv-day span', '.conv-at.me']);
       const bubbles = await page.evaluate(LOOK, ['.conv-msg.own .conv-bubble', '.conv-msg.other .conv-bubble', '.conv-msg.ai .conv-bubble']);
       check(new Set(Object.values(bubbles).map((l) => l && l.bg.join())).size === 3, `${theme} conversation: own, others' and the assistant's bubbles each their own colour ${JSON.stringify(Object.values(bubbles).map((l) => l && l.bg))}`);
+      // Home (loretile.home): a tile of bars and a list — labels, values, the bars themselves (≥ 3 against the tile)
+      if (theme === 'light') {
+        await page.evaluate(async (d) => {
+          for (const [title, q] of [['Среды', 'MATCH (s:Service) RETURN s.env AS env, count(*) AS n'], ['Все сервисы', 'MATCH (s:Service) RETURN s ORDER BY s.title']])
+            await fetch('api/home', { method: 'POST', headers: { 'content-type': 'application/edn' },
+              body: `{:op "add" :author {:id "a-test" :name "Вера"} :tile {:kind "query" :title "${title}" :graph "${d}" :query "${q.replace(/"/g, '\\"')}"}}` });
+        }, DATA);
+      }
+      await page.goto(app.base + '#/home', { waitUntil: 'networkidle0' });
+      await page.waitForSelector('.tile-bar-svg rect', { timeout: 15000 }).catch(() => {});
+      await page.waitForSelector('.tile-list .tile-type', { timeout: 15000 }).catch(() => {}); await sleep(300);
+      await shot('home');
+      await judge('home', ['.home-grid .tile'], ['.home-head h2', '.tile-title', '.tile-number', '.tile-bar-label', '.tile-bar-value', '.tile-list a', '.tile-list .tile-type', '.tile-list .tile-field']);
+      const rect = (await page.evaluate(LOOK, ['.tile-bar-svg rect']))['.tile-bar-svg rect'];
+      check(rect && rect.contrast >= 3, `${theme} home: a bar stands out from its tile (contrast ${rect && rect.contrast.toFixed(2)})`);
       await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(500);
 
       // a big graph: the star system, its hubs, the breadcrumb, the note

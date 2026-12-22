@@ -409,4 +409,6 @@
    :chat/apply {:ru "Применить" :de "Anwenden" :en "Apply"}
    :guide/build-unreadable {:ru "Не смог прочитать «{name}»: {error}. Ничего не создано." :de "„{name}“ konnte nicht gelesen werden: {error}. Nichts wurde angelegt." :en "Could not read “{name}”: {error}. Nothing was created."}
    :chat/filter-tag {:ru "фильтр" :de "Filter" :en "filter"}
+   :chat/tile-tag {:ru "плитка для Главной" :de "Kachel für die Startseite" :en "tile for Home"}
+   :chat/tile-added {:ru "Плитка «{title}» на Главной." :de "Kachel „{title}“ liegt auf der Startseite." :en "Tile «{title}» is on your Home."}
    :chat/filter-saved {:ru "Фильтр «{title}» сохранён — он под кнопкой фильтра на карте." :de "Filter „{title}“ gespeichert — er liegt unter der Filter-Schaltfläche der Karte." :en "Filter «{title}» saved — it is under the map's Filter button."}})

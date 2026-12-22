@@ -24,6 +24,45 @@
    :ui/topic-added {:ru "Добавлено: «{title}»" :de "Hinzugefügt: „{title}“" :en "Added: “{title}”"}
    :ui/add {:ru "Добавить" :de "Hinzufügen" :en "Add"}
    :ui/cancel {:ru "Отмена" :de "Abbrechen" :en "Cancel"}
+   ;; Home of tiles (loretile.home)
+   :ui/home {:ru "Главная" :de "Startseite" :en "Home"}
+   :ui/pin-to-home {:ru "На Главную" :de "Auf die Startseite" :en "Pin to Home"}
+   :ui/home-pinned {:ru "Добавлено на Главную" :de "Auf der Startseite" :en "Pinned to Home"}
+   :ui/home-pin-failed {:ru "Не добавлено на Главную: {why} {error}" :de "Nicht auf der Startseite: {why} {error}" :en "Not pinned to Home: {why} {error}"}
+   :ui/home-kind-my-tasks {:ru "Мои задачи" :de "Meine Aufgaben" :en "My tasks"}
+   :ui/home-kind-mentions {:ru "Упоминания" :de "Erwähnungen" :en "Mentions"}
+   :ui/home-kind-not-reviewed {:ru "Не просмотрено" :de "Nicht geprüft" :en "Not reviewed"}
+   :ui/home-kind-watches {:ru "Наблюдения" :de "Beobachtungen" :en "Watches"}
+   :ui/home-show-all {:ru "Показать все ({n})" :de "Alle zeigen ({n})" :en "Show all ({n})"}
+   :ui/home-bar-other {:ru "Другие ({n})" :de "Andere ({n})" :en "Other ({n})"}
+   :ui/home-loading {:ru "Загрузка…" :de "Wird geladen…" :en "Loading…"}
+   :ui/home-error {:ru "Не загрузилось: {why}" :de "Nicht geladen: {why}" :en "Did not load: {why}"}
+   :ui/home-no-access {:ru "Нет доступа" :de "Kein Zugriff" :en "No access"}
+   :ui/home-deleted {:ru "Граф удалён" :de "Graph gelöscht" :en "Graph deleted"}
+   :ui/home-needs-fix {:ru "Нужно исправить" :de "Muss korrigiert werden" :en "Needs a fix"}
+   :ui/home-open-map {:ru "Открыть на карте" :de "Auf der Karte öffnen" :en "Open on the map"}
+   :ui/home-rename {:ru "Переименовать" :de "Umbenennen" :en "Rename"}
+   :ui/home-edit-query {:ru "Изменить запрос" :de "Abfrage bearbeiten" :en "Edit query"}
+   :ui/home-undo {:ru "Отменить изменение запроса" :de "Abfrageänderung rückgängig" :en "Undo the query change"}
+   :ui/home-show-number {:ru "Показать числом" :de "Als Zahl zeigen" :en "Show as a number"}
+   :ui/home-show-list {:ru "Показать списком" :de "Als Liste zeigen" :en "Show as a list"}
+   :ui/home-show-table {:ru "Показать таблицей" :de "Als Tabelle zeigen" :en "Show as a table"}
+   :ui/home-show-bar {:ru "Показать столбцами" :de "Als Balken zeigen" :en "Show as bars"}
+   :ui/home-show-map {:ru "Показать картой" :de "Als Karte zeigen" :en "Show as a map"}
+   :ui/home-small {:ru "Узкая" :de "Schmal" :en "Small"}
+   :ui/home-wide {:ru "Широкая" :de "Breit" :en "Wide"}
+   :ui/home-move {:ru "Переместить" :de "Verschieben" :en "Move"}
+   :ui/home-move-hint {:ru "Стрелки перемещают плитку, Enter — готово" :de "Pfeiltasten verschieben die Kachel, Enter beendet" :en "Arrow keys move the tile, Enter when done"}
+   :ui/home-remove {:ru "Убрать с Главной" :de "Von der Startseite entfernen" :en "Remove"}
+   :ui/home-since-seen {:ru "Пришло и ушло с тех пор, как вы смотрели" :de "Dazugekommen und weggefallen seit Ihrem letzten Blick" :en "Came and went since you last looked"}
+   :ui/home-examples {:ru "Из примеров" :de "Aus den Beispielen" :en "From the examples"}
+   :ui/home-examples-none {:ru "Нет примеров для ваших графов" :de "Keine Beispiele für Ihre Graphen" :en "No examples fit your graphs"}
+   :ui/home-ask {:ru "Спросить ассистента" :de "Den Assistenten fragen" :en "Ask the assistant"}
+   :ui/home-pin-hint {:ru "Вид, запрос или фильтр добавляется кнопкой «На Главную» на карте." :de "Eine Ansicht, Abfrage oder einen Filter legt „Auf die Startseite“ auf der Karte ab." :en "Pin a view, a query or a filter from the map with «Pin to Home»."}
+   :ui/home-add {:ru "Добавить плитку" :de "Kachel hinzufügen" :en "Add a tile"}
+   :ui/home-empty {:ru "Плиток нет — добавьте кнопкой «+»." :de "Keine Kacheln — fügen Sie mit „+“ eine hinzu." :en "No tiles — add one with «+»."}
+   :ui/home-add-to {:ru "Добавить на Главную" :de "Zur Startseite hinzufügen" :en "Add to Home"}
+   :ui/home-add-watch {:ru "Добавить и следить" :de "Hinzufügen und beobachten" :en "Add and watch"}
    :ui/save {:ru "Сохранить" :de "Speichern" :en "Save"}
    :ui/saved {:ru "Сохранено" :de "Gespeichert" :en "Saved"}
    :ui/edit {:ru "Изменить" :de "Bearbeiten" :en "Edit"}
@@ -500,6 +539,8 @@
    :ui/authorship {:ru "Добавлено: {a} · изменено: {b}, {d}" :de "Hinzugefügt von {a} · zuletzt geändert von {b} am {d}" :en "Added by {a} · last changed by {b} on {d}"}
    :ui/author-heading {:ru "Автор" :de "Autor·in" :en "Author"}
    :ui/author-roles {:ru "Роли: {roles}" :de "Rollen: {roles}" :en "Roles: {roles}"}
+   :ui/account {:ru "Аккаунт: {name}" :de "Konto: {name}" :en "Account: {name}"}
+   :ui/acting-as {:ru "в роли «{role}»" :de "handelt als «{role}»" :en "acting as {role}"}
    :ui/act-as {:ru "Действовать в роли" :de "Handeln als" :en "Act as"}
    :ui/all-my-roles {:ru "Все мои роли" :de "Alle meine Rollen" :en "All my roles"}
    :ui/still-you {:ru "Вы остаётесь собой: нельзя утвердить то, что начали сами."

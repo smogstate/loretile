@@ -80,6 +80,7 @@
                                 (loretile.server.cards, wiki/Cards.md): start | post | decide | withdraw | get,
                                 idempotent by the command id; the /api/patch door
      POST /api/tasks            {op inbox|stamp|decide} → the person's task cards («My tasks»)
+     POST /api/home             {op list|add|update|undo|watch|seen|remove|reorder|run|examples|vocabulary} → the person's Home of tiles
      POST /api/ticket           {client} → {ticket exp}: an E18 ticket for the signed-in person (loretile.server.ticket)
      POST /api/people           {op me|absence|absence-clear|search|channels-set …} → the signed-in person's absence,
                                 delegate and channels (E9, E10 — loretile.server.people); a named client with a
@@ -118,6 +119,7 @@
             [loretile.server.embed :as embed]
             [loretile.server.embedder :as embedder]
             [loretile.server.graphs :as graphs]
+            [loretile.server.home :as home]
             [loretile.server.llm-cap :as llm-cap]
             [loretile.server.llm-route :as llm-route]
             [loretile.server.log :refer [log]]
@@ -1042,6 +1044,24 @@
                          body)]
               (send-json! ex status (json/write-str body :escape-unicode false))))))
 
+(defn- home-api!
+  "POST /api/home {op …} (loretile.server.home) — the person's Home of tiles:
+   signed in, the person is who signed in; with sign-in off, who the body's
+   `author` says (this device's author id, as conversations). A tile is
+   only ever read by its owner; it runs as them — each graph it names
+   through `access/role`, the one check — and watching one is the watches
+   op's right on its graph (`access/refusal`, `role-refusal`). EDN both ways."
+  [^HttpExchange ex]
+  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))
+        p (if *person* (select-keys *person* [:id :name :roles]) (when (map? b) (:author b)))
+        may-watch (fn [gid] (when-let [[st text] (or (access/refusal gid p "watches" {:op "watch"}) (role-refusal *person* "watches" {:op "watch"}))]
+                              [st {:error text}]))]
+    (cond
+      (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
+      (not (map? b)) (send-text! ex 400 "POST {:op list|add|update|undo|watch|seen|remove|reorder|run|examples|vocabulary …}")
+      (conversations/author-problem p) (send-edn! ex 400 {:error (conversations/author-problem p)})
+      :else (let [[status body] (home/api p b (visible-to p) may-watch)] (send-edn! ex status body)))))
+
 (defn- ticket-api!
   "POST /api/ticket {client} → {ticket exp}: an E18 ticket (loretile.server.
    ticket) naming the signed-in person to client `client`, signed with its
@@ -1292,6 +1312,7 @@
       (= path "/api/changesets") (changesets-api! ex)
       (= path "/api/cards") (cards-api! ex)
       (= path "/api/tasks") (tasks-api! ex)
+      (= path "/api/home") (home-api! ex)
       (= path "/api/ticket") (ticket-api! ex)
       (= path "/api/people") (people-api! ex)
       (= path "/api/changeset") (changeset-api! ex)

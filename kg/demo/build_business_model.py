@@ -18,7 +18,7 @@ measure says what is counted), a step's number (`follows` orders the steps).
 Same conventions as build_platform.py: every translatable string next to its
 Russian original, the same ids in every locale. Regenerate:
 python3 kg/demo/build_business_model.py"""
-from build_platform import L, LOCS, edn, tr, write_filters
+from build_platform import L, LOCS, edn, tr, write_filters, write_tiles
 
 T0 = 1757300000000
 CORE = "urn:loretile:pack:core:1.0.0"   # the pack it includes, prefix «core»
@@ -139,6 +139,15 @@ FILTERS = [
      "n:Measure and target is null"),
 ]
 
+# Home tiles shipped with the model (build_platform.write_tiles): (id, title, query, display) —
+# offered on a person's own data graph on «Бизнес» (no data demo uses it)
+TILES = [
+    ("no-performer", L("Шаги без исполнителя", "Steps nobody performs", "Schritte ohne Ausführende"),
+     "MATCH (n:Step) WHERE NOT EXISTS { (n)<-[:performs]-(:Role) } RETURN count(*) AS steps", "number"),
+    ("process-without-owner", L("Процессы без владельца", "Processes without an owner", "Prozesse ohne Eigentümer"),
+     "MATCH (n:Process) WHERE NOT EXISTS { (n)-[:`core/owned-by`]->() } RETURN n, n.`core/criticality` AS criticality ORDER BY n.title", "table"),
+]
+
 
 def model(loc):
     events = []
@@ -176,4 +185,5 @@ if __name__ == "__main__":
             for e in out[loc]:
                 f.write(edn(e) + "\n")
     n_filters = write_filters("business-model", FILTERS, "build_business_model.py")
+    write_tiles("business-model", TILES, "build_business_model.py")
     print(f"business-model.{{ru,de,en}}.edn: {len(out['ru'])} events, {len(TYPES)} nodes, {len(RELATIONS)} edges, {n_filters} shipped filters")

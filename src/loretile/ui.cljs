@@ -14,6 +14,7 @@
             [loretile.guide :as guide]
             [loretile.fields :as fields]
             [loretile.filters :as filters]
+            [loretile.home :as home]
             [loretile.fold :as fold]
             [loretile.ops :as ops]
             [loretile.person :as person]
@@ -142,6 +143,8 @@
               (= h "#/settings") {:view :settings}
               (= h "#/ontology") {:view :ontology}
               (= h "#/graphs") {:view :graphs}
+              ;; the person's Home of tiles (loretile.home): across graphs, no graph needed
+              (= h "#/home") {:view :home}
               ;; conversations (2026-12-16): the person's own list; the open graph's own ones
               (= h "#/conversations") {:view :conversations}
               (= h "#/conversations/graph") {:view :graph-conversations}
@@ -2850,6 +2853,9 @@
                  (when-not store/viewer?
                    [:button.view-pin {:class (when pinned "on") :on-click #(scene/pin! v (not pinned))}
                     [icons/icon :pin] (t (if pinned :ui/view-unpin :ui/view-pin))])
+                 ;; Home (loretile.home): the view as a tile, by reference
+                 [:button.view-home-pin {:on-click #(home/pin! {:kind "view" :graph gid :view-id id :title title} snack!)}
+                  [icons/icon :pin] (t :ui/pin-to-home)]
                  (when (scene/own? v)
                  [:button.view-rename {:on-click #(when-let [s (js/prompt (t :ui/view-rename) title)]
                                                     (when-not (str/blank? s) (scene/rename! v (str/trim s))))}
@@ -2994,6 +3000,12 @@
       ;; act on what the view shows: one change, asked with its count
       (when (and cur (writable?) (seq (:ids cur)) (not (:ontology-graph? (store/kg))))
         [:button.vb-btn.vb-act {:on-click #(reset! results/act-open {:kind :field})} (t :ui/act-btn {"{n}" (count (:ids cur))})])
+      ;; Home (loretile.home): this view's query copied into a tile
+      (when-let [qt (and cur (filters/query-of))]
+        [:button.vb-btn.vb-pin-home {:title (t :ui/pin-to-home) :on-click #(home/pin! {:kind "query" :graph @store/current :query qt
+                                                                                         :title (when (and saved (not dirty?)) (:title saved))}
+                                                                                        snack!)}
+         (t :ui/pin-to-home)])
       (when cur
         [:button.vb-btn.vb-query {:title (t :ui/query-title) :on-click #(reset! filters/query-open {:text (or (filters/query-of) "") :edit? (some? (filters/query-of))})} (t :ui/query-btn)])
       (when cur
@@ -5491,7 +5503,8 @@
               (when courseable? {:label (t :ui/new-course) :icon :plus :run #(goto! "#/course/new")})]))
    (map #(assoc % :cmd true)
         (remove nil?
-                [{:label (t :ui/graphs) :icon :graphs :run #(goto! "#/graphs")}
+                [{:label (t :ui/home) :icon :rows :run #(goto! "#/home")}
+                 {:label (t :ui/graphs) :icon :graphs :run #(goto! "#/graphs")}
                  {:label (t :ui/conversations) :icon :chat :run #(goto! "#/conversations")}
                  (when-not store/viewer? {:label (t :ui/new-graph) :icon :graph :run #(new-graph-asked!)})
                  {:label (t :ui/undo) :icon :back :hint "Ctrl+Z" :run #(undo-asked!)}
@@ -7557,6 +7570,8 @@
          ;; every graph's courses, opened here or not (novice walk 2026-12-06)
          (when (seq (catalog-entries))
            [:a.nav-courses {:role "button" :tab-index 0 :on-click #(go "#/courses")} [icons/icon :notes] (t :ui/courses)])
+         ;; the person's Home of tiles: every graph's, no graph needed
+         [:a.nav-home {:role "button" :tab-index 0 :on-click #(go "#/home")} [icons/icon :rows] (t :ui/home)]
          ;; graphs and ontologies are managed in their own views (Denis
          ;; 2026-11-19): open, rename, export, delete — the drawer only navigates
          [:a.nav-graphs {:role "button" :tab-index 0 :on-click #(go "#/graphs")} [icons/icon :graphs] (t :ui/graphs)]
@@ -8125,22 +8140,27 @@
 (defn- role-hue "A role's stable hue: the same name, the same colour." [r]
   (reduce (fn [h c] (mod (+ (* 31 h) (.charCodeAt c 0)) 360)) 7 (str r)))
 
-(defn- initials "«someone.with.long@x» → «SW», «Robert P» → «RP»." [n]
-  (let [ws (remove str/blank? (str/split (first (str/split (str n) #"@")) #"[\s._-]+"))]
-    (str/upper-case (apply str (map first (take 2 ws))))))
+(defn- account-avatar
+  "The person as a round initials avatar, its colour a hue from their id (as
+   conversations draw people); acting as one role, a ring and a dot in the role's colour."
+  [p cls]
+  [:span.account-avatar {:class [cls (when (:acting p) "acting")] :aria-hidden true
+                         :style (cond-> {"--h" (conv/hue (:id p))} (:acting p) (assoc "--role-h" (role-hue (:acting p))))}
+   (conv/initials (:name p))
+   (when (:acting p) [:span.role-dot])])
 
 (defn- account-menu
-  "The top bar's ACCOUNT MENU (wiki/Sign-In.md § 3c): the person's label is the
-   button — a role badge while acting as one role; the menu holds the full
-   address, «Act as» (past one role, `store/act-as!`), Settings and, signed in
-   by OIDC, Sign out. Under 700 px the button is an initials avatar, a dot in
-   the role's colour while acting; the role's name always in the menu and the title."
+  "The top bar's ACCOUNT MENU (wiki/Sign-In.md § 3c), Gmail-like: the button is
+   a round initials avatar only, at every width — a ring and a dot in the role's
+   colour while acting as one (its name in the title, the label and the menu,
+   never colour alone). The menu, a card under it on the right: the avatar
+   larger, the name and the full address, «Act as» (past one role,
+   `store/act-as!`), Settings and, signed in by OIDC, Sign out."
   [p]
   (r/with-let [open (r/atom false) btn (atom nil) menu (atom nil)]
     (let [acting (:acting p)
           roles (store/held-roles)
-          who (or (:email p) (:name p))
-          hue {:style {"--role-h" (role-hue acting)}}
+          email (or (:email p) (:name p))
           close! (fn [refocus?] (reset! open false) (when refocus? (some-> @btn .focus)))
           items #(some-> @menu (.querySelectorAll "[role^=menuitem]") array-seq vec)
           move! (fn [f] (let [is (items) i (.indexOf (to-array is) js/document.activeElement)]
@@ -8162,16 +8182,14 @@
       [:span.header-user
        [:button.account-btn
         {:ref #(reset! btn %) :aria-haspopup "menu" :aria-expanded @open
-         :title (str/join "\n" (remove nil? [who
-                                              (when acting (str (t :ui/act-as) ": " (role-label acting)))
-                                              (when (seq roles) (t :ui/author-roles {"{roles}" (str/join ", " roles)}))]))
+         :aria-label (str (t :ui/account {"{name}" (:name p)})
+                          (when acting (str " · " (t :ui/acting-as {"{role}" (role-label acting)}))))
+         :title (str/join "\n" (distinct (remove nil? [(:name p) email
+                                                        (when acting (t :ui/acting-as {"{role}" (role-label acting)}))
+                                                        (when (seq roles) (t :ui/author-roles {"{roles}" (str/join ", " roles)}))])))
          :on-click #(swap! open not)
          :on-key-down #(when (= "ArrowDown" (.-key %)) (.preventDefault %) (reset! open true))}
-        [:span.account-avatar (merge {:aria-hidden true :data-initials (initials (:name p))} hue)
-         (when acting [:span.role-dot])]
-        [icons/icon :person] [:span.header-user-name (:name p)]
-        (when acting [:span.role-badge hue (role-label acting)])
-        [:span.caret {:aria-hidden true}]]
+        [account-avatar p nil]]
        (when @open
          [:<>
           [:div.menu-scrim {:on-click #(close! false)}]
@@ -8179,7 +8197,11 @@
                               :ref (fn [el] (reset! menu el)
                                      (when el (js/setTimeout #(some-> (or (.querySelector el "[aria-checked=true]")
                                                                           (.querySelector el "[role^=menuitem]")) .focus) 0)))}
-           [:div.account-who {:role "presentation"} who]
+           [:div.account-who {:role "presentation"}
+            [account-avatar p "lg"]
+            [:div.account-name (:name p)]
+            (when (not= email (:name p)) [:div.account-email email])
+            (when acting [:div.account-acting (t :ui/acting-as {"{role}" (role-label acting)})])]
            ;; several roles: act as one — one role, nothing to choose
            (when (> (count roles) 1)
              [:div {:role "group" :aria-label (t :ui/act-as)}
@@ -8187,6 +8209,8 @@
               [radio nil (t :ui/all-my-roles)]
               (for [r roles] ^{:key r} [radio r (role-label r)])
               [:div.account-note.muted {:role "presentation"} (t :ui/still-you)]])
+           [:a.account-home {:role "menuitem" :tab-index -1 :href "#/home" :on-click #(close! false)}
+            [icons/icon :rows] (t :ui/home)]
            [:a.account-settings {:role "menuitem" :tab-index -1 :href "#/settings" :on-click #(close! false)}
             [icons/icon :gear] (t :ui/settings)]
            (when (:sign-out llm/backend)
@@ -8245,7 +8269,7 @@
        [:div.hint.link-hint (i18n/tk (fold/graph-kind kg) :ui/link-mode-hint)])
      (when-let [from @path-from]
        [:div.hint.path-hint (i18n/tk (fold/graph-kind kg) :ui/view-path-hint {"{title}" (title-of from)})])
-     (when-not (#{:catalog :learn :settings :graphs :ontology :conversations :graph-conversations} (:view @route))
+     (when-not (#{:catalog :learn :settings :graphs :ontology :conversations :graph-conversations :home} (:view @route))
        [own-copy-note])
      (let [view (:view @route)
            split {:class (str "win-" (name (if (= :chat view) @chat/size @win-size)))}]
@@ -8256,7 +8280,7 @@
          [:div.split split [graphs-page] [chat/chat-view]]
          ;; no graph open (a first visit, the last one deleted): the Graphs view
          ;; stands for every screen of a graph (the learner's catalog spans graphs)
-         (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn :conversations} view)))
+         (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn :conversations :home} view)))
          [graphs-page]
          :else
        (case view
@@ -8276,6 +8300,7 @@
          :settings [settings-page]
          :ontology [ontology-page kg]
          :graphs [graphs-page]
+         :home [home/page]
          :conversations [conv/page {:graph-name graph-name :open! open-conversation!}]
          ;; the graph's own conversations (and its saved views'), from the top bar
          :graph-conversations [:div.page.conv-page

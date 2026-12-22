@@ -1158,7 +1158,7 @@
 ;; what the map shows (wiki/Views.md § The assistant): the map stands beside the chat
 (def ^:private view-reads
   #{"view-show" "view-expand" "view-path" "view-select" "view-find" "view-cycles" "view-galaxy" "view-hide" "view-back" "view-home"
-    "view-current" "view-save" "view-list" "view-open" "view-rename" "view-pin" "filter-propose" "filter-list" "view-query" "query-help"})
+    "view-current" "view-save" "view-list" "view-open" "view-rename" "view-pin" "filter-propose" "tile-propose" "filter-list" "view-query" "query-help"})
 (defn- intake-reads []
   (cond-> (into view-reads #{"search-nodes" "open-node" "list-nodes" "list-edges" "find-cycles" "check-cqs" "describe-ontology"
                              "check-model" "validate-json" "list-graphs" "list-changesets" "list-conversations" "search-conversations" "open-conversation"})
@@ -1192,6 +1192,8 @@
    " Просьба про карту — не материал: ничего не предлагай (concepts, types, relations — пустые)."
    ;; i18n-ignore
    " ФИЛЬТР (условие на узлы под рукой: «сделай фильтр…», «отбирать сервисы alpha») — карточка filter-propose, сохранённые — filter-list;"
+   ;; i18n-ignore
+   " ПЛИТКА на Главную («добавь на главную», «плитку со счётчиком…», «следить за числом…») — карточка tile-propose: запрос (подсчёт — RETURN count(*); столбцы — RETURN n.x, count(*)), название; пользователь сам добавит;"
    ;; i18n-ignore
    " ВИД ЗАПРОСОМ (условия, связи и подсчёты сразу: «сервисы alpha и что они вызывают», «сколько сервисов у каждой команды») — view-query."
    ;; i18n-ignore

@@ -12,6 +12,7 @@
             [loretile.changesets :as cs]
             [loretile.exercise :as ex]
             [loretile.filters :as filters]
+            [loretile.home :as home]
             [loretile.query :as query]
             [loretile.fold :as fold]
             [loretile.sync :as sync]
@@ -528,6 +529,14 @@
   ;; i18n-ignore
   :doc "предложить пользователю ФИЛЬТР карточкой: он сам поправит текст, применит к карте или сохранит; текст сначала проверяется по онтологии"
   :handler (fn [_ args] (if (str/blank? (str (:text args))) "say the filter's text" (filters/propose! args)))})
+
+(tools/register!
+ {:name "tile-propose" :confirm :auto
+  :args {:title "the tile's short name" :query "a query of the view language (count, fields, nodes)" :graph "the graph's URN, optional (the open one)"
+         :display "number | list | table | bar | map, optional (chosen by the answer's shape)" :why "one line for the user, optional"}
+  ;; i18n-ignore
+  :doc "предложить пользователю ПЛИТКУ для его Главной (число, список, таблица, столбцы) карточкой: запрос сначала проверяется и выполняется сервером, пользователь видит превью, правит запрос и добавляет"
+  :handler (fn [_ args] (if (str/blank? (str (:query args))) "say the tile's query" (home/propose! args)))})
 
 (tools/register!
  {:name "filter-list" :confirm :auto

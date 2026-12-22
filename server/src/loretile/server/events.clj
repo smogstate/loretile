@@ -133,6 +133,12 @@
       (exec! db (str "ALTER TABLE watches ADD COLUMN " c " TEXT"))))
   (exec! db "CREATE UNIQUE INDEX IF NOT EXISTS watches_one ON watches (graph, kind, ref, owner)")
   (exec! db "CREATE INDEX IF NOT EXISTS watches_graph ON watches (graph)")
+  ;; HOME (loretile.server.home): a person's tiles — a query or a saved view (by
+  ;; reference) and how it is shown — and their order; never in a graph's events
+  (exec! db "CREATE TABLE IF NOT EXISTS tiles (id TEXT PRIMARY KEY, owner TEXT, title TEXT, kind TEXT, graph TEXT, query TEXT,
+             view_id TEXT, display TEXT, size TEXT, watch TEXT, made_by TEXT, history TEXT, seen TEXT, created INTEGER, updated INTEGER)")
+  (exec! db "CREATE INDEX IF NOT EXISTS tiles_owner ON tiles (owner)")
+  (exec! db "CREATE TABLE IF NOT EXISTS homes (owner TEXT PRIMARY KEY, tiles TEXT, made INTEGER)")
   ;; conversations: their own database (loretile.server.conversation-store, E19)
   ;; published versions (loretile.server.versions): immutable snapshots beside
   ;; the graph, never in its events — no update, no delete but the graph's own

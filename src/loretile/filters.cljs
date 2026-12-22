@@ -69,6 +69,7 @@
 
 (defn check "A filter's text against the open graph's ontology: {:plan} | {:problems}." [text] (query/check-filter text (vocabulary)))
 (defn check-query "Query `text` against the open graph's ontology: {:plan} | {:problems}." [text] (query/check text (vocabulary)))
+(defn check-view-with "View `text` against vocabulary `voc` (another graph's): {:parts} | {:problems}." [text voc] (query/check-view text voc))
 (defn check-view "View `text` — one query or several joined — against the open graph's ontology: {:parts} | {:problems}." [text] (query/check-view text (vocabulary)))
 
 ;; --- a problem in the reader's words ---------------------------------------------------
@@ -156,12 +157,13 @@
    coloured copy), checked against the ontology at every keystroke — what is
    wrong said under it. `on-change` gets the text; semi-controlled: `initial`
    is read once."
-  [{:keys [initial on-change autofocus lang rows example]}]
+  [{:keys [initial on-change autofocus lang rows example vocabulary-of]}]
   (r/with-let [text (r/atom (str initial))
                scroll (r/atom 0)
                helping (r/atom false)]
     (let [{:keys [spans check placeholder]} (langs (or lang :filter))
-          voc (vocabulary)
+          ;; another graph's words (a Home tile's), else the open graph's
+          voc (or vocabulary-of (vocabulary))
           {:keys [problems]} (when-not (str/blank? @text) (check @text voc))]
       [:div.fx
        [:a.muted.query-help {:href "#" :role "button" :aria-expanded @helping
@@ -209,6 +211,8 @@
        ;; Save appears with a name: say so, rather than leave it to be guessed
        (when (and ok? (str/blank? @title)) [:p.muted.fx-name-hint (t :ui/fx-name-to-save)])])))
 
+(defonce pin-hook (atom nil))   ; (fn [filter]) — «Pin to Home» on a saved filter (loretile.home sets it)
+
 (defn active
   "The filter the scene on ends with — its text — or nil."
   []
@@ -248,6 +252,9 @@
                    [:span.fx-name (:title f)]
                    [:button.link.fx-name {:title (:text f) :aria-pressed on? :on-click #(apply! (:text f))} (when on? "✓ ") (:title f)])
                  [:button.link.fx-edit {:on-click #(reset! editing (:id f))} (t :ui/fx-edit)]
+                 ;; Home (loretile.home sets the hook): its count as a tile
+                 (when-let [pin! (and (empty? (:problems f)) @pin-hook)]
+                   [:button.link.fx-pin-home {:on-click #(pin! f)} (t :ui/pin-to-home)])
                  (if (= (:id f) asked)
                    [:<> [:button.link.fx-delete-yes {:on-click #(do (reset! deleting nil) (delete! f))} (t :ui/fx-delete-yes)]
                     [:button.link {:on-click #(reset! deleting nil)} (t :ui/fx-cancel)]]

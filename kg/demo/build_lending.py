@@ -45,7 +45,7 @@
 
 Same conventions as build_platform.py: the same ids in every locale.
 Regenerate: python3 kg/demo/build_lending.py"""
-from build_platform import L, LOCS, edn, log, tr, write_filters
+from build_platform import L, LOCS, edn, log, tr, write_filters, write_tiles
 
 T0 = 1757260000000
 MODEL_ID = "urn:loretile:demo:lending-model"   # schema/demo-id "lending-model"
@@ -203,6 +203,13 @@ FILTERS = [
     ("large-loans", E("Large loans", "Крупные кредиты", "Große Kredite"), "n:LoanApplication and amount >= 100000"),
     ("watch-list", E("Borrowers on the watch list", "Заёмщики под наблюдением", "Kreditnehmer unter Beobachtung"),
      'n:Borrower and status = "watch"'),
+]
+
+# Home tiles shipped with the ontology (build_platform.write_tiles): (id, title, query, display)
+TILES = [
+    ("human-steps", E("Human steps", "Шаги людей", "Menschliche Schritte"), "MATCH (n:`flow/HumanStep`) RETURN n ORDER BY n.title", "list"),
+    ("points-of-no-return", E("Points of no return", "Точки невозврата", "Punkte ohne Rückkehr"),
+     "MATCH (n) WHERE n.`flow/pivot` RETURN count(*) AS steps", "number"),
 ]
 
 # --- the definitions graph ---------------------------------------------------------------
@@ -587,5 +594,6 @@ if __name__ == "__main__":
     n_model = write("lending-model", model, "the lending ontology (includes Core and Flow)")
     n_data = write("lending", data, "Flow's definitions for loan approval (on the lending ontology)")
     n_filters = write_filters("lending-model", FILTERS, "build_lending.py")
+    write_tiles("lending-model", TILES, "build_lending.py")
     print(f"lending-model.{{ru,de,en}}.edn: {n_model} events, {len(TYPES)} types, {n_filters} shipped filters; "
           f"lending.{{ru,de,en}}.edn: {n_data} events, {len(NODES) + len(TESTS)} nodes, {len(LINKS)} links")

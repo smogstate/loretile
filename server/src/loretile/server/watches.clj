@@ -65,6 +65,13 @@
 
 (defn- question [gid ref] (get-in (graphs/part-kg gid []) [:cqs ref]))
 
+(defn- tile
+  "Home tile `ref` (loretile.server.home — read here by its table, home
+   requiring this ns): {:query :title} of graph `gid`, or nil."
+  [gid ref]
+  (when-let [[[g text title]] (not-empty (q "SELECT graph, query, title FROM tiles WHERE id=?" ref))]
+    (when (and text (= gid g)) {:query text :title (or title text)})))
+
 (defn- moves-alone?
   "Does what `recipe` / `query` shows change without an edit? A search by
    meaning does (vectors arrive in the background, the model may change):
@@ -96,15 +103,19 @@
                      (if-let [check (graphs/cq-check gid (fold/profile (graphs/part-kg gid [])) cq result-cap)]
                        (complete {:ids (:gaps check) :truncated (> (- (:asked check) (:answered check)) result-cap)} (:question cq))
                        {:problem "a question no pattern or query checks: a person judges it"}))
-                   {:gone (str "no question " ref)}))))
+                   {:gone (str "no question " ref)})
+      "tile" (if-let [{:keys [query title]} (tile gid ref)]
+               (let [{:keys [ids info]} (scenes/run-query gid query {:cap result-cap})]
+                 (complete {:ids ids :problems (:problems info) :truncated (:truncated info)} title))
+               {:gone (str "no tile " ref)}))))
 
 ;; --- watching ------------------------------------------------------------------------
 
 (defonce ^:private wlock (Object.))   ; one watch per person and thing: checked and made at once
 
 (defn watch!
-  "Person `author` {id name} watches the view or question `ref` (`kind`
-   \"view\" | \"question\") of graph `gid` → [status watch]: what it shows now
+  "Person `author` {id name} watches the view, question or Home tile `ref` (`kind`
+   \"view\" | \"question\" | \"tile\") of graph `gid` → [status watch]: what it shows now
    is where it starts (no report for what was already there). `report` what
    it reports (`reports`, nodes when left out) and, for a count, `line` {op
    n}. Once per person and thing (a second watch answers the first — with
@@ -116,7 +127,7 @@
         report (or report "nodes")
         line (when (= "count" report) {:op (:op line) :n (:n line)})]
     (cond
-      (not (#{"view" "question"} kind)) [400 {:error "kind: view or question"}]
+      (not (#{"view" "question" "tile"} kind)) [400 {:error "kind: view, question or tile"}]
       (not (reports report)) [400 {:error "report: nodes, changes or count"}]
       (and line (not (and (line-ops (:op line)) (integer? (:n line)) (<= 0 (:n line) result-cap))))
       [400 {:error (str "line: {op: > | >= | < | <=, n: 0 to " result-cap "}")}]
@@ -139,10 +150,11 @@
                           report (some-> line json/write-str) (json/write-str (vec ids)) head (:id was))
                       [200 (dissoc (one (:id was)) :last-ids)]))))
             (let [v (when (= "view" kind) (scenes/saved-view ref))
-                  cq (when (= "question" kind) (question gid ref))]
+                  cq (when (= "question" kind) (question gid ref))
+                  tq (when (= "tile" kind) (:query (tile gid ref)))]
               (cond
                 (>= (count mine) per-person) [409 {:error (str "at most " per-person " watches in a graph")}]
-                (moves-alone? (:recipe v) (:query cq)) [400 {:error "a search by meaning changes without an edit: it cannot be watched"}]
+                (moves-alone? (:recipe v) (or (:query cq) tq)) [400 {:error "a search by meaning changes without an edit: it cannot be watched"}]
                 :else
                 ;; the head first: a write landing meanwhile is reported, never folded in unseen
                 (let [head (graphs/head gid)
