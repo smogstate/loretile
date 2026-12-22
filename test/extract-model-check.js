@@ -488,6 +488,42 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   check(missing.length === 0 && stubs(l3).length === 0 && (await page.$$('.cards .card-refused')).length === 0,
     'the held cards accepted by hand: every relation is in, on the real types, none refused: missing ' + missing.join('; '));
 
+  // another real reply (2026-12-22 evals, cew × file #2, test/fixtures/cew-reply-held.json — rebuilt
+  // from the run's record): an unsure interface (Named) that most types implement through Monitored
+  // subject. A build without `ends-wait` wrote 8 relations onto bare stubs of their held types
+  // (monitored-subject among them, fields 0.08). Now nothing the relations name is made up: the held
+  // types stay cards, and a relation to an end no card declares (credit-officer) has no accept.
+  const HELD = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'cew-reply-held.json'), 'utf8'));
+  await G.openGraph(page, BASE, /^склад$/);
+  await newChat();
+  await drop(CEW, [HELD]);
+  await page.click('.card-triage .triage-choice[value="model"]'); await page.click('.card-triage .triage-auto'); await page.click('.card-triage .triage-go');
+  await settled(/Принято \d+, осталось \d+/);
+  const rm4 = await current();
+  let l4 = await logOf(rm4);
+  check(stubs(l4).length === 0 && /:node-set "action-plan"/.test(l4) && !/:node-set "(borrower|alert|monitored-subject|credit-officer)"/.test(l4) && !/:edge-set "alert" :concerns/.test(l4),
+    'a real reply behind an unsure interface: no relation writes its held ends as stubs: ' + stubs(l4).join(' '));
+  // its accept called as a tap would: refused by the guard, nothing written for the end
+  const tapped = await page.evaluate(async () => {
+    const c = cljs.core.into_array(cljs.core.deref(loretile.chat.cards)).find((c) => cljs.core.get(cljs.core.get(c, cljs.core.keyword('data')), cljs.core.keyword('id')) === 'assessed-by');
+    return c ? String(await loretile.chat.accept_BANG_(c)) : 'no card';
+  });
+  check(/endpoint|missing/i.test(tapped) && !/"credit-officer"/.test(await logOf(rm4)), 'a relation to an undeclared end, accepted, is refused — never a stub type: ' + tapped);
+  for (let i = 0; i < 60; i++) {
+    const did = await page.evaluate(() => {
+      const c = [...document.querySelectorAll('.cards .card-type, .cards .card-relation')].find((c) => c.querySelector('.type-accept, .relation-accept') && !(c.nextElementSibling && c.nextElementSibling.matches('.card-refused')));
+      if (!c) return false;
+      c.querySelector('.type-accept, .relation-accept').click(); return true;
+    });
+    if (!did) break;
+    await sleep(700);
+  }
+  l4 = await logOf(rm4);
+  check(stubs(l4).length === 0 && /:edge-set "alert" :concerns "monitored-subject"/.test(l4) && /:node-set "monitored-subject" \{[^}]*:kind :interface/.test(l4) && !/"credit-officer"/.test(l4),
+    'accepted by hand: the relations go in with their declared ends, the undeclared one is never written: ' + stubs(l4).join(' '));
+  const undeclared = await page.evaluate(() => { const c = [...document.querySelectorAll('.cards .card-relation')].find((c) => /is assessed by/.test(c.textContent)); return c ? [!!c.querySelector('.relation-accept'), !!c.querySelector('.card-bare')] : null; });
+  check(undeclared && !undeclared[0] && undeclared[1], 'and its card says so, with no accept: ' + JSON.stringify(undeclared));
+
   await browser.close();
   await app.stop();
   fs.rmSync(dir, { recursive: true, force: true });

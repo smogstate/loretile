@@ -96,4 +96,36 @@ t('a proposal not accepted is not part of the graph', () => {
   assert.deepStrictEqual(Object.keys(g.nodes), []);
 });
 
+// AFTER REVIEW: relations the model proposed right but that were held for a person
+const held = (a, r, b, reason) => ({ id: r, label: r, from: a, to: b, reason: reason || 'unsure' });
+const TYPES_NO_PERSON = TYPES.filter((x) => x[0] !== 'person');
+t('held relation cards: auto recall low, after review high; a pending type card declares its type', () => {
+  const g = fromRows(rows(TYPES_NO_PERSON, [edge('borrower', 'belongs-to', 'portfolio-segment', 'belongs to')]));
+  const pending = { types: [{ id: 'person', title: 'Person', kind: 'type', fields: { 'person-id': {}, name: {} }, implements: [] }],
+                    relations: RELS.slice(1).map(([a, r, b]) => held(a, r, b, a === 'person' || b === 'person' ? 'waiting for an unsure type' : 'unsure'))
+                      .concat([held('signal', 'observed-on', 'portfolio-segment'), held('alert', 'concerns', 'borrower'),
+                              held('signal', 'observed-on', 'borrower'), held('alert', 'concerns', 'portfolio-segment')]) };
+  const { metrics: m, details } = score(g, kase, pending);
+  assert.ok(m.relationRecall < 0.2, 'auto: ' + m.relationRecall);
+  assert.strictEqual(m.relationRecallReview, 1, JSON.stringify(details.review));
+  assert.ok(m.typeRecall === 0.9 && m.typeRecallReview === 1);
+  assert.ok(m.fieldRecall < 1 && m.fieldRecallReview === 1, JSON.stringify(details.review.missingFields));
+  assert.ok(failed(m, kase.thresholds).every((x) => !x.startsWith('relationRecall')), 'the default threshold is after review');
+  assert.ok(failed(m, { relationRecall: 0.8 }).some((x) => x.startsWith('relationRecall ')), 'the auto one when a case asks');
+});
+
+t('a held card whose ends are wrong does not count', () => {
+  const g = fromRows(rows(TYPES, []));
+  const pending = { types: [], relations: [held('borrower', 'belongs-to', 'indicator'), held('Borrower', 'belongs-to', 'Portfolio segment'),
+                                           held('signal', 'breaches', 'signal')] };
+  const { metrics: m, details } = score(g, kase, pending);
+  assert.strictEqual(m.relationRecallReview, 0, JSON.stringify(details.review));
+  assert.ok(failed(m, kase.thresholds).some((x) => x.startsWith('relationRecallReview')));
+});
+
+t('without pending cards the review scores are the auto ones', () => {
+  const m = score(good, kase).metrics;
+  assert.deepStrictEqual([m.typeRecallReview, m.relationRecallReview, m.fieldRecallReview], [m.typeRecall, m.relationRecall, m.fieldRecall]);
+});
+
 console.log(`SCORE TEST OK (${n})`);

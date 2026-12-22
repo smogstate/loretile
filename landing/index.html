@@ -396,6 +396,15 @@ footer .ver { font-variant-numeric: tabular-nums; }
     <div class="stage"><div class="when" data-i="r2_w"></div><div><h3 data-i="r2_t"></h3><p data-i="r2"></p></div></div>
     <div class="stage"><div class="when" data-i="r3_w"></div><div><h3 data-i="r3_t"></h3><p data-i="r3"></p></div></div>
   </div>
+  <!-- the tester demo (loretile-flow deploy/): shown only once make deploy-landing puts its sign-in URL in -->
+  <div id="demo-sec">
+    <h2 class="sec" id="demo" data-i="demo_t"></h2>
+    <p class="lead" data-i="demo_lead"></p>
+    <div class="cta">
+      <a class="cta-btn" id="demo-signin" href="#demo" data-i="demo_signin"></a>
+      <a class="cta-ghost" href="#contact" data-i="demo_ask"></a>
+    </div>
+  </div>
   <h2 class="sec" id="contact" data-i="contact_t"></h2>
   <p class="lead" data-i="contact_lead"></p>
   <form class="contact card" id="contact-form" novalidate>
@@ -530,6 +539,8 @@ ru: {
   r2: "Окно браузера на миллионе тем за секунды, а не за минуту; пересборка проекции потоком, без всех событий в памяти; индекс для поиска по смыслу на миллионах векторов.",
   r3_w: "Потом", r3_t: "Вход и модули",
   r3: "Вход в систему, чтобы личные виды стали закрытыми; модули и связи как узлы в типизированных онтологиях.",
+  demo_t: "Попробовать демо", demo_lead: "Готовый сервер с примерами графов и процессом выдачи кредита. Вход только по приглашению: письмо с временным паролем придёт на ваш адрес. Сервер просыпается за две-три минуты.",
+  demo_signin: "Войти", demo_ask: "Попросить приглашение — через форму ниже",
   contact_t: "Написать нам", contact_lead: "Вопрос, пилот в вашей команде, отзыв — ответим на адрес, который вы укажете.",
   c_name: "Имя", c_contact: "Email или другой контакт", c_message: "Сообщение", c_send: "Отправить",
   c_ok: "Спасибо — сообщение у нас, ответим.", c_fail: "Не получилось отправить. Попробуйте ещё раз — или напишите в GitHub.", c_need: "Напишите сообщение и как с вами связаться.", c_busy: "Отправляем…", nav_contact: "Связаться",
@@ -624,6 +635,8 @@ de: {
   r2: "Das Browserfenster bei einer Million Themen in Sekunden statt in einer Minute; die Projektion im Strom neu aufbauen, ohne alle Ereignisse im Speicher; ein Index für die Bedeutungssuche über Millionen Vektoren.",
   r3_w: "Später", r3_t: "Anmeldung und Module",
   r3: "Anmeldung, damit persönliche Ansichten privat werden; Module und Relationen als Knoten in typisierten Ontologien.",
+  demo_t: "Die Demo ausprobieren", demo_lead: "Ein fertiger Server mit Beispielgraphen und einem Kreditprozess. Zugang nur auf Einladung: eine E-Mail mit einem vorläufigen Passwort kommt an Ihre Adresse. Der Server wacht in zwei bis drei Minuten auf.",
+  demo_signin: "Anmelden", demo_ask: "Um eine Einladung bitten — über das Formular unten",
   contact_t: "Schreiben Sie uns", contact_lead: "Eine Frage, ein Pilot in Ihrem Team, Feedback — wir antworten an die Adresse, die Sie angeben.",
   c_name: "Name", c_contact: "E-Mail oder anderer Kontakt", c_message: "Nachricht", c_send: "Senden",
   c_ok: "Danke — die Nachricht ist bei uns, wir antworten.", c_fail: "Senden hat nicht geklappt. Versuchen Sie es noch einmal — oder schreiben Sie auf GitHub.", c_need: "Schreiben Sie eine Nachricht und wie wir Sie erreichen.", c_busy: "Wird gesendet…", nav_contact: "Kontakt",
@@ -718,6 +731,8 @@ en: {
   r2: "The browser's window on a million topics in seconds rather than a minute; the projection rebuilt as a stream, without every event in memory; an index for meaning search over millions of vectors.",
   r3_w: "Later", r3_t: "Sign-in and modules",
   r3: "Sign-in, so personal views become private; modules and relations as nodes in typed ontologies.",
+  demo_t: "Try the demo", demo_lead: "A ready server with example graphs and a lending process. By invitation only: an email with a temporary password comes to your address. The server wakes up in two or three minutes.",
+  demo_signin: "Sign in", demo_ask: "Ask for an invitation — with the form below",
   contact_t: "Write to us", contact_lead: "A question, a pilot in your team, feedback — we reply to the address you give.",
   c_name: "Name", c_contact: "Email or another contact", c_message: "Message", c_send: "Send",
   c_ok: "Thank you — your message is with us, we will reply.", c_fail: "Could not send. Try again — or write on GitHub.", c_need: "Write a message and how to reach you.", c_busy: "Sending…", nav_contact: "Contact",
@@ -786,6 +801,12 @@ cform.addEventListener("submit", async e => {
   } catch { say("c_fail", true); }
   btn.disabled = false;
 });
+
+// the demo's sign-in → the start link (landing/demo-url.txt, put in by make deploy-landing): it signs the person in
+// and wakes the server; no URL, no section
+const DEMO = "@DEMO_URL@";
+if (DEMO.startsWith("@")) document.getElementById("demo-sec").hidden = true;
+else document.getElementById("demo-signin").href = DEMO;
 
 const VER = "@VERSION@";
 document.querySelectorAll(".ver").forEach(el => { el.textContent = "v " + (VER.startsWith("@") ? "dev" : VER); });

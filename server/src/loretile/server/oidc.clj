@@ -245,12 +245,15 @@
 
 (defn logout!
   "The session of Cookie header `header` ended → where the browser goes next:
-   the IdP's end_session_endpoint when it has one, else the site."
+   [:auth :logout-url] when set (an IdP whose discovery names no logout, e.g.
+   Cognito's /logout?client_id=…&logout_uri=…), else the IdP's
+   end_session_endpoint when it has one, else the site."
   [header]
   (when-let [id (cookie header)] (people/end-session! (hex (sha256 id))))
-  (if-let [end (try (:end_session_endpoint (discovery)) (catch Exception _ nil))]
-    (str end "?" (query {:client_id (config/get-in-config [:auth :client-id]) :post_logout_redirect_uri (str (base) "/")}))
-    "/"))
+  (or (not-empty (config/get-in-config [:auth :logout-url]))
+      (if-let [end (try (:end_session_endpoint (discovery)) (catch Exception _ nil))]
+        (str end "?" (query {:client_id (config/get-in-config [:auth :client-id]) :post_logout_redirect_uri (str (base) "/")}))
+        "/")))
 
 (defn same-origin?
   "A cookie-authenticated write must come from this site (wiki/Sign-In.md § 7):

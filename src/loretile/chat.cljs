@@ -1920,7 +1920,8 @@
   "The ops a type or relation card writes. A type card for a node already
    there MERGES its declarations; its implements / extends edges bring a
    missing interface along — unless `incoming` (ids written in the same
-   change) has it."
+   change) has it. A relation card writes only its edge: its ends are in the
+   graph or come with it (`needed`)."
   [{:keys [card data]} kg incoming]
   (case card
     :type (let [{:keys [id kind links link-titles]} data
@@ -1932,12 +1933,13 @@
                                           (seq props) (assoc :properties props))]]
                          (mapcat missing links link-titles)
                          (for [l links] [:edge-set id rel l {}]))))
-    :relation (let [{:keys [id from to from-title to-title]} data
-                    missing (fn [n t] (when-not (or (get-in kg [:concepts n]) (incoming n)) [[:node-set n {:title (or t n)}]]))]
-                (vec (concat (missing from from-title)
-                             (when (not= from to) (missing to to-title))
-                             [[:edge-set from (keyword id) to
-                               (select-keys data [:label :inverse :description :ordering? :acyclic?])]])))))
+    ;; a relation's end is NEVER made here: it is in the graph or its type card
+    ;; comes in the same change (`needed`); otherwise the guard refuses the edge
+    ;; (:missing-endpoint) — before (2026-12-22 evals) an end with no card became
+    ;; a title-only type, the real one's fields left on a held card
+    :relation (let [{:keys [id from to]} data]
+                [[:edge-set from (keyword id) to
+                  (select-keys data [:label :inverse :description :ordering? :acyclic?])]])))
 
 (defn- value-names
   "The value names a declaration map uses (its fields', items', values', at
@@ -3062,8 +3064,9 @@
   (comp #{:build-next :profile-next :missing-steps :triage :type-draft :relation-draft :derive-next :model-check} :card))
 
 (defn- bare-ends
-  "A relation card's ends neither in the graph nor a pending type card: its
-   accept would write each as a type with no fields."
+  "A relation card's ends neither in the graph nor a pending type card: it
+   cannot be accepted until they are (the guard refuses an edge with no end;
+   `vocab-ops` never makes one up)."
   [kg {:keys [card data]}]
   (when (= :relation card)
     (let [pending (set (keep #(when (= :type (:card %)) (get-in % [:data :id])) @cards))]
@@ -3090,7 +3093,7 @@
       (some? (unsure-of (:data c)))
       (and (= :concept (:card c)) (fold/near-duplicate kg (:data c)))
       (brings-unsure? kg c)
-      ;; ONE rule for auto, bulk and a tap: nothing writes a stub type unasked
+      ;; an undeclared end: never accepted (no stub type is written for it)
       (bare-ends kg c)))
 
 (defn- auto-rank
@@ -4118,7 +4121,9 @@
       (when-let [xs (bare-ends kg c)]
         [:p.muted.card-bare (t :chat/vocab-bare-ends {"{names}" (str/join ", " (map titles xs))})])])
    [:div.row
-    [:button.primary.relation-accept {:disabled (foreign?) :on-click #(accept! c)} (t :chat/accept)]
+    ;; an undeclared end is never written as a bare type: no accept until its type is in
+    (when-not (bare-ends (store/kg) c)
+      [:button.primary.relation-accept {:disabled (foreign?) :on-click #(accept! c)} (t :chat/accept)])
     [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]])
 
 (defn- put-card-field!

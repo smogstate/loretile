@@ -5,9 +5,10 @@
 // joined at «Score» (all, fail-fast), «Open account» undone by «Close account»,
 // «Disburse» the pivot, the loop back from «Collect documents» to «Score», the
 // bureau's callback with its deadline (by hand past it) and the screening's
-// reply mapping (pack 1.2.0); the
+// reply mapping (pack 1.2.0); «Borrower watch», an entity process following
+// a Borrower of a data graph (pack 1.3.0); the
 // «Loan application» type marks its three personal fields; the ontology page
-// names the Flow pack's version it includes, and the pack's own page lists 1.2.0.
+// names the Flow pack's version it includes, and the pack's own page lists 1.3.0.
 // Usage: node test/lending-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
@@ -63,6 +64,9 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   check(/:node-set "check-credit" \{[^\n]*"flow\/callback" "CheckResult"/.test(log) && /:edge-set "credit-check" :flow\/on-deadline "manual-credit-check"/.test(log)
     && /:edge-set "screen-fraud" :flow\/reply-with "fraud-reply-mapping"/.test(log) && /:node-set "core-banking" \{[^\n]*"flow\/auth" "oauth2-client-credentials"/.test(log),
   'the HTTP channel (pack 1.2.0): the bureau answers by a callback (by hand past its deadline), the screening\'s reply is mapped, core banking signs in by OAuth2');
+  check(titles.includes('Borrower watch') && /:node-set "borrower-watch" \{[^\n]*"flow\/entity" "Borrower"/.test(log)
+    && /:edge-set "assess" :flow\/next "watch"/.test(log),
+  'Borrower watch (pack 1.3.0): an entity process, following a Borrower, back to Watch until it is closed');
   const linked = await page.evaluate(() => document.querySelectorAll('svg.graph line.edge').length);
   check(linked >= 12, 'its transitions are drawn: ' + linked + ' links');
 
@@ -77,7 +81,7 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   check(/applicant_name/.test(await text('.panel')) && /iban/.test(await text('.panel')), 'its personal fields are named in the popup');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(1200);
   const incl = await text('.includes');
-  check(/urn:loretile:pack:flow:1\.2\.0/.test(incl) && /urn:loretile:pack:core:1\.0\.0/.test(incl), 'it includes Flow 1.2.0 and Core 1.0.0: ' + incl);
+  check(/urn:loretile:pack:flow:1\.3\.0/.test(incl) && /urn:loretile:pack:core:1\.0\.0/.test(incl), 'it includes Flow 1.3.0 and Core 1.0.0: ' + incl);
 
   // --- the pack's own page: its published version ------------------------------------------
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(500);
@@ -85,7 +89,7 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   await app.loaded(page); await sleep(800);
   check(await current() === FLOW, 'the Flow pack opens');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(1200);
-  check(/1\.2\.0/.test(await text('.version-list')), 'its page lists version 1.2.0: ' + await text('.version-list'));
+  check(/1\.3\.0/.test(await text('.version-list')), 'its page lists version 1.3.0: ' + await text('.version-list'));
 
   await browser.close();
   await app.stop();

@@ -190,7 +190,22 @@ async function runOne(browser, app, kase, door, i) {
   const seconds = Math.round((Date.now() - t0) / 1000);
   const gid = await page.evaluate(() => cljs.core.deref(loretile.store.current));
   const rows = gid ? await (await app.op('rows', { graph: gid })).text() : '{"nodes":[],"edges":[]}';
-  const s = score(fromRows(rows), kase);
+  // the type and relation cards still pending or held (never the refused ones), from the reader's pile
+  const pending = await page.evaluate(() => {
+    const cs = cljs.core.clj__GT_js(cljs.core.deref(loretile.chat.cards));
+    const fields = (f) => (Array.isArray(f) ? Object.fromEntries(f.map((x) => [typeof x === 'string' ? x : x.name || x.id, {}])) : f || {});
+    const reason = (d) => (d.unsure ? 'unsure: ' + d.unsure : d.stated === false ? 'an inference' : 'held (waits on an unsure end, a duplicate …)');
+    const out = { types: [], relations: [] };
+    for (const c of cs) {
+      const d = c.data || {};
+      if (c.refused) continue;
+      if (c.card === 'type') out.types.push({ id: d.id, title: d.title, kind: d.kind || 'type', fields: fields((d.properties || {}).fields),
+                                              implements: d.links || [], reason: reason(d) });
+      else if (c.card === 'relation') out.relations.push({ id: d.id, label: d.label, from: d.from, to: d.to, reason: reason(d) });
+    }
+    return out;
+  });
+  const s = score(fromRows(rows), kase, pending);
   const left = await page.$$eval('.cards .card-type, .cards .card-relation', (cs) => cs.map((c) => {
     const why = (sel) => (c.querySelector(sel) || {}).textContent || null;
     const next = c.nextElementSibling;
@@ -206,15 +221,17 @@ async function runOne(browser, app, kase, door, i) {
     case: kase.id, door, run: i + 1, graph: gid, finished, auto,
     metrics: { ...s.metrics, refused: refused.length, held: held.length, tokens: (await used()) - tokens0, seconds,
                calls: await page.evaluate(() => window.__llm) },
-    details: { ...s.details, refused, held, lastMessages: msgs.slice(-4), pageErrors: errors },
+    details: { ...s.details, pending, refused, held, lastMessages: msgs.slice(-4), pageErrors: errors },
   };
   await ctx.close();
   return run;
 }
 
 // --- the summary ----------------------------------------------------------------------
-const COLS = ['typeRecall', 'relationRecall', 'endsDeclared', 'bare', 'duplicates', 'fieldRecall', 'refused', 'held', 'tokens', 'seconds', 'calls'];
-const SHORT = { typeRecall: 'types', relationRecall: 'rels', endsDeclared: 'ends', bare: 'bare', duplicates: 'dups', fieldRecall: 'fields',
+const COLS = ['typeRecall', 'relationRecall', 'relationRecallReview', 'endsDeclared', 'bare', 'duplicates', 'fieldRecall', 'refused', 'held', 'tokens', 'seconds', 'calls'];
+// the after-review type and field recalls are in the summary and the JSON, not the table
+const SUMMED = [...COLS, 'typeRecallReview', 'fieldRecallReview'];
+const SHORT = { typeRecall: 'types', relationRecall: 'rels', relationRecallReview: 'rels·rev', endsDeclared: 'ends', bare: 'bare', duplicates: 'dups', fieldRecall: 'fields',
                 refused: 'refused', held: 'held', tokens: 'tokens', seconds: 'secs', calls: 'calls' };
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 // the worst of a score: the least share, the most bare types, refusals, tokens …
@@ -228,7 +245,7 @@ function summarize(runs) {
   for (const [key, rs] of Object.entries(groups)) {
     const kase = CASES.find((c) => c.id === rs[0].case);
     const m = {}, w = {};
-    for (const k of COLS) { const xs = rs.map((r) => r.metrics[k]).filter((x) => x != null); m[k] = mean(xs); w[k] = worst(k, xs); }
+    for (const k of SUMMED) { const xs = rs.map((r) => r.metrics[k]).filter((x) => x != null); m[k] = mean(xs); w[k] = worst(k, xs); }
     out[key] = { case: rs[0].case, door: rs[0].door, runs: rs.length, mean: m, worst: w,
                  failed: [...failed(m, kase && kase.thresholds), ...(rs.some((r) => !r.finished) ? ['a run did not finish'] : [])] };
   }
@@ -248,7 +265,7 @@ function compareTo(summary, file) {
   console.log(`\nAgainst ${file} (mean now − mean then):`);
   const head = ['case × door', ...COLS.map((k) => SHORT[k])];
   const rows = Object.entries(summary).filter(([k]) => prev[k]).map(([key, s]) => [key, ...COLS.map((k) => {
-    const a = s.mean[k], b = prev[key].mean[k];
+    const a = s.mean[k], b = (prev[key].mean || {})[k];   // an older file may lack a score
     if (a == null || b == null) return '-';
     const d = a - b;
     return (d > 0 ? '+' : '') + (Number.isInteger(d) ? String(d) : d.toFixed(2));
@@ -287,7 +304,7 @@ function compareTo(summary, file) {
       if (!r) continue;
       runs.push(r);
       const m = r.metrics;
-      console.log(`  ${kase.id} × ${door} #${i + 1}: types ${fmt(m.typeRecall)} rels ${fmt(m.relationRecall)} ends ${fmt(m.endsDeclared)} bare ${m.bare} dups ${m.duplicates}` +
+      console.log(`  ${kase.id} × ${door} #${i + 1}: types ${fmt(m.typeRecall)} rels ${fmt(m.relationRecall)} rels·rev ${fmt(m.relationRecallReview)} ends ${fmt(m.endsDeclared)} bare ${m.bare} dups ${m.duplicates}` +
                   ` fields ${fmt(m.fieldRecall)} refused ${m.refused} held ${m.held} · ${m.tokens} tokens ${m.seconds}s ${m.calls} calls${r.finished ? '' : ' — DID NOT FINISH'}`);
     }
   } finally {

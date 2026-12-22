@@ -5,7 +5,8 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [loretile.server.config :as config]
-            [loretile.server.oidc :as oidc])
+            [loretile.server.oidc :as oidc]
+            [loretile.server.people :as people])
   (:import (java.nio.charset StandardCharsets)
            (java.security KeyPairGenerator Signature)
            (java.util Base64)))
@@ -80,3 +81,20 @@
     (is (= [:audience] (oidc/missing))))
   (with-redefs [config/get-in-config (fn [path] (get-in {:auth {:bearer true :issuer iss :client-id "x"}} path))]
     (is (empty? (oidc/missing)))))
+
+(deftest a-cognito-id-token-names-the-person
+  (testing "Cognito: groups in «cognito:groups», no name claim — the email names the person"
+    (with-redefs [config/get-in-config (fn [path] (get-in {:auth {:roles-claim "cognito:groups"}} path))]
+      (let [p (oidc/person-of {"iss" "https://cognito-idp.eu-central-1.amazonaws.com/eu-central-1_X" "sub" "5f1c…"
+                               "aud" "app" "token_use" "id" "email" "anna@example.org" "email_verified" true
+                               "cognito:username" "5f1c…" "cognito:groups" ["advisor" "flow-operator"]})]
+        (is (= "anna@example.org" (:name p)))
+        (is (= ["advisor" "flow-operator"] (:roles p)))
+        (is (= "anna@example.org" (:email (meta p))))))))
+
+(deftest sign-out-goes-to-the-logout-url-when-set
+  (with-redefs [config/get-in-config (fn [path] (get-in {:auth {:oidc true :issuer iss :client-id "app"
+                                                                :logout-url "https://x.auth.eu-central-1.amazoncognito.com/logout?client_id=app&logout_uri=https%3A%2F%2Fbox%2F"}} path))
+                people/end-session! (fn [_] nil)]
+    (is (= "https://x.auth.eu-central-1.amazoncognito.com/logout?client_id=app&logout_uri=https%3A%2F%2Fbox%2F"
+           (oidc/logout! "__Host-loretile-session=abc")))))

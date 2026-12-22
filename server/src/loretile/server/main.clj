@@ -87,7 +87,8 @@
      POST /api/mcp              → MCP for agents (loretile.server.mcp), Bearer [:mcp :token] once set; open before
      POST /api/patch            → {graph, id, nodes, edges, remove, …} in JSON → one change event
                                 (loretile.server.patch); Bearer [:api :token] once set; open before
-     POST /api/changes          → {graph, since, limit?} → what changed after event `since`, as a patch would send it, and the head
+     POST /api/changes          → {graph, since, limit?} → what changed after event `since`, as a patch would send it, and the head;
+                                  {graph, events: true, after, types?} → E17: each event after batch `after` (id, actor, recorded, nodes touched)
                                 to read on from (a page: at most 10 000 changes, :more while there are more)
      POST /api/schema           → {graph | ontology, type?, version?} → the ontology as one JSON Schema (draft 2020-12):
                                 a patch document {nodes, edges} (each node by its type, each edge by its relation,
@@ -130,7 +131,7 @@
             [loretile.fold :as fold])
   (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
            (java.io ByteArrayOutputStream File FilterInputStream InputStream InputStreamReader PushbackReader)
-           (java.net InetSocketAddress URI URLDecoder)
+           (java.net InetSocketAddress URI URLDecoder URLEncoder)
            (java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse
                           HttpResponse$BodyHandlers)
            (java.nio.charset StandardCharsets)
@@ -202,9 +203,12 @@
   "The browser's graph ops a named client also reaches with its [:api :clients]
    token, judged by the client's grants like a person's (`access/refusal`):
    Flow reads a definitions graph's releases and makes its pinned cases graphs
-   from them, which it then owns (wiki/Flow.md § 3–4). The rest stay a
-   person's; the patch API is a client's way to write."
-  #{"versions" "version" "create-pinned" "release-check" "release-export" "release-import"})
+   from them, which it then owns (wiki/Flow.md § 3–4), and reads one node of a
+   graph it may view (an entity's shadow case, § 8a); a client that owns a
+   graph lists and grants its access (a bank's system sharing its data graph
+   with Flow: `client:flow`). The rest stay a person's; the patch API is a
+   client's way to write."
+  #{"versions" "version" "create-pinned" "release-check" "release-export" "release-import" "node" "access" "grant"})
 
 (defn- sha256-hex [^String s]
   (format "%064x" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes s StandardCharsets/UTF_8)))))
@@ -613,7 +617,7 @@
                    (send-edn! ex (or (:status r) 200) r))
         ;; per-graph access (wiki/Sign-In.md § 4): the owners' — listed, granted, revoked (role nil)
         "access" (send-edn! ex 200 {:graph gid :grants (access/grants gid)})
-        "grant" (if-let [why (access/grant! gid (some-> (:principal b) str) (:role b) (:id *person*))]
+        "grant" (if-let [why (access/grant! gid (some-> (:principal b) str) (:role b) (or (:id *person*) (some->> *client* (str "client:"))))]
                   (send-edn! ex 400 {:error why})
                   (send-edn! ex 200 {:graph gid :grants (access/grants gid)}))
         ;; the graph as it stands into a new one (its log, judged): a demo opened is the person's copy
@@ -959,12 +963,24 @@
   "POST /api/changes — {graph, since, limit?} → what changed in the graph after
    event `since`, in the patch's shape (`patch/feed`): nodes and edges as they
    stand, what was removed, and the head to read from next — one page of at
-   most `limit` (≤ 10 000) row changes, :more while the graph is past it."
+   most `limit` (≤ 10 000) row changes, :more while the graph is past it.
+   With `events: true` — {graph, events, after, types?, limit?} — E17, the
+   EVENT-level feed (`patch/event-feed`): each event after batch `after`, its
+   id, actor, time taken in and the nodes it touched (a type, the properties
+   set), read on from :head."
   [ex]
-  (client-api! ex (fn [actor {gid :graph since :since limit :limit :as p}]
+  (client-api! ex (fn [actor {gid :graph since :since limit :limit after :after types :types :as p}]
                     (cond
                       (and (schema/graph-id? gid) (client-refusal actor p :viewer)) (client-refusal actor p :viewer)
                       (not (schema/graph-id? gid)) [400 {:error "\"graph\" names the graph by its URN"}]
+                      ;; E17, the EVENT-level feed: each event, its id, actor and when it was taken in
+                      (true? (:events p))
+                      (cond (not (and (integer? after) (>= after 0))) [400 {:error "\"after\" is a batch (0: from the start; the answer's head next)"}]
+                            (not (or (nil? types) (and (sequential? types) (every? string? types)))) [400 {:error "\"types\" names node types"}]
+                            (not (or (nil? limit) (and (integer? limit) (pos? limit)))) [400 {:error "\"limit\" is a positive count of events"}]
+                            (graphs/deleted? gid) [410 {:error (str "graph " gid " was deleted")}]
+                            (not (graphs/exists? gid)) [404 {:error (str "no graph " gid)}]
+                            :else [200 (patch/event-feed gid after types limit)])
                       (not (and (integer? since) (>= since 0))) [400 {:error "\"since\" is an event count (0: everything)"}]
                       (not (or (nil? limit) (and (integer? limit) (pos? limit)))) [400 {:error "\"limit\" is a positive count of changes (at most 10 000 a page)"}]
                       (graphs/deleted? gid) [410 {:error (str "graph " gid " was deleted")}]
@@ -1030,7 +1046,11 @@
 (defn- auth!
   "/auth/login (GET ?return=) → the IdP; /auth/callback (GET, the IdP's answer)
    → a session cookie and back where the person was going; /auth/logout (POST)
-   → the session ended, {\"to\": where next}."
+   → the session ended, {\"to\": where next}; /auth/check (GET ?role=) — a
+   proxy's forward auth for a page beside the app (the deploy's Temporal UI):
+   204 when the session's person holds `role` (any person without one), 403
+   when they do not, and nobody signed in → the login, back to the proxy's
+   X-Forwarded-Uri."
   [^HttpExchange ex path]
   (let [q (into {} (for [kv (str/split (or (.getRawQuery (.getRequestURI ex)) "") #"&")
                          :let [[k v] (str/split kv #"=" 2)] :when (seq k)]
@@ -1048,6 +1068,12 @@
                                (send-text! ex 403 (str "Not signed in: " (:error r) ".")))
                            (do (.add h "Set-Cookie" (oidc/set-cookie (:cookie r) (:max-age r)))
                                (go! (:return r)))))
+      "/auth/check" (let [role (get q "role")]
+                      (cond (and *person* (or (str/blank? role) (some #{role} (:roles *person*))))
+                            (do (.set h "Cache-Control" "no-store") (.sendResponseHeaders ex 204 -1))
+                            *person* (send-text! ex 403 (str "Only for the role «" role "»."))
+                            :else (go! (str "/auth/login?return=" (URLEncoder/encode (str (or (.getFirst (.getRequestHeaders ex) "X-Forwarded-Uri") "/"))
+                                                                                     StandardCharsets/UTF_8)))))
       "/auth/logout" (if (and (= "POST" (.getRequestMethod ex))
                               (oidc/same-origin? (.getFirst (.getRequestHeaders ex) "Origin") (.getFirst (.getRequestHeaders ex) "Sec-Fetch-Site")))
                        (let [to (oidc/logout! (.getFirst (.getRequestHeaders ex) "Cookie"))]

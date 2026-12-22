@@ -5,6 +5,12 @@
 //   const g = fromRows(rowsJson);         // {nodes: {id: {id, title, kind, fields, implements}}, relations: [...]}
 //   const s = score(g, kase);             // {metrics: {...}, details: {...}}
 //   failed(meanMetrics, kase.thresholds)  // the thresholds a mean breaks
+//
+// AFTER REVIEW: `score(g, kase, pending)` also scores the graph together with the cards a
+// reading left pending or held for a person (`pending`: {types: [{id, title, kind, fields,
+// implements}], relations: [{id, label, from, to, reason}]}, refused cards left out) —
+// typeRecallReview, relationRecallReview, fieldRecallReview. Holding a doubtful item back is
+// wanted: a relation proposed right but held still counts there, never in the auto scores.
 
 // lower case, letters and digits only, a plural «s» dropped: «Portfolio_Segments» = «portfolio segment»
 const norm = (s) => {
@@ -52,8 +58,37 @@ function ancestors(g, id) {
   return seen;
 }
 
-/** the scores of graph `g` (fromRows) against case `kase` */
-function score(g, kase) {
+/** the graph with the pending cards in it: a type card declares its type (fields joined onto
+ *  a node of the same id), a relation card is a relation between the ids it names */
+function withPending(g, pending) {
+  const nodes = { ...g.nodes };
+  for (const t of (pending && pending.types) || []) {
+    const old = nodes[t.id];
+    nodes[t.id] = old ? { ...old, fields: { ...t.fields, ...old.fields }, implements: [...new Set([...old.implements, ...t.implements])] }
+                      : { kind: 'type', ...t, title: t.title || t.id };
+  }
+  return { nodes, relations: [...g.relations, ...((pending && pending.relations) || [])] };
+}
+
+/** the scores of graph `g` (fromRows) against case `kase`; with `pending`, the after-review ones too */
+function score(g, kase, pending) {
+  const s = scoreGraph(g, kase);
+  const r = scoreGraph(withPending(g, pending), kase);
+  // found in either: a pending duplicate taking over a type's node never loses what the graph has
+  const both = (a, b) => a.filter((x) => b.includes(x));
+  const missing = { types: both(s.details.missingTypes, r.details.missingTypes),
+                    relations: both(s.details.missingRelations, r.details.missingRelations),
+                    fields: both(s.details.missingFields, r.details.missingFields) };
+  const share = (miss, of) => (of ? (of - miss) / of : null);
+  const nFields = kase.types.reduce((n, t) => n + (t.fields || []).length, 0);
+  s.metrics.typeRecallReview = share(missing.types.length, kase.types.length);
+  s.metrics.relationRecallReview = share(missing.relations.length, kase.relations.length);
+  s.metrics.fieldRecallReview = share(missing.fields.length, nFields);
+  s.details.review = { missingTypes: missing.types, missingRelations: missing.relations, missingFields: missing.fields };
+  return s;
+}
+
+function scoreGraph(g, kase) {
   const decls = Object.values(g.nodes).filter(isDecl).sort((a, b) => (a.id < b.id ? -1 : 1));
   // an expected type's node: the best declared of those its names match (fields + implements),
   // so a relation on a bare duplicate does not count for the real type
@@ -126,7 +161,8 @@ function score(g, kase) {
 
 // counts are «at most», shares «at least»
 const AT_MOST = new Set(['bare', 'duplicates', 'refused', 'held']);
-const DEFAULT_THRESHOLDS = { relationRecall: 0.8, endsDeclared: 1.0, bare: 0 };
+// relations after review: the auto `relationRecall` is reported, a case may give it a threshold
+const DEFAULT_THRESHOLDS = { relationRecallReview: 0.8, endsDeclared: 1.0, bare: 0 };
 
 /** the thresholds `metrics` (a case × door's means) breaks: ["relationRecall 0.5 < 0.8", …] */
 function failed(metrics, thresholds) {

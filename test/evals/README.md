@@ -41,16 +41,20 @@ Names are matched case-blind, without separators, a plural «s» dropped, synony
 |---|---|
 | `types` | share of the expected types found, by id or title |
 | `rels` | share of the expected relations found: a relation of the graph between the two types in either direction, an end matching as the type or an interface it implements. An expected type's node is its best-declared match, the one with the most fields and `implements`, so a relation on a bare duplicate does not count |
+| `rels·rev` | the same, AFTER REVIEW: found in the graph or among the relation cards left pending or held for a person (see below) |
 | `ends` | share of the graph's relations whose both ends are declared: an interface, a type with fields or `implements`, or an expected type's node. `-` when there are no relations |
 | `bare` | types with no fields and no `implements` that are not an expected type's node |
 | `dups` | extra declarations sharing a normalised name with another |
 | `fields` | share of the expected fields found on the type or an interface it implements |
+| `fields` · review, `types` · review | `fieldRecallReview`, `typeRecallReview`: in the JSON and the summary, not the table |
 | `refused` / `held` | type and relation cards left: refused by the guard (the reason is in the JSON), or held back (the model unsure, a possible duplicate, waiting for a type) |
 | `tokens` / `secs` / `calls` | the app's own budget counter in the page, wall time, `api/llm` requests |
 
-The table shows mean/worst for each case × door. Worst is the least share, or the most of a count. Thresholds are checked on the mean. The defaults are `relationRecall ≥ 0.8`, `endsDeclared = 1.0` and `bare = 0`. A case can change them or add more (`typeRecall`, `fieldRecall`, `duplicates`, `refused`, `held`) under `"thresholds"`. The exit code is 1 when a threshold fails, and 2 on a setup error.
+**Auto against after review.** «Accept everything» holds back what the model is unsure about, an inference, a possible duplicate, and a card that waits on an unsure type. That is wanted: a doubtful item goes to a person. So the auto scores (`types`, `rels`, `fields`) read only the graph the run left, and the after-review scores (`typeRecallReview`, `relationRecallReview`, `fieldRecallReview`) read the graph together with the type and relation cards still pending or held at the end of the run (from `loretile.chat/cards`, saved under `details.pending` with each one's reason; refused cards never count). A pending type card declares its type, its fields joined onto a node of the same id. A held relation counts only when its ends stand for the expected types, matched the same way as in the graph. `ends` and `bare` stay on the graph alone.
 
-Results go to `out/evals/<timestamp>.json`: the model's name, every run's metrics and details (missing types, relations and fields, bare types, duplicates, each refused card with its reason, each held card, the last messages), and the summary that `COMPARE` reads.
+The table shows mean/worst for each case × door. Worst is the least share, or the most of a count. Thresholds are checked on the mean. The defaults are `relationRecallReview ≥ 0.8`, `endsDeclared = 1.0` and `bare = 0`. The auto `relationRecall` is reported with no threshold unless a case gives one. A case can change them or add more (`relationRecall`, `typeRecall`, `typeRecallReview`, `fieldRecallReview`, `fieldRecall`, `duplicates`, `refused`, `held`) under `"thresholds"`. The exit code is 1 when a threshold fails, and 2 on a setup error.
+
+Results go to `out/evals/<timestamp>.json`: the model's name, every run's metrics and details (missing types, relations and fields, bare types, duplicates, each refused card with its reason, each held card, the last messages), and the summary that `COMPARE` reads (a score an older file lacks shows as `-`).
 
 ## Adding a case
 

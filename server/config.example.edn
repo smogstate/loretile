@@ -69,7 +69,8 @@
  ;;        :public-url "https://loretile.acme.com"  ; env: AUTH_PUBLIC_URL — register <public-url>/auth/callback
  ;;        :issuer "https://login.acme.com/realms/acme" ; env: AUTH_ISSUER
  ;;        :client-id "loretile"                    ; env: AUTH_CLIENT_ID — the secret: AUTH_CLIENT_SECRET, env only
- ;;        :roles-claim "roles"                     ; env: AUTH_ROLES_CLAIM — viewer, admin
+ ;;        :roles-claim "roles"                     ; env: AUTH_ROLES_CLAIM — viewer, admin (Cognito: "cognito:groups")
+ ;;        :logout-url "https://x.auth.eu-central-1.amazoncognito.com/logout?client_id=…&logout_uri=…" ; env: AUTH_LOGOUT_URL — after «Sign out»; unset: the IdP's end_session_endpoint
  ;;        :allowed-domains ["acme.com"]            ; env: AUTH_ALLOWED_DOMAINS=acme.com,acme.de — verified emails only
  ;;        :allowed-groups ["loretile-users"]}      ; env: AUTH_ALLOWED_GROUPS — the roles claim shares one
  ;; with any of them on, every graph has roles (viewer, editor, owner); its maker owns it, and everyone

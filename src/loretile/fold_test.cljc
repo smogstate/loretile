@@ -582,12 +582,12 @@
              app (fn [props] (ch [:node-set "loan-1" {:title "Loan 1" :status :accepted :kind :LoanApplication :properties props}]))]
          (testing "the pack: a whole model of its own, including Core"
            (is (nil? (typing/problems (f/vocabulary pack))) "the model check finds nothing")
-           (is (= "1.2.0" (get-in pack [:graph :pack-version])))
+           (is (= "1.3.0" (get-in pack [:graph :pack-version])))
            (is (= {:graph "urn:loretile:pack:core"} (get-in pack [:concepts "core/Party" :included-from])))
            (is (true? (:record (some #(when (= :StepRun (:id %)) %) (:node-types (f/vocabulary pack))))) "a step run is a record"))
          (testing "the ontology includes Core and Flow, and its model check passes"
            (is (:ontology-graph? model))
-           (is (= #{"urn:loretile:pack:core:1.0.0" "urn:loretile:pack:flow:1.2.0"} (set (map :urn (get-in model [:graph :includes])))))
+           (is (= #{"urn:loretile:pack:core:1.0.0" "urn:loretile:pack:flow:1.3.0"} (set (map :urn (get-in model [:graph :includes])))))
            (is (= {:graph "urn:loretile:pack:flow"} (get-in model [:concepts "flow/Case" :included-from])))
            (is (nil? (typing/problems v)) "the model check finds nothing")
            (is (contains? (:implements (some #(when (= :LoanApplication (:id %)) %) (:node-types v))) :flow/Case))
@@ -595,11 +595,17 @@
                "a type-ref's interface is renamed with the include")
            (is (some? copy) "whole: a data graph can take it"))
          (testing "the process: its steps and transitions fit, a loop allowed"
-           (is (= 41 (count (:concepts data))))
+           (is (= 48 (count (:concepts data))))
            (is (= oid (get-in data [:ontology :graph])))
            (is (empty? (f/link-gaps data)) "every step in its process, every task, table, operation and row where it belongs")
            (is (= 10 (count (filter #(= "loan-approval" (:to %)) (filter #(= :flow/step-of (:type %)) (:edges data))))))
-           (is (= 12 (count (filter #(= :flow/next (:type %)) (:edges data)))))
+           (is (= 15 (count (filter #(= :flow/next (:type %)) (:edges data)))))
+           (is (= "Borrower" (get-in data [:concepts "borrower-watch" :properties "flow/entity"]))
+               "an entity process (pack 1.3.0): «Borrower watch» follows a Borrower of a data graph")
+           (is (= 3 (count (filter #(= "borrower-watch" (:to %)) (filter #(= :flow/step-of (:type %)) (:edges data))))))
+           (is (some? (f/guard data (ch [:node-set "p3" {:title "P" :status :accepted :kind :flow/Process
+                                                          :properties {"flow/case-type" "BorrowerFile" "flow/entity" "flow/Case"}}])))
+               "an entity is a type, not an interface")
            (is (= ["fraud-reply-mapping"] (keep #(when (and (= :flow/reply-with (:type %)) (= "screen-fraud" (:from %))) (:to %)) (:edges data)))
                "the HTTP channel (pack 1.2.0): the screening's reply mapped into a check result")
            (is (= "CheckResult" (get-in data [:concepts "check-credit" :properties "flow/callback"])) "the bureau answers by a callback")
@@ -625,7 +631,8 @@
            (is (nil? (f/guard data (app loan))) "whole, its personal values in the vault: accepted")
            (is (some? (f/guard data (app (dissoc loan "amount")))) "without its amount: refused")
            (is (= :personal-not-vaulted (:error (f/guard data (app (assoc loan "iban" "DE89370400440532013000"))))) "a personal value written raw: refused")
-           (is (= :field-written-by (:error (f/guard data (app (assoc loan "flow/state" "running"))))) "its state is written by Flow alone"))))))
+           (is (= :field-written-by (:error (f/guard data (app (assoc loan "flow/state" "running"))))) "its state is written by Flow alone")
+           (is (= :field-written-by (:error (f/guard data (app (assoc loan "flow/entity-graph" "urn:x:y"))))) "the shadow case's entity names too"))))))
 
 ;; --- publish and pin (wiki/Data-Model.md) ------------------------------------
 ;; A published version is a CUT in the log, not a copy: a learner pinned at

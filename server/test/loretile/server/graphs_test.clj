@@ -283,6 +283,34 @@
     (is (= (apply-page {} whole) (reduce apply-page {} pages)) "the pages, applied in order, are the whole")
     (is (= #{"a" "b" "d" "e"} (set (keys (:nodes (reduce apply-page {} pages))))))))
 
+;; --- E17: the event-level feed (wiki/Flow.md § 8a) ---------------------------------
+
+(deftest the-event-feed-says-each-event-who-wrote-it-and-what-it-set
+  (let [o "urn:test:event-feed:onto" gid "urn:test:event-feed"
+        w! (fn [actor m] (let [[st b] (patch/apply! (json/read-str (json/write-str m) :key-fn keyword) actor)] (is (= 200 st) (pr-str b)) b))
+        _ (w! "a-anna" {:graph o :id "o1" :create {:title "Feed" :ontology "ontology"}
+                        :nodes [{:id "Borrower" :type "type" :title "Borrower" :properties {:fields {:status {:value "text"} :limit {:value "integer"}}}}
+                                {:id "Note" :type "type" :title "Note"}]})
+        _ (w! "a-anna" {:graph gid :id "g1" :create {:title "Data" :ontology o}
+                        :nodes [{:id "b1" :type "Borrower" :title "B1" :properties {:status "open" :limit 5}}]})
+        _ (w! "flow" {:graph gid :id "g2" :nodes [{:id "b1" :properties {:status "closed"}}]})
+        _ (w! "a-otto" {:graph gid :id "g3" :nodes [{:id "n1" :type "Note" :title "N"}]})
+        _ (w! "a-otto" {:graph gid :id "g4" :remove {:nodes ["n1"]}})
+        _ (w! "a-otto" {:graph gid :id "g5" :set {:title "renamed"}})
+        all (patch/event-feed gid 0 nil)
+        ev (fn [id] (first (filter #(= id (:id %)) (:events all))))]
+    (is (= ["g1" "g2" "g3" "g4"] (map :id (:events all))) "an event that touches no node is not one")
+    (is (= [5 false] ((juxt :head :more) all)))
+    (is (= {:batch 2 :actor "flow" :nodes [{:id "b1" :type "Borrower" :set {"status" "closed"}}]}
+           (select-keys (ev "g2") [:batch :actor :nodes])) "what it set, not the node as it stands")
+    (is (integer? (:recorded (ev "g2"))) "when it was taken in")
+    (is (= {"status" "open" "limit" 5} (:set (first (:nodes (ev "g1"))))))
+    (is (= [{:id "n1" :type nil :removed true}] (:nodes (ev "g4"))))
+    (testing "read on from the head; by type; in pages of whole batches"
+      (is (= ["g3" "g4"] (map :id (:events (patch/event-feed gid 2 nil)))))
+      (is (= ["g1" "g2"] (map :id (:events (patch/event-feed gid 0 ["Borrower"])))))
+      (let [p (patch/event-feed gid 0 nil 1)] (is (= [1 true ["g1"]] [(:head p) (:more p) (map :id (:events p))]))))))
+
 ;; --- galaxies (wiki/Big-Graphs.md § Galaxies) --------------------------------------
 
 (defn- planted
@@ -459,17 +487,17 @@
       (testing "«Lending»: its ontology includes «Core» and «Flow», the definitions graph is on it"
         (let [lm (loretile.schema/demo-id "lending-model")
               k (:kg (graphs/kg-of (loretile.schema/demo-id "lending")))]
-          (is (= #{"urn:loretile:pack:core:1.0.0" "urn:loretile:pack:flow:1.2.0"}
+          (is (= #{"urn:loretile:pack:core:1.0.0" "urn:loretile:pack:flow:1.3.0"}
                  (set (map :urn (get-in (graphs/heads lm) [:graph :includes])))))
           (is (= lm (get-in k [:ontology :graph])))
-          (is (= 41 (count (:concepts k))))))
-      (testing "«Lending» is published at seed: its ontology 1.2.0, then its definitions' release r1 ON it — what Flow runs"
+          (is (= 48 (count (:concepts k))))))
+      (testing "«Lending» is published at seed: its ontology 1.3.0, then its definitions' release r1 ON it — what Flow runs"
         (let [lm (loretile.schema/demo-id "lending-model")
               r (loretile.server.versions/version {:graph (loretile.schema/demo-id "lending") :version "r1"})]
-          (is (= ["1.2.0"] (mapv :version (loretile.server.versions/versions lm))))
+          (is (= ["1.3.0"] (mapv :version (loretile.server.versions/versions lm))))
           (is (= "data" (:kind r)))
-          (is (= (str lm ":1.2.0") (get-in r [:ontology :urn])) "the release's ontology pin holds")
-          (is (= 41 (count (get-in r [:snapshot "nodes"]))))
+          (is (= (str lm ":1.3.0") (get-in r [:ontology :urn])) "the release's ontology pin holds")
+          (is (= 48 (count (get-in r [:snapshot "nodes"]))))
           (is (= [403 :read-only] (update (vec (loretile.server.versions/publish! (loretile.schema/demo-id "lending") {})) 1 :error))
               "only the seeding publishes a demo")))
       (is (= {:deleted vineyard} (graphs/delete! vineyard)))

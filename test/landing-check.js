@@ -19,7 +19,8 @@ const server = http.createServer((req, res) => {
   }
   // the page as deployed with a contact URL (make deploy-landing puts landing/contact/url.txt in)
   if (url === '/with-contact') {
-    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace('@CONTACT_URL@', 'http://localhost:8432/contact');
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8').replace('@CONTACT_URL@', 'http://localhost:8432/contact')
+      .replace('@DEMO_URL@', 'https://start.example.test/');
     res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end(html);
   }
   // the screenshots are the README's (docs/img), uploaded to img/ by make deploy-landing
@@ -85,10 +86,13 @@ server.listen(8432, async () => {
   // the contact form: absent while the page has no function URL; deployed, it sends and says so
   await page.setViewport({ width: 1280, height: 800 });
   check(await page.evaluate(() => document.getElementById('contact-form').hidden), 'no contact URL: no form');
+  check(await page.evaluate(() => document.getElementById('demo-sec').hidden), 'no demo URL: no «Try the demo»');
   await page.goto('http://localhost:8432/with-contact', { waitUntil: 'networkidle0' });
   await page.evaluate(() => localStorage.setItem('loretile-locale', 'en'));
   await page.reload({ waitUntil: 'networkidle0' });
   check(await page.evaluate(() => !document.getElementById('contact-form').hidden), 'with its URL: the form is there');
+  check(await page.evaluate(() => !document.getElementById('demo-sec').hidden && document.getElementById('demo-signin').href === 'https://start.example.test/'),
+    'with the demo URL: «Sign in» leads to the start link');
   await page.click('#contact-form button');
   check(/how to reach you/.test(await page.$eval('#contact-said', (e) => e.textContent)) && posted.length === 0, 'empty: asks for a message and a contact, sends nothing');
   await page.type('#contact-form [name=contact]', 'vera@example.org');

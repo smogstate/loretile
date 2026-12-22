@@ -4,7 +4,7 @@
 «Keep demo in English»), with Russian and German as the other demos have.
 
 - «Lending ontology» (urn:loretile:demo:lending-model), a typed ontology
-  that INCLUDES «Core» 1.0.0 and «Flow» 1.2.0 (build_pack_core.py,
+  that INCLUDES «Core» 1.0.0 and «Flow» 1.3.0 (build_pack_core.py,
   build_pack_flow.py — include intents, expanded at seed): the case type
   «Loan application» implementing `flow/Case`, its applicant's name, birth
   date and IBAN PERSONAL (kept in the server's vault, with a retention
@@ -31,7 +31,11 @@
   the account is closed) → Notify (mail) — its roles, channel instances
   (how each signs in — OAuth2 client credentials, an API key, basic — but
   no address and no secret: those are bound per environment, outside a
-  release) and four test cases.
+  release) and four test cases. And since r4 (pack 1.3.0) an ENTITY process,
+  «Borrower watch»: it follows a Borrower of a data graph (wiki/Flow.md § 8a)
+  — Watch (a take of the borrower's own changes) → Assess (a table on its
+  status) → back to Watch, or, closed, a Farewell mail and the end; its case
+  is a «Borrower file», the shadow case in the records graph.
 
 Same conventions as build_platform.py: the same ids in every locale.
 Regenerate: python3 kg/demo/build_lending.py"""
@@ -40,7 +44,7 @@ from build_platform import L, LOCS, edn, log, tr
 T0 = 1757260000000
 MODEL_ID = "urn:loretile:demo:lending-model"   # schema/demo-id "lending-model"
 CORE = "urn:loretile:pack:core:1.0.0"
-FLOW = "urn:loretile:pack:flow:1.2.0"
+FLOW = "urn:loretile:pack:flow:1.3.0"
 
 
 def E(en, ru, de):
@@ -71,6 +75,8 @@ OUTCOME = {"approve": E("Approve", "Одобрить", "Genehmigen"),
            "ask-for-documents": E("Ask for documents", "Запросить документы", "Unterlagen anfordern")}
 PRODUCT = {"consumer-loan": E("Consumer loan", "Потребительский кредит", "Verbraucherkredit")}
 CHECK = {"clear": E("Clear", "Чисто", "Unauffällig"), "review": E("Needs review", "Нужна проверка", "Zu prüfen")}
+BORROWER = {"open": E("Open", "Действует", "Aktiv"), "watch": E("On the watch list", "Под наблюдением", "Unter Beobachtung"),
+            "closed": E("Closed", "Закрыт", "Geschlossen")}
 KEEP = "P10Y"   # anti-money-laundering records: kept ten years, erasure refused until then
 
 # (id, kind, title, definition, properties)
@@ -137,6 +143,19 @@ TYPES = [
        "Die erste Antwort der Auskunftei: die Prüfung läuft; ihr Ergebnis folgt als Rückruf."),
      {"fields": {"request_id": f(E("The bureau's id of the check", "Id проверки в бюро", "Die Id der Prüfung bei der Auskunftei"),
                                  value="text", min=1, required=True)}}),
+    # an ENTITY (wiki/Flow.md § 8a): a borrower lives in a data graph; «Borrower watch» follows its own changes
+    ("Borrower", None, E("Borrower", "Заёмщик", "Kreditnehmer"),
+     E("A customer holding loans with the bank, kept in a data graph; «Borrower watch» follows each one's changes.",
+       "Клиент с кредитами в банке, в графе данных; «Наблюдение за заёмщиком» следит за изменениями каждого.",
+       "Ein Kunde mit Krediten bei der Bank, in einem Datengraphen; „Kreditnehmer beobachten“ folgt den Änderungen jedes einzelnen."),
+     {"fields": {
+         "status": f(E("Where the borrower stands", "Положение заёмщика", "Wo der Kreditnehmer steht"),
+                     value="text", enum=list(BORROWER), labels=BORROWER, required=True)}}),
+    ("BorrowerFile", None, E("Borrower file", "Досье заёмщика", "Kreditnehmerakte"),
+     E("The shadow case «Borrower watch» keeps for one borrower in its records graph: the borrower stays in its own graph.",
+       "Теневое дело, которое «Наблюдение за заёмщиком» ведёт для заёмщика в графе записей: сам заёмщик остаётся в своём графе.",
+       "Der Schattenfall, den „Kreditnehmer beobachten“ für einen Kreditnehmer im Eintragsgraphen führt: der Kreditnehmer bleibt in seinem Graphen."),
+     {}),
     ("Role", None, E("Role", "Роль", "Rolle"),
      E("A part people play in lending — credit officer, advisor; tasks go to a role, never to a name.",
        "Роль людей в кредитовании — кредитный специалист, консультант; задачи ставятся роли, не имени.",
@@ -153,7 +172,7 @@ TYPES = [
        "Worüber Flow Mail versendet. Adresse und Zugangsdaten werden je Umgebung gebunden, nie hier."), {}),
 ]
 
-MODEL_EDGES = [("LoanApplication", "implements", "flow/Case"), ("Role", "implements", "flow/Performer"),
+MODEL_EDGES = [("LoanApplication", "implements", "flow/Case"), ("BorrowerFile", "implements", "flow/Case"), ("Role", "implements", "flow/Performer"),
                ("HttpApi", "implements", "flow/ChannelOut"), ("HttpApi", "implements", "flow/ChannelIn"),
                ("MailServer", "implements", "flow/ChannelOut")]
 
@@ -316,6 +335,35 @@ NODES = [
     ("mail", "MailServer", E("Mail", "Почта", "Mail"),
      E("The bank's outgoing mail.", "Исходящая почта банка.", "Die ausgehende Mail der Bank."),
      {"flow/timeout": "PT20S", "flow/retries": 5}),
+    # --- an ENTITY process (r4, pack 1.3.0, wiki/Flow.md § 8a): it follows a Borrower in a data graph ---
+    ("borrower-watch", "flow/Process", E("Borrower watch", "Наблюдение за заёмщиком", "Kreditnehmer beobachten"),
+     E("Follows one borrower in the bank's data graph, change by change, until the borrower is closed.",
+       "Следит за одним заёмщиком в графе данных банка, изменение за изменением, пока заёмщик не закрыт.",
+       "Folgt einem Kreditnehmer im Datengraphen der Bank, Änderung für Änderung, bis er geschlossen ist."),
+     {"flow/case-type": "BorrowerFile", "flow/entity": "Borrower"}),
+    ("watch", "flow/TakeStep", E("Watch", "Наблюдение", "Beobachten"),
+     E("Waits for the borrower's next change in its data graph.", "Ждёт следующего изменения заёмщика в его графе данных.",
+       "Wartet auf die nächste Änderung des Kreditnehmers in seinem Datengraphen."),
+     {"flow/takes": "Borrower"}),
+    ("assess", "flow/DecisionStep", E("Assess", "Оценка", "Einschätzen"),
+     E("Reads the borrower's status by the watch rules.", "Читает положение заёмщика по правилам наблюдения.",
+       "Liest den Stand des Kreditnehmers nach den Beobachtungsregeln."), {}),
+    ("farewell", "flow/PutStep", E("Farewell", "Прощание", "Abschied"),
+     E("The borrower is closed: whoever opened the watch is told, and the watch ends.",
+       "Заёмщик закрыт: тот, кто начал наблюдение, извещён, наблюдение кончается.",
+       "Der Kreditnehmer ist geschlossen: wer die Beobachtung begann, wird benachrichtigt, und sie endet."),
+     {"flow/template": "borrower-closed", "flow/recipient": "initiator"}),
+    ("watch-rules", "flow/DecisionTable", E("Watch rules", "Правила наблюдения", "Beobachtungsregeln"),
+     E("What a borrower's status means for the watch; the first matching row wins.",
+       "Что положение заёмщика значит для наблюдения; побеждает первая подходящая строка.",
+       "Was der Stand eines Kreditnehmers für die Beobachtung bedeutet; die erste passende Zeile gewinnt."),
+     {"flow/inputs": ["status"], "flow/hit-policy": "first"}),
+    ("watch-closed", "flow/DecisionRow", E("Closed", "Закрыт", "Geschlossen"),
+     E("The borrower is closed: the watch ends.", "Заёмщик закрыт: наблюдение кончается.", "Der Kreditnehmer ist geschlossen: die Beobachtung endet."),
+     {"flow/order": 1, "flow/cells": ['"closed"'], "flow/result": "closed"}),
+    ("watch-on", "flow/DecisionRow", E("Still a borrower", "Всё ещё заёмщик", "Weiter Kreditnehmer"),
+     E("Anything else: the watch goes on.", "Всё остальное: наблюдение продолжается.", "Alles andere: die Beobachtung geht weiter."),
+     {"flow/order": 2, "flow/cells": ["-"], "flow/result": "on"}),
 ]
 
 APPLICANT = '"applicant_name": "Erika Mustermann", "birth_date": "1984-03-17", "iban": "DE89370400440532013000"'
@@ -360,7 +408,8 @@ TESTS = [
 
 STEPS = ["receive", "credit-check", "manual-credit-check", "fraud-check", "score", "approve", "collect-documents", "open-account", "disburse", "notify"]
 # (from, relation, to, edge properties)
-LINKS = ([(s, "flow/step-of", "loan-approval", None) for s in STEPS] + [
+LINKS = ([(s, "flow/step-of", "loan-approval", None) for s in STEPS]
+         + [(s, "flow/step-of", "borrower-watch", None) for s in ["watch", "assess", "farewell"]] + [
     ("loan-approval", "flow/starts-with", "receive", None),
     ("receive", "flow/next", "credit-check", {"flow/order": 1}),     # receive splits: both run in parallel …
     ("receive", "flow/next", "fraud-check", {"flow/order": 2}),
@@ -404,6 +453,17 @@ LINKS = ([(s, "flow/step-of", "loan-approval", None) for s in STEPS] + [
     ("disburse", "flow/uses", "core-banking", None),
     ("disburse", "flow/uses", "disbursement-mapping", None),
     ("notify", "flow/uses", "mail", None),
+    ("borrower-watch", "flow/starts-with", "watch", None),
+    ("watch", "flow/next", "assess", None),
+    ("assess", "flow/next", "farewell", {"flow/outcomes": ["closed"], "flow/order": 1}),
+    ("assess", "flow/next", "watch", {"flow/outcomes": ["on"], "flow/order": 2}),    # the loop: back to watching
+    ("assess", "flow/table", "watch-rules", None),
+    ("watch-closed", "flow/row-of", "watch-rules", None),
+    ("watch-on", "flow/row-of", "watch-rules", None),
+    ("watch", "flow/uses", "conversation", None),
+    ("farewell", "flow/uses", "mail", None),
+    ("borrower-watch", "flow/decidable-by", "credit-officer", None),
+    ("borrower-watch", "core/owned-by", "credit-officer", None),
 ] + [(t, "flow/tests", "loan-approval", None) for t, *_ in TESTS])
 
 
@@ -411,7 +471,7 @@ def model(loc):
     events, ev = log("lnm", T0)
     # the include intents: Core's and Flow's declarations arrive as `core/…`, `flow/…`
     # published at seed (demos.clj :shipped-version): a release of the definitions is made on a published ontology
-    ev([":graph-set", {":ontology": "ontology", ":shipped-version": "1.2.0"}], [":graph-set", {":includes": [CORE, FLOW]}])
+    ev([":graph-set", {":ontology": "ontology", ":shipped-version": "1.3.0"}], [":graph-set", {":includes": [CORE, FLOW]}])
     for tid, kind, title, definition, props in TYPES:
         n = {":status": ":accepted", ":title": tr(title, tid)[loc], ":definition": tr(definition, tid)[loc]}
         if kind:
@@ -430,8 +490,9 @@ def data(loc):
     # Flow runs RELEASES, never the head: the definitions are published at seed (demos.clj). A data
     # graph's release is COUNTED: "r1" only marks it shipped — a fresh server makes r1 on the ontology
     # 1.1.0; one that seeded r1 on an older ontology re-seeds the graph and makes the next release on 1.1.0
-    # (the old ones stay). "r2": fork/join and saga (Flow slice 5); "r3": the HTTP channel (slice 6)
-    ev([":graph-set", {":ontology": MODEL_ID}], [":graph-set", {":shipped-version": "r3"}])
+    # (the old ones stay). "r2": fork/join and saga (Flow slice 5); "r3": the HTTP channel (slice 6);
+    # "r4": «Borrower watch», an entity workflow (slice 6b)
+    ev([":graph-set", {":ontology": MODEL_ID}], [":graph-set", {":shipped-version": "r4"}])
     for nid, kind, title, definition, props in NODES + [(t, "flow/TestCase", ti, d, p) for t, ti, d, p in TESTS]:
         n = {":status": ":accepted", ":kind": ":" + kind, ":title": tr(title, nid)[loc], ":definition": tr(definition, nid)[loc]}
         if props:

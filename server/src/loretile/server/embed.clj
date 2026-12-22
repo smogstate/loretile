@@ -71,8 +71,8 @@
         norm (Math/sqrt (reduce + (map #(* % %) mean)))]
     (mapv #(/ % (max norm 1e-12)) mean)))
 
-(defn embed
-  "texts → [{:vec [floats] :tokens n}], in order."
+(defn- embed-batch
+  "texts → [{:vec [floats] :tokens n}], in order — one run of the model."
   [texts]
   (let [{:keys [^OrtEnvironment env ^OrtSession session ^HuggingFaceTokenizer tokenizer]} (model)
         ^"[Lai.djl.huggingface.tokenizers.Encoding;" encs (.batchEncode tokenizer ^java.util.List (vec texts))
@@ -90,6 +90,13 @@
                          :tokens (count (filter pos? (aget ^"[[J" masks i)))})
                 (range (alength encs)))))
       (finally (run! #(.close ^OnnxTensor %) (vals tensors))))))
+
+(defn embed
+  "texts → [{:vec [floats] :tokens n}], in order — 8 at a time: a run pads every
+   text to the longest (up to 512 tokens) and onnxruntime's arena keeps its
+   peak for good — 64 at a time held ~2 GB of native memory past a 1200m heap."
+  [texts]
+  (into [] (mapcat embed-batch) (partition-all 8 texts)))
 
 (defn openai-response
   "/embeddings answered for `input` (a string or a list of them)."

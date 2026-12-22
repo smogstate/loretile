@@ -43,7 +43,9 @@
             [loretile.graph-store :as gs]
             [loretile.patch :as lp]
             [loretile.schema :as schema]
+            [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
+            [loretile.server.projection :as proj]
             [loretile.typing :as typing])
   (:import (java.math BigInteger)
            (java.security MessageDigest)))
@@ -253,3 +255,48 @@
                                                       (not (current [f rel to])))]
                                        {:from f :relation rel :to to})))}}))
 
+;; --- E17: the event-level feed (wiki/Flow.md § 8a, § 14) ----------------------------
+
+(def event-feed-limit "Events one answer of the event feed carries at most." 1000)
+
+(defn- touched
+  "{id {:id :set? :removed?}} of the nodes event `e`'s ops write: the free properties each node-set SETS (a merge:
+   the fields named, null removing one), a node removed."
+  [e]
+  (reduce (fn [m [op a b]]
+            (case op
+              :node-set (update m a #(cond-> (assoc % :id a)
+                                       (seq (:properties b)) (update :set merge (:properties b))
+                                       (:kind b) (assoc :kind (:kind b))))
+              :node-remove (assoc m a {:id a :removed true})
+              m))
+          {} (when (vector? (:ops e)) (:ops e))))
+
+(defn event-feed
+  "E17 — graph `gid`'s EVENTS after batch `after` (0: all), one by one, for a system that reacts to changes (Flow's
+   entity workflows): {:graph :after :head :more :events [{:batch :id :actor :recorded
+   :nodes [{:id :type :set {field value} :removed?}]}]} — each event's id, who wrote it, when it was TAKEN IN
+   (`:ev/recorded`), and per node it touched its type and the properties it set (a personal field's value is its
+   vault reference: no value leaves the vault). `types` (names as a patch gives them): only nodes of those types,
+   only events touching one. Read on from :head. A node's type is the op's, else its current row's (a removed
+   node's: none). ponytail: reads every batch after `after` before it cuts the page — a subscriber polls often;
+   a LIMIT in the events table when backlogs are long."
+  [gid after types & [limit]]
+  (let [limit (min event-feed-limit (max 1 (or limit event-feed-limit)))
+        bs (events/batches-after (graphs/event-store) gid after)
+        ;; whole batches (read on from a batch: never half of one), at least one
+        kept (loop [[b & more] bs n 0 acc []] (if (and b (or (empty? acc) (< (+ n (count (second b))) limit))) (recur more (+ n (count (second b))) (conj acc b)) acc))
+        page (for [[n es] kept e es] [n e])
+        ts (graphs/read-graph gid (fn [db _] (proj/data-at db gid (distinct (mapcat (comp keys touched second) page)) nil)))
+        type-of (fn [{:keys [id kind]}]
+                  (some-> (or kind (some-> (get ts id) gs/<-json :kind)) typing/key-name))
+        want (when (seq types) (set types))
+        out (for [[n e] page
+                  :let [ns (for [x (vals (touched e)) :let [t (type-of x)] :when (or (nil? want) (want t))]
+                             (cond-> {:id (:id x) :type t}
+                               (:set x) (assoc :set (:set x))
+                               (:removed x) (assoc :removed true)))]
+                  :when (seq ns)]
+              {:batch n :id (:ev/id e) :actor (:ev/actor e) :recorded (:ev/recorded e) :nodes (vec (sort-by :id ns))})]
+    {:graph gid :after after :head (if (seq kept) (first (last kept)) after)
+     :more (> (count bs) (count kept)) :events (vec out)}))

@@ -1,0 +1,483 @@
+{
+ "types": [
+  {
+   "id": "borrower",
+   "label": "Borrower",
+   "description": "Borrower.",
+   "evidence": "Borrower",
+   "fields": {
+    "borrower_id": {
+     "value": "text",
+     "required": true
+    },
+    "borrower_type": {
+     "value": "borrower-type",
+     "required": true
+    },
+    "customer_status": {
+     "value": "customer-status",
+     "required": true
+    }
+   },
+   "implements": [
+    "monitored-subject"
+   ]
+  },
+  {
+   "id": "portfolio-segment",
+   "label": "Portfolio segment",
+   "description": "Portfolio segment.",
+   "evidence": "Portfolio segment",
+   "fields": {
+    "segment_code": {
+     "value": "text",
+     "required": true
+    },
+    "segment_kind": {
+     "value": "segment-kind",
+     "required": true
+    }
+   },
+   "implements": [
+    "monitored-subject"
+   ]
+  },
+  {
+   "id": "indicator",
+   "label": "Indicator",
+   "description": "Indicator.",
+   "evidence": "Indicator",
+   "fields": {
+    "indicator_code": {
+     "value": "text",
+     "required": true
+    },
+    "unit_of_measurement": {
+     "value": "text"
+    }
+   },
+   "implements": [
+    "named"
+   ]
+  },
+  {
+   "id": "threshold",
+   "label": "Threshold",
+   "description": "Threshold.",
+   "evidence": "Threshold",
+   "fields": {
+    "threshold_id": {
+     "value": "text",
+     "required": true
+    },
+    "limit_value": {
+     "value": "number",
+     "required": true
+    },
+    "direction": {
+     "value": "threshold-direction",
+     "required": true
+    },
+    "target_status": {
+     "value": "customer-status",
+     "description": "The customer status that a breach suggests."
+    }
+   },
+   "implements": [
+    "severity-bearing",
+    "policy-governed"
+   ]
+  },
+  {
+   "id": "signal",
+   "label": "Signal",
+   "description": "Signal.",
+   "evidence": "Signal",
+   "fields": {
+    "signal_id": {
+     "value": "text",
+     "required": true
+    },
+    "observed_value": {
+     "value": "number",
+     "required": true
+    },
+    "observed_at": {
+     "value": "date-time",
+     "required": true
+    }
+   },
+   "unsure": "Section 6 adds sources such as news and customer meetings, which may have neither a threshold nor a numeric value."
+  },
+  {
+   "id": "alert",
+   "label": "Alert",
+   "description": "Alert.",
+   "evidence": "Alert",
+   "fields": {
+    "alert_id": {
+     "value": "text",
+     "required": true
+    },
+    "raised_at": {
+     "value": "date-time",
+     "required": true
+    },
+    "alert_state": {
+     "value": "alert-state",
+     "required": true
+    }
+   },
+   "implements": [
+    "severity-bearing"
+   ]
+  },
+  {
+   "id": "role",
+   "label": "Role",
+   "description": "Role.",
+   "evidence": "Role",
+   "fields": {
+    "role_code": {
+     "value": "text",
+     "required": true
+    }
+   },
+   "implements": [
+    "named"
+   ]
+  },
+  {
+   "id": "person",
+   "label": "Person",
+   "description": "Person.",
+   "evidence": "Person",
+   "fields": {
+    "person_id": {
+     "value": "text",
+     "required": true
+    }
+   },
+   "implements": [
+    "named"
+   ]
+  },
+  {
+   "id": "internal-policy",
+   "label": "Internal policy",
+   "description": "Internal policy.",
+   "evidence": "Internal policy",
+   "fields": {
+    "policy_id": {
+     "value": "text",
+     "required": true
+    }
+   },
+   "implements": [
+    "named"
+   ]
+  },
+  {
+   "id": "loan-facility",
+   "label": "Loan facility",
+   "description": "Loan facility.",
+   "evidence": "Loan facility",
+   "fields": {
+    "drawdown_level": {
+     "value": "number",
+     "description": "The drawdown level of a revolving loan."
+    }
+   },
+   "unsure": "It appears only in section 6, with no identifier or required fields."
+  },
+  {
+   "id": "collateral",
+   "label": "Collateral",
+   "description": "Collateral.",
+   "evidence": "Collateral",
+   "unsure": "It appears only in section 6, with no identifier or fields. Its value is monitored, but signals can only be observed on borrowers or segments."
+  },
+  {
+   "id": "risk-profile",
+   "label": "Risk profile",
+   "description": "Risk profile.",
+   "evidence": "Risk profile",
+   "fields": {
+    "vulnerabilities": {
+     "value": "text",
+     "search": "meaning",
+     "description": "The borrower's known vulnerabilities."
+    }
+   },
+   "unsure": "It could be fields on Borrower instead, unless it needs its own history. No identifier is given."
+  },
+  {
+   "id": "action-plan",
+   "label": "Action plan",
+   "description": "Measures.",
+   "evidence": "Action plan",
+   "implements": [
+    "policy-governed"
+   ],
+   "fields": {
+    "plan_id": {
+     "value": "text",
+     "required": true
+    },
+    "due_date": {
+     "value": "date-time",
+     "required": true
+    }
+   }
+  }
+ ],
+ "interfaces": [
+  {
+   "id": "named",
+   "label": "Named",
+   "description": "Named.",
+   "evidence": "Named",
+   "fields": {
+    "name": {
+     "value": "text",
+     "required": true,
+     "description": "The display name."
+    }
+   },
+   "unsure": "For borrowers and segments the text says \"has a name\", not \"must have\"."
+  },
+  {
+   "id": "monitored-subject",
+   "label": "Monitored subject",
+   "description": "Monitored subject.",
+   "evidence": "Monitored subject",
+   "extends": [
+    "named"
+   ]
+  },
+  {
+   "id": "severity-bearing",
+   "label": "Severity-bearing",
+   "description": "Severity-bearing.",
+   "evidence": "Severity-bearing",
+   "fields": {
+    "severity": {
+     "value": "severity",
+     "required": true
+    }
+   }
+  },
+  {
+   "id": "policy-governed",
+   "label": "Policy-governed",
+   "description": "Governed by a policy.",
+   "evidence": "policy"
+  }
+ ],
+ "value_types": [
+  {
+   "id": "severity",
+   "label": "Severity",
+   "description": "Severity.",
+   "evidence": "Severity",
+   "unsure": "The material marks these values \"to confirm\".",
+   "base": "text",
+   "enum": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "alert-state",
+   "label": "Alert state",
+   "description": "Alert state.",
+   "evidence": "Alert state",
+   "unsure": "The material marks these values \"to confirm\".",
+   "base": "text",
+   "enum": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "id": "borrower-type",
+   "label": "borrower-type",
+   "description": "borrower-type",
+   "base": "text",
+   "enum": [
+    "x",
+    "y"
+   ]
+  },
+  {
+   "id": "segment-kind",
+   "label": "segment-kind",
+   "description": "segment-kind",
+   "base": "text",
+   "enum": [
+    "x",
+    "y"
+   ]
+  },
+  {
+   "id": "threshold-direction",
+   "label": "threshold-direction",
+   "description": "threshold-direction",
+   "base": "text",
+   "enum": [
+    "x",
+    "y"
+   ]
+  },
+  {
+   "id": "customer-status",
+   "label": "customer-status",
+   "description": "customer-status",
+   "base": "text",
+   "enum": [
+    "x",
+    "y"
+   ]
+  }
+ ],
+ "relations": [
+  {
+   "id": "applies-to",
+   "label": "applies to",
+   "from": "threshold",
+   "to": "monitored-subject",
+   "evidence": "applies to",
+   "unsure": "The material does not say whether a threshold with no such link applies to everyone."
+  },
+  {
+   "id": "breaches",
+   "label": "breaches",
+   "from": "signal",
+   "to": "threshold",
+   "evidence": "breaches"
+  },
+  {
+   "id": "observed-on",
+   "label": "is observed on",
+   "from": "signal",
+   "to": "monitored-subject",
+   "evidence": "is observed on"
+  },
+  {
+   "id": "raised-from",
+   "label": "is raised from",
+   "from": "alert",
+   "to": "signal",
+   "evidence": "is raised from"
+  },
+  {
+   "id": "granted-to",
+   "label": "is given to",
+   "from": "loan-facility",
+   "to": "borrower",
+   "evidence": "is given to"
+  },
+  {
+   "id": "secures",
+   "label": "secures",
+   "from": "collateral",
+   "to": "loan-facility",
+   "evidence": "secures"
+  },
+  {
+   "id": "profile-of",
+   "label": "is the risk profile of",
+   "from": "risk-profile",
+   "to": "borrower",
+   "evidence": "is the risk profile of"
+  },
+  {
+   "id": "depends-on",
+   "label": "depends on",
+   "from": "borrower",
+   "to": "borrower",
+   "evidence": "depends on",
+   "unsure": "The other companies may not be bank borrowers, and then a broader Company type is needed."
+  },
+  {
+   "id": "guarantees-debt-of",
+   "label": "guarantees the debt of",
+   "from": "borrower",
+   "to": "borrower",
+   "evidence": "guarantees the debt of",
+   "unsure": "The guaranteed company may not be a bank borrower."
+  },
+  {
+   "id": "owned-by-government-of",
+   "label": "is owned by the government of",
+   "from": "borrower",
+   "to": "portfolio-segment",
+   "evidence": "is owned by the government of",
+   "unsure": "A government is modelled here as a country segment. It may need its own type, and this link must only point to country segments."
+  },
+  {
+   "id": "belongs-to",
+   "label": "belongs to",
+   "from": "borrower",
+   "to": "portfolio-segment",
+   "evidence": "belongs-to"
+  },
+  {
+   "id": "threshold-of",
+   "label": "threshold of",
+   "from": "threshold",
+   "to": "indicator",
+   "evidence": "threshold-of"
+  },
+  {
+   "id": "concerns",
+   "label": "concerns",
+   "from": "alert",
+   "to": "monitored-subject",
+   "evidence": "concerns"
+  },
+  {
+   "id": "reviews",
+   "label": "reviews",
+   "from": "role",
+   "to": "alert",
+   "evidence": "reviews"
+  },
+  {
+   "id": "holds",
+   "label": "holds",
+   "from": "person",
+   "to": "role",
+   "evidence": "holds"
+  },
+  {
+   "id": "follows",
+   "label": "follows",
+   "from": "action-plan",
+   "to": "alert",
+   "evidence": "follows"
+  },
+  {
+   "id": "responsibility-of",
+   "label": "responsibility of",
+   "from": "action-plan",
+   "to": "person",
+   "evidence": "responsibility-of"
+  },
+  {
+   "id": "governed-by",
+   "label": "governed by",
+   "from": "policy-governed",
+   "to": "internal-policy",
+   "evidence": "governed-by"
+  },
+  {
+   "id": "assessed-by",
+   "label": "is assessed by",
+   "from": "borrower",
+   "to": "credit-officer",
+   "evidence": "assessed by a credit officer"
+  }
+ ],
+ "note": "Credit early warning."
+}

@@ -57,7 +57,8 @@
    [[:auth :client-id] :string nil]             ; this server's client id at the IdP
    [[:auth :client-secret] :string nil]         ; … and its secret: from the environment (AUTH_CLIENT_SECRET), never a committed file
    [[:auth :scopes] :string "openid profile email"]
-   [[:auth :roles-claim] :string "roles"]       ; the ID-token claim listing the person's roles (viewer, admin — as LORETILE_ROLES)
+   [[:auth :roles-claim] :string "roles"]       ; the ID-token claim listing the person's roles (viewer, admin — as LORETILE_ROLES); Cognito: cognito:groups
+   [[:auth :logout-url] :string nil]            ; where «Sign out» sends the browser after the session ends; unset: the IdP's end_session_endpoint, else the site (Cognito names none: https://<domain>/logout?client_id=…&logout_uri=…)
    [[:auth :session-hours] :int 12]             ; a session's lifetime; then the IdP is asked again
    [[:auth :allowed-domains] :strings nil]      ; admit only these verified email domains (oidc, bearer); unset: everyone the IdP signs in
    [[:auth :allowed-groups] :strings nil]       ; admit only members of these groups (the roles claim; oidc, bearer); unset: everyone

@@ -135,7 +135,7 @@ check-landing:
 
 deploy-landing: clean-tree check-landing
 	@echo "Deploying landing to s3://$(BUCKET) (v=$(GIT_COMMIT))..." && \
-	sed -e 's|@VERSION@|$(GIT_COMMIT)|' -e "s|@CONTACT_URL@|$$(cat landing/contact/url.txt 2>/dev/null || echo @CONTACT_URL@)|" landing/index.html > .landing.html && \
+	sed -e 's|@VERSION@|$(GIT_COMMIT)|' -e "s|@CONTACT_URL@|$$(cat landing/contact/url.txt 2>/dev/null || echo @CONTACT_URL@)|" -e "s|@DEMO_URL@|$$(cat landing/demo-url.txt 2>/dev/null || echo @DEMO_URL@)|" landing/index.html > .landing.html && \
 	$(call put,.landing.html,index.html,text/html; charset=utf-8,no-cache) && \
 	$(call put,public/icon.svg,icon.svg,image/svg+xml,max-age=86400) && \
 	for f in docs/img/*.png; do $(call put,$$f,img/$$(basename $$f),image/png,max-age=86400) || exit 1; done && \

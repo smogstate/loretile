@@ -138,11 +138,25 @@ sent, first and last seen.
 | `[:auth :client-secret]` | `AUTH_CLIENT_SECRET` | — | its secret — from the environment or a secret store, never a committed file (oidc) |
 | `[:auth :audience]` | `AUTH_AUDIENCE` | the client id | what an access token must be for (bearer) |
 | `[:auth :scopes]` | `AUTH_SCOPES` | `openid profile email` | what the login asks for |
-| `[:auth :roles-claim]` | `AUTH_ROLES_CLAIM` | `roles` | the claim listing a person's roles |
+| `[:auth :roles-claim]` | `AUTH_ROLES_CLAIM` | `roles` | the claim listing a person's roles (Amazon Cognito: `cognito:groups`) |
+| `[:auth :logout-url]` | `AUTH_LOGOUT_URL` | — | where «Sign out» sends the browser once the session has ended; unset: the IdP's `end_session_endpoint`, else the site. Amazon Cognito has no `end_session_endpoint` in its discovery: `https://<prefix>.auth.<region>.amazoncognito.com/logout?client_id=<id>&logout_uri=<public-url, encoded>/` (a sign-out URL of the client) |
 | `[:auth :session-hours]` | `AUTH_SESSION_HOURS` | `12` | a session's lifetime |
 | `[:auth :allowed-domains]` | `AUTH_ALLOWED_DOMAINS` | — | admit only verified emails of these domains: `["acme.com"]`, in the environment `acme.com,acme.de` |
 | `[:auth :allowed-groups]` | `AUTH_ALLOWED_GROUPS` | — | admit only members of these groups (the roles claim): a vector, in the environment comma-separated |
 | `[:auth :new-graph-access]` | `AUTH_NEW_GRAPH_ACCESS` | `:viewer` | what everyone signed in gets on a NEW graph ([Access per graph](#access-per-graph)): `:none`, `:viewer` or `:editor` — any sign-in mode |
+
+**Amazon Cognito** works as the IdP: the issuer is
+`https://cognito-idp.<region>.amazonaws.com/<pool id>`, the app client is
+confidential with the code flow and the scopes `openid email profile`, its
+callback `<public-url>/auth/callback`; `AUTH_ROLES_CLAIM=cognito:groups` (the
+pool's groups are the roles), `AUTH_LOGOUT_URL` as above. The person's name is
+their email (Cognito sends no `name` unless you set one).
+
+**A page beside the app** behind the same proxy can ask Loretile who is signed
+in: `GET /auth/check?role=<role>` (with `[:auth :oidc]`) answers 204 when the
+session's person holds the role (any signed-in person without `role`), 403 when
+they do not, and sends nobody signed in to the login and back to the
+`X-Forwarded-Uri` — Caddy's `forward_auth loretile:8080 { uri /auth/check?role=… }`.
 
 A server started with a switch on and a setting it needs missing refuses to
 start, and so does one with `trust-headers` on as well: choose the proxy or

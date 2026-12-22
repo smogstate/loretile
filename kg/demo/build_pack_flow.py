@@ -31,7 +31,13 @@ statuses that are a business refusal: the saga runs), `callback` (the type
 of the message the far side posts back later — the call is accepted, the
 step waits for it), `correlate-by` (how that message names the call), and
 the relation `reply-with` (Operation → Mapping: the reply mapped into the
-operation's output type). Wizards, triggers, harnesses and sandboxes, AI
+operation's output type). 1.3.0 ADDS entity workflows (slice 6b,
+wiki/Flow.md § 8a): a process's `entity` (the type of the EXISTING node in
+a data graph it follows — its case is then a shadow case in the records
+graph), a case's `entity-graph` and `entity-node` (the shadow case names
+the entity it follows, in another graph), and a step run's
+`caused-by-event` (the id of the event, in that other graph, that started
+it — an edge cannot cross graphs). Wizards, triggers, harnesses and sandboxes, AI
 sessions and eval sets wait (wiki/Flow.md § 2.3).
 
 Same conventions as build_platform.py: every translatable string next to its
@@ -40,7 +46,7 @@ python3 kg/demo/build_pack_flow.py"""
 from build_platform import L, LOCS, edn, log, tr
 
 T0 = 1757250000000
-VERSION = "1.2.0"   # 1.0.1: TestCase `copy: false`; 1.1.0: fork/join and saga; 1.2.0: the HTTP channel — each ADDED only
+VERSION = "1.3.0"   # 1.0.1: TestCase `copy: false`; 1.1.0: fork/join and saga; 1.2.0: the HTTP channel; 1.3.0: entity workflows — each ADDED only
 CORE = "urn:loretile:pack:core:1.0.0"   # included, prefix «core»
 WRITER = "flow"                          # the named client Flow writes as (Sign-In slice 2)
 
@@ -110,7 +116,12 @@ DECLS = [
          "release": f(L("Выпуск процесса, по которому идёт дело", "The process release the case runs on", "Das Prozess-Release, auf dem der Fall läuft"),
                       value="text", pattern="^r[0-9]{1,6}$", example="r3", written_by=WRITER),
          "state": f(L("Где дело сейчас", "Where the case stands", "Wo der Fall steht"),
-                    value="text", enum=list(STATE), labels=STATE, written_by=WRITER)}}),
+                    value="text", enum=list(STATE), labels=STATE, written_by=WRITER),
+         # 1.3.0 — an entity's SHADOW CASE (wiki/Flow.md § 8a) names the entity it follows: another graph's node
+         "entity-graph": f(L("Граф данных, где живёт сущность, за которой идёт дело", "The data graph the entity the case follows lives in",
+                             "Der Datengraph, in dem die Entität lebt, der der Fall folgt"), value="text", min=1, written_by=WRITER),
+         "entity-node": f(L("Id узла сущности в том графе", "The entity's node id in that graph", "Die Knoten-Id der Entität in jenem Graphen"),
+                          value="text", min=1, written_by=WRITER)}}),
     ("Performer", ":interface", L("Исполнитель", "Performer", "Ausführende Rolle"),
      L("Роль, которой поручают задачи; люди получают её через роли в системе входа.",
        "A role tasks are given to; people hold it through their roles in the sign-in system.",
@@ -177,7 +188,12 @@ DECLS = [
        "A process Flow runs: steps, transitions, who decides. A case is made of its case type.",
        "Ein Prozess, den Flow ausführt: Schritte, Übergänge, wer entscheidet. Ein Fall entsteht aus seinem Falltyp."),
      {"fields": {"case-type": f(L("Тип дела, которое процесс ведёт", "The case type the process carries", "Der Falltyp, den der Prozess trägt"),
-                                value="type-ref", implements="Case", kinds=["type"], required=True)}}),
+                                value="type-ref", implements="Case", kinds=["type"], required=True),
+                 # 1.3.0 — an entity workflow: the process follows an existing node of this type (its own changes are its takes)
+                 "entity": f(L("Тип узла в графе данных, за которым идёт процесс: дело — его тень в графе записей",
+                               "The type of the data graph's node the process follows: the case is its shadow in the records graph",
+                               "Der Typ des Knotens im Datengraphen, dem der Prozess folgt: der Fall ist sein Schatten im Eintragsgraphen"),
+                             value="type-ref", kinds=["type"])}}),
     ("HumanStep", None, L("Шаг человека", "Human step", "Menschlicher Schritt"),
      L("Шаг, где человек решает карточку задачи с формой.", "A step where a person decides a task card with a form.",
        "Ein Schritt, in dem ein Mensch eine Aufgabenkarte mit Formular entscheidet."), {}),
@@ -304,7 +320,10 @@ DECLS = [
          "started-at": f(L("Когда начался", "When it started", "Wann er begann"), value="date-time", required=True),
          "ended-at": f(L("Когда кончился", "When it ended", "Wann er endete"), value="date-time"),
          "outcome": f(L("Исход шага", "The step's outcome", "Das Ergebnis des Schritts"), value="text", min=1),
-         "branch": f(L("Ветвь, в которой шёл шаг", "The branch the step ran in", "Der Zweig, in dem der Schritt lief"), value="text", min=1)}}),
+         "branch": f(L("Ветвь, в которой шёл шаг", "The branch the step ran in", "Der Zweig, in dem der Schritt lief"), value="text", min=1),
+         # 1.3.0 — the event, in the entity's graph, that started the run (an edge cannot cross graphs)
+         "caused-by-event": f(L("Id события в графе сущности, начавшего шаг", "The id of the event in the entity's graph that started it",
+                                "Die Id des Ereignisses im Graphen der Entität, das ihn begann"), value="text", min=1)}}),
     ("Decision", None, L("Решение", "Decision", "Entscheidung"),
      L("Что таблица решила для дела: строка, входы и ход вычисления.", "What a table decided for a case: the row, the inputs and the trace.",
        "Was eine Tabelle für einen Fall entschied: die Zeile, die Eingaben und der Verlauf."),

@@ -266,6 +266,16 @@
             (is (= #{"flow"} (set (map :ev/actor (:events (graphs/events-after C 0 nil))))))))
         (testing "another client sees none of it"
           (is (= 404 (first (call "POST" "/api/graph/version" :token "tok-o" :body (body D ",\"version\":\"r1\""))))))
+        (testing "a node of a graph the client views (an entity's shadow case, Flow.md § 8a); none of one it does not"
+          (let [[s txt] (call "POST" "/api/graph/node" :token "tok-f" :body (body D ",\"id\":\"l1\""))]
+            (is (= 200 s) txt)
+            (is (str/includes? txt "Loan 1")))
+          (is (= 404 (first (call "POST" "/api/graph/node" :token "tok-o" :body (body D ",\"id\":\"l1\""))))))
+        (testing "a client that OWNS a graph shares it with another client; a viewer may not"
+          (is (= 404 (first (call "POST" "/api/graph/grant" :token "tok-o" :body (body C ",\"principal\":\"client:other\",\"role\":\"viewer\"")))))
+          (is (= 200 (first (call "POST" "/api/graph/grant" :token "tok-f" :body (body C ",\"principal\":\"client:other\",\"role\":\"viewer\"")))))
+          (is (= :viewer (access/role C {:client "other"})))
+          (is (= 403 (first (call "POST" "/api/graph/grant" :token "tok-o" :body (body C ",\"principal\":\"client:other\",\"role\":\"owner\""))))))
         (testing "a person needs no token: the client's token does not stand in for one"
           (is (= 404 (first (call "POST" "/api/graph/versions" :login "p@acme.com" :token "tok-f" :body (body D ""))))
               "a person is judged as that person — no grant on D, so no graph")))

@@ -25,7 +25,7 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
     const si = b64(JSON.stringify({ alg: 'RS256', kid: 'k1' })) + '.' + b64(JSON.stringify(claims));
     return si + '.' + b64(crypto.sign('sha256', Buffer.from(si), key));
   };
-  const claims = (extra = {}) => ({ iss: ISS, aud: 'loretile', sub: 'sub-7', name: 'Robert P', roles: ['editor'],
+  const claims = (extra = {}) => ({ iss: ISS, aud: 'loretile', sub: 'sub-7', name: 'Robert P', 'cognito:groups': ['editor'],
     exp: Math.floor(Date.now() / 1000) + 600, ...extra });
 
   // the fake IdP
@@ -59,7 +59,8 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
   await new Promise((ok) => idp.listen(idpPort, ok));
 
   const app = await startApp({ port: appPort, demos: true,
-    config: `:auth {:oidc true :bearer true :public-url "http://localhost:${appPort}" :issuer "${ISS}" :client-id "loretile" :client-secret "s3cret"}` });
+    config: `:auth {:oidc true :bearer true :public-url "http://localhost:${appPort}" :issuer "${ISS}" :client-id "loretile" :client-secret "s3cret"
+            :roles-claim "cognito:groups" :logout-url "${ISS}/logout?client_id=loretile"}` });
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   try {
     // nobody signed in: the API answers nobody
@@ -96,9 +97,17 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
     check(await asBearer(jwt(claims(), other)) === 401, 'signed by another key: 401');
     check(await asBearer(jwt(claims({ aud: 'someone-else' }))) === 401, 'for another audience: 401');
     check(await asBearer(jwt(claims({ exp: Math.floor(Date.now() / 1000) - 5 }))) === 401, 'expired: 401');
-    const viewerTok = jwt(claims({ sub: 'agent-1', name: 'Agent', roles: ['viewer'] }));
+    const viewerTok = jwt(claims({ sub: 'agent-1', name: 'Agent', 'cognito:groups': ['viewer'] }));
     const w = await fetch(BASE + 'api/graph/copy', { method: 'POST', headers: { authorization: 'Bearer ' + viewerTok, 'content-type': 'application/json' }, body: '{"graph":"urn:loretile:demo:platform"}' });
     check(w.status === 403, `a viewer's token: no write (${w.status})`);
+
+    // forward auth for a page beside the app (the deploy's Temporal UI): the session's role, else 403, nobody → the login
+    const chk = (q, headers = { cookie }) => fetch(BASE + 'auth/check' + q, { headers, redirect: 'manual' });
+    check((await chk('?role=editor')).status === 204, 'auth/check: the person holds the role (cognito:groups) — 204');
+    check((await chk('?role=flow-operator')).status === 403, '… one they do not hold — 403');
+    const nobody = await chk('?role=editor', { 'x-forwarded-uri': '/temporal/namespaces' });
+    check(nobody.status === 302 && nobody.headers.get('location') === '/auth/login?return=%2Ftemporal%2Fnamespaces',
+      `… nobody signed in — to the login, back to the page (${nobody.status} ${nobody.headers.get('location')})`);
 
     // a restart signs nobody out: the session is kept in the database (its hash only)
     await app.down(); await app.up();
@@ -110,8 +119,8 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
     // signing out ends the session
     await page.evaluate(() => document.querySelector('.burger').click()); await sleep(300);
     check(await page.$('.nav-sign-out') !== null, '«Выйти» in the drawer');
-    const status = await page.evaluate(async () => (await fetch('auth/logout', { method: 'POST' })).status);
-    check(status === 200, 'sign out: 200');
+    const out = await page.evaluate(async () => { const r = await fetch('auth/logout', { method: 'POST' }); return [r.status, (await r.json()).to]; });
+    check(out[0] === 200 && out[1] === ISS + '/logout?client_id=loretile', `sign out: 200, to [:auth :logout-url] (${out.join(' ')})`);
     const after = await fetch(BASE + 'api/graphs', { headers: { cookie } });
     check(after.status === 401, `the old cookie no longer signs anyone in (${after.status})`);
     // a callback nobody started is refused
