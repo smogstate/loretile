@@ -331,10 +331,15 @@ print(os.path.getsize(dst))
   // one server per locale, seeded in that locale's names (the ids are the same in all)
   async function serve(loc) {
     const x = D[loc];
-    const app = await startApp({ config: ':api {:token "t"}' });
+    // packs are seeded in the server's demo language: «Core»'s names in this locale's words
+    const app = await startApp({ config: ':api {:token "t"}', env: { APP_DEMOS_LOCALE: loc } });
     const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer t', 'content-type': 'application/json' }, body: JSON.stringify(body) })
       .then((r) => r.json()).then((j) => { if (j.error) throw new Error(JSON.stringify(j).slice(0, 300)); return j; });
-    await patch(x.ontology);
+    // the platform ontology includes «Core»: its own part, the include, then what names core/…
+    const include = (graph) => fetch(app.base + 'api/graph/include', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ graph, includes: [{ urn: d.CORE }] }) }).then(async (r) => { const t = await r.text(); if (!r.ok || /:error/.test(t)) throw new Error('include: ' + t.slice(0, 300)); });
+    const withCore = async (p) => { const [a, b] = d.splitCore(p); await patch(a); await include(p.graph); return patch(b); };
+    await withCore(x.ontology);
     // the model's competency questions before the data graph binds its copy
     await app.append(d.ONT, '[' + x.cqs.map((q, i) => `{:ev/id "cq-${i}" :ev/ns "docs" :ev/actor "a-docs" :ev/ts ${1764000000000 + i} :ev/type :change :ops [[:node-set "${q.id}" {:is :cq :question ${JSON.stringify(q.question)} :pattern ${q.pattern}}]]}`).join(' ') + ']')
       .then(async (r) => { const t = await r.text(); if (!r.ok || /:error/.test(t)) throw new Error('cqs: ' + t.slice(0, 300)); });
@@ -344,7 +349,7 @@ print(os.path.getsize(dst))
     const seedBig = () => big || (big = patch(x.landscapeOntology).then(() => patch(x.bigGraphPatch())));
     // the model with a problem only for its own scene: every graph seeded shows in the Graphs list
     let draft = null;
-    const seedDraft = () => draft || (draft = patch(x.draft));
+    const seedDraft = () => draft || (draft = withCore(x.draft));
     if (scenes.includes('learn')) await app.seed(GUIDE(loc), demoLog('guide.' + loc));
     return { app, patch, seedBig, seedDraft };
   }

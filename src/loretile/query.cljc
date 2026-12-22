@@ -555,7 +555,7 @@
       (problem :did-you-mean {"{name}" best}))))
 
 (defn- kind-of [v] (cond (string? v) :text (number? v) :number (boolean? v) :yes-no))
-(def ^:private base-kind {"text" :text "date-time" :text "integer" :number "number" :number "boolean" :yes-no "list" :list})
+(def ^:private base-kind {"text" :text "type-ref" :text "date-time" :text "integer" :number "number" :number "boolean" :yes-no "list" :list})
 
 (defn- field-problems
   "Field `f` on node `var` (nil: on the link) whose possible field sets are

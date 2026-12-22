@@ -16,7 +16,8 @@
             [loretile.server.patch :as patch]
             [loretile.server.projection :as proj]
             [loretile.server.scenes]
-            [loretile.server.test-model :as tm])
+            [loretile.server.test-model :as tm]
+            [loretile.server.versions])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -403,8 +404,13 @@
         edge-rows (fn [gid] (set (proj/rows @graphs/db "SELECT \"from\", type, \"to\", data FROM edges WHERE graph=? AND to_seq IS NULL" gid)))
         size (fn [gid] (get-in (:kg (graphs/kg-of gid)) [:concepts "team-payments" :properties "size"]))
         a-change (fn [gid id] {:ev/id id :ev/ns gid :ev/actor "t" :ev/ts 1 :ev/type :change :ops [[:node-set "team-payments" {:properties {"size" 10}}]]})]
-    (binding [graphs/*seeding* true]
-      (is (nil? (:error (graphs/append! model (demo-log "platform-model") 0))))
+    ;; the model includes «Core»: the pack seeded and published first, the intent expanded — as demos/seed! does
+    (binding [graphs/*seeding* true loretile.fold/*including* true]
+      (let [core (loretile.schema/pack-id "core")]
+        (when-not (graphs/exists? core)
+          (is (nil? (:error (graphs/append! core (demo-log "pack-core") 0))))
+          (is (= 200 (first (loretile.server.versions/publish! core {:version "1.0.0" :who "seed"}))))))
+      (is (nil? (:error (graphs/append! model (loretile.server.demos/expand-intents (demo-log "platform-model")) 0))))
       (is (nil? (:error (graphs/append! data (demo-log "platform") 0)))))
     (testing "a change to a demo original is refused in words — a POST, a patch, MCP: all through append!"
       (let [r (graphs/append! data [(a-change data "w1")] 1)]

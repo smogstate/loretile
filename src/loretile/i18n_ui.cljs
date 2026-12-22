@@ -84,6 +84,8 @@
    :ui/fields-stray {:ru "Нет в типе" :de "Nicht im Typ" :en "Not in the type"}
    :ui/fields-stray-hint {:ru "Тип не объявляет эти свойства. Правки других полей их не трогают; удалите их — или добавьте поле в онтологию." :de "Der Typ deklariert diese Eigenschaften nicht. Änderungen anderer Felder lassen sie stehen; entfernen Sie sie — oder nehmen Sie das Feld in die Ontologie auf." :en "The type does not declare these properties. Edits to other fields leave them be; remove them — or add the field to the ontology."}
    :ui/decl-k-search {:ru "поиск" :de "Suche" :en "search"}
+   :ui/decl-k-implements {:ru "реализует интерфейс" :de "implementiert die Schnittstelle" :en "implements the interface"}
+   :ui/decl-k-kinds {:ru "что можно назвать (type, interface)" :de "was genannt werden darf (type, interface)" :en "what it may name (type, interface)"}
    :ui/decl-search-words {:ru "по словам" :de "nach Wörtern" :en "by its words"}
    :ui/decl-search-meaning {:ru "по смыслу (и по словам)" :de "nach Bedeutung (und Wörtern)" :en "by meaning (and words)"}
    :ui/decl-search-none {:ru "не искать" :de "nicht suchen" :en "not searched"}
@@ -111,6 +113,7 @@
    :ui/fc-items-of {:ru "элементы: {base}" :de "Elemente: {base}" :en "items: {base}"}
    :ui/fc-distinct {:ru "без повторов" :de "ohne Wiederholungen" :en "no repeats"}
    :ui/fc-one-of {:ru "одно из: {vs}" :de "eines von: {vs}" :en "one of: {vs}"}
+   :ui/fc-type-ref {:ru "назовите тип онтологии, один из: {vs}" :de "nenne einen Typ der Ontologie, einen von: {vs}" :en "name a type of the ontology, one of: {vs}"}
    ;; why a value does not fit, by typing's rule codes (fields/why-text) — never malli's English
    :ui/fc-unknown-field {:ru "такого поля нет в типе" :de "kein Feld dieses Typs" :en "not a field of this type"}
    :ui/fc-kind {:ru "нужно значение типа «{base}»" :de "erwartet: {base}" :en "expected: {base}"}
@@ -168,6 +171,7 @@
    :ui/base-date-time {:ru "дата и время" :de "Datum und Uhrzeit" :en "date and time"}
    :ui/base-list {:ru "список" :de "Liste" :en "list"}
    :ui/base-map {:ru "объект" :de "Objekt" :en "object"}
+   :ui/base-type-ref {:ru "ссылка на тип" :de "Verweis auf einen Typ" :en "reference to a type"}
    :ui/json-kind {:ru "Вид значения" :de "Art des Werts" :en "Kind of value"}
    :ui/json-kind-text {:ru "текст" :de "Text" :en "text"}
    :ui/json-kind-number {:ru "число" :de "Zahl" :en "number"}
@@ -295,6 +299,8 @@
    :ui/vr-unchanged {:ru "Ничего не изменилось с версии {v}." :de "Seit Version {v} hat sich nichts geändert." :en "Nothing changed since {v}."}
    :ui/vr-not-greater {:ru "Номер должен быть больше {v}." :de "Die Nummer muss größer als {v} sein." :en "The number must be greater than {v}."}
    :ui/vr-model-problems {:ru "Проверка онтологии находит ошибки — сначала исправьте их." :de "Die Prüfung der Ontologie findet Fehler — beheben Sie sie zuerst." :en "The ontology check finds problems — fix them first."}
+   :ui/vr-ontology-unpublished {:ru "Сначала опубликуйте онтологию «{onto}»: релиз записывает опубликованную версию, на которой он сделан." :de "Veröffentlichen Sie zuerst die Ontologie «{onto}»: ein Release hält die veröffentlichte Version fest, auf der es beruht." :en "Publish the ontology «{onto}» first: a release records the published version it is made on."}
+   :ui/vr-no-ontology {:ru "Релиз делается на опубликованной онтологии: привяжите граф к онтологии и опубликуйте её." :de "Ein Release beruht auf einer veröffentlichten Ontologie: binden Sie den Graphen an eine und veröffentlichen Sie sie." :en "A release is made on a published ontology: bind the graph to one and publish it."}
    :ui/vr-removed {:ru "удалено: {what}" :de "entfernt: {what}" :en "removed: {what}"}
    :ui/vr-kind-changed {:ru "стало другим видом: {what}" :de "zu einer anderen Art geworden: {what}" :en "turned into another kind: {what}"}
    :ui/vr-identity-changed {:ru "изменён ключ: {what}" :de "Schlüssel geändert: {what}" :en "its key changed: {what}"}
@@ -366,6 +372,7 @@
    :ui/node-types {:ru "Типы узлов" :de "Knotentypen" :en "Node types"}
    :ui/relations {:ru "Связи" :de "Verknüpfungen" :en "Links"}
    :ui/bound-lead {:ru "Отсюда берутся типы узлов и связи. Онтология правится в своём графе — изменения приходят сюда сами." :de "Von dort kommen die Knotentypen und Verknüpfungen. Die Ontologie wird in ihrem eigenen Graphen bearbeitet — Änderungen kommen von selbst hierher." :en "The node types and links come from it. The ontology is edited in its own graph — changes arrive here by themselves."}
+   :ui/pinned-to {:ru "Закреплён за «{onto}» {version}: граф хранит копию этой опубликованной версии, изменения онтологии сюда не приходят." :de "Festgelegt auf «{onto}» {version}: der Graph behält die Kopie dieser veröffentlichten Version, Änderungen der Ontologie kommen nicht hierher." :en "Pinned to «{onto}» {version}: the graph keeps the copy of that published version; changes to the ontology do not reach it."}
    :ui/open-model {:ru "Открыть онтологию" :de "Ontologie öffnen" :en "Open the ontology"}
    :ui/onto-id-hint {:ru "Идентификатор: его читают экспорт и программы, которые читают граф (агенты)" :de "Die Kennung: Exporte und Programme, die den Graphen lesen (Agenten), lesen sie" :en "The id: exports and programs that read the graph (agents) read it"}
    :ui/vt-example {:ru "например: {x}" :de "z. B.: {x}" :en "e.g. {x}"}

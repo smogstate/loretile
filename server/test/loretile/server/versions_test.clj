@@ -89,10 +89,17 @@
     (onto! O)
     (write! D [:graph-set {:ontology O :title "Loans"}])
     (write! D [:node-set "l1" {:kind :Loan :title "Loan 1"}] [:node-set "p1" {:kind :Party :title "Anna"}] [:edge-set "l1" :owed-by "p1" {}])
-    (let [[s b] (publish! D "9.9.9")]
+    (testing "a release is made on a PUBLISHED ontology version (E20): refused until there is one"
+      (let [[s b] (publish! D nil)]
+        (is (= [409 :ontology-unpublished O] [s (:error b) (:ontology b)]) (pr-str b))
+        (is (re-find #"publish the ontology first: «Lending»" (:text b)))))
+    (let [[_ ob] (publish! O "1.0.0")
+          [s b] (publish! D "9.9.9")]
       (is (= 200 s) (pr-str b))
       (is (= "r1" (:version b)) "the server counts; a number sent is not used")
-      (is (nil? (:urn b))))
+      (is (nil? (:urn b)))
+      (is (= {:urn (str O ":1.0.0") :version "1.0.0" :hash (:hash ob)} (:ontology b)) "the release's ontology pin")
+      (is (= (:ontology b) (:ontology (versions/version {:graph D :version "r1"}))) "recorded with the release"))
     (is (= :unchanged (:error (second (publish! D nil)))))
     (write! D [:node-set "l2" {:kind :Loan :title "Loan 2"}])
     (is (= "r2" (:version (second (publish! D nil)))))
@@ -121,3 +128,53 @@
       (binding [graphs/*seeding* true] (graphs/replace! G [(ev G model-ops)]))
       (is (= h (hash)))
       (is (= :unchanged (:error (second (binding [graphs/*seeding* true] (publish! G "1.0.1")))))))))
+
+;; --- E20: pinned data graphs (wiki/Flow.md § 3–4) ------------------------------------
+
+(defn- kg [gid] (:kg (graphs/kg-of gid)))
+(defn- types [gid] (set (map :id (get-in (kg gid) [:profile :node-types]))))
+
+(deftest a-pinned-graph-keeps-its-version
+  (let [O "urn:test:pins:lending" P "urn:test:pins:frozen" D "urn:test:pins:live"]
+    (onto! O)
+    (publish! O "1.0.0")
+    (write! D [:graph-set {:ontology O :title "Live"}])
+    (write! O [:node-set "Guarantor" {:title "Guarantor"}])
+    (testing "created from a versioned URN: the copy of that version, not the head"
+      (let [[s b] (versions/create-pinned! P {:ontology (str O ":1.0.0") :title "Frozen" :actor "a-anna"})]
+        (is (= 200 s) (pr-str b))
+        (is (= (str O ":1.0.0") (get-in (kg P) [:graph :pinned-ontology :urn])))
+        (is (= #{:Loan :Party} (types P)) "Guarantor came after 1.0.0")
+        (is (= (:event-id (versions/version {:urn (str O ":1.0.0")})) (get-in (kg P) [:graph :ontology-version])))
+        (is (= "Frozen" (get-in (kg P) [:graph :title])))))
+    (testing "refused: a taken URN, an unpublished version"
+      (is (= 409 (first (versions/create-pinned! P {:ontology (str O ":1.0.0")}))))
+      (is (= 404 (first (versions/create-pinned! "urn:test:pins:other" {:ontology (str O ":7.0.0")})))))
+    (testing "an ontology write reaches the live graph, never the pinned one"
+      (write! O [:node-set "Bank" {:title "Bank"}])
+      (graphs/sync-settled! 15000)
+      (is (= [D] (graphs/data-graphs-of O)))
+      (is (contains? (types D) :Bank))
+      (is (= #{:Loan :Party} (types P))))
+    (testing "the pinned graph's own release carries its pin"
+      (write! P [:node-set "l1" {:kind :Loan :title "Loan 1"}])
+      (is (= (str O ":1.0.0") (get-in (second (publish! P nil)) [:ontology :urn]))))))
+
+(deftest a-pinned-graph-is-seeded-from-a-data-release
+  (let [O "urn:test:pins:defs-model" D "urn:test:pins:defs" C "urn:test:pins:cases"]
+    (onto! O)
+    (publish! O "1.0.0")
+    (write! D [:graph-set {:ontology O :title "Definitions"}])
+    (write! D [:node-set "l1" {:kind :Loan :title "Loan 1" :properties {"state" "open"}}] [:node-set "p1" {:kind :Party :title "Anna"}]
+            [:edge-set "l1" :owed-by "p1" {}])
+    (is (= "r1" (:version (second (publish! D nil)))))
+    (write! D [:node-set "l2" {:kind :Loan :title "Loan 2"}])
+    (let [[s b] (versions/create-pinned! C {:from-release {:graph D :version "r1"} :title "Cases"})
+          k (kg C)]
+      (is (= 200 s) (pr-str b))
+      (is (= (str O ":1.0.0") (get-in k [:graph :pinned-ontology :urn])) "pinned to the release's ontology version")
+      (is (= #{"l1" "p1"} (set (keys (:concepts k)))) "the release's nodes, not the head's")
+      (is (= "open" (get-in k [:concepts "l1" :properties "state"])))
+      (is (= [["l1" :owed-by "p1"]] (mapv (juxt :from :type :to) (:edges k))))
+      (is (= {:graph D :version "r1"} (select-keys (:from-release b) [:graph :version]))))
+    (is (= 404 (first (versions/create-pinned! "urn:test:pins:none" {:from-release {:graph D :version "r9"}}))))))

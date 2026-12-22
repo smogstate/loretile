@@ -1,9 +1,18 @@
 #!/usr/bin/env python3
 """Builds kg/demo/platform-model.{ru,de,en}.edn and platform.{ru,de,en}.edn —
-the ONTOLOGY + DATA demo: «Platform model», a typed ontology graph (two value
-types; two interfaces, one extending the other, a type narrowing a field, a
-relation ending at an interface; enums with labels, an identity, link rules), and «Platform — production», a data graph of 31 nodes on it (teams,
-services, stores, queues, releases). Not learning: nothing here is a topic.
+the ONTOLOGY + DATA demo: «Platform model», a typed ontology graph that
+INCLUDES the shipped pack «Core» 1.0.0 (build_pack_core.py: its interfaces
+and value types read as `core/Owned`, `core/semver` …) — an own interface
+extending an included one, a type implementing one, a type narrowing a field,
+a relation ending at an interface (`core/owned-by`, Core's), an own link rule
+on it; a value type, enums with labels, an identity — and «Platform —
+production», a data graph of 31 nodes on it (teams, services, stores, queues,
+releases). Not learning: nothing here is a topic.
+
+The model's first op carries the include INTENT, [:graph-set {:includes
+["urn:loretile:pack:core:1.0.0"]}]: the server expands it at seed into the
+real include from the pack's published version (loretile.server.demos
+`expand-intents`) — never a hash here.
 
 The data log's first op names its ontology graph — [:graph-set {:ontology
 <the model's demo id>}] — and the server completes it with the copy of the
@@ -18,6 +27,7 @@ import json
 T0 = 1757200000000
 LOCS = ("ru", "en", "de")
 MODEL_ID = "urn:loretile:demo:platform-model"   # schema/demo-id "platform-model"
+CORE = "urn:loretile:pack:core:1.0.0"            # the pack it includes (build_pack_core.py), prefix «core»
 
 
 def tr(d, what):
@@ -78,13 +88,6 @@ TYPES = [
      L("Имя строчными буквами для адресов и конфигурации.", "A lower-case name used in URLs and config.",
        "Ein kleingeschriebener Name für URLs und Konfiguration."),
      lambda loc: {"base": "text", "pattern": "^[a-z][a-z0-9-]{1,40}$", "example": "checkout-api"}),
-    ("semver", ":value-type", L("Версия", "Version", "Version"),
-     L("Номер релиза vX.Y.Z.", "A release number vX.Y.Z.", "Eine Versionsnummer vX.Y.Z."),
-     lambda loc: {"base": "text", "pattern": "^v[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,3}$", "example": "v1.4.2"}),
-    ("Owned", ":interface", L("С владельцем", "Owned", "Mit Eigentümer"),
-     L("То, за что отвечает ровно одна команда.", "Something exactly one team answers for.",
-       "Etwas, für das genau ein Team verantwortlich ist."),
-     lambda loc: {}),
     ("Operated", ":interface", L("Эксплуатируемое", "Operated", "Betrieben"),
      L("То, что команда держит в продакшене и за что её будят.", "Something a team runs in production and answers pages for.",
        "Etwas, das ein Team in Produktion betreibt und für das es Alarme annimmt."),
@@ -132,22 +135,26 @@ TYPES = [
     ("Release", None, L("Релиз", "Release", "Release"),
      L("Помеченная версия одного или нескольких сервисов.", "A tagged version of one or more services.",
        "Eine markierte Version eines oder mehrerer Dienste."),
-     lambda loc: {"fields": {"version": {"value": "semver", "required": True, **w("version", loc)},
+     lambda loc: {"fields": {"version": {"value": "core/semver", "required": True, **w("version", loc)},
                              "date": {"value": "date-time", **w("date", loc)}, "notes": {"value": "text", **w("notes", loc)}}}),
 ]
 
-# (from, relation, to, label, inverse, link rules)
+# (from, relation, to, label, inverse, link rules); `core/…` is Core's, included
 RELATIONS = [
     ("Service", "implements", "Operated", None, None, None),
     ("Store", "implements", "Operated", None, None, None),
-    ("Queue", "implements", "Owned", None, None, None),
-    ("Operated", "extends", "Owned", None, None, None),
+    ("Queue", "implements", "core/Owned", None, None, None),
+    ("Operated", "extends", "core/Owned", None, None, None),
+    ("Team", "implements", "core/Party", None, None, None),
     ("Service", "calls", "Service", L("вызывает", "calls", "ruft auf"), L("вызывается из", "is called by", "wird aufgerufen von"), None),
     ("Service", "reads", "Store", L("читает из", "reads from", "liest aus"), L("читается", "is read by", "wird gelesen von"), None),
     ("Service", "writes", "Store", L("пишет в", "writes to", "schreibt in"), L("пишет сюда", "is written by", "wird beschrieben von"), None),
     ("Service", "publishes", "Queue", L("публикует в", "publishes to", "veröffentlicht in"), L("получает от", "is published to by", "erhält von"), None),
     ("Service", "consumes", "Queue", L("читает очередь", "consumes", "konsumiert"), L("читается сервисом", "is consumed by", "wird konsumiert von"), None),
-    ("Owned", "owned-by", "Team", L("принадлежит", "owned by", "gehört zu"), L("владеет", "owns", "besitzt"), {"min": 1, "max": 1}),
+    # Core's owned-by (core/Owned → core/Party, at most one): its words are Core's; the
+    # platform's own rule on it: whatever runs here and every queue has its team, or it is a gap
+    ("Operated", "core/owned-by", "Team", None, None, {"min": 1}),
+    ("Queue", "core/owned-by", "Team", None, None, {"min": 1}),
     ("Release", "ships", "Service", L("выпускает", "ships", "liefert"), L("выпущен в", "is shipped by", "ausgeliefert durch"), {"min": 1}),
 ]
 
@@ -254,10 +261,10 @@ QUEUES = [
 
 RELEASES = [
     ("rel-checkout-2-14", L("Оформление 2.14", "Checkout 2.14", "Checkout 2.14"),
-     {"version": "v2.14.0", "date": "2026-11-28T10:00:00Z",
+     {"version": "2.14.0", "date": "2026-11-28T10:00:00Z",
       "notes": L("Сохранённые карты для постоянных покупателей.", "Saved cards for returning shoppers.", "Gespeicherte Karten für wiederkehrende Kunden.")}),
     ("rel-payments-5-2", L("Платежи 5.2", "Payments 5.2", "Payments 5.2"),
-     {"version": "v5.2.1", "date": "2026-11-30T09:30:00Z",
+     {"version": "5.2.1", "date": "2026-11-30T09:30:00Z",
       "notes": L("Возвраты на несколько способов оплаты.", "Refunds split across payment methods.", "Erstattungen über mehrere Zahlungsarten.")}),
 ]
 
@@ -265,13 +272,13 @@ OWNER = {"team-payments": ["checkout-api", "payment-service", "fraud-scoring", "
          "team-shop": ["cart-service", "catalog-api", "search-service", "pricing-engine", "recommendations"],
          "team-fulfilment": ["inventory-service", "shipping-service", "order-service"],
          "team-platform": ["edge-gateway", "identity-service", "notification-service"]}
-# stores and queues are Owned too: each has its one team, or it is a gap
+# stores and queues are core/Owned too: each has its one team, or it is a gap
 OWNER["team-payments"] += ["payments-db", "invoice-archive", "payment-events"]
 OWNER["team-shop"] += ["catalog-db", "search-index", "catalog-changes"]
 OWNER["team-fulfilment"] += ["orders-db", "order-events"]
 OWNER["team-platform"] += ["session-cache"]
 
-LINKS = [(s, "owned-by", t) for t, ss in OWNER.items() for s in ss] + [
+LINKS = [(s, "core/owned-by", t) for t, ss in OWNER.items() for s in ss] + [
     ("edge-gateway", "calls", "checkout-api"), ("edge-gateway", "calls", "catalog-api"), ("edge-gateway", "calls", "identity-service"),
     ("edge-gateway", "calls", "search-service"), ("edge-gateway", "calls", "cart-service"),
     ("checkout-api", "calls", "cart-service"), ("checkout-api", "calls", "payment-service"), ("checkout-api", "calls", "pricing-engine"),
@@ -304,7 +311,8 @@ def log(prefix, t0):
 
 def model(loc):
     events, ev = log("plm", T0)
-    ev([":graph-set", {":ontology": "ontology"}])
+    # the include intent: Core's declarations arrive as `core/…` before the platform's own
+    ev([":graph-set", {":ontology": "ontology", ":includes": [CORE]}])
     for tid, kind, title, definition, props in TYPES:
         n = {":status": ":accepted", ":title": tr(title, tid)[loc], ":definition": tr(definition, tid)[loc],
              ":properties": props(loc)}

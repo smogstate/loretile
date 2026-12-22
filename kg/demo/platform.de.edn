@@ -29,33 +29,33 @@
 {:ev/id "plt-027" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205220000 :ev/type :change :ops [[:node-set "order-events" {:status :accepted :kind :Queue :title "Bestellereignisse" :definition "Bestellung aufgegeben, bezahlt, versandt, geliefert." :properties {"delivery" "at-least-once"}}]]}
 {:ev/id "plt-028" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205280000 :ev/type :change :ops [[:node-set "payment-events" {:status :accepted :kind :Queue :title "Zahlungsereignisse" :definition "Zahlung autorisiert, gebucht, erstattet." :properties {"delivery" "exactly-once"}}]]}
 {:ev/id "plt-029" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205340000 :ev/type :change :ops [[:node-set "catalog-changes" {:status :accepted :kind :Queue :title "Katalogänderungen" :definition "Produkte hinzugefügt oder geändert." :properties {"delivery" "at-least-once"}}]]}
-{:ev/id "plt-030" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205400000 :ev/type :change :ops [[:node-set "rel-checkout-2-14" {:status :accepted :kind :Release :title "Checkout 2.14" :properties {"version" "v2.14.0" "date" "2026-11-28T10:00:00Z" "notes" "Gespeicherte Karten für wiederkehrende Kunden."}}]]}
-{:ev/id "plt-031" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205460000 :ev/type :change :ops [[:node-set "rel-payments-5-2" {:status :accepted :kind :Release :title "Payments 5.2" :properties {"version" "v5.2.1" "date" "2026-11-30T09:30:00Z" "notes" "Erstattungen über mehrere Zahlungsarten."}}]]}
-{:ev/id "plt-032" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205520000 :ev/type :change :ops [[:edge-set "checkout-api" :owned-by "team-payments" {:status :accepted}]]}
-{:ev/id "plt-033" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205580000 :ev/type :change :ops [[:edge-set "payment-service" :owned-by "team-payments" {:status :accepted}]]}
-{:ev/id "plt-034" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205640000 :ev/type :change :ops [[:edge-set "fraud-scoring" :owned-by "team-payments" {:status :accepted}]]}
-{:ev/id "plt-035" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205700000 :ev/type :change :ops [[:edge-set "ledger-service" :owned-by "team-payments" {:status :accepted}]]}
-{:ev/id "plt-036" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205760000 :ev/type :change :ops [[:edge-set "invoice-renderer" :owned-by "team-payments" {:status :accepted}]]}
-{:ev/id "plt-037" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205820000 :ev/type :change :ops [[:edge-set "payments-db" :owned-by "team-payments" {:status :accepted}]]}
-{:ev/id "plt-038" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205880000 :ev/type :change :ops [[:edge-set "invoice-archive" :owned-by "team-payments" {:status :accepted}]]}
-{:ev/id "plt-039" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205940000 :ev/type :change :ops [[:edge-set "payment-events" :owned-by "team-payments" {:status :accepted}]]}
-{:ev/id "plt-040" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206000000 :ev/type :change :ops [[:edge-set "cart-service" :owned-by "team-shop" {:status :accepted}]]}
-{:ev/id "plt-041" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206060000 :ev/type :change :ops [[:edge-set "catalog-api" :owned-by "team-shop" {:status :accepted}]]}
-{:ev/id "plt-042" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206120000 :ev/type :change :ops [[:edge-set "search-service" :owned-by "team-shop" {:status :accepted}]]}
-{:ev/id "plt-043" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206180000 :ev/type :change :ops [[:edge-set "pricing-engine" :owned-by "team-shop" {:status :accepted}]]}
-{:ev/id "plt-044" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206240000 :ev/type :change :ops [[:edge-set "recommendations" :owned-by "team-shop" {:status :accepted}]]}
-{:ev/id "plt-045" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206300000 :ev/type :change :ops [[:edge-set "catalog-db" :owned-by "team-shop" {:status :accepted}]]}
-{:ev/id "plt-046" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206360000 :ev/type :change :ops [[:edge-set "search-index" :owned-by "team-shop" {:status :accepted}]]}
-{:ev/id "plt-047" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206420000 :ev/type :change :ops [[:edge-set "catalog-changes" :owned-by "team-shop" {:status :accepted}]]}
-{:ev/id "plt-048" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206480000 :ev/type :change :ops [[:edge-set "inventory-service" :owned-by "team-fulfilment" {:status :accepted}]]}
-{:ev/id "plt-049" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206540000 :ev/type :change :ops [[:edge-set "shipping-service" :owned-by "team-fulfilment" {:status :accepted}]]}
-{:ev/id "plt-050" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206600000 :ev/type :change :ops [[:edge-set "order-service" :owned-by "team-fulfilment" {:status :accepted}]]}
-{:ev/id "plt-051" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206660000 :ev/type :change :ops [[:edge-set "orders-db" :owned-by "team-fulfilment" {:status :accepted}]]}
-{:ev/id "plt-052" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206720000 :ev/type :change :ops [[:edge-set "order-events" :owned-by "team-fulfilment" {:status :accepted}]]}
-{:ev/id "plt-053" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206780000 :ev/type :change :ops [[:edge-set "edge-gateway" :owned-by "team-platform" {:status :accepted}]]}
-{:ev/id "plt-054" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206840000 :ev/type :change :ops [[:edge-set "identity-service" :owned-by "team-platform" {:status :accepted}]]}
-{:ev/id "plt-055" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206900000 :ev/type :change :ops [[:edge-set "notification-service" :owned-by "team-platform" {:status :accepted}]]}
-{:ev/id "plt-056" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206960000 :ev/type :change :ops [[:edge-set "session-cache" :owned-by "team-platform" {:status :accepted}]]}
+{:ev/id "plt-030" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205400000 :ev/type :change :ops [[:node-set "rel-checkout-2-14" {:status :accepted :kind :Release :title "Checkout 2.14" :properties {"version" "2.14.0" "date" "2026-11-28T10:00:00Z" "notes" "Gespeicherte Karten für wiederkehrende Kunden."}}]]}
+{:ev/id "plt-031" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205460000 :ev/type :change :ops [[:node-set "rel-payments-5-2" {:status :accepted :kind :Release :title "Payments 5.2" :properties {"version" "5.2.1" "date" "2026-11-30T09:30:00Z" "notes" "Erstattungen über mehrere Zahlungsarten."}}]]}
+{:ev/id "plt-032" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205520000 :ev/type :change :ops [[:edge-set "checkout-api" :core/owned-by "team-payments" {:status :accepted}]]}
+{:ev/id "plt-033" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205580000 :ev/type :change :ops [[:edge-set "payment-service" :core/owned-by "team-payments" {:status :accepted}]]}
+{:ev/id "plt-034" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205640000 :ev/type :change :ops [[:edge-set "fraud-scoring" :core/owned-by "team-payments" {:status :accepted}]]}
+{:ev/id "plt-035" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205700000 :ev/type :change :ops [[:edge-set "ledger-service" :core/owned-by "team-payments" {:status :accepted}]]}
+{:ev/id "plt-036" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205760000 :ev/type :change :ops [[:edge-set "invoice-renderer" :core/owned-by "team-payments" {:status :accepted}]]}
+{:ev/id "plt-037" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205820000 :ev/type :change :ops [[:edge-set "payments-db" :core/owned-by "team-payments" {:status :accepted}]]}
+{:ev/id "plt-038" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205880000 :ev/type :change :ops [[:edge-set "invoice-archive" :core/owned-by "team-payments" {:status :accepted}]]}
+{:ev/id "plt-039" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757205940000 :ev/type :change :ops [[:edge-set "payment-events" :core/owned-by "team-payments" {:status :accepted}]]}
+{:ev/id "plt-040" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206000000 :ev/type :change :ops [[:edge-set "cart-service" :core/owned-by "team-shop" {:status :accepted}]]}
+{:ev/id "plt-041" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206060000 :ev/type :change :ops [[:edge-set "catalog-api" :core/owned-by "team-shop" {:status :accepted}]]}
+{:ev/id "plt-042" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206120000 :ev/type :change :ops [[:edge-set "search-service" :core/owned-by "team-shop" {:status :accepted}]]}
+{:ev/id "plt-043" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206180000 :ev/type :change :ops [[:edge-set "pricing-engine" :core/owned-by "team-shop" {:status :accepted}]]}
+{:ev/id "plt-044" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206240000 :ev/type :change :ops [[:edge-set "recommendations" :core/owned-by "team-shop" {:status :accepted}]]}
+{:ev/id "plt-045" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206300000 :ev/type :change :ops [[:edge-set "catalog-db" :core/owned-by "team-shop" {:status :accepted}]]}
+{:ev/id "plt-046" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206360000 :ev/type :change :ops [[:edge-set "search-index" :core/owned-by "team-shop" {:status :accepted}]]}
+{:ev/id "plt-047" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206420000 :ev/type :change :ops [[:edge-set "catalog-changes" :core/owned-by "team-shop" {:status :accepted}]]}
+{:ev/id "plt-048" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206480000 :ev/type :change :ops [[:edge-set "inventory-service" :core/owned-by "team-fulfilment" {:status :accepted}]]}
+{:ev/id "plt-049" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206540000 :ev/type :change :ops [[:edge-set "shipping-service" :core/owned-by "team-fulfilment" {:status :accepted}]]}
+{:ev/id "plt-050" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206600000 :ev/type :change :ops [[:edge-set "order-service" :core/owned-by "team-fulfilment" {:status :accepted}]]}
+{:ev/id "plt-051" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206660000 :ev/type :change :ops [[:edge-set "orders-db" :core/owned-by "team-fulfilment" {:status :accepted}]]}
+{:ev/id "plt-052" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206720000 :ev/type :change :ops [[:edge-set "order-events" :core/owned-by "team-fulfilment" {:status :accepted}]]}
+{:ev/id "plt-053" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206780000 :ev/type :change :ops [[:edge-set "edge-gateway" :core/owned-by "team-platform" {:status :accepted}]]}
+{:ev/id "plt-054" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206840000 :ev/type :change :ops [[:edge-set "identity-service" :core/owned-by "team-platform" {:status :accepted}]]}
+{:ev/id "plt-055" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206900000 :ev/type :change :ops [[:edge-set "notification-service" :core/owned-by "team-platform" {:status :accepted}]]}
+{:ev/id "plt-056" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757206960000 :ev/type :change :ops [[:edge-set "session-cache" :core/owned-by "team-platform" {:status :accepted}]]}
 {:ev/id "plt-057" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757207020000 :ev/type :change :ops [[:edge-set "edge-gateway" :calls "checkout-api" {:status :accepted}]]}
 {:ev/id "plt-058" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757207080000 :ev/type :change :ops [[:edge-set "edge-gateway" :calls "catalog-api" {:status :accepted}]]}
 {:ev/id "plt-059" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1757207140000 :ev/type :change :ops [[:edge-set "edge-gateway" :calls "identity-service" {:status :accepted}]]}

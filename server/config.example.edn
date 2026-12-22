@@ -41,6 +41,9 @@
  ;; /api/changesets with this token as a Bearer; none → open to anyone
  ;; :changesets {:token "…"}                     ; env: CHANGESETS_TOKEN
  ;; :changesets {:open false}                    ; env: CHANGESETS_OPEN — unset: open while no token; true: open always; false: a token always
+ ;; :changesets {:clients {"ci" "tok-1"}}       ; env: CHANGESETS_CLIENTS — one token per system
+ ;; with any sign-in below on, the shared tokens and every :open are IGNORED: only
+ ;; named clients (:clients) get in; a client's name never starts with a- or u-
 
  ;; MCP for agents (POST /api/mcp, loretile.server.mcp): this token as a Bearer;
  ;; none → open to anyone (MCP_OPEN=false: absent). :writes true offers change / create-graph
@@ -63,7 +66,9 @@
  ;;        :public-url "https://loretile.acme.com"  ; env: AUTH_PUBLIC_URL — register <public-url>/auth/callback
  ;;        :issuer "https://login.acme.com/realms/acme" ; env: AUTH_ISSUER
  ;;        :client-id "loretile"                    ; env: AUTH_CLIENT_ID — the secret: AUTH_CLIENT_SECRET, env only
- ;;        :roles-claim "roles"}                    ; env: AUTH_ROLES_CLAIM — viewer, admin
+ ;;        :roles-claim "roles"                     ; env: AUTH_ROLES_CLAIM — viewer, admin
+ ;;        :allowed-domains ["acme.com"]            ; env: AUTH_ALLOWED_DOMAINS=acme.com,acme.de — verified emails only
+ ;;        :allowed-groups ["loretile-users"]}      ; env: AUTH_ALLOWED_GROUPS — the roles claim shares one
 
  ;; graphs kept by the server: the event store (the truth) and the projection
  ;; the server judges and answers reads from, in one SQLite file

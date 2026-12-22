@@ -4,14 +4,17 @@
    (wiki/Sign-In.md § 2). On with [:auth :oidc]. The browser never sees a
    token from the IdP: the server swaps the code for the ID token on a request
    its client secret authenticates, reads the claims, drops every token and
-   keeps a session — a random id in an HttpOnly cookie, only its hash here.
+   keeps a session — a random id in an HttpOnly cookie, only its hash kept
+   (loretile.server.people: the `sessions` table, so a restart signs nobody
+   out; the person into `people` at every sign-in).
 
    The person it makes is the one the header mode makes (main/person):
    {:id \"u-<16 hex>\" :name :roles} — the id from issuer + subject, the roles
    from [:auth :roles-claim], so «viewer» and «admin» mean the same in both."
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
-            [loretile.server.config :as config])
+            [loretile.server.config :as config]
+            [loretile.server.people :as people])
   (:import (java.net URI URLEncoder)
            (java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse$BodyHandlers)
            (java.nio.charset StandardCharsets)
@@ -90,12 +93,8 @@
                  :redirect_uri (redirect-uri) :scope (config/get-in-config [:auth :scopes])
                  :state state :nonce nonce :code_challenge (b64url (sha256 verifier)) :code_challenge_method "S256"}))))
 
-;; --- sessions: sha256(id) → {:person :expires} ----------------------------------------------
-;; ponytail: in memory, as the logins — a restart signs everyone out, and the next
-;; page load bounces through the IdP's own session (usually without a prompt).
-;; A table in the projection's file when sessions must outlive a restart.
+;; --- sessions: sha256(id) → the person, in loretile.server.people ----------------------------
 
-(defonce ^:private sessions (atom {}))
 (def cookie-name "__Host-loretile-session")
 
 (defn- claims
@@ -107,13 +106,34 @@
     (json/read-str (String. (.decode (Base64/getUrlDecoder) ^String payload) StandardCharsets/UTF_8))))
 
 (defn person-of
-  "The person a set of ID-token claims names: {:id :name :roles}."
+  "The person a set of ID-token claims names: {:id :name :roles}, its meta
+   what `people` keeps of them — {:issuer :sub :email :oid} (oid: Entra's)."
   [c]
   (let [roles (get c (config/get-in-config [:auth :roles-claim]))]
-    {:id (str "u-" (subs (hex (sha256 (str (get c "iss") "\n" (get c "sub")))) 0 16))
-     :name (or (some #(not-empty (str (get c %))) ["name" "preferred_username" "email"]) (str (get c "sub")))
-     :roles (->> (cond (sequential? roles) roles (string? roles) (str/split roles #"[,\s]+") :else [])
-                 (map str) (remove str/blank?) vec)}))
+    (with-meta
+      {:id (str "u-" (subs (hex (sha256 (str (get c "iss") "\n" (get c "sub")))) 0 16))
+       :name (or (some #(not-empty (str (get c %))) ["name" "preferred_username" "email"]) (str (get c "sub")))
+       :roles (->> (cond (sequential? roles) roles (string? roles) (str/split roles #"[,\s]+") :else [])
+                   (map str) (remove str/blank?) vec)}
+      {:issuer (get c "iss") :sub (some-> (get c "sub") str) :email (some-> (get c "email") str not-empty)
+       :oid (some-> (get c "oid") str)})))
+
+(defn refusal
+  "Why the person claims `c` name is not admitted here — nil when they are
+   (wiki/Sign-In.md § 2 step 4). Each rule only when set: [:auth :allowed-domains]
+   — a verified email in one of them; [:auth :allowed-groups] — the roles claim
+   shares one with it."
+  [c]
+  (let [{:keys [allowed-domains allowed-groups]} (config/get-in-config [:auth])
+        email (str/lower-case (str (get c "email")))
+        domain (second (re-find #"@([^@\s]+)$" email))]
+    (cond
+      (and (seq allowed-domains) (not (contains? #{true "true"} (get c "email_verified"))))
+      "the identity provider has not verified your email address, and this site admits people by their email domain"
+      (and (seq allowed-domains) (not (some #(= domain (str/lower-case (str/trim %))) allowed-domains)))
+      (str "this site does not admit " (if domain (str "the email domain «" domain "»") "people without an email address"))
+      (and (seq allowed-groups) (not (some (set allowed-groups) (:roles (person-of c)))))
+      "you are in none of the groups this site admits")))
 
 (defn- problem
   "Why claims `c` are not a token for this server — nil when they are. `aud`:
@@ -154,12 +174,14 @@
             c (some-> (get tok "id_token") claims)]
         (if-let [why (if c (problem c (config/get-in-config [:auth :client-id]) nonce) (str "the identity provider gave no ID token (" (.statusCode r) ")"))]
           {:error why}
-          (let [id (random)
-                hours (config/get-in-config [:auth :session-hours])
-                now (System/currentTimeMillis)]
-            (swap! sessions (fn [m] (assoc (into {} (filter #(> (:expires (val %)) now)) m)
-                                           (hex (sha256 id)) {:person (person-of c) :expires (+ now (* hours 3600000))})))
-            {:cookie id :max-age (* hours 3600) :return return}))))))
+          (if-let [why (refusal c)]
+            {:error why}
+            (let [id (random)
+                  hours (config/get-in-config [:auth :session-hours])
+                  p (person-of c)]
+              (people/signed-in! p)
+              (people/session! (hex (sha256 id)) p (+ (System/currentTimeMillis) (* hours 3600000)))
+              {:cookie id :max-age (* hours 3600) :return return})))))))
 
 ;; --- bearer tokens: a JWT the IdP signed (RS256), checked against its keys --------------
 ;; Agents and other systems — or a gateway — send Authorization: Bearer <JWT>. The
@@ -202,8 +224,8 @@
                                    (.update (.getBytes (str h "." p) StandardCharsets/US_ASCII)))]
                            (.verify v (b64d sig))))
               aud (or (not-empty (config/get-in-config [:auth :audience])) (config/get-in-config [:auth :client-id]))]
-          (when (and ok? (nil? (problem c aud nil)))
-            (with-meta (person-of c) {:via :bearer})))
+          (when (and ok? (nil? (problem c aud nil)) (nil? (refusal c)))
+            (vary-meta (person-of c) assoc :via :bearer)))
         (catch Exception _ nil)))))
 
 (defn bearer-person
@@ -219,17 +241,13 @@
 (defn session-person
   "The person of the request whose Cookie header is `header`, or nil."
   [header]
-  (when-let [id (cookie header)]
-    (let [k (hex (sha256 id)) s (get @sessions k)]
-      (cond (nil? s) nil
-            (< (:expires s) (System/currentTimeMillis)) (do (swap! sessions dissoc k) nil)
-            :else (:person s)))))
+  (when-let [id (cookie header)] (people/session (hex (sha256 id)))))
 
 (defn logout!
   "The session of Cookie header `header` ended → where the browser goes next:
    the IdP's end_session_endpoint when it has one, else the site."
   [header]
-  (when-let [id (cookie header)] (swap! sessions dissoc (hex (sha256 id))))
+  (when-let [id (cookie header)] (people/end-session! (hex (sha256 id))))
   (if-let [end (try (:end_session_endpoint (discovery)) (catch Exception _ nil))]
     (str end "?" (query {:client_id (config/get-in-config [:auth :client-id]) :post_logout_redirect_uri (str (base) "/")}))
     "/"))

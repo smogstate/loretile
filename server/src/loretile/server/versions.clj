@@ -11,10 +11,17 @@
    sorted, keys strings, numbers JSON's — never Clojure's `hash` or a raw
    `pr-str` — and its SHA-256 the version's hash: stamps, authors, reviewed
    marks, provenance, the include mark and event ids are left out, so a
-   re-seed that yields the same declarations hashes the same."
+   re-seed that yields the same declarations hashes the same.
+
+   A data graph's release records the ONTOLOGY version it was made on (E20,
+   wiki/Flow.md § 3): its copy must be a published version's, kept in the
+   snapshot as :ontology {urn version hash} (and hashed: a release on another
+   ontology version is another release). A PINNED data graph is made from one
+   (`create-pinned!`): the copy of a published version, never synced."
   (:require [clojure.data.json :as json]
             [clojure.set :as set]
             [clojure.string :as str]
+            [clojure.walk :as walk]
             [loretile.fold :as fold]
             [loretile.profile :as profile]
             [loretile.schema :as schema]
@@ -97,7 +104,10 @@
   (let [kw (fn [m ks] (reduce (fn [m k] (if-let [v (get m k)] (assoc m k (keyword v)) m)) m ks))
         top (fn [m] (into {} (for [[k v] m] [(keyword k) v])))]
     {:ontology-graph? true
-     :graph {}
+     ;; what an ontology copy reads of the graph itself: its title, the pins it includes
+     :graph (cond-> {}
+              (get snap "title") (assoc :title (get snap "title"))
+              (get snap "includes") (assoc :includes (walk/keywordize-keys (get snap "includes"))))
      :concepts (into {} (for [n (get snap "nodes")] [(get n "id") (kw (top n) [:kind :status])]))
      :edges (vec (for [e (get snap "edges")] (kw (top e) [:type])))
      :cqs (into {} (for [q (get snap "cqs")] [(get q "id") (dissoc (top q) :id)]))}))
@@ -224,7 +234,27 @@
       (when-let [r (first (q (str "SELECT " cols ", snapshot FROM versions WHERE graph=? AND version=?") g (str v)))]
         (let [snap (json/read-str (peek r))]
           (cond-> (assoc (->row (pop r)) :snapshot snap)
-            (= "data" (nth r 2)) (assoc :node-hashes (node-hashes snap))))))))
+            (= "data" (nth r 2)) (assoc :node-hashes (node-hashes snap))
+            (get snap "ontology") (assoc :ontology (walk/keywordize-keys (get snap "ontology")))))))))
+
+(defn copy-op-of
+  "The copy op of published ontology version `v` (`version`'s): its
+   declarations as published, :ontology-version the event id it was
+   published at — what a PINNED data graph carries (E20) — or nil (not an
+   ontology's version, or not a whole model)."
+  [v]
+  (when (= "ontology" (:kind v))
+    (fold/ontology-copy-op (snapshot-kg (:snapshot v)) (:graph v) (:event-id v))))
+
+(defn- ontology-pin
+  "The published version data graph `kg`'s copy is: {:urn :version :hash}
+   of its ontology's version at the event id its copy names, or nil."
+  [kg]
+  (let [{:keys [ontology ontology-version]} (:graph kg)]
+    (when (and (string? ontology) ontology-version)
+      (when-let [[v h] (first (q "SELECT version, hash FROM versions WHERE graph=? AND kind='ontology' AND event_id=? ORDER BY rowid DESC LIMIT 1"
+                                 ontology (str ontology-version)))]
+        {:urn (str ontology ":" v) :version v :hash h}))))
 
 (defn- next-minor [v] (if-let [[a b] (semver v)] (str a "." (inc b) ".0") "1.0.0"))
 
@@ -234,8 +264,10 @@
    body]: 200 {:graph :version :urn :hash :at}; else 4xx {:error :reasons?
    :text}. Refused: a demo original or a pack but while seeding, an empty
    graph, a model that fails its check, a number not past the last, a hash
-   the last version already has, and a minor or patch over a change that
-   could break an includer (every reason)."
+   the last version already has, a minor or patch over a change that could
+   break an includer (every reason), and a data graph's release whose
+   ontology copy is no published version (:ontology-unpublished — «publish
+   the ontology first»)."
   [gid {:keys [version note who]}]
   (let [no (fn [st error text & [more]] [st (merge {:error error :text text} more)])]
     (if (and (graphs/demo? gid) (not graphs/*seeding*))
@@ -245,7 +277,8 @@
        (fn [_ _]
          (if-let [{:keys [kg last-id]} (graphs/kg-of gid)]
            (let [onto? (boolean (:ontology-graph? kg))
-                 snap (snapshot kg)
+                 pin (when-not onto? (ontology-pin kg))
+                 snap (cond-> (snapshot kg) pin (assoc :ontology pin))
                  text (canonical-text snap)
                  hash (hash-of snap)
                  [lv lh lsnap] (first (q "SELECT version, hash, snapshot FROM versions WHERE graph=? ORDER BY rowid DESC LIMIT 1" gid))
@@ -256,6 +289,13 @@
                  [sv slv] [(semver v) (semver lv)]
                  reasons (when (and onto? lsnap sv slv (<= (first sv) (first slv))) (breaking (json/read-str lsnap) (json/read-str text)))]
              (cond
+               (and (not onto?) (nil? pin))
+               (let [o (get-in kg [:graph :ontology])]
+                 (no 409 :ontology-unpublished
+                     (if (string? o)
+                       (str "publish the ontology first: «" (or (not-empty (get-in kg [:profile :title])) o) "» (" o ") — this graph's copy of it is no published version")
+                       "a release is made on a published ontology: bind the graph to one and publish it first")
+                     {:ontology o}))
                (and onto? (nil? sv)) (no 400 :not-semver "an ontology's version is a number x.y.z (semantic versioning)" {:suggest (next-minor lv)})
                model (no 422 :model-problems "the ontology's model check fails: fix it first" {:problems (pr-str model)})
                (= hash lh) (no 409 :unchanged (str "nothing changed since " lv) {:last lv})
@@ -268,5 +308,56 @@
                  (x! "INSERT INTO versions (graph, version, kind, event_id, hash, snapshot, who, at, note) VALUES (?,?,?,?,?,?,?,?,?)"
                      gid v (if onto? "ontology" "data") last-id hash text (some-> who str) at (some-> note str str/trim not-empty))
                  [200 (cond-> {:graph gid :version v :hash hash :at at}
-                        onto? (assoc :urn (str gid ":" v)))])))
+                        onto? (assoc :urn (str gid ":" v))
+                        pin (assoc :ontology pin))])))
            (no 404 :no-graph (str "no graph " gid))))))))
+
+;; --- a PINNED data graph (E20, wiki/Flow.md § 3–4) -----------------------------------
+
+(defn create-pinned!
+  "A NEW data graph `gid` PINNED to published ontology version `ontology` (a
+   versioned URN; with `from-release` and none named, the one that release
+   was made on): one change — its copy of that version (`copy-op-of`), its
+   title, the pin `:pinned-ontology {:urn :hash}` — and, with `from-release`
+   {:graph :version} (a DATA graph's release, «r3»), every node and edge of
+   that release's snapshot. The server's ontology sync never reaches it
+   (`graphs/data-graphs-of`). → [status body]. ponytail: moving the pin is a
+   deliberate change nobody makes yet (a graph-set of a new copy and pin)."
+  [gid {:keys [ontology title from-release actor]}]
+  (let [no (fn [st text] [st {:error text}])
+        rel (when from-release (version {:graph (some-> (:graph from-release) str) :version (some-> (:version from-release) str)}))
+        urn (or (some-> ontology str) (get-in rel [:ontology :urn]))
+        ov (when (schema/versioned-urn? urn) (version {:urn urn}))
+        op (copy-op-of ov)]
+    (cond
+      (not (schema/graph-id? gid)) (no 400 ":graph names the new graph by its URN")
+      (graphs/demo? gid) (no 400 "a pinned graph is never a demo graph")
+      (or (graphs/deleted? gid) (graphs/exists? gid)) (no 409 (str "graph " gid " exists"))
+      (and from-release (not= "data" (:kind rel))) (no 404 (str "no release " (:version from-release) " of " (:graph from-release)))
+      (not (schema/versioned-urn? urn)) (no 400 ":ontology names a published version by its versioned URN (urn:…:1.2.0)")
+      (not= "ontology" (:kind ov)) (no 404 (str "no published ontology version " urn))
+      (nil? op) (no 422 (str urn " is no whole model a data graph can be bound to"))
+      :else
+      (let [now (System/currentTimeMillis)
+            snap (:snapshot rel)
+            kw #(some-> % keyword)
+            nodes (for [n (get snap "nodes")]
+                    [:node-set (get n "id") (cond-> {:status (or (kw (get n "status")) :accepted)}
+                                              (get n "kind") (assoc :kind (kw (get n "kind")))
+                                              (get n "title") (assoc :title (get n "title"))
+                                              (get n "definition") (assoc :definition (get n "definition"))
+                                              (get n "color") (assoc :color (get n "color"))
+                                              (get n "icon") (assoc :icon (get n "icon"))
+                                              (seq (get n "properties")) (assoc :properties (get n "properties")))])
+            edges (for [e (get snap "edges")]
+                    [:edge-set (get e "from") (kw (get e "type")) (get e "to")
+                     (cond-> {:status :accepted} (seq (get e "properties")) (assoc :properties (get e "properties")))])
+            props (cond-> (assoc (second op) :pinned-ontology {:urn urn :hash (:hash ov)})
+                    (not (str/blank? title)) (assoc :title (str title)))
+            ev {:ev/id (str (random-uuid)) :ev/ns gid :ev/actor (or (some-> actor str) "pinned") :ev/ts now :ev/recorded now
+                :ev/type :change :ops (into [[:graph-set props]] (concat nodes edges))}
+            r (graphs/append! gid [ev] nil nil true)]
+        (if (:error r)
+          [(or (:status r) 422) r]
+          [200 (cond-> {:graph gid :pinned-ontology {:urn urn :hash (:hash ov)} :head (:head r)}
+                 rel (assoc :from-release (select-keys rel [:graph :version :hash])))])))))

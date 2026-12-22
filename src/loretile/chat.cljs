@@ -1715,7 +1715,7 @@
    ;; i18n-ignore
    "Связи (id как здесь): Process consists-of Step; Step follows Step (порядок шагов: from идёт ПОСЛЕ to — это ordering); Role performs Step;" "\n"
    ;; i18n-ignore
-   " Process / System / BusinessObject owned-by Team; Step uses System; Step changes / reads BusinessObject; Step produces / needs Document;" "\n"
+   " Process / System / BusinessObject core/owned-by Team (владелец из включённой «Основы»: они реализуют core/Owned, Team — core/Party; у Process и System поле core/criticality из core/Rated); Step uses System; Step changes / reads BusinessObject; Step produces / needs Document;" "\n"
    ;; i18n-ignore
    " Step governed-by Rule; Process measured-by Measure; BusinessObject lives-in System; BusinessObject part-of BusinessObject; Role belongs-to Team." "\n"
    ;; i18n-ignore

@@ -89,6 +89,7 @@
             "pattern" (t :ui/fc-format {"{f}" (if (and (empty? path) (some? (:example f))) (str (:example f)) limit)})
             "enum" (t :ui/fc-one-of {"{vs}" (str/join ", " (map #(if (empty? path) (label (:labels f) %) (str %)) limit))})
             "distinct" (t :ui/fc-no-repeats)
+            "type-ref" (t :ui/fc-type-ref {"{vs}" (str/join ", " limit)})
             "kind" (if limit (t :ui/fc-kind {"{base}" (i18n/enum-label "base" limit)}) (t :ui/fc-invalid))
             (t :ui/fc-invalid))]
     (if (seq path) (str (str/join "." (map #(if (number? %) (inc %) %) path)) ": " w) w)))
@@ -275,6 +276,9 @@
   (let [id (str "fld-" (swap! row-n inc)) msg (r/atom nil) timer (atom nil)]
     (fn [f v put problem & [{:keys [scope x unsaved? on-why]}]]
       (let [{:keys [name base enum labels item-enum item-labels required origin example]} f
+            ;; a type-ref (E12) is a choice of the names its ontology allows
+            enum (or enum (:type-refs f))
+            item-enum (or item-enum (:item-type-refs f))
             k (str name "=" (pr-str v))
             lines (about f)
             ;; the red line belongs to the value it was typed over
@@ -379,7 +383,7 @@
 ;; edit writes the whole property back in one change; what a row does not
 ;; show (nullable, distinct, nested fields …) is kept as it was.
 
-(def base-order "The bases in the order a choice offers them." ["text" "integer" "number" "boolean" "date-time" "list" "map"])
+(def base-order "The bases in the order a choice offers them." ["text" "integer" "number" "boolean" "date-time" "list" "map" "type-ref"])
 
 (defn- base-of
   "The base `v` (a base or a value type's id) comes down to through `vts`
@@ -577,7 +581,7 @@
 
 (def decl-key-names
   "The keys a declaration takes (typing's), in the order «+ add key» offers them."
-  ["value" "required" "nullable" "enum" "labels" "pattern" "min" "max" "items" "values" "fields" "distinct" "description" "example" "search"])
+  ["value" "required" "nullable" "enum" "labels" "pattern" "min" "max" "items" "values" "fields" "distinct" "description" "example" "search" "implements" "kinds"])
 
 (def ^:private decl-key-words
   "A declaration key as the tree's key column and «+ add key» name it (novice
@@ -586,7 +590,8 @@
    "enum" :ui/decl-k-enum "labels" :ui/decl-k-labels "pattern" :ui/decl-pattern-cap
    "min" :ui/decl-min "max" :ui/decl-max "items" :ui/decl-items "values" :ui/decl-values
    "fields" :ui/decl-k-fields "distinct" :ui/decl-k-distinct "description" :ui/decl-description
-   "example" :ui/decl-example-cap "search" :ui/decl-k-search})
+   "example" :ui/decl-example-cap "search" :ui/decl-k-search
+   "implements" :ui/decl-k-implements "kinds" :ui/decl-k-kinds})
 
 (def ^:private search-modes
   "How a field is found (typing's `search`), in words."
@@ -684,7 +689,10 @@
                                        ("boolean" "date-time") #{"items" "values" "fields" "pattern" "min" "max" "enum" "labels"}
                                        "list" #{"values" "fields" "pattern"}
                                        "map" #{"items" "pattern" "enum" "labels"}
-                                       #{})]
+                                       "type-ref" #{"items" "values" "fields" "pattern" "min" "max" "enum" "labels"}
+                                       #{})
+                                 ;; a type-ref's own constraints, on a type-ref only
+                                 off (cond-> off (and b (not= "type-ref" b)) (into ["implements" "kinds"]))]
                              (remove off decl-key-names))))
               :key-default (fn [path k] (key-default (get-in fields path) k))
               ;; a new field (or a nested one) is a declaration from the start

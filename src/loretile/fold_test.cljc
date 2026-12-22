@@ -415,20 +415,47 @@
          (let [heads (reader/read-string (pr-str (select-keys kg [:graph :profile :ontology :authors :owner])))]
            (is (identical? kg (f/apply-delta kg {:heads (assoc heads :ontology-graph? (:ontology-graph? kg))})))))))))
 
-;; the ontology + data demo (kg/demo/build_platform.py): the model replays as a
-;; whole typed ontology graph; the data graph, given the model's copy where its
-;; first op names it — as loretile.server.demos seeds it — replays with every
-;; node accepted against its type and no link rule left short
+;; A shipped log's include INTENT ([:graph-set {:includes ["urn:…:core:1.0.0"]}])
+;; expanded as loretile.server.demos/expand-intents does at seed — here from
+;; the pack's own shipped log folded into a snapshot of the server's shape
+;; (string keys; the hash is the server's, unused by the fold). Replayed with
+;; the flag the seed binds (`f/*including*`).
+(defn- pack-snapshot [kg]
+  (let [s #(if (keyword? %) (name %) %)
+        pick (fn [m ks] (into {} (for [k ks :let [v (get m k)] :when (some? v)] [(name k) (s v)])))]
+    {"nodes" (vec (for [[id n] (:concepts kg)] (assoc (pick n [:kind :title :definition :status :properties]) "id" id)))
+     "edges" (vec (for [x (:edges kg)] (pick x [:from :type :to :label :inverse :description :properties])))
+     "cqs" [] "prefix" (get-in kg [:graph :prefix]) "title" (get-in kg [:graph :title])}))
+
+(defn- expand-core [loc evs]
+  (let [core (str (schema/pack-id "core") ":1.0.0")
+        snap (pack-snapshot (f/kg (read-log (str "kg/demo/pack-core." loc ".edn"))))]
+    (first (reduce (fn [[out kg] ev]
+                     (let [ev (update ev :ops (fn [ops] (vec (mapcat (fn [[op a :as o]]
+                                                                        (if (and (= :graph-set op) (= [core] (:includes a)))
+                                                                          (cons [:graph-set (dissoc a :includes)]
+                                                                                (:ops (f/include-ops kg [{:urn core :hash "h" :snapshot snap}] [])))
+                                                                          [o]))
+                                                                      ops))))]
+                       [(conj out ev) (f/apply-event kg ev)]))
+                   [[] (f/kg [])] evs))))
+
+;; the ontology + data demo (kg/demo/build_platform.py): the model, including
+;; «Core», replays as a whole typed ontology graph; the data graph, given the
+;; model's copy where its first op names it — as loretile.server.demos seeds it —
+;; replays with every node accepted against its type and no link rule left short
 #?(:cljs
    (deftest platform-demo-is-sound
      (doseq [loc ["ru" "de" "en"]]
-       (let [read-log #(reader/read-string (str "[" (.readFileSync (js/require "fs") (str "kg/demo/" % "." loc ".edn") "utf8") "]"))
+       (let [read-log #(cond->> (reader/read-string (str "[" (.readFileSync (js/require "fs") (str "kg/demo/" % "." loc ".edn") "utf8") "]"))
+                         (= % "platform-model") (expand-core loc))
              replay (fn [file kg evs]
-                      (reduce (fn [kg e]
-                                (is (schema/valid? e) (str file " " loc " schema: " (:ev/id e) " " (schema/explain e)))
-                                (is (nil? (f/guard kg e)) (str file " " loc " guard: " (:ev/id e) " " (f/guard kg e)))
-                                (f/apply-event kg e))
-                              kg evs))
+                      (binding [f/*including* true]
+                        (reduce (fn [kg e]
+                                  (is (schema/valid? e) (str file " " loc " schema: " (:ev/id e) " " (schema/explain e)))
+                                  (is (nil? (f/guard kg e)) (str file " " loc " guard: " (:ev/id e) " " (f/guard kg e)))
+                                  (f/apply-event kg e))
+                                kg evs)))
              model-evs (read-log "platform-model")
              model (replay "platform-model" (f/kg []) model-evs)
              oid (schema/demo-id "platform-model")
@@ -446,10 +473,16 @@
          (let [v (f/vocabulary model)
                ch (fn [& ops] (e :change :ops (vec ops)))]
            (is (nil? (typing/problems v)) "the model check finds nothing")
-           (is (= #{:Owned} (:extends (some #(when (= :Operated (:id %)) %) (:interfaces v)))) "Operated extends Owned")
-           (is (= #{:Owned} (:from (profile/relation v :owned-by))) "owned-by starts at the interface")
-           (is (some? (f/guard data (ch [:edge-set "fraud-scoring" :owned-by "team-shop" {}]))) "one owner: a second is refused")
-           (is (some? (f/guard data (ch [:edge-set "team-shop" :owned-by "team-payments" {}]))) "a team is not Owned")
+           (is (= ["urn:loretile:pack:core:1.0.0"] (map :urn (get-in model [:graph :includes]))) "it includes «Core» 1.0.0")
+           (is (= {:graph "urn:loretile:pack:core"} (get-in model [:concepts "core/Owned" :included-from])) "Owned is Core's")
+           (is (nil? (get-in model [:concepts "Owned"])) "and no own Owned beside it")
+           (is (= #{:core/Owned} (:extends (some #(when (= :Operated (:id %)) %) (:interfaces v)))) "Operated extends core/Owned")
+           (is (contains? (:from (profile/relation v :core/owned-by)) :core/Owned) "core/owned-by starts at the interface")
+           (is (= "core/semver" (get-in model [:concepts "Release" :properties "fields" "version" "value"])) "a release's version is Core's semver")
+           (is (some? (f/guard data (ch [:node-set "rel-x" {:kind :Release :status :accepted :title "x" :properties {"version" "v1.0.0"}}])))
+               "1.0.0, never v1.0.0")
+           (is (some? (f/guard data (ch [:edge-set "fraud-scoring" :core/owned-by "team-shop" {}]))) "one owner: a second is refused")
+           (is (some? (f/guard data (ch [:edge-set "team-shop" :core/owned-by "team-payments" {}]))) "a team is not Owned")
            (is (some? (f/guard data (ch [:node-set "svc-x" {:kind :Service :status :accepted :title "x"
                                                              :properties {"slug" "svc-x" "tier" "standard"}}])))
                "a service names its on-call rota: Service narrows it to required")
@@ -465,24 +498,25 @@
 #?(:cljs
    (deftest business-model-is-sound
      (doseq [loc ["ru" "de" "en"]]
-       (let [evs (read-log (str "kg/demo/business-model." loc ".edn"))
-             model (reduce (fn [kg e]
-                             (is (schema/valid? e) (str "business-model " loc " schema: " (:ev/id e) " " (schema/explain e)))
-                             (is (nil? (f/guard kg e)) (str "business-model " loc " guard: " (:ev/id e) " " (f/guard kg e)))
-                             (f/apply-event kg e))
-                           (f/kg []) evs)
+       (let [evs (expand-core loc (read-log (str "kg/demo/business-model." loc ".edn")))
+             model (binding [f/*including* true]
+                     (reduce (fn [kg e]
+                               (is (schema/valid? e) (str "business-model " loc " schema: " (:ev/id e) " " (schema/explain e)))
+                               (is (nil? (f/guard kg e)) (str "business-model " loc " guard: " (:ev/id e) " " (f/guard kg e)))
+                               (f/apply-event kg e))
+                             (f/kg []) evs))
              v (f/vocabulary model)
              ch (fn [& ops] (e :change :ops (vec ops)))
              copy (f/ontology-copy-op model (schema/demo-id "business-model") (:ev/id (last evs)))
              node (fn [id kind & [props]] [:node-set id (cond-> {:title id :status :accepted :kind kind} props (assoc :properties props))])
              data (f/kg [(ch [:graph-set {:title "Продажи"}] copy)
-                         (ch (node "o2c" :Process {"criticality" "high"}) (node "take-order" :Step) (node "invoice" :Step)
+                         (ch (node "o2c" :Process {"core/criticality" "high"}) (node "take-order" :Step) (node "invoice" :Step)
                              (node "sales" :Role) (node "sales-team" :Team) (node "crm" :System) (node "order" :BusinessObject)
                              (node "order-line" :BusinessObject) (node "invoice-doc" :Document) (node "limit" :Rule)
                              (node "dso" :Measure {"unit" "days" "target" "under 30"})
                              [:edge-set "o2c" :consists-of "take-order" {}] [:edge-set "o2c" :consists-of "invoice" {}]
                              [:edge-set "invoice" :follows "take-order" {}] [:edge-set "sales" :performs "take-order" {}]
-                             [:edge-set "o2c" :owned-by "sales-team" {}] [:edge-set "take-order" :uses "crm" {}]
+                             [:edge-set "o2c" :core/owned-by "sales-team" {}] [:edge-set "take-order" :uses "crm" {}]
                              [:edge-set "take-order" :changes "order" {}] [:edge-set "order" :lives-in "crm" {}]
                              [:edge-set "order-line" :part-of "order" {}] [:edge-set "invoice" :produces "invoice-doc" {}]
                              [:edge-set "take-order" :governed-by "limit" {}] [:edge-set "o2c" :measured-by "dso" {}]
@@ -494,9 +528,12 @@
          (is (some? copy) "whole: a data graph can take it")
          (is (= 11 (count (:concepts data))) "a data graph on it takes nodes of its types")
          (is (= 13 (count (remove #(= :grounded-in (:type %)) (:edges data)))) "and links of its relations")
-         (is (= :too-many-links (:error (f/guard data (ch (node "ops" :Team) [:edge-set "o2c" :owned-by "ops" {}])))) "one owner at most")
+         (is (= #{"core/Rated" "core/Owned" "core/Party"} (set (filter #(str/starts-with? % "core/") (map :to (filter #(#{:implements} (:type %)) (:edges model))))))
+             "its criticality and owner are Core's: Process and System rated, Process, System and BusinessObject owned, Team a party")
+         (is (nil? (get-in model [:concepts "Rated"])) "no own Rated beside core/Rated")
+         (is (= :too-many-links (:error (f/guard data (ch (node "ops" :Team) [:edge-set "o2c" :core/owned-by "ops" {}])))) "one owner at most")
          (is (some? (f/guard data (ch [:edge-set "take-order" :follows "invoice" {}]))) "the steps' order has no cycle")
-         (is (some? (f/guard data (ch (node "x" :System {"criticality" "urgent"})))) "criticality is one of its values")))))
+         (is (some? (f/guard data (ch (node "x" :System {"core/criticality" "urgent"})))) "criticality is one of its values")))))
 
 ;; --- publish and pin (wiki/Data-Model.md) ------------------------------------
 ;; A published version is a CUT in the log, not a copy: a learner pinned at
@@ -2215,6 +2252,74 @@ its processes and roles.'''@en .
         (let [r (f/guard data (ch (f/ontology-copy-op okg3 "urn:test:releases" "v3")))]
           (is (= :property-misfit (:error r)))
           (is (= "c1" (ffirst (:detail r)))))))))
+
+;; --- E12: a field whose value names a type or an interface (wiki/Flow.md § 2.4) ----
+
+(defn- cases-ontology
+  "Parties (Person, Org implement Party), a Case naming them by type-refs;
+   `drop-org?`: the next version, without Org."
+  [& [drop-org? party-ref]]
+  [(apply ch (cond-> [[:graph-set {:ontology "ontology" :title "Cases"}]
+                [:node-set "Party" {:title "Party" :kind :interface}]
+                [:node-set "Person" {:title "Person"}]
+                [:node-set "Case" {:title "Case"
+                                   :properties {"fields" {"party_type" (merge {"value" "type-ref" "implements" "Party" "kinds" ["type"]} party-ref)
+                                                          "about" {"value" "type-ref"}
+                                                          "roles" {"value" "list" "items" {"value" "type-ref" "kinds" ["interface"]}}}}}]
+                [:edge-set "Person" :implements "Party" {}]]
+         (not drop-org?) (into [[:node-set "Org" {:title "Org"}] [:edge-set "Org" :implements "Party" {}]])))])
+
+(deftest a-type-ref-names-a-type-of-the-ontology
+  (let [okg (f/kg (cases-ontology))
+        v (f/vocabulary okg)
+        copy (f/ontology-copy-op okg "urn:test:cases" "v1")
+        kg (f/kg [(ch [:graph-set {:title "Cases data"}] copy)])
+        a-case (fn [props] [:node-set "c1" {:title "C1" :kind :Case :properties props}])
+        rules (fn [props] (get (typing/node-problems (:profile kg) {:kind :Case :properties props} false) "party_type"))]
+    (is (nil? (typing/problems v)) "the model calculates")
+    (testing "the names it allows: implements (at any depth) and kinds"
+      (let [by (into {} (map (juxt :name identity)) (:fields (typing/describe v :Case)))]
+        (is (= ["Org" "Person"] (:type-refs (by "party_type"))))
+        (is (= ["Case" "Org" "Party" "Person"] (:type-refs (by "about"))) "every type and interface when unstated")
+        (is (= ["Party"] (:item-type-refs (by "roles"))) "a list's items alike")))
+    (testing "the write check resolves the name against the copy"
+      (is (nil? (f/guard kg (ch (a-case {"party_type" "Person" "about" "Party" "roles" ["Party"]})))))
+      (is (contains? (misfit kg (a-case {"party_type" "Case"})) "party_type") "a type that does not implement Party")
+      (is (contains? (misfit kg (a-case {"party_type" "Party"})) "party_type") "an interface where only types are named")
+      (is (contains? (misfit kg (a-case {"about" "Nope"})) "about") "an unknown name")
+      (is (contains? (misfit kg (a-case {"roles" ["Person"]})) "roles") "a list item of the wrong kind")
+      (is (= [{:rule "type-ref" :value "Case" :limit ["Org" "Person"]}] (mapv #(dissoc % :message) (rules {"party_type" "Case"})))
+          "its rule and what it allows, for the app's words")
+      (is (= "kind" (:rule (first (rules {"party_type" 7})))) "a name is text"))
+    (testing "JSON Schema and describe-ontology spell out the names"
+      (is (= {"type" "string" "enum" ["Org" "Person"] "x-type-ref" {"implements" "Party" "kinds" ["type"]}}
+             (get-in (typing/json-schema v :Case) ["properties" "party_type"])))
+      (is (str/includes? (gt/typed-lines v) "party_type: type-ref, names a type implementing Party: one of \"Org\" | \"Person\"")))
+    (testing "the query language compares it as text"
+      (is (empty? (:problems (query/check "MATCH (c:Case) WHERE c.party_type = 'Person' RETURN c" (query/vocabulary v))))))
+    (testing "a new copy without a type a node names is a misfit: never-break sync refuses it"
+      (let [data (f/apply-event kg (ch (a-case {"party_type" "Org"})))
+            r (f/guard data (ch (f/ontology-copy-op (f/kg (cases-ontology true)) "urn:test:cases" "v2")))]
+        (is (= :property-misfit (:error r)))
+        (is (= "c1" (ffirst (:detail r))))))
+    (testing "the model check: implements names an interface"
+      (is (= [{:error :type-ref-not-interface :detail ["Case.party_type" "Person"]}]
+             (typing/problems (f/vocabulary (f/kg (cases-ontology false {"implements" "Person"})))))))))
+
+;; --- E20: a PINNED data graph keeps its copy (wiki/Flow.md § 3) --------------------
+
+(deftest a-pinned-graph-takes-a-copy-only-with-a-new-pin
+  (let [okg (f/kg (cases-ontology))
+        copy (f/ontology-copy-op okg "urn:test:cases" "v1")
+        pin {:urn "urn:test:cases:1.0.0" :hash "h1"}
+        kg (f/kg [(ch [:graph-set {:title "Cases data"}] copy)])
+        pinned (f/apply-event kg (ch [:graph-set {:pinned-ontology pin}]))]
+    (is (nil? (f/guard kg (ch [:graph-set {:pinned-ontology pin}]))) "a version of its own ontology")
+    (is (= :invalid-schema (:error (f/guard kg (ch [:graph-set {:pinned-ontology {:urn "urn:test:other:1.0.0" :hash "h"}}])))) "another ontology's")
+    (is (= :invalid-schema (:error (f/guard kg (ch [:graph-set {:pinned-ontology {:urn "urn:test:cases" :hash "h"}}])))) "an unversioned URN")
+    (is (= pin (get-in pinned [:graph :pinned-ontology])))
+    (is (= :pinned-ontology (:error (f/guard pinned (ch copy)))) "a new copy alone is refused")
+    (is (nil? (f/guard pinned (ch (update copy 1 assoc :pinned-ontology (assoc pin :urn "urn:test:cases:1.1.0"))))) "with a new pin it is taken")))
 
 (deftest a-pattern-reads-spaces-as-js-does
   ;; the same table in server/test/…/typed_update_test.clj: the JVM agrees

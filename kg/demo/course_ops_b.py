@@ -58,7 +58,7 @@ PATCH = """  curl -X POST https://your-host/api/patch \\
       {"type": "Service", "title": "Edge gateway",
        "properties": {"slug": "edge-gateway", "tier": "critical", "replicas": 4}}],
     "edges": [{"from": {"type": "Service", "key": "edge-gateway"},
-               "relation": "owned-by", "to": "team-platform"}]}'
+               "relation": "core/owned-by", "to": "team-platform"}]}'
   → {"stored": true, "head": 1, ...}"""
 
 CHANGES = """  curl -X POST https://your-host/api/changes \\
@@ -66,7 +66,7 @@ CHANGES = """  curl -X POST https://your-host/api/changes \\
     -d '{"graph": "urn:acme:platform:staging", "since": 0}'
   → {"graph": "urn:acme:platform:staging", "since": 0, "head": 1, "more": false, "lastId": "staging-0001",
      "nodes": [{"id": "Service:edge-gateway", "type": "Service", ...}, ...],
-     "edges": [{"from": "Service:edge-gateway", "relation": "owned-by", "to": "team-platform", ...}],
+     "edges": [{"from": "Service:edge-gateway", "relation": "core/owned-by", "to": "team-platform", ...}],
      "removed": {"nodes": [], "edges": []}}"""
 
 VALIDATE = """  curl -X POST https://your-host/api/validate \\
@@ -838,18 +838,18 @@ TOPICS = [
         example={
             "ru": p(
                 """Система деплоя хочет завести сервис search-worker. Шлёт `{"graph": "urn:acme:platform:prod", "nodes": [{"id": "search-worker", "type": "Service", "title": "Search worker", "properties": {"slug": "search-worker", "tier": "standard", "replicas": 4}}], "edges": [{"from": "search-worker", "relation": "calls", "to": "catalog-db"}]}`.""",
-                """Ответ: `nodes[0]` ok; `edges[0]` — `relation-not-allowed` («вызывает» (`calls`) соединяет «Сервис» → «Сервис», а catalog-db — «Хранилище»); и `gaps`: `{"ref": "nodes[0]", "id": "search-worker", "relation": "owned-by", "to": "Team", "min": 1, "have": 0, "message": "at least 1 owned-by link to a Team; it has 0"}`.""",
-                """Система меняет связь на `reads` и добавляет `owned-by` к team-shop. Второй запрос: `ok: true`, без `gaps`. Теперь тот же JSON с `id` уходит в `/api/patch` — до этого не было записано ничего.""",
+                """Ответ: `nodes[0]` ok; `edges[0]` — `relation-not-allowed` («вызывает» (`calls`) соединяет «Сервис» → «Сервис», а catalog-db — «Хранилище»); и `gaps`: `{"ref": "nodes[0]", "id": "search-worker", "relation": "core/owned-by", "to": "Team", "min": 1, "have": 0, "message": "at least 1 core/owned-by link to a Team; it has 0"}`.""",
+                """Система меняет связь на `reads` и добавляет `core/owned-by` к team-shop. Второй запрос: `ok: true`, без `gaps`. Теперь тот же JSON с `id` уходит в `/api/patch` — до этого не было записано ничего.""",
             ),
             "de": p(
                 """Ein Deploy-System will den Dienst search-worker anlegen. Es sendet `{"graph": "urn:acme:platform:prod", "nodes": [{"id": "search-worker", "type": "Service", "title": "Search worker", "properties": {"slug": "search-worker", "tier": "standard", "replicas": 4}}], "edges": [{"from": "search-worker", "relation": "calls", "to": "catalog-db"}]}`.""",
-                """Antwort: `nodes[0]` ok; `edges[0]` — `relation-not-allowed` («ruft auf» (`calls`) verbindet «Dienst» → «Dienst», catalog-db ist ein «Datenspeicher»); dazu `gaps`: `{"ref": "nodes[0]", "id": "search-worker", "relation": "owned-by", "to": "Team", "min": 1, "have": 0, "message": "at least 1 owned-by link to a Team; it has 0"}`.""",
-                """Das System ändert die Kante auf `reads` und ergänzt `owned-by` zu team-shop. Zweite Anfrage: `ok: true`, keine `gaps`. Jetzt geht dasselbe JSON mit einer `id` an `/api/patch` — bis dahin war nichts geschrieben.""",
+                """Antwort: `nodes[0]` ok; `edges[0]` — `relation-not-allowed` («ruft auf» (`calls`) verbindet «Dienst» → «Dienst», catalog-db ist ein «Datenspeicher»); dazu `gaps`: `{"ref": "nodes[0]", "id": "search-worker", "relation": "core/owned-by", "to": "Team", "min": 1, "have": 0, "message": "at least 1 core/owned-by link to a Team; it has 0"}`.""",
+                """Das System ändert die Kante auf `reads` und ergänzt `core/owned-by` zu team-shop. Zweite Anfrage: `ok: true`, keine `gaps`. Jetzt geht dasselbe JSON mit einer `id` an `/api/patch` — bis dahin war nichts geschrieben.""",
             ),
             "en": p(
                 """A deploy system wants to add the service search-worker. It sends `{"graph": "urn:acme:platform:prod", "nodes": [{"id": "search-worker", "type": "Service", "title": "Search worker", "properties": {"slug": "search-worker", "tier": "standard", "replicas": 4}}], "edges": [{"from": "search-worker", "relation": "calls", "to": "catalog-db"}]}`.""",
-                """The answer: `nodes[0]` ok; `edges[0]` — `relation-not-allowed` (calls joins Service → Service, and catalog-db is a Store); and `gaps`: `{"ref": "nodes[0]", "id": "search-worker", "relation": "owned-by", "to": "Team", "min": 1, "have": 0, "message": "at least 1 owned-by link to a Team; it has 0"}`.""",
-                """The system changes the edge to `reads` and adds `owned-by` to team-shop. Second request: `ok: true`, no `gaps`. Now the same JSON, with an `id`, goes to `/api/patch` — until then nothing was written.""",
+                """The answer: `nodes[0]` ok; `edges[0]` — `relation-not-allowed` (calls joins Service → Service, and catalog-db is a Store); and `gaps`: `{"ref": "nodes[0]", "id": "search-worker", "relation": "core/owned-by", "to": "Team", "min": 1, "have": 0, "message": "at least 1 core/owned-by link to a Team; it has 0"}`.""",
+                """The system changes the edge to `reads` and adds `core/owned-by` to team-shop. Second request: `ok: true`, no `gaps`. Now the same JSON, with an `id`, goes to `/api/patch` — until then nothing was written.""",
             ),
         },
         items=[
@@ -868,18 +868,18 @@ TOPICS = [
                     "ok: false, `identity-taken` on slug",
                     "ok: true — validate does not look at stored nodes",
                     "409 `id-reused`: that key was sent before"], 1)),
-            sc(ru=("Вы проверяете один новый, полный «Сервис» без связей. У «Сервиса» правило связи `owned-by` («принадлежит»): min 1. Что в ответе?",
-                   ["ok: false, правило `too-many-links` на owned-by",
-                    "ok: false, правило `required` на связи owned-by",
-                    "ok: true; `gaps`: owned-by, min 1, have 0"], 2),
-               de=("Sie prüfen einen neuen, vollständigen «Dienst» ohne Kanten. Für «Dienst» gilt bei `owned-by` («gehört zu»): min 1. Was steht in der Antwort?",
-                   ["ok: false, Regel `too-many-links` auf owned-by",
-                    "ok: false, Regel `required` auf der Relation owned-by",
-                    "ok: true; `gaps`: owned-by, min 1, have 0"], 2),
-               en=("You validate one new, complete Service with no edges. Service has the rule owned-by: min 1. What does the answer say?",
-                   ["ok: false, rule `too-many-links` on owned-by",
-                    "ok: false, rule `required` on the relation owned-by",
-                    "ok: true; `gaps`: owned-by, min 1, have 0"], 2)),
+            sc(ru=("Вы проверяете один новый, полный «Сервис» без связей. У «Сервиса» правило связи `core/owned-by` («принадлежит»): min 1. Что в ответе?",
+                   ["ok: false, правило `too-many-links` на core/owned-by",
+                    "ok: false, правило `required` на связи core/owned-by",
+                    "ok: true; `gaps`: core/owned-by, min 1, have 0"], 2),
+               de=("Sie prüfen einen neuen, vollständigen «Dienst» ohne Kanten. Für «Dienst» gilt bei `core/owned-by` («gehört zu»): min 1. Was steht in der Antwort?",
+                   ["ok: false, Regel `too-many-links` auf core/owned-by",
+                    "ok: false, Regel `required` auf der Relation core/owned-by",
+                    "ok: true; `gaps`: core/owned-by, min 1, have 0"], 2),
+               en=("You validate one new, complete Service with no edges. Service has the rule core/owned-by: min 1. What does the answer say?",
+                   ["ok: false, rule `too-many-links` on core/owned-by",
+                    "ok: false, rule `required` on the relation core/owned-by",
+                    "ok: true; `gaps`: core/owned-by, min 1, have 0"], 2)),
             sc(ru=("`/api/validate` ответил `ok: true` на ваши узлы. Что теперь в графе?",
                    ["Ничего нового: чтобы записать, пошлите их в `/api/patch`",
                     "Узлы записаны предложениями, автору на проверку",
@@ -938,7 +938,7 @@ TOPICS = [
                 """1. Один раз: `POST /api/schema {"graph": "urn:acme:platform:prod"}`, файл и его `x-version` сохранены.""",
                 """2. Перед каждым пакетом — `{"graph": …, "version": "<сохранённая>"}`: `{"unchanged": true}`, файл годится.""",
                 """3. Локально схема ловит `"replicas": "12"` (текст вместо целого) и связь `"relation": "depends-on"` — такой связи в онтологии нет. Чинится без единого запроса к графу.""",
-                """4. `/api/validate` ловит то, чего схема не видит: slug, который уже занят (`identity-taken`), второй `owned-by` (`too-many-links`).""",
+                """4. `/api/validate` ловит то, чего схема не видит: slug, который уже занят (`identity-taken`), второй `core/owned-by` (`too-many-links`).""",
                 """5. Чистый пакет уходит в `/api/patch` со своим `id` → 200.""",
             ),
             "de": p(
@@ -946,7 +946,7 @@ TOPICS = [
                 """1. Einmal: `POST /api/schema {"graph": "urn:acme:platform:prod"}`, Datei und `x-version` werden aufbewahrt.""",
                 """2. Vor jedem Stapel `{"graph": …, "version": "<aufbewahrte>"}`: `{"unchanged": true}`, die Datei gilt noch.""",
                 """3. Lokal fängt das Schema `"replicas": "12"` (Text statt Ganzzahl) und `"relation": "depends-on"` — diese Relation hat die Ontologie nicht. Behoben ohne eine einzige Anfrage an den Graphen.""",
-                """4. `/api/validate` fängt, was das Schema nicht sieht: einen schon vergebenen slug (`identity-taken`), ein zweites `owned-by` (`too-many-links`).""",
+                """4. `/api/validate` fängt, was das Schema nicht sieht: einen schon vergebenen slug (`identity-taken`), ein zweites `core/owned-by` (`too-many-links`).""",
                 """5. Der saubere Stapel geht mit seiner `id` an `/api/patch` → 200.""",
             ),
             "en": p(
@@ -954,7 +954,7 @@ TOPICS = [
                 """1. Once: `POST /api/schema {"graph": "urn:acme:platform:prod"}`; the file and its `x-version` are kept.""",
                 """2. Before each batch, `{"graph": …, "version": "<kept>"}`: `{"unchanged": true}`, the file still holds.""",
                 """3. Locally the schema catches `"replicas": "12"` (text instead of an integer) and `"relation": "depends-on"` — the ontology has no such relation. Fixed without a single request to the graph.""",
-                """4. `/api/validate` catches what the schema cannot see: a slug already taken (`identity-taken`), a second `owned-by` (`too-many-links`).""",
+                """4. `/api/validate` catches what the schema cannot see: a slug already taken (`identity-taken`), a second `core/owned-by` (`too-many-links`).""",
                 """5. The clean batch goes to `/api/patch` with its `id` → 200.""",
             ),
         },
@@ -1518,26 +1518,26 @@ TOPICS = [
             "ru": p(
                 """Экспорт «Платформы — продакшен» (граф на русском), сокращённо:""",
                 """  v:Service a owl:Class ; rdfs:label "Сервис"@ru .
-  v:owned-by a owl:ObjectProperty ; rdfs:label "принадлежит"@ru ; rdfs:domain v:Service ; rdfs:range v:Team .
+  v:calls a owl:ObjectProperty ; rdfs:label "вызывает"@ru ; rdfs:domain v:Service ; rdfs:range v:Service .
   <…/node/checkout-api> a v:Service ; rdfs:label "API оформления заказа"@ru ; vp:replicas "12"@ru ; vp:tier "critical"@ru .
-  <…/node/checkout-api> v:owned-by <…/node/team-payments> .""",
-                """Узел типизирован классом своего типа, его поля — литералы под `vp:`, связь `owned-by` — одна тройка. Правило «owned-by: min 1 max 1» и предел `replicas` 1–200 в файле не появились.""",
+  <…/node/checkout-api> v:calls <…/node/payment-service> .""",
+                """Узел типизирован классом своего типа, его поля — литералы под `vp:`, связь `calls` — одна тройка. Правило «не больше одного владельца» и предел `replicas` 1–200 в файле не появились.""",
             ),
             "de": p(
                 """Der Export von «Plattform — Produktion» (ein deutschsprachiger Graph), gekürzt:""",
                 """  v:Service a owl:Class ; rdfs:label "Dienst"@de .
-  v:owned-by a owl:ObjectProperty ; rdfs:label "gehört zu"@de ; rdfs:domain v:Service ; rdfs:range v:Team .
+  v:calls a owl:ObjectProperty ; rdfs:label "ruft auf"@de ; rdfs:domain v:Service ; rdfs:range v:Service .
   <…/node/checkout-api> a v:Service ; rdfs:label "Checkout-API"@de ; vp:replicas "12"@de ; vp:tier "critical"@de .
-  <…/node/checkout-api> v:owned-by <…/node/team-payments> .""",
-                """Der Knoten ist mit der Klasse seines Typs getypt, seine Felder sind Literale unter `vp:`, die Kante `owned-by` ist ein Tripel. Die Regel «owned-by: min 1 max 1» und die Grenze `replicas` 1–200 stehen nicht in der Datei.""",
+  <…/node/checkout-api> v:calls <…/node/payment-service> .""",
+                """Der Knoten ist mit der Klasse seines Typs getypt, seine Felder sind Literale unter `vp:`, die Kante `calls` ist ein Tripel. Die Regel «höchstens ein Eigentümer» und die Grenze `replicas` 1–200 stehen nicht in der Datei.""",
             ),
             "en": p(
                 """The export of «Platform — production» (an English graph), shortened:""",
                 """  v:Service a owl:Class ; rdfs:label "Service"@en .
-  v:owned-by a owl:ObjectProperty ; rdfs:label "owned by"@en ; rdfs:domain v:Service ; rdfs:range v:Team .
+  v:calls a owl:ObjectProperty ; rdfs:label "calls"@en ; rdfs:domain v:Service ; rdfs:range v:Service .
   <…/node/checkout-api> a v:Service ; rdfs:label "Checkout API"@en ; vp:replicas "12"@en ; vp:tier "critical"@en .
-  <…/node/checkout-api> v:owned-by <…/node/team-payments> .""",
-                """The node is typed by its type's class, its fields are literals under `vp:`, the `owned-by` edge is one triple. The rule “owned-by: min 1 max 1” and the `replicas` limit 1–200 do not appear in the file.""",
+  <…/node/checkout-api> v:calls <…/node/payment-service> .""",
+                """The node is typed by its type's class, its fields are literals under `vp:`, the `calls` edge is one triple. The rule “at most one owner” and the `replicas` limit 1–200 do not appear in the file.""",
             ),
         },
         items=[

@@ -3,17 +3,18 @@
 // [:auth :trust-headers] is on (docs/installation.md § Sign-in through your proxy).
 // The person is the author of every change, under their true name; Settings
 // says who they are; a change signed as anyone else is refused; /api/ without
-// the header is 401, the agents' token doors excepted.
+// the header is 401, the agents' token doors excepted — and those take only a
+// NAMED client while sign-in is on (the shared token ignored), its writes under its name.
 // Usage: node test/sso-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, graphOp } = require('./lib/app');
 const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
 (async () => {
-  const app = await startApp({ demos: true, config: ':auth {:trust-headers true}' });
+  const app = await startApp({ demos: true, config: ':auth {:trust-headers true} :api {:token "shared-tok" :clients {"billing" "tok-billing"}}' });
   const BASE = app.base;
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   try {
@@ -21,8 +22,15 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const r = await fetch(BASE + 'api/graphs');
     check(r.status === 401, `/api/graphs without LORETILE_USER: 401 (${r.status})`);
     check((await fetch(BASE + 'api/health')).status === 200, '/api/health stays open');
-    const v = await fetch(BASE + 'api/validate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    check(v.status !== 401, `/api/validate (a token door) needs no person (${v.status})`);
+    const asClient = (tok, body = '{}', path = 'api/validate') => fetch(BASE + path, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(tok ? { authorization: 'Bearer ' + tok } : {}) }, body });
+    check((await asClient('tok-billing')).status !== 401, '/api/validate (a token door) needs no person: a named client gets in');
+    check((await asClient('shared-tok')).status === 401, 'the shared [:api :token] is ignored while sign-in is on: 401');
+    check((await asClient(null)).status === 401, '… and the door is not open without a token: 401');
+    check(/ignoring \[:api :token\]/.test(app.log()), 'the ignored key is logged at start');
+    const pr = await asClient('tok-billing', JSON.stringify({ graph: 'urn:test:sso:billing', id: 'b1', create: { title: 'Billing' } }), 'api/patch');
+    check(pr.status === 200, `a named client's patch is stored (${pr.status})`);
+    check(/:ev\/actor "billing"/.test(await graphOp(BASE, 'events', { graph: 'urn:test:sso:billing' }, { LORETILE_USER: 'denis@acme.com' }).then((r) => r.text())), '… under the client\'s name');
 
     const page = await browser.newPage();
     page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));

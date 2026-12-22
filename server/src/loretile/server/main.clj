@@ -71,7 +71,7 @@
      POST /api/validate         → {graph | ontology} + {nodes, edges} | {type, object} | {type, objects} → every problem
                                 the write would meet, per item ({ok, items, gaps?}); nothing stored (loretile.patch/validate)
 
-   No authentication: it runs behind an auth proxy."
+   Sign-in (wiki/Sign-In.md) is off by default: then it runs behind an auth proxy."
   (:gen-class)
   (:require [clojure.data.json :as json]
             [clojure.edn :as edn]
@@ -86,6 +86,7 @@
             [loretile.server.mcp :as mcp]
             [loretile.server.migrate :as migrate]
             [loretile.server.patch :as patch]
+            [loretile.server.people :as people]
             [loretile.server.questions :as questions]
             [loretile.server.oidc :as oidc]
             [loretile.server.scenes :as scenes]
@@ -180,8 +181,9 @@
       (config/get-in-config [:auth :trust-headers])
       ;; usually an email: one person whatever the case the proxy sends it in
       (when-let [u (some-> (.getFirst h "LORETILE_USER") str/trim str/lower-case not-empty)]
-        {:id (str "u-" (subs (sha256-hex u) 0 16)) :name u
-         :roles (->> (str/split (or (.getFirst h "LORETILE_ROLES") "") #",") (map str/trim) (remove str/blank?) vec)})
+        (with-meta {:id (str "u-" (subs (sha256-hex u) 0 16)) :name u
+                    :roles (->> (str/split (or (.getFirst h "LORETILE_ROLES") "") #",") (map str/trim) (remove str/blank?) vec)}
+          {:issuer "header" :sub u :email (when (str/includes? u "@") u)}))
       :else (or (when (oidc/bearer?) (oidc/bearer-person (.getFirst h "Authorization")))
                 (when (oidc/on?) (oidc/session-person (.getFirst h "Cookie")))))))
 
@@ -199,7 +201,7 @@
 
 (def ^:private writes
   "What each graph op writes: true — always; a set — the body's :op values that write."
-  {"append" true "copy" true "delete" true "publish" true "include" true
+  {"append" true "copy" true "create-pinned" true "delete" true "publish" true "include" true
    "filter-save" true "filter-delete" true
    "conversations" #{"start" "post" "decide" "release" "reopen" "resolve"}
    "watches" #{"watch" "unwatch"}})
@@ -418,7 +420,7 @@
             (if edn? (edn/read {:eof ::bad} (PushbackReader. r)) (json/read r :key-fn keyword)))
           (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
-(def ^:private graph-ops #{"events" "append" "delete" "copy" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"
+(def ^:private graph-ops #{"events" "append" "delete" "copy" "create-pinned" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"
                              "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "query" "filter" "filters" "filter-check" "filter-save" "filter-delete" "watches" "compare" "result" "check-change" "tools" "review" "conversations" "publish" "versions" "version" "include" "synced"})
 
 (defn- scene!
@@ -481,7 +483,14 @@
                      r (graphs/copy! gid to {:title (some-> (:title b) str) :ontology (:ontology b) :actor (some-> (:actor b) str)})]
                  (when (:head r) (embedder/nudge!))
                  (send-edn! ex (or (:status r) (if (:error r) 422 200)) r))
-        "rows" (send-json! ex 200 (graphs/rows-json gid))
+        ;; a NEW data graph pinned to a published ontology version (E20), its nodes
+        ;; from a data release's snapshot with {:from-release {:graph :version}}
+        "create-pinned" (let [[status body] (versions/create-pinned! gid {:ontology (:ontology b) :title (:title b)
+                                                                           :from-release (:from-release b)
+                                                                           :actor (or (get-in b [:author :id]) (:actor b))})]
+                          (when (= 200 status) (embedder/nudge!))
+                          (send-edn! ex status body))
+        "rows"(send-json! ex 200 (graphs/rows-json gid))
         ;; what a browser holds (wiki/Big-Graphs.md slice 3): the whole graph up to
         ;; 2 000 topics, else the window around :centre
         "window" (send-json! ex 200 (graphs/window-json gid (some-> (:centre b) str)))
@@ -597,10 +606,17 @@
 
 (defn- open-to-all?
   "Is `section` (:api, :mcp, :changesets) open without a token: [section :open] true, or
-   unset with no token configured (the default)?"
+   unset with no token configured (the default)? Never while a sign-in mode is on
+   (wiki/Sign-In.md § 3): then only a named client gets in."
   [section]
   (let [{:keys [token clients open]} (config/get-in-config [section])]
-    (if (some? open) (true? open) (not (or (seq token) (seq clients))))))
+    (and (not (signing-in?))
+         (if (some? open) (true? open) (not (or (seq token) (seq clients)))))))
+
+(defn- shared-token
+  "`section`'s single shared token — ignored while a sign-in mode is on."
+  [section]
+  (when-not (signing-in?) (not-empty (config/get-in-config [section :token]))))
 
 (defn- client
   "Who the request's Bearer token names in config `section` (:api, :mcp, :changesets): a
@@ -612,17 +628,28 @@
    configured — or [section :open] true — a request bearing none, or one no
    entry knows, is `fallback`; a client's token still names it. A token
    configured closes the section; [section :open] false closes it always
-   (absent with no token, as before)."
+   (absent with no token, as before). With a sign-in mode on, the shared
+   token and :open are ignored: a named client or nobody."
   [^HttpExchange ex section fallback]
-  (let [{:keys [token clients]} (config/get-in-config [section])]
+  (let [{:keys [clients]} (config/get-in-config [section])
+        token (shared-token section)]
     (or (some (fn [[n tk]] (when (and (string? tk) (seq tk) (bearer? ex tk)) n))
               (concat (for [[n tk] clients] [(name n) tk])
-                      (when (seq token) [[fallback token]])))
+                      (when token [[fallback token]])))
         (when (open-to-all? section) fallback))))
 
 (defn- open? "Is `section` on: a token configured, or open to anyone?" [section]
-  (let [{:keys [token clients]} (config/get-in-config [section])]
-    (boolean (or (open-to-all? section) (seq token) (seq clients)))))
+  (boolean (or (open-to-all? section) (shared-token section) (seq (config/get-in-config [section :clients])))))
+
+(defn ignored-keys
+  "The shared tokens and :open settings a sign-in mode makes the server ignore
+   (logged at start): only named clients get in."
+  []
+  (when (signing-in?)
+    (vec (for [section [:api :mcp :changesets] k [:token :open]
+               :let [v (config/get-in-config [section k])]
+               :when (if (string? v) (seq v) (some? v))]
+           [section k]))))
 
 (defn- client-api!
   "The endpoints other systems use — POST, a JSON body naming everything
@@ -788,6 +815,8 @@
 
 (defn- route! [^HttpExchange ex]
   (binding [*person* (person ex)]
+  ;; into `people` once a day (the header mode, a bearer token; a session's sign-in wrote it)
+  (some-> *person* people/seen!)
   (let [path (.getPath (.getRequestURI ex))]
     (cond
       (= path "/api/health") (send-text! ex 200 "ok")
@@ -856,6 +885,8 @@
     (when (config/get-in-config [:auth :trust-headers])
       (log "[:auth :trust-headers] and the server's own sign-in ([:auth :oidc] / [:auth :bearer]) are both on: choose one")
       (System/exit 1)))
+  (when-let [ks (seq (ignored-keys))]
+    (log "sign-in is on: ignoring" (str/join ", " (map pr-str ks)) "— only named clients ([:api :clients], [:mcp :clients], [:changesets :clients]) get in"))
   (config/start-reloading!)
   (when (graphs/configured?) (demos/seed!))
   ;; conversations a file from before E19 kept beside the graphs: into their own database, once

@@ -705,6 +705,15 @@
           (and (contains? a :forked) (not (or (nil? (:forked a)) (and (map? (:forked a)) (every? string? (keys (:forked a)))
                                                                          (every? schema/graph-id? (vals (:forked a)))))))
           {:error :invalid-schema :detail {:forked ["{prefix base-URN}: the prefixes an import made the graph's own"]}}
+          ;; a PINNED data graph (E20, wiki/Flow.md § 3): {:urn versioned :hash}, a version of its own ontology
+          (and (some? (:pinned-ontology a))
+               (let [{:keys [urn hash]} (:pinned-ontology a)]
+                 (not (and (map? (:pinned-ontology a)) (schema/versioned-urn? urn) (string? hash)
+                           (= (schema/urn-base urn) (:ontology g))))))
+          {:error :invalid-schema :detail {:pinned-ontology ["{urn hash}: a published version (a versioned URN) of the graph's own ontology"]}}
+          ;; it keeps the copy it was made with: a new copy only with a new pin, in the same change
+          (and (contains? a :ontology-copy) (:pinned-ontology (:graph h)) (not (contains? a :pinned-ontology)))
+          {:error :pinned-ontology :detail (get-in h [:graph :pinned-ontology :urn])}
           (and (not migration?) (contains? a :ontology-copy) (:ontology-copy g))
           (let [v (profile/normalize (:ontology-copy g))]
             (cond (profile/problems v) {:error :bad-profile :detail (profile/problems v)}

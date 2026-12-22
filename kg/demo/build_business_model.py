@@ -6,7 +6,10 @@ steps, the roles that perform them and the teams that own things, the
 systems the work runs in, the business objects it changes (customer, order,
 invoice — NODES of BusinessObject, never types of their own), the documents,
 rules and measures around it. An ordinary typed ontology graph; no data
-graph ships with it.
+graph ships with it. It INCLUDES the shipped pack «Core» 1.0.0
+(build_pack_core.py): a criticality is `core/Rated`'s, an owner `core/Owned`'s
+(`core/owned-by` → a `core/Party`, at most one) — an include intent in its
+first op, expanded by the server at seed (loretile.server.demos).
 
 Not in the model on purpose: an owner, a performer or a system as a text
 field (each is a LINK — design.cljc :references), durations and costs (a
@@ -18,10 +21,7 @@ python3 kg/demo/build_business_model.py"""
 from build_platform import L, LOCS, edn, tr
 
 T0 = 1757300000000
-
-CRITICALITY = {"high": L("Высокая", "High", "Hoch"),
-               "medium": L("Средняя", "Medium", "Mittel"),
-               "low": L("Низкая", "Low", "Niedrig")}
+CORE = "urn:loretile:pack:core:1.0.0"   # the pack it includes, prefix «core»
 
 
 def field(loc, words, **decl):
@@ -30,13 +30,6 @@ def field(loc, words, **decl):
 
 # (id, kind, title, definition — read by the AI as the type's meaning, properties(loc))
 TYPES = [
-    ("Rated", ":interface", L("Оценивается по критичности", "Rated for criticality", "Nach Kritikalität bewertet"),
-     L("То, чей сбой бьёт по бизнесу настолько, что это стоит знать: процесс или система.",
-       "Something whose failure hurts the business enough to be worth knowing: a process or a system.",
-       "Etwas, dessen Ausfall dem Geschäft so schadet, dass man es wissen sollte: ein Prozess oder ein System."),
-     lambda loc: {"fields": {"criticality": field(loc, L("Насколько плохо, если это остановится", "How bad it is when this stops",
-                                                         "Wie schlimm es ist, wenn das stillsteht"),
-                                                  value="text", enum=list(CRITICALITY), labels=CRITICALITY)}}),
     ("Process", None, L("Процесс", "Process", "Prozess"),
      L("Повторяющаяся работа бизнеса от события до результата (от заказа до оплаты, найм, закрытие месяца). Состоит из шагов.",
        "A recurring piece of work the business does, from a trigger to a result (order to cash, hiring, month-end close). Made of steps.",
@@ -88,14 +81,12 @@ TYPES = [
                          value="text", max=200)}}),
 ]
 
-OWNED = (L("принадлежит", "owned by", "im Besitz von"), L("владеет", "owns", "besitzt"))
-OWNED_D = L("A → B: команда B отвечает за A. У A не больше одного владельца.",
-            "A → B: team B is accountable for A. A has at most one owner.",
-            "A → B: Team B ist für A verantwortlich. A hat höchstens einen Besitzer.")
-
-# (from, relation, to, label, inverse, flags, description, link rules)
+# (from, relation, to, label, inverse, flags, description, link rules); `core/…` is Core's, included:
+# a criticality (core/Rated), an owner (core/Owned: core/owned-by → a core/Party, at most one)
 RELATIONS = [
-    *[(t, "implements", "Rated", None, None, {}, None, None) for t in ("Process", "System")],
+    *[(t, "implements", "core/Rated", None, None, {}, None, None) for t in ("Process", "System")],
+    *[(t, "implements", "core/Owned", None, None, {}, None, None) for t in ("Process", "System", "BusinessObject")],
+    ("Team", "implements", "core/Party", None, None, {}, None, None),
     ("Process", "consists-of", "Step", L("состоит из", "consists of", "besteht aus"), L("шаг процесса", "is a step of", "ist Schritt von"),
      {":acyclic?": True},
      L("A → B: B — один из шагов процесса A.", "A → B: B is one of the steps of process A.",
@@ -107,7 +98,6 @@ RELATIONS = [
        "A → B: Schritt A kommt nach Schritt B; B geht A voraus."), None),
     ("Role", "performs", "Step", L("выполняет", "performs", "führt aus"), L("выполняется", "is performed by", "wird ausgeführt von"), {},
      L("A → B: роль A делает шаг B.", "A → B: role A does step B.", "A → B: Rolle A erledigt Schritt B."), None),
-    *[(t, "owned-by", "Team", *OWNED, {}, OWNED_D, {"max": 1}) for t in ("Process", "System", "BusinessObject")],
     ("Step", "uses", "System", L("использует", "uses", "nutzt"), L("используется в", "is used in", "wird genutzt in"), {},
      L("A → B: шаг A делается в системе B.", "A → B: step A is done in system B.", "A → B: Schritt A wird im System B erledigt."), None),
     ("Step", "changes", "BusinessObject", L("изменяет", "changes", "ändert"), L("изменяется в", "is changed by", "wird geändert von"), {},
@@ -145,7 +135,7 @@ def model(loc):
         events.append({":ev/id": f"bsm-{len(events):03d}", ":ev/ns": "demo", ":ev/actor": "demo-author",
                        ":ev/ts": T0 + len(events) * 60000, ":ev/type": ":change", ":ops": list(ops)})
 
-    ev([":graph-set", {":ontology": "ontology", ":title": tr(L("Бизнес", "Business", "Geschäft"), "title")[loc]}])
+    ev([":graph-set", {":ontology": "ontology", ":title": tr(L("Бизнес", "Business", "Geschäft"), "title")[loc], ":includes": [CORE]}])
     for tid, kind, title, definition, props in TYPES:
         n = {":status": ":accepted", ":title": tr(title, tid)[loc], ":definition": tr(definition, tid)[loc]}
         if kind:

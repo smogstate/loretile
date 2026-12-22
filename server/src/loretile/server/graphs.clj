@@ -68,6 +68,8 @@
                 (last-set :title) (assoc :title (second (last-set :title)))
                 (last-set :ontology) (assoc :ontology (second (last-set :ontology)))
                 (last-set :archived) (assoc :archived (boolean (second (last-set :archived))))
+                ;; a PINNED data graph (E20) keeps its copy: the ontology sync passes it by
+                (last-set :pinned-ontology) (assoc :pinned (some? (second (last-set :pinned-ontology))))
                 ;; the versioned URNs it includes, roots and what they bring — kept after
                 ;; their source is deleted: the Graphs view's «included by N»
                 (last-set :includes) (assoc :includes (not-empty (vec (distinct (for [x (second (last-set :includes)) :when (map? x)
@@ -888,10 +890,11 @@
 (defn data-graphs-of
   "The data graphs on ontology graph `oid` the server gives its copy: by the
    list (`meta-of`'s :ontology), never a demo original or a shipped pack —
-   read-only, seeded with their model's copy."
+   read-only, seeded with their model's copy — nor a PINNED graph (E20): it
+   keeps the copy of the published version it was made with."
   [oid]
   (vec (for [g (list-graphs) :let [id (:id g)]
-             :when (and (= oid (:ontology g)) (not= oid id) (not (demo? id)))]
+             :when (and (= oid (:ontology g)) (not= oid id) (not (demo? id)) (not (:pinned g)))]
          id)))
 
 (defn sync-one!

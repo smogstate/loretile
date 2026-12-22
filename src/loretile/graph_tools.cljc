@@ -305,10 +305,13 @@
 
 (defn- field-line
   "One calculated field: «- digest: sha256, required — from Digested, Candidate»."
-  [{:keys [name value required nullable enum labels item-enum item-labels min max patterns origin description]}]
+  [{:keys [name value required nullable enum labels item-enum item-labels min max patterns origin description type-refs item-type-refs implements]}]
   (str "    - " name ": " value
        (when required ", required") (when nullable ", may be null")
        (when enum (str ", one of " (choices enum labels)))
+       ;; a type-ref (E12): the name of a type or interface of this ontology
+       (when type-refs (str ", names a type" (when implements (str " implementing " implements)) ": one of " (str/join " | " (map pr-str type-refs))))
+       (when item-type-refs (str ", each names a type: one of " (str/join " | " (map pr-str item-type-refs))))
        (when item-enum (str ", each one of " (choices item-enum item-labels)))
        (when min (str ", min " min)) (when max (str ", max " max))
        (when (seq patterns) (str ", matching " (str/join " and " patterns)))

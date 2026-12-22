@@ -12,7 +12,11 @@
    :distinct, :description, :labels, :example}. :labels names enum values for a
    reader — {value label}, a label a text or {locale text} — never what is
    written: the value stays raw. Bases: text integer number boolean date-time
-   list map. A field name means one thing in the whole ontology: the
+   list map type-ref — a TYPE-REF names a type or an interface of the graph's
+   own ontology by its qualified name («core/Party», «Case»), optionally only
+   one that is (or implements, at any depth) the interface `:implements`, and
+   only of `:kinds` [type interface] (both when unstated): its allowed names
+   are calculated from the profile (`type-refs`), never stored. A field name means one thing in the whole ontology: the
    declaration that introduces it owns it; every other declaration of it sits
    in a type or interface that inherits it, and only NARROWS it (required,
    not nullable, a smaller enum, a higher min, a lower max, one more pattern,
@@ -31,7 +35,7 @@
             [malli.core :as m]
             [malli.error :as me]))
 
-(def base-types #{"text" "integer" "number" "boolean" "date-time" "list" "map"})
+(def base-types #{"text" "integer" "number" "boolean" "date-time" "list" "map" "type-ref"})
 
 (defn text-length
   "A text's length as JSON Schema counts it (minLength, maxLength): its code
@@ -76,7 +80,7 @@
   [p]
   #?(:clj (re-pattern (as-js p)) :cljs (re-pattern p)))
 
-(def ^:private decl-keys #{:value :required :nullable :enum :pattern :min :max :items :values :fields :distinct :description :labels :example :search})
+(def ^:private decl-keys #{:value :required :nullable :enum :pattern :min :max :items :values :fields :distinct :description :labels :example :search :implements :kinds})
 
 ;; --- JSON in: property names as sent ------------------------------------------------
 
@@ -166,6 +170,22 @@
             (cond (some #{i} path) i
                   :else (some #(walk % (conj path i)) (:extends (get ifaces i)))))]
     (some #(walk % []) (keys ifaces))))
+
+;; --- a type-ref's allowed names (E12, wiki/Flow.md § 2.4) ----------------------------
+
+(defn- type-refs
+  "The names a type-ref declaration `d` allows in context `c`: every type
+   and interface of the profile (as `:kinds` says, both when unstated) that
+   is the interface `:implements` or implements it at any depth (every one
+   when unstated), qualified names, sorted. An `implements` naming no
+   interface allows nothing (the model check names it)."
+  [c {:keys [implements kinds]}]
+  (let [kinds (set (or (seq kinds) ["type" "interface"]))
+        i (when (string? implements) (some #(when (= implements (key-name %)) %) (keys (:ifaces c))))
+        ok? (fn [ids] (or (nil? implements)
+                          (and i (let [r (interfaces-of c ids)] (and (set? r) (contains? r i))))))]
+    (vec (sort (concat (when (kinds "type") (for [[id t] (:types c) :when (ok? (:implements t))] (key-name id)))
+                       (when (kinds "interface") (for [id (keys (:ifaces c)) :when (ok? [id])] (key-name id))))))))
 
 ;; --- a value: its value type chain down to a base ------------------------------------
 
@@ -386,6 +406,9 @@
    :values [map? "a value or a declaration"]
    :fields [map? "an object of field declarations"]
    :description [string? "text"]
+   ;; a type-ref's constraints (E12): the interface named types implement, the kinds named
+   :implements [string? "an interface's name"]
+   :kinds [#(and (sequential? %) (seq %) (every? #{"type" "interface"} %)) "a non-empty list of type, interface"]
    ;; how the field is found (2026-12-20): by its words, by its meaning (it is embedded too), or not
    :search [#{"words" "meaning" "none"} "words, meaning or none"]
    ;; a value a reader is shown as a model (a form's placeholder, «for example»)
@@ -451,6 +474,9 @@
      {:error :bad-declaration :detail [where (name k) (str "should be " what)]})
    (when-let [why (and (string? (:pattern d)) (pattern-problem (:pattern d)))] [{:error :bad-pattern :detail [where why]}])
    (when (string? (:value d)) (let [ch (chain c (:value d))] (when (:error ch) [(assoc ch :detail [where (:detail ch)])])))
+   ;; a type-ref's `implements` names an interface of the ontology
+   (when (and (string? (:implements d)) (not (some #(= (:implements d) (key-name %)) (keys (:ifaces c)))))
+     [{:error :type-ref-not-interface :detail [where (:implements d)]}])
    (mapcat (fn [k] (when-let [x (get d k)] (when (map? x) (decl-problems c x (str where "." (name k)))))) [:items :values])
    (when (map? (:fields d)) (mapcat (fn [[n x]] (if (map? x) (decl-problems c x (str where "." n)) [{:error :bad-declaration :detail [(str where "." n) "a declaration is an object"]}])) (:fields d)))))
 
@@ -608,8 +634,9 @@
 (def iso-date-time (compile-pattern iso-date-time-source))
 
 (defn- ->malli
-  "One expanded declaration → a Malli form, built by Loretile (no form from data)."
-  [d]
+  "One expanded declaration → a Malli form, built by Loretile (no form from
+   data); `c` the profile's context (a type-ref's allowed names)."
+  [c d]
   (let [lim (fn [base] (cond-> base (:min d) (conj [:>= (:min d)]) (:max d) (conj [:<= (:max d)])))
         s (case (:base d)
             "text" (let [chars (fn [n] (str n " character" (when (not= 1 n) "s")))
@@ -629,22 +656,26 @@
             "boolean" :boolean
             "date-time" [:and :string [:re iso-date-time]]
             "list" (cond-> [:and [:vector (cond-> {} (:min d) (assoc :min (:min d)) (:max d) (assoc :max (:max d)))
-                                  (if (:items d) (->malli (:items d)) :any)]]
+                                  (if (:items d) (->malli c (:items d)) :any)]]
                      (:distinct d) (conj [:fn {:error/message "should not repeat a value" :rule "distinct"} #(or (empty? %) (apply distinct? %))]))
             "map" (cond
                     (:fields d) (into [:map {:closed true}]
                                       (for [[n f] (sort-by key (:fields d))]
-                                        [n {:optional (not (:required f))} (->malli f)]))
-                    (:values d) [:map-of :string (->malli (:values d))]
+                                        [n {:optional (not (:required f))} (->malli c f)]))
+                    (:values d) [:map-of :string (->malli c (:values d))]
                     :else [:map-of :string :any])
+            ;; one of the names the profile allows (`type-refs`), read as text
+            "type-ref" (let [ok (type-refs c d) ok? (set ok)]
+                         [:and :string [:fn {:error/message (str "should name one of: " (str/join ", " ok)) :rule "type-ref" :limit ok}
+                                        (fn [v] (or (not (string? v)) (contains? ok? v)))]])
             :any)
         s (if (:enum d) [:and s (into [:enum] (:enum d))] s)]
     (if (:nullable d) [:maybe s] s)))
 
-(defn- fields-schema [fs lenient?]
+(defn- fields-schema [c fs lenient?]
   (m/schema (into [:map {:closed true}]
                   (for [[n {:keys [decl]}] (sort-by key fs)]
-                    [n {:optional (or lenient? (not (:required decl)))} (->malli decl)]))))
+                    [n {:optional (or lenient? (not (:required decl)))} (->malli c decl)]))))
 
 (defonce ^:private compiled (atom {}))
 
@@ -658,7 +689,7 @@
   (let [k [p type-id lenient?]]
     (or (get @compiled k)
         (let [c (ctx p)
-              s (fields-schema (if (vector? type-id) (relation-fields c (second type-id)) (fields-of c type-id)) lenient?)]
+              s (fields-schema c (if (vector? type-id) (relation-fields c (second type-id)) (fields-of c type-id)) lenient?)]
           (swap! compiled #(assoc (if (> (count %) 512) {} %) k s))
           s))))
 
@@ -783,8 +814,9 @@
 
 (defn- ->json-schema
   "One expanded declaration → JSON Schema (draft 2020-12), the same rules the
-   write check applies: bases, limits, patterns, enums, lists, nested records."
-  [d]
+   write check applies: bases, limits, patterns, enums, lists, nested records,
+   a type-ref as a string enum of the names it allows."
+  [c d]
   (let [s (case (:base d)
             "text" (cond-> {"type" "string"}
                      (:min d) (assoc "minLength" (:min d)) (:max d) (assoc "maxLength" (:max d))
@@ -796,16 +828,17 @@
             "boolean" {"type" "boolean"}
             "date-time" {"type" "string" "pattern" iso-date-time-source}
             "list" (cond-> {"type" "array"}
-                     (:items d) (assoc "items" (->json-schema (:items d)))
+                     (:items d) (assoc "items" (->json-schema c (:items d)))
                      (:min d) (assoc "minItems" (:min d)) (:max d) (assoc "maxItems" (:max d))
                      (:distinct d) (assoc "uniqueItems" true))
             "map" (cond
                     (:fields d) {"type" "object"
-                                 "properties" (into (sorted-map) (for [[n f] (:fields d)] [n (->json-schema f)]))
+                                 "properties" (into (sorted-map) (for [[n f] (:fields d)] [n (->json-schema c f)]))
                                  "required" (vec (sort (for [[n f] (:fields d) :when (:required f)] n)))
                                  "additionalProperties" false}
-                    (:values d) {"type" "object" "additionalProperties" (->json-schema (:values d))}
+                    (:values d) {"type" "object" "additionalProperties" (->json-schema c (:values d))}
                     :else {"type" "object"})
+            "type-ref" {"type" "string" "enum" (type-refs c d) "x-type-ref" (cond-> {} (:implements d) (assoc "implements" (:implements d)) (:kinds d) (assoc "kinds" (vec (:kinds d))))}
             {})
         s (cond-> s
             (:enum d) (assoc "enum" (vec (:enum d)))
@@ -822,8 +855,8 @@
    missing. Nested fields keep their `nullable`: a null there is stored. (An
    optional field's null — a removal — stays refused unless it is nullable:
    a record has no use for it; the patch document's `$defs/node` takes it.)"
-  [d]
-  (->json-schema (cond-> d (:required d) (assoc :nullable false))))
+  [c d]
+  (->json-schema c (cond-> d (:required d) (assoc :nullable false))))
 
 (defn json-schema
   "Type `type-id`'s schema for a node's `properties` under profile `p`, as
@@ -838,9 +871,9 @@
            (when (seq (:description t)) {"description" (:description t)})
            (if-not (checked? p type-id)
              {"type" "object"}
-             (let [fs (fields-of (ctx p) type-id)]
+             (let [c (ctx p) fs (fields-of c type-id)]
                {"type" "object"
-                "properties" (into (sorted-map) (for [[n {:keys [decl]}] fs] [n (top-json-schema decl)]))
+                "properties" (into (sorted-map) (for [[n {:keys [decl]}] fs] [n (top-json-schema c decl)]))
                 "required" (vec (sort (for [[n {:keys [decl]}] fs :when (:required decl)] n)))
                 "additionalProperties" false})))))
 
@@ -870,6 +903,11 @@
       (:enum (:items decl)) (assoc :item-enum (:enum (:items decl)))
       (labels-of (:items decl)) (assoc :item-labels (labels-of (:items decl)))
       (:distinct decl) (assoc :distinct true)
+      ;; a type-ref: the names it allows (a form's choice), and why
+      (= "type-ref" (:base decl)) (assoc :type-refs (type-refs c decl))
+      (:implements decl) (assoc :implements (:implements decl))
+      (:kinds decl) (assoc :kinds (vec (:kinds decl)))
+      (= "type-ref" (:base (:items decl))) (assoc :item-type-refs (type-refs c (:items decl)))
       (map? (:items decl)) (assoc :item (describe-decl c "" (:items decl)))
       (map? (:values decl)) (assoc :entry (describe-decl c "" (:values decl)))
       (map? (:fields decl)) (assoc :nested (into {} (for [[k d] (:fields decl) :when (map? d)] [k (describe-decl c k d)]))))))
@@ -906,9 +944,9 @@
                                                        min (assoc "min" min) max (assoc "max" max))))})
            (if-not (relation-checked? p rid)
              {"type" "object"}
-             (let [fs (relation-fields (ctx p) rid)]
+             (let [c (ctx p) fs (relation-fields c rid)]
                {"type" "object"
-                "properties" (into (sorted-map) (for [[n {:keys [decl]}] fs] [n (top-json-schema decl)]))
+                "properties" (into (sorted-map) (for [[n {:keys [decl]}] fs] [n (top-json-schema c decl)]))
                 "required" (vec (sort (for [[n {:keys [decl]}] fs :when (:required decl)] n)))
                 "additionalProperties" false})))))
 
@@ -936,7 +974,7 @@
   [f identity]
   (or (:search f)
       (cond (= identity (:name f)) "words"
-            (or (= "text" (:base f)) (seq (:enum f))) "words"
+            (or (#{"text" "type-ref"} (:base f)) (seq (:enum f))) "words"
             (and (= "list" (:base f)) (= "text" (:items f))) "words"
             :else "none")))
 

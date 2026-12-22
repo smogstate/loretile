@@ -6570,7 +6570,7 @@
 
 (defn- version-refusal
   "Why the server refused to publish (loretile.server.versions), in words."
-  [{:keys [error reasons last suggest text]}]
+  [{:keys [error reasons last suggest text ontology]}]
   (let [reason (fn [{:keys [code what field]}]
                  (let [w (if (and field (not= :implements code)) (str what "." field) what)]
                    (case code
@@ -6589,6 +6589,7 @@
       :unchanged [:p (t :ui/vr-unchanged {"{v}" last})]
       :not-greater [:p (t :ui/vr-not-greater {"{v}" last})]
       :model-problems [:p (t :ui/vr-model-problems)]
+      :ontology-unpublished [:p (if (string? ontology) (t :ui/vr-ontology-unpublished {"{onto}" (graph-name ontology)}) (t :ui/vr-no-ontology))]
       [:p (or text (str error))])))
 
 (defn- versions-section
@@ -6786,7 +6787,8 @@
         fixed? (or bound onto?)
         loose (set (fold/unjustified-relations kg))
         n-kind (frequencies (map :kind (vals (:concepts kg))))
-        n-rel (frequencies (map :type (:edges kg)))]
+        n-rel (frequencies (map :type (:edges kg)))
+        pinned? (some? (get-in kg [:graph :pinned-ontology]))]
     [:div.settings-page.ontology-page
      [:a.back {:href "#/"} (t :ui/back-to-map)]
      [:h2 (t :ui/ontology)]
@@ -6795,19 +6797,22 @@
        [:div.bound-note
         [:p (t :ui/bound-to) " " [:b.bound-title {:title bound} "«" (graph-name bound) "»"] " "
          [:button.open-model {:on-click #(open-graph! bound)} (t :ui/open-model)]]
-        [:p.muted (t :ui/bound-lead)]
-        ^{:key @store/current} [copy-settled @store/current]
+        (if-let [pin (get-in kg [:graph :pinned-ontology])]
+          ;; PINNED (E20): the copy of one published version, never synced — no banner, no move
+          [:p.pinned-note (t :ui/pinned-to {"{onto}" (graph-name bound) "{version}" (schema/urn-version (:urn pin))})]
+          [:p.muted (t :ui/bound-lead)])
+        (when-not pinned? ^{:key @store/current} [copy-settled @store/current])
         ;; another model (2026-12-06) — never for a shared original
-        (when-not (or (store/read-only? @store/current) (= @store/current (:graph @rebind)))
+        (when-not (or pinned? (store/read-only? @store/current) (= @store/current (:graph @rebind)))
           [:button.rebind-open {:on-click #(reset! rebind {:graph @store/current})} (t :ui/rebind-open)])
         ;; what the newest version would break, in words — never a code (2026-12-09: «property-misfit» showed)
-        (when-let [{:keys [error detail] :as err} (get @store/sync-refused @store/current)]
+        (when-let [{:keys [error detail] :as err} (when-not pinned? (get @store/sync-refused @store/current))]
           (let [old (fold/profile kg)]
             [:p.sync-refused (t :ui/sync-refused {"{detail}" (str/join " · " (rebind-words kg old (or (some-> bound store/ontology-latest profile/normalize) old) {}
                                                                                           [(if (= :server-refused error) detail err)] nil))})]))]
        [:p.muted (if onto? (t :ui/ontology-graph-hint) (t :ui/ontology-hint))])
      (when (and bound (= @store/current (:graph @rebind)) (not (store/read-only? @store/current))) [rebind-section kg])
-     (when bound [migration-section])
+     (when (and bound (not pinned?)) [migration-section])
      (when onto? [:p.edit-on-map (t :ui/ontology-edit-on-map)])
      (when onto? [ontology-users-section])
      ;; the model check, in words — absent while the model is clean

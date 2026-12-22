@@ -37,6 +37,7 @@
    [[:llm :auth-prefix] :string "Bearer "]
    [[:changesets :token] :string nil]            ; Bearer token to POST /api/changesets (wiki/Changesets.md); none: open (see :open)
    [[:changesets :open] :boolean nil]           ; unset: open while no token is configured; false: a token always (off without one); true: open even with a token
+   [[:changesets :clients] :clients nil]        ; one token per system: {name token} — with a sign-in mode on, the only way in
    [[:mcp :token] :string nil]                  ; Bearer token for POST /api/mcp (agents); none: open to any caller (see :open; writes only with :writes)
    [[:mcp :clients] :clients nil]               ; one token per agent: {name token} — its writes are recorded under its name
    [[:mcp :writes] :boolean false]              ; offer the write tools (change, create-graph)
@@ -55,6 +56,8 @@
    [[:auth :scopes] :string "openid profile email"]
    [[:auth :roles-claim] :string "roles"]       ; the ID-token claim listing the person's roles (viewer, admin — as LORETILE_ROLES)
    [[:auth :session-hours] :int 12]             ; a session's lifetime; then the IdP is asked again
+   [[:auth :allowed-domains] :strings nil]      ; admit only these verified email domains (oidc, bearer); unset: everyone the IdP signs in
+   [[:auth :allowed-groups] :strings nil]       ; admit only members of these groups (the roles claim; oidc, bearer); unset: everyone
    [[:graphs :url] :string "sqlite://data/loretile.sqlite3"]   ; the event store and the projection (relative: the working dir)
    [[:conversations :url] :string nil]])        ; the conversations' own SQLite file (sqlite://…); unset: conversations.sqlite3 beside the graphs file
 
@@ -73,25 +76,33 @@
     :keyword (keyword (str/replace (str/trim s) #"^:" ""))
     :symbol (symbol (str/trim s))
     ;; {name token}, as EDN: API_CLIENTS='{"billing" "tok-1" "crm" "tok-2"}'
-    :clients (try (let [m (edn/read-string s)] (when (map? m) m)) (catch Exception _ nil))))
+    :clients (try (let [m (edn/read-string s)] (when (map? m) m)) (catch Exception _ nil))
+    ;; comma-separated: AUTH_ALLOWED_DOMAINS=acme.com,acme.de
+    :strings (vec (remove str/blank? (map str/trim (str/split s #","))))))
 
 (def ^:private fits?
   {:string string? :int int? :boolean boolean? :keyword keyword? :symbol symbol?
-   :clients #(and (map? %) (every? (some-fn string? keyword?) (keys %)) (every? (fn [t] (and (string? t) (seq t))) (vals %)))})
+   ;; a client's name is its actor on every write: never one a person's id starts with (a-, u-)
+   :clients #(and (map? %) (every? (some-fn string? keyword?) (keys %)) (every? (fn [t] (and (string? t) (seq t))) (vals %))
+                  (not-any? (fn [n] (re-find #"^[au]-" (name n))) (keys %)))
+   :strings #(and (vector? %) (every? string? %))})
+
+(defn- wanted [type]
+  (if (= :clients type) "{name token}, no name starting with a- or u- (a person's id)" (name type)))
 
 (defn- check-file [m]
   (doseq [[path type] spec
           :let [v (get-in m path)]
           :when (and (some? v) (not ((fits? type) v)))]
-    (throw (ex-info (str (pr-str path) " must be " (name type) ", got " (pr-str v)) {:path path})))
+    (throw (ex-info (str (pr-str path) " must be " (wanted type) ", got " (pr-str v)) {:path path})))
   m)
 
 (defn- env-layer [env]
   (reduce (fn [m [path type]]
             (if-let [s (get env (env-name path))]
               (let [v (parse-string type s)]
-                (when (nil? v)
-                  (throw (ex-info (str (env-name path) " is not " (name type) ": " s) {:path path})))
+                (when (or (nil? v) (not ((fits? type) v)))
+                  (throw (ex-info (str (env-name path) " is not " (wanted type) ": " s) {:path path})))
                 (assoc-in m path v))
               m))
           {} spec))

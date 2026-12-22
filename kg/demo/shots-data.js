@@ -6,6 +6,19 @@
 const { execFileSync } = require('child_process');
 const ONT = 'urn:acme:ontology:platform', DATA = 'urn:acme:platform:prod', BIG = 'urn:acme:platform:landscape';
 const DRAFT = 'urn:acme:ontology:platform-draft', LAND = 'urn:acme:ontology:landscape';
+// the shipped pack the platform ontology includes (build_platform.py CORE): its names are `core/…`
+const CORE = 'urn:loretile:pack:core:1.0.0';
+// an ontology's patch in two: what names nothing of «Core» (sent first, creating the graph),
+// then — after POST /api/graph/include — the rest (a patch never writes an include itself);
+// `late` ids wait for the second part too (the draft's problem: an include needs a sound model)
+const needsCore = (x) => JSON.stringify(x).includes('core/');
+function splitCore(p, late = p.late || []) {
+  const first = p.nodes.filter((n) => !needsCore(n) && !late.includes(n.id)), ids = new Set(first.map((n) => n.id));
+  const early = (e) => !needsCore(e) && ids.has(e.from) && ids.has(e.to);
+  const { late: _, ...body } = p;
+  return [{ ...body, nodes: first, edges: p.edges.filter(early) },
+    { graph: p.graph, id: p.id + '-core', nodes: p.nodes.filter((n) => !ids.has(n.id)), edges: p.edges.filter((e) => !early(e)) }];
+}
 
 const P = JSON.parse(execFileSync('python3', ['-c', `
 import json, sys; sys.path.insert(0, sys.argv[1]); import build_platform as b
@@ -64,14 +77,14 @@ function at(loc) {
   // a draft of the model with one problem the model check names (a narrowing that
   // loosens an inherited required field — stored, not refused): the «Model check» scene
   const draft = {
-    graph: DRAFT, id: 'draft-1', create: { title: title(DRAFT), ontology: 'ontology' },
-    nodes: ['slug', 'Owned', 'Operated', 'Service', 'Team'].map((id) => byId[id]).concat([
+    graph: DRAFT, id: 'draft-1', create: { title: title(DRAFT), ontology: 'ontology' }, late: ['Store'],
+    nodes: ['slug', 'Operated', 'Service', 'Team'].map((id) => byId[id]).concat([
       { ...byId.Store, properties: { fields: { tier: { required: false }, engine: { value: 'text', enum: ['relational', 'key-value', 'document'], required: true,
         description: byId.Store.properties.fields.engine.description } } } }]),
-    edges: ontology.edges.filter((e) => ['implements', 'extends', 'owned-by', 'reads'].includes(e.relation)
-      && [e.from, e.to].every((id) => ['Owned', 'Operated', 'Service', 'Team', 'Store'].includes(id))),
+    edges: ontology.edges.filter((e) => ['implements', 'extends', 'core/owned-by', 'reads'].includes(e.relation)
+      && [e.from, e.to].every((id) => ['core/Owned', 'core/Party', 'Operated', 'Service', 'Team', 'Store'].includes(id))),
   };
-  const cqs = [{ id: 'cq-owner', question: CQ[loc], pattern: '{:relation :owned-by :from-type :Service}' }];
+  const cqs = [{ id: 'cq-owner', question: CQ[loc], pattern: '{:relation :core/owned-by :from-type :Service}' }];
   const N = (type) => ([id, tt, def, props]) => ({ id, type, title: t(tt), definition: t(def), properties: type === 'Service' ? { slug: id, ...props } : props });
   const nodes = [...P.teams.map(N('Team')), ...P.services.map(N('Service')), ...P.stores.map(N('Store')), ...P.queues.map(N('Queue')),
     ...P.releases.map(([id, tt, props]) => ({ id, type: 'Release', title: t(tt), properties: { ...props, notes: t(props.notes) } }))];
@@ -113,7 +126,7 @@ function at(loc) {
   }
   return { title, ontology, draft, cqs, data, name, landscapeOntology, bigGraphPatch };
 }
-module.exports = { ONT, DATA, BIG, DRAFT, LAND, at };
+module.exports = { ONT, DATA, BIG, DRAFT, LAND, CORE, splitCore, at };
 
 // node kg/demo/shots-data.js — the same ids and links in every locale
 if (require.main === module) {

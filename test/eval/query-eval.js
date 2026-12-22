@@ -24,9 +24,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const G = 'urn:loretile:demo:platform';
 const CASES = [
   { id: 'pay-calls', ask: 'Покажи сервисы команды платежей и что они вызывают', kind: 'view',
-    gold: "MATCH (s:Service)-[:`owned-by`]->(:Team {id: 'team-payments'}) MATCH (s)-[:calls]->(x) RETURN s, x" },
+    gold: "MATCH (s:Service)-[:core/owned-by]->(:Team {id: 'team-payments'}) MATCH (s)-[:calls]->(x) RETURN s, x" },
   { id: 'per-team', ask: 'Сколько сервисов у каждой команды?', kind: 'table',
-    gold: "MATCH (s:Service)-[:`owned-by`]->(t:Team) RETURN t, count(*)" },
+    gold: "MATCH (s:Service)-[:core/owned-by]->(t:Team) RETURN t, count(*)" },
   { id: 'critical-go', ask: 'Критичные сервисы на Go', kind: 'view',
     gold: "MATCH (s:Service) WHERE s.tier = 'critical' AND s.language = 'go' RETURN s" },
   { id: 'unread-stores', ask: 'Какие хранилища никто не читает?', kind: 'view',
@@ -48,7 +48,7 @@ const CASES = [
   { id: 'per-engine', ask: 'Сколько хранилищ каждого движка?', kind: 'table',
     gold: "MATCH (st:Store) RETURN st.engine, count(*)" },
   { id: 'f-critical-payments', ask: 'Make a filter for critical services owned by the payments team', kind: 'filter',
-    gold: "type = Service and tier = 'critical' and EXISTS { (n)-[:`owned-by`]->(:Team {id: 'team-payments'}) }" },
+    gold: "type = Service and tier = 'critical' and EXISTS { (n)-[:core/owned-by]->(:Team {id: 'team-payments'}) }" },
   { id: 'callers-of-payment', ask: 'Какие сервисы вызывают платёжный сервис?', kind: 'view',
     gold: "MATCH (s)-[:calls]->(p {id: 'payment-service'}) RETURN s, p" },
   { id: 'queues-consumers', ask: 'Очереди и кто их читает', kind: 'view',

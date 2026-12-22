@@ -2,7 +2,7 @@
 graph's query language (a read-only subset of Cypher / ISO GQL,
 src/loretile/query.cljc) for someone who has never written one. Short topics:
 the idea, one example on the platform demo graph (types Service, Store, Team,
-Queue, Release; relations calls, reads, writes, owned-by …), three questions
+Queue, Release; relations calls, reads, writes, core/owned-by — Core's, included …), three questions
 that test understanding, never wording. Every query here runs as written on
 that demo. Content only — kg/demo/build_courses.py builds the demo logs."""
 from build_courses import sc
@@ -186,41 +186,41 @@ TOPICS = [
                "de": "Verknüpfungen: ein Pfeil zwischen Knoten",
                "en": "Links: an arrow between nodes"},
         definition={
-            "ru": "(s:Service)-[:owned-by]->(t:Team) — сервис, который принадлежит команде. Связь пишут в квадратных скобках, а стрелка идёт так, как связь читается в онтологии.",
-            "de": "(s:Service)-[:owned-by]->(t:Team) — ein Dienst, der zu einem Team gehört. Die Verknüpfung steht in eckigen Klammern, der Pfeil zeigt so, wie sie sich in der Ontologie liest.",
-            "en": "(s:Service)-[:owned-by]->(t:Team) — a service owned by a team. The link goes in square brackets, and the arrow points the way the link reads in the ontology.",
+            "ru": "(s:Service)-[:core/owned-by]->(t:Team) — сервис, который принадлежит команде. Связь пишут в квадратных скобках, а стрелка идёт так, как связь читается в онтологии.",
+            "de": "(s:Service)-[:core/owned-by]->(t:Team) — ein Dienst, der zu einem Team gehört. Die Verknüpfung steht in eckigen Klammern, der Pfeil zeigt so, wie sie sich in der Ontologie liest.",
+            "en": "(s:Service)-[:core/owned-by]->(t:Team) — a service owned by a team. The link goes in square brackets, and the arrow points the way the link reads in the ontology.",
         },
         explain={
             "ru": P(
-                "Узлы — в круглых скобках, связи — в квадратных, между ними — стрелка. Связь «принадлежит» в онтологии идёт от сервиса к команде, поэтому стрелка -> смотрит на команду. Связь пишут по id (owned-by) или по названию одним словом: [:принадлежит].",
+                "Узлы — в круглых скобках, связи — в квадратных, между ними — стрелка. Связь «принадлежит» в онтологии идёт от сервиса к команде, поэтому стрелка -> смотрит на команду. Связь пишут по id (core/owned-by: приставка «core/» значит, что связь взята из включённой «Основы») или по названию одним словом: [:принадлежит].",
                 "RETURN s, t показывает оба конца, и карта рисует линии между ними. Найдутся только те пары, где связь есть: сервис без команды в ответ не попадёт.",
             ),
             "de": P(
-                "Knoten stehen in runden Klammern, Verknüpfungen in eckigen, dazwischen ein Pfeil. «gehört zu» führt in der Ontologie vom Dienst zum Team, also zeigt der Pfeil -> auf das Team. Die Verknüpfung schreiben Sie mit ihrer id (owned-by); ein mehrwortiger Name wie «gehört zu» geht nicht.",
+                "Knoten stehen in runden Klammern, Verknüpfungen in eckigen, dazwischen ein Pfeil. «gehört zu» führt in der Ontologie vom Dienst zum Team, also zeigt der Pfeil -> auf das Team. Die Verknüpfung schreiben Sie mit ihrer id (core/owned-by: das Präfix «core/» heißt, dass sie aus der eingebundenen «Basis» stammt); ein mehrwortiger Name wie «gehört zu» geht nicht.",
                 "RETURN s, t zeigt beide Enden, und die Karte zeichnet die Linien dazwischen. Gefunden werden nur Paare, bei denen die Verknüpfung besteht: ein Dienst ohne Team kommt nicht in die Antwort.",
             ),
             "en": P(
-                "Nodes go in round brackets, links in square ones, with an arrow between. “Owned by” runs from service to team in the ontology, so the arrow -> points at the team. Write the link by its id (owned-by); a title of several words such as “owned by” cannot be written bare.",
+                "Nodes go in round brackets, links in square ones, with an arrow between. “Owned by” runs from service to team in the ontology, so the arrow -> points at the team. Write the link by its id (core/owned-by: the prefix “core/” says it comes from the included “Core”); a title of several words such as “owned by” cannot be written bare.",
                 "RETURN s, t shows both ends, and the map draws the lines between them. Only pairs where the link exists are found: a service without a team is not in the answer.",
             ),
         },
         example={
-            "ru": "MATCH (s:Service)-[:owned-by]->(t:Team) WHERE t.id = \"team-payments\" RETURN s, t — команда платежей и её сервисы. То же короче: (t:Team {id: \"team-payments\"}) — фигурные скобки задают поле прямо в узле.",
-            "de": "MATCH (s:Service)-[:owned-by]->(t:Team) WHERE t.id = \"team-payments\" RETURN s, t — das Payments-Team und seine Dienste. Kürzer: (t:Team {id: \"team-payments\"}) — geschweifte Klammern setzen ein Feld direkt im Knoten.",
-            "en": "MATCH (s:Service)-[:owned-by]->(t:Team) WHERE t.id = \"team-payments\" RETURN s, t — the payments team and its services. Shorter: (t:Team {id: \"team-payments\"}) — curly brackets set a field right in the node.",
+            "ru": "MATCH (s:Service)-[:core/owned-by]->(t:Team) WHERE t.id = \"team-payments\" RETURN s, t — команда платежей и её сервисы. То же короче: (t:Team {id: \"team-payments\"}) — фигурные скобки задают поле прямо в узле.",
+            "de": "MATCH (s:Service)-[:core/owned-by]->(t:Team) WHERE t.id = \"team-payments\" RETURN s, t — das Payments-Team und seine Dienste. Kürzer: (t:Team {id: \"team-payments\"}) — geschweifte Klammern setzen ein Feld direkt im Knoten.",
+            "en": "MATCH (s:Service)-[:core/owned-by]->(t:Team) WHERE t.id = \"team-payments\" RETURN s, t — the payments team and its services. Shorter: (t:Team {id: \"team-payments\"}) — curly brackets set a field right in the node.",
         },
         items=[
-            sc(ru=("Почему в (s:Service)-[:owned-by]->(t:Team) стрелка смотрит на команду?",
+            sc(ru=("Почему в (s:Service)-[:core/owned-by]->(t:Team) стрелка смотрит на команду?",
                    ["Связь «принадлежит» в онтологии читается от сервиса к команде", "Стрелка всегда смотрит направо", "Так короче писать", "Команды важнее сервисов"], 0),
-               de=("Warum zeigt der Pfeil in (s:Service)-[:owned-by]->(t:Team) auf das Team?",
+               de=("Warum zeigt der Pfeil in (s:Service)-[:core/owned-by]->(t:Team) auf das Team?",
                    ["«gehört zu» liest sich in der Ontologie vom Dienst zum Team", "Pfeile zeigen immer nach rechts", "So ist es kürzer", "Teams sind wichtiger als Dienste"], 0),
-               en=("Why does the arrow in (s:Service)-[:owned-by]->(t:Team) point at the team?",
+               en=("Why does the arrow in (s:Service)-[:core/owned-by]->(t:Team) point at the team?",
                    ["“Owned by” reads from service to team in the ontology", "Arrows always point right", "It is shorter to write", "Teams matter more than services"], 0)),
-            sc(ru=("У сервиса нет команды. Попадёт ли он в MATCH (s:Service)-[:owned-by]->(t:Team) RETURN s?",
+            sc(ru=("У сервиса нет команды. Попадёт ли он в MATCH (s:Service)-[:core/owned-by]->(t:Team) RETURN s?",
                    ["Нет: находятся только пары, где связь есть", "Да, с пустой командой", "Да, но серым", "Запрос откажется работать"], 0),
-               de=("Ein Dienst hat kein Team. Kommt er in MATCH (s:Service)-[:owned-by]->(t:Team) RETURN s?",
+               de=("Ein Dienst hat kein Team. Kommt er in MATCH (s:Service)-[:core/owned-by]->(t:Team) RETURN s?",
                    ["Nein: nur Paare, bei denen die Verknüpfung besteht, werden gefunden", "Ja, mit leerem Team", "Ja, aber grau", "Die Abfrage verweigert den Dienst"], 0),
-               en=("A service has no team. Is it in MATCH (s:Service)-[:owned-by]->(t:Team) RETURN s?",
+               en=("A service has no team. Is it in MATCH (s:Service)-[:core/owned-by]->(t:Team) RETURN s?",
                    ["No: only pairs where the link exists are found", "Yes, with an empty team", "Yes, but greyed out", "The query refuses to run"], 0)),
             sc(ru=("Что делают фигурные скобки в (t:Team {id: \"team-payments\"})?",
                    ["Задают поле узла прямо в узле: только эта команда", "Создают новую команду", "Скрывают команду с карты", "Выбирают цвет узла"], 0),
@@ -348,9 +348,9 @@ TOPICS = [
                "de": "Was fehlt: NOT EXISTS",
                "en": "What is missing: NOT EXISTS"},
         definition={
-            "ru": "WHERE NOT EXISTS { (s)-[:owned-by]->() } — сервисы, у которых нет команды. Так находят пробелы в графе.",
-            "de": "WHERE NOT EXISTS { (s)-[:owned-by]->() } sind Dienste ohne Team. So finden Sie Lücken im Graphen.",
-            "en": "WHERE NOT EXISTS { (s)-[:owned-by]->() } — services that have no team. That is how you find gaps in the graph.",
+            "ru": "WHERE NOT EXISTS { (s)-[:core/owned-by]->() } — сервисы, у которых нет команды. Так находят пробелы в графе.",
+            "de": "WHERE NOT EXISTS { (s)-[:core/owned-by]->() } sind Dienste ohne Team. So finden Sie Lücken im Graphen.",
+            "en": "WHERE NOT EXISTS { (s)-[:core/owned-by]->() } — services that have no team. That is how you find gaps in the graph.",
         },
         explain={
             "ru": P(
@@ -367,16 +367,16 @@ TOPICS = [
             ),
         },
         example={
-            "ru": "MATCH (s:Service) WHERE NOT EXISTS { (s)-[:owned-by]->(:Team) } RETURN s — бесхозные сервисы. Пусто на карте — значит, у всех есть команда.",
-            "de": "MATCH (s:Service) WHERE NOT EXISTS { (s)-[:owned-by]->(:Team) } RETURN s — Dienste ohne Besitzer. Ist die Karte leer, hat jeder ein Team.",
-            "en": "MATCH (s:Service) WHERE NOT EXISTS { (s)-[:owned-by]->(:Team) } RETURN s — services nobody owns. An empty map means every one has a team.",
+            "ru": "MATCH (s:Service) WHERE NOT EXISTS { (s)-[:core/owned-by]->(:Team) } RETURN s — бесхозные сервисы. Пусто на карте — значит, у всех есть команда.",
+            "de": "MATCH (s:Service) WHERE NOT EXISTS { (s)-[:core/owned-by]->(:Team) } RETURN s — Dienste ohne Besitzer. Ist die Karte leer, hat jeder ein Team.",
+            "en": "MATCH (s:Service) WHERE NOT EXISTS { (s)-[:core/owned-by]->(:Team) } RETURN s — services nobody owns. An empty map means every one has a team.",
         },
         items=[
-            sc(ru=("Что найдёт MATCH (s:Service) WHERE NOT EXISTS { (s)-[:owned-by]->() } RETURN s?",
+            sc(ru=("Что найдёт MATCH (s:Service) WHERE NOT EXISTS { (s)-[:core/owned-by]->() } RETURN s?",
                    ["Сервисы, у которых нет команды", "Сервисы, у которых есть команда", "Команды без сервисов", "Ничего: так писать нельзя"], 0),
-               de=("Was findet MATCH (s:Service) WHERE NOT EXISTS { (s)-[:owned-by]->() } RETURN s?",
+               de=("Was findet MATCH (s:Service) WHERE NOT EXISTS { (s)-[:core/owned-by]->() } RETURN s?",
                    ["Dienste ohne Team", "Dienste mit Team", "Teams ohne Dienste", "Nichts: so darf man nicht schreiben"], 0),
-               en=("What does MATCH (s:Service) WHERE NOT EXISTS { (s)-[:owned-by]->() } RETURN s find?",
+               en=("What does MATCH (s:Service) WHERE NOT EXISTS { (s)-[:core/owned-by]->() } RETURN s find?",
                    ["Services with no team", "Services with a team", "Teams with no services", "Nothing: you cannot write that"], 0)),
             sc(ru=("Запрос «сервисы без команды» показал пустую карту. Что это значит?",
                    ["У каждого сервиса есть команда", "Запрос сломан", "Сервисов в графе нет", "Команд в графе нет"], 0),
@@ -516,15 +516,15 @@ TOPICS = [
         },
         explain={
             "ru": P(
-                "В фильтре поля пишут без «s.»: он всегда про один узел. Тип проверяют так: type = Service. Всё остальное — как в WHERE: кавычки для текста, IN, NOT, EXISTS { (n)-[:owned-by]->() }.",
+                "В фильтре поля пишут без «s.»: он всегда про один узел. Тип проверяют так: type = Service. Всё остальное — как в WHERE: кавычки для текста, IN, NOT, EXISTS { (n)-[:core/owned-by]->() }.",
                 "Кнопка фильтра (воронка) справа на карте → «Новый фильтр»: название, текст, «Сохранить». Фильтр хранится вместе с онтологией, поэтому он есть у каждого графа на ней. Применённый к открытому виду, он сужает его: остаются только подходящие узлы.",
             ),
             "de": P(
-                "Im Filter schreiben Sie Felder ohne «s.»: er handelt immer von einem Knoten. Den Typ prüfen Sie mit type = Service. Alles andere wie in WHERE: Anführungszeichen für Text, IN, NOT, EXISTS { (n)-[:owned-by]->() }.",
+                "Im Filter schreiben Sie Felder ohne «s.»: er handelt immer von einem Knoten. Den Typ prüfen Sie mit type = Service. Alles andere wie in WHERE: Anführungszeichen für Text, IN, NOT, EXISTS { (n)-[:core/owned-by]->() }.",
                 "Die Filterschaltfläche (Trichter) rechts auf der Karte → «Neuer Filter»: Name, Text, «Speichern». Der Filter gehört zur Ontologie, daher hat ihn jeder Graph auf ihr. Auf eine offene Ansicht angewandt grenzt er sie ein: es bleiben nur passende Knoten.",
             ),
             "en": P(
-                "In a filter you write fields without “s.”: it is always about one node. Test the type with type = Service. Everything else is as in WHERE: quotes for text, IN, NOT, EXISTS { (n)-[:owned-by]->() }.",
+                "In a filter you write fields without “s.”: it is always about one node. Test the type with type = Service. Everything else is as in WHERE: quotes for text, IN, NOT, EXISTS { (n)-[:core/owned-by]->() }.",
                 "The filter button (a funnel) on the right of the map → “New filter”: a name, the text, Save. A filter belongs to the ontology, so every graph on it has it. Applied to an open view it narrows it: only the nodes that fit remain.",
             ),
         },
@@ -535,11 +535,11 @@ TOPICS = [
         },
         items=[
             sc(ru=("Какой текст — правильный фильтр?",
-                   ["tier = \"critical\" AND language = \"go\"", "MATCH (s) WHERE s.tier = critical", "RETURN critical", "(s:Service)-[:owned-by]->(t)"], 0),
+                   ["tier = \"critical\" AND language = \"go\"", "MATCH (s) WHERE s.tier = critical", "RETURN critical", "(s:Service)-[:core/owned-by]->(t)"], 0),
                de=("Welcher Text ist ein richtiger Filter?",
-                   ["tier = \"critical\" AND language = \"go\"", "MATCH (s) WHERE s.tier = critical", "RETURN critical", "(s:Service)-[:owned-by]->(t)"], 0),
+                   ["tier = \"critical\" AND language = \"go\"", "MATCH (s) WHERE s.tier = critical", "RETURN critical", "(s:Service)-[:core/owned-by]->(t)"], 0),
                en=("Which text is a valid filter?",
-                   ["tier = \"critical\" AND language = \"go\"", "MATCH (s) WHERE s.tier = critical", "RETURN critical", "(s:Service)-[:owned-by]->(t)"], 0)),
+                   ["tier = \"critical\" AND language = \"go\"", "MATCH (s) WHERE s.tier = critical", "RETURN critical", "(s:Service)-[:core/owned-by]->(t)"], 0)),
             sc(ru=("Почему сохранённый фильтр виден и в другом графе?",
                    ["Он хранится вместе с онтологией, а оба графа на ней", "Фильтры общие для всего приложения", "Его скопировал ассистент", "Это ошибка"], 0),
                de=("Warum ist ein gespeicherter Filter auch in einem anderen Graphen zu sehen?",

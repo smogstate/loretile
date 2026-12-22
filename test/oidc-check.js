@@ -100,6 +100,13 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
     const w = await fetch(BASE + 'api/graph/copy', { method: 'POST', headers: { authorization: 'Bearer ' + viewerTok, 'content-type': 'application/json' }, body: '{"graph":"urn:loretile:demo:platform"}' });
     check(w.status === 403, `a viewer's token: no write (${w.status})`);
 
+    // a restart signs nobody out: the session is kept in the database (its hash only)
+    await app.down(); await app.up();
+    check((await fetch(BASE + 'api/graphs', { headers: { cookie } })).status === 200, 'after a restart the cookie still signs the person in');
+    await page.reload({ waitUntil: 'networkidle0' }); await sleep(500);
+    const again = await page.$eval('header .header-user', (e) => e.textContent).catch(() => '');
+    check(again === 'Robert P' && page.url() === BASE + '#/graphs', `… and the page stays signed in, no trip to the IdP (${again} ${page.url()})`);
+
     // signing out ends the session
     await page.evaluate(() => document.querySelector('.burger').click()); await sleep(300);
     check(await page.$('.nav-sign-out') !== null, '«Выйти» in the drawer');

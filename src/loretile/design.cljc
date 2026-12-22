@@ -141,21 +141,24 @@
    :extends-cycle     [:kinds "interfaces may not extend each other in a circle"
                        "интерфейсы не могут расширять друг друга по кругу"
                        "Schnittstellen dürfen einander nicht im Kreis erweitern"]
-   :unknown-value     [:dry "name a base (text integer number boolean date-time list map) or a value type of this ontology"
-                       "укажи базовый тип (text integer number boolean date-time list map) или тип значения этой онтологии"
-                       "nenne einen Basistyp (text integer number boolean date-time list map) oder einen Werttyp dieser Ontologie"]
+   :unknown-value     [:dry "name a base (text integer number boolean date-time list map type-ref) or a value type of this ontology"
+                       "укажи базовый тип (text integer number boolean date-time list map type-ref) или тип значения этой онтологии"
+                       "nenne einen Basistyp (text integer number boolean date-time list map type-ref) oder einen Werttyp dieser Ontologie"]
    :value-type-cycle  [:dry "value types may not be built on each other in a circle"
                        "типы значений не могут строиться друг на друге по кругу"
                        "Werttypen dürfen nicht im Kreis aufeinander aufbauen"]
-   :unknown-declaration-key [:dry "a declaration has value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description, labels, example"
-                             "у объявления бывают value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description, labels, example"
-                             "eine Deklaration hat value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description, labels, example"]
+   :unknown-declaration-key [:dry "a declaration has value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description, labels, example, search, implements, kinds"
+                             "у объявления бывают value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description, labels, example, search, implements, kinds"
+                             "eine Deklaration hat value, required, nullable, enum, pattern, min, max, items, values, fields, distinct, description, labels, example, search, implements, kinds"]
    :bad-declaration   [:dry "a declaration's value has the wrong type"
                        "значение в объявлении не того вида"
                        "ein Wert in der Deklaration hat die falsche Art"]
    :bad-pattern       [:dry "a pattern stays simple: no groups, at most 3 variable quantifiers, at most 2 unbounded"
                        "шаблон остаётся простым: без групп, не больше 3 переменных квантификаторов, из них не больше 2 неограниченных"
                        "ein Muster bleibt einfach: keine Gruppen, höchstens 3 variable Quantoren, davon höchstens 2 unbeschränkt"]
+   :type-ref-not-interface [:kinds "a type-ref's implements names an INTERFACE of this ontology: the types it allows implement it"
+                            "implements у type-ref называет ИНТЕРФЕЙС этой онтологии: допустимые типы его реализуют"
+                            "implements eines type-ref nennt eine SCHNITTSTELLE dieser Ontologie: die erlaubten Typen implementieren sie"]
    :bad-identity      [:kinds "a type's identity is one of its fields, required and not null"
                        "ключ типа — одно из его полей, обязательное и не null"
                        "der Schlüssel eines Typs ist eines seiner Felder, Pflicht und nicht null"]

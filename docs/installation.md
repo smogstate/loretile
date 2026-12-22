@@ -69,7 +69,10 @@ Then:
 - a request to `/api/` without `LORETILE_USER` gets 401 — it did not come
   through the proxy. The doors for other systems and agents (`/api/mcp`,
   `/api/patch`, `/api/changes`, `/api/schema`, `/api/validate`,
-  `/api/changesets`) keep their own tokens and need no person.
+  `/api/changesets`) need no person, but only a NAMED client gets in
+  ([Named clients only](#named-clients-only)).
+- each person is kept in the server's `people` table (id, name, email, roles),
+  refreshed on their first request each day.
 
 **Only turn it on when nothing reaches the server but through the proxy**, and
 the proxy REMOVES these headers from what a client sends: anyone who can reach
@@ -101,7 +104,20 @@ change, and their roles — from the token's claim `[:auth :roles-claim]`
 same: `viewer` changes nothing but views of their own, `admin` deletes graphs
 (and only an admin does). The doors for other systems with their own tokens
 (`/api/mcp`, `/api/patch`, `/api/changes`, `/api/schema`, `/api/validate`,
-`/api/changesets`) are unchanged.
+`/api/changesets`) take only named clients
+([Named clients only](#named-clients-only)).
+
+**Who may sign in.** Everyone your IdP signs in, unless you narrow it — each
+rule only when set, both when both are:
+- `[:auth :allowed-domains]` — a verified email (`email_verified` true) in one
+  of these domains;
+- `[:auth :allowed-groups]` — the roles claim names one of these groups.
+
+Anyone else sees a page saying why they were not signed in, and gets no
+session; an access token of theirs is refused (401). Every sign-in (and a
+token's first use each day) writes the person into the server's `people`
+table: their id, issuer and subject, name, email, groups, Entra's `oid` when
+sent, first and last seen.
 
 | setting | environment | default | what |
 |---|---|---|---|
@@ -115,11 +131,24 @@ same: `viewer` changes nothing but views of their own, `admin` deletes graphs
 | `[:auth :scopes]` | `AUTH_SCOPES` | `openid profile email` | what the login asks for |
 | `[:auth :roles-claim]` | `AUTH_ROLES_CLAIM` | `roles` | the claim listing a person's roles |
 | `[:auth :session-hours]` | `AUTH_SESSION_HOURS` | `12` | a session's lifetime |
+| `[:auth :allowed-domains]` | `AUTH_ALLOWED_DOMAINS` | — | admit only verified emails of these domains: `["acme.com"]`, in the environment `acme.com,acme.de` |
+| `[:auth :allowed-groups]` | `AUTH_ALLOWED_GROUPS` | — | admit only members of these groups (the roles claim): a vector, in the environment comma-separated |
 
 A server started with a switch on and a setting it needs missing refuses to
 start, and so does one with `trust-headers` on as well: choose the proxy or
-these. Sessions live in the server's memory: a restart signs everyone out, and
-the next page load passes through the IdP again (usually without a prompt).
+these. Sessions are kept in the database (only a hash of each session id), so
+a restart signs nobody out; ended ones are swept.
+
+## Named clients only
+
+With any sign-in on (`trust-headers`, `oidc` or `bearer`), the doors for other
+systems and agents let in only a NAMED client — `[:api :clients]`,
+`[:mcp :clients]`, `[:changesets :clients]`, one token per system — so every
+write carries the client's name as its author. The single shared tokens
+(`[:api :token]`, `[:mcp :token]`, `[:changesets :token]`) and every `:open`
+are ignored, and the server says so in one line at start. With no client
+configured a door is absent (404). A client's name may not start with `a-` or
+`u-` (a person's id): the server refuses such a config.
 
 ## Configuration
 
@@ -305,6 +334,7 @@ its front matter — waits in the graph until an author picks it up.
 ```edn
 :changesets {:token "…"}   ; CHANGESETS_TOKEN
 :changesets {:open false}  ; CHANGESETS_OPEN
+:changesets {:clients {"ci" "tok-1"}}   ; CHANGESETS_CLIENTS — one token per system (with sign-in on, the only way in)
 ```
 
 `POST /api/changesets` — like the patch API and MCP, open to anyone while no
@@ -347,7 +377,8 @@ name); `false` always asks for a token — with none configured the endpoints ar
 absent. Unset, they are open until a token is configured. Open, anyone who
 reaches the server can write to and replace every graph: leave them open only
 where something else guards it — your own authentication in front, or a network
-nobody else reaches. MCP's write tools still need `MCP_WRITES=true`.
+nobody else reaches. MCP's write tools still need `MCP_WRITES=true`. With sign-in on,
+none of this applies: only named clients get in ([Named clients only](#named-clients-only)).
 
     curl -X POST https://your-host/api/patch \
       -H 'Authorization: Bearer <token>' -H 'content-type: application/json' -d '{
@@ -737,6 +768,7 @@ opens a demo this way (one copy per browser).
 | `[:embed :local-model]` | `EMBED_LOCAL_MODEL` | `"Xenova/paraphrase-multilingual-MiniLM-L12-v2"` | the local model; `""` turns it off |
 | `[:changesets :token]` | `CHANGESETS_TOKEN` | — | the token to post changesets; none: open (see `CHANGESETS_OPEN`) |
 | `[:changesets :open]` | `CHANGESETS_OPEN` | — | unset: open while no token is set; `true`: open always; `false`: a token always (off without one) |
+| `[:changesets :clients]` | `CHANGESETS_CLIENTS` | — | one token per system, `{name token}`, to post changesets |
 | `[:mcp :token]` | `MCP_TOKEN` | — | the token for MCP at `/api/mcp`; none: open (see `MCP_OPEN`) |
 | `[:mcp :writes]` | `MCP_WRITES` | `false` | offer MCP's write tools |
 | `[:mcp :open]` | `MCP_OPEN` | — | unset: open while no token is set; `true`: open always; `false`: a token always (absent without one) |
