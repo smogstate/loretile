@@ -1,0 +1,277 @@
+[
+ {
+  "types": [
+   {
+    "id": "loan-application",
+    "label": "Loan application",
+    "description": "A customer's request for a loan.",
+    "evidence": "Loan application. A customer's request for a loan.",
+    "fields": {
+     "application-number": {
+      "value": "text",
+      "required": true
+     },
+     "amount": {
+      "value": "money",
+      "required": true
+     },
+     "term-months": {
+      "value": "integer",
+      "required": true
+     },
+     "net-monthly-income": {
+      "value": "money",
+      "required": true
+     },
+     "monthly-debt-payments": {
+      "value": "money",
+      "required": true
+     },
+     "customer-segment": {
+      "value": "text",
+      "required": true,
+      "enum": [
+       "retail",
+       "private banking",
+       "small business"
+      ]
+     }
+    },
+    "identity": "application-number"
+   },
+   {
+    "id": "applicant",
+    "label": "Applicant",
+    "description": "The person who asks for the loan.",
+    "evidence": "Applicant. The person who asks for the loan.",
+    "fields": {
+     "full-name": {
+      "value": "text",
+      "required": true
+     },
+     "date-of-birth": {
+      "value": "date",
+      "required": true
+     },
+     "iban": {
+      "value": "text",
+      "required": true
+     }
+    }
+   },
+   {
+    "id": "credit-check",
+    "label": "Credit check",
+    "description": "The credit bureau's answer.",
+    "evidence": "Credit check. The credit bureau's answer.",
+    "fields": {
+     "result": {
+      "value": "text",
+      "required": true,
+      "enum": [
+       "clear",
+       "needs review"
+      ]
+     },
+     "reference": {
+      "value": "text"
+     }
+    }
+   },
+   {
+    "id": "fraud-check",
+    "label": "Fraud check",
+    "description": "Screening against the fraud rules.",
+    "evidence": "Fraud check. Screening against the fraud rules.",
+    "fields": {
+     "result": {
+      "value": "text",
+      "required": true,
+      "enum": [
+       "clear",
+       "needs review"
+      ]
+     },
+     "reference": {
+      "value": "text"
+     }
+    }
+   },
+   {
+    "id": "score",
+    "label": "Score",
+    "description": "The risk grade of an application.",
+    "evidence": "Score. The risk grade of an application.",
+    "fields": {
+     "risk-grade": {
+      "value": "text",
+      "required": true,
+      "enum": [
+       "low",
+       "medium",
+       "high"
+      ]
+     }
+    }
+   },
+   {
+    "id": "decision",
+    "label": "Decision",
+    "description": "The credit officer's decision.",
+    "evidence": "Decision. The credit officer's decision.",
+    "fields": {
+     "outcome": {
+      "value": "text",
+      "required": true,
+      "enum": [
+       "approve",
+       "reject",
+       "ask for documents"
+      ]
+     },
+     "note": {
+      "value": "text"
+     }
+    }
+   },
+   {
+    "id": "account",
+    "label": "Account",
+    "description": "The loan account core banking opens.",
+    "evidence": "Account. The loan account core banking opens.",
+    "fields": {
+     "account-number": {
+      "value": "text",
+      "required": true
+     },
+     "principal": {
+      "value": "money",
+      "required": true
+     },
+     "term-months": {
+      "value": "integer",
+      "required": true
+     },
+     "loan-product": {
+      "value": "text",
+      "required": true,
+      "enum": [
+       "consumer loan"
+      ]
+     },
+     "opened-at": {
+      "value": "date-time"
+     }
+    },
+    "identity": "account-number"
+   },
+   {
+    "id": "disbursement",
+    "label": "Disbursement",
+    "description": "The payment of the loan.",
+    "evidence": "Disbursement. The payment of the loan.",
+    "fields": {
+     "amount": {
+      "value": "money",
+      "required": true
+     },
+     "paid-on": {
+      "value": "date",
+      "required": true
+     }
+    }
+   }
+  ],
+  "value_types": [
+   {
+    "id": "money",
+    "label": "Money",
+    "description": "Euros, never negative.",
+    "base": "number",
+    "min": 0
+   },
+   {
+    "id": "date",
+    "label": "Date",
+    "description": "A calendar date.",
+    "base": "text",
+    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+   }
+  ],
+  "relations": [
+   {
+    "id": "submits",
+    "label": "submits",
+    "inverse": "is submitted by",
+    "from": "applicant",
+    "to": "loan-application",
+    "evidence": "applicant submits loan-application"
+   },
+   {
+    "id": "checks",
+    "label": "is made for",
+    "inverse": "has credit check",
+    "from": "credit-check",
+    "to": "loan-application",
+    "evidence": "credit-check is made for loan-application"
+   },
+   {
+    "id": "screens",
+    "label": "is made for",
+    "inverse": "has fraud check",
+    "from": "fraud-check",
+    "to": "Loan application",
+    "evidence": "fraud-check is made for Loan application"
+   },
+   {
+    "id": "rates",
+    "label": "rates",
+    "inverse": "is rated by",
+    "from": "score",
+    "to": "loan-application",
+    "evidence": "score rates loan-application"
+   },
+   {
+    "id": "decides",
+    "label": "decides",
+    "inverse": "is decided by",
+    "from": "decision",
+    "to": "loan-application",
+    "evidence": "decision decides loan-application"
+   },
+   {
+    "id": "based-on",
+    "label": "is based on",
+    "inverse": "is the basis of",
+    "from": "decision",
+    "to": "score",
+    "evidence": "decision is based on score"
+   },
+   {
+    "id": "opened-for",
+    "label": "is opened for",
+    "inverse": "has account",
+    "from": "account",
+    "to": "loan-application",
+    "evidence": "account is opened for loan-application"
+   },
+   {
+    "id": "held-by",
+    "label": "is held by",
+    "inverse": "holds",
+    "from": "account",
+    "to": "applicant",
+    "evidence": "account is held by applicant"
+   },
+   {
+    "id": "pays-into",
+    "label": "pays into",
+    "inverse": "is paid by",
+    "from": "disbursement",
+    "to": "account",
+    "evidence": "disbursement pays into account"
+   }
+  ],
+  "note": "Consumer lending."
+ }
+]

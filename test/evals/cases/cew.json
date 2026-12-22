@@ -1,0 +1,34 @@
+{
+  "title": "Credit early warning",
+  "doc": "test/fixtures/cew.docx",
+  "fake": "test/evals/fake/cew.json",
+  "about": "Section 2 names ten things with their fields (Identified by / Must have); section 3 states how they link. Section 6 (further parts) is allowed, not expected.",
+  "types": [
+    { "name": "Borrower", "fields": [["borrower id", "id"], "borrower type", "customer status"] },
+    { "name": "Portfolio segment", "synonyms": ["Segment"], "fields": [["segment code", "code"], "segment kind"] },
+    { "name": "Indicator", "fields": [["indicator code", "code"], "name"] },
+    { "name": "Threshold", "fields": [["threshold id", "id"], ["limit value", "limit"], ["direction", "threshold direction"], ["severity", "breach severity"]] },
+    { "name": "Signal", "fields": [["signal id", "id"], "observed value", ["observed at", "observation time", "observed time", "time observed", "observed on", "time", "timestamp"]] },
+    { "name": "Alert", "fields": [["alert id", "id"], ["raised at", "raised time", "time raised", "raised on", "time", "timestamp"], "alert state", "severity"] },
+    { "name": "Action plan", "synonyms": ["Plan"], "fields": [["plan id", "action plan id", "id"], "due date"] },
+    { "name": "Role", "fields": [["role code", "code"], "name"] },
+    { "name": "Person", "synonyms": ["Employee"], "fields": [["person id", "id"], "name"] },
+    { "name": "Internal policy", "synonyms": ["Policy"], "fields": [["policy id", "id"], "name"] }
+  ],
+  "relations": [
+    { "from": "Borrower", "to": "Portfolio segment" },
+    { "from": "Indicator", "to": "Threshold" },
+    { "from": "Signal", "to": "Threshold" },
+    { "from": "Signal", "to": "Borrower" },
+    { "from": "Signal", "to": "Portfolio segment" },
+    { "from": "Alert", "to": "Signal" },
+    { "from": "Alert", "to": "Borrower" },
+    { "from": "Alert", "to": "Portfolio segment" },
+    { "from": "Role", "to": "Alert" },
+    { "from": "Person", "to": "Role" },
+    { "from": "Action plan", "to": "Alert" },
+    { "from": "Action plan", "to": "Person" },
+    { "from": "Threshold", "to": "Internal policy" },
+    { "from": "Action plan", "to": "Internal policy" }
+  ]
+}

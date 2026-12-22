@@ -408,26 +408,44 @@
 
 (declare hood-marks)
 
+;; an ONTOLOGY's map is a schema (2026-12-22): its types are boxes — id -> #js [hw hh]
+;; their half sizes (`boxes!`); a node not in it is a circle. Read by every tick.
+(defonce ^:private box-of (js/Map.))
+
 (defn- rim
-  "Node `id`'s radius as drawn: a star system's and a scene's nodes are sized by
-   their links (`hood-marks` :scale) — an edge stops at THAT rim, or its arrow
-   hides under the circle (2026-12-04: «I don't see edge directions in a view»)."
+  "Node `id`'s shape as drawn: an ontology's box (#js [hw hh]), else its radius —
+   a star system's and a scene's nodes are sized by their links (`hood-marks`
+   :scale) — an edge stops at THAT rim, or its arrow hides under the circle
+   (2026-12-04: «I don't see edge directions in a view»)."
   [id]
-  (* R (get-in @hood-marks [:scale id] 1)))
+  (or (.get box-of id) (* R (get-in @hood-marks [:scale id] 1))))
+
+(defn- reach
+  "How far a node's rim is from its centre along unit (ux, uy): `s` a radius or a box's #js [hw hh]."
+  [s ux uy]
+  (if (number? s)
+    s
+    (min (/ (aget s 0) (max 1e-6 (js/Math.abs ux))) (/ (aget s 1) (max 1e-6 (js/Math.abs uy))))))
+
+(defn- outer-r
+  "The radius of the circle round shape `s` (a box's half diagonal): what must clear it."
+  [s]
+  (if (number? s) s (js/Math.hypot (aget s 0) (aget s 1))))
 
 (defn- edge-geom
   "The shape of an edge between spots `p` (its `to`) and `q` (its `from`):
    {:d} for a loop (a type related to itself), else {:x1 :y1 :x2 :y2}
-   shortened to the node rims (`rp` / `rq` their radii, R by default)."
+   shortened to the node rims (`rp` / `rq` their shapes — `rim` — R by default)."
   [p q loop? & [rp rq]]
   (if loop?
-    (let [{:keys [x y]} p]
-      {:d (str "M" (- x 7) "," (- y R) " C" (- x 28) "," (- y R 38) " "
-               (+ x 28) "," (- y R 38) " " (+ x 7) "," (- y R))})
+    (let [{:keys [x y]} p
+          r (if (or (nil? rp) (number? rp)) R (aget rp 1))]
+      {:d (str "M" (- x 7) "," (- y r) " C" (- x 28) "," (- y r 38) " "
+               (+ x 28) "," (- y r 38) " " (+ x 7) "," (- y r))})
     (let [dx (- (:x q) (:x p)) dy (- (:y q) (:y p))
           d (max 1 (js/Math.sqrt (+ (* dx dx) (* dy dy))))
           ux (/ dx d) uy (/ dy d)
-          r1 (+ (or rp R) 2) r2 (+ (or rq R) 6)]
+          r1 (+ (reach (or rp R) ux uy) 2) r2 (+ (reach (or rq R) ux uy) 6)]
       {:x1 (+ (:x p) (* ux r1)) :y1 (+ (:y p) (* uy r1))
        :x2 (- (:x q) (* ux r2)) :y2 (- (:y q) (* uy r2))})))
 
@@ -464,7 +482,7 @@
                       "text" (let [^js at (.get label-at (aget v 4))
                                    [x y] (text-spot p q (= from to) at)]
                                (.setAttribute el "x" x) (.setAttribute el "y" y))
-                      "loop" (.setAttribute el "d" (:d (edge-geom p q true)))
+                      "loop" (.setAttribute el "d" (:d (edge-geom p q true (rim to))))
                       (let [{:keys [x1 y1 x2 y2]} (edge-geom p q false (rim to) (rim from))]
                         (.setAttribute el "x1" x1) (.setAttribute el "y1" y1)
                         (.setAttribute el "x2" x2) (.setAttribute el "y2" y2)))))))))
@@ -804,7 +822,8 @@
             sim (-> (d3f/forceSimulation nodes 2)
                     (.force "link" (cond-> (-> (d3f/forceLink jlinks)
                                                (.id (fn [n] (.-id n)))
-                                               (.distance 150))
+                                               ;; boxes are wider than discs: room for a relation's name between them
+                                               (.distance (if (pos? (.-size box-of)) 210 150)))
                                      ;; free: d3's own strength, 1 / the busier end's links —
                                      ;; a hub's many springs no longer outpull the repulsion
                                      layers? (.strength 0.15)))
@@ -817,7 +836,10 @@
                     (.force "x" (-> (d3f/forceX (fn [^js n] (or (.-col n) mx)))
                                     (.strength (fn [^js n] (if (.-col n) 0.7 0.06)))))
                     (.force "y" (-> (d3f/forceY my) (.strength 0.08)))
-                    (.force "collide" (-> (d3f/forceCollide (if layers? (+ R 16) (+ R 34))) (.iterations 3))))]
+                    (.force "collide" (-> (d3f/forceCollide (let [gap (if layers? 16 34)]
+                                                             ;; an ontology's box: round its corners, a little closer
+                                                             (fn [^js n] (if-let [b (.get box-of (.-id n))] (+ (outer-r b) (* 0.6 gap)) (+ R gap)))))
+                                         (.iterations 3))))]
         (let [publish! #(reset! positions
                                 ;; no clamp to the canvas any more: the map pans and
                                 ;; zooms, and a clamp flattened the ring layout's
@@ -943,7 +965,7 @@
       ;; a relation from a type to itself (an ontology graph: process
       ;; triggers process) — a loop over the node, a line would be invisible
       (= from to)
-      [:path {:d (:d (edge-geom p q true))
+      [:path {:d (:d (edge-geom p q true (rim to)))
               :ref (el-ref edge-els [from type to ghost?] [from to "loop"])
               :on-pointer-enter #(hover-labels! (fn [v] (= (label-key e) (aget v 4))) true)
               :on-pointer-leave #(hover-labels! (fn [v] (= (label-key e) (aget v 4))) false)
@@ -975,6 +997,47 @@
 (defn- label-w [s fs]
   (let [k (str fs " " s)]
     (or (.get label-ws k) (let [w (text-w s fs)] (.set label-ws k w) w))))
+
+;; --- an ontology's map is a schema: boxes, not discs (2026-12-22) ----------------
+
+(defn- fields-line
+  "A type's second line: its first fields by name (« · ») while they fit, else «N fields», else nil."
+  [c]
+  (let [f (get-in c [:properties "fields"])
+        ns (when (map? f) (map name (keys f)))
+        joined (str/join " · " ns)]
+    (cond (empty? ns) nil
+          (and (<= (count ns) 3) (<= (count joined) 30)) joined
+          :else (tn (count ns) [:ui/n-fields-1 :ui/n-fields-2 :ui/n-fields-5]))))
+
+(defonce ^:private boxes-memo (atom nil))   ; [concepts {id box}]
+
+(defn- boxes!
+  "On an ontology's map, each node's box: {id {:hw :hh :title :sub :pill?}} —
+   a type or an interface a box sized to its title with its fields under it, a
+   value type a small pill; nil on any other map. Kept in `box-of` for the ticks,
+   once per graph state."
+  [kg onto?]
+  (if-not onto?
+    (do (when @boxes-memo (reset! boxes-memo nil) (.clear box-of)) nil)
+    (let [[k bs] @boxes-memo]
+      (if (identical? k (:concepts kg))
+        bs
+        (let [bs (into {} (for [[id c] (:concepts kg)
+                                :let [t (str (:title c))
+                                      t (if (> (count t) 26) (str (subs t 0 25) "…") t)
+                                      pill? (= :value-type (:kind c))
+                                      sub (when-not pill? (fields-line c))]]
+                            [id (if pill?
+                                  {:hw (+ 12 (/ (label-w t 11.5) 2)) :hh 12 :title t :pill? true}
+                                  {:hw (max 46 (+ 13 (/ (max (* 1.08 (label-w t 13)) (if sub (label-w sub 10.5) 0)) 2)))
+                                   :hh (if sub 23 15) :title t :sub sub})]))]
+          (.clear box-of)
+          (doseq [[id {:keys [hw hh]}] bs] (.set box-of id #js [hw hh]))
+          (reset! boxes-memo [(:concepts kg) bs])
+          bs)))))
+
+(defn- box-now "Node `id`'s box on the map drawn now, or nil (a circle)." [id] (get (second @boxes-memo) id))
 
 ;; a spatial grid: what a box may hit is looked up in the cells it covers, not
 ;; among every node — a pass is ~O(labels × tries), not O(labels × nodes)
@@ -1026,7 +1089,15 @@
         prev (js/Map. label-at)
         ;; every spot read once: `pos` subscribes the render each time
         at (into {} (keep (fn [id] (when-let [p (pos id)] [id p]))) ids)]
-    (doseq [[id {:keys [x y]}] at]
+    (doseq [[id {:keys [x y]}] at
+            :let [^js bx (.get box-of id)]]
+      (if bx
+        ;; an ontology's box holds its title: the box (and the selected one's chips) is what to clear
+        (let [hw (+ 3 (aget bx 0)) hh (+ 3 (aget bx 1)) d (+ (outer-r bx) 24)]
+          (grid-add! nodes #js [(- x hw) (- y hh) (+ x hw) (+ y hh)] #js [(- x hw) (- y hh) (+ x hw) (+ y hh)])
+          (when (= id sel)
+            (doseq [ang [-35 35 145] :let [a (* (/ js/Math.PI 180) ang) cx (+ x (* d (js/Math.cos a))) cy (+ y (* d (js/Math.sin a)))]]
+              (grid-add! nodes #js [cx cy 22] #js [(- cx 22) (- cy 22) (+ cx 22) (+ cy 22)]))))
       (let [r (* R (get-in hm [:scale id] 1))
             t (str (get-in kg [:concepts id :title]))
             t (if (or (= id sel) (<= (count t) 20)) t (str (subs t 0 19) "…"))
@@ -1040,7 +1111,7 @@
         ;; the selected topic's orbit chips (`orbit-chip`: at r + 24, 44 px targets)
         (when (= id sel)
           (doseq [ang [-35 35 145] :let [a (* (/ js/Math.PI 180) ang) cx (+ x (* (+ r 24) (js/Math.cos a))) cy (+ y (* (+ r 24) (js/Math.sin a)))]]
-            (grid-add! nodes #js [cx cy 22] #js [(- cx 22) (- cy 22) (+ cx 22) (+ cy 22)])))))
+            (grid-add! nodes #js [cx cy 22] #js [(- cx 22) (- cy 22) (+ cx 22) (+ cy 22)]))))))
     ;; a star system's arc names and their «+M» (`hood-marks`, drawn at its own font size)
     (doseq [{:keys [lx ly label n more mx my]} (:arcs hm)
             :let [f (:font hm)
@@ -3036,7 +3107,12 @@
    «Fit» and the key 0; `readable?` (a graph's first open): at a readable zoom
    (`frame-readable`), round its middle when it cannot show them all."
   [pad & [readable?]]
-  (let [pts (map (comp (juxt :x :y) live) (vals @positions))]
+  (let [pts (mapcat (fn [[id p]] (let [{:keys [x y]} (live p)]
+                                   ;; an ontology's box: its corners, it is wider than a disc
+                                   (if-let [^js b (.get box-of id)]
+                                     (let [hw (aget b 0) hh (aget b 1)] [[(- x hw) (- y hh)] [(+ x hw) (+ y hh)]])
+                                     [[x y]])))
+                    @positions)]
     (when (seq pts)
       (reset! vb (if readable? (frame-readable pts nil 1) (framed-clear pts pad))))))
 
@@ -3142,7 +3218,12 @@
         ;; a big graph's map is a star system: size by links, moons small
         hm (when (starry? kg) @hood-marks)
         in-scene? (scene-kg? kg)
-        rr (* R (get-in hm [:scale id] 1))]
+        ;; an ontology's map: a box (`boxes!`), its chips round its half diagonal
+        bx (box-now id)
+        rr (if bx (js/Math.hypot (:hw bx) (:hh bx)) (* R (get-in hm [:scale id] 1)))
+        ;; a box drawn `k` units out from its rim
+        rect (fn [k attrs] [:rect (merge {:x (- (+ (:hw bx) k)) :y (- (+ (:hh bx) k)) :width (* 2 (+ (:hw bx) k)) :height (* 2 (+ (:hh bx) k))
+                                          :rx (if (:pill? bx) (+ (:hh bx) k) (+ 7 k))} attrs)])]
     (when p
       [:g {:class (str "node " (status-class status) (when empty? " node-empty") focus-class
                        (when selected? " selected")
@@ -3234,21 +3315,35 @@
        ;; own colour (Denis 2026-11-19: the accent brown looked foreign on a
        ;; blueprint map and around coloured types); accent when it has none
        (when (or selected? linking?)
-         [:circle.halo {:r (+ rr 8) :fill "none" :stroke (or (:color (node-style kg c)) "var(--accent)")
-                   :stroke-width 2 :opacity 0.7
-                   :stroke-dasharray (when linking? "6 4")}])
+         (if bx
+           (rect 6 {:class "halo" :fill "none" :stroke "var(--kind, var(--accent))" :stroke-width 2 :opacity 0.7
+                    :stroke-dasharray (when linking? "6 4")})
+           [:circle.halo {:r (+ rr 8) :fill "none" :stroke (or (:color (node-style kg c)) "var(--accent)")
+                     :stroke-width 2 :opacity 0.7
+                     :stroke-dasharray (when linking? "6 4")}]))
        ;; a taught node's readiness (ready, stale, nothing yet) is its fill; else its type's colour
+       (if bx
+         ;; its border in its type's colour — the colour its nodes have in every data graph (the legend's)
+         (rect 0 (cond-> {:class "node-body"}
+                   (and (not (:pill? bx)) (:color (node-style kg c))) (assoc :style {:stroke (:color (node-style kg c))})))
        [:circle.node-body (if-let [color (and (not (and learnable? (or empty? (#{:minimum-viable :stale} status))))
                                               (:color (node-style kg c)))]
                             {:r rr :style {:fill color}}
-                            {:r rr})]
+                            {:r rr})])
+       (when bx
+         [:<>
+          [:text.box-title {:y (if (:sub bx) -3 (if (:pill? bx) 4 4.5))} (:title bx)]
+          (when-let [sub (:sub bx)] [:text.box-sub {:y 13} sub])])
        ;; an open conversation on it (only where the graph has some)
        (when (contains? (conv/marked) id)
-         [:circle.conv-mark {:r 5 :cx (* rr 0.72) :cy (- (* rr 0.72))} [:title (t :ui/conv-mark-title)]])
+         (let [[cx cy] (if bx [(:hw bx) (- (:hh bx))] [(* rr 0.72) (- (* rr 0.72))])]
+           [:circle.conv-mark {:r 5 :cx cx :cy cy} [:title (t :ui/conv-mark-title)]]))
        ;; a merge-file edit or removal waiting on its card: a dashed halo,
        ;; the same ring the selection uses, coloured by what is coming
        (when mark
-         [:circle.pending-ring {:r (+ rr 7) :fill "none" :stroke-width 2.2 :stroke-dasharray "5 4"}])
+         (if bx
+           (rect 5 {:class "pending-ring" :fill "none" :stroke-width 2.2 :stroke-dasharray "5 4"})
+           [:circle.pending-ring {:r (+ rr 7) :fill "none" :stroke-width 2.2 :stroke-dasharray "5 4"}]))
        (when (and selected? (not @link-mode) (nil? @store/as-of))
          (let [pending? (contains? @del-pending id)
                ;; a demo's original takes no write: no link or remove chip on it;
@@ -3274,9 +3369,9 @@
                  [glyph :trash "currentColor" 13])])]))
        ;; an included declaration carries its pack's badge: the prefix it lives under
        (when (fold/included? c)
-         [:text.pack-badge {:y (- (+ rr 5)) :text-anchor "middle"} (first (str/split (str id) #"/"))])
+         [:text.pack-badge {:y (- (+ (if bx (:hh bx) rr) 5)) :text-anchor "middle"} (first (str/split (str id) #"/"))])
        ;; a style's icon draws in the node; else learning's status glyph
-       (if-let [ic (:icon (node-style kg c))]
+       (if-let [ic (when-not bx (:icon (node-style kg c)))]
          [glyph (keyword ic) "var(--card)" rr]
          ;; an empty topic's «+» invites material — on a map that takes no write (a shared
          ;; example, the past) it read as an add button: the disc stays empty there
@@ -3317,7 +3412,9 @@
                :let [w (+ 14 (* 8 (count label)))]]
            ^{:key cls}
            [:g {:class cls :role "button" :tab-index 0 :aria-label title
-                :transform (str "translate(" (- (* 0.75 rr)) "," (- (* 0.75 rr)) ")")
+                :transform (if bx
+                             (str "translate(" (- (:hw bx)) "," (- (:hh bx)) ")")
+                             (str "translate(" (- (* 0.75 rr)) "," (- (* 0.75 rr)) ")"))
                 :on-pointer-down #(.stopPropagation %) :on-pointer-up #(.stopPropagation %)
                 :on-key-down #(when (= "Enter" (.-key %)) (.stopPropagation %) (act))
                 :on-click (fn [^js e] (.stopPropagation e) (act))}
@@ -3326,12 +3423,13 @@
              [:rect {:x (- (/ w 2)) :y -10 :width w :height 20 :rx 10}]
              [:text {:y 0.5} label]
              [:rect.chip-hit {:x (- (- (/ w 2)) 4) :y -14 :width (+ w 8) :height 28}]]]))
-       [:text.node-label {:y (+ rr 16)}
-        ;; the selected one is drawn whole in the top layer (map-view)
-        (when-not selected? (let [t (:title c)] (if (> (count t) 20) (str (subs t 0 19) "…") t)))]
+       (when-not bx
+         [:text.node-label {:y (+ rr 16)}
+          ;; the selected one is drawn whole in the top layer (map-view)
+          (when-not selected? (let [t (:title c)] (if (> (count t) 20) (str (subs t 0 19) "…") t)))])
        ;; the graph's chosen property, under the title (2026-11-20)
        (when-let [v (and map-prop (get-in c [:properties map-prop]))]
-         [:text.node-prop {:y (+ rr (if learnable? 44 30))} (let [v (str v)] (if (> (count v) 22) (str (subs v 0 21) "…") v))])
+         [:text.node-prop {:y (if bx (+ (:hh bx) 16) (+ rr (if learnable? 44 30)))} (let [v (str v)] (if (> (count v) 22) (str (subs v 0 21) "…") v))])
        (when learnable?
          [:text.node-sub {:y (+ rr 30)}
           (str (tn n-lo [:ui/n-materials-1 :ui/n-materials-2 :ui/n-materials-5]) " · "
@@ -3464,7 +3562,13 @@
                                   ;; the level's ground: where the map is, at a glance (a view: the system's)
                                   (when-not (scene/on?) (case (first @level) :galaxy " lvl-galaxy" :universe " lvl-universe" nil)))
                       ;; graph units per screen px — a «+N» chip's own scale (kept within reason far out)
-                      :style {"--chip-k" (when-let [{:keys [w]} @vb] (-> (/ w (max 1 @canvas-w)) (max 0.5) (min 2.5)))}
+                      :style (merge {"--chip-k" (when-let [{:keys [w]} @vb] (-> (/ w (max 1 @canvas-w)) (max 0.5) (min 2.5)))}
+                                    ;; the blueprint's grid pans and zooms with the map (a cell 28 units, never under 14 px)
+                                    (when-let [{:keys [cx cy w h]} @vb]
+                                      (let [k (/ (or @canvas-w 900) (max 1 w))
+                                            g (loop [g (* 28 k)] (if (< g 14) (recur (* 2 g)) g))
+                                            off #(str (- g (mod (* % k) g)) "px")]
+                                        {"--grid" (str g "px") "--grid-x" (off (- cx (/ w 2))) "--grid-y" (off (- cy (/ h 2)))})))
                       :viewBox (when-let [{:keys [cx cy w h]} @vb]
                                  (str (- cx (/ w 2)) " " (- cy (/ h 2)) " " w " " h))
                       :on-pointer-down bg-down! :on-pointer-move bg-move!
@@ -3476,7 +3580,8 @@
           ;; a big graph's galaxy or universe instead of the star system
           (if (and @level (big? kg))
             [level-picture kg]
-          (let [ps @positions   ; deref: a publish re-renders (a tick only moves elements — draw-live!)
+          (let [_ (boxes! kg (:ontology-graph? (store/kg)))   ; an ontology's map: boxes, before any node or edge asks
+                ps @positions   ; deref: a publish re-renders (a tick only moves elements — draw-live!)
                 focus (or (ego-focus kg) (course-focus kg))
                 lit (or (:ids focus) (some-> (:closure focus) set))
                 marks (chat/pending-marks)
@@ -3527,7 +3632,7 @@
              ;; labels — re-ordering the nodes instead moved the tapped one mid-tap
              ;; and swallowed the click that completes a link
              (let [sel (focus-root)]
-               (when-let [p (and sel (pos sel))]
+               (when-let [p (and sel (not (box-now sel)) (pos sel))]
                  (let [dy (+ 16 (* R (get-in (when shown @hood-marks) [:scale sel] 1)))]
                  [:text.node-label.sel-label {:x (:x p) :y (+ (:y p) dy) :data-dy dy :pointer-events "none"
                                               :ref (el-ref edge-els :sel-label [sel sel "sel"])}
@@ -5149,6 +5254,39 @@
   (cond (= fold/types-ontology ontology) (t :ui/kind-ontology)
         (nil? ontology) (t :ui/kind-data {"{o}" "—"})
         :else (t :ui/kind-data {"{o}" (graph-name ontology)})))
+
+(defn- kind-class
+  "The CSS class of a graph's kind colour (2026-12-22): an ontology's, else data's —
+   a course and a learning graph are data too."
+  [onto?]
+  (if onto? "k-onto" "k-data"))
+
+(defn- kind-mark
+  "A graph's kind as a small glyph in its colour: an ontology a hierarchy of boxes,
+   data three linked dots."
+  [onto?]
+  (into [:svg.ico.kind-ico {:viewBox "0 0 24 24" :class (kind-class onto?) :role "img"
+                            :aria-label (t (if onto? :ui/kind-ico-onto :ui/kind-ico-data))}]
+        (map (fn [d] [:path {:d d}]) (icons/icon-paths (if onto? :kind-ontology :kind-data)))))
+
+(defonce ^:private favicon-kind (atom :default))
+
+(defn- favicon!
+  "The tab's icon names the open graph's kind (`:ontology` / `:data`); nil — the default."
+  [kind]
+  (when (not= kind @favicon-kind)
+    (reset! favicon-kind kind)
+    (when-let [^js l (js/document.querySelector "link[rel~=icon]")]
+      (set! (.-href l)
+            (if kind
+              (str "data:image/svg+xml,"
+                   (js/encodeURIComponent
+                    (str "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='"
+                         (if (= kind :ontology) "#5b5bd6" "#12a594")
+                         "' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'>"
+                         (apply str (map #(str "<path d='" % "'/>") (icons/icon-paths (if (= kind :ontology) :kind-ontology :kind-data))))
+                         "</svg>")))
+              "icon.svg")))))
 
 (defn- graph-kind
   "The open graph's kind: :ontology, :learning or :data (a custom ontology)."
@@ -7087,6 +7225,7 @@
                       (when (and (seq v) (not= v title)) (-> (store/rename-graph! id v) (p/then refresh!)))))]
       [:li.entity-row {:class (str (when open? "on") (when-not here? " server-row") (when slug " demo-graph"))}
        [:span.entity-head
+        [kind-mark (= fold/types-ontology (:ontology g))]
         (cond
           @editing [:input.rename-input {:default-value title :ref focus! :aria-label (t :ui/rename)
                                          :on-key-down (fn [^js e]
@@ -7098,7 +7237,7 @@
           (and here? (not slug)) [:a.entity-title {:href href} title]
           ;; a demo not opened yet keeps the classes the checks pick it by
           :else [:button.entity-title {:class (str (when slug "demo-row") (when (= slug :sql) " load-demo")) :on-click open!} title])
-        [:span.kind-tag (kind-tag (:ontology g))]
+        [:span.kind-tag {:class (kind-class (= fold/types-ontology (:ontology g)))} (kind-tag (:ontology g))]
         (when slug [:span.kind-tag.example-tag (t :ui/example)])]
        [:span.muted.entity-meta
         (str/join " · " (remove nil? [(when slug (t (nth (first (filter #(= slug (first %)) demos)) 2)))
@@ -7790,11 +7929,12 @@
     (when-let [gid @store/current]
       (let [close! #(reset! open false)
             title (graph-name gid)]
-        [:div.graph-switch
+        [:div.graph-switch {:class (kind-class (:ontology-graph? kg))}
          [:button.graph-name {:aria-haspopup "menu" :aria-expanded @open :title title
                               :on-click #(swap! open not)}
+          [kind-mark (:ontology-graph? kg)]
           [:span.graph-title title]
-          [:span.kind-tag (open-kind-tag kg)]
+          [:span.kind-tag {:class (kind-class (:ontology-graph? kg))} (open-kind-tag kg)]
           [:span.caret {:aria-hidden true} "▾"]]
          (when @open
            [:<>
@@ -7804,9 +7944,12 @@
              (when (seq (recent-graphs)) [:div.graph-menu-head {:role "presentation"} (t :ui/recent)])
              (doall (for [g (recent-graphs)]
                ^{:key (:id g)}
-               [:a.graph-pick {:role "menuitem" :href (str "#/g/" (js/encodeURIComponent (:id g)) "/") :on-click close!}
-                [:span.graph-title (graph-name (:id g))]
-                [:span.kind-tag (kind-tag (or (:ontology g) (:ontology (listed-row (:id g)))))]]))
+               (let [o (or (:ontology g) (:ontology (listed-row (:id g))))
+                     onto? (= fold/types-ontology o)]
+                 [:a.graph-pick {:role "menuitem" :href (str "#/g/" (js/encodeURIComponent (:id g)) "/") :on-click close!}
+                  [kind-mark onto?]
+                  [:span.graph-title (graph-name (:id g))]
+                  [:span.kind-tag {:class (kind-class onto?)} (kind-tag o)]])))
              [:a.graph-conversations {:role "menuitem" :href "#/conversations/graph" :on-click close!}
               [icons/icon :chat] (t :ui/conv-about-graph)]
              [:a.all-graphs {:role "menuitem" :href "#/graphs" :on-click close!} (t :ui/all-graphs)]
@@ -7848,12 +7991,16 @@
   ;; the tab names the open graph too (a shared view link said nothing)
   (set! (.-title js/document) (if-let [g @store/current] (str (graph-name g) " — Loretile") "Loretile"))
   (let [kg (store/kg)
+        ;; the open graph's kind (2026-12-22): its colour on the map's band, its glyph the tab's icon
+        kind (when @store/current (if (:ontology-graph? kg) :ontology :data))
+        _ (favicon! (when-not (= :graphs (:view @route)) kind))
         ;; the map draws the scene on, when there is one (wiki/Views.md; the
         ;; past view is the graph as it stood); everything else reads the graph
         mkg (without-included (or (when (nil? @store/as-of) (scene/kg)) (without-records kg)))]
     ;; .past: the as-of view — CSS removes every control that writes; .read-only:
     ;; a demo's shared original, the same (novice walk 2026-12-06)
-    [:div.app {:class (str (when @store/as-of "past") (when (store/read-only? @store/current) " read-only"))}
+    [:div.app {:class (str (when @store/as-of "past") (when (store/read-only? @store/current) " read-only")
+                           (when kind (str " " (kind-class (= kind :ontology)))))}
      [:header
       [:button.rbtn.sm.burger {:title (t :ui/menu) :aria-label (t :ui/menu)
                               :on-click #(do (reset! drawer-open true) (conv/refresh-mine!))}

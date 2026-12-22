@@ -32,6 +32,11 @@
    ;; the open graph named in the top bar, its kind as a tag (2026-12-04)
    :ui/kind-ontology {:ru "онтология" :de "Ontologie" :en "ontology"}
    :ui/kind-data {:ru "данные · {o}" :de "Daten · {o}" :en "data · {o}"}
+   :ui/kind-ico-onto {:ru "Онтология" :de "Ontologie" :en "Ontology"}
+   :ui/kind-ico-data {:ru "Граф данных" :de "Datengraph" :en "Data graph"}
+   :ui/n-fields-1 {:ru "{n} поле" :de "{n} Feld" :en "{n} field"}
+   :ui/n-fields-2 {:ru "{n} поля" :de "{n} Felder" :en "{n} fields"}
+   :ui/n-fields-5 {:ru "{n} полей" :de "{n} Felder" :en "{n} fields"}
    :ui/all-graphs {:ru "Все графы…" :de "Alle Graphen…" :en "All graphs…"}
    :ui/recent {:ru "Недавние" :de "Zuletzt" :en "Recent"}
    :ui/to-data {:ru "Заполнить: {title} →" :de "Ausfüllen: {title} →" :en "Fill in: {title} →"}

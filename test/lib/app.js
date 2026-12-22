@@ -126,7 +126,9 @@ const learning = (log) => (/:ontology /.test(log) ? log
  * asks api/embed under this name; none: no vectors), localModel (true: the
  * server's own embedding model), demos (seed the demo graphs at start),
  * nativeTools (false: a model without native tool calls — the assistant
- * asks in its text), config (more EDN merged into the server config), env.
+ * asks in its text), config (more EDN merged into the server config), env,
+ * llm (an EDN map that replaces the whole [:llm …] section — a real gateway,
+ * test/evals/run.js; the page then must not fake api/llm).
  */
 async function startApp(opts = {}) {
   const port = opts.port || await freePort();
@@ -135,7 +137,7 @@ async function startApp(opts = {}) {
   if (opts.embedModel) llm.push(`:embed-url "http://127.0.0.1:9/never"`, `:embed-model ${edn(opts.embedModel)}`);
   if (opts.nativeTools === false) llm.push(":native-tools false");
   fs.writeFileSync(path.join(dir, 'config.edn'),
-    `{:server {:port ${port}} :app {:demos ${opts.demos ? 'true' : 'false'}} :llm {${llm.join(' ')}} ${opts.config || ''}`
+    `{:server {:port ${port}} :app {:demos ${opts.demos ? 'true' : 'false'}} :llm ${opts.llm || `{${llm.join(' ')}}`} ${opts.config || ''}`
     + `${SIGNED_IN && !/:auth /.test(opts.config || '') ? ' :auth {:trust-headers true}' : ''}}`);
   let log = '';
   let proc;

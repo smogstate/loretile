@@ -1,0 +1,25 @@
+{
+  "title": "Customer complaint handling",
+  "doc": "test/evals/docs/complaints.md",
+  "fake": "test/evals/fake/complaints.json",
+  "about": "A short business process: seven things with their fields and eight stated links. A team lead, finance and the steps as types are allowed, not expected.",
+  "types": [
+    { "name": "Customer", "fields": [["customer number", "customer id", "number", "id"], "name", ["email address", "email"]] },
+    { "name": "Order", "fields": [["order number", "order id", "number", "id"], ["order date", "date", "ordered at", "ordered on"]] },
+    { "name": "Product", "fields": ["sku", "name"] },
+    { "name": "Complaint", "fields": [["complaint number", "complaint id", "number", "id"], ["received at", "time received", "received time", "received on", "received"], "channel", "status"] },
+    { "name": "Agent", "fields": [["agent id", "id"], "name"] },
+    { "name": "Resolution", "fields": [["kind", "resolution kind", "type", "resolution type"], ["decided on", "date decided", "decided at", "decision date", "decided date", "date"]] },
+    { "name": "Refund", "fields": ["amount", ["paid on", "date paid", "paid at", "payment date", "paid date", "date"]] }
+  ],
+  "relations": [
+    { "from": "Customer", "to": "Complaint" },
+    { "from": "Customer", "to": "Order" },
+    { "from": "Complaint", "to": "Order" },
+    { "from": "Order", "to": "Product" },
+    { "from": "Agent", "to": "Complaint" },
+    { "from": "Complaint", "to": "Resolution" },
+    { "from": "Resolution", "to": "Refund" },
+    { "from": "Refund", "to": "Customer" }
+  ]
+}

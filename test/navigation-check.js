@@ -92,7 +92,7 @@ const S = () => {
   const svg = document.querySelector('svg.graph').getBoundingClientRect();
   const nodes = [...document.querySelectorAll('svg.graph .node:not(.node-ghost)')].map((g) => { const b = g.querySelector('.node-body').getBoundingClientRect();
     return { title: g.querySelector(':scope > title').textContent, x: b.x + b.width / 2, y: b.y + b.height / 2, sel: g.classList.contains('selected'), cls: g.getAttribute('class'),
-      fill: getComputedStyle(g.querySelector('.node-body')).fill, dash: getComputedStyle(g.querySelector('.node-body')).strokeDasharray }; });
+      fill: getComputedStyle(g.querySelector('.node-body')).fill, stroke: getComputedStyle(g.querySelector('.node-body')).stroke, box: g.querySelector('.node-body').tagName === 'rect', dash: getComputedStyle(g.querySelector('.node-body')).strokeDasharray }; });
   const depth = h ? cljs.core.clj__GT_js(get(h, kw('depth'))) : null;
   const vb = cljs.core.clj__GT_js(cljs.core.deref(loretile.ui.vb));
   return { centre: h ? get(h, kw('centre')) : null, depth, svg: { x: svg.x, y: svg.y, w: svg.width, h: svg.height }, nodes, vb,
@@ -190,12 +190,14 @@ const shot = (page, name) => SHOTS && page.screenshot({ path: `${SHOTS}/${name}.
     const iface = nodeOf(s, 'Owned'), vt = nodeOf(s, 'Url'), types = s.nodes.filter((x) => !/kind-/.test(x.cls));
     check(iface && /kind-interface/.test(iface.cls) && iface.dash !== 'none', `an interface is drawn with a dashed ring (${iface && iface.dash})`);
     check(vt && /kind-value-type/.test(vt.cls) && vt.fill !== (types[0] || {}).fill, `a value type is drawn as an outline (${vt && vt.fill})`);
-    check(new Set(types.map((x) => x.fill)).size === types.length, `each type its own colour on the map (${types.map((x) => x.fill).join(', ')})`);
+    // an ontology's map is a schema of boxes (2026-12-22): a type's colour is its box's border
+    const tc = (x) => (x.box ? x.stroke : x.fill);
+    check(new Set(types.map(tc)).size === types.length, `each type its own colour on the map (${types.map(tc).join(', ')})`);
     await page.click('.nav-legend'); await sleep(300);
     const lg = await page.evaluate(() => [...document.querySelectorAll('.legend-card .swatch')].map((e) => { const c = getComputedStyle(e); return { cls: e.className, bg: c.backgroundImage + ' ' + c.backgroundColor, outline: c.outlineStyle }; }));
     const typeSw = lg.find((x) => /sw-type/.test(x.cls)), ifSw = lg.find((x) => /sw-interface/.test(x.cls)), vtSw = lg.find((x) => /sw-value-type/.test(x.cls));
     const rgb = (f) => f.replace(/\s/g, '');
-    check(typeSw && types.slice(0, 2).every((x) => rgb(typeSw.bg).includes(rgb(x.fill))), `the legend's «type» shows the map's type colours (${typeSw && typeSw.bg.slice(0, 80)})`);
+    check(typeSw && types.slice(0, 2).every((x) => rgb(typeSw.bg).includes(rgb(tc(x)))), `the legend's «type» shows the map's type colours (${typeSw && typeSw.bg.slice(0, 80)})`);
     check(ifSw && ifSw.outline === 'dashed' && vtSw, 'the legend\'s interface is a dashed ring, its value type an outline');
     await shot(page, 'nav-3-ontology-legend');
     await page.close();

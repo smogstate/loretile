@@ -2264,7 +2264,9 @@
       (ontology-intake! oid nil nil
                         (str
                          ;; i18n-ignore
-                         "Спроектируй онтологию «" title "»" (when (seq about) (str ": " about)) ". Материала нет — предложи сам, по принципам:"
+                         "Спроектируй онтологию «" title "»" (when (seq about) (str ": " about))
+                         ;; i18n-ignore
+                         (if (seq about) ". Предложи по этому описанию, по принципам:" ". Материала нет — предложи сам, по принципам:")
                          ;; i18n-ignore
                          " основные типы (виды вещей), общие для нескольких типов поля — через интерфейсы, форматы значений (value_types) там, где у значения есть правило,"
                          ;; i18n-ignore
@@ -4494,12 +4496,14 @@
 (defn new-model!
   "/ontology <title>: a model graph `title`, made and opened — the person's
    own act, as the «new graph» form's «Model only» — then its design proposed
-   as cards (`design-model!`)."
-  [title]
-  (when-let [oid (store/new-ontology-graph! title)]
-    (when (seq @cards) (new-conversation!))
-    (say! (t :chat/graph-opened {"{title}" title}))
-    (design-model! oid title nil)))
+   as cards (`design-model!`). Lines after the first are the person's words
+   about it (a pasted description): the design reads them."
+  [arg]
+  (let [[title about] (map str/trim (str/split arg #"\n" 2))]
+    (when-let [oid (store/new-ontology-graph! title)]
+      (when (seq @cards) (new-conversation!))
+      (say! (t :chat/graph-opened {"{title}" title}))
+      (design-model! oid title about))))
 
 (defn- commands
   "Every command: `:arg` its argument's hint (`:need` it is required: what

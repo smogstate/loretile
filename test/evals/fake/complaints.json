@@ -1,0 +1,221 @@
+[
+ {
+  "types": [
+   {
+    "id": "customer",
+    "label": "Customer",
+    "description": "A person who buys in the shop.",
+    "evidence": "Customer. A person who buys in the shop.",
+    "fields": {
+     "customer-number": {
+      "value": "text",
+      "required": true
+     },
+     "name": {
+      "value": "text",
+      "required": true
+     },
+     "email": {
+      "value": "text",
+      "required": true
+     }
+    },
+    "identity": "customer-number"
+   },
+   {
+    "id": "order",
+    "label": "Order",
+    "description": "What a customer bought at one time.",
+    "evidence": "Order. What a customer bought at one time.",
+    "fields": {
+     "order-number": {
+      "value": "text",
+      "required": true
+     },
+     "order-date": {
+      "value": "date",
+      "required": true
+     }
+    },
+    "identity": "order-number"
+   },
+   {
+    "id": "product",
+    "label": "Product",
+    "description": "Something the shop sells.",
+    "evidence": "Product. Something the shop sells.",
+    "fields": {
+     "sku": {
+      "value": "text",
+      "required": true
+     },
+     "name": {
+      "value": "text",
+      "required": true
+     }
+    },
+    "identity": "sku"
+   },
+   {
+    "id": "complaint",
+    "label": "Complaint",
+    "description": "A report that something went wrong.",
+    "evidence": "Complaint. A report that something went wrong.",
+    "fields": {
+     "complaint-number": {
+      "value": "text",
+      "required": true
+     },
+     "received-at": {
+      "value": "date-time",
+      "required": true
+     },
+     "channel": {
+      "value": "text",
+      "required": true,
+      "enum": [
+       "email",
+       "phone",
+       "web form"
+      ]
+     },
+     "status": {
+      "value": "text",
+      "required": true,
+      "enum": [
+       "open",
+       "in progress",
+       "resolved"
+      ]
+     }
+    },
+    "identity": "complaint-number"
+   },
+   {
+    "id": "agent",
+    "label": "Agent",
+    "description": "An employee who handles complaints.",
+    "evidence": "Agent. An employee who handles complaints.",
+    "fields": {
+     "agent-id": {
+      "value": "text",
+      "required": true
+     },
+     "name": {
+      "value": "text",
+      "required": true
+     },
+     "team": {
+      "value": "text"
+     }
+    },
+    "identity": "agent-id"
+   },
+   {
+    "id": "resolution",
+    "label": "Resolution",
+    "description": "What the agent decided.",
+    "evidence": "Resolution. What the agent decided.",
+    "fields": {
+     "kind": {
+      "value": "text",
+      "required": true,
+      "enum": [
+       "replacement",
+       "refund",
+       "explanation",
+       "rejection"
+      ]
+     },
+     "decided-on": {
+      "value": "date",
+      "required": true
+     }
+    }
+   },
+   {
+    "id": "refund",
+    "label": "Refund",
+    "description": "Money paid back.",
+    "evidence": "Refund. Money paid back.",
+    "fields": {
+     "amount": {
+      "value": "number",
+      "required": true
+     },
+     "paid-on": {
+      "value": "date",
+      "required": true
+     }
+    }
+   }
+  ],
+  "relations": [
+   {
+    "id": "files",
+    "label": "files",
+    "inverse": "is filed by",
+    "from": "customer",
+    "to": "complaint",
+    "evidence": "customer files complaint"
+   },
+   {
+    "id": "places",
+    "label": "places",
+    "inverse": "is placed by",
+    "from": "customer",
+    "to": "order",
+    "evidence": "customer places order"
+   },
+   {
+    "id": "concerns",
+    "label": "concerns",
+    "inverse": "is concerned by",
+    "from": "complaint",
+    "to": "order",
+    "evidence": "complaint concerns order"
+   },
+   {
+    "id": "contains",
+    "label": "contains",
+    "inverse": "is contained in",
+    "from": "order",
+    "to": "product",
+    "evidence": "order contains product"
+   },
+   {
+    "id": "handles",
+    "label": "handles",
+    "inverse": "is handled by",
+    "from": "agent",
+    "to": "complaint",
+    "evidence": "agent handles complaint"
+   },
+   {
+    "id": "ends-with",
+    "label": "ends with",
+    "inverse": "ends",
+    "from": "complaint",
+    "to": "resolution",
+    "evidence": "complaint ends with resolution"
+   },
+   {
+    "id": "includes",
+    "label": "includes",
+    "inverse": "is included in",
+    "from": "resolution",
+    "to": "refund",
+    "evidence": "resolution includes refund"
+   },
+   {
+    "id": "paid-to",
+    "label": "is paid to",
+    "inverse": "receives",
+    "from": "refund",
+    "to": "customer",
+    "evidence": "refund is paid to customer"
+   }
+  ],
+  "note": "Complaint handling."
+ }
+]

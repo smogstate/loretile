@@ -7,14 +7,17 @@
   --confuse: #a05a9e;
   --panel: rgba(255,255,255,.92); --hover: rgba(0,0,0,.06); --danger: #d03b3b;
   --json-key: #5a4430; --json-str: #3a7337; --json-num: #2f5f9e; --json-bool: #8a4a9a; --json-nul: #72685d;
-  --lvl-system: var(--bg); --lvl-galaxy: #ebe9f1; --lvl-universe: #dfe3ee; }
+  --lvl-system: var(--bg); --lvl-galaxy: #ebe9f1; --lvl-universe: #dfe3ee;
+  /* a graph's kind (2026-12-22): one accent each, in small places only */
+  --onto: #5b5bd6; --data: #12a594; }
 :root[data-theme="dark"] {
   --bg: #171310; --fg: #ece5da; --muted: #a3988a; --card: #211c17;
   --accent: #d9b054; --accent-soft: #302a18; --line: #332c24;
   --ready: #7fb183; --ready-soft: #1e2a1e; --stale: #d9a854; --stale-soft: #2e2618;
   --panel: rgba(33,28,23,.92); --hover: rgba(255,255,255,.08); --danger: #e5675a;
   --json-key: #e3c79a; --json-str: #8fc58a; --json-num: #7fb0ea; --json-bool: #d39be0; --json-nul: #9d9387;
-  --lvl-system: var(--bg); --lvl-galaxy: #171826; --lvl-universe: #0d1120; }
+  --lvl-system: var(--bg); --lvl-galaxy: #171826; --lvl-universe: #0d1120;
+  --onto: #9b9ef0; --data: #3cc9b3; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     --bg: #171310; --fg: #ece5da; --muted: #a3988a; --card: #211c17;
@@ -22,7 +25,8 @@
     --ready: #7fb183; --ready-soft: #1e2a1e; --stale: #d9a854; --stale-soft: #2e2618;
     --panel: rgba(33,28,23,.92); --hover: rgba(255,255,255,.08); --danger: #e5675a;
   --json-key: #e3c79a; --json-str: #8fc58a; --json-num: #7fb0ea; --json-bool: #d39be0; --json-nul: #9d9387;
-  --lvl-system: var(--bg); --lvl-galaxy: #171826; --lvl-universe: #0d1120; } }
+  --lvl-system: var(--bg); --lvl-galaxy: #171826; --lvl-universe: #0d1120;
+  --onto: #9b9ef0; --data: #3cc9b3; } }
 
 * { box-sizing: border-box; }
 body { margin: 0; font-family: system-ui, sans-serif;
@@ -130,7 +134,9 @@ svg.graph { display: block; background: var(--map-bg, var(--bg)); touch-action: 
 /* colour schemes — a graph property (:color-scheme) */
 .scheme-blueprint { --map-bg: color-mix(in srgb, #2f6fbf 9%, var(--bg)); --muted: #5b8fd1; }
 .scheme-blueprint svg.graph { background-image: linear-gradient(color-mix(in srgb, #2f6fbf 10%, transparent) 1px, transparent 1px),
-  linear-gradient(90deg, color-mix(in srgb, #2f6fbf 10%, transparent) 1px, transparent 1px); background-size: 28px 28px; }
+  linear-gradient(90deg, color-mix(in srgb, #2f6fbf 10%, transparent) 1px, transparent 1px);
+  /* moved with the map (ui/map-view sets them from the view) */
+  background-size: var(--grid, 28px) var(--grid, 28px); background-position: var(--grid-x, 0) var(--grid-y, 0); }
 .scheme-warm { --map-bg: color-mix(in srgb, #d9822b 8%, var(--bg)); --muted: #c98a4b; }
 .node { cursor: pointer; }
 .edge-text { font-size: 11px; fill: var(--muted-fg, var(--muted)); paint-order: stroke; stroke: var(--map-bg, var(--bg)); stroke-width: 3px; cursor: pointer; }
@@ -1766,3 +1772,26 @@ a.vb-graph-convs { text-decoration: none; }
 .watch-form .watch-line { display: inline-flex; gap: 6px; align-items: center; }
 .watch-form .watch-n { width: 6em; }
 .watch-what { font-size: 12px; }
+
+/* a graph's KIND at a glance (2026-12-22, wiki/UX.md): an ontology's map is a schema —
+   boxes (ui/boxes!) — and its accent indigo; data keeps its discs, its accent teal.
+   The accent only in small places: the top bar's name and tag, a band over the map,
+   the Graphs view's tags; the glyph beside the name, in Recent, in the rows, the tab's icon */
+.k-onto { --kind: var(--onto); }
+.k-data { --kind: var(--data); }
+svg.kind-ico { width: 17px; height: 17px; flex: none; color: var(--kind); stroke-width: 2.2; }
+.kind-tag.k-onto, .kind-tag.k-data { background: color-mix(in srgb, var(--kind) 15%, transparent); color: var(--kind); }
+.graph-switch.k-onto .graph-name .graph-title, .graph-switch.k-data .graph-name .graph-title { color: var(--kind); }
+.app.k-onto .map-wrap, .app.k-data .map-wrap { border-top: 3px solid var(--kind); }
+.app.k-onto .edge { stroke: color-mix(in srgb, var(--onto) 55%, var(--line)); stroke-width: 1.5; }
+.app.k-onto #arrow path { fill: color-mix(in srgb, var(--onto) 70%, var(--line)); }
+.app.k-onto .edge-text { font-style: italic; fill: var(--onto); }
+.node rect.node-body { fill: var(--card); stroke: var(--onto); stroke-width: 1.6; filter: drop-shadow(0 1px 2px rgba(0,0,0,.08)); }
+.node:hover rect.node-body { stroke-width: 2.4; }
+.node.kind-interface rect.node-body { stroke: var(--onto); stroke-width: 1.6; stroke-dasharray: 6 3; }
+.node.kind-value-type rect.node-body { fill: color-mix(in srgb, var(--onto) 13%, var(--card)); stroke: color-mix(in srgb, var(--onto) 55%, var(--card)); stroke-width: 1.2; }
+.box-title { font-size: 13px; font-weight: 600; fill: var(--fg); text-anchor: middle; pointer-events: none; }
+.kind-value-type .box-title { font-size: 11.5px; font-weight: 500; fill: var(--onto); }
+.box-sub { font-size: 10.5px; fill: var(--muted); text-anchor: middle; pointer-events: none; }
+.graph.lod-far .box-sub { display: none; }
+.graph.lod-far .node:not(.hub):not(.selected):not(:hover) .box-title { display: none; }

@@ -1,4 +1,4 @@
-.PHONY: install engines model test-server dev release test checks mcp server docker smoke bundle check-landing clean-tree deploy-landing deploy-contact publish
+.PHONY: install engines model test-server dev release test checks evals mcp server docker smoke bundle check-landing clean-tree deploy-landing deploy-contact publish
 
 # loretile.com — AWS: a private S3 bucket (eu-central-1) behind CloudFront
 # EI8ICMECY7YR4 (ACM cert for apex + www, auto-renewed through CNAMEs in the
@@ -57,6 +57,7 @@ test:
 	npx shadow-cljs compile test && node out/test.js
 	@node test/i18n-check.js
 	@python3 kg/loretile/build.py --check
+	@node test/evals/score-test.js >/dev/null
 
 # every browser check, J at a time; each starts its own server (test/lib/app.js)
 # over public/ — build it first (`npm run dev` or `make release`). One log per
@@ -72,6 +73,11 @@ checks:
 	  | xargs -P $(J) -I{} sh -c 'n=$$(basename {} -check.js); if CLJ_CONFIG=$$(mktemp -d) timeout 600 node {} > out/checks/$$n.log 2>&1; then echo "OK   $$n"; else echo "FAIL $$n"; fi' \
 	  | tee out/checks/summary.txt
 	@! grep -q FAIL out/checks/summary.txt
+
+# EVALS: a REAL model through the app's pipeline, ontology extraction scored (test/evals/README.md).
+# Not in test or checks: it needs a gateway and spends tokens. N=3 CASES=… DOORS=file,drop,words COMPARE=<earlier.json>
+evals:
+	@N=$(N) CASES=$(CASES) DOORS=$(DOORS) node test/evals/run.js $(if $(CONFIG),--config $(CONFIG)) $(if $(COMPARE),--compare $(COMPARE))
 
 # the MCP server over a log.edn — `claude mcp add loretile -- node $(PWD)/out/mcp.js /path/to/log.edn`
 mcp:

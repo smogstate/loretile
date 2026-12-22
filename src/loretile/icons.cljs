@@ -27,6 +27,10 @@
            "M19 7a1.9 1.9 0 1 0 0-3.8A1.9 1.9 0 0 0 19 7z"
            "M12 22a1.9 1.9 0 1 0 0-3.8 1.9 1.9 0 0 0 0 3.8z"
            "M10.4 10.2 6.3 6.4" "M13.6 10.2l4.1-3.8" "M12 14.1v4"]
+   ;; a graph's kind (2026-12-22): an ontology a hierarchy of boxes, a data graph three linked dots
+   :kind-ontology ["M9 3h6v5H9z" "M3 16h6v5H3z" "M15 16h6v5h-6z" "M12 8v4" "M6 16v-4h12v4"]
+   :kind-data ["M12 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" "M5 20.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"
+               "M19 20.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" "M10.8 7.2 6.2 15.8" "M13.2 7.2l4.6 8.6" "M7.5 18h9"]
    ;; the Graphs view: a stack of graphs (the drawer's Map is :graph)
    :graphs ["M12 3.5l8.5 4.5-8.5 4.5L3.5 8z" "M3.5 12l8.5 4.5 8.5-4.5" "M3.5 16l8.5 4.5 8.5-4.5"]
    :rows ["M9.5 6h11" "M9.5 12h11" "M9.5 18h11"

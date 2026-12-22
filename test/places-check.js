@@ -30,10 +30,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       localStorage.setItem('loretile-graphs', '[{:id "urn:loretile:graph:demo" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', '"urn:loretile:graph:demo"');
     });
     const node = (label) => page.evaluate((label) => {
-      const g = [...document.querySelectorAll('.node')].find((e) => (e.querySelector('.node-label')?.textContent || e.textContent).trim().endsWith(label));
+      const g = [...document.querySelectorAll('.node')].find((e) => (e.querySelector('.node-label, .box-title')?.textContent || e.textContent).trim().endsWith(label));
       if (!g) return null;
       const m = g.getAttribute('transform').match(/translate\(([-\d.e]+),([-\d.e]+)\)/);
-      const r = (g.querySelector('circle:not(.halo)') || g).getBoundingClientRect();
+      const r = (g.querySelector('.node-body') || g).getBoundingClientRect();
       return { x: +m[1], y: +m[2], sx: r.x + r.width / 2, sy: r.y + r.height / 2 };
     }, label);
     const settle = async (label) => {   // the layout stopped: the node still over two polls
@@ -70,7 +70,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // Rearrange: the map is laid out again, the rings are what is remembered now —
     // judged on every node together (one node may land near where it was)
     const spots = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.node')].map((g) => {
-      const m = g.getAttribute('transform').match(/translate\(([-\d.e]+),([-\d.e]+)\)/); return [(g.querySelector('.node-label') || g).textContent.trim(), [+m[1], +m[2]]]; })));
+      const m = g.getAttribute('transform').match(/translate\(([-\d.e]+),([-\d.e]+)\)/); return [(g.querySelector('.node-label, .box-title') || g).textContent.trim(), [+m[1], +m[2]]]; })));
     const before = await spots();
     await page.click('.nav-tidy'); await sleep(1500);
     await settle('Узел 7');
@@ -117,8 +117,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       check(kept, `${what}: the dragged types are where they were put`);
       await page.click('.nav-fit'); await sleep(800);
       const out = await page.evaluate((titles) => { const r = document.querySelector('svg.graph').getBoundingClientRect();
-        return titles.filter((k) => { const g = [...document.querySelectorAll('.node')].find((e) => e.querySelector('.node-label')?.textContent.trim() === k);
-          const b = g && g.querySelector('circle:not(.halo)').getBoundingClientRect();
+        return titles.filter((k) => { const g = [...document.querySelectorAll('.node')].find((e) => e.querySelector('.node-label, .box-title')?.textContent.trim() === k);
+          const b = g && g.querySelector('.node-body').getBoundingClientRect();
           return !b || b.x < r.x || b.y < r.y || b.x + b.width > r.x + r.width || b.y + b.height > r.y + r.height; }); }, titles);
       check(out.length === 0, `${what}: and in view after Fit${out.length ? ' — out: ' + out.join(', ') : ''}`);
     };
