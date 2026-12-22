@@ -166,18 +166,22 @@ async function runOne(browser, app, kase, door, i) {
   };
   let finished = await settle();
   // no «Accept everything» on this door: what it would accept, by the bulk buttons, then one by one —
-  // never a card the model is unsure about, never a refused one
+  // never a card the model is unsure about, never a refused one (its reason is the card's next
+  // sibling, `card-with-why`), never one clicked before that did not change
   if (finished && !auto) {
+    const tried = [];
     for (let k = 0; k < 40; k++) {
-      const did = await page.evaluate(() => {
+      const did = await page.evaluate((tried) => {
         const bulk = document.querySelector('.accept-all-topics, .accept-all-links');
-        if (bulk) { bulk.click(); return true; }
+        if (bulk && !tried.includes('bulk:' + bulk.textContent)) { bulk.click(); return 'bulk:' + bulk.textContent; }
+        const refused = (c) => c.nextElementSibling && c.nextElementSibling.matches('.card-refused');
         const c = [...document.querySelectorAll('.cards .card-type, .cards .card-relation')]
-          .find((c) => !c.querySelector('.card-refused, .card-unsure') && c.querySelector('.type-accept, .relation-accept'));
-        if (c) { c.querySelector('.type-accept, .relation-accept').click(); return true; }
-        return false;
-      });
+          .find((c) => !refused(c) && !c.querySelector('.card-unsure') && c.querySelector('.type-accept, .relation-accept') && !tried.includes(c.textContent));
+        if (c) { c.querySelector('.type-accept, .relation-accept').click(); return c.textContent; }
+        return null;
+      }, tried);
       if (!did) break;
+      tried.push(did);
       await sleep(800);
       finished = (await settle()) && finished;
     }
@@ -189,7 +193,8 @@ async function runOne(browser, app, kase, door, i) {
   const s = score(fromRows(rows), kase);
   const left = await page.$$eval('.cards .card-type, .cards .card-relation', (cs) => cs.map((c) => {
     const why = (sel) => (c.querySelector(sel) || {}).textContent || null;
-    const refused = why('.card-refused'), unsure = why('.card-unsure');
+    const next = c.nextElementSibling;
+    const refused = next && next.matches('.card-refused') ? next.textContent : null, unsure = why('.card-unsure');
     let text = c.textContent;
     for (const x of [refused, unsure]) if (x) text = text.replace(x, '');
     return { card: text.replace(/\s+/g, ' ').trim().slice(0, 120), refused, unsure };
@@ -265,14 +270,21 @@ function compareTo(summary, file) {
     if (!model) die(2, `no model configured: ${CONFIG} has no [:llm :model] (nor is LLM_MODEL set).`);
   }
   const app = await startApp(llm ? { llm } : {});
-  const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new',
+  const launch = () => puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new',
     args: ['--no-sandbox', '--disable-gpu'], env: { ...process.env, LANG: process.env.LANG || 'C.UTF-8' } });
+  let browser = await launch();
   console.log(`evals: ${FAKE ? 'the FAKE model (a smoke test of the runner, not a measurement)' : 'model ' + model}; ` +
               `cases ${CASES.map((c) => c.id).join(', ')}; doors ${doors.join(', ')}; N=${N}`);
   const runs = [];
   try {
     for (const kase of CASES) for (const door of doors) for (let i = 0; i < N; i++) {
-      const r = await runOne(browser, app, kase, door, i);
+      // a UI step that fails (a click that misses) costs one run, never the whole set: tried once more
+      let r = null;
+      for (let t = 0; t < 2 && !r; t++) {
+        if (!browser.connected) browser = await launch();   // a browser that died is started again
+        r = await runOne(browser, app, kase, door, i).catch((e) => { console.log(`  ${kase.id} × ${door} #${i + 1}: CRASHED ${e.message}${t ? '' : ', again'}`); return null; });
+      }
+      if (!r) continue;
       runs.push(r);
       const m = r.metrics;
       console.log(`  ${kase.id} × ${door} #${i + 1}: types ${fmt(m.typeRecall)} rels ${fmt(m.relationRecall)} ends ${fmt(m.endsDeclared)} bare ${m.bare} dups ${m.duplicates}` +

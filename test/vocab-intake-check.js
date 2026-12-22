@@ -129,13 +129,16 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check(!(await page.$$eval('.card-relation', (cs) => cs.some((c) => /реализует/.test(c.textContent)))), 'a reserved id never becomes a card');
   check(/Предложено типов: 3, связей: 2/.test(await msgs()), 'the assistant says what it proposed');
 
-  // a relation first: it brings its two types along
+  // a relation first: it brings its two pending type cards along, with their words — never a
+  // title-only stub (2026-12-22 evals: such stubs left the real types empty)
+  check(/Примет с собой: (роль, процесс|процесс, роль)/.test(await page.$$eval('.card-relation', (cs) => cs.map((c) => c.textContent).join(' | '))),
+    'a relation card says which type cards it brings along');
   await page.evaluate(() => [...document.querySelectorAll('.card-relation')].find((c) => /выполняет/.test(c.textContent)).querySelector('.relation-accept').click());
   await sleep(500);
   const l1 = await log();
-  check(/:node-set "role" \{:title "роль"\}/.test(l1) && /:node-set "process" \{:title "процесс"\}/.test(l1)
+  check(/:node-set "role" \{:title "роль", :definition "Кто делает\."\}/.test(l1) && /:node-set "process" \{:title "процесс", :definition "Шаг работы\."\}/.test(l1)
         && /:edge-set "role" :performs "process" \{:label "выполняет", :inverse "выполняется"\}/.test(l1),
-    'accepting a relation writes its missing types and the edge with its words, in one change');
+    'accepting a relation writes its pending types (their cards) and the edge with its words, in one change');
   // the rest in one tap each
   await page.evaluate(() => { const b = document.querySelector('.accept-all-topics'); if (b) b.click(); });
   await sleep(500);

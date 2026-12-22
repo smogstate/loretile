@@ -149,6 +149,8 @@
       ;; outside `schema` (its hash): a new table must not remake the others.
       ;; A graph here is rebuilt aside to `version`; gone when it is swapped in
       (.executeUpdate s "CREATE TABLE IF NOT EXISTS rebuilds (graph TEXT PRIMARY KEY, version TEXT)")
+      ;; server only: the AI model calls' daily spend ([:llm :daily-tokens], loretile.server.llm-cap)
+      (.executeUpdate s "CREATE TABLE IF NOT EXISTS llm_spend (day TEXT PRIMARY KEY, tokens INTEGER)")
       ;; who reviewed a node or an edge (fold/reviewed?) — a column outside `schema`
       ;; too: a file made before it gains it, its rows filled by the rebuild aside
       ;; that `projection-version` 4 asks for (no table remade, no downtime)
@@ -1161,6 +1163,11 @@
             (rows (rrf [(map first words) n] limit) #(cond (and (w %) (m %)) "both" (w %) "words" :else "meaning")))
           (words-only (take limit words)))))))
 
-(defn spent [db day] (locked db (or (value db "SELECT tokens FROM spend WHERE day=?" day) 0)))
-(defn spend! [db day n]
-  (locked db (exec! db "INSERT INTO spend VALUES (?,?) ON CONFLICT(day) DO UPDATE SET tokens = tokens + excluded.tokens" day n)))
+(defn spent
+  "Tokens spent on `day` — the embedder's (`spend`), or `table` \"llm_spend\" (the AI model calls')."
+  ([db day] (spent db "spend" day))
+  ([db table day] (locked db (or (value db (str "SELECT tokens FROM " table " WHERE day=?") day) 0))))
+(defn spend!
+  ([db day n] (spend! db "spend" day n))
+  ([db table day n]
+   (locked db (exec! db (str "INSERT INTO " table " VALUES (?,?) ON CONFLICT(day) DO UPDATE SET tokens = tokens + excluded.tokens") day n))))

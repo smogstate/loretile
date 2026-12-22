@@ -2,9 +2,9 @@
   "title": "Consumer lending",
   "doc": "test/evals/docs/lending.md",
   "fake": "test/evals/fake/lending.json",
-  "about": "The Lending demo's domain (kg/demo/build_lending.py) in plain words: eight things with their fields and nine stated links. Roles (advisor, credit officer) and core banking are allowed, not expected.",
+  "about": "The Lending demo's domain (kg/demo/build_lending.py) in plain words: eight things with their fields and ten stated links; the loan is paid from the loan account to the applicant's own payout account (IBAN). Roles (advisor, credit officer) and core banking are allowed, not expected.",
   "types": [
-    { "name": "Loan application", "synonyms": ["Application"], "fields": [["application number", "application id", "number", "id"], ["amount", "amount asked for", "requested amount", "loan amount"], ["term months", "term", "term in months"], ["net monthly income", "monthly income", "income"], ["monthly debt payments", "monthly payments on existing debt", "existing debt payments", "debt payments", "debt"], ["customer segment", "segment"]] },
+    { "name": "Loan application", "synonyms": ["Application"], "fields": [["application number", "application id", "number", "id"], ["amount", "amount asked for", "amount requested", "requested amount", "loan amount"], ["term months", "term", "term in months"], ["net monthly income", "monthly income", "income"], ["monthly debt payments", "monthly payments on existing debt", "existing debt payments", "debt payments", "debt"], ["customer segment", "segment"]] },
     { "name": "Applicant", "synonyms": ["Customer"], "fields": [["full name", "name"], ["date of birth", "birth date"], "iban"] },
     { "name": "Credit check", "fields": [["result", "check result"]] },
     { "name": "Fraud check", "fields": [["result", "check result"]] },
@@ -22,6 +22,7 @@
     { "from": "Decision", "to": "Score" },
     { "from": "Account", "to": "Loan application" },
     { "from": "Account", "to": "Applicant" },
-    { "from": "Disbursement", "to": "Account" }
+    { "from": "Disbursement", "to": "Account" },
+    { "from": "Disbursement", "to": "Applicant" }
   ]
 }

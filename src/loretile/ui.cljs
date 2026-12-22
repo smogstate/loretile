@@ -6236,6 +6236,14 @@
          {:on-click (fn [_] (when (store/set-author-name! (or @d (:name @store/author) "")) (snack! (t :ui/author-saved))))}
          (t :ui/owner-save)]]]))))
 
+(defn- server-cap
+  "The server's own cap ([:llm :daily-tokens]), all its callers together —
+   only when one is set."
+  []
+  (r/with-let [u (r/atom nil) _ (p/then (llm/server-usage) #(reset! u %))]
+    (when-let [{:keys [used cap]} @u]
+      [:p.muted.server-cap (t :ui/server-cap-usage {"{used}" (local-n used) "{cap}" (local-n cap)})])))
+
 (defn- budget-section
   "Caps day one (Ethics): the day's tokens against the budget, editable."
   []
@@ -6245,7 +6253,8 @@
      [:input.budget-input {:type "number" :min 1000 :step 10000 :default-value budget
                            :on-change #(llm/set-daily-budget! (js/parseInt (.. % -target -value)))}]
      [:p.muted.budget-usage (t :ui/budget-usage {"{used}" (local-n tokens) "{budget}" (local-n budget) "{calls}" (local-n calls)})]
-     (when (or corrupt (nil? budget)) [:p.budget-corrupt (t :ui/budget-corrupt)])]))
+     (when (or corrupt (nil? budget)) [:p.budget-corrupt (t :ui/budget-corrupt)])
+     [server-cap]]))
 
 (defn- cq-form
   "A competency question (wiki/Profiles.md): the question in words, and —

@@ -423,12 +423,18 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   check(/"relations":\[\{"id":"slug"[^\n]*"from":"id типа или интерфейса"/.test(cc.system || '') && /How these things are linked/.test(cc.user || '') && /A signal breaches a threshold/.test(cc.user || ''),
     'the docx is read as text and the model is asked for relations between the types');
   let cw = await cewOf('cew — онтология');
-  check(cw.rels.length === RELS.length, 'every relation joins the types it names — by label, another case, a list: ' + cw.rels.length + '/' + RELS.length);
+  // Threshold and Alert are held behind the unsure Severity: their relations wait for them
+  const heldRels = RELS.filter((r) => /"(threshold|alert)"/.test(r));
+  check(cw.rels.length === RELS.length - heldRels.length && heldRels.every((r) => !cw.l.includes(':edge-set ' + r)),
+    'every relation joins the types it names — by label, another case, a list — but one to a held type waits: ' + cw.rels.length + '/' + (RELS.length - heldRels.length));
   check(cw.extra.length === 0, 'and no end becomes a bare type of its own: ' + cw.extra.join(', '));
   // an unsure value type, accepted by hand, goes in — its doubt is no declaration key
   await page.evaluate(() => { const c = [...document.querySelectorAll('.cards .card-value-type')].find((c) => /Severity/.test(c.textContent)); if (c) c.querySelector('.type-accept').click(); });
   await sleep(900);
   check(/:node-set "severity"/.test(await logOf(cw.id)), 'the unsure value type, accepted by hand, is written');
+  await acceptAll();
+  cw = await cewOf('cew — онтология');
+  check(cw.rels.length === RELS.length && cw.extra.length === 0, 'then the held types and their relations: ' + cw.rels.length + '/' + RELS.length + ' ' + cw.extra.join(', '));
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(2500);
   const drawn = await page.evaluate(() => [document.querySelectorAll('svg.graph line.edge').length, [...document.querySelectorAll('svg.graph .edge-text')].map((e) => e.textContent)]);
   check(drawn[0] >= RELS.length + 2 && ['belongs to', 'breaches', 'concerns', 'is governed by'].every((w) => drawn[1].includes(w)), 'the ontology\'s map draws them: ' + drawn[0] + ' links');
@@ -449,6 +455,38 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
     'a second model from the same file; the cut reply said, the part read again in smaller parts: ' + ids.length + ' models, ' + (await calls()).length + ' calls');
   check(['"action-plan" :follows "alert"', '"action-plan" :responsible "person"', '"threshold" :governed-by "internal-policy"', '"borrower" :belongs-to "portfolio-segment"'].every((r) => l2.includes(':edge-set ' + r)),
     'a cut reply: read in halves, the second half\'s relations join the first half\'s types: ' + ((await calls()).length) + ' calls');
+
+  // a REAL model's reply (2026-12-22 evals, test/fixtures/cew-reply.json): it marks interfaces and a
+  // value type it named itself unsure, so «Accept everything» holds the types behind them. Before, the
+  // relations between those held types went in anyway and wrote each end as a title-only stub: the
+  // real types, accepted later, had most relations missing (relations 0.29). Now a relation waits for
+  // its ends, and accepting a held one by hand brings its end types along with their fields.
+  const REAL = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'cew-reply.json'), 'utf8'));
+  await G.openGraph(page, BASE, /^склад$/);
+  await newChat();
+  await drop(CEW, [REAL]);
+  await page.click('.card-triage .triage-choice[value="model"]'); await page.click('.card-triage .triage-auto'); await page.click('.card-triage .triage-go');
+  await settled(/Принято \d+, осталось \d+/);
+  const rm3 = await current();
+  const stubs = (l) => (l.match(/:node-set "[^"]+" \{:title "[^"]*"\}/g) || []);
+  let l3 = await logOf(rm3);
+  check(stubs(l3).length === 0 && /:node-set "person"/.test(l3) && /:edge-set "person" :holds "role"/.test(l3) && !/:edge-set "role" :reviews "alert"/.test(l3) && !/:node-set "alert"/.test(l3),
+    'a real reply in auto mode: no stub types, a relation between accepted types goes in, one to a held type waits: ' + stubs(l3).join(' '));
+  check(/Примет с собой: [^|]*Alert/.test(await page.$eval('.cards', (e) => e.textContent).catch(() => '')), 'a held relation card says which types it brings along');
+  for (let i = 0; i < 60; i++) {
+    const did = await page.evaluate(() => {
+      const c = [...document.querySelectorAll('.cards .card-type, .cards .card-relation')].find((c) => !(c.nextElementSibling && c.nextElementSibling.matches('.card-refused')));
+      if (!c) return false;
+      c.querySelector('.type-accept, .relation-accept').click(); return true;
+    });
+    if (!did) break;
+    await sleep(700);
+  }
+  l3 = await logOf(rm3);
+  const want = REAL.relations.map((r) => `:edge-set "${r.from}" :${r.id} "${r.to}"`);
+  const missing = want.filter((r) => !l3.includes(r));
+  check(missing.length === 0 && stubs(l3).length === 0 && (await page.$$('.cards .card-refused')).length === 0,
+    'the held cards accepted by hand: every relation is in, on the real types, none refused: missing ' + missing.join('; '));
 
   await browser.close();
   await app.stop();

@@ -14,6 +14,7 @@
        :shape :openai-compat              ; or :anthropic (the gateway speaks /v1/messages)
        :model "qwen3-235b"
        ;; :max-output 16000               ; longest reply the model allows
+       ;; :daily-tokens 1000000           ; every AI model call through api/llm, all callers together, per UTC day; past it 429 until 00:00 UTC (unset: no server cap)
        ;; :native-tools false              ; a model without tool calling: the assistant asks for reads in its reply's text
        ;; :context-tokens 64000            ; the conversation one assistant turn carries at most (summary + recent turns)
        ;; :compact-at 0.7                  ; past this share of it, older turns are summarized in the background

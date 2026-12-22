@@ -66,6 +66,8 @@
    :chat/vocab-extends {:ru "Расширяет: {names}" :de "Erweitert: {names}" :en "Extends: {names}"}
    :chat/vocab-fields-kept {:ru "Объявленные поля сохранятся — добавятся только новые." :de "Deklarierte Felder bleiben — nur neue kommen hinzu." :en "Declared fields stay — only new ones are added."}
    :chat/vocab-brings {:ru "Примет с собой: {names}" :de "Nimmt mit: {names}" :en "Brings along: {names}"}
+   :chat/vocab-brings-unsure {:ru "среди них то, в чём ИИ не уверен, — сама собой не примется" :de "darunter etwas, bei dem die KI unsicher ist — wird nicht von selbst angenommen" :en "among them one the AI is unsure about, so it is not accepted by itself"}
+   :chat/vocab-bare-ends {:ru "Не объявлено: {names} — принять значит добавить тип без полей" :de "Nicht deklariert: {names} — annehmen fügt einen Typ ohne Felder hinzu" :en "Not declared: {names}. Accepting adds a type with no fields"}
    :chat/vocab-file-elsewhere {:ru "Это файл онтологии — откройте граф онтологии (или создайте его) и отдайте файл туда." :de "Das ist eine Ontologie-Datei — öffnen Sie einen Ontologie-Graphen (oder legen Sie einen an) und geben Sie die Datei dort ab." :en "This is an ontology file — open an ontology graph (or make one) and drop the file there."}
    :chat/doc-read {:ru "Прикреплён «{name}»: " :de "„{name}“ angehängt: " :en "Attached \"{name}\": "}
    :chat/doc-pages {:ru "{n} стр., " :de "{n} S., " :en "{n} pp., "}

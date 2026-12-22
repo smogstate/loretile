@@ -5,7 +5,9 @@
 
      GET  /api/health
      GET  /api/version            → {\"version\": \"0.63.0\"} — the release (the bundle's stamp), \"dev\" from source
-     POST /api/llm                → [:llm :url] with the gateway token
+     POST /api/llm                → [:llm :url] with the gateway token, inside [:llm :daily-tokens]
+                                    (loretile.server.llm-cap; past it 429 {:error \"llm-daily-cap\" :used :cap :resets})
+     POST /api/llm/usage          → today's {:used :cap :resets} of that cap (cap null: none set)
      POST /api/embed              → [:llm :embed-url] with the gateway token, else
                                     the local model (loretile.server.embed)
      GET  /api/graphs             → every server-kept graph (EDN)
@@ -109,6 +111,7 @@
             [loretile.server.embed :as embed]
             [loretile.server.embedder :as embedder]
             [loretile.server.graphs :as graphs]
+            [loretile.server.llm-cap :as llm-cap]
             [loretile.server.log :refer [log]]
             [loretile.server.mcp :as mcp]
             [loretile.server.migrate :as migrate]
@@ -388,7 +391,12 @@
     (when tok (.header b auth-header (str auth-prefix (:token tok))))
     (.send ^HttpClient @http (.build b) (HttpResponse$BodyHandlers/ofByteArray))))
 
-(declare read-bytes)
+(declare read-bytes send-json!)
+
+(defn- llm-db
+  "The graphs file (`llm_spend` beside the embedder's spend); nil when it
+   cannot be opened — the cap then refuses, if one is set."
+  [] (try (graphs/event-store) @graphs/db (catch Exception _ nil)))
 
 (defn- proxy! [^HttpExchange ex url-key]
   (let [url (config/get-in-config [:llm url-key])
@@ -398,6 +406,11 @@
       (str/blank? url) (send-text! ex 404 (str "llm " (name url-key) " is not configured"))
       (= ::too-big body) (send-text! ex 413 (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped)"))
       :else
+      (let [held (when (= :url url-key) (llm-cap/admit! (llm-db) (llm-cap/worst body)))]
+      (if-let [code (:refused held)]
+        ;; the browser says it in its words, by the code (llm/server-refusal)
+        (send-json! ex (if (= code "llm-daily-cap") 429 503)
+                    (json/write-str (merge {:error code} (try (llm-cap/usage (llm-db)) (catch Exception _ nil)))))
       (let [t0 (System/nanoTime)
             tok (token/current)
             ^HttpResponse r (forward ex url body tok)
@@ -405,6 +418,7 @@
                               (do (token/invalidate! (:gen tok))
                                   (forward ex url body (token/current)))
                               r)]
+        (when held (llm-cap/settle! (llm-db) held (llm-cap/used body (.body r))))
         ;; one line per model call (2026-12-07: «it hangs, no progress» — the
         ;; operator sees what the gateway answered and how long it took; a
         ;; call past [:llm :timeout-ms] is logged as failed by the handler)
@@ -412,7 +426,13 @@
           (log "llm call:" (.statusCode r) "in" (quot (- (System/nanoTime) t0) 1000000) "ms," (alength ^bytes body) "bytes sent," (alength ^bytes (.body r)) "received"))
         (send! ex (.statusCode r)
                (.orElse (.firstValue (.headers r) "content-type") "application/json")
-               (.body r))))))
+               (.body r))))))))
+
+(defn- llm-usage! [^HttpExchange ex]
+  (if (not= "POST" (.getRequestMethod ex))
+    (send-text! ex 405 "POST for today's usage")
+    (try (send-json! ex 200 (json/write-str (llm-cap/usage (llm-db))))
+         (catch Exception _ (send-json! ex 503 (json/write-str {:error "llm-cap-unreadable"}))))))
 
 ;; --- embeddings: the gateway's model, else the local one ---------------------------
 
@@ -1094,6 +1114,7 @@
            (str/starts-with? path "/api/") (not (token-doors path)) (not (from-this-site? ex)))
       (send-text! ex 403 "a write from another site")
       (= path "/api/llm") (proxy! ex :url)
+      (= path "/api/llm/usage") (llm-usage! ex)
       (= path "/api/embed") (embed! ex)
       (= path "/api/mcp") (mcp! ex)
       (= path "/api/patch") (patch-api! ex)

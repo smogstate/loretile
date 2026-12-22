@@ -26,9 +26,13 @@
     :ru "Тип или интерфейс, объявляя унаследованное поле, только СУЖАЕТ его: обязательное, не null, меньший enum, больший min, меньший max, более строгий тип значения. Никогда не ослабляет и не меняет тип — тип, которому это нужно, этот интерфейс не реализует."
     :de "Ein Typ oder eine Schnittstelle, die ein geerbtes Feld deklariert, VERENGT es nur: Pflicht, nicht null, ein kleineres Enum, ein höheres min, ein niedrigeres max, ein strengerer Werttyp. Nie lockert sie es oder ändert seinen Typ — ein Typ, der das müsste, implementiert diese Schnittstelle nicht."}
    {:id :sound
-    :en "A declaration can be met by itself: min not above max (a text's length, a list's items, a number's value), an example that fits it (its kind, limits, pattern and allowed values), labels only for values it allows."
-    :ru "Объявление выполнимо само по себе: min не больше max (длины текста, числа элементов списка, значения числа), пример ему подходит (вид, границы, шаблон и допустимые значения), подписи — только у значений, которые оно допускает."
-    :de "Eine Deklaration ist für sich erfüllbar: min nicht über max (Länge eines Texts, Elemente einer Liste, Wert einer Zahl), ein Beispiel, das zu ihr passt (Art, Grenzen, Muster und erlaubte Werte), Beschriftungen nur für Werte, die sie erlaubt."}
+    :en "A declaration can be met by itself: min not above max (a text's length, a list's items, a number's value), an example that fits it (its kind, limits, pattern and allowed values), labels only for values it allows. A pattern stays simple: no groups, at most 2 unbounded quantifiers (* + {n,}) — `^[^@ ]+@[^@ ]+$`, not three."
+    :ru "Объявление выполнимо само по себе: min не больше max (длины текста, числа элементов списка, значения числа), пример ему подходит (вид, границы, шаблон и допустимые значения), подписи — только у значений, которые оно допускает. Шаблон (pattern) простой: без групп, не больше 2 неограниченных квантификаторов (* + {n,}) — `^[^@ ]+@[^@ ]+$`, а не три."
+    :de "Eine Deklaration ist für sich erfüllbar: min nicht über max (Länge eines Texts, Elemente einer Liste, Wert einer Zahl), ein Beispiel, das zu ihr passt (Art, Grenzen, Muster und erlaubte Werte), Beschriftungen nur für Werte, die sie erlaubt. Ein Muster bleibt einfach: keine Gruppen, höchstens 2 unbeschränkte Quantoren (* + {n,}) — `^[^@ ]+@[^@ ]+$`, nicht drei."}
+   {:id :actors
+    :en "A participant the source names only by what it does (an advisor, a credit officer), with no fields or identity of its own, is a NODE of a Role type, and that type, like every type, has an identity field (its name or code) — never a type with no fields."
+    :ru "Участник, которого источник называет только по тому, что он делает (консультант, кредитный инспектор), без своих полей и идентичности, — это УЗЕЛ типа Role, и у этого типа, как у каждого, есть поле-ключ (название или код), а не тип без полей."
+    :de "Ein Beteiligter, den die Quelle nur nach seinem Tun nennt (ein Berater, ein Kreditsachbearbeiter), ohne eigene Felder und Identität, ist ein KNOTEN eines Typs Role, und dieser Typ hat wie jeder ein Schlüsselfeld (Name oder Code) — nie ein Typ ohne Felder."}
    {:id :open-closed
     :en "Grow by ADDING: new types, interfaces, value types, optional fields, relations. Do not change a published declaration (an optional field made required breaks stored data): add a new interface or type and deprecate the old one."
     :ru "Расти ДОБАВЛЕНИЕМ: новые типы, интерфейсы, типы значений, необязательные поля, связи. Не меняй опубликованное объявление (необязательное поле, ставшее обязательным, ломает данные): добавь новый интерфейс или тип, а старый выведи из употребления."
@@ -153,7 +157,7 @@
    :bad-declaration   [:dry "a declaration's value has the wrong type"
                        "значение в объявлении не того вида"
                        "ein Wert in der Deklaration hat die falsche Art"]
-   :bad-pattern       [:dry "a pattern stays simple: no groups, at most 3 variable quantifiers, at most 2 unbounded"
+   :bad-pattern       [:sound "a pattern stays simple: no groups, at most 3 variable quantifiers, at most 2 unbounded"
                        "шаблон остаётся простым: без групп, не больше 3 переменных квантификаторов, из них не больше 2 неограниченных"
                        "ein Muster bleibt einfach: keine Gruppen, höchstens 3 variable Quantoren, davon höchstens 2 unbeschränkt"]
    :type-ref-not-interface [:kinds "a type-ref's implements names an INTERFACE of this ontology: the types it allows implement it"

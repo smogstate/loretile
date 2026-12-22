@@ -12,6 +12,15 @@ make evals CONFIG=… COMPARE=out/evals/<earlier>.json
 N=1 node test/evals/run.js --fake           # the runner itself, with canned replies: a smoke test, not a measurement
 ```
 
+**Through a Claude subscription** (no API key): `claude-proxy.js` answers Anthropic Messages requests with the Claude Code CLI (`claude -p`), one call at a time, each in an empty temporary directory with no tools, MCP servers, settings or saved session. Start it with `node test/evals/claude-proxy.js` (`PORT` 8765, `CLAUDE_MODEL` sonnet, `CLAUDE_BIN`, `CALL_TIMEOUT_S` 300; `CLAUDE_PROXY_DUMP=<dir>` saves each request and reply there, so keep that dir out of the repo). Then point a config outside the repo at it:
+
+```edn
+{:llm {:shape :anthropic :url "http://127.0.0.1:8765/v1/messages" :model "sonnet"
+       :native-tools false :timeout-ms 1800000 :max-output 16000}}
+```
+
+The CLI takes no tools from the request, so `:native-tools false` makes the app ask in the reply's text. The long `:timeout-ms` covers calls waiting in the proxy's queue. The CLI ignores `max_tokens`, so a reply is never cut. Once the subscription reports a usage or rate limit, the proxy answers 429 to that call and to every later one, and the run ends without spending more.
+
 Only the config's `[:llm …]` section is used. The server runs on a free port over a fresh SQLite file (`test/lib/app.js`), so the config's graphs, sign-in and vault are never touched. The gateway can also come from the environment (`LLM_URL`, `LLM_TOKEN`, …), as for the server. With no gateway the runner says so and exits 2: it never falls back to the fake. The app's daily token budget is raised for the run.
 
 `N` runs (default 3) per case × door. Each run is a fresh browser context in English, with «Accept everything it proposes» on:
@@ -22,7 +31,7 @@ Only the config's `[:llm …]` section is used. The server runs on a free port o
 | `drop` (b) | an empty «Ontology only» graph; the document dropped into it («Add its types to this ontology») |
 | `words` (c) | `/ontology <title>` with the document's text on the lines after it (cut at `WORDS_CHARS`, 12 000). This door has no «Accept everything», so the runner taps «Accept all» and then each card left, skipping cards the model is unsure about and refused ones. That is a little more permissive than «Accept everything», which also holds back a type whose field needs an unsure value format |
 
-A run waits until the reading is done (not busy, no progress for 3 s; at most `RUN_TIMEOUT_S`, 1 200 s). Then the RESULTING ONTOLOGY GRAPH is read from the server (`POST api/graph/rows`) and scored.
+A run that crashes (a click that misses, a browser that dies) is tried once more, in a new browser if needed, and then left out; the others go on. A run waits until the reading is done (not busy, no progress for 3 s; at most `RUN_TIMEOUT_S`, 1 200 s). Then the RESULTING ONTOLOGY GRAPH is read from the server (`POST api/graph/rows`) and scored.
 
 ## The scores
 

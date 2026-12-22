@@ -572,12 +572,16 @@
 (def ^:private unsure-instruction
   "Any uncertainty — show a card (Denis 2026-12-16): the model marks what it
    is not sure about, and such a proposal is never accepted by itself
-   (`flagged?`)."
+   (`flagged?`). Doubt is about meaning, direction, a contradiction or a
+   missing fact — never a name the model gave an interface or a value type
+   itself (2026-12-22 evals: every such name was held, and every type behind it)."
   (str
    ;; i18n-ignore
-   "Если в каком-то элементе ты НЕ уверен — термин в материале употреблён двусмысленно, утверждения противоречат друг другу,"
+   "Если в каком-то элементе ты НЕ уверен в смысле — термин в материале употреблён двусмысленно, утверждения противоречат друг другу,"
    ;; i18n-ignore
-   " направление связи или подходящий тип — догадка, название пришлось придумать, — добавь этому элементу поле \"unsure\": одна короткая фраза, в чём сомнение."
+   " направление связи или подходящий тип — догадка, материалу не хватает нужного факта, — добавь этому элементу поле \"unsure\": одна короткая фраза, в чём сомнение."
+   ;; i18n-ignore
+   " Имя, которое ты сам дал интерфейсу или типу значения, и общепринятый формат значения (адрес почты, IBAN), которого материал не расписывает, — НЕ сомнение: за них unsure не ставь."
    ;; i18n-ignore
    " Только там, где действительно не уверен; у остальных этого поля нет. Такой элемент сам собой не примут — его посмотрит человек.\n"))
 
@@ -1950,10 +1954,16 @@
   "The pending type cards in `pile` card `c` needs written first — the
    interfaces it implements or extends, the value types its fields name —
    at any depth, dependencies before dependents (2026-12-01 review: accepting
-   a type before its interface was refused)."
+   a type before its interface was refused). A relation card needs its ends
+   not in the graph yet: their type cards go in with their fields, never as
+   a title-only stub (2026-12-22 evals: a relation between two held types
+   wrote both as empty types)."
   [c pile]
   (let [by-id (into {} (for [x pile :when (= :type (:card x))] [(get-in x [:data :id]) x]))
-        wants (fn [x] (concat (get-in x [:data :links])
+        kg (store/kg)
+        wants (fn [x] (concat (when (= :relation (:card x))
+                                (remove #(get-in kg [:concepts %]) [(get-in x [:data :from]) (get-in x [:data :to])]))
+                              (get-in x [:data :links])
                               (remove typing/base-types (value-names (get-in x [:data :properties "fields"])))
                               (let [v (get-in x [:data :properties "value"])] (when (string? v) [v]))))]
     (loop [todo (vec (wants c)) seen #{(get-in c [:data :id])} out []]
@@ -3010,7 +3020,7 @@
           :item (store/after! (store/append! (:ev c)) #(or % (store/append! (ops/item-status (:id data) :active))))
           :change (store/append! (:ev c))
           ;; a type card brings the pending cards it depends on (interfaces, value types)
-          (:type :relation) (let [deps (when (= :type card) (needed c @cards))]
+          (:type :relation) (let [deps (needed c @cards)]
                               (store/after! (store/append! (vocab-event c (store/kg) deps))
                                             (fn [err] (when-not err (run! #(do (resolve-card! %) (decided-as! % :accepted) (held-settled! % true)) deps)) err)))
           ;; a drafted exercise: the runtime judged it, the author accepts it
@@ -3051,17 +3061,24 @@
   "The guided steps pinned above the pile — never a proposal to accept."
   (comp #{:build-next :profile-next :missing-steps :triage :type-draft :relation-draft :derive-next :model-check} :card))
 
+(defn- bare-ends
+  "A relation card's ends neither in the graph nor a pending type card: its
+   accept would write each as a type with no fields."
+  [kg {:keys [card data]}]
+  (when (= :relation card)
+    (let [pending (set (keep #(when (= :type (:card %)) (get-in % [:data :id])) @cards))]
+      (seq (distinct (remove #(or (get-in kg [:concepts %]) (pending %)) [(:from data) (:to data)]))))))
+
 (defn- brings-unsure?
   "A type or relation card whose accept would bring along a pending type
-   card the model is unsure about — an interface or value type it needs, a
-   relation's end not in the graph yet."
-  [kg {:keys [card data] :as c}]
-  (let [unsure (set (keep #(when (and (= :type (:card %)) (unsure-of (:data %))) (get-in % [:data :id])) @cards))]
-    (when (seq unsure)
-      (case card
-        :type (some #(unsure (get-in % [:data :id])) (needed c @cards))
-        :relation (some #(and (unsure %) (nil? (get-in kg [:concepts %]))) [(:from data) (:to data)])
-        nil))))
+   card the model is unsure about (`needed`: an interface or value type it
+   needs, a relation's end not in the graph yet — and what THAT needs, so a
+   relation to a type held behind an unsure interface is held too)."
+  [kg {:keys [card] :as c}]
+  (when (#{:type :relation} card)
+    (let [unsure (set (keep #(when (and (= :type (:card %)) (unsure-of (:data %))) (get-in % [:data :id])) @cards))]
+      (when (seq unsure)
+        (some #(unsure (get-in % [:data :id])) (needed c @cards))))))
 
 (defn- flagged?
   "A card the author must look at — a possible duplicate, an answer the
@@ -3072,7 +3089,9 @@
   (or (false? (get-in c [:data :stated]))
       (some? (unsure-of (:data c)))
       (and (= :concept (:card c)) (fold/near-duplicate kg (:data c)))
-      (brings-unsure? kg c)))
+      (brings-unsure? kg c)
+      ;; ONE rule for auto, bulk and a tap: nothing writes a stub type unasked
+      (bare-ends kg c)))
 
 (defn- auto-rank
   "The order a reading's cards are accepted in by themselves — what is named
@@ -3086,6 +3105,12 @@
     (:object :question) 4
     (:relation :edge) 5
     nil))
+
+(defn- ends-wait
+  "A relation card's ends not in the graph yet — the type cards it waits for."
+  [kg {:keys [card data]}]
+  (when (= :relation card)
+    (seq (distinct (remove #(get-in kg [:concepts %]) [(:from data) (:to data)])))))
 
 (defn- left-count "The pile's undecided proposals." []
   (count (remove pinned? @cards)))
@@ -3123,7 +3148,10 @@
   (reduce (fn [pr c]
             (p/then pr (fn [n]
                          (if (and (= home @store/current) (not (foreign?))
-                                  (some #(= % c) @cards) (reviewable? (store/kg) c) (not (flagged? (store/kg) c)))
+                                  (some #(= % c) @cards) (reviewable? (store/kg) c) (not (flagged? (store/kg) c))
+                                  ;; the types went first: an end still missing was held or refused —
+                                  ;; the relation waits for it (`ends-wait`), never writes it bare
+                                  (not (ends-wait (store/kg) c)))
                            (p/then (p/do (accept! c))
                                    (fn [err]
                                      (if err
@@ -4082,6 +4110,13 @@
    (when (seq (:description data)) [:p (:description data)])
    (when (seq (:evidence data)) [:p.muted "«" (:evidence data) "»"])
    [unsure-line data]
+   (let [kg (store/kg) titles {(:from data) (:from-title data) (:to data) (:to-title data)}]
+     [:<>
+      (when-let [deps (seq (needed c @cards))]
+        [:p.muted.card-brings (t :chat/vocab-brings {"{names}" (str/join ", " (map #(get-in % [:data :title]) deps))})
+         (when (brings-unsure? kg c) [:<> " · " (t :chat/vocab-brings-unsure)])])
+      (when-let [xs (bare-ends kg c)]
+        [:p.muted.card-bare (t :chat/vocab-bare-ends {"{names}" (str/join ", " (map titles xs))})])])
    [:div.row
     [:button.primary.relation-accept {:disabled (foreign?) :on-click #(accept! c)} (t :chat/accept)]
     [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]])

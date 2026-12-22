@@ -23,6 +23,7 @@
    [[:llm :shape] :keyword :openai-compat]
    [[:llm :model] :string nil]
    [[:llm :max-output] :int nil]
+   [[:llm :daily-tokens] :int nil]              ; every AI model call through api/llm, all callers together, per UTC day (loretile.server.llm-cap); unset: no server cap
    [[:llm :native-tools] :boolean true]         ; the assistant's reads as the provider's native tool calls; false: JSON in the reply's text
    [[:llm :context-tokens] :int 64000]          ; the assistant's conversation a turn carries, at most (the summary and recent turns)
    [[:llm :compact-at] :number 0.7]             ; past this share of :context-tokens the older turns are summarized in the background

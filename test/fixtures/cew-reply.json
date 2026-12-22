@@ -1,0 +1,547 @@
+{
+"types": [
+{
+"id": "borrower",
+"label": "Borrower",
+"description": "A bank customer whose credit quality is monitored.",
+"evidence": "Borrower. A bank customer whose credit quality is monitored. Identified by a borrower ID.",
+"implements": [
+"risk_subject"
+],
+"identity": "borrower_id",
+"fields": {
+"borrower_id": {
+"value": "text",
+"required": true,
+"description": "Identifier of the borrower."
+},
+"borrower_type": {
+"value": "text",
+"required": true,
+"enum": [
+"corporate",
+"financial institution",
+"sovereign"
+],
+"description": "Kind of borrower."
+},
+"customer_status": {
+"value": "customer_status",
+"required": true,
+"description": "Current customer status."
+}
+}
+},
+{
+"id": "portfolio_segment",
+"label": "Portfolio segment",
+"description": "A group of borrowers, by industry or by country, that is monitored as a whole.",
+"evidence": "A group of borrowers, by industry or by country, that is monitored as a whole.",
+"implements": [
+"risk_subject"
+],
+"identity": "segment_code",
+"fields": {
+"segment_code": {
+"value": "text",
+"required": true,
+"description": "Code of the segment."
+},
+"segment_kind": {
+"value": "text",
+"required": true,
+"enum": [
+"industry",
+"country"
+],
+"description": "Whether the segment is an industry or a country."
+}
+}
+},
+{
+"id": "indicator",
+"label": "Indicator",
+"description": "A measurable early-warning metric of credit deterioration.",
+"evidence": "A measurable early-warning metric of credit deterioration. Identified by an indicator code.",
+"implements": [
+"named"
+],
+"identity": "indicator_code",
+"fields": {
+"indicator_code": {
+"value": "text",
+"required": true,
+"description": "Code of the indicator."
+},
+"name": {
+"value": "text",
+"required": true
+},
+"unit": {
+"value": "text",
+"description": "Unit of measurement."
+}
+}
+},
+{
+"id": "threshold",
+"label": "Threshold",
+"description": "A limit value of an indicator.",
+"evidence": "A limit value of an indicator. Identified by a threshold ID.",
+"implements": [
+"graded",
+"governed"
+],
+"identity": "threshold_id",
+"fields": {
+"threshold_id": {
+"value": "text",
+"required": true,
+"description": "Identifier of the threshold."
+},
+"limit_value": {
+"value": "number",
+"required": true,
+"description": "The limit that is compared with the observed value."
+},
+"direction": {
+"value": "text",
+"required": true,
+"enum": [
+"above",
+"below"
+],
+"description": "Side of the limit that counts as a breach."
+},
+"target_status": {
+"value": "customer_status",
+"description": "Customer status that a breach suggests."
+}
+}
+},
+{
+"id": "signal",
+"label": "Signal",
+"description": "A single observed breach of a threshold on a borrower or segment.",
+"evidence": "Signal. A single observed breach of a threshold on a borrower or segment.",
+"identity": "signal_id",
+"fields": {
+"signal_id": {
+"value": "text",
+"required": true,
+"description": "Identifier of the signal."
+},
+"observed_value": {
+"value": "number",
+"required": true,
+"description": "Value that was observed."
+},
+"observed_at": {
+"value": "date-time",
+"required": true,
+"description": "Time the value was observed."
+}
+},
+"unsure": "Section 6 adds sources such as news and meetings, which may not be numeric or breach a threshold, yet a signal requires both."
+},
+{
+"id": "alert",
+"label": "Alert",
+"description": "A notification raised from signals that needs review by a role.",
+"evidence": "A notification raised from signals that needs review by a role.",
+"implements": [
+"graded"
+],
+"identity": "alert_id",
+"fields": {
+"alert_id": {
+"value": "text",
+"required": true,
+"description": "Identifier of the alert."
+},
+"raised_at": {
+"value": "date-time",
+"required": true,
+"description": "Time the alert was raised."
+},
+"alert_state": {
+"value": "text",
+"required": true,
+"enum": [
+"open",
+"in review",
+"closed"
+],
+"description": "Where the alert is in its review."
+}
+},
+"unsure": "The alert state values are marked (to confirm)."
+},
+{
+"id": "action_plan",
+"label": "Action plan",
+"description": "A set of measures that follows an alert.",
+"evidence": "A set of measures that follows an alert. Identified by a plan ID.",
+"implements": [
+"governed"
+],
+"identity": "plan_id",
+"fields": {
+"plan_id": {
+"value": "text",
+"required": true,
+"description": "Identifier of the action plan."
+},
+"due_date": {
+"value": "date-time",
+"required": true,
+"description": "Date by which the plan is due."
+},
+"measures_description": {
+"value": "text",
+"description": "Description of the measures."
+}
+}
+},
+{
+"id": "role",
+"label": "Role",
+"description": "A reviewing function in the bank.",
+"evidence": "A reviewing function in the bank: relationship manager, rating analyst, risk manager, collateral risk manager or portfolio manager.",
+"implements": [
+"named"
+],
+"identity": "role_code",
+"fields": {
+"role_code": {
+"value": "text",
+"required": true,
+"description": "Code of the role."
+},
+"name": {
+"value": "text",
+"required": true
+}
+}
+},
+{
+"id": "person",
+"label": "Person",
+"description": "A bank employee who holds roles and can be responsible for an action plan.",
+"evidence": "A bank employee who holds roles and can be responsible for an action plan.",
+"implements": [
+"named"
+],
+"identity": "person_id",
+"fields": {
+"person_id": {
+"value": "text",
+"required": true,
+"description": "Identifier of the person."
+},
+"name": {
+"value": "text",
+"required": true
+}
+}
+},
+{
+"id": "internal_policy",
+"label": "Internal policy",
+"description": "A bank policy that governs thresholds and action plans.",
+"evidence": "A bank policy that governs thresholds and action plans.",
+"implements": [
+"named"
+],
+"identity": "policy_id",
+"fields": {
+"policy_id": {
+"value": "text",
+"required": true,
+"description": "Identifier of the policy."
+},
+"name": {
+"value": "text",
+"required": true
+}
+}
+},
+{
+"id": "loan_facility",
+"label": "Loan facility",
+"description": "A credit line or loan that the bank gives to a borrower.",
+"evidence": "A credit line or loan that the bank gives to a borrower, including revolving loans with a drawdown level.",
+"fields": {
+"drawdown_level": {
+"value": "number",
+"description": "Drawdown level of a revolving loan."
+}
+},
+"unsure": "Section 6 gives no identifier or required fields."
+},
+{
+"id": "collateral",
+"label": "Collateral",
+"description": "An asset that secures a loan facility and whose value is monitored.",
+"evidence": "An asset that secures a loan facility and whose value is monitored.",
+"fields": {
+"collateral_value": {
+"value": "number",
+"description": "Monitored value of the collateral."
+}
+},
+"unsure": "No identifier is given, and the field name collateral_value is derived from the text."
+},
+{
+"id": "risk_profile",
+"label": "Risk profile",
+"description": "The borrower's known vulnerabilities, set at loan approval or at the latest customer review.",
+"evidence": "The borrower’s known vulnerabilities, set at loan approval or at the latest customer review.",
+"fields": {
+"vulnerabilities": {
+"value": "text",
+"search": "meaning",
+"description": "Known vulnerabilities of the borrower."
+}
+},
+"unsure": "No identifier is given, and it is not said whether earlier versions are kept."
+}
+],
+"interfaces": [
+{
+"id": "named",
+"label": "Named",
+"description": "Anything that has a display name.",
+"fields": {
+"name": {
+"value": "text",
+"description": "Display name."
+}
+}
+},
+{
+"id": "risk_subject",
+"label": "Risk subject",
+"description": "Something that signals and alerts can be about.",
+"extends": [
+"named"
+],
+"unsure": "The material describes this shared role but does not name it."
+},
+{
+"id": "graded",
+"label": "Graded by severity",
+"description": "Something that carries a severity on the shared scale.",
+"fields": {
+"severity": {
+"value": "severity",
+"required": true,
+"description": "Severity on the shared scale."
+}
+},
+"unsure": "The interface name is my own."
+},
+{
+"id": "governed",
+"label": "Governed by policy",
+"description": "Something that an internal policy governs.",
+"unsure": "The interface name is my own."
+}
+],
+"value_types": [
+{
+"id": "severity",
+"label": "Severity",
+"description": "The shared severity scale for threshold breaches and alerts.",
+"base": "text",
+"enum": [
+"low",
+"medium",
+"high",
+"critical"
+],
+"unsure": "The scale is marked (to confirm)."
+},
+{
+"id": "customer_status",
+"label": "Customer status",
+"description": "The status of a bank customer.",
+"base": "text",
+"enum": [
+"standard",
+"watch",
+"pre-workout",
+"early workout",
+"late workout"
+]
+}
+],
+"relations": [
+{
+"id": "belongs_to",
+"label": "belongs to",
+"inverse": "includes",
+"from": "borrower",
+"to": "portfolio_segment",
+"description": "A borrower is part of a portfolio segment.",
+"evidence": "A borrower belongs to portfolio segments. A segment includes borrowers."
+},
+{
+"id": "threshold_of",
+"label": "is a threshold of",
+"inverse": "has threshold",
+"from": "threshold",
+"to": "indicator",
+"description": "A threshold limits one indicator.",
+"evidence": "A threshold is the threshold of an indicator."
+},
+{
+"id": "applies_to",
+"label": "applies to",
+"inverse": "is limited by",
+"from": "threshold",
+"to": "risk_subject",
+"description": "A threshold is set for a particular borrower, industry or country.",
+"evidence": "They can apply to a single borrower, an industry or a country."
+},
+{
+"id": "breaches",
+"label": "breaches",
+"inverse": "is breached by",
+"from": "signal",
+"to": "threshold",
+"description": "A signal records a breach of a threshold.",
+"evidence": "A signal breaches a threshold. A threshold is breached by signals."
+},
+{
+"id": "observed_on",
+"label": "is observed on",
+"inverse": "has signal",
+"from": "signal",
+"to": "risk_subject",
+"description": "A signal is observed on a borrower or segment.",
+"evidence": "A signal is observed on a borrower or a portfolio segment."
+},
+{
+"id": "raised_from",
+"label": "is raised from",
+"inverse": "raises",
+"from": "alert",
+"to": "signal",
+"description": "An alert is raised from one or more signals.",
+"evidence": "An alert is raised from signals. A signal raises alerts."
+},
+{
+"id": "concerns",
+"label": "concerns",
+"inverse": "is the subject of",
+"from": "alert",
+"to": "risk_subject",
+"description": "An alert is about a borrower or segment.",
+"evidence": "An alert concerns a borrower or a portfolio segment."
+},
+{
+"id": "reviews",
+"label": "reviews",
+"inverse": "is reviewed by",
+"from": "role",
+"to": "alert",
+"description": "A role reviews an alert.",
+"evidence": "A role reviews alerts. An alert is reviewed by roles."
+},
+{
+"id": "holds",
+"label": "holds",
+"inverse": "is held by",
+"from": "person",
+"to": "role",
+"description": "A person holds a role.",
+"evidence": "A person holds roles. A role is held by persons."
+},
+{
+"id": "follows",
+"label": "follows",
+"inverse": "is followed by",
+"from": "action_plan",
+"to": "alert",
+"description": "An action plan follows an alert.",
+"evidence": "An action plan follows an alert. An alert is followed by an action plan."
+},
+{
+"id": "responsibility_of",
+"label": "is the responsibility of",
+"inverse": "is responsible for",
+"from": "action_plan",
+"to": "person",
+"description": "A person is responsible for an action plan.",
+"evidence": "An action plan is the responsibility of a person."
+},
+{
+"id": "governed_by",
+"label": "is governed by",
+"inverse": "governs",
+"from": "governed",
+"to": "internal_policy",
+"description": "A threshold or action plan is governed by an internal policy.",
+"evidence": "Thresholds and action plans are governed by an internal policy."
+},
+{
+"id": "given_to",
+"label": "is given to",
+"inverse": "has facility",
+"from": "loan_facility",
+"to": "borrower",
+"description": "The bank gives a loan facility to a borrower.",
+"evidence": "A credit line or loan that the bank gives to a borrower"
+},
+{
+"id": "secures",
+"label": "secures",
+"inverse": "is secured by",
+"from": "collateral",
+"to": "loan_facility",
+"description": "Collateral secures a loan facility.",
+"evidence": "An asset that secures a loan facility"
+},
+{
+"id": "profile_of",
+"label": "is the risk profile of",
+"inverse": "has risk profile",
+"from": "risk_profile",
+"to": "borrower",
+"description": "A risk profile describes a borrower's vulnerabilities.",
+"evidence": "The borrower’s known vulnerabilities"
+},
+{
+"id": "depends_on",
+"label": "depends economically on",
+"inverse": "is depended on by",
+"from": "borrower",
+"to": "borrower",
+"description": "Trouble at one company can affect a borrower that depends on it.",
+"evidence": "A borrower depends on its main buyers and suppliers and on other companies it is economically tied to.",
+"unsure": "The buyers, suppliers and other companies may not be borrowers of the bank."
+},
+{
+"id": "guarantees_debt_of",
+"label": "guarantees the debt of",
+"inverse": "has debt guaranteed by",
+"from": "borrower",
+"to": "borrower",
+"description": "A borrower guarantees another company's debt.",
+"evidence": "A borrower can guarantee the debt of another company.",
+"unsure": "The other company may not be a borrower of the bank."
+},
+{
+"id": "owned_by_government_of",
+"label": "is owned by the government of",
+"inverse": "has government-owned borrower",
+"from": "borrower",
+"to": "portfolio_segment",
+"description": "A government owns the borrower, so that country's problems can affect it.",
+"evidence": "A borrower can be owned by a government. Problems of that country can affect the borrower.",
+"unsure": "There is no country or government type, so I used the country segment."
+}
+],
+"note": "This is a process description for credit early warning. I propose 13 types, with shared interfaces for name, risk subject, severity and policy governance.\n\nTo settle with the author:\n1. Items marked (to confirm): monitoring frequency, who changes customer status, when an alert closes, and the severity and alert state values.\n2. A signal is defined as a threshold breach, but section 6 adds sources such as news and customer meetings.\n3. Alert severity is computed and fades over time, but no rule or history is defined.\n4. Borrower and segment names are optional here, because the text says 'has a name', not 'must have'.\n\nLeft out for now: the list of action kinds (described as 'can include'), the AI first review (stated as an ideal), and what each role does beyond reviewing.\n\nThe material lists no competency questions. Candidates: which open alerts concern a borrower, who is responsible for each action plan, and which borrowers are exposed to a troubled company or segment."
+}

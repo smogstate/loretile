@@ -1,0 +1,83 @@
+(ns loretile.server.llm-cap
+  "The server's daily token cap for AI model calls ([:llm :daily-tokens],
+   wiki/Code.md § Token budget) — every call through api/llm, whoever makes
+   it: a browser, another person, an evals run. Counted per UTC day in the
+   graphs file's `llm_spend` table (as the embedder's `spend`), so a restart
+   does not reopen it. A call is admitted by holding its WORST case — the
+   request's size (~3 bytes per token) plus its max_tokens — and settled to
+   what the provider reports (else the request and reply sizes) when it
+   answers; a call that never answers keeps its worst case counted. Past the
+   cap, and when the count cannot be read, a call is refused (fails closed).
+   With no cap every call is still counted, and none refused."
+  (:require [clojure.data.json :as json]
+            [loretile.server.config :as config]
+            [loretile.server.log :refer [log]]
+            [loretile.server.projection :as proj])
+  (:import (java.nio.charset StandardCharsets)
+           (java.time Instant LocalDate ZoneOffset)))
+
+(def ^:private table "llm_spend")
+
+(defonce clock (atom #(Instant/now)))   ; tests put another clock here
+
+(defn- today [] (LocalDate/ofInstant ^Instant (@clock) ZoneOffset/UTC))
+(defn- resets [] (str (.plusDays (today) 1) "T00:00:00Z"))
+(defn- estimate [n-bytes] (quot (+ n-bytes 2) 3))
+
+(defn- json-of [^bytes b] (try (json/read-str (String. b StandardCharsets/UTF_8)) (catch Exception _ nil)))
+
+(defn worst
+  "The most request `body` can cost: its size plus its max_tokens (else the
+   provider's [:llm :max-output], else 4096)."
+  [^bytes body]
+  (let [mx (get (json-of body) "max_tokens")]
+    (+ (estimate (alength body))
+       (if (and (integer? mx) (pos? mx)) mx (or (config/get-in-config [:llm :max-output]) 4096)))))
+
+(defn used
+  "What reply bytes `resp` cost for request bytes `req`: the provider's usage
+   (Anthropic's input/output and cache tokens, OpenAI's prompt/completion or
+   total), else an estimate from both sizes."
+  [^bytes req ^bytes resp]
+  (let [u (get (json-of resp) "usage")
+        n (fn [& ks] (let [vs (keep #(let [v (get u %)] (when (integer? v) v)) ks)] (when (seq vs) (reduce + vs))))]
+    (or (n "total_tokens")
+        (n "input_tokens" "output_tokens" "cache_creation_input_tokens" "cache_read_input_tokens")
+        (n "prompt_tokens" "completion_tokens")
+        (estimate (+ (alength req) (alength resp))))))
+
+(def ^:private lock (Object.))
+(defonce ^:private closed-day (atom nil))
+
+(defn admit!
+  "Hold `n` tokens against today's cap → {:day :held} to `settle!` with, or
+   {:refused code} — \"llm-daily-cap\" past the cap, \"llm-cap-unreadable\"
+   when the count cannot be read or written while a cap is set."
+  [db n]
+  (let [cap (config/get-in-config [:llm :daily-tokens])
+        day (str (today))]
+    (locking lock
+      (try (if (and cap (> (+ (proj/spent db table day) n) cap))
+             (do (when-not (= day @closed-day)
+                   (reset! closed-day day)
+                   (log "llm cap reached:" cap "tokens on" day "(UTC) — calls are refused until tomorrow"))
+                 {:refused "llm-daily-cap"})
+             (do (proj/spend! db table day n) {:day day :held n}))
+           (catch Exception e
+             (log "llm cap: the count cannot be read —" (.getMessage e))
+             (if cap {:refused "llm-cap-unreadable"} {}))))))
+
+(defn settle!
+  "A call admitted by `admit!` cost `n`: the day it was held on counts that."
+  [db {:keys [day held]} n]
+  (when day
+    (try (proj/spend! db table day (- n held))
+         (catch Exception e (log "llm cap: a call's cost not recorded —" (.getMessage e))))))
+
+(defn usage
+  "Today: {:used :cap :resets} (cap nil: none set); throws when the count
+   cannot be read."
+  [db]
+  {:used (proj/spent db table (str (today)))
+   :cap (config/get-in-config [:llm :daily-tokens])
+   :resets (resets)})

@@ -245,6 +245,15 @@ the token and forwards it to `[:llm :url]`.
   (`:auth-header`, `:auth-prefix` change it).
 - **Spend:** each browser counts the day's tokens against its own budget
   (Settings → «The assistant's daily limit») and refuses a call that would cross it.
+  To cap what the server's token spends — every browser, every person and
+  every client of `api/llm` together — set `:daily-tokens 1000000`
+  (`LLM_DAILY_TOKENS`): the server counts each call per UTC day (what the
+  provider reports, else ~3 bytes per token), keeps the count in the graphs
+  file so a restart does not reset it, and refuses a call whose prompt plus
+  `max_tokens` would cross the cap (HTTP 429, `{"error": "llm-daily-cap"}`,
+  shown in the app's language) until 00:00 UTC. It fails closed: a count that
+  cannot be read refuses the call. `POST /api/llm/usage` answers today's
+  `{used, cap, resets}`; Settings shows it beside the browser's limit.
 
 ## Concept vectors (embeddings)
 
@@ -912,6 +921,7 @@ opens a demo this way (one copy per browser).
 | `[:llm :shape]` | `LLM_SHAPE` | `:openai-compat` | `:openai-compat` or `:anthropic` |
 | `[:llm :model]` | `LLM_MODEL` | — | the model's name |
 | `[:llm :max-output]` | `LLM_MAX_OUTPUT` | — | the longest reply the model allows |
+| `[:llm :daily-tokens]` | `LLM_DAILY_TOKENS` | — | the server's daily cap on AI model calls, all callers together (UTC day; fails closed); unset: none |
 | `[:llm :native-tools]` | `LLM_NATIVE_TOOLS` | `true` | the assistant's graph reads as the provider's native tool calls (Anthropic `tool_use`, OpenAI `tool_calls`); `false` for a model without them: it asks in its reply's text |
 | `[:llm :context-tokens]` | `LLM_CONTEXT_TOKENS` | `64000` | how much of the assistant's conversation one turn carries at most: a summary of the earlier talk plus the recent turns (set it below the model's context window, leaving room for the instructions and the reply) |
 | `[:llm :compact-at]` | `LLM_COMPACT_AT` | `0.7` | past this share of `:context-tokens` the assistant summarizes the older turns in the background (one call, inside the daily budget) |

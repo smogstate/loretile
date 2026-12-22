@@ -249,6 +249,24 @@
 (defn- turn-texts [{:keys [text calls results]}]
   (concat [text] (map #(js/JSON.stringify (clj->js (:args %))) calls) (map :result results)))
 
+(defn- server-refusal
+  "The server's own refusal ([:llm :daily-tokens], loretile.server.llm-cap) in
+   this person's words — its body names a code — else nil."
+  [txt]
+  (case (:error (try (parse-json txt) (catch :default _ nil)))
+    "llm-daily-cap" (ex-info (t :ui/server-cap-spent) {:budget true :server true})
+    "llm-cap-unreadable" (ex-info (t :ui/server-cap-unreadable) {:budget true :server true})
+    nil))
+
+(defn server-usage
+  "Promise of today's server cap {:used :cap :resets}, or nil — no cap set,
+   or none known."
+  []
+  (-> (js/fetch "api/llm/usage" #js {:method "POST"})
+      (p/then #(when (.-ok %) (.json %)))
+      (p/then #(let [u (js->clj % :keywordize-keys true)] (when (:cap u) u)))
+      (p/catch (constantly nil))))
+
 (defn ask!
   "system + turns (+ `tools` the model may call natively) → promise of
    {:text :calls}, through the server's api/llm in the shape it names. Every
@@ -271,7 +289,9 @@
                                 :body (js/JSON.stringify (clj->js body))}))
         (p/then (fn [r] (if (.-ok r)
                           (.text r)
-                          (p/rejected (ex-info "LLM error" {:status (.-status r)})))))
+                          (p/let [txt (p/catch (.text r) (constantly ""))]
+                            (p/rejected (or (when-let [e (server-refusal txt)] (reset! n 0) e)
+                                            (ex-info "LLM error" {:status (.-status r)})))))))
         (p/then (fn [txt]
                   (let [resp (parse-json txt)
                         a (answer shape resp)
