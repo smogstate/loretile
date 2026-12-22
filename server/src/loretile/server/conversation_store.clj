@@ -1,7 +1,9 @@
 (ns loretile.server.conversation-store
   "The conversations' own SQLite file (wiki/Flow.md E19, wiki/Code.md §
    Conversations): `conversations`, their search index `conversations_fts`,
-   the messages' vectors and `conversations_migrated` — on their own
+   the messages' vectors, `conversations_migrated`, and the task cards
+   (`cards`, `card_roles`, the clients' `commands` — loretile.server.cards,
+   wiki/Cards.md) — on their own
    connection and lock, so a conversation written never waits for a graph's
    commit, nor a graph's for it. [:conversations :url] (sqlite:///path);
    unset, `conversations.sqlite3` in the graphs file's folder.
@@ -52,8 +54,35 @@
                    ;; the graphs whose expert questions became conversations (once each)
                    "CREATE TABLE IF NOT EXISTS conversations_migrated (graph TEXT PRIMARY KEY, at INTEGER)"
                    ;; the messages' vectors, keyed by their text's hash (as the projection's)
-                   "CREATE TABLE IF NOT EXISTS vectors (hash TEXT, model TEXT, vec BLOB, PRIMARY KEY (hash, model))"]]
-        (.executeUpdate s sql)))
+                   "CREATE TABLE IF NOT EXISTS vectors (hash TEXT, model TEXT, vec BLOB, PRIMARY KEY (hash, model))"
+                   ;; TASK CARDS a client posts (wiki/Cards.md § 5, loretile.server.cards): kept
+                   ;; out of the messages' JSON — a claim is one conditional UPDATE of one row
+                   "CREATE TABLE IF NOT EXISTS cards (id TEXT PRIMARY KEY, conversation TEXT, graph TEXT, message TEXT,
+                     status TEXT, title TEXT, form TEXT, outcomes TEXT, roles TEXT, exclude TEXT, deadline INTEGER,
+                     decidable_until INTEGER, context_ref TEXT, decider TEXT, decider_name TEXT, decision TEXT,
+                     outcome TEXT, claimed_at INTEGER, values_ref TEXT, reason TEXT, client TEXT, via TEXT,
+                     external_id TEXT, created INTEGER, changed INTEGER)"
+                   "CREATE INDEX IF NOT EXISTS cards_open ON cards (status, deadline)"
+                   "CREATE INDEX IF NOT EXISTS cards_decider ON cards (decider)"
+                   "CREATE INDEX IF NOT EXISTS cards_conversation ON cards (conversation)"
+                   ;; a card's roles, one row each ('' — any person may decide it): the inbox
+                   ;; and a person's stamp read cards by role through this index
+                   "CREATE TABLE IF NOT EXISTS card_roles (role TEXT, card TEXT, PRIMARY KEY (role, card))"
+                   ;; a client's commands by their id: the first answer, kept for its retries
+                   "CREATE TABLE IF NOT EXISTS commands (client TEXT, id TEXT, hash TEXT, status INTEGER, answer TEXT,
+                     at INTEGER, PRIMARY KEY (client, id))"]]
+        (.executeUpdate s sql))
+      ;; a conversation's `key` (what started it once) and `prev` (the phase before it) as
+      ;; columns — indexed, never a scan of every conversation's messages; older rows'
+      ;; keys copied out of their first message once
+      (let [has (set (with-open [rs (.executeQuery s "PRAGMA table_info(conversations)")]
+                       (loop [acc []] (if (.next rs) (recur (conj acc (.getString rs "name"))) acc))))]
+        (when-not (has "key")
+          (.executeUpdate s "ALTER TABLE conversations ADD COLUMN key TEXT")
+          (.executeUpdate s "UPDATE conversations SET key = json_extract(messages, '$[0].key') WHERE json_extract(messages, '$[0].key') IS NOT NULL"))
+        (when-not (has "prev") (.executeUpdate s "ALTER TABLE conversations ADD COLUMN prev TEXT")))
+      (.executeUpdate s "CREATE INDEX IF NOT EXISTS conversations_key ON conversations (graph, key)")
+      (.executeUpdate s "CREATE INDEX IF NOT EXISTS conversations_prev ON conversations (prev)"))
     {:conn c :stmts (atom {}) :lock (Object.)}))
 
 (defonce db (delay (let [p (path-of @config/current)] (log "conversations in" p) (open p))))
@@ -65,7 +94,9 @@
 (defn forget-graph!
   "Graph `gid`'s conversations and their index gone (the graph deleted)."
   [gid]
-  (transact! #(do (exec! "DELETE FROM conversations WHERE graph=?" gid)
+  (transact! #(do (exec! "DELETE FROM card_roles WHERE card IN (SELECT id FROM cards WHERE graph=?)" gid)
+                  (exec! "DELETE FROM cards WHERE graph=?" gid)
+                  (exec! "DELETE FROM conversations WHERE graph=?" gid)
                   (exec! "DELETE FROM conversations_fts WHERE graph=?" gid)
                   (exec! "DELETE FROM conversations_migrated WHERE graph=?" gid)
                   nil)))

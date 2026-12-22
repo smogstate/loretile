@@ -80,7 +80,9 @@
   [p]
   #?(:clj (re-pattern (as-js p)) :cljs (re-pattern p)))
 
-(def ^:private decl-keys #{:value :required :nullable :enum :pattern :min :max :items :values :fields :distinct :description :labels :example :search :implements :kinds})
+(def ^:private decl-keys #{:value :required :nullable :enum :pattern :min :max :items :values :fields :distinct :description :labels :example :search :implements :kinds
+                            ;; wiki/Flow.md § 14: E8 (who writes the field), E14 (a personal value, kept in the vault, how long)
+                            :written-by :personal :retention})
 
 ;; --- JSON in: property names as sent ------------------------------------------------
 
@@ -218,6 +220,11 @@
       (has? :max) (assoc :max (both :max min))
       (has? :patterns) (assoc :patterns (vec (distinct (concat (:patterns a) (:patterns b)))))
       (or (:distinct a) (:distinct b)) (assoc :distinct true)
+      ;; personal once is personal everywhere below (a narrowing never lets a value into the log);
+      ;; the writer and the retention are the introducing declaration's (E8, E14)
+      (or (:personal a) (:personal b)) (assoc :personal true)
+      (has? :written-by) (assoc :written-by (both :written-by (fn [x _] x)))
+      (has? :retention) (assoc :retention (both :retention (fn [x _] x)))
       ;; the narrower's labels over the inherited ones, value by value
       (has? :labels) (assoc :labels (merge (:labels a) (:labels b)))
       (has? :items) (assoc :items (both :items narrow))
@@ -413,6 +420,12 @@
    :search [#{"words" "meaning" "none"} "words, meaning or none"]
    ;; a value a reader is shown as a model (a form's placeholder, «for example»)
    :example [#(or (string? %) (number? %)) "a text or a number"]
+   ;; E8: only this client (an API or MCP client's name) sets or changes the field
+   :written-by [#(and (string? %) (not (str/blank? %))) "a client's name"]
+   ;; E14: the value is kept in the vault, a reference in the graph; how long it is kept
+   :personal [boolean? "true or false"]
+   :retention [#(and (string? %) (or (= "erasable" %) (boolean (re-matches #"P(?=\d)(\d+Y)?(\d+M)?(\d+D)?" %))))
+               "erasable, or how long it is kept: P10Y, P6M, P30D"]
    :labels [#(and (map? %) (every? (fn [l] (or (string? l) (and (map? l) (seq l) (every? string? (vals l))))) (vals %)))
             "an object of value → label, a label a text or an object of language → text"]})
 
@@ -633,6 +646,15 @@
 
 (def iso-date-time (compile-pattern iso-date-time-source))
 
+(defn vault-ref?
+  "Is `v` a vault REFERENCE — {\"vault\" id} — the value a personal field
+   holds in the graph (wiki/Flow.md § 2.5, E14)?"
+  [v]
+  (and (map? v) (= 1 (count v)) (string? (get v "vault"))))
+
+(def ^:private vault-ref-schema
+  [:fn {:error/message "a personal value is kept in the vault" :rule "personal"} vault-ref?])
+
 (defn- ->malli
   "One expanded declaration → a Malli form, built by Loretile (no form from
    data); `c` the profile's context (a type-ref's allowed names)."
@@ -669,7 +691,11 @@
                          [:and :string [:fn {:error/message (str "should name one of: " (str/join ", " ok)) :rule "type-ref" :limit ok}
                                         (fn [v] (or (not (string? v)) (contains? ok? v)))]])
             :any)
-        s (if (:enum d) [:and s (into [:enum] (:enum d))] s)]
+        s (if (:enum d) [:and s (into [:enum] (:enum d))] s)
+        ;; a personal value (E14) is stored as its vault reference: the write check takes either —
+        ;; the raw value is judged by this schema before the server vaults it, and
+        ;; loretile.fold refuses one that reaches the log raw
+        s (if (:personal d) [:or vault-ref-schema s] s)]
     (if (:nullable d) [:maybe s] s)))
 
 (defn- fields-schema [c fs lenient?]
@@ -845,7 +871,10 @@
             (and (:enum d) (seq (labels-of d))) (assoc "x-enum-labels" (labels-of d))
             (seq (:description d)) (assoc "description" (:description d))
             (some? (:example d)) (assoc "examples" [(:example d)])
-            (seq (:chain d)) (assoc "x-value-type" (first (:chain d))))]
+            (seq (:chain d)) (assoc "x-value-type" (first (:chain d)))
+            ;; sent raw; the server keeps it in its vault (E14), and who may write it (E8)
+            (:personal d) (assoc "x-personal" true)
+            (:written-by d) (assoc "x-written-by" (:written-by d)))]
     (if (:nullable d) {"anyOf" [s {"type" "null"}]} s)))
 
 (defn- top-json-schema
@@ -898,6 +927,9 @@
       (seq (:patterns decl)) (assoc :patterns (:patterns decl))
       (:description decl) (assoc :description (:description decl))
       (:search decl) (assoc :search (:search decl))
+      (:personal decl) (assoc :personal true)
+      (:retention decl) (assoc :retention (:retention decl))
+      (:written-by decl) (assoc :written-by (:written-by decl))
       (labels-of decl) (assoc :labels (labels-of decl))
       (:items decl) (assoc :items (:base (:items decl)))
       (:enum (:items decl)) (assoc :item-enum (:enum (:items decl)))
@@ -970,9 +1002,16 @@
    its declared `search`, else by its kind — the key, text, a closed set of
    values, a list of texts by their words; numbers, dates and yes/no not at
    all. Meaning is chosen, never guessed: a declaration cannot tell a short
-   code from a long description, and every embedded field costs vectors."
-  [f identity]
-  (or (:search f)
+   code from a long description, and every embedded field costs vectors.
+   A PERSONAL field is never indexed (its value is in the vault; found by
+   `vault`'s exact lookup alone); a RECORD type's fields (`record?`) are not
+   unless declared (E8, E14)."
+  [f identity & [record?]]
+  (cond
+    (:personal f) "none"
+    (:search f) (:search f)
+    record? "none"
+    :else
       (cond (= identity (:name f)) "words"
             (or (#{"text" "type-ref"} (:base f)) (seq (:enum f))) "words"
             (and (= "list" (:base f)) (= "text" (:items f))) "words"
@@ -987,6 +1026,36 @@
   (when (typed? p)
     (let [modes (for [t (:node-types p) :when (checked? p (:id t))
                       f (:fields (describe p (:id t)))]
-                  [(:name f) (search-of f (:identity t))])
+                  [(:name f) (search-of f (:identity t) (:record t))])
           names (fn [m] (vec (sort (distinct (keep (fn [[n x]] (when (= m x) n)) modes)))))]
       {:search (names "words") :embed (names "meaning")})))
+
+;; --- records, writers, personal values (wiki/Flow.md § 14: E8, E14) -------------------
+
+(defn record-type?
+  "Is node type `kind` of profile `p` a RECORD type — its type node's
+   `record: true` (E8): written by a named client only, immutable, never a
+   person's to edit or review?"
+  [p kind]
+  (boolean (some #(and (= kind (:id %)) (true? (:record %))) (:node-types p))))
+
+(defonce ^:private marks-memo (atom {}))
+
+(defn field-marks
+  "Type `kind`'s fields under profile `p` that carry a writer or are
+   personal: {:written-by {name client} :personal {name retention-or-nil}}
+   (each empty when none) — what the write check asks of every node-set,
+   calculated once per profile and type."
+  [p kind]
+  (let [k [p kind]]
+    (or (get @marks-memo k)
+        (let [fs (when (checked? p kind) (try (fields-of (ctx p) kind) (catch #?(:clj Exception :cljs :default) _ nil)))
+              m {:written-by (into {} (for [[n {:keys [decl]}] fs :when (string? (:written-by decl))] [n (:written-by decl)]))
+                 :personal (into {} (for [[n {:keys [decl]}] fs :when (:personal decl)] [n (:retention decl)]))}]
+          (swap! marks-memo #(assoc (if (> (count %) 512) {} %) k m))
+          m))))
+
+(defn personal?
+  "Does profile `p` declare any personal field?"
+  [p]
+  (boolean (some (fn [t] (seq (:personal (field-marks p (:id t))))) (:node-types p))))

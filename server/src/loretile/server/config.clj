@@ -58,8 +58,13 @@
    [[:auth :session-hours] :int 12]             ; a session's lifetime; then the IdP is asked again
    [[:auth :allowed-domains] :strings nil]      ; admit only these verified email domains (oidc, bearer); unset: everyone the IdP signs in
    [[:auth :allowed-groups] :strings nil]       ; admit only members of these groups (the roles claim; oidc, bearer); unset: everyone
+   [[:auth :new-graph-access] :keyword :viewer] ; what everyone signed in gets on a NEW graph (its maker owns it): :none, :viewer or :editor
    [[:graphs :url] :string "sqlite://data/loretile.sqlite3"]   ; the event store and the projection (relative: the working dir)
-   [[:conversations :url] :string nil]])        ; the conversations' own SQLite file (sqlite://…); unset: conversations.sqlite3 beside the graphs file
+   [[:conversations :url] :string nil]          ; the conversations' own SQLite file (sqlite://…); unset: conversations.sqlite3 beside the graphs file
+   [[:vault :url] :string nil]                  ; the vault's own SQLite file (sqlite://…), personal values (wiki/Flow.md § 2.5, E14); unset: vault.sqlite3 beside the graphs file
+   [[:vault :key] :string nil]                  ; ENVIRONMENT ONLY (VAULT_KEY): 32 random bytes, base64 — the vault's AES-GCM key; never in the file, never logged; unset: personal fields are refused
+   [[:addons] :addons nil]                      ; add-ons asked for a graph's problems (E13): {name {:url "https://…" :token "…"}} — POST <url>/problems {graph node?}
+   [[:clients] :client-settings nil]])           ; per named client (wiki/Cards.md): {name {:ticket-key "…" (E18 tickets, ≥ 32 chars) :decide-url "https://…" (where the app sends a card's decision)}}
 
 (defn env-name [path]
   (-> (str/join "_" (map name path)) (str/replace "-" "_") str/upper-case))
@@ -77,6 +82,10 @@
     :symbol (symbol (str/trim s))
     ;; {name token}, as EDN: API_CLIENTS='{"billing" "tok-1" "crm" "tok-2"}'
     :clients (try (let [m (edn/read-string s)] (when (map? m) m)) (catch Exception _ nil))
+    ;; CLIENTS='{"flow" {:ticket-key "…" :decide-url "https://flow.acme.com/decide"}}'
+    :client-settings (try (let [m (edn/read-string s)] (when (map? m) m)) (catch Exception _ nil))
+    ;; ADDONS='{"flow" {:url "https://flow.acme.com" :token "…"}}'
+    :addons (try (let [m (edn/read-string s)] (when (map? m) m)) (catch Exception _ nil))
     ;; comma-separated: AUTH_ALLOWED_DOMAINS=acme.com,acme.de
     :strings (vec (remove str/blank? (map str/trim (str/split s #","))))))
 
@@ -85,12 +94,29 @@
    ;; a client's name is its actor on every write: never one a person's id starts with (a-, u-)
    :clients #(and (map? %) (every? (some-fn string? keyword?) (keys %)) (every? (fn [t] (and (string? t) (seq t))) (vals %))
                   (not-any? (fn [n] (re-find #"^[au]-" (name n))) (keys %)))
-   :strings #(and (vector? %) (every? string? %))})
+   :strings #(and (vector? %) (every? string? %))
+   ;; an add-on: where it answers, and the token it is asked with (E13)
+   :addons #(and (map? %) (every? (some-fn string? keyword?) (keys %))
+                 (every? (fn [v] (and (map? v) (string? (:url v)) (re-find #"^https?://" (:url v))
+                                      (or (nil? (:token v)) (string? (:token v)))))
+                         (vals %)))
+   :client-settings #(and (map? %) (every? (some-fn string? keyword?) (keys %))
+                          (every? (fn [v] (and (map? v) (every? #{:ticket-key :decide-url} (keys v))
+                                               (or (nil? (:ticket-key v)) (and (string? (:ticket-key v)) (>= (count (:ticket-key v)) 32)))
+                                               (or (nil? (:decide-url v)) (and (string? (:decide-url v)) (re-find #"^https?://" (:decide-url v))))))
+                                  (vals %)))})
 
 (defn- wanted [type]
-  (if (= :clients type) "{name token}, no name starting with a- or u- (a person's id)" (name type)))
+  (case type
+    :clients "{name token}, no name starting with a- or u- (a person's id)"
+    :client-settings "{name {:ticket-key \"≥ 32 characters\" :decide-url \"http(s)://…\"}}"
+    :addons "{name {:url \"http(s)://…\" :token \"…\"}}"
+    (name type)))
 
 (defn- check-file [m]
+  ;; the vault's key never sits in a file beside the data it protects (E14)
+  (when (some? (get-in m [:vault :key]))
+    (throw (ex-info "[:vault :key] is set from the environment only (VAULT_KEY), never in the config file" {:path [:vault :key]})))
   (doseq [[path type] spec
           :let [v (get-in m path)]
           :when (and (some? v) (not ((fits? type) v)))]

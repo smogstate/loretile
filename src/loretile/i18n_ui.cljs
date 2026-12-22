@@ -86,6 +86,9 @@
    :ui/decl-k-search {:ru "поиск" :de "Suche" :en "search"}
    :ui/decl-k-implements {:ru "реализует интерфейс" :de "implementiert die Schnittstelle" :en "implements the interface"}
    :ui/decl-k-kinds {:ru "что можно назвать (type, interface)" :de "was genannt werden darf (type, interface)" :en "what it may name (type, interface)"}
+   :ui/decl-k-personal {:ru "персональные данные (в хранилище)" :de "personenbezogene Daten (im Tresor)" :en "personal data (in the vault)"}
+   :ui/decl-k-retention {:ru "срок хранения (erasable, P10Y)" :de "Aufbewahrung (erasable, P10Y)" :en "kept for (erasable, P10Y)"}
+   :ui/decl-k-written-by {:ru "пишет только система" :de "schreibt nur das System" :en "written only by the system"}
    :ui/decl-search-words {:ru "по словам" :de "nach Wörtern" :en "by its words"}
    :ui/decl-search-meaning {:ru "по смыслу (и по словам)" :de "nach Bedeutung (und Wörtern)" :en "by meaning (and words)"}
    :ui/decl-search-none {:ru "не искать" :de "nicht suchen" :en "not searched"}
@@ -1037,6 +1040,19 @@
                         :en "A course teaches this topic — remove it from the course targets first"}
    :ui/error-bad-import {:ru "Файл не импортирован: событие в нём не прошло проверку — граф не изменился. {detail}" :de "Datei nicht importiert: ein Ereignis darin hat die Prüfung nicht bestanden — der Graph ist unverändert. {detail}" :en "File not imported: an event in it failed the check — the graph is unchanged. {detail}"}
    :ui/error-included-read-only {:ru "Не сохранено: {detail} — из подключённой онтологии; её объявления здесь только читаются." :de "Nicht gespeichert: {detail} stammt aus einer eingebundenen Ontologie — ihre Deklarationen sind hier nur lesbar." :en "Not saved: {detail} comes from an included ontology — its declarations are read-only here."}
+   ;; records, writers, personal values (wiki/Flow.md § 14: E8, E14)
+   :ui/error-record-read-only {:ru "Не сохранено: {node} — запись, её пишет только подключённая система, человек её не меняет и не отмечает просмотренной." :de "Nicht gespeichert: {node} ist ein Protokolleintrag — nur das angebundene System schreibt ihn; ein Mensch ändert ihn nicht und markiert ihn nicht als geprüft." :en "Not saved: {node} is a record — only the connected system writes it; a person neither changes it nor marks it reviewed."}
+   :ui/error-record-immutable {:ru "Не сохранено: запись {node} уже написана — она только дополняется новыми полями, а написанное не меняется." :de "Nicht gespeichert: der Eintrag {node} ist geschrieben — er bekommt nur neue Felder, Geschriebenes ändert sich nicht." :en "Not saved: the record {node} is written — it only gains new fields; what it holds never changes."}
+   :ui/error-field-written-by {:ru "Не сохранено: поле «{field}» узла {node} пишет только система «{client}»." :de "Nicht gespeichert: das Feld „{field}“ von {node} schreibt nur das System „{client}“." :en "Not saved: the field “{field}” of {node} is written only by the system “{client}”."}
+   :ui/error-personal-not-vaulted {:ru "Не сохранено: поле «{field}» узла {node} — персональные данные; они хранятся в хранилище сервера, а в журнал графа попадает только ссылка." :de "Nicht gespeichert: das Feld „{field}“ von {node} sind personenbezogene Daten — sie liegen im Tresor des Servers, ins Protokoll des Graphen kommt nur ein Verweis." :en "Not saved: the field “{field}” of {node} is personal data — it is kept in the server's vault, and only a reference goes into the graph's log."}
+   :ui/error-vault-unavailable {:ru "Не сохранено: поле «{field}» узла {node} — персональные данные, а у сервера нет ключа хранилища (VAULT_KEY). Попросите администратора его задать." :de "Nicht gespeichert: das Feld „{field}“ von {node} sind personenbezogene Daten, und der Server hat keinen Tresorschlüssel (VAULT_KEY). Bitten Sie den Administrator, ihn zu setzen." :en "Not saved: the field “{field}” of {node} is personal data, and the server has no vault key (VAULT_KEY). Ask its administrator to set one."}
+   :ui/record-note {:ru "Запись: её написала система «{who}» — так было, а не проверенный людьми факт; здесь она только читается." :de "Protokolleintrag: das System „{who}“ hat ihn geschrieben — was geschah, keine von Menschen geprüfte Tatsache; hier nur lesbar." :en "A record: the system “{who}” wrote it — what happened, not a fact people curated; read-only here."}
+   :ui/field-personal {:ru "личное" :de "persönlich" :en "personal"}
+   :ui/field-personal-about {:ru "Персональные данные: значение хранится в хранилище сервера, в журнале графа — только ссылка на него." :de "Personenbezogene Daten: der Wert liegt im Tresor des Servers, im Protokoll des Graphen nur ein Verweis darauf." :en "Personal data: the value is kept in the server's vault; the graph's log holds only a reference to it."}
+   :ui/field-erased {:ru "значение удалено из хранилища" :de "Wert aus dem Tresor gelöscht" :en "value erased from the vault"}
+   ;; an add-on's problems shown as gaps (E13)
+   :ui/addon-from {:ru "по словам «{addon}»" :de "laut „{addon}“" :en "says “{addon}”"}
+   :ui/addon-problems-head {:ru "Замечания подключённых систем ({n})" :de "Hinweise angebundener Systeme ({n})" :en "Notes from connected systems ({n})"}
    :ui/error-own-name-slash {:ru "Имя «{detail}» содержит «/» — так называются объявления подключённых онтологий (префикс/имя). Назовите без «/»." :de "Der Name „{detail}“ enthält „/“ — so heißen Deklarationen eingebundener Ontologien (Präfix/Name). Wählen Sie einen Namen ohne „/“." :en "The name “{detail}” holds a “/” — that is how an included ontology's declarations are named (prefix/name). Name it without “/”."}
    :ui/import-forked {:ru "Онтология импортирована как самостоятельная: подключённые объявления стали её собственными и больше не обновляются." :de "Ontologie als eigenständige importiert: die eingebundenen Deklarationen sind jetzt ihre eigenen und werden nicht mehr aktualisiert." :en "Ontology imported on its own: its included declarations are now its own and are no longer updated."}
    :ui/error-bad-edn {:ru "Файл не прочитан: это не log.edn — граф не изменился." :de "Datei nicht gelesen: das ist kein log.edn — der Graph ist unverändert." :en "File not read: this is not a log.edn — the graph is unchanged."}
@@ -1155,6 +1171,19 @@
    :ui/conv-ai-mention {:ru "ассистент" :de "assistent" :en "assistant"}
    :ui/conv-thinking {:ru "Ассистент думает…" :de "Der Assistent denkt nach…" :en "The assistant is thinking…"}
    :ui/conv-ai-failed {:ru "Ассистент не ответил: {why}" :de "Der Assistent hat nicht geantwortet: {why}" :en "The assistant did not answer: {why}"}
+   ;; task cards a client posts and a person decides (wiki/Cards.md)
+   :ui/tasks-heading {:ru "Мои задачи ({n})" :de "Meine Aufgaben ({n})" :en "My tasks ({n})"}
+   :ui/task-due {:ru "срок: {when}" :de "fällig: {when}" :en "due {when}"}
+   :ui/task-open-conv {:ru "Открыть обсуждение" :de "Diskussion öffnen" :en "Open the conversation"}
+   :ui/task-expired {:ru "Срок истёк — решение не принято." :de "Die Frist ist abgelaufen — nicht entschieden." :en "Past its deadline — not decided."}
+   :ui/task-taken {:ru "Уже решено: {name}." :de "Schon entschieden: {name}." :en "Already decided by {name}."}
+   :ui/task-withdrawn {:ru "Задача отозвана." :de "Die Aufgabe wurde zurückgezogen." :en "The task was withdrawn."}
+   :ui/task-not-allowed {:ru "Эту задачу вам решать нельзя." :de "Diese Aufgabe dürfen Sie nicht entscheiden." :en "You may not decide this task."}
+   :ui/task-failed {:ru "Решение не отправлено: {why}" :de "Die Entscheidung wurde nicht gesendet: {why}" :en "The decision was not sent: {why}"}
+   :ui/task-line-open {:ru "Задача: {title}" :de "Aufgabe: {title}" :en "Task: {title}"}
+   :ui/task-line-decided {:ru "Задача «{title}»: {outcome} — {name}" :de "Aufgabe «{title}»: {outcome} — {name}" :en "Task «{title}»: {outcome} — {name}"}
+   :ui/task-line-withdrawn {:ru "Задача «{title}» отозвана" :de "Aufgabe «{title}» zurückgezogen" :en "Task «{title}» withdrawn"}
+   :ui/task-line-expired {:ru "Задача «{title}»: срок истёк" :de "Aufgabe «{title}»: Frist abgelaufen" :en "Task «{title}»: past its deadline"}
    :ui/conv-ai-empty {:ru "пустой ответ" :de "leere Antwort" :en "an empty answer"}
    :ui/conv-ai-proposes {:ru "Предлагаю изменения — примите или отклоните каждое." :de "Ich schlage Änderungen vor — übernehmen oder verwerfen Sie jede." :en "I propose changes — accept or discard each."}
    :ui/conv-card-node {:ru "Новый узел: {title}" :de "Neuer Knoten: {title}" :en "New node: {title}"}

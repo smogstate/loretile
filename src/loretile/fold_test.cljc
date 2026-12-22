@@ -3151,3 +3151,90 @@ its processes and roles.'''@en .
   (is (schema/shipped? "urn:loretile:pack:core"))
   (is (schema/shipped? (schema/demo-id "sql")))
   (is (not (schema/shipped? "urn:acme:pack:core"))))
+
+;; --- records, writers, personal values (wiki/Flow.md § 14: E8, E14) -------------------
+
+(def ^:private flow-ontology
+  [(ch [:graph-set {:ontology "ontology" :title "Flow"}]
+       [:node-set "StepRun" {:title "Step run" :properties {"record" true "fields" {"step" {"value" "text"} "outcome" {"value" "text"}}}}]
+       [:node-set "Case" {:title "Case" :properties {"fields" {"state" {"value" "text" "written-by" "flow"}
+                                                               "email" {"value" "text" "pattern" "^[^@]+@[^@]+$" "personal" true "retention" "erasable"}
+                                                               "note" {"value" "text"}}}}]
+       [:edge-set "StepRun" :of "Case" {:label "of"}])])
+
+(defn- flow-data [& events]
+  (let [copy (f/ontology-copy-op (f/kg flow-ontology) "urn:test:flow" "v1")]
+    (f/kg (into [(ch [:graph-set {:title "Cases"}] copy)] events))))
+
+(defn- by [actor & ops] (assoc (ch-ops ops) :ev/actor actor))
+
+(deftest a-record-is-written-by-a-client-and-stays-as-written
+  (let [kg (flow-data)
+        p (:profile kg)
+        run {:title "Run 1" :kind :StepRun :properties {"step" "check"}}]
+    (is (typing/record-type? p :StepRun) "record: true on the type node")
+    (is (not (typing/record-type? p :Case)))
+    (is (f/client? "flow") "a client's name") (is (not (f/client? "a-anna")) "a person") (is (not (f/client? "loretile")) "the core")
+    (is (= :record-read-only (:error (f/guard kg (by "a-anna" [:node-set "r1" run])))) "a person writes no record")
+    (is (= :record-read-only (:error (f/guard kg (by "loretile" [:node-set "r1" run])))) "nor does the core")
+    (is (nil? (f/guard kg (by "flow" [:node-set "r1" run]))) "a named client does")
+    (let [kg (f/apply-event kg (by "flow" [:node-set "r1" run]))]
+      (is (nil? (f/guard kg (by "flow" [:node-set "r1" {:properties {"outcome" "done"}}]))) "it gains a field it lacked")
+      (is (nil? (f/guard kg (by "flow" [:node-set "r1" {:title "Run 1" :properties {"step" "check"}}]))) "the same values again: no change")
+      (is (= {:error :record-immutable :detail ["r1" "step"]} (f/guard kg (by "flow" [:node-set "r1" {:properties {"step" "other"}}]))) "never changes one")
+      (is (= {:error :record-immutable :detail ["r1" "title"]} (f/guard kg (by "flow" [:node-set "r1" {:title "Run one"}]))))
+      (is (= :record-read-only (:error (f/guard kg (by "a-anna" [:node-set "r1" {:reviewed true}])))) "a person reviews none")
+      (is (= :record-read-only (:error (f/guard kg (by "a-anna" [:node-set "r1" {:properties {"outcome" "x"}}])))) "nor edits one")
+      (is (= :record-read-only (:error (f/guard kg (by "a-anna" [:node-remove "r1"])))))
+      (is (= :record-immutable (:error (f/guard kg (by "flow" [:node-remove "r1"])))) "a client removes none")
+      (testing "out of the review count and the galaxies: the row says «record»; its fields not indexed"
+        (let [cfg (gs/search-config kg)]
+          (is (= #{:StepRun} (:records cfg)))
+          (is (= "record" (:reviewed (gs/node-row :concepts "r1" (get-in kg [:concepts "r1"]) cfg))))
+          (is (nil? (:reviewed (gs/node-row :concepts "c1" {:title "C" :kind :Case} cfg))))
+          (is (not-any? #{"step"} (:search cfg)) "a record type's fields are search none unless declared")))
+      (testing "the assistant reads it as a record"
+        (is (str/includes? (gt/open-node {:kg kg} "r1") "a RECORD written by flow")))))
+  (testing "a record graph: the graph property :records"
+    (let [kg (flow-data)]
+      (is (nil? (f/guard kg (ch [:graph-set {:records true}]))))
+      (is (f/records-graph? (f/apply-event kg (ch [:graph-set {:records true}]))))
+      (is (= :invalid-schema (:error (f/guard kg (ch [:graph-set {:records "yes"}]))))))))
+
+(deftest a-field-written-by-a-client-is-the-clients
+  (let [kg (flow-data (by "flow" [:node-set "c1" {:title "Case 1" :kind :Case :properties {"state" "open"}}]))]
+    (is (= {:error :field-written-by :detail ["c1" "state" "flow"]} (f/guard kg (by "a-anna" [:node-set "c1" {:properties {"state" "closed"}}]))))
+    (is (= :field-written-by (:error (f/guard kg (by "crm" [:node-set "c1" {:properties {"state" "closed"}}])))) "another client neither")
+    (is (= :field-written-by (:error (f/guard kg (by "a-anna" [:node-set "c1" {:properties {"state" nil}}])))) "nor removes it")
+    (is (= :field-written-by (:error (f/guard kg (by "a-anna" [:node-set "c2" {:title "Case 2" :kind :Case :properties {"state" "open"}}])))) "nor sets it on a new node")
+    (is (nil? (f/guard kg (by "flow" [:node-set "c1" {:properties {"state" "closed"}}]))) "its client changes it")
+    (is (nil? (f/guard kg (by "a-anna" [:node-set "c1" {:properties {"note" "call back"}}]))) "a person edits the other fields")
+    (is (nil? (f/guard kg (by "a-anna" [:node-set "c1" {:properties {"state" "open" "note" "x"}}]))) "the same value again is no change")))
+
+(deftest a-personal-value-enters-the-log-only-as-a-reference
+  (let [kg (flow-data (ch [:node-set "c1" {:title "Case 1" :kind :Case}]))
+        p (:profile kg)]
+    (is (= {"email" "erasable"} (:personal (typing/field-marks p :Case))))
+    (is (typing/personal? p))
+    (is (= {:error :personal-not-vaulted :detail ["c1" "email"]} (f/guard kg (ch [:node-set "c1" {:properties {"email" "anna@bank.de"}}])))
+        "a raw value is refused: the server's write path puts it in the vault first")
+    (is (nil? (f/guard kg (ch [:node-set "c1" {:properties {"email" {"vault" "v-1"}}}]))) "its reference is stored")
+    (is (nil? (f/guard kg (ch [:node-set "c1" {:properties {"email" nil}}]))) "and removed")
+    (testing "the raw value is judged by the field's own rules before it is vaulted"
+      (is (nil? (typing/node-problems p {:kind :Case :properties {"email" "anna@bank.de"}} true)))
+      (is (contains? (typing/node-problems p {:kind :Case :properties {"email" "no-at-sign"}} true) "email")))
+    (testing "never indexed, said to a reader"
+      (is (not-any? #{"email"} (:search (gs/search-config kg))))
+      (let [f (some #(when (= "email" (:name %)) %) (:fields (typing/describe p :Case)))]
+        (is (= [true "erasable"] ((juxt :personal :retention) f))))
+      (is (true? (get-in (typing/json-schema p :Case) ["properties" "email" "x-personal"]))))
+    (testing "the declaration keys are checked"
+      (let [bad (fn [d] (set (map :error (typing/declaration-problems p d "Case.x"))))]
+        (is (= #{:bad-declaration} (bad {"value" "text" "personal" "yes"})))
+        (is (= #{:bad-declaration} (bad {"value" "text" "retention" "ten years"})))
+        (is (= #{:bad-declaration} (bad {"value" "text" "written-by" ""})))
+        (is (empty? (bad {"value" "text" "personal" true "retention" "P10Y" "written-by" "flow"})))))
+    (testing "a narrowing never makes a personal field ordinary"
+      (let [p2 {:interfaces [{:id :Contact :fields (typing/->fields {"email" {"value" "text" "personal" true}})}]
+                :node-types [{:id :T :implements #{:Contact} :fields (typing/->fields {"email" {"personal" false "required" true}})}]}]
+        (is (= {"email" nil} (:personal (typing/field-marks p2 :T))))))))

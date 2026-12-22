@@ -790,16 +790,22 @@
 (def admin? (role? "admin"))
 (def viewer? "Reads only (admin wins over viewer)." (and (role? "viewer") (not admin?)))
 
+(defonce ^{:doc "Signed in: {graph-id role} — this person's role on each graph the
+  server lists (:viewer :editor :owner, loretile.server.access), kept by
+  `sync/refresh-list!`. Empty with no sign-in: no roles."}
+  roles (r/atom {}))
+
 (defn read-only?
-  "May this person write nothing into graph `id` — a demo's original, or they
-   are a viewer?"
+  "May this person write nothing into graph `id` — a demo's original, they
+   are a viewer, or the server says their role on it is viewer?"
   [id]
-  (or viewer? (demo-original? id)))
+  (or viewer? (demo-original? id) (= :viewer (get @roles id))))
 
 (defn may-delete?
-  "May this person delete a graph for good? Signed in by the proxy: admins only."
-  []
-  (or (not signed-in) admin?))
+  "May this person delete graph `id` for good? Signed in: its owners only (an
+   admin owns every graph)."
+  [id]
+  (or (not signed-in) (= :owner (get @roles id))))
 
 (defn add-graph-row!
   "A graph the server made for this person (a duplicate, sync/duplicate!):

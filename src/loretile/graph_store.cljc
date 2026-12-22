@@ -147,14 +147,20 @@
    `typing/search-fields`; 2026-12-20); the graph's own :search-fields /
    :embed-fields, when it sets either, override it for that graph."
   [heads]
-  (let [g (:graph heads)]
-    (if (or (seq (:search-fields g)) (seq (:embed-fields g)))
-      {:search (:search-fields g) :embed (:embed-fields g)}
-      (let [p (:profile heads) [k v] @derived]
+  (let [g (:graph heads)
+        p (:profile heads)
+        [k v] @derived
         ;; asked once per event at a projection's build: the profile's answer kept
-        (if (identical? k p)
-          (or v {:search nil :embed nil})
-          (let [v (typing/search-fields p)] (reset! derived [p v]) (or v {:search nil :embed nil})))))))
+        [fields records] (if (identical? k p)
+                           v
+                           (let [v [(typing/search-fields p)
+                                    ;; E8: the record types, whose rows the `reviewed` column marks «record»
+                                    (not-empty (set (keep #(when (:record %) (:id %)) (:node-types p))))]]
+                             (reset! derived [p v]) v))]
+    (cond-> (if (or (seq (:search-fields g)) (seq (:embed-fields g)))
+              {:search (:search-fields g) :embed (:embed-fields g)}
+              (or fields {:search nil :embed nil}))
+      records (assoc :records records))))
 
 (defn fold-yo
   "Text as the word index holds it and is asked: «ё» as «е» — Russian writes
@@ -170,9 +176,11 @@
 (defn- reviewer
   "The `reviewed` column: who reviewed node or edge `x` — and for what an
    INCLUDE wrote, read-only here, the include itself (wiki/Ontology-Includes.md
-   § 2.6): out of «Not reviewed (N)» and the review queue."
-  [x]
-  (or (get-in x [:reviewed :by]) (when (:included-from x) "include")))
+   § 2.6), and for a node of a RECORD type (`records`, E8) «record»: out of
+   «Not reviewed (N)», the review queue and the galaxies."
+  [x & [records]]
+  (or (get-in x [:reviewed :by]) (when (:included-from x) "include")
+      (when (and records (contains? records (:kind x))) "record")))
 
 (defn node-row
   "A node filed under `at` as the columns of `nodes`, and its full-text
@@ -180,12 +188,12 @@
    fields: they are words too) — weighted apart by the store's search.
    `cfg`: the graph's `search-config`."
   ([at id n] (node-row at id n nil))
-  ([at id n {:keys [search embed]}]
+  ([at id n {:keys [search embed records]}]
    (let [text (node-text n embed)]
      {:id id :class (name at) :status (some-> (:status n) kw-str)
       :title (:title n) :short (short-of n)
       :parent (or (:concept-id n) (:primary-concept-id n))
-      :text text :text_hash (text-hash text) :data (->json n) :reviewed (reviewer n)
+      :text text :text_hash (text-hash text) :data (->json n) :reviewed (reviewer n records)
       :fts-title (fold-yo (str (:title n))) :fts-fields (fold-yo (fields-text n search))
       :fts-text (fold-yo (str/join ". " (remove str/blank? [(body-text n) (fields-text n embed)])))})))
 

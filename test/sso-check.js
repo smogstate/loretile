@@ -77,13 +77,13 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     }, gid);
     check(forged === 403, `an edit signed as another author: 403 (${forged})`);
 
-    // ROLES (LORETILE_ROLES): neither viewer nor admin edits as before but deletes no graph
+    // ROLES (LORETILE_ROLES): neither viewer nor admin edits as before; who deletes is the
+    // graph's grants' (wiki/Sign-In.md § 4) — its maker owns it (roles-check covers the rest)
     const post = (pg, op, body) => pg.evaluate(async (op, body) =>
       (await fetch('api/graph/' + op, { method: 'POST', headers: { 'Content-Type': 'application/edn' }, body })).status, op, body);
     await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(600);
-    check(await page.$('.graphs-page button.delete') === null && await page.$('.graphs-page button.rename') !== null,
-      'an editor: rename and archive, no Delete');
-    check(await post(page, 'delete', `{:graph "${gid}"}`) === 403, 'and the server refuses their delete (403)');
+    check(await page.$('.graphs-page button.delete') !== null && await page.$('.graphs-page button.rename') !== null,
+      'the maker of a copy owns it: rename, archive and Delete');
 
     // a viewer: the graph read-only, nothing that writes offered, every write refused
     const as = async (roles) => {
@@ -109,6 +109,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(await post(viewer, 'conversations', `{:graph "${gid}" :op "start" :target {:graph true} :text "Вопрос"}`) === 403
       && await post(viewer, 'conversations', `{:graph "${gid}" :op "list"}`) === 200, 'they read conversations but start none');
     check(await post(viewer, 'rows', `{:graph "${gid}"}`) === 200, 'and read the graph');
+    check(await post(await as('editor'), 'delete', `{:graph "${gid}"}`) === 403, 'someone who does not own it deletes nothing (403)');
     // but keeps views of their own: saved, deleted — never pinned for everyone, nor someone else's
     const rc = '[{:step "query" :text "MATCH (n) RETURN n"}]';
     const sv = await viewer.evaluate(async (gid, rc) => {

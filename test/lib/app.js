@@ -27,6 +27,31 @@ const freePort = () => new Promise((ok, no) => {
   s.listen(0, () => { const { port } = s.address(); s.close(() => ok(port)); });
 });
 
+// CHECK_SIGNED_IN=<login> (wiki/Sign-In.md § 4): run any check signed in — the
+// server trusts the proxy's headers, and every request the check makes (its
+// pages', its own fetches) names that person, so per-graph roles apply: what
+// the check makes it owns, the demos it reads. The check's own fetches (from
+// node: seeding, the operator's deletes) carry the «admin» role too.
+const SIGNED_IN = process.env.CHECK_SIGNED_IN || '';
+if (SIGNED_IN) {
+  // every new page of every context (the module's exports are read-only: its class's prototype is not)
+  const { CdpBrowserContext } = require('puppeteer-core');
+  const newPage = CdpBrowserContext.prototype.newPage;
+  CdpBrowserContext.prototype.newPage = async function (...a) {
+    const pg = await newPage.apply(this, a);
+    await pg.setExtraHTTPHeaders({ LORETILE_USER: SIGNED_IN });
+    return pg;
+  };
+  const f = globalThis.fetch;
+  globalThis.fetch = (url, init = {}) => {
+    const h = new Headers(init.headers || {});
+    if (/^http:\/\/localhost:\d+\//.test(String(url)) && !h.has('LORETILE_USER')) {
+      h.set('LORETILE_USER', SIGNED_IN); h.set('LORETILE_ROLES', 'admin');
+    }
+    return f(url, { ...init, headers: h });
+  };
+}
+
 let classpath;
 const cp = () => classpath || (classpath = execFileSync('clojure', ['-Spath'], {
   cwd: path.join(ROOT, 'server'),
@@ -110,7 +135,8 @@ async function startApp(opts = {}) {
   if (opts.embedModel) llm.push(`:embed-url "http://127.0.0.1:9/never"`, `:embed-model ${edn(opts.embedModel)}`);
   if (opts.nativeTools === false) llm.push(":native-tools false");
   fs.writeFileSync(path.join(dir, 'config.edn'),
-    `{:server {:port ${port}} :app {:demos ${opts.demos ? 'true' : 'false'}} :llm {${llm.join(' ')}} ${opts.config || ''}}`);
+    `{:server {:port ${port}} :app {:demos ${opts.demos ? 'true' : 'false'}} :llm {${llm.join(' ')}} ${opts.config || ''}`
+    + `${SIGNED_IN && !/:auth /.test(opts.config || '') ? ' :auth {:trust-headers true}' : ''}}`);
   let log = '';
   let proc;
   const boot = async () => {
@@ -149,7 +175,8 @@ async function startApp(opts = {}) {
     async seed(gid, logEdn) {
       gid = urn(gid);
       const r = await fetch(`${base}api/graph/append`, {
-        method: 'POST', headers: { 'content-type': 'application/edn' }, body: `{:graph "${gid}" :after 0 :events ${learning(logEdn)}}`,
+        // signed in, a seed is an import: its events keep their own authors
+        method: 'POST', headers: { 'content-type': 'application/edn' }, body: `{:graph "${gid}" :after 0${SIGNED_IN ? ' :create true' : ''} :events ${learning(logEdn)}}`,
       });
       const text = await r.text();
       if (!r.ok || /:error/.test(text)) throw new Error(`seeding ${gid} failed: ${r.status} ${text.slice(0, 400)}`);

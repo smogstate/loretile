@@ -345,6 +345,25 @@
 (defonce ^:private hide-included
   (r/atom (try (set (js->clj (js/JSON.parse (or (.getItem js/localStorage hide-included-key) "[]")))) (catch :default _ #{}))))
 (defn- includes-here? "An ontology graph holding includes?" [kg] (and (:ontology-graph? kg) (seq (get-in kg [:graph :includes]))))
+(defonce ^:private no-records-memo (atom nil))
+(defn- without-records
+  "`kg` as the DEFAULT map draws it (no view on): without its RECORDS
+   (wiki/Flow.md § 14, E8 — what happened, not the graph's shape) and every
+   link touching them; a view shows them when it asks for them."
+  [kg]
+  (let [p (fold/defined kg)]
+    (if (or (:ontology-graph? kg) (not-any? :record (:node-types p)))
+      kg
+      (let [[k r] @no-records-memo]
+        (if (identical? k kg)
+          r
+          (let [gone (set (keep (fn [[id c]] (when (fold/record-node? p c) id)) (:concepts kg)))
+                r (-> (apply dissoc kg (filter #(= "loretile.fold" (namespace %)) (filter keyword? (keys kg))))
+                      (update :concepts #(apply dissoc % gone))
+                      (update :edges #(into #{} (remove (fn [e] (or (gone (:from e)) (gone (:to e))))) %)))]
+            (reset! no-records-memo [kg r])
+            r))))))
+
 (defonce ^:private own-only-memo (atom nil))
 (defn- without-included
   "`kg` as the map draws it: with «Hide included» on for the open graph, its
@@ -2834,7 +2853,9 @@
         ids (get (scene/info) "ids")
         in? (set ids)]
     ;; what an include wrote is read-only — nobody reviews it here (wiki/Ontology-Includes.md § 2.6)
-    {:ids (filterv #(let [c (get-in skg [:concepts %])] (and (= :accepted (:status c)) (not (fold/reviewed? c)) (not (fold/included? c)))) ids)
+    ;; nor a record (E8): what happened, a client's — never a person's to review
+    {:ids (filterv #(let [c (get-in skg [:concepts %])] (and (= :accepted (:status c)) (not (fold/reviewed? c)) (not (fold/included? c))
+                                                             (not (fold/record-node? (fold/defined skg) c)))) ids)
      :edges (vec (for [{:keys [from type to] :as e} (:edges skg)
                        :when (and (in? from) (in? to) (not= :grounded-in type) (not (fold/reviewed? e)) (not (fold/included? e)))]
                    [from type to]))}))
@@ -2951,7 +2972,7 @@
             (item "nm-centre" (t :ui/view-centre) #(centre-on! id))))
         ;; reviewed: marked (or the mark taken off) on an accepted topic
         (when-let [c (let [c (or (get-in skg [:concepts id]) (get-in kg [:concepts id]))]
-                       (when (and (= :accepted (:status c)) (writable?) (not (fold/included? c))) c))]
+                       (when (and (= :accepted (:status c)) (writable?) (not (fold/included? c)) (not (fold/record-node? (fold/defined skg) c))) c))]
           (item "nm-review" (t (if (fold/reviewed? c) :ui/review-unmark :ui/review-mark))
                 #(store/after! (review/mark! [id] nil (fold/reviewed? c))
                                (fn [err] (when (and (nil? err) (not (fold/reviewed? c))) (snack! (t :ui/review-marked {"{n}" 1})))))))
@@ -4423,7 +4444,13 @@
      ;; type, required marked, the write check's words per field — and what it
      ;; holds the type does not declare, removable; else the free grid
      (let [p (fold/defined kg)]
-       (if (typing/checked? p (:kind c))
+       (cond
+         ;; a record (E8): its fields as written, read only — a person changes none
+         (and (not (:ontology-graph? kg)) (fold/record-node? p c))
+         [:dl.record-props
+          (doall (for [[k v] (fold/node-props c)]
+                   ^{:key k} [:<> [:dt k] [:dd (fields/shown-value id v)]]))]
+         (typing/checked? p (:kind c))
          (let [fs (:fields (typing/describe p (:kind c))) put-prop! (fn [n v] (put! {:properties {n v}}))]
            [:<>
             [fields/form fs (:properties c) put-prop! (typing/node-problems p c false)
@@ -4433,6 +4460,7 @@
                                   (fn [] {:ev/type :change
                                           :ops [[:node-set id {:properties {n (rm (get-in (store/kg) [:concepts id :properties n]))}}]]})])}]
             [fields/stray fs (:properties c) put-prop!]])
+         :else
          ;; an ontology graph's type or interface: its declarations as rows,
          ;; out of the free grid (a `fields` that is no object stays there,
          ;; as written, for the model check to name)
@@ -4658,8 +4686,10 @@
             ;; its status means something where it is taught or a course deals it
             statused? (or taught? (and data? (contains? (in-courses kg) id)))
             ;; an included declaration: read-only, from its pinned version (no edit control, CSS `.panel.included`)
-            from (include-origin kg c)]
-        [:div.panel {:class (when from "included")}
+            from (include-origin kg c)
+            ;; a record (wiki/Flow.md § 14, E8): written by a client, never a person's to edit or review
+            record? (and data? (fold/record-node? (fold/defined kg) c))]
+        [:div.panel {:class (cond from "included" record? "record")}
          [:div.panel-head
           [win-title win-size (:title c)]
           ;; the node's type — in a model: Тип, Общие поля or Формат значения (store/profile-of)
@@ -4680,6 +4710,8 @@
           [win-tools win-size]]
          (when from
            [:p.include-origin (t :ui/included-from-version {"{title}" (:title from) "{v}" (or (:version from) "?")})])
+         (when record?
+           [:p.include-origin.record-note (t :ui/record-note {"{who}" (fold/author-name kg (:added-by c))})])
          [:div.def-row
           [editable concept-edit-form c
            [:p.def (:definition c)]]]
@@ -4693,6 +4725,8 @@
            [:p.node-gaps.link-gaps (t :ui/link-gaps) ": "
             (str/join " · " (for [{:keys [relation to min have]} gs]
                               (str (edge-label kg relation) " → " (profile/kind-label (store/profile-of kg) to) " (" have "/" min ")")))])
+         ;; what the server's add-ons say of it (E13), each marked with its add-on's name
+         [fields/addon-gaps (filter #(= id (:node %)) (sync/addon-problems @store/current))]
          ;; who added and changed it — once anyone in this graph has a name
          ;; (an anonymous device id alone is noise, not an answer)
          (when (and (:added-by c) (seq (:authors kg)))
@@ -4701,7 +4735,7 @@
                                "{b}" (fold/author-name kg (:changed-by c))
                                "{d}" (or (gt/day (:changed-at c)) "")})])
          ;; whether a person looked at it since it last changed (loretile.review)
-         (when (and (= :accepted (:status c)) (not (fold/included? c))) [review-row kg c id])
+         (when (and (= :accepted (:status c)) (not (fold/included? c)) (not record?)) [review-row kg c id])
          ;; links grouped by relation and direction (an ontology graph's are in its relation rows)
          (when-not (:ontology-graph? kg) [relation-groups kg id])
          ;; the open edge's own properties, under the chips
@@ -5637,6 +5671,12 @@
        ;; an ontology's included declarations (wiki/Ontology-Includes.md): only an include changes them
        :included-read-only (t :ui/error-included-read-only {"{detail}" (if (vector? detail) (edge-words detail) (id-words detail))})
        :own-name-slash (t :ui/error-own-name-slash {"{detail}" (str detail)})
+       ;; records, writers, personal values (wiki/Flow.md § 14: E8, E14)
+       :record-read-only (t :ui/error-record-read-only {"{node}" (str "«" (title-of detail) "»")})
+       :record-immutable (t :ui/error-record-immutable {"{node}" (str "«" (title-of (first detail)) "»")})
+       :field-written-by (let [[n f w] detail] (t :ui/error-field-written-by {"{node}" (str "«" (title-of n) "»") "{field}" f "{client}" w}))
+       :personal-not-vaulted (let [[n f] detail] (t :ui/error-personal-not-vaulted {"{node}" (str "«" (title-of n) "»") "{field}" f}))
+       :vault-unavailable (let [[n f] detail] (t :ui/error-vault-unavailable {"{node}" (str "«" (title-of n) "»") "{field}" f}))
        :bad-object-link (t :ui/error-bad-object-link)
        :past-view (t :ui/error-past-view)
        :not-loaded (t :ui/error-not-loaded)
@@ -6866,6 +6906,11 @@
      ;; questions and pitfalls are checked over DATA — in the graphs that use it
      [cq-section kg]
      (when-not onto? [pitfalls-section kg])
+     ;; what the server's add-ons say of this graph (E13) — Flow's definition checker first
+     (when-let [ps (seq (sync/addon-problems @store/current))]
+       [:section.addon-section
+        [:h3 (t :ui/addon-problems-head {"{n}" (count ps)})]
+        [fields/addon-gaps ps #(get-in kg [:concepts % :title])]])
      ;; a demo original publishes nothing and lists nothing of its own here
      ;; a pack's versions are what includers pin: listed (its buttons absent, read-only)
      (when (or (not (store/demo-original? @store/current)) (schema/pack? @store/current)) ^{:key @store/current} [versions-section kg])
@@ -6960,14 +7005,14 @@
         (when-not open?
           [:button.open-graph {:class (when-not here? "open-server") :on-click open!} (t :ui/open)])
         ;; a demo is everyone's and read-only: no rename, archive or delete (its copy has them);
-        ;; a viewer changes none
-        (when-not (or slug store/viewer? (store/demo-original? id))
+        ;; a viewer (of the site, or of this graph) changes none
+        (when-not (or slug (store/read-only? id))
           [:<>
            [:button.rename {:title (t :ui/rename) :aria-label (t :ui/rename) :on-click #(swap! editing not)}
             [icons/icon :pencil]]
            [:button.archive {:on-click #(-> (store/archive-graph! id (not (:archived g))) (p/then refresh!))}
             (t (if (:archived g) :ui/unarchive :ui/archive))]])
-        (when (and (empty? users) (not slug) (not store/viewer?) (store/may-delete?))
+        (when (and (empty? users) (not slug) (not store/viewer?) (store/may-delete? id))
           [:button.delete {:title (t :ui/delete) :aria-label (t :ui/delete) :aria-expanded @asking
                            :on-click #(swap! asking not)}
            [icons/icon :trash]])
@@ -7697,7 +7742,7 @@
   (let [kg (store/kg)
         ;; the map draws the scene on, when there is one (wiki/Views.md; the
         ;; past view is the graph as it stood); everything else reads the graph
-        mkg (without-included (or (when (nil? @store/as-of) (scene/kg)) kg))]
+        mkg (without-included (or (when (nil? @store/as-of) (scene/kg)) (without-records kg)))]
     ;; .past: the as-of view — CSS removes every control that writes; .read-only:
     ;; a demo's shared original, the same (novice walk 2026-12-06)
     [:div.app {:class (str (when @store/as-of "past") (when (store/read-only? @store/current) " read-only"))}

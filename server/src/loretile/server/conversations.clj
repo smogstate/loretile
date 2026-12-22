@@ -55,9 +55,14 @@
 ;; messages); per-conversation locks if people ever wait on it
 (def ^:private wlock (Object.))
 
+(defn writing
+  "`f` under the conversation write lock — the cards door's writes
+   (loretile.server.cards) take it as every write here does."
+  [f] (locking wlock (f)))
+
 (def ^:private cols "id, graph, target, status, opened, resolved, messages, changed")
 
-(defn- ->conv [[id graph target status opened resolved messages changed]]
+(defn ->conv [[id graph target status opened resolved messages changed]]
   {:id id :graph graph :target (r target) :status status :opened (r opened) :resolved (r resolved)
    :messages (r messages) :changed changed})
 
@@ -76,11 +81,33 @@
   (->> (q "SELECT target FROM conversations WHERE graph=? AND status='open' ORDER BY changed DESC" gid)
        (mapcat (comp anchors r first)) (remove nil?) distinct vec))
 
+(defn task-states
+  "{card id {:status :title :outcomes :deadline :decider :decider-name :outcome
+   :claimed-at}} — the task cards (loretile.server.cards) of `ids`, as their
+   table holds them now: a message carries only its card's id."
+  [ids]
+  (into {} (for [part (partition-all 500 (distinct ids))
+                 [id st title outs dl who nm out at] (apply q (str "SELECT id, status, title, outcomes, deadline, decider, decider_name, outcome, claimed_at FROM cards WHERE id IN ("
+                                                                (str/join "," (repeat (count part) "?")) ")") part)]
+             [id {:id id :status st :title title :outcomes (r outs) :deadline dl :decider who :decider-name nm :outcome out :claimed-at at}])))
+
+(defn- with-tasks
+  "Conversations `cs`, each message that posted a task card (`:card`) with
+   its state now as `:task`."
+  [cs]
+  (let [ids (for [c cs m (:messages c) :when (:card m)] (:card m))
+        ts (when (seq ids) (task-states ids))]
+    (if (empty? ts)
+      cs
+      (for [c cs] (update c :messages (fn [ms] (mapv #(if-let [t (get ts (:card %))] (assoc % :task t) %) ms)))))))
+
 (defn- annotated
   "Graph `gid`'s conversations `cs`, each with `:title` — what it is about in
-   words (a link «A → reads as → B») — and `:removed` when that is gone."
+   words (a link «A → reads as → B») — and `:removed` when that is gone; a
+   task card's message with its state (`with-tasks`)."
   [gid cs]
-  (let [ids (distinct (remove nil? (mapcat (comp anchors :target) cs)))
+  (let [cs (with-tasks cs)
+        ids (distinct (remove nil? (mapcat (comp anchors :target) cs)))
         kg (when (graphs/exists? gid) (graphs/part-kg gid ids))
         title #(get-in kg [:concepts % :title])
         views (into {} (when (some #(= "view" (get-in % [:target :kind])) cs)
@@ -265,26 +292,26 @@
 
 (defn- refused [why] [400 {:error why}])
 
-(defn- author-problem [{:keys [id name]}]
+(defn author-problem [{:keys [id name]}]
   (cond (not (and (string? id) (<= 1 (count id) 64))) "author: {id (1–64 characters), name}"
         ;; the server's own signatures: a client never writes as the assistant or a watch
         (#{"assistant" "watch"} id) "author: a person, not «assistant» or «watch»"
         (and (some? name) (not (and (string? name) (<= (count name) 100)))) "author name: at most 100 characters"))
 
-(defn- text-problem [text]
+(defn text-problem [text]
   (cond (not (string? text)) "text: what is said"
         (str/blank? text) "text: what is said"
         (> (count text) max-text) (str "text: at most " max-text " characters")))
 
 (defn- mentions-of [ms] (when (sequential? ms) (not-empty (vec (distinct (filter #(and (string? %) (<= 1 (count %) 64)) (take 20 ms)))))))
 
-(defn- message [{:keys [id name]} text extra]
+(defn message [{:keys [id name]} text extra]
   (merge {:id (subs (str/replace (str (random-uuid)) "-" "") 0 12) :author id
           :name (if (str/blank? (str name)) id (str/trim name)) :at (System/currentTimeMillis)
           :text (str/trim text)}
          extra))
 
-(defn- target-of
+(defn target-of
   "A target as stored: its kind and the keys that kind takes, as strings — or nil."
   [{:keys [kind] :as t}]
   (let [k (some-> kind name)
@@ -296,7 +323,7 @@
       "graph" {:kind k}
       nil)))
 
-(defn- target-problem
+(defn target-problem
   "Why a conversation cannot start on target `t` of graph `gid`, or nil."
   [gid {:keys [kind id from type to node] :as t}]
   (if (nil? t)
@@ -325,14 +352,33 @@
                     (dissoc c :status :by :name :at :change :note))))]
     (when (and (seq cs) (<= (count (w cs)) (* 2 max-text))) cs)))
 
-(defn- key-of [k] (when (and (string? k) (seq k)) (subs k 0 (min 300 (count k)))))
+(defn key-of [k] (when (and (string? k) (seq k)) (subs k 0 (min 300 (count k)))))
 
-(defn- keyed
-  "The conversation of graph `gid` whose first message carries key `k` (a
-   reading's question or held item, started once), or nil."
+(defn keyed
+  "The conversation of graph `gid` started under key `k` (a reading's
+   question or held item, a client's case — started once), or nil: the
+   indexed `key` column, never a scan."
   [gid k]
-  (some #(when (= k (:key (first (:messages %)))) %)
-        (map ->conv (q (str "SELECT " cols " FROM conversations WHERE graph=?") gid))))
+  (some-> (first (q (str "SELECT " cols " FROM conversations WHERE graph=? AND key=? LIMIT 1") gid k)) ->conv))
+
+(defn records?
+  "Is graph `gid` a RECORD graph (wiki/Cards.md § 5 — Flow's cases graphs):
+   the graph property `:records true` (E8's marker once it exists)? Its
+   conversations have no `max-per-graph` cap, no search index, no vectors."
+  [gid]
+  (fold/records-graph? (graphs/heads gid)))
+
+(defn full-graph?
+  "Does graph `gid` hold `max-per-graph` conversations (a record graph never does)?"
+  [gid]
+  (and (not (records? gid))
+       (>= (or (ffirst (q "SELECT count(*) FROM conversations WHERE graph=?" gid)) 0) max-per-graph)))
+
+(defn reindex!
+  "Conversation `id` of `gid` in the search index again (`index!`) — not in a
+   record graph's: no full-text rewrite per post, no vectors. Under `wlock`."
+  [gid id]
+  (when-not (records? gid) (some-> (fetch gid id) index!)))
 
 (defn start!
   "A conversation on `target` of graph `gid`, its first message `text` by
@@ -363,7 +409,7 @@
         (locking wlock
           (if-let [was (when k (keyed gid k))]
             [200 was]
-            (if (>= (or (ffirst (q "SELECT count(*) FROM conversations WHERE graph=?" gid)) 0) max-per-graph)
+            (if (full-graph? gid)
               [409 {:error (str "at most " max-per-graph " conversations per graph")}]
               (let [now (System/currentTimeMillis)
                     id (subs (str/replace (str (random-uuid)) "-" "") 0 12)
@@ -372,9 +418,9 @@
                                   k (assoc :key k) (and ai? (some? cards)) (assoc :cards (cards-of cards)))
                     ms (vec (map-indexed (fn [i m] (message (if (:ai? m) {:id ai :name "AI"} author) (:text m) (if (zero? i) first-extra {})))
                                          turns))]
-                (x! (str "INSERT INTO conversations (" cols ") VALUES (?,?,?,?,?,?,?,?)")
-                    id gid (w t) "open" (w by) nil (w ms) now)
-                (index! (fetch gid id))
+                (x! (str "INSERT INTO conversations (" cols ", key) VALUES (?,?,?,?,?,?,?,?,?)")
+                    id gid (w t) "open" (w by) nil (w ms) now k)
+                (reindex! gid id)
                 [200 (one gid id)])))))))
 
 (def watch-author "A watch's messages are signed so (loretile.server.watches)." {:id "watch" :name "Watch"})
@@ -397,15 +443,15 @@
       (if (and c (= "open" (:status c)) (< (count (:messages c)) max-messages))
         (do (x! "UPDATE conversations SET messages=?, changed=? WHERE graph=? AND id=?"
                 (w (conj (:messages c) m)) (System/currentTimeMillis) gid (str id))
-            (index! (fetch gid id))
+            (reindex! gid id)
             id)
-        (if (>= (or (ffirst (q "SELECT count(*) FROM conversations WHERE graph=?" gid)) 0) max-per-graph)
+        (if (full-graph? gid)
           (do (log "watch report not written: graph" gid "holds" max-per-graph "conversations") nil)
           (let [now (System/currentTimeMillis)
                 nid (subs (str/replace (str (random-uuid)) "-" "") 0 12)]
             (x! (str "INSERT INTO conversations (" cols ") VALUES (?,?,?,?,?,?,?,?)")
                 nid gid (w (target-of target)) "open" (w {:by (:id watch-author) :name (:name watch-author) :at now}) nil (w [m]) now)
-            (index! (fetch gid nid))
+            (reindex! gid nid)
             nid)))))))
 
 (defn- changed!
@@ -419,7 +465,7 @@
           c2
           (do (x! "UPDATE conversations SET status=?, resolved=?, messages=?, changed=? WHERE graph=? AND id=?"
                   (:status c2) (some-> (:resolved c2) w) (w (:messages c2)) (System/currentTimeMillis) gid (str id))
-              (index! (fetch gid id))
+              (reindex! gid id)
               [200 (one gid id)])))
       [404 {:error (str "no conversation " id " of " gid)}])))
 

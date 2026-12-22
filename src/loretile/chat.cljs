@@ -3557,13 +3557,15 @@
    unanswered — computed by the fold at render, never stored."
   []
   (let [kg (store/kg)
-        gaps (fold/cq-gaps kg)]
-    (when (seq gaps)
+        gaps (fold/cq-gaps kg)
+        ;; what the server's add-ons say of the graph (E13), with the gaps
+        ext (sync/addon-problems @store/current)]
+    (when (or (seq gaps) (seq ext))
       (let [rows (for [[nid qs] (sort-by (fn [[nid]] (get-in kg [:concepts nid :title])) gaps) q qs] [nid q])
             n-q (count (distinct (map (comp :id second) rows)))]
         [:div.card.card-build.card-gaps
          [:span.card-tag (t :chat/gaps-tag)]
-         [:p (t :chat/gaps-lead {"{n}" (count gaps) "{m}" n-q})]
+         (when (seq gaps) [:p (t :chat/gaps-lead {"{n}" (count gaps) "{m}" n-q})])
          (for [[nid q] (take gap-rows rows)]
            ^{:key (str nid (:id q))}
            [:div.gap-row
@@ -3571,7 +3573,9 @@
             [:span.muted " — " (:question q)]
             (when (llm/ready?)
               [:button.gap-find {:disabled (or @busy (foreign?)) :on-click #(fill-gap! nid q)} (t :chat/find-answer)])])
-         (when (> (count rows) gap-rows) [:p.muted (t :chat/gaps-more {"{n}" (- (count rows) gap-rows)})])]))))
+         (when (> (count rows) gap-rows) [:p.muted (t :chat/gaps-more {"{n}" (- (count rows) gap-rows)})])
+         [fields/addon-gaps (take gap-rows ext) #(get-in kg [:concepts % :title])]
+         (when (> (count ext) gap-rows) [:p.muted (t :chat/gaps-more {"{n}" (- (count ext) gap-rows)})])]))))
 
 ;; --- adversarial competency questions (wiki/Profiles.md §CQ, slice d) ---
 ;; VSPO-style: the model is shown the vocabulary, the questions already
@@ -4826,7 +4830,7 @@
           (if (let [{:keys [n from]} @progress] (or from (> n 1))) [intake-progress] [tools/working :chat/thinking]))
         ;; a reading that stopped before its last part: continue it (gone with its graph)
         (when (and (not @busy) @reading (store/graph-on-device? (:graph @reading))) [reading-card])]
-       (when (or (seq @cards) (seq (fold/cq-gaps (store/kg)))) [cards-panel])
+       (when (or (seq @cards) (seq (fold/cq-gaps (store/kg))) (seq (sync/addon-problems @store/current))) [cards-panel])
        (when-let [d @doc]
          [:div.doc-chip
           [icons/icon :clip]

@@ -1,0 +1,408 @@
+(ns loretile.server.cards
+  "TASK CARDS a client posts and a person decides (wiki/Cards.md — Flow's
+   E5), beside the conversations in their own database (E19).
+
+   THE DOOR, `POST /api/cards {op …}` (`api`): a NAMED CLIENT's (its [:api
+   :clients] token; open as /api/patch is while no token is set and no
+   sign-in is on). Every request carries `id`, the client's COMMAND ID, and
+   may carry `on-behalf-of` (a person's id the client vouches for), `via`
+   and `external-id`. start, post, decide and withdraw are IDEMPOTENT by it
+   (`once`): the same id with the same body answers the first answer again,
+   with another body `409 id-reused`; the answer is recorded in the SAME
+   transaction as what the command wrote, so a retry after a crash finds
+   either both or neither. `get` reads the card as it is now (a read is
+   idempotent by itself: nothing recorded).
+
+   THE CLAIM (`claim!`): decide and withdraw are one conditional UPDATE of
+   the card's row (`status='open'`) inside one transaction of the
+   conversation database, `claimed-at` the core's clock — two claims at once,
+   or a claim and a withdraw, give exactly one winner; the loser's `409`
+   names the decider and the decision (the winning command's id).
+
+   ROLES: with a sign-in mode on, a decide's person must have signed in
+   (`people/roles-of`, their groups as of then) and hold one of the card's
+   roles (none listed: anyone); with sign-in off there are no verified
+   people, so roles are NOT checked (documented) — exclusions always are.
+
+   THE INBOX (`inbox`, `stamp`): open cards whose roles meet the person's and
+   that do not exclude them, by deadline — through `card_roles`' index and
+   the (status, deadline) index, never by loading conversations."
+  (:require [clojure.data.json :as json]
+            [clojure.string :as str]
+            [loretile.fold :as fold]
+            [loretile.profile :as profile]
+            [loretile.schema :as schema]
+            [loretile.typing :as typing]
+            [loretile.server.config :as config]
+            [loretile.server.conversation-store :as cs]
+            [loretile.server.conversations :as conv]
+            [loretile.server.graphs :as graphs]
+            [loretile.server.people :as people])
+  (:import (java.security MessageDigest)
+           (java.nio.charset StandardCharsets)))
+
+(def ^:private q cs/rows)
+(def ^:private x! cs/exec!)
+(defn- w [x] (json/write-str x :escape-unicode false))
+(defn- r [s] (when s (json/read-str s :key-fn keyword)))
+(defn- now [] (System/currentTimeMillis))
+(defn- new-id [] (subs (str/replace (str (random-uuid)) "-" "") 0 12))
+(defn- refused [why] [400 {:error why}])
+
+(defn- sha256 [^String s]
+  (format "%064x" (BigInteger. 1 (.digest (MessageDigest/getInstance "SHA-256") (.getBytes s StandardCharsets/UTF_8)))))
+
+(defn- canonical "`x` with every map's keys sorted (as strings): key order never changes a hash." [x]
+  (cond (map? x) (into (sorted-map) (map (fn [[k v]] [(if (keyword? k) (subs (str k) 1) (str k)) (canonical v)])) x)
+        (sequential? x) (mapv canonical x)
+        :else x))
+
+(defn body-hash "A request body's hash — its keys in any order." [b] (sha256 (pr-str (canonical b))))
+
+;; --- a client's command, once ------------------------------------------------------------
+
+(defn- once
+  "Command `id` of `client` with body `b`: its recorded answer when the same
+   body came before, `409 id-reused` for another body, else `(f)` → [status
+   body], recorded when 2xx — f's writes and the record in ONE transaction."
+  [client id b f]
+  (let [h (body-hash b)]
+    (cs/transact!
+     (fn []
+       (if-let [[was st ans] (first (q "SELECT hash, status, answer FROM commands WHERE client=? AND id=?" client id))]
+         (if (= was h)
+           [st (r ans)]
+           [409 {:error "id-reused" :id id :text (str "command " id " was sent before with another body")}])
+         (let [[st body :as res] (f)]
+           (when (<= 200 st 299)
+             (x! "INSERT INTO commands (client, id, hash, status, answer, at) VALUES (?,?,?,?,?,?)" client id h st (w body) (now)))
+           res))))))
+
+;; --- cards as stored ---------------------------------------------------------------------
+
+(def ^:private card-cols
+  "id, conversation, graph, message, status, title, form, outcomes, roles, exclude, deadline, decidable_until,
+   context_ref, decider, decider_name, decision, outcome, claimed_at, values_ref, reason, client, via, external_id, created, changed")
+
+(defn- ->card [[id conv graph msg status title form outs roles excl dl until ctx who nm dec out at vref why client via ext created changed]]
+  (cond-> {:id id :conversation conv :graph graph :message msg :status status :title title
+           :outcomes (r outs) :roles (r roles) :exclude (r excl) :client client :created created :changed changed}
+    form (assoc :form form) dl (assoc :deadline dl) until (assoc :decidable-until until) ctx (assoc :context-ref ctx)
+    who (assoc :decided-by who :decider-name nm :decision dec :claimed-at at)
+    out (assoc :outcome out) vref (assoc :values-ref vref) why (assoc :reason why)
+    via (assoc :via via) ext (assoc :external-id ext)))
+
+(defn card-of "Card `id` as stored, or nil." [id]
+  (some-> (first (q (str "SELECT " card-cols " FROM cards WHERE id=?") (str id))) ->card))
+
+(defn- until-of "The last moment card `c` may be claimed: its decidable-until, else its deadline." [c]
+  (or (:decidable-until c) (:deadline c)))
+
+(defn- ids-problem [k v n]
+  (when (and (some? v) (not (and (sequential? v) (<= (count v) n) (every? #(and (string? %) (<= 1 (count %) 100)) v))))
+    (str (name k) ": at most " n " names, each 1–100 characters")))
+
+(defn- card-problem
+  "Why task card `c` cannot be posted to graph `gid`, or nil."
+  [gid {:keys [title form outcomes roles exclude deadline decidable-until context-ref] :as c}]
+  (cond
+    (not (map? c)) "card: {task title form? outcomes roles? exclude? deadline? decidable-until? context-ref?}"
+    (not (and (string? title) (<= 1 (count (str/trim title)) 300))) "card title: 1–300 characters"
+    (not (and (sequential? outcomes) (<= 1 (count outcomes) 20) (every? #(and (string? %) (<= 1 (count %) 100)) outcomes)
+              (apply distinct? outcomes)))
+    "card outcomes: 1–20 distinct names, each 1–100 characters"
+    (ids-problem :roles roles 50) (ids-problem :roles roles 50)
+    (ids-problem :exclude exclude 500) (ids-problem :exclude exclude 500)
+    (and (some? deadline) (not (integer? deadline))) "card deadline: epoch milliseconds"
+    (and (some? decidable-until) (not (integer? decidable-until))) "card decidable-until: epoch milliseconds"
+    (and (some? context-ref) (not (and (string? context-ref) (<= (count context-ref) 500)))) "card context-ref: at most 500 characters"
+    (and (some? form) (not (and (string? form) (profile/node-type-of (fold/profile (graphs/heads gid)) (keyword form)))))
+    (str "card form: a type of graph " gid "'s ontology")))
+
+(defn- insert-card!
+  "Card `c` (command `id`) of message `mid` in conversation `cid` stored, its roles indexed."
+  [id cid gid mid client via ext {:keys [title form outcomes roles exclude deadline decidable-until context-ref]}]
+  (let [t (now)]
+    (x! (str "INSERT INTO cards (" card-cols ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+        id cid gid mid "open" (str/trim title) form (w (vec outcomes)) (w (vec roles)) (w (vec (distinct exclude)))
+        deadline decidable-until context-ref nil nil nil nil nil nil nil client via ext t t)
+    (doseq [role (or (seq (distinct (map str/lower-case roles))) [""])]
+      (x! "INSERT OR IGNORE INTO card_roles (role, card) VALUES (?,?)" role id))))
+
+;; --- conversations through the door ---------------------------------------------------------
+
+(defn- latest-phase
+  "Conversation `cid`'s latest PHASE: itself, or the newest conversation its
+   chain of `prev` links reaches."
+  [cid]
+  (loop [c cid n 0]
+    (if-let [nxt (when (< n 1000) (ffirst (q "SELECT id FROM conversations WHERE prev=? LIMIT 1" c)))]
+      (recur nxt (inc n))
+      c)))
+
+(defn- summary "What the door answers of conversation `id`." [id]
+  (when-let [[gid target status k prev n] (first (q "SELECT graph, target, status, key, prev, json_array_length(messages) FROM conversations WHERE id=?" id))]
+    (cond-> {:id id :graph gid :target (r target) :status status :messages n}
+      k (assoc :key k) prev (assoc :prev prev))))
+
+(defn- insert-conversation!
+  "A new open conversation of `gid` on `target`, its messages `ms` → its id."
+  [gid target author ms k prev]
+  (let [id (new-id) t (now)]
+    (x! "INSERT INTO conversations (id, graph, target, status, opened, resolved, messages, changed, key, prev) VALUES (?,?,?,?,?,?,?,?,?,?)"
+        id gid (w target) "open" (w {:by (:id author) :name (:name author) :at t}) nil (w (vec ms)) t k prev)
+    id))
+
+(defn- start!
+  "op start {graph target title key? messages?} → {conversation}: a
+   conversation on `target` (a node: a case), its first message `title` (or
+   `messages` [{text}]) by `author`; `key` unique per graph — the one started
+   under it answers (`existing` true)."
+  [client author {:keys [id graph target title key messages via external-id] :as b}]
+  (let [t (conv/target-of target)
+        k (conv/key-of key)
+        texts (if (sequential? messages) (vec (keep #(when (map? %) (:text %)) (take 40 messages))) [title])]
+    (or (some-> (or (when (empty? texts) "messages: [{text}]") (some conv/text-problem texts)) refused)
+        (when-not (graphs/exists? graph) [404 {:error (str "no graph " graph)}])
+        (some-> (conv/target-problem graph t) refused)
+        (let [made (volatile! nil)
+              res (conv/writing
+                   (fn []
+                     (let [res (once client id b
+                                     (fn []
+                                       (if-let [c (when k (conv/keyed graph k))]
+                                         [200 {:conversation (assoc (summary (:id c)) :existing true)}]
+                                         (if (conv/full-graph? graph)
+                                           [409 {:error (str "at most " conv/max-per-graph " conversations per graph")}]
+                                           (let [ms (map-indexed (fn [i text] (conv/message author text (if (zero? i) (cond-> {:command id} k (assoc :key k) via (assoc :via via) external-id (assoc :external-id external-id)) {})))
+                                                                 texts)
+                                                 cid (insert-conversation! graph t author ms k nil)]
+                                             (vreset! made cid)
+                                             [200 {:conversation (summary cid)}])))))]
+                       (some->> @made (conv/reindex! graph))
+                       res)))]
+          res))))
+
+(defn- mirrored
+  "The message of conversation `cid` that came `via` a channel with
+   `external-id` already (a mirror never duplicates), or nil."
+  [cid via ext]
+  (some-> (ffirst (q "SELECT j.value FROM conversations c, json_each(c.messages) j
+                      WHERE c.id=? AND json_extract(j.value, '$.external-id')=? AND coalesce(json_extract(j.value, '$.via'), '')=?"
+                     cid ext (str via)))
+          r))
+
+(defn- post!
+  "op post {conversation text? card?} → {message conversation card?}: a
+   message — or a TASK CARD (`card`: its id the command id) — into
+   conversation `conversation`, or into its latest phase; one at its
+   `max-messages` starts the next PHASE, a new conversation on the same
+   target linked by `prev`."
+  [client author {:keys [id conversation text card via external-id] :as b}]
+  (let [cid (some-> conversation str)
+        row (when cid (first (q "SELECT graph FROM conversations WHERE id=?" cid)))
+        gid (first row)
+        text (or text (:title card))]
+    (or (when-not row [404 {:error (str "no conversation " conversation)}])
+        (when (and (:graph b) (not= gid (:graph b))) [404 {:error (str "no conversation " conversation " in " (:graph b))}])
+        (some-> (conv/text-problem text) refused)
+        (some-> (when (some? card) (card-problem gid card)) refused)
+        (let [made (volatile! nil)]
+          (conv/writing
+           (fn []
+             (let [res (once client id b
+                             (fn []
+                               (let [at (latest-phase cid)
+                                     seen (when (seq (str external-id)) (mirrored at (str via) (str external-id)))]
+                                 (cond
+                                   seen [200 {:message seen :conversation at}]
+                                   (and card (card-of id)) [409 {:error "id-reused" :id id :text (str "a card " id " exists already")}]
+                                   :else
+                                   (let [m (conv/message author text (cond-> {:command id} card (assoc :card id) via (assoc :via via)
+                                                                       external-id (assoc :external-id external-id)))
+                                         n (ffirst (q "SELECT json_array_length(messages) FROM conversations WHERE id=?" at))
+                                         to (if (< n conv/max-messages)
+                                              (do (x! "UPDATE conversations SET messages=json_insert(messages, '$[#]', json(?)), changed=? WHERE id=?" (w m) (now) at)
+                                                  at)
+                                              (when-not (conv/full-graph? gid)
+                                                (let [target (ffirst (q "SELECT target FROM conversations WHERE id=?" at))]
+                                                  (insert-conversation! gid (r target) author [m] nil at))))]
+                                     (if-not to
+                                       [409 {:error (str "at most " conv/max-per-graph " conversations per graph")}]
+                                       (do (when card (insert-card! id to gid (:id m) client via external-id card))
+                                           (vreset! made to)
+                                           [200 (cond-> {:message m :conversation to} (not= to at) (assoc :phase-of at)
+                                                  card (assoc :card (card-of id)))])))))))]
+               (some->> @made (conv/reindex! gid))
+               res)))))))
+
+;; --- the claim ---------------------------------------------------------------------------
+
+(defn- taken "A claim's 409 for card `c`, decided or withdrawn already: who, and the decision." [c]
+  [409 {:error (str "card " (:id c) " is " (:status c) " already") :status (:status c)
+        :decided-by (:decided-by c) :decider-name (:decider-name c) :decision (:decision c)
+        :outcome (:outcome c) :claimed-at (:claimed-at c)}])
+
+(defn- roles-problem
+  "Why `person` (their `roles`, or nil: never signed in) may not decide card
+   `c` when roles are checked, or nil."
+  [c roles]
+  (let [want (set (map str/lower-case (:roles c)))]
+    (cond (nil? roles) "not-allowed: this person has never signed in here, so their roles are unknown"
+          (and (seq want) (not-any? want (map str/lower-case roles)))
+          (str "not-allowed: decided by " (str/join ", " (:roles c))))))
+
+(defn- claim!
+  "Card `card-id` claimed by command `cmd`: `status` decided (with `outcome`
+   by `person`) or withdrawn — inside the caller's transaction (`once`), one
+   conditional UPDATE, the core's clock → [status body]. `roles` the
+   person's (nil: unknown) when `check-roles?`."
+  [cmd card-id status {:keys [person outcome values-ref reason roles check-roles? via]}]
+  (let [c (card-of card-id)
+        t (now)]
+    (cond
+      (nil? c) [404 {:error (str "no card " card-id)}]
+      (#{"decided" "withdrawn"} (:status c)) (taken c)
+      (and (= "decided" status) (or (= "expired" (:status c)) (some-> (until-of c) (< t))))
+      (do (x! "UPDATE cards SET status='expired', changed=? WHERE id=? AND status='open'" t card-id)
+          [409 {:error "expired" :deadline (until-of c)}])
+      (and (= "decided" status) (seq (:outcomes c)) (not (some #{outcome} (:outcomes c))))
+      (refused (str "outcome: one of " (str/join ", " (:outcomes c))))
+      (and (= "decided" status) check-roles? (roles-problem c roles)) [403 {:error (roles-problem c roles)}]
+      (and (= "decided" status) (some #{(:id person)} (:exclude c))) [403 {:error "excluded: this person may not decide this card"}]
+      :else
+      (let [n (x! "UPDATE cards SET status=?, decider=?, decider_name=?, decision=?, outcome=?, claimed_at=?, values_ref=?, reason=?, changed=?,
+                   via=coalesce(?, via) WHERE id=? AND status IN ('open', 'expired')"
+                  status (:id person) (:name person) cmd outcome t values-ref reason t via card-id)]
+        (if (= 1 n)
+          (if (= "decided" status)
+            [200 {:decision {:card card-id :id cmd :outcome outcome :decided-by (:id person) :claimed-at t} :claimed-at t}]
+            [200 {:withdrawn {:card card-id :id cmd :by (:id person) :reason reason :claimed-at t} :claimed-at t}])
+          (taken (card-of card-id)))))))
+
+(defn- name-of "Person `id`'s name as known here (`people`), else the id." [id]
+  (or (not-empty (str (:name (people/person id)))) id))
+
+(defn decide!
+  "A decision of card `card` (`outcome`, `values-ref`) by `person` {id name
+   roles?} as command `id` of `client` → [status body], idempotent (`once`).
+   `check-roles?`: a sign-in mode is on — roles from `people` as of the
+   person's last sign-in."
+  [client person {:keys [id card outcome values-ref via] :as b} check-roles?]
+  (cond
+    (not (map? person)) (refused "on-behalf-of: the person who decides")
+    (conv/author-problem person) (refused (conv/author-problem person))
+    (not (string? outcome)) (refused "outcome: what was decided")
+    (and (some? values-ref) (not (and (string? values-ref) (<= (count values-ref) 500)))) (refused "values-ref: at most 500 characters")
+    :else (let [roles (when check-roles? (people/roles-of (:id person)))]   ; read before the claim's lock
+            (once client id b #(claim! id (str card) "decided" {:person person :outcome outcome :values-ref values-ref
+                                                                :roles roles :check-roles? check-roles? :via via})))))
+
+(defn- withdraw!
+  "op withdraw {card reason} — itself a claim: refused once decided."
+  [client person {:keys [id card reason] :as b}]
+  (if (not (and (string? reason) (<= 1 (count reason) 1000)))
+    (refused "reason: why it is withdrawn (1–1000 characters)")
+    (once client id b #(claim! id (str card) "withdrawn" {:person person :reason reason}))))
+
+;; --- the door ----------------------------------------------------------------------------
+
+(defn graph-of
+  "The graph a door request `b` concerns — its :graph, else its conversation's,
+   else its card's — for the access check (main/cards-api!); nil when unknown."
+  [{:keys [graph conversation card]}]
+  (or (some-> graph str)
+      (some-> conversation str (#(first (first (q "SELECT graph FROM conversations WHERE id=?" %)))))
+      (some-> card str card-of :graph)))
+
+(defn api
+  "POST /api/cards {op id on-behalf-of? via? external-id? …} from named
+   client `client` → [status body]: op start | post | decide | withdraw |
+   get. `check-roles?`: a sign-in mode is on."
+  [client {:keys [op id via external-id] obo :on-behalf-of :as b} check-roles?]
+  (let [person (when obo {:id (str obo) :name (name-of (str obo))})
+        author (or person {:id client :name client})]
+    (cond
+      (not (map? b)) (refused "the body: {op id …}")
+      (not (and (string? id) (<= 1 (count id) 128))) (refused "id: the command's id (1–128 characters) — its retries carry the same")
+      (and (some? obo) (not (and (string? obo) (<= 1 (count obo) 64)))) (refused "on-behalf-of: a person's id")
+      (and check-roles? obo (not (str/starts-with? obo "u-"))) (refused "on-behalf-of: a signed-in person's u- id")
+      (and (some? via) (not (and (string? via) (<= 1 (count via) 32)))) (refused "via: the channel, 1–32 characters")
+      (and (some? external-id) (not (and (string? external-id) (<= 1 (count external-id) 200)))) (refused "external-id: 1–200 characters")
+      :else
+      (case (some-> op name)
+        "start" (if (schema/graph-id? (:graph b)) (start! client author b) (refused "graph: the graph's URN"))
+        "post" (post! client author b)
+        "decide" (decide! client person b check-roles?)
+        "withdraw" (withdraw! client author b)
+        "get" (if-let [c (card-of (:card b))] [200 c] [404 {:error (str "no card " (:card b))}])
+        (refused "op: start, post, decide, withdraw or get")))))
+
+;; --- the inbox ---------------------------------------------------------------------------
+
+(defn- roles-in "SQL: cards with a role of `roles` (or none listed)." [roles]
+  [(str " AND c.id IN (SELECT card FROM card_roles WHERE role IN (" (str/join "," (repeat (inc (count roles)) "?")) "))")
+   (cons "" (map str/lower-case roles))])
+
+(defn- person-roles
+  "Whose roles the inbox reads: nil when roles are not checked (sign-in off
+   — every card), else `person`'s as of their last sign-in (or as this
+   request names them)."
+  [{:keys [id roles]} check-roles?]
+  (when check-roles? (vec (or (people/roles-of id) roles []))))
+
+(defn client-settings "Client `n`'s settings, [:clients <n>] — {:ticket-key :decide-url}." [n]
+  (some (fn [[k v]] (when (= (name k) (str n)) v)) (config/get-in-config [:clients])))
+
+(defn inbox
+  "«My tasks»: the open cards `person` may decide — their roles meet the
+   card's (`check-roles?`), they are not excluded, not past their deadline
+   — by deadline (none last), at most 200. Each with its form's fields
+   (typing/describe of its graph's ontology) and, when its client takes
+   decisions at its own edge, that client's `decide-url`."
+  [person check-roles?]
+  (let [roles (person-roles person check-roles?)
+        [rsql rps] (when roles (roles-in roles))
+        cs (map ->card (apply q (str "SELECT " (str/join ", " (map #(str "c." (str/trim %)) (str/split card-cols #","))) " FROM cards c
+                                     WHERE c.status='open' AND (coalesce(c.decidable_until, c.deadline) IS NULL OR coalesce(c.decidable_until, c.deadline) > ?)"
+                                     rsql
+                                     " AND NOT EXISTS (SELECT 1 FROM json_each(c.exclude) WHERE value = ?)
+                                      ORDER BY c.deadline IS NULL, c.deadline, c.created LIMIT 200")
+                              (concat [(now)] rps [(:id person)])))
+        profiles (memoize #(fold/profile (graphs/heads %)))]
+    (vec (for [c cs]
+           (cond-> c
+             (:form c) (assoc :fields (:fields (typing/describe (profiles (:graph c)) (keyword (:form c)))))
+             (:decide-url (client-settings (:client c))) (assoc :decide-url (:decide-url (client-settings (:client c)))))))))
+
+(defn stamp
+  "What moves when a card that may be `person`'s does — posted, decided,
+   withdrawn — for the inbox's poll: a stamp PER PERSON, read through the
+   roles index (sign-in off: every card, as every card is theirs)."
+  [person check-roles?]
+  (let [roles (person-roles person check-roles?)
+        [rsql rps] (when roles (roles-in roles))
+        [n at] (first (apply q (str "SELECT count(*), max(c.changed) FROM cards c WHERE 1=1" rsql) rps))]
+    (str n ":" (or at 0))))
+
+(defn tasks-api
+  "POST /api/tasks {op …} — the BROWSER's: `person` the signed-in one (or,
+   sign-in off, who the body says): op inbox (default) → {tasks}, stamp →
+   {stamp}, decide {id card outcome values-ref?} → the claim as the person
+   — only for a card whose client decides at no edge of its own (no
+   [:clients <client> :decide-url]); one that does is decided there, with
+   an E18 ticket (`409 decide-at-client`)."
+  [person {:keys [op card] :as b} check-roles?]
+  (case (or (some-> op name) "inbox")
+    "inbox" [200 {:tasks (inbox person check-roles?)}]
+    "stamp" [200 {:stamp (stamp person check-roles?)}]
+    "decide" (let [c (card-of (str card))
+                   url (some-> c :client client-settings :decide-url)]
+               (cond
+                 (not (and (string? (:id b)) (<= 1 (count (:id b)) 128))) (refused "id: the decision's command id")
+                 (nil? c) [404 {:error (str "no card " card)}]
+                 url [409 {:error "decide-at-client" :decide-url url :client (:client c)}]
+                 :else (decide! "loretile" (select-keys person [:id :name]) (assoc (select-keys b [:id :card :outcome :values-ref]) :via "loretile")
+                                check-roles?)))
+    (refused "op: inbox, stamp or decide")))
+

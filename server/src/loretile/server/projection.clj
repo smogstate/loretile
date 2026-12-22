@@ -398,7 +398,8 @@
   (doseq [[rid class id data] (rows db "SELECT rowid, class, id, data FROM nodes WHERE graph=? AND to_seq IS NULL" graph)]
     (let [[at n] (gs/row->node class data)
           r (gs/node-row at id n cfg)]
-      (exec! db "UPDATE nodes SET text=?, text_hash=? WHERE rowid=?" (:text r) (:text_hash r) rid)
+      ;; `reviewed` too: a type made a record type marks its rows «record» (E8)
+      (exec! db "UPDATE nodes SET text=?, text_hash=?, reviewed=? WHERE rowid=?" (:text r) (:text_hash r) (:reviewed r) rid)
       (exec! db "DELETE FROM nodes_fts WHERE rowid=?" rid)
       (fts-insert! db rid r))))
 

@@ -69,6 +69,9 @@
  ;;        :roles-claim "roles"                     ; env: AUTH_ROLES_CLAIM — viewer, admin
  ;;        :allowed-domains ["acme.com"]            ; env: AUTH_ALLOWED_DOMAINS=acme.com,acme.de — verified emails only
  ;;        :allowed-groups ["loretile-users"]}      ; env: AUTH_ALLOWED_GROUPS — the roles claim shares one
+ ;; with any of them on, every graph has roles (viewer, editor, owner); its maker owns it, and everyone
+ ;; signed in gets this on a new graph — :none (private until shared), :viewer or :editor
+ ;; :auth {… :new-graph-access :viewer}             ; env: AUTH_NEW_GRAPH_ACCESS
 
  ;; graphs kept by the server: the event store (the truth) and the projection
  ;; the server judges and answers reads from, in one SQLite file
@@ -76,4 +79,21 @@
 
  ;; conversations: their own SQLite file, so their writes never wait for a graph's;
  ;; unset: conversations.sqlite3 beside the graphs file — back up the two together
- :conversations {:url "sqlite:///var/lib/loretile/conversations.sqlite3"}}
+ :conversations {:url "sqlite:///var/lib/loretile/conversations.sqlite3"}
+
+ ;; the vault (wiki/Flow.md § 2.5, E14): personal field values, encrypted, in a third
+ ;; SQLite file — back up the three together. Its key is set from the ENVIRONMENT only:
+ ;; VAULT_KEY=$(openssl rand -base64 32) — never here (the file is refused with one);
+ ;; no key: writes of personal fields are refused
+ :vault {:url "sqlite:///var/lib/loretile/vault.sqlite3"}
+
+ ;; add-ons asked for a graph's problems (E13), shown with its gaps:
+ ;; POST <url>/problems {graph node?} → [{node? text severity}]
+ ;; :addons {"flow" {:url "https://flow.acme.com/checker" :token "…"}}            ; env: ADDONS (EDN)
+
+ ;; task cards (wiki/Cards.md): a client of [:api :clients] posts them to POST /api/cards;
+ ;; per client, the key its E18 tickets are signed with and where the app sends a
+ ;; card's decision (https — the page's CSP; none: the app decides through the server)
+ ;; :clients {"flow" {:ticket-key "…at least 32 characters, from the environment…"   ; env: CLIENTS (EDN)
+ ;;                   :decide-url "https://flow.acme.com/decide"}}
+ }

@@ -35,7 +35,9 @@
    ;; the interfaces it implements, the field that identifies a node
    [:fields {:optional true} [:map-of :string :any]]   ; typing/problems judges each declaration
    [:implements {:optional true} [:set :keyword]]
-   [:identity {:optional true} :string]])
+   [:identity {:optional true} :string]
+   ;; a RECORD type (wiki/Flow.md § 14, E8): its nodes are written by a named client, never by a person
+   [:record {:optional true} :boolean]])
 
 (def interface-schema
   "An interface (loretile.typing): a role or an ability — a named group of

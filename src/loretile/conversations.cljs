@@ -23,6 +23,7 @@
   (:require [clojure.string :as str]
             [promesa.core :as p]
             [reagent.core :as r]
+            [loretile.fields :as fields]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
             [loretile.identity :as identity]
@@ -105,15 +106,83 @@
                               (swap! mine #(if (= v %) % v)))))
         (p/catch (fn [_] nil)))))
 
+;; --- task cards: «My tasks» (wiki/Cards.md) ----------------------------------------------
+;; Cards a client (Flow …) posts into a conversation and a person decides. The
+;; server keeps them (`POST /api/tasks`); the inbox is asked again only when the
+;; person's own stamp moves. A decision goes to the client that posted the card
+;; when it decides at an edge of its own (the card's `decide-url`, with an E18
+;; ticket from `api/ticket`); else straight to the server's claim as the person.
+
+(defonce tasks (r/atom nil))   ; «My tasks»: [card …], by deadline — nil before the first answer
+(defonce ^:private task-stamp (atom nil))
+(defonce ^:private task-errors (r/atom {}))   ; card id → {:title :why} its decision was refused
+(defonce ^:private task-busy (r/atom #{}))
+
+(defn- post-edn!
+  "POST `body` as EDN to `url` → a promise of the JSON answer; a refusal
+   rejects with {:status :body} (the answer read)."
+  [url body]
+  (-> (js/fetch url #js {:method "POST" :headers #js {"content-type" "application/edn"} :body (pr-str body)})
+      (p/then (fn [^js r] (p/let [text (.text r)
+                                  v (try (json text) (catch :default _ {:error text}))]
+                            (if (.-ok r) v (p/rejected (ex-info (or (:error v) (str "HTTP " (.-status r))) {:status (.-status r) :body v}))))))))
+
+(defn- tasks! [body] (post-edn! "api/tasks" (assoc body :author (identity/current))))
+
+(defn refresh-tasks!
+  "The person's open task cards asked again. A promise."
+  []
+  (-> (tasks! {:op "inbox"})
+      (p/then (fn [{ts :tasks}] (let [v (vec ts)] (swap! tasks #(if (= v %) % v)))))
+      (p/catch (fn [_] nil))))
+
+(defn- refusal-words
+  "A decision's refusal in the person's words: past the deadline, decided
+   or withdrawn already (by whom), not theirs to decide — else the reason."
+  [e]
+  (let [{:keys [status body]} (ex-data e)]
+    (cond (= "expired" (:error body)) (t :ui/task-expired)
+          (= "withdrawn" (:status body)) (t :ui/task-withdrawn)
+          (:decided-by body) (t :ui/task-taken {"{name}" (or (not-empty (:decider-name body)) (:decided-by body))})
+          (= 403 status) (t :ui/task-not-allowed)
+          :else (t :ui/task-failed {"{why}" (ex-message e)}))))
+
+(defn- at-edge!
+  "Card `c`'s decision sent to its client's edge (`decide-url`) with an E18
+   ticket: Authorization: Bearer <ticket>, {card graph outcome values}."
+  [{:keys [id client graph decide-url]} outcome values]
+  (p/let [{:keys [ticket]} (post-edn! "api/ticket" {:client client})
+          ^js r (js/fetch decide-url #js {:method "POST" :headers #js {"content-type" "application/json" "authorization" (str "Bearer " ticket)}
+                                          :body (js/JSON.stringify (clj->js {:card id :graph graph :outcome outcome :values values}))})
+          text (.text r)]
+    (when-not (.-ok r)
+      (p/rejected (ex-info text {:status (.-status r) :body (try (json text) (catch :default _ {:error text}))})))))
+
+(defn decide-task!
+  "Card `c` decided `outcome` by the person (its form's `values` to its
+   client): at the client's edge when it has one, else claimed here. The
+   inbox asked again either way; a refusal said on the card. A promise."
+  [{:keys [id decide-url] :as c} outcome & [values]]
+  (swap! task-busy conj id)
+  (swap! task-errors dissoc id)
+  (-> (if decide-url
+        (at-edge! c outcome values)
+        (tasks! {:op "decide" :id (str (random-uuid)) :card id :outcome outcome}))
+      (p/catch (fn [e] (swap! task-errors assoc id {:title (:title c) :why (refusal-words e)})))
+      (p/finally #(do (swap! task-busy disj id) (refresh-tasks!)))))
+
 (defonce ^:private stamp (atom nil))
 
 (defn- poll!
-  "Has any conversation changed? One cheap request (`{:stamp true}`); only
-   when the server's stamp moved are the open graph's and the person's own
-   asked again."
+  "Has any conversation changed — or a task card that may be the person's?
+   Cheap requests (`{:stamp true}`, the person's own task stamp); only what
+   moved is asked again."
   []
   (-> (across! {:stamp true})
       (p/then (fn [{s :stamp}] (when (not= s @stamp) (reset! stamp s) (refresh!) (refresh-mine!))))
+      (p/catch (fn [_] nil)))
+  (-> (tasks! {:op "stamp"})
+      (p/then (fn [{s :stamp}] (when (not= s @task-stamp) (reset! task-stamp s) (refresh-tasks!))))
       (p/catch (fn [_] nil))))
 
 (defn watch!
@@ -122,6 +191,7 @@
    when it shows again — the open conversation, the map's dots, the badge."
   []
   (refresh-mine!)
+  (refresh-tasks!)
   (js/setInterval #(when-not js/document.hidden (poll!)) 10000)
   (.addEventListener js/document "visibilitychange" #(when-not js/document.hidden (poll!))))
 
@@ -556,6 +626,13 @@
         [:div.conv-meta [:span.conv-who (who m)] " · " [:span.conv-when (when-said at)]]
         [:p.conv-said (if (:watch m) [watch-said (:watch m)] (said ps m))]
         (when (seq source) [:blockquote.conv-source [:span.muted (t :ui/conv-source)] " «" source "»"])
+        (when-let [{:keys [status title outcome decider-name decider]} (:task m)]
+          [:p.conv-task {:class status}
+           (case status
+             "decided" (t :ui/task-line-decided {"{title}" title "{outcome}" outcome "{name}" (or decider-name decider)})
+             "withdrawn" (t :ui/task-line-withdrawn {"{title}" title})
+             "expired" (t :ui/task-line-expired {"{title}" title})
+             (t :ui/task-line-open {"{title}" title}))])
         (when (seq (:cards m))
           [:div.conv-chgs
            (for [card (:cards m)] ^{:key (:id card)} [change-card gid c m card])])])
@@ -643,6 +720,41 @@
          title)
        (when removed (t :ui/conv-removed))))
 
+(defn- task-card
+  "One open task card: its title, graph and deadline, its form (the fields
+   of its type, only when its client takes the values — at its own edge), a
+   button per outcome, why a decision was refused."
+  [_ _]
+  (let [values (r/atom {})]
+    (fn [{:keys [id title deadline fields outcomes graph conversation decide-url] :as c} graph-name]
+      (let [busy? (contains? @task-busy id)]
+        [:li.task-card {:data-id id}
+         [:b.task-title title]
+         [:span.task-meta.muted (graph-name graph) (when deadline [:<> " · " (t :ui/task-due {"{when}" (when-said deadline)})])]
+         (when (and decide-url (seq fields))
+           [fields/form fields @values (fn [n v] (swap! values #(if (nil? v) (dissoc % n) (assoc % n v)))) {}])
+         [:div.row.task-outcomes
+          (for [o outcomes]
+            ^{:key o} [:button.task-outcome {:data-outcome o :disabled busy? :on-click #(decide-task! c o @values)} o])
+          (when conversation
+            [:button.task-open-conv {:on-click #(go-id! graph conversation)} (t :ui/task-open-conv)])]
+         (when-let [e (:why (get @task-errors id))] [:p.conv-error.task-error {:role "alert"} e])]))))
+
+(defn- tasks-section
+  "«My tasks»: the open cards the person may decide, by deadline — absent
+   while there are none. A refused decision's card that has left the list
+   (expired, decided by someone else) still says why, under the heading."
+  [graph-name]
+  (let [ts @tasks
+        here (set (map :id ts))
+        gone (remove (comp here key) @task-errors)]
+    (when (or (seq ts) (seq gone))
+      [:section.tasks
+       [:h3 (t :ui/tasks-heading {"{n}" (count ts)})]
+       (for [[id {:keys [title why]}] gone] ^{:key id} [:p.conv-error.task-error {:role "alert"} title ": " why])
+       [:ul.task-cards
+        (for [c ts] ^{:key (:id c)} [task-card c graph-name])]])))
+
 (defn page
   "#/conversations — the person's own view of every graph's conversations:
    «Mentioned» (they are @mentioned), «Mine» (they started it or wrote in
@@ -666,6 +778,7 @@
                                                             (:conversations %))))))
                       (p/catch (fn [_] nil)))))]
     (refresh-mine!)
+    (refresh-tasks!)
     ;; first: «Mentioned» when it holds an open one, else «Open»
     (-> (across! {:mentioned (:id (identity/current)) :status "open"})
         (p/then #(when (nil? @tab) (reset! tab (if (seq (:conversations %)) :mentioned :open)) (load!)))
@@ -676,6 +789,7 @@
             mentions-me? (fn [m] (some #{me} (:mentions m)))]
       [:div.page.conv-page
        [:h2 [icons/icon :chat] (t :ui/conversations)]
+       [tasks-section graph-name]
        [:div.conv-tabs {:role "tablist"}
         (doall
          (for [[k label] tabs]

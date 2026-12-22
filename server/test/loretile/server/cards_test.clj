@@ -1,0 +1,190 @@
+(ns loretile.server.cards-test
+  "Task cards (loretile.server.cards, wiki/Cards.md): the door idempotent by
+   the command id (the first answer again, `409 id-reused`), a key started
+   once; the claim — roles, exclusions, the deadline, two claims at once and
+   a claim against a withdraw with ONE winner, the 409 naming the decider;
+   the inbox and the per-person stamp; record graphs uncapped and unindexed,
+   a phase past 500 messages; E18 tickets."
+  (:require [clojure.test :refer [deftest is testing]]
+            [loretile.server.cards :as cards]
+            [loretile.server.config :as config]
+            [loretile.server.conversation-store :as cstore]
+            [loretile.server.conversations :as conv]
+            [loretile.server.graphs :as graphs]
+            [loretile.server.people :as people]
+            [loretile.server.test-model :as tm]
+            [loretile.server.ticket :as ticket])
+  (:import (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)))
+
+(when-not (graphs/configured?)
+  (reset! config/current
+          (config/build {:graphs {:url (str "sqlite://" (Files/createTempDirectory "loretile-cards" (make-array FileAttribute 0))
+                                            "/loretile.sqlite3")}}
+                        {})))
+
+(defn- e [gid id & ops] {:ev/id id :ev/ns gid :ev/actor "a-anna" :ev/ts 1792540800000 :ev/type :change :ops (vec ops)})
+(defn- topic [id] [:node-set id {:title (str "Дело " id) :kind :Concept}])
+
+(def g "urn:test:cards:cases")
+(def rec "urn:test:cards:records")
+(defonce made
+  [(graphs/append! g [(apply e g "k1" (concat [tm/bind [:graph-set {:title "Дела"}]] (map topic ["case1" "case2" "case3"])))] 0)
+   (graphs/append! rec [(apply e rec "k2" (concat [tm/bind [:graph-set {:title "Записи" :records true}]] (map topic ["r1"])))] 0)])
+
+(def ^:private n (atom 0))
+(defn- cmd [] (str "cmd-" (swap! n inc) "-" (random-uuid)))
+(defn- door [b & [check?]] (cards/api "flow" b (boolean check?)))
+(defn- ok [[status body]] (is (= 200 status) (pr-str body)) body)
+
+(defn- case-conversation [node]
+  (:conversation (ok (door {:op "start" :id (cmd) :graph g :target {:kind "node" :id node} :title (str "Дело " node)}))))
+
+(defn- task [conv-id card & [id]]
+  (let [id (or id (cmd))]
+    (ok (door {:op "post" :id id :conversation conv-id :card (merge {:task true :title "Одобрить кредит" :outcomes ["approve" "reject"]} card)}))
+    id))
+
+(deftest the-door-is-idempotent-by-the-command-id
+  (is (every? #(= 1 (:seq %)) made) (pr-str made))
+  (let [id (cmd)
+        b {:op "start" :id id :graph g :target {:kind "node" :id "case1"} :title "Заявка 1" :key "case-1"}
+        first-answer (door b)]
+    (is (= 200 (first first-answer)))
+    (testing "the same id, the same body (keys in another order): the first answer"
+      (is (= first-answer (door (into (sorted-map-by #(compare (str %2) (str %1))) b)))))
+    (testing "the same id, another body: 409 id-reused"
+      (let [[st body] (door (assoc b :title "Другая"))]
+        (is (= 409 st)) (is (= "id-reused" (:error body)))))
+    (testing "a reused key, a new command: the conversation that exists"
+      (let [{c :conversation} (ok (door (assoc b :id (cmd))))]
+        (is (= (get-in first-answer [1 :conversation :id]) (:id c)))
+        (is (:existing c))))
+    (testing "the key is a column: found without a scan"
+      (is (= (get-in first-answer [1 :conversation :id]) (:id (conv/keyed g "case-1"))))))
+  (testing "post: a message, then a task card — the same id twice posts once"
+    (let [cid (:id (case-conversation "case2"))
+          pid (cmd)
+          p {:op "post" :id pid :conversation cid :text "Документы получены" :via "telegram" :external-id "tg-7"}]
+      (is (= (door p) (door p)))
+      (is (= 2 (count (:messages (conv/one g cid)))) "posted once")
+      (testing "a mirror never duplicates: the same external id under another command"
+        (ok (door (assoc p :id (cmd))))
+        (is (= 2 (count (:messages (conv/one g cid))))))
+      (let [card-id (task cid {:roles ["credit-officer"] :deadline (+ (System/currentTimeMillis) 60000)})
+            c (ok (door {:op "get" :id (cmd) :card card-id}))]
+        (is (= ["open" ["approve" "reject"] ["credit-officer"]] ((juxt :status :outcomes :roles) c)))
+        (is (= card-id (:card (last (:messages (conv/one g cid))))) "the message holds only the card's id")
+        (is (nil? (:outcomes (last (:messages (conv/one g cid))))) "the card is kept out of the messages' JSON")
+        (is (= "open" (get-in (last (:messages (conv/fetch g cid))) [:task :status])) "a fetched conversation shows its state"))))
+  (testing "refused"
+    (is (= 400 (first (door {:op "start" :graph g :target {:kind "node" :id "case1"} :title "x"}))) "no command id")
+    (is (= 400 (first (door {:op "post" :id (cmd) :conversation (:id (case-conversation "case3")) :card {:title "x" :outcomes []}}))) "no outcomes")
+    (is (= 400 (first (door {:op "post" :id (cmd) :conversation (:id (case-conversation "case3")) :card {:title "x" :outcomes ["a"] :form "Nope"}}))) "no such type")))
+
+(deftest a-claim-has-one-winner-and-one-clock
+  (let [cid (:id (case-conversation "case1"))
+        dl (+ (System/currentTimeMillis) 60000)]
+    (testing "decided: the claim time is the core's; a second claim is told who decided"
+      (let [card-id (task cid {:deadline dl})
+            t0 (System/currentTimeMillis)
+            d-id (cmd)
+            {:keys [decision claimed-at]} (ok (door {:op "decide" :id d-id :card card-id :outcome "approve" :on-behalf-of "a-vera"}))]
+        (is (<= t0 claimed-at (System/currentTimeMillis)))
+        (is (= ["approve" "a-vera"] ((juxt :outcome :decided-by) decision)))
+        (is (= 200 (first (door {:op "decide" :id d-id :card card-id :outcome "approve" :on-behalf-of "a-vera"}))) "its retry: the first answer")
+        (let [[st body] (door {:op "decide" :id (cmd) :card card-id :outcome "reject" :on-behalf-of "a-ivan"})]
+          (is (= 409 st))
+          (is (= ["a-vera" d-id "approve"] ((juxt :decided-by :decision :outcome) body)) "409 names the decider and the decision"))
+        (is (= 400 (first (door {:op "decide" :id (cmd) :card (task cid {}) :outcome "maybe" :on-behalf-of "a-vera"}))) "an outcome it does not offer")))
+    (testing "past its deadline: 409 expired, and it is"
+      (let [card-id (task cid {:deadline (- (System/currentTimeMillis) 1)})]
+        (is (= [409 "expired"] (let [[s b] (door {:op "decide" :id (cmd) :card card-id :outcome "approve" :on-behalf-of "a-vera"})] [s (:error b)])))
+        (is (= "expired" (:status (cards/card-of card-id))))))
+    (testing "excluded: 403, even with sign-in off"
+      (let [card-id (task cid {:exclude ["a-ivan"]})]
+        (is (= 403 (first (door {:op "decide" :id (cmd) :card card-id :outcome "approve" :on-behalf-of "a-ivan"}))))
+        (is (= "open" (:status (cards/card-of card-id))))))
+    (testing "roles, with a sign-in mode on: as of the person's last sign-in"
+      (let [officer (str "u-" (random-uuid)) clerk (str "u-" (random-uuid)) stranger (str "u-" (random-uuid))
+            card-id (task cid {:roles ["Credit-Officer"]})]
+        (people/signed-in! {:id officer :name "Ольга" :roles ["credit-officer"]})
+        (people/signed-in! {:id clerk :name "Кирилл" :roles ["clerk"]})
+        (is (= 403 (first (door {:op "decide" :id (cmd) :card card-id :outcome "approve" :on-behalf-of clerk} true))) "a role the card does not name")
+        (is (= 403 (first (door {:op "decide" :id (cmd) :card card-id :outcome "approve" :on-behalf-of stranger} true))) "never signed in")
+        (is (= 400 (first (door {:op "decide" :id (cmd) :card card-id :outcome "approve" :on-behalf-of "a-vera"} true))) "not a u- id")
+        (ok (door {:op "decide" :id (cmd) :card card-id :outcome "approve" :on-behalf-of officer} true))
+        (is (= "Ольга" (:decider-name (cards/card-of card-id))) "an officer decides, under the name she signed in with")))
+    (testing "withdraw is a claim: refused once decided"
+      (let [card-id (task cid {})]
+        (ok (door {:op "withdraw" :id (cmd) :card card-id :reason "timeout"}))
+        (let [[st body] (door {:op "decide" :id (cmd) :card card-id :outcome "approve" :on-behalf-of "a-vera"})]
+          (is (= 409 st)) (is (= "withdrawn" (:status body))))))
+    (testing "two claims at once, and a claim racing a withdraw: exactly one winner"
+      (dotimes [_ 10]
+        (let [card-id (task cid {})
+              go (fn [b] (future (door (assoc b :id (cmd) :card card-id))))
+              rs (map deref (doall (concat (for [p ["a-vera" "a-ivan" "a-olga"]] (go {:op "decide" :outcome "approve" :on-behalf-of p}))
+                                           [(go {:op "withdraw" :reason "cancelled"})])))]
+          (is (= 1 (count (filter #(= 200 (first %)) rs))) (pr-str rs))
+          (is (every? #(= 409 (first %)) (remove #(= 200 (first %)) rs))))))))
+
+(deftest the-inbox-and-a-stamp-per-person
+  (let [cid (:id (case-conversation "case2"))
+        olga (str "u-" (random-uuid)) kirill (str "u-" (random-uuid))
+        role (str "approver-" (random-uuid))
+        now (System/currentTimeMillis)]
+    (people/signed-in! {:id olga :name "Ольга" :roles [role]})
+    (people/signed-in! {:id kirill :name "Кирилл" :roles ["clerk-x"]})
+    (let [s-olga (cards/stamp {:id olga} true) s-kirill (cards/stamp {:id kirill} true)
+          later (task cid {:roles [role] :deadline (+ now 90000) :title "Позже"})
+          sooner (task cid {:roles [role] :deadline (+ now 30000) :title "Раньше" :form "Concept"})
+          _ (task cid {:roles [role] :exclude [olga] :title "Не ей"})]
+      (is (not= s-olga (cards/stamp {:id olga} true)) "her stamp moved")
+      (is (= s-kirill (cards/stamp {:id kirill} true)) "his did not: no card of his roles")
+      (let [mine (cards/inbox {:id olga} true)]
+        (is (= [sooner later] (map :id (filter #(#{sooner later} (:id %)) mine))) "by deadline")
+        (is (not-any? #(= "Не ей" (:title %)) mine) "not a card that excludes her")
+        (is (vector? (:fields (first (filter #(= sooner (:id %)) mine)))) "the form's fields from its type"))
+      (is (not-any? #(#{sooner later} (:id %)) (cards/inbox {:id kirill} true)) "not his roles")
+      (testing "decided: out of the inbox, the stamp moves"
+        (let [s (cards/stamp {:id olga} true)]
+          (ok (cards/tasks-api {:id olga :name "Ольга"} {:op "decide" :id (cmd) :card sooner :outcome "approve"} true))
+          (is (not= s (cards/stamp {:id olga} true)))
+          (is (not-any? #(= sooner (:id %)) (cards/inbox {:id olga} true)))))
+      (testing "a client that decides at its own edge: the app is sent there"
+        (with-redefs [config/get-in-config (let [f config/get-in-config] (fn [p] (if (= [:clients] p) {"flow" {:decide-url "https://flow.test/decide"}} (f p))))]
+          (is (= "https://flow.test/decide" (:decide-url (first (filter #(= later (:id %)) (cards/inbox {:id olga} true))))))
+          (is (= [409 "decide-at-client"] (let [[s b] (cards/tasks-api {:id olga :name "Ольга"} {:op "decide" :id (cmd) :card later :outcome "approve"} true)] [s (:error b)]))))))))
+
+(deftest record-graphs-are-uncapped-and-unindexed-and-phase
+  (is (conv/records? rec))
+  (is (not (conv/records? g)))
+  (let [{cid :id} (:conversation (ok (door {:op "start" :id (cmd) :graph rec :target {:kind "node" :id "r1"} :title "Запись"})))]
+    (is (empty? (cstore/rows "SELECT 1 FROM conversations_fts WHERE conv=?" cid)) "no search index for a record graph")
+    (with-redefs [conv/max-messages 3]
+      (let [answers (vec (for [i (range 4)] (ok (door {:op "post" :id (cmd) :conversation cid :text (str "шаг " i)}))))
+            nxt (:conversation (last answers))]
+        (is (= cid (:conversation (first answers))))
+        (is (not= cid nxt) "the 4th message: a new PHASE")
+        (is (= cid (:phase-of (nth answers 2))) "started at the cap")
+        (is (= cid (ffirst (cstore/rows "SELECT prev FROM conversations WHERE id=?" nxt))) "linked to the one before")
+        (is (= nxt (:conversation (ok (door {:op "post" :id (cmd) :conversation cid :text "дальше"})))) "a post to the first goes to the latest phase")))
+    (with-redefs [conv/max-per-graph 1]
+      (is (= 200 (first (door {:op "start" :id (cmd) :graph rec :target {:kind "node" :id "r1"} :title "ещё"}))) "no conversation cap")
+      (is (= 409 (first (conv/start! g {:target {:kind "node" :id "case1"} :text "?" :author {:id "a-x" :name "X"}}))) "an ordinary graph keeps it"))))
+
+(deftest a-ticket-names-a-person-to-one-client
+  (let [k (apply str (repeat 40 "k"))
+        t (ticket/sign k {:sub "u-1" :aud "flow"})
+        nonces (atom {})]
+    (is (= "u-1" (:sub (ticket/verify k t {:aud "flow" :nonces nonces}))))
+    (is (= "replayed" (:error (ticket/verify k t {:aud "flow" :nonces nonces}))))
+    (is (= "for another client" (:error (ticket/verify k t {:aud "crm"}))))
+    (is (= "bad signature" (:error (ticket/verify (apply str (repeat 40 "x")) t {:aud "flow"}))))
+    (is (= "expired" (:error (ticket/verify k t {:aud "flow" :now (+ (System/currentTimeMillis) 301000)}))))
+    (is (<= (- (:exp (ticket/verify k (ticket/sign k {:sub "u-1" :aud "flow" :seconds 3600}) {:aud "flow"})) (quot (System/currentTimeMillis) 1000)) 300)
+        "never more than 5 minutes")
+    (testing "the setting is checked"
+      (is (thrown? Exception (config/build {:clients {"flow" {:ticket-key "short"}}} {})))
+      (is (= "https://f/d" (get-in (config/build {} {"CLIENTS" "{\"flow\" {:decide-url \"https://f/d\"}}"}) [:clients "flow" :decide-url]))))))

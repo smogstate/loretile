@@ -12,6 +12,7 @@
             [loretile.icons :as icons]
             [loretile.design :as design]
             [loretile.store :as store]
+            [loretile.sync :as sync]
             [loretile.typing :as typing]))
 
 (defn label
@@ -275,7 +276,12 @@
   [_ _ _ _ & _]
   (let [id (str "fld-" (swap! row-n inc)) msg (r/atom nil) timer (atom nil)]
     (fn [f v put problem & [{:keys [scope x unsaved? on-why]}]]
-      (let [{:keys [name base enum labels item-enum item-labels required origin example]} f
+      (let [;; a personal value (E14): the graph holds its vault reference — the value read
+            ;; for this viewer; typed over, the raw value goes back and the server vaults it
+            got (when (typing/vault-ref? v) (sync/personal @store/current scope v))
+            erased? (= ::sync/erased got)
+            v (if (typing/vault-ref? v) (when-not erased? got) v)
+            {:keys [name base enum labels item-enum item-labels required origin example]} f
             ;; a type-ref (E12) is a choice of the names its ontology allows
             enum (or enum (:type-refs f))
             item-enum (or item-enum (:item-type-refs f))
@@ -293,7 +299,8 @@
         [:div.field-row {:class (str (when required "required") (when problem " has-problem"))}
          [:span.field-head
           [:label.field-name {:for id :data-field name :title (t :ui/field-from {"{origin}" (str/join ", " origin)})}
-           (field-label f) (when required [:span.field-req {:aria-hidden true} "\u00a0*"])]
+           (field-label f) (when required [:span.field-req {:aria-hidden true} "\u00a0*"])
+           (when (:personal f) [:span.field-personal {:title (t :ui/field-personal-about)} (t :ui/field-personal)])]
           (when (seq lines) [info (str id "-tip") (t :ui/field-about {"{name}" name}) lines])]
          (cond
            (= "boolean" base)
@@ -339,8 +346,35 @@
                                                         (reset! timer (js/setTimeout #(said! (judge el)) 150))))
                                           :on-blur #(commit! (.-target %))}])
          (when why [:span.field-why {:id (str id "-why") :aria-live "polite"} why])
+         (when erased? [:span.field-why (t :ui/field-erased)])
          (when unsaved? [unsaved-mark])
          (when problem [:span.field-problem (str/join "; " (map #(why-text % f) problem))])]))))
+
+(defn addon-gaps
+  "Problems the server's add-ons name (wiki/Flow.md § 14, E13), shown with
+   the core's gaps: each its text, marked with the add-on's name, coloured by
+   its severity; with `title-of` (fn [node-id] → title or nil), the node it
+   is about, a link. Nothing when there are none."
+  [ps & [title-of]]
+  (when (seq ps)
+    [:ul.node-gaps.addon-gaps
+     (doall
+      (for [[i {:keys [addon text severity node]}] (map-indexed vector ps)]
+        ^{:key i}
+        [:li {:class (str "addon-" severity)}
+         (when (and title-of node)
+           [:<> [:a {:href (str "#/c/" (js/encodeURIComponent node))} (or (title-of node) node)] " — "])
+         text [:span.muted " · " (t :ui/addon-from {"{addon}" addon})]]))]))
+
+(defn shown-value
+  "A stored value as a reader sees it, read-only: a personal value's vault
+   reference (E14) read for this viewer («…» while asked, the erased mark
+   once gone), anything else as text."
+  [node v]
+  (if (typing/vault-ref? v)
+    (let [got (sync/personal @store/current node v)]
+      (cond (nil? got) "…" (= ::sync/erased got) (t :ui/field-erased) :else (str got)))
+    (if (string? v) v (js/JSON.stringify (clj->js v)))))
 
 (defn form
   "Every field of `fields` (typing/describe's), values from `props`, `put`
@@ -581,7 +615,7 @@
 
 (def decl-key-names
   "The keys a declaration takes (typing's), in the order «+ add key» offers them."
-  ["value" "required" "nullable" "enum" "labels" "pattern" "min" "max" "items" "values" "fields" "distinct" "description" "example" "search" "implements" "kinds"])
+  ["value" "required" "nullable" "enum" "labels" "pattern" "min" "max" "items" "values" "fields" "distinct" "description" "example" "search" "implements" "kinds" "personal" "retention" "written-by"])
 
 (def ^:private decl-key-words
   "A declaration key as the tree's key column and «+ add key» name it (novice
@@ -591,13 +625,15 @@
    "min" :ui/decl-min "max" :ui/decl-max "items" :ui/decl-items "values" :ui/decl-values
    "fields" :ui/decl-k-fields "distinct" :ui/decl-k-distinct "description" :ui/decl-description
    "example" :ui/decl-example-cap "search" :ui/decl-k-search
-   "implements" :ui/decl-k-implements "kinds" :ui/decl-k-kinds})
+   "implements" :ui/decl-k-implements "kinds" :ui/decl-k-kinds
+   ;; wiki/Flow.md § 14: E14, E8
+   "personal" :ui/decl-k-personal "retention" :ui/decl-k-retention "written-by" :ui/decl-k-written-by})
 
 (def ^:private search-modes
   "How a field is found (typing's `search`), in words."
   [["words" :ui/decl-search-words] ["meaning" :ui/decl-search-meaning] ["none" :ui/decl-search-none]])
 
-(def ^:private decl-flags #{"required" "nullable" "distinct"})
+(def ^:private decl-flags #{"required" "nullable" "distinct" "personal"})
 
 (defn- decl-path?
   "Is the object at `path` of a `fields` value a declaration: a field's
@@ -615,7 +651,8 @@
   [d k]
   (let [num? (#{"integer" "number"} (get d "value"))]
     (case k
-      ("required" "nullable" "distinct") true
+      ("required" "nullable" "distinct" "personal") true
+      "retention" "erasable"
       "min" (if (number? (get d "max")) (min 0 (get d "max")) 0)
       "max" (if (number? (get d "min")) (max 0 (get d "min")) 0)
       "enum" [(if num? 0 "")]

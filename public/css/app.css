@@ -832,6 +832,18 @@ select.node-type { margin-bottom: 8px; }
 .panel.included :not(.panel-head) button, .panel.included :not(.panel-head) input, .panel.included :not(.panel-head) select,
 .panel.included :not(.panel-head) textarea, .panel.included .pt-rm, .panel.included .chip-x, .panel.included .pt-edit { display: none; }
 .include-origin { color: var(--muted); font-size: 0.9em; margin: 4px 0; }
+/* a record (wiki/Flow.md § 14, E8): written by a client, read-only for a person */
+.panel.record :not(.panel-head) button, .panel.record :not(.panel-head) input, .panel.record :not(.panel-head) select,
+.panel.record :not(.panel-head) textarea, .panel.record .pt-rm, .panel.record .chip-x, .panel.record .pt-edit { display: none; }
+.record-props { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 4px 0; font-size: 13px; }
+.record-props dt { color: var(--muted); }
+.record-props dd { margin: 0; overflow-wrap: anywhere; }
+/* a personal field (E14): its value is in the server's vault */
+.field-personal { margin-left: 6px; font-size: 11px; padding: 0 5px; border-radius: 8px; border: 1px solid var(--muted); color: var(--muted); }
+/* an add-on's problems (E13), beside the core's gaps */
+.addon-gaps { list-style: none; padding: 0; }
+.addon-gaps .addon-error { color: var(--danger, #c0392b); }
+.addon-gaps .addon-info { color: var(--muted); }
 .node .pack-badge { font-size: 9px; fill: var(--muted); pointer-events: none; letter-spacing: 0.02em; }
 .hint.original-note { font-style: normal; color: var(--fg); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .hint.original-note button { padding: 4px 12px; }
@@ -1694,6 +1706,15 @@ a.vb-graph-convs { text-decoration: none; }
 .conv-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .conv-search { width: 100%; box-sizing: border-box; margin: 6px 0 10px; }
 .conv-cards { list-style: none; margin: 0; padding: 0; }
+/* «My tasks»: task cards a client posted (wiki/Cards.md) */
+.tasks { margin: 0 0 16px; }
+.task-cards { list-style: none; margin: 0; padding: 0; }
+.task-card { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--accent); border-radius: 10px; margin: 8px 0; padding: 10px 12px; background: var(--card); }
+.task-title { overflow-wrap: anywhere; }
+.task-meta { font-size: 12px; }
+.task-outcomes { flex-wrap: wrap; gap: 6px; }
+.conv-task { font-size: 13px; color: var(--muted); margin: 4px 0 0; }
+.conv-task.open { color: var(--accent); }
 .conv-card { border: 1px solid var(--line); border-radius: 10px; margin: 8px 0; background: var(--card); }
 .conv-card.resolved { opacity: .7; }
 .conv-card-open { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; width: 100%; text-align: left; border: 0; background: none; padding: 10px 12px; cursor: pointer; color: inherit; }

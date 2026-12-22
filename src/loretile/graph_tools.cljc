@@ -217,14 +217,16 @@
                           (str "definition: " (:definition c))
                           ;; what a person set on the node (2026-11-19)
                           (when-let [ps (seq (fold/node-props c))]
-                            (str "properties: " (str/join "; " (for [[k v] ps] (str (profile/qname k) " = " v)))))
+                            (str "properties: " (str/join "; " (for [[k v] ps] (str (profile/qname k) " = " (if (typing/vault-ref? v) "(personal: kept in the vault, not shown)" v))))))
                           ;; the passage it was written from, as it read then: after an
                           ;; update, set it beside read-source to see what changed
                           (when (seq (:evidence c)) (str "quote from its source: «" (clip (:evidence c) 400) "»"))
                           (authorship kg c)
-                          (if-let [{:keys [by at]} (:reviewed c)]
-                            (str "reviewed by " (fold/author-name kg by) (when-let [d (day at)] (str " on " d)))
-                            "not reviewed: no person has looked at it since it last changed")]
+                          (cond
+                            ;; E8: what happened, written by a client — not a fact a person curated
+                            (fold/record-node? p c) (str "a RECORD written by " (fold/author-name kg (:added-by c)) ": what happened, kept as written — not a curated fact, never reviewed")
+                            (:reviewed c) (let [{:keys [by at]} (:reviewed c)] (str "reviewed by " (fold/author-name kg by) (when-let [d (day at)] (str " on " d))))
+                            :else "not reviewed: no person has looked at it since it last changed")]
                          ;; every relation, both ways, in the model's own words
                          (for [r (profile/relations p) :when (not= :grounded-in (:id r))
                                :let [out (not-empty (rel #(and (= (:id r) (:type %)) (= id (:from %))) :to))
@@ -305,9 +307,12 @@
 
 (defn- field-line
   "One calculated field: «- digest: sha256, required — from Digested, Candidate»."
-  [{:keys [name value required nullable enum labels item-enum item-labels min max patterns origin description type-refs item-type-refs implements]}]
+  [{:keys [name value required nullable enum labels item-enum item-labels min max patterns origin description type-refs item-type-refs implements personal written-by]}]
   (str "    - " name ": " value
        (when required ", required") (when nullable ", may be null")
+       ;; E14, E8
+       (when personal ", PERSONAL: sent as a value, kept in the server's vault, read back as {\"vault\": id}")
+       (when written-by (str ", written only by the client " written-by))
        (when enum (str ", one of " (choices enum labels)))
        ;; a type-ref (E12): the name of a type or interface of this ontology
        (when type-refs (str ", names a type" (when implements (str " implementing " implements)) ": one of " (str/join " | " (map pr-str type-refs))))
@@ -330,6 +335,7 @@
          (str/join "\n" (for [t (:node-types p) :when (typing/checked? p (:id t))
                                :let [{:keys [interfaces fields]} (typing/describe p (:id t))]]
                            (str "- " (profile/qname (:id t)) (when (seq interfaces) (str " (implements " (str/join ", " interfaces) ")"))
+                                (when (:record t) ", a RECORD type: written by a client only, never changed, not curated")
                                 (when (:identity t) (str ", identified by " (:identity t))) ":\n"
                                 (str/join "\n" (map field-line fields)))))
          (when-let [rs (seq (filter #(or (seq (:fields %)) (seq (:rules %))) (:relations p)))]

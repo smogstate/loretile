@@ -27,6 +27,9 @@
      POST /api/graph/structure  {:graph} → {nodes, edges} (JSON; ETag = head, If-None-Match → 304)
      POST /api/graph/node       {:graph :id} → {node children out in} (JSON)
      POST /api/graph/changesets {:graph} → the graph's pending changesets
+     POST /api/graph/addon-problems {:graph :node?} → {problems [{addon node? text severity}]}: what the
+                                configured add-ons ([:addons]) say of it (E13), kept per head
+     POST /api/graph/vault      {:graph :op read|find|erase …} → personal values (E14, loretile.server.vault)
      POST /api/graph/expand|path|select|find {:graph + the step's arguments} → a SCENE (wiki/Views.md,
                                 loretile.server.scenes): a window's rows of its topics + \"scene\" {ids steps hidden}
      POST /api/graph/scene      {:graph :recipe [steps]} → the scene the steps make, in order
@@ -55,6 +58,14 @@
                                 major), a data graph's release r1, r2 … → {graph version urn hash at}, else
                                 {error reasons? text} | versions {:graph} → its versions, newest first |
                                 version {:urn <base>:<x.y.z>} or {:graph :version} → one version with its snapshot
+     POST /api/cards            {op id on-behalf-of? via? external-id? …} → task cards a named client posts
+                                (loretile.server.cards, wiki/Cards.md): start | post | decide | withdraw | get,
+                                idempotent by the command id; the /api/patch door
+     POST /api/tasks            {op inbox|stamp|decide} → the person's task cards («My tasks»)
+     POST /api/ticket           {client} → {ticket exp}: an E18 ticket for the signed-in person (loretile.server.ticket)
+     POST /api/graph/access     {:graph} → its grants {:graph :grants [{principal role granted-by granted-at}]} (owners;
+                                sign-in on only — loretile.server.access)
+     POST /api/graph/grant      {:graph :principal :role} → a role given (nil revokes; the last owner stays) → the grants
      POST /api/saved-view       {:id} → one saved view (a shared link names only the view)
      POST /api/changesets       (markdown, front matter `graph:`) → 201; Bearer [:changesets :token] once set; open before
      POST /api/changeset        {:id} → {:id :graph :title :source :text}
@@ -76,6 +87,9 @@
   (:require [clojure.data.json :as json]
             [clojure.edn :as edn]
             [clojure.string :as str]
+            [loretile.server.access :as access]
+            [loretile.server.addons :as addons]
+            [loretile.server.cards :as cards]
             [loretile.server.config :as config]
             [loretile.server.conversations :as conversations]
             [loretile.server.demos :as demos]
@@ -91,6 +105,8 @@
             [loretile.server.oidc :as oidc]
             [loretile.server.scenes :as scenes]
             [loretile.server.watches :as watches]
+            [loretile.server.vault :as vault]
+            [loretile.server.ticket :as ticket]
             [loretile.server.token :as token]
             [loretile.server.versions :as versions]
             [loretile.server.includes :as includes]
@@ -168,7 +184,7 @@
   "Does this server know who each person is — the proxy's headers trusted, or
    its own sign-in (OpenID Connect, [:auth :oidc])? Then /api/ answers no one else."
   []
-  (boolean (or (config/get-in-config [:auth :trust-headers]) (oidc/on?) (oidc/bearer?))))
+  (access/on?))
 
 (defn person
   "{:id \"u-<16 hex>\" :name login :roles [..]}: from the proxy's headers, when
@@ -202,9 +218,10 @@
 (def ^:private writes
   "What each graph op writes: true — always; a set — the body's :op values that write."
   {"append" true "copy" true "create-pinned" true "delete" true "publish" true "include" true
-   "filter-save" true "filter-delete" true
+   "filter-save" true "filter-delete" true "grant" true
    "conversations" #{"start" "post" "decide" "release" "reopen" "resolve"}
-   "watches" #{"watch" "unwatch"}})
+   "watches" #{"watch" "unwatch"}
+   "vault" #{"erase"}})
 
 (defn- own-view?
   "May person `p` change saved view `id` as a viewer: none yet by that id, or
@@ -216,9 +233,10 @@
 (defn role-refusal
   "Why person `p` may not run graph op `op` with body `b`, as [status text] — nil
    when they may. Roles from LORETILE_ROLES: «viewer» changes no graph but keeps
-   views of their own (saved, renamed, deleted — never pinned for everyone);
-   «admin» (who wins over viewer) may delete; signed in, only an admin deletes a
-   graph. No person (the proxy not trusted): no rule here."
+   views of their own (saved, renamed, deleted — never pinned for everyone),
+   whatever their grants; «admin» wins over viewer. Who deletes, and every
+   other per-graph right, is the graph's grants' (`access/refusal`, checked
+   first). No person (the proxy not trusted): no rule here."
   [p op b]
   (when p
     (let [has? (fn [r] (some #(= r (str/lower-case %)) (:roles p)))
@@ -227,7 +245,6 @@
           w (writes op)
           write? (if (set? w) (contains? w (some-> (:op b) name)) (boolean w))]
       (cond
-        (and (= "delete" op) (not admin?)) [403 "only an admin deletes a graph"]
         (and viewer? write?) [403 "a viewer changes nothing"]
         (and viewer? (= "view-save" op) (or (get-in b [:view :pinned]) (not (own-view? p (get-in b [:view :id])))))
         [403 "a viewer saves views of their own, never pinned for everyone"]
@@ -257,6 +274,8 @@
       max-output (assoc :max-output max-output)
       (false? native-tools) (assoc :native-tools false)
       em (assoc :embed-model em)
+      ;; add-ons to ask for a graph's problems (E13): the app asks only when there are
+      (seq (:addons cfg)) (assoc :addons? true)
       p (assoc :person p)
       ;; signed in here (not by a proxy): the app offers «Sign out»
       (and p (get-in cfg [:auth :oidc])) (assoc :sign-out true))))
@@ -421,7 +440,7 @@
           (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
 (def ^:private graph-ops #{"events" "append" "delete" "copy" "create-pinned" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"
-                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "query" "filter" "filters" "filter-check" "filter-save" "filter-delete" "watches" "compare" "result" "check-change" "tools" "review" "conversations" "publish" "versions" "version" "include" "synced"})
+                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "query" "filter" "filters" "filter-check" "filter-save" "filter-delete" "watches" "compare" "result" "check-change" "tools" "review" "conversations" "publish" "versions" "version" "include" "synced" "addon-problems" "vault" "access" "grant"})
 
 (defn- scene!
   "A recipe (wiki/Views.md, loretile.server.scenes) replayed on graph `gid`:
@@ -450,8 +469,11 @@
       (= ::too-big b) (send-text! ex 413 (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped)"))
       (or (= ::bad b) (not (map? b))) (send-text! ex 400 "the body is a map, in EDN or JSON, naming the graph")
       (not (schema/graph-id? gid)) (send-text! ex 400 ":graph names the graph by its URN: urn:<namespace>:<name>[:<name>…]")
+      ;; the person's role on this graph (its grants, loretile.server.access): none → 404, too low → 403
+      (access/refusal gid *person* op b) (let [[st text] (access/refusal gid *person* op b)] (send-edn! ex st {:error text}))
       ;; the person's roles (the sign-in proxy's LORETILE_ROLES)
       (role-refusal *person* op b) (let [[st text] (role-refusal *person* op b)] (send-edn! ex st {:error text}))
+      (and (#{"access" "grant"} op) (not (access/on?))) (send-text! ex 404 "per-graph access needs a sign-in mode ([:auth …])")
       ;; a deleted graph stays deleted: no edit brings it back, no read finds it
       (graphs/deleted? gid) (if (= "delete" op)
                               (send-edn! ex 200 {:deleted gid})
@@ -473,22 +495,32 @@
                    (send-edn! ex 403 {:error (str "an edit is signed as someone else than " (:name *person*))
                                       :event (:ev/id (foreign-write *person* (:events b) (:create b)))})
                    :else
-                   (let [r (graphs/append! gid (vec (:events b)) (n :after) (n :since) (:create b))]
+                   (let [new? (and (access/on?) (not (graphs/exists? gid)))
+                         r (graphs/append! gid (vec (:events b)) (n :after) (n :since) (:create b))]
+                     ;; a graph made by this append: its maker owns it
+                     (when (and new? (pos? (or (:stored r) 0))) (access/created! gid *person*))
                      ;; stored: the new texts are embedded now, not at the next poll
                      (when (pos? (or (:stored r) 0)) (embedder/nudge!))
                      (send-edn! ex (or (:status r) (if (:error r) 422 200)) r)))
-        "delete" (let [r (graphs/delete! gid)] (send-edn! ex (or (:status r) 200) r))
+        "delete" (let [r (graphs/delete! gid)]
+                   (when (:deleted r) (access/dropped! gid (:id *person*)))
+                   (send-edn! ex (or (:status r) 200) r))
+        ;; per-graph access (wiki/Sign-In.md § 4): the owners' — listed, granted, revoked (role nil)
+        "access" (send-edn! ex 200 {:graph gid :grants (access/grants gid)})
+        "grant" (if-let [why (access/grant! gid (some-> (:principal b) str) (:role b) (:id *person*))]
+                  (send-edn! ex 400 {:error why})
+                  (send-edn! ex 200 {:graph gid :grants (access/grants gid)}))
         ;; the graph as it stands into a new one (its log, judged): a demo opened is the person's copy
         "copy" (let [to (or (:to b) (str "urn:loretile:graph:" (Long/toString (System/currentTimeMillis) 36) "-" (subs (str (random-uuid)) 0 4)))
                      r (graphs/copy! gid to {:title (some-> (:title b) str) :ontology (:ontology b) :actor (some-> (:actor b) str)})]
-                 (when (:head r) (embedder/nudge!))
+                 (when (:head r) (embedder/nudge!) (access/created! to *person*))
                  (send-edn! ex (or (:status r) (if (:error r) 422 200)) r))
         ;; a NEW data graph pinned to a published ontology version (E20), its nodes
         ;; from a data release's snapshot with {:from-release {:graph :version}}
         "create-pinned" (let [[status body] (versions/create-pinned! gid {:ontology (:ontology b) :title (:title b)
                                                                            :from-release (:from-release b)
                                                                            :actor (or (get-in b [:author :id]) (:actor b))})]
-                          (when (= 200 status) (embedder/nudge!))
+                          (when (= 200 status) (embedder/nudge!) (access/created! gid *person*))
                           (send-edn! ex status body))
         "rows"(send-json! ex 200 (graphs/rows-json gid))
         ;; what a browser holds (wiki/Big-Graphs.md slice 3): the whole graph up to
@@ -546,6 +578,10 @@
         "include" (let [[status body] (includes/include! gid {:includes (:includes b) :remove (:remove b) :preview (:preview b)
                                                               :actor (or (get-in b [:author :id]) (:actor b))})]
                     (send-edn! ex status body))
+        ;; the add-ons' problems on the graph (E13), shown with its gaps, kept per head
+        "addon-problems" (send-json! ex 200 (json/write-str {:problems (addons/problems gid (graphs/head gid) (some-> (:node b) str))} :escape-unicode false))
+        ;; personal values (E14): read for a viewer, found by an exact value, erased
+        "vault" (let [[status body] (graphs/vault-api gid b *person*)] (send-json! ex status (json/write-str body :escape-unicode false)))
         ;; a data graph as the server's ontology sync leaves it: the syncs queued so far run, its refusal
         "synced" (do (graphs/sync-settled! 15000)
                      (send-edn! ex 200 {:graph gid :refused (graphs/sync-refusal gid)}))
@@ -558,7 +594,7 @@
         ;; tools/call (loretile.server.mcp) — no name lists them; never a write
         "tools" (if (nil? (:name b))
                   (send-json! ex 200 (json/write-str (mcp/read-tools)))
-                  (if-let [[text] (mcp/run-read-tool gid (str (:name b)) (:args b))]
+                  (if-let [[text] (binding [mcp/*who* *person*] (mcp/run-read-tool gid (str (:name b)) (:args b)))]
                     (send-text! ex 200 text)
                     (send-text! ex 404 (str (:name b) " is not a read tool"))))))))
 
@@ -571,7 +607,11 @@
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (not (map? b)) (send-text! ex 400 "POST {:id …}")
-      :else (if-let [v (scenes/saved-view (:id b))] (send-json! ex 200 (json/write-str v)) (send-text! ex 404 "no such view")))))
+      :else (if-let [v (when-let [v (scenes/saved-view (:id b))]
+                         ;; signed in: a view of a graph they may not view is no view
+                         (when (or (not (access/on?)) (access/role (:graph v) *person*)) v))]
+              (send-json! ex 200 (json/write-str v))
+              (send-text! ex 404 "no such view")))))
 
 (defn- conversations-api!
   "POST /api/conversations — {:mine? :mentioned? :status? :q?} → the
@@ -584,8 +624,11 @@
       (not (map? b)) (send-text! ex 400 "POST {:mine? :mentioned? :status? :q?}")
       ;; a browser's poll: has anything changed since? (one cheap row)
       (:stamp b) (send-json! ex 200 (json/write-str {:stamp (conversations/stamp)}))
-      :else (send-json! ex 200 (json/write-str (conversations/listed (cond-> (select-keys b [:status :mine :mentioned :q :node-ids :limit])
-                                                                         (:query b) (assoc :q (:query b))))
+      :else (send-json! ex 200 (json/write-str (cond-> (conversations/listed (cond-> (select-keys b [:status :mine :mentioned :q :node-ids :limit])
+                                                                                 (:query b) (assoc :q (:query b))))
+                                                 ;; signed in: only the graphs they may view
+                                                 ;; ponytail: :counts stay every graph's — a person's own list, mine/mentioned
+                                                 (access/on?) (update :conversations (fn [cs] (filterv #(access/role (:graph %) *person*) cs))))
                                                :escape-unicode false)))))
 
 (defn- changeset-api!
@@ -595,7 +638,10 @@
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (not (map? b)) (send-text! ex 400 "POST {:id …}")
-      :else (if-let [c (graphs/changeset (str (:id b)))] (send-edn! ex 200 c) (send-text! ex 404 "no such changeset")))))
+      :else (if-let [c (when-let [c (graphs/changeset (str (:id b)))]
+                         (when (or (not (access/on?)) (access/role (:graph c) *person*)) c))]
+              (send-edn! ex 200 c)
+              (send-text! ex 404 "no such changeset")))))
 
 (defn- bearer?
   "Does the request carry `token` as its Bearer (compared in constant time)?"
@@ -673,13 +719,30 @@
           (= ::bad p) (out 400 {:error "the body is not JSON (gzip it with Content-Encoding: gzip, if you like)"})
           :else (apply out (f actor p)))))))
 
+(defn- client-refusal
+  "Why client `actor` may not reach the graphs body `p` names (:graph, and
+   :ontology for a schema or a validation) with role `need` — [status body], or
+   nil (no sign-in mode on: none). A graph not there yet passes when `make?`
+   (a patch's create): the client will own it."
+  [actor p need & [make?]]
+  (when (access/on?)
+    (let [who {:client actor}]
+      (some (fn [g] (let [r (access/role g who)]
+                      (cond (and (nil? r) make? (= g (:graph p)) (not (graphs/exists? g))) nil
+                            (nil? r) [404 {:error (str "no graph " g)}]
+                            (not (access/at-least? r need)) [403 {:error (str "client " actor " is " (name r) " on " g ": this needs " (name need))}])))
+            (filter schema/graph-id? (keep #(some-> (get p %) str schema/urn-base) [:graph :ontology]))))))
+
 (defn- patch-api!
   "POST /api/patch — {graph, id, nodes, edges, remove, …} → one change event
-   (loretile.server.patch)."
+   (loretile.server.patch). Signed in: editor on the graph, or a new one the
+   client then owns."
   [ex]
-  (client-api! ex (fn [actor p] (let [[status body :as r] (patch/apply! p actor)]
-                            (when (:stored body) (embedder/nudge!))
-                            r))))
+  (client-api! ex (fn [actor p] (or (client-refusal actor p :editor true)
+                                    (let [new? (and (access/on?) (schema/graph-id? (:graph p)) (not (graphs/exists? (:graph p))))
+                                          [status body :as r] (patch/apply! p actor)]
+                                      (when (:stored body) (embedder/nudge!) (when new? (access/created! (:graph p) {:client actor})))
+                                      r)))))
 
 (defn- schema-api!
   "POST /api/schema — {graph | ontology, type?, version?} → the ontology as
@@ -692,8 +755,8 @@
    the schema does; the answer's ETag is it. A client holding it sends
    `version` → {unchanged: true, version}, or If-None-Match → 304."
   [^HttpExchange ex]
-  (client-api! ex (fn [_actor p]
-                    (let [[status body :as r] (patch/schema p)
+  (client-api! ex (fn [actor p]
+                    (let [[status body :as r] (or (client-refusal actor p :viewer) (patch/schema p))
                           etag (str "\"" (or (get body "x-version") (:version body)) "\"")
                           h (.getResponseHeaders ex)]
                       (if-not (= 200 status)
@@ -709,7 +772,62 @@
    by the write check itself (loretile.patch/validate); nothing is stored.
    The same door as /api/patch."
   [ex]
-  (client-api! ex (fn [_actor p] (patch/validate p))))
+  (client-api! ex (fn [actor p] (or (client-refusal actor p :viewer) (patch/validate p)))))
+
+(defn- cards-api!
+  "POST /api/cards {op id on-behalf-of? via? external-id? …} — task cards a
+   NAMED CLIENT posts and a person decides (loretile.server.cards,
+   wiki/Cards.md): the door of /api/patch (its [:api :clients] tokens; open
+   while no token is set and no sign-in is on). Roles are checked at a
+   claim only while a sign-in mode is on."
+  [ex]
+  (client-api! ex (fn [actor p]
+                    ;; signed in: the client needs editor on the graph to start, post or withdraw,
+                    ;; viewer to read a card; a person deciding needs at least viewer there too
+                    (let [g (cards/graph-of p)
+                          need (if (#{"get" "decide"} (some-> (:op p) name)) :viewer :editor)
+                          person (some-> (:on-behalf-of p) str)]
+                      (or (when g (client-refusal actor {:graph g} need (= "start" (some-> (:op p) name))))
+                          (when (and g person (access/on?) (not (access/role g {:id person :roles (people/roles-of person)})))
+                            [404 {:error (str "no graph " g)}])
+                          (cards/api actor p (signing-in?)))))))
+
+(defn- tasks-api!
+  "POST /api/tasks {op inbox|stamp|decide …} — the person's task cards
+   (loretile.server.cards/tasks-api): signed in, the person is who signed
+   in; with sign-in off, who the body's `author` says (as conversations)."
+  [^HttpExchange ex]
+  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))
+        p (if *person* (select-keys *person* [:id :name :roles]) (when (map? b) (:author b)))]
+    (cond
+      (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
+      (not (map? b)) (send-text! ex 400 "POST {:op inbox|stamp|decide …}")
+      (conversations/author-problem p) (send-json! ex 400 (json/write-str {:error (conversations/author-problem p)}))
+      ;; per-graph roles: a card on a graph the person may not view is not theirs to decide
+      (and (access/on?) (= "decide" (some-> (:op b) name))
+           (let [g (cards/graph-of {:card (:card b)})] (and g (not (access/role g p)))))
+      (send-json! ex 404 (json/write-str {:error (str "no card " (:card b))}))
+      :else (let [[status body] (cards/tasks-api p b (signing-in?))
+                  ;; … nor in their inbox
+                  body (if (and (access/on?) (vector? (:tasks body)))
+                         (update body :tasks (fn [ts] (filterv #(access/role (:graph %) p) ts)))
+                         body)]
+              (send-json! ex status (json/write-str body :escape-unicode false))))))
+
+(defn- ticket-api!
+  "POST /api/ticket {client} → {ticket exp}: an E18 ticket (loretile.server.
+   ticket) naming the signed-in person to client `client`, signed with its
+   [:clients <client> :ticket-key]. Only a signed-in person gets one: with
+   sign-in off nobody is verified, so there is nothing to vouch for."
+  [^HttpExchange ex]
+  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))
+        k (when (map? b) (:ticket-key (cards/client-settings (:client b))))]
+    (cond
+      (not (map? b)) (send-text! ex 400 "POST {client}")
+      (nil? *person*) (send-json! ex 403 (json/write-str {:error "a ticket names a signed-in person: sign-in is off"}))
+      (nil? k) (send-json! ex 404 (json/write-str {:error (str "no [:clients " (pr-str (str (:client b))) " :ticket-key] set")}))
+      :else (let [t (ticket/sign k {:sub (:id *person*) :aud (str (:client b))})]
+              (send-json! ex 200 (json/write-str {:ticket t :exp (:exp (ticket/verify k t {:aud (str (:client b))}))}))))))
 
 (defn- changes-api!
   "POST /api/changes — {graph, since, limit?} → what changed in the graph after
@@ -717,8 +835,9 @@
    stand, what was removed, and the head to read from next — one page of at
    most `limit` (≤ 10 000) row changes, :more while the graph is past it."
   [ex]
-  (client-api! ex (fn [_actor {gid :graph since :since limit :limit}]
+  (client-api! ex (fn [actor {gid :graph since :since limit :limit :as p}]
                     (cond
+                      (and (schema/graph-id? gid) (client-refusal actor p :viewer)) (client-refusal actor p :viewer)
                       (not (schema/graph-id? gid)) [400 {:error "\"graph\" names the graph by its URN"}]
                       (not (and (integer? since) (>= since 0))) [400 {:error "\"since\" is an event count (0: everything)"}]
                       (not (or (nil? limit) (and (integer? limit) (pos? limit)))) [400 {:error "\"limit\" is a positive count of changes (at most 10 000 a page)"}]
@@ -773,7 +892,10 @@
         (do (when (= 401 status) (.set (.getResponseHeaders ex) "WWW-Authenticate" "Bearer"))
             (send-text! ex status why))
         (let [bytes (.readNBytes (.getRequestBody ex) (inc graphs/changeset-max))
-              r (graphs/post-changeset! (String. bytes StandardCharsets/UTF_8))]
+              text (String. bytes StandardCharsets/UTF_8)
+              ;; signed in: the client is an editor of the graph its front matter names
+              [st body] (client-refusal (client ex :changesets "changesets") (first (graphs/front-matter text)) :editor)
+              r (if st {:status st :error (:error body)} (graphs/post-changeset! text))]
           (if (:error r)
             (send-edn! ex (:status r) {:error (:error r)})
             (send-edn! ex 201 r))))
@@ -811,7 +933,7 @@
 (def ^:private token-doors
   "Where other systems and agents come in with their own tokens, not through
    the sign-in proxy: they need no person."
-  #{"/api/mcp" "/api/patch" "/api/changes" "/api/schema" "/api/validate" "/api/changesets"})
+  #{"/api/mcp" "/api/patch" "/api/changes" "/api/schema" "/api/validate" "/api/changesets" "/api/cards"})
 
 (defn- route! [^HttpExchange ex]
   (binding [*person* (person ex)]
@@ -843,12 +965,17 @@
       (= path "/api/schema") (schema-api! ex)
       (= path "/api/validate") (validate-api! ex)
       (= path "/api/changesets") (changesets-api! ex)
+      (= path "/api/cards") (cards-api! ex)
+      (= path "/api/tasks") (tasks-api! ex)
+      (= path "/api/ticket") (ticket-api! ex)
       (= path "/api/changeset") (changeset-api! ex)
       (= path "/api/saved-view") (saved-view-api! ex)
       (= path "/api/conversations") (conversations-api! ex)
       (= path "/api/graphs") (if (and (= "GET" (.getRequestMethod ex)) (graphs/configured?))
                                (send-edn! ex 200 (let [vs (versions/latest-all)]
-                                                   (mapv #(if-let [v (get vs (:id %))] (assoc % :version v) %) (graphs/list-graphs))))
+                                                   (cond->> (mapv #(if-let [v (get vs (:id %))] (assoc % :version v) %) (graphs/list-graphs))
+                                                     ;; signed in: only what they may view, each with their :role
+                                                     (access/on?) (access/visible *person*))))
                                (send-text! ex (if (graphs/configured?) 405 404) "GET the list of graphs"))
       (str/starts-with? path "/api/graph/") (graph-api! ex (subs path (count "/api/graph/")))
       (str/starts-with? path "/api/") (send-text! ex 404 "Not found")
@@ -889,6 +1016,8 @@
     (log "sign-in is on: ignoring" (str/join ", " (map pr-str ks)) "— only named clients ([:api :clients], [:mcp :clients], [:changesets :clients]) get in"))
   (config/start-reloading!)
   (when (graphs/configured?) (demos/seed!))
+  ;; sign-in on: graphs with no grant (made before, or while it was off) stay everyone's to edit
+  (when (graphs/configured?) (access/turned-on!))
   ;; conversations a file from before E19 kept beside the graphs: into their own database, once
   (when (graphs/configured?) (conversations/moved!))
   ;; listening FIRST: the passes below read every graph, and the first read of a graph
@@ -913,5 +1042,7 @@
           (embedder/start! graphs/db)
           ;; watches: one background loop over the graphs that have them
           (watches/start!)
+          ;; personal values past their retention go, now and daily (E14)
+          (vault/start-purging!)
           (log "start-up passes done in" (- (System/currentTimeMillis) t0) "ms"))
         (catch Throwable e (log "a start-up pass failed:" (ex-message e)))))))

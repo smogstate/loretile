@@ -98,7 +98,8 @@
     (proj/each-row! db (fn [^ResultSet rs]
                          (.add ids (.getString rs 1))
                          (.add kinds (some-> (.getString rs 2) (subs 1))))   ; stored as ":kind"
-                    "SELECT id, json_extract(data, '$.kind') FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL" graph)
+                    ;; records (E8: `reviewed` «record») are what happened, not the graph's shape: left out
+                    "SELECT id, json_extract(data, '$.kind') FROM nodes WHERE graph=? AND class='concepts' AND to_seq IS NULL AND reviewed IS NOT 'record'" graph)
     (let [{:keys [n ^longs hashes] :as in} (input ids kinds nil)
           k (int-array 1)
           _ (proj/each-row! db (fn [^ResultSet rs] (aset k 0 (.getInt rs 1)))

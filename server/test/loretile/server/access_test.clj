@@ -1,0 +1,259 @@
+(ns loretile.server.access-test
+  "Per-graph roles (loretile.server.access, wiki/Sign-In.md § 4, slice 3):
+   the one check, the op table, the doors, grants and their log, the turn-on."
+  (:require [clojure.edn :as edn]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [loretile.server.access :as access]
+            [loretile.server.config :as config]
+            [loretile.server.graphs :as graphs]
+            [loretile.server.main :as main]
+            [loretile.server.projection :as proj])
+  (:import (com.sun.net.httpserver Headers HttpExchange)
+           (java.io ByteArrayInputStream ByteArrayOutputStream)
+           (java.net URI)
+           (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)))
+
+;; graphs.clj opens its database once per process (whichever test set the config first)
+(when-not (graphs/configured?)
+  (reset! config/current
+          (config/build {:graphs {:url (str "sqlite://" (Files/createTempDirectory "loretile-access" (make-array FileAttribute 0))
+                                            "/loretile.sqlite3")}}
+                        {})))
+
+(defn- signed-in
+  "Run `f` with the header sign-in on, plus `auth` and `more` config."
+  [f & [auth more]]
+  (let [cfg (merge-with merge (assoc-in @config/current [:auth :trust-headers] true)
+                        {:auth (merge {:new-graph-access :viewer} auth)} more)]
+    (with-redefs [config/get-in-config (fn [path] (get-in cfg path))]
+      (f))))
+
+(defn- login->id [login] (:id (#'main/person (proxy [HttpExchange] [] (getRequestHeaders [] (doto (Headers.) (.add "LORETILE_USER" login)))))))
+
+(defn- who [login & roles] {:id (login->id login) :name login :roles (vec roles)})
+
+(defn- call
+  "A request through the server's routes: [status body-text]."
+  [method path & {:keys [login roles body token]}]
+  (let [h (doto (Headers.) (.add "Content-Type" (if (string? body) "application/json" "application/edn")))
+        out (ByteArrayOutputStream.)
+        status (atom nil)
+        rh (Headers.)]
+    (when login (.add h "LORETILE_USER" login))
+    (when roles (.add h "LORETILE_ROLES" roles))
+    (when token (.add h "Authorization" (str "Bearer " token)))
+    (#'main/route! (proxy [HttpExchange] []
+                     (getRequestMethod [] method)
+                     (getRequestURI [] (URI. path))
+                     (getRequestHeaders [] h)
+                     (getRequestBody [] (ByteArrayInputStream. (.getBytes (if (string? body) body (pr-str (or body {}))) "UTF-8")))
+                     (getResponseHeaders [] rh)
+                     (sendResponseHeaders [s _] (reset! status s))
+                     (getResponseBody [] out)
+                     (close [])))
+    [@status (.toString out "UTF-8")]))
+
+(defn- graph! [gid actor & ops]
+  (is (nil? (:error (graphs/append! gid [{:ev/id (str (random-uuid)) :ev/ns gid :ev/actor actor :ev/ts 1 :ev/type :change
+                                          :ops (vec (or (seq ops) [[:graph-set {:title gid}]]))}] nil)))))
+
+(defn- uniq [s] (str "urn:test:access:" s "-" (subs (str (random-uuid)) 0 8)))
+
+(deftest every-op-for-every-role
+  (signed-in
+   #(let [g (uniq "ops")
+          owner (who "owner@acme.com") editor (who "editor@acme.com") viewer (who "viewer@acme.com") nobody (who "nobody@acme.com")]
+      (graph! g (:id owner))
+      (access/created! g owner)
+      (is (nil? (access/grant! g (:id editor) :editor (:id owner))))
+      (is (nil? (access/grant! g "*" nil (:id owner))) "nobody else by «everyone»")
+      (is (nil? (access/grant! g (:id viewer) :viewer (:id owner))))
+      (doseq [[op _] access/op-roles
+              :let [b (case op "conversations" {:op "list"} "watches" {:op "list"} "view-save" {:view {:title "mine"}} "view-delete" {:id "none"} {})
+                    need (access/needed op viewer b)]]
+        (doseq [[p r] [[owner :owner] [editor :editor] [viewer :viewer]]]
+          (is (= (when-not (access/at-least? r need) 403) (first (access/refusal g p op b)))
+              (str op " as " (name r) " (needs " (name need) ")")))
+        (is (= 404 (first (access/refusal g nobody op b))) (str op " with no role: 404, as for no graph")))
+      (testing "the rows that depend on the body"
+        (is (= :editor (access/needed "conversations" viewer {:op "post"})))
+        (is (= :viewer (access/needed "conversations" viewer {:op "list"})))
+        (is (= :editor (access/needed "watches" viewer {:op "watch"})))
+        (is (= :editor (access/needed "view-save" viewer {:view {:title "t" :pinned true}})) "a pinned view is the editors'")
+        (is (= :viewer (access/needed "view-save" viewer {:view {:title "t"}})) "a personal one a viewer's")
+        (is (= :editor (access/needed "view-delete" viewer {:id "no-such-view"}))))
+      (testing "an op without a row is refused, whatever the role"
+        (is (= 403 (first (access/refusal g owner "brand-new-op" {}))))
+        (is (= 403 (first (access/refusal g (who "boss@acme.com" "admin") "brand-new-op" {})))))
+      (testing "no one: 401"
+        (is (= 401 (first (access/refusal g nil "rows" {})))))
+      (testing "an admin owns every graph"
+        (is (= :owner (access/role g (who "boss@acme.com" "Admin")))))
+      (testing "a group's grant, and the highest of all"
+        (is (nil? (access/grant! g "group:team-a" :editor (:id owner))))
+        (is (= :editor (access/role g (who "someone@acme.com" "team-a"))))
+        (is (= :editor (access/role g (assoc viewer :roles ["team-a"]))) "viewer by name, editor by group: editor"))
+      (testing "a client is never «everyone»"
+        (is (nil? (access/grant! g "*" :viewer (:id owner))))
+        (is (nil? (access/role g {:client "billing"})))
+        (is (= :viewer (access/role g nobody))))
+      (testing "creating: a graph not there yet takes an append from anyone signed in"
+        (is (nil? (access/refusal (uniq "new") nobody "append" {})))
+        (is (= 404 (first (access/refusal (uniq "new") nobody "rows" {}))))))))
+
+(deftest grants-are-kept-logged-and-an-owner-stays
+  (signed-in
+   #(let [g (uniq "grants") a (who "a@acme.com") b (who "b@acme.com")
+          log-count (fn [] (ffirst (proj/rows @graphs/db "SELECT count(*) FROM access_log WHERE graph=?" g)))]
+      (graph! g (:id a))
+      (access/created! g a)
+      (is (= [{:principal (:id a) :role :owner} {:principal "*" :role :viewer}]
+             (map (fn [x] (select-keys x [:principal :role])) (access/grants g))) "the maker owns it, everyone views it")
+      (access/created! g b)
+      (is (= 2 (count (access/grants g))) "a second maker of the same URN is no owner")
+      (is (re-find #"at least one owner" (str (access/grant! g (:id a) :editor (:id a)))) "the last owner cannot go")
+      (is (re-find #"at least one owner" (str (access/grant! g (:id a) nil (:id a)))))
+      (is (re-find #"principal" (str (access/grant! g "bob" :viewer (:id a)))))
+      (is (re-find #"role" (str (access/grant! g (:id b) :admin (:id a)))))
+      (is (some? (access/grant! g "*" :owner (:id a))) "everyone never owns")
+      (is (nil? (access/grant! g (:id b) "owner" (:id a))))
+      (is (nil? (access/grant! g (:id a) nil (:id b))) "with another owner, the first may go")
+      (is (= :owner (access/role g b)))
+      (is (= :viewer (access/role g a)) "… and is left with what everyone has")
+      (is (= 4 (log-count)) "every change logged: 2 at create, b owner, a revoked — and not the refusals")
+      (let [[at actor gid p before after] (first (proj/rows @graphs/db "SELECT at, actor, graph, principal, role_before, role_after FROM access_log WHERE graph=? ORDER BY at DESC, rowid DESC" g))]
+        (is (= [(:id b) g (:id a) "owner" nil] [actor gid p before after])))
+      (testing "the doors: access and grant are the owner's"
+        (is (= 200 (first (call "POST" "/api/graph/access" :login "b@acme.com" :body {:graph g}))))
+        (is (= 403 (first (call "POST" "/api/graph/access" :login "a@acme.com" :body {:graph g}))) "a viewer: 403")
+        (let [[s text] (call "POST" "/api/graph/grant" :login "b@acme.com" :body {:graph g :principal (:id a) :role "editor"})]
+          (is (= 200 s))
+          (is (some (fn [x] (= {:principal (:id a) :role :editor} (select-keys x [:principal :role]))) (:grants (edn/read-string text)))))
+        (is (= 400 (first (call "POST" "/api/graph/grant" :login "b@acme.com" :body {:graph g :principal (:id b) :role nil})))
+            "the last owner through the door: 400")
+        (is (= 403 (first (call "POST" "/api/graph/grant" :login "a@acme.com" :body {:graph g :principal (:id a) :role "owner"})))
+            "an editor makes no one owner"))
+      (testing "a graph deleted takes its grants"
+        (is (= 200 (first (call "POST" "/api/graph/delete" :login "b@acme.com" :body {:graph g}))))
+        (is (empty? (access/grants g)))
+        (is (= 404 (first (call "POST" "/api/graph/rows" :login "b@acme.com" :body {:graph g}))) "and is no one's: 404")))))
+
+(deftest the-doors-answer-by-role
+  (signed-in
+   #(let [g (uniq "doors") secret (uniq "secret")]
+      (testing "a person makes a graph by its first append and owns it"
+        (let [me (login->id "maker@acme.com")
+              [s _] (call "POST" "/api/graph/append" :login "maker@acme.com"
+                          :body {:graph g :events [{:ev/id (str (random-uuid)) :ev/ns g :ev/actor me :ev/ts 1 :ev/type :change
+                                                    :ops [[:graph-set {:title "Мой"} ]]}]})]
+          (is (= 200 s))
+          (is (= :owner (access/role g (who "maker@acme.com"))))))
+      (graph! secret "x")
+      (access/created! secret (who "private@acme.com"))
+      (access/grant! secret "*" nil (login->id "private@acme.com"))
+      (testing "no role: 404, as for a graph that never existed"
+        (is (= 404 (first (call "POST" "/api/graph/rows" :login "other@acme.com" :body {:graph secret}))))
+        (is (= 404 (first (call "POST" "/api/graph/rows" :login "other@acme.com" :body {:graph (uniq "never")})))))
+      (testing "a viewer reads, writes nothing"
+        (is (= 200 (first (call "POST" "/api/graph/rows" :login "other@acme.com" :body {:graph g}))))
+        (is (= 403 (first (call "POST" "/api/graph/append" :login "other@acme.com" :body {:graph g :events []}))))
+        (is (= 403 (first (call "POST" "/api/graph/delete" :login "other@acme.com" :body {:graph g})))))
+      (testing "the list: only what they may view, each with their role"
+        (let [rows (fn [login & [roles]] (into {} (map (juxt :id :role)) (edn/read-string (second (call "GET" "/api/graphs" :login login :roles roles)))))]
+          (is (= :owner (get (rows "maker@acme.com") g)))
+          (is (= :viewer (get (rows "other@acme.com") g)))
+          (is (not (contains? (rows "other@acme.com") secret)) "a private graph is absent")
+          (is (= :owner (get (rows "private@acme.com") secret)))
+          (is (= :owner (get (rows "boss@acme.com" "admin") secret)) "an admin lists every graph")))
+      (testing "no one signed in: 401"
+        (is (= 401 (first (call "GET" "/api/graphs"))))))))
+
+(deftest models-by-use-demos-and-packs
+  (signed-in
+   #(let [o (uniq "onto") d (uniq "data") p (who "reader@acme.com")]
+      (graph! o "x" [:graph-set {:ontology "ontology" :title "Сервисы"}]
+              [:node-set "Service" {:title "Service"}])
+      (graph! d "x" [:graph-set {:ontology o :title "Парк"}])
+      (access/created! o (who "modeller@acme.com"))
+      (access/grant! o "*" nil (login->id "modeller@acme.com"))
+      (access/created! d (who "team@acme.com"))
+      (access/grant! d "*" nil (login->id "team@acme.com"))
+      (is (nil? (access/role o p)) "neither graph: no ontology")
+      (access/grant! d (:id p) :viewer (login->id "team@acme.com"))
+      (is (= :viewer (access/role d p)))
+      (is (= :viewer (access/role o p)) "viewer of a graph on it: viewer of its ontology")
+      (is (= 403 (first (access/refusal o p "append" {}))) "… and no more")
+      (testing "demos and packs: everyone reads them"
+        (binding [graphs/*seeding* true] (graph! "urn:loretile:demo:access-test" "x"))
+        (binding [graphs/*seeding* true] (graph! "urn:loretile:pack:access-test" "x"))
+        (reset! @#'access/cache {})   ; a graph made without a grant moves no cache: the 10 s do
+        (is (= :viewer (access/role "urn:loretile:demo:access-test" p)))
+        (is (= :viewer (access/role "urn:loretile:pack:access-test" p)))
+        (is (= :viewer (access/role "urn:loretile:demo:access-test" {:client "billing"})) "an agent reads them too")))))
+
+(deftest turning-it-on-gives-every-graph-without-grants-two
+  (let [old (uniq "old")]
+    (graph! old "a-1234abcd")
+    (signed-in
+     #(do (is (pos? (access/turned-on!)))
+          (is (= #{["group:admin" :owner] ["*" :editor] ["client:billing" :editor] ["client:ci" :editor]}
+                 (set (map (juxt :principal :role) (access/grants old)))))
+          (is (= :editor (access/role old (who "anyone@acme.com"))) "everyone signed in still edits it")
+          (is (= :owner (access/role old (who "x@acme.com" "admin"))))
+          (is (= :editor (access/role old {:client "billing"})))
+          (is (empty? (filter (fn [x] (str/starts-with? (:principal x) "group:")) (access/grants "urn:loretile:demo:access-test")))
+              "demos need none")
+          (testing "idempotent: a second start changes nothing, and an owner's narrowing stays"
+            (access/grant! old "*" :viewer "u-0000000000000000")
+            (is (zero? (access/turned-on!)))
+            (is (= :viewer (some (fn [x] (when (= "*" (:principal x)) (:role x))) (access/grants old))))))
+     nil {:api {:clients {"billing" "tok-b"}} :changesets {:clients {"ci" "tok-ci"}}})))
+
+(deftest clients-by-their-grants
+  (signed-in
+   #(let [g (uniq "client")]
+      (testing "a client's patch makes a graph it then owns"
+        (let [[s _] (call "POST" "/api/patch" :token "tok-b" :body (str "{\"graph\":\"" g "\",\"id\":\"p1\",\"create\":{\"title\":\"Billing\",\"ontology\":\"ontology\"}}"))]
+          (is (= 200 s))
+          (is (= :owner (access/role g {:client "billing"})))))
+      (testing "another client: no role, 404; a viewer grant reads but patches not"
+        (is (= 404 (first (call "POST" "/api/changes" :token "tok-o" :body (str "{\"graph\":\"" g "\",\"since\":0}")))))
+        (access/grant! g "client:other" :viewer "client:billing")
+        (is (= 200 (first (call "POST" "/api/changes" :token "tok-o" :body (str "{\"graph\":\"" g "\",\"since\":0}")))))
+        (is (= 403 (first (call "POST" "/api/patch" :token "tok-o" :body (str "{\"graph\":\"" g "\",\"id\":\"p2\",\"nodes\":[]}"))))))
+      (testing "a person in the browser: «everyone» views it (the new-graph default)"
+        (is (= 200 (first (call "POST" "/api/graph/rows" :login "p@acme.com" :body {:graph g}))))))
+   nil {:api {:clients {"billing" "tok-b" "other" "tok-o"}}}))
+
+(deftest off-is-exactly-today
+  (let [g (uniq "off")]
+    (graph! g "a-1234abcd")
+    (is (not (access/on?)))
+    (is (nil? (access/refusal g nil "delete" {})) "no checks")
+    (is (= 200 (first (call "POST" "/api/graph/rows" :body {:graph g}))))
+    (is (= 404 (first (call "POST" "/api/graph/access" :body {:graph g}))) "no access op")))
+
+(deftest cards-by-their-grants
+  (signed-in
+   #(let [g (uniq "cards")]
+      (is (= 200 (first (call "POST" "/api/patch" :token "tok-f" :body (str "{\"graph\":\"" g "\",\"id\":\"p1\",\"create\":{\"title\":\"Cases\",\"ontology\":\"ontology\"}}")))))
+      (testing "a client with no role on the graph: 404 at the cards door, as anywhere"
+        (is (= 404 (first (call "POST" "/api/cards" :token "tok-o"
+                                :body (str "{\"op\":\"start\",\"id\":\"o1\",\"graph\":\"" g "\",\"title\":\"x\",\"target\":{\"kind\":\"graph\"}}"))))))
+      (let [[s txt] (call "POST" "/api/cards" :token "tok-f"
+                          :body (str "{\"op\":\"start\",\"id\":\"f1\",\"graph\":\"" g "\",\"title\":\"Case\",\"target\":{\"kind\":\"graph\"}}"))
+            conv-id (second (re-find #"\"conversation\":\{[^}]*\"id\":\"([^\"]+)\"" txt))]
+        (is (= 200 s) txt)
+        (is (= 200 (first (call "POST" "/api/cards" :token "tok-f"
+                                :body (str "{\"op\":\"post\",\"id\":\"f2\",\"conversation\":\"" conv-id "\",\"card\":{\"task\":true,\"title\":\"Approve\",\"outcomes\":[\"approve\"]}}")))))
+        (testing "a person without a role on the graph: the card is not in their inbox, nor theirs to decide"
+          (let [[_ inbox] (call "POST" "/api/tasks" :login "p@acme.com" :body {:op "inbox"})]
+            (is (not (str/includes? inbox "Approve")) inbox))
+          (is (= 404 (first (call "POST" "/api/tasks" :login "p@acme.com" :body {:op "decide" :id "d1" :card "f2" :outcome "approve"})))))
+        (testing "granted, it is"
+          (access/grant! g (login->id "p@acme.com") :viewer "client:flow")
+          (let [[_ inbox] (call "POST" "/api/tasks" :login "p@acme.com" :body {:op "inbox"})]
+            (is (str/includes? inbox "Approve") inbox)))))
+   {:new-graph-access :none} {:api {:clients {"flow" "tok-f" "other" "tok-o"}}}))

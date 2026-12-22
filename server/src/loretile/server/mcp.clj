@@ -21,6 +21,7 @@
             [loretile.profile :as profile]
             [loretile.query :as query]
             [loretile.schema :as schema]
+            [loretile.server.access :as access]
             [loretile.server.config :as config]
             [loretile.server.conversations :as conversations]
             [loretile.server.graphs :as graphs]
@@ -34,6 +35,11 @@
   "Who is writing: the agent's name from [:mcp :clients] (main/client), or
    \"mcp\" for the single [:mcp :token]."
   "mcp")
+
+(def ^:dynamic *who*
+  "Who reads, for loretile.server.access: the app's person (POST
+   /api/graph/tools binds it); nil — the agent, {:client *actor*}."
+  nil)
 
 (def max-body "bytes of one request" (* 1024 1024))
 
@@ -124,7 +130,7 @@
       (run (part []) args {}))))
 
 (defn- list-graphs-text []
-  (let [gs (graphs/list-graphs)]
+  (let [gs (cond->> (graphs/list-graphs) (access/on?) (access/visible {:client *actor*}))]
     (if (empty? gs)
       "No graphs on this server yet."
       (str/join "\n" (for [{:keys [id title ontology events archived]} (sort-by :id gs)]
@@ -185,8 +191,11 @@
              (not (schema/graph-id? graph)) ["A graph id is a URN: urn:<namespace>:<name>[:<name>…], e.g. urn:acme:architecture:prod." true]
              (graphs/deleted? graph) [(str graph " belonged to a deleted graph: it is never used again.") true]
              (graphs/exists? graph) [(str graph " is taken.") true]
-             :else (answer graph (patch/apply! {:graph graph :id (str (random-uuid))
-                                                          :create (cond-> {:title title :ontology ontology} search (assoc :search search) embed (assoc :embed embed))} *actor*))))}
+             :else (let [[_ body :as r] (patch/apply! {:graph graph :id (str (random-uuid))
+                                                       :create (cond-> {:title title :ontology ontology} search (assoc :search search) embed (assoc :embed embed))} *actor*)]
+                     ;; signed in: the agent owns what it creates
+                     (when (:stored body) (access/created! graph {:client *actor*}))
+                     (answer graph r))))}
    {:name "start-conversation"
     :description "Start a conversation about a node, a link or the whole graph: the first message, visible to the graph's people at once (they answer in the app). Ask, propose or point something out."
     :inputSchema {:type "object" :properties {:graph graph-arg
@@ -295,8 +304,10 @@
                           {:conversations (fn [{:keys [id scope] :as f}]
                                             (if id
                                               (some-> (conversations/fetch graph id) vector)
-                                              (:conversations (conversations/listed (cond-> (dissoc f :scope)
-                                                                                      (not= "all" scope) (assoc :graph graph))))))})
+                                              (cond->> (:conversations (conversations/listed (cond-> (dissoc f :scope)
+                                                                                               (not= "all" scope) (assoc :graph graph))))
+                                                ;; every graph's: signed in, only those the asker may view
+                                                (access/on?) (filterv #(access/role (:graph %) (or *who* {:client *actor*}))))))})
                          false]
     ;; a big graph: each tool reads the part it needs from SQL
     (graphs/big? graph) [(big-run (:name t) graph (dissoc args :graph) (:run t)) false]
@@ -339,10 +350,29 @@
 
 ;; --- JSON-RPC -----------------------------------------------------------------------
 
+(def ^:private writing-tools #{"change" "start-conversation" "reply-to-conversation"})
+
+(defn- refused
+  "Signed in (loretile.server.access): why the agent may not call tool `tname`
+   with `args` on the graphs they name — [text true] — or nil. No role: as if
+   the graph were not here; the writes need editor, the reads viewer."
+  [tname args]
+  (when (and (access/on?) (map? args))
+    (let [who {:client *actor*}
+          need (if (writing-tools tname) :editor :viewer)
+          gids (cond (= "create-graph" tname) []
+                     (= "open-view" tname) (keep :graph [(scenes/saved-view (:id args))])
+                     :else (filter schema/graph-id? (keep #(some-> (get args %) str schema/urn-base) [:graph :ontology])))]
+      (some (fn [g] (let [r (access/role g who)]
+                      (cond (nil? r) [(str "No graph " g " on this server (list-graphs).") true]
+                            (not (access/at-least? r need)) [(str "Your role on " g " is " (clojure.core/name r) ": " tname " needs " (clojure.core/name need) ".") true])))
+            gids))))
+
 (defn- call-tool [{:keys [name arguments]}]
   (let [[text error?] (if-let [t (first (filter #(= name (:name %)) (tools)))]
-                        (try ((:run t) (or arguments {}))
-                             (catch Exception e [(str "tool failed: " (ex-message e)) true]))
+                        (or (refused name arguments)
+                            (try ((:run t) (or arguments {}))
+                                 (catch Exception e [(str "tool failed: " (ex-message e)) true])))
                         [(str "unknown tool " name) true])]
     (cond-> {:content [{:type "text" :text (str text)}]} error? (assoc :isError true))))
 

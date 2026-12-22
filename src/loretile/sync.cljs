@@ -193,7 +193,10 @@
   []
   (let [idle (set (for [{:keys [id]} @store/graphs :when (empty? (store/graph-events id))] id))]
     (-> (server-graphs)
-        (p/then #(do (reset! listed (vec %)) (prune! % idle) (online!)))
+        (p/then #(do (reset! listed (vec %))
+                     ;; signed in: the person's role on each (store/read-only?, may-delete?)
+                     (reset! store/roles (into {} (keep (fn [g] (when (:role g) [(:id g) (:role g)]))) %))
+                     (prune! % idle) (online!)))
         ;; no connection: the list as last loaded stays, marked stale (2026-12-05:
         ;; it shrank to the graphs opened here, as if the others were gone)
         (p/catch (fn [_]
@@ -237,7 +240,13 @@
    promise, whatever its centre)."
   [gid & [centre]]
   (or (get @seeding gid)
-      (let [pr (-> (p/let [rows (graph-op "window" (cond-> {:graph gid} centre (assoc :centre centre)))
+      (let [pr (-> (p/let [rows (-> (graph-op "window" (cond-> {:graph gid} centre (assoc :centre centre)))
+                                    ;; signed in, a graph the server never held — or one this person has
+                                    ;; no role on — answers 404 (loretile.server.access): an empty graph,
+                                    ;; as the server's answer without sign-in; the next list forgets it here
+                                    (p/catch (fn [e] (if (= 404 (:status (ex-data e)))
+                                                       "{\"seq\":0,\"head\":0,\"nodes\":[],\"edges\":[],\"discarded\":[]}"
+                                                       (p/rejected e)))))
                            ^js d (js/JSON.parse rows)
                            ;; hidden: {topic id → links left out}, its keys stay ids
                            w (when-let [^js jw (.-window d)]
@@ -276,6 +285,44 @@
           (p/catch #(swap! reports update gid assoc :failed-head head :failed-at (js/Date.now)))
           (p/finally #(swap! reporting disj gid))))
     (:report s)))
+
+(defonce ^:private addon-asks (r/atom {}))   ; gid → {:head :problems :asking? :failed-at}
+(defonce ^:private addons?
+  ;; the server names add-ons (its loretile-backend meta): only then is it asked
+  (boolean (and (exists? js/document) (some-> (js/document.querySelector "meta[name=loretile-backend]") (.getAttribute "content") reader/read-string :addons?))))
+
+(defn addon-problems
+  "What the server's add-ons say of graph `gid` (wiki/Flow.md § 14, E13 —
+   `POST /api/graph/addon-problems`): [{:addon :node? :text :severity}],
+   asked once per head the browser stands at; the last answer meanwhile, []
+   before any. A failed ask waits 30 s; no add-on configured: never asked, []."
+  [gid]
+  (let [head (store/seed-head gid)
+        {:keys [asking? failed-at] :as s} (get @addon-asks gid)]
+    (when (and addons? gid (not= head (:head s)) (not asking?) (not (and failed-at (< (- (js/Date.now) failed-at) 30000))))
+      (swap! addon-asks assoc-in [gid :asking?] true)
+      (-> (graph-op "addon-problems" {:graph gid})
+          (p/then #(swap! addon-asks update gid assoc :head head :asking? false :failed-at nil
+                          :problems (vec (get (js->clj (js/JSON.parse %) :keywordize-keys true) :problems))))
+          (p/catch #(swap! addon-asks update gid assoc :asking? false :failed-at (js/Date.now)))))
+    (or (:problems s) [])))
+
+(defonce ^:private personal-values (r/atom {}))   ; reference id → value, ::erased, or ::asking
+
+(defn personal
+  "The value vault reference `v` ({\"vault\" id}) of node `node` in graph
+   `gid` stands for (E14 — `POST /api/graph/vault {op read}`): the value, or
+   nil while it is asked for; `::erased` when the vault holds it no more, may
+   not show it, or did not answer."
+  [gid node v]
+  (let [rid (get v "vault") got (get @personal-values rid)]
+    (when (and rid (nil? got) gid node)
+      (swap! personal-values assoc rid ::asking)
+      (-> (graph-op "vault" {:graph gid :op "read" :node node :refs [rid]})
+          (p/then (fn [t] (let [vs (get (js->clj (js/JSON.parse t)) "values")]
+                            (swap! personal-values assoc rid (if (contains? vs rid) (get vs rid) ::erased)))))
+          (p/catch #(swap! personal-values assoc rid ::erased))))
+    (when-not (= ::asking got) got)))
 
 (defn report-failed?
   "Did the ask for graph `gid`'s report (`report`) at the head here fail?"
@@ -608,8 +655,13 @@
       (swap! status assoc gid :syncing)
       (-> (p/let [pulled (if push-only?
                            0
-                           (p/let [answer (graph-edn "events" {:graph gid :after (:seq (entry gid)) :since (store/seed-head gid)}
-                                                     {:timeout (answer-ms 0)})]
+                           (p/let [answer (-> (graph-edn "events" {:graph gid :after (:seq (entry gid)) :since (store/seed-head gid)}
+                                                         {:timeout (answer-ms 0)})
+                                              ;; signed in, a graph not on the server yet (its first edit on its
+                                              ;; way) answers 404 (loretile.server.access): nothing to pull
+                                              (p/catch (fn [e] (if (= 404 (:status (ex-data e)))
+                                                                 {:seq (or (:seq (entry gid)) 0) :events []}
+                                                                 (p/rejected e)))))]
                              (if (:reset answer)
                                ;; its log was replaced (a demo a release changed): nothing to lay
                                ;; on the rows held — fetched whole, its head may be lower than theirs
@@ -625,6 +677,8 @@
                        (cond
                          ;; deleted on the server (another browser, or this one before)
                          (= 410 code) (gone! gid)
+                         ;; signed in, an edit to a graph this person has no role on (any more)
+                         (= 404 code) (gone! gid)
                          ;; a graph made here whose URN another graph took first
                          (= 409 code) (gone! gid :graph-id-taken)
                          (= 422 code)

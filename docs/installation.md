@@ -37,12 +37,14 @@ Open http://localhost:8080/. `GET /api/health` answers `ok` once it is up;
 - **Image:** `ghcr.io/smogstate/loretile:<version>` (or `:latest`). Each
   release on GitHub names its image.
 - **Data:** the graphs live in `/var/lib/loretile/loretile.sqlite3`, the
-  conversations beside them in `/var/lib/loretile/conversations.sqlite3`.
+  conversations beside them in `/var/lib/loretile/conversations.sqlite3`,
+  personal values (if an ontology declares any) in `/var/lib/loretile/vault.sqlite3`.
   Mount a volume there, or every graph is gone with the container.
 - **One process per database.** Never run two containers on the same SQLite
   file, a rolling deploy included: stop the old one, then start the new one.
-- **Access:** anyone who reaches the server can read, change, archive and
-  delete every graph. Put it behind an auth proxy.
+- **Access:** with no sign-in, anyone who reaches the server can read, change,
+  archive and delete every graph. Put it behind an auth proxy, or turn a
+  sign-in on: then each graph has its own roles ([Access per graph](#access-per-graph)).
 
 ## Sign-in through your proxy
 
@@ -60,12 +62,14 @@ Then:
   the login) and their name; the server refuses a change signed as anyone else
   (403). Conversations, saved views and filters are theirs the same way. The top
   bar names them (their roles on hover); nobody is asked for a name.
-- **`viewer`** reads every graph and changes none: no edits, no new graphs or
+- what each person may do on each graph is the graph's [access](#access-per-graph):
+  its maker owns it, others view it (or what its owners granted).
+- **`viewer`** changes no graph, whatever its grants: no edits, no new graphs or
   duplicates, no conversations started or answered, no watches. They do keep
   views of their own — save, rename and delete them, never pinned for everyone.
-- **`admin`** may delete any graph — and only an admin may: with the proxy
-  trusted, nobody else deletes a graph. Admin wins over viewer.
-- neither: reads and edits everything, as before, but deletes no graph.
+- **`admin`** owns every graph: sees, changes, shares and deletes each. Admin
+  wins over viewer.
+- neither: what the graph's grants give them.
 - a request to `/api/` without `LORETILE_USER` gets 401 — it did not come
   through the proxy. The doors for other systems and agents (`/api/mcp`,
   `/api/patch`, `/api/changes`, `/api/schema`, `/api/validate`,
@@ -101,8 +105,8 @@ switches, either or both:
 Either way the person is the same as with the proxy: their name on every
 change, and their roles — from the token's claim `[:auth :roles-claim]`
 (`roles`; Entra: `roles`, Keycloak: map realm roles into a claim) — mean the
-same: `viewer` changes nothing but views of their own, `admin` deletes graphs
-(and only an admin does). The doors for other systems with their own tokens
+same: `viewer` changes nothing but views of their own, `admin` owns every
+graph; the rest is each graph's [access](#access-per-graph). The doors for other systems with their own tokens
 (`/api/mcp`, `/api/patch`, `/api/changes`, `/api/schema`, `/api/validate`,
 `/api/changesets`) take only named clients
 ([Named clients only](#named-clients-only)).
@@ -133,6 +137,7 @@ sent, first and last seen.
 | `[:auth :session-hours]` | `AUTH_SESSION_HOURS` | `12` | a session's lifetime |
 | `[:auth :allowed-domains]` | `AUTH_ALLOWED_DOMAINS` | — | admit only verified emails of these domains: `["acme.com"]`, in the environment `acme.com,acme.de` |
 | `[:auth :allowed-groups]` | `AUTH_ALLOWED_GROUPS` | — | admit only members of these groups (the roles claim): a vector, in the environment comma-separated |
+| `[:auth :new-graph-access]` | `AUTH_NEW_GRAPH_ACCESS` | `:viewer` | what everyone signed in gets on a NEW graph ([Access per graph](#access-per-graph)): `:none`, `:viewer` or `:editor` — any sign-in mode |
 
 A server started with a switch on and a setting it needs missing refuses to
 start, and so does one with `trust-headers` on as well: choose the proxy or
@@ -149,6 +154,37 @@ write carries the client's name as its author. The single shared tokens
 are ignored, and the server says so in one line at start. With no client
 configured a door is absent (404). A client's name may not start with `a-` or
 `u-` (a person's id): the server refuses such a config.
+
+## Access per graph
+
+With any sign-in on, each graph has its own roles: **viewer** (open, search,
+export, duplicate, views of one's own), **editor** (every change to it:
+edits, the reviewed mark, rename, archive, changesets, pinned views, filters,
+conversations), **owner** (share it, delete it). A role is given to a person,
+to a group (`group:<name>` — a role from `LORETILE_ROLES` or the roles claim),
+to a client (`client:<name>`), or to `*` — everyone signed in (never a
+client). A person has the highest their grants give them, and:
+- whoever makes a graph (a new graph, a duplicate, an import, a client's
+  `create`) owns it; everyone signed in gets `[:auth :new-graph-access]` on it
+  (`:viewer` by default; `:none` — private until shared, `:editor`);
+- `admin` owns every graph; the demos and the shipped packs are everyone's to
+  read; an ontology is readable to whoever may read a graph on it.
+
+A graph someone has no role on does not exist for them: it is absent from
+their list and every request about it answers 404, as for a graph that never
+was; a role too low answers 403. Agents and systems (named clients) are
+checked the same way: a patch needs editor, `/api/changes`, `/api/schema`,
+`/api/validate` and MCP's read tools viewer, a changeset editor on its graph.
+
+**Turning sign-in on for a site that has graphs:** at every start with
+sign-in on, each graph that has no grant yet gets the `admin` group as owner
+and everyone signed in (`*`) as editor, and each configured client editor —
+nothing anyone did before is taken away; owners narrow it from there. The
+grants live in the database (`grants`, every change in `access_log`), never in
+a graph's log or its export. An owner manages them by
+`POST /api/graph/access {graph}` (the list) and
+`POST /api/graph/grant {graph, principal, role}` (`role` null revokes; a graph
+keeps at least one owner). With sign-in off, none of this exists.
 
 ## Configuration
 
@@ -260,10 +296,32 @@ leave `:embed-url` unset and the local model makes the vectors.
   `conversations.sqlite3` in the graphs file's folder. A database from an
   earlier release has its conversations moved there once, at start. Like the
   graphs file, a write told «stored» survives a power cut.
-- **Backup:** there are TWO files — back them up together: copy both while
+- **Personal data** (a field an ontology declares `personal: true`) is kept
+  in a THIRD file, the vault — `[:vault :url]`, by default `vault.sqlite3` in
+  the graphs file's folder — never in the graphs file: the graph holds a
+  reference to it. Each value is encrypted (AES-256-GCM) with the key in
+  `VAULT_KEY` — the environment only, never the config file: generate it once
+  with `openssl rand -base64 32` and keep it in your secret store; without it
+  the vault cannot be read. No key set: the server refuses to store a
+  personal value (and says why). A field's `retention` decides how long a
+  value is kept: `erasable` (the default) is erased on request
+  (`POST /api/graph/vault {graph, op: "erase", node, field?}`), a period
+  such as `P10Y` is kept that long and then deleted by the server (checked at
+  start and daily). The key cannot be rotated yet.
+- **Backup:** there are THREE files — back them up together: copy them while
   the server is stopped, or use SQLite's online backup on each
   (`sqlite3 loretile.sqlite3 ".backup backup.sqlite3"`,
-  `sqlite3 conversations.sqlite3 ".backup conversations-backup.sqlite3"`).
+  `sqlite3 conversations.sqlite3 ".backup conversations-backup.sqlite3"`,
+  `sqlite3 vault.sqlite3 ".backup vault-backup.sqlite3"`). Keep `VAULT_KEY`
+  apart from the backups: a vault backup without its key reads as nothing.
+- **Add-ons** (`[:addons]`) are other systems that judge a graph — Flow's
+  definition checker first. The server asks each one `POST <url>/problems`
+  with `{graph, node?}` (Bearer its `:token`) and shows what it answers,
+  `[{node?, text, severity}]` (severity `error`, `warning` or `info`), with the
+  graph's gaps: in a node's window, the assistant's gaps card and the
+  ontology page, each marked with the add-on's name. It waits 2 s, asks once
+  per state of the graph, and an add-on that is down shows nothing (logged
+  once).
 - **Default:** `sqlite://data/loretile.sqlite3`, relative to the working
   directory; the image sets `/var/lib/loretile/loretile.sqlite3`.
 - In the Graphs view a graph can be **archived** (out of the list, kept
@@ -598,6 +656,39 @@ Patches to the same graph are applied in the order they arrive; if your
 queue can reorder messages and the order matters, use `base` or one
 partition per graph.
 
+## Task cards from other systems
+
+A system (a workflow engine, an approval tool) can ask a PERSON to decide
+something in Loretile: it posts a TASK CARD into a conversation, the person
+finds it under «My tasks» on the Conversations page and decides it. The door is `POST /api/cards` with the same tokens as
+`/api/patch` (`[:api :clients]`; open while none is set and no sign-in is
+on). Every request carries `id`, the command's id — a retry with the same id
+and body gets the first answer again; the same id with another body
+`409 id-reused`.
+
+```json
+{"op": "start", "id": "c-1", "graph": "urn:acme:cases", "target": {"kind": "node", "id": "case-17"}, "title": "Loan 17", "key": "case-17"}
+{"op": "post", "id": "t-1", "conversation": "<its id>", "card": {"title": "Approve the loan", "form": "LoanDecision",
+  "outcomes": ["approve", "reject"], "roles": ["credit-officer"], "exclude": ["u-…"], "deadline": 1797913415499}}
+{"op": "decide", "id": "d-1", "card": "t-1", "outcome": "approve", "on-behalf-of": "u-…"}
+{"op": "withdraw", "id": "w-1", "card": "t-1", "reason": "timeout"}
+{"op": "get", "id": "g-1", "card": "t-1"}
+```
+
+A card is decided ONCE: a second decide or a withdraw answers `409` naming
+who decided and the decision's command id; past its deadline `409 expired`;
+a person not holding one of its roles (as of their last sign-in), or
+excluded, `403`. Roles are checked only with a sign-in mode on.
+
+A system that takes the decision at its own endpoint sets
+`:clients {"flow" {:ticket-key "…" :decide-url "https://…"}}`: the app then
+sends `{card, graph, outcome, values}` there with an E18 ticket as
+`Authorization: Bearer` — a short-lived HS256 JWT `{sub, aud, iat, exp, nonce}`
+signed with that client's key over `base64url(header).base64url(payload)`,
+`exp − iat` at most 300 s; check the signature, `aud`, `exp` and that the
+`nonce` is new — and the system decides through the door with `on-behalf-of` the ticket's `sub`.
+Without a `:decide-url` the app decides through the server itself.
+
 ## Typed ontologies
 
 An ontology graph can declare what a node of each type holds, and Loretile
@@ -744,6 +835,7 @@ opens a demo this way (one copy per browser).
 | `[:server :port]` | `SERVER_PORT` | `8080` | port (read at start) |
 | `[:auth :oidc]` · `[:auth :bearer]` and the rest of `[:auth …]` | `AUTH_…` | off | sign-in through your identity provider — [their table](#sign-in-with-openid-connect-and-oauth2-tokens) |
 | `[:auth :trust-headers]` | `AUTH_TRUST_HEADERS` | `false` | trust `LORETILE_USER` / `LORETILE_ROLES` from your sign-in proxy ([Sign-in through your proxy](#sign-in-through-your-proxy)) — only when nothing reaches the server but through it |
+| `[:auth :new-graph-access]` | `AUTH_NEW_GRAPH_ACCESS` | `:viewer` | signed in: what everyone gets on a new graph, its maker the owner — `:none`, `:viewer`, `:editor` ([Access per graph](#access-per-graph)) |
 | `[:server :public-dir]` | `SERVER_PUBLIC_DIR` | `"public"` | the app's files |
 | `[:server :max-request-mb]` | `SERVER_MAX_REQUEST_MB` | `64` | a request body at most, after unzipping (a patch, an append) |
 | `[:server :cache-percent]` | `SERVER_CACHE_PERCENT` | `40` | the in-memory caches together, % of the JVM's max heap ([Memory](#memory)) |
@@ -778,6 +870,10 @@ opens a demo this way (one copy per browser).
 | `[:mcp :clients]` | `MCP_CLIENTS` | — | one token per agent, `{name token}`; writes carry the name |
 | `[:graphs :url]` | `GRAPHS_URL` | `"sqlite://data/loretile.sqlite3"` | the SQLite file |
 | `[:conversations :url]` | `CONVERSATIONS_URL` | — | the conversations' own SQLite file (`sqlite://…`); unset: `conversations.sqlite3` in the graphs file's folder |
+| `[:vault :url]` | `VAULT_URL` | — | the vault's own SQLite file (`sqlite://…`) — personal field values; unset: `vault.sqlite3` in the graphs file's folder |
+| `[:vault :key]` | `VAULT_KEY` | — | ENVIRONMENT ONLY (refused in the file): 32 random bytes, base64 (`openssl rand -base64 32`) — the key the vault encrypts with; unset: writes of personal fields are refused |
+| `[:addons]` | `ADDONS` | — | add-ons asked for a graph's problems, `{name {:url "https://…" :token "…"}}` (EDN): `POST <url>/problems {graph, node?}` → `[{node?, text, severity}]`, shown with the graph's gaps |
+| `[:clients]` | `CLIENTS` | — | per named client, `{name {:ticket-key "…" :decide-url "https://…"}}` (EDN): the key (≥ 32 characters) its E18 tickets are signed with, and where the app sends the decision of a task card that client posted; no `:decide-url` — the app decides through the server |
 
 ## Build and run from source
 

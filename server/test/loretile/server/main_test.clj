@@ -82,9 +82,9 @@
         no? (fn [p op & [b]] (some? (main/role-refusal p op (or b {}))))]
     (testing "no person (the proxy not trusted): no rule"
       (is (not (no? nil "delete"))) (is (not (no? nil "append"))))
-    (testing "neither role: edits as before, but deletes no graph"
+    (testing "neither role: edits as before; who deletes is the graph's grants' (access-test)"
       (is (not (no? (as) "append"))) (is (not (no? (as "editor") "copy")))
-      (is (no? (as) "delete")))
+      (is (not (no? (as) "delete"))))
     (testing "a viewer reads, writes nothing"
       (doseq [op ["rows" "search" "window" "views" "filters" "query"]] (is (not (no? (as "viewer") op)) op))
       (is (not (no? (as "viewer") "conversations" {:op "list"})))

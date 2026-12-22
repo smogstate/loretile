@@ -29,7 +29,9 @@
             [loretile.graph-store :as gs]
             [loretile.profile]
             [loretile.schema :as schema]
-            [loretile.server.projection :as proj]))
+            [loretile.typing :as typing]
+            [loretile.server.projection :as proj]
+            [loretile.server.vault :as vault]))
 
 (def ^:private id-re #"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 
@@ -546,6 +548,13 @@
                      cs (get courses gid)]]
            (cond-> (assoc (:meta g) :seq (:seq g)) n (assoc :nodes n) cs (assoc :courses cs))))))
 
+(defn ontologies
+  "{gid ontology-or-nil} of every stored graph, off the summaries: no counts,
+   no SQL past the ids (loretile.server.access reads it per role cache)."
+  []
+  (let [st (event-store)]
+    (into {} (for [gid (events/graph-ids st)] [gid (:ontology (:meta (locking (lock-of gid) (loaded st gid))))]))))
+
 ;; --- changesets (wiki/Changesets.md) ---------------------------------------------
 ;; TEXT that changes a graph, posted by CI or a tool with the graph's id in its
 ;; front matter; kept by the event store beside the graphs. Pending = not yet
@@ -758,6 +767,112 @@
                     {:stored (count fresh)})))))))
 
 
+(defn- vaulted
+  "Events `fresh` for graph `gid` (stored: `g`) with every PERSONAL value
+   (typing/field-marks) put in the vault and its REFERENCE {\"vault\" id}
+   written in its place (wiki/Flow.md § 2.5, E14) → [events vault-ids], or
+   [nil ids refusal] — no vault key (`:vault-unavailable`, fail closed), or a
+   value its field refuses (judged HERE, as the guard sees only the
+   reference). A write naming no personal field passes untouched, the vault
+   never asked. A reference written again (a copy, an undo) stays as it is.
+   Call under the graph's lock."
+  [gid g fresh]
+  (let [h (when (pos? (event-count g)) (proj/heads-of (projected gid g) gid))
+        copy-of (fn [[op a]] (when (and (= :graph-set op) (map? a) (map? (:ontology-copy a))) (loretile.profile/normalize (:ontology-copy a))))
+        copies (keep copy-of (mapcat :ops fresh))]
+    (if-not (some #(and % (typing/personal? %)) (cons (:profile h) copies))
+      [fresh nil]
+      (let [rdr (delay (proj/reader (projected gid g) gid))
+            kinds (atom {}) ids (atom [])
+            refuse (fn [err] (throw (ex-info "refused" {::refusal err})))
+            one (fn [p e [op a b :as o]]
+                  (if-not (and (= :node-set op) (map? b))
+                    o
+                    (let [kind (or (when (contains? b :kind) (:kind b)) (get @kinds a) (some-> (when (pos? (event-count g)) (fold/node @rdr a)) second :kind))
+                          _ (swap! kinds assoc a kind)
+                          pf (when p (:personal (typing/field-marks p kind)))
+                          raw (into {} (for [[f v] (:properties b) :when (and (contains? pf f) (some? v) (not (typing/vault-ref? v)))] [f v]))]
+                      (if (empty? raw)
+                        o
+                        (do (when-let [why (typing/node-problem p {:kind kind :properties raw} true)]
+                              (refuse {:error {:error :property-misfit :detail [[a (some-> kind loretile.profile/qname) why
+                                                                                 (typing/node-problems p {:kind kind :properties raw} true)]]}
+                                       :event (:ev/id e)}))
+                            (when-not (vault/keyed?)
+                              (refuse {:error {:error :vault-unavailable :detail [a (first (sort (keys raw)))]} :event (:ev/id e)}))
+                            (assoc o 2 (update b :properties merge
+                                               (into {} (for [[f v] raw]
+                                                          (let [id (vault/put-value! (vault/vault) gid a f v (get pf f))]
+                                                            (swap! ids conj id)
+                                                            [f {"vault" id}]))))))))))]
+        (try
+          (loop [[e & more] fresh p (:profile h) out []]
+            (if-not e
+              [out @ids]
+              (let [[ops p] (reduce (fn [[ops p] o] [(conj ops (one p e o)) (or (copy-of o) p)]) [[] p] (:ops e))]
+                (recur more p (conj out (assoc e :ops ops))))))
+          (catch clojure.lang.ExceptionInfo x
+            (if-let [r (::refusal (ex-data x))] [nil @ids r] (throw x))))))))
+
+(defn- current-refs
+  "Node `id` of graph `gid` as it stands: {field reference-id} of its
+   properties that hold a vault reference — nil when no such node."
+  [gid id]
+  (with-reader gid (fn [r] (when-let [[_ n] (fold/node r id)]
+                             (into {} (for [[f v] (:properties n) :when (typing/vault-ref? v)] [f (get v "vault")]))))))
+
+(defn personal-values
+  "What POST /api/graph/vault {op read} answers (E14): node `id`'s personal
+   values, {reference-id value} — its current references and `refs` (the
+   graph as it stood: a past view holds older ones), each only when its
+   vault row is of that node. An erased value is absent. `person`: who asks
+   (vault/may-see?, the hook for Sign-In § 4b)."
+  [gid id refs person]
+  (when (vault/may-see? person gid id)
+    (let [cur (current-refs gid id)
+          ids (vec (distinct (concat (vals cur) (filter string? refs))))
+          mine (keep (fn [[rid {:keys [node]}]] (when (= id node) rid)) (vault/rows-of (vault/vault) ids))]
+      (or (vault/values-of (vault/vault) (vec mine)) {}))))
+
+(defn personal-find
+  "The nodes of graph `gid` whose CURRENT value of personal field `field` is
+   exactly `value` — an HMAC lookup in the vault, then each node's reference
+   checked as it stands (E14). Sorted ids."
+  [gid field value]
+  (let [hits (vault/found (vault/vault) field value)]
+    (vec (sort (distinct (for [[rid node] hits :when (= rid (get (current-refs gid node) field))] node))))))
+
+(defn personal-erase!
+  "Node `id`'s personal values (of `field`, or all) erased from the vault —
+   every version, in the graph its references were written in (a copy shares
+   them) → {:erased n} or {:error :retained :detail until-ms}."
+  [gid id field]
+  (let [v (vault/vault)
+        graphs (distinct (cons gid (map :graph (vals (vault/rows-of v (vec (vals (current-refs gid id))))))))
+        now (System/currentTimeMillis)
+        rs (mapv #(vault/erase! v % id field now) graphs)]
+    (or (some #(when (:error %) %) rs) {:erased (reduce + (map :erased rs))})))
+
+(defn vault-api
+  "POST /api/graph/vault {graph op …} (E14) → [status body]: `read` {node
+   refs?} → {values {reference value}} · `find` {field value} → {nodes […]}
+   · `erase` {node field?} → {erased n}, 409 while a value's retention holds."
+  [gid {:keys [op node refs field value]} person]
+  (case (some-> op name)
+    "read" (if (string? node)
+             [200 {:values (or (personal-values gid node (when (sequential? refs) refs) person) {})}]
+             [400 {:error "read takes {node, refs?}"}])
+    "find" (if (string? field)
+             [200 {:nodes (personal-find gid field value)}]
+             [400 {:error "find takes {field, value}"}])
+    "erase" (if (string? node)
+              (let [r (personal-erase! gid node (when (string? field) field))]
+                (if (:error r)
+                  [409 {:error (str "kept until " (java.time.Instant/ofEpochMilli (:detail r)) " (its retention)") :until (:detail r)}]
+                  [200 r]))
+              [400 {:error "erase takes {node, field?}"}])
+    [400 {:error "op is read, find or erase"}]))
+
 (defn append!
   "Judge, project and store the events of a POST as one batch (those already
    known skipped) and answer {:seq :stored :events :head}: the new batch
@@ -792,9 +907,12 @@
               ;; a graph-set naming a whole ontology graph without its copy gets
               ;; the copy as that graph stands (a demo as seeded, a check's fixture)
               fresh (fold/bound fresh kg-of)
+              ;; personal values into the vault, their references into the events (E14)
+              [fresh vault-ids vault-refusal] (if (seq fresh) (vaulted gid g fresh) [fresh nil])
               n (inc (:seq g))
               meta (when (seq fresh) (meta-of (:meta g) fresh))
               refused (cond
+                        vault-refusal vault-refusal
                         (and (seq fresh) (demo? gid) (not *seeding*))
                         {:error demo-refusal :event (:ev/id (first fresh))}
                         ;; a graph made in a browser: its URN may not be taken — but a
@@ -803,6 +921,8 @@
                         {:status 409 :error (str "graph " gid " exists")}
                         (seq fresh)
                         (proj/append! (projected gid g) gid (event-count g) fresh #(events/write-batch! st gid n fresh meta)))]
+          ;; refused after the vault took values: they go (their references were never stored)
+          (when (and refused (seq vault-ids)) (vault/forget! (vault/vault) vault-ids))
           (or refused
               (let [g (if (seq fresh) (assoc g :seq n :meta meta) g)
                     sent (set ids)]

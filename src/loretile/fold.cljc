@@ -180,6 +180,64 @@
   [actor]
   (let [a (str actor)] (or (str/starts-with? a "a-") (str/starts-with? a "u-"))))
 
+(def core-actors
+  "Who the server itself writes as (its migrations): no client, no person."
+  #{"loretile"})
+
+(defn client?
+  "Is `actor` a NAMED CLIENT — an API, MCP or changesets client the server
+   wrote the event for (its name in [:api :clients] …, or the door's own
+   «api» / «mcp» while no sign-in is on) — not a person (`person?`) and not
+   the core itself (`core-actors`)? Record types and `written-by` fields are
+   theirs alone (wiki/Flow.md § 14, E8)."
+  [actor]
+  (let [a (str actor)] (and (not (str/blank? a)) (not (person? a)) (not (core-actors a)))))
+
+(defn records-graph?
+  "Is the graph (its heads or folded kg) a RECORD GRAPH — the graph property
+   `:records true` (E8): one holding records only, such as Flow's cases graph.
+   The ONE place it is read; what it changes (no conversation cap, no
+   embedding) is decided by its readers."
+  [x]
+  (true? (get-in x [:graph :records])))
+
+(defn record-node?
+  "Is node `n` a record — its type a record type under profile `p` (E8)?"
+  [p n]
+  (typing/record-type? p (:kind n)))
+
+(defn- record-problem
+  "Why node-set `b` on node `a` (stored as `n`, filed under `at`; of `kind`
+   once written) breaks the record rules under `p` for event `e`, or nil
+   (E8): a record is written only by a named client (`client?`), and once
+   written it only GAINS fields it lacked — an own field or a property that
+   holds a value never changes (the same value again is no change)."
+  [p e a n at kind b]
+  (when (or (typing/record-type? p kind) (and n (typing/record-type? p (:kind n))))
+    (cond
+      (not (client? (:ev/actor e))) {:error :record-read-only :detail a}
+      (#{:concepts :proposals} at)
+      (or (some (fn [[k v]] (when (and (not= :properties k) (contains? n k) (not= v (get n k))) {:error :record-immutable :detail [a (name k)]}))
+                (sort-by (comp str key) b))
+          (some (fn [[k v]] (let [old (get-in n [:properties k])]
+                              (when (and (some? old) (not= v old)) {:error :record-immutable :detail [a k]})))
+                (sort-by key (:properties b)))))))
+
+(defn- marks-problem
+  "Why node-set `b` on node `a` (stored as `n`, of `kind` once written)
+   breaks a field's marks under `p` for event `e`, or nil: a `written-by`
+   field set or changed by anyone but its client (E8), a PERSONAL value
+   written raw — it reaches the log only as its vault reference (E14; the
+   server's write path puts it in the vault first)."
+  [p e a n kind b]
+  (when-let [ps (not-empty (:properties b))]
+    (let [{:keys [written-by personal]} (typing/field-marks p kind)]
+      (or (some (fn [[f w]] (when (and (contains? ps f) (not= w (str (:ev/actor e))) (not= (get ps f) (get-in n [:properties f])))
+                              {:error :field-written-by :detail [a f w]}))
+                (sort-by key written-by))
+          (some (fn [f] (let [v (get ps f)] (when (and (some? v) (not (typing/vault-ref? v))) {:error :personal-not-vaulted :detail [a f]})))
+                (sort (keys personal)))))))
+
 (def ^:private not-content
   "What changes a node or a link without changing what it SAYS: the fold's
    stamps, the mark itself, a type's colour and icon."
@@ -726,6 +784,9 @@
           {:error :invalid-schema :detail {:author ["an author names only themself"]}}
           (and (contains? a :owner) (some? (:owner a)) (str/blank? (get-in a [:owner :team])))
           {:error :invalid-schema :detail {:owner {:team ["a team is named"]}}}
+          ;; a record graph (E8, `records-graph?`): true, or nil to take it off
+          (and (contains? a :records) (not (contains? #{true nil} (:records a))))
+          {:error :invalid-schema :detail {:records ["true marks a graph of records, nil takes it off"]}}
           ;; search settings (graph-store/search-config): property names, nothing else
           (some (fn [k] (when (contains? a k)
                           (let [v (get a k)]
@@ -755,9 +816,14 @@
           (and (:ontology-graph? h) (nil? at) (contains? #{nil :cq} cls) (not (contains? b :included-from)) (own-name-problem h a))
           (own-name-problem h a)
           (some managed (keys b)) {:error :invalid-schema :detail {:node [(str "managed: " (pr-str (filterv managed (keys b))))]}}
+          ;; records, writers, personal values (wiki/Flow.md § 14: E8, E14) — data graphs
+          (and (nil? cls) (not (:ontology-graph? h)) (record-problem p e a n at kind b))
+          (record-problem p e a n at kind b)
           review review
           (and (contains? b :properties) (properties-problem (:properties b)))
           {:error :invalid-schema :detail {:properties [(properties-problem (:properties b))]}}
+          (and (nil? cls) (not (:ontology-graph? h)) (marks-problem p e a n kind b))
+          (marks-problem p e a n kind b)
           (and (contains? b :is) (not (contains? class-map (:is b)))) {:error :invalid-schema :detail {:is [(str "unknown class " (:is b))]}}
           (and at (contains? b :is) (not= (:is b) cls)) {:error :invalid-schema :detail {:is ["a node does not change class"]}}
           (and (:edit e) (nil? at)) {:error :missing :detail a}
@@ -793,6 +859,9 @@
       :node-remove
       (cond (nil? at) {:error :missing :detail a}
             (and (included? n) (not *including*)) {:error :included-read-only :detail a}
+            ;; a record stays as written (E8): a person touches none, a client removes none
+            (and (not (:ontology-graph? h)) (typing/record-type? p (:kind n)))
+            (if (client? (:ev/actor e)) {:error :record-immutable :detail [a]} {:error :record-read-only :detail a})
             (and (= :concepts at) (some (fn [[_ crs]] (some #(= a (first %)) (:targets crs))) (all-of r :courses))) {:error :in-course :detail a}
             (and (= :cqs at) (:inherited? n)) {:error :ontology-elsewhere :detail (get-in h [:ontology :graph])})
 
@@ -1389,7 +1458,7 @@
    `:inverse` `:description` `:ordering?` `:acyclic?` `:symmetric?`).
    `implements` (type → interface) and `extends` (interface → interface)
    edges are no relations: they build the types. Declarations are free
-   properties: `fields` on types and interfaces, `identity` on types, `base`
+   properties: `fields` on types and interfaces, `identity` and `record` on types, `base`
    and the limits on value types; on a relation's edge `fields` (its edges'
    properties, merged over its edges) and `min` / `max` (a link rule: how many
    edges of it a node of the edge's from type has to nodes of its to type)."
@@ -1407,7 +1476,9 @@
                        ;; a declaration that is no object reaches the checks, never vanishes
                        (some? (ps c "fields")) (assoc :fields (or (typing/->fields (ps c "fields")) (ps c "fields")))
                        (seq (links :implements (:id c))) (assoc :implements (links :implements (:id c)))
-                       (some? (ps c "identity")) (assoc :identity (ps c "identity")))))
+                       (some? (ps c "identity")) (assoc :identity (ps c "identity"))
+                       ;; E8: a record type — `record: true` on the type node
+                       (true? (ps c "record")) (assoc :record true))))
         interfaces (vec (for [c live :when (= :interface (kind-of c))]
                           (cond-> (words c)
                             (some? (ps c "fields")) (assoc :fields (or (typing/->fields (ps c "fields")) (ps c "fields")))
