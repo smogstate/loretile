@@ -25,17 +25,17 @@
   "../kg/demo/learning-model.ru.edn"
   {:events "681a171c15a0bbc1", :rows "a680d060c910de5d"},
   "../kg/demo/lending-model.de.edn"
-  {:events "3e9b7226c96e9936", :rows "a4d1cf632ed84e09"},
+  {:events "b1dea4936cd4b8b0", :rows "0549f841ac4cdd16"},
   "../kg/demo/lending-model.en.edn"
-  {:events "a770dfd3bc4f127d", :rows "39a52b773b0d4cee"},
+  {:events "ab04d9931f87c198", :rows "1d328440652ccb47"},
   "../kg/demo/lending-model.ru.edn"
-  {:events "a7d2c4ed789308d4", :rows "339889cf93abafec"},
+  {:events "758d6416cbb4d3ba", :rows "ba869a7dc684f406"},
   "../kg/demo/lending.de.edn"
-  {:events "d305c61fa3cc8b90", :rows "b6bab8b990e5446c"},
+  {:events "c940c99fc07be694", :rows "d81026e285c2e54a"},
   "../kg/demo/lending.en.edn"
-  {:events "3b54385a6e10424e", :rows "2fab30cfc9170162"},
+  {:events "7b6f18a3dbdd2fd3", :rows "c86908d5ff0cc181"},
   "../kg/demo/lending.ru.edn"
-  {:events "82ee49db15ea4f09", :rows "38d0fb689fcd996a"},
+  {:events "76a5e372eee6422d", :rows "53c6dd2910874be2"},
   "../kg/demo/log.de.edn"
   {:events "7d3cefd54055f007", :rows "afd8627e346b0822"},
   "../kg/demo/log.edn"
@@ -51,11 +51,11 @@
   "../kg/demo/pack-core.ru.edn"
   {:events "5ee5a0c79b4199a3", :rows "cce2ebe40cd02a94"},
   "../kg/demo/pack-flow.de.edn"
-  {:events "3957103478a166ca", :rows "46aae839cf6c1bf4"},
+  {:events "6578b46f62e27471", :rows "c3add86f08b787f3"},
   "../kg/demo/pack-flow.en.edn"
-  {:events "c320adf5e678f4c0", :rows "d823acaa30ea4ef0"},
+  {:events "5f92d8c35fad4791", :rows "0fad9568d42b8ecf"},
   "../kg/demo/pack-flow.ru.edn"
-  {:events "67dbbb1880f87325", :rows "dcf8a8692a1cdaec"},
+  {:events "25fdf76651937393", :rows "5768767a01896c3f"},
   "../kg/demo/platform-model.de.edn"
   {:events "5ae7e76ecf4b8743", :rows "3f4120bbdddb7672"},
   "../kg/demo/platform-model.en.edn"

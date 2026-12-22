@@ -23,7 +23,15 @@ of a list field of the case), a join step's `join` (all / first / n-of-m
 with `join-n`) and `branch-errors` (fail-fast / collect), a call step's
 compensating operation (`undo`, its request mapped from the original's
 reply by `undo-with`) or `pivot` («undo: none»), a step run's `branch` and
-a receipt's `compensates`. Wizards, triggers, harnesses and sandboxes, AI
+a receipt's `compensates`. 1.2.0 ADDS the HTTP channel (slice 6): a
+channel's `auth` scheme (none / bearer / basic / api-key / oauth2 client
+credentials — the secrets themselves are bound per environment, never
+here) and `api-key-header`; an operation's `business-errors` (the 4xx
+statuses that are a business refusal: the saga runs), `callback` (the type
+of the message the far side posts back later — the call is accepted, the
+step waits for it), `correlate-by` (how that message names the call), and
+the relation `reply-with` (Operation → Mapping: the reply mapped into the
+operation's output type). Wizards, triggers, harnesses and sandboxes, AI
 sessions and eval sets wait (wiki/Flow.md § 2.3).
 
 Same conventions as build_platform.py: every translatable string next to its
@@ -32,7 +40,7 @@ python3 kg/demo/build_pack_flow.py"""
 from build_platform import L, LOCS, edn, log, tr
 
 T0 = 1757250000000
-VERSION = "1.1.0"   # 1.0.1: TestCase `copy: false`; 1.1.0: fork/join and saga fields and relations, ADDED only
+VERSION = "1.2.0"   # 1.0.1: TestCase `copy: false`; 1.1.0: fork/join and saga; 1.2.0: the HTTP channel — each ADDED only
 CORE = "urn:loretile:pack:core:1.0.0"   # included, prefix «core»
 WRITER = "flow"                          # the named client Flow writes as (Sign-In slice 2)
 
@@ -58,6 +66,11 @@ JOIN = {"all": L("Все ветви", "Every branch", "Alle Zweige"),
         "n-of-m": L("N ветвей", "N of the branches", "N der Zweige")}
 BRANCH_ERRORS = {"fail-fast": L("Прервать при первой ошибке", "Stop at the first error", "Beim ersten Fehler abbrechen"),
                  "collect": L("Собрать ошибки и ждать", "Collect the errors and wait", "Fehler sammeln und warten")}
+AUTH = {"none": L("Без входа", "None", "Keine"),
+        "bearer": L("Токен (Bearer)", "Bearer token", "Bearer-Token"),
+        "basic": L("Логин и пароль (Basic)", "User and password (basic)", "Benutzer und Passwort (Basic)"),
+        "api-key": L("Ключ API в заголовке", "API key in a header", "API-Schlüssel im Header"),
+        "oauth2-client-credentials": L("OAuth2, учётные данные клиента", "OAuth2 client credentials", "OAuth2-Client-Credentials")}
 DAYS = {"mon": L("Пн", "Mon", "Mo"), "tue": L("Вт", "Tue", "Di"), "wed": L("Ср", "Wed", "Mi"),
         "thu": L("Чт", "Thu", "Do"), "fri": L("Пт", "Fri", "Fr"), "sat": L("Сб", "Sat", "Sa"), "sun": L("Вс", "Sun", "So")}
 
@@ -134,7 +147,15 @@ DECLS = [
                         "Wie oft ein fehlgeschlagener Aufruf wiederholt wird; fehlt — bis er gelingt"),
                       value="integer", min=0, max=100),
          "rate": f(L("Сколько вызовов можно сделать: 50/s", "How many calls may be made: 50/s", "Wie viele Aufrufe erlaubt sind: 50/s"),
-                   value="text", pattern="^[0-9]{1,6}/[smh]$", example="50/s")}}),
+                   value="text", pattern="^[0-9]{1,6}/[smh]$", example="50/s"),
+         # 1.2.0 — the HTTP channel: HOW it signs in; the secrets are bound per environment (Flow's config), never here
+         "auth": f(L("Как канал входит: без входа, токен, логин и пароль, ключ API, OAuth2",
+                     "How the channel signs in: none, a bearer token, user and password, an API key, OAuth2",
+                     "Wie der Kanal sich anmeldet: keine, ein Bearer-Token, Benutzer und Passwort, ein API-Schlüssel, OAuth2"),
+                   value="text", enum=list(AUTH), labels=AUTH),
+         "api-key-header": f(L("Заголовок с ключом API; нет — X-API-Key", "The header carrying the API key; absent — X-API-Key",
+                               "Der Header mit dem API-Schlüssel; fehlt — X-API-Key"),
+                             value="text", pattern="^[A-Za-z0-9-]{1,64}$", example="X-API-Key")}}),
     ("ChannelOut", ":interface", L("Канал наружу", "Outbound channel", "Ausgehender Kanal"),
      L("Канал, в который шаг отправляет: письмо, вызов, запись.", "A channel a step puts into: a message, a call, a write.",
        "Ein Kanal, in den ein Schritt sendet: eine Nachricht, ein Aufruf, ein Schreiben."), {}),
@@ -231,7 +252,20 @@ DECLS = [
          "path": f(L("Путь от адреса канала", "The path below the channel's address", "Der Pfad unter der Adresse des Kanals"),
                    value="text", pattern="^/\\S*$", example="/accounts"),
          "idempotent": f(L("Повтор с тем же id безопасен", "A repeat with the same id is safe", "Eine Wiederholung mit derselben Id ist sicher"), value="boolean"),
-         "read-only": f(L("Ничего не меняет снаружи", "Changes nothing outside", "Ändert draußen nichts"), value="boolean")}}),
+         "read-only": f(L("Ничего не меняет снаружи", "Changes nothing outside", "Ändert draußen nichts"), value="boolean"),
+         # 1.2.0 — the HTTP channel
+         "business-errors": f(L("Статусы 4xx — отказ по бизнес-правилу (дело откатывается); нет — 409 и 422",
+                                "The 4xx statuses that are a business refusal (the case is compensated); absent — 409 and 422",
+                                "Die 4xx-Status, die eine fachliche Ablehnung sind (der Fall wird kompensiert); fehlt — 409 und 422"),
+                              value="list", distinct=True, items={"value": "integer", "min": 400, "max": 499}),
+         "callback": f(L("Тип сообщения, которое придёт позже ответом на вызов; шаг его ждёт",
+                         "The type of the message the far side posts back later; the step waits for it",
+                         "Der Typ der Nachricht, die die Gegenseite später zurückschickt; der Schritt wartet darauf"),
+                       value="type-ref", kinds=["type"]),
+         "correlate-by": f(L("Выражение ZEN над ответом (reply), которым ответ-сообщение называет вызов; нет — id команды",
+                             "A ZEN expression on the reply (reply) the callback names the call by; absent — the command id",
+                             "Ein ZEN-Ausdruck über die Antwort (reply), mit dem der Rückruf den Aufruf nennt; fehlt — die Befehls-Id"),
+                           value="text", min=1, example="reply.request_id")}}),
     ("Mapping", None, L("Сопоставление", "Mapping", "Zuordnung"),
      L("Как поля дела становятся полями запроса: одна запись на поле, значения — выражения ZEN.",
        "How a case's fields become a request's: one entry per target field, its value a ZEN expression.",
@@ -349,6 +383,8 @@ RELATIONS = [
     # 1.1.0 — the saga
     ("CallStep", "undo", "Operation", ONE),
     ("CallStep", "undo-with", "Mapping", ONE),
+    # 1.2.0 — the HTTP channel
+    ("Operation", "reply-with", "Mapping", ONE),
 ]
 
 # relation → (label, inverse, description)
@@ -422,6 +458,10 @@ WORDS = {
                   L("A → B: запрос отката шага A строится по сопоставлению B из ответа исходного вызова (reply).",
                     "A → B: the request undoing step A is mapped by B from the original call's reply (reply).",
                     "A → B: die Anfrage, die Schritt A rückgängig macht, wird nach B aus der Antwort des ursprünglichen Aufrufs (reply) gebildet.")),
+    "reply-with": (L("ответ по сопоставлению", "reads its reply with", "liest seine Antwort mit"), L("сопоставление ответа", "maps the reply of", "ordnet die Antwort zu von"),
+                   L("A → B: ответ операции A (reply) переводится сопоставлением B в её тип ответа.",
+                     "A → B: operation A's reply (reply) is mapped by B into its reply type.",
+                     "A → B: die Antwort von Operation A (reply) wird nach B in ihren Antworttyp übertragen.")),
 }
 
 

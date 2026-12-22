@@ -4,29 +4,34 @@
 «Keep demo in English»), with Russian and German as the other demos have.
 
 - «Lending ontology» (urn:loretile:demo:lending-model), a typed ontology
-  that INCLUDES «Core» 1.0.0 and «Flow» 1.1.0 (build_pack_core.py,
+  that INCLUDES «Core» 1.0.0 and «Flow» 1.2.0 (build_pack_core.py,
   build_pack_flow.py — include intents, expanded at seed): the case type
   «Loan application» implementing `flow/Case`, its applicant's name, birth
   date and IBAN PERSONAL (kept in the server's vault, with a retention
   period); the forms a person fills («Approval decision», «Documents
-  provided»); a check's reply; a core-banking call's request and reply (the
-  other calls' requests are their mappings alone); a Role implementing
+  provided»); a check's reply, and the bureau's acceptance of a check it
+  answers later; a core-banking call's request and reply (the other calls'
+  requests are their mappings alone); a Role implementing
   `flow/Performer` with its sign-in role names; and two channel types — an
   HTTP API and a mail server — standing in for the modules' own packs
   (wiki/Flow.md § 11) until those ship.
 - «Lending — processes» (urn:loretile:demo:lending), the DEFINITIONS graph
   on it: the process «Loan approval» — Receive, then the credit check (a
-  call on «Credit bureau») and the fraud check (on «Core banking») IN
-  PARALLEL, joined at Score with `all`, fail-fast (wiki/Flow.md § 8b) →
+  call on «Credit bureau» that the bureau ANSWERS LATER — the step waits for
+  its callback, correlated by the bureau's request id; ten minutes without
+  one and a credit officer checks by hand) and the fraud check (a GET on
+  «Fraud screening», its reply mapped into a check result) IN PARALLEL,
+  joined at Score with `all`, fail-fast (wiki/Flow.md § 8b) →
   Score (a decision table of three rows on amount, income and debt) →
   Approve (a credit officer, never the initiator: Approve / Reject / Ask for
   documents, the last looping back through «Collect documents» to Score) →
   Open account (a call on «Core banking», UNDONE by «Close account» when a
   later step fails — § 8c) → Disburse (the PIVOT, undo: none: money paid
-  out is not taken back by the engine; refused, the case fails and the
-  account is closed) → Notify (mail) — its roles, channel instances (no
-  secrets: those are bound per environment, outside a release) and four
-  test cases.
+  out is not taken back by the engine; refused — a 422 — the case fails and
+  the account is closed) → Notify (mail) — its roles, channel instances
+  (how each signs in — OAuth2 client credentials, an API key, basic — but
+  no address and no secret: those are bound per environment, outside a
+  release) and four test cases.
 
 Same conventions as build_platform.py: the same ids in every locale.
 Regenerate: python3 kg/demo/build_lending.py"""
@@ -35,7 +40,7 @@ from build_platform import L, LOCS, edn, log, tr
 T0 = 1757260000000
 MODEL_ID = "urn:loretile:demo:lending-model"   # schema/demo-id "lending-model"
 CORE = "urn:loretile:pack:core:1.0.0"
-FLOW = "urn:loretile:pack:flow:1.1.0"
+FLOW = "urn:loretile:pack:flow:1.2.0"
 
 
 def E(en, ru, de):
@@ -126,6 +131,12 @@ TYPES = [
      {"fields": {
          "result": f(E("What the check found", "Что нашла проверка", "Was die Prüfung fand"), value="text", enum=list(CHECK), labels=CHECK, required=True),
          "reference": f(E("The check's own reference", "Номер проверки", "Die Referenz der Prüfung"), value="text", min=1)}}),
+    ("CheckAccepted", None, E("Check accepted", "Проверка принята", "Prüfung angenommen"),
+     E("The bureau's first answer: the check is under way; its result follows as a callback.",
+       "Первый ответ бюро: проверка идёт; её результат придёт отдельным сообщением.",
+       "Die erste Antwort der Auskunftei: die Prüfung läuft; ihr Ergebnis folgt als Rückruf."),
+     {"fields": {"request_id": f(E("The bureau's id of the check", "Id проверки в бюро", "Die Id der Prüfung bei der Auskunftei"),
+                                 value="text", min=1, required=True)}}),
     ("Role", None, E("Role", "Роль", "Rolle"),
      E("A part people play in lending — credit officer, advisor; tasks go to a role, never to a name.",
        "Роль людей в кредитовании — кредитный специалист, консультант; задачи ставятся роли, не имени.",
@@ -165,9 +176,14 @@ NODES = [
        "Der Antrag, wie ein Berater ihn über „Starten“ eingereicht hat; dann laufen beide Prüfungen parallel."),
      {"flow/takes": "LoanApplication", "flow/split": "parallel"}),
     ("credit-check", "flow/CallStep", E("Credit check", "Кредитная история", "Bonitätsprüfung"),
-     E("Asks the credit bureau about the applicant — in parallel with the fraud check.",
-       "Спрашивает кредитное бюро о заявителе — параллельно с проверкой на мошенничество.",
-       "Fragt die Kreditauskunftei nach dem Antragsteller — parallel zur Betrugsprüfung."), {}),
+     E("Asks the credit bureau about the applicant — in parallel with the fraud check; the bureau answers later, within ten minutes.",
+       "Спрашивает кредитное бюро о заявителе — параллельно с проверкой на мошенничество; бюро отвечает позже, в течение десяти минут.",
+       "Fragt die Kreditauskunftei nach dem Antragsteller — parallel zur Betrugsprüfung; die Auskunftei antwortet später, binnen zehn Minuten."),
+     {"flow/deadline": "PT10M"}),
+    ("manual-credit-check", "flow/HumanStep", E("Check credit by hand", "Проверка вручную", "Bonität von Hand prüfen"),
+     E("The bureau did not answer in time: a credit officer checks the applicant's credit and records the result.",
+       "Бюро не ответило вовремя: кредитный специалист проверяет кредитную историю сам и записывает результат.",
+       "Die Auskunftei hat nicht rechtzeitig geantwortet: ein Kreditsachbearbeiter prüft die Bonität selbst und hält das Ergebnis fest."), {}),
     ("fraud-check", "flow/CallStep", E("Fraud check", "Проверка на мошенничество", "Betrugsprüfung"),
      E("Screens the application for fraud — in parallel with the credit check.",
        "Проверяет заявку на мошенничество — параллельно с кредитной историей.",
@@ -203,6 +219,10 @@ NODES = [
      E("The credit officer's card: the application, its score, and the approval form.", "Карточка кредитного специалиста: заявка, её оценка и форма решения.",
        "Die Karte des Kreditsachbearbeiters: der Antrag, seine Bewertung und das Formular."),
      {"flow/collects": "ApprovalDecision", "flow/outcomes": list(OUTCOME), "flow/exclude-initiator": True}),
+    ("manual-check-task", "flow/HumanTask", E("Check the credit by hand", "Проверить кредитную историю вручную", "Bonität von Hand prüfen"),
+     E("The credit officer's card when the bureau is silent: what the check found.", "Карточка кредитного специалиста, когда бюро молчит: что нашла проверка.",
+       "Die Karte des Kreditsachbearbeiters, wenn die Auskunftei schweigt: was die Prüfung fand."),
+     {"flow/collects": "CheckResult", "flow/outcomes": ["checked"]}),
     ("documents-task", "flow/HumanTask", E("Collect the documents", "Собрать документы", "Unterlagen sammeln"),
      E("The advisor's card: what was asked for, and the form saying what was provided.", "Карточка консультанта: что запрошено и форма о том, что предоставлено.",
        "Die Karte des Beraters: was verlangt wurde, und das Formular dazu, was eingereicht wurde."),
@@ -224,39 +244,52 @@ NODES = [
     ("create-account", "flow/Operation", E("Create account", "Создать счёт", "Konto anlegen"),
      E("Opens a loan account; safe to repeat with the same id.", "Открывает кредитный счёт; повтор с тем же id безопасен.",
        "Eröffnet ein Kreditkonto; mit derselben Id sicher wiederholbar."),
-     {"flow/input": "AccountRequest", "flow/output": "AccountCreated", "flow/method": "POST", "flow/path": "/accounts", "flow/idempotent": True}),
+     {"flow/input": "AccountRequest", "flow/output": "AccountCreated", "flow/method": "POST", "flow/path": "/accounts", "flow/idempotent": True,
+      "flow/business-errors": [409, 422]}),
     ("account-mapping", "flow/Mapping", E("Application to account request", "Заявка в запрос на счёт", "Antrag zu Kontoanfrage"),
-     E("Which of the application's fields core banking gets.", "Какие поля заявки получает основная банковская система.",
-       "Welche Felder des Antrags das Kernbankensystem bekommt."),
-     {"flow/entries": {"principal": "amount", "term": "term_months", "product": "'consumer-loan'"}}),
+     E("Which of the application's fields core banking gets, and the product line in a header.",
+       "Какие поля заявки получает основная банковская система, и линия продуктов в заголовке.",
+       "Welche Felder des Antrags das Kernbankensystem bekommt, und die Produktlinie in einem Header."),
+     {"flow/entries": {"principal": "amount", "term": "term_months", "product": "'consumer-loan'", "header.X-Product-Line": "'consumer-loans'"}}),
     ("check-credit", "flow/Operation", E("Check credit", "Проверить кредитную историю", "Bonität prüfen"),
-     E("Asks the bureau for the applicant's credit; reads only.", "Запрашивает у бюро кредитную историю заявителя; только читает.",
-       "Fragt die Auskunftei nach der Bonität des Antragstellers; liest nur."),
-     {"flow/output": "CheckResult", "flow/method": "POST", "flow/path": "/credit-checks",
-      "flow/idempotent": True, "flow/read-only": True}),
+     E("Asks the bureau for the applicant's credit; the bureau accepts at once and posts the result later. Every request is an inquiry on the applicant's record: never repeated by itself.",
+       "Запрашивает у бюро кредитную историю заявителя; бюро сразу принимает запрос и присылает результат позже. Каждый запрос — запись в истории заявителя: сам не повторяется.",
+       "Fragt die Auskunftei nach der Bonität des Antragstellers; sie nimmt sofort an und schickt das Ergebnis später. Jede Anfrage ist ein Eintrag beim Antragsteller: nie von selbst wiederholt."),
+     {"flow/output": "CheckAccepted", "flow/callback": "CheckResult", "flow/correlate-by": "reply.request_id",
+      "flow/method": "POST", "flow/path": "/credit-checks", "flow/read-only": True}),
     ("screen-fraud", "flow/Operation", E("Screen for fraud", "Проверить на мошенничество", "Auf Betrug prüfen"),
      E("Screens the application against the bank's fraud rules; reads only.", "Проверяет заявку по правилам банка против мошенничества; только читает.",
        "Prüft den Antrag gegen die Betrugsregeln der Bank; liest nur."),
-     {"flow/output": "CheckResult", "flow/method": "POST", "flow/path": "/fraud-screenings",
+     {"flow/output": "CheckResult", "flow/method": "GET", "flow/path": "/screenings",
       "flow/idempotent": True, "flow/read-only": True}),
     ("check-mapping", "flow/Mapping", E("Application to check request", "Заявка в запрос проверки", "Antrag zu Prüfanfrage"),
-     E("What the checks are told: the amount and the segment, never the applicant's name or IBAN.",
-       "Что сообщают проверкам: сумму и сегмент, никогда имя заявителя или IBAN.",
-       "Was die Prüfungen erfahren: Betrag und Segment, nie Name oder IBAN des Antragstellers."),
+     E("What the bureau is told: the amount and the segment, never the applicant's name or IBAN.",
+       "Что сообщают бюро: сумму и сегмент, никогда имя заявителя или IBAN.",
+       "Was die Auskunftei erfährt: Betrag und Segment, nie Name oder IBAN des Antragstellers."),
      {"flow/entries": {"amount": "amount", "segment": "segment"}}),
+    ("fraud-mapping", "flow/Mapping", E("Application to screening query", "Заявка в запрос проверки", "Antrag zu Prüfabfrage"),
+     E("The amount and the segment, as query parameters of the screening's GET.", "Сумма и сегмент — параметры запроса GET проверки.",
+       "Betrag und Segment, als Abfrageparameter des GET der Prüfung."),
+     {"flow/entries": {"query.amount": "amount", "query.segment": "segment"}}),
+    ("fraud-reply-mapping", "flow/Mapping", E("Screening to check result", "Проверка в результат", "Prüfung zu Prüfergebnis"),
+     E("The screening's verdict as a check result: a pass is clear, anything else needs review.",
+       "Вердикт проверки как результат: «pass» — чисто, иначе нужна проверка.",
+       "Das Urteil der Prüfung als Ergebnis: „pass“ ist unauffällig, alles andere zu prüfen."),
+     {"flow/entries": {"result": "reply.verdict == 'pass' ? 'clear' : 'review'", "reference": "reply.screening_id"}}),
     ("close-account", "flow/Operation", E("Close account", "Закрыть счёт", "Konto schließen"),
      E("Closes an account core banking opened — the compensation of «Open account»; safe to repeat with the same id.",
        "Закрывает открытый основной банковской системой счёт — компенсация «Открытия счёта»; повтор с тем же id безопасен.",
        "Schließt ein vom Kernbankensystem eröffnetes Konto — die Kompensation von „Konto eröffnen“; mit derselben Id sicher wiederholbar."),
-     {"flow/method": "POST", "flow/path": "/account-closures", "flow/idempotent": True}),
+     {"flow/method": "POST", "flow/path": "/accounts/{account_number}/closure", "flow/idempotent": True}),
     ("closure-mapping", "flow/Mapping", E("Opened account to closure", "Открытый счёт в закрытие", "Eröffnetes Konto zu Schließung"),
-     E("The account to close, from «Create account»'s reply.", "Какой счёт закрыть — из ответа «Создать счёт».",
-       "Welches Konto zu schließen ist — aus der Antwort von „Konto anlegen“."),
-     {"flow/entries": {"account_number": "reply.account_number", "reason": "'the loan was not paid out'"}}),
+     E("The account to close — in the path —, from «Create account»'s reply.", "Какой счёт закрыть — в пути запроса —, из ответа «Создать счёт».",
+       "Welches Konto zu schließen ist — im Pfad —, aus der Antwort von „Konto anlegen“."),
+     {"flow/entries": {"path.account_number": "reply.account_number", "reason": "'the loan was not paid out'"}}),
     ("pay-out", "flow/Operation", E("Pay out", "Выплатить", "Auszahlen"),
-     E("Pays the loan into its account; safe to repeat with the same id.", "Выплачивает кредит на его счёт; повтор с тем же id безопасен.",
-       "Zahlt den Kredit auf sein Konto aus; mit derselben Id sicher wiederholbar."),
-     {"flow/method": "POST", "flow/path": "/disbursements", "flow/idempotent": True}),
+     E("Pays the loan into its account; safe to repeat with the same id. A 422 is core banking's refusal: the case is compensated.",
+       "Выплачивает кредит на его счёт; повтор с тем же id безопасен. 422 — отказ основной банковской системы: дело откатывается.",
+       "Zahlt den Kredit auf sein Konto aus; mit derselben Id sicher wiederholbar. Ein 422 ist die Ablehnung des Kernbankensystems: der Fall wird kompensiert."),
+     {"flow/method": "POST", "flow/path": "/disbursements", "flow/idempotent": True, "flow/business-errors": [422]}),
     ("disbursement-mapping", "flow/Mapping", E("Application to disbursement", "Заявка в выдачу", "Antrag zu Auszahlung"),
      E("The account «Open account» made, and the amount.", "Счёт, открытый «Открытием счёта», и сумма.", "Das Konto, das „Konto eröffnen“ anlegte, und der Betrag."),
      {"flow/entries": {"account_number": "steps['open-account'].account_number", "amount": "amount"}}),
@@ -268,18 +301,26 @@ NODES = [
        "Wohin Flow die Schrittläufe, Entscheidungen und Belege jedes Falls schreibt."),
      {"flow/timeout": "PT10S"}),
     ("core-banking", "HttpApi", E("Core banking", "Основная банковская система", "Kernbankensystem"),
-     E("The bank's account system.", "Система счетов банка.", "Das Kontensystem der Bank."),
-     {"flow/timeout": "PT30S", "flow/retries": 3, "flow/rate": "50/s"}),
+     E("The bank's account system; Flow signs in with OAuth2 client credentials.", "Система счетов банка; Flow входит по OAuth2 (учётные данные клиента).",
+       "Das Kontensystem der Bank; Flow meldet sich mit OAuth2-Client-Credentials an."),
+     {"flow/timeout": "PT30S", "flow/retries": 3, "flow/rate": "50/s", "flow/auth": "oauth2-client-credentials"}),
     ("credit-bureau", "HttpApi", E("Credit bureau", "Кредитное бюро", "Kreditauskunftei"),
-     E("The credit bureau the bank asks.", "Кредитное бюро, которое спрашивает банк.", "Die Kreditauskunftei, die die Bank fragt."),
-     {"flow/timeout": "PT30S", "flow/retries": 3}),
+     E("The credit bureau the bank asks, by an API key; it posts its results back to Flow.",
+       "Кредитное бюро, которое спрашивает банк, по ключу API; результаты оно присылает во Flow.",
+       "Die Kreditauskunftei, die die Bank fragt, mit einem API-Schlüssel; ihre Ergebnisse schickt sie an Flow zurück."),
+     {"flow/timeout": "PT5S", "flow/retries": 3, "flow/rate": "20/s", "flow/auth": "api-key", "flow/api-key-header": "X-Bureau-Key"}),
+    ("fraud-service", "HttpApi", E("Fraud screening", "Проверка на мошенничество", "Betrugsprüfung"),
+     E("The bank's fraud screening service, by user and password.", "Сервис банка для проверки на мошенничество, по логину и паролю.",
+       "Der Betrugsprüfdienst der Bank, mit Benutzer und Passwort."),
+     {"flow/timeout": "PT10S", "flow/retries": 3, "flow/auth": "basic"}),
     ("mail", "MailServer", E("Mail", "Почта", "Mail"),
      E("The bank's outgoing mail.", "Исходящая почта банка.", "Die ausgehende Mail der Bank."),
      {"flow/timeout": "PT20S", "flow/retries": 5}),
 ]
 
 APPLICANT = '"applicant_name": "Erika Mustermann", "birth_date": "1984-03-17", "iban": "DE89370400440532013000"'
-CHECKS = '"check-credit": {"result": "clear", "reference": "CB-1"}, "screen-fraud": {"result": "clear"}'
+# a callback operation's stub is its CALLBACK (the runner posts it); the screening's is its raw reply, mapped
+CHECKS = '"check-credit": {"result": "clear", "reference": "CB-1"}, "screen-fraud": {"verdict": "pass", "screening_id": "FS-1"}'
 BEFORE = '"receive", "credit-check", "fraud-check", "score", "approve"'
 TESTS = [
     ("test-approve", E("A small loan is approved", "Небольшой кредит одобрен", "Ein kleiner Kredit wird genehmigt"),
@@ -317,13 +358,15 @@ TESTS = [
       "flow/expect": '{"path": [' + BEFORE + ', "open-account", "disburse"], "final": "failed", "compensated": ["open-account"]}'}),
 ]
 
-STEPS = ["receive", "credit-check", "fraud-check", "score", "approve", "collect-documents", "open-account", "disburse", "notify"]
+STEPS = ["receive", "credit-check", "manual-credit-check", "fraud-check", "score", "approve", "collect-documents", "open-account", "disburse", "notify"]
 # (from, relation, to, edge properties)
 LINKS = ([(s, "flow/step-of", "loan-approval", None) for s in STEPS] + [
     ("loan-approval", "flow/starts-with", "receive", None),
     ("receive", "flow/next", "credit-check", {"flow/order": 1}),     # receive splits: both run in parallel …
     ("receive", "flow/next", "fraud-check", {"flow/order": 2}),
     ("credit-check", "flow/next", "score", None),                    # … and join at score
+    ("credit-check", "flow/on-deadline", "manual-credit-check", None), # the bureau silent: by hand, then the join
+    ("manual-credit-check", "flow/next", "score", None),
     ("fraud-check", "flow/next", "score", None),
     ("score", "flow/next", "approve", None),
     ("approve", "flow/next", "open-account", {"flow/outcomes": ["approve"], "flow/order": 1}),
@@ -334,6 +377,8 @@ LINKS = ([(s, "flow/step-of", "loan-approval", None) for s in STEPS] + [
     ("disburse", "flow/next", "notify", None),
     ("approve", "flow/human-task", "approve-task", None),
     ("collect-documents", "flow/human-task", "documents-task", None),
+    ("manual-credit-check", "flow/human-task", "manual-check-task", None),
+    ("manual-check-task", "flow/decidable-by", "credit-officer", None),
     ("approve-task", "flow/decidable-by", "credit-officer", None),
     ("documents-task", "flow/decidable-by", "advisor", None),
     ("loan-approval", "flow/decidable-by", "credit-officer", None),   # who may cancel a case
@@ -352,8 +397,9 @@ LINKS = ([(s, "flow/step-of", "loan-approval", None) for s in STEPS] + [
     ("credit-check", "flow/uses", "credit-bureau", None),
     ("credit-check", "flow/uses", "check-mapping", None),
     ("fraud-check", "flow/operation", "screen-fraud", None),
-    ("fraud-check", "flow/uses", "core-banking", None),
-    ("fraud-check", "flow/uses", "check-mapping", None),
+    ("fraud-check", "flow/uses", "fraud-service", None),
+    ("fraud-check", "flow/uses", "fraud-mapping", None),
+    ("screen-fraud", "flow/reply-with", "fraud-reply-mapping", None),
     ("disburse", "flow/operation", "pay-out", None),
     ("disburse", "flow/uses", "core-banking", None),
     ("disburse", "flow/uses", "disbursement-mapping", None),
@@ -365,7 +411,7 @@ def model(loc):
     events, ev = log("lnm", T0)
     # the include intents: Core's and Flow's declarations arrive as `core/…`, `flow/…`
     # published at seed (demos.clj :shipped-version): a release of the definitions is made on a published ontology
-    ev([":graph-set", {":ontology": "ontology", ":shipped-version": "1.1.0"}], [":graph-set", {":includes": [CORE, FLOW]}])
+    ev([":graph-set", {":ontology": "ontology", ":shipped-version": "1.2.0"}], [":graph-set", {":includes": [CORE, FLOW]}])
     for tid, kind, title, definition, props in TYPES:
         n = {":status": ":accepted", ":title": tr(title, tid)[loc], ":definition": tr(definition, tid)[loc]}
         if kind:
@@ -384,8 +430,8 @@ def data(loc):
     # Flow runs RELEASES, never the head: the definitions are published at seed (demos.clj). A data
     # graph's release is COUNTED: "r1" only marks it shipped — a fresh server makes r1 on the ontology
     # 1.1.0; one that seeded r1 on an older ontology re-seeds the graph and makes the next release on 1.1.0
-    # (the old ones stay). "r2": the second shipped definitions (fork/join and saga, Flow slice 5)
-    ev([":graph-set", {":ontology": MODEL_ID}], [":graph-set", {":shipped-version": "r2"}])
+    # (the old ones stay). "r2": fork/join and saga (Flow slice 5); "r3": the HTTP channel (slice 6)
+    ev([":graph-set", {":ontology": MODEL_ID}], [":graph-set", {":shipped-version": "r3"}])
     for nid, kind, title, definition, props in NODES + [(t, "flow/TestCase", ti, d, p) for t, ti, d, p in TESTS]:
         n = {":status": ":accepted", ":kind": ":" + kind, ":title": tr(title, nid)[loc], ":definition": tr(definition, nid)[loc]}
         if props:
