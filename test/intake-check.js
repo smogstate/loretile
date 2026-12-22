@@ -42,7 +42,7 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
     window.fetch = (url, opts) => {
       if (!String(url).endsWith('api/llm')) return orig(url, opts);
       const body = JSON.parse(opts.body);
-      const user = body.messages[0].content;
+      const user = [...body.messages].reverse().find((m) => m.role === 'user' && typeof m.content === 'string').content;
       // an unreachable model: the call throws
       if (/THROW-ME/.test(user)) return Promise.reject(new TypeError('Failed to fetch'));
       window.__calls.push(body.system.includes('Выдели из присланного') ? 'topics' : 'links');

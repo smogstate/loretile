@@ -18,6 +18,7 @@
             [loretile.llm :as llm]
             [loretile.profile :as profile]
             [loretile.blobs :as blobs]
+            [loretile.context :as context]
             [loretile.conversations :as conv]
             [loretile.exercise :as ex]
             [loretile.schema :as schema]
@@ -73,6 +74,11 @@
 (defonce ^:private save-timer (atom nil))
 
 (defonce onto (r/atom nil))       ; the ontology interview (wiki/Profiles.md §CQ): {:graph :asks :story :accepted}
+;; how this sitting's cards were decided, {card-key :accepted|:rejected} — the
+;; conversation the model reads names each card's outcome (loretile.context)
+(defonce outcomes (r/atom {}))
+;; a compaction running in the background (`compact!`): the composer stays open
+(defonce compacting (r/atom false))
 
 ;; a card's document (the file card, the fill step) is saved without its text
 ;; — up to `max-doc-chars`, it would fill the browser's storage, kept with every
@@ -80,7 +86,7 @@
 (defn- slice [] {:msgs @msgs
                  :cards (mapv #(cond-> % (get-in % [:data :doc :source-id]) (update-in [:data :doc] dissoc :text)) @cards)
                  :doc (some-> @doc (dissoc :file)) :graph @graph :decided @decided :onto @onto
-                  :reading @reading})
+                  :reading @reading :outcomes @outcomes})
 
 (defn- schedule-save! []
   (when-not @restoring?
@@ -88,7 +94,7 @@
     (reset! save-timer (js/setTimeout #(session/save-current! (slice)) 700))))
 
 (defonce ^:private autosave
-  (doseq [a [msgs cards doc graph decided onto reading]] (add-watch a ::autosave (fn [_ _ _ _] (schedule-save!)))))
+  (doseq [a [msgs cards doc graph decided onto reading outcomes]] (add-watch a ::autosave (fn [_ _ _ _] (schedule-save!)))))
 
 (defn- flush-save!
   "Shelving reads STORAGE, so a sitting whose debounced save has not fired
@@ -102,7 +108,7 @@
   (reset! restoring? true)
   (reset! msgs (vec (:msgs s))) (reset! cards (vec (:cards s))) (reset! doc (:doc s))
   (reset! graph (:graph s)) (reset! decided (or (:decided s) 0)) (reset! onto (:onto s))
-  (reset! reading (:reading s))
+  (reset! reading (:reading s)) (reset! outcomes (or (:outcomes s) {}))
   (reset! surfaces (a2ui/replay (:msgs s)))
   (reset! restoring? false))
 
@@ -1227,7 +1233,8 @@
 
 (defn action-turn
   "What the model reads when a Button of an answer's surface was pressed: the
-   A2UI action, and the surface as it stands (the intake keeps no history)."
+   A2UI action, and the surface as it stands (the conversation before it
+   rides along as prior turns, `history`)."
   [action s]
   (let [json #(js/JSON.stringify (clj->js %))
         comps (json (vals (:components s)))]
@@ -1260,14 +1267,21 @@
 
 (defn msg-view
   "One message of a conversation: its text, the surface its answer created,
-   or the muted note that its interface could not be shown."
+   or the muted note that its interface could not be shown. A summary of the
+   compacted conversation is a quiet line that opens to show it."
   [ctx m]
+  (if (= :summary (:who m))
+    (if (and (:dropped m) (str/blank? (:text m)))
+      [:div.msg.msg-summary.muted (t :chat/ctx-dropped)]
+      [:details.msg.msg-summary.muted
+       [:summary (t (if (:dropped m) :chat/ctx-dropped :chat/ctx-summarized))]
+       [:div.ctx-summary-text (:text m)]])
   [:div {:class (str "msg msg-" (name (:who m)))}
    (:text m)
    (when-let [{:keys [graph id]} (:conversation m)]
      [:div.row [:button.shared-open {:on-click #(conv/go-id! graph id)} [icons/icon :chat] (t :chat/shared-open)]])
    (when-let [sid (:surface m)] [a2ui/surface (assoc ctx :sid sid)])
-   (when (:ui-invalid m) [:div.muted.a2ui-invalid (t :chat/ui-invalid)])])
+   (when (:ui-invalid m) [:div.muted.a2ui-invalid (t :chat/ui-invalid)])]))
 
 (defn- text-or-json
   "`parse-reply`, a reply with no JSON taken as a written answer ({:note}) —
@@ -1277,21 +1291,99 @@
   (try (parse-reply raw)
        (catch :default e (if (:not-json (ex-data e)) {:note (str/trim (str raw))} (throw e)))))
 
+(defn- outcome-of
+  "How the card `k` (context/card-key) stands: decided here, still in the
+   pile, or gone another way (a type draft, a question accepted)."
+  [k]
+  (or (get @outcomes k)
+      (if (some #(= k (context/card-key %)) @cards) :pending :decided)))
+
+(defn history
+  "The conversation the next turn carries (loretile.context): the summary,
+   then the recent messages, within [:llm :context-tokens]. `recent` caps
+   the messages — a document's part carries only the last few."
+  [& [recent]]
+  (context/history @msgs {:outcome outcome-of :recent recent :budget (llm/context-tokens)}))
+
+(defn- turn-cards
+  "The cards this turn proposed (not in `before`), one line each for the
+   conversation."
+  [before]
+  (not-empty (vec (for [c @cards :when (and (not (before c)) (not= :profile-next (:card c)))] (context/card-ref c)))))
+
+(defn- decided-as! [c outcome] (swap! outcomes assoc (context/card-key c) outcome))
+
+;; --- compaction, OpenCode-style: in the background, after a reply lands ----
+
+(defn context-size
+  "Tokens of the conversation the next typed turn carries."
+  []
+  (context/tokens (history)))
+
+(defn compact!
+  "Fold the older messages into a summary — one model call that does not
+   hold the composer: a turn sent meanwhile reads the old context, and the
+   messages that arrive meanwhile stay after the summary. The recent
+   `context/keep-recent` messages are kept verbatim; tool results are pruned
+   from what is summarized; the old summary is folded in. A failure or a
+   refusal of the budget drops those messages instead (a quiet line), never
+   an error. Promise of true when something was folded."
+  []
+  (let [ms @msgs cut (context/split-at-recent ms (/ (* (llm/compact-at) (llm/context-tokens)) 2))]
+    (if (or (nil? cut) @compacting (not (llm/ready?)))
+      (p/resolved false)
+      (let [covered (subvec ms 0 cut)
+            last-covered (peek covered)
+            fold! (fn [s]
+                    ;; the same sitting, not one opened meanwhile: its message still at its place
+                    (when (identical? last-covered (get @msgs (dec cut)))
+                      (swap! msgs context/folded cut s)
+                      true))]
+        (reset! compacting true)
+        (-> (llm/chat! context/compact-system (context/transcript covered outcome-of) {:max-tokens 1500})
+            (p/then (fn [s] (if (str/blank? s)
+                              (p/rejected (ex-info "empty summary" {}))
+                              (fold! {:who :summary :text (context/clip (str/trim s) context/summary-chars)}))))
+            (p/catch (fn [_] (fold! (cond-> {:who :summary :dropped true}
+                                      (context/summary covered) (assoc :text (context/summary covered))))))
+            (p/finally #(reset! compacting false)))))))
+
+(defonce ^:private auto-compact
+  ;; a reply landed (busy → false): past [:llm :compact-at] of the budget, compact
+  (add-watch busy ::compact
+             (fn [_ _ was now?]
+               (when (and was (not now?) (> (context-size) (* (llm/compact-at) (llm/context-tokens))))
+                 (compact!)))))
+
+(defn- k-tokens [n] (if (< n 1000) (str n) (str (js/Math.round (/ n 1000)) "k")))
+
+(defn context-meter
+  "The context the next turn carries against the budget, quiet; only once
+   there is a conversation."
+  []
+  (let [n (context-size) b (llm/context-tokens)]
+    [:span.ctx-meter {:title (t :chat/ctx-meter-title {"{n}" (fmt-n n) "{budget}" (fmt-n b) "{at}" (js/Math.round (* 100 (llm/compact-at)))})}
+     (str (k-tokens n) " / " (k-tokens b)) (when @compacting " …")]))
+
 (defn- ask-with-tools!
   "An intake call in which the model may LOOK first (tools/converse!). The
    chat shows each lookup and a notice when the rounds run out. `max-tokens`
    (optional) raises the reply cap for this call. `prose?`: a reply in prose
    is the answer (`text-or-json`) — to what a person typed; a part of a
-   document answered in prose FAILED (retried, never read as a note)."
-  [system user & [max-tokens prose?]]
+   document answered in prose FAILED (retried, never read as a note).
+   `hist` = the conversation's prior turns (`history`)."
+  [system user & [max-tokens prose? hist]]
   (tools/converse!
-   {:system system :user user :parse (if prose? text-or-json parse-reply) :max-tokens max-tokens
+   {:system system :user user :history hist :parse (if prose? text-or-json parse-reply) :max-tokens max-tokens
     ;; a short request (a map request, a question) whose reply could not be
     ;; read is asked once more; a long part's is cut — it is split instead
     :reparse? (<= (count user) min-split-chars)
     :ctx {:kg (store/kg) :graph-id @store/current :allowed (intake-reads)}
-    :on-call (fn [{:keys [name args]}]
-               (swap! msgs conj {:who :trace :text (t :chat/tool-used {"{tool}" (tools/trace-text name args)})}))
+    :on-call (fn [{:keys [name args result]}]
+               ;; the call and a short result, for the conversation the next turn reads
+               (swap! msgs conj {:who :trace :text (t :chat/tool-used {"{tool}" (tools/trace-text name args)})
+                                 :call (str name " " (context/clip (js/JSON.stringify (clj->js args)) 200))
+                                 :result (context/clip result 300)}))
     :on-limit #(swap! msgs conj {:who :sys :text (t :chat/tool-limit)})}))
 
 (defn- step-node?
@@ -1433,7 +1525,7 @@
    same document: named to the model so it does not repeat them, and in
    the engine's pair search so links across parts are found. Promise of
    {:concepts :dropped :note}."
-  [home d material prior step!]
+  [home d material prior step! & [hist]]
   (p/let [summary (existing-summary (store/kg) material)
           touched (when (:changeset? d) (changeset-block (store/kg) material))
           ops (ask-with-tools! (str (ops-instruction) (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction)
@@ -1456,7 +1548,8 @@
                          ;; one node per entity of a dense part answers long
                          (llm/long-reply-cap)
                          ;; typed words (no document): an answer in prose is the answer
-                         (nil? d))]
+                         (nil? d)
+                         hist)]
     (if-not (store/append-to? home)
       (p/rejected (ex-info "wrong graph" {:wrong-graph true}))
       (let [src (:source-id d)
@@ -1864,9 +1957,10 @@
 
 (defn- ontology-intake!
   "A document (or typed text) into the open ontology graph: a Turtle/edn file
-   is parsed; anything else is read by the model, part by part. `said` as
-   in content-intake!."
-  [home d text & [said]]
+   is parsed; anything else is read by the model, part by part. `said` and
+   `hist` as in content-intake!."
+  [home d text & [said hist]]
+  (let [hist (or hist (history (when d context/doc-recent)))]
   ;; nil text = the triage card already showed this drop
   (when (some? text)
     (swap! msgs conj {:who :user :text (cond-> text d (str (when (seq text) "\n") (t :chat/file-tag) (:name d)))}))
@@ -1932,7 +2026,8 @@
                                             d (str "\n\nМатериал из файла «" (:name d) "»" (when (> n 1) (str ", часть " (inc i) " из " n)) ":\n" part))
                                           (llm/long-reply-cap)
                                           ;; typed words (no document): an answer in prose is the answer
-                                          (nil? d))
+                                          (nil? d)
+                                          hist)
                          (p/then (fn [ops]
                                    (if-not (store/append-to? home)
                                      (assoc acc :moved true)
@@ -1969,13 +2064,14 @@
                              moved {:who :sys :text (t :chat/vocab-moved {"{graph}" (store/graph-title home)})}
                              ;; a map request proposes nothing: its note alone
                              (and (empty? proposed) (some not-empty notes)) {:who :llm :text (some not-empty notes)}
-                             :else {:who :llm
-                                    :text (with-tally d accepted
-                                            (str (some not-empty notes) (when (some not-empty notes) "\n\n")
-                                                 (t :chat/vocab-proposed {"{t}" (count (filter #(= :type (:card %)) proposed))
-                                                                         "{r}" (count (filter #(= :relation (:card %)) proposed))})))}))))
+                             :else (cond-> {:who :llm
+                                            :text (with-tally d accepted
+                                                    (str (some not-empty notes) (when (some not-empty notes) "\n\n")
+                                                         (t :chat/vocab-proposed {"{t}" (count (filter #(= :type (:card %)) proposed))
+                                                                                 "{r}" (count (filter #(= :relation (:card %)) proposed))})))}
+                                     (seq proposed) (assoc :cards (mapv context/card-ref proposed)))))))
           (p/catch (fn [e] (swap! msgs conj {:who :sys :text (str (t :chat/error-prefix) (ex-message e))})))
-          (p/finally #(do (reset! busy false) (reset! progress nil)))))))
+          (p/finally #(do (reset! busy false) (reset! progress nil))))))))
 
 ;; --- the one door: nothing open → ask first (wiki/Ontology-Graph.md) --------
 
@@ -2161,8 +2257,12 @@
    typed text when it differs from what the chat shows (mentions' ids). A
    reading continued (`continue-reading!`) brings its parts, their statuses
    and the document's topics already in the graph, for the digest (:resume)."
-  [home d text & [said]]
+  [home d text & [said hist]]
   (let [{:keys [resume]} d
+        ;; the conversation so far, before this turn joins it: a document's
+        ;; parts carry only the summary and the last few messages
+        hist (or hist (history (when d context/doc-recent)))
+        before (set @cards)
         parts (or (:parts resume)
                   (mapv #(assoc % :status :waiting) (if d (fold/text-chunks (:text d) chunk-chars) [{:text (or said text)}])))
         seed (vec (:prior resume))
@@ -2195,7 +2295,7 @@
                      {:prior seed :dropped 0 :notes [] :accepted 0}
                      (fn [{:keys [prior dropped notes accepted] :as acc} part]
                        (let [before (set @cards)]
-                         (p/let [r (intake-part! home d (material part) prior #(swap! progress assoc :step %))
+                         (p/let [r (intake-part! home d (material part) prior #(swap! progress assoc :step %) hist)
                                  ;; «Accept everything it proposes»: this part's cards, as they arrive
                                  n (if (:auto? d) (auto-accept! home (remove before @cards)) 0)]
                            (when (some? (:ui r)) (reset! ui (:ui r)))
@@ -2214,6 +2314,7 @@
                                              (> n 1) (i18n/tk (fold/graph-kind (store/kg)) :chat/parts-done {"{n}" n "{c}" c})
                                              ;; «ready» only when something was proposed (issue #14)
                                              :else (or (some not-empty notes) (cond @ui "" (pos? c) (t :chat/proposals-note) :else (t :chat/nothing-proposed)))))}
+                                  (when-let [cs (turn-cards before)] {:cards cs})
                                   (a2ui/take! surfaces @ui)))
                     (when (pos? dropped)
                       (swap! msgs conj {:who :sys :text (str (t :chat/dropped-prefix) dropped)}))
@@ -2359,11 +2460,13 @@
     @busy nil
     (foreign?) (swap! msgs conj {:who :sys :text (t :chat/cards-other-graph {"{title}" (store/graph-title @graph)})})
     :else (let [home @store/current
-                said (action-turn action (get @surfaces (get-in action ["action" "surfaceId"])))]
+                said (action-turn action (get @surfaces (get-in action ["action" "surfaceId"])))
+                ;; the conversation before the press (the press itself is this turn)
+                hist (history)]
             (swap! msgs conj {:who :act :text (str "\u2192 " label)})
             (if (:ontology-graph? (store/kg))
-              (ontology-intake! home nil nil said)
-              (content-intake! home nil nil said)))))
+              (ontology-intake! home nil nil said hist)
+              (content-intake! home nil nil said hist)))))
 
 ;; --- the drafting bench: the model drafts exercises, the runtime judges -------
 ;; wiki/Exercises.md «The bench». Every draft must pass the AUTHOR's gate
@@ -2888,7 +2991,7 @@
           ;; a type card brings the pending cards it depends on (interfaces, value types)
           (:type :relation) (let [deps (when (= :type card) (needed c @cards))]
                               (store/after! (store/append! (vocab-event c (store/kg) deps))
-                                            (fn [err] (when-not err (run! #(do (resolve-card! %) (held-settled! % true)) deps)) err)))
+                                            (fn [err] (when-not err (run! #(do (resolve-card! %) (decided-as! % :accepted) (held-settled! % true)) deps)) err)))
           ;; a drafted exercise: the runtime judged it, the author accepts it
           :exercise (let [id (str "i-" (random-uuid))]
                       (store/append! (ops/add-item {:id id :primary-concept-id (:concept data)
@@ -2912,7 +3015,7 @@
                       ;; 2026-10-15: a reversed `triggers` link sat at the top for ever)
                       (do (swap! cards (fn [cs] (let [r (assoc c :refused err)] (conj (vec (remove #(= % c) cs)) r))))
                           err)
-                      (do (resolve-card! c) (held-settled! c true) nil))))))
+                      (do (resolve-card! c) (decided-as! c :accepted) (held-settled! c true) nil))))))
 
 (defn accept-all!
   "Accept these cards one by one, each through the guard (a refusal stays
@@ -3031,6 +3134,7 @@
                                           ;; discard misses it and the ghost edge stays
                                           :type (keyword (or (:type data) (default-relation)))})))
       (resolve-card! c)
+      (decided-as! c :rejected)
       (held-settled! c false)
       nil))
 
@@ -3320,10 +3424,6 @@
      ;; i18n-ignore
      (str "\nЗадано вопросов: " asks ". Пока их меньше " min-asks ", не предлагай — спроси (если только тебя не просят закончить)."))))
 
-(defn- transcript []
-  (str/join "\n" (for [m @msgs :when (#{:user :llm} (:who m))]
-                   (str (if (= :user (:who m)) "user: " "assistant: ") (or (:said m) (:text m))))))
-
 (defn start-ontology-interview!
   "A fresh sitting in a graph with no ontology yet: the assistant opens."
   [graph-id]
@@ -3342,12 +3442,16 @@
                       (seq (:to relation)) (assoc :to #{(keyword (:to relation))}))
           :asks-from (some-> asks_from keyword)}})
 
-(defn- ontology-turn! [home text & [said]]
+(defn- ontology-turn!
+  "A turn of the interview: the conversation so far (`history` — the summary
+   and the recent turns, bounded) and this answer."
+  [home text & [said]]
+  (let [hist (history) before (set @cards)]
   (swap! msgs conj (cond-> {:who :user :text text} (and said (not= said text)) (assoc :said said)))
   (reset! busy true)
-  (-> (p/let [raw (llm/chat! (str (ontology-instruction (:asks @onto)) (model-language) (answer-language))
-                             ;; i18n-ignore
-                             (str "Диалог:\n" (transcript)))]
+  (-> (p/let [{raw :text} (llm/ask! (str (ontology-instruction (:asks @onto)) (model-language) (answer-language))
+                                    (llm/joined (conj hist {:role :user :text (or said text)}))
+                                    nil)]
         (when (store/append-to? home)
           (let [ops (parse-reply raw)]
             (if (and (seq (:ask ops)) (< (:asks @onto) max-asks) (empty? (:cqs ops)))
@@ -3359,13 +3463,14 @@
                                           (cond-> {:id (keyword (:id t)) :label (or (:label t) (:id t))}
                                             (seq (:description t)) (assoc :description (:description t)))))
                        :ordering (some-> (:ordering ops) keyword))
-                (swap! msgs conj {:who :llm :text (str (:story ops) (when (seq (:note ops)) (str "\n\n" (:note ops))))})
                 (when (empty? @cards) (reset! decided 0))
                 (swap! cards (fn [cs] (-> (vec (remove #(= :profile-next (:card %)) cs))
                                           (into (map-indexed cq-card cqs))
-                                          (conj {:card :profile-next :data {:id "profile-next"}})))))))))
+                                          (conj {:card :profile-next :data {:id "profile-next"}}))))
+                (swap! msgs conj (cond-> {:who :llm :text (str (:story ops) (when (seq (:note ops)) (str "\n\n" (:note ops))))}
+                                   (turn-cards before) (assoc :cards (turn-cards before)))))))))
       (p/catch (fn [e] (swap! msgs conj {:who :sys :text (str (t :chat/error-prefix) (ex-message e))})))
-      (p/finally #(reset! busy false))))
+      (p/finally #(reset! busy false)))))
 
 (defn accept-cq! [c]
   (swap! onto update :accepted conj (:data c))
@@ -4411,6 +4516,9 @@
    {:cmd "interview" :desc (t :chat/cmd-interview) :run #(start-ontology-interview! @store/current)
     :when #(and (nothing-open?) (llm/ready?) (not @onto))}
    {:cmd "budget" :desc (t :chat/cmd-budget) :run budget!}
+   {:cmd "compact" :desc (t :chat/cmd-compact) :when #(seq @msgs)
+    ;; one already running (the meter's «…») is that compaction
+    :run #(when-not @compacting (p/then (compact!) (fn [done?] (when-not done? (say! (t :chat/cmd-compact-nothing))))))}
    {:cmd "help" :desc (t :chat/cmd-help) :run help!}])
 
 (defn- applies? [c] ((or (:when c) (constantly true))))
@@ -4783,6 +4891,7 @@
           @onto [:span.mode-badge.ontology (t :chat/mode-ontology)]
           (store/personal?) [:span.mode-badge.learner (t :guide/mode)])
         (when-not (llm/ready?) [:span.muted (t :chat/no-key)])
+        (when (and (seq @msgs) (llm/ready?)) [context-meter])
         ;; kintale .ptools: new / model / max / close, icon-only
         [:span.ptools
          ;; what was tried, for colleagues to see: a conversation on the node in view, else the graph

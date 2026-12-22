@@ -27,7 +27,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     window.fetch = (url, opts) => {
       if (String(url).endsWith('api/llm')) {
         const body = JSON.parse(opts.body);
-        window.__calls.push({ system: body.system, user: body.messages[0].content });
+        window.__calls.push({ system: body.system, user: [...body.messages].reverse().find((m) => m.role === 'user' && typeof m.content === 'string').content });
         const reply = window.__script.length > 1 ? window.__script.shift() : window.__script[0];
         const text = typeof reply === 'string' ? reply : JSON.stringify(reply);
         return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'text', text }] }), { status: 200 }));
@@ -70,7 +70,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(/Какие 2–3 ситуации/.test(m1[m1.length - 1]), 'the assistant asks the next question');
   check(await page.$('.card-cq') === null, 'no cards yet');
   const call = await page.evaluate(() => window.__calls[0]);
-  check(/вопросы компетенции/.test(call.system) && /user: Для агента/.test(call.user), 'the model gets the method and the transcript');
+  check(/вопросы компетенции/.test(call.system) && /Для агента/.test(call.user), 'the model gets the method and the transcript');
 
   await say([{
     title: 'Как работает магазин',

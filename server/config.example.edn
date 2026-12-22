@@ -15,6 +15,8 @@
        :model "qwen3-235b"
        ;; :max-output 16000               ; longest reply the model allows
        ;; :native-tools false              ; a model without tool calling: the assistant asks for reads in its reply's text
+       ;; :context-tokens 64000            ; the conversation one assistant turn carries at most (summary + recent turns)
+       ;; :compact-at 0.7                  ; past this share of it, older turns are summarized in the background
        ;; :embed-url "https://llm-gateway.example/v1/embeddings"
        ;; :embed-model "text-embedding"
        ;; the server embeds graph texts itself (search by meaning) under this

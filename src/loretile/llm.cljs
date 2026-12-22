@@ -21,6 +21,17 @@
 
 (defn ready? "Does the server name a model?" [] (boolean (:model backend)))
 
+(defn context-tokens
+  "How many tokens of conversation a turn may carry ([:llm :context-tokens])."
+  []
+  (or (:context-tokens backend) 64000))
+
+(defn compact-at
+  "The share of `context-tokens` past which the conversation is compacted
+   ([:llm :compact-at])."
+  []
+  (or (:compact-at backend) 0.7))
+
 (defn- parse-json [s] (js->clj (js/JSON.parse s) :keywordize-keys true))
 
 ;; --- the token budget: caps day one, fail closed (Ethics; review 2026-10-02 #7) ---
@@ -84,7 +95,7 @@
         (reset! unwritten 0)
         (reset! unwritten n)))))
 
-(defn- estimate [& texts] (js/Math.ceil (/ (reduce + (map #(count (str %)) texts)) 3)))
+(defn estimate "About how many tokens these texts are (~3 characters per token)." [& texts] (js/Math.ceil (/ (reduce + (map #(count (str %)) texts)) 3)))
 
 ;; worst cases of calls admitted and not yet ended
 (defonce ^:private reserved (atom 0))
@@ -222,6 +233,18 @@
                       :args (or (try (js->clj (js/JSON.parse (:arguments function)) :keywordize-keys true)
                                      (catch :default _ nil))
                                 {})}))})))
+
+(defn joined
+  "Turns with neighbours of one role (and no calls or results) joined into
+   one — a provider wants user and assistant turns in alternation."
+  [turns]
+  (reduce (fn [acc {:keys [role text calls results] :as tu}]
+            (let [l (peek acc)]
+              (if (and l (= role (:role l)) (#{:user :assistant} role)
+                       (empty? calls) (empty? results) (empty? (:calls l)))
+                (conj (pop acc) (assoc l :text (str (:text l) "\n\n" text)))
+                (conj acc tu))))
+          [] turns))
 
 (defn- turn-texts [{:keys [text calls results]}]
   (concat [text] (map #(js/JSON.stringify (clj->js (:args %))) calls) (map :result results)))

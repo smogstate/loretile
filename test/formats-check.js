@@ -83,7 +83,7 @@ fs.writeFileSync(HTML, `<!doctype html><html><head><title>t</title><style>.x{col
     window.fetch = (url, opts) => {
       if (String(url).endsWith('api/llm')) {
         const body = JSON.parse(opts.body);
-        window.__sent.push(body.messages[0].content);
+        window.__sent.push([...body.messages].reverse().find((m) => m.role === 'user' && typeof m.content === 'string').content);
         return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ concepts: [], note: 'Прочитал.' }) }] }), { status: 200 }));
       }
       return orig(url, opts);

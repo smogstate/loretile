@@ -32,7 +32,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     window.fetch = (url, opts) => {
       if (String(url).endsWith('api/llm')) {
         const body = JSON.parse(opts.body);
-        window.__calls.push({ system: body.system, user: body.messages[0].content });
+        window.__calls.push({ system: body.system, user: [...body.messages].reverse().find((m) => m.role === 'user' && typeof m.content === 'string').content });
         const reply = window.__script[0];
         const text = typeof reply === 'string' ? reply : JSON.stringify(reply);
         return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'text', text }] }), { status: 200 }));

@@ -362,6 +362,11 @@
    :chat/cmd-graph {:ru "Открыть граф по названию" :de "Graph nach Titel öffnen" :en "Open a graph by its title"}
    :chat/cmd-graphs {:ru "Страница графов" :de "Seite der Graphen" :en "The Graphs page"}
    :chat/cmd-interview {:ru "Построить онтологию в разговоре" :de "Die Ontologie im Gespräch aufbauen" :en "Build the ontology by talking"}
+   :chat/cmd-compact {:ru "Сжать разговор сейчас: раннее — в краткое содержание" :de "Das Gespräch jetzt verdichten: das Frühere als Zusammenfassung" :en "Compact the conversation now: the earlier part into a summary"}
+   :chat/cmd-compact-nothing {:ru "Сжимать пока нечего: разговор короткий." :de "Noch nichts zu verdichten: das Gespräch ist kurz." :en "Nothing to compact yet: the conversation is short."}
+   :chat/ctx-summarized {:ru "Ранний разговор сжат в краткое содержание" :de "Früheres Gespräch zusammengefasst" :en "Earlier conversation summarized"}
+   :chat/ctx-dropped {:ru "Ранний разговор больше не передаётся ассистенту" :de "Das frühere Gespräch geht nicht mehr an den Assistenten" :en "Earlier conversation no longer sent to the assistant"}
+   :chat/ctx-meter-title {:ru "Разговор, который получит ассистент со следующим сообщением: около {n} из {budget} (единиц текста). После {at}% раннее сжимается в краткое содержание." :de "Das Gespräch, das der Assistent mit der nächsten Nachricht erhält: etwa {n} von {budget} (Texteinheiten). Ab {at}% wird das Frühere zusammengefasst." :en "The conversation the assistant gets with the next message: about {n} of {budget} (units of text). Past {at}% the earlier part is summarized."}
    :chat/cmd-budget {:ru "Расход дневного лимита ассистента" :de "Verbrauch des Tageslimits des Assistenten" :en "Today's use of the assistant's daily limit"}
    :chat/cmd-help {:ru "Действия" :de "Befehle" :en "The commands"}
    :chat/arg-words {:ru "слова" :de "Wörter" :en "words"}

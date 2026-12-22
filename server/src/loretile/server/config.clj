@@ -24,6 +24,8 @@
    [[:llm :model] :string nil]
    [[:llm :max-output] :int nil]
    [[:llm :native-tools] :boolean true]         ; the assistant's reads as the provider's native tool calls; false: JSON in the reply's text
+   [[:llm :context-tokens] :int 64000]          ; the assistant's conversation a turn carries, at most (the summary and recent turns)
+   [[:llm :compact-at] :number 0.7]             ; past this share of :context-tokens the older turns are summarized in the background
    [[:llm :embed-url] :string nil]
    [[:llm :embed-model] :string nil]
    [[:llm :embed-daily-tokens] :int 1000000]    ; the server embedder's cap (≈ chars/4), fails closed
@@ -78,6 +80,7 @@
   (case type
     :string s
     :int (parse-long (str/trim s))
+    :number (parse-double (str/trim s))
     :boolean (case (str/lower-case (str/trim s)) ("true" "1" "yes") true ("false" "0" "no") false nil)
     :keyword (keyword (str/replace (str/trim s) #"^:" ""))
     :symbol (symbol (str/trim s))
@@ -110,7 +113,7 @@
          (or (nil? (:requires a)) (and (sequential? (:requires a)) (every? #{:no-gaps :released "no-gaps" "released"} (:requires a)))))))
 
 (def ^:private fits?
-  {:string string? :int int? :boolean boolean? :keyword keyword? :symbol symbol?
+  {:string string? :int int? :number number? :boolean boolean? :keyword keyword? :symbol symbol?
    ;; a client's name is its actor on every write: never one a person's id starts with (a-, u-)
    :clients #(and (map? %) (every? (some-fn string? keyword?) (keys %)) (every? (fn [t] (and (string? t) (seq t))) (vals %))
                   (not-any? (fn [n] (re-find #"^[au]-" (name n))) (keys %)))

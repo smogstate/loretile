@@ -913,6 +913,8 @@ opens a demo this way (one copy per browser).
 | `[:llm :model]` | `LLM_MODEL` | — | the model's name |
 | `[:llm :max-output]` | `LLM_MAX_OUTPUT` | — | the longest reply the model allows |
 | `[:llm :native-tools]` | `LLM_NATIVE_TOOLS` | `true` | the assistant's graph reads as the provider's native tool calls (Anthropic `tool_use`, OpenAI `tool_calls`); `false` for a model without them: it asks in its reply's text |
+| `[:llm :context-tokens]` | `LLM_CONTEXT_TOKENS` | `64000` | how much of the assistant's conversation one turn carries at most: a summary of the earlier talk plus the recent turns (set it below the model's context window, leaving room for the instructions and the reply) |
+| `[:llm :compact-at]` | `LLM_COMPACT_AT` | `0.7` | past this share of `:context-tokens` the assistant summarizes the older turns in the background (one call, inside the daily budget) |
 | `[:llm :timeout-ms]` | `LLM_TIMEOUT_MS` | `300000` | one call's timeout |
 | `[:llm :token]` | `LLM_TOKEN` | — | a fixed token |
 | `[:llm :token-provider]` | `LLM_TOKEN_PROVIDER` | — | a function on the classpath returning the token |

@@ -315,9 +315,9 @@
   "What the browser may know: no gateway url, no token — and who the person is,
    when the sign-in proxy says so."
   [cfg & [p]]
-  (let [{:keys [shape model max-output native-tools]} (:llm cfg)
+  (let [{:keys [shape model max-output native-tools context-tokens compact-at]} (:llm cfg)
         em (embedder/model cfg)]
-    (cond-> {:shape shape :model model
+    (cond-> {:shape shape :model model :context-tokens context-tokens :compact-at compact-at
              :graphs? (boolean (get-in cfg [:graphs :url]))}
       max-output (assoc :max-output max-output)
       (false? native-tools) (assoc :native-tools false)

@@ -39,7 +39,7 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
     window.fetch = (url, opts) => {
       if (!String(url).endsWith('api/llm')) return orig(url, opts);
       const body = JSON.parse(opts.body);
-      const user = body.messages[0].content;
+      const user = [...body.messages].reverse().find((m) => m.role === 'user' && typeof m.content === 'string').content;
       let text;
       if (body.system.includes('Выдели из присланного')) {
         const pages = [...user.matchAll(/\[стр\. (\d+)\]/g)].map((m) => m[1]);

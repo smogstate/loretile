@@ -172,7 +172,7 @@ const MOCK_OPS = {
   await page.click('.composer button.primary');
   await G.passTriage(page);   // a document in a data graph: added as its content
   await sleep(500);
-  const sent2 = await page.evaluate(() => window.__llmCalls[window.__llmCalls.length - 1].messages[0].content);
+  const sent2 = await page.evaluate(() => window.__llmCalls[window.__llmCalls.length - 1].messages.filter((m) => m.role === 'user' && typeof m.content === 'string').pop().content);
   check(/GROUP BY puts rows into buckets\. HAVING/.test(sent2), 'md content sent to LLM');
   check((await page.$$('.card')).length === 1, 're-sent material adds no cards (all deduped)');
   fs.unlinkSync(MD);

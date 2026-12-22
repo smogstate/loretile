@@ -150,6 +150,8 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', p1: 'Платёжн
     await page.waitForFunction((o) => cljs.core.deref(loretile.store.current) === o, { timeout: 15000 }, ONT).catch(() => {});
     const cur = await page.evaluate(() => { try { return String(cljs.core.deref(loretile.store.current)); } catch (_) { return ''; } });
     check(cur === ONT, '/graph Сервисы opens it: ' + cur);
+    // the line lands just after the switch: wait for it, not one read
+    for (let i = 0; i < 30 && !/Открыт граф «Сервисы»/.test(await lastSys()); i++) await sleep(100);
     check(/Открыт граф «Сервисы»/.test(await lastSys()), 'it says so: ' + await lastSys());
     await run('/graph Парк');
     await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length >= 5, { timeout: 15000 }).catch(() => {});

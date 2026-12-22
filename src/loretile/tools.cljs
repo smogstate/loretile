@@ -252,8 +252,9 @@
    reply is text: `parse` turns it into a map (a plain-text tutor answer
    becomes {:text …}); `on-call` sees each run; `on-limit` fires when the
    model still wanted to look after the last round. Every round is a model
-   call, so the token budget covers it. Promise of the final map."
-  [{:keys [system user ctx parse on-call on-limit max-tokens reparse?]}]
+   call, so the token budget covers it. `history` = the conversation's prior
+   turns (loretile.context), sent before `user`. Promise of the final map."
+  [{:keys [system user history ctx parse on-call on-limit max-tokens reparse?]}]
   (p/finally
    (p/let [offer (offered ctx)
            native? (and (llm/native-tools?) (seq offer))
@@ -261,7 +262,7 @@
            ctx (assoc ctx :server (set (keep #(when (:server? %) (:name %)) offer)))
            opts (cond-> {:max-tokens max-tokens} native? (assoc :tools (mapv #(select-keys % [:name :doc :schema]) offer)))]
      ;; `fixed?`: this round's reply was already asked again once
-     (p/loop [turns [{:role :user :text user}] hop 0 fixed? false]
+     (p/loop [turns (llm/joined (conj (vec history) {:role :user :text user})) hop 0 fixed? false]
        (p/let [{:keys [text calls]} (llm/ask! (str system (hop-note hop)) turns opts)]
          (if (seq calls)
            (if (< hop max-hops)
