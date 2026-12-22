@@ -70,15 +70,15 @@
     (testing "a viewer reads it"
       (is (= #{"anna@bank.de" "DE123456789"} (set (vals (graphs/personal-values D "c1" nil nil))))))
     (testing "an exact value finds its node (HMAC); another does not"
-      (is (= ["c1"] (graphs/personal-find D "email" "anna@bank.de")))
-      (is (= [] (graphs/personal-find D "email" "anna@bank.com"))))
+      (is (= ["c1"] (graphs/personal-find D "email" "anna@bank.de" nil)))
+      (is (= [] (graphs/personal-find D "email" "anna@bank.com" nil))))
     (testing "a new value is a new version: the old reference still reads (the past view), the search follows the new"
       (let [old (get-in p ["email" "vault"])]
         (write! {:graph D :nodes [{:id "c1" :properties {:email "anna@neu.de"}}]})
         (is (not= old (get-in (props D "c1") ["email" "vault"])))
         (is (= "anna@bank.de" (get (graphs/personal-values D "c1" [old] nil) old)))
-        (is (= [] (graphs/personal-find D "email" "anna@bank.de")))
-        (is (= ["c1"] (graphs/personal-find D "email" "anna@neu.de")))))
+        (is (= [] (graphs/personal-find D "email" "anna@bank.de" nil)))
+        (is (= ["c1"] (graphs/personal-find D "email" "anna@neu.de" nil)))))
     (testing "exports carry references: the log, the RDF, the copy"
       (let [kg (:kg (graphs/kg-of D))]
         (is (not (str/includes? (rdf/turtle kg {:base "https://x/" :lang "en"}) "anna@"))))
@@ -142,3 +142,64 @@
     (is (nil? (:error (graphs/append! D [(ev "flow" "run-1")] nil))) "a named client writes it")
     (is (= "record" (ffirst (proj/rows @graphs/db "SELECT reviewed FROM nodes WHERE graph=? AND id='run-1' AND to_seq IS NULL" D)))
         "out of «Not reviewed (N)»")))
+
+(deftest a-reference-is-bound-to-its-graph
+  (setup!)
+  (let [C (str "urn:test:vault:copy-" (subs (str (random-uuid)) 0 8))
+        E (str "urn:test:vault:other-" (subs (str (random-uuid)) 0 8))]
+    (write! {:graph D :nodes [{:id "b1" :type "Customer" :title "B1" :properties {:email "b1@bank.de"}}]})
+    (let [ref (get-in (props D "b1") ["email" "vault"])]
+      (is (nil? (:error (graphs/copy! D C {:title "Copy"}))))
+      (testing "another graph names it: refused, and reads nothing by it"
+        (write! {:graph E :create {:title "Mine" :ontology O}})
+        (let [[status body] (apply* {:graph E :nodes [{:id "b1" :type "Customer" :title "B1" :properties {:email {:vault ref}}}]})]
+          (is (= 422 status) (pr-str body))
+          (is (= :vault-ref-foreign (get-in body [:error :error] (:error body))) (pr-str body)))
+        (is (empty? (graphs/personal-values E "b1" [ref] nil)) "nor by refs a past view would pass"))
+      (testing "the copy holds it: it reads and finds it"
+        (is (= "b1@bank.de" (get (graphs/personal-values C "b1" nil nil) ref)))
+        (is (= ["b1"] (graphs/personal-find C "email" "b1@bank.de" nil))))
+      (testing "erased through the copy: the copy lets go, the original keeps it"
+        (is (= 200 (first (graphs/vault-api C {:op "erase" :node "b1" :field "email"} nil))))
+        (is (empty? (graphs/personal-values C "b1" nil nil)))
+        (is (= "b1@bank.de" (get (graphs/personal-values D "b1" nil nil) ref)))))))
+
+(deftest a-deleted-graph-takes-its-values
+  (setup!)
+  (let [G (str "urn:test:vault:gone-" (subs (str (random-uuid)) 0 8))
+        C (str "urn:test:vault:kept-" (subs (str (random-uuid)) 0 8))
+        n-of #(ffirst (proj/rows (:db (vault/vault)) "SELECT count(*) FROM vault WHERE graph=?" %))]
+    (write! {:graph G :create {:title "Gone" :ontology O}
+             :nodes [{:id "g1" :type "Customer" :title "G1" :properties {:email "g1@bank.de"}}
+                     {:id "g2" :type "Customer" :title "G2" :properties {:email "g2@bank.de"}}]})
+    (is (= 2 (n-of G)))
+    (is (nil? (:error (graphs/copy! G C {:title "Kept"}))))
+    (is (= {:deleted C} (graphs/delete! C)) "a copy deleted: the original's rows stay")
+    (is (= 2 (n-of G)))
+    (is (= {:deleted G} (graphs/delete! G)))
+    (is (zero? (n-of G)) "its rows go with it")))
+
+(deftest a-copy-keeps-what-it-holds-when-its-original-goes
+  (setup!)
+  (let [G (str "urn:test:vault:orig-" (subs (str (random-uuid)) 0 8))
+        C (str "urn:test:vault:hold-" (subs (str (random-uuid)) 0 8))]
+    (write! {:graph G :create {:title "Orig" :ontology O}
+             :nodes [{:id "h1" :type "Customer" :title "H1" :properties {:email "h1@bank.de"}}]})
+    (is (nil? (:error (graphs/copy! G C {:title "Copy"}))))
+    (graphs/delete! G)
+    (is (= #{"h1@bank.de"} (set (vals (graphs/personal-values C "h1" nil nil)))) "the copy reads it still: the row is the copy's now")
+    (is (= [200 {:erased 1}] (graphs/vault-api C {:op "erase" :node "h1" :field "email"} nil)))))
+
+(deftest a-write-that-throws-leaves-no-value
+  (setup!)
+  (let [n (vault-rows)]
+    (with-redefs [proj/append! (fn [& _] (throw (ex-info "disk full" {})))]
+      (is (thrown? Exception (apply* {:graph D :nodes [{:id "t1" :type "Customer" :title "T1" :properties {:email "t1@bank.de"}}]}))))
+    (is (= n (vault-rows)) "the values the vault took went too")))
+
+(deftest find-asks-may-see
+  (setup!)
+  (write! {:graph D :nodes [{:id "f1" :type "Customer" :title "F1" :properties {:email "f1@bank.de"}}]})
+  (is (= ["f1"] (graphs/personal-find D "email" "f1@bank.de" nil)))
+  (with-redefs [vault/may-see? (fn [_ _ node] (not= "f1" node))]
+    (is (= [] (graphs/personal-find D "email" "f1@bank.de" nil)))))

@@ -191,10 +191,10 @@
              (not (schema/graph-id? graph)) ["A graph id is a URN: urn:<namespace>:<name>[:<name>…], e.g. urn:acme:architecture:prod." true]
              (graphs/deleted? graph) [(str graph " belonged to a deleted graph: it is never used again.") true]
              (graphs/exists? graph) [(str graph " is taken.") true]
-             :else (let [[_ body :as r] (patch/apply! {:graph graph :id (str (random-uuid))
-                                                       :create (cond-> {:title title :ontology ontology} search (assoc :search search) embed (assoc :embed embed))} *actor*)]
-                     ;; signed in: the agent owns what it creates
-                     (when (:stored body) (access/created! graph {:client *actor*}))
+             ;; signed in: the agent owns what it creates, stored with the graph (graphs/*on-create*)
+             :else (let [r (binding [graphs/*on-create* (access/on-create {:client *actor*})]
+                             (patch/apply! {:graph graph :id (str (random-uuid))
+                                            :create (cond-> {:title title :ontology ontology} search (assoc :search search) embed (assoc :embed embed))} *actor*))]
                      (answer graph r))))}
    {:name "start-conversation"
     :description "Start a conversation about a node, a link or the whole graph: the first message, visible to the graph's people at once (they answer in the app). Ask, propose or point something out."

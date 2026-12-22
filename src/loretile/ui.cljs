@@ -6645,6 +6645,99 @@
       :ontology-unpublished [:p (if (string? ontology) (t :ui/vr-ontology-unpublished {"{onto}" (graph-name ontology)}) (t :ui/vr-no-ontology))]
       [:p (or text (str error))])))
 
+;; --- a release's approval, checks, export and import (E11, wiki/Flow.md § 3) ---------
+
+(defn- refusal-of
+  "A rejected graph-op's answer: the server's map (its EDN), else {:text}."
+  [e]
+  (let [d (ex-data e)
+        body (or (:body d) (try (reader/read-string (:text d)) (catch :default _ nil)))]
+    (if (map? body) body {:text (ex-message e)})))
+
+(defn- release-refusal
+  "Why a release's approval or import was refused, in the app's words; else the server's."
+  [{:keys [error what checks ontology text]}]
+  (case error
+    :authored (t :ui/rel-authored {"{what}" what})
+    :checks (t :ui/rel-checks {"{checks}" (str/join ", " checks)})
+    :decided (t :ui/rel-decided)
+    :no-person (t :ui/rel-no-person)
+    :ontology-missing (t :ui/rel-ontology-missing {"{urn}" ontology})
+    (:bad-hash :not-a-bundle) (t :ui/rel-bad-bundle)
+    (or text (str error))))
+
+(defn- release-state
+  "A data graph's release (`v`, a versions row): its status, who approved
+   or rejected it, its checks; «Approve» and «Reject» while it is proposed,
+   for whoever may write the graph (the server judges the rest: never its
+   author, every required check passed — a refusal shown in words);
+   «Export», a bundle another server imports."
+  [gid v reload!]
+  (r/with-let [state (r/atom {}) reason (atom "")]
+    (let [{:keys [refusal rejecting]} @state
+          {:keys [status checks version]} v
+          act! (fn [op body] (-> (sync/graph-op op (merge {:graph gid :version version} body))
+                                 (p/then (fn [_] (reset! state {}) (reload!)))
+                                 (p/catch (fn [e] (swap! state assoc :refusal (refusal-of e))))))
+          export! #(-> (sync/graph-op "release-export" {:graph gid :version version})
+                       (p/then (fn [text] (store/download! text "application/json"
+                                                           (str (last (str/split gid #":")) "-" version ".json"))))
+                       (p/catch (fn [e] (swap! state assoc :refusal (refusal-of e)))))]
+      [:div.release-state
+       [:span {:class (str "release-status release-" status)} (t (case status "approved" :ui/rel-approved "rejected" :ui/rel-rejected :ui/rel-proposed))]
+       (case status
+         "approved" [:span.muted.release-approver " "
+                     (if (:auto-approved v)
+                       (t :ui/rel-auto)
+                       (t :ui/rel-approved-by {"{who}" (or (:approved-by-name v) (:approved-by v)) "{day}" (gt/day (:approved-at v))}))]
+         "rejected" [:span.muted.release-approver " " (t :ui/rel-rejected-by {"{who}" (or (:rejected-by-name v) (:rejected-by v)) "{reason}" (:reason v)})]
+         nil)
+       (when (seq checks)
+         [:ul.release-checks
+          (for [[n c] checks]
+            ^{:key n}
+            [:li {:class (str "release-check check-" (:status c))}
+             [:b (str n)] " " (t (case (:status c) "passed" :ui/rel-check-passed "failed" :ui/rel-check-failed :ui/rel-check-pending))
+             (when-not (str/blank? (:summary c)) (str " — " (:summary c)))
+             (when (re-find #"^https?://" (str (:url c))) [:<> " " [:a {:href (:url c) :target "_blank" :rel "noopener"} (t :ui/rel-check-run)]])])])
+       (when (:provenance v)
+         [:span.muted.release-provenance (t :ui/rel-imported {"{graph}" (get-in v [:provenance :source :graph]) "{version}" (get-in v [:provenance :source :version])})])
+       [:div.row
+        (when (and (= "proposed" status) (not (store/read-only? gid)))
+          [:<>
+           [:button.release-approve {:on-click #(act! "release-approve" {})} (t :ui/rel-approve)]
+           (if rejecting
+             [:<>
+              [:input.release-reason {:placeholder (t :ui/rel-reason) :on-change #(reset! reason (.. % -target -value))}]
+              [:button.release-reject-confirm {:on-click #(when-not (str/blank? @reason) (act! "release-reject" {:reason (str/trim @reason)}))} (t :ui/rel-reject)]
+              [:button.cancel {:on-click #(swap! state dissoc :rejecting)} (t :ui/cancel)]]
+             [:button.release-reject {:on-click #(do (reset! reason "") (swap! state assoc :rejecting true))} (t :ui/rel-reject)])])
+        [:button.release-export {:on-click export!} (t :ui/rel-export)]]
+       (when refusal [:div.release-refusal (release-refusal refusal)])])))
+
+(defn- release-import
+  "«Import release…»: a bundle another server exported, into this graph —
+   published here as a new proposed release (it needs its own approval)."
+  [gid reload!]
+  (r/with-let [state (r/atom {})]
+    [:<>
+     [:span.release-import
+      [:button.release-import-open {:on-click #(.click (.. % -currentTarget -nextSibling))} (t :ui/rel-import)]
+      [:input.release-import-file
+       {:type "file" :accept ".json,application/json" :style {:display "none"}
+        :on-change (fn [e]
+                     (when-let [f (aget (.. e -target -files) 0)]
+                       (set! (.. e -target -value) "")
+                       (-> (.text f)
+                           (p/then (fn [text]
+                                     (let [b (try (js->clj (js/JSON.parse text)) (catch :default _ nil))]
+                                       (if-not (map? b)
+                                         (do (swap! state assoc :refusal {:error :not-a-bundle}) nil)
+                                         (sync/graph-op "release-import" {:graph gid :bundle b})))))
+                           (p/then (fn [r] (when r (reset! state {}) (reload!))))
+                           (p/catch (fn [e] (swap! state assoc :refusal (refusal-of e)))))))}]]
+     (when-let [x (:refusal @state)] [:div.release-refusal (release-refusal x)])]))
+
 (defn- versions-section
   "Published versions (wiki/Ontology-Includes.md § 2.0): the list, newest
    first, and — for whoever may write the graph — «Publish version…» (an
@@ -6680,12 +6773,14 @@
             [:li.version-row
              [:b.version-number (:version v)] " "
              [:span.muted (str/join " · " (remove str/blank? [(gt/day (:at v)) (:who v) (:note v)]))] " "
-             [:code.version-hash {:title (:hash v)} (subs (str (:hash v)) 0 8)]])]
+             [:code.version-hash {:title (:hash v)} (subs (str (:hash v)) 0 8)]
+             (when-not onto? [release-state gid v load!])])]
          (when (some? list) [:p.muted (t :ui/versions-none)]))
        (when-not (store/read-only? gid)
          (cond
            (not onto?) [:<>
                         [:button.publish-release {:on-click #(publish! nil nil)} (t :ui/publish-release)]
+                        [release-import gid load!]
                         (when refusal [:div.version-refusal [version-refusal refusal]])]
            (not form) [:button.publish-version-open {:on-click #(do (reset! num nil) (reset! note "") (swap! state assoc :form true :refusal nil))} (t :ui/publish-version)]
            :else

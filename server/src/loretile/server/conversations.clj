@@ -247,8 +247,10 @@
    words and meaning, BEST FIRST, each with :match {:why words|meaning|both
    :words :message} (`vec`, the query's vector of `model`; else made here by
    the embedder — words only without one). Each with :title (and :removed).
-   The counts are before `status`. At most `limit` (500)."
-  [{:keys [graph status mine mentioned target node node-ids limit] text :q qv :vec :as opts}]
+   The counts are before `status`. At most `limit` (500). `visible?` (a graph
+   id → may the reader view it; default every graph): the rows of the other
+   graphs are left out FIRST — before the counts and the limit."
+  [{:keys [graph status mine mentioned target node node-ids limit visible?] text :q qv :vec :as opts}]
   (let [text (when-not (str/blank? (str text)) (str/trim (str text)))
         model (if (contains? opts :model) (:model opts) (embedder/model))
         qv (or qv (when (and text model) (graphs/query-vec model text)))
@@ -260,6 +262,7 @@
         ;; ponytail: filtered in memory — a graph holds hundreds of conversations,
         ;; not millions; SQL filters (json_each) when one holds more
         cs (cond->> (map ->conv rows)
+             visible? (filter #(visible? (:graph %)))
              hits (filter #(contains? hits (:id %)))
              (seq mine) (filter #(mine? mine %))
              (seq mentioned) (filter #(mentions? mentioned %))
@@ -562,14 +565,15 @@
   "POST /api/graph/conversations {:graph :op …} → [status body]: op list
    (the default; `listed`'s filters), search {query status? scope: graph|all
    node-ids? …} (`listed` with `q`: best first, each with its :match), get
-   {id}, people, start, post, decide, release, resolve, reopen."
-  [gid {:keys [op id query scope] :as b}]
+   {id}, people, start, post, decide, release, resolve, reopen. `visible?`:
+   the graphs a search of every graph may name (`listed`)."
+  [gid {:keys [op id query scope] :as b} & [visible?]]
   (case (or (some-> op name) "list")
     "list" [200 (listed (assoc (select-keys b [:status :mine :mentioned :target :node :node-ids :q :limit]) :graph gid))]
     "search" (if (str/blank? (str query))
                (refused "query: what to find")
                [200 (listed (assoc (select-keys b [:status :mine :mentioned :node :node-ids :limit])
-                                   :q (str query) :graph (when-not (= "all" scope) gid)))])
+                                   :q (str query) :graph (when-not (= "all" scope) gid) :visible? visible?))])
     "get" (if-let [c (fetch gid id)] [200 c] [404 {:error (str "no conversation " id)}])
     "people" [200 (people gid)]
     "start" (start! gid b)

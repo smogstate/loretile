@@ -169,6 +169,11 @@
             [:edge-set "l1" :owed-by "p1" {}])
     (is (= "r1" (:version (second (publish! D nil)))))
     (write! D [:node-set "l2" {:kind :Loan :title "Loan 2"}])
+    (testing "a release not approved yet makes no pinned graph, nor is it exported (M5)"
+      (is (= 409 (first (versions/create-pinned! C {:from-release {:graph D :version "r1"} :title "Cases"}))))
+      (is (not (graphs/exists? C)))
+      (is (= [409 :not-approved] ((juxt first (comp :error second)) (versions/export D "r1")))))
+    (versions/approved! D "r1" "checker")
     (let [[s b] (versions/create-pinned! C {:from-release {:graph D :version "r1"} :title "Cases"})
           k (kg C)]
       (is (= 200 s) (pr-str b))
@@ -192,6 +197,7 @@
             [:edge-set "t1" :tests "l1" {}])
     (is (= "r1" (:version (second (publish! D nil)))))
     (is (= 2 (count (get-in (versions/version {:graph D :version "r1"}) [:snapshot "nodes"]))) "the release keeps its test case")
+    (versions/approved! D "r1" "checker")
     (let [[s b] (versions/create-pinned! C {:from-release {:graph D :version "r1"} :title "Cases"})
           k (kg C)]
       (is (= 200 s) (pr-str b))

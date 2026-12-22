@@ -64,8 +64,9 @@
 (defn- once
   "Command `id` of `client` with body `b`: its recorded answer when the same
    body came before, `409 id-reused` for another body, else `(f)` → [status
-   body], recorded when 2xx — f's writes and the record in ONE transaction."
-  [client id b f]
+   body], recorded when 2xx — f's writes and the record in ONE transaction;
+   `graph` the one it acts on (its record goes with the graph, cs/forget-graph!)."
+  [client id b f & [graph]]
   (let [h (body-hash b)]
     (cs/transact!
      (fn []
@@ -75,7 +76,7 @@
            [409 {:error "id-reused" :id id :text (str "command " id " was sent before with another body")}])
          (let [[st body :as res] (f)]
            (when (<= 200 st 299)
-             (x! "INSERT INTO commands (client, id, hash, status, answer, at) VALUES (?,?,?,?,?,?)" client id h st (w body) (now)))
+             (x! "INSERT INTO commands (client, id, hash, status, answer, at, graph) VALUES (?,?,?,?,?,?,?)" client id h st (w body) (now) graph))
            res))))))
 
 ;; --- cards as stored ---------------------------------------------------------------------
@@ -178,7 +179,8 @@
                                                                  texts)
                                                  cid (insert-conversation! graph t author ms k nil)]
                                              (vreset! made cid)
-                                             [200 {:conversation (summary cid)}])))))]
+                                             [200 {:conversation (summary cid)}]))))
+                                     graph)]
                        (some->> @made (conv/reindex! graph))
                        res)))]
           res))))
@@ -232,7 +234,8 @@
                                        (do (when card (insert-card! id to gid (:id m) client via external-id card))
                                            (vreset! made to)
                                            [200 (cond-> {:message m :conversation to} (not= to at) (assoc :phase-of at)
-                                                  card (assoc :card (card-of id)))])))))))]
+                                                  card (assoc :card (card-of id)))]))))))
+                             gid)]
                (some->> @made (conv/reindex! gid))
                res)))))))
 
@@ -293,27 +296,31 @@
     (not (map? person)) (refused "on-behalf-of: the person who decides")
     (conv/author-problem person) (refused (conv/author-problem person))
     (not (string? outcome)) (refused "outcome: what was decided")
-    (and (some? values-ref) (not (and (string? values-ref) (<= (count values-ref) 500)))) (refused "values-ref: at most 500 characters")
+    (and (some? values-ref) (not (and (string? values-ref) (re-matches #"v-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" values-ref))))
+    (refused "values-ref: a vault reference, v-<uuid>")
     :else (let [roles (when check-roles? (people/roles-of (:id person)))]   ; read before the claim's lock
             (once client id b #(claim! id (str card) "decided" {:person person :outcome outcome :values-ref values-ref
-                                                                :roles roles :check-roles? check-roles? :via via})))))
+                                                                :roles roles :check-roles? check-roles? :via via})
+                  (:graph (card-of card))))))
 
 (defn- withdraw!
   "op withdraw {card reason} — itself a claim: refused once decided."
   [client person {:keys [id card reason] :as b}]
   (if (not (and (string? reason) (<= 1 (count reason) 1000)))
     (refused "reason: why it is withdrawn (1–1000 characters)")
-    (once client id b #(claim! id (str card) "withdrawn" {:person person :reason reason}))))
+    (once client id b #(claim! id (str card) "withdrawn" {:person person :reason reason}) (:graph (card-of card)))))
 
 ;; --- the door ----------------------------------------------------------------------------
 
 (defn graph-of
-  "The graph a door request `b` concerns — its :graph, else its conversation's,
-   else its card's — for the access check (main/cards-api!); nil when unknown."
+  "The graph a door request `b` concerns — its card's, else its
+   conversation's, else its :graph — for the access check (main/cards-api!):
+   the graph the request ACTS on, never only the one it names (a :graph that
+   disagrees is refused, `api`); nil when unknown."
   [{:keys [graph conversation card]}]
-  (or (some-> graph str)
+  (or (when (string? card) (:graph (card-of card)))
       (some-> conversation str (#(first (first (q "SELECT graph FROM conversations WHERE id=?" %)))))
-      (some-> card str card-of :graph)))
+      (some-> graph str)))
 
 (defn api
   "POST /api/cards {op id on-behalf-of? via? external-id? …} from named
@@ -330,13 +337,24 @@
       (and (some? via) (not (and (string? via) (<= 1 (count via) 32)))) (refused "via: the channel, 1–32 characters")
       (and (some? external-id) (not (and (string? external-id) (<= 1 (count external-id) 200)))) (refused "external-id: 1–200 characters")
       :else
-      (case (some-> op name)
-        "start" (if (schema/graph-id? (:graph b)) (start! client author b) (refused "graph: the graph's URN"))
-        "post" (post! client author b)
-        "decide" (decide! client person b check-roles?)
-        "withdraw" (withdraw! client author b)
-        "get" (if-let [c (card-of (:card b))] [200 c] [404 {:error (str "no card " (:card b))}])
-        (refused "op: start, post, decide, withdraw or get")))))
+      (let [op (some-> op name)
+            c (when (#{"decide" "withdraw" "get"} op) (card-of (:card b)))]
+        (cond
+          ;; a card is of ONE graph: a :graph naming another finds no card (as post! a conversation)
+          (and c (some? (:graph b)) (not= (str (:graph b)) (:graph c)))
+          [404 {:error (str "no card " (:card b) " in " (:graph b))}]
+          ;; a card is decided or withdrawn at this door only by the client that posted it
+          ;; (the app's own buttons: /api/tasks, `tasks-api`)
+          (and c (#{"decide" "withdraw"} op) (not= client (:client c)))
+          [403 {:error (str "not-allowed: card " (:id c) " was posted by another client")}]
+          :else
+          (case op
+            "start" (if (schema/graph-id? (:graph b)) (start! client author b) (refused "graph: the graph's URN"))
+            "post" (post! client author b)
+            "decide" (decide! client person b check-roles?)
+            "withdraw" (withdraw! client author b)
+            "get" (if c [200 c] [404 {:error (str "no card " (:card b))}])
+            (refused "op: start, post, decide, withdraw or get")))))))
 
 ;; --- the inbox ---------------------------------------------------------------------------
 
@@ -378,12 +396,14 @@
 (defn stamp
   "What moves when a card that may be `person`'s does — posted, decided,
    withdrawn — for the inbox's poll: a stamp PER PERSON, read through the
-   roles index (sign-in off: every card, as every card is theirs)."
-  [person check-roles?]
+   roles index (sign-in off: every card, as every card is theirs), of the
+   graphs `visible?` lets them view (default every one)."
+  [person check-roles? & [visible?]]
   (let [roles (person-roles person check-roles?)
         [rsql rps] (when roles (roles-in roles))
-        [n at] (first (apply q (str "SELECT count(*), max(c.changed) FROM cards c WHERE 1=1" rsql) rps))]
-    (str n ":" (or at 0))))
+        per (filter #((or visible? any?) (first %))
+                    (apply q (str "SELECT c.graph, count(*), max(c.changed) FROM cards c WHERE 1=1" rsql " GROUP BY c.graph") rps))]
+    (str (reduce + 0 (map second per)) ":" (reduce max 0 (keep #(nth % 2) per)))))
 
 (defn tasks-api
   "POST /api/tasks {op …} — the BROWSER's: `person` the signed-in one (or,
@@ -392,10 +412,10 @@
    — only for a card whose client decides at no edge of its own (no
    [:clients <client> :decide-url]); one that does is decided there, with
    an E18 ticket (`409 decide-at-client`)."
-  [person {:keys [op card] :as b} check-roles?]
+  [person {:keys [op card] :as b} check-roles? & [visible?]]
   (case (or (some-> op name) "inbox")
     "inbox" [200 {:tasks (inbox person check-roles?)}]
-    "stamp" [200 {:stamp (stamp person check-roles?)}]
+    "stamp" [200 {:stamp (stamp person check-roles? visible?)}]
     "decide" (let [c (card-of (str card))
                    url (some-> c :client client-settings :decide-url)]
                (cond

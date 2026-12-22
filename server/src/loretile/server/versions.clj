@@ -25,6 +25,7 @@
             [loretile.fold :as fold]
             [loretile.profile :as profile]
             [loretile.schema :as schema]
+            [loretile.server.config :as config]
             [loretile.server.graphs :as graphs]
             [loretile.server.projection :as proj]
             [loretile.typing :as typing])
@@ -213,14 +214,20 @@
 (defn- q [sql & ps] (let [d (db)] (locking (:lock d) (apply proj/rows d sql ps))))
 (defn- x! [sql & ps] (let [d (db)] (locking (:lock d) (apply proj/exec! d sql ps))))
 
-(def ^:private cols "graph, version, kind, event_id, hash, who, at, note")
-(defn- ->row [[g v k e h w a n]] {:graph g :version v :kind k :event-id e :hash h :who w :at a :note n
-                                  :urn (when (= "ontology" k) (str g ":" v))})
+(def ^:private cols "graph, version, kind, event_id, hash, who, at, note, provenance")
+(defn- ->row [[g v k e h w a n pv]] (cond-> {:graph g :version v :kind k :event-id e :hash h :who w :at a :note n
+                                             :urn (when (= "ontology" k) (str g ":" v))}
+                                      pv (assoc :provenance (walk/keywordize-keys (json/read-str pv)))))
+
+(declare states)
 
 (defn versions
-  "Graph `gid`'s published versions, newest first, without their snapshots."
+  "Graph `gid`'s published versions, newest first, without their snapshots —
+   a data graph's release with its state (`state`: status, approver, checks)."
   [gid]
-  (mapv ->row (q (str "SELECT " cols " FROM versions WHERE graph=? ORDER BY at DESC, rowid DESC") gid)))
+  (let [rows (mapv ->row (q (str "SELECT " cols " FROM versions WHERE graph=? ORDER BY at DESC, rowid DESC") gid))
+        st (when (some #(= "data" (:kind %)) rows) (states gid))]
+    (mapv #(if (= "data" (:kind %)) (merge % (get st (:version %) {:status "proposed" :checks {}})) %) rows)))
 
 (defn latest-all "{graph its newest version}." []
   (into {} (q "SELECT graph, version FROM versions v WHERE rowid = (SELECT max(rowid) FROM versions w WHERE w.graph=v.graph)")))
@@ -234,7 +241,7 @@
       (when-let [r (first (q (str "SELECT " cols ", snapshot FROM versions WHERE graph=? AND version=?") g (str v)))]
         (let [snap (json/read-str (peek r))]
           (cond-> (assoc (->row (pop r)) :snapshot snap)
-            (= "data" (nth r 2)) (assoc :node-hashes (node-hashes snap))
+            (= "data" (nth r 2)) (-> (assoc :node-hashes (node-hashes snap)) (merge (get (states g) (str v) {:status "proposed" :checks {}})))
             (get snap "ontology") (assoc :ontology (walk/keywordize-keys (get snap "ontology")))))))))
 
 (defn copy-op-of
@@ -268,7 +275,7 @@
    break an includer (every reason), and a data graph's release whose
    ontology copy is no published version (:ontology-unpublished — «publish
    the ontology first»)."
-  [gid {:keys [version note who]}]
+  [gid {:keys [version note who provenance]}]
   (let [no (fn [st error text & [more]] [st (merge {:error error :text text} more)])]
     (if (and (graphs/demo? gid) (not graphs/*seeding*))
       (no 403 :read-only "a demo original or a pack is published only when the server seeds it")
@@ -305,14 +312,29 @@
                :else
                (let [at (System/currentTimeMillis)]
                  ;; INSERT, never REPLACE: (graph, version) is the key — a version once published stays
-                 (x! "INSERT INTO versions (graph, version, kind, event_id, hash, snapshot, who, at, note) VALUES (?,?,?,?,?,?,?,?,?)"
-                     gid v (if onto? "ontology" "data") last-id hash text (some-> who str) at (some-> note str str/trim not-empty))
+                 (x! "INSERT INTO versions (graph, version, kind, event_id, hash, snapshot, who, at, note, provenance) VALUES (?,?,?,?,?,?,?,?,?,?)"
+                     gid v (if onto? "ontology" "data") last-id hash text (some-> who str) at (some-> note str str/trim not-empty)
+                     (some-> provenance canonical-text))
                  [200 (cond-> {:graph gid :version v :hash hash :at at}
                         onto? (assoc :urn (str gid ":" v))
                         pin (assoc :ontology pin))])))
            (no 404 :no-graph (str "no graph " gid))))))))
 
 ;; --- a PINNED data graph (E20, wiki/Flow.md § 3–4) -----------------------------------
+
+(defn- node-op "The op that writes snapshot node `n` (canonical, string keys) as it was." [n]
+  (let [kw #(some-> % keyword)]
+    [:node-set (get n "id") (cond-> {:status (or (kw (get n "status")) :accepted)}
+                              (get n "kind") (assoc :kind (kw (get n "kind")))
+                              (get n "title") (assoc :title (get n "title"))
+                              (get n "definition") (assoc :definition (get n "definition"))
+                              (get n "color") (assoc :color (get n "color"))
+                              (get n "icon") (assoc :icon (get n "icon"))
+                              (map? (get n "properties")) (assoc :properties (get n "properties")))]))
+
+(defn- edge-op "The op that writes snapshot edge `e`." [e]
+  [:edge-set (get e "from") (keyword (get e "type")) (get e "to")
+   (cond-> {:status :accepted} (map? (get e "properties")) (assoc :properties (get e "properties")))])
 
 (defn create-pinned!
   "A NEW data graph `gid` PINNED to published ontology version `ontology` (a
@@ -336,35 +358,254 @@
       (graphs/demo? gid) (no 400 "a pinned graph is never a demo graph")
       (or (graphs/deleted? gid) (graphs/exists? gid)) (no 409 (str "graph " gid " exists"))
       (and from-release (not= "data" (:kind rel))) (no 404 (str "no release " (:version from-release) " of " (:graph from-release)))
+      ;; maker-checker (E11): only what a second person approved (or, sign-in off, approved at once) runs
+      (and from-release (not= "approved" (:status rel))) (no 409 (str "release " (:version rel) " of " (:graph rel) " is " (:status rel) ": a pinned graph is made from an approved release"))
       (not (schema/versioned-urn? urn)) (no 400 ":ontology names a published version by its versioned URN (urn:…:1.2.0)")
       (not= "ontology" (:kind ov)) (no 404 (str "no published ontology version " urn))
       (nil? op) (no 422 (str urn " is no whole model a data graph can be bound to"))
       :else
       (let [now (System/currentTimeMillis)
             snap (:snapshot rel)
-            kw #(some-> % keyword)
             ;; a type declared `copy: false` (test data — Flow's TestCase) stays in the release:
             ;; read off the version's declarations, so whatever prefix its pack was included under
             skip (set (keep #(when (false? (:copy %)) (typing/key-name (:id %)))
                             (:node-types (fold/vocabulary (snapshot-kg (:snapshot ov))))))
             left (set (keep #(when (skip (get % "kind")) (get % "id")) (get snap "nodes")))
-            nodes (for [n (get snap "nodes") :when (not (left (get n "id")))]
-                    [:node-set (get n "id") (cond-> {:status (or (kw (get n "status")) :accepted)}
-                                              (get n "kind") (assoc :kind (kw (get n "kind")))
-                                              (get n "title") (assoc :title (get n "title"))
-                                              (get n "definition") (assoc :definition (get n "definition"))
-                                              (get n "color") (assoc :color (get n "color"))
-                                              (get n "icon") (assoc :icon (get n "icon"))
-                                              (seq (get n "properties")) (assoc :properties (get n "properties")))])
-            edges (for [e (get snap "edges") :when (not (or (left (get e "from")) (left (get e "to"))))]
-                    [:edge-set (get e "from") (kw (get e "type")) (get e "to")
-                     (cond-> {:status :accepted} (seq (get e "properties")) (assoc :properties (get e "properties")))])
+            nodes (for [n (get snap "nodes") :when (not (left (get n "id")))] (node-op n))
+            edges (for [e (get snap "edges") :when (not (or (left (get e "from")) (left (get e "to"))))] (edge-op e))
             props (cond-> (assoc (second op) :pinned-ontology {:urn urn :hash (:hash ov)})
                     (not (str/blank? title)) (assoc :title (str title)))
             ev {:ev/id (str (random-uuid)) :ev/ns gid :ev/actor (or (some-> actor str) "pinned") :ev/ts now :ev/recorded now
                 :ev/type :change :ops (into [[:graph-set props]] (concat nodes edges))}
-            r (graphs/append! gid [ev] nil nil true)]
+            r (binding [graphs/*carrying* true] (graphs/append! gid [ev] nil nil true))]
         (if (:error r)
           [(or (:status r) 422) r]
           [200 (cond-> {:graph gid :pinned-ontology {:urn urn :hash (:hash ov)} :head (:head r)}
                  rel (assoc :from-release (select-keys rel [:graph :version :hash])))])))))
+
+;; --- MAKER-CHECKER: a release approved by a second person (E11, wiki/Flow.md § 3) -----
+;; A data graph's release is PROPOSED when published; an editor who authored no
+;; change in its diff approves it (or anyone of them rejects it); every required
+;; CHECK ([:releases :required-checks], Flow's test runs) must have passed first.
+;; Versions stay insert-only: each decision and check is a row of
+;; `release_events`, and a release's state is read off them.
+
+(defn- record! [gid v actor kind data]
+  (x! "INSERT INTO release_events (graph, version, at, actor, kind, data) VALUES (?,?,?,?,?,?)"
+      gid v (System/currentTimeMillis) (some-> actor str) kind (canonical-text (or data {}))))
+
+(defn- release-events "{version [{:at :actor :kind :data}] …} of graph `gid`, oldest first." [gid]
+  (group-by :version (for [[v at actor kind data] (q "SELECT version, at, actor, kind, data FROM release_events WHERE graph=? ORDER BY rowid" gid)]
+                       {:version v :at at :actor actor :kind kind :data (json/read-str data)})))
+
+(defn- state-of
+  "A release's state from its events: {:status proposed|approved|rejected
+   :approved-by? :approved-by-name? :approved-at? :auto-approved? (sign-in was
+   off) :rejected-by? :rejected-at? :reason? :checks {name {:status :summary
+   :url? :at}}} — the FIRST decision stands; the latest of each check wins."
+  [evs]
+  (let [d (first (filter #(#{"approved" "rejected"} (:kind %)) evs))
+        dd (:data d)]
+    (cond-> {:status (or (:kind d) "proposed")
+             :checks (into (sorted-map) (for [e evs :when (= "check" (:kind e)) :let [x (:data e)]]
+                                          [(get x "check") (cond-> {:status (get x "status") :summary (get x "summary") :at (:at e) :by (:actor e)}
+                                                             (get x "url") (assoc :url (get x "url")))]))}
+      (= "approved" (:kind d)) (cond-> true (assoc :approved-by (:actor d) :approved-at (:at d))
+                                 (get dd "name") (assoc :approved-by-name (get dd "name"))
+                                 (get dd "note") (assoc :approval-note (get dd "note"))
+                                 (get dd "auto") (assoc :auto-approved true))
+      (= "rejected" (:kind d)) (assoc :rejected-by (:actor d) :rejected-at (:at d) :reason (get dd "reason")
+                                      :rejected-by-name (get dd "name")))))
+
+(defn states "{version state} of graph `gid`'s releases that have any event." [gid]
+  (into {} (for [[v evs] (release-events gid)] [v (state-of evs)])))
+
+(defn- release-row "Release `v` of data graph `gid`: [rowid event-id hash] or nil." [gid v]
+  (first (q "SELECT rowid, event_id, hash FROM versions WHERE graph=? AND version=? AND kind='data'" gid (str v))))
+
+(defn approved!
+  "Release `v` of `gid` approved by `actor` with no person's check: a shipped
+   demo's at seed («loretile»), or any release while sign-in is off
+   (`{\"auto\" true}`). Only a release with no decision yet."
+  [gid v actor & [data]]
+  (when (and (release-row gid v) (= "proposed" (:status (state-of (get (release-events gid) (str v))))))
+    (record! gid (str v) actor "approved" data)))
+
+(defn- diff-events
+  "The events of release `v`'s diff: after the previous APPROVED release's
+   event id up to this one's. ponytail: reads the whole log — a page of
+   batches from the previous release's batch when logs grow long."
+  [gid v]
+  (let [[rid eid] (release-row gid v)
+        st (states gid)
+        prev (some (fn [[pv pe]] (when (= "approved" (get-in st [pv :status])) pe))
+                   (q "SELECT version, event_id FROM versions WHERE graph=? AND kind='data' AND rowid<? ORDER BY rowid DESC" gid rid))
+        evs (:events (graphs/events-after gid 0))
+        evs (if prev (rest (drop-while #(not= prev (:ev/id %)) evs)) evs)
+        [before at] (split-with #(not= eid (:ev/id %)) evs)]
+    (concat before (take 1 at))))
+
+(defn- touched
+  "What event `e` changed, in words: the first node it set or removed (its
+   title in `snap`, else its id), else the graph's settings."
+  [e snap]
+  (let [title (fn [id] (or (some #(when (= id (get % "id")) (get % "title")) (get snap "nodes")) id))]
+    (or (some (fn [[op a]] (case op (:node-set :node-remove :edge-set :edge-remove) (title a) nil)) (:ops e))
+        "the graph's settings")))
+
+(defn- decided [gid v] (let [s (:status (state-of (get (release-events gid) (str v))))] (when (not= "proposed" s) s)))
+
+(defn required-checks
+  "The names of the checks a release must have passed ([:releases
+   :required-checks]): a map {name client} — each posted only by its client
+   (`check!`) — or a plain list of names (any named client posts them)."
+  []
+  (let [rc (config/get-in-config [:releases :required-checks])]
+    (vec (if (map? rc) (map name (keys rc)) rc))))
+
+(defn approve!
+  "Person `who` ({:id :name}) approves release `v` of data graph `gid`. →
+   [status body]: 200 the release's state; else {:error :text …}: no such
+   release (404), already decided (409 :decided), no person (403 :no-person),
+   they authored a change in its diff (403 :authored {:what}), a required
+   check not passed (409 :checks {:checks [names]})."
+  [gid v {:keys [who note]}]
+  (let [v (some-> v str)
+        snap (:snapshot (version {:graph gid :version v}))
+        no (fn [st error text & [more]] [st (merge {:error error :text text} more)])]
+    (locking graphs/db
+      (cond
+        (nil? (release-row gid v)) (no 404 :no-release (str "no release " v " of " gid))
+        (decided gid v) (no 409 :decided (str v " is already " (decided gid v)) {:status (decided gid v)})
+        (not (:id who)) (no 403 :no-person "a release is approved by a person, signed in")
+        :else
+        (let [mine (first (filter #(= (:id who) (:ev/actor %)) (diff-events gid v)))
+              checks (:checks (state-of (get (release-events gid) v)))
+              open (vec (remove #(= "passed" (get-in checks [% :status])) (required-checks)))]
+          (cond
+            mine (let [w (touched mine snap)]
+                   (no 403 :authored (str "you changed «" w "» in this release: another editor approves it") {:what w}))
+            (seq open) (no 409 :checks (str "every required check passes first: " (str/join ", " (map #(str % " (" (or (get-in checks [% :status]) "not run") ")") open)))
+                           {:checks open})
+            :else (do (record! gid v (:id who) "approved" (cond-> {"name" (:name who)} (not (str/blank? note)) (assoc "note" (str/trim note))))
+                      [200 (assoc (state-of (get (release-events gid) v)) :graph gid :version v)])))))))
+
+(defn reject!
+  "Person `who` rejects release `v` of `gid` for `reason`. → [status body]."
+  [gid v {:keys [who reason]}]
+  (let [v (some-> v str)]
+    (locking graphs/db
+      (cond
+        (nil? (release-row gid v)) [404 {:error :no-release :text (str "no release " v " of " gid)}]
+        (str/blank? reason) [400 {:error :no-reason :text "a rejection says why: {reason}"}]
+        (decided gid v) [409 {:error :decided :text (str v " is already " (decided gid v)) :status (decided gid v)}]
+        :else (do (record! gid v (or (:id who) "anonymous") "rejected" {"name" (:name who) "reason" (str/trim reason)})
+                  [200 (assoc (state-of (get (release-events gid) v)) :graph gid :version v)])))))
+
+(defn check!
+  "Named client `client` reports check `check` on release `v`: status
+   pending | passed | failed, a summary, a link to the run. The latest per
+   check name wins. A required check bound to a client ([:releases
+   :required-checks] {name client}) is that client's alone. → [status body]."
+  [gid v {:keys [client check status summary url]}]
+  (let [v (some-> v str) status (some-> status name) url (some-> url str str/trim not-empty)
+        rc (config/get-in-config [:releases :required-checks])
+        owner (when (and (map? rc) (string? check)) (some (fn [[k c]] (when (= check (name k)) (name c))) rc))]
+    (cond
+      (str/blank? client) [403 {:error :no-client :text "a release check is posted by a named client, with its [:api :clients] Bearer"}]
+      (and owner (not= owner client)) [403 {:error :not-the-checker :text (str "check " check " is posted by client " owner " ([:releases :required-checks])")}]
+      (nil? (release-row gid v)) [404 {:error :no-release :text (str "no release " v " of " gid)}]
+      (or (not (string? check)) (str/blank? check)) [400 {:error :no-check :text "a check is named: {check \"flow-tests\"}"}]
+      (not (#{"pending" "passed" "failed"} status)) [400 {:error :bad-status :text "a check's status is pending, passed or failed"}]
+      (and url (not (re-find #"^https?://" url))) [400 {:error :bad-url :text "a check's url is http(s)://…"}]
+      :else (do (record! gid v (str "client:" client) "check" (cond-> {"check" check "status" status "summary" (some-> summary str)} url (assoc "url" url)))
+                [200 (assoc (state-of (get (release-events gid) v)) :graph gid :version v)]))))
+
+;; --- ENVIRONMENTS: a release exported from one server, imported into another ----------
+
+(def bundle-format "loretile-release/1")
+
+(defn export
+  "Release `v` of `gid` as a BUNDLE another server imports: its snapshot as
+   stored, where it came from, the ontology version it was made on, its
+   approvals — only an APPROVED release (sign-in off: approved at once). →
+   [status body]."
+  [gid v]
+  (let [r (version {:graph gid :version (some-> v str)})]
+    (cond
+      (not= "data" (:kind r)) [404 {:error :no-release :text (str "no release " v " of " gid)}]
+      (not= "approved" (:status r)) [409 {:error :not-approved :text (str "release " (:version r) " is " (:status r) ": only an approved release is exported")}]
+      :else
+      [200 {:format bundle-format
+            :source (cond-> {:graph gid :version (:version r) :hash (:hash r) :event-id (:event-id r) :at (:at r)}
+                      (config/get-in-config [:auth :public-url]) (assoc :server-url (config/get-in-config [:auth :public-url]))
+                      (get-in (graphs/kg-of gid) [:kg :graph :title]) (assoc :title (get-in (graphs/kg-of gid) [:kg :graph :title])))
+            :ontology (get-in r [:snapshot "ontology"])
+            :snapshot (:snapshot r)
+            :approvals (vec (for [e (get (release-events gid) (:version r)) :when (= "approved" (:kind e))]
+                              (cond-> {:by (:actor e) :at (:at e)}
+                                (get-in e [:data "name"]) (assoc :name (get-in e [:data "name"]))
+                                (get-in e [:data "note"]) (assoc :note (get-in e [:data "note"]))
+                                (get-in e [:data "auto"]) (assoc :auto true))))}])))
+
+(defn- replace-ops
+  "The ops that turn data graph `kg` into snapshot `snap`'s nodes and edges:
+   a node gone or changed removed (its edges with it), then every node and
+   edge the snapshot has that the graph lacks as it is."
+  [kg snap]
+  (let [cur (snapshot kg)
+        by (fn [f xs] (into {} (map (juxt f identity)) xs))
+        old (by #(get % "id") (:nodes cur)) new (by #(get % "id") (get snap "nodes"))
+        changed (set (for [[id n] old :when (not= n (get new id))] id))
+        ek (juxt #(get % "from") #(get % "type") #(get % "to"))
+        old-e (by ek (remove #(or (changed (get % "from")) (changed (get % "to"))) (:edges cur)))
+        new-e (by ek (get snap "edges"))]
+    (vec (concat (for [id (sort changed)] [:node-remove id])
+                 (for [[id n] (sort-by key new) :when (or (changed id) (not (old id)))] (node-op n))
+                 (for [[[f t to] e] (sort-by key old-e) :when (not= e (get new-e [f t to]))] [:edge-remove f (keyword t) to])
+                 (for [[k e] (sort-by key new-e) :when (not= e (get old-e k))] (edge-op e))))))
+
+(defn import!
+  "Bundle `bundle` (`export`'s, read as JSON or EDN) into graph `gid` on this
+   server, by `actor` (the importer: an author of the release's diff, so
+   another person approves it): the ontology version it names must be
+   published HERE with the same hash; the graph — made, or brought to the
+   snapshot — PINNED to that version in ONE change; then published as a new
+   PROPOSED release whose provenance names the source graph, version, hash
+   and approvals. → [status body] — publish!'s answer, with :created?."
+  [gid bundle {:keys [actor who]}]
+  (let [b (canonical bundle)
+        src (get b "source") onto (get b "ontology") snap (get b "snapshot")
+        ;; the hash covers the snapshot's top level as `snapshot` makes it: keyword keys
+        top (when (map? snap) (into {} (for [[k v] snap] [(keyword k) v])))
+        ov (when (string? (get onto "urn")) (version {:urn (get onto "urn")}))
+        ex (graphs/kg-of gid)
+        no (fn [st error text & [more]] [st (merge {:error error :text text} more)])]
+    (cond
+      (not= bundle-format (get b "format")) (no 400 :not-a-bundle (str "a release bundle is {format \"" bundle-format "\" source ontology snapshot approvals}"))
+      (not (and (map? src) (map? onto) (sequential? (get snap "nodes")))) (no 400 :not-a-bundle "the bundle lacks its source, ontology or snapshot")
+      (not= (get src "hash") (hash-of top)) (no 400 :bad-hash "the bundle's snapshot does not match its hash: changed after export")
+      (not= onto (get snap "ontology")) (no 400 :bad-hash "the bundle's ontology is not the one its snapshot was made on")
+      (not (and (= "ontology" (:kind ov)) (= (:hash ov) (get onto "hash"))))
+      (no 409 :ontology-missing (str "publish " (get onto "urn") " here first"
+                                     (when ov " — the version here has another hash: it is another ontology"))
+          {:ontology (get onto "urn")})
+      (graphs/demo? gid) (no 403 :read-only "a demo original takes no import")
+      (and ex (:ontology-graph? (:kg ex))) (no 409 :not-data (str gid " is an ontology: a release imports into a data graph"))
+      :else
+      (let [op (copy-op-of ov)
+            props (assoc (second op) :pinned-ontology {:urn (get onto "urn") :hash (:hash ov)})
+            title (get src "title")
+            props (cond-> props (and (nil? ex) (string? title)) (assoc :title title))
+            ops (into [[:graph-set props]] (if ex (replace-ops (:kg ex) snap) (concat (map node-op (get snap "nodes")) (map edge-op (get snap "edges")))))
+            now (System/currentTimeMillis)
+            ev {:ev/id (str (random-uuid)) :ev/ns gid :ev/actor (or (some-> actor str) "import") :ev/ts now :ev/recorded now :ev/type :change :ops ops}
+            r (binding [graphs/*carrying* true] (graphs/append! gid [ev] nil nil (nil? ex)))]
+        (if (:error r)
+          [(or (:status r) 422) r]
+          (let [prov {:source (select-keys (walk/keywordize-keys src) [:server-url :graph :version :hash :event-id :at])
+                      :approvals (walk/keywordize-keys (vec (get b "approvals")))
+                      :imported-by (some-> actor str) :imported-at now}
+                [st body] (publish! gid {:who (or who actor) :note (str "imported: " (get src "graph") " " (get src "version"))
+                                         :provenance prov})]
+            [st (cond-> (assoc body :created? (nil? ex)) (= 200 st) (assoc :provenance prov))]))))))

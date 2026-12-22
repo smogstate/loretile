@@ -240,6 +240,7 @@
     (graph! D "a-1234abcd" [:graph-set {:ontology O :title "Definitions"}])
     (graph! D "a-1234abcd" [:node-set "l1" {:kind :Loan :title "Loan 1"}])
     (is (= 200 (first (versions/publish! D {:who "a"}))))
+    (versions/approved! D "r1" "b-approver")
     (signed-in
      #(do
         (testing "no person and no client token: 401; a client token opens only the client graph ops"

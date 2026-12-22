@@ -81,6 +81,10 @@
           (.executeUpdate s "ALTER TABLE conversations ADD COLUMN key TEXT")
           (.executeUpdate s "UPDATE conversations SET key = json_extract(messages, '$[0].key') WHERE json_extract(messages, '$[0].key') IS NOT NULL"))
         (when-not (has "prev") (.executeUpdate s "ALTER TABLE conversations ADD COLUMN prev TEXT")))
+      ;; the graph a client's command acted on: its records go with the graph
+      (when-not (with-open [rs (.executeQuery s "SELECT 1 FROM pragma_table_info('commands') WHERE name='graph'")] (.next rs))
+        (.executeUpdate s "ALTER TABLE commands ADD COLUMN graph TEXT"))
+      (.executeUpdate s "CREATE INDEX IF NOT EXISTS commands_graph ON commands (graph)")
       (.executeUpdate s "CREATE INDEX IF NOT EXISTS conversations_key ON conversations (graph, key)")
       (.executeUpdate s "CREATE INDEX IF NOT EXISTS conversations_prev ON conversations (prev)"))
     {:conn c :stmts (atom {}) :lock (Object.)}))
@@ -92,9 +96,11 @@
 (defn transact! [f] (proj/transact! @db f))
 
 (defn forget-graph!
-  "Graph `gid`'s conversations and their index gone (the graph deleted)."
+  "Graph `gid`'s conversations, their index, its cards and the clients'
+   commands on it gone (the graph deleted)."
   [gid]
-  (transact! #(do (exec! "DELETE FROM card_roles WHERE card IN (SELECT id FROM cards WHERE graph=?)" gid)
+  (transact! #(do (exec! "DELETE FROM commands WHERE graph=?" gid)
+                  (exec! "DELETE FROM card_roles WHERE card IN (SELECT id FROM cards WHERE graph=?)" gid)
                   (exec! "DELETE FROM cards WHERE graph=?" gid)
                   (exec! "DELETE FROM conversations WHERE graph=?" gid)
                   (exec! "DELETE FROM conversations_fts WHERE graph=?" gid)

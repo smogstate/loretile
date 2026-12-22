@@ -64,7 +64,8 @@
    [[:vault :url] :string nil]                  ; the vault's own SQLite file (sqlite://…), personal values (wiki/Flow.md § 2.5, E14); unset: vault.sqlite3 beside the graphs file
    [[:vault :key] :string nil]                  ; ENVIRONMENT ONLY (VAULT_KEY): 32 random bytes, base64 — the vault's AES-GCM key; never in the file, never logged; unset: personal fields are refused
    [[:addons] :addons nil]                      ; add-ons asked for a graph's problems (E13): {name {:url "https://…" :token "…"}} — POST <url>/problems {graph node?}; their actions per type (E2): served at GET <url>/actions (or :actions [{:id :type :title :when? :form? :roles? :requires?}] here), posted by the browser to <:edge, else :url>/action; :pack the URN whose names they use
-   [[:clients] :client-settings nil]])           ; per named client (wiki/Cards.md): {name {:ticket-key "…" (E18 tickets, ≥ 32 chars) :decide-url "https://…" (where the app sends a card's decision)}}
+   [[:clients] :client-settings nil]            ; per named client (wiki/Cards.md): {name {:ticket-key "…" (E18 tickets, ≥ 32 chars) :decide-url "https://…" (where the app sends a card's decision)}}
+   [[:releases :required-checks] :checks nil]])  ; the checks a data graph's release must have PASSED before it is approved (E11): {check client}, e.g. {"flow-tests" "flow"} — each posted (POST /api/graph/release-check) only by that named client; a plain list ["flow-tests"] lets any named client post them; unset: none
 
 (defn env-name [path]
   (-> (str/join "_" (map name path)) (str/replace "-" "_") str/upper-case))
@@ -86,6 +87,10 @@
     :client-settings (try (let [m (edn/read-string s)] (when (map? m) m)) (catch Exception _ nil))
     ;; ADDONS='{"flow" {:url "https://flow.acme.com" :token "…"}}'
     :addons (try (let [m (edn/read-string s)] (when (map? m) m)) (catch Exception _ nil))
+    ;; RELEASES_REQUIRED_CHECKS='{"flow-tests" "flow"}' (EDN), or names comma-separated
+    :checks (if (str/starts-with? (str/trim s) "{")
+              (try (let [m (edn/read-string s)] (when (map? m) m)) (catch Exception _ nil))
+              (vec (remove str/blank? (map str/trim (str/split s #",")))))
     ;; comma-separated: AUTH_ALLOWED_DOMAINS=acme.com,acme.de
     :strings (vec (remove str/blank? (map str/trim (str/split s #","))))))
 
@@ -110,6 +115,9 @@
    :clients #(and (map? %) (every? (some-fn string? keyword?) (keys %)) (every? (fn [t] (and (string? t) (seq t))) (vals %))
                   (not-any? (fn [n] (re-find #"^[au]-" (name n))) (keys %)))
    :strings #(and (vector? %) (every? string? %))
+   ;; a required check → the named client that posts it (a plain list: any client)
+   :checks #(or (and (vector? %) (every? string? %))
+                (and (map? %) (every? (some-fn string? keyword?) (keys %)) (every? (some-fn string? keyword?) (vals %))))
    ;; an add-on: where it answers, and the token it is asked with (E13)
    :addons #(and (map? %) (every? (some-fn string? keyword?) (keys %))
                  (every? (fn [v] (and (map? v) (string? (:url v)) (re-find #"^https?://" (:url v))
@@ -129,8 +137,16 @@
   (case type
     :clients "{name token}, no name starting with a- or u- (a person's id)"
     :client-settings "{name {:ticket-key \"≥ 32 characters\" :decide-url \"http(s)://…\"}}"
+    :checks "{check-name client-name}, or a list of check names"
     :addons "{name {:url \"http(s)://…\" :token \"…\" :edge? \"http(s)://…\" :pack? \"urn:…\" :actions? [{:id :type :title :when? :form? :roles? :requires? [:no-gaps :released]}]}}"
     (name type)))
+
+(defn- secret?
+  "Does setting `path` (of `type`) hold a secret — a token, a key, a client
+   secret? Its errors then name the path, never the value."
+  [path type]
+  (boolean (or (#{:clients :client-settings :addons} type)
+               (re-find #"token|secret|key" (name (peek path))))))
 
 (defn- check-file [m]
   ;; the vault's key never sits in a file beside the data it protects (E14)
@@ -139,7 +155,7 @@
   (doseq [[path type] spec
           :let [v (get-in m path)]
           :when (and (some? v) (not ((fits? type) v)))]
-    (throw (ex-info (str (pr-str path) " must be " (wanted type) ", got " (pr-str v)) {:path path})))
+    (throw (ex-info (str (pr-str path) " must be " (wanted type) (when-not (secret? path type) (str ", got " (pr-str v)))) {:path path})))
   m)
 
 (defn- env-layer [env]
@@ -147,7 +163,7 @@
             (if-let [s (get env (env-name path))]
               (let [v (parse-string type s)]
                 (when (or (nil? v) (not ((fits? type) v)))
-                  (throw (ex-info (str (env-name path) " is not " (wanted type) ": " s) {:path path})))
+                  (throw (ex-info (str (env-name path) " is not " (wanted type) (when-not (secret? path type) (str ": " s))) {:path path})))
                 (assoc-in m path v))
               m))
           {} spec))

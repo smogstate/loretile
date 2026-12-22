@@ -140,7 +140,9 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     const st = await page.evaluate(async () => (await fetch('api/tasks', { method: 'POST', headers: { 'content-type': 'application/edn' },
       body: '{:op "decide" :id "x-1" :card "D" :outcome "approve"}' })).status);
     check(st === 403, `a card excluding her: its decide answers 403 (${st})`);
-    const again = await crm({ op: 'decide', id: 'd-2', card: 'A', outcome: 'reject', 'on-behalf-of': OLGA });
+    const other = await crm({ op: 'decide', id: 'd-1', card: 'A', outcome: 'reject', 'on-behalf-of': OLGA });
+    check(other.http === 403, 'another client decides no card it did not post: 403 (' + other.http + ')');
+    const again = await flow({ op: 'decide', id: 'd-2', card: 'A', outcome: 'reject', 'on-behalf-of': OLGA });
     check(again.http === 409 && again['decided-by'] === OLGA && again.decision === 'edge-A', 'a second claim of a decided card: 409 naming the decider and the decision: ' + JSON.stringify(again));
 
     // the conversation tells the card's state

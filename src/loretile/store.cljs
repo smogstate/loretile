@@ -1025,7 +1025,9 @@
                     (persist-registry!)
                     oid))))))
 
-(defn- download! [text type fname]
+(defn download!
+  "`text` saved by the browser as file `fname`."
+  [text type fname]
   (let [a (js/document.createElement "a")]
     (set! (.-href a) (js/URL.createObjectURL (js/Blob. #js [text] #js {:type type})))
     (set! (.-download a) fname)

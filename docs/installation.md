@@ -77,6 +77,11 @@ Then:
   ([Named clients only](#named-clients-only)).
 - each person is kept in the server's `people` table (id, name, email, roles),
   refreshed on their first request each day.
+- a person's request that is not a GET must come from Loretile's own page
+  (any sign-in mode): a browser's `Sec-Fetch-Site: same-origin`, or an
+  `Origin` (else `Referer`) equal to `[:auth :public-url]` or the request's
+  own `Host` — another site's is refused (403). A request with none of these
+  headers (a script, not a browser) passes, but not with a session cookie.
 
 **Only turn it on when nothing reaches the server but through the proxy**, and
 the proxy REMOVES these headers from what a client sends: anyone who can reach
@@ -696,6 +701,11 @@ A card is decided ONCE: a second decide or a withdraw answers `409` naming
 who decided and the decision's command id; past its deadline `409 expired`;
 a person not holding one of its roles (as of their last sign-in), or
 excluded, `403`. Roles are checked only with a sign-in mode on.
+A card is decided or withdrawn at this door only by the client that posted
+it (another client: `403`), which needs editor on the card's graph (with a
+sign-in mode on; `get` needs viewer); a request naming a `graph` other than
+the card's finds no card (`404`). `values-ref` is a vault reference,
+`v-<uuid>`.
 
 A system that takes the decision at its own endpoint sets
 `:clients {"flow" {:ticket-key "…" :decide-url "https://…"}}`: the app then
@@ -705,6 +715,45 @@ signed with that client's key over `base64url(header).base64url(payload)`,
 `exp − iat` at most 300 s; check the signature, `aud`, `exp` and that the
 `nonce` is new — and the system decides through the door with `on-behalf-of` the ticket's `sub`.
 Without a `:decide-url` the app decides through the server itself.
+
+## Releases: approval, checks, environments
+
+A data graph's RELEASE (the ontology page's «Publish release», or
+`POST /api/graph/publish {graph}`) is an unchanging snapshot. With a sign-in
+mode on it starts PROPOSED and needs a SECOND person: an editor of the graph
+who changed nothing in it since the last approved release approves it
+(«Approve» on the ontology page, `POST /api/graph/release-approve {graph,
+version, note?}`), or an editor rejects it (`release-reject {graph, version,
+reason}`). With sign-in off a release is approved at once (marked auto —
+Flow runs none such); the demos' shipped releases are approved by «loretile».
+
+```edn
+:releases {:required-checks {"flow-tests" "flow"}}   ; RELEASES_REQUIRED_CHECKS='{"flow-tests" "flow"}' — none by default
+```
+
+Each required check names the ONE named client that posts it; another
+client's post of it is refused (403). A plain list (`["flow-tests"]`,
+`RELEASES_REQUIRED_CHECKS=flow-tests`) still works, but then any named client
+may post the check — bind it.
+
+A check is posted by a named client (`[:api :clients]`, its Bearer; at least
+a viewer of the graph): `POST /api/graph/release-check {graph, version,
+check, status: pending|passed|failed, summary, url?}` — the latest per check
+wins. While a REQUIRED check has not passed, approval is refused. Only an
+APPROVED release is exported (`release-export`) or made into a pinned graph
+(`create-pinned` with `from-release`): a proposed or rejected one answers 409.
+
+Releases move between servers (test → production) as BUNDLES:
+`POST /api/graph/release-export {graph, version}` → `{format
+"loretile-release/1", source {server-url?, graph, version, hash, event-id,
+at}, ontology {urn, version, hash}, snapshot, approvals}` (`server-url` is
+`[:auth :public-url]` when set); on the target `POST
+/api/graph/release-import {bundle, graph?}` (the graph defaults to the
+source's id). The ontology version the release was made on must be published
+on the target with the SAME hash (else «publish urn:…:1.0.1 here first»); the
+graph is made, or brought to the snapshot, PINNED to that version in one
+change, and published as a new proposed release: the target approves it
+again, and the importer counts as its author.
 
 ## Typed ontologies
 
@@ -890,6 +939,7 @@ opens a demo this way (one copy per browser).
 | `[:vault :url]` | `VAULT_URL` | — | the vault's own SQLite file (`sqlite://…`) — personal field values; unset: `vault.sqlite3` in the graphs file's folder |
 | `[:vault :key]` | `VAULT_KEY` | — | ENVIRONMENT ONLY (refused in the file): 32 random bytes, base64 (`openssl rand -base64 32`) — the key the vault encrypts with; unset: writes of personal fields are refused |
 | `[:addons]` | `ADDONS` | — | add-ons asked for a graph's problems, `{name {:url "https://…" :token "…"}}` (EDN): `POST <url>/problems {graph, node?, locale?}` → `[{node?, text, severity}]`, shown with the graph's gaps; their actions per type: `GET <url>/actions` → `[{id, type, title, when?, form?, roles?, requires?}]` (or `:actions [...]` here, the same shape), posted by the browser to `<:edge, else :url>/action` with a ticket (`[:clients <name> :ticket-key]` needed); `:pack "urn:…"` the pack whose names they use |
+| `[:releases :required-checks]` | `RELEASES_REQUIRED_CHECKS` | — | the checks a data graph's release must have passed before it is approved, each bound to the named client that posts it: `{"flow-tests" "flow"}` (EDN in the environment); a plain list (comma-separated) lets any named client post them ([Releases](#releases-approval-checks-environments)) |
 | `[:clients]` | `CLIENTS` | — | per named client, `{name {:ticket-key "…" :decide-url "https://…"}}` (EDN): the key (≥ 32 characters) its E18 tickets are signed with, and where the app sends the decision of a task card that client posted; no `:decide-url` — the app decides through the server |
 
 ## Build and run from source

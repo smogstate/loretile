@@ -291,6 +291,29 @@
                       :de "Eine veröffentlichte Version ändert sich nie — andere Ontologien binden sie mit ihrer Nummer ein. Nur Ergänzungen: Neben-Version; was Einbindende brechen kann: Haupt-Version."
                       :en "A published version never changes — other ontologies include it by its number. Additions only: a minor number; anything that could break an includer: a major one."}
    :ui/releases-hint {:ru "Релиз — неизменный снимок графа; номер даёт сервер." :de "Ein Release ist ein unveränderlicher Schnappschuss des Graphen; die Nummer vergibt der Server." :en "A release is an unchanging snapshot of the graph; the server numbers it."}
+   ;; a release's approval (maker-checker, E11), checks, export and import
+   :ui/rel-proposed {:ru "предложен" :de "vorgeschlagen" :en "proposed"}
+   :ui/rel-approved {:ru "одобрен" :de "freigegeben" :en "approved"}
+   :ui/rel-rejected {:ru "отклонён" :de "abgelehnt" :en "rejected"}
+   :ui/rel-approved-by {:ru "одобрил(а) {who}, {day}" :de "freigegeben von {who}, {day}" :en "approved by {who}, {day}"}
+   :ui/rel-auto {:ru "одобрен сразу: вход не включён" :de "sofort freigegeben: keine Anmeldung eingeschaltet" :en "approved at once: sign-in is off"}
+   :ui/rel-rejected-by {:ru "отклонил(а) {who}: {reason}" :de "abgelehnt von {who}: {reason}" :en "rejected by {who}: {reason}"}
+   :ui/rel-check-passed {:ru "пройдена" :de "bestanden" :en "passed"}
+   :ui/rel-check-failed {:ru "не пройдена" :de "fehlgeschlagen" :en "failed"}
+   :ui/rel-check-pending {:ru "идёт" :de "läuft" :en "pending"}
+   :ui/rel-check-run {:ru "прогон" :de "Lauf" :en "the run"}
+   :ui/rel-imported {:ru "импортирован: {graph} {version}" :de "importiert: {graph} {version}" :en "imported: {graph} {version}"}
+   :ui/rel-approve {:ru "Одобрить" :de "Freigeben" :en "Approve"}
+   :ui/rel-reject {:ru "Отклонить" :de "Ablehnen" :en "Reject"}
+   :ui/rel-reason {:ru "Почему?" :de "Warum?" :en "Why?"}
+   :ui/rel-export {:ru "Экспорт" :de "Exportieren" :en "Export"}
+   :ui/rel-import {:ru "Импортировать релиз…" :de "Release importieren…" :en "Import release…"}
+   :ui/rel-authored {:ru "Вы меняли «{what}» в этом релизе — одобрить его должен другой редактор." :de "Sie haben «{what}» in diesem Release geändert — ein anderer Bearbeiter gibt es frei." :en "You changed «{what}» in this release — another editor approves it."}
+   :ui/rel-checks {:ru "Сначала должны пройти обязательные проверки: {checks}." :de "Erst müssen die Pflichtprüfungen bestehen: {checks}." :en "The required checks must pass first: {checks}."}
+   :ui/rel-decided {:ru "Этот релиз уже одобрен или отклонён." :de "Dieses Release ist schon freigegeben oder abgelehnt." :en "This release is already approved or rejected."}
+   :ui/rel-no-person {:ru "Релиз одобряет человек, вошедший в систему." :de "Ein Release gibt eine angemeldete Person frei." :en "A release is approved by a person who has signed in."}
+   :ui/rel-ontology-missing {:ru "Сначала опубликуйте здесь {urn}." :de "Veröffentlichen Sie zuerst hier {urn}." :en "Publish {urn} here first."}
+   :ui/rel-bad-bundle {:ru "Это не файл релиза Loretile, или его изменили после экспорта." :de "Das ist keine Loretile-Release-Datei, oder sie wurde nach dem Export geändert." :en "This is no Loretile release file, or it was changed after export."}
    :ui/versions-none {:ru "Пока ничего не опубликовано." :de "Noch nichts veröffentlicht." :en "Nothing published yet."}
    :ui/publish-version {:ru "Опубликовать версию…" :de "Version veröffentlichen…" :en "Publish version…"}
    :ui/publish-release {:ru "Опубликовать релиз" :de "Release veröffentlichen" :en "Publish release"}

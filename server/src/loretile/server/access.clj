@@ -145,10 +145,14 @@
             "galaxies" "galaxy" "expand" "path" "select" "find" "cycles" "scene" "query" "filter"
             "views" "filters" "filter-check" "compare" "result" "check-change" "tools" "versions" "version" "synced"
             "addon-problems" "addon-actions"
-            ;; a copy reads its source; the copy is the copier's own (`created!`)
+            ;; a release's check (a named client's test run) and its bundle
+            "release-check" "release-export"
+            ;; a copy reads its source; the copy is the copier's own (`owned!`)
             "copy"]
            (repeat :viewer))
-   (zipmap ["append" "include" "publish" "filter-save" "filter-delete" "create-pinned"] (repeat :editor))
+   (zipmap ["append" "include" "publish" "filter-save" "filter-delete" "create-pinned"
+            ;; maker-checker (E11): an editor approves — never one who changed the release (versions/approve!)
+            "release-approve" "release-reject" "release-import"] (repeat :editor))
    (zipmap ["delete" "access" "grant"] (repeat :owner))
    {"conversations" (writing #{"start" "post" "decide" "release" "reopen" "resolve"})
     "watches" (writing #{"watch" "unwatch"})
@@ -168,13 +172,16 @@
         (case op
           "copy" [(:ontology b)]
           "create-pinned" [(:ontology b) (get-in b [:from-release :graph])]
+          "release-import" [(let [o (or (get-in b [:bundle :ontology]) (get-in b [:bundle "ontology"]))] (or (:urn o) (get o "urn")))]
           "tools" [(get-in b [:args :ontology])]
+          ;; a version included is read: viewer on its graph
+          "include" (when (sequential? (:includes b)) (map #(when (map? %) (:urn %)) (:includes b)))
           nil)))
 
 (def creating
   "Ops that make the graph they name when it does not exist yet: the maker
-   becomes its owner (`created!`)."
-  #{"append" "create-pinned"})
+   becomes its owner (`owned!`)."
+  #{"append" "create-pinned" "release-import"})
 
 (defn refusal
   "Why `who` may not run graph op `op` with body `b` on `gid`, as [status
@@ -238,19 +245,33 @@
             "a graph keeps at least one owner: give ownership to someone else first"
             (put! gid principal role actor)))))))
 
-(defn created!
-  "Graph `gid` was just made by `who`: they own it, and \"*\" gets
+(defn owned!
+  "Graph `gid` is being made by `who`: they own it, and \"*\" gets
    [:auth :new-graph-access] (:viewer by default; :none — nothing). Only when
    the graph has no grant yet (a second maker of the same new URN is not an
-   owner)."
+   owner). Takes no lock of its own: graphs/append! calls it INSIDE the
+   transaction that writes the graph's first batch (graphs/*on-create*), so
+   a graph is never stored without its owner (a grant lock taken there would
+   invert the order `grant!` takes it and the database's in)."
   [gid who]
   (when (on?)
-    (locking writing-lock
-      (when (and (empty? (q "SELECT 1 FROM grants WHERE graph=? LIMIT 1" gid)) (seq (principals who)))
-        (let [me (first (principals who))
-              all (config/get-in-config [:auth :new-graph-access])]
-          (put! gid me :owner me)
-          (when (#{:viewer :editor} all) (put! gid "*" all me)))))))
+    (when (and (empty? (q "SELECT 1 FROM grants WHERE graph=? LIMIT 1" gid)) (seq (principals who)))
+      (let [me (first (principals who))
+            all (config/get-in-config [:auth :new-graph-access])]
+        (put! gid me :owner me)
+        (when (#{:viewer :editor} all) (put! gid "*" all me))))))
+
+(defn on-create
+  "What graphs/*on-create* is bound to for a request by `who`: nil while no
+   sign-in mode is on."
+  [who]
+  (when (on?) #(owned! % who)))
+
+(defn created!
+  "`owned!` after the fact, under the grants' lock — for a graph made outside
+   a request that binds graphs/*on-create*."
+  [gid who]
+  (when (on?) (locking writing-lock (owned! gid who))))
 
 (defn dropped!
   "Graph `gid` deleted for good: its grants go with it (logged)."

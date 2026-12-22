@@ -100,4 +100,9 @@
  ;; card's decision (https — the page's CSP; none: the app decides through the server)
  ;; :clients {"flow" {:ticket-key "…at least 32 characters, from the environment…"   ; env: CLIENTS (EDN)
  ;;                   :decide-url "https://flow.acme.com/decide"}}
+
+ ;; releases (E11, docs/installation.md § Releases): with sign-in on a data graph's release is
+ ;; approved by a second editor; these checks must have passed first, each posted only by the
+ ;; named client it names (a plain list ["flow-tests"]: by any named client)
+ ;; :releases {:required-checks {"flow-tests" "flow"}}   ; env: RELEASES_REQUIRED_CHECKS='{"flow-tests" "flow"}'
  }

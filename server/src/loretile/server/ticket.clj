@@ -10,7 +10,8 @@
      HMAC-SHA256 over «header.payload» (base64url, no padding) with the
      client's key, [:clients <name> :ticket-key] — shared by the two only.
 
-   The client checks the signature, `aud` its own name, `exp` not past, and
+   The client checks the signature, `aud` its own name, `exp` not past, `iat`
+   not more than a minute ahead of its clock, and
    keeps each `nonce` until its `exp` to refuse a replay; then it passes
    `sub` as `on-behalf-of`. `verify` does all of it — this namespace needs
    only the JDK, so a JVM client can copy it whole."
@@ -64,6 +65,8 @@
           (not= aud (:aud claims)) {:error "for another client"}
           (not (and (integer? (:exp claims)) (< now-s (:exp claims)))) {:error "expired"}
           (> (- (:exp claims) (or (:iat claims) 0)) max-seconds) {:error "lives too long"}
+          ;; one minute of clock drift; a ticket from further ahead would outlive its five minutes
+          (and (number? (:iat claims)) (> (:iat claims) (+ now-s 60))) {:error "issued in the future"}
           (and nonces (contains? @nonces (:nonce claims))) {:error "replayed"}
           :else (do (when nonces
                       (swap! nonces #(assoc (into {} (filter (fn [[_ e]] (> e now-s))) %) (:nonce claims) (:exp claims))))

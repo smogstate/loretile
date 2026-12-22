@@ -62,6 +62,15 @@
                                 version {:urn <base>:<x.y.z>} or {:graph :version} → one version with its snapshot
                                 — versions, version and create-pinned also for a NAMED CLIENT with its
                                 [:api :clients] Bearer, no person (`client-graph-ops`): its grants judge it
+     POST /api/graph/release-approve {:graph :version :note?} → MAKER-CHECKER (E11): an editor who changed
+                                nothing in the release's diff, every [:releases :required-checks] passed →
+                                its state; else {error text what?|checks?} | release-reject {:graph :version :reason}
+     POST /api/graph/release-check {:graph :version :check :status pending|passed|failed :summary :url?} — a
+                                named client's (Flow's test run); the latest per check wins
+     POST /api/graph/release-export {:graph :version} → a bundle {format source ontology snapshot approvals} (JSON) |
+                                release-import {:bundle :graph?} → the graph pinned and brought to its snapshot in
+                                one change, published as a new PROPOSED release here (provenance: the source)
+                                — release-check, -export, -import also for a named client
      POST /api/cards            {op id on-behalf-of? via? external-id? …} → task cards a named client posts
                                 (loretile.server.cards, wiki/Cards.md): start | post | decide | withdraw | get,
                                 idempotent by the command id; the /api/patch door
@@ -192,7 +201,7 @@
    Flow reads a definitions graph's releases and makes its pinned cases graphs
    from them, which it then owns (wiki/Flow.md § 3–4). The rest stay a
    person's; the patch API is a client's way to write."
-  #{"versions" "version" "create-pinned"})
+  #{"versions" "version" "create-pinned" "release-check" "release-export" "release-import"})
 
 (defn- sha256-hex [^String s]
   (format "%064x" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes s StandardCharsets/UTF_8)))))
@@ -235,6 +244,7 @@
 (def ^:private writes
   "What each graph op writes: true — always; a set — the body's :op values that write."
   {"append" true "copy" true "create-pinned" true "delete" true "publish" true "include" true
+   "release-approve" true "release-reject" true "release-import" true
    "filter-save" true "filter-delete" true "grant" true
    "conversations" #{"start" "post" "decide" "release" "reopen" "resolve"}
    "watches" #{"watch" "unwatch"}
@@ -279,6 +289,27 @@
       (map? (:view b)) (assoc-in [:view :owner] (:id *person*))
       (map? (:filter b)) (assoc-in [:filter :owner] (when (get-in b [:filter :owner]) (:id *person*))))
     b))
+
+(defn- actor-of
+  "Who writes what request body `b` asks (an event's :ev/actor): the named
+   client, else the signed-in person — never what the body says while a
+   sign-in mode is on; with none on, who the body names (nobody is verified
+   then: the name of Settings)."
+  [b]
+  (or *client* (:id *person*)
+      (when-not (access/on?) (some-> (or (get-in b [:author :id]) (:actor b)) str not-empty))))
+
+(defn- visible-to
+  "Graph id → may `who` view it: every graph while no sign-in mode is on, else
+   those they have a role on (`access/role`, the one check) — for answers that
+   name other graphs than the request's (a search of every graph, counts, the
+   data graphs on an ontology)."
+  [who]
+  (if (access/on?) (memoize #(some? (access/role % who))) (constantly true)))
+
+(defn- actor-name "`actor-of`, by name: who a version or release records." [b]
+  (or *client* (:name *person*)
+      (when-not (access/on?) (some-> (or (get-in b [:author :name]) (get-in b [:author :id]) (:actor b)) str not-empty))))
 
 (defn browser-config
   "What the browser may know: no gateway url, no token — and who the person is,
@@ -357,14 +388,17 @@
     (when tok (.header b auth-header (str auth-prefix (:token tok))))
     (.send ^HttpClient @http (.build b) (HttpResponse$BodyHandlers/ofByteArray))))
 
+(declare read-bytes)
+
 (defn- proxy! [^HttpExchange ex url-key]
-  (let [url (config/get-in-config [:llm url-key])]
+  (let [url (config/get-in-config [:llm url-key])
+        body (when (= "POST" (.getRequestMethod ex)) (read-bytes ex))]
     (cond
       (not= "POST" (.getRequestMethod ex)) (send-text! ex 405 "Method not allowed")
       (str/blank? url) (send-text! ex 404 (str "llm " (name url-key) " is not configured"))
+      (= ::too-big body) (send-text! ex 413 (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped)"))
       :else
-      (let [body (.readAllBytes (.getRequestBody ex))
-            t0 (System/nanoTime)
+      (let [t0 (System/nanoTime)
             tok (token/current)
             ^HttpResponse r (forward ex url body tok)
             ^HttpResponse r (if (and tok (= 401 (.statusCode r)))
@@ -375,7 +409,7 @@
         ;; operator sees what the gateway answered and how long it took; a
         ;; call past [:llm :timeout-ms] is logged as failed by the handler)
         (when (= :url url-key)
-          (log "llm call:" (.statusCode r) "in" (quot (- (System/nanoTime) t0) 1000000) "ms," (alength body) "bytes sent," (alength ^bytes (.body r)) "received"))
+          (log "llm call:" (.statusCode r) "in" (quot (- (System/nanoTime) t0) 1000000) "ms," (alength ^bytes body) "bytes sent," (alength ^bytes (.body r)) "received"))
         (send! ex (.statusCode r)
                (.orElse (.firstValue (.headers r) "content-type") "application/json")
                (.body r))))))
@@ -440,6 +474,13 @@
 
 (defn- max-request [] (* 1024 1024 (config/get-in-config [:server :max-request-mb])))
 
+(defn- body-in
+  "Request `ex`'s body as a stream: gunzipped when it says Content-Encoding:
+   gzip, refusing more than `max` bytes after that (`limited`)."
+  ^InputStream [^HttpExchange ex max]
+  (let [gz? (some-> (.getFirst (.getRequestHeaders ex) "Content-Encoding") str/lower-case (str/includes? "gzip"))]
+    (limited (cond-> (.getRequestBody ex) gz? (GZIPInputStream. 65536)) max)))
+
 (defn- read-body
   "A POST's body as data, PARSED AS IT ARRIVES (never held whole first):
    gunzipped when it says Content-Encoding: gzip, cut at `max` bytes after
@@ -448,16 +489,21 @@
    (keys keywordized). → the data, ::too-big, or ::bad."
   ([ex] (read-body ex (max-request)))
   ([^HttpExchange ex max]
-   (let [h (.getRequestHeaders ex)
-         gz? (some-> (.getFirst h "Content-Encoding") str/lower-case (str/includes? "gzip"))
-         edn? (some-> (.getFirst h "Content-Type") (str/includes? "edn"))]
-     (try (let [in (limited (cond-> (.getRequestBody ex) gz? (GZIPInputStream. 65536)) max)
-                r (InputStreamReader. in StandardCharsets/UTF_8)]
+   (let [edn? (some-> (.getFirst (.getRequestHeaders ex) "Content-Type") (str/includes? "edn"))]
+     (try (let [r (InputStreamReader. (body-in ex max) StandardCharsets/UTF_8)]
             (if edn? (edn/read {:eof ::bad} (PushbackReader. r)) (json/read r :key-fn keyword)))
           (catch Exception e (if (::too-big (ex-data e)) ::too-big ::bad))))))
 
+(defn- read-bytes
+  "A POST's body as BYTES (what /api/llm forwards): gunzipped and cut as
+   `read-body` cuts it → the bytes, or ::too-big."
+  [^HttpExchange ex]
+  (try (.readAllBytes (body-in ex (max-request)))
+       (catch Exception e (if (::too-big (ex-data e)) ::too-big (throw e)))))
+
 (def ^:private graph-ops #{"events" "append" "delete" "copy" "create-pinned" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"
-                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "query" "filter" "filters" "filter-check" "filter-save" "filter-delete" "watches" "compare" "result" "check-change" "tools" "review" "conversations" "publish" "versions" "version" "include" "synced" "addon-problems" "addon-actions" "vault" "access" "grant"})
+                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "query" "filter" "filters" "filter-check" "filter-save" "filter-delete" "watches" "compare" "result" "check-change" "tools" "review" "conversations" "publish" "versions" "version" "include" "synced" "addon-problems" "addon-actions" "vault" "access" "grant"
+                             "release-approve" "release-reject" "release-check" "release-export" "release-import"})
 
 (defn step-of
   "A one-step graph op's body as its step: the graph and who asks (`as-person`
@@ -475,6 +521,14 @@
       (send-json! ex 400 (json/write-str {:error "a recipe is a list of steps (wiki/Views.md)" :problems problems}))
       (send-json! ex 200 (scenes/scene-json gid (scenes/replay gid r))))))
 
+(defn- auto-approved!
+  "With no sign-in mode on there is no second person: a release just
+   published (`status` 200, a data graph's — no :urn) is approved at once,
+   marked auto (Flow runs none such, wiki/Flow.md § 3)."
+  [gid status body]
+  (when (and (= 200 status) (nil? (:urn body)) (not (access/on?)))
+    (versions/approved! gid (:version body) nil {"auto" true})))
+
 (defn- graph-api!
   "POST /api/graph/<op> — the browser's graph endpoints. The body names the
    graph ({:graph urn …}, EDN or JSON) and every other argument: no id is
@@ -482,8 +536,13 @@
    delete."
   [^HttpExchange ex op]
   (let [b (as-person (when (= "POST" (.getRequestMethod ex)) (read-body ex)))
-        ;; one version is named by its versioned URN: the graph is its base
-        gid (when (map? b) (or (:graph b) (when (= "version" op) (some-> (:urn b) str schema/urn-base))))
+        ;; one version is named by its versioned URN: the graph is its base — the graph
+        ;; READ, so the one the access check judges (a :graph beside it must agree)
+        urn-g (when (and (= "version" op) (map? b) (some? (:urn b))) (schema/urn-base (str (:urn b))))
+        gid (when (map? b) (or urn-g (:graph b)
+                               ;; an import names its graph, else the bundle's own
+                               (when (= "release-import" op) (let [s (or (get-in b [:bundle :source]) (get-in b [:bundle "source"]))]
+                                                               (or (:graph s) (get s "graph"))))))
         n (fn [k] (let [v (get b k)] (cond (integer? v) v (string? v) (parse-long v))))
         ;; who asks: the person, else the named client of a client graph op
         who (or *person* (when *client* {:client *client*}))]
@@ -495,6 +554,7 @@
       (= ::too-big b) (send-text! ex 413 (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped)"))
       (or (= ::bad b) (not (map? b))) (send-text! ex 400 "the body is a map, in EDN or JSON, naming the graph")
       (not (schema/graph-id? gid)) (send-text! ex 400 ":graph names the graph by its URN: urn:<namespace>:<name>[:<name>…]")
+      (and urn-g (some? (:graph b)) (not= urn-g (str (:graph b)))) (send-text! ex 400 ":urn names a version of another graph than :graph")
       ;; the person's role on this graph (its grants, loretile.server.access): none → 404, too low → 403
       (access/refusal gid who op b) (let [[st text] (access/refusal gid who op b)] (send-edn! ex st {:error text}))
       ;; the person's roles (the sign-in proxy's LORETILE_ROLES)
@@ -505,6 +565,8 @@
                               (send-edn! ex 200 {:deleted gid})
                               (send-edn! ex 410 {:error (str "graph " gid " was deleted")}))
       :else
+      ;; a graph this request makes is its maker's — person or client — stored with its grant
+      (binding [graphs/*on-create* (access/on-create who)]
       (case op
         "events" (if (= "json" (:format b))
                    (send-json! ex 200 (graphs/events-after-json gid (n :after)))
@@ -521,10 +583,8 @@
                    (send-edn! ex 403 {:error (str "an edit is signed as someone else than " (:name *person*))
                                       :event (:ev/id (foreign-write *person* (:events b) (:create b)))})
                    :else
-                   (let [new? (and (access/on?) (not (graphs/exists? gid)))
-                         r (graphs/append! gid (vec (:events b)) (n :after) (n :since) (:create b))]
-                     ;; a graph made by this append: its maker owns it
-                     (when (and new? (pos? (or (:stored r) 0))) (access/created! gid *person*))
+                   ;; a graph made by this append: its maker owns it (graphs/*on-create*, bound below)
+                   (let [r (graphs/append! gid (vec (:events b)) (n :after) (n :since) (:create b))]
                      ;; stored: the new texts are embedded now, not at the next poll
                      (when (pos? (or (:stored r) 0)) (embedder/nudge!))
                      (send-edn! ex (or (:status r) (if (:error r) 422 200)) r)))
@@ -538,16 +598,16 @@
                   (send-edn! ex 200 {:graph gid :grants (access/grants gid)}))
         ;; the graph as it stands into a new one (its log, judged): a demo opened is the person's copy
         "copy" (let [to (or (:to b) (str "urn:loretile:graph:" (Long/toString (System/currentTimeMillis) 36) "-" (subs (str (random-uuid)) 0 4)))
-                     r (graphs/copy! gid to {:title (some-> (:title b) str) :ontology (:ontology b) :actor (some-> (:actor b) str)})]
-                 (when (:head r) (embedder/nudge!) (access/created! to *person*))
+                     r (graphs/copy! gid to {:title (some-> (:title b) str) :ontology (:ontology b) :actor (actor-of b)})]
+                 (when (:head r) (embedder/nudge!))
                  (send-edn! ex (or (:status r) (if (:error r) 422 200)) r))
         ;; a NEW data graph pinned to a published ontology version (E20), its nodes
         ;; from a data release's snapshot with {:from-release {:graph :version}}
         "create-pinned" (let [[status body] (versions/create-pinned! gid {:ontology (:ontology b) :title (:title b)
                                                                            :from-release (:from-release b)
-                                                                           :actor (or (get-in b [:author :id]) *client* (:actor b))})]
-                          ;; its maker owns it: the person, or the client («client:flow»)
-                          (when (= 200 status) (embedder/nudge!) (access/created! gid who))
+                                                                           :actor (actor-of b)})]
+                          ;; its maker owns it: the person, or the client («client:flow») — graphs/*on-create*
+                          (when (= 200 status) (embedder/nudge!))
                           (send-edn! ex status body))
         "rows"(send-json! ex 200 (graphs/rows-json gid))
         ;; what a browser holds (wiki/Big-Graphs.md slice 3): the whole graph up to
@@ -598,12 +658,28 @@
         "watches" (let [[status body] (watches/api gid b)] (send-json! ex status (json/write-str body :escape-unicode false)))
         ;; published versions: beside the graph, not in its events
         "publish" (let [[status body] (versions/publish! gid {:version (:version b) :note (:note b)
-                                                               :who (or (get-in b [:author :name]) (get-in b [:author :id]) (:actor b))})]
+                                                               :who (actor-name b)})]
+                    (auto-approved! gid status body)
                     (send-edn! ex status body))
+        ;; maker-checker (E11): a release approved by an editor who changed nothing in it, or rejected
+        "release-approve" (let [[st body] (versions/approve! gid (:version b) {:who *person* :note (some-> (:note b) str)})] (send-edn! ex st body))
+        "release-reject" (let [[st body] (versions/reject! gid (:version b) {:who (or *person* (when-not (access/on?) (:author b))) :reason (some-> (:reason b) str)})] (send-edn! ex st body))
+        ;; a named client's check on a release (Flow's test run): a required one gates its approval
+        "release-check" (let [[st body] (versions/check! gid (:version b) {:client *client* :check (:check b) :status (:status b)
+                                                                           :summary (:summary b) :url (:url b)})]
+                          (send-edn! ex st body))
+        ;; environments: a release as a bundle, and a bundle into a graph here (its own approval again)
+        "release-export" (let [[st body] (versions/export gid (:version b))]
+                           (if (= 200 st) (send-json! ex 200 (json/write-str body :escape-unicode false :escape-slash false)) (send-edn! ex st body)))
+        "release-import" (let [[st body] (versions/import! gid (:bundle b) {:actor (actor-of b) :who (actor-name b)})]
+                           (when (= 200 st)
+                             (embedder/nudge!)
+                             (auto-approved! gid st body))
+                           (send-edn! ex st body))
         "versions" (send-edn! ex 200 (versions/versions gid))
         ;; an ontology includes published versions of others (wiki/Ontology-Includes.md § 2.4)
         "include" (let [[status body] (includes/include! gid {:includes (:includes b) :remove (:remove b) :preview (:preview b)
-                                                              :actor (or (get-in b [:author :id]) (:actor b))})]
+                                                              :actor (actor-of b) :visible? (visible-to who)})]
                     (send-edn! ex status body))
         ;; the add-ons' problems on the graph (E13), shown with its gaps, kept per head
         "addon-problems" (send-json! ex 200 (json/write-str {:problems (addons/problems gid (graphs/head gid) (some-> (:node b) str) (some-> (:locale b) name))} :escape-unicode false))
@@ -618,14 +694,14 @@
                     (send-json! ex 200 (json/write-str v :escape-unicode false))
                     (send-text! ex 404 "no such version"))
         ;; conversations: beside the graph, not in its events
-        "conversations" (let [[status body] (conversations/api gid b)] (send-json! ex status (json/write-str body :escape-unicode false)))
+        "conversations" (let [[status body] (conversations/api gid b (visible-to who))] (send-json! ex status (json/write-str body :escape-unicode false)))
         ;; the in-app assistant's graph reads: MCP's read tools, the same run as
         ;; tools/call (loretile.server.mcp) — no name lists them; never a write
         "tools" (if (nil? (:name b))
                   (send-json! ex 200 (json/write-str (mcp/read-tools)))
                   (if-let [[text] (binding [mcp/*who* *person*] (mcp/run-read-tool gid (str (:name b)) (:args b)))]
                     (send-text! ex 200 text)
-                    (send-text! ex 404 (str (:name b) " is not a read tool"))))))))
+                    (send-text! ex 404 (str (:name b) " is not a read tool")))))))))
 
 (defn- saved-view-api!
   "POST /api/saved-view — {:id …} → one saved view {id graph title prompt
@@ -653,11 +729,10 @@
       (not (map? b)) (send-text! ex 400 "POST {:mine? :mentioned? :status? :q?}")
       ;; a browser's poll: has anything changed since? (one cheap row)
       (:stamp b) (send-json! ex 200 (json/write-str {:stamp (conversations/stamp)}))
-      :else (send-json! ex 200 (json/write-str (cond-> (conversations/listed (cond-> (select-keys b [:status :mine :mentioned :q :node-ids :limit])
-                                                                                 (:query b) (assoc :q (:query b))))
-                                                 ;; signed in: only the graphs they may view
-                                                 ;; ponytail: :counts stay every graph's — a person's own list, mine/mentioned
-                                                 (access/on?) (update :conversations (fn [cs] (filterv #(access/role (:graph %) *person*) cs))))
+      ;; signed in: only the graphs they may view — the limit and the counts too
+      :else (send-json! ex 200 (json/write-str (conversations/listed (cond-> (assoc (select-keys b [:status :mine :mentioned :q :node-ids :limit])
+                                                                                    :visible? (visible-to *person*))
+                                                                      (:query b) (assoc :q (:query b))))
                                                :escape-unicode false)))))
 
 (defn- changeset-api!
@@ -768,9 +843,9 @@
    client then owns."
   [ex]
   (client-api! ex (fn [actor p] (or (client-refusal actor p :editor true)
-                                    (let [new? (and (access/on?) (schema/graph-id? (:graph p)) (not (graphs/exists? (:graph p))))
-                                          [status body :as r] (patch/apply! p actor)]
-                                      (when (:stored body) (embedder/nudge!) (when new? (access/created! (:graph p) {:client actor})))
+                                    ;; a new graph: the client owns it, in the write's own transaction
+                                    (let [[_ body :as r] (binding [graphs/*on-create* (access/on-create {:client actor})] (patch/apply! p actor))]
+                                      (when (:stored body) (embedder/nudge!))
                                       r)))))
 
 (defn- schema-api!
@@ -811,10 +886,10 @@
    claim only while a sign-in mode is on."
   [ex]
   (client-api! ex (fn [actor p]
-                    ;; signed in: the client needs editor on the graph to start, post or withdraw,
-                    ;; viewer to read a card; a person deciding needs at least viewer there too
+                    ;; signed in: the client needs editor on the card's graph to start, post, decide or
+                    ;; withdraw, viewer to read a card; a person deciding needs at least viewer there too
                     (let [g (cards/graph-of p)
-                          need (if (#{"get" "decide"} (some-> (:op p) name)) :viewer :editor)
+                          need (if (= "get" (some-> (:op p) name)) :viewer :editor)
                           person (some-> (:on-behalf-of p) str)]
                       (or (when g (client-refusal actor {:graph g} need (= "start" (some-> (:op p) name))))
                           (when (and g person (access/on?) (not (access/role g {:id person :roles (people/roles-of person)})))
@@ -836,7 +911,7 @@
       (and (access/on?) (= "decide" (some-> (:op b) name))
            (let [g (cards/graph-of {:card (:card b)})] (and g (not (access/role g p)))))
       (send-json! ex 404 (json/write-str {:error (str "no card " (:card b))}))
-      :else (let [[status body] (cards/tasks-api p b (signing-in?))
+      :else (let [[status body] (cards/tasks-api p b (signing-in?) (visible-to p))
                   ;; … nor in their inbox
                   body (if (and (access/on?) (vector? (:tasks body)))
                          (update body :tasks (fn [ts] (filterv #(access/role (:graph %) p) ts)))
@@ -961,6 +1036,26 @@
                        (send-text! ex 405 "POST from this site"))
       (send-text! ex 404 "Not found"))))
 
+(defn- from-this-site?
+  "Does person request `ex` come from this site (CSRF, wiki/Sign-In.md § 7)?
+   The browser says so (Sec-Fetch-Site: same-origin), or its Origin — else
+   its Referer's — is the public url's ([:auth :public-url]) or this
+   request's own Host. A request with none of the three is no browser's (one
+   sends Origin with every cross-site POST): it passes — but not with a
+   session cookie, which only a browser holds."
+  [^HttpExchange ex]
+  (let [h (.getRequestHeaders ex)
+        site (.getFirst h "Sec-Fetch-Site")
+        origin (or (.getFirst h "Origin")
+                   (some-> (.getFirst h "Referer") (#(try (let [u (URI. %)] (str (.getScheme u) "://" (.getAuthority u))) (catch Exception _ "?")))))
+        host (.getFirst h "Host")]
+    (cond
+      (= "same-origin" site) true
+      (some? site) false
+      origin (or (oidc/same-origin? origin nil)
+                 (boolean (and host (= (str/replace origin #"^[A-Za-z][A-Za-z0-9+.-]*://" "") host))))
+      :else (not (and (oidc/on?) (not= :bearer (:via (meta *person*))))))))
+
 (def ^:private token-doors
   "Where other systems and agents come in with their own tokens, not through
    the sign-in proxy: they need no person."
@@ -992,10 +1087,11 @@
       (send-text! ex 401 (cond (config/get-in-config [:auth :trust-headers]) "no LORETILE_USER: the sign-in proxy names the person on every request"
                                (oidc/on?) "sign in first: /auth/login, or send Authorization: Bearer <token>"
                                :else "send Authorization: Bearer <token> — an access token from the identity provider"))
-      ;; a write the session cookie authenticates comes from this site, never another (CSRF);
-      ;; a bearer token is no cookie a browser sends by itself
-      (and (oidc/on?) *person* (not= :bearer (:via (meta *person*))) (not= "GET" (.getRequestMethod ex)) (str/starts-with? path "/api/") (not (token-doors path))
-           (not (oidc/same-origin? (.getFirst (.getRequestHeaders ex) "Origin") (.getFirst (.getRequestHeaders ex) "Sec-Fetch-Site"))))
+      ;; a person's write comes from this site, never another (CSRF) — in every sign-in mode:
+      ;; a proxy's headers and a session cookie both ride along whatever page sent it.
+      ;; A bearer token is nothing a browser sends by itself; a named client is no person
+      (and *person* (not= :bearer (:via (meta *person*))) (not (#{"GET" "HEAD"} (.getRequestMethod ex)))
+           (str/starts-with? path "/api/") (not (token-doors path)) (not (from-this-site? ex)))
       (send-text! ex 403 "a write from another site")
       (= path "/api/llm") (proxy! ex :url)
       (= path "/api/embed") (embed! ex)

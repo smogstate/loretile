@@ -81,6 +81,7 @@
                          (exec! db "DELETE FROM filters WHERE scope=?" gid)
                          (exec! db "DELETE FROM watches WHERE graph=?" gid)
                          (exec! db "DELETE FROM versions WHERE graph=?" gid)
+                         (exec! db "DELETE FROM release_events WHERE graph=?" gid)
                          (exec! db "DELETE FROM sync_refusals WHERE graph=?" gid)
                          nil))
     ;; its conversations: their own file, after (cut apart by a crash, the next
@@ -133,6 +134,13 @@
   ;; the graph, never in its events — no update, no delete but the graph's own
   (exec! db "CREATE TABLE IF NOT EXISTS versions (graph TEXT, version TEXT, kind TEXT, event_id TEXT, hash TEXT,
              snapshot TEXT, who TEXT, at INTEGER, note TEXT, PRIMARY KEY (graph, version))")
+  ;; where an imported release came from (versions/import!): a column a file made before gains
+  (when (empty? (rows db "SELECT 1 FROM pragma_table_info('versions') WHERE name='provenance'"))
+    (exec! db "ALTER TABLE versions ADD COLUMN provenance TEXT"))
+  ;; a release's approvals, rejections and checks (E11, maker-checker): append only —
+  ;; the release's state is read off them, its row never changes
+  (exec! db "CREATE TABLE IF NOT EXISTS release_events (graph TEXT, version TEXT, at INTEGER, actor TEXT, kind TEXT, data TEXT)")
+  (exec! db "CREATE INDEX IF NOT EXISTS release_events_of ON release_events (graph, version)")
   ;; what a data graph refused of its ontology's newest copy (graphs/sync-one!): one row
   ;; per data graph, gone once a copy reaches it, or with the graph
   (exec! db "CREATE TABLE IF NOT EXISTS sync_refusals (graph TEXT PRIMARY KEY, ontology TEXT, version TEXT, problem TEXT, at INTEGER)")

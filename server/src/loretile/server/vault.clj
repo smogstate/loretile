@@ -20,8 +20,16 @@
    RETENTION per field (its declaration's `retention`): «erasable» (the
    default) — erased on request; a period («P10Y») — kept that long, erasure
    refused until then, deleted by `purge!` after. Erasure deletes rows: a
-   reference to an erased value reads as nothing, in every graph that holds it
-   (a copy shares the original's rows — `graphs/copy!` copies references).
+   reference to an erased value reads as nothing, in every graph that holds it.
+
+   A REFERENCE IS BOUND TO ITS GRAPH: a row is its `graph`'s, and another
+   graph reads it only while it HOLDS it — a row of `vault_refs` (id, graph),
+   written when a copy, a pinned graph made from a release, an import or an
+   include carries the reference over (graphs/append! under `graphs/*carrying*`;
+   a write naming another graph's reference otherwise is refused). Erasure
+   deletes the graph's own rows and lets go of what it holds (a copy's erasure
+   never reaches the original); a graph deleted takes its rows, those another
+   graph holds passing to one of them (`drop-graph!`).
 
    ponytail: no key rotation (a new key makes every stored value unreadable:
    rotate by re-encrypting the rows — to build); one connection behind one
@@ -41,7 +49,10 @@
 (defprotocol Vault
   (put-value! [v graph node field value retention] "Store `value` → its reference id.")
   (values-of [v ids] "{id value} for the ids still held (an erased one is absent), with each one's :graph :node :field in (meta).")
-  (rows-of [v ids] "{id {:graph :node :field}} for the ids held.")
+  (rows-of [v ids] "{id {:graph :node :field :held-by #{graph …}}} for the ids held.")
+  (hold! [v graph ids] "Graph `graph` holds these references of other graphs (a copy's): it reads them.")
+  (let-go! [v graph node field] "Graph `graph` holds node `node`'s references (of `field`, or every field) no more → n.")
+  (drop-graph! [v graph now] "Graph `graph` deleted: its holds go, its rows another graph holds pass to one of them, the rest not retained past `now` are deleted → n deleted.")
   (found [v field value] "[[id node graph]] of the rows whose value of `field` is exactly `value`.")
   (erase! [v graph node field now] "Delete node `node`'s values (of `field`, or every field) in `graph` → {:erased n} | {:error :retained :detail until}.")
   (purge! [v now] "Delete every value past its retention → n.")
@@ -123,7 +134,10 @@
                      iv BLOB, ct BLOB, retention TEXT, at INTEGER, expires INTEGER)"
                    "CREATE INDEX IF NOT EXISTS vault_hmac ON vault (field, hmac)"
                    "CREATE INDEX IF NOT EXISTS vault_node ON vault (graph, node, field)"
-                   "CREATE INDEX IF NOT EXISTS vault_expires ON vault (expires) WHERE expires IS NOT NULL"]]
+                   "CREATE INDEX IF NOT EXISTS vault_expires ON vault (expires) WHERE expires IS NOT NULL"
+                   ;; the references a graph holds of another graph's rows (a copy's)
+                   "CREATE TABLE IF NOT EXISTS vault_refs (id TEXT, graph TEXT, PRIMARY KEY (id, graph))"
+                   "CREATE INDEX IF NOT EXISTS vault_refs_graph ON vault_refs (graph)"]]
         (.executeUpdate s sql)))
     {:conn c :stmts (atom {}) :lock (Object.)}))
 
@@ -140,8 +154,20 @@
                   id graph node field (hmac-of mac field value) iv ct (or retention "erasable") now (expires-at now retention))
       id))
   (rows-of [_ ids]
-    (into {} (for [[id g n f] (when (seq ids) (apply proj/rows db (str "SELECT id, graph, node, field FROM vault WHERE id IN (" (qs (count ids)) ")") ids))]
-               [id {:graph g :node n :field f}])))
+    (let [held (when (seq ids) (group-by first (apply proj/rows db (str "SELECT id, graph FROM vault_refs WHERE id IN (" (qs (count ids)) ")") ids)))]
+      (into {} (for [[id g n f] (when (seq ids) (apply proj/rows db (str "SELECT id, graph, node, field FROM vault WHERE id IN (" (qs (count ids)) ")") ids))]
+                 [id {:graph g :node n :field f :held-by (set (map second (get held id)))}]))))
+  (hold! [_ graph ids]
+    (doseq [id ids] (proj/exec! db "INSERT OR IGNORE INTO vault_refs (id, graph) VALUES (?,?)" id graph)))
+  (let-go! [_ graph node field]
+    (apply proj/exec! db (str "DELETE FROM vault_refs WHERE graph=? AND id IN (SELECT id FROM vault WHERE node=?" (when field " AND field=?") ")")
+           (cond-> [graph node] field (conj field))))
+  (drop-graph! [_ graph now]
+    (proj/transact! db #(do (proj/exec! db "DELETE FROM vault_refs WHERE graph=?" graph)
+                            (proj/exec! db "UPDATE vault SET graph=(SELECT min(r.graph) FROM vault_refs r WHERE r.id=vault.id)
+                                            WHERE graph=? AND EXISTS (SELECT 1 FROM vault_refs r WHERE r.id=vault.id)" graph)
+                            (proj/exec! db "DELETE FROM vault_refs WHERE EXISTS (SELECT 1 FROM vault v WHERE v.id=vault_refs.id AND v.graph=vault_refs.graph)")
+                            (proj/exec! db "DELETE FROM vault WHERE graph=? AND (expires IS NULL OR expires <= ?)" graph now))))
   (values-of [_ ids]
     (when-let [{:keys [enc]} (keys*)]
       (into {} (for [[id iv ct] (when (seq ids) (apply proj/rows db (str "SELECT id, iv, ct FROM vault WHERE id IN (" (qs (count ids)) ")") ids))
@@ -159,6 +185,7 @@
       (if until
         {:error :retained :detail until}
         (proj/transact! db #(let [n (count (apply proj/rows db (str "SELECT id FROM vault WHERE " where) ps))]
+                              (apply proj/exec! db (str "DELETE FROM vault_refs WHERE id IN (SELECT id FROM vault WHERE " where ")") ps)
                               (apply proj/exec! db (str "DELETE FROM vault WHERE " where) ps)
                               {:erased n})))))
   (purge! [_ now]
@@ -166,7 +193,9 @@
       (proj/exec! db "DELETE FROM vault WHERE expires IS NOT NULL AND expires <= ?" now)
       n))
   (forget! [_ ids]
-    (when (seq ids) (apply proj/exec! db (str "DELETE FROM vault WHERE id IN (" (qs (count ids)) ")") ids))))
+    (when (seq ids)
+      (apply proj/exec! db (str "DELETE FROM vault_refs WHERE id IN (" (qs (count ids)) ")") ids)
+      (apply proj/exec! db (str "DELETE FROM vault WHERE id IN (" (qs (count ids)) ")") ids))))
 
 (defonce ^:private default
   (delay (let [p (path-of @config/current)] (log "the vault in" p (if (keyed?) "(a key is set)" "(no key: personal fields refused)"))
@@ -181,7 +210,8 @@
 (defn may-see?
   "May the caller who reads graph `gid` see node `node`'s personal values?
    Any viewer of the graph, for now — the HOOK for Sign-In § 4b's rules
-   within a graph (`person` the request's, nil without sign-in)."
+   within a graph (`person` the request's, nil without sign-in); every read
+   and find passes it (graphs/personal-values, personal-find)."
   [_person _gid _node]
   true)
 

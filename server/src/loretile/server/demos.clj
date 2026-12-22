@@ -122,8 +122,10 @@
   [gid evs]
   (when-let [v (some (fn [e] (some (fn [[op a]] (when (= :graph-set op) (or (:pack-version a) (:shipped-version a)))) (:ops e))) (reverse evs))]
     (let [[st body] (binding [graphs/*seeding* true] (versions/publish! gid {:version v :who "seed" :note "shipped"}))]
-      (when-not (or (= 200 st) (= :unchanged (:error body)))
-        (log "shipped graph" gid "version" v "not published:" (:text body))))))
+      (if-not (or (= 200 st) (= :unchanged (:error body)))
+        (log "shipped graph" gid "version" v "not published:" (:text body))
+        ;; a shipped release is approved by «loretile» itself (E11): nobody's change to check
+        (when-let [rv (or (:version body) (:last body))] (versions/approved! gid rv "loretile"))))))
 
 (defn- sha256 [^String s]
   (format "%064x" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes s "UTF-8")))))

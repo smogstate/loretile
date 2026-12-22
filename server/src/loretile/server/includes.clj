@@ -42,9 +42,9 @@
   "What each data graph on `gid` would refuse of copy op `op` (the ontology
    as the change leaves it, `after`) — the guard's migration branch, every
    problem, capped; only those with any."
-  [gid after op]
+  [gid after op visible?]
   (let [plan (fold/rename-plan (fold/relation-renames after) op)]
-    (vec (for [d (take data-cap (graphs/data-graphs-of gid))
+    (vec (for [d (take data-cap (filter visible? (graphs/data-graphs-of gid)))
                :let [k (when (seq plan) (:kg (graphs/kg-of d)))
                      e {:ev/id (str (random-uuid)) :ev/ns d :ev/actor graphs/sync-actor :ev/ts (System/currentTimeMillis)
                         :ev/type :change :ops (fold/sync-ops k op plan)}
@@ -55,11 +55,12 @@
 (defn include!
   "Graph `gid` (an ontology) moves its includes: `includes` [{:urn
    versioned-URN :prefix?}], `remove` [base URN …], `preview`; `actor` writes
-   it. → [status body]: 200 {:graph :includes :head :synced [data graph …]}
+   it; `visible?` (a graph id → may the caller view it; signed in, their
+   role) bounds the data graphs the answer names. → [status body]: 200 {:graph :includes :head :synced [data graph …]}
    (preview: {:graph :includes :problems [..] :data [{:graph :problems}]});
    400 a body that names no version, 404 an unpublished one, 422 the guard's
    refusal {:error :problems [{:error :detail :text}]}."
-  [gid {:keys [includes remove preview actor]}]
+  [gid {:keys [includes remove preview actor visible?] :or {visible? (constantly true)}}]
   (let [asks (when (sequential? includes) includes)
         removes (when (sequential? remove) (mapv str remove))
         no (fn [st error text] [st {:error error :text text}])
@@ -92,11 +93,11 @@
                     after (fold/apply-event kg ev)
                     op (when (empty? ps) (fold/ontology-copy-op after gid (str "preview-" now)))]
                 [200 (cond-> {:graph gid :includes includes :problems (mapv with-text ps)}
-                       op (assoc :data (data-problems gid after op)))])
+                       op (assoc :data (data-problems gid after op visible?)))])
               (let [r (binding [fold/*including* true]
                         (graphs/patch! gid e nil false (fn [{:keys [kg]}] (:ops (build @kg)))))]
                 (cond
                   (map? (:error r)) [422 {:error :refused :problems [(with-text (:error r))]}]
                   (:status r) [(:status r) {:error (:error r) :text (str (:error r))}]
                   :else [200 {:graph gid :includes (:includes @built) :head (:head r)
-                              :synced (graphs/data-graphs-of gid)}])))))))))
+                              :synced (filterv visible? (graphs/data-graphs-of gid))}])))))))))
