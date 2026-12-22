@@ -215,6 +215,12 @@
       (is (:error (graphs/append! core [(ev core [[:node-set "X" {:title "X"}]])] nil)))
       (is (= 403 (first (versions/publish! core {:version "1.1.0"}))))
       (is (empty? (graphs/data-graphs-of core)))
+      (testing "«Flow», a pack including «Core»: seeded after it, its intent expanded, published"
+        (let [flow (schema/pack-id "flow")]
+          (is (= "1.0.1" (:version (first (versions/versions flow)))))
+          (is (= [(str core ":1.0.0")] (map :urn (pins flow))))
+          (is (= {:graph core} (:included-from (node flow "core/Party"))))
+          (is (graphs/demo? flow))))
       (testing "an intent expands into the real include, from the published snapshot"
         (let [U "urn:test:inc:uses-core"
               evs (loretile.server.demos/expand-intents

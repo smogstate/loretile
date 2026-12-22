@@ -144,6 +144,7 @@
    (zipmap ["events" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "review"
             "galaxies" "galaxy" "expand" "path" "select" "find" "cycles" "scene" "query" "filter"
             "views" "filters" "filter-check" "compare" "result" "check-change" "tools" "versions" "version" "synced"
+            "addon-problems" "addon-actions"
             ;; a copy reads its source; the copy is the copier's own (`created!`)
             "copy"]
            (repeat :viewer))
@@ -151,6 +152,8 @@
    (zipmap ["delete" "access" "grant"] (repeat :owner))
    {"conversations" (writing #{"start" "post" "decide" "release" "reopen" "resolve"})
     "watches" (writing #{"watch" "unwatch"})
+    ;; personal values (E14): read and found by a viewer, erased by an editor
+    "vault" (writing #{"erase"})
     ;; a personal view a viewer keeps; a pinned one, or another's, is the editors'
     "view-save" (fn [who b] (if (or (get-in b [:view :pinned]) (not (own-view? who (get-in b [:view :id])))) :editor :viewer))
     "view-delete" (fn [who b] (if (and (:id b) (scenes/saved-view (:id b)) (own-view? who (:id b))) :viewer :editor))}))

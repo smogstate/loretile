@@ -20,6 +20,7 @@
             [loretile.blobs :as blobs]
             [loretile.conversations :as conv]
             [loretile.exercise :as ex]
+            [loretile.schema :as schema]
             [loretile.session :as session]
             [loretile.tour :as tour]
             [loretile.scene :as scene]
@@ -2054,12 +2055,13 @@
 
 (defn- ready-models
   "The whole ontology graphs a graph can be put on — this device's and the
-   server's, as the «new graph» form offers them: [{:id :title}]."
+   server's, as the «new graph» form offers them (a shipped pack is included,
+   never bound): [{:id :title}]."
   []
   (let [l @sync/listed]
     (->> (concat (store/ontology-graphs)
                  (when (sequential? l) (filter #(and (= fold/types-ontology (:ontology %)) (not (:archived %))) l)))
-         (filter #(store/whole-ontology? (:id %)))
+         (filter #(and (store/whole-ontology? (:id %)) (not (schema/pack? (:id %)))))
          (reduce (fn [acc r] (if (some #(= (:id r) (:id %)) acc) acc (conj acc r))) []))))
 
 (defn- derive-card

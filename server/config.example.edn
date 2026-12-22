@@ -90,6 +90,10 @@
  ;; add-ons asked for a graph's problems (E13), shown with its gaps:
  ;; POST <url>/problems {graph node?} → [{node? text severity}]
  ;; :addons {"flow" {:url "https://flow.acme.com/checker" :token "…"}}            ; env: ADDONS (EDN)
+ ;;   … with actions (E2): :edge "https://flow.acme.com" (the browser posts <edge>/action; else :url)
+ ;;   :pack "urn:loretile:pack:flow" (whose names its actions use); the actions it serves at GET <url>/actions,
+ ;;   or :actions [{:id "start" :type "flow/Process" :title "Start" :form "case-type" :requires [:no-gaps :released]}]
+ ;;   — needs :clients {"flow" {:ticket-key "…"}} too
 
  ;; task cards (wiki/Cards.md): a client of [:api :clients] posts them to POST /api/cards;
  ;; per client, the key its E18 tickets are signed with and where the app sends a

@@ -65,15 +65,16 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   }));
   check(!/устройств|сервер/i.test(first.text), 'the first visit says nothing of a device or a server');
   check(!first.lead, 'no lead above a list that has graphs in it');
-  // the shipped pack «Основа» is listed too — a read-only ontology, no example (wiki/Ontology-Includes.md slice 5)
-  const demoRows = first.rows.filter((r) => r.t !== 'Основа');
-  check(first.rows.length === 9 && demoRows.length === 8 && demoRows.every((r) => r.ex && r.meta.length > 20)
-    && first.rows.some((r) => r.t === 'Основа' && r.ex === false)
-    && new Set(demoRows.map((r) => r.t)).size === 8 && (first.text.match(/SQL для аналитиков/g) || []).length === 1,
+  // the shipped packs «Основа» and «Flow» are listed too — read-only ontologies, no examples (wiki/Ontology-Includes.md slice 5)
+  const packs = ['Основа', 'Flow'];
+  const demoRows = first.rows.filter((r) => !packs.includes(r.t));
+  check(first.rows.length === 12 && demoRows.length === 10 && demoRows.every((r) => r.ex && r.meta.length > 20)
+    && packs.every((p) => first.rows.some((r) => r.t === p && r.ex === false))
+    && new Set(demoRows.map((r) => r.t)).size === 10 && (first.text.match(/SQL для аналитиков/g) || []).length === 1,
     `the demos are shown ONCE: rows of the one list, tagged «пример», each with its line (${first.rows.map((r) => r.t).join(' | ')})`);
   check(first.extra === 0, 'no demo cards, no «Демо-графы» button, no dialog');
   const chips0 = await chips();
-  check(chips0.some(([f, n, on]) => f === 'all' && n === 9 && on) && chips0.some(([f, n]) => f === 'examples' && n === 8)
+  check(chips0.some(([f, n, on]) => f === 'all' && n === 12 && on) && chips0.some(([f, n]) => f === 'examples' && n === 10)
     && chips0.map((c) => c[0]).join() === 'all,models,data,courses,examples', `the list's chips count what they show; one that would show nothing is absent (${JSON.stringify(chips0)})`);
   check(await page.$eval('.first-visit input.new-graph-kind:checked', (e) => e.value).catch(() => '') === 'model',
     'the form starts on «Свою онтологию», never on a course');
@@ -453,7 +454,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const all = await shown();
     let cs = await chips();
     const n = (f) => (cs.find((c) => c[0] === f) || [])[1];
-    check(n('all') === all.length && n('examples') === 8 && n('models') >= 3 && n('courses') >= 4 && n('data') >= 5 && n('copies') === undefined,
+    check(n('all') === all.length && n('examples') === 10 && n('models') >= 3 && n('courses') >= 4 && n('data') >= 5 && n('copies') === undefined,
       `the chips count all, models, data, courses and examples — no «copies» (${JSON.stringify(cs)})`);
     await page.click('.filter-chip[data-filter="models"]'); await sleep(200);
     let rows = await shown();

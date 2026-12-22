@@ -197,6 +197,9 @@
    [:learning-model :ui/demo-learning-model-t :ui/demo-learning-model]
    ;; «Бизнес», a ready model of how a business works (kg/demo/build_business_model.py)
    [:business-model :ui/demo-business-model-t :ui/demo-business-model]
+   ;; «Lending», Flow's demo: an ontology including Core and Flow, and a definitions graph on it (kg/demo/build_lending.py)
+   [:lending :ui/demo-lending-t :ui/demo-lending]
+   [:lending-model :ui/demo-lending-model-t :ui/demo-lending-model]
    [:guide :ui/demo-guide-t :ui/demo-guide]])
 
 (defn demo-title

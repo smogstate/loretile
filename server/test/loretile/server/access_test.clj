@@ -8,7 +8,8 @@
             [loretile.server.config :as config]
             [loretile.server.graphs :as graphs]
             [loretile.server.main :as main]
-            [loretile.server.projection :as proj])
+            [loretile.server.projection :as proj]
+            [loretile.server.versions :as versions])
   (:import (com.sun.net.httpserver Headers HttpExchange)
            (java.io ByteArrayInputStream ByteArrayOutputStream)
            (java.net URI)
@@ -71,7 +72,7 @@
       (is (nil? (access/grant! g "*" nil (:id owner))) "nobody else by «everyone»")
       (is (nil? (access/grant! g (:id viewer) :viewer (:id owner))))
       (doseq [[op _] access/op-roles
-              :let [b (case op "conversations" {:op "list"} "watches" {:op "list"} "view-save" {:view {:title "mine"}} "view-delete" {:id "none"} {})
+              :let [b (case op "conversations" {:op "list"} "watches" {:op "list"} "vault" {:op "read"} "view-save" {:view {:title "mine"}} "view-delete" {:id "none"} {})
                     need (access/needed op viewer b)]]
         (doseq [[p r] [[owner :owner] [editor :editor] [viewer :viewer]]]
           (is (= (when-not (access/at-least? r need) 403) (first (access/refusal g p op b)))
@@ -84,6 +85,8 @@
         (is (= :editor (access/needed "view-save" viewer {:view {:title "t" :pinned true}})) "a pinned view is the editors'")
         (is (= :viewer (access/needed "view-save" viewer {:view {:title "t"}})) "a personal one a viewer's")
         (is (= :editor (access/needed "view-delete" viewer {:id "no-such-view"}))))
+      (testing "every graph op the server answers has a row (signed in, one without is refused to all)"
+        (is (empty? (remove access/op-roles @#'main/graph-ops))))
       (testing "an op without a row is refused, whatever the role"
         (is (= 403 (first (access/refusal g owner "brand-new-op" {}))))
         (is (= 403 (first (access/refusal g (who "boss@acme.com" "admin") "brand-new-op" {})))))
@@ -226,6 +229,46 @@
       (testing "a person in the browser: «everyone» views it (the new-graph default)"
         (is (= 200 (first (call "POST" "/api/graph/rows" :login "p@acme.com" :body {:graph g}))))))
    nil {:api {:clients {"billing" "tok-b" "other" "tok-o"}}}))
+
+;; Flow (wiki/Flow.md § 3–4) reads a definitions graph's releases and makes its
+;; cases graphs pinned from one — as the named client `flow`, no person there
+(deftest a-client-reads-releases-and-makes-pinned-graphs
+  (let [O (uniq "defs-model") D (uniq "defs") C (uniq "cases")
+        body #(str "{\"graph\":\"" %1 "\"" %2 "}")]
+    (graph! O "a-1234abcd" [:graph-set {:ontology "ontology" :title "M"}] [:node-set "Loan" {:title "Loan"}])
+    (is (= 200 (first (versions/publish! O {:version "1.0.0" :who "a"}))))
+    (graph! D "a-1234abcd" [:graph-set {:ontology O :title "Definitions"}])
+    (graph! D "a-1234abcd" [:node-set "l1" {:kind :Loan :title "Loan 1"}])
+    (is (= 200 (first (versions/publish! D {:who "a"}))))
+    (signed-in
+     #(do
+        (testing "no person and no client token: 401; a client token opens only the client graph ops"
+          (is (= 401 (first (call "POST" "/api/graph/versions" :body (body D "")))))
+          (is (= 401 (first (call "POST" "/api/graph/rows" :token "tok-f" :body (body D ""))))))
+        (testing "judged by the client's grants: none on the graph — 404, as for a person"
+          (is (= 404 (first (call "POST" "/api/graph/versions" :token "tok-f" :body (body D ""))))))
+        (access/grant! D "client:flow" :viewer "a-1234abcd")
+        (testing "a viewer reads the releases and one release's snapshot"
+          (let [[s txt] (call "POST" "/api/graph/versions" :token "tok-f" :body (body D ""))]
+            (is (= 200 s) txt)
+            (is (= "r1" (:version (first (edn/read-string txt))))))
+          (let [[s txt] (call "POST" "/api/graph/version" :token "tok-f" :body (body D ",\"version\":\"r1\""))]
+            (is (= 200 s) txt)
+            (is (str/includes? txt "\"l1\""))))
+        (testing "the ontology's version, by its versioned URN: viewed through the graph on it"
+          (is (= 200 (first (call "POST" "/api/graph/version" :token "tok-f" :body (str "{\"urn\":\"" O ":1.0.0\"}"))))))
+        (testing "create-pinned from the release: the client owns the new graph, its change is the client's"
+          (let [[s txt] (call "POST" "/api/graph/create-pinned" :token "tok-f"
+                              :body (body C (str ",\"title\":\"Cases\",\"from-release\":{\"graph\":\"" D "\",\"version\":\"r1\"}")))]
+            (is (= 200 s) txt)
+            (is (= :owner (access/role C {:client "flow"})))
+            (is (= #{"flow"} (set (map :ev/actor (:events (graphs/events-after C 0 nil))))))))
+        (testing "another client sees none of it"
+          (is (= 404 (first (call "POST" "/api/graph/version" :token "tok-o" :body (body D ",\"version\":\"r1\""))))))
+        (testing "a person needs no token: the client's token does not stand in for one"
+          (is (= 404 (first (call "POST" "/api/graph/versions" :login "p@acme.com" :token "tok-f" :body (body D ""))))
+              "a person is judged as that person — no grant on D, so no graph")))
+     {:new-graph-access :none} {:api {:clients {"flow" "tok-f" "other" "tok-o"}}})))
 
 (deftest off-is-exactly-today
   (let [g (uniq "off")]

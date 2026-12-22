@@ -3,13 +3,25 @@
    loretile.server.addons): a tiny fake add-on answers POST /problems; the core
    asks it with its token, keeps the answer per graph head, marks each
    problem with the add-on's name, and an add-on that is down answers nothing
-   — quickly, and quietly."
+   — quickly, and quietly. Its ACTIONS per type (E2): declared in config,
+   offered only where the type, the condition, the roles and the
+   requirements (no gaps, a release) hold."
   (:require [clojure.data.json :as json]
             [clojure.test :refer [deftest is testing]]
             [loretile.server.addons :as addons]
-            [loretile.server.config :as config])
+            [loretile.server.config :as config]
+            [loretile.server.graphs :as graphs]
+            [loretile.server.versions :as versions])
   (:import (com.sun.net.httpserver HttpHandler HttpServer)
-           (java.net InetSocketAddress ServerSocket)))
+           (java.net InetSocketAddress ServerSocket)
+           (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)))
+
+(when-not (graphs/configured?)
+  (reset! config/current
+          (config/build {:graphs {:url (str "sqlite://" (Files/createTempDirectory "loretile-addons" (make-array FileAttribute 0))
+                                            "/loretile.sqlite3")}}
+                        {})))
 
 (defn- fake-addon
   "A server answering POST /problems with (answer body-read) as JSON; every
@@ -22,6 +34,14 @@
                         (let [b (json/read-str (slurp (.getRequestBody ex)) :key-fn keyword)
                               out (.getBytes (json/write-str (answer b)) "UTF-8")]
                           (swap! seen conj [b (.getFirst (.getRequestHeaders ex) "Authorization")])
+                          (.sendResponseHeaders ex 200 (alength out))
+                          (with-open [o (.getResponseBody ex)] (.write o out))))))
+    (.createContext s "/actions"
+                    (reify HttpHandler
+                      (handle [_ ex]
+                        (let [out (.getBytes (json/write-str [{:id "where-is-it" :type "Step" :title "Where is it"}
+                                                              {:id "nameless"}]) "UTF-8")]
+                          (swap! seen conj [:actions (.getFirst (.getRequestHeaders ex) "Authorization")])
                           (.sendResponseHeaders ex 200 (alength out))
                           (with-open [o (.getResponseBody ex)] (.write o out))))))
     (.start s)
@@ -67,3 +87,92 @@
          (:addons (config/build {:addons {"flow" {:url "https://flow.acme.com" :token "t"}}} {}))))
   (is (thrown? Exception (config/build {:addons {"flow" {:url "ftp://x"}}} {})))
   (is (= {"flow" {:url "http://localhost:9"}} (:addons (config/build {} {"ADDONS" "{\"flow\" {:url \"http://localhost:9\"}}"})))))
+
+;; --- actions per type (E2) ------------------------------------------------------------
+
+(defn- write! [gid & ops]
+  (let [r (graphs/append! gid [{:ev/id (str (random-uuid)) :ev/ns gid :ev/actor "a-anna" :ev/ts (System/currentTimeMillis) :ev/type :change :ops (vec ops)}] nil)]
+    (assert (nil? (:error r)) (pr-str r))
+    r))
+
+(deftest an-addons-actions-apply-where-declared
+  (let [O "urn:test:actions:model" D "urn:test:actions:defs"
+        seen (atom [])
+        s (fake-addon seen (fn [_] [{:node "p4" :text "the table names no row" :severity "error"}
+                                         {:node "p4" :text "a warning blocks nothing"}
+                                         {:node "p1" :text "a warning blocks nothing"}]))
+        before @config/current
+        start {:id "start" :title {:en "Start" :ru "Начать"} :type "Runnable" :when "state = \"active\"" :form "case-type"
+               :roles ["Advisor"] :requires [:no-gaps :released]}
+        anna {:id "a-anna" :roles ["advisor"]}
+        on (fn [id & [who]] (mapv :id (addons/actions D id (or who anna))))]
+    (write! O [:graph-set {:ontology "ontology" :title "Processes"}]
+            [:node-set "Runnable" {:kind :interface :title "Runnable"}]
+            [:node-set "Process" {:title "Process" :properties {"fields" {"case-type" {"value" "type-ref"} "state" {"value" "text"}}}}]
+            [:node-set "Application" {:title "Application" :properties {"fields" {"amount" {"value" "integer" "required" true}}}}]
+            [:node-set "Step" {:title "Step"}]
+            [:edge-set "Process" :implements "Runnable" {}]
+            [:edge-set "Process" :starts-with "Step" {:label "starts with" :properties {"min" 1}}])
+    (is (= 200 (first (versions/publish! O {:version "1.0.0"}))))
+    (write! D [:graph-set {:ontology O :title "Definitions"}])
+    (graphs/sync-settled! 15000)
+    (write! D [:node-set "s1" {:kind :Step :title "S1"}]
+            [:node-set "p1" {:kind :Process :title "P1" :properties {"case-type" "Application" "state" "active"}}]
+            [:node-set "p2" {:kind :Process :title "P2" :properties {"case-type" "Application" "state" "draft"}}]
+            [:node-set "p3" {:kind :Process :title "P3" :properties {"case-type" "Application" "state" "active"}}]
+            [:node-set "p4" {:kind :Process :title "P4" :properties {"case-type" "Application" "state" "active"}}]
+            [:edge-set "p1" :starts-with "s1" {}] [:edge-set "p2" :starts-with "s1" {}] [:edge-set "p4" :starts-with "s1" {}])
+    (try
+      (swap! config/current assoc
+             :addons {"flow" {:url (str "http://127.0.0.1:" (.getPort (.getAddress s))) :edge "https://flow.test/edge/"
+                              :actions [start {:id "look" :title "Look" :type "Step"}]}}
+             :clients {"flow" {:ticket-key (apply str (repeat 40 "k"))}})
+      (testing "not released: Start is absent; an action requiring nothing is there"
+        (is (= [] (on "p1")))
+        (is (= ["look"] (on "s1"))))
+      (is (= "r1" (:version (second (versions/publish! D {})))))
+      (testing "released, active, no gaps, the person an advisor: Start, its form the type its field names"
+        (let [[a :as as] (addons/actions D "p1" anna)]
+          (is (= 1 (count as)))
+          (is (= {:addon "flow" :id "start" :label {:en "Start" :ru "Начать"} :url "https://flow.test/edge/action" :form "Application"}
+                 (dissoc a :fields)))
+          (is (= ["amount"] (mapv :name (:fields a))))))
+      (testing "the condition, the gaps, an add-on's error (a warning blocks nothing), the roles"
+        (is (= [] (on "p2")) "draft: its condition fails")
+        (is (= [] (on "p3")) "starts with nothing: a link rule short of its min")
+        (is (= [] (on "p4")) "the add-on names an error on it")
+        (is (= [] (on "p1" {:id "a-bob" :roles ["clerk"]})) "not an advisor")
+        (is (= [] (addons/actions D "p1" nil)) "nobody signed in"))
+      (testing "no actions in config: what the add-on serves at GET /actions, asked once and kept"
+        (swap! config/current update-in [:addons "flow"] dissoc :actions)
+        (is (= [{:addon "flow" :id "where-is-it" :label {:en "Where is it"} :url "https://flow.test/edge/action"}]
+               (addons/actions D "s1" anna)) "a declaration naming no type dropped")
+        (addons/actions D "s1" anna)
+        (is (= 1 (count (filter #(= :actions (first %)) @seen))) "kept, not asked again"))
+      (testing "an add-on with no ticket key offers nothing: its actions could not be run"
+        (swap! config/current assoc :clients {})
+        (is (= [] (on "p1"))))
+      (finally
+        (reset! config/current before)
+        (.stop s 0)))))
+
+(deftest an-action-is-checked-as-declared
+  (let [ok {:id "start" :title "Start" :type "flow/Process" :form "case-type" :requires [:no-gaps :released]}
+        cfg (fn [a] (config/build {:addons {"flow" {:url "https://flow.acme.com" :edge "https://flow.acme.com/edge" :actions [a]}}} {}))]
+    (is (= [ok] (get-in (cfg ok) [:addons "flow" :actions])))
+    (is (some? (cfg (assoc ok :title {:en "Start" :ru "Начать"}))) "a title per language")
+    (is (thrown? Exception (cfg (dissoc ok :type))))
+    (is (thrown? Exception (cfg (assoc ok :requires [:everything]))))
+    (is (thrown? Exception (config/build {:addons {"flow" {:url "https://flow.acme.com" :edge "ftp://x"}}} {})))))
+
+(deftest a-problems-request-names-the-readers-language
+  (let [seen (atom [])
+        s (fake-addon seen (fn [_] []))
+        before @config/current]
+    (try
+      (swap! config/current assoc :addons {"flow" {:url (str "http://127.0.0.1:" (.getPort (.getAddress s)))}})
+      (addons/problems "urn:test:addons:lang" 1 nil "de")
+      (addons/problems "urn:test:addons:lang" 1 nil "xx")
+      (is (= [{:graph "urn:test:addons:lang" :locale "de"} {:graph "urn:test:addons:lang"}] (mapv first @seen))
+          "ru, de or en sent along; another language not")
+      (finally (reset! config/current before) (.stop s 0)))))

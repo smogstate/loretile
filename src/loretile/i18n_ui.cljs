@@ -1053,6 +1053,13 @@
    ;; an add-on's problems shown as gaps (E13)
    :ui/addon-from {:ru "по словам «{addon}»" :de "laut „{addon}“" :en "says “{addon}”"}
    :ui/addon-problems-head {:ru "Замечания подключённых систем ({n})" :de "Hinweise angebundener Systeme ({n})" :en "Notes from connected systems ({n})"}
+   ;; an add-on's actions on a node (wiki/Flow.md § 14, E2); {label} is the action's own, from the server's settings
+   :ui/action-send {:ru "{label}: отправить" :de "{label}: absenden" :en "{label}: send"}
+   :ui/action-busy {:ru "{label}: отправляется…" :de "{label}: wird gesendet…" :en "{label}: sending…"}
+   :ui/action-done {:ru "{label}: готово." :de "{label}: erledigt." :en "{label}: done."}
+   :ui/action-open {:ru "Открыть" :de "Öffnen" :en "Open"}
+   :ui/action-failed {:ru "{label}: не получилось — {why}" :de "{label}: hat nicht geklappt — {why}" :en "{label}: it did not work — {why}"}
+   :ui/action-unreachable {:ru "подключённая система не отвечает" :de "das angebundene System antwortet nicht" :en "the connected system does not answer"}
    :ui/error-own-name-slash {:ru "Имя «{detail}» содержит «/» — так называются объявления подключённых онтологий (префикс/имя). Назовите без «/»." :de "Der Name „{detail}“ enthält „/“ — so heißen Deklarationen eingebundener Ontologien (Präfix/Name). Wählen Sie einen Namen ohne „/“." :en "The name “{detail}” holds a “/” — that is how an included ontology's declarations are named (prefix/name). Name it without “/”."}
    :ui/import-forked {:ru "Онтология импортирована как самостоятельная: подключённые объявления стали её собственными и больше не обновляются." :de "Ontologie als eigenständige importiert: die eingebundenen Deklarationen sind jetzt ihre eigenen und werden nicht mehr aktualisiert." :en "Ontology imported on its own: its included declarations are now its own and are no longer updated."}
    :ui/error-bad-edn {:ru "Файл не прочитан: это не log.edn — граф не изменился." :de "Datei nicht gelesen: das ist kein log.edn — der Graph ist unverändert." :en "File not read: this is not a log.edn — the graph is unchanged."}
@@ -1301,6 +1308,10 @@
    :ui/demo-learning-model {:ru "онтология для курсов: факты, понятия, процедуры, принципы, решения, разделы и заблуждения" :de "Ontologie für Kurse: Fakten, Begriffe, Verfahren, Prinzipien, Urteile, Abschnitte und Fehlvorstellungen" :en "an ontology for courses: facts, concepts, procedures, principles, judgments, sections and misconceptions"}
    :ui/demo-business-model-t {:ru "Бизнес" :de "Geschäft" :en "Business"}
    :ui/demo-business-model {:ru "онтология: процессы и шаги, роли и команды, системы, бизнес-объекты, документы, правила, показатели" :de "Ontologie: Prozesse und Schritte, Rollen und Teams, Systeme, Geschäftsobjekte, Dokumente, Regeln, Kennzahlen" :en "an ontology: processes and steps, roles and teams, systems, business objects, documents, rules, measures"}
+   :ui/demo-lending-model-t {:ru "Онтология кредитования" :de "Kreditontologie" :en "Lending ontology"}
+   :ui/demo-lending-model {:ru "онтология: заявка на кредит с персональными полями, формы, роли, каналы — на пакетах «Основа» и «Flow»" :de "Ontologie: ein Kreditantrag mit personenbezogenen Feldern, Formulare, Rollen, Kanäle — auf den Paketen «Basis» und «Flow»" :en "an ontology: a loan application with personal fields, forms, roles, channels — on the «Core» and «Flow» packs"}
+   :ui/demo-lending-t {:ru "Кредитование — процессы" :de "Kreditvergabe — Prozesse" :en "Lending — processes"}
+   :ui/demo-lending {:ru "определения Flow: процесс «Одобрение кредита» с таблицей оценки, задачами, вызовом и тестами — на «Онтологии кредитования»" :de "Flow-Definitionen: der Prozess «Kreditgenehmigung» mit Bewertungstabelle, Aufgaben, Aufruf und Tests — auf der «Kreditontologie»" :en "Flow definitions: the process «Loan approval» with a scoring table, tasks, a call and tests — on the «Lending ontology»"}
    :ui/demo-platform-model-t {:ru "Онтология платформы" :de "Plattformontologie" :en "Platform ontology"}
    :ui/demo-platform-model {:ru "онтология: типы, поля, форматы значений, правила связей" :de "Ontologie: Typen, Felder, Werteformate, Verknüpfungsregeln" :en "an ontology: types, fields, value formats, link rules"}
    :ui/load-demo {:ru "Загрузить демо-граф" :de "Demo-Graph laden" :en "Load the demo graph"}

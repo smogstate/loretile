@@ -107,3 +107,10 @@
     (testing "an admin deletes, and admin wins over viewer"
       (is (not (no? (as "admin") "delete")))
       (is (not (no? (as "viewer" "admin") "append"))))))
+
+(deftest a-signed-in-query-is-a-step
+  ;; `as-person` names the author on every browser body; a step takes none (it was refused: «:author disallowed key»)
+  (let [b (binding [main/*person* {:id "u-0123456789abcdef" :name "x"}]
+            (#'main/as-person {:graph "urn:test:q" :text "MATCH (n) RETURN n"}))]
+    (is (contains? b :author))
+    (is (nil? (second (loretile.server.scenes/checked [(main/step-of "query" b)]))))))

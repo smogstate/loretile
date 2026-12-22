@@ -1,0 +1,150 @@
+// An add-on's actions per type (wiki/Flow.md § 14, E2): a fake add-on is
+// declared in the server's config with «Start» on the type Process — a form
+// (the type its node's `case-type` names), the role «advisor», no gaps and a
+// release required. The button shows in the node's popup only once the graph
+// is released, only on a node without gaps, only for a person with the role
+// (signed in by the proxy: LORETILE_USER, LORETILE_ROLES); running it opens
+// the form, posts to the fake edge with a valid E18 ticket and shows the
+// answer — a link to the new case — or the edge's refusal in its words.
+// Usage: node test/addon-actions-check.js (it starts the server: test/lib/app.js)
+const crypto = require('crypto');
+const http = require('http');
+const puppeteer = require('puppeteer-core');
+const { startApp } = require('./lib/app');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
+
+const ONT = 'urn:test:actions:model', DATA = 'urn:test:actions:defs', CASES = 'urn:test:actions:cases';
+const KEY = 'k'.repeat(40);
+const LOGIN = 'ada@acme.com';
+const ADA = 'u-' + crypto.createHash('sha256').update(LOGIN).digest('hex').slice(0, 16);
+const b64 = (s) => Buffer.from(s, 'base64url');
+
+(async () => {
+  // the add-on: its checker (no problems) and its edge (checks the ticket, «starts» a case)
+  const got = [];
+  const srv = http.createServer((req, res) => {
+    res.setHeader('access-control-allow-origin', '*');
+    res.setHeader('access-control-allow-headers', req.headers['access-control-request-headers'] || 'authorization, content-type');
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      res.setHeader('content-type', 'application/json');
+      if (req.url === '/problems') return res.end('[]');
+      const [h, p, s] = String(req.headers.authorization || '').replace(/^Bearer /, '').split('.');
+      const sig = crypto.createHmac('sha256', KEY).update(h + '.' + p).digest();
+      const claims = JSON.parse(b64(p || '').toString() || '{}');
+      const ok = s && crypto.timingSafeEqual(sig, b64(s)) && claims.aud === 'flow' && claims.exp > Date.now() / 1000;
+      const d = JSON.parse(body || '{}');
+      got.push({ url: req.url, ok, claims, d });
+      if (!ok) { res.writeHead(401); return res.end('{"error":"bad ticket"}'); }
+      if (d.action === 'where-is-it') return res.end(JSON.stringify({ case: d.node, title: 'At the first step', 'view-text': 'MATCH (n:Step) RETURN n' }));
+      if (!(d.values && d.values.amount)) { res.writeHead(422); return res.end('{"error":"the application names no amount"}'); }
+      res.end(JSON.stringify({ case: 'case-1', graph: CASES, release: 'r1' }));
+    });
+  });
+  await new Promise((ok) => srv.listen(0, ok));
+  const port = srv.address().port;
+  const action = `{:id "start" :title {:en "Start" :ru "Начать" :de "Starten"} :type "Process" :form "case-type"
+                   :roles ["advisor"] :requires [:no-gaps :released]} {:id "where-is-it" :title "Where is it" :type "Step"}`;
+  const app = await startApp({ config: `:auth {:trust-headers true} :api {:clients {"flow" "tok-f"}} :clients {"flow" {:ticket-key "${KEY}"}}
+    :addons {"flow" {:url "http://127.0.0.1:${port}" :edge "http://localhost:${port}" :actions [${action}]}}` });
+  const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer tok-f', 'content-type': 'application/json' },
+    body: JSON.stringify(body) }).then((r) => r.json());
+  const admin = (op, body) => fetch(app.base + 'api/graph/' + op, { method: 'POST',
+    headers: { LORETILE_USER: 'admin@acme.com', LORETILE_ROLES: 'admin', 'content-type': 'application/json', origin: app.base.replace(/\/$/, '') },
+    body: JSON.stringify(body) });
+
+  check((await patch({ graph: ONT, id: 'o1', create: { title: 'Processes', ontology: 'ontology' },
+    nodes: [{ id: 'Process', title: 'Process', properties: { fields: { 'case-type': { value: 'type-ref' } } } },
+            { id: 'Application', title: 'Application', properties: { fields: { amount: { value: 'integer', min: 1 }, note: { value: 'text' } } } },
+            { id: 'Step', title: 'Step' }],
+    edges: [{ from: 'Process', relation: 'starts-with', to: 'Step', properties: { label: 'starts with', min: 1 } }] })).stored, 'an ontology: Process, Application, Step');
+  const pub = await admin('publish', { graph: ONT, version: '1.0.0' });
+  check(pub.status === 200, 'the ontology published: ' + pub.status + ' ' + (pub.status === 200 ? '' : await pub.text()));
+  check((await patch({ graph: DATA, id: 'd1', create: { title: 'Definitions', ontology: ONT },
+    nodes: [{ id: 's1', type: 'Step', title: 'S1' },
+            { id: 'p1', type: 'Process', title: 'Loan approval', properties: { 'case-type': 'Application' } },
+            { id: 'p2', type: 'Process', title: 'Unfinished', properties: { 'case-type': 'Application' } }],
+    edges: [{ from: 'p1', relation: 'starts-with', to: 's1' }] })).stored, 'definitions: p1 starts with s1, p2 with nothing (a gap)');
+
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
+  try {
+    const open = async (roles) => {
+      const page = await browser.newPage();
+      page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+      await page.setViewport({ width: 1280, height: 900 });
+      await page.setExtraHTTPHeaders({ LORETILE_USER: LOGIN, LORETILE_ROLES: roles });
+      await page.goto(app.base, { waitUntil: 'networkidle0' });
+      await page.evaluate((d, o) => {
+        localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
+        for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
+        localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Definitions" :ontology "${o}"} {:id "${o}" :title "Processes" :ontology "ontology"}]`);
+        localStorage.setItem('loretile-graph', `"${d}"`);
+      }, DATA, ONT);
+      await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+      return page;
+    };
+    const at = async (page, id) => { await page.goto(app.base + '#/c/' + id, { waitUntil: 'networkidle0' }); await sleep(800); };
+    const button = (page) => page.$('.panel .addon-action[data-action="start"]');
+
+    let page = await open('advisor');
+    await at(page, 'p1');
+    check(await page.$('.panel') !== null && await button(page) === null, 'not released yet: no «Начать»');
+    page.close();
+
+    const rel = await admin('publish', { graph: DATA });
+    check(rel.status === 200, 'the definitions released (r1): ' + rel.status);
+
+    page = await open('Advisor');
+    await at(page, 'p1');
+    const b = await button(page);
+    check(b && (await page.evaluate((e) => e.textContent, b)) === 'Начать' && await b.isVisible(), 'released, no gaps, an advisor: «Начать» on the process, shown though she only views the graph');
+    await at(page, 'p2');
+    check(await page.$('.panel') !== null && await button(page) === null, 'a process with a gap (it starts with nothing): no «Начать»');
+    const clerk = await open('clerk');
+    await at(clerk, 'p1');
+    check(await clerk.$('.panel') !== null && await button(clerk) === null, 'a person without the role: no «Начать»');
+    await clerk.close();
+    await page.bringToFront();
+    const click = (sel) => page.click(sel);
+
+    // running it: the form of the type its node names, then the edge with a ticket
+    await at(page, 'p1');
+    await click('.panel .addon-action[data-action="start"]');
+    check(await page.waitForSelector('.addon-action-form .fields-form', { timeout: 5000 }).then(() => true, () => false), 'the form opens');
+    const names = await page.$$eval('.addon-action-form .field-name', (es) => es.map((e) => e.dataset.field).join(','));
+    check(names === 'amount,note', 'its fields are Application\'s: ' + names);
+    // the edge refuses: its words shown
+    await click('.addon-action-send');
+    const refused = await page.waitForFunction(() => /names no amount/.test((document.querySelector('.addon-action-error') || {}).textContent || ''), { timeout: 5000 }).then(() => true, () => false);
+    check(refused, 'the edge\'s refusal in its words: ' + await page.$eval('.addon-actions', (e) => e.textContent).catch(() => '(none)'));
+    await click('.panel .addon-action[data-action="start"]');
+    await page.waitForSelector('.addon-action-form .field-input[type=number]', { timeout: 5000 });
+    await page.type('.addon-action-form .field-input[type=number]', '50000');
+    await page.$eval('.addon-action-form .field-input[type=number]', (e) => e.blur());
+    await click('.addon-action-send');
+    const done = await page.waitForSelector('.addon-action-done .addon-action-link', { timeout: 5000 }).then(() => true, () => false);
+    check(done, 'done: the answer with a link: ' + await page.$eval('.addon-actions', (e) => e.textContent).catch(() => '(none)'));
+    const href = await page.$eval('.addon-action-link', (e) => e.getAttribute('href')).catch(() => '');
+    check(href === '#/g/' + encodeURIComponent(CASES) + '/c/case-1', 'the link names the new case: ' + href);
+    const g = got.filter((x) => x.url === '/action').pop() || {};
+    check(Array.isArray(g.claims && g.claims.roles) && g.claims.roles.join() === 'Advisor', 'the ticket carries her roles: ' + JSON.stringify(g.claims));
+    check(g.ok && g.claims.sub === ADA && g.d.action === 'start' && g.d.node === 'p1' && g.d.graph === DATA && g.d.values.amount === 50000,
+      'the edge got a valid ticket naming her and {action node graph values}: ' + JSON.stringify(g));
+    // an answer with a view: «where is it» opens its query as a view on the map
+    await at(page, 's1');
+    await click('.panel .addon-action[data-action="where-is-it"]');
+    const viewed = await page.waitForFunction(() => /Where is it/.test((document.querySelector('.addon-action-done') || {}).textContent || '')
+      && loretile.scene && loretile.scene.on_QMARK_(), { timeout: 5000 }).then(() => true, () => false);
+    check(viewed, 'a view-text answer: said, and its query on the map as a view');
+  } finally {
+    await browser.close();
+    await app.stop();
+    srv.close();
+  }
+  console.log(failures ? `\n${failures} FAILED` : '\nALL PASS');
+  process.exit(failures ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -22,7 +22,9 @@
    kg/demo/pack-<name>.<locale>.edn — seeded FIRST and ALWAYS, demos on or
    off (a pack is no example: an ontology including it needs it on every
    server), read-only like a demo original, and their VERSION (the log's
-   graph property :pack-version) published at seed. A shipped log may carry
+   graph property :pack-version) published at seed — and a demo's whose log
+   names a :shipped-version («Lending»: its ontology 1.0.0, then its
+   definitions' release r1, `publish-shipped!`). A shipped log may carry
    an include INTENT, [:graph-set {:includes [\"urn:loretile:pack:core:1.0.0\"]}],
    expanded at seed into the real include change (`fold/include-ops` from the
    published snapshot) — the builders never compute a hash. A graph's seed
@@ -40,11 +42,13 @@
             [loretile.schema :as schema]))
 
 ;; an ontology before the data graphs on it (kg/demo/build_platform.py,
-;; build_learning_model.py); a model no data demo uses goes anywhere (build_business_model.py)
-(def slugs ["learning-model" "sql" "infosec" "vineyard" "platform-model" "platform" "guide" "business-model"])
+;; build_learning_model.py, build_lending.py); a model no data demo uses goes anywhere (build_business_model.py)
+(def slugs ["learning-model" "sql" "infosec" "vineyard" "platform-model" "platform" "guide" "business-model"
+            "lending-model" "lending"])
 
-;; shipped packs, before everything that may include them (kg/demo/build_pack_core.py)
-(def packs ["core"])
+;; shipped packs, before everything that may include them — a pack before the packs
+;; including it (kg/demo/build_pack_core.py; build_pack_flow.py includes Core)
+(def packs ["core" "flow"])
 
 (defn- read-log [text]
   (into [] (comp (remove #(or (str/blank? %) (str/starts-with? % ";"))) (map edn/read-string))
@@ -106,14 +110,20 @@
               (let [e2 (assoc e :ops (:ops res))]
                 (recur more (fold/apply-event kg e2) (conj out e2))))))))))
 
-(defn- publish-pack!
-  "A pack's version, as its log names it (:pack-version), published from the
-   graph as seeded — once: the same declarations again answer «unchanged»."
+(defn- publish-shipped!
+  "A pack's version (:pack-version) or a demo's (:shipped-version — an
+   ontology's semver, a data graph's first release «r1»: its releases are
+   counted), as its log names it, published from the graph as seeded — once:
+   the same declarations again answer «unchanged». A demo's DATA graph is
+   published after its ontology (`slugs`' order), so its release's ontology
+   pin holds (E20): «Lending»'s definitions are Flow's release r1 on the
+   lending ontology 1.0.0. A changed shipped ontology needs a greater
+   version, as a pack does."
   [gid evs]
-  (when-let [v (some (fn [e] (some (fn [[op a]] (when (= :graph-set op) (:pack-version a))) (:ops e))) (reverse evs))]
+  (when-let [v (some (fn [e] (some (fn [[op a]] (when (= :graph-set op) (or (:pack-version a) (:shipped-version a)))) (:ops e))) (reverse evs))]
     (let [[st body] (binding [graphs/*seeding* true] (versions/publish! gid {:version v :who "seed" :note "shipped"}))]
       (when-not (or (= 200 st) (= :unchanged (:error body)))
-        (log "pack" gid "version" v "not published:" (:text body))))))
+        (log "shipped graph" gid "version" v "not published:" (:text body))))))
 
 (defn- sha256 [^String s]
   (format "%064x" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes s "UTF-8")))))
@@ -158,5 +168,5 @@
                               :else (replace-one! gid evs))]
                 (when written
                   (events/put-demo-log! st gid fp)
-                  (when (schema/pack? gid) (publish-pack! gid shipped)))
+                  (publish-shipped! gid shipped))
                 (recur more (assoc fps gid fp) (cond-> done written (conj written)))))))))))

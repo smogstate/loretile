@@ -321,7 +321,19 @@ leave `:embed-url` unset and the local model makes the vectors.
   graph's gaps: in a node's window, the assistant's gaps card and the
   ontology page, each marked with the add-on's name. It waits 2 s, asks once
   per state of the graph, and an add-on that is down shows nothing (logged
-  once).
+  once). The request carries the reader's `locale` (`ru`, `de`, `en`) so the
+  add-on can answer in it.
+- An add-on's **actions** — Flow's «Start», «Where is it», «Retry», «Cancel» —
+  are buttons on a node's window and menu. The server asks `GET <url>/actions`
+  (Bearer its token) once a minute for `[{id, type, title, when?, form?,
+  roles?, requires?}]` (or reads `:actions` from this setting instead) and
+  shows each only where it applies: the node is of `type` (or implements it),
+  `when` holds of it, the signed-in person has one of `roles`, and `requires`
+  (`no-gaps`, `released`) is met. The browser posts it to `<edge>/action`
+  (`:edge`, else `:url` — an address the BROWSER reaches: `https:` or
+  `http://localhost`) with `{action, node, graph, values}` and an E18 ticket,
+  so the add-on needs `[:clients <name> :ticket-key]` too; with sign-in off no
+  action is offered.
 - **Default:** `sqlite://data/loretile.sqlite3`, relative to the working
   directory; the image sets `/var/lib/loretile/loretile.sqlite3`.
 - In the Graphs view a graph can be **archived** (out of the list, kept
@@ -363,11 +375,16 @@ production), «Loretile guides» (two courses on Loretile itself, with
 screenshots: «Loretile for your team», which Help opens, and «Running and
 connecting Loretile», for whoever runs it) and «Business», a ready ontology of how
 a business works (processes and steps, roles and teams, systems, business
-objects, documents, rules, measures) to put a graph on — at every start, each demo it lacks and never deleted (a
+objects, documents, rules, measures) to put a graph on, and «Lending», Flow's
+example (the lending ontology, on the «Core» and «Flow» packs, and the
+definitions of its process «Loan approval») — at every start, each demo it lacks and never deleted (a
 demo added in a later release reaches a database that already holds graphs; a
 demo you deleted stays gone), as
 `urn:loretile:demo:sql`, `…:infosec`, `…:vineyard`, `…:platform-model`,
-`…:platform`, `…:guide` and `…:business-model`. Everyone shares them, READ-ONLY: only this
+`…:platform`, `…:guide`, `…:business-model`, `…:lending-model` and `…:lending`. The
+shipped packs — `urn:loretile:pack:core` («Core») and `urn:loretile:pack:flow`
+(«Flow», the definitions Flow runs) — are seeded at every start whether demos
+are on or not, each with its version published. Everyone shares them, READ-ONLY: only this
 seeding writes them — a change to a demo (from the app, `/api/patch`, MCP or
 `/api/graph/append`) is refused (`422`, `demo-read-only`). A person opens a
 demo read-only; «Duplicate…» makes a graph of their own from it. An operator
@@ -872,7 +889,7 @@ opens a demo this way (one copy per browser).
 | `[:conversations :url]` | `CONVERSATIONS_URL` | — | the conversations' own SQLite file (`sqlite://…`); unset: `conversations.sqlite3` in the graphs file's folder |
 | `[:vault :url]` | `VAULT_URL` | — | the vault's own SQLite file (`sqlite://…`) — personal field values; unset: `vault.sqlite3` in the graphs file's folder |
 | `[:vault :key]` | `VAULT_KEY` | — | ENVIRONMENT ONLY (refused in the file): 32 random bytes, base64 (`openssl rand -base64 32`) — the key the vault encrypts with; unset: writes of personal fields are refused |
-| `[:addons]` | `ADDONS` | — | add-ons asked for a graph's problems, `{name {:url "https://…" :token "…"}}` (EDN): `POST <url>/problems {graph, node?}` → `[{node?, text, severity}]`, shown with the graph's gaps |
+| `[:addons]` | `ADDONS` | — | add-ons asked for a graph's problems, `{name {:url "https://…" :token "…"}}` (EDN): `POST <url>/problems {graph, node?, locale?}` → `[{node?, text, severity}]`, shown with the graph's gaps; their actions per type: `GET <url>/actions` → `[{id, type, title, when?, form?, roles?, requires?}]` (or `:actions [...]` here, the same shape), posted by the browser to `<:edge, else :url>/action` with a ticket (`[:clients <name> :ticket-key]` needed); `:pack "urn:…"` the pack whose names they use |
 | `[:clients]` | `CLIENTS` | — | per named client, `{name {:ticket-key "…" :decide-url "https://…"}}` (EDN): the key (≥ 32 characters) its E18 tickets are signed with, and where the app sends the decision of a task card that client posted; no `:decide-url` — the app decides through the server |
 
 ## Build and run from source

@@ -365,6 +365,15 @@
           (> (count ids) cap) (assoc :truncated (count ids))
           (some :truncated (:steps r)) (update :truncated #(or % true)))))))
 
+(defn holds?
+  "Does FILTER `text` (a WHERE on one node `n`, `query/check-filter`) hold of
+   node `id` of graph `gid` as it stands? The filter's own plan, read only
+   among [id]; nil when the text does not read against the ontology."
+  [gid text id]
+  (let [{:keys [plan problems]} (query/check-filter (str text) (vocabulary gid))]
+    (when-not problems
+      (boolean (seq (:ids (run-part gid plan {:cap 1 :scene [id] :now (clock)})))))))
+
 (defn run-query
   "Query or view `text` on graph `gid` (`run-view`) → {:ids :info} — the info
    of its last part, every problem when it does not read."

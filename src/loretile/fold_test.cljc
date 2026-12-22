@@ -420,25 +420,40 @@
 ;; the pack's own shipped log folded into a snapshot of the server's shape
 ;; (string keys; the hash is the server's, unused by the fold). Replayed with
 ;; the flag the seed binds (`f/*including*`).
+;; A pack that itself includes one (Flow includes Core) keeps each declaration's
+;; mark and its own pins, as the server's snapshot does: an includer reads what
+;; the pack brings from them.
 (defn- pack-snapshot [kg]
   (let [s #(if (keyword? %) (name %) %)
-        pick (fn [m ks] (into {} (for [k ks :let [v (get m k)] :when (some? v)] [(name k) (s v)])))]
+        pick (fn [m ks] (cond-> (into {} (for [k ks :let [v (get m k)] :when (some? v)] [(name k) (s v)]))
+                          (:included-from m) (assoc "included-from" {"graph" (get-in m [:included-from :graph])})))]
     {"nodes" (vec (for [[id n] (:concepts kg)] (assoc (pick n [:kind :title :definition :status :properties]) "id" id)))
      "edges" (vec (for [x (:edges kg)] (pick x [:from :type :to :label :inverse :description :properties])))
-     "cqs" [] "prefix" (get-in kg [:graph :prefix]) "title" (get-in kg [:graph :title])}))
+     "cqs" [] "prefix" (get-in kg [:graph :prefix]) "title" (get-in kg [:graph :title])
+     "includes" (get-in kg [:graph :includes])}))
 
-(defn- expand-core [loc evs]
-  (let [core (str (schema/pack-id "core") ":1.0.0")
-        snap (pack-snapshot (f/kg (read-log (str "kg/demo/pack-core." loc ".edn"))))]
+(declare expand-packs)
+(defn- pack-snap
+  "Shipped pack `urn` (versioned)'s snapshot in `loc`, its own intents expanded."
+  [loc urn]
+  (let [nm (last (str/split (schema/urn-base urn) #":"))]
+    (pack-snapshot (f/kg (expand-packs loc (read-log (str "kg/demo/pack-" nm "." loc ".edn")))))))
+
+(defn- expand-packs [loc evs]
+  (let [intent? (fn [[op a]] (and (= :graph-set op) (seq (:includes a)) (every? string? (:includes a))))]
     (first (reduce (fn [[out kg] ev]
-                     (let [ev (update ev :ops (fn [ops] (vec (mapcat (fn [[op a :as o]]
-                                                                        (if (and (= :graph-set op) (= [core] (:includes a)))
-                                                                          (cons [:graph-set (dissoc a :includes)]
-                                                                                (:ops (f/include-ops kg [{:urn core :hash "h" :snapshot snap}] [])))
-                                                                          [o]))
-                                                                      ops))))]
+                     (let [ops (reduce (fn [acc [_ a :as o]]
+                                         (if-not (intent? o)
+                                           (conj acc o)
+                                           (into (cond-> acc (seq (dissoc a :includes)) (conj [:graph-set (dissoc a :includes)]))
+                                                 (:ops (f/include-ops (f/apply-event kg (assoc ev :ops acc))
+                                                                      (mapv (fn [u] {:urn u :hash "h" :snapshot (pack-snap loc u)}) (:includes a)) [])))))
+                                       [] (:ops ev))
+                           ev (assoc ev :ops ops)]
                        [(conj out ev) (f/apply-event kg ev)]))
                    [[] (f/kg [])] evs))))
+
+(defn- expand-core [loc evs] (expand-packs loc evs))
 
 ;; the ontology + data demo (kg/demo/build_platform.py): the model, including
 ;; «Core», replays as a whole typed ontology graph; the data graph, given the
@@ -534,6 +549,69 @@
          (is (= :too-many-links (:error (f/guard data (ch (node "ops" :Team) [:edge-set "o2c" :core/owned-by "ops" {}])))) "one owner at most")
          (is (some? (f/guard data (ch [:edge-set "take-order" :follows "invoice" {}]))) "the steps' order has no cycle")
          (is (some? (f/guard data (ch (node "x" :System {"core/criticality" "urgent"})))) "criticality is one of its values")))))
+
+;; «Flow», the shipped pack of Flow's definitions (kg/demo/build_pack_flow.py),
+;; including «Core»; «Lending», its demo (build_lending.py): an ontology including
+;; both, and a definitions graph on it holding the process «Loan approval» — as
+;; loretile.server.demos seeds them, intents expanded, the copy filled in
+#?(:cljs
+   (deftest lending-is-sound
+     (doseq [loc ["ru" "de" "en"]]
+       (let [replay (fn [file kg evs]
+                      (binding [f/*including* true]
+                        (reduce (fn [kg e]
+                                  (is (schema/valid? e) (str file " " loc " schema: " (:ev/id e) " " (schema/explain e)))
+                                  (is (nil? (f/guard kg e)) (str file " " loc " guard: " (:ev/id e) " " (f/guard kg e)))
+                                  (f/apply-event kg e))
+                                kg evs)))
+             of #(expand-packs loc (read-log (str "kg/demo/" % "." loc ".edn")))
+             pack (replay "pack-flow" (f/kg []) (of "pack-flow"))
+             model-evs (of "lending-model")
+             model (replay "lending-model" (f/kg []) model-evs)
+             oid (schema/demo-id "lending-model")
+             v (f/vocabulary model)
+             copy (f/ontology-copy-op model oid (:ev/id (last model-evs)))
+             data-evs (update-in (read-log (str "kg/demo/lending." loc ".edn")) [0 :ops]
+                                 (fn [ops] (mapv #(if (= oid (:ontology (second %))) copy %) ops)))
+             data (replay "lending" (f/kg []) data-evs)
+             p (:profile data)
+             ch (fn [& ops] (e :change :ops (vec ops)))
+             vault (fn [id] {"vault" id})
+             loan {"amount" 20000 "term_months" 48 "income" 4200 "debt" 300 "segment" "retail"
+                   "applicant_name" (vault "v1") "birth_date" (vault "v2") "iban" (vault "v3")}
+             app (fn [props] (ch [:node-set "loan-1" {:title "Loan 1" :status :accepted :kind :LoanApplication :properties props}]))]
+         (testing "the pack: a whole model of its own, including Core"
+           (is (nil? (typing/problems (f/vocabulary pack))) "the model check finds nothing")
+           (is (= "1.0.1" (get-in pack [:graph :pack-version])))
+           (is (= {:graph "urn:loretile:pack:core"} (get-in pack [:concepts "core/Party" :included-from])))
+           (is (true? (:record (some #(when (= :StepRun (:id %)) %) (:node-types (f/vocabulary pack))))) "a step run is a record"))
+         (testing "the ontology includes Core and Flow, and its model check passes"
+           (is (:ontology-graph? model))
+           (is (= #{"urn:loretile:pack:core:1.0.0" "urn:loretile:pack:flow:1.0.1"} (set (map :urn (get-in model [:graph :includes])))))
+           (is (= {:graph "urn:loretile:pack:flow"} (get-in model [:concepts "flow/Case" :included-from])))
+           (is (nil? (typing/problems v)) "the model check finds nothing")
+           (is (contains? (:implements (some #(when (= :LoanApplication (:id %)) %) (:node-types v))) :flow/Case))
+           (is (= "flow/Case" (get-in model [:concepts "flow/Process" :properties "fields" "flow/case-type" "implements"]))
+               "a type-ref's interface is renamed with the include")
+           (is (some? copy) "whole: a data graph can take it"))
+         (testing "the process: its steps and transitions fit, a loop allowed"
+           (is (= 24 (count (:concepts data))))
+           (is (= oid (get-in data [:ontology :graph])))
+           (is (empty? (f/link-gaps data)) "every step in its process, every task, table, operation and row where it belongs")
+           (is (= 6 (count (filter #(= "loan-approval" (:to %)) (filter #(= :flow/step-of (:type %)) (:edges data))))))
+           (is (= 7 (count (filter #(= :flow/next (:type %)) (:edges data)))))
+           (is (not (:acyclic? (profile/relation p :flow/next))) "«next» may lead back")
+           (is (some #(and (= :flow/next (:type %)) (= "collect-documents" (:from %)) (= "score" (:to %))) (:edges data)) "the loop back to Score")
+           (is (some? (f/guard data (ch [:edge-set "approve" :flow/next "notify" {:properties {"flow/outcomes" "reject"}}])))
+               "a transition's outcomes are a list")
+           (is (some? (f/guard data (ch [:edge-set "notify" :flow/human-task "approve-task" {}]))) "only a human step has a human task")
+           (is (some? (f/guard data (ch [:node-set "p2" {:title "P" :status :accepted :kind :flow/Process :properties {"flow/case-type" "ApprovalDecision"}}])))
+               "a process's case type implements flow/Case"))
+         (testing "a loan application: required fields, personal values only by reference, Flow's fields Flow's"
+           (is (nil? (f/guard data (app loan))) "whole, its personal values in the vault: accepted")
+           (is (some? (f/guard data (app (dissoc loan "amount")))) "without its amount: refused")
+           (is (= :personal-not-vaulted (:error (f/guard data (app (assoc loan "iban" "DE89370400440532013000"))))) "a personal value written raw: refused")
+           (is (= :field-written-by (:error (f/guard data (app (assoc loan "flow/state" "running"))))) "its state is written by Flow alone"))))))
 
 ;; --- publish and pin (wiki/Data-Model.md) ------------------------------------
 ;; A published version is a CUT in the log, not a copy: a learner pinned at

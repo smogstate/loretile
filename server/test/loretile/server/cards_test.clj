@@ -179,6 +179,7 @@
         t (ticket/sign k {:sub "u-1" :aud "flow"})
         nonces (atom {})]
     (is (= "u-1" (:sub (ticket/verify k t {:aud "flow" :nonces nonces}))))
+    (is (= ["advisor" "clerk"] (:roles (ticket/verify k (ticket/sign k {:sub "u-1" :aud "flow" :roles ["advisor" "clerk"]}) {:aud "flow"}))) "the person's roles, signed")
     (is (= "replayed" (:error (ticket/verify k t {:aud "flow" :nonces nonces}))))
     (is (= "for another client" (:error (ticket/verify k t {:aud "crm"}))))
     (is (= "bad signature" (:error (ticket/verify (apply str (repeat 40 "x")) t {:aud "flow"}))))

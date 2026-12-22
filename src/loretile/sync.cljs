@@ -21,6 +21,7 @@
             [clojure.string :as str]
             [loretile.fold :as fold]
             [loretile.graph-store :as gs]
+            [loretile.i18n :as i18n]
             [loretile.schema :as schema]
             [loretile.store :as store]
             [loretile.sync-merge :as m]
@@ -293,19 +294,39 @@
 
 (defn addon-problems
   "What the server's add-ons say of graph `gid` (wiki/Flow.md § 14, E13 —
-   `POST /api/graph/addon-problems`): [{:addon :node? :text :severity}],
-   asked once per head the browser stands at; the last answer meanwhile, []
-   before any. A failed ask waits 30 s; no add-on configured: never asked, []."
+   `POST /api/graph/addon-problems`, in the reader's language):
+   [{:addon :node? :text :severity}], asked once per head and language the
+   browser stands at; the last answer meanwhile, [] before any. A failed ask
+   waits 30 s; no add-on configured: never asked, []."
   [gid]
-  (let [head (store/seed-head gid)
+  (let [head [(store/seed-head gid) @i18n/locale]
         {:keys [asking? failed-at] :as s} (get @addon-asks gid)]
     (when (and addons? gid (not= head (:head s)) (not asking?) (not (and failed-at (< (- (js/Date.now) failed-at) 30000))))
       (swap! addon-asks assoc-in [gid :asking?] true)
-      (-> (graph-op "addon-problems" {:graph gid})
+      (-> (graph-op "addon-problems" {:graph gid :locale (name @i18n/locale)})
           (p/then #(swap! addon-asks update gid assoc :head head :asking? false :failed-at nil
                           :problems (vec (get (js->clj (js/JSON.parse %) :keywordize-keys true) :problems))))
           (p/catch #(swap! addon-asks update gid assoc :asking? false :failed-at (js/Date.now)))))
     (or (:problems s) [])))
+
+(defonce ^:private action-asks (r/atom {}))   ; [gid node] → {:head :actions :asking?}
+
+(defn addon-actions
+  "The add-ons' actions on node `node` of graph `gid` that apply for this
+   person (wiki/Flow.md § 14, E2 — `POST /api/graph/addon-actions`):
+   [{:addon :id :label :url :form? :fields?}], asked once per head; [] before
+   the answer, after a failure and with no add-on configured. ponytail: a
+   release published (no new head) shows on the next change or reload."
+  [gid node]
+  (let [head (store/seed-head gid)
+        k [gid node]
+        s (get @action-asks k)]
+    (when (and addons? gid node (not= head (:head s)) (not (:asking? s)))
+      (swap! action-asks assoc-in [k :asking?] true)
+      (-> (graph-edn "addon-actions" {:graph gid :node node :locale (name @i18n/locale)})
+          (p/then #(swap! action-asks update k assoc :head head :asking? false :actions (vec (:actions %))))
+          (p/catch #(swap! action-asks update k assoc :head head :asking? false))))
+    (or (:actions s) [])))
 
 (defonce ^:private personal-values (r/atom {}))   ; reference id → value, ::erased, or ::asking
 

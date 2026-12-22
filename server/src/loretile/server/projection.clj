@@ -990,10 +990,14 @@
 ;; --- vectors ------------------------------------------------------------------------
 
 (defn pending
-  "[[hash text]] — current texts of every graph with no vector for `model`."
+  "[[hash text]] — current texts of every graph with no vector for `model`.
+   Shipped PACKS (urn:loretile:pack:*) are not embedded: their declarations
+   are embedded where they are included, and a pack's texts would spend every
+   server's daily embedding budget for nothing."
   [db model limit]
   (locked db (rows db "SELECT DISTINCT n.text_hash, n.text FROM nodes n
                        WHERE n.to_seq IS NULL AND n.text <> ''
+                         AND n.graph NOT LIKE 'urn:loretile:pack:%'
                          AND NOT EXISTS (SELECT 1 FROM vectors v WHERE v.hash = n.text_hash AND v.model = ?)
                        LIMIT ?" model limit)))
 

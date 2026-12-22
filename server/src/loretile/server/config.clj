@@ -63,7 +63,7 @@
    [[:conversations :url] :string nil]          ; the conversations' own SQLite file (sqlite://…); unset: conversations.sqlite3 beside the graphs file
    [[:vault :url] :string nil]                  ; the vault's own SQLite file (sqlite://…), personal values (wiki/Flow.md § 2.5, E14); unset: vault.sqlite3 beside the graphs file
    [[:vault :key] :string nil]                  ; ENVIRONMENT ONLY (VAULT_KEY): 32 random bytes, base64 — the vault's AES-GCM key; never in the file, never logged; unset: personal fields are refused
-   [[:addons] :addons nil]                      ; add-ons asked for a graph's problems (E13): {name {:url "https://…" :token "…"}} — POST <url>/problems {graph node?}
+   [[:addons] :addons nil]                      ; add-ons asked for a graph's problems (E13): {name {:url "https://…" :token "…"}} — POST <url>/problems {graph node?}; their actions per type (E2): served at GET <url>/actions (or :actions [{:id :type :title :when? :form? :roles? :requires?}] here), posted by the browser to <:edge, else :url>/action; :pack the URN whose names they use
    [[:clients] :client-settings nil]])           ; per named client (wiki/Cards.md): {name {:ticket-key "…" (E18 tickets, ≥ 32 chars) :decide-url "https://…" (where the app sends a card's decision)}}
 
 (defn env-name [path]
@@ -89,6 +89,21 @@
     ;; comma-separated: AUTH_ALLOWED_DOMAINS=acme.com,acme.de
     :strings (vec (remove str/blank? (map str/trim (str/split s #","))))))
 
+(defn- action?
+  "An add-on's action as declared in config (wiki/Flow.md § 14, E2; the shape
+   an add-on serves at GET <url>/actions): an id, the type it is on (`:type`
+   or `:on-type`), a title (text or one per language: `:title` or `:label`);
+   a condition, a form, roles and requirements optional."
+  [a]
+  (let [text? #(and (string? %) (not (str/blank? %)))
+        l (or (:title a) (:label a))]
+    (and (map? a) (text? (:id a)) (text? (or (:type a) (:on-type a)))
+         (or (text? l) (and (map? l) (seq l) (every? text? (vals l))))
+         (or (nil? (:when a)) (text? (:when a)))
+         (or (nil? (:form a)) (text? (:form a)))
+         (or (nil? (:roles a)) (and (sequential? (:roles a)) (every? text? (:roles a))))
+         (or (nil? (:requires a)) (and (sequential? (:requires a)) (every? #{:no-gaps :released "no-gaps" "released"} (:requires a)))))))
+
 (def ^:private fits?
   {:string string? :int int? :boolean boolean? :keyword keyword? :symbol symbol?
    ;; a client's name is its actor on every write: never one a person's id starts with (a-, u-)
@@ -98,7 +113,11 @@
    ;; an add-on: where it answers, and the token it is asked with (E13)
    :addons #(and (map? %) (every? (some-fn string? keyword?) (keys %))
                  (every? (fn [v] (and (map? v) (string? (:url v)) (re-find #"^https?://" (:url v))
-                                      (or (nil? (:token v)) (string? (:token v)))))
+                                      (or (nil? (:token v)) (string? (:token v)))
+                                      ;; E2: where the browser posts its actions, and the actions
+                                      (or (nil? (:edge v)) (and (string? (:edge v)) (re-find #"^https?://" (:edge v))))
+                                      (or (nil? (:pack v)) (string? (:pack v)))
+                                      (or (nil? (:actions v)) (and (sequential? (:actions v)) (every? action? (:actions v))))))
                          (vals %)))
    :client-settings #(and (map? %) (every? (some-fn string? keyword?) (keys %))
                           (every? (fn [v] (and (map? v) (every? #{:ticket-key :decide-url} (keys v))
@@ -110,7 +129,7 @@
   (case type
     :clients "{name token}, no name starting with a- or u- (a person's id)"
     :client-settings "{name {:ticket-key \"≥ 32 characters\" :decide-url \"http(s)://…\"}}"
-    :addons "{name {:url \"http(s)://…\" :token \"…\"}}"
+    :addons "{name {:url \"http(s)://…\" :token \"…\" :edge? \"http(s)://…\" :pack? \"urn:…\" :actions? [{:id :type :title :when? :form? :roles? :requires? [:no-gaps :released]}]}}"
     (name type)))
 
 (defn- check-file [m]

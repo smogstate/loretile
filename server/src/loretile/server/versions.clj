@@ -320,7 +320,9 @@
    was made on): one change — its copy of that version (`copy-op-of`), its
    title, the pin `:pinned-ontology {:urn :hash}` — and, with `from-release`
    {:graph :version} (a DATA graph's release, «r3»), every node and edge of
-   that release's snapshot. The server's ontology sync never reaches it
+   that release's snapshot but those of a type declared `copy: false` (test
+   data: Flow's TestCase — its sample personal data never reaches a cases
+   graph) and their edges. The server's ontology sync never reaches it
    (`graphs/data-graphs-of`). → [status body]. ponytail: moving the pin is a
    deliberate change nobody makes yet (a graph-set of a new copy and pin)."
   [gid {:keys [ontology title from-release actor]}]
@@ -341,7 +343,12 @@
       (let [now (System/currentTimeMillis)
             snap (:snapshot rel)
             kw #(some-> % keyword)
-            nodes (for [n (get snap "nodes")]
+            ;; a type declared `copy: false` (test data — Flow's TestCase) stays in the release:
+            ;; read off the version's declarations, so whatever prefix its pack was included under
+            skip (set (keep #(when (false? (:copy %)) (typing/key-name (:id %)))
+                            (:node-types (fold/vocabulary (snapshot-kg (:snapshot ov))))))
+            left (set (keep #(when (skip (get % "kind")) (get % "id")) (get snap "nodes")))
+            nodes (for [n (get snap "nodes") :when (not (left (get n "id")))]
                     [:node-set (get n "id") (cond-> {:status (or (kw (get n "status")) :accepted)}
                                               (get n "kind") (assoc :kind (kw (get n "kind")))
                                               (get n "title") (assoc :title (get n "title"))
@@ -349,7 +356,7 @@
                                               (get n "color") (assoc :color (get n "color"))
                                               (get n "icon") (assoc :icon (get n "icon"))
                                               (seq (get n "properties")) (assoc :properties (get n "properties")))])
-            edges (for [e (get snap "edges")]
+            edges (for [e (get snap "edges") :when (not (or (left (get e "from")) (left (get e "to"))))]
                     [:edge-set (get e "from") (kw (get e "type")) (get e "to")
                      (cond-> {:status :accepted} (seq (get e "properties")) (assoc :properties (get e "properties")))])
             props (cond-> (assoc (second op) :pinned-ontology {:urn urn :hash (:hash ov)})

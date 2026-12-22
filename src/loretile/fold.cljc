@@ -1458,7 +1458,7 @@
    `:inverse` `:description` `:ordering?` `:acyclic?` `:symmetric?`).
    `implements` (type → interface) and `extends` (interface → interface)
    edges are no relations: they build the types. Declarations are free
-   properties: `fields` on types and interfaces, `identity` and `record` on types, `base`
+   properties: `fields` on types and interfaces, `identity`, `record` and `copy` on types, `base`
    and the limits on value types; on a relation's edge `fields` (its edges'
    properties, merged over its edges) and `min` / `max` (a link rule: how many
    edges of it a node of the edge's from type has to nodes of its to type)."
@@ -1478,7 +1478,9 @@
                        (seq (links :implements (:id c))) (assoc :implements (links :implements (:id c)))
                        (some? (ps c "identity")) (assoc :identity (ps c "identity"))
                        ;; E8: a record type — `record: true` on the type node
-                       (true? (ps c "record")) (assoc :record true))))
+                       (true? (ps c "record")) (assoc :record true)
+                       ;; never copied into a graph seeded from a release (test data: Flow's TestCase)
+                       (false? (ps c "copy")) (assoc :copy false))))
         interfaces (vec (for [c live :when (= :interface (kind-of c))]
                           (cond-> (words c)
                             (some? (ps c "fields")) (assoc :fields (or (typing/->fields (ps c "fields")) (ps c "fields")))
@@ -1627,6 +1629,8 @@
     (into {} (for [[k v] d]
                [k (case k
                     "value" (vt-ref rn v)
+                    ;; a type-ref's interface is a declaration's name too (`Case` → `flow/Case`)
+                    "implements" (if (string? v) (rn v) v)
                     ("items" "values") (if (map? v) (qualified-decl rn v) (vt-ref rn v))
                     ;; a map value's own shape: its names stay, the types it names move
                     "fields" (if (map? v) (into {} (for [[n x] v] [n (qualified-decl rn x)])) v)

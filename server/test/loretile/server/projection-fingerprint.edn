@@ -24,6 +24,18 @@
   {:events "0950327661d10b7e", :rows "29ac9926a3448107"},
   "../kg/demo/learning-model.ru.edn"
   {:events "681a171c15a0bbc1", :rows "a680d060c910de5d"},
+  "../kg/demo/lending-model.de.edn"
+  {:events "ded20f7b50d384fe", :rows "d3936264a77ea246"},
+  "../kg/demo/lending-model.en.edn"
+  {:events "2500fa465c38d30e", :rows "5699934968a8b76a"},
+  "../kg/demo/lending-model.ru.edn"
+  {:events "393af7edcc96ebc5", :rows "3bf2061e578c571b"},
+  "../kg/demo/lending.de.edn"
+  {:events "4ccd2e478605d450", :rows "9fb2cb3d961054e6"},
+  "../kg/demo/lending.en.edn"
+  {:events "158342fc669b31b2", :rows "cd6b2a3ce38e4746"},
+  "../kg/demo/lending.ru.edn"
+  {:events "83c315ca89885e3e", :rows "c8d0b49366bcec16"},
   "../kg/demo/log.de.edn"
   {:events "7d3cefd54055f007", :rows "afd8627e346b0822"},
   "../kg/demo/log.edn"
@@ -38,6 +50,12 @@
   {:events "1e2673880ea34309", :rows "3a7c6a7b7ee8768d"},
   "../kg/demo/pack-core.ru.edn"
   {:events "5ee5a0c79b4199a3", :rows "cce2ebe40cd02a94"},
+  "../kg/demo/pack-flow.de.edn"
+  {:events "a16c19583254ee96", :rows "dfcef1c938df2053"},
+  "../kg/demo/pack-flow.en.edn"
+  {:events "01f53c2fb08fe9bb", :rows "be1c184918f7585b"},
+  "../kg/demo/pack-flow.ru.edn"
+  {:events "a5d4956d9ae44bb1", :rows "0094a6b17c19df7e"},
   "../kg/demo/platform-model.de.edn"
   {:events "5ae7e76ecf4b8743", :rows "3f4120bbdddb7672"},
   "../kg/demo/platform-model.en.edn"

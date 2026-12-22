@@ -37,7 +37,9 @@
    [:implements {:optional true} [:set :keyword]]
    [:identity {:optional true} :string]
    ;; a RECORD type (wiki/Flow.md § 14, E8): its nodes are written by a named client, never by a person
-   [:record {:optional true} :boolean]])
+   [:record {:optional true} :boolean]
+   ;; `copy: false` — its nodes are left out of a graph seeded from a release (versions/create-pinned!)
+   [:copy {:optional true} :boolean]])
 
 (def interface-schema
   "An interface (loretile.typing): a role or an ability — a named group of

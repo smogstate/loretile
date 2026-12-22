@@ -178,3 +178,22 @@
       (is (= [["l1" :owed-by "p1"]] (mapv (juxt :from :type :to) (:edges k))))
       (is (= {:graph D :version "r1"} (select-keys (:from-release b) [:graph :version]))))
     (is (= 404 (first (versions/create-pinned! "urn:test:pins:none" {:from-release {:graph D :version "r9"}}))))))
+
+(deftest a-pinned-graph-leaves-test-data-out
+  ;; a type declared `copy: false` (Flow's TestCase), included under any prefix: its nodes and their edges stay in the release
+  (let [O "urn:test:pins:tc-model" D "urn:test:pins:tc-defs" C "urn:test:pins:tc-cases"]
+    (onto! O)
+    (write! O [:node-set "TestCase" {:title "Test case" :properties {"copy" false "fields" {"given" {"value" "text"}}}}]
+            [:edge-set "TestCase" :tests "Loan" {:label "tests"}])
+    (publish! O "1.0.0")
+    (write! D [:graph-set {:ontology O :title "Definitions"}])
+    (write! D [:node-set "l1" {:kind :Loan :title "Loan 1"}]
+            [:node-set "t1" {:kind :TestCase :title "Anna's loan" :properties {"given" "{\"name\": \"Anna Muster\"}"}}]
+            [:edge-set "t1" :tests "l1" {}])
+    (is (= "r1" (:version (second (publish! D nil)))))
+    (is (= 2 (count (get-in (versions/version {:graph D :version "r1"}) [:snapshot "nodes"]))) "the release keeps its test case")
+    (let [[s b] (versions/create-pinned! C {:from-release {:graph D :version "r1"} :title "Cases"})
+          k (kg C)]
+      (is (= 200 s) (pr-str b))
+      (is (= #{"l1"} (set (keys (:concepts k)))) "no test case in the cases graph")
+      (is (empty? (:edges k)) "nor its edges"))))

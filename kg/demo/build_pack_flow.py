@@ -1,0 +1,416 @@
+#!/usr/bin/env python3
+"""Builds kg/demo/pack-flow.{ru,de,en}.edn — «Flow», the shipped PACK of
+Flow's definitions (wiki/Flow.md § 2): urn:loretile:pack:flow, the types and
+interfaces Flow's engine runs. A client's ontology INCLUDES it («Lending»,
+build_lending.py): its case type implements `flow/Case`, its roles
+`flow/Performer`; a definitions graph on that ontology holds processes,
+steps, tasks, tables, operations, mappings, channel instances and test cases
+as nodes of the pack's types; cases graphs hold the RECORDS (step runs,
+decisions, receipts) Flow writes. Seeded on every server, read-only, its
+version published at seed from :pack-version; a change to it is a new
+version (grow by adding: a removal or a tightened field takes a new major).
+
+It includes «Core» 1.0.0 (build_pack_core.py): a performer is a
+`core/Party` (a role answers for what it owns), a process is `core/Owned`
+(`core/owned-by` its owner), an operation `core/Documented`, a receipt's
+pack version `core/semver` — Core's words, not a second copy of them.
+
+What 1.0.0 holds is what slice 3 runs first (sequential steps, loops, human
+tasks with forms, decision tables, a call on one channel, receipts) plus the
+AI step's task (cheap, consistent); wizards, triggers, harnesses and
+sandboxes, AI sessions and eval sets, fork/join and saga fields wait for
+1.1 (wiki/Flow.md § 2.3).
+
+Same conventions as build_platform.py: every translatable string next to its
+Russian original, the same ids in every locale. Regenerate:
+python3 kg/demo/build_pack_flow.py"""
+from build_platform import L, LOCS, edn, log, tr
+
+T0 = 1757250000000
+VERSION = "1.0.1"   # 1.0.1: TestCase `copy: false` (a key added, no includer broken)
+CORE = "urn:loretile:pack:core:1.0.0"   # included, prefix «core»
+WRITER = "flow"                          # the named client Flow writes as (Sign-In slice 2)
+
+STATE = {"running": L("Идёт", "Running", "Läuft"),
+         "parked": L("Остановлено", "Parked", "Angehalten"),
+         "completed": L("Завершено", "Completed", "Abgeschlossen"),
+         "cancelled": L("Отменено", "Cancelled", "Abgebrochen"),
+         "failed": L("Сбой", "Failed", "Fehlgeschlagen")}
+STATUS = {"success": L("Успех", "Success", "Erfolg"), "error": L("Ошибка", "Error", "Fehler")}
+ERROR = {"technical": L("Техническая", "Technical", "Technisch"),
+         "business": L("Бизнес-правило", "Business rule", "Geschäftsregel"),
+         "refused": L("Отказ", "Refused", "Abgelehnt"),
+         "timeout": L("Время вышло", "Timed out", "Zeitüberschreitung"),
+         "outcome-unknown": L("Исход неизвестен", "Outcome unknown", "Ergebnis unbekannt")}
+HIT = {"first": L("Первая подходящая строка", "First matching row", "Erste passende Zeile"),
+       "collect": L("Все подходящие строки", "Every matching row", "Alle passenden Zeilen")}
+BUDGET = {"escalate": L("Передать человеку", "Hand to a person", "An einen Menschen geben"),
+          "fail": L("Завершить со сбоем", "Fail", "Fehlschlagen")}
+METHOD = {m: m for m in ("GET", "POST", "PUT", "PATCH", "DELETE")}
+DAYS = {"mon": L("Пн", "Mon", "Mo"), "tue": L("Вт", "Tue", "Di"), "wed": L("Ср", "Wed", "Mi"),
+        "thu": L("Чт", "Thu", "Do"), "fri": L("Пт", "Fri", "Fr"), "sat": L("Сб", "Sat", "Sa"), "sun": L("Вс", "Sun", "So")}
+
+
+def localized(x, loc, labels=False):
+    """`x` with every L(…) replaced by its `loc` text — except enum labels,
+    which keep every locale (the app shows the reader's)."""
+    if isinstance(x, dict):
+        if not labels and set(x) == set(LOCS):
+            return tr(x, str(x))[loc]
+        return {k: localized(v, loc, labels or k == "labels") for k, v in x.items()}
+    if isinstance(x, list):
+        return [localized(v, loc, labels) for v in x]
+    return x
+
+
+def f(words, **decl):
+    """A field declaration: its sentence and its keys (`written_by` → `written-by` …)."""
+    return {"description": words, **{k.replace("_", "-"): v for k, v in decl.items()}}
+
+
+
+# (id, kind, title, definition, properties)
+DECLS = [
+    ("duration", ":value-type", L("Длительность", "Duration", "Dauer"),
+     L("Длительность по ISO 8601: P2D, PT10M, P1DT12H.", "An ISO 8601 duration: P2D, PT10M, P1DT12H.",
+       "Eine ISO-8601-Dauer: P2D, PT10M, P1DT12H."),
+     {"base": "text", "pattern": "^P[0-9YMWDTHS]{1,24}$", "example": "P2D"}),
+    # --- interfaces a client's types implement (§ 2.2) ---
+    ("Case", ":interface", L("Дело", "Case", "Fall"),
+     L("То, что проходит процесс от начала до конца: заявка, заказ, обращение. Тип дела в онтологии клиента реализует его; его поля пишет только Flow.",
+       "What a process carries from start to end: an application, an order, a claim. A client ontology's case type implements it; only Flow writes its fields.",
+       "Was ein Prozess von Anfang bis Ende trägt: ein Antrag, eine Bestellung, eine Meldung. Der Falltyp einer Kundenontologie implementiert es; nur Flow schreibt seine Felder."),
+     {"fields": {
+         "initiator": f(L("Кто начал дело (id человека)", "Who started the case (a person's id)", "Wer den Fall begonnen hat (die Id einer Person)"),
+                        value="text", min=1, written_by=WRITER),
+         "release": f(L("Выпуск процесса, по которому идёт дело", "The process release the case runs on", "Das Prozess-Release, auf dem der Fall läuft"),
+                      value="text", pattern="^r[0-9]{1,6}$", example="r3", written_by=WRITER),
+         "state": f(L("Где дело сейчас", "Where the case stands", "Wo der Fall steht"),
+                    value="text", enum=list(STATE), labels=STATE, written_by=WRITER)}}),
+    ("Performer", ":interface", L("Исполнитель", "Performer", "Ausführende Rolle"),
+     L("Роль, которой поручают задачи; люди получают её через роли в системе входа.",
+       "A role tasks are given to; people hold it through their roles in the sign-in system.",
+       "Eine Rolle, der Aufgaben gegeben werden; Menschen haben sie über ihre Rollen im Anmeldesystem."),
+     {"fields": {"idp-roles": f(L("Имена ролей в системе входа", "The role names in the sign-in system", "Die Rollennamen im Anmeldesystem"),
+                                value="list", distinct=True, items={"value": "text", "min": 1})}}),
+    ("Step", ":interface", L("Шаг", "Step", "Schritt"),
+     L("Одна часть процесса; шаги связаны переходами «дальше».", "One part of a process; steps are joined by «next».",
+       "Ein Teil eines Prozesses; Schritte sind durch „weiter“ verbunden."),
+     {"fields": {"deadline": f(L("Сколько шаг может ждать", "How long the step may wait", "Wie lange der Schritt warten darf"), value="duration")}}),
+    ("Channel", ":interface", L("Канал", "Channel", "Kanal"),
+     L("Граница, через которую Flow что-то отправляет или получает: разговор, граф, API, почта. Экземпляр канала не хранит секретов.",
+       "A boundary Flow sends or receives through: a conversation, a graph, an API, mail. A channel instance holds no secrets.",
+       "Eine Grenze, über die Flow sendet oder empfängt: ein Gespräch, ein Graph, eine API, Mail. Eine Kanalinstanz hält keine Geheimnisse."),
+     {"fields": {
+         "timeout": f(L("Сколько ждать ответа", "How long to wait for an answer", "Wie lange auf eine Antwort gewartet wird"), value="duration"),
+         "retries": f(L("Сколько раз повторить неудачный вызов; нет — пока не получится",
+                        "How many times a failed call is retried; absent — until it succeeds",
+                        "Wie oft ein fehlgeschlagener Aufruf wiederholt wird; fehlt — bis er gelingt"),
+                      value="integer", min=0, max=100),
+         "rate": f(L("Сколько вызовов можно сделать: 50/s", "How many calls may be made: 50/s", "Wie viele Aufrufe erlaubt sind: 50/s"),
+                   value="text", pattern="^[0-9]{1,6}/[smh]$", example="50/s")}}),
+    ("ChannelOut", ":interface", L("Канал наружу", "Outbound channel", "Ausgehender Kanal"),
+     L("Канал, в который шаг отправляет: письмо, вызов, запись.", "A channel a step puts into: a message, a call, a write.",
+       "Ein Kanal, in den ein Schritt sendet: eine Nachricht, ein Aufruf, ein Schreiben."), {}),
+    ("ChannelIn", ":interface", L("Канал внутрь", "Inbound channel", "Eingehender Kanal"),
+     L("Канал, из которого шаг ждёт: ответ, событие, сообщение.", "A channel a step takes from: a reply, an event, a message.",
+       "Ein Kanal, aus dem ein Schritt wartet: eine Antwort, ein Ereignis, eine Nachricht."), {}),
+    ("Interactive", ":interface", L("Интерактивный канал", "Interactive channel", "Interaktiver Kanal"),
+     L("Канал наружу, где человек может решить карточку задачи.", "An outbound channel where a person can decide a task card.",
+       "Ein ausgehender Kanal, in dem ein Mensch eine Aufgabenkarte entscheiden kann."), {}),
+    ("Recorded", ":interface", L("Запись Flow", "Flow record", "Flow-Eintrag"),
+     L("То, что Flow записал по одной своей команде.", "What Flow wrote for one of its commands.", "Was Flow für einen seiner Befehle geschrieben hat."),
+     {"fields": {
+         "command": f(L("Id команды, записавшей это", "The id of the command that wrote it", "Die Id des Befehls, der es schrieb"),
+                      value="text", min=1, required=True),
+         "build": f(L("Сборка Flow, которая это выполнила", "The Flow build that ran it", "Der Flow-Build, der es ausführte"), value="text")}}),
+    # --- definition types (§ 2.3) ---
+    ("Process", None, L("Процесс", "Process", "Prozess"),
+     L("Процесс, который Flow выполняет: шаги, переходы, кто решает. Дело создаётся по его типу дела.",
+       "A process Flow runs: steps, transitions, who decides. A case is made of its case type.",
+       "Ein Prozess, den Flow ausführt: Schritte, Übergänge, wer entscheidet. Ein Fall entsteht aus seinem Falltyp."),
+     {"fields": {"case-type": f(L("Тип дела, которое процесс ведёт", "The case type the process carries", "Der Falltyp, den der Prozess trägt"),
+                                value="type-ref", implements="Case", kinds=["type"], required=True)}}),
+    ("HumanStep", None, L("Шаг человека", "Human step", "Menschlicher Schritt"),
+     L("Шаг, где человек решает карточку задачи с формой.", "A step where a person decides a task card with a form.",
+       "Ein Schritt, in dem ein Mensch eine Aufgabenkarte mit Formular entscheidet."), {}),
+    ("DecisionStep", None, L("Шаг решения", "Decision step", "Entscheidungsschritt"),
+     L("Шаг, который решает по таблице решений.", "A step that decides by a decision table.", "Ein Schritt, der nach einer Entscheidungstabelle entscheidet."), {}),
+    ("PutStep", None, L("Шаг отправки", "Put step", "Sendeschritt"),
+     L("Шаг, который отправляет сообщение в канал и не ждёт ответа.", "A step that puts a message into a channel and waits for no reply.",
+       "Ein Schritt, der eine Nachricht in einen Kanal sendet und auf keine Antwort wartet."),
+     {"fields": {"template": f(L("Шаблон сообщения", "The message template", "Die Nachrichtenvorlage"), value="text", min=1),
+                 "recipient": f(L("Кому: initiator, роль или поле дела", "To whom: initiator, a role or a field of the case",
+                                  "An wen: initiator, eine Rolle oder ein Feld des Falls"), value="text", min=1)}}),
+    ("TakeStep", None, L("Шаг ожидания", "Take step", "Warteschritt"),
+     L("Шаг, который ждёт сообщение из канала.", "A step that waits for a message from a channel.", "Ein Schritt, der auf eine Nachricht aus einem Kanal wartet."),
+     {"fields": {"takes": f(L("Тип ожидаемого сообщения", "The type of the message it waits for", "Der Typ der erwarteten Nachricht"),
+                            value="type-ref", kinds=["type"])}}),
+    ("CallStep", None, L("Шаг вызова", "Call step", "Aufrufschritt"),
+     L("Шаг, который вызывает операцию канала; ответ — результат шага.", "A step that calls a channel's operation; the reply is the step's result.",
+       "Ein Schritt, der eine Operation eines Kanals aufruft; die Antwort ist sein Ergebnis."), {}),
+    ("AIStep", None, L("Шаг ИИ", "AI step", "KI-Schritt"),
+     L("Шаг, который делает ИИ по своей задаче, в пределах её бюджета.", "A step an AI does by its task, within the task's budget.",
+       "Ein Schritt, den eine KI nach ihrer Aufgabe erledigt, im Rahmen ihres Budgets."), {}),
+    ("HumanTask", None, L("Задача человека", "Human task", "Menschliche Aufgabe"),
+     L("Что решает человек: форма, которую он заполняет, возможные исходы, кто может и кто не может решить.",
+       "What a person decides: the form they fill, the possible outcomes, who may and who may not decide.",
+       "Was ein Mensch entscheidet: das Formular, die möglichen Ergebnisse, wer entscheiden darf und wer nicht."),
+     {"fields": {
+         "collects": f(L("Тип формы, которую заполняют", "The form's type", "Der Typ des Formulars"), value="type-ref", kinds=["type"], required=True),
+         "outcomes": f(L("Возможные исходы", "The possible outcomes", "Die möglichen Ergebnisse"),
+                       value="list", min=1, distinct=True, required=True, items={"value": "text", "min": 1}),
+         "exclude-initiator": f(L("Начавший дело не решает", "Whoever started the case does not decide", "Wer den Fall begann, entscheidet nicht"), value="boolean")}}),
+    ("AITask", None, L("Задача ИИ", "AI task", "KI-Aufgabe"),
+     L("Что делает ИИ: подсказка, тип ответа, бюджет в ходах и нужен ли человек.",
+       "What an AI does: the prompt, the answer's type, a budget in turns, and whether a person is needed.",
+       "Was eine KI tut: der Prompt, der Typ der Antwort, ein Budget in Zügen und ob ein Mensch nötig ist."),
+     {"fields": {
+         "prompt": f(L("Подсказка", "The prompt", "Der Prompt"), value="text", min=1, required=True),
+         "returns": f(L("Тип ответа", "The answer's type", "Der Typ der Antwort"), value="type-ref", kinds=["type"], required=True),
+         "max-turns": f(L("Сколько ходов можно сделать", "How many turns it may take", "Wie viele Züge erlaubt sind"), value="integer", min=1, max=200),
+         "human-needed": f(L("Человек смотрит ответ", "A person reviews the answer", "Ein Mensch prüft die Antwort"), value="boolean"),
+         "on-budget": f(L("Что делать, когда ходы кончились", "What happens when the turns run out", "Was geschieht, wenn die Züge aufgebraucht sind"),
+                        value="text", enum=list(BUDGET), labels=BUDGET)}}),
+    ("DecisionTable", None, L("Таблица решений", "Decision table", "Entscheidungstabelle"),
+     L("Таблица, которая решает по входам дела; строки проверяются по порядку.",
+       "A table that decides from a case's inputs; its rows are tried in order.",
+       "Eine Tabelle, die aus den Eingaben eines Falls entscheidet; ihre Zeilen werden der Reihe nach geprüft."),
+     {"fields": {
+         "inputs": f(L("Поля дела, которые таблица читает", "The case's fields the table reads", "Die Felder des Falls, die die Tabelle liest"),
+                     value="list", min=1, required=True, items={"value": "text", "min": 1}),
+         "hit-policy": f(L("Какие строки дают ответ", "Which rows give the answer", "Welche Zeilen die Antwort geben"),
+                         value="text", enum=list(HIT), labels=HIT)}}),
+    ("DecisionRow", None, L("Строка таблицы решений", "Decision row", "Entscheidungszeile"),
+     L("Одна строка таблицы: условия по входам (выражения ZEN как текст) и результат.",
+       "One row of a table: a condition per input (ZEN expressions as text) and the result.",
+       "Eine Zeile der Tabelle: eine Bedingung je Eingabe (ZEN-Ausdrücke als Text) und das Ergebnis."),
+     {"fields": {
+         "order": f(L("Место строки в таблице", "The row's place in the table", "Die Stelle der Zeile in der Tabelle"), value="integer", min=1, required=True),
+         "cells": f(L("Условие для каждого входа, по порядку; - — любое", "A condition for each input, in order; - is any",
+                      "Eine Bedingung je Eingabe, der Reihe nach; - ist beliebig"),
+                    value="list", min=1, required=True, items={"value": "text", "min": 1}),
+         "result": f(L("Что строка решает", "What the row decides", "Was die Zeile entscheidet"), value="text", min=1, required=True)}}),
+    ("Operation", None, L("Операция", "Operation", "Operation"),
+     L("Одна операция канала: что она принимает и что возвращает.", "One operation of a channel: what it takes and what it returns.",
+       "Eine Operation eines Kanals: was sie annimmt und was sie zurückgibt."),
+     {"fields": {
+         "input": f(L("Тип запроса", "The request's type", "Der Typ der Anfrage"), value="type-ref", kinds=["type"]),
+         "output": f(L("Тип ответа", "The reply's type", "Der Typ der Antwort"), value="type-ref", kinds=["type"]),
+         "method": f(L("Метод HTTP", "The HTTP method", "Die HTTP-Methode"), value="text", enum=list(METHOD)),
+         "path": f(L("Путь от адреса канала", "The path below the channel's address", "Der Pfad unter der Adresse des Kanals"),
+                   value="text", pattern="^/\\S*$", example="/accounts"),
+         "idempotent": f(L("Повтор с тем же id безопасен", "A repeat with the same id is safe", "Eine Wiederholung mit derselben Id ist sicher"), value="boolean"),
+         "read-only": f(L("Ничего не меняет снаружи", "Changes nothing outside", "Ändert draußen nichts"), value="boolean")}}),
+    ("Mapping", None, L("Сопоставление", "Mapping", "Zuordnung"),
+     L("Как поля дела становятся полями запроса: одна запись на поле, значения — выражения ZEN.",
+       "How a case's fields become a request's: one entry per target field, its value a ZEN expression.",
+       "Wie die Felder eines Falls zu denen einer Anfrage werden: ein Eintrag je Zielfeld, sein Wert ein ZEN-Ausdruck."),
+     {"fields": {"entries": f(L("Поле запроса → выражение", "Target field → expression", "Zielfeld → Ausdruck"),
+                              value="map", required=True, values={"value": "text", "min": 1})}}),
+    ("Conversation", None, L("Разговор", "Conversation", "Gespräch"),
+     L("Канал Loretile: карточки задач в разговоре дела, во входящих людей.",
+       "Loretile's channel: task cards in the case's conversation, in people's inboxes.",
+       "Der Kanal von Loretile: Aufgabenkarten im Gespräch des Falls, im Eingang der Menschen."), {}),
+    ("LoretileGraph", None, L("Граф Loretile", "Loretile graph", "Loretile-Graph"),
+     L("Канал, которым Flow пишет записи дела в граф.", "The channel Flow writes a case's records into the graph through.",
+       "Der Kanal, über den Flow die Einträge eines Falls in den Graphen schreibt."), {}),
+    ("Calendar", None, L("Календарь", "Calendar", "Kalender"),
+     L("Рабочее время, по которому считаются сроки.", "The working time deadlines are counted in.", "Die Arbeitszeit, in der Fristen gezählt werden."),
+     {"fields": {"zone": f(L("Часовой пояс", "The time zone", "Die Zeitzone"), value="text", min=1, example="Europe/Berlin"),
+                 "workdays": f(L("Рабочие дни", "The working days", "Die Arbeitstage"),
+                               value="list", distinct=True, items={"value": "text", "enum": list(DAYS), "labels": DAYS})}}),
+    ("TestCase", None, L("Тестовый случай", "Test case", "Testfall"),
+     L("Дело с заданными входами, заглушками каналов и ожидаемым путём; выпуск проходит его перед публикацией.",
+       "A case with given inputs, stubbed channels and the expected path; a release passes it before it is published.",
+       "Ein Fall mit gegebenen Eingaben, simulierten Kanälen und dem erwarteten Weg; ein Release besteht ihn vor der Veröffentlichung."),
+     # copy: false — a cases graph seeded from a release leaves test cases (their sample personal data) out
+     {"copy": False, "fields": {
+         "given": f(L("Поля дела", "The case's fields", "Die Felder des Falls"), value="text", min=2, required=True),
+         "stubs": f(L("Ответы каналов по операциям", "The channels' replies per operation", "Die Antworten der Kanäle je Operation"), value="text", min=2),
+         "inbound": f(L("Сообщения, приходящие по пути", "Messages arriving on the way", "Nachrichten, die unterwegs ankommen"), value="text", min=2),
+         "people": f(L("Кто что решает", "Who decides what", "Wer was entscheidet"), value="text", min=2),
+         "expect": f(L("Ожидаемый путь и исход", "The expected path and outcome", "Der erwartete Weg und das Ergebnis"), value="text", min=2, required=True)}}),
+    # --- records (E8): written by Flow only, immutable once written ---
+    ("StepRun", None, L("Выполнение шага", "Step run", "Schrittlauf"),
+     L("Один проход дела через шаг: когда начался, когда кончился, с каким исходом.",
+       "One pass of a case through a step: when it started, when it ended, with which outcome.",
+       "Ein Durchlauf eines Falls durch einen Schritt: wann er begann, wann er endete, mit welchem Ergebnis."),
+     {"record": True, "fields": {
+         "started-at": f(L("Когда начался", "When it started", "Wann er begann"), value="date-time", required=True),
+         "ended-at": f(L("Когда кончился", "When it ended", "Wann er endete"), value="date-time"),
+         "outcome": f(L("Исход шага", "The step's outcome", "Das Ergebnis des Schritts"), value="text", min=1)}}),
+    ("Decision", None, L("Решение", "Decision", "Entscheidung"),
+     L("Что таблица решила для дела: строка, входы и ход вычисления.", "What a table decided for a case: the row, the inputs and the trace.",
+       "Was eine Tabelle für einen Fall entschied: die Zeile, die Eingaben und der Verlauf."),
+     {"record": True, "fields": {
+         "row": f(L("Сработавшая строка", "The row that matched", "Die Zeile, die zutraf"), value="integer", min=1),
+         "input-values": f(L("Значения входов", "The input values", "Die Werte der Eingaben"), value="text"),
+         "trace": f(L("Ход вычисления ZEN", "ZEN's trace", "Der Verlauf von ZEN"), value="text"),
+         "table-hash": f(L("Отпечаток таблицы", "The table's hash", "Der Hash der Tabelle"), value="text", min=1),
+         "engine-version": f(L("Версия ZEN", "ZEN's version", "Die Version von ZEN"), value="text")}}),
+    ("Receipt", None, L("Квитанция", "Receipt", "Beleg"),
+     L("След одного действия: вызова канала или решения человека — с успехом или ошибкой.",
+       "The trace of one act: a channel call or a person's decision — a success or an error.",
+       "Die Spur einer Handlung: eines Kanalaufrufs oder einer Entscheidung eines Menschen — Erfolg oder Fehler."),
+     {"record": True, "fields": {
+         "status": f(L("Успех или ошибка", "Success or error", "Erfolg oder Fehler"), value="text", enum=list(STATUS), labels=STATUS, required=True),
+         "error-class": f(L("Какая ошибка", "Which kind of error", "Welche Art Fehler"), value="text", enum=list(ERROR), labels=ERROR),
+         "message": f(L("Что сказал канал или человек", "What the channel or the person said", "Was der Kanal oder der Mensch sagte"), value="text"),
+         "channel": f(L("Экземпляр канала", "The channel instance", "Die Kanalinstanz"), value="text", min=1),
+         "by": f(L("Кто решил (id человека)", "Who decided (a person's id)", "Wer entschied (die Id einer Person)"), value="text", min=1),
+         "pack-version": f(L("Версия пакета канала", "The channel pack's version", "Die Version des Kanalpakets"), value="core/semver"),
+         "mapping-hash": f(L("Отпечаток сопоставления", "The mapping's hash", "Der Hash der Zuordnung"), value="text"),
+         "at": f(L("Когда", "When", "Wann"), value="date-time")}}),
+]
+
+STEPS = ["HumanStep", "DecisionStep", "PutStep", "TakeStep", "CallStep", "AIStep"]
+RECORDS = ["StepRun", "Decision", "Receipt"]
+
+# (from, relation, to, link rules); a relation's words once, in WORDS
+IMPLEMENTS = ([(s, "implements", "Step") for s in STEPS] + [(r, "implements", "Recorded") for r in RECORDS] + [
+    ("Process", "implements", "core/Owned"), ("Operation", "implements", "core/Documented"),
+    ("Conversation", "implements", "Interactive"), ("Conversation", "implements", "ChannelIn"),
+    ("LoretileGraph", "implements", "ChannelOut")])
+EXTENDS = [("Performer", "extends", "core/Party"), ("ChannelOut", "extends", "Channel"),
+           ("ChannelIn", "extends", "Channel"), ("Interactive", "extends", "ChannelOut")]
+
+ONE = {"max": 1}
+EXACTLY = {"min": 1, "max": 1}
+NEXT_FIELDS = {"fields": {
+    "outcomes": f(L("Исходы, ведущие сюда; нет — любой", "The outcomes that lead here; absent — any", "Die Ergebnisse, die hierher führen; fehlt — jedes"),
+                  value="list", min=1, distinct=True, items={"value": "text", "min": 1}),
+    "order": f(L("Какой переход пробовать раньше", "Which transition is tried first", "Welcher Übergang zuerst geprüft wird"), value="integer", min=1)}}
+
+RELATIONS = [
+    ("Step", "step-of", "Process", EXACTLY),
+    ("Process", "starts-with", "Step", EXACTLY),
+    ("Step", "next", "Step", NEXT_FIELDS),          # may loop: no «acyclic»
+    ("Step", "on-deadline", "Step", ONE),
+    ("Case", "current", "StepRun", ONE),
+    ("HumanTask", "decidable-by", "Performer", {"min": 1}),
+    ("AITask", "decidable-by", "Performer", None),
+    ("Process", "decidable-by", "Performer", None),
+    ("HumanTask", "excludes-decider-of", "HumanTask", None),
+    ("HumanStep", "human-task", "HumanTask", EXACTLY),
+    ("AIStep", "ai-task", "AITask", EXACTLY),
+    ("AITask", "fallback-role", "Performer", ONE),
+    ("AITask", "may-use", "Operation", None),
+    ("AITask", "may-propose", "Operation", None),
+    ("DecisionStep", "table", "DecisionTable", EXACTLY),
+    ("Decision", "table", "DecisionTable", ONE),
+    ("DecisionRow", "row-of", "DecisionTable", EXACTLY),
+    ("CallStep", "operation", "Operation", EXACTLY),
+    ("Step", "uses", "Channel", ONE),
+    ("Step", "uses", "Mapping", ONE),
+    ("Process", "calendar", "Calendar", ONE),
+    ("TestCase", "tests", "Process", EXACTLY),
+    ("StepRun", "run-of", "Step", EXACTLY),
+    ("StepRun", "created", "Case", None),
+    ("StepRun", "changed", "Case", None),
+    ("StepRun", "read", "Case", None),
+    ("Case", "caused-by", "StepRun", ONE),
+    ("Decision", "caused-by", "StepRun", ONE),
+    ("Receipt", "caused-by", "StepRun", ONE),
+    ("StepRun", "decided-by", "Decision", ONE),
+]
+
+# relation → (label, inverse, description)
+WORDS = {
+    "step-of": (L("шаг процесса", "step of", "Schritt von"), L("состоит из шага", "has step", "hat Schritt"),
+                L("A → B: шаг A входит в процесс B.", "A → B: step A belongs to process B.", "A → B: Schritt A gehört zu Prozess B.")),
+    "starts-with": (L("начинается с", "starts with", "beginnt mit"), L("начинает", "starts", "beginnt"),
+                    L("A → B: процесс A начинается шагом B.", "A → B: process A starts with step B.", "A → B: Prozess A beginnt mit Schritt B.")),
+    "next": (L("дальше", "next", "weiter zu"), L("после", "comes after", "nach"),
+             L("A → B: после шага A идёт шаг B, при исходах на переходе; может вести назад.",
+               "A → B: after step A comes step B, for the outcomes on the link; it may lead back.",
+               "A → B: nach Schritt A kommt Schritt B, für die Ergebnisse am Übergang; er darf zurückführen.")),
+    "on-deadline": (L("по сроку дальше", "on deadline goes to", "bei Fristablauf weiter zu"), L("после срока шага", "follows the deadline of", "folgt der Frist von"),
+                    L("A → B: когда срок шага A вышел, дело идёт в B.", "A → B: when step A's deadline passes, the case goes to B.",
+                      "A → B: wenn die Frist von Schritt A abläuft, geht der Fall zu B.")),
+    "current": (L("сейчас в", "currently at", "gerade bei"), L("текущее выполнение дела", "is the current run of", "ist der aktuelle Lauf von"),
+                L("A → B: дело A сейчас в выполнении шага B.", "A → B: case A is now at step run B.", "A → B: Fall A ist gerade bei Schrittlauf B.")),
+    "decidable-by": (L("решает", "decidable by", "entscheidbar durch"), L("может решать", "may decide", "darf entscheiden"),
+                     L("A → B: задачу A (или отмену процесса A) может решить роль B.", "A → B: task A (or cancelling process A) may be decided by role B.",
+                       "A → B: Aufgabe A (oder der Abbruch von Prozess A) darf von Rolle B entschieden werden.")),
+    "excludes-decider-of": (L("не решает тот, кто решил", "excludes the decider of", "schließt den Entscheider aus von"),
+                            L("исключает решившего из", "excludes its decider from", "schließt seinen Entscheider aus von"),
+                            L("A → B: решивший задачу B не решает задачу A (четыре глаза).", "A → B: whoever decided task B may not decide task A (four eyes).",
+                              "A → B: wer Aufgabe B entschied, entscheidet Aufgabe A nicht (vier Augen).")),
+    "human-task": (L("задача человека", "human task", "menschliche Aufgabe"), L("задача шага", "is the task of", "ist die Aufgabe von"),
+                   L("A → B: шаг A ставит человеку задачу B.", "A → B: step A gives a person task B.", "A → B: Schritt A gibt einem Menschen Aufgabe B.")),
+    "ai-task": (L("задача ИИ", "AI task", "KI-Aufgabe"), L("задача шага", "is the task of", "ist die Aufgabe von"),
+                L("A → B: шаг A поручает ИИ задачу B.", "A → B: step A gives an AI task B.", "A → B: Schritt A gibt einer KI Aufgabe B.")),
+    "fallback-role": (L("если ИИ не справился", "falls back to", "fällt zurück auf"), L("подхватывает", "takes over from", "übernimmt von"),
+                      L("A → B: когда ответ ИИ не подходит, задачу A решает роль B.", "A → B: when the AI's answer does not fit, role B decides task A.",
+                        "A → B: wenn die Antwort der KI nicht passt, entscheidet Rolle B Aufgabe A.")),
+    "may-use": (L("может читать", "may use", "darf nutzen"), L("доступна задаче", "is usable by", "nutzbar durch"),
+                L("A → B: задача ИИ A может вызвать читающую операцию B.", "A → B: AI task A may call the read-only operation B.",
+                  "A → B: KI-Aufgabe A darf die lesende Operation B aufrufen.")),
+    "may-propose": (L("может предложить", "may propose", "darf vorschlagen"), L("предлагается задачей", "may be proposed by", "vorschlagbar durch"),
+                    L("A → B: задача ИИ A может предложить операцию B; её одобряет человек.", "A → B: AI task A may propose operation B; a person approves it.",
+                      "A → B: KI-Aufgabe A darf Operation B vorschlagen; ein Mensch genehmigt sie.")),
+    "table": (L("по таблице", "decides by", "entscheidet nach"), L("таблица для", "is the table of", "ist die Tabelle von"),
+              L("A → B: шаг (или решение) A решает по таблице B.", "A → B: step (or decision) A decides by table B.",
+                "A → B: Schritt (oder Entscheidung) A entscheidet nach Tabelle B.")),
+    "row-of": (L("строка таблицы", "row of", "Zeile von"), L("содержит строку", "has row", "hat Zeile"),
+               L("A → B: строка A входит в таблицу B.", "A → B: row A belongs to table B.", "A → B: Zeile A gehört zu Tabelle B.")),
+    "operation": (L("вызывает операцию", "calls", "ruft auf"), L("вызывается шагом", "is called by", "wird aufgerufen von"),
+                  L("A → B: шаг A вызывает операцию B.", "A → B: step A calls operation B.", "A → B: Schritt A ruft Operation B auf.")),
+    "uses": (L("использует", "uses", "nutzt"), L("используется шагом", "is used by", "wird genutzt von"),
+             L("A → B: шаг A идёт через канал B (или переводит поля по сопоставлению B).", "A → B: step A goes through channel B (or maps fields by mapping B).",
+               "A → B: Schritt A läuft über Kanal B (oder ordnet Felder nach Zuordnung B zu).")),
+    "calendar": (L("по календарю", "keeps time by", "rechnet nach"), L("календарь процесса", "is the calendar of", "ist der Kalender von"),
+                 L("A → B: сроки процесса A считаются по календарю B.", "A → B: process A's deadlines are counted by calendar B.",
+                   "A → B: die Fristen von Prozess A werden nach Kalender B gezählt.")),
+    "tests": (L("проверяет", "tests", "prüft"), L("проверяется", "is tested by", "wird geprüft von"),
+              L("A → B: тестовый случай A проверяет процесс B.", "A → B: test case A tests process B.", "A → B: Testfall A prüft Prozess B.")),
+    "run-of": (L("выполнение шага", "run of", "Lauf von"), L("выполнялся", "was run as", "lief als"),
+               L("A → B: A — выполнение шага B.", "A → B: A is a run of step B.", "A → B: A ist ein Lauf von Schritt B.")),
+    "created": (L("создал", "created", "erstellte"), L("создан выполнением", "was created by", "wurde erstellt von"),
+                L("A → B: выполнение шага A создало B.", "A → B: step run A created B.", "A → B: Schrittlauf A erstellte B.")),
+    "changed": (L("изменил", "changed", "änderte"), L("изменён выполнением", "was changed by", "wurde geändert von"),
+                L("A → B: выполнение шага A изменило B.", "A → B: step run A changed B.", "A → B: Schrittlauf A änderte B.")),
+    "read": (L("прочёл", "read", "las"), L("прочтён выполнением", "was read by", "wurde gelesen von"),
+             L("A → B: выполнение шага A прочло B.", "A → B: step run A read B.", "A → B: Schrittlauf A las B.")),
+    "caused-by": (L("из-за", "caused by", "verursacht durch"), L("вызвало", "caused", "verursachte"),
+                  L("A → B: A записано выполнением шага B.", "A → B: A was written by step run B.", "A → B: A wurde von Schrittlauf B geschrieben.")),
+    "decided-by": (L("решено", "decided by", "entschieden durch"), L("решило", "decided", "entschied"),
+                   L("A → B: выполнение шага A решено решением B.", "A → B: step run A was decided by decision B.",
+                     "A → B: Schrittlauf A wurde durch Entscheidung B entschieden.")),
+}
+
+
+def pack(loc):
+    events, ev = log("pkf", T0)
+    ev([":graph-set", {":ontology": "ontology", ":title": "Flow", ":prefix": "flow", ":pack-version": VERSION}],
+       # the include intent: Core's declarations arrive as `core/…` before Flow's own
+       [":graph-set", {":includes": [CORE]}])
+    for did, kind, title, definition, props in DECLS:
+        n = {":status": ":accepted", ":title": tr(title, did)[loc], ":definition": tr(definition, did)[loc]}
+        if kind:
+            n = {":kind": kind, **n}
+        if props:
+            n[":properties"] = localized(props, loc)
+        ev([":node-set", did, n])
+    for a, rel, b in IMPLEMENTS + EXTENDS:
+        ev([":edge-set", a, ":" + rel, b, {":status": ":accepted"}])
+    for a, rel, b, rules in RELATIONS:
+        label, inverse, desc = WORDS[rel]
+        e = {":status": ":accepted", ":label": tr(label, rel)[loc], ":inverse": tr(inverse, rel)[loc],
+             ":description": tr(desc, rel)[loc]}
+        if rules:
+            e[":properties"] = localized(rules, loc)
+        ev([":edge-set", a, ":" + rel, b, e])
+    return events
+
+
+if __name__ == "__main__":
+    out = {loc: pack(loc) for loc in LOCS}
+    assert len({tuple(e[":ev/id"] for e in evs) for evs in out.values()}) == 1, "locale ev/id sequences diverged"
+    for loc, evs in out.items():
+        with open(__file__.replace("build_pack_flow.py", f"pack-flow.{loc}.edn"), "w") as fh:
+            fh.write(f";; Shipped pack «Flow» {VERSION} (urn:loretile:pack:flow), the definitions Flow's engine runs. GENERATED by build_pack_flow.py.\n")
+            for e in evs:
+                fh.write(edn(e) + "\n")
+    print(f"pack-flow.{{ru,de,en}}.edn: {len(out['en'])} events, {len(DECLS)} declarations, {len(RELATIONS)} relations, version {VERSION}")

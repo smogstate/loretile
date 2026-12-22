@@ -825,8 +825,9 @@ select.node-type { margin-bottom: 8px; }
 .app.past .panel .pt-rm, .app.past .panel .chip-x, .app.past .panel .pt-edit { display: none; }
 /* a demo's shared original (novice walk 2026-12-06): nothing that writes in the author's panels, one way on —
    «Дублировать…»; the learner's assistant (.panel.guide) writes nothing to the graph and keeps its composer */
-.app.read-only .panel:not(.guide) :not(.panel-head) button:not(.duplicate-open), .app.read-only .panel:not(.guide) :not(.panel-head) input,
-.app.read-only .panel:not(.guide) :not(.panel-head) select, .app.read-only .panel:not(.guide) :not(.panel-head) textarea,
+/* … but an add-on's actions (E2) write nothing here: they post to the add-on, a viewer runs them too */
+.app.read-only .panel:not(.guide) :not(.panel-head) button:not(.duplicate-open):not(.addon-actions *), .app.read-only .panel:not(.guide) :not(.panel-head) input:not(.addon-actions *),
+.app.read-only .panel:not(.guide) :not(.panel-head) select:not(.addon-actions *), .app.read-only .panel:not(.guide) :not(.panel-head) textarea:not(.addon-actions *),
 .app.read-only .panel:not(.guide) .pt-rm, .app.read-only .panel:not(.guide) .chip-x, .app.read-only .panel:not(.guide) .pt-edit { display: none; }
 /* an included declaration (wiki/Ontology-Includes.md § 2.6): read-only, only its include changes it */
 .panel.included :not(.panel-head) button, .panel.included :not(.panel-head) input, .panel.included :not(.panel-head) select,
@@ -844,6 +845,9 @@ select.node-type { margin-bottom: 8px; }
 .addon-gaps { list-style: none; padding: 0; }
 .addon-gaps .addon-error { color: var(--danger, #c0392b); }
 .addon-gaps .addon-info { color: var(--muted); }
+.addon-actions { margin: 8px 0; }
+.addon-actions .row { gap: 6px; flex-wrap: wrap; }
+.addon-action-form { margin-top: 6px; }
 .node .pack-badge { font-size: 9px; fill: var(--muted); pointer-events: none; letter-spacing: 0.02em; }
 .hint.original-note { font-style: normal; color: var(--fg); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .hint.original-note button { padding: 4px 12px; }
@@ -1612,6 +1616,9 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); tex
 .kind-choice input { width: auto; margin: 3px 0 0; flex: none; accent-color: var(--accent); }
 .kind-choice > span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .kind-choice .muted { font-size: 12.5px; }
+/* a ready ontology's choice: its title alone, the one hint under them all */
+.new-graph-form label.kind-choice.bare { padding: 6px 12px; }
+.kind-choices .on-model-hint { margin: 0; font-size: 12px; }
 .new-graph-more summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .new-graph-more label { margin-top: 6px; }
 

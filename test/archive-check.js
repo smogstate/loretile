@@ -35,8 +35,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.waitForSelector('.graphs-page', { timeout: 10000 }).catch(() => null);
     check(await page.evaluate(() => !!document.querySelector('.graphs-page')), 'a first visit opens the Graphs view');
     await page.waitForSelector('.server-row', { timeout: 10000 }).catch(() => null);
-    // and the shipped pack «Основа» (urn:loretile:pack:core, wiki/Ontology-Includes.md slice 5): no example, seeded too
-    check((await page.$$('.graph-list .server-row')).length === 9, 'it lists the eight demo graphs the server seeded (the Learning model one of them) and the shipped pack, in the one list');
+    // and the shipped packs «Основа» and «Flow» (urn:loretile:pack:*, wiki/Ontology-Includes.md slice 5): no examples, seeded too
+    check((await page.$$('.graph-list .server-row')).length === 12, 'it lists the ten demo graphs the server seeded (the Learning model one of them) and the two shipped packs, in the one list');
     check(await page.evaluate(() => localStorage.getItem('loretile-graphs')) === null && await page.$('.graph-switch') === null,
       'no graph is made for a first visit: the registry is empty, the top bar names none');
     check(await page.$('.first-visit .new-graph-form') !== null
@@ -154,7 +154,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check((await app.op('delete', { graph: 'urn:loretile:demo:infosec' })).ok, 'the infosec demo deleted on the server');
     await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await sleep(800);
     const offered = await page.$$eval('.graph-list .demo-graph .entity-title', (rs) => rs.map((r) => r.textContent));
-    check(offered.length === 7 && !offered.includes('Информационная безопасность'), 'the list offers only the demos the server holds [' + offered + ']');
+    check(offered.length === 9 && !offered.includes('Информационная безопасность'), 'the list offers only the demos the server holds [' + offered + ']');
     check(await page.$$eval('.graph-list .demo-graph', (rs) => rs.length && rs.every((r) => !r.querySelector('button.archive, button.delete, button.rename'))),
       'a demo is everyone\'s: its row offers no rename, archive or delete');
 

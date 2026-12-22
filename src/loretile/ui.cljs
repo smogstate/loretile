@@ -7,6 +7,7 @@
             ["d3-force-3d" :as d3f]
             [promesa.core :as p]
             [reagent.core :as r]
+            [loretile.actions :as actions]
             [loretile.blobs :as blobs]
             [loretile.chat :as chat]
             [loretile.exercise :as ex]
@@ -2976,6 +2977,10 @@
           (item "nm-review" (t (if (fold/reviewed? c) :ui/review-unmark :ui/review-mark))
                 #(store/after! (review/mark! [id] nil (fold/reviewed? c))
                                (fn [err] (when (and (nil? err) (not (fold/reviewed? c))) (snack! (t :ui/review-marked {"{n}" 1})))))))
+        ;; the add-ons' actions on it (E2): run from its popup, where the form and the answer show
+        (for [a (sync/addon-actions @store/current id)]
+          (with-meta (item "nm-action" (actions/label a) #(do (goto! (str "#/c/" (js/encodeURIComponent id))) (actions/begin! @store/current id a)))
+            {:key (str (:addon a) "/" (:id a))}))
         (item "nm-only" (t :ui/view-only-this) #(scene/show! [id]))
         (item "nm-neighbours" (t :ui/view-add-neighbours) #(scene/expand! id))
         (when (> (count rels) 1)
@@ -4727,6 +4732,8 @@
                               (str (edge-label kg relation) " → " (profile/kind-label (store/profile-of kg) to) " (" have "/" min ")")))])
          ;; what the server's add-ons say of it (E13), each marked with its add-on's name
          [fields/addon-gaps (filter #(= id (:node %)) (sync/addon-problems @store/current))]
+         ;; what the add-ons offer to do with it (E2): only the actions that apply, for this person
+         (when data? [actions/section @store/current id])
          ;; who added and changed it — once anyone in this graph has a name
          ;; (an anonymous device id alone is noise, not an answer)
          (when (and (:added-by c) (seq (:authors kg)))
@@ -5199,11 +5206,14 @@
 (defn- ready-models
   "Every whole model a graph can be on: the ontology graphs opened here and
    those the server holds (asked for as they are listed — judged whole once
-   their rows are here)."
+   their rows are here). A shipped pack is none: it is included, never bound
+   (wiki/Ontology-Includes.md § 2.1 — «Flow» declares types, yet a graph on it
+   alone has no case type for its processes)."
   []
   (doseq [id (server-ontologies)] (store/kg-of id))
-  (distinct (concat (map :id (filter #(store/whole-ontology? (:id %)) (store/ontology-graphs)))
-                    (filter store/whole-ontology? (server-ontologies)))))
+  (remove schema/pack?
+          (distinct (concat (map :id (filter #(store/whole-ontology? (:id %)) (store/ontology-graphs)))
+                            (filter store/whole-ontology? (server-ontologies))))))
 
 (defn- new-graph-body
   "The «new graph» form (novice walk 2026-12-05): a title, then WHAT the
@@ -5227,10 +5237,10 @@
             problem (when (seq id) (urn-problem id))
             choice (fn [v label hint]
                      ^{:key v}
-                     [:label.kind-choice {:class (when (= v ontology) "on")}
+                     [:label.kind-choice {:class [(when (= v ontology) "on") (when-not hint "bare")]}
                       [:input.new-graph-kind {:type "radio" :name "new-graph-kind" :value v :checked (= v ontology)
                                               :on-change #(swap! form assoc :ontology v)}]
-                      [:span [:b label] [:span.muted hint]]])]
+                      [:span [:b label] (when hint [:span.muted hint])]])]
         [:div.form.new-graph-form {:on-click #(.stopPropagation %)}
          [:h3 [icons/icon :graph] " " (t :ui/new-graph)]
          (when close! [error-banner true])
@@ -5246,7 +5256,10 @@
           (choice "model" (t :ui/new-graph-model) (t :ui/new-graph-model-hint))
           (choice "model-only" (t :ui/new-graph-model-only) (t :ui/new-graph-model-only-hint))
           ;; realised here: the labels read atoms, a lazy seq warned (and missed updates)
-          (doall (for [o models] (choice o (t :ui/new-graph-on-model {"{title}" (graph-name o)}) (t :ui/new-graph-on-model-hint))))]
+          ;; their one hint said once, under them: repeated per ontology it pushed the
+          ;; examples off a 1280×800 first screen (Lending made five)
+          (doall (for [o models] (choice o (t :ui/new-graph-on-model {"{title}" (graph-name o)}) nil)))
+          (when (seq models) [:p.muted.on-model-hint (t :ui/new-graph-on-model-hint)])]
          ;; graph ids are URNs, named by whoever makes the graph (Denis 2026-11-30) —
          ;; offered, so a novice never has to read one
          [:details.new-graph-more
