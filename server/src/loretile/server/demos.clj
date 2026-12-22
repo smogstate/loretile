@@ -37,6 +37,7 @@
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
             [loretile.server.log :refer [log]]
+            [loretile.server.scenes :as scenes]
             [loretile.server.versions :as versions]
             [loretile.fold :as fold]
             [loretile.schema :as schema]))
@@ -130,6 +131,18 @@
 (defn- sha256 [^String s]
   (format "%064x" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes s "UTF-8")))))
 
+(defn- seed-filters!
+  "Each demo ontology's shipped filters (kg/demo/<slug>.filters.edn, one map a
+   line: {:id :title {:ru :de :en} :text}) seeded under it in [:app :demos-locale]
+   (`scenes/seed-filters!`: an unedited one follows a release, an edited one is
+   left, a deleted one stays gone). Its id in the table is <slug>.<id>."
+  [dir loc]
+  (doseq [s slugs
+          :let [f (io/file dir (str s ".filters.edn")) gid (schema/demo-id s)]
+          :when (and (.isFile f) (graphs/exists? gid))]
+    (scenes/seed-filters! gid (for [m (read-log (slurp f :encoding "UTF-8"))]
+                                {:id (str s "." (:id m)) :title (or (get-in m [:title (keyword loc)]) (get-in m [:title :en])) :text (:text m)}))))
+
 (defn seed!
   "Demos on, every demo of `slugs` (the Learning model always): seeded when
    the server lacks it and never deleted; REPLACED when it was seeded from
@@ -139,6 +152,7 @@
    none was kept (a database from before fingerprints). Since 0.107.0 nobody
    edits an original (read-only, nothing copies it unasked) and progress
    lives in browsers: replacing one loses nothing; its saved views stay.
+   Then each demo ontology's SHIPPED FILTERS (`seed-filters!`).
    → the ids seeded or replaced."
   []
   (when (graphs/configured?)
@@ -152,7 +166,7 @@
                                                  (for [s slugs] [(schema/demo-id s) s (= s "learning-model")]))
              fps {} done []]
         (if-not gid
-          done
+          (do (seed-filters! dir loc) done)
           (let [f (io/file dir (str file "." loc ".edn"))]
             (if-not (and (or on? always?) (not (gone gid)) (.isFile f))
               (recur more fps done)

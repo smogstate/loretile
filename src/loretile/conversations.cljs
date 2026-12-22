@@ -23,11 +23,13 @@
   (:require [clojure.string :as str]
             [promesa.core :as p]
             [reagent.core :as r]
+            [loretile.complete :as complete]
             [loretile.fields :as fields]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
             [loretile.identity :as identity]
             [loretile.llm :as llm]
+            [loretile.msgtext :as mt]
             [loretile.profile :as profile]
             [loretile.store :as store]
             [loretile.sync :as sync]))
@@ -483,61 +485,104 @@
   (when-let [[m w] (re-find #"(?:^|\s)@([^\s@]{0,30})$" (subs text 0 caret))]
     [(- caret (count w) 1) w]))
 
+(defn- coarse?
+  "A touch screen: Enter is a new line there, the send button sends."
+  []
+  (boolean (some-> (js/window.matchMedia "(pointer: coarse)") .-matches)))
+
+(defn- fit!
+  "The field as tall as its text — CSS caps it near six lines, then it scrolls."
+  [^js ta]
+  (when ta (set! (.. ta -style -height) "auto") (set! (.. ta -style -height) (str (.-scrollHeight ta) "px"))))
+
 (defn composer
-  "Where a message is written: semi-controlled (the map redraws under it).
-   Before the person's first message, their name (`name-form`). «@» lists
-   the people of graph `gid`; a pick writes «@Name» and remembers their id.
-   `send!` gets the text and the mentioned ids and returns a promise."
+  "Where a message is written: semi-controlled (the map redraws under it),
+   pinned under the messages, growing to about six lines. Before the
+   person's first message, their name (`name-form`). «@» completes PEOPLE of
+   graph `gid` — the server's `people {q}` (only those with a role on the
+   graph, and who took part), the assistant first when it matches — through
+   `loretile.complete`, the assistant composer's list and keys; a pick writes
+   «@Name» and remembers their id. Enter sends, Shift+Enter a new line (on
+   touch, Enter a new line and the button sends). `send!` gets the text and
+   the mentioned ids and returns a promise."
   [_]
-  (let [text (r/atom "") picked (r/atom {}) menu (r/atom nil) err (r/atom nil) busy (r/atom false) el (atom nil)]
+  (let [text (r/atom "") picked (r/atom {}) menu (r/atom nil) sel (r/atom 0)
+        found (r/atom nil)   ; {:q :rows} — the server's answer for q
+        timer (atom nil) err (r/atom nil) busy (r/atom false) el (atom nil)]
     (fn [{:keys [gid send! label placeholder]}]
       (if-not (identity/named?)
         [name-form]
         (let [ai-word (t :ui/conv-ai-mention)
-              ;; the assistant first, when asked for by any of its names
-              matches (when-let [[_ w] @menu]
-                        (let [w (str/lower-case w)]
-                          (take 6 (concat (when (and (:answer! @assistant) (llm/ready?)
-                                                     ;; i18n-ignore — the names it answers to in every language
-                                                     (some #(str/starts-with? % w) ["assistant" "ассистент" "assistent" ai-word]))
-                                            [{:id "assistant" :name ai-word}])
-                                          (filter #(str/starts-with? (str/lower-case (:name %)) w) (people-of gid))))))
+              ;; what is offered NOW, read from the atoms (keys faster than a render)
+              offered (fn []
+                        (when-let [[_ w] @menu]
+                          (let [lw (str/lower-case w)]
+                            (vec (take 8 (concat (when (and (:answer! @assistant) (llm/ready?)
+                                                            ;; i18n-ignore — the names it answers to in every language
+                                                            (some #(str/starts-with? % lw) ["assistant" "ассистент" "assistent" ai-word]))
+                                                   [{:id "assistant" :name ai-word :label (str "@" ai-word)}])
+                                                 (when (= w (:q @found)) (:rows @found))))))))
+              rows (offered)
+              i (min @sel (max 0 (dec (count rows))))
               pick! (fn [{:keys [id name]}]
                       (let [^js ta @el [at w] @menu v (.-value ta)
-                            v2 (str (subs v 0 at) "@" name " " (subs v (+ at 1 (count w))))]
+                            ins (str "@" name " ")
+                            v2 (str (subs v 0 at) ins (subs v (+ at 1 (count w))))]
                         (set! (.-value ta) v2)
                         (reset! text v2)
                         (swap! picked assoc name id)
+                        (when (not= "assistant" id) (swap! people update gid #(vec (distinct (conj (vec %) {:id id :name name})))))
                         (reset! menu nil)
-                        (.focus ta)))
+                        (.focus ta)
+                        (let [c (+ at (count ins))] (.setSelectionRange ta c c))))
+              ask! (fn [w]
+                     (js/clearTimeout @timer)
+                     (when (not= w (:q @found))
+                       (reset! timer (js/setTimeout
+                                      #(-> (call! gid {:op "people" :q w})
+                                           (p/then (fn [ps] (reset! found {:q w :rows (mapv (fn [{:keys [name email] :as pp}]
+                                                                                              (assoc pp :label (str "@" name)
+                                                                                                     :hint (when (and (seq email) (not= email name)) email)))
+                                                                                            ps)})))
+                                           (p/catch (fn [_] (reset! found {:q w :rows []}))))
+                                      150))))
               go! (fn []
                     (let [v (str/trim @text)]
                       (when (and (seq v) (not @busy))
                         (reset! busy true) (reset! err nil)
                         (-> (send! v (vec (distinct (keep (fn [[n id]] (when (and (not= "assistant" id) (str/includes? v (str "@" n))) id)) @picked))))
-                            (p/then (fn [_] (when-let [^js ta @el] (set! (.-value ta) "")) (reset! text "") (reset! picked {})))
+                            (p/then (fn [_] (when-let [^js ta @el] (set! (.-value ta) "") (fit! ta)) (reset! text "") (reset! picked {})))
                             (p/catch (fn [e] (reset! err (ex-message e))))
-                            (p/finally #(reset! busy false))))))]
+                            (p/finally #(reset! busy false))))))
+              open? (boolean (seq rows))]
           [:div.conv-composer
-           [:textarea.conv-text {:ref #(reset! el %) :default-value "" :rows 2 :max-length 4000
-                                 :placeholder (or placeholder (t :ui/conv-placeholder))
-                                 :on-change (fn [^js e]
-                                              (let [ta (.-target e) v (.-value ta)]
-                                                (reset! text v)
-                                                (reset! menu (mention-at v (.-selectionStart ta)))))
-                                 ;; Enter sends, Shift+Enter a new line — as in the assistant's chat
-                                 :on-key-down (fn [^js e]
-                                                (cond (and (= "Enter" (.-key e)) (seq matches)) (do (.preventDefault e) (pick! (first matches)))
-                                                      (= "Escape" (.-key e)) (reset! menu nil)
-                                                      (and (= "Enter" (.-key e)) (not (.-shiftKey e)) (not (.-isComposing e)))
-                                                      (do (.preventDefault e) (go!))))}]
-           (when (seq matches)
-             [:ul.conv-mentions {:role "listbox"}
-              (for [{:keys [id name] :as pp} matches]
-                ^{:key id}
-                [:li [:button.conv-mention {:on-mouse-down #(.preventDefault %) :on-click #(pick! pp)} "@" name]])])
            (when @err [:p.conv-error {:role "alert"} @err])
-           [:button.primary.conv-send {:disabled (or @busy (str/blank? @text)) :on-click go!} (or label (t :ui/conv-send))]])))))
+           [:div.conv-field
+            [:textarea.conv-text {:ref #(reset! el %) :default-value "" :rows 1 :max-length 4000
+                                  :placeholder (or placeholder (t :ui/conv-placeholder))
+                                  :title (t :ui/conv-hint)
+                                  :role "combobox" :aria-autocomplete "list" :aria-expanded open?
+                                  :aria-controls (str "conv-complete-" gid)
+                                  :aria-activedescendant (when open? (str "conv-complete-" gid "-" i))
+                                  :on-change (fn [^js e]
+                                               (let [ta (.-target e) v (.-value ta) m (mention-at v (.-selectionStart ta))]
+                                                 (reset! text v) (reset! sel 0) (fit! ta)
+                                                 (reset! menu m)
+                                                 (when m (ask! (second m)))))
+                                  :on-key-down (fn [^js e]
+                                                 (let [rs (offered)]
+                                                   (when-not (complete/on-key e rs (min @sel (max 0 (dec (count rs))))
+                                                                              {:sel sel :pick! pick! :close! #(reset! menu nil)})
+                                                     ;; Enter sends, Shift+Enter a new line — as in the assistant's chat; on touch the button sends
+                                                     (when (and (= "Enter" (.-key e)) (not (.-shiftKey e)) (not (.-isComposing e)) (not (coarse?)))
+                                                       (.preventDefault e) (go!)))))}]
+            [:button.primary.conv-send {:disabled (or @busy (str/blank? @text)) :on-click go!
+                                        :title (or label (t :ui/conv-send)) :aria-label (or label (t :ui/conv-send))}
+             [icons/icon :send]]]
+           ;; after the field in the DOM (drawn above it), as the assistant's
+           (when open?
+             [complete/options {:id (str "conv-complete-" gid) :class "conv-mentions" :row-class "conv-mention"
+                                :label (t :ui/conv-mention-label) :rows rows :i i :pick! pick!}])])))))
 
 ;; --- a conversation -------------------------------------------------------------------
 
@@ -599,60 +644,127 @@
           (interpose ", " (for [id removed] ^{:key id} [:span (nm id)]))
           (when (> (or removed-count 0) (count removed)) (str " " (t :ui/watch-more {"{n}" (- removed-count (count removed))})))])])))
 
-(defn- said
-  "A message's text, the «@Name» of each person it mentions (`ps`, the
-   graph's people) marked."
-  [ps {:keys [text mentions]}]
-  (let [names (keep #(some (fn [pp] (when (= % (:id pp)) (:name pp))) ps) mentions)]
-    (if (empty? names)
-      text
-      (let [re (js/RegExp. (str "(" (str/join "|" (map #(str "@" (str/replace % #"[.*+?^${}()|\[\]\\]" "\\$&")) names)) ")"))]
-        (for [[i part] (map-indexed vector (str/split text re))]
-          (if (odd? i) ^{:key i} [:b.conv-at part] part))))))
+(def ^:private group-ms "Messages of one author this close together are one group." (* 5 60 1000))
+
+(defn- day-of [at] (when at (.toDateString (js/Date. at))))
+
+(defn- day-label
+  "A day separator's words: Today, Yesterday, or the date."
+  [at]
+  (let [d (day-of at) now (js/Date.)]
+    (cond (= d (.toDateString now)) (t :ui/conv-today)
+          (= d (.toDateString (js/Date. (- (.getTime now) 86400000)))) (t :ui/conv-yesterday)
+          :else (.toLocaleDateString (js/Date. at) (name @i18n/locale) #js {:dateStyle "long"}))))
+
+(defn- hh-mm [at] (when at (.toLocaleTimeString (js/Date. at) (name @i18n/locale) #js {:hour "2-digit" :minute "2-digit"})))
+
+(defn- initials [nm]
+  (let [ws (remove str/blank? (str/split (str/replace (str nm) #"@.*$" "") #"[\s._-]+"))]
+    (str/upper-case (apply str (map first (take 2 (or (seq ws) [(str nm)])))))))
+
+(defn- hue
+  "A person's colour, the same everywhere: a hue from their id."
+  [id]
+  (mod (reduce #(+ (* 31 %1) (.charCodeAt %2 0)) 7 (str id)) 360))
+
+(defn- avatar [{:keys [author] :as m}]
+  (if (= "assistant" author)
+    [:span.conv-avatar.ai {:aria-hidden true} "✦"]
+    [:span.conv-avatar {:aria-hidden true :style {"--h" (hue author)}} (initials (who m))]))
+
+(defn- bubble
+  "One message as a messenger bubble: the name unless `own` or `grouped`,
+   the text formatted (`msgtext/parse`: marks, links, mention chips), the
+   time in its corner, then its source, task and cards."
+  [gid c {:keys [at source] :as m} {:keys [own grouped names me]}]
+  (let [ai? (= "assistant" (:author m))]
+    [:div.conv-msg {:class [(cond ai? "ai" own "own" :else "other") (when grouped "grouped")] :data-author (:author m)}
+     (when-not own (if grouped [:span.conv-avatar.gap] [avatar m]))
+     [:div.conv-bubble
+      (when-not (or own grouped) [:div.conv-meta [:span.conv-who (who m)]])
+      (if (:watch m)
+        [:p.conv-said [watch-said (:watch m)]]
+        (into [:div.conv-said] (mt/parse (:text m) {:names names :me me})))
+      (when (seq source) [:blockquote.conv-source [:span.muted (t :ui/conv-source)] " «" source "»"])
+      (when-let [{:keys [status title outcome decider-name decider]} (:task m)]
+        [:p.conv-task {:class status}
+         (case status
+           "decided" (t :ui/task-line-decided {"{title}" title "{outcome}" outcome "{name}" (or decider-name decider)})
+           "withdrawn" (t :ui/task-line-withdrawn {"{title}" title})
+           "expired" (t :ui/task-line-expired {"{title}" title})
+           (t :ui/task-line-open {"{title}" title}))])
+      (when (seq (:cards m))
+        [:div.conv-chgs
+         (for [card (:cards m)] ^{:key (:id card)} [change-card gid c m card])])
+      [:span.conv-when {:title (when-said at)} (hh-mm at)]]]))
 
 (defn thread
-  "Conversation `c` of graph `gid` as a chat: every message with who and
-   when, a composer while it is open, Resolve / Reopen."
-  [gid {:keys [id messages status resolved] :as c}]
-  ;; shown = read (after the render: never a swap during it)
-  (when (> (count messages) (get @seen id 0)) (js/setTimeout #(seen! c) 0))
-  ;; read once here, never inside the lazy `for` (it would not re-render)
-  (let [ps (people-of gid)
-        ro? (store/read-only? gid)]
-    [:div.conv-thread
-     (for [{mid :id :keys [at source] :as m} messages]
-       ^{:key mid}
-       [:div.conv-msg {:class (when (= "assistant" (:author m)) "ai")}
-        [:div.conv-meta [:span.conv-who (who m)] " · " [:span.conv-when (when-said at)]]
-        [:p.conv-said (if (:watch m) [watch-said (:watch m)] (said ps m))]
-        (when (seq source) [:blockquote.conv-source [:span.muted (t :ui/conv-source)] " «" source "»"])
-        (when-let [{:keys [status title outcome decider-name decider]} (:task m)]
-          [:p.conv-task {:class status}
-           (case status
-             "decided" (t :ui/task-line-decided {"{title}" title "{outcome}" outcome "{name}" (or decider-name decider)})
-             "withdrawn" (t :ui/task-line-withdrawn {"{title}" title})
-             "expired" (t :ui/task-line-expired {"{title}" title})
-             (t :ui/task-line-open {"{title}" title}))])
-        (when (seq (:cards m))
-          [:div.conv-chgs
-           (for [card (:cards m)] ^{:key (:id card)} [change-card gid c m card])])])
-     (when (contains? @thinking id)
-       [:p.conv-thinking {:role "status"} [:span.work-dot] (t :ui/conv-thinking)])
-     (when-let [e (get @ai-errors id)] [:p.conv-ai-error {:role "alert"} e])
-     (when (and resolved (= "resolved" status))
-       [:p.muted.conv-resolved-note (t :ui/conv-resolved-by {"{name}" (:name resolved) "{when}" (when-said (:at resolved))})
-        (when (seq (:note resolved)) (str " — " (:note resolved)))])
-     (cond
-       ;; a demo's shared original is read-only, its conversations too: the way in is a duplicate
-       ro? [:p.muted.conv-read-only (t :ui/conv-demo-read-only)]
-       (= "open" status) [composer {:gid gid :send! #(post! gid id %1 %2)}])
-     (when-not ro?
-       [:div.row.conv-acts
-        (when (and (= "open" status) (:answer! @assistant) (llm/ready?))
-          [:button.conv-ask {:disabled (contains? @thinking id) :on-click #(ask! gid c)} [icons/icon :chat] (t :ui/conv-ask)])
-        (if (= "open" status)
-          [:button.conv-resolve {:on-click #(status! gid id "resolve")} (t :ui/conv-resolve)]
-          [:button.conv-reopen {:on-click #(status! gid id "reopen")} (t :ui/conv-reopen)])])]))
+  "Conversation `c` of graph `gid` as a messenger chat: the person's own
+   messages right, others' left, the assistant's in its own colour; one
+   author's messages within five minutes grouped; a separator per day and
+   «New messages» where this browser's unread began; the composer pinned
+   under them; Resolve / Reopen. The messages scroll to the newest on open
+   and on a new one — unless the reader scrolled up: then a «↓ New messages»
+   pill."
+  [_ {:keys [id]}]
+  (let [unread-from (get @seen id 0)   ; where the unread began when it opened
+        box (atom nil) away (atom false) last-n (atom 0) news (r/atom false)
+        bottom! (fn [] (when-let [^js b @box] (set! (.-scrollTop b) (.-scrollHeight b)) (reset! news false)))]
+    (fn [gid {:keys [id messages status resolved] :as c}]
+      ;; shown = read (after the render: never a swap during it)
+      (when (> (count messages) (get @seen id 0)) (js/setTimeout #(seen! c) 0))
+      (r/after-render (fn []
+                        (let [n (count messages)]
+                          (cond (not @away) (bottom!)
+                                (> n @last-n) (reset! news true))
+                          (reset! last-n n))))
+      ;; read once here, never inside the lazy `for` (it would not re-render)
+      (let [ps (people-of gid)
+            me (identity/current)
+            names (vec (distinct (keep :name ps)))
+            ro? (store/read-only? gid)
+            items (loop [[m & more] messages prev nil k 0 out []]
+                    (if (nil? m)
+                      out
+                      (let [day? (not= (day-of (:at m)) (day-of (:at prev)))
+                            unread? (and (pos? unread-from) (= k unread-from) (< k (count messages)))
+                            grouped (and prev (not day?) (not unread?) (= (:author m) (:author prev))
+                                         (< (- (:at m) (:at prev)) group-ms))]
+                        (recur more m (inc k)
+                               (cond-> out
+                                 day? (conj [:day (:at m)])
+                                 unread? (conj [:unread])
+                                 true (conj [:msg m grouped]))))))]
+        [:div.conv-thread
+         [:div.conv-msgs {:ref #(reset! box %)
+                          :on-scroll (fn [^js e]
+                                       (let [b (.-target e) far (> (- (.-scrollHeight b) (.-scrollTop b) (.-clientHeight b)) 40)]
+                                         (reset! away far)
+                                         (when-not far (reset! news false))))}
+          (for [[n [kind x grouped]] (map-indexed vector items)]
+            (case kind
+              :day ^{:key (str "d" n)} [:div.conv-day [:span (day-label x)]]
+              :unread ^{:key "unread"} [:div.conv-unread [:span (t :ui/conv-new-messages)]]
+              ^{:key (:id x)} [bubble gid c x {:own (= (:author x) (:id me)) :grouped grouped :names names :me (:name me)}]))
+          (when (contains? @thinking id)
+            [:p.conv-thinking {:role "status"} [:span.work-dot] (t :ui/conv-thinking)])
+          (when-let [e (get @ai-errors id)] [:p.conv-ai-error {:role "alert"} e])
+          (when (and resolved (= "resolved" status))
+            [:p.muted.conv-resolved-note (t :ui/conv-resolved-by {"{name}" (:name resolved) "{when}" (when-said (:at resolved))})
+             (when (seq (:note resolved)) (str " — " (:note resolved)))])]
+         (when @news
+           [:button.conv-news {:on-click bottom!} (str "↓ " (t :ui/conv-new-messages))])
+         (cond
+           ;; a demo's shared original is read-only, its conversations too: the way in is a duplicate
+           ro? [:p.muted.conv-read-only (t :ui/conv-demo-read-only)]
+           (= "open" status) [composer {:gid gid :send! #(do (reset! away false) (post! gid id %1 %2))}])
+         (when-not ro?
+           [:div.row.conv-acts
+            (when (and (= "open" status) (:answer! @assistant) (llm/ready?))
+              [:button.conv-ask {:disabled (contains? @thinking id) :on-click #(ask! gid c)} [icons/icon :chat] (t :ui/conv-ask)])
+            (if (= "open" status)
+              [:button.conv-resolve {:on-click #(status! gid id "resolve")} (t :ui/conv-resolve)]
+              [:button.conv-reopen {:on-click #(status! gid id "reopen")} (t :ui/conv-reopen)])])]))))
 
 (defn- clip [s n] (let [s (str s)] (if (> (count s) n) (str (subs s 0 n) "…") s)))
 

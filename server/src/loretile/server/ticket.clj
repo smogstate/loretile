@@ -6,7 +6,7 @@
      header  {\"alg\": \"HS256\", \"typ\": \"JWT\"}
      payload {\"sub\": \"u-…\" (the person), \"aud\": \"<client name>\",
               \"iat\": seconds, \"exp\": seconds (≤ 5 min after iat), \"nonce\": \"<32 hex>\",
-              \"roles\": [the person's groups, as of their last sign-in] (optional)}
+              \"roles\": [the person's roles in force — people/roles-of, narrowed to an active role] (optional)}
      HMAC-SHA256 over «header.payload» (base64url, no padding) with the
      client's key, [:clients <name> :ticket-key] — shared by the two only.
 

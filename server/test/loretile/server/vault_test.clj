@@ -10,12 +10,14 @@
             [clojure.test :refer [deftest is testing]]
             [clojure.data.json :as json]
             [loretile.fold :as fold]
+            [loretile.server.access :as access]
             [loretile.rdf :as rdf]
             [loretile.server.config :as config]
             [loretile.server.graphs :as graphs]
             [loretile.server.patch :as patch]
             [loretile.server.projection :as proj]
-            [loretile.server.vault :as vault])
+            [loretile.server.vault :as vault]
+            [loretile.server.versions :as versions])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)
            (java.util Base64)))
@@ -203,3 +205,66 @@
   (is (= ["f1"] (graphs/personal-find D "email" "f1@bank.de" nil)))
   (with-redefs [vault/may-see? (fn [_ _ node] (not= "f1" node))]
     (is (= [] (graphs/personal-find D "email" "f1@bank.de" nil)))))
+
+;; --- references across graphs: only a copy and create-pinned carry them ----------------
+
+(defn- uniq [s] (str "urn:test:vault:" s "-" (subs (str (random-uuid)) 0 8)))
+(defn- held-by [ref] (:held-by (get (vault/rows-of (vault/vault) [ref]) ref)))
+
+(defn- released!
+  "A published ontology and a data graph on it with a personal value, released r1 and approved → [O G ref]."
+  []
+  (setup!)
+  (let [O2 (uniq "onto") G (uniq "src")]
+    (write! {:graph O2 :create {:title "People" :ontology "ontology"}
+             :nodes [{:id "Customer" :title "Customer" :properties {:fields {:email {:value "text" :personal true}}}}]})
+    (is (= 200 (first (versions/publish! O2 {:version "1.0.0" :who "a"}))))
+    (write! {:graph G :create {:title "Customers" :ontology O2}
+             :nodes [{:id "p1" :type "Customer" :title "P1" :properties {:email "p1@bank.de"}}]})
+    (let [[st b] (versions/publish! G {:who "a"})] (is (= 200 st) (pr-str b)))
+    (versions/approved! G "r1" "b-approver")
+    [O2 G (get-in (props G "p1") ["email" "vault"])]))
+
+(deftest an-import-never-carries-a-reference
+  (let [[_ G] (released!)
+        _ (write! {:graph D :nodes [{:id "v1" :type "Customer" :title "Victim" :properties {:email "victim@bank.de"}}]})
+        ref (get-in (props D "v1") ["email" "vault"])
+        T (uniq "thief")
+        ;; a real release's snapshot (its ontology published here), plus the victim's node id and reference
+        snap (update (:snapshot (versions/version {:graph G :version "r1"})) "nodes" conj
+                     {"id" "v1" "kind" "Customer" "title" "V1" "properties" {"email" {"vault" ref}}})
+        bundle {"format" versions/bundle-format "ontology" (get snap "ontology") "snapshot" snap "approvals" []
+                ;; well-formed: the hash its snapshot has
+                "source" {"graph" "urn:x:src" "version" "r1" "hash" (versions/hash-of (into {} (for [[k v] snap] [(keyword k) v])))}}
+        [st body] (versions/import! T bundle {:actor "a-thief"})]
+    (is (= [422 :personal-values] [st (:error body)]) (pr-str body))
+    (is (not (graphs/exists? T)) "nothing written")
+    (is (not (contains? (set (held-by ref)) T)) "the victim's row is not held")
+    (is (empty? (graphs/personal-values T "v1" [ref] nil)))))
+
+(deftest an-export-holds-no-personal-value
+  (let [[_ G] (released!)
+        [st body] (versions/export G "r1")]
+    (is (= [422 :personal-values] [st (:error body)]) (pr-str body))
+    (is (str/includes? (:text body) "personal"))))
+
+(deftest copy-and-create-pinned-carry-references-for-a-viewer-only
+  (let [[O2 G ref] (released!)
+        C (uniq "copy") P (uniq "pinned")
+        stranger {:id "u-00000000000000aa" :roles []}
+        viewer {:id "u-00000000000000bb" :roles []}
+        cfg (-> @config/current (assoc-in [:auth :trust-headers] true) (assoc-in [:auth :new-graph-access] :none))]
+    (with-redefs [config/get-in-config (fn [path] (get-in cfg path))]
+      (testing "no role on the source: both refused (404, as a graph that never was)"
+        (is (= 404 (first (access/refusal G stranger "copy" {}))))
+        (is (= 404 (first (access/refusal P stranger "create-pinned" {:from-release {:graph G :version "r1"}})))))
+      (is (nil? (access/grant! G (:id viewer) :viewer "a-owner")))
+      (testing "a viewer of the source may"
+        (is (nil? (access/refusal G viewer "copy" {})))
+        (is (nil? (access/refusal P viewer "create-pinned" {:from-release {:graph G :version "r1"}})))))
+    (testing "and both carry the reference: the new graph holds and reads it"
+      (is (nil? (:error (graphs/copy! G C {:title "Copy"}))))
+      (is (= 200 (first (versions/create-pinned! P {:from-release {:graph G :version "r1"} :title "Pinned"}))))
+      (doseq [g [C P]]
+        (is (= ref (get-in (props g "p1") ["email" "vault"])) g)
+        (is (= {ref "p1@bank.de"} (graphs/personal-values g "p1" nil nil)) g)))))

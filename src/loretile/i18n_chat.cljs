@@ -370,6 +370,13 @@
    :chat/ctx-dropped {:ru "Ранний разговор больше не передаётся ассистенту" :de "Das frühere Gespräch geht nicht mehr an den Assistenten" :en "Earlier conversation no longer sent to the assistant"}
    :chat/ctx-meter-title {:ru "Разговор, который получит ассистент со следующим сообщением: около {n} из {budget} (единиц текста). После {at}% раннее сжимается в краткое содержание." :de "Das Gespräch, das der Assistent mit der nächsten Nachricht erhält: etwa {n} von {budget} (Texteinheiten). Ab {at}% wird das Frühere zusammengefasst." :en "The conversation the assistant gets with the next message: about {n} of {budget} (units of text). Past {at}% the earlier part is summarized."}
    :chat/cmd-budget {:ru "Расход дневного лимита ассистента" :de "Verbrauch des Tageslimits des Assistenten" :en "Today's use of the assistant's daily limit"}
+   :chat/cmd-model {:ru "ИИ-модель для этого разговора" :de "KI-Modell für dieses Gespräch" :en "The AI model for this conversation"}
+   :chat/arg-model {:ru "ИИ-модель или default" :de "KI-Modell oder default" :en "AI model or default"}
+   :chat/model-set {:ru "ИИ-модель для этого разговора: {model}" :de "KI-Modell für dieses Gespräch: {model}" :en "AI model for this conversation: {model}"}
+   :chat/model-auto-set {:ru "ИИ-модель для этого разговора: автоматически, по задаче" :de "KI-Modell für dieses Gespräch: automatisch, je Aufgabe" :en "AI model for this conversation: automatic, per task"}
+   :chat/model-gone {:ru "ИИ-модель {model} больше не предлагается — этот разговор снова на автоматическом выборе (по задаче)." :de "Das KI-Modell {model} wird nicht mehr angeboten — dieses Gespräch läuft wieder automatisch (je Aufgabe)." :en "The AI model {model} is no longer offered — this conversation is back on automatic (per task)."}
+   :chat/model-none {:ru "Нет одной ИИ-модели под «{q}» — /model покажет все." :de "Kein einzelnes KI-Modell passt zu „{q}“ — /model zeigt alle." :en "No single AI model matches «{q}» — /model shows them all."}
+   :chat/model-this {:ru "ИИ-модель этого разговора — выбрать другую" :de "KI-Modell dieses Gesprächs — ein anderes wählen" :en "This conversation's AI model — choose another"}
    :chat/cmd-help {:ru "Действия" :de "Befehle" :en "The commands"}
    :chat/arg-words {:ru "слова" :de "Wörter" :en "words"}
    :chat/arg-name {:ru "название" :de "Titel" :en "title"}

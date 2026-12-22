@@ -45,7 +45,7 @@
 
 Same conventions as build_platform.py: the same ids in every locale.
 Regenerate: python3 kg/demo/build_lending.py"""
-from build_platform import L, LOCS, edn, log, tr
+from build_platform import L, LOCS, edn, log, tr, write_filters
 
 T0 = 1757260000000
 MODEL_ID = "urn:loretile:demo:lending-model"   # schema/demo-id "lending-model"
@@ -192,6 +192,18 @@ TYPES = [
 MODEL_EDGES = [("LoanApplication", "implements", "flow/Case"), ("BorrowerFile", "implements", "flow/Case"), ("Role", "implements", "flow/Performer"),
                ("HttpApi", "implements", "flow/ChannelOut"), ("HttpApi", "implements", "flow/ChannelIn"),
                ("MailServer", "implements", "flow/ChannelOut"), ("S3Store", "implements", "flow/DocumentStore")]
+
+# saved filters shipped with the ontology (build_platform.write_filters): (id, title, the filter's text) —
+# on the definitions graph and on a records graph of loan applications and borrowers alike
+FILTERS = [
+    ("human-steps", E("Human steps", "Шаги людей", "Menschliche Schritte"), "n:flow/HumanStep"),
+    ("point-of-no-return", E("Points of no return", "Точки невозврата", "Punkte ohne Rückkehr"), "`flow/pivot`"),
+    ("changes-outside", E("Calls that change something", "Вызовы, которые что-то меняют", "Aufrufe, die etwas ändern"),
+     "n:flow/Operation and (`flow/read-only` is null or not `flow/read-only`)"),
+    ("large-loans", E("Large loans", "Крупные кредиты", "Große Kredite"), "n:LoanApplication and amount >= 100000"),
+    ("watch-list", E("Borrowers on the watch list", "Заёмщики под наблюдением", "Kreditnehmer unter Beobachtung"),
+     'n:Borrower and status = "watch"'),
+]
 
 # --- the definitions graph ---------------------------------------------------------------
 
@@ -574,5 +586,6 @@ def write(name, build, what):
 if __name__ == "__main__":
     n_model = write("lending-model", model, "the lending ontology (includes Core and Flow)")
     n_data = write("lending", data, "Flow's definitions for loan approval (on the lending ontology)")
-    print(f"lending-model.{{ru,de,en}}.edn: {n_model} events, {len(TYPES)} types; "
+    n_filters = write_filters("lending-model", FILTERS, "build_lending.py")
+    print(f"lending-model.{{ru,de,en}}.edn: {n_model} events, {len(TYPES)} types, {n_filters} shipped filters; "
           f"lending.{{ru,de,en}}.edn: {n_data} events, {len(NODES) + len(TESTS)} nodes, {len(LINKS)} links")

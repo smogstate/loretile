@@ -81,6 +81,12 @@ const LOOK = (sels) => {
   check((await patch({ graph: DATA, id: 'd1', create: { title: 'Парк', ontology: ONT },
     nodes: Object.keys(T).map((id, i) => ({ id, type: 'Service', title: T[id], properties: { env: ['dev', 'prod'][i % 2], replicas: i, ...(id === 'a' ? { meta: { name: 'ops', n: 3, on: true, gone: null } } : {}) } })),
     edges: [['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'e'], ['a', 'c']].map(([from, to]) => ({ from, relation: 'calls', to })) })).stored, 'a typed graph of five services');
+  // a conversation on Альфа: Борис (formatting, a mention of Вера), Вера's own reply, the assistant's answer
+  const conv = (body) => app.op('conversations', { graph: DATA, ...body }).then((r) => r.json());
+  const talk = await conv({ op: 'start', target: { kind: 'node', id: 'a' }, author: { id: 'a-boris', name: 'Борис' }, text: 'Привет' });
+  await conv({ op: 'post', id: talk.id, author: { id: 'a-test', name: 'Вера' }, text: 'Да, **смотрю** — `код`' });
+  await conv({ op: 'post', id: talk.id, author: { id: 'a-boris', name: 'Борис' }, mentions: ['a-test'], text: '@Вера **жирный**, `код` и https://example.com/x' });
+  await conv({ op: 'post', id: talk.id, author: { id: 'a-test', name: 'Вера' }, ai: true, text: 'Альфа вызывает Бету и Гамму.' });
   const r = await (await app.append(BIG, bigGraph(), 0)).text();
   if (/:error/.test(r)) throw new Error('seeding: ' + r.slice(0, 300));
 
@@ -150,6 +156,8 @@ const LOOK = (sels) => {
       await page.keyboard.press('Escape'); await sleep(200); await page.keyboard.press('Escape'); await sleep(200); await page.keyboard.press('Escape'); await sleep(800);
       // the filter card
       await page.click('.nav-filter'); await sleep(200);
+      // the list of saved filters first; «By field ›» the field filter (a graph with saved filters)
+      if (await page.$('.fx-by-field')) { await page.click('.fx-by-field'); await sleep(200); }
       await page.select('.filter-card .filter-key', 'env'); await sleep(300);
       await shot('filter');
       await judge('filter', ['.filter-card'], ['.filter-choices label']);
@@ -171,6 +179,17 @@ const LOOK = (sels) => {
       await page.$eval('.fields-form input[type=number]', (e) => { e.focus(); e.select(); }); await page.keyboard.type('-1'); await sleep(400);
       await shot('field-check');
       await judge('field check', [], ['.fields-form .field-why']);
+      // a conversation as a messenger: own (accent), others' (neutral), the assistant's (its own indigo) bubbles
+      await page.waitForSelector(`.gpopup .conv[data-id="${talk.id}"]`, { timeout: 10000 });
+      await page.$eval(`.gpopup .conv[data-id="${talk.id}"]`, (c) => { if (!c.classList.contains('expanded')) c.querySelector('.conv-head').click(); });
+      await page.waitForSelector('.gpopup .conv-msg.ai', { timeout: 5000 }).catch(() => {}); await sleep(300);
+      await page.$eval('.gpopup .conv-thread', (e) => e.scrollIntoView());
+      await shot('conversation');
+      await judge('conversation', ['.conv-msg.own .conv-bubble', '.conv-msg.other .conv-bubble', '.conv-msg.ai .conv-bubble'],
+        ['.conv-msg.own .conv-said', '.conv-msg.other .conv-said', '.conv-msg.ai .conv-said', '.conv-msg.other .conv-who', '.conv-msg.ai .conv-who',
+          '.conv-when', '.conv-msg.other .conv-said code', '.conv-msg.other .conv-said a', '.conv-day span', '.conv-at.me']);
+      const bubbles = await page.evaluate(LOOK, ['.conv-msg.own .conv-bubble', '.conv-msg.other .conv-bubble', '.conv-msg.ai .conv-bubble']);
+      check(new Set(Object.values(bubbles).map((l) => l && l.bg.join())).size === 3, `${theme} conversation: own, others' and the assistant's bubbles each their own colour ${JSON.stringify(Object.values(bubbles).map((l) => l && l.bg))}`);
       await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(500);
 
       // a big graph: the star system, its hubs, the breadcrumb, the note

@@ -85,9 +85,33 @@
 
 (defonce ^:private looked-up (atom {}))   ; id → {:at ms :groups} — the directory's answers
 
+;; --- the ACTIVE ROLE (wiki/Sign-In.md § 3c) ---------------------------------------------
+
+(def ^:dynamic *acting*
+  "This request's active role {:id person :role r} (main/route!, from the
+   `loretile-active-role` cookie), or nil: all their roles."
+  nil)
+
+(defn narrow
+  "`roles` as the active role `role` leaves them: that one alone when held
+   (any case), else all of them — it only ever narrows, an unheld role is ignored."
+  [roles role]
+  (let [r (some-> role str str/lower-case)
+        one (when r (filterv #(= r (str/lower-case (str %))) roles))]
+    (if (seq one) one (some-> roles vec))))
+
+(declare held-roles)
+
 (defn roles-of
-  "Person `id`'s groups, or nil for nobody known — THE one place a person's
-   roles are read (the cards' claim and inbox, the stamp, tickets, actions).
+  "Person `id`'s roles in force, or nil for nobody known — THE one place a
+   person's roles are read (the cards' claim and inbox, the stamp, tickets,
+   actions): `held-roles`, narrowed to this request's active role when it is
+   theirs (`*acting*`)."
+  [id]
+  (some-> (held-roles id) (narrow (when (= (str id) (:id *acting*)) (:role *acting*)))))
+
+(defn- held-roles
+  "Person `id`'s groups, or nil for nobody known.
    With [:auth :directory] on: the directory's, cached `:cache-s` per person;
    a person it does not know has none; a failure → their groups as of the
    last sign-in (the log names the reason only). Else those groups."
@@ -125,17 +149,18 @@
   (sweep!)
   (x! "INSERT OR REPLACE INTO sessions (id_hash, person, groups, created, expires) VALUES (?,?,?,?,?)"
       id-hash (:id p) (json/write-str (vec (:roles p))) (System/currentTimeMillis) expires)
-  (swap! live assoc id-hash {:person (select-keys p [:id :name :roles]) :expires expires}))
+  (swap! live assoc id-hash {:person (with-meta (select-keys p [:id :name :roles]) (select-keys (meta p) [:email])) :expires expires}))
 
 (defn session
   "The person of session `id-hash` — {:id :name :roles}, the name as `people`
-   has it — or nil: none, or ended (then swept)."
+   has it, its :email on the meta (the account menu shows it) — or nil: none,
+   or ended (then swept)."
   [id-hash]
   (let [now (System/currentTimeMillis)
         s (or (get @live id-hash)
-              (when-let [[pid n g exp] (first (q "SELECT s.person, p.name, s.groups, s.expires FROM sessions s
+              (when-let [[pid n g exp e] (first (q "SELECT s.person, p.name, s.groups, s.expires, p.email FROM sessions s
                                                   LEFT JOIN people p ON p.id = s.person WHERE s.id_hash=?" id-hash))]
-                (let [s {:person {:id pid :name (or n pid) :roles (vec (json/read-str g))} :expires exp}]
+                (let [s {:person (with-meta {:id pid :name (or n pid) :roles (vec (json/read-str g))} (when e {:email e})) :expires exp}]
                   (swap! live assoc id-hash s)
                   s)))]
     (cond (nil? s) nil
@@ -253,6 +278,13 @@
            (filter (fn [[_ n]] (str/includes? (str/lower-case (str n)) needle)))
            (take 20)
            (mapv (fn [[id n]] {:id id :name n}))))))
+
+(defn directory
+  "Everyone signed in here: [{:id :name :email}] — for a conversation's «@»
+   completion, which shows only those with a role on its graph
+   (main/mention-directory). ponytail: a scan, as `search`."
+  []
+  (mapv (fn [[id n e]] {:id id :name (or (not-empty n) e id) :email e}) (q "SELECT id, name, email FROM people")))
 
 (defn me
   "What the person's own Settings show: who, their absence, whom they stand in

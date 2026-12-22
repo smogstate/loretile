@@ -394,8 +394,8 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
     const badge = () => page.evaluate(() => +((document.querySelector('.burger .conv-badge') || {}).textContent || 0));
     const n0 = await badge();
     await openIn(ivan, 'b', onB.id);
-    check(/Enter — отправить, Shift\+Enter — новая строка/.test(await ivan.$eval(`.gpopup .conv.expanded[data-id="${onB.id}"] textarea`, (t) => t.placeholder)),
-      'the composer says Enter sends, Shift+Enter a new line');
+    check(/Enter — отправить, Shift\+Enter — новая строка/.test(await ivan.$eval(`.gpopup .conv.expanded[data-id="${onB.id}"] textarea`, (t) => t.title)),
+      'the composer says Enter sends, Shift+Enter a new line (its hint)');
     await ivan.type(`.gpopup .conv.expanded[data-id="${onB.id}"] textarea`, 'Переезд подтверждён');
     await ivan.keyboard.down('Shift'); await ivan.keyboard.press('Enter'); await ivan.keyboard.up('Shift');
     await ivan.type(`.gpopup .conv.expanded[data-id="${onB.id}"] textarea`, 'в январе');
@@ -473,9 +473,130 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
           && !(await page.$('.gpopup .conv-start-btn')),
       'on the original: no composer, no Resolve, no «Спросить ассистента», nothing to start');
     check(/продублируйте его, чтобы обсуждать/.test(await text(demoSel + ' .conv-read-only') || ''), `it says how: «${await text(demoSel + ' .conv-read-only')}»`);
+
+    // (23) A MESSENGER: others' messages left, the person's own right; formatting (bold, code, a
+    // link) rendered, «<script>» shown as text; Shift+Enter a new line, Enter sends; one author's
+    // messages grouped; «Сегодня» once; scrolled up, a new message shows the «↓ Новые сообщения» pill
+    const onF = await conv({ op: 'start', target: { kind: 'node', id: 'c' }, author: BORIS,
+      text: 'Смотри **жирный**, `код` и https://example.com/x — <script>window.__xss=1</script>' });
+    await page.goto(app.base + '#/g/' + encodeURIComponent(DATA) + '/c/c', { waitUntil: 'networkidle0' }); await app.loaded(page);
+    const fSel = `.gpopup .conv[data-id="${onF.id}"]`;
+    await page.waitForSelector(fSel, { timeout: 15000 });
+    await page.$eval(fSel, (c) => { if (!c.classList.contains('expanded')) c.querySelector('.conv-head').click(); });
+    await page.waitForSelector(fSel + ' .conv-thread textarea', { timeout: 5000 });
+    const fmt = await page.$eval(fSel + ' .conv-msg', (m) => {
+      const a = m.querySelector('.conv-said a');
+      return { cls: m.className, avatar: !!m.querySelector('.conv-avatar'), b: (m.querySelector('.conv-said strong') || {}).textContent,
+        code: (m.querySelector('.conv-said code') || {}).textContent, href: a && a.getAttribute('href'), rel: a && a.rel, target: a && a.target,
+        script: !!m.querySelector('script'), text: m.querySelector('.conv-said').textContent, time: (m.querySelector('.conv-when') || {}).textContent };
+    });
+    check(fmt.b === 'жирный' && fmt.code === 'код' && fmt.href === 'https://example.com/x' && fmt.rel === 'noopener noreferrer' && fmt.target === '_blank',
+      'formatting: bold, code, a link opening apart: ' + JSON.stringify(fmt));
+    check(!fmt.script && /<script>window.__xss=1<\/script>/.test(fmt.text) && !(await page.evaluate(() => window.__xss)), '«<script>» is shown as text, never run');
+    check(/other/.test(fmt.cls) && fmt.avatar && /^\d\d:\d\d$/.test(fmt.time || ''), 'Борис\'s message: left, with his avatar and its time HH:MM');
+    await page.click(fSel + ' textarea');
+    await page.type(fSel + ' textarea', 'Первая строка');
+    await page.keyboard.down('Shift'); await page.keyboard.press('Enter'); await page.keyboard.up('Shift');
+    await page.type(fSel + ' textarea', 'вторая');
+    check(await page.$eval(fSel + ' textarea', (t) => t.value) === 'Первая строка\nвторая' && (await conv({ op: 'get', id: onF.id })).messages.length === 1,
+      'Shift+Enter: a new line, nothing sent');
+    await page.keyboard.press('Enter');
+    check(await until((s) => document.querySelectorAll(s + ' .conv-msg').length === 2, 10000, fSel), 'Enter sends');
+    const sides = await page.$$eval(fSel + ' .conv-msg', (ms) => ms.map((m) => ({ cls: m.className, left: m.querySelector('.conv-bubble').getBoundingClientRect().left,
+      right: m.querySelector('.conv-bubble').getBoundingClientRect().right, br: !!m.querySelector('.conv-said br') })));
+    check(/own/.test(sides[1].cls) && sides[1].right > sides[0].right + 40 && sides[1].left > sides[0].left && sides[1].br,
+      'the person\'s own message sits right, its line break kept: ' + JSON.stringify(sides));
+    await page.type(fSel + ' textarea', 'И ещё');
+    await page.keyboard.press('Enter');
+    check(await until((s) => document.querySelectorAll(s + ' .conv-msg').length === 3, 10000, fSel), 'a second own message');
+    const third = await page.$eval(fSel + ' .conv-msg:nth-last-child(1)', (m) => m.className).catch(() => '');
+    const groupedNow = await page.$$eval(fSel + ' .conv-msg', (ms) => ms.map((m) => m.className));
+    check(/grouped/.test(groupedNow[2]) && !/grouped/.test(groupedNow[0]) && !/grouped/.test(groupedNow[1]), 'one author\'s messages within minutes are grouped: ' + JSON.stringify(groupedNow) + third);
+    check(await page.$$eval(fSel + ' .conv-day', (ds) => ds.map((d) => d.textContent).join('|')) === 'Сегодня', 'one day separator: «Сегодня»');
+    for (let i = 0; i < 20; i++) await conv({ op: 'post', id: onF.id, text: 'Строка ' + i, author: BORIS });
+    check(await until((s) => document.querySelectorAll(s + ' .conv-msg').length === 23, 25000, fSel), 'others\' messages come in by themselves');
+    const atEnd = (s) => { const b = document.querySelector(s + ' .conv-msgs'); return b && b.scrollHeight > b.clientHeight && b.scrollHeight - b.scrollTop - b.clientHeight < 4; };
+    check(await until(atEnd, 5000, fSel), 'at the bottom: scrolled to the newest');
+    await page.$eval(fSel + ' .conv-msgs', (b) => { b.scrollTop = 0; });
+    await sleep(300);
+    await conv({ op: 'post', id: onF.id, text: 'Ещё одно', author: BORIS });
+    check(await until((s) => document.querySelectorAll(s + ' .conv-msg').length === 24 && document.querySelector(s + ' .conv-news'), 25000, fSel)
+          && await page.$eval(fSel + ' .conv-msgs', (b) => b.scrollTop) < 50, 'scrolled up: the newest does not pull the reader down, «↓ Новые сообщения» shows');
+    await page.click(fSel + ' .conv-news');
+    check(await until((s) => !document.querySelector(s + ' .conv-news'), 3000, fSel) && await until(atEnd, 3000, fSel), 'the pill takes them to the newest');
   } finally {
     await browser.close();
     await app.stop();
+  }
+
+  // (24) SIGNED IN (the header mode): «@» completes only PEOPLE WITH A ROLE on the graph — a
+  // member offered, someone without a role not; Enter inserts the mention, the message keeps
+  // their id, their Mentioned tab shows it; the assistant still first for «@асс»
+  const app2 = await startApp({ demos: true, config: ':auth {:trust-headers true :new-graph-access :none}' });
+  const crypto = require('crypto');
+  const G = require('./lib/graphs');
+  const idOf = (login) => 'u-' + crypto.createHash('sha256').update(login).digest('hex').slice(0, 16);
+  const browser2 = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
+  try {
+    const as = async (login) => {
+      const pg = await (await browser2.createBrowserContext()).newPage();
+      pg.on('pageerror', (e) => console.log('PAGE ERROR', login, e.message));
+      await pg.setViewport({ width: 1280, height: 900 });
+      await pg.setExtraHTTPHeaders({ LORETILE_USER: login });
+      await pg.evaluateOnNewDocument(() => {
+        localStorage.setItem('loretile-locale', 'ru');
+        for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
+      });
+      await pg.goto(app2.base, { waitUntil: 'networkidle0' });
+      return pg;
+    };
+    const post = (pg, op, body) => pg.evaluate(async (op, body) => {
+      const r = await fetch('api/graph/' + op, { method: 'POST', headers: { 'Content-Type': 'application/edn' }, body });
+      return [r.status, await r.text()];
+    }, op, body);
+    const owner = await as('owner@acme.com');
+    check(await G.openDemo(owner, app2.base, /SQL/, { copy: false }) && await G.makeCopy(owner, 'Упоминания'), 'signed in: the owner duplicates a demo');
+    const gid = await owner.evaluate(() => cljs.core.deref(loretile.store.current));
+    const nid = await owner.evaluate(() => cljs.core.name(cljs.core.first(cljs.core.keys(cljs.core.get(loretile.store.kg(), cljs.core.keyword('concepts'))))));
+    const anna = await as('anna@acme.com');
+    await as('andrei@acme.com');   // signed in once, no role on the graph
+    check((await post(owner, 'grant', `{:graph "${gid}" :principal "${idOf('anna@acme.com')}" :role "viewer"}`))[0] === 200, 'the owner grants Anna viewer');
+    const [ss, st] = await post(owner, 'conversations', `{:graph "${gid}" :op "start" :target {:kind "node" :id "${nid}"} :text "Кто посмотрит?" :author {:id "${idOf('owner@acme.com')}" :name "owner@acme.com"}}`);
+    const cid = ss === 200 && JSON.parse(st).id;
+    check(!!cid, 'a conversation on a node: ' + ss);
+    const [ns] = await post(await as('andrei@acme.com'), 'conversations', `{:graph "${gid}" :op "people" :q "an"}`);
+    check(ns === 404, 'someone without a role asks for nobody: 404 (' + ns + ')');
+    await owner.goto(app2.base + '#/g/' + encodeURIComponent(gid) + '/c/' + encodeURIComponent(nid), { waitUntil: 'networkidle0' });
+    const cSel = `.gpopup .conv[data-id="${cid}"]`;
+    await owner.waitForSelector(cSel, { timeout: 15000 });
+    await owner.$eval(cSel, (c) => { if (!c.classList.contains('expanded')) c.querySelector('.conv-head').click(); });
+    await owner.waitForSelector(cSel + ' textarea', { timeout: 5000 });
+    const rows = () => owner.$$eval(cSel + ' .conv-mention', (ls) => ls.map((l) => l.textContent));
+    await owner.type(cSel + ' textarea', 'Посмотри, @an');
+    const until2 = (f, ms, ...a) => owner.waitForFunction(f, { timeout: ms }, ...a).then(() => true).catch(() => false);
+    check(await until2((s) => [...document.querySelectorAll(s + ' .conv-mention')].some((l) => /anna@acme\.com/.test(l.textContent)), 5000, cSel)
+          && !(await rows()).some((r) => /andrei/.test(r)), '«@an» offers Anna (a member), not Andrei (no role): ' + JSON.stringify(await rows()));
+    await owner.keyboard.press('Enter');
+    check(/Посмотри, @anna@acme\.com $/.test(await owner.$eval(cSel + ' textarea', (t) => t.value)), 'Enter inserts the mention');
+    await owner.keyboard.press('Enter');
+    let sent = null;
+    for (let i = 0; i < 50 && !sent; i++) {
+      const got = JSON.parse((await post(owner, 'conversations', `{:graph "${gid}" :op "get" :id "${cid}"}`))[1]);
+      sent = got.messages.length === 2 ? got.messages[1] : null;
+      if (!sent) await sleep(200);
+    }
+    check(sent && JSON.stringify(sent.mentions) === JSON.stringify([idOf('anna@acme.com')]), 'the sent message mentions Anna by her id: ' + JSON.stringify(sent));
+    check(await until2((s) => /@anna@acme\.com/.test((document.querySelector(s + ' .conv-msg.own .conv-at') || {}).textContent || ''), 5000, cSel), 'shown as a mention chip');
+    await owner.type(cSel + ' textarea', '@асс');
+    check(await until2((s) => ((document.querySelector(s + ' .conv-mention') || {}).textContent || '') === '@ассистент', 5000, cSel), '«@асс» still offers the assistant first: ' + JSON.stringify(await rows()));
+    await anna.goto(app2.base + '#/conversations', { waitUntil: 'networkidle0' });
+    await anna.waitForSelector('.conv-tab.mentioned', { timeout: 10000 });
+    await anna.click('.conv-tab.mentioned');
+    check(await anna.waitForFunction((id) => document.querySelector(`.conv-card[data-id="${id}"]`), { timeout: 10000 }, cid).then(() => true).catch(() => false),
+      'Anna\'s Mentioned shows it');
+  } finally {
+    await browser2.close();
+    await app2.stop();
   }
   console.log(failures ? `${failures} FAILED` : 'ALL PASSED');
   process.exit(failures ? 1 : 0);

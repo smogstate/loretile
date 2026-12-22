@@ -6,7 +6,9 @@
 // the ontology, listed, still there after a reload; a tap on it applies it;
 // Edit changes its text in place; the assistant proposes one: a text the
 // ontology does not answer comes back to the model with why and shows no
-// card, a fitting one is a card the person saves; Delete.
+// card, a fitting one is a card the person saves; Delete. A demo ontology ships
+// its own (kg/demo/<ontology>.filters.edn): the Platform demo lists them, and
+// «Критичные» shows exactly its critical services and stores.
 // Usage: node test/filters-check.js (it starts the server: test/lib/app.js);
 // SHOTS=<dir> also saves screenshots there.
 const puppeteer = require('puppeteer-core');
@@ -21,7 +23,7 @@ const ONT = 'urn:test:fx:services', DATA = 'urn:test:fx:fleet';
 const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', e: 'Эпсилон' };
 
 (async () => {
-  const app = await startApp({ config: ':api {:token "t"}' });
+  const app = await startApp({ demos: true, config: ':api {:token "t"}' });
   const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
     body: JSON.stringify(body) }).then((r) => r.json());
   check((await patch({ graph: ONT, id: 'o1', create: { title: 'Сервисы', ontology: 'ontology' },
@@ -77,7 +79,15 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     await page.click('.nav-filter');
     await page.waitForSelector('.fx-panel');
     check(/Сохранённых фильтров пока нет/.test(await text('.fx-panel')), 'the Filter button opens the saved filters: none yet, how to make one');
-    check(await has('.filter-quick'), 'the quick property filter is still there, below');
+    check(!(await has('.filter-quick')), 'the field filter is not the first thing shown');
+    check(await has('.fx-new') && await has('.fx-by-field') && !(await has('.fx-clear')), 'with none saved: «New filter…» and «By field ›», no «Clear filter» (nothing on)');
+    // «By field ›» reaches the field filter, «‹ Filters» comes back
+    await page.click('.fx-by-field');
+    await page.waitForSelector('.filter-quick .filter-key');
+    check(!(await has('.fx-panel')), '«By field ›» opens the field filter as a level of its own');
+    await page.click('.fx-back');
+    await page.waitForSelector('.fx-panel');
+    check(!(await has('.filter-quick')), '«‹ Filters» goes back to the list');
 
     // (2) written by hand: coloured as typed; a name the ontology lacks is underlined and said why
     await page.click('.fx-new');
@@ -112,9 +122,18 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     if (await page.evaluate(() => !!window.loretileScene())) await page.evaluate(() => { window.loretileSceneStep('{:step "all"}'); });
     await page.click('.nav-filter');
     await page.waitForSelector('.fx-item .fx-name');
+    check(!(await has('.filter-quick')), 'the button lists the saved filters first');
     await page.click('.fx-item .fx-name');
     await drawn(2);
     check((await titles()).join() === [T.a, T.b].join(), 'after a reload the filter is listed; a tap shows it on the map');
+    await page.waitForSelector('.fx-item.on');
+    check(/Команда альфа/.test(await text('.fx-item.on .fx-name')) && await has('.nav-filter.on'), 'the filter on is marked in the list, the button lit');
+    // «Clear filter»: the map whole again
+    await page.click('.fx-clear');
+    await drawn(5);
+    check((await titles()).length === 5 && !(await has('.fx-item.on')) && !(await has('.fx-clear')), '«Clear filter» takes it off: all five again, nothing marked');
+    await page.click('.fx-item .fx-name');
+    await drawn(2);
 
     // (5) edited in place
     await page.click('.fx-item .fx-edit');
@@ -156,6 +175,25 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     await page.click('.fx-item .fx-delete-yes');
     await page.waitForFunction(() => document.querySelectorAll('.fx-item').length === 1, { timeout: 10000 }).catch(() => {});
     check((await stored()).length === 1, 'Delete removes it from the server');
+
+    // (8) a demo ontology ships its own: the Platform demo lists them, «Критичные» shows the ten critical ones
+    const PLAT = 'urn:loretile:demo:platform', PM = 'urn:loretile:demo:platform-model';
+    await page.evaluate((d, o) => {
+      localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Платформа" :ontology "${o}" :server? true}]`);
+      localStorage.setItem('loretile-graph', `"${d}"`); sessionStorage.clear();
+    }, PLAT, PM);
+    await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+    await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length >= 20, { timeout: 30000 }).catch(() => {});
+    await page.click('.nav-filter');
+    await page.waitForSelector('.fx-item .fx-name', { timeout: 10000 }).catch(() => {});
+    const names = await page.evaluate(() => [...document.querySelectorAll('.fx-item .fx-name')].map((e) => e.textContent.trim()));
+    check(['Критичные', 'Экспериментальные сервисы', 'Хранят персональные данные', 'SLO ниже 99,9 %', 'Работают в US East'].every((n) => names.includes(n)),
+      `the Platform demo lists the filters its ontology ships with (${names.join(' · ')})`);
+    await page.evaluate(() => [...document.querySelectorAll('.fx-item .fx-name')].find((e) => e.textContent.trim() === 'Критичные').click());
+    await drawn(10);
+    const crit = await titles();
+    check(crit.length === 10 && crit.includes('Входной шлюз') && crit.includes('База платежей') && !crit.includes('Рекомендации'),
+      `«Критичные» on the map: the seven critical services and three critical stores (${crit.length})`);
   } finally {
     await browser.close();
     await app.stop();

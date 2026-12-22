@@ -16,9 +16,11 @@
             [loretile.ops :as ops]
             [loretile.icons :as icons]
             [loretile.llm :as llm]
+            [loretile.palette :as palette]
             [loretile.profile :as profile]
             [loretile.blobs :as blobs]
             [loretile.context :as context]
+            [loretile.complete :as complete]
             [loretile.conversations :as conv]
             [loretile.exercise :as ex]
             [loretile.schema :as schema]
@@ -86,7 +88,7 @@
 (defn- slice [] {:msgs @msgs
                  :cards (mapv #(cond-> % (get-in % [:data :doc :source-id]) (update-in [:data :doc] dissoc :text)) @cards)
                  :doc (some-> @doc (dissoc :file)) :graph @graph :decided @decided :onto @onto
-                  :reading @reading :outcomes @outcomes})
+                  :reading @reading :outcomes @outcomes :choice @llm/choice})
 
 (defn- schedule-save! []
   (when-not @restoring?
@@ -94,7 +96,7 @@
     (reset! save-timer (js/setTimeout #(session/save-current! (slice)) 700))))
 
 (defonce ^:private autosave
-  (doseq [a [msgs cards doc graph decided onto reading outcomes]] (add-watch a ::autosave (fn [_ _ _ _] (schedule-save!)))))
+  (doseq [a [msgs cards doc graph decided onto reading outcomes llm/choice]] (add-watch a ::autosave (fn [_ _ _ _] (schedule-save!)))))
 
 (defn- flush-save!
   "Shelving reads STORAGE, so a sitting whose debounced save has not fired
@@ -109,14 +111,20 @@
   (reset! msgs (vec (:msgs s))) (reset! cards (vec (:cards s))) (reset! doc (:doc s))
   (reset! graph (:graph s)) (reset! decided (or (:decided s) 0)) (reset! onto (:onto s))
   (reset! reading (:reading s)) (reset! outcomes (or (:outcomes s) {}))
+  (reset! llm/choice (:choice s))
   (reset! surfaces (a2ui/replay (:msgs s)))
   (reset! restoring? false))
 
+(declare refresh-models!)
+
 (defn restore!
-  "Put the last sitting back exactly as it was left. Once, at boot."
+  "Put the last sitting back exactly as it was left. Once, at boot. A
+   sitting on a model of its own asks whether it is still offered."
   []
   (when-let [cur (:current (session/load!))]
-    (when (seq (:msgs cur)) (load-sitting! cur))))
+    (when (seq (:msgs cur))
+      (load-sitting! cur)
+      (when (:choice cur) (refresh-models!)))))
 
 (defn- say-busy!
   "Something is asked while a call runs: say what runs — a document's
@@ -4485,7 +4493,7 @@
     (or (first (filter #(= l (low %)) xs))
         (let [hs (filter #(str/includes? (low %) l) xs)] (when (= 1 (count hs)) (first hs))))))
 
-(defn- graph-choices
+(defn graph-choices
   "The graphs a title opens: this device's, then the server's not here yet
    (the server's title wins); archived ones left out."
   []
@@ -4498,12 +4506,18 @@
          (remove :archived)
          (map #(update % :title (fn [tt] (or (not-empty tt) (:id %))))))))
 
+(defn go-graph!
+  "Graph `g` (one of `graph-choices`) open: this device's, else brought from
+   the server; `then` once it is the open one."
+  [{:keys [id] :as g} & [then]]
+  (store/after! (cond (= id @store/current) nil
+                      (store/graph-on-device? id) (store/switch-graph! id)
+                      :else (sync/open-server-graph! g))
+                (fn [_] (when (and then (= id @store/current)) (then)))))
+
 (defn- open-graph! [q]
-  (if-let [{:keys [id title] :as g} (named (graph-choices) q)]
-    (store/after! (cond (= id @store/current) nil
-                        (store/graph-on-device? id) (store/switch-graph! id)
-                        :else (sync/open-server-graph! g))
-                  (fn [_] (when (= id @store/current) (say! (t :chat/cmd-graph-opened {"{title}" title})))))
+  (if-let [{:keys [title] :as g} (named (graph-choices) q)]
+    (go-graph! g #(say! (t :chat/cmd-graph-opened {"{title}" title})))
     (say! (t :chat/cmd-no-graph {"{name}" q}))))
 
 (defn- past-choices []
@@ -4540,6 +4554,47 @@
     (say! (if (or corrupt (nil? b))
             (t :ui/budget-corrupt)
             (t :chat/cmd-budget-line {"{used}" (fmt-n tokens) "{budget}" (fmt-n b) "{left}" (fmt-n (max 0 (- b tokens)))})))))
+
+(defn- same-model? [a b] (= (select-keys a [:provider :model]) (select-keys b [:provider :model])))
+
+(defn refresh-models!
+  "Promise of the catalogue, read again — and when the sitting's model is no
+   longer in it, the sitting goes back on automatic and says so (never
+   another model than the one shown)."
+  []
+  (p/then (llm/models!)
+          (fn [ms]
+            (when-let [c @llm/choice]
+              (when (and ms (not-any? #(same-model? c %) ms))
+                (reset! llm/choice nil)
+                (say! (t :chat/model-gone {"{model}" (llm/choice-label c)}))))
+            ms)))
+
+(defn choose-model!
+  "The open sitting on model `c` ({:provider :model :name?} from the
+   catalogue), nil: automatic, per task — said in a quiet line."
+  [c]
+  (reset! llm/choice (some-> c (select-keys [:provider :model :name])))
+  (say! (if c (t :chat/model-set {"{model}" (llm/choice-label c)}) (t :chat/model-auto-set))))
+
+(defn- model!
+  "/model: the palette at its model view; /model default (auto) — back on
+   automatic; /model <id or «provider · model»> — that one, when it is the
+   only one the words name."
+  [q]
+  (let [l (str/lower-case (str/trim q))]
+    (cond
+      (str/blank? l) (palette/open-at! :model)
+      ;; i18n-ignore
+      (#{"default" "auto" "авто" "automatisch"} l) (choose-model! nil)
+      :else (p/then (if (seq @llm/catalogue) (p/resolved @llm/catalogue) (refresh-models!))
+                    (fn [ms]
+                      (let [named-as (fn [f] (filter #(f (str/lower-case (:model %)) (str/lower-case (llm/choice-label %))) ms))
+                            hits (named-as (fn [m lbl] (or (= l m) (= l lbl))))
+                            hits (if (seq hits) hits (named-as (fn [_ lbl] (str/includes? lbl l))))]
+                        (if (= 1 (count hits))
+                          (choose-model! (first hits))
+                          (say! (t :chat/model-none {"{q}" q})))))))))
 
 (declare help!)
 
@@ -4588,6 +4643,11 @@
     :run new-model!}
    {:cmd "interview" :desc (t :chat/cmd-interview) :run #(start-ontology-interview! @store/current)
     :when #(and (nothing-open?) (llm/ready?) (not @onto))}
+   ;; the AI model — the word «model» never names an ontology (see «ontology» above)
+   ;; i18n-ignore
+   {:cmd "model" :aliases #{"модель" "modell"} :desc (t :chat/cmd-model) :arg (t :chat/arg-model) :run model!
+    ;; no :choices: the palette's model view IS its completion (kintale's model-picker)
+    :when llm/choosable?}
    {:cmd "budget" :desc (t :chat/cmd-budget) :run budget!}
    {:cmd "compact" :desc (t :chat/cmd-compact) :when #(seq @msgs)
     ;; one already running (the meter's «…») is that compaction
@@ -4735,17 +4795,10 @@
                   (set! (.-value el) v) (.focus el) (.setSelectionRange el c c)
                   (changed! v c)))
         on-key (fn [^js e]
-                 (let [{:keys [kind text rows i] :as o} (offer) n (count rows)]
-                   (when (pos? n)
-                     (case (.-key e)
-                       "ArrowDown" (do (.preventDefault e) (reset! sel (mod (inc i) n)) true)
-                       "ArrowUp" (do (.preventDefault e) (reset! sel (mod (dec i) n)) true)
-                       "Tab" (do (.preventDefault e) (pick! o (nth rows i)) true)
-                       ;; Enter completes; on a command already complete it runs (sends)
-                       "Enter" (when-not (or (.-shiftKey e) (and (not= :mention kind) (= text (:text (nth rows i)))))
-                                 (.preventDefault e) (pick! o (nth rows i)) true)
-                       "Escape" (do (.preventDefault e) (.stopPropagation e) (reset! dismissed text) true)
-                       nil))))]
+                 (let [{:keys [kind text rows i] :as o} (offer)]
+                   (complete/on-key e rows i {:sel sel :pick! #(pick! o %) :close! #(reset! dismissed text)
+                                              ;; Enter completes; on a command already complete it runs (sends)
+                                              :enter? #(or (= :mention kind) (not= text (:text %)))})))]
     (fn [{:keys [ready?]}]
       (let [{:keys [rows i] :as o} (offer)
             open? (boolean (seq rows))
@@ -4787,15 +4840,8 @@
          ;; after the field in the DOM (drawn above it): a list put BEFORE it
          ;; remounted the field as it opened — the text and the focus lost
          (when open?
-           [:ul#chat-complete.cmd-list.chat-complete {:role "listbox" :aria-label (t :chat/complete-label)}
-            (for [[n row] (map-indexed vector rows)]
-              ^{:key (str n (:label row))}
-              [:li {:id (str "chat-complete-" n) :role "option" :aria-selected (= n i) :class (when (= n i) "sel")
-                    ;; a press must not take the focus off the field
-                    :on-mouse-down (fn [^js e] (.preventDefault e) (pick! o row))}
-               [:span.cc-label (:label row)]
-               (when (:hint row) [:span.cc-hint (:hint row)])
-               (when (seq (:desc row)) [:span.muted.cc-desc (:desc row)])])])]))))
+           [complete/options {:id "chat-complete" :class "chat-complete" :label (t :chat/complete-label)
+                              :rows rows :i i :pick! #(pick! o %)}])]))))
 
 (def ^:private batch 5)
 
@@ -4965,6 +5011,9 @@
           (store/personal?) [:span.mode-badge.learner (t :guide/mode)])
         (when-not (llm/ready?) [:span.muted (t :chat/no-key)])
         (when (and (seq @msgs) (llm/ready?)) [context-meter])
+        ;; the sitting's own model, quietly; a click opens the palette's model view
+        (when-let [c @llm/choice]
+          [:button.chat-model {:title (t :chat/model-this) :on-click #(palette/open-at! :model)} (llm/choice-label c)])
         ;; kintale .ptools: new / model / max / close, icon-only
         [:span.ptools
          ;; what was tried, for colleagues to see: a conversation on the node in view, else the graph

@@ -525,28 +525,42 @@
 
 (def bundle-format "loretile-release/1")
 
+(defn- vault-ref-in
+  "The first node id (or edge [from type to]) of snapshot `snap` (string keys)
+   with a vault reference {\"vault\" id} anywhere in its properties, or nil.
+   Personal values never travel in a bundle: an export refuses such a release,
+   an import such a bundle — a reference names a vault row of ONE server, and
+   carrying it over would let a crafted bundle hold another graph's row."
+  [snap]
+  (first (for [x (concat (get snap "nodes") (get snap "edges"))
+               :when (some typing/vault-ref? (tree-seq coll? seq (get x "properties")))]
+           (or (get x "id") [(get x "from") (get x "type") (get x "to")]))))
+
 (defn export
   "Release `v` of `gid` as a BUNDLE another server imports: its snapshot as
    stored, where it came from, the ontology version it was made on, its
-   approvals — only an APPROVED release (sign-in off: approved at once). →
-   [status body]."
+   approvals — only an APPROVED release (sign-in off: approved at once). It
+   names no one and no server: an approval is its time and the approver's
+   role (or :auto), never a person's id or name, and the source carries no
+   server URL. A release holding personal values (vault references) is
+   refused: personal data never travels in a bundle. → [status body]."
   [gid v]
   (let [r (version {:graph gid :version (some-> v str)})]
     (cond
       (not= "data" (:kind r)) [404 {:error :no-release :text (str "no release " v " of " gid)}]
       (not= "approved" (:status r)) [409 {:error :not-approved :text (str "release " (:version r) " is " (:status r) ": only an approved release is exported")}]
+      (vault-ref-in (:snapshot r))
+      [422 {:error :personal-values :detail (vault-ref-in (:snapshot r))
+            :text (str "release " (:version r) " holds personal values (at " (pr-str (vault-ref-in (:snapshot r)))
+                       "): personal data never leaves this server in a bundle")}]
       :else
       [200 {:format bundle-format
             :source (cond-> {:graph gid :version (:version r) :hash (:hash r) :event-id (:event-id r) :at (:at r)}
-                      (config/get-in-config [:auth :public-url]) (assoc :server-url (config/get-in-config [:auth :public-url]))
                       (get-in (graphs/kg-of gid) [:kg :graph :title]) (assoc :title (get-in (graphs/kg-of gid) [:kg :graph :title])))
             :ontology (get-in r [:snapshot "ontology"])
             :snapshot (:snapshot r)
             :approvals (vec (for [e (get (release-events gid) (:version r)) :when (= "approved" (:kind e))]
-                              (cond-> {:by (:actor e) :at (:at e)}
-                                (get-in e [:data "name"]) (assoc :name (get-in e [:data "name"]))
-                                (get-in e [:data "note"]) (assoc :note (get-in e [:data "note"]))
-                                (get-in e [:data "auto"]) (assoc :auto true))))}])))
+                              (if (get-in e [:data "auto"]) {:at (:at e) :auto true} {:at (:at e) :role "editor"})))}])))
 
 (defn- replace-ops
   "The ops that turn data graph `kg` into snapshot `snap`'s nodes and edges:
@@ -584,6 +598,9 @@
     (cond
       (not= bundle-format (get b "format")) (no 400 :not-a-bundle (str "a release bundle is {format \"" bundle-format "\" source ontology snapshot approvals}"))
       (not (and (map? src) (map? onto) (sequential? (get snap "nodes")))) (no 400 :not-a-bundle "the bundle lacks its source, ontology or snapshot")
+      ;; a reference names a vault row of THIS server: foreign data never names one (it would hold it)
+      (vault-ref-in snap) (no 422 :personal-values (str "the bundle holds a personal value reference (at " (pr-str (vault-ref-in snap))
+                                                        "): personal data never travels in a bundle"))
       (not= (get src "hash") (hash-of top)) (no 400 :bad-hash "the bundle's snapshot does not match its hash: changed after export")
       (not= onto (get snap "ontology")) (no 400 :bad-hash "the bundle's ontology is not the one its snapshot was made on")
       (not (and (= "ontology" (:kind ov)) (= (:hash ov) (get onto "hash"))))
@@ -603,8 +620,8 @@
             r (binding [graphs/*carrying* true] (graphs/append! gid [ev] nil nil (nil? ex)))]
         (if (:error r)
           [(or (:status r) 422) r]
-          (let [prov {:source (select-keys (walk/keywordize-keys src) [:server-url :graph :version :hash :event-id :at])
-                      :approvals (walk/keywordize-keys (vec (get b "approvals")))
+          (let [prov {:source (select-keys (walk/keywordize-keys src) [:graph :version :hash :event-id :at])
+                      :approvals (vec (for [a (get b "approvals") :when (map? a)] (select-keys (walk/keywordize-keys a) [:at :role :auto])))
                       :imported-by (some-> actor str) :imported-at now}
                 [st body] (publish! gid {:who (or who actor) :note (str "imported: " (get src "graph") " " (get src "version"))
                                          :provenance prov})]

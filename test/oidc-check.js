@@ -25,7 +25,7 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
     const si = b64(JSON.stringify({ alg: 'RS256', kid: 'k1' })) + '.' + b64(JSON.stringify(claims));
     return si + '.' + b64(crypto.sign('sha256', Buffer.from(si), key));
   };
-  const claims = (extra = {}) => ({ iss: ISS, aud: 'loretile', sub: 'sub-7', name: 'Robert P', 'cognito:groups': ['editor'],
+  const claims = (extra = {}) => ({ iss: ISS, aud: 'loretile', sub: 'sub-7', name: 'Robert P', email: 'robert.p@acme.com', 'cognito:groups': ['editor'],
     exp: Math.floor(Date.now() / 1000) + 600, ...extra });
 
   // the fake IdP
@@ -80,7 +80,7 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
     const cookies = await page.cookies();
     const sess = cookies.find((c) => c.name === '__Host-loretile-session');
     check(sess && sess.httpOnly && sess.secure && sess.sameSite === 'Lax', 'a session cookie: HttpOnly, Secure, SameSite=Lax');
-    const user = await page.$eval('header .header-user', (e) => [e.textContent, e.title]).catch(() => []);
+    const user = await page.$eval('header .header-user .account-btn', (e) => [e.textContent, e.title]).catch(() => []);
     check(user[0] === 'Robert P' && /editor/.test(user[1]), `the top bar names the person the IdP signed in (${user.join(' | ')})`);
     check(await page.$('.graphs-page .graph-row, .graphs-page li') !== null, 'the graphs list loads');
 
@@ -117,8 +117,12 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
     check(again === 'Robert P' && page.url() === BASE + '#/graphs', `… and the page stays signed in, no trip to the IdP (${again} ${page.url()})`);
 
     // signing out ends the session
+    await page.click('header .account-btn'); await sleep(300);
+    const acct = await page.evaluate(() => [document.querySelector('.account-menu .account-who')?.textContent,
+      [...document.querySelectorAll('.account-menu [role=menuitem]')].map((e) => e.textContent).join('|')]);
+    check(acct[0] === 'robert.p@acme.com' && acct[1] === 'Настройки|Выйти', `«Выйти» in the account menu, under Settings; the full address on top (${acct.join(' · ')})`);
     await page.evaluate(() => document.querySelector('.burger').click()); await sleep(300);
-    check(await page.$('.nav-sign-out') !== null, '«Выйти» in the drawer');
+    check(await page.$('.drawer .nav-sign-out') === null, '… and no longer in the drawer');
     const out = await page.evaluate(async () => { const r = await fetch('auth/logout', { method: 'POST' }); return [r.status, (await r.json()).to]; });
     check(out[0] === 200 && out[1] === ISS + '/logout?client_id=loretile', `sign out: 200, to [:auth :logout-url] (${out.join(' ')})`);
     const after = await fetch(BASE + 'api/graphs', { headers: { cookie } });

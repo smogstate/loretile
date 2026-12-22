@@ -8,6 +8,7 @@
      POST /api/llm                → the provider and model of the body's `task` ([:llm :tasks], loretile.server.llm-route;
                                     none: [:llm :url]) with its token, inside [:llm :daily-tokens]
                                     (loretile.server.llm-cap; past it 429 {:error \"llm-daily-cap\" :used :cap :resets})
+     POST /api/llm/models         → the models a sitting may be put on (`/model`): each provider's live list, names only
      POST /api/llm/usage          → today's {:used :cap :resets} of that cap (cap null: none set)
      POST /api/embed              → [:llm :embed-url] with the gateway token, else
                                     the local model (loretile.server.embed)
@@ -320,6 +321,15 @@
   [who]
   (if (access/on?) (memoize #(some? (access/role % who))) (constantly true)))
 
+(defn- mention-directory
+  "For a conversation's «@» completion (op people with q), sign-in on: the
+   people table and whether one of them has a role on graph `gid`
+   (`access/role`, the one check) — else nil: those who took part only."
+  [gid b]
+  (when (and (access/on?) (= "people" (some-> (:op b) name)) (contains? b :q))
+    {:directory (people/directory)
+     :member? #(some? (access/role gid {:id % :roles (people/roles-of %)}))}))
+
 (defn- actor-name "`actor-of`, by name: who a version or release records." [b]
   (or *client* (:name *person*)
       (when-not (access/on?) (some-> (or (get-in b [:author :name]) (get-in b [:author :id]) (:actor b)) str not-empty))))
@@ -336,10 +346,13 @@
       (false? native-tools) (assoc :native-tools false)
       ;; several providers: each task's shape, cap and tools (and, for Settings, who serves it) — never a url or a key
       (llm-route/browser-tasks (:llm cfg)) (assoc :tasks (llm-route/browser-tasks (:llm cfg)))
+      ;; a sitting's own model (`/model`): each provider's shape, cap and tools — the models it lists come from api/llm/models
+      (or model (seq (:tasks (:llm cfg)))) (assoc :providers (llm-route/browser-providers (:llm cfg)))
       em (assoc :embed-model em)
       ;; add-ons to ask for a graph's problems (E13): the app asks only when there are
       (seq (:addons cfg)) (assoc :addons? true)
-      p (assoc :person p)
+      ;; the account menu shows the full address (kept on the person's meta: people/seen!)
+      p (assoc :person (cond-> p (:email (meta p)) (assoc :email (:email (meta p)))))
       ;; signed in here (not by a proxy): the app offers «Sign out»
       (and p (get-in cfg [:auth :oidc])) (assoc :sign-out true))))
 
@@ -415,31 +428,76 @@
    cannot be opened — the cap then refuses, if one is set."
   [] (try (graphs/event-store) @graphs/db (catch Exception _ nil)))
 
-(defn- routed
-  "A model call's body → [route body']: the provider and model its `task`
-   names (llm-route/route), the task taken out and the model put in — the
-   browser never names one. A body that is not a JSON object goes as it is,
-   to the :default task's provider."
-  [^bytes body]
-  (let [llm (config/get-in-config [:llm])
-        m (try (json/read-str (String. body StandardCharsets/UTF_8)) (catch Exception _ nil))
-        r (llm-route/route llm (when (map? m) (get m "task")))]
-    [r (if (map? m)
-         (.getBytes ^String (json/write-str (cond-> (dissoc m "task") (:model r) (assoc "model" (:model r)))) StandardCharsets/UTF_8)
-         body)]))
-
 (defn- route-token
   "The token for `route`: the provider \"default\"'s through loretile.server.token
    (a provider, refreshed), a named provider's as configured."
   [route]
   (if (:legacy route) (token/current) (when-let [t (:token route)] {:token t})))
 
+;; each provider's model list, as it answers GET …/models: {name {:at ms :models [{:id :name}]|nil}}
+(defonce ^:private model-lists (atom {}))
+(def ^:private model-list-ms 3600000)        ; a list read is kept an hour
+(def ^:private model-list-failed-ms 120000)  ; one that failed is asked again after two minutes
+
+(defn- read-model-list
+  "Provider `pn`'s models, asked with its key: [{:id :name}], nil when it
+   cannot be read (no list url, an error, a timeout)."
+  [llm pn]
+  (let [p (llm-route/provider llm pn) u (llm-route/models-url p) tok (route-token p)]
+    (when u
+      (try
+        (let [anth? (= :anthropic (:shape p))
+              b (-> (HttpRequest/newBuilder (URI. (if anth? (str u "?limit=1000") u)))
+                    (.timeout (Duration/ofSeconds 15)) .GET)]
+          (when anth? (.header b "anthropic-version" "2023-06-01"))
+          (when tok (.header b (:auth-header p) (str (:auth-prefix p) (:token tok))))
+          (let [^HttpResponse r (.send ^HttpClient @http (.build b) (HttpResponse$BodyHandlers/ofString))]
+            (if (= 200 (.statusCode r))
+              (vec (for [m (get (json/read-str (.body r)) "data") :when (map? m)]
+                     {:id (get m "id") :name (or (get m "display_name") (get m "name"))}))
+              (do (log "llm models:" pn "answered" (.statusCode r)) nil))))
+        (catch Exception e (log "llm models:" pn "unreadable:" (.getMessage e)) nil)))))
+
+(defn- model-list [llm pn]
+  (let [{:keys [at models]} (get @model-lists pn) now (System/currentTimeMillis)]
+    (if (and at (< (- now at) (if models model-list-ms model-list-failed-ms)))
+      models
+      (let [ms (read-model-list llm pn)]
+        (swap! model-lists assoc pn {:at now :models ms})
+        ms))))
+
+(defn- llm-catalogue
+  "The models a sitting may be put on (llm-route/catalogue), each provider's
+   list read at most once an hour, the providers asked side by side."
+  [llm]
+  (let [ls (into {} (pmap (fn [pn] [pn (model-list llm pn)]) (llm-route/catalogue-providers llm)))]
+    (llm-route/catalogue llm ls)))
+
+(defn- routed
+  "A model call's body → [route body']: the provider and model its `task`
+   names (llm-route/route) — or, when it names a sitting's `choice`, that
+   provider and model, if the catalogue lists it ([::refused body] if not) —
+   task and choice taken out, the model put in. A body that is not a JSON
+   object goes as it is, to the :default task's provider."
+  [^bytes body]
+  (let [llm (config/get-in-config [:llm])
+        m (try (json/read-str (String. body StandardCharsets/UTF_8)) (catch Exception _ nil))
+        t (when (map? m) (get m "task"))
+        c (when (map? m) (get m "choice"))
+        r (if (some? c) (llm-route/chosen llm t c (llm-catalogue llm)) (llm-route/route llm t))]
+    (cond
+      (nil? r) [::refused body]
+      (map? m) [r (.getBytes ^String (json/write-str (cond-> (dissoc m "task" "choice") (:model r) (assoc "model" (:model r)))) StandardCharsets/UTF_8)]
+      :else [r body])))
+
 (defn- proxy! [^HttpExchange ex url-key]
   (let [body (when (= "POST" (.getRequestMethod ex)) (read-bytes ex))
         [route body] (if (and (= :url url-key) (bytes? body)) (routed body) [nil body])
-        url (if route (:url route) (config/get-in-config [:llm url-key]))]
+        url (if (map? route) (:url route) (config/get-in-config [:llm url-key]))]
     (cond
       (not= "POST" (.getRequestMethod ex)) (send-text! ex 405 "Method not allowed")
+      ;; a choice the catalogue does not list: never another model in its place (the browser says so)
+      (= ::refused route) (send-json! ex 400 (json/write-str {:error "llm-choice-not-offered"}))
       (str/blank? url) (send-text! ex 404 (str "llm " (name url-key) " is not configured"))
       (= ::too-big body) (send-text! ex 413 (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped)"))
       :else
@@ -464,6 +522,14 @@
         (send! ex (.statusCode r)
                (.orElse (.firstValue (.headers r) "content-type") "application/json")
                (.body r))))))))
+
+(defn- llm-models!
+  "POST api/llm/models → {models: [{provider model name?}]}: what a sitting
+   may be put on — names only, never a url or a key."
+  [^HttpExchange ex]
+  (if (not= "POST" (.getRequestMethod ex))
+    (send-text! ex 405 "POST for the models")
+    (send-json! ex 200 (json/write-str {:models (llm-catalogue (config/get-in-config [:llm]))}))))
 
 (defn- llm-usage! [^HttpExchange ex]
   (if (not= "POST" (.getRequestMethod ex))
@@ -752,7 +818,7 @@
                     (send-json! ex 200 (json/write-str v :escape-unicode false))
                     (send-text! ex 404 "no such version"))
         ;; conversations: beside the graph, not in its events
-        "conversations" (let [[status body] (conversations/api gid b (visible-to who))] (send-json! ex status (json/write-str body :escape-unicode false)))
+        "conversations" (let [[status body] (conversations/api gid b (visible-to who) (mention-directory gid b))] (send-json! ex status (json/write-str body :escape-unicode false)))
         ;; the in-app assistant's graph reads: MCP's read tools, the same run as
         ;; tools/call (loretile.server.mcp) — no name lists them; never a write
         "tools" (if (nil? (:name b))
@@ -1168,11 +1234,33 @@
     (some (fn [[n tk]] (when (and (string? tk) (seq tk) (bearer? ex tk)) (name n)))
           (config/get-in-config [:api :clients]))))
 
+(defn- active-role
+  "The role request `ex`'s browser acts as — its `loretile-active-role`
+   cookie (wiki/Sign-In.md § 3c) — or nil: all their roles."
+  [^HttpExchange ex]
+  (some (fn [part] (let [[k v] (str/split (str/trim part) #"=" 2)]
+                     (when (= k "loretile-active-role")
+                       (some-> v (#(try (URLDecoder/decode ^String % StandardCharsets/UTF_8) (catch Exception _ nil))) str/trim not-empty))))
+        (str/split (str (.getFirst (.getRequestHeaders ex) "Cookie")) #";")))
+
+(defn acting
+  "Person `p` acting as `role`: :roles the ones in force (people/narrow —
+   never one they do not hold), :held all of theirs, :acting the role when it
+   is one of them."
+  [p role]
+  (when p
+    (let [rs (people/narrow (:roles p) role)]
+      (cond-> (assoc p :roles rs :held (vec (:roles p)))
+        (and role (not= (count rs) (count (:roles p)))) (assoc :acting (first rs))))))
+
 (defn- route! [^HttpExchange ex]
-  (binding [*person* (person ex)]
+  (let [p (person ex)
+        role (when p (active-role ex))]
+  ;; into `people` once a day (the header mode, a bearer token; a session's sign-in wrote it) — with every role held
+  (some-> p people/seen!)
+  (binding [*person* (acting p role)
+            people/*acting* (when role {:id (:id p) :role role})]
   (binding [*client* (when-not *person* (graph-client ex (.getPath (.getRequestURI ex))))]
-  ;; into `people` once a day (the header mode, a bearer token; a session's sign-in wrote it)
-  (some-> *person* people/seen!)
   (let [path (.getPath (.getRequestURI ex))]
     (cond
       (= path "/api/health") (send-text! ex 200 "ok")
@@ -1194,6 +1282,7 @@
       (send-text! ex 403 "a write from another site")
       (= path "/api/llm") (proxy! ex :url)
       (= path "/api/llm/usage") (llm-usage! ex)
+      (= path "/api/llm/models") (llm-models! ex)
       (= path "/api/embed") (embed! ex)
       (= path "/api/mcp") (mcp! ex)
       (= path "/api/patch") (patch-api! ex)
@@ -1216,7 +1305,7 @@
                                (send-text! ex (if (graphs/configured?) 405 404) "GET the list of graphs"))
       (str/starts-with? path "/api/graph/") (graph-api! ex (subs path (count "/api/graph/")))
       (str/starts-with? path "/api/") (send-text! ex 404 "Not found")
-      :else (serve-file! ex))))))
+      :else (serve-file! ex)))))))
 
 (defn- handler []
   (reify HttpHandler

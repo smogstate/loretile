@@ -209,32 +209,44 @@
        ;; Save appears with a name: say so, rather than leave it to be guessed
        (when (and ok? (str/blank? @title)) [:p.muted.fx-name-hint (t :ui/fx-name-to-save)])])))
 
-(defn panel
-  "The Filter button's saved filters: each applies with a tap, opens for
-   editing, is deleted; a filter the ontology no longer answers is marked
-   with why. «New filter» opens an empty form."
+(defn active
+  "The filter the scene on ends with — its text — or nil."
   []
+  (let [st (peek (scene/steps))] (when (= "filter" (:step st)) (:where st))))
+
+(defn clear!
+  "The scene without the filter it ends with (Home when that was all of it)."
+  []
+  (let [ss (pop (scene/steps))] (if (seq ss) (scene/rewrite! ss) (scene/home!))))
+
+(defn panel
+  "The Filter button's first level: the ontology's saved filters by name —
+   the one the scene ends with marked, a tap applies one, each opens for
+   editing, is deleted; a filter the ontology no longer answers is marked
+   with why. Below: «Clear filter» while one is on, «New filter…» (an empty
+   form), and `by-field` ({:open! :on?}) — the quick field filter, a level
+   of its own — when the graph has fields."
+  [& [by-field]]
   (r/with-let [editing (r/atom nil)    ; nil | :new | a filter's id
                deleting (r/atom nil)]  ; the filter asked «delete?» about
     (let [fs (of-graph)
+          on (active)
           asked @deleting]   ; read once: never inside the lazy `for` below
       [:div.fx-panel
-       [:div.fx-head [:b (t :ui/fx-saved)]
-        (when-not (= :new @editing) [:button.link.fx-new {:on-click #(reset! editing :new)} (t :ui/fx-new)])]
-       (when (= :new @editing) [form nil #(reset! editing nil)])
+       [:div.fx-head [:b (t :ui/fx-saved)]]
        (if (empty? fs)
          (when-not (= :new @editing) [:p.muted.fx-none (t :ui/fx-none)])
          [:ul.fx-list
-          (for [f fs]
+          (for [f fs :let [on? (= on (:text f))]]
             ^{:key (:id f)}
-            [:li.fx-item {:class (when (seq (:problems f)) "broken")}
+            [:li.fx-item {:class [(when (seq (:problems f)) "broken") (when on? "on")]}
              (if (= (:id f) @editing)
                [form f #(reset! editing nil)]
                [:<>
                 [:div.fx-row
                  (if (seq (:problems f))
                    [:span.fx-name (:title f)]
-                   [:button.link.fx-name {:title (:text f) :on-click #(apply! (:text f))} (:title f)])
+                   [:button.link.fx-name {:title (:text f) :aria-pressed on? :on-click #(apply! (:text f))} (when on? "✓ ") (:title f)])
                  [:button.link.fx-edit {:on-click #(reset! editing (:id f))} (t :ui/fx-edit)]
                  (if (= (:id f) asked)
                    [:<> [:button.link.fx-delete-yes {:on-click #(do (reset! deleting nil) (delete! f))} (t :ui/fx-delete-yes)]
@@ -242,7 +254,13 @@
                    [:button.link.fx-delete {:on-click #(reset! deleting (:id f))} (t :ui/fx-delete)])]
                 [:code.fx-text (:text f)]
                 (when (seq (:problems f))
-                  [:p.fx-problems (t :ui/fx-broken {"{why}" (problems-text (:problems f) (:why f))})])])])])])))
+                  [:p.fx-problems (t :ui/fx-broken {"{why}" (problems-text (:problems f) (:why f))})])])])])
+       (when (= :new @editing) [form nil #(reset! editing nil)])
+       [:div.fx-actions
+        (when on [:button.link.fx-clear {:on-click clear!} (t :ui/fx-clear)])
+        (when-not (= :new @editing) [:button.link.fx-new {:on-click #(reset! editing :new)} (t :ui/fx-new)])
+        (when by-field
+          [:button.link.fx-by-field {:class (when (:on? by-field) "on") :on-click (:open! by-field)} (t :ui/fx-by-field)])]])))
 
 ;; --- a view as a query ------------------------------------------------------------------
 

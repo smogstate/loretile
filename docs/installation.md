@@ -364,6 +364,16 @@ never sees a provider, a url or a key.
 - **Spend:** `:daily-tokens` is ONE cap across every provider;
   `POST /api/llm/usage` adds `providers`, today's count per provider.
   Settings lists which provider and model serve each task.
+- **A conversation's own model:** the assistant's «/model» (and the
+  palette's «Choose AI model ›») puts one conversation on one model for all
+  its calls. The list offered is each provider's own: the server asks its
+  `…/models` (beside the call url, `/messages` or `/chat/completions` →
+  `/models`) with its key, keeps the answer an hour, and gives the browser
+  names only (`POST /api/llm/models`). A call naming a model not on that
+  list is refused (400). To narrow the list, `:choices {:only "regex"
+  :except "regex"}` over `provider/model`, e.g. `{:only "^anthropic/claude-(opus|sonnet)|^kimi/"}`;
+  unset, every listed model is offered. A provider whose list cannot be
+  read still offers the models its tasks use.
 
 ## Concept vectors (embeddings)
 
@@ -1054,6 +1064,7 @@ opens a demo this way (one copy per browser).
 | `[:llm :auth-prefix]` | `LLM_AUTH_PREFIX` | `"Bearer "` | what precedes it |
 | `[:llm :providers]` | `LLM_PROVIDERS` (EDN) | — | named providers over the presets `anthropic`, `openrouter`, `kimi`: `{name {:shape :url :token :auth-header :auth-prefix :native-tools :max-output :timeout-ms}}` (§ Several providers) |
 | `[:llm :tasks]` | `LLM_TASKS` (EDN) | — | `{task {:provider name :model "…"}}` — `chat`, `extract`, `design`, `conversation`, `course`, `tutor`, `summary`, `:default`; unset: the single provider above serves every task |
+| `[:llm :choices]` | `LLM_CHOICES` (EDN) | — | the models a conversation may be put on (`/model`): `{:only "regex" :except "regex"}` over `provider/model` of the providers' live lists; unset: all of them (§ Several providers) |
 | `[:llm :keys]` | `LLM_KEYS` (JSON) | — | the providers' keys, `{"anthropic":"…","kimi":"…"}`; set it from the environment; `LLM_PROVIDER_<NAME>_TOKEN` overrides one |
 | `[:llm :embed-url]` | `LLM_EMBED_URL` | — | an OpenAI-style `/embeddings` (with `embed-model`); unset: the local model |
 | `[:llm :embed-model]` | `LLM_EMBED_MODEL` | — | its model's name |

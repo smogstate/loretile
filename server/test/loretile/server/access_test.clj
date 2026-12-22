@@ -1,13 +1,15 @@
 (ns loretile.server.access-test
   "Per-graph roles (loretile.server.access, wiki/Sign-In.md § 4, slice 3):
    the one check, the op table, the doors, grants and their log, the turn-on."
-  (:require [clojure.edn :as edn]
+  (:require [clojure.data.json :as json]
+            [clojure.edn :as edn]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [loretile.server.access :as access]
             [loretile.server.config :as config]
             [loretile.server.graphs :as graphs]
             [loretile.server.main :as main]
+            [loretile.server.people :as people]
             [loretile.server.projection :as proj]
             [loretile.server.versions :as versions])
   (:import (com.sun.net.httpserver Headers HttpExchange)
@@ -311,3 +313,39 @@
           (let [[_ inbox] (call "POST" "/api/tasks" :login "p@acme.com" :body {:op "inbox"})]
             (is (str/includes? inbox "Approve") inbox)))))
    {:new-graph-access :none} {:api {:clients {"flow" "tok-f" "other" "tok-o"}}}))
+
+(deftest mentions-complete-only-people-with-a-role
+  (signed-in
+   (fn [] (let [g (uniq "mention")
+          person! (fn [login nm & roles] (people/signed-in! (with-meta {:id (login->id login) :name nm :roles (vec roles)} {:email login})) (login->id login))
+          owner (person! "zowner@mention.test" "Zowner")
+          anna (person! "zanna@mention.test" "Zanna Member")
+          _ (person! "zandrei@mention.test" "Zandrei Stranger")
+          team (person! "zteam@mention.test" "Ztemp" "zgroup")
+          by-mail (person! "zanna.mail@mention.test" "Kirill")
+          ask (fn [login q & [roles]] (let [[s b] (call "POST" "/api/graph/conversations" :login login :roles roles
+                                                         :body {:graph g :op "people" :q q})]
+                                        [s (when (= 200 s) (json/read-str b :key-fn keyword))]))]
+      (graph! g owner)
+      (access/created! g {:id owner})
+      (access/grant! g "*" nil owner)
+      (access/grant! g anna :viewer owner)
+      (access/grant! g "group:zgroup" :viewer owner)
+      (access/grant! g by-mail :editor owner)
+      (testing "only people with a role on the graph — a grant, a group's — never the directory"
+        (let [[s ps] (ask "zowner@mention.test" "zan")]
+          (is (= 200 s))
+          (is (= ["Zanna Member" "Kirill"] (map :name ps)) "the name first, then the email's match")
+          (is (= "zanna@mention.test" (:email (first ps))))
+          (is (not-any? #(= "Zandrei Stranger" (:name %)) ps) "a person without a role is not offered"))
+        (is (= ["Ztemp"] (map :name (second (ask "zowner@mention.test" "ztem")))) "through a group")
+        (is (= ["Kirill"] (map :name (second (ask "zowner@mention.test" "KIR")))) "any case"))
+      (testing "everyone by «*»: the stranger too"
+        (access/grant! g "*" :viewer owner)
+        (is (some #(= "Zandrei Stranger" (:name %)) (second (ask "zowner@mention.test" "zandrei"))))
+        (access/grant! g "*" nil owner))
+      (testing "at most 8"
+        (doseq [n (range 12)] (access/grant! g (person! (str "zmany" n "@mention.test") (str "Zmany " n)) :viewer owner))
+        (is (= 8 (count (second (ask "zowner@mention.test" "zmany"))))))
+      (testing "someone without a role on the graph asks nothing: 404"
+        (is (= 404 (first (ask "zandrei@mention.test" "zan")))))))))

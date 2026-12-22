@@ -304,6 +304,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(900);
   check(await page.$$eval('.node-prop', (ts) => ts.some((x) => x.textContent === 'финансы')), 'and shows under the node\'s title');
   await page.click('.nav-filter'); await sleep(200);
+  // the list of saved filters first; «By field ›» the field filter (a graph with saved filters)
+  if (await page.$('.fx-by-field')) { await page.click('.fx-by-field'); await sleep(200); }
   await page.select('.filter-card .filter-key', 'отдел');
   await page.select('.filter-card .filter-value', 'финансы'); await sleep(300);
   const dimmed = await page.$$eval('.node', (ns) => ns.map((n) => [n.textContent.includes('Кладовщик'), n.classList.contains('filtered-out')]));

@@ -1,10 +1,12 @@
 (ns loretile.server.graphs-test
   "Graphs kept by the server (loretile.server.graphs), through its API."
   (:require [clojure.data.json :as json]
+            [clojure.edn]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [loretile.fold]
             [loretile.graph-store]
+            [loretile.query]
             [loretile.schema]
             [loretile.server.cache :as cache]
             [loretile.server.config :as config]
@@ -504,6 +506,81 @@
       (is (not-any? #{vineyard} (loretile.server.demos/seed!)) "a deleted demo is never seeded again")
       (is (not (graphs/exists? vineyard)))
       (finally (reset! config/current was)))))
+
+;; the saved filters a demo ontology ships with (kg/demo/<slug>.filters.edn): each
+;; fits its ontology and finds what its name says
+(defn- seed-demos! []
+  (swap! config/current #(-> % (assoc-in [:app :demos] true) (assoc-in [:app :demos-locale] "ru")
+                               (assoc-in [:server :public-dir] "../public")))
+  (loretile.server.demos/seed!))
+
+(deftest every-shipped-filter-fits-its-ontology
+  (let [was @config/current]
+    (try
+      (seed-demos!)
+      (let [files (filter #(str/ends-with? (.getName %) ".filters.edn") (.listFiles (java.io.File. "../kg/demo")))]
+        (is (= #{"platform-model" "lending-model" "business-model"} (set (map #(str/replace (.getName %) ".filters.edn" "") files))))
+        (doseq [f files
+                :let [slug (str/replace (.getName f) ".filters.edn" "") gid (loretile.schema/demo-id slug)]
+                line (str/split-lines (slurp f :encoding "UTF-8")) :when (str/starts-with? line "{")
+                :let [{:keys [id title text]} (clojure.edn/read-string line)]]
+          (is (nil? (:problems (loretile.query/check-filter text (loretile.server.scenes/ontology-vocabulary gid))))
+              (str slug "/" id ": " (pr-str (:problems (loretile.query/check-filter text (loretile.server.scenes/ontology-vocabulary gid))))))
+          (is (every? #(not (str/blank? (get title %))) [:ru :de :en]) (str slug "/" id ": a title in every locale"))))
+      (testing "on the data demos each finds what its name says"
+        (let [found (fn [demo text] (let [[r p] (loretile.server.scenes/checked [{:step "filter" :where text}])]
+                                      (is (nil? p)) (count (:ids (loretile.server.scenes/replay (loretile.schema/demo-id demo) r)))))
+              of (fn [slug] (into {} (for [f (loretile.server.scenes/filters (loretile.schema/demo-id slug))] [(:id f) (:text f)])))
+              plat (of "platform") lend (of "lending")]
+          (is (= {"critical" 10 "experimental" 2 "personal-data" 3 "slo-below-999" 6 "us-east" 6}
+                 (into {} (for [[id t] plat :when (str/starts-with? id "platform-model.")] [(subs id 15) (found "platform" t)]))))
+          (is (= {"human-steps" 3 "point-of-no-return" 1 "changes-outside" 3 "large-loans" 0 "watch-list" 0}
+                 (into {} (for [[id t] lend :when (str/starts-with? id "lending-model.")] [(subs id 14) (found "lending" t)]))))))
+      (finally (reset! config/current was)))))
+
+;; seeded like the demos: once; an unedited one follows a release, an edited one is
+;; left alone, a deleted one stays gone; a person's own filters never touched
+(deftest shipped-filters-are-seeded-once-and-a-persons-choice-stands
+  (let [was @config/current
+        pm (loretile.schema/demo-id "platform-model")
+        data (loretile.schema/demo-id "platform")
+        by-id #(into {} (for [f (loretile.server.scenes/filters data)] [(:id f) f]))
+        shipped [{:id "platform-model.critical" :title "Критичные" :text "tier = \"critical\""}
+                 {:id "platform-model.experimental" :title "Экспериментальные сервисы" :text "n:Service and tier = \"experimental\""}
+                 {:id "platform-model.personal-data" :title "Хранят персональные данные" :text "n:Store and pii"}]
+        seed! #(loretile.server.scenes/seed-filters! pm %)]
+    (try
+      (seed-demos!)
+      (let [fs (by-id)]
+        (is (= {:title "Критичные" :text "tier = \"critical\"" :owner "loretile" :scope pm}
+               (select-keys (fs "platform-model.critical") [:title :text :owner :scope])) "seeded at start, under the ontology, by «loretile»")
+        (is (= 5 (count (filter #(str/starts-with? % "platform-model.") (keys fs))))))
+      (let [[_ mine] (loretile.server.scenes/save-filter! data {:title "Мой" :text "replicas > 5" :owner "Аня"})]
+        (is (= [] (seed! shipped)) "once: nothing written again")
+        (is (= [] (seed-demos!)))
+        (testing "a deleted one stays gone"
+          (is (= 200 (first (loretile.server.scenes/delete-filter! data "platform-model.experimental"))))
+          (is (= [] (seed! shipped)))
+          (seed-demos!)
+          (is (nil? ((by-id) "platform-model.experimental"))))
+        (testing "an edited one is left alone when a release changes it"
+          (is (= 200 (first (loretile.server.scenes/save-filter! data {:id "platform-model.personal-data" :title "ПДн" :text "pii"}))))
+          (is (= [] (seed! (assoc-in shipped [2 :text] "n:Store and pii = true"))))
+          (is (= ["ПДн" "pii"] ((juxt :title :text) ((by-id) "platform-model.personal-data")))))
+        (testing "an unedited one follows the release"
+          (is (= ["platform-model.critical"] (seed! (assoc-in shipped [0 :text] "tier in (\"critical\")"))))
+          (is (= "tier in (\"critical\")" (:text ((by-id) "platform-model.critical"))))
+          (is (= [] (seed! (assoc-in shipped [0 :text] "tier in (\"critical\")"))) "once"))
+        (testing "one that does not fit the ontology is not seeded"
+          (is (= [] (seed! [{:id "platform-model.broken" :title "x" :text "tean = 1"}])))
+          (is (nil? ((by-id) "platform-model.broken"))))
+        (is (= "replicas > 5" (:text ((by-id) (:id mine)))) "a person's own filter untouched"))
+      (finally
+        ;; as shipped again, for the tests after
+        (proj/exec! @graphs/db "DELETE FROM filters WHERE scope=?" pm)
+        (proj/exec! @graphs/db "DELETE FROM shipped_filters WHERE scope=?" pm)
+        (seed-demos!)
+        (reset! config/current was)))))
 
 ;; a release that changes a demo's shipped log replaces the original at start
 ;; (the site kept the one-course guide after 0.107.0 split it in two)

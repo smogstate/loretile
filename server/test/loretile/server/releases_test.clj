@@ -157,7 +157,11 @@
           (is (= [D "r1" (:hash (row D "r1"))] (map #(get-in bundle ["source" %]) ["graph" "version" "hash"])))
           (is (= (str O ":1.0.0") (get-in bundle ["ontology" "urn"])))
           (is (= (:snapshot (versions/version {:graph D :version "r1"})) (get bundle "snapshot")) "the snapshot as stored")
-          (is (= [checker] (map #(get % "by") (get bundle "approvals")))))
+          (is (= [{"role" "editor"}] (map #(dissoc % "at") (get bundle "approvals"))) "an approval names no one")
+          (is (not (re-find #"checker|maker|u-[0-9a-f]{16}" text)) "no person's id or name anywhere")
+          (let [gic config/get-in-config]
+            (with-redefs [config/get-in-config (fn [path] (if (= path [:auth :public-url]) "https://internal.bank" (gic path)))]
+              (is (not (re-find #"internal\.bank|server-url" (json/write-str (second (versions/export D "r1"))))) "nor the server's URL"))))
         (testing "an ontology version the target lacks: refused, named"
           (let [o9 (assoc (get bundle "ontology") "urn" (str O ":9.9.9") "version" "9.9.9")
                 snap (assoc (get bundle "snapshot") "ontology" o9)
@@ -176,7 +180,7 @@
           (let [r (row T "r1")]
             (is (= "proposed" (:status r)))
             (is (= {:graph D :version "r1" :hash (get-in bundle ["source" "hash"])} (select-keys (get-in r [:provenance :source]) [:graph :version :hash])))
-            (is (= [checker] (map :by (get-in r [:provenance :approvals])))))
+            (is (= [{:role "editor"}] (map #(dissoc % :at) (get-in r [:provenance :approvals])))))
           (is (= 1 (count (:events (graphs/events-after T 0)))) "one change")
           (is (= (str O ":1.0.0") (get-in (graphs/kg-of T) [:kg :graph :pinned-ontology :urn])) "pinned to the version")
           (is (= :owner (access/role T {:id checker})) "the importer owns the graph it made")

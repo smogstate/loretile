@@ -104,3 +104,64 @@
                [t (cond-> {:shape shape :provider provider :model model}
                     max-output (assoc :max-output max-output)
                     (false? native-tools) (assoc :native-tools false))]))))
+
+;; --- a sitting's own model (`/model`): the providers' live catalogue ----------------
+
+(defn models-url
+  "Where provider settings `p` list their models (GET): the call url's
+   /messages (Anthropic) or /chat/completions (OpenAI-compatible) → /models;
+   nil for a url that is neither."
+  [p]
+  (when-let [u (:url p)]
+    (let [m (str/replace u #"/(messages|chat/completions)/?$" "/models")]
+      (when (not= u m) m))))
+
+(defn catalogue-providers
+  "The providers a sitting may be put on: those a task routes to, and every
+   named one with a key."
+  [llm]
+  (distinct (concat (providers-used llm)
+                    (for [[pn _] (:providers llm) :let [p (provider llm pn)] :when (and p (not (str/blank? (:token p))))] pn))))
+
+(defn catalogue
+  "Every model a sitting may be put on, as {:provider :model :name}: each
+   provider's routed models first (offered even when its list cannot be
+   read), then what it lists (`listed`: provider name → [{:id :name}] or nil),
+   narrowed by [:llm :choices] {:only re :except re} over «provider/model»."
+  [llm listed]
+  (let [{:keys [only except]} (:choices llm)
+        ok? (fn [{:keys [provider model]}]
+              (let [s (str provider "/" model)]
+                (and (or (str/blank? only) (re-find (re-pattern only) s))
+                     (not (and (not (str/blank? except)) (re-find (re-pattern except) s))))))
+        routed (for [t (cons :default tasks) :let [r (route llm t)] :when (string? (:model r))]
+                 {:provider (:provider r) :model (:model r)})]
+    (vec (for [pn (catalogue-providers llm)
+               :let [es (concat (filter #(= pn (:provider %)) routed)
+                                (for [{:keys [id name]} (listed pn) :when (string? id)]
+                                  (cond-> {:provider pn :model id} (and name (not= name id)) (assoc :name name))))
+                     by-id (group-by :model es)]
+               id (distinct (map :model es))
+               :let [e (apply merge (by-id id))]
+               :when (ok? e)]
+           e))))
+
+(defn chosen
+  "Task `t` on a sitting's choice `c` ({\"provider\" \"model\"}, the browser's)
+   → the route, every task on that provider and model; nil when `entries`
+   (the catalogue) does not list it — the browser never names an arbitrary one."
+  [llm t c entries]
+  (let [pn (when (map? c) (get c "provider")) m (when (map? c) (get c "model"))]
+    (when (and (string? pn) (string? m) (some #(and (= pn (:provider %)) (= m (:model %))) entries))
+      (when-let [p (provider llm pn)]
+        (assoc p :task (if t (keyword (name t)) :default) :provider pn :model m)))))
+
+(defn browser-providers
+  "What the browser may know of each catalogue provider: its shape, reply
+   cap and tools — never a url or a key."
+  [llm]
+  (into {} (for [pn (catalogue-providers llm)
+                 :let [{:keys [shape max-output native-tools]} (provider llm pn)]]
+             [pn (cond-> {:shape (or shape :openai-compat)}
+                   max-output (assoc :max-output max-output)
+                   (false? native-tools) (assoc :native-tools false))])))

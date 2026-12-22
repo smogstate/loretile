@@ -199,6 +199,8 @@ const labels = { dev: { ru: 'Разработка', en: 'Development' }, prod: '
   await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(900);
   const dimmed = () => page.$$eval('.node', (ns) => ns.filter((n) => n.classList.contains('filtered-out')).map((n) => ['Ноль', 'Альфа', 'Бета', 'Гамма'].find((t) => n.textContent.includes(t))).filter(Boolean).sort().join(','));
   await page.click('.nav-filter'); await sleep(200);
+  // the list of saved filters first; «By field ›» the field filter (a graph with saved filters)
+  if (await page.$('.fx-by-field')) { await page.click('.fx-by-field'); await sleep(200); }
   await page.select('.filter-card .filter-key', 'replicas'); await sleep(200);
   await page.type('.filter-card .filter-lo', '4'); await sleep(300);
   check(await dimmed() === 'Альфа,Ноль', 'replicas from 4: the nodes below or without it are dimmed (' + await dimmed() + ')');

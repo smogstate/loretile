@@ -23,6 +23,7 @@
             [loretile.identity :as who]
             [loretile.learn :as learn]
             [loretile.llm :as llm]
+            [loretile.palette :as palette]
             [loretile.profile :as profile]
             [loretile.query :as query]
             [loretile.results :as results]
@@ -178,7 +179,7 @@
 (defn- open-node-menu! [id x y] (reset! node-menu {:id id :x x :y y}))
 (defonce link-draft (r/atom nil))  ; {:from :to} awaiting type choice
 (defonce show-new-concept (r/atom false))
-(defonce palette-open (r/atom false))
+(def palette-open palette/open)   ; the palette's state and sub-views: loretile.palette
 (defonce drawer-open (r/atom false))
 ;; window chrome for the right column (kintale gpopup: :min | :normal | :max).
 ;; Sticky across routes on purpose — a minimized panel stays minimized when
@@ -5463,6 +5464,12 @@
 
 (declare author-palette topic-rows)
 
+(defn- sub-view-rows
+  "Every sub-view offered now (loretile.palette) as a menu command «Label ›»."
+  []
+  (for [v (palette/offered)]
+    {:label (str ((:label v)) " ›") :icon (or (:icon v) :open-ext) :cmd true :run #(palette/open-at! (:id v))}))
+
 (defn palette-actions [kg]
   (if (#{:catalog :learn} (:view @route))
     (learner-palette kg)
@@ -5496,6 +5503,7 @@
                             (p/then (fn [n] (snack! (t :ui/files-saved {"{n}" n}))))
                             (p/catch (fn [_] nil)))}
                  (help-command)]))
+   (sub-view-rows)
    (for [[id s] (:sources kg)]
      {:label (:title s) :icon :clip :hint (t :ui/source-word)
       :run #(goto! (src-href id nil))})
@@ -5702,6 +5710,92 @@
                  [:<>
                   (when (pos? split) [:div.cmd-head (t :ui/palette-actions)])
                   [:ul.cmd-list (doall (for [[i a] (drop split shown)] (row i a)))]])]))]]))))
+
+;; a palette SUB-VIEW (loretile.palette): the top of its stack, rows with their
+;; own filter; Enter runs a row or pushes its view, Backspace on an empty
+;; filter pops a level, Escape closes. Keyed by the stack: a push starts fresh
+(defn palette-view []
+  (let [q (r/atom "") sel (r/atom 0)]
+    (some-> (palette/view-of (peek @palette/stack)) :load (apply []))
+    (fn []
+      (let [st @palette/stack
+            v (palette/view-of (peek st))
+            all (some-> (:rows v) (apply []))
+            terms (remove str/blank? (str/split (str/lower-case @q) #"\s+"))
+            ;; capped: a provider's catalogue runs to hundreds; the filter narrows it
+            rows (when all (vec (take 50 (filter (fn [r] (let [h (str/lower-case (str (:label r) " " (:hint r)))]
+                                                          (every? #(str/includes? h %) terms)))
+                                                 all))))
+            cur (min @sel (max 0 (dec (count rows))))
+            close! #(reset! palette-open false)
+            run! (fn [r] (if (:view r) (palette/push! (:view r)) (do (close!) ((:run r)))))
+            title #(let [w (palette/view-of %)] ((or (:title w) (:label w))))]
+        [:div.cmd-scrim {:on-click close!}
+         [:div.cmd-palette.cmd-sub {:on-click #(.stopPropagation %)}
+          [:div.cmd-title
+           [:button.cmd-back {:title (t :ui/palette-back) :aria-label (t :ui/palette-back) :on-click palette/pop!} "‹"]
+           [:span.cmd-crumb (str/join " › " (map title st))]]
+          [:input.cmd-input
+           {:default-value "" :ref focus! :placeholder (t :ui/palette-filter) :aria-label (title (peek st))
+            :on-change #(do (reset! q (.. % -target -value)) (reset! sel 0))
+            :on-key-down
+            (fn [e]
+              (case (.-key e)
+                "ArrowDown" (do (.preventDefault e) (swap! sel #(min (inc %) (max 0 (dec (count rows))))))
+                "ArrowUp" (do (.preventDefault e) (swap! sel #(max (dec %) 0)))
+                "Enter" (do (.preventDefault e) (when-let [r (nth rows cur nil)] (run! r)))
+                "Backspace" (when (str/blank? (.. e -target -value)) (.preventDefault e) (palette/pop!))
+                "Escape" (close!)
+                nil))}]
+          (cond
+            (nil? rows) [:p.cmd-empty (t :ui/palette-loading)]
+            (empty? rows) [:p.cmd-empty (t :ui/nothing-found)]
+            :else
+            [:ul.cmd-list {:role "listbox"}
+             (doall
+              (for [[i r] (map-indexed vector rows)]
+                ^{:key (str i (:label r))}
+                [:li {:class (str (when (= i cur) "sel") (when (:on r) " on")) :role "option" :aria-selected (boolean (:on r))
+                      :on-mouse-enter #(reset! sel i) :on-click #(run! r)}
+                 (when (:icon r) [icons/icon (:icon r) "cmd-ico"])
+                 [:span.cmd-label (str (:label r) (when (:view r) " ›"))]
+                 (when (:hint r) [:span.muted (str "  " (:hint r))])
+                 (when (:on r) [:span.cmd-on "✓"])]))])]]))))
+
+;; the sub-views the palette offers — each one a map (loretile.palette/view!)
+(palette/view! :model
+  {:label #(t :ui/palette-model) :icon :chat :when llm/choosable?
+   :load chat/refresh-models!
+   :rows #(when-let [ms @llm/catalogue]
+            (let [c @llm/choice same? (fn [e] (and c (= (:provider c) (:provider e)) (= (:model c) (:model e))))]
+              (cons {:label (t :ui/palette-model-auto) :on (nil? c) :run (fn [] (chat/choose-model! nil))}
+                    (for [e ms] {:label (llm/choice-label e) :hint (:name e) :on (same? e) :run (fn [] (chat/choose-model! e))}))))})
+
+(palette/view! :graph
+  {:label #(t :ui/palette-graph) :icon :graphs :load sync/refresh-list!
+   :rows #(let [cur @store/current]
+            (for [g (chat/graph-choices)] {:label (:title g) :on (= cur (:id g)) :run (fn [] (chat/go-graph! g))}))})
+
+(palette/view! :view
+  {:label #(t :ui/palette-view) :icon :graph :when #(some? @store/current)
+   :load #(p/catch (scene/views!) (constantly nil))
+   :rows #(when-let [vs (get @scene/listed @store/current)]
+            (for [v vs] {:label (:title v) :run (fn [] (when (not= :map (:view @route)) (goto! "#/")) (scene/open! v))}))})
+
+(palette/view! :lang
+  {:label #(t :ui/language) :icon :open-ext
+   :rows #(let [cur @i18n/locale]
+            (for [l i18n/locales] {:label (str/upper-case (name l)) :hint (t (keyword "ui" (str "lang-" (name l)))) :on (= l cur)
+                                   :run (fn [] (i18n/set-locale! l))}))})
+
+(declare role-label)
+
+;; several roles (wiki/Sign-In.md § 3c): act as one, or all — the top bar's drop-down's choice
+(palette/view! :act-as
+  {:label #(t :ui/act-as) :icon :person :when #(> (count (store/held-roles)) 1)
+   :rows #(let [cur (:acting store/signed-in)]
+            (cons {:label (t :ui/all-my-roles) :on (nil? cur) :run (fn [] (store/act-as! nil))}
+                  (for [r (store/held-roles)] {:label (role-label r) :hint (when (not= r (role-label r)) r) :on (= r cur) :run (fn [] (store/act-as! r))})))})
 
 ;; --- shell -------------------------------------------------------------------
 
@@ -7433,7 +7527,9 @@
        [:tbody
         (for [k (cons :default llm/tasks) :let [{:keys [provider model]} (get ts k)]]
           ^{:key k} [:tr [:td (i18n/enum-label "llm-task" k)] [:td.muted (str provider " · " model)]])]]
-      [:p.muted (t :chat/model-prefix) (:model (llm/config))])]
+      [:p.muted (t :chat/model-prefix) (:model (llm/config))])
+    ;; the open sitting on a model of its own (/model)
+    (when-let [c @llm/choice] [:p.muted.llm-this (t :ui/model-this-conversation {"{model}" (llm/choice-label c)})])]
    [budget-section]
    [author-section]
    ;; signed in: your absence and stand-in, your channels (E9, E10)
@@ -7487,14 +7583,6 @@
                  :on-click (fn [] (close!) (goto! "#/") (js/setTimeout #(tour/start-map-tour! (graph-kind (store/kg))) 200))}
              [icons/icon :info] (t :ui/show-tour)]])
          [:a {:role "button" :tab-index 0 :on-click #(go "#/settings")} [icons/icon :gear] (t :ui/settings)]
-         ;; signed in here (not by a proxy): the session ends on the server, then at the IdP
-         (when (:sign-out llm/backend)
-           [:a.nav-sign-out {:role "button" :tab-index 0
-                             :on-click #(-> (js/fetch "auth/logout" #js {:method "POST"})
-                                            (.then (fn [r] (.json r)))
-                                            (.then (fn [d] (set! (.-location js/window) (or (.-to d) "/"))))
-                                            (.catch (fn [_] (set! (.-location js/window) "/"))))}
-            [icons/icon :back] (t :ui/sign-out)])
          ;; the guide course, on its map (novice walk 2026-12-05) — absent without it
          (when-let [{:keys [run]} (help-command)]
            [:a.nav-help {:role "button" :tab-index 0 :on-click #(do (close!) (run))} [icons/icon :info] (t :ui/help)])]
@@ -7601,50 +7689,59 @@
        [:option {:value "no"} (t :ui/filter-no)]])))
 
 (defn- filter-btn
-  "The map's filters: the saved filters of the graph's ontology (written
-   by hand or by the assistant, applied as a view — loretile.filters), and
-   below them the quick property filter (2026-11-20): dim every node whose
-   property is not the chosen value; a declared field (typed ontologies) by
-   its kind — a number's range, an enum's values, yes / no. Present when the
-   graph has nodes."
+  "The map's filters, two levels (2026-12-22: «the preset filter list»
+   first): the saved filters of the graph's ontology (written by hand or by
+   the assistant, applied as a view — loretile.filters `panel`) with «Clear
+   filter», «New filter…» and «By field ›»; that last a level of its own —
+   the quick property filter (2026-11-20): dim every node whose property is
+   not the chosen value; a declared field (typed ontologies) by its kind — a
+   number's range, an enum's values, yes / no. An ontology graph keeps no
+   saved filters: there the field level is all. Present when the graph has nodes."
   []
-  (r/with-let [open (r/atom false) open-on (atom nil)]
+  (r/with-let [open (r/atom false) open-on (atom nil)
+               level (r/atom :list)]   ; :list | :fields
     ;; the quick filter's keys only once the menu opens (per edit it cost 0.25 s at 40k)
     (let [kg (store/kg)
           ;; another graph: the card closes (its filters were the other ontology's)
           _ (when (not= @open-on @store/current) (reset! open-on @store/current) (reset! open false))
           flt @prop-filter
           fk (:k flt)
-          saved? (not (:ontology-graph? kg))]
-      (when (and (seq (:concepts kg)) (or saved? (some-props? kg)))
+          saved? (not (:ontology-graph? kg))
+          props? (some-props? kg)]
+      (when (and (seq (:concepts kg)) (or saved? props?))
         [:div.filter-wrap
-         [:button.rbtn.nav-filter {:title (t :ui/prop-filter) :aria-label (t :ui/prop-filter)
-                                   :class (when (or @open fk) "on") :on-click #(swap! open not)}
+         [:button.rbtn.nav-filter {:title (t :ui/fx-saved) :aria-label (t :ui/fx-saved) :aria-expanded @open
+                                   :class (when (or @open fk (and saved? (filters/active))) "on")
+                                   :on-click #(do (reset! level :list) (swap! open not))}
           [icons/icon :filter]]
          (when @open
            [:div.filter-card {:on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (reset! open false))}
-            (when saved? [filters/panel])
-            (when (some-props? kg)
-              (let [decl (declared-fields kg)
-                    ks (sort (distinct (concat (map name (prop-keys kg)) (keys decl))))
-                    k (or fk (first ks))
-                    typed (some-> (get decl k) (typed-filter flt (fn [g] (swap! prop-filter #(g (assoc % :k k))))))]
-                [:div.filter-quick
-                 (when saved? [:b (t :ui/fx-quick)])
-                 [:select.filter-key {:value k
-                                      :on-change #(reset! prop-filter {:k (.. % -target -value)})}
-                  (for [x ks] ^{:key x} [:option {:value x} x])]
-                 (if typed
-                   ^{:key k} [:div.filter-typed typed]
-                   [:select.filter-value {:value (or (:v flt) "")
-                                          :on-change #(let [v (.. % -target -value)]
-                                                        (reset! prop-filter (when (seq v) {:k k :v v})))}
-                    [:option {:value ""} (t :ui/prop-filter-any)]
-                    (for [v (sort (distinct (keep #(some-> (get-in % [:properties k]) str) (vals (:concepts kg)))))]
-                      ^{:key v} [:option {:value v} v])])
-                 (when (store/windowed?) [:p.muted.filter-note (t :ui/filter-windowed)])
-                 (when fk
-                   [:button.filter-clear {:on-click #(reset! prop-filter nil)} (t :ui/prop-filter-clear)])]))])]))))
+            (if (and saved? (= :list @level))
+              [filters/panel (when props? {:on? (some? fk) :open! #(reset! level :fields)})]
+              (when props?
+                (let [decl (declared-fields kg)
+                      ks (sort (distinct (concat (map name (prop-keys kg)) (keys decl))))
+                      k (or fk (first ks))
+                      typed (some-> (get decl k) (typed-filter flt (fn [g] (swap! prop-filter #(g (assoc % :k k))))))]
+                  [:div.filter-quick
+                   (if saved?
+                     [:div.fx-head [:b (t :ui/fx-quick)]
+                      [:button.link.fx-back {:on-click #(reset! level :list)} (t :ui/fx-back)]]
+                     [:b (t :ui/fx-quick)])
+                   [:select.filter-key {:value k
+                                        :on-change #(reset! prop-filter {:k (.. % -target -value)})}
+                    (for [x ks] ^{:key x} [:option {:value x} x])]
+                   (if typed
+                     ^{:key k} [:div.filter-typed typed]
+                     [:select.filter-value {:value (or (:v flt) "")
+                                            :on-change #(let [v (.. % -target -value)]
+                                                          (reset! prop-filter (when (seq v) {:k k :v v})))}
+                      [:option {:value ""} (t :ui/prop-filter-any)]
+                      (for [v (sort (distinct (keep #(some-> (get-in % [:properties k]) str) (vals (:concepts kg)))))]
+                        ^{:key v} [:option {:value v} v])])
+                   (when (store/windowed?) [:p.muted.filter-note (t :ui/filter-windowed)])
+                   (when fk
+                     [:button.filter-clear {:on-click #(reset! prop-filter nil)} (t :ui/prop-filter-clear)])])))])]))))
 
 (defn rail []
   ;; on an empty graph only the two doors that CAN do something are shown
@@ -8009,6 +8106,93 @@
      [:a.hat {:class (when-not learner? "on") :href "#/" :title (t :ui/hat-author)} [icons/icon :graph] [:span.hat-label (t :ui/hat-author)]]
      [:a.hat {:class (when learner? "on") :href "#/courses" :title (t :ui/hat-learn)} [icons/icon :notes] [:span.hat-label (t :ui/hat-learn)]]]))
 
+
+(defn role-label
+  "A role as a person reads it: `loan-advisor` → «Loan advisor» (roles are the
+   IdP's free strings; the raw name on hover)."
+  [r]
+  (let [w (str/trim (str/replace (str r) #"[-_]+" " "))]
+    (if (seq w) (str (str/upper-case (subs w 0 1)) (subs w 1)) (str r))))
+
+(defn- sign-out!
+  "Signed in here (not by a proxy): the session ends on the server, then at the IdP."
+  []
+  (-> (js/fetch "auth/logout" #js {:method "POST"})
+      (.then (fn [r] (.json r)))
+      (.then (fn [d] (set! (.-location js/window) (or (.-to d) "/"))))
+      (.catch (fn [_] (set! (.-location js/window) "/")))))
+
+(defn- role-hue "A role's stable hue: the same name, the same colour." [r]
+  (reduce (fn [h c] (mod (+ (* 31 h) (.charCodeAt c 0)) 360)) 7 (str r)))
+
+(defn- initials "«someone.with.long@x» → «SW», «Robert P» → «RP»." [n]
+  (let [ws (remove str/blank? (str/split (first (str/split (str n) #"@")) #"[\s._-]+"))]
+    (str/upper-case (apply str (map first (take 2 ws))))))
+
+(defn- account-menu
+  "The top bar's ACCOUNT MENU (wiki/Sign-In.md § 3c): the person's label is the
+   button — a role badge while acting as one role; the menu holds the full
+   address, «Act as» (past one role, `store/act-as!`), Settings and, signed in
+   by OIDC, Sign out. Under 700 px the button is an initials avatar, a dot in
+   the role's colour while acting; the role's name always in the menu and the title."
+  [p]
+  (r/with-let [open (r/atom false) btn (atom nil) menu (atom nil)]
+    (let [acting (:acting p)
+          roles (store/held-roles)
+          who (or (:email p) (:name p))
+          hue {:style {"--role-h" (role-hue acting)}}
+          close! (fn [refocus?] (reset! open false) (when refocus? (some-> @btn .focus)))
+          items #(some-> @menu (.querySelectorAll "[role^=menuitem]") array-seq vec)
+          move! (fn [f] (let [is (items) i (.indexOf (to-array is) js/document.activeElement)]
+                          (when (seq is) (.focus (nth is (mod (f i (count is)) (count is)))))))
+          key! (fn [e]
+                 (case (.-key e)
+                   "ArrowDown" (do (.preventDefault e) (move! (fn [i _] (inc i))))
+                   "ArrowUp" (do (.preventDefault e) (move! (fn [i n] (if (neg? i) (dec n) (dec i)))))
+                   "Home" (do (.preventDefault e) (move! (fn [_ _] 0)))
+                   "End" (do (.preventDefault e) (move! (fn [_ n] (dec n))))
+                   "Escape" (do (.preventDefault e) (.stopPropagation e) (close! true))
+                   "Tab" (close! false)
+                   nil))
+          pick! (fn [r] (close! false) (when (not= r acting) (store/act-as! r)))
+          radio (fn [r label]
+                  [:button.account-role {:role "menuitemradio" :aria-checked (= r acting) :tab-index -1
+                                         :on-click #(pick! r)}
+                   [:span.account-check {:aria-hidden true} (when (= r acting) "✓")] label])]
+      [:span.header-user
+       [:button.account-btn
+        {:ref #(reset! btn %) :aria-haspopup "menu" :aria-expanded @open
+         :title (str/join "\n" (remove nil? [who
+                                              (when acting (str (t :ui/act-as) ": " (role-label acting)))
+                                              (when (seq roles) (t :ui/author-roles {"{roles}" (str/join ", " roles)}))]))
+         :on-click #(swap! open not)
+         :on-key-down #(when (= "ArrowDown" (.-key %)) (.preventDefault %) (reset! open true))}
+        [:span.account-avatar (merge {:aria-hidden true :data-initials (initials (:name p))} hue)
+         (when acting [:span.role-dot])]
+        [icons/icon :person] [:span.header-user-name (:name p)]
+        (when acting [:span.role-badge hue (role-label acting)])
+        [:span.caret {:aria-hidden true}]]
+       (when @open
+         [:<>
+          [:div.menu-scrim {:on-click #(close! false)}]
+          [:div.account-menu {:role "menu" :aria-label (:name p) :on-key-down key!
+                              :ref (fn [el] (reset! menu el)
+                                     (when el (js/setTimeout #(some-> (or (.querySelector el "[aria-checked=true]")
+                                                                          (.querySelector el "[role^=menuitem]")) .focus) 0)))}
+           [:div.account-who {:role "presentation"} who]
+           ;; several roles: act as one — one role, nothing to choose
+           (when (> (count roles) 1)
+             [:div {:role "group" :aria-label (t :ui/act-as)}
+              [:div.graph-menu-head {:role "presentation"} (t :ui/act-as)]
+              [radio nil (t :ui/all-my-roles)]
+              (for [r roles] ^{:key r} [radio r (role-label r)])
+              [:div.account-note.muted {:role "presentation"} (t :ui/still-you)]])
+           [:a.account-settings {:role "menuitem" :tab-index -1 :href "#/settings" :on-click #(close! false)}
+            [icons/icon :gear] (t :ui/settings)]
+           (when (:sign-out llm/backend)
+             [:button.nav-sign-out {:role "menuitem" :tab-index -1 :on-click sign-out!}
+              [icons/icon :back] (t :ui/sign-out)])]])])))
+
 (defn app []
   ;; the tab names the open graph too (a shared view link said nothing)
   (set! (.-title js/document) (if-let [g @store/current] (str (graph-name g) " — Loretile") "Loretile"))
@@ -8044,10 +8228,8 @@
                  ;; a window's count would be the window's, not the graph's
                  (not (store/windowed?)))
         [tracker kg])
-      ;; signed in by the company's proxy: who, on the right; their roles on hover
-      (when-let [p store/signed-in]
-        [:span.header-user {:title (when (seq (:roles p)) (t :ui/author-roles {"{roles}" (str/join ", " (:roles p))}))}
-         [icons/icon :person] [:span.header-user-name (:name p)]])]
+      ;; signed in (the proxy's headers or OIDC): who, on the right — the account menu
+      (when-let [p store/signed-in] [account-menu p])]
      [drawer]
      [new-graph-modal]
      [duplicate-modal]
@@ -8058,7 +8240,7 @@
        [:div.modal {:on-click #(reset! show-new-concept false)}
         [:div {:on-click #(.stopPropagation %)} [new-concept-form]]])
      [edge-type-chooser kg]
-     (when @palette-open [palette kg])
+     (when @palette-open (if-let [st (not-empty @palette/stack)] ^{:key (pr-str st)} [palette-view] [palette kg]))
      (when @link-mode
        [:div.hint.link-hint (i18n/tk (fold/graph-kind kg) :ui/link-mode-hint)])
      (when-let [from @path-from]

@@ -131,3 +131,57 @@
     (testing "LLM_PROVIDERS from the environment, broken"
       (let [m (msg {} {"LLM_PROVIDERS" "{\"kimi\" {:token \"sk-secret-3\" :url 1}}"})]
         (is (not (re-find #"sk-secret-3" m)))))))
+
+(deftest a-sitting-is-put-on-a-model-the-catalogue-lists
+  (let [llm (:llm (config/build {:llm {:tasks {:chat {:provider "kimi" :model "k-1"} :default {:provider "anthropic" :model "a-1"}}}}
+                                {"LLM_KEYS" "{\"kimi\":\"sk-kimi\",\"anthropic\":\"sk-ant\"}"}))
+        listed {"anthropic" [{:id "a-1" :name "A One"} {:id "a-2" :name "A Two"}] "kimi" nil}
+        cat (route/catalogue llm listed)]
+    (testing "the providers' lists, the routed models first and offered even when a list cannot be read"
+      (is (= [{:provider "anthropic" :model "a-1" :name "A One"} {:provider "anthropic" :model "a-2" :name "A Two"}
+              {:provider "kimi" :model "k-1"}]
+             (sort-by (juxt :provider :model) cat)))
+      (is (= "https://api.anthropic.com/v1/models" (route/models-url (route/provider llm "anthropic"))))
+      (is (= "https://api.moonshot.ai/v1/models" (route/models-url (route/provider llm "kimi")))))
+    (testing "[:llm :choices] narrows it"
+      (is (= ["a-2"] (map :model (route/catalogue (assoc llm :choices {:only "^anthropic/" :except "a-1"}) listed)))))
+    (testing "a listed choice routes every task to it, with that provider's settings"
+      (let [r (route/chosen llm "extract" {"provider" "anthropic" "model" "a-2"} cat)]
+        (is (= ["anthropic" "a-2" :anthropic "sk-ant" :extract] ((juxt :provider :model :shape :token :task) r)))))
+    (testing "an unlisted one is refused"
+      (is (nil? (route/chosen llm "chat" {"provider" "anthropic" "model" "claude-anything"} cat)))
+      (is (nil? (route/chosen llm "chat" {"provider" "nowhere" "model" "a-1"} cat))))
+    (testing "the browser learns each provider's shape, never a url or a key"
+      (let [bp (route/browser-providers llm)]
+        (is (= :anthropic (get-in bp ["anthropic" :shape])))
+        (is (= :openai-compat (get-in bp ["kimi" :shape])))
+        (is (not (re-find #"sk-|https?://" (pr-str bp))))))))
+
+(deftest the-gateway-routes-a-choice-and-refuses-an-unlisted-one
+  (require 'loretile.server.main)
+  (let [routed @(resolve 'loretile.server.main/routed)
+        lists @(resolve 'loretile.server.main/model-lists)
+        was-cfg @config/current was-lists @lists
+        body #(String. ^bytes % "UTF-8")]
+    (reset! config/current (config/build {:llm {:daily-tokens 1000 :tasks {:chat {:provider "kimi" :model "k-1"} :default {:provider "anthropic" :model "a-1"}}}}
+                                         {"LLM_KEYS" "{\"kimi\":\"sk-kimi\",\"anthropic\":\"sk-ant\"}"}))
+    (reset! lists {"anthropic" {:at (System/currentTimeMillis) :models [{:id "a-2"}]}
+                   "kimi" {:at (System/currentTimeMillis) :models [{:id "k-2"}]}})
+    (try
+      (let [[r b] (routed (bytes-of {:task "extract" :choice {:provider "kimi" :model "k-2"} :messages []}))]
+        (is (= ["kimi" "k-2"] ((juxt :provider :model) r)) "a listed choice is routed")
+        (is (= {"model" "k-2" "messages" []} (json/read-str (body b))) "task and choice taken out, the model put in"))
+      (is (= :loretile.server.main/refused (first (routed (bytes-of {:task "chat" :choice {:provider "kimi" :model "k-9"}}))))
+          "an unlisted choice is refused (400)")
+      (let [[r b] (routed (bytes-of {:task "chat" :messages []}))]
+        (is (= ["kimi" "k-1"] ((juxt :provider :model) r)) "no choice: the per-task map")
+        (is (= "k-1" (get (json/read-str (body b)) "model"))))
+      (testing "the cap counts a chosen model's call against its provider, as every call"
+        (let [f (doto (File/createTempFile "llm-cap" ".sqlite3") .deleteOnExit)
+              db (proj/open (.getPath f))
+              [r] (routed (bytes-of {:task "chat" :choice {:provider "anthropic" :model "a-2"}}))]
+          (cap/settle! db (cap/admit! db 600 (:provider r)) 600)
+          (is (= 600 (get-in (cap/usage db) [:providers "anthropic"])))
+          (is (= {:refused "llm-daily-cap"} (cap/admit! db 401 "kimi")))
+          (proj/close db)))
+      (finally (reset! config/current was-cfg) (reset! lists was-lists)))))

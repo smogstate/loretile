@@ -36,6 +36,7 @@
             [loretile.graph-tools :as gt]
             [loretile.server.conversations :as conversations]
             [loretile.server.graphs :as graphs]
+            [loretile.server.log :refer [log]]
             [loretile.server.projection :as proj]))
 
 (def scene-cap
@@ -653,6 +654,45 @@
         :else (let [id (or (:id f) (subs (str/replace (str (random-uuid)) "-" "") 0 12))]
                 (x! (str "INSERT INTO filters (" fcols ") VALUES (?,?,?,?,?,?,?)") id scope (:title f) (:text f) (not-empty (:owner f)) now now)
                 [200 (->filter voc (first (q (str "SELECT " fcols " FROM filters WHERE id=?") id)))])))))
+
+;; SHIPPED filters (kg/demo/<ontology>.filters.edn, loretile.server.demos): a demo
+;; ontology's ready-made ones, seeded at start. `shipped_filters` keeps the hash
+;; of what was last seeded of each: no record → inserted (owner «loretile»); the
+;; row gone but its record kept → a person deleted it, never brought back; the
+;; row still as seeded and the release changed it → updated; edited → left alone.
+(defn ontology-vocabulary
+  "What a filter of ontology graph `gid` may name — the vocabulary read out of
+   it, as a graph on it sees it (`vocabulary` of the ontology graph itself is
+   the language of ontologies: types, interfaces, implements)."
+  [gid]
+  (query/vocabulary (fold/defined (or (:kg (graphs/kg-of gid)) fold/empty-kg))))
+
+(defn seed-filters!
+  "Ontology graph `gid`'s shipped filters [{:id :title :text}] (`:id` already
+   the table's) seeded under it as above; one that no longer fits the ontology
+   is logged and skipped. → the ids inserted or updated."
+  [gid shipped]
+  (let [voc (ontology-vocabulary gid)
+        hash-of (fn [title text] (str (hash [title text])))]
+    (vec (for [{:keys [id title text]} shipped
+               :let [ps (:problems (query/check-filter text voc))
+                     _ (when ps (log "shipped filter" id "of" gid "does not fit its ontology:" (mapv :msg ps)))
+                     h (hash-of title text)
+                     [[seeded]] (q "SELECT hash FROM shipped_filters WHERE id=?" id)
+                     [[t0 x0]] (q "SELECT title, text FROM filters WHERE id=?" id)
+                     now (System/currentTimeMillis)
+                     act (cond ps nil
+                               (nil? seeded) (when-not t0 :insert)
+                               (nil? t0) nil                                  ; deleted: stays gone
+                               (= h seeded) nil                               ; unchanged
+                               (= seeded (hash-of t0 x0)) :update             ; as seeded: follows the release
+                               :else nil)]                                    ; edited: left alone
+               :when act]
+           (do (case act
+                 :insert (x! (str "INSERT INTO filters (" fcols ") VALUES (?,?,?,?,?,?,?)") id gid title text "loretile" now now)
+                 :update (x! "UPDATE filters SET title=?, text=?, changed=? WHERE id=?" title text now id))
+               (x! "INSERT OR REPLACE INTO shipped_filters (id, scope, hash) VALUES (?,?,?)" id gid h)
+               id)))))
 
 (defn delete-filter!
   "Filter `id` of graph `gid`'s ontology gone → [status body]."

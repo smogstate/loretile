@@ -43,6 +43,7 @@
    ;; several providers, the model chosen PER TASK (loretile.server.llm-route); unset: the keys above are the one provider "default"
    [[:llm :providers] :llm-providers nil]       ; {name {:shape :url :token :auth-header :auth-prefix :native-tools :max-output :timeout-ms}} over the presets anthropic, openrouter, kimi — a preset needs only its key
    [[:llm :tasks] :llm-tasks nil]               ; {task {:provider name :model "…"}}: tasks chat, extract, design, conversation, course, tutor, summary and :default (unset: the keys above); an unknown task is :default
+   [[:llm :choices] :llm-choices nil]           ; the models a conversation may be put on (`/model`): {:only "regex" :except "regex"} over «provider/model» of the providers' live lists; unset: all of them
    [[:llm :keys] :json-map nil]                 ; ENVIRONMENT (LLM_KEYS): a JSON map provider name → key, e.g. {"anthropic":"…","kimi":"…"}; LLM_PROVIDER_<NAME>_TOKEN over it
    [[:changesets :token] :string nil]            ; Bearer token to POST /api/changesets (wiki/Changesets.md); none: open (see :open)
    [[:changesets :open] :boolean nil]           ; unset: open while no token is configured; false: a token always (off without one); true: open even with a token
@@ -114,7 +115,7 @@
               (try (let [m (edn/read-string s)] (when (map? m) m)) (catch Exception _ nil))
               (vec (remove str/blank? (map str/trim (str/split s #",")))))
     ;; LLM_PROVIDERS='{"kimi" {:max-output 16000}}', LLM_TASKS='{:chat {:provider "kimi" :model "…"}}'
-    (:llm-providers :llm-tasks) (try (let [m (edn/read-string s)] (when (map? m) m)) (catch Exception _ nil))
+    (:llm-providers :llm-tasks :llm-choices) (try (let [m (edn/read-string s)] (when (map? m) m)) (catch Exception _ nil))
     ;; LLM_KEYS='{"anthropic":"…"}' (JSON, as a secret store holds it)
     :json-map (try (let [m (json/read-str s)] (when (map? m) m)) (catch Exception _ nil))
     ;; comma-separated: AUTH_ALLOWED_DOMAINS=acme.com,acme.de
@@ -154,6 +155,8 @@
                     (every? (fn [v] (and (map? v) (every? #{:provider :model} (keys v))
                                          ((some-fn string? keyword?) (:provider v)) (or (nil? (:model v)) (string? (:model v)))))
                             (vals %)))
+   :llm-choices #(and (map? %) (every? #{:only :except} (keys %))
+                      (every? (fn [v] (and (string? v) (try (re-pattern v) true (catch Exception _ false)))) (vals %)))
    ;; a required check → the named client that posts it (a plain list: any client)
    :checks #(or (and (vector? %) (every? string? %))
                 (and (map? %) (every? (some-fn string? keyword?) (keys %)) (every? (some-fn string? keyword?) (vals %))))
@@ -181,6 +184,7 @@
     :json-map "a JSON object of names to strings"
     :llm-providers "{name {:shape? :anthropic|:openai-compat :url? \"http(s)://…\" :token? :auth-header? :auth-prefix? :native-tools? :max-output? :timeout-ms?}}"
     :llm-tasks "{task {:provider name :model \"…\"}}"
+    :llm-choices "{:only \"regex\" :except \"regex\"}"
     :addons "{name {:url \"http(s)://…\" :token \"…\" :edge? \"http(s)://…\" :pack? \"urn:…\" :actions? [{:id :type :title :when? :form? :roles? :requires? [:no-gaps :released]}]}}"
     (name type)))
 

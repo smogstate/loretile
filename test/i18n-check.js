@@ -61,7 +61,7 @@ check(jargonHits.length === 0, `no jargon in user-facing strings${jargonHits.len
 // 7. the ontology is «онтология» / Ontologie / ontology in everything a person
 //    reads (Denis 2026-12-19); «модель» / Modell / model names only the AI
 //    model — «ИИ-модель» / KI-Modell / AI model — in the keys listed here
-const aiModel = new Set([':ui/budget-unrecorded', ':learn/tutor-nokey', ':guide/nokey', ':chat/doc-truncated', ':chat/model-prefix', ':chat/reply-not-json', ':chat/gaps-lead', ':chat/probe-pitfalls', ':chat/cmd-help-head']);
+const aiModel = new Set([':ui/budget-unrecorded', ':learn/tutor-nokey', ':guide/nokey', ':chat/doc-truncated', ':chat/model-prefix', ':chat/reply-not-json', ':chat/gaps-lead', ':chat/probe-pitfalls', ':chat/cmd-help-head', ':ui/palette-model', ':chat/cmd-model', ':chat/arg-model', ':chat/model-set', ':chat/model-auto-set', ':chat/model-gone', ':chat/model-none', ':chat/model-this']);
 const modelHits = [...entries].filter(([k, v]) => !aiModel.has(k) && /модел|model/i.test(v.body.replace(/\{[a-z-]+\}/g, ''))).map(([k]) => k);
 check(modelHits.length === 0, `the ontology is never called a model${modelHits.length ? ': ' + modelHits.join(', ') : ''}`);
 

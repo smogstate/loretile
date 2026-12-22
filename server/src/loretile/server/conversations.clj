@@ -36,6 +36,7 @@
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
             [loretile.server.log :refer [log]]
+            [loretile.server.people :as people]
             [loretile.server.projection :as proj]))
 
 (def max-text "characters in one message" 4000)
@@ -281,15 +282,53 @@
 
 (defn people
   "Who can be @mentioned in graph `gid`: those who wrote in its conversations
-   and the graph's named authors (`author-named`) — [{:id :name}] by name, the
-   assistant aside."
+   and the graph's named authors (`author-named`), and the signed-in people
+   mentioned there — [{:id :name}] by name, the assistant aside."
   [gid]
-  (let [said (for [[m] (q "SELECT messages FROM conversations WHERE graph=?" gid) x (r m)] [(:author x) (:name x)])
+  (let [ms (for [[m] (q "SELECT messages FROM conversations WHERE graph=?" gid) x (r m)] x)
+        said (map (juxt :author :name) ms)
+        ;; a signed-in person mentioned before they wrote here: named as they signed in
+        mentioned (for [id (distinct (mapcat :mentions ms)) :when (str/starts-with? (str id) "u-")] [id (:name (people/person id))])
         named (:authors (graphs/heads gid))]
-    (->> (concat said named)
+    (->> (concat mentioned said named)
          (reduce (fn [acc [id n]] (cond-> acc (and (seq id) (not= ai id) (seq (str/trim (str n)))) (assoc id (str/trim (str n))))) {})
          (map (fn [[id n]] {:id id :name n}))
          (sort-by (comp low :name)) vec)))
+
+;; --- «@» completion (wiki/Code.md § Conversations) ------------------------------------
+
+(def mention-limit 8)
+
+(defn- mention-rank
+  "How well person `p` ({:name :email}) answers «@`needle`» (lower case):
+   0 the name begins with it, 1 a word of the name does, 2 the email does,
+   3 the name holds it, 4 the email does; nil — not at all."
+  [needle {:keys [name email]}]
+  (let [n (low name) e (low email)]
+    (cond (or (str/blank? needle) (str/starts-with? n needle)) 0
+          (some #(str/starts-with? % needle) (str/split n #"[\s.@_-]+")) 1
+          (str/starts-with? e needle) 2
+          (str/includes? n needle) 3
+          (str/includes? e needle) 4)))
+
+(defn mentionable
+  "Who «@`text`» may name in graph `gid`: at most `mention-limit`
+   [{:id :name :email?}], best first (`mention-rank`, then by name). Those
+   who took part (`people`) always; with sign-in on also the `directory`
+   (the people table's rows), each only once `member?` says they have a role
+   on the graph — asked of the best matches only, never the whole directory
+   shown."
+  [gid text & [{:keys [directory member?]}]]
+  (let [needle (low (str/trim (str text)))
+        took-part (people gid)
+        part? (set (map :id took-part))
+        email (into {} (map (juxt :id :email)) directory)]
+    (->> (concat (map #(assoc % :email (email (:id %))) took-part) (remove #(part? (:id %)) directory))
+         (keep #(when-let [r (mention-rank needle %)] [r %]))
+         (sort-by (fn [[r p]] [r (low (:name p))]))
+         (keep (fn [[_ {:keys [id name email]}]]
+                 (when (or (part? id) (member? id)) (cond-> {:id id :name name} (seq email) (assoc :email email)))))
+         (take mention-limit) vec)))
 
 ;; --- writing ------------------------------------------------------------------------
 
@@ -565,9 +604,9 @@
   "POST /api/graph/conversations {:graph :op …} → [status body]: op list
    (the default; `listed`'s filters), search {query status? scope: graph|all
    node-ids? …} (`listed` with `q`: best first, each with its :match), get
-   {id}, people, start, post, decide, release, resolve, reopen. `visible?`:
+   {id}, people {q? — the «@» completion: `mentionable`}, start, post, decide, release, resolve, reopen. `visible?`:
    the graphs a search of every graph may name (`listed`)."
-  [gid {:keys [op id query scope] :as b} & [visible?]]
+  [gid {:keys [op id query scope] :as b} & [visible? directory]]
   (case (or (some-> op name) "list")
     "list" [200 (listed (assoc (select-keys b [:status :mine :mentioned :target :node :node-ids :q :limit]) :graph gid))]
     "search" (if (str/blank? (str query))
@@ -575,7 +614,8 @@
                [200 (listed (assoc (select-keys b [:status :mine :mentioned :node :node-ids :limit])
                                    :q (str query) :graph (when-not (= "all" scope) gid) :visible? visible?))])
     "get" (if-let [c (fetch gid id)] [200 c] [404 {:error (str "no conversation " id)}])
-    "people" [200 (people gid)]
+    ;; with `q`: the «@» completion (`mentionable`; `directory` from main, sign-in on)
+    "people" [200 (if (contains? b :q) (mentionable gid (:q b) directory) (people gid))]
     "start" (start! gid b)
     "post" (post! gid b)
     "resolve" (resolve! gid b)

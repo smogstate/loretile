@@ -6,9 +6,15 @@
    which shape the calls take (:anthropic or :openai-compat) and the names
    of its models. A call names only its TASK (`tasks`); with several
    providers the meta's :tasks says each task's shape, reply cap and tools,
-   and the server picks the provider and model (loretile.server.llm-route)."
+   and the server picks the provider and model (loretile.server.llm-route).
+   A sitting may be put on ONE model (`/model`, `choice`): its calls then
+   name that provider and model too, which the server checks against the
+   providers' live lists (api/llm/models) — the browser holds only those
+   names and each provider's shape (the meta's :providers), never a url or
+   a key."
   (:require [cljs.reader :as reader]
             [promesa.core :as p]
+            [reagent.core :as r]
             [loretile.i18n :refer [t]]))
 
 (defonce backend
@@ -29,16 +35,52 @@
    drafts (targets, exercises, questions), the tutor, a conversation's summary."
   [:chat :extract :design :conversation :course :tutor :summary])
 
-(defn route
+(defn task-route
   "Task `task`'s {:shape :max-output :native-tools} (and, for Settings,
-   :provider :model): the meta's :tasks entry when the server has several
-   routes, else the one provider's."
+   :provider :model) by the server's per-task map: the meta's :tasks entry
+   when the server has several routes, else the one provider's."
   [task]
   (if-let [ts (:tasks backend)]
     (or (get ts task) (get ts :default))
     (select-keys backend [:shape :model :max-output :native-tools])))
 
-(defn ready? "Does the server name a model?" [] (boolean (or (:model backend) (:model (route :default)))))
+;; the open sitting's own model, {:provider :model :name?} — nil: per task.
+;; Kept with the sitting (chat/slice), so a new conversation starts without one
+(defonce choice (r/atom nil))
+;; the server's api/llm/models as last read: [{:provider :model :name?}]
+(defonce catalogue (r/atom nil))
+
+(def outside-sitting
+  "The tasks no sitting runs — the learner's tutor and guide, the assistant
+   in a conversation: a sitting's model never reaches them."
+  #{:tutor :conversation})
+
+(defn choice-label "«provider · model»" [c] (str (:provider c) " · " (:model c)))
+
+(defn- chosen [task]
+  (when-let [c (when-not (outside-sitting task) @choice)]
+    (merge {:shape :openai-compat} (get-in backend [:providers (:provider c)]) (select-keys c [:provider :model]))))
+
+(defn route
+  "Task `task`'s {:shape :max-output :native-tools :provider :model}: the
+   sitting's chosen model's provider when one is chosen, else `task-route`."
+  [task]
+  (or (chosen task) (task-route task)))
+
+(defn ready? "Does the server name a model?" [] (boolean (or (:model backend) (:model (task-route :default)))))
+
+(defn choosable? "May a sitting be put on a model of its own?" [] (boolean (and (ready?) (seq (:providers backend)))))
+
+(defn models!
+  "Promise of the models a sitting may be put on (the server's api/llm/models,
+   kept in `catalogue`), nil when they cannot be read."
+  []
+  (-> (js/fetch "api/llm/models" #js {:method "POST"})
+      (p/then #(when (.-ok %) (.json %)))
+      (p/then (fn [j] (let [ms (some-> j (js->clj :keywordize-keys true) :models vec)]
+                        (when ms (reset! catalogue ms))
+                        ms)))
+      (p/catch (constantly nil))))
 
 (defn context-tokens
   "How many tokens of conversation a turn may carry ([:llm :context-tokens])."
@@ -301,10 +343,12 @@
         texts (cons system (concat (mapcat turn-texts turns) (when (seq tools) [(js/JSON.stringify (clj->js tools))])))
         prompt (apply estimate texts) worst (+ prompt cap)]
   (or (admit worst)
-  (let [{:keys [shape]} (route task)
+  (let [ch (chosen task)
+        {:keys [shape]} (route task)
         n (atom prompt)
         headers (cond-> {"content-type" "application/json"} (= :anthropic shape) (assoc "anthropic-version" "2023-06-01"))
-        body (merge {:task (name (or task :default)) :max_tokens cap} (wire shape system turns tools))]
+        body (cond-> (merge {:task (name (or task :default)) :max_tokens cap} (wire shape system turns tools))
+               ch (assoc :choice (select-keys ch [:provider :model])))]
     (-> (js/fetch "api/llm" (clj->js {:method "POST"
                                 :headers headers
                                 :signal (js/AbortSignal.timeout call-timeout-ms)
@@ -313,6 +357,12 @@
                           (.text r)
                           (p/let [txt (p/catch (.text r) (constantly ""))]
                             (p/rejected (or (when-let [e (server-refusal txt)] (reset! n 0) e)
+                                            ;; the chosen model is no longer offered: back on automatic, and said —
+                                            ;; never another model in its place
+                                            (when (and ch (= 400 (.-status r)) (re-find #"llm-choice-not-offered" txt))
+                                              (reset! n 0)
+                                              (when (= (select-keys ch [:provider :model]) (select-keys @choice [:provider :model])) (reset! choice nil))
+                                              (ex-info (t :chat/model-gone {"{model}" (choice-label ch)}) {:choice-gone true}))
                                             (ex-info "LLM error" {:status (.-status r)})))))))
         (p/then (fn [txt]
                   (let [resp (parse-json txt)

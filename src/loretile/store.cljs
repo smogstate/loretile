@@ -793,6 +793,22 @@
 (def admin? (role? "admin"))
 (def viewer? "Reads only (admin wins over viewer)." (and (role? "viewer") (not admin?)))
 
+;; the ACTIVE ROLE (wiki/Sign-In.md § 3c): a person holding several roles acts as
+;; one. The choice is a cookie the server reads on every request and narrows the
+;; person's roles by (main/acting — never a role they do not hold); `signed-in`'s
+;; :roles are already the ones in force, :held all of theirs, :acting the one chosen.
+(defn held-roles "Every role the signed-in person holds." [] (vec (or (:held signed-in) (:roles signed-in))))
+
+(defn act-as!
+  "Act as role `r` — nil: all my roles — then reload, so every check, My tasks
+   and the add-on actions read the roles now in force."
+  [r]
+  (set! (.-cookie js/document)
+        (if (seq r)
+          (str "loretile-active-role=" (js/encodeURIComponent r) "; Path=/; SameSite=Lax; Max-Age=31536000")
+          "loretile-active-role=; Path=/; SameSite=Lax; Max-Age=0"))
+  (.reload js/location))
+
 (defonce ^{:doc "Signed in: {graph-id role} — this person's role on each graph the
   server lists (:viewer :editor :owner, loretile.server.access), kept by
   `sync/refresh-list!`. Empty with no sign-in: no roles."}

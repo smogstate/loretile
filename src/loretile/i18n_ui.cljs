@@ -223,7 +223,6 @@
    :ui/migration-remove-links {:ru "удалить эти связи" :de "diese Verknüpfungen entfernen" :en "remove these links"}
    :ui/migration-go {:ru "Перейти на новую версию" :de "Zur neuen Version wechseln" :en "Move to the new version"}
    :ui/migration-done {:ru "Граф на новой версии онтологии" :de "Der Graph ist auf der neuen Version" :en "The graph is on the new version"}
-   :ui/prop-filter {:ru "Фильтр по свойству" :de "Nach Eigenschaft filtern" :en "Filter by property"}
    :ui/prop-filter-any {:ru "— любое значение —" :de "— jeder Wert —" :en "— any value —"}
    :ui/prop-filter-clear {:ru "Сбросить" :de "Zurücksetzen" :en "Clear"}
    :ui/filter-from {:ru "от" :de "von" :en "from"}
@@ -501,6 +500,11 @@
    :ui/authorship {:ru "Добавлено: {a} · изменено: {b}, {d}" :de "Hinzugefügt von {a} · zuletzt geändert von {b} am {d}" :en "Added by {a} · last changed by {b} on {d}"}
    :ui/author-heading {:ru "Автор" :de "Autor·in" :en "Author"}
    :ui/author-roles {:ru "Роли: {roles}" :de "Rollen: {roles}" :en "Roles: {roles}"}
+   :ui/act-as {:ru "Действовать в роли" :de "Handeln als" :en "Act as"}
+   :ui/all-my-roles {:ru "Все мои роли" :de "Alle meine Rollen" :en "All my roles"}
+   :ui/still-you {:ru "Вы остаётесь собой: нельзя утвердить то, что начали сами."
+                  :de "Sie bleiben Sie selbst: Was Sie begonnen haben, können Sie nicht freigeben."
+                  :en "You are still you: you can't approve what you started."}
    :ui/author-lead {:ru "Ваше имя стоит на каждом вашем изменении — видно, кто что добавил." :de "Ihr Name steht an jeder Ihrer Änderungen — man sieht, wer was hinzugefügt hat." :en "Your name is on every change you make — everyone sees who added what."}
    :ui/author-placeholder {:ru "имя" :de "Name" :en "name"}
    :ui/author-saved {:ru "Имя записано" :de "Name gespeichert" :en "Name saved"}
@@ -1052,6 +1056,17 @@
    :ui/palette-placeholder-node {:ru "например: название узла или «настройки»" :de "z. B. ein Knoten oder «Einstellungen»" :en "e.g. a node name or “settings”"}
    :ui/palette-placeholder-type {:ru "например: название типа или «настройки»" :de "z. B. ein Typ oder «Einstellungen»" :en "e.g. a type name or “settings”"}
    :ui/nothing-found {:ru "Ничего не найдено" :de "Nichts gefunden" :en "Nothing found"}
+   :ui/palette-back {:ru "Назад" :de "Zurück" :en "Back"}
+   :ui/palette-filter {:ru "Фильтр…" :de "Filtern…" :en "Filter…"}
+   :ui/palette-loading {:ru "Загрузка…" :de "Wird geladen…" :en "Loading…"}
+   :ui/palette-model {:ru "Выбрать ИИ-модель" :de "KI-Modell wählen" :en "Choose AI model"}
+   :ui/palette-model-auto {:ru "Автоматически (по задаче)" :de "Automatisch (je Aufgabe)" :en "Automatic (per task)"}
+   :ui/palette-graph {:ru "Открыть граф" :de "Graph öffnen" :en "Open graph"}
+   :ui/palette-view {:ru "Открыть вид" :de "Ansicht öffnen" :en "Open view"}
+   :ui/lang-ru {:ru "Русский" :de "Russisch" :en "Russian"}
+   :ui/lang-de {:ru "Немецкий" :de "Deutsch" :en "German"}
+   :ui/lang-en {:ru "Английский" :de "Englisch" :en "English"}
+   :ui/model-this-conversation {:ru "Этот разговор: {model}" :de "Dieses Gespräch: {model}" :en "This conversation: {model}"}
 
    ;; shell
    :ui/tracker {:ru "{n} / {m} готовы к публикации" :de "{n} / {m} veröffentlichbar" :en "{n} / {m} ready to publish"}
@@ -1184,8 +1199,13 @@
    :ui/conv-demo-read-only {:ru "Пример только для чтения — продублируйте его, чтобы обсуждать." :de "Das Beispiel ist schreibgeschützt — duplizieren Sie es, um es zu besprechen." :en "Duplicate this example to discuss it — the example itself is read-only."}
    :ui/conv-your-name {:ru "Ваше имя — так его увидят коллеги" :de "Ihr Name, so wie Kollegen ihn sehen" :en "Your name, as colleagues will see it"}
    :ui/conv-name-save {:ru "Сохранить имя" :de "Namen speichern" :en "Save name"}
-   :ui/conv-placeholder {:ru "Сообщение… (@ — упомянуть коллегу; Enter — отправить, Shift+Enter — новая строка)" :de "Nachricht… (@ erwähnt jemanden; Enter sendet, Umschalt+Enter: neue Zeile)" :en "Message… (@ to mention someone; Enter sends, Shift+Enter: a new line)"}
+   :ui/conv-placeholder {:ru "Сообщение…" :de "Nachricht…" :en "Message…"}
+   :ui/conv-hint {:ru "@ — упомянуть коллегу; Enter — отправить, Shift+Enter — новая строка" :de "@ erwähnt jemanden; Enter sendet, Umschalt+Enter: neue Zeile" :en "@ to mention someone; Enter sends, Shift+Enter: a new line"}
    :ui/conv-send {:ru "Отправить" :de "Senden" :en "Send"}
+   :ui/conv-today {:ru "Сегодня" :de "Heute" :en "Today"}
+   :ui/conv-yesterday {:ru "Вчера" :de "Gestern" :en "Yesterday"}
+   :ui/conv-new-messages {:ru "Новые сообщения" :de "Neue Nachrichten" :en "New messages"}
+   :ui/conv-mention-label {:ru "Кого упомянуть" :de "Wen erwähnen" :en "Whom to mention"}
    :ui/conv-resolve {:ru "Закрыть как решённое" :de "Als erledigt markieren" :en "Mark resolved"}
    :ui/conv-reopen {:ru "Открыть снова" :de "Wieder öffnen" :en "Reopen"}
    :ui/conv-open {:ru "открыто" :de "offen" :en "open"}
@@ -1603,7 +1623,10 @@
                           :en "Which nodes are not ready to publish yet"}
    :ui/view-filter {:ru "фильтр «{f}»" :de "Filter „{f}“" :en "filter «{f}»"}
    :ui/fx-saved {:ru "Фильтры" :de "Filter" :en "Filters"}
-   :ui/fx-new {:ru "Новый фильтр" :de "Neuer Filter" :en "New filter"}
+   :ui/fx-new {:ru "Новый фильтр…" :de "Neuer Filter…" :en "New filter…"}
+   :ui/fx-clear {:ru "Сбросить фильтр" :de "Filter zurücksetzen" :en "Clear filter"}
+   :ui/fx-by-field {:ru "По полю ›" :de "Nach Feld ›" :en "By field ›"}
+   :ui/fx-back {:ru "‹ Фильтры" :de "‹ Filter" :en "‹ Filters"}
    :ui/fx-none {:ru "Сохранённых фильтров пока нет. Напишите свой или попросите ассистента." :de "Noch keine gespeicherten Filter. Schreiben Sie einen oder fragen Sie den Assistenten." :en "No saved filters yet. Write one, or ask the assistant."}
    :ui/fx-title {:ru "Название фильтра" :de "Name des Filters" :en "Filter name"}
    :ui/fx-text {:ru "Условие фильтра" :de "Filterbedingung" :en "Filter condition"}

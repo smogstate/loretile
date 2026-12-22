@@ -732,9 +732,11 @@
 (def ^:dynamic *carrying*
   "True while a write carries ANOTHER graph's content over as it stands — a
    copy (`copy!`), a pinned graph made from a release, a release imported
-   (versions/create-pinned!, import!): the writers that may name another
-   graph's vault references (the new graph then holds them, vault/hold!) and
-   set or unset `:pinned-ontology`."
+   (versions/create-pinned!, import!): the writers that may set or unset
+   `:pinned-ontology`, and — a copy and create-pinned only, from a graph the
+   caller views (access/refusal) — name another graph's vault references (the
+   new graph then holds them, vault/hold!). An import never carries one:
+   versions/import! refuses a bundle holding any (foreign data names no row here)."
   false)
 
 (def ^:dynamic *on-create*
