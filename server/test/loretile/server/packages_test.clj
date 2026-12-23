@@ -142,3 +142,18 @@
         (is (nil? (:courses (listed C))) "its course not offered")
         (is (nil? (get (home/shipped) M)) "its tiles not offered"))
       (finally (forget!) (reset! config/current was)))))
+
+(deftest a-version-refused-once-is-published-by-the-next-seed
+  ;; the tester's box: an older core's semver check refused a pack's version though its graph
+  ;; was written; the next start found the graph unchanged and never tried again, so whatever
+  ;; required that version was refused for good (2026-12-23)
+  (let [id (schema/pack-id "addon-retry")
+        log (text (ev "pr-0" [:graph-set {:ontology "ontology" :title "Retry pack" :prefix "rp" :pack-version "1.0.0"}]
+                      [:graph-set {:includes ["urn:loretile:pack:core:1.0.0"]}])
+                  (ev "pr-1" [:node-set "Thing" {:title "Thing"}]))
+        urn (str id ":1.0.0")]
+    (with-redefs [versions/publish! (fn [& _] [409 {:text "refused (simulated older core)"}])]
+      (is (= id (demos/seed-log! id log false "addon:retry:")) "the graph is written")
+      (is (nil? (versions/version {:urn urn})) "its version is not published"))
+    (is (nil? (demos/seed-log! id log false "addon:retry:")) "the next seed writes nothing: the graph is unchanged")
+    (is (some? (versions/version {:urn urn})) "but it publishes the version refused before")))

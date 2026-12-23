@@ -179,9 +179,11 @@
                                    (do (log "demo graph" gid "not seeded:" (:error evs)) nil))
                   (not (graphs/exists? gid)) (seed-one! gid evs strict?)
                   :else (replace-one! gid evs))]
-    (when written
-      (events/put-demo-log! st gid fp)
-      (publish-shipped! gid shipped))
+    (when written (events/put-demo-log! st gid fp))
+    ;; publish on EVERY seed, not only when written: a version refused once (an older core's
+    ;; semver check) must be published by the next start, though the graph is unchanged —
+    ;; the same declarations answer «unchanged», so this costs a snapshot and writes nothing
+    (when (or written (graphs/exists? gid)) (publish-shipped! gid shipped))
     written))
 
 (defn seed!
