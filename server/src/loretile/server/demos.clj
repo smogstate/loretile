@@ -29,7 +29,12 @@
    expanded at seed into the real include change (`fold/include-ops` from the
    published snapshot) — the builders never compute a hash. A graph's seed
    fingerprint chains those of its model and of the packs it includes: a
-   re-seeded pack re-seeds its includers."
+   re-seeded pack re-seeds its includers.
+
+   ADD-ONS CARRY THEIR OWN (`loretile.server.packages`): the core ships only
+   general content — Core, the Learning model, the examples, the guide. An
+   add-on's packs, demos and courses come from the add-on and are seeded
+   through `seed-log!`, the same read-only path."
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
@@ -44,12 +49,16 @@
 
 ;; an ontology before the data graphs on it (kg/demo/build_platform.py,
 ;; build_learning_model.py, build_lending.py); a model no data demo uses goes anywhere (build_business_model.py)
-(def slugs ["learning-model" "sql" "infosec" "vineyard" "platform-model" "platform" "guide" "business-model"
-            "lending-model" "lending"])
+(def slugs ["learning-model" "sql" "infosec" "vineyard" "platform-model" "platform" "guide" "business-model"])
 
 ;; shipped packs, before everything that may include them — a pack before the packs
-;; including it (kg/demo/build_pack_core.py; build_pack_flow.py includes Core)
-(def packs ["core" "flow"])
+;; including it (kg/demo/build_pack_core.py)
+(def packs ["core"])
+
+(defn core-ids
+  "The graphs the core itself ships: no add-on's package may take one's id."
+  []
+  (set (concat (map schema/pack-id packs) (map schema/demo-id slugs))))
 
 (defn- read-log [text]
   (into [] (comp (remove #(or (str/blank? %) (str/starts-with? % ";"))) (map edn/read-string))
@@ -131,17 +140,49 @@
 (defn- sha256 [^String s]
   (format "%064x" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes s "UTF-8")))))
 
+(defn seed-filters-of!
+  "Graph `gid`'s shipped filters, `text` one map a line ({:id :title {:ru :de
+   :en} :text}), seeded under it in `loc` (`scenes/seed-filters!`: an unedited
+   one follows a release, an edited one is left, a deleted one stays gone).
+   Its id in the table is <slug>.<id>."
+  [gid slug text loc]
+  (scenes/seed-filters! gid (for [m (read-log text)]
+                              {:id (str slug "." (:id m)) :title (or (get-in m [:title (keyword loc)]) (get-in m [:title :en])) :text (:text m)})))
+
 (defn- seed-filters!
-  "Each demo ontology's shipped filters (kg/demo/<slug>.filters.edn, one map a
-   line: {:id :title {:ru :de :en} :text}) seeded under it in [:app :demos-locale]
-   (`scenes/seed-filters!`: an unedited one follows a release, an edited one is
-   left, a deleted one stays gone). Its id in the table is <slug>.<id>."
+  "Each demo ontology's shipped filters (kg/demo/<slug>.filters.edn)."
   [dir loc]
   (doseq [s slugs
           :let [f (io/file dir (str s ".filters.edn")) gid (schema/demo-id s)]
           :when (and (.isFile f) (graphs/exists? gid))]
-    (scenes/seed-filters! gid (for [m (read-log (slurp f :encoding "UTF-8"))]
-                                {:id (str s "." (:id m)) :title (or (get-in m [:title (keyword loc)]) (get-in m [:title :en])) :text (:text m)}))))
+    (seed-filters-of! gid s (slurp f :encoding "UTF-8") loc)))
+
+(defn seed-log!
+  "Shipped log `text` as graph `gid`: seeded when the server lacks it,
+   REPLACED when its fingerprint — `tag` (who ships it: \"\" the core,
+   \"addon:<name>:\" an add-on) and a hash of the text and the stored
+   fingerprints of its model and of the packs it includes (a model replaced:
+   the graphs on it take its new copy) — differs from the one kept when it was
+   last written. Refused into an empty database (`strict?`) it throws, else
+   it is logged. → `gid` when written, else nil."
+  [gid text strict? tag]
+  (let [st (graphs/event-store)
+        shipped (read-log text)
+        model (some (fn [[op a]] (when (= :graph-set op) (:ontology a))) (:ops (first shipped)))
+        fp-of #(when % (events/demo-log st %))
+        fp (str tag (sha256 (apply str text (fp-of model) (map #(fp-of (schema/urn-base %)) (intents shipped)))))
+        stale? (or (not (graphs/exists? gid)) (not= fp (events/demo-log st gid)))
+        evs (when stale? (expand-intents shipped))
+        written (cond
+                  (not stale?) nil
+                  (:error evs) (if strict? (throw (ex-info (str "demo " gid ": " (:error evs)) {}))
+                                   (do (log "demo graph" gid "not seeded:" (:error evs)) nil))
+                  (not (graphs/exists? gid)) (seed-one! gid evs strict?)
+                  :else (replace-one! gid evs))]
+    (when written
+      (events/put-demo-log! st gid fp)
+      (publish-shipped! gid shipped))
+    written))
 
 (defn seed!
   "Demos on, every demo of `slugs` (the Learning model always): seeded when
@@ -164,25 +205,10 @@
           dir (io/file (config/get-in-config [:server :public-dir]) "demo")]
       (loop [[[gid file always?] & more] (concat (for [p packs] [(schema/pack-id p) (str "pack-" p) true])
                                                  (for [s slugs] [(schema/demo-id s) s (= s "learning-model")]))
-             fps {} done []]
+             done []]
         (if-not gid
           (do (seed-filters! dir loc) done)
           (let [f (io/file dir (str file "." loc ".edn"))]
             (if-not (and (or on? always?) (not (gone gid)) (.isFile f))
-              (recur more fps done)
-              (let [text (slurp f :encoding "UTF-8")
-                    shipped (read-log text)
-                    model (some (fn [[op a]] (when (= :graph-set op) (:ontology a))) (:ops (first shipped)))
-                    fp (sha256 (apply str text (get fps model) (map #(get fps (schema/urn-base %)) (intents shipped))))
-                    stale? (or (not (graphs/exists? gid)) (not= fp (events/demo-log st gid)))
-                    evs (when stale? (expand-intents shipped))
-                    written (cond
-                              (not stale?) nil
-                              (:error evs) (if strict? (throw (ex-info (str "demo " gid ": " (:error evs)) {}))
-                                               (do (log "demo graph" gid "not seeded:" (:error evs)) nil))
-                              (not (graphs/exists? gid)) (seed-one! gid evs strict?)
-                              :else (replace-one! gid evs))]
-                (when written
-                  (events/put-demo-log! st gid fp)
-                  (publish-shipped! gid shipped))
-                (recur more (assoc fps gid fp) (cond-> done written (conj written)))))))))))
+              (recur more done)
+              (recur more (cond-> done (seed-log! gid (slurp f :encoding "UTF-8") strict? "") (conj gid))))))))))

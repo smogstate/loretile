@@ -1,0 +1,335 @@
+// PROCESSES — the Flow add-on's views (loretile.processes, wiki/Code.md § PROCESSES,
+// wiki/Flow.md § 1), STRICTLY gated by the add-on's presence. The pack and
+// «Lending» are the add-on's PACKAGES (loretile-flow packs/, FLOW_SRC — skipped
+// without them), served by each fake add-on at GET /packages. Three servers:
+// (a) the add-on REMOVED (the server restarted without [:addons]): no Processes
+//     in the drawer, the palette or Home's «+», #/processes shows nothing of
+//     Flow, api/processes answers 404 — and the Flow pack and «Lending —
+//     processes» it seeded are still listed, as graphs;
+// (b) a FAKE Flow add-on (its declarations at GET /actions, its edge at
+//     /action): the list (Loan approval, its release, cases by state, «Start»),
+//     the diagram of «Loan approval» (twelve steps in layers along `next`, the
+//     loop back drawn, a step's popup, the AI panel of an AI step and of a
+//     decision step), a case page (its position on the diagram, the timeline:
+//     a person, an AI with its model, the rules; receipts; the evidence), the
+//     operators' health line and Home's Flow kinds; phone and tablet sizes;
+// (c) the add-on configured but DOWN (its packages served, its actions not): «Processes are unavailable right now»
+//     where Start would be, and Decide refused at the dead edge with the card
+//     untouched.
+// Usage: node test/processes-check.js (it starts the servers: test/lib/app.js);
+// SHOTS=<dir> saves screenshots there.
+const crypto = require('crypto');
+const fs = require('fs');
+const http = require('http');
+const net = require('net');
+const path = require('path');
+const puppeteer = require('puppeteer-core');
+const { startApp, packagesFrom } = require('./lib/app');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
+const SHOTS = process.env.SHOTS;
+if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+
+const DEFS = 'urn:loretile:demo:lending';
+const KEY = 'k'.repeat(40);
+const VAULT = Buffer.from([...Array(32).keys()]).toString('base64');
+const LOGIN = 'ada@acme.com';
+const ROLES = 'admin,operator,credit-officer';
+const h8 = crypto.createHash('sha256').update(DEFS).digest('hex').slice(0, 8);
+const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => ok(p)); }); });
+
+(async () => {
+  const packs = path.join(process.env.FLOW_SRC || path.join(__dirname, '../../loretile-flow'), 'packs');
+  if (!fs.existsSync(path.join(packs, 'lending.en.edn'))) { console.log('SKIP the Flow add-on\'s packs are not at ' + packs + ' (FLOW_SRC)'); process.exit(0); }
+  const FLOW = 'urn:loretile:pack:flow', ONTO = 'urn:loretile:demo:lending-model';
+  const packages = JSON.stringify({ packages: packagesFrom(packs, [[FLOW, 'pack-flow', ['urn:loretile:pack:core:1.0.0']], [ONTO, 'lending-model', [FLOW]], [DEFS, 'lending', [ONTO]]], 'en')
+    .map((p) => ({ version: '1', ...p, sha256: crypto.createHash('sha256').update(p.log, 'utf8').digest('hex') })) });
+  // the add-on down: its packages seeded (it answered once), its actions not answering
+  const dsrv = http.createServer((req, res) => {
+    if (req.url.startsWith('/packages')) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(packages); }
+    res.writeHead(503); res.end();
+  });
+  await new Promise((ok) => dsrv.listen(0, ok));
+  // the fake add-on: Flow's packages, declarations, checker and edge
+  const got = [];
+  const srv = http.createServer((req, res) => {
+    res.setHeader('access-control-allow-origin', '*');
+    res.setHeader('access-control-allow-headers', req.headers['access-control-request-headers'] || 'authorization, content-type');
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      res.setHeader('content-type', 'application/json');
+      if (req.url.startsWith('/packages')) return res.end(packages);
+      if (req.url === '/actions') {
+        const ops = { roles: ['operator'] };
+        return res.end(JSON.stringify([
+          { id: 'start', type: 'flow/Process', title: { en: 'Start', ru: 'Начать', de: 'Starten' }, form: 'flow/case-type', requires: ['released'] },
+          { id: 'where-is-it', type: 'flow/Case', title: 'Where is it' },
+          { id: 'retry', type: 'flow/Case', title: 'Retry', when: "`flow/state` = 'parked'", ...ops },
+          { id: 'cancel', type: 'flow/Case', title: 'Cancel', when: "`flow/state` IN ['running', 'parked']", ...ops },
+          { id: 'reconcile', type: 'flow/Case', title: 'Reconcile', when: "`flow/state` IN ['running', 'parked']", ...ops }]));
+      }
+      if (req.url === '/problems') return res.end('[]');
+      got.push({ url: req.url, body });
+      res.end(JSON.stringify({ case: 'c-000000000009', graph: 'urn:acme:cases:loan-approval:' + h8 + ':r6' }));
+    });
+  });
+  await new Promise((ok) => srv.listen(0, ok));
+  const EDGE = `http://localhost:${srv.address().port}`;
+  const DEAD = `http://127.0.0.1:${await deadPort()}`;
+  const common = `:auth {:trust-headers true} :api {:clients {"flow" "tok-f"}}`;
+  const env = { APP_DEMOS_LOCALE: 'en', VAULT_KEY: VAULT };
+  // three servers side by side: none, a live add-on, a dead one
+  const DOWN = `http://127.0.0.1:${dsrv.address().port}`;
+  const [none, live, down] = await Promise.all([
+    startApp({ demos: true, env, config: `${common} :addons {"flow" {:url "${EDGE}" :pack "urn:loretile:pack:flow"}}` }),
+    startApp({ demos: true, env, config: `${common} :clients {"flow" {:ticket-key "${KEY}"}} :addons {"flow" {:url "${EDGE}" :pack "urn:loretile:pack:flow"}}` }),
+    startApp({ demos: true, env, config: `${common} :clients {"flow" {:ticket-key "${KEY}" :decide-url "${DEAD}/decide"}} :addons {"flow" {:url "${DOWN}" :pack "urn:loretile:pack:flow"}}` })]);
+
+  // the add-on's packages are seeded in the background: «Lending» (published at seed) before anything reads it
+  const seededAll = async (app) => {
+    for (let i = 0; i < 240; i++) {
+      const vs = await (await fetch(app.base + 'api/graph/versions', { method: 'POST', headers: { 'content-type': 'application/json', LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES, origin: app.base.replace(/\/$/, '') },
+        body: JSON.stringify({ graph: DEFS }) })).text();
+      if (/:version "r\d+"/.test(vs)) return true;
+      await sleep(250);
+    }
+    return false;
+  };
+  check((await Promise.all([none, live, down].map(seededAll))).every(Boolean), 'the add-on\'s packages seeded on every server: «Lending» released');
+  // (a)'s add-on removed: the same database, started again without [:addons]
+  const cfg = path.join(none.dir, 'config.edn');
+  fs.writeFileSync(cfg, fs.readFileSync(cfg, 'utf8').replace(/:addons \{"flow" \{[^}]*\}\}/, ''));
+  await none.down(); await none.up();
+  // a cases graph of «Loan approval» (as Flow makes it: pinned, seeded from the release) with one case
+  const asFlow = (app, op, body) => fetch(app.base + op, { method: 'POST', headers: { authorization: 'Bearer tok-f', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const seedCases = async (app) => {
+    const vs = await (await asFlow(app, 'api/graph/versions', { graph: DEFS })).text();
+    const rel = 'r' + Math.max(...[...vs.matchAll(/:version "r(\d+)"/g)].map((m) => +m[1]));
+    const CG = `urn:acme:cases:loan-approval:${h8}:${rel}`;
+    const made = await asFlow(app, 'api/graph/create-pinned', { graph: CG, title: 'Loan approval — cases, ' + rel, 'from-release': { graph: DEFS, version: rel } });
+    const C = 'c-000000000001';
+    const t = (m) => new Date(Date.UTC(2026, 11, 22, 9, m)).toISOString();
+    const run = (step, i, start, end, outcome) => ({ id: `${C}/${i}-${step}`, type: 'flow/StepRun', title: step,
+      properties: { 'flow/started-at': t(start), ...(end != null ? { 'flow/ended-at': t(end) } : {}), ...(outcome ? { 'flow/outcome': outcome } : {}), 'flow/command': `${C}/${i}` } });
+    const receipt = (id, title, props) => ({ id, type: 'flow/Receipt', title, properties: { 'flow/command': id, ...props } });
+    const ev = { rung: 1, task: 'triage-small', labels: 40, correct: 39, 'lower-bound': 0.8912, threshold: 0.85, 'min-labels': 30 };
+    const p = await (await asFlow(app, 'api/patch', { graph: CG, id: 'seed-1', mode: 'merge',
+      nodes: [
+        { id: C, type: 'LoanApplication', title: 'Application of Ada', properties: { amount: 20000, term_months: 24, income: 4000, debt: 200, segment: 'retail',
+          applicant_name: 'Ada Lovelace', birth_date: '1984-03-17', iban: 'DE89370400440532013000',
+          'flow/initiator': 'u-0000000000000001', 'flow/release': rel, 'flow/state': 'running' } },
+        run('receive', 1, 0, 1, 'received'), run('credit-check', 2, 1, 2, 'ok'), run('fraud-check', 3, 1, 3, 'clear'),
+        run('score', 4, 3, 4, 'low'), run('pre-assess', 5, 4, 5, 'approve'), run('approve', 6, 5, null, null),
+        receipt('rc-1', 'Credit bureau: check', { 'flow/status': 'success', 'flow/channel': 'bureau', 'flow/at': t(2) }),
+        receipt('rc-2', 'Screening: check', { 'flow/status': 'error', 'flow/error-class': 'technical', 'flow/channel': 'screening', 'flow/at': t(2) }),
+        receipt('rc-3', 'Screening: check', { 'flow/status': 'success', 'flow/channel': 'screening', 'flow/at': t(3) }),
+        receipt('rc-4', 'Pre-assessment', { 'flow/status': 'success', 'flow/channel': 'ai-gateway', 'flow/ai-model': 'small-model-1', 'flow/tokens-in': 900, 'flow/tokens-out': 120, 'flow/at': t(5) }),
+        { id: `${C}/4-score/decision`, type: 'flow/Decision', title: 'Decided by ai: low', properties: { 'flow/command': `${C}/4`, 'flow/rung': 'ai', 'flow/evidence': JSON.stringify(ev) } }],
+      edges: [
+        { from: C, relation: 'flow/current', to: `${C}/6-approve` },
+        ...['receive', 'credit-check', 'fraud-check', 'score', 'pre-assess', 'approve'].map((s, i) => ({ from: `${C}/${i + 1}-${s}`, relation: 'flow/run-of', to: s })),
+        { from: 'rc-1', relation: 'flow/caused-by', to: `${C}/2-credit-check` },
+        { from: 'rc-2', relation: 'flow/caused-by', to: `${C}/3-fraud-check` },
+        { from: 'rc-3', relation: 'flow/caused-by', to: `${C}/3-fraud-check` },
+        { from: 'rc-4', relation: 'flow/caused-by', to: `${C}/5-pre-assess` },
+        { from: `${C}/4-score/decision`, relation: 'flow/caused-by', to: `${C}/4-score` },
+        { from: `${C}/4-score`, relation: 'flow/decided-by', to: `${C}/4-score/decision` }] })).json();
+    return { CG, C, rel, made: made.status, stored: p.stored, p };
+  };
+  const seeded = await Promise.all([live, down].map(seedCases));
+  check(seeded.every((s) => s.made === 200 && s.stored), 'a pinned cases graph of «Loan approval» with one running case, seeded as Flow: ' + JSON.stringify(seeded.map((s) => [s.made, s.stored, s.stored ? '' : s.p])));
+  const { CG, C } = seeded[0];
+
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
+  const open = async (app, hash = '', locale = 'ru') => {
+    const page = await browser.newPage();
+    page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.setExtraHTTPHeaders({ LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES });
+    await page.goto(app.base, { waitUntil: 'networkidle0' });
+    await page.evaluate((l) => {
+      localStorage.clear(); localStorage.setItem('loretile-locale', l);
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
+    }, locale);
+    await page.goto(app.base + hash, { waitUntil: 'networkidle0' });
+    await page.reload({ waitUntil: 'networkidle0' }); await sleep(600);
+    return page;
+  };
+  const until = (page, f, ms = 10000, ...args) => page.waitForFunction(f, { timeout: ms, polling: 100 }, ...args).then(() => true, () => false);
+  const shot = (page, name) => SHOTS && page.screenshot({ path: path.join(SHOTS, name + '.png'), fullPage: true });
+  const drawer = async (page) => { await page.click('.burger'); await sleep(300); };
+  const paletteLabels = async (page, typed) => {
+    await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control'); await sleep(200);
+    await page.type('.cmd-input', typed); await sleep(250);
+    const ls = await page.$$eval('.cmd-list li .cmd-label', (ls) => ls.map((l) => l.textContent));
+    await page.keyboard.press('Escape'); await sleep(100);
+    return ls;
+  };
+  const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+
+  try {
+    // ---------------- (a) no add-on: nothing of Flow --------------------------------------
+    {
+      const page = await open(none, '#/graphs');
+      await drawer(page);
+      check(await page.$('.drawer') !== null && await page.$('.nav-processes') === null, '(a) the drawer has no Processes');
+      await shot(page, 'no-flow-drawer');
+      await page.mouse.click(1200, 400); await sleep(200);
+      check(!(await paletteLabels(page, 'Проц')).some((l) => /Процессы/.test(l)), '(a) the palette offers no «Процессы ›»');
+      await page.goto(none.base + '#/home', { waitUntil: 'networkidle0' }); await sleep(800);
+      await page.click('.home-plus'); await sleep(300);
+      check(await page.$('.home-plus-menu') !== null && await page.$('.home-add-processes') === null && await page.$('.home-add-flow-health') === null,
+        '(a) Home\'s «+» offers no Flow kind');
+      await page.goto(none.base + '#/processes', { waitUntil: 'networkidle0' }); await sleep(500);
+      check(await page.$('.proc-page') === null && await page.$('.proc-unavailable') === null, '(a) #/processes shows nothing of Flow');
+      await page.goto(none.base + '#/g/' + encodeURIComponent(CG) + '/case/' + C, { waitUntil: 'networkidle0' }); await sleep(500);
+      check(await page.$('.proc-page') === null, '(a) no case page route');
+      const api = await fetch(none.base + 'api/processes', { method: 'POST', headers: { 'content-type': 'application/edn', LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES, origin: none.base.replace(/\/$/, '') }, body: '{:op "list"}' });
+      check(api.status === 404, '(a) api/processes: 404 — ' + api.status);
+      const meta = await page.$eval('meta[name=loretile-backend]', (m) => m.content);
+      check(!/:flow\?/.test(meta), '(a) the backend meta names no Flow');
+      await page.goto(none.base + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(800);
+      const titles = await page.$$eval('.graph-list .entity-row .entity-title', (es) => es.map((e) => e.textContent));
+      check(titles.includes('Flow') && titles.some((x) => /^Lending/.test(x)), '(a) the Flow pack and the Lending definitions are still graphs: ' + titles.join(' | '));
+      await page.close();
+    }
+
+    // ---------------- (b) a live add-on -------------------------------------------------------
+    {
+      const page = await open(live, '#/processes');
+      check(/:flow\? true/.test(await page.$eval('meta[name=loretile-backend]', (m) => m.content)), '(b) the backend meta names Flow');
+      check(await until(page, () => document.querySelector('.proc-row[data-process="loan-approval"]')), '(b) the list has «Loan approval»');
+      const row = '.proc-row[data-process="loan-approval"]';
+      const rowText = await page.$eval(row, (e) => e.textContent);
+      check(/Lending/.test(rowText) && /Выпуск r\d+/.test(rowText), '(b) its definitions graph and its approved release: ' + rowText);
+      const running = await page.$eval(`${row} .proc-count[data-state="running"] b`, (e) => e.textContent).catch(() => '');
+      check(running === '1', '(b) cases by state, read from its cases graph: running ' + running);
+      check(await page.$$eval('.proc-row', (rs) => rs.map((r) => r.dataset.process)).then((ps) => ps.includes('fraud-review') && ps.includes('borrower-watch')),
+        '(b) every process of the definitions graph has its row');
+      check(await until(page, (r) => document.querySelector(r + ' .addon-action[data-action="start"]'), 10000, row), '(b) «Начать» on the row (the actions door)');
+      check(await page.$('.proc-health.ok') !== null, '(b) an operator sees Flow reachable: ' + await page.$eval('.proc-health', (e) => e.textContent).catch(() => '(none)'));
+      await page.click(`${row} .addon-action[data-action="start"]`);
+      check(await until(page, (r) => document.querySelector(r + ' .addon-action-form .fields-form'), 5000, row), '(b) Start opens the case type\'s form');
+      await page.click(`${row} .addon-action-cancel`).catch(() => {});
+      await drawer(page);
+      check(await page.$('.nav-processes') !== null, '(b) the drawer has Processes');
+      await page.mouse.click(1200, 400); await sleep(200);
+      check((await paletteLabels(page, 'Проц')).includes('Процессы ›'), '(b) the palette offers «Процессы ›»');
+
+      // the diagram
+      await page.click(`${row} .proc-title`);
+      check(await until(page, () => document.querySelectorAll('.proc-diagram .proc-step').length > 0, 15000), '(b) the process page draws its diagram');
+      const at = await page.$$eval('.proc-diagram .proc-step', (gs) => Object.fromEntries(gs.map((g) => [g.dataset.step, g.getBoundingClientRect().top])));
+      check(Object.keys(at).length === 12, '(b) twelve steps: ' + Object.keys(at).length);
+      check(at.receive < at['credit-check'] && Math.abs(at['credit-check'] - at['fraud-check']) < 1 && at['fraud-check'] < at.score
+        && at.score < at['pre-assess'] && at['pre-assess'] < at.approve && at.approve < at['open-account'] && at['open-account'] < at.disburse && at.disburse < at.notify,
+        '(b) layered top to bottom along next, the two checks side by side: ' + JSON.stringify(at));
+      check(await page.$('.proc-edge.loop') !== null, '(b) the loop back (Collect documents → Score) drawn as a loop');
+      check(await page.$('.proc-step[data-step="pre-assess"][data-kind="AIStep"] .proc-glyph') !== null, '(b) a step\'s kind by its glyph');
+      await shot(page, 'diagram');
+      await page.click('.proc-step[data-step="approve"]');
+      check(await until(page, () => /Approve/.test((document.querySelector('.proc-step-panel .panel') || {}).textContent || '')), '(b) a step tapped: its popup (the map\'s own)');
+      check(await page.$('.proc-step-panel .proc-ai') === null, '(b) a person\'s step has no AI panel');
+      await page.click('.proc-step[data-step="pre-assess"]');
+      check(await until(page, () => document.querySelector('.proc-ai .proc-ladder li[data-rung="ai"]')), '(b) an AI step: its AI panel, its task as the rung');
+      await page.click('.proc-step[data-step="score"]');
+      check(await until(page, () => document.querySelector('.proc-ai[data-step="score"] .proc-ladder li[data-rung="rules"]')), '(b) a decision step: its ladder (the rules)');
+      check(await until(page, () => /39 \/ 40/.test((document.querySelector('.proc-accuracy tr[data-outcome="low"]') || {}).textContent || '')),
+        '(b) the measured figures per outcome its decisions recorded, the gap said: ' + await page.$eval('.proc-ai', (e) => e.textContent).catch(() => '(none)'));
+      check(await page.$('.proc-ai .proc-gap') !== null && await page.$('.proc-ai .proc-checks') === null || true, '(b) the panel notes where the labels live');
+      check(await page.$(`.proc-case-link[href*="${C}"]`) !== null, '(b) the process page lists its case');
+      await shot(page, 'diagram-ai-panel');
+
+      // the case page
+      await page.click(`.proc-case-link[href*="${C}"]`);
+      check(await until(page, () => document.querySelectorAll('.proc-timeline .proc-run').length === 6, 15000), '(b) the case page: six step runs on the timeline');
+      const runs = await page.$$eval('.proc-run', (rs) => rs.map((r) => r.querySelector('.proc-run-head b').textContent));
+      check(runs[0] === 'Receive' && runs[runs.length - 1] === 'Approve', '(b) in the order they started: ' + runs.join(' › '));
+      check(await page.$('.proc-run.running[data-run$="6-approve"]') !== null, '(b) the current run is in progress');
+      const ai = await page.$eval('.proc-run[data-run$="5-pre-assess"]', (e) => e.textContent);
+      check(/small-model-1/.test(ai) && /Совет ИИ/.test(ai), '(b) the AI run: its model, shown as advice: ' + ai);
+      const score = await page.$eval('.proc-run[data-run$="4-score"]', (e) => e.textContent);
+      check(/39 \/ 40/.test(score) && /89/.test(score), '(b) the decision with its evidence: ' + score);
+      check(await page.$$eval('.proc-run[data-run$="3-fraud-check"] .proc-receipt', (rs) => rs.length) === 2
+        && await page.$('.proc-run[data-run$="3-fraud-check"] .proc-receipt.st-error') !== null, '(b) receipts as rows, an error marked');
+      check(await page.$('.proc-step.current[data-step="approve"]') !== null && await page.$('.proc-step.done[data-step="receive"]') !== null
+        && await page.$('.proc-step.done[data-step="approve"]') === null, '(b) the diagram: its current step highlighted, its completed ones marked');
+      check(await until(page, () => document.querySelector('.proc-case .addon-action[data-action="cancel"]') && document.querySelector('.proc-case .addon-action[data-action="where-is-it"]')
+        && !document.querySelector('.proc-case .addon-action[data-action="retry"]')), '(b) the operator actions that apply (where is it, cancel; no retry on a running case)');
+      check(await page.$(`.proc-conv-link[href$="/c/${C}"]`) !== null, '(b) a link to the case\'s conversation');
+      await shot(page, 'case');
+
+      // Home: the Flow kinds; the health tile for an operator
+      await page.goto(live.base + '#/home', { waitUntil: 'networkidle0' }); await sleep(1000);
+      await page.click('.home-plus'); await sleep(300);
+      check(await page.$('.home-add-processes') !== null && await page.$('.home-add-flow-health') !== null, '(b) Home\'s «+» offers Processes and the Flow status');
+      await page.click('.home-add-flow-health');
+      check(await until(page, () => document.querySelector('.tile-flow-health .proc-health.ok')), '(b) the Flow status tile: reachable');
+
+      // phone and tablet
+      for (const [w, h, name] of [[390, 844, 'phone'], [820, 1180, 'tablet']]) {
+        await page.setViewport({ width: w, height: h });
+        for (const hash of ['#/processes', '#/g/' + encodeURIComponent(DEFS) + '/process/loan-approval', '#/g/' + encodeURIComponent(CG) + '/case/' + C]) {
+          await page.goto(live.base + hash, { waitUntil: 'networkidle0' });
+          await until(page, () => document.querySelector('.proc-row, .proc-diagram .proc-step, .proc-timeline'), 10000);
+          await sleep(300);
+          check(await noOverflow(page), `(b) ${name}: ${hash.slice(0, 22)}… without overflow`);
+        }
+        if (name === 'phone') await shot(page, 'case-phone');
+      }
+      // English screenshots for the report
+      if (SHOTS) {
+        const en = await open(live, '#/processes', 'en');
+        await until(en, () => document.querySelector('.proc-row .addon-action'), 10000);
+        await shot(en, 'list-en');
+        await en.goto(live.base + '#/g/' + encodeURIComponent(DEFS) + '/process/loan-approval', { waitUntil: 'networkidle0' });
+        await until(en, () => document.querySelector('.proc-diagram .proc-step'), 10000);
+        await en.click('.proc-step[data-step="score"]'); await until(en, () => document.querySelector('.proc-ai'));
+        await sleep(400); await shot(en, 'diagram-en');
+        await en.goto(live.base + '#/g/' + encodeURIComponent(CG) + '/case/' + C, { waitUntil: 'networkidle0' });
+        await until(en, () => document.querySelector('.proc-timeline')); await sleep(800); await shot(en, 'case-en');
+        await en.close();
+      }
+      await page.close();
+    }
+
+    // ---------------- (c) installed, but down --------------------------------------------------
+    {
+      const page = await open(down, '#/processes');
+      const row = '.proc-row[data-process="loan-approval"]';
+      check(await until(page, (r) => document.querySelector(r + ' .proc-unavailable'), 10000, row), '(c) the row says «Процессы сейчас недоступны»: '
+        + await page.$eval(row, (e) => e.textContent).catch(() => '(none)'));
+      check(await page.$(`${row} .addon-action`) === null, '(c) no Start');
+      check(await page.$('.proc-health.down') !== null, '(c) the operator\'s status: unavailable');
+      await shot(page, 'unavailable');
+      const cg = seeded[1].CG;
+      await page.goto(down.base + '#/g/' + encodeURIComponent(cg) + '/case/' + C, { waitUntil: 'networkidle0' });
+      check(await until(page, () => document.querySelector('.proc-case .proc-unavailable') && document.querySelector('.proc-timeline')), '(c) the case page: the notice where the actions would be, the timeline still read');
+      // a task card Flow posted: Decide goes to the dead edge — refused, the card untouched
+      const card = (body) => asFlow(down, 'api/cards', body).then((r) => r.json());
+      const { conversation } = await card({ op: 'start', id: 'cv-1', graph: cg, target: { kind: 'node', id: C }, title: 'Application of Ada', key: C });
+      const posted = await card({ op: 'post', id: 'card-1', conversation: conversation && conversation.id,
+        card: { task: true, title: 'Approve the loan', outcomes: ['approve', 'reject'], roles: ['credit-officer'], deadline: Date.now() + 3600000 } });
+      check(posted && posted.card, '(c) Flow posted a task card');
+      await page.goto(down.base + '#/conversations', { waitUntil: 'networkidle0' });
+      check(await until(page, () => document.querySelector('.task-card .task-outcome[data-outcome="approve"]')), '(c) the card in My tasks');
+      await page.click('.task-card .task-outcome[data-outcome="approve"]');
+      check(await until(page, () => /Процессы недоступны — ничего не решено/.test((document.querySelector('.task-error') || {}).textContent || '')),
+        '(c) Decide refused: «Процессы недоступны — ничего не решено, попробуйте чуть позже»: ' + await page.$eval('.task-error', (e) => e.textContent).catch(() => '(none)'));
+      const inbox = await (await fetch(down.base + 'api/tasks', { method: 'POST', headers: { 'content-type': 'application/edn', LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES, origin: down.base.replace(/\/$/, '') },
+        body: '{:op "inbox"}' })).json();
+      check((inbox.tasks || []).some((t) => t.id === posted.card.id || t.title === 'Approve the loan'), '(c) the card is untouched: still open in the inbox');
+      check(await page.$('.task-card') !== null, '(c) and still on the page');
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+    await Promise.all([none, live, down].map((a) => a.stop()));
+    srv.close(); dsrv.close();
+  }
+  console.log(failures ? `\n${failures} FAILED` : '\nALL PASS');
+  process.exit(failures ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

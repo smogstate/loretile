@@ -1,0 +1,290 @@
+(ns loretile.server.processes
+  "PROCESSES — what the Flow add-on's views read (wiki/Flow.md § 1, wiki/Code.md
+   § PROCESSES). Only where the add-on is installed ([:addons flow]): with none,
+   `POST /api/processes` answers 404 and the app renders nothing of Flow.
+   Everything here is READ off Loretile's own graphs as the viewer — the
+   definitions graphs (a node of the pack's `Process`), their cases graphs
+   (`…:cases:<process>:<8 hex of the definitions URN>:r<n>`, Flow's naming), the
+   releases (`versions`) — and Flow's edge is only asked whether it answers
+   (`addons/reach`). Pack names are read under the graph's own prefix for the
+   pack (`prefix-of`), never as the literal `flow/`.
+
+   ponytail: every definitions graph and each of its cases graphs is built
+   whole (`graphs/kg-of`, cached per head) on each list; a cross-graph count
+   table when a site keeps hundreds of releases."
+  (:require [clojure.data.json :as json]
+            [clojure.string :as str]
+            [loretile.fold :as fold]
+            [loretile.schema :as schema]
+            [loretile.typing :as typing]
+            [loretile.server.access :as access]
+            [loretile.server.addons :as addons]
+            [loretile.server.config :as config]
+            [loretile.server.graphs :as graphs]
+            [loretile.server.people :as people]
+            [loretile.server.scenes :as scenes]
+            [loretile.server.versions :as versions])
+  (:import (java.security MessageDigest)))
+
+(def pack "Flow's pack, whose names the views read." "urn:loretile:pack:flow")
+
+(defn installed
+  "The Flow add-on as configured — [name settings] of the [:addons] entry named
+   «flow» — or nil: then nothing of Flow exists here."
+  []
+  (some (fn [[n a]] (when (= "flow" (name n)) [(name n) a])) (config/get-in-config [:addons])))
+
+(def cases-re "A cases graph's id: its process, the definitions graph's hash, the release." #":cases:([^:]+):([0-9a-f]{8}):(r\d+)$")
+
+(defn- h8 [^String s]
+  (subs (apply str (map #(format "%02x" %) (.digest (MessageDigest/getInstance "SHA-256") (.getBytes s "UTF-8")))) 0 8))
+
+(defn prefix-of
+  "The prefix graph `gid`'s ontology includes Flow's pack under, or nil when
+   it does not include it."
+  [gid]
+  (let [o (get-in (graphs/heads gid) [:graph :ontology])
+        pins (when (string? o) (fold/include-closure (get-in (graphs/heads o) [:graph :includes])))
+        pin (some #(when (= pack (schema/urn-base (:urn %))) %) pins)]
+    (when pin (or (:prefix pin) (fold/suggested-prefix pack (get-in (graphs/heads pack) [:graph :prefix]))))))
+
+(defn- may? "May `who` read graph `gid`? Signed in: a role on it; sign-in off: yes." [gid who]
+  (or (not (access/on?)) (some? (access/role gid who))))
+
+;; --- reading a graph's pack names -----------------------------------------------------
+
+(defn- reader
+  "Functions over kg `kg` whose pack prefix is `p`: `kind` a node's pack kind
+   («HumanStep», nil for another), `prop` a node's or edge's pack field,
+   `out` / `in` a node's edges of a pack relation."
+  [kg p]
+  (let [pre (str p "/")
+        short #(let [s (some-> % typing/key-name)] (when (and s (str/starts-with? s pre)) (subs s (count pre))))
+        by-rel (group-by #(short (:type %)) (:edges kg))]
+    {:kind #(short (:kind %))
+     :prop (fn [x f] (get-in x [:properties (str pre f)]))
+     :out (fn [id rel] (filter #(= id (:from %)) (by-rel rel)))
+     :in (fn [id rel] (filter #(= id (:to %)) (by-rel rel)))
+     :of-kind (fn [k] (for [[id n] (:concepts kg) :when (= k (short (:kind n)))] [id n]))}))
+
+(defn diagram
+  "Process `pid` of kg `kg` (pack prefix `p`) as a flow: {:start :steps [{:id
+   :title :kind :definition}] :edges [{:from :to :kind next|deadline|call
+   :outcomes :order}]} — its steps (`step-of`), the ways between them (`next`
+   with its outcomes and order, `on-deadline`)."
+  [kg p pid]
+  (let [{:keys [kind prop out in]} (reader kg p)
+        cs (:concepts kg)
+        steps (set (map :from (in pid "step-of")))
+        e (fn [k x] {:from (:from x) :to (:to x) :kind k :outcomes (vec (prop x "outcomes")) :order (prop x "order")})]
+    {:start (:to (first (out pid "starts-with")))
+     :steps (vec (for [s (sort steps) :let [n (cs s)] :when n]
+                   {:id s :title (or (:title n) s) :kind (kind n) :definition (:definition n)}))
+     :edges (vec (concat (for [s (sort steps) x (sort-by #(or (prop % "order") 0) (out s "next")) :when (steps (:to x))] (e "next" x))
+                         (for [s (sort steps) x (out s "on-deadline") :when (steps (:to x))] (e "deadline" x))))}))
+
+(defn- latest-approved "Graph `gid`'s newest APPROVED release, or nil." [gid]
+  (first (filter #(and (= "data" (:kind %)) (= "approved" (:status %))) (versions/versions gid))))
+
+(defn- release-row [v] (when v (select-keys v [:version :at :approved-at :approved-by-name :auto-approved :checks])))
+
+(defn cases-graphs
+  "The cases graphs of process `pid` of definitions graph `gid` that `who` may
+   read, among graph ids `ids` — newest release last."
+  [ids gid pid who]
+  (let [h (h8 gid)]
+    (sort-by #(parse-long (subs (nth (re-find cases-re %) 3) 1))
+             (filter #(when-let [[_ q x] (re-find cases-re %)] (and (= q pid) (= x h) (may? % who))) ids))))
+
+(defn- state-counts
+  "Cases by state in cases graph `cg` — ONE query, as the viewer: {state n}."
+  [cg p]
+  (let [{:keys [steps]} (scenes/run-view cg (str "MATCH (c:`" p "/Case`) RETURN c.`" p "/state` AS state, count(c) AS cases") {:cap 50})]
+    (into {} (for [[s n] (:rows (:table (peek steps))) :when (and (string? s) (number? n))] [s n]))))
+
+(defn- operator?
+  "Is `who` one of Flow's operators: the roles its retry / cancel / reconcile
+   actions name (an admin, or anyone with sign-in off, too)."
+  [who [n a]]
+  (or (not (access/on?)) (access/admin? who)
+      (let [mine (set (map str/lower-case (:roles who)))]
+        (boolean (some #(mine (str/lower-case %))
+                       (mapcat :roles (filter #(#{"retry" "cancel" "reconcile"} (:id %)) (addons/declarations n a))))))))
+
+(defn listed
+  "Every process in the definitions graphs `who` may read: {:graph :graph-title
+   :id :title :release :counts {state n} :cases-graphs}, with the edge's
+   reachability {:available? :seen :again-ms?} and, for an operator,
+   {:operator? true :parked n}."
+  [who]
+  (let [[n a :as fl] (installed)
+        {:keys [reachable? seen]} (addons/reach n a)
+        gs (graphs/list-graphs)
+        ids (mapv :id gs)
+        rows (vec (for [{:keys [id title archived]} (sort-by #(str/lower-case (str (:title %))) gs)
+                        :when (and (not archived) (not (re-find cases-re id)) (may? id who))
+                        :let [h (graphs/heads id)]
+                        :when (and h (not (:ontology-graph? h)) (not (fold/records-graph? h)))
+                        :let [p (prefix-of id)] :when p
+                        :let [kg (:kg (graphs/kg-of id))
+                              rel (release-row (latest-approved id))]
+                        [pid node] (sort-by first ((:of-kind (reader kg p)) "Process"))
+                        :let [cgs (cases-graphs ids id pid who)]]
+                    {:graph id :graph-title (or title (get-in h [:graph :title]) id) :id pid :title (or (:title node) pid) :release rel
+                     :counts (apply merge-with + {} (map #(state-counts % p) cgs)) :cases-graphs (vec cgs)}))
+        op? (operator? who fl)]
+    (cond-> {:available? reachable? :processes rows}
+      seen (assoc :seen seen)
+      (not reachable?) (assoc :again-ms addons/unknown-ms)
+      op? (assoc :operator? true :parked (reduce + (map #(get-in % [:counts "parked"] 0) rows))))))
+
+;; --- one process, one step, one case ----------------------------------------------
+
+(defn- readable-kg [gid who]
+  (when (and (string? gid) (may? gid who)) (when-let [p (prefix-of gid)] (when-let [kg (:kg (graphs/kg-of gid))] [kg p]))))
+
+(defn- cases-in
+  "The cases of cases graph `cg` (the nodes with a pack `state`): [{:graph :id :title :state}]."
+  [cg who]
+  (when-let [[kg p] (readable-kg cg who)]
+    (let [{:keys [prop]} (reader kg p)]
+      (for [[id n] (:concepts kg) :let [s (prop n "state")] :when (string? s)]
+        {:graph cg :id id :title (or (:title n) id) :state s}))))
+
+(defn process
+  "Process `pid` of definitions graph `gid`: {:title :graph :diagram :release
+   :cases (the newest releases' first, at most 50)}, or nil."
+  [gid pid who]
+  (when-let [[kg p] (readable-kg gid who)]
+    (when-let [n (get-in kg [:concepts pid])]
+      {:graph gid :id pid :title (or (:title n) pid) :diagram (diagram kg p pid) :release (release-row (latest-approved gid))
+       :cases (vec (take 50 (mapcat #(sort-by :id (cases-in % who)) (reverse (cases-graphs (mapv :id (graphs/list-graphs)) gid pid who)))))})))
+
+(defn- json-of [s] (when (string? s) (try (json/read-str s) (catch Exception _ nil))))
+
+(defn- decisions-of
+  "The Decision records of step `sid` in kg `kg` (pack prefix `p`), newest first:
+   [{:run :at :outcome :rung :evidence}]."
+  [kg p sid]
+  (let [{:keys [prop out kind of-kind]} (reader kg p)
+        cs (:concepts kg)]
+    (->> (for [[rid r] (of-kind "StepRun")
+               :when (some #(= sid (:to %)) (out rid "run-of"))
+               x (out rid "decided-by")
+               :let [d (cs (:to x))] :when (and d (= "Decision" (kind d)))]
+           {:run rid :at (prop r "started-at") :outcome (prop r "outcome") :rung (prop d "rung") :evidence (json-of (prop d "evidence"))})
+         (sort-by :at #(compare %2 %1)))))
+
+(defn- accuracy
+  "The latest MEASURED figures per outcome the decisions recorded — an AI
+   rung's own (its run's outcome), or those the rungs had measured before a
+   person decided (`earlier`, paired with its `candidates`): {outcome
+   {:labels :correct :lower-bound :threshold :min-labels :decisions n}}."
+  [ds]
+  (let [seen (for [{:keys [rung outcome evidence]} ds
+                   [o ev] (if (= "ai" rung)
+                            [[outcome evidence]]
+                            (map vector (get evidence "candidates") (get evidence "earlier")))
+                   :when (and (string? o) (map? ev) (contains? ev "labels"))]
+               [o ev])]
+    (reduce (fn [m [o ev]]
+              (if (contains? m o)
+                (update-in m [o :decisions] inc)
+                (assoc m o (assoc (into {} (for [k ["labels" "correct" "lower-bound" "threshold" "min-labels"] :when (contains? ev k)] [(keyword k) (get ev k)]))
+                                  :decisions 1))))
+            {} seen)))
+
+(defn step
+  "Step `sid` of process `pid` in definitions graph `gid`, for its AI panel:
+   {:kind :ladder [{:rung rules|ai|person :title :model? :samples?}] :thresholds
+   :decisions (the latest ten, from the process's cases graphs) :accuracy
+   {outcome {…}} :checks (the latest approved release's)}, or nil."
+  [gid pid sid who]
+  (when-let [[kg p] (readable-kg gid who)]
+    (when-let [s (get-in kg [:concepts sid])]
+      (let [{:keys [kind prop out]} (reader kg p)
+            cs (:concepts kg)
+            task (fn [id] (let [t (cs id)] (cond-> {:id id :title (or (:title t) id)}
+                                             (prop t "model") (assoc :model (prop t "model"))
+                                             (prop t "model-task") (assoc :model-task (prop t "model-task"))
+                                             (prop t "samples") (assoc :samples (prop t "samples")))))
+            k (kind s)
+            ladder (case k
+                     "DecisionStep" (vec (concat (for [x (out sid "table")] {:rung "rules" :title (or (:title (cs (:to x))) (:to x))})
+                                                 (for [x (sort-by #(or (prop % "order") 0) (out sid "escalates-to"))] (assoc (task (:to x)) :rung "ai"))
+                                                 (for [x (out sid "human-task")] {:rung "person" :title (or (:title (cs (:to x))) (:to x))})))
+                     "AIStep" (vec (for [x (out sid "ai-task")] (assoc (task (:to x)) :rung "ai")))
+                     nil)
+            ds (vec (mapcat (fn [cg] (when-let [[ckg cp] (readable-kg cg who)] (decisions-of ckg cp sid)))
+                            (cases-graphs (mapv :id (graphs/list-graphs)) gid pid who)))
+            ds (vec (take 10 (sort-by :at #(compare %2 %1) ds)))]
+        (when ladder
+          {:kind k :ladder ladder
+           :thresholds (into {} (for [f ["auto-threshold" "min-labels" "spot-check" "person-only"] :let [v (prop s f)] :when (some? v)] [(keyword f) v]))
+           :decisions (mapv #(dissoc % :evidence) ds)
+           :accuracy (accuracy ds)
+           :checks (:checks (latest-approved gid))})))))
+
+(defn- who-did
+  "Who or what did a step run, off its receipts and its decision: a person
+   (by name), an AI (its model, the rung), or the system (a channel)."
+  [receipts decision]
+  (let [person (some :by receipts) model (some :ai-model receipts)
+        ev (:evidence decision)]
+    (cond person {:kind "person" :name (or (not-empty (:name (people/person person))) person)}
+          model {:kind "ai" :model model :rung (:rung decision)}
+          (= "ai" (:rung decision)) {:kind "ai" :model (or (get ev "model") (get ev "task")) :rung "ai"}
+          (= "rules" (:rung decision)) {:kind "system" :name "rules"}
+          (seq receipts) {:kind "system" :name (some :channel receipts)})))
+
+(defn case-of
+  "Case `cid` of cases graph `gid`: {:case {:id :title :state :initiator :release
+   :fields [[name value]]} :runs [{:id :title :step :kind :started :ended
+   :outcome :branch :who :decision :receipts :documents}] :diagram :current
+   :done :process :conversation?}, or nil."
+  [gid cid who]
+  (when-let [[kg p] (readable-kg gid who)]
+    (when-let [c (get-in kg [:concepts cid])]
+      (let [{:keys [kind prop out in of-kind]} (reader kg p)
+            cs (:concepts kg)
+            pre (str p "/")
+            pid (or (second (re-find cases-re gid)) (ffirst (of-kind "Process")))
+            runs (sort-by :started (for [[rid r] (of-kind "StepRun") :when (str/starts-with? rid (str cid "/"))]
+                                     (let [step (:to (first (out rid "run-of")))
+                                           d (some #(let [d (cs (:to %))] (when (= "Decision" (kind d)) d)) (out rid "decided-by"))
+                                           dec (when d {:title (:title d) :rung (prop d "rung") :row (prop d "row")
+                                                        :inputs (json-of (prop d "input-values")) :evidence (json-of (prop d "evidence"))})
+                                           by-kind (fn [k] (for [x (in rid "caused-by") :let [n (cs (:from x))] :when (= k (kind n))] [(:from x) n]))
+                                           rs (vec (for [[xid x] (by-kind "Receipt")]
+                                                     (into {:id xid :title (:title x)}
+                                                           (for [[f k] [["status" :status] ["channel" :channel] ["by" :by] ["at" :at] ["message" :message]
+                                                                        ["error-class" :error-class] ["ai-model" :ai-model] ["tokens-in" :tokens-in] ["tokens-out" :tokens-out]]
+                                                                 :let [v (prop x f)] :when (some? v)] [k v]))))]
+                                       {:id rid :title (:title r) :step step :kind (kind (cs step)) :step-title (:title (cs step))
+                                        :started (prop r "started-at") :ended (prop r "ended-at") :outcome (prop r "outcome") :branch (prop r "branch")
+                                        :who (when (or (prop r "ended-at") (seq rs)) (who-did rs dec)) :decision dec :receipts (vec (sort-by :at rs))
+                                        :documents (vec (for [[did dn] (by-kind "Document")] {:id did :name (prop dn "file-name") :type (prop dn "media-type") :size (prop dn "size-bytes")}))})))
+            cur (:to (first (out cid "current")))]
+        {:case {:id cid :title (or (:title c) cid) :state (prop c "state") :initiator (prop c "initiator") :release (prop c "release")
+                :fields (vec (for [[k v] (sort-by key (:properties c))
+                                   :when (and (string? k) (not (str/starts-with? k pre)) (not (map? v)) (some? v))]
+                               [k v]))}
+         :runs (vec runs)
+         :process pid
+         :diagram (when pid (diagram kg p pid))
+         :current (some #(when (= cur (:id %)) (:step %)) runs)
+         :done (vec (distinct (keep #(when (:ended %) (:step %)) runs)))}))))
+
+(defn api
+  "POST /api/processes {op list|process|step|case …} as `who` → [status body].
+   404 while Flow is not installed: nothing of it exists here."
+  [who b]
+  (let [op (some-> (:op b) name)
+        up #(assoc % :available? (:reachable? (apply addons/reach (installed))))]
+    (cond
+      (nil? (installed)) [404 {:error "no Flow add-on is installed"}]
+      (= "list" op) [200 (listed who)]
+      (= "process" op) (if-let [x (process (:graph b) (str (:process b)) who)] [200 (up x)] [404 {:error "no such process"}])
+      (= "step" op) (if-let [x (step (:graph b) (str (:process b)) (str (:step b)) who)] [200 x] [404 {:error "no AI on that step"}])
+      (= "case" op) (if-let [x (case-of (:graph b) (str (:case b)) who)] [200 (up x)] [404 {:error "no such case"}])
+      :else [400 {:error "op: list | process | step | case"}])))

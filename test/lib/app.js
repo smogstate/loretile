@@ -128,11 +128,27 @@ const learning = (log) => (/:ontology /.test(log) ? log
  * nativeTools (false: a model without native tool calls — the assistant
  * asks in its text), config (more EDN merged into the server config), env,
  * llm (an EDN map that replaces the whole [:llm …] section — a real gateway,
- * test/evals/run.js; the page then must not fake api/llm).
+ * test/evals/run.js; the page then must not fake api/llm), packages (a FAKE
+ * ADD-ON serving GET /packages — [{id, log, filters?, tiles?, requires?}],
+ * `packagesFrom` — configured as [:addons <addonName, "flow">] unless the
+ * config names :addons itself; the start waits until every one is seeded).
  */
 async function startApp(opts = {}) {
   const port = opts.port || await freePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loretile-check-'));
+  let addon = null;
+  if (opts.packages) {
+    const crypto = require('crypto');
+    const body = JSON.stringify({ packages: opts.packages.map((p) => ({ version: '1', ...p, sha256: crypto.createHash('sha256').update(p.log, 'utf8').digest('hex') })) });
+    addon = require('http').createServer((req, res) => {
+      if (req.url.startsWith('/packages')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(body); } else { res.writeHead(404); res.end(); }
+    });
+    const aport = await freePort();
+    await new Promise((ok) => addon.listen(aport, '127.0.0.1', ok));
+    addon.unref();
+    if (!/:addons /.test(opts.config || '')) opts = { ...opts, config: `${opts.config || ''} :addons {"${opts.addonName || 'flow'}" {:url "http://127.0.0.1:${aport}" :pack "urn:loretile:pack:flow"}}` };
+    opts.addonUrl = `http://127.0.0.1:${aport}`;
+  }
   const llm = [`:url "http://127.0.0.1:9/never"`, `:shape :${opts.shape || 'anthropic'}`, `:model ${edn(opts.model || 'test')}`];
   if (opts.embedModel) llm.push(`:embed-url "http://127.0.0.1:9/never"`, `:embed-model ${edn(opts.embedModel)}`);
   if (opts.nativeTools === false) llm.push(":native-tools false");
@@ -164,6 +180,13 @@ async function startApp(opts = {}) {
   };
   const base = `http://localhost:${port}/`;
   await boot();
+  // the add-on's packages: seeded by the server in the background, soon after start
+  for (let i = 0; opts.packages; i++) {
+    const listed = await fetch(base + 'api/graphs').then((r) => r.text(), () => '');
+    if (opts.packages.every((p) => listed.includes(`"${p.id}"`))) break;
+    if (i > 120) throw new Error('the add-on\'s packages were not seeded:\n' + log);
+    await sleep(250);
+  }
   const app = {
     base, port, dir,
     log: () => log,
@@ -193,7 +216,9 @@ async function startApp(opts = {}) {
     op: (name, body) => graphOp(base, name, body),
     /** events (an EDN vector, as a string) appended to graph `gid` after batch `after` (a new topic a Concept) */
     append: (gid, eventsEdn, after = 0) => appendEdn(base, urn(gid), `{:after ${after} :events ${kinded(eventsEdn)}}`),
+    addonUrl: opts.addonUrl,
     async stop() {
+      if (addon) addon.close();
       if (proc.exitCode === null) { proc.kill(); await new Promise((ok) => proc.once('exit', ok)); }
       fs.rmSync(dir, { recursive: true, force: true });
     },
@@ -205,4 +230,14 @@ async function startApp(opts = {}) {
 const demoLog = (name) => '[' + fs.readFileSync(path.join(ROOT, 'kg/demo', name + '.edn'), 'utf8')
   .split('\n').filter((l) => l.trim() && !l.startsWith(';')).join('\n') + ']';
 
-module.exports = { startApp, demoLog, urn, FIRST, graphOp, appendEdn, learning, kinded, LEARNING_MODEL };
+/**
+ * An add-on's packages from its files, as the core seeds its own demos:
+ * `<dir>/<base>.<locale>.edn`, beside it `<base>.filters.edn` / `.tiles.edn`
+ * when there; `entries` [[id, base, requires?] …], dependencies first.
+ */
+const packagesFrom = (dir, entries, locale = 'ru') => entries.map(([id, base, requires]) => {
+  const opt = (f) => (fs.existsSync(path.join(dir, f)) ? fs.readFileSync(path.join(dir, f), 'utf8') : undefined);
+  return { id, log: fs.readFileSync(path.join(dir, `${base}.${locale}.edn`), 'utf8'), filters: opt(base + '.filters.edn'), tiles: opt(base + '.tiles.edn'), requires: requires || [] };
+});
+
+module.exports = { startApp, packagesFrom, demoLog, urn, FIRST, graphOp, appendEdn, learning, kinded, LEARNING_MODEL };

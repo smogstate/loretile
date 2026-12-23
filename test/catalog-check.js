@@ -50,6 +50,10 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   check(firstCards.length >= 5 && firstCards.some((t) => /аналитиков/.test(t)) && firstCards.some((t) => /для вашей команды/.test(t)) && firstCards.some((t) => /Запуск и подключение/.test(t)),
     'a first visit\'s catalog lists the courses of graphs not opened yet: ' + firstCards.join(' | '));
   check(!/Курсов пока нет/.test(await page.$eval('.catalog', (e) => e.textContent)), 'and never says there are none');
+  // no add-on configured: nothing of Flow's — no course of its, no graph of its (server/…/packages.clj)
+  const listedIds = await fetch(BASE + 'api/graphs').then((r) => r.text());
+  check(!firstCards.some((t) => /процесс|Working with processes/i.test(t)) && !/urn:loretile:(pack:flow|demo:lending|demo:flow-guide)/.test(listedIds),
+    'no add-on: no Flow course in the catalog, no Flow graph on the server');
   check(/\d+ (цель|цели|целей)(?![а-яё])/.test(await page.$eval('.course-card.listed-course .cc-meta', (e) => e.textContent)),
     'its targets counted with the right noun');
   check(await page.$eval('.course-card.listed-course .cc-go svg path', (e) => e.getAttribute('d')) === 'M8 5.5v13l10.5-6.5z',

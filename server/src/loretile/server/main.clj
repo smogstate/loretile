@@ -115,10 +115,12 @@
             [clojure.string :as str]
             [loretile.server.access :as access]
             [loretile.server.addons :as addons]
+            [loretile.server.processes :as processes]
             [loretile.server.cards :as cards]
             [loretile.server.config :as config]
             [loretile.server.conversations :as conversations]
             [loretile.server.demos :as demos]
+            [loretile.server.packages :as packages]
             [loretile.server.embed :as embed]
             [loretile.server.embedder :as embedder]
             [loretile.server.graphs :as graphs]
@@ -356,6 +358,8 @@
       em (assoc :embed-model em)
       ;; add-ons to ask for a graph's problems (E13): the app asks only when there are
       (seq (:addons cfg)) (assoc :addons? true)
+      ;; the Flow add-on installed: only then does the app render anything of it (its Processes views)
+      (some #(= "flow" (name %)) (keys (:addons cfg))) (assoc :flow? true)
       ;; the account menu shows the full address (kept on the person's meta: people/seen!)
       p (assoc :person (cond-> p (:email (meta p)) (assoc :email (:email (meta p)))))
       ;; signed in here (not by a proxy): the app offers «Sign out»
@@ -1065,6 +1069,19 @@
                          body)]
               (send-json! ex status (json/write-str body :escape-unicode false))))))
 
+(defn- processes-api!
+  "POST /api/processes {op list|process|step|case …} (loretile.server.processes)
+   — the Flow add-on's views, read off the graphs as the person: signed in,
+   who signed in; with sign-in off, anyone. 404 while no Flow add-on is
+   installed. EDN both ways."
+  [^HttpExchange ex]
+  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))]
+    (cond
+      (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
+      (not (map? b)) (send-text! ex 400 "POST {:op list|process|step|case …}")
+      :else (let [[status body] (processes/api (some-> *person* (select-keys [:id :name :roles])) b)]
+              (send-edn! ex status body)))))
+
 (defn- home-api!
   "POST /api/home {op …} (loretile.server.home) — the person's Home of tiles:
    signed in, the person is who signed in; with sign-in off, who the body's
@@ -1335,6 +1352,7 @@
       (= path "/api/cards") (cards-api! ex)
       (= path "/api/tasks") (tasks-api! ex)
       (= path "/api/home") (home-api! ex)
+      (= path "/api/processes") (processes-api! ex)
       (= path "/api/ticket") (ticket-api! ex)
       (= path "/api/people") (people-api! ex)
       (= path "/api/changeset") (changeset-api! ex)
@@ -1342,7 +1360,7 @@
       (= path "/api/conversations") (conversations-api! ex)
       (= path "/api/graphs") (if (and (= "GET" (.getRequestMethod ex)) (graphs/configured?))
                                (send-edn! ex 200 (let [vs (versions/latest-all)]
-                                                   (cond->> (mapv #(if-let [v (get vs (:id %))] (assoc % :version v) %) (graphs/list-graphs))
+                                                   (cond->> (packages/listed (mapv #(if-let [v (get vs (:id %))] (assoc % :version v) %) (graphs/list-graphs)))
                                                      ;; signed in: only what they may view, each with their :role
                                                      (access/on?) (access/visible *person*))))
                                (send-text! ex (if (graphs/configured?) 405 404) "GET the list of graphs"))
@@ -1385,6 +1403,8 @@
     (log "sign-in is on: ignoring" (str/join ", " (map pr-str ks)) "— only named clients ([:api :clients], [:mcp :clients], [:changesets :clients]) get in"))
   (config/start-reloading!)
   (when (graphs/configured?) (demos/seed!))
+  ;; the add-ons' own packs, demos and courses: asked in the background, until each answers
+  (when (graphs/configured?) (packages/start!))
   ;; sign-in on: graphs with no grant (made before, or while it was off) stay everyone's to edit
   (when (graphs/configured?) (access/turned-on!))
   ;; conversations a file from before E19 kept beside the graphs: into their own database, once

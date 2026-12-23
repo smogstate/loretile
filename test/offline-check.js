@@ -48,7 +48,7 @@ const ONT = 'urn:test:services', DATA = 'urn:test:fleet';
     // and the Learning model every server holds
     await page.goto(app.base + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(800);
     const listedUp = await page.$$eval('.graph-list li', (ls) => ls.length);
-    check(listedUp === 6, 'the Graphs list shows the server\'s three graphs, the Learning model and the «Core» and «Flow» packs: ' + listedUp);
+    check(listedUp === 5, 'the Graphs list shows the server\'s three graphs, the Learning model and the «Core» pack (no add-on: no Flow): ' + listedUp);
     await page.goto(app.base + '#/c/s1', { waitUntil: 'networkidle0' }); await sleep(800);
 
     const field = () => page.evaluateHandle(() => {

@@ -179,7 +179,7 @@
                                    (assoc-in [:server :public-dir] "../public")))
       (demos/seed!)
       (let [sh (home/shipped)]
-        (is (= #{"platform-model" "lending-model" "business-model"} (set (map #(subs % (count "urn:loretile:demo:")) (keys sh)))))
+        (is (= #{"platform-model" "business-model"} (set (map #(subs % (count "urn:loretile:demo:")) (keys sh)))))
         (doseq [[o ts] sh {:keys [id title query display]} ts]
           (is (nil? (:problems (query/check-view query (scenes/ontology-vocabulary o)))) (str id ": " (pr-str (:problems (query/check-view query (scenes/ontology-vocabulary o))))))
           (is (every? #(not (str/blank? (get title %))) [:ru :de :en]) (str id ": a title in every locale"))
@@ -193,8 +193,7 @@
           (is (= "bar" (:display (run "Services by tier"))))
           (is (= #{"critical" "standard" "experimental"} (set (map :label (:bars (run "Services by tier"))))))
           (is (= ["table" 6] ((juxt :display :total) (run "SLO below 99.9 %"))))
-          (is (= ["list" 3] ((juxt :display :total) (run "Human steps"))))
-          (is (= {:display "number" :value 1} (select-keys (run "Points of no return") [:display :value])))))
+          (is (= ["list" 3] ((juxt :display :total) (run "Stores with personal data"))))))
       (testing "a first visit adds two examples from a demo graph"
         (let [tiles (:tiles (ok (api {:id "a-new" :name "Новый"} {:op "list" :locale "en"})))]
           (is (= 5 (count tiles)))

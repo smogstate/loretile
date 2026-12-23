@@ -25,6 +25,7 @@
             [loretile.learn :as learn]
             [loretile.llm :as llm]
             [loretile.palette :as palette]
+            [loretile.processes :as proc]
             [loretile.profile :as profile]
             [loretile.query :as query]
             [loretile.results :as results]
@@ -148,6 +149,10 @@
               ;; conversations (2026-12-16): the person's own list; the open graph's own ones
               (= h "#/conversations") {:view :conversations}
               (= h "#/conversations/graph") {:view :graph-conversations}
+              ;; the Flow add-on's views (loretile.processes) — no route at all where it is not installed
+              (and (store/flow?) (= h "#/processes")) {:view :processes}
+              (and (store/flow?) (str/starts-with? h "#/process/")) {:view :process :id (js/decodeURIComponent (subs h 10))}
+              (and (store/flow?) (str/starts-with? h "#/case/")) {:view :case :id (js/decodeURIComponent (subs h 7))}
               (str/starts-with? h "#/learn/") {:view :learn :id (js/decodeURIComponent (subs h 8))}
               ;; a saved view (wiki/Views.md): replayed on the graph as it stands
               ;; (Back / Forward onto one: restore-map! puts its place back)
@@ -5806,6 +5811,13 @@
 
 (declare role-label)
 
+;; the Flow add-on's processes (loretile.processes) — offered only where it is installed
+(palette/view! :processes
+  {:label #(t :ui/processes) :icon :play :when store/flow? :load proc/refresh!
+   :rows #(when-let [{ps :processes} @proc/listed]
+            (cons {:label (t :ui/proc-all) :run (fn [] (goto! "#/processes"))}
+                  (for [x ps] {:label (:title x) :hint (:graph-title x) :run (fn [] (set! js/location.hash (proc/process-href (:graph x) (:id x))))})))})
+
 ;; several roles (wiki/Sign-In.md § 3c): act as one, or all — the top bar's drop-down's choice
 (palette/view! :act-as
   {:label #(t :ui/act-as) :icon :person :when #(> (count (store/held-roles)) 1)
@@ -7578,6 +7590,9 @@
          ;; graphs and ontologies are managed in their own views (Denis
          ;; 2026-11-19): open, rename, export, delete — the drawer only navigates
          [:a.nav-graphs {:role "button" :tab-index 0 :on-click #(go "#/graphs")} [icons/icon :graphs] (t :ui/graphs)]
+         ;; the Flow add-on's processes — only where it is installed (wiki/Flow.md § 1)
+         (when (store/flow?)
+           [:a.nav-processes {:role "button" :tab-index 0 :on-click #(go "#/processes")} [icons/icon :play] (t :ui/processes)])
          ;; the person's conversations; how many of theirs have news
          [:a.nav-conversations {:role "button" :tab-index 0 :on-click #(go "#/conversations")} [icons/icon :chat] (t :ui/conversations)
           (let [n (conv/unread)] (when (pos? n) [:span.conv-badge n]))]
@@ -8272,7 +8287,7 @@
        [:div.hint.link-hint (i18n/tk (fold/graph-kind kg) :ui/link-mode-hint)])
      (when-let [from @path-from]
        [:div.hint.path-hint (i18n/tk (fold/graph-kind kg) :ui/view-path-hint {"{title}" (title-of from)})])
-     (when-not (#{:catalog :learn :settings :graphs :ontology :conversations :graph-conversations :home} (:view @route))
+     (when-not (#{:catalog :learn :settings :graphs :ontology :conversations :graph-conversations :home :processes} (:view @route))
        [own-copy-note])
      (let [view (:view @route)
            split {:class (str "win-" (name (if (= :chat view) @chat/size @win-size)))}]
@@ -8283,7 +8298,7 @@
          [:div.split split [graphs-page] [chat/chat-view]]
          ;; no graph open (a first visit, the last one deleted): the Graphs view
          ;; stands for every screen of a graph (the learner's catalog spans graphs)
-         (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn :conversations :home} view)))
+         (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn :conversations :home :processes} view)))
          [graphs-page]
          :else
        (case view
@@ -8304,6 +8319,10 @@
          :ontology [ontology-page kg]
          :graphs [graphs-page]
          :home [home/page]
+         ;; the Flow add-on's (routed only where it is installed): a step's popup is the map's own
+         :processes [proc/page {:graph-name graph-name}]
+         :process ^{:key (str @store/current "/" (:id @route))} [proc/process-page @store/current (:id @route) (fn [id] [concept-panel kg id])]
+         :case ^{:key (str @store/current "/" (:id @route))} [proc/case-page @store/current (:id @route) (fn [id] [concept-panel kg id])]
          :conversations [conv/page {:graph-name graph-name :open! open-conversation!}]
          ;; the graph's own conversations (and its saved views'), from the top bar
          :graph-conversations [:div.page.conv-page

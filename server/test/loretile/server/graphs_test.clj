@@ -486,22 +486,6 @@
     (try
       (loretile.server.demos/seed!)
       (is (graphs/exists? guide) "seeded into a database that already held graphs")
-      (testing "«Lending»: its ontology includes «Core» and «Flow», the definitions graph is on it"
-        (let [lm (loretile.schema/demo-id "lending-model")
-              k (:kg (graphs/kg-of (loretile.schema/demo-id "lending")))]
-          (is (= #{"urn:loretile:pack:core:1.0.0" "urn:loretile:pack:flow:1.5.0"}
-                 (set (map :urn (get-in (graphs/heads lm) [:graph :includes])))))
-          (is (= lm (get-in k [:ontology :graph])))
-          (is (= 91 (count (:concepts k))))))
-      (testing "«Lending» is published at seed: its ontology 1.5.0, then its definitions' release r1 ON it — what Flow runs"
-        (let [lm (loretile.schema/demo-id "lending-model")
-              r (loretile.server.versions/version {:graph (loretile.schema/demo-id "lending") :version "r1"})]
-          (is (= ["1.5.0"] (mapv :version (loretile.server.versions/versions lm))))
-          (is (= "data" (:kind r)))
-          (is (= (str lm ":1.5.0") (get-in r [:ontology :urn])) "the release's ontology pin holds")
-          (is (= 91 (count (get-in r [:snapshot "nodes"]))))
-          (is (= [403 :read-only] (update (vec (loretile.server.versions/publish! (loretile.schema/demo-id "lending") {})) 1 :error))
-              "only the seeding publishes a demo")))
       (is (= {:deleted vineyard} (graphs/delete! vineyard)))
       (is (not-any? #{vineyard} (loretile.server.demos/seed!)) "a deleted demo is never seeded again")
       (is (not (graphs/exists? vineyard)))
@@ -519,7 +503,7 @@
     (try
       (seed-demos!)
       (let [files (filter #(str/ends-with? (.getName %) ".filters.edn") (.listFiles (java.io.File. "../kg/demo")))]
-        (is (= #{"platform-model" "lending-model" "business-model"} (set (map #(str/replace (.getName %) ".filters.edn" "") files))))
+        (is (= #{"platform-model" "business-model"} (set (map #(str/replace (.getName %) ".filters.edn" "") files))))
         (doseq [f files
                 :let [slug (str/replace (.getName f) ".filters.edn" "") gid (loretile.schema/demo-id slug)]
                 line (str/split-lines (slurp f :encoding "UTF-8")) :when (str/starts-with? line "{")
@@ -531,11 +515,9 @@
         (let [found (fn [demo text] (let [[r p] (loretile.server.scenes/checked [{:step "filter" :where text}])]
                                       (is (nil? p)) (count (:ids (loretile.server.scenes/replay (loretile.schema/demo-id demo) r)))))
               of (fn [slug] (into {} (for [f (loretile.server.scenes/filters (loretile.schema/demo-id slug))] [(:id f) (:text f)])))
-              plat (of "platform") lend (of "lending")]
+              plat (of "platform")]
           (is (= {"critical" 10 "experimental" 2 "personal-data" 3 "slo-below-999" 6 "us-east" 6}
-                 (into {} (for [[id t] plat :when (str/starts-with? id "platform-model.")] [(subs id 15) (found "platform" t)]))))
-          (is (= {"human-steps" 3 "point-of-no-return" 1 "changes-outside" 3 "large-loans" 0 "watch-list" 0}
-                 (into {} (for [[id t] lend :when (str/starts-with? id "lending-model.")] [(subs id 14) (found "lending" t)]))))))
+                 (into {} (for [[id t] plat :when (str/starts-with? id "platform-model.")] [(subs id 15) (found "platform" t)]))))))
       (finally (reset! config/current was)))))
 
 ;; seeded like the demos: once; an unedited one follows a release, an edited one is

@@ -1,5 +1,8 @@
-// «Lending», Flow's demo (wiki/Flow.md § 16, kg/demo/build_lending.py) on the
-// shipped pack «Flow» (build_pack_flow.py): listed with the examples in English;
+// «Lending», Flow's demo (wiki/Flow.md § 16) on the pack «Flow» — both CARRIED
+// BY THE ADD-ON (loretile-flow packs/: build_lending.py, build_pack_flow.py),
+// served here by a fake add-on from the Flow repository's files (FLOW_SRC,
+// default ../loretile-flow; skipped without it) and seeded by the core
+// (server/…/packages.clj): listed in English;
 // its definitions graph opens read-only and its map shows the process «Loan
 // approval» — twelve steps, the two checks run in parallel from «Receive» and
 // joined at «Score» (all, fail-fast), «Open account» undone by «Close account»,
@@ -10,21 +13,29 @@
 // business deadline, the mail templates and the document store (pack 1.4.0,
 // r5); the «Loan application» type marks its three personal fields and has a
 // payslip, a document; the ontology page names the Flow pack's version it
-// includes, and the pack's own page lists 1.5.0. Since r6 (pack 1.5.0) the AI
-// pre-assessment and the «Fraud review» child process are among its nodes.
+// includes, and the pack's own page lists 1.6.0. Since r6 (pack 1.5.0) the AI
+// pre-assessment and the «Fraud review» child process are among its nodes;
+// since r7 (pack 1.6.0) the CRM's signed webhook trigger, its case-ended
+// subscription and the daily «Portfolio review» schedule.
 // Usage: node test/lending-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
-const { startApp } = require('./lib/app');
+const fs = require('fs');
+const path = require('path');
+const { startApp, packagesFrom } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
+const COURSE = 'urn:loretile:demo:flow-guide';
 const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-model', FLOW = 'urn:loretile:pack:flow';
 
 (async () => {
-  // the demos seeded in English — the demo's own language
-  const app = await startApp({ demos: true, env: { APP_DEMOS_LOCALE: 'en' } });
+  const packs = path.join(process.env.FLOW_SRC || path.join(__dirname, '../../loretile-flow'), 'packs');
+  if (!fs.existsSync(path.join(packs, 'lending.en.edn'))) { console.log('SKIP the Flow add-on\'s packs are not at ' + packs + ' (FLOW_SRC)'); process.exit(0); }
+  // the demos seeded in English — the demo's own language; the add-on's packages too
+  const app = await startApp({ demos: true, env: { APP_DEMOS_LOCALE: 'en' },
+    packages: packagesFrom(packs, [[FLOW, 'pack-flow', ['urn:loretile:pack:core:1.0.0']], [ONTO, 'lending-model', [FLOW]], [DEFS, 'lending', [ONTO]], [COURSE, 'flow-guide', ['urn:loretile:demo:learning-model']]], 'en') });
   const BASE = app.base;
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   const page = await browser.newPage();
@@ -38,17 +49,24 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(300);
   const current = () => page.evaluate(() => cljs.core.deref(loretile.store.current));
   const text = (sel) => page.$eval(sel, (e) => e.textContent).catch(() => '');
+  // an add-on's graph is no core example: opened from its row like any server graph (read-only all the same)
+  const openRow = async (re) => {
+    await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
+    const ok = await page.evaluate((src) => { const t = [...document.querySelectorAll('.graph-list .entity-title')].find((e) => new RegExp(src).test(e.textContent)); if (t) t.click(); return !!t; }, re.source);
+    await sleep(700);
+    return ok;
+  };
 
-  // --- listed: two examples in English, the pack a model row of its own -------------------
+  // --- listed: the add-on's two graphs in English, the pack a model row of its own --------
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(600);
   const rows = await page.evaluate(() => [...document.querySelectorAll('.graph-list .entity-row')]
     .map((r) => ({ t: r.querySelector('.entity-title').textContent, ex: !!r.querySelector('.example-tag') })));
   const row = (t) => rows.find((r) => r.t === t);
-  check(row('Lending ontology')?.ex && row('Lending — processes')?.ex, 'the Graphs view lists «Lending» as examples, in English: ' + JSON.stringify(rows.filter((r) => /Lending/.test(r.t))));
+  check(!!row('Lending ontology') && !!row('Lending — processes'), 'the Graphs view lists «Lending», in English: ' + JSON.stringify(rows.filter((r) => /Lending/.test(r.t))));
   check(!!row('Flow') && !row('Flow').ex, 'the Flow pack is listed, no example: ' + JSON.stringify(row('Flow')));
 
   // --- the definitions: read-only, the process on the map ---------------------------------
-  check(await G.openDemo(page, BASE, /^Lending — processes$/), 'the definitions open from their row');
+  check(await openRow(/^Lending — processes$/), 'the definitions open from their row');
   await app.loaded(page); await sleep(1500);
   check(await current() === DEFS && await page.$('.app.read-only') !== null && await page.$('.rail .nav-add') === null,
     'the original opens read-only: no add on the rail');
@@ -83,11 +101,16 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   'message templates: Notify sends the decision mail by its mapping, Farewell the closed mail');
   check(/:node-set "documents" \{[^\n]*:kind :S3Store[^\n]*"flow\/max-bytes" 10485760/.test(log) && /:edge-set "loan-approval" :flow\/keeps-documents-in "documents"/.test(log),
     'the document store: S3, 10 MB, the process keeps its documents there');
+  check(/:node-set "crm" \{[^\n]*"flow\/signature-scheme" "standard-webhooks"/.test(log)
+    && /:edge-set "crm-loan-applied" :flow\/triggers "loan-approval"/.test(log) && /:edge-set "crm-loan-applied" :flow\/listens-on "crm"/.test(log)
+    && /:edge-set "crm-case-ended" :flow\/delivers-to "crm"/.test(log)
+    && /:node-set "daily-portfolio-review" \{[^\n]*"flow\/schedule" "30 7 \* \* 1-5"/.test(log),
+  'the webhook channel and triggers (pack 1.6.0, r7): the CRM signs its webhooks, a trigger starts Loan approval, a subscription tells the CRM a case ended, a schedule every working morning');
   const linked = await page.evaluate(() => document.querySelectorAll('svg.graph line.edge').length);
   check(linked >= 12, 'its transitions are drawn: ' + linked + ' links');
 
   // --- the ontology: Loan application's personal fields, the pack's version ---------------
-  check(await G.openDemo(page, BASE, /^Lending ontology$/), 'the ontology opens from its row');
+  check(await openRow(/^Lending ontology$/), 'the ontology opens from its row');
   await app.loaded(page); await sleep(800);
   check(await current() === ONTO, 'it is the lending ontology');
   await page.goto(BASE + '#/c/LoanApplication', { waitUntil: 'networkidle0' }); await sleep(1500);
@@ -99,7 +122,12 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
     'and its payslip, a flow/document (an uploaded file)');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(1200);
   const incl = await text('.includes');
-  check(/urn:loretile:pack:flow:1\.5\.0/.test(incl) && /urn:loretile:pack:core:1\.0\.0/.test(incl), 'it includes Flow 1.5.0 and Core 1.0.0: ' + incl);
+  check(/urn:loretile:pack:flow:1\.6\.0/.test(incl) && /urn:loretile:pack:core:1\.0\.0/.test(incl), 'it includes Flow 1.6.0 and Core 1.0.0: ' + incl);
+
+  // --- the add-on's course: in the catalog while the add-on is configured --------------------
+  await page.goto(BASE + '#/courses', { waitUntil: 'networkidle0' }); await sleep(800);
+  const cards = await page.$$eval('.course-card.listed-course h3', (es) => es.map((e) => e.textContent));
+  check(cards.includes('Working with processes'), 'the catalog lists the add-on\'s course «Working with processes»: ' + cards.join(' | '));
 
   // --- the pack's own page: its published version ------------------------------------------
   await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(500);
@@ -107,7 +135,7 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   await app.loaded(page); await sleep(800);
   check(await current() === FLOW, 'the Flow pack opens');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(1200);
-  check(/1\.5\.0/.test(await text('.version-list')), 'its page lists version 1.5.0: ' + await text('.version-list'));
+  check(/1\.6\.0/.test(await text('.version-list')), 'its page lists version 1.6.0: ' + await text('.version-list'));
 
   await browser.close();
   await app.stop();

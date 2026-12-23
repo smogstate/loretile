@@ -197,9 +197,6 @@
    [:learning-model :ui/demo-learning-model-t :ui/demo-learning-model]
    ;; «Бизнес», a ready model of how a business works (kg/demo/build_business_model.py)
    [:business-model :ui/demo-business-model-t :ui/demo-business-model]
-   ;; «Lending», Flow's demo: an ontology including Core and Flow, and a definitions graph on it (kg/demo/build_lending.py)
-   [:lending :ui/demo-lending-t :ui/demo-lending]
-   [:lending-model :ui/demo-lending-model-t :ui/demo-lending-model]
    [:guide :ui/demo-guide-t :ui/demo-guide]])
 
 (defn demo-title
@@ -442,6 +439,16 @@
    device id, no name typed in Settings — the server refuses any other."
   (some-> (js/document.querySelector "meta[name=loretile-backend]")
           (.getAttribute "content") reader/read-string :person))
+
+(def ^:private flow-installed
+  (boolean (some-> (js/document.querySelector "meta[name=loretile-backend]") (.getAttribute "content") reader/read-string :flow?)))
+
+(defn flow?
+  "Is the Flow add-on installed on this server ([:addons flow], the server's
+   backend meta)? THE ONE gate of everything of Flow in the app (wiki/Flow.md
+   § 1): false — no Processes entry, route, tile, notice or status."
+  []
+  flow-installed)
 
 (defonce author
   (r/atom (let [a (read-ls author-key nil)]

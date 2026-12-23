@@ -143,7 +143,9 @@
    or withdrawn already (by whom), not theirs to decide — else the reason."
   [e]
   (let [{:keys [status body]} (ex-data e)]
-    (cond (= "expired" (:error body)) (t :ui/task-expired)
+    (cond ;; Flow's edge did not answer (or its gateway said it is down): the card was never claimed
+          (and (:unreachable (ex-data e)) (store/flow?)) (t :ui/proc-decide-unavailable)
+          (= "expired" (:error body)) (t :ui/task-expired)
           (= "withdrawn" (:status body)) (t :ui/task-withdrawn)
           (:decided-by body) (t :ui/task-taken {"{name}" (or (not-empty (:decider-name body)) (:decided-by body))})
           (= 403 status) (t :ui/task-not-allowed)
@@ -154,11 +156,14 @@
    ticket: Authorization: Bearer <ticket>, {card graph outcome values}."
   [{:keys [id client graph decide-url]} outcome values]
   (p/let [{:keys [ticket]} (post-edn! "api/ticket" {:client client})
-          ^js r (js/fetch decide-url #js {:method "POST" :headers #js {"content-type" "application/json" "authorization" (str "Bearer " ticket)}
-                                          :body (js/JSON.stringify (clj->js {:card id :graph graph :outcome outcome :values values}))})
+          ^js r (-> (js/fetch decide-url #js {:method "POST" :headers #js {"content-type" "application/json" "authorization" (str "Bearer " ticket)}
+                                              :body (js/JSON.stringify (clj->js {:card id :graph graph :outcome outcome :values values}))})
+                    ;; the edge unreachable: nothing reached it, nothing was decided
+                    (p/catch (fn [e] (p/rejected (ex-info (ex-message e) {:unreachable true})))))
           text (.text r)]
     (when-not (.-ok r)
-      (p/rejected (ex-info text {:status (.-status r) :body (try (json text) (catch :default _ {:error text}))})))))
+      (p/rejected (ex-info text {:status (.-status r) :unreachable (contains? #{502 503 504} (.-status r))
+                                 :body (try (json text) (catch :default _ {:error text}))})))))
 
 (defn decide-task!
   "Card `c` decided `outcome` by the person (its form's `values` to its

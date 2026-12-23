@@ -56,6 +56,7 @@ release: engines
 test:
 	npx shadow-cljs compile test && node out/test.js
 	@node test/i18n-check.js
+	@node test/no-addon-content-check.js
 	@python3 kg/loretile/build.py --check
 	@node test/evals/score-test.js >/dev/null
 
@@ -69,7 +70,7 @@ test-server:
 
 checks:
 	@mkdir -p out/checks
-	@ls test/*-check.js | grep -v -e i18n-check -e mcp-check -e landing-check -e scale40k-server-check \
+	@ls test/*-check.js | grep -v -e i18n-check -e no-addon-content-check -e mcp-check -e landing-check -e scale40k-server-check \
 	  | xargs -P $(J) -I{} sh -c 'n=$$(basename {} -check.js); if CLJ_CONFIG=$$(mktemp -d) timeout 600 node {} > out/checks/$$n.log 2>&1; then echo "OK   $$n"; else echo "FAIL $$n"; fi' \
 	  | tee out/checks/summary.txt
 	@! grep -q FAIL out/checks/summary.txt
@@ -100,7 +101,7 @@ docker:
 # version. There is no browser-only bundle: the app needs its server.
 VERSION ?= $(GIT_COMMIT)
 BUNDLE := dist/loretile-app
-DEMOS := pack-core pack-flow learning-model sql infosec vineyard platform-model platform guide business-model lending-model lending
+DEMOS := pack-core learning-model sql infosec vineyard platform-model platform guide business-model
 LOCALES := ru de en
 bundle: release
 	@rm -rf $(BUNDLE) && mkdir -p $(BUNDLE)/css $(BUNDLE)/js $(BUNDLE)/demo $(BUNDLE)/models

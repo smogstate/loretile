@@ -1973,3 +1973,66 @@ svg.kind-ico { width: 17px; height: 17px; flex: none; color: var(--kind); stroke
 .tile-menu p { margin: 6px 10px; font-size: 12px; }
 .tile-edit .fx { margin: 0; }
 .card-tile-preview { margin: 8px 0; }
+
+/* Processes — the Flow add-on's views (loretile.processes), only where it is installed */
+.proc-page { max-width: 1200px; margin: 0 auto; padding: 16px; box-sizing: border-box; width: 100%; }
+.proc-page h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.proc-page h2 .ico { width: 20px; height: 20px; flex: none; }
+.proc-list, .proc-cases, .proc-recent, .proc-checks, .proc-receipts, .proc-documents { list-style: none; padding: 0; margin: 8px 0; }
+.proc-row { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 12px 14px; margin-bottom: 10px; }
+.proc-row-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.proc-title { font-weight: 600; font-size: 17px; }
+.proc-graph, .proc-row-meta { font-size: 13px; overflow-wrap: anywhere; }
+.proc-row-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0; }
+.proc-counts { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; }
+.proc-count { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.proc-count b { color: var(--fg); font-variant-numeric: tabular-nums; }
+.proc-count.st-parked b, .proc-count.st-parked { color: var(--stale); }
+.proc-count.st-failed b, .proc-count.st-failed { color: var(--danger); }
+.proc-unavailable { font-size: 14px; margin: 6px 0; }
+.proc-health { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; font-size: 14px; margin: 4px 0 10px; }
+.proc-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ready); display: inline-block; margin-right: 4px; }
+.proc-health.down .proc-dot { background: var(--danger); }
+.proc-crumb { margin: 0; font-size: 13px; }
+.proc-split { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; margin: 10px 0; }
+.proc-diagram-wrap { flex: 1 1 320px; min-width: 0; }
+.proc-diagram { width: 100%; height: auto; display: block; }
+.proc-step rect { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+.proc-step { cursor: pointer; }
+.proc-step:hover rect, .proc-step.selected rect { stroke: var(--accent); }
+.proc-step.done rect { fill: var(--ready-soft); stroke: var(--ready); }
+.proc-step.current rect { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 3; }
+.proc-step-title { font-size: 13px; fill: var(--fg); }
+.proc-step-mark { font-size: 13px; fill: var(--ready); }
+.proc-glyph path { fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.proc-edge path { fill: none; stroke: var(--muted); stroke-width: 1.4; }
+.proc-edge.k-deadline path, .proc-edge.loop path { stroke-dasharray: 5 4; }
+.proc-edge.k-deadline path { stroke: var(--stale); }
+.proc-arrow { fill: var(--muted); }
+.proc-edge-label { font-size: 11px; fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.proc-step-panel { flex: 1 1 300px; min-width: 0; max-width: 100%; }
+.proc-step-panel .panel { position: static; max-height: none; width: auto; }
+.proc-ai { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; font-size: 14px; }
+.proc-ai h3, .proc-ai h4 { margin: 8px 0 4px; }
+.proc-ladder { margin: 4px 0; padding-left: 20px; }
+.proc-accuracy { margin: 4px 0; }
+.proc-timeline { list-style: none; padding: 0; margin: 8px 0; border-left: 2px solid var(--line); }
+.proc-run { position: relative; padding: 4px 0 10px 16px; overflow-wrap: anywhere; }
+.proc-run::before { content: ""; position: absolute; left: -6px; top: 10px; width: 10px; height: 10px; border-radius: 50%; background: var(--ready); }
+.proc-run.running::before { background: var(--accent); }
+.proc-run-head { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+.proc-who { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+.proc-who .ico { width: 14px; height: 14px; }
+.proc-run-time, .proc-run-outcome, .proc-decision, .proc-advice { font-size: 13px; }
+.proc-advice { color: var(--accent); }
+.proc-receipt { font-size: 12px; padding: 1px 0; }
+.proc-receipt-status { font-weight: 600; }
+.proc-receipt.st-error .proc-receipt-status, .proc-checks .st-failed { color: var(--danger); }
+.proc-documents li { font-size: 12px; display: flex; gap: 4px; align-items: center; }
+.proc-documents .ico { width: 14px; height: 14px; }
+.proc-case-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.proc-conv-link { display: inline-flex; align-items: center; gap: 4px; }
+.proc-conv-link .ico { width: 16px; height: 16px; }
+.proc-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; font-size: 13px; margin: 6px 0; }
+.proc-fields dt { color: var(--muted); }
+.proc-fields dd { margin: 0; overflow-wrap: anywhere; }

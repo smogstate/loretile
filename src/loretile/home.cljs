@@ -20,6 +20,7 @@
             [loretile.filters :as filters]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.identity :as identity]
+            [loretile.processes :as proc]
             [loretile.scene :as scene]
             [loretile.store :as store]
             [loretile.sync :as sync]))
@@ -164,6 +165,7 @@
       (case (:kind x)
         "my-tasks" (t :ui/home-kind-my-tasks) "mentions" (t :ui/home-kind-mentions)
         "not-reviewed" (t :ui/home-kind-not-reviewed) "watches" (t :ui/home-kind-watches)
+        "processes" (t :ui/home-kind-processes) "flow-health" (t :ui/home-kind-flow-health)
         (suggest-name (:query x) (vocabulary-of (:graph x)))))))
 
 (defn- cell [x c]
@@ -208,6 +210,8 @@
     :else
     (case (:display res)
       "number" [:div.tile-number-wrap
+                ;; Flow's status (operators): does its edge answer, when it last did — the number is the parked cases
+                (when-let [h (:health res)] [proc/health h])
                 [:div.tile-number (when (:open res) {:role "button" :tab-index 0 :on-click #(open! x (:open res))})
                  (.toLocaleString (or (:value res) 0))]
                 (when (seq (:links res))
@@ -358,7 +362,11 @@
                                                                 :display (:display e) :made-by "shipped"})}
                          (:title e) [:span.muted (str " · " (:graph-title e))]]))]
          [:<>
-          (for [k ["my-tasks" "mentions" "not-reviewed" "watches"] :when (not (have k))]
+          (for [k (cond-> ["my-tasks" "mentions" "not-reviewed" "watches"]
+                    ;; the Flow add-on's kinds, only where it is installed; its status for operators
+                    (store/flow?) (conj "processes")
+                    (and (store/flow?) (:operator? @proc/listed)) (conj "flow-health"))
+                :when (not (have k))]
             ^{:key k} [:button {:role "menuitem" :class (str "home-add-" k) :on-click #(add {:kind k})}
                        (t (keyword "ui" (str "home-kind-" k)))])
           [:button.home-examples {:role "menuitem" :on-click #(do (reset! sub :examples)
@@ -369,7 +377,7 @@
           [:p.muted.home-pin-hint (t :ui/home-pin-hint)]])])))
 
 (defn page []
-  (r/with-let [_ (load!) plus (r/atom false)]
+  (r/with-let [_ (do (load!) (when (store/flow?) (proc/refresh!))) plus (r/atom false)]
     (let [ts @tiles]
       [:div.page.home-page
        [:div.home-head
@@ -381,7 +389,8 @@
        (when-let [s @said] [:p.home-said {:role "status"} s])
        (cond (nil? ts) [:p.muted (t :ui/home-loading)]
              (empty? ts) [:p.muted.home-empty (t :ui/home-empty)]
-             :else [:ul.home-grid (for [x ts] ^{:key (:id x)} [tile x])])])))
+             ;; a Flow tile left from when the add-on was installed: nothing of it renders now
+             :else [:ul.home-grid (for [x ts :when (or (store/flow?) (not (#{"processes" "flow-health"} (:kind x))))] ^{:key (:id x)} [tile x])])])))
 
 ;; --- the assistant's card --------------------------------------------------------------------
 

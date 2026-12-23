@@ -18,6 +18,8 @@ const ONT = 'urn:test:addon:onto', DATA = 'urn:test:addon:defs';
   const addon = http.createServer((req, res) => {
     let b = ''; req.on('data', (d) => { b += d; });
     req.on('end', () => {
+      // it carries no packages (GET /packages, asked at the server's start): 404
+      if (req.url.startsWith('/packages')) { res.writeHead(404); return res.end(); }
       asked.push([JSON.parse(b), req.headers.authorization]);
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify([{ node: 's1', text: 'Step S1 has no outcome row', severity: 'error' },

@@ -114,7 +114,8 @@
 
  ;; add-ons asked for a graph's problems (E13), shown with its gaps:
  ;; POST <url>/problems {graph node?} → [{node? text severity}]
- ;; :addons {"flow" {:url "https://flow.acme.com/checker" :token "…"}}            ; env: ADDONS (EDN)
+ ;; :addons {"flow" {:url "https://flow.acme.com/checker" :token "…" :pack "urn:loretile:pack:flow"}}  ; env: ADDONS (EDN)
+ ;;   — its own graphs (Flow's pack, «Lending», its course) are fetched from <url>/packages and seeded read-only
  ;;   … with actions (E2): :edge "https://flow.acme.com" (the browser posts <edge>/action; else :url)
  ;;   :pack "urn:loretile:pack:flow" (whose names its actions use); the actions it serves at GET <url>/actions,
  ;;   or :actions [{:id "start" :type "flow/Process" :title "Start" :form "case-type" :requires [:no-gaps :released]}]

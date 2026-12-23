@@ -24,6 +24,64 @@
    :ui/topic-added {:ru "Добавлено: «{title}»" :de "Hinzugefügt: „{title}“" :en "Added: “{title}”"}
    :ui/add {:ru "Добавить" :de "Hinzufügen" :en "Add"}
    :ui/cancel {:ru "Отмена" :de "Abbrechen" :en "Cancel"}
+   ;; Processes — the Flow add-on's views (loretile.processes), only where it is installed
+   :ui/processes {:ru "Процессы" :de "Prozesse" :en "Processes"}
+   :ui/proc-all {:ru "Все процессы" :de "Alle Prozesse" :en "All processes"}
+   :ui/proc-unavailable {:ru "Процессы сейчас недоступны" :de "Prozesse sind gerade nicht verfügbar" :en "Processes are unavailable right now"}
+   :ui/proc-decide-unavailable {:ru "Процессы недоступны — ничего не решено, попробуйте чуть позже"
+                                :de "Prozesse sind nicht verfügbar — nichts wurde entschieden, versuchen Sie es gleich noch einmal"
+                                :en "Processes are unavailable — nothing was decided, try again shortly"}
+   :ui/proc-none {:ru "В графах, которые вы читаете, процессов нет." :de "In den Graphen, die Sie lesen, gibt es keine Prozesse." :en "No processes in the graphs you can read."}
+   :ui/proc-not-found {:ru "Не найдено — или у вас нет доступа." :de "Nicht gefunden — oder kein Zugriff." :en "Not found — or not yours to read."}
+   :ui/proc-release {:ru "Выпуск {version}" :de "Release {version}" :en "Release {version}"}
+   :ui/proc-no-release {:ru "Нет одобренного выпуска" :de "Kein freigegebenes Release" :en "No approved release"}
+   :ui/proc-state-running {:ru "в работе" :de "läuft" :en "running"}
+   :ui/proc-state-parked {:ru "остановлено" :de "angehalten" :en "parked"}
+   :ui/proc-state-failed {:ru "сбой" :de "fehlgeschlagen" :en "failed"}
+   :ui/proc-state-completed {:ru "завершено" :de "abgeschlossen" :en "completed"}
+   :ui/proc-state-cancelled {:ru "отменено" :de "abgebrochen" :en "cancelled"}
+   :ui/proc-health-ok {:ru "Flow на связи" :de "Flow ist erreichbar" :en "Flow is reachable"}
+   :ui/proc-seen {:ru "последний ответ {when}" :de "zuletzt erreicht {when}" :en "last seen {when}"}
+   :ui/proc-parked {:ru "остановленных дел: {n}" :de "angehaltene Fälle: {n}" :en "parked cases: {n}"}
+   :ui/proc-diagram {:ru "Схема процесса" :de "Prozessdiagramm" :en "Process diagram"}
+   :ui/proc-deadline {:ru "по сроку" :de "bei Fristablauf" :en "on deadline"}
+   :ui/proc-cases {:ru "Дела" :de "Fälle" :en "Cases"}
+   :ui/proc-no-cases {:ru "Дел пока нет." :de "Noch keine Fälle." :en "No cases yet."}
+   :ui/proc-ladder {:ru "Лестница решения" :de "Entscheidungsleiter" :en "Decision ladder"}
+   :ui/proc-rung-rules {:ru "правила" :de "Regeln" :en "rules"}
+   :ui/proc-rung-ai {:ru "ИИ" :de "KI" :en "AI"}
+   :ui/proc-rung-person {:ru "человек" :de "Mensch" :en "person"}
+   :ui/proc-auto-threshold {:ru "ИИ решает сам, когда нижняя граница не ниже {th} и ответов людей не меньше {n}"
+                            :de "Die KI entscheidet allein, wenn die Untergrenze mindestens {th} ist und mindestens {n} Antworten von Menschen vorliegen"
+                            :en "The AI decides alone when the lower bound reaches {th} on at least {n} people's labels"}
+   :ui/proc-never-auto {:ru "ИИ сам не решает: порога нет" :de "Die KI entscheidet nie allein: keine Schwelle" :en "The AI never decides alone: no threshold"}
+   :ui/proc-person-only {:ru "только человек: {list}" :de "nur ein Mensch: {list}" :en "a person only: {list}"}
+   :ui/proc-spot {:ru "выборочная проверка: {p}" :de "Stichprobe: {p}" :en "spot checks: {p}"}
+   :ui/proc-accuracy {:ru "Измеренная точность по исходам" :de "Gemessene Genauigkeit je Ergebnis" :en "Measured accuracy per outcome"}
+   :ui/proc-col-outcome {:ru "Исход" :de "Ergebnis" :en "Outcome"}
+   :ui/proc-col-labels {:ru "Верно / ответов людей" :de "Richtig / Antworten von Menschen" :en "Correct / people's labels"}
+   :ui/proc-col-bound {:ru "Нижняя граница Уилсона" :de "Wilson-Untergrenze" :en "Wilson lower bound"}
+   :ui/proc-col-threshold {:ru "Порог" :de "Schwelle" :en "Threshold"}
+   :ui/proc-accuracy-none {:ru "Решений с измерениями пока нет." :de "Noch keine Entscheidungen mit Messwerten." :en "No decisions with measurements yet."}
+   :ui/proc-accuracy-gap {:ru "Ответы людей хранит Flow; здесь — цифры, которые записали последние решения."
+                          :de "Die Antworten von Menschen bewahrt Flow; hier stehen die Zahlen, die die letzten Entscheidungen festhielten."
+                          :en "People's labels are kept in Flow; shown here are the figures the latest decisions recorded."}
+   :ui/proc-recent {:ru "Последние решения" :de "Letzte Entscheidungen" :en "Recent decisions"}
+   :ui/proc-checks {:ru "Проверки одобренного выпуска" :de "Prüfungen des freigegebenen Release" :en "Checks of the approved release"}
+   :ui/proc-timeline {:ru "Ход дела" :de "Verlauf des Falls" :en "Timeline"}
+   :ui/proc-who-ai {:ru "ИИ · {name}" :de "KI · {name}" :en "AI · {name}"}
+   :ui/proc-who-system {:ru "система" :de "System" :en "system"}
+   :ui/proc-running-now {:ru "идёт сейчас" :de "läuft gerade" :en "in progress"}
+   :ui/proc-outcome {:ru "исход: {o}" :de "Ergebnis: {o}" :en "outcome: {o}"}
+   :ui/proc-advice {:ru "Совет ИИ — решает человек" :de "Rat der KI — ein Mensch entscheidet" :en "AI advice — a person decides"}
+   :ui/proc-evidence {:ru "основание: верно {labels}, нижняя граница {lb}, порог {th}" :de "Grundlage: richtig {labels}, Untergrenze {lb}, Schwelle {th}"
+                      :en "evidence: {labels} correct, lower bound {lb}, threshold {th}"}
+   :ui/proc-climbed {:ru "выше по лестнице: {why}" :de "die Leiter hinauf: {why}" :en "handed up: {why}"}
+   :ui/proc-status-success {:ru "успех" :de "Erfolg" :en "success"}
+   :ui/proc-status-error {:ru "ошибка" :de "Fehler" :en "error"}
+   :ui/proc-conversation {:ru "Обсуждение дела" :de "Diskussion des Falls" :en "The case's conversation"}
+   :ui/home-kind-processes {:ru "Процессы" :de "Prozesse" :en "Processes"}
+   :ui/home-kind-flow-health {:ru "Состояние Flow" :de "Flow-Status" :en "Flow status"}
    ;; Home of tiles (loretile.home)
    :ui/home {:ru "Главная" :de "Startseite" :en "Home"}
    :ui/pin-to-home {:ru "На Главную" :de "Auf die Startseite" :en "Pin to Home"}
@@ -1430,10 +1488,6 @@
    :ui/demo-learning-model {:ru "онтология для курсов: факты, понятия, процедуры, принципы, решения, разделы и заблуждения" :de "Ontologie für Kurse: Fakten, Begriffe, Verfahren, Prinzipien, Urteile, Abschnitte und Fehlvorstellungen" :en "an ontology for courses: facts, concepts, procedures, principles, judgments, sections and misconceptions"}
    :ui/demo-business-model-t {:ru "Бизнес" :de "Geschäft" :en "Business"}
    :ui/demo-business-model {:ru "онтология: процессы и шаги, роли и команды, системы, бизнес-объекты, документы, правила, показатели" :de "Ontologie: Prozesse und Schritte, Rollen und Teams, Systeme, Geschäftsobjekte, Dokumente, Regeln, Kennzahlen" :en "an ontology: processes and steps, roles and teams, systems, business objects, documents, rules, measures"}
-   :ui/demo-lending-model-t {:ru "Онтология кредитования" :de "Kreditontologie" :en "Lending ontology"}
-   :ui/demo-lending-model {:ru "онтология: заявка на кредит с персональными полями, формы, роли, каналы — на пакетах «Основа» и «Flow»" :de "Ontologie: ein Kreditantrag mit personenbezogenen Feldern, Formulare, Rollen, Kanäle — auf den Paketen «Basis» und «Flow»" :en "an ontology: a loan application with personal fields, forms, roles, channels — on the «Core» and «Flow» packs"}
-   :ui/demo-lending-t {:ru "Кредитование — процессы" :de "Kreditvergabe — Prozesse" :en "Lending — processes"}
-   :ui/demo-lending {:ru "определения Flow: процесс «Одобрение кредита» с таблицей оценки, задачами, вызовом и тестами — на «Онтологии кредитования»" :de "Flow-Definitionen: der Prozess «Kreditgenehmigung» mit Bewertungstabelle, Aufgaben, Aufruf und Tests — auf der «Kreditontologie»" :en "Flow definitions: the process «Loan approval» with a scoring table, tasks, a call and tests — on the «Lending ontology»"}
    :ui/demo-platform-model-t {:ru "Онтология платформы" :de "Plattformontologie" :en "Platform ontology"}
    :ui/demo-platform-model {:ru "онтология: типы, поля, форматы значений, правила связей" :de "Ontologie: Typen, Felder, Werteformate, Verknüpfungsregeln" :en "an ontology: types, fields, value formats, link rules"}
    :ui/load-demo {:ru "Загрузить демо-граф" :de "Demo-Graph laden" :en "Load the demo graph"}

@@ -39,6 +39,7 @@
 (defonce ^:private down (atom #{}))     ; add-ons logged as failing, until they answer again
 (defonce ^:private failed (atom {}))    ; name → when it last failed: not asked again for `retry-ms`
 (def retry-ms "A failed add-on is not asked again for this long." 30000)
+(defonce ^:private seen (atom {}))      ; name → when it last answered (its problems or its actions)
 
 (def severities #{"error" "warning" "info"})
 
@@ -65,6 +66,7 @@
       (if (= 200 (.statusCode r))
         (let [ps (clean name (json/read-str (.body r) :key-fn keyword))]
           (swap! failed dissoc name)
+          (swap! seen assoc name (System/currentTimeMillis))
           (when (contains? @down name) (swap! down disj name) (log "add-on" name "answers again"))
           ps)
         (throw (ex-info (str "HTTP " (.statusCode r)) {}))))
@@ -155,6 +157,7 @@
           r (.send ^HttpClient @client (.build req) (HttpResponse$BodyHandlers/ofString))]
       (if (= 200 (.statusCode r))
         (let [b (json/read-str (.body r))]
+          (swap! seen assoc name (System/currentTimeMillis))
           (vec (keep normal (take 100 (if (sequential? b) b (get b "actions"))))))
         (throw (ex-info (str "HTTP " (.statusCode r)) {}))))
     (catch Exception e
@@ -180,6 +183,15 @@
   []
   (boolean (some (fn [[n a]] (and (nil? (:actions a)) (:failed? (get @declared (clojure.core/name n)))))
                  (config/get-in-config [:addons]))))
+
+(defn reach
+  "Does add-on `name` answer — {:reachable? :seen (when it last did, ms)}?
+   Its served declarations asked as `declarations` keeps them (a failure again
+   in `unknown-ms`); with declarations in config, whether its problems failed."
+  [name a]
+  (declarations name a)
+  {:reachable? (if (some? (:actions a)) (not (contains? @down name)) (not (:failed? (get @declared name))))
+   :seen (get @seen name)})
 
 (defn- renamer
   "Pack `pack`'s names (under its own suggested prefix) → as graph `kg`'s

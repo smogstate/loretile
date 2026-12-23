@@ -26,12 +26,15 @@
             [loretile.server.config :as config]
             [loretile.server.conversations :as conversations]
             [loretile.server.demos :as demos]
+            [loretile.server.packages :as packages]
             [loretile.server.graphs :as graphs]
+            [loretile.server.processes :as processes]
             [loretile.server.projection :as proj]
             [loretile.server.scenes :as scenes]
             [loretile.server.watches :as watches]))
 
-(def kinds #{"query" "view" "my-tasks" "mentions" "not-reviewed" "watches"})
+(def kinds #{"query" "view" "my-tasks" "mentions" "not-reviewed" "watches" "processes" "flow-health"})
+(def flow-kinds "The kinds that exist only while the Flow add-on is installed (wiki/Flow.md § 1)." #{"processes" "flow-health"})
 (def displays "How a tile shows what it found." #{"number" "list" "table" "bar" "map"})
 (def sizes #{"small" "wide"})
 (def made-bys #{"pin" "assistant" "default" "shipped" "person"})
@@ -86,9 +89,10 @@
    each demo ontology ships with, read from its file (build_platform.write_tiles)."
   []
   (let [dir (io/file (config/get-in-config [:server :public-dir]) "demo")]
-    (into {} (for [s demos/slugs
-                   :let [f (io/file dir (str s ".tiles.edn"))]
-                   :when (.isFile f)]
+    (into (packages/shipped-tiles)
+          (for [s demos/slugs
+                :let [f (io/file dir (str s ".tiles.edn"))]
+                :when (.isFile f)]
                [(schema/demo-id s)
                 (vec (for [l (str/split-lines (slurp f :encoding "UTF-8")) :when (str/starts-with? l "{")]
                        (update (edn/read-string l) :id #(str s "." %))))]))))
@@ -263,6 +267,18 @@
       (let [ws (filter #(visible? (first %)) (q "SELECT graph, kind, ref FROM watches WHERE owner=? ORDER BY created" (:id who)))]
         {:state "ok" :display "number" :value (count ws)
          :links (vec (for [[g k ref] (take 5 ws)] {:label (str k " " ref) :graph g}))})
+      ;; the Flow add-on's (wiki/Flow.md § 1): read only while it is installed — the app shows none otherwise
+      (and (flow-kinds kind) (nil? (processes/installed))) {:state "no-access"}
+      (= "processes" kind)
+      (let [{:keys [processes]} (processes/listed who)]
+        {:state "ok" :display "number" :value (count processes)
+         :links (vec (for [x (take 5 processes)]
+                       {:label (:title x) :href "#/processes" :n (get-in x [:counts "running"] 0)}))})
+      (= "flow-health" kind)
+      (let [{:keys [operator? available? seen parked]} (processes/listed who)]
+        (if operator?
+          {:state "ok" :display "number" :value parked :health {:available? available? :seen seen}}
+          {:state "no-access"}))
       :else {:state "needs-fix" :problems [(str "no kind " kind)]})))
 
 ;; --- writing ----------------------------------------------------------------------------
@@ -277,6 +293,7 @@
   (let [{:keys [kind title graph query view-id display size made-by]} t]
     (cond
       (not (kinds kind)) (refused (str "kind: " (str/join " | " (sort kinds))))
+      (and (flow-kinds kind) (nil? (processes/installed))) (refused "no Flow add-on is installed")
       (and (some? title) (not (and (string? title) (<= (count title) 200)))) (refused "title: at most 200 characters")
       (and display (not (displays display))) (refused (str "display: " (str/join " | " (sort displays))))
       (and size (not (sizes size))) (refused "size: small | wide")

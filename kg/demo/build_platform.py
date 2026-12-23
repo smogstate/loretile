@@ -178,6 +178,8 @@ TILES = [
      "MATCH (s:Service) RETURN s.tier AS tier, count(*) AS services ORDER BY services DESC", "bar"),
     ("slo-below-999", L("SLO ниже 99,9 %", "SLO below 99.9 %", "SLO unter 99,9 %"),
      "MATCH (s:Service) WHERE s.slo < 99.9 RETURN s, s.tier AS tier, s.slo AS slo ORDER BY slo", "table"),
+    ("personal-data-stores", L("Хранилища с персональными данными", "Stores with personal data", "Speicher mit personenbezogenen Daten"),
+     "MATCH (n:Store) WHERE n.pii RETURN n ORDER BY n.title", "list"),
 ]
 
 # --- the data ----------------------------------------------------------------------

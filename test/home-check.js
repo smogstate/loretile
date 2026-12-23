@@ -258,21 +258,21 @@ const ONT = 'urn:test:home:services', DATA = 'urn:test:home:fleet';
     await page.click('.home-examples');
     await page.waitForSelector('.home-example', { timeout: 10000 }).catch(() => {});
     const exs = await page.evaluate(() => [...document.querySelectorAll('.home-example')].map((e) => e.textContent));
-    check(exs.some((e) => /Сервисы по уровню/.test(e)) && exs.some((e) => /Шаги людей/.test(e)), 'From the examples: the demos\' shipped tiles (' + exs.length + ')');
+    check(exs.some((e) => /Сервисы по уровню/.test(e)) && exs.some((e) => /Хранилища с персональными данными/.test(e)), 'From the examples: the demos\' shipped tiles (' + exs.length + ')');
     const n0 = (await tileTitles()).length;
-    await page.evaluate(() => [...document.querySelectorAll('.home-example')].find((e) => /Шаги людей/.test(e.textContent)).click());
+    await page.evaluate(() => [...document.querySelectorAll('.home-example')].find((e) => /Хранилища с персональными данными/.test(e.textContent)).click());
     await page.waitForFunction((n) => document.querySelectorAll('.home-grid .tile').length === n + 1, { timeout: 10000 }, n0).catch(() => {});
-    // the one just added — the last «Шаги людей» (a first visit's default is another)
-    await page.waitForFunction(() => { const e = [...document.querySelectorAll('.home-grid .tile')].filter((e) => e.querySelector('.tile-title').textContent === 'Шаги людей').pop(); return e && e.querySelector('.tile-list li'); }, { timeout: 15000 }).catch(() => {});
-    const steps = await page.evaluate(() => [...document.querySelectorAll('.home-grid .tile')].filter((e) => e.querySelector('.tile-title').textContent === 'Шаги людей').pop().querySelectorAll('.tile-list li').length);
-    const twice = (await tileTitles()).filter((x) => x === 'Шаги людей').length;
-    check(steps === 3, 'an example added: Lending\'s three human steps as a list (' + steps + ')');
+    // the one just added — the last «Хранилища с персональными данными» (a first visit's default is another)
+    await page.waitForFunction(() => { const e = [...document.querySelectorAll('.home-grid .tile')].filter((e) => e.querySelector('.tile-title').textContent === 'Хранилища с персональными данными').pop(); return e && e.querySelector('.tile-list li'); }, { timeout: 15000 }).catch(() => {});
+    const steps = await page.evaluate(() => [...document.querySelectorAll('.home-grid .tile')].filter((e) => e.querySelector('.tile-title').textContent === 'Хранилища с персональными данными').pop().querySelectorAll('.tile-list li').length);
+    const twice = (await tileTitles()).filter((x) => x === 'Хранилища с персональными данными').length;
+    check(steps === 3, 'an example added: Platform\'s three stores with personal data as a list (' + steps + ')');
 
     // (11) removed
-    await menu('Шаги людей', '.tile-remove');
+    await menu('Хранилища с персональными данными', '.tile-remove');
     await page.waitForFunction((n) => document.querySelectorAll('.home-grid .tile').length === n, { timeout: 10000 }, n0).catch(() => {});
     await home();
-    check((await tileTitles()).filter((x) => x === 'Шаги людей').length === twice - 1, 'removed, and gone after a reload');
+    check((await tileTitles()).filter((x) => x === 'Хранилища с персональными данными').length === twice - 1, 'removed, and gone after a reload');
 
     // (12) Home is reached from the drawer, the palette and the account menu… and fits a phone and a tablet
     await page.goto(app.base + '#/', { waitUntil: 'networkidle0' });
