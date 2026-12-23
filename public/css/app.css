@@ -10,6 +10,13 @@
   --json-key: #5a4430; --json-str: #3a7337; --json-num: #2f5f9e; --json-bool: #8a4a9a; --json-nul: #72685d;
   --lvl-system: var(--bg); --lvl-galaxy: #ebe9f1; --lvl-universe: #dfe3ee;
   /* a graph's kind (2026-12-22): one accent each, in small places only */
+  --edge: #9aa3ad; --edge-hi: #3d5a80;
+  /* types' palettes (ui/palettes): an ontology picks one, calm by default */
+  --pal-calm-1: #4f6fb0; --pal-calm-2: #3f8f8a; --pal-calm-3: #b5843a; --pal-calm-4: #8a64aa; --pal-calm-5: #b5647a; --pal-calm-6: #6f8f3f; --pal-calm-7: #5f7385; --pal-calm-8: #a8673f;
+  --pal-vivid-1: #2f6fe0; --pal-vivid-2: #00a19b; --pal-vivid-3: #d18100; --pal-vivid-4: #8e44d8; --pal-vivid-5: #e0457a; --pal-vivid-6: #49a72e; --pal-vivid-7: #0094d0; --pal-vivid-8: #d0582a;
+  --pal-earth-1: #8a5a2b; --pal-earth-2: #6b7a3a; --pal-earth-3: #b08a3e; --pal-earth-4: #7a4a3a; --pal-earth-5: #5a6b4a; --pal-earth-6: #a0703a; --pal-earth-7: #6e5a45; --pal-earth-8: #8a8a50;
+  --pal-ocean-1: #1f5f9e; --pal-ocean-2: #1f8a8a; --pal-ocean-3: #2f8a5a; --pal-ocean-4: #3a6fb5; --pal-ocean-5: #148f9e; --pal-ocean-6: #4a9a7a; --pal-ocean-7: #2a4f7a; --pal-ocean-8: #5a8fb0;
+  --pal-colour-blind-1: #c28600; --pal-colour-blind-2: #209ce2; --pal-colour-blind-3: #009E73; --pal-colour-blind-4: #a1960d; --pal-colour-blind-5: #0072B2; --pal-colour-blind-6: #D55E00; --pal-colour-blind-7: #CC79A7; --pal-colour-blind-8: #949494;
   --onto: #5b5bd6; --data: #12a594; }
 :root[data-theme="dark"] {
   --bg: #171310; --fg: #ece5da; --muted: #a3988a; --card: #211c17;
@@ -19,6 +26,12 @@
   --panel: rgba(33,28,23,.92); --hover: rgba(255,255,255,.08); --danger: #e5675a;
   --json-key: #e3c79a; --json-str: #8fc58a; --json-num: #7fb0ea; --json-bool: #d39be0; --json-nul: #9d9387;
   --lvl-system: var(--bg); --lvl-galaxy: #171826; --lvl-universe: #0d1120;
+  --edge: #7f8892; --edge-hi: #9cb8e0;
+  --pal-calm-1: #7d9be0; --pal-calm-2: #5cb3ad; --pal-calm-3: #d9a75a; --pal-calm-4: #b48cd2; --pal-calm-5: #d98ca0; --pal-calm-6: #9cbf5f; --pal-calm-7: #8ea3b5; --pal-calm-8: #d08e63;
+  --pal-vivid-1: #6f9bff; --pal-vivid-2: #3fd6cf; --pal-vivid-3: #ffb340; --pal-vivid-4: #b783ff; --pal-vivid-5: #ff7aa6; --pal-vivid-6: #7fdc5c; --pal-vivid-7: #4cc3ff; --pal-vivid-8: #ff8a5c;
+  --pal-earth-1: #c49464; --pal-earth-2: #a6b56a; --pal-earth-3: #dcb76a; --pal-earth-4: #b78070; --pal-earth-5: #94a882; --pal-earth-6: #d6a06a; --pal-earth-7: #ab957d; --pal-earth-8: #c2c288;
+  --pal-ocean-1: #6aa2e0; --pal-ocean-2: #5ac7c7; --pal-ocean-3: #6cc79a; --pal-ocean-4: #82a8ec; --pal-ocean-5: #52c6d4; --pal-ocean-6: #86cfae; --pal-ocean-7: #7c9cc8; --pal-ocean-8: #95c0dc;
+  --pal-colour-blind-1: #F0B000; --pal-colour-blind-2: #70C4F0; --pal-colour-blind-3: #1FBF90; --pal-colour-blind-4: #F5EB60; --pal-colour-blind-5: #3C9BE0; --pal-colour-blind-6: #F07A30; --pal-colour-blind-7: #E096C0; --pal-colour-blind-8: #B8B8B8;
   --onto: #9b9ef0; --data: #3cc9b3; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
@@ -29,6 +42,12 @@
     --panel: rgba(33,28,23,.92); --hover: rgba(255,255,255,.08); --danger: #e5675a;
   --json-key: #e3c79a; --json-str: #8fc58a; --json-num: #7fb0ea; --json-bool: #d39be0; --json-nul: #9d9387;
   --lvl-system: var(--bg); --lvl-galaxy: #171826; --lvl-universe: #0d1120;
+  --edge: #7f8892; --edge-hi: #9cb8e0;
+  --pal-calm-1: #7d9be0; --pal-calm-2: #5cb3ad; --pal-calm-3: #d9a75a; --pal-calm-4: #b48cd2; --pal-calm-5: #d98ca0; --pal-calm-6: #9cbf5f; --pal-calm-7: #8ea3b5; --pal-calm-8: #d08e63;
+  --pal-vivid-1: #6f9bff; --pal-vivid-2: #3fd6cf; --pal-vivid-3: #ffb340; --pal-vivid-4: #b783ff; --pal-vivid-5: #ff7aa6; --pal-vivid-6: #7fdc5c; --pal-vivid-7: #4cc3ff; --pal-vivid-8: #ff8a5c;
+  --pal-earth-1: #c49464; --pal-earth-2: #a6b56a; --pal-earth-3: #dcb76a; --pal-earth-4: #b78070; --pal-earth-5: #94a882; --pal-earth-6: #d6a06a; --pal-earth-7: #ab957d; --pal-earth-8: #c2c288;
+  --pal-ocean-1: #6aa2e0; --pal-ocean-2: #5ac7c7; --pal-ocean-3: #6cc79a; --pal-ocean-4: #82a8ec; --pal-ocean-5: #52c6d4; --pal-ocean-6: #86cfae; --pal-ocean-7: #7c9cc8; --pal-ocean-8: #95c0dc;
+  --pal-colour-blind-1: #F0B000; --pal-colour-blind-2: #70C4F0; --pal-colour-blind-3: #1FBF90; --pal-colour-blind-4: #F5EB60; --pal-colour-blind-5: #3C9BE0; --pal-colour-blind-6: #F07A30; --pal-colour-blind-7: #E096C0; --pal-colour-blind-8: #B8B8B8;
   --onto: #9b9ef0; --data: #3cc9b3; } }
 
 * { box-sizing: border-box; }
@@ -195,12 +214,13 @@ svg.graph { display: block; background: var(--map-bg, var(--bg)); touch-action: 
   background-size: var(--grid, 28px) var(--grid, 28px); background-position: var(--grid-x, 0) var(--grid-y, 0); }
 .scheme-warm { --map-bg: color-mix(in srgb, #d9822b 8%, var(--bg)); --muted: #c98a4b; }
 .node { cursor: pointer; }
-.edge-text { font-size: 11px; fill: var(--muted-fg, var(--muted)); paint-order: stroke; stroke: var(--map-bg, var(--bg)); stroke-width: 3px; cursor: pointer; }
+.edge-text { font-size: 10.5px; fill: var(--edge-hi); paint-order: stroke; stroke: var(--map-bg, var(--bg)); stroke-width: 3px; cursor: pointer; }
 .edge-text:hover { fill: var(--accent); }
-/* a name with no clear spot (ui/place-edge-labels) shows only on hover or
-   selection of an end or the edge — drawn above the nodes, it lets taps through */
+/* the calmer map: a relation's name only on the selected node's links (.lit) and
+   while its link or an end is hovered ([data-hover]); one with no clear spot
+   (ui/place-edge-labels, .crowded) lets taps through */
 .edge-text.crowded { pointer-events: none; }
-.edge-text.crowded:not(.lit):not([data-hover]) { display: none; }
+.edge-text:not(.lit):not([data-hover]) { display: none; }
 .edge-loop { stroke-width: 1.5; }
 .node .node-body { fill: var(--muted); stroke: var(--card); stroke-width: 2;
   filter: drop-shadow(0 1px 3px rgba(0,0,0,.15)); }
@@ -210,8 +230,12 @@ svg.graph { display: block; background: var(--map-bg, var(--bg)); touch-action: 
 .tile-stale .node-body { fill: var(--stale); }
 .tile-accepted .node-body { fill: var(--accent); }
 /* course focus: targets ringed, prerequisite closure dashed, the rest dimmed */
-.node.dim { opacity: .28; }
-.edge.dim { opacity: .15; }
+.node.dim { opacity: .2; }
+.edge.dim { opacity: .1; }
+/* a selection (ui/sel-focus): its neighbourhood (.near) and links (.lit) lit, the rest dimmed */
+.graph.has-sel .node:not(.near) { opacity: .2; }
+.graph.has-sel .edge:not(.lit) { opacity: .1; }
+/* (no transition: tested, it costs a 400-node map frames) */
 .node.in-target .node-body { stroke: var(--accent); stroke-width: 3.5; }
 .node.in-closure .node-body { stroke: var(--accent); stroke-width: 2.5; stroke-dasharray: 4 3; }
 /* course panel rows */
@@ -236,17 +260,31 @@ a.chip { text-decoration: none; color: inherit; }
 /* an ontology graph: an interface a dashed ring, a value type an outline (the legend's marks) */
 .node.kind-interface .node-body { stroke: var(--fg); stroke-width: 2; stroke-dasharray: 5 3; }
 .node.kind-value-type .node-body { fill: var(--card); stroke: var(--muted); stroke-width: 4; }
-.node-label { font-size: 12.5px; font-weight: 600; fill: var(--fg);
-  text-anchor: middle; paint-order: stroke; stroke: var(--bg);
-  stroke-width: 3px; stroke-linejoin: round; }
+/* calmer titles: regular weight (hubs and the selection 600), haloed in the map's ground */
+.node-label { font-size: 12px; font-weight: 400; fill: var(--fg);
+  text-anchor: middle; paint-order: stroke; stroke: var(--map-bg, var(--bg));
+  stroke-width: 4px; stroke-linejoin: round; }
+.node.hub .node-label, .node-label.sel-label { font-weight: 600; }
 .node-sub { font-size: 10.5px; fill: var(--muted); text-anchor: middle;
-  paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+  paint-order: stroke; stroke: var(--map-bg, var(--bg)); stroke-width: 3px; }
+/* soft cluster grounds (ui/grounds): a type's faint ground, its name in small caps */
+.grounds { pointer-events: none; }
+/* one shape per type (ui/grounds): opacity on the path, so its fill and its rounding stroke are one layer */
+.ground path { opacity: .08; stroke-linejoin: round; }
+:root[data-theme="dark"] .ground path { opacity: .1; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .ground path { opacity: .1; } }
+.ground-name { font-size: 13px; font-weight: 600; fill: var(--fg); text-anchor: middle; paint-order: stroke; stroke: var(--map-bg, var(--bg)); stroke-width: 4px; }
+.ground-n { font-size: 10.5px; fill: var(--muted); text-anchor: middle; paint-order: stroke; stroke: var(--map-bg, var(--bg)); stroke-width: 3px; }
+.graph.has-sel .ground { opacity: .5; }
 .node-ghost { cursor: pointer; }
-.edge { stroke: var(--line); stroke-width: 1.4; fill: none; }
-.edge-requires { stroke: var(--accent); stroke-width: 1.7; }
-.edge-is-confused-with { stroke: var(--confuse); stroke-dasharray: 4 3; }
+/* quiet links: thin, translucent, one colour; the kind of link told by its dash;
+   the selected node's own links (.lit) stronger */
+.edge { stroke: var(--edge); stroke-width: calc(1.1px * var(--ek, 1)); fill: none; opacity: .55; }
+.edge.lit { stroke: var(--edge-hi); stroke-width: calc(1.8px * var(--ek, 1)); opacity: 1; }
+.edge-is-confused-with { stroke-dasharray: 4 3; }
 .edge-generalizes, .edge-part-of, .edge-see-also { stroke-dasharray: 2 4; }
-#arrow path { fill: var(--accent); }
+#arrow path { fill: var(--edge); }
+#arrow-hi path { fill: var(--edge-hi); }
 .empty { min-height: 60vh; display: flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 10px; color: var(--muted); }
 .empty .empty-ico { width: 48px; height: 48px; stroke-width: 1.2; }
@@ -747,7 +785,7 @@ label.pair { display: inline-flex; align-items: center; gap: 6px; white-space: n
 .key-status.ok { color: var(--ready); }
 .key-status.bad { color: #c0392b; }
 /* map labels: a wider halo so edges stop running through them (#11) */
-.node-label, .node-sub { stroke-width: 5px; }
+.node-label, .node-sub { stroke-width: 4px; }
 .map-tools { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
 .legend-wrap { position: relative; }
 .nav-legend { font-weight: 700; font-size: 16px; }
@@ -777,7 +815,7 @@ button.tracker { background: none; border: 0; padding: 4px 6px; cursor: pointer;
 
 /* map level of detail (graph review 2026-10-03): counts only when zoomed in,
    hovered or selected; far out, only well-connected topics keep titles */
-.graph.lod-mid .node-sub, .graph.lod-far .node-sub { display: none; }
+.graph .node-sub { display: none; }
 .graph .node.selected .node-sub, .graph .node:hover .node-sub { display: inline; }
 .graph.lod-far .node:not(.hub):not(.selected):not(:hover) .node-label { display: none; }
 .nav-layout .ico { width: 17px; height: 17px; }
@@ -1907,7 +1945,9 @@ svg.kind-ico { width: 17px; height: 17px; flex: none; color: var(--kind); stroke
 .kind-tag.k-onto, .kind-tag.k-data { background: color-mix(in srgb, var(--kind) 15%, transparent); color: var(--kind); }
 .graph-switch.k-onto .graph-name .graph-title, .graph-switch.k-data .graph-name .graph-title { color: var(--kind); }
 .app.k-onto .map-wrap, .app.k-data .map-wrap { border-top: 3px solid var(--kind); }
-.app.k-onto .edge { stroke: color-mix(in srgb, var(--onto) 55%, var(--line)); stroke-width: 1.5; }
+.app.k-onto .edge { stroke: color-mix(in srgb, var(--onto) 55%, var(--line)); stroke-width: 1.3; }
+.app.k-onto .edge.lit { stroke: var(--onto); stroke-width: 2; }
+.app.k-onto #arrow-hi path { fill: var(--onto); }
 .app.k-onto #arrow path { fill: color-mix(in srgb, var(--onto) 70%, var(--line)); }
 .app.k-onto .edge-text { font-style: italic; fill: var(--onto); }
 .node rect.node-body { fill: var(--card); stroke: var(--onto); stroke-width: 1.6; filter: drop-shadow(0 1px 2px rgba(0,0,0,.08)); }
@@ -2125,3 +2165,29 @@ svg.kind-ico { width: 17px; height: 17px; flex: none; color: var(--kind); stroke
 .graph .halo-g { pointer-events: none; }
 .graph .halo-g .halo { animation: halo-glow 1.4s ease-in-out infinite alternate; }
 @media (prefers-reduced-motion: reduce) { .graph .halo-g .halo { animation: none; filter: drop-shadow(0 0 4px var(--halo-c)); } }
+
+/* case page: waiting and deciding */
+.proc-waiting { border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; margin: 10px 0; background: var(--card); }
+.proc-waiting.settled { border-color: var(--line); }
+.proc-waiting-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0; font-weight: 600; }
+.proc-waiting-head .proc-due { font-weight: 400; text-decoration: underline dotted; cursor: help; }
+.proc-waiting .task-cards .task-card { margin: 8px 0 0; border-color: transparent; padding: 0; background: none; }
+.proc-why { margin: 6px 0 0; }
+.task-outcomes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.task-outcome.ends { border-color: var(--danger); color: var(--danger); }
+.task-confirm p { margin: 0 0 6px; }
+.task-case-link { margin-left: auto; }
+.addon-actions-apart { margin-left: auto; padding-left: 12px; border-left: 1px solid var(--line); display: inline-flex; gap: 8px; }
+.addon-action-confirm { border: 1px solid var(--danger); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.addon-action-confirm p { margin: 0 0 6px; }
+@media (pointer: coarse) {
+  .task-outcome, .task-confirm .btn, .task-open-conv, .addon-action, .addon-action-confirm .btn { min-height: 44px; }
+}
+/* an ontology's palette of types (ui/palette-section): each scheme by its eight hues */
+.palettes { display: grid; gap: 6px; max-width: 520px; }
+.palette { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.palette.on { border-color: var(--accent); background: var(--accent-soft); }
+.palette input { width: auto; margin: 0; }
+.palette-name { flex: 1; min-width: 0; }
+.palette-swatches { display: flex; gap: 3px; }
+.palette-swatches .swatch { margin: 0; width: 14px; height: 14px; }

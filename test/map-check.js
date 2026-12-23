@@ -43,7 +43,16 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.mouse.move(box.x, box.y);
   for (let i = 0; i < 6; i++) { await page.mouse.wheel({ deltaY: -150 }); await sleep(60); }
   await sleep(200);
-  check(await page.$eval('svg.graph', (s) => s.classList.contains('lod-near')) && (await subShown()) === true, 'zoomed in, every topic shows its counts');
+  // the calmer map (2026-12-23): the counts line only on hover or selection, at any zoom
+  check(await page.$eval('svg.graph', (s) => s.classList.contains('lod-near')) && (await subShown()) === false, 'zoomed in, the counts line is still hidden');
+  const subAt = await page.evaluate(() => { const c = (n) => { const r = n.querySelector('.node-body').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+    const g = [...document.querySelectorAll('.node:not(.selected)')].find((n) => { if (!n.querySelector('.node-sub')) return false; const [x, y] = c(n);
+      return document.elementFromPoint(x, y)?.closest('.node') === n; });
+    return g ? [...c(g), g.querySelector(':scope > title').textContent] : null; });
+  if (subAt) { await page.mouse.move(subAt[0], subAt[1]); await sleep(100); }
+  check(subAt && await page.evaluate((t) => { const g = [...document.querySelectorAll('.node')].find((n) => n.querySelector(':scope > title').textContent === t);
+    return getComputedStyle(g.querySelector('.node-sub')).display !== 'none'; }, subAt && subAt[2]), 'a hovered topic shows its counts');
+  await page.mouse.move(box.x, box.y);
   for (let i = 0; i < 16; i++) { await page.mouse.wheel({ deltaY: 200 }); await sleep(40); }
   await sleep(200);
   const far = await page.evaluate(() => ({ lod: document.querySelector('svg.graph').getAttribute('class'),

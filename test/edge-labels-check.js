@@ -1,12 +1,14 @@
 // Relation names on the map (ui/place-edge-labels, 2026-12-04; Denis: «broken
 // edge labels on graph, e.g. writes to» — drawn under the nodes at the edge's
-// middle, a node standing there ate them). On a platform graph like the
+// middle, a node standing there ate them) — ON DEMAND since the calmer map
+// (2026-12-23): only the selected node's links name their relation, any other
+// while its link or an end is hovered. On a platform graph like the
 // README's (services, stores, queues, teams; calls / reads from / writes to /
 // owned by / publishes to / consumes), once the layout settles — the whole map,
-// then a scene: the names are the top layer; no shown name sits on a node's
-// circle or title; no two shown names overlap; every relation has its name,
-// shown or revealed by hovering one of its ends; a topic selected, all its
-// names shown and none overlapping — two relations between one pair too.
+// then a scene: the names are the top layer; with nothing selected none is
+// shown; every relation has its name, revealed by hovering one of its ends; a
+// topic selected, its names — and only its — shown, none on a node's circle or
+// title, none overlapping — two relations between one pair too.
 // Usage: node test/edge-labels-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
@@ -76,15 +78,13 @@ async function settle(page) {
 }
 
 async function judge(page, where) {
+  // the pointer off the map's nodes (a fit may have moved one under it)
+  await page.mouse.move(640, 815); await page.mouse.move(5, 300); await sleep(200);
   const s = await survey(page);
-  const shown = s.labels.filter((l) => l.shown).map((l) => ({ ...l, ...shrink(l) }));
+  const shown = s.labels.filter((l) => l.shown);
   check(s.above, `${where}: the relation names are the top layer, above every node`);
   check(s.labels.length === s.edges && s.edges > 0, `${where}: every relation has its name (${s.labels.length} names, ${s.edges} relations)`);
-  const onNode = shown.filter((l) => s.circles.some((c) => onCircle(l, c)) || s.titles.some((t) => meets(l, shrink(t))));
-  check(onNode.length === 0, `${where}: no shown name sits on a node or its title (${shown.length} shown${onNode.length ? '; on one: ' + onNode.map((l) => l.text).join(', ') : ''})`);
-  const pairs = [];
-  shown.forEach((a, i) => shown.slice(i + 1).forEach((b) => { if (meets(a, b)) pairs.push(a.text + '/' + b.text); }));
-  check(pairs.length === 0, `${where}: no two shown names overlap${pairs.length ? ' (' + pairs.join(', ') + ')' : ''}`);
+  check(shown.length === 0, `${where}: nothing selected, no name is shown (${shown.length} shown)`);
   // the hidden ones show while one of their ends is hovered
   const seen = new Set(s.labels.filter((l) => l.shown).map((l) => l.i));
   const hidden = s.labels.length - seen.size;
@@ -93,8 +93,17 @@ async function judge(page, where) {
     await page.mouse.move(x, y); await sleep(30);
     (await page.evaluate(() => [...document.querySelectorAll('svg.graph .edge-text')].map((el) => getComputedStyle(el).display !== 'none'))).forEach((v, i) => v && seen.add(i));
   }
+  // … or their link itself (an end may lie under another node's chip)
+  if (seen.size < s.labels.length) {
+    const mids = await page.evaluate(() => [...document.querySelectorAll('svg.graph path.edge:not(.edge-ghost)')].map((l) => {
+      const p = l.getPointAtLength(l.getTotalLength() / 2).matrixTransform(l.getScreenCTM()); return [p.x, p.y]; }));
+    for (const [x, y] of mids) {
+      await page.mouse.move(x, y); await sleep(30);
+      (await page.evaluate(() => [...document.querySelectorAll('svg.graph .edge-text')].map((el) => getComputedStyle(el).display !== 'none'))).forEach((v, i) => v && seen.add(i));
+    }
+  }
   await page.mouse.move(5, 300);
-  check(seen.size === s.labels.length, `${where}: every name is shown or revealed by hovering an end (${hidden} crowded, ${s.labels.length - seen.size} never seen)`);
+  check(seen.size === s.labels.length, `${where}: every name is revealed by hovering an end (${hidden} hidden, ${s.labels.length - seen.size} never seen${seen.size < s.labels.length ? ': ' + s.labels.filter((l) => !seen.has(l.i)).map((l) => l.text).join(', ') : ''})`);
   return s;
 }
 
@@ -105,12 +114,17 @@ async function selected(page, where, title, pair) {
   const at = await page.evaluate((t) => { const g = [...document.querySelectorAll('svg.graph .node')].find((n) => n.querySelector(':scope > title').textContent === t);
     const b = g.querySelector('.node-body').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }, title);
   await page.mouse.click(at[0], at[1]); await sleep(600); await settle(page);
+  await page.mouse.move(5, 300); await sleep(100);
   const s = await survey(page);
   const shown = s.labels.filter((l) => l.shown).map((l) => ({ ...l, ...shrink(l) }));
   const pairs = [];
   shown.forEach((a, i) => shown.slice(i + 1).forEach((b) => { if (meets(a, b)) pairs.push(a.text + '/' + b.text); }));
   check(pair.every((t) => shown.some((l) => l.text === t)) && pairs.length === 0,
     `${where}, «${title}» selected: ${pair.join(' and ')} both shown, no two shown names overlap${pairs.length ? ' (' + pairs.join(', ') + ')' : ''}`);
+  // its names only: as many as its links (`lit`), each on a link of it
+  const lit = await page.evaluate(() => document.querySelectorAll('svg.graph .edge.lit').length);
+  check(shown.length === lit && lit > 0, `${where}, «${title}» selected: only its own links name their relation (${shown.length} names, ${lit} links of it)`);
+
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/edge-labels-${title}.png` });
   await page.mouse.click(5, 300); await sleep(300);
 }
@@ -134,17 +148,23 @@ async function selected(page, where, title, pair) {
   await settle(page);
   const s = await judge(page, 'the whole map');
   check(s.circles.length === 36, `the platform graph is drawn (${s.circles.length} nodes)`);
-  // a name is still clickable where it is shown: it opens its relation
-  const sel = await page.evaluate(() => { const t = [...document.querySelectorAll('svg.graph .edge-text')].find((el) => getComputedStyle(el).display !== 'none' && el.textContent === 'writes to');
+  await selected(page, 'the whole map', 'Order service', ['writes to', 'reads from']);
+  // a name is still clickable where it is shown (Order service selected again): it opens its relation
+  { const at = await page.evaluate(() => { const g = [...document.querySelectorAll('svg.graph .node')].find((n) => n.querySelector(':scope > title').textContent === 'Order service');
+    const b = g.querySelector('.node-body').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; });
+    await page.mouse.click(at[0], at[1]); await sleep(600); }
+  const sel = await page.evaluate(() => { const t = [...document.querySelectorAll('svg.graph .edge-text')].find((el) => getComputedStyle(el).display !== 'none' && !el.classList.contains('crowded'));
     if (!t) return null; const r = t.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
   if (sel) { await page.mouse.click(sel[0], sel[1]); await sleep(800); }
   check(sel && /\/c\//.test(await page.evaluate(() => location.hash)), 'a shown name, tapped, opens its relation');
   await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(500);
-  await selected(page, 'the whole map', 'Order service', ['writes to', 'reads from']);
+  await page.mouse.click(5, 300); await sleep(300);
 
   // a scene: the order service and two steps around it
   await page.evaluate(() => window.loretileSceneStep('{:step "expand" :id "order" :depth 2}'));
   await sleep(1500); await settle(page);
+  // framed whole («0»): every end can be hovered
+  await page.mouse.move(5, 300); await page.keyboard.press('0'); await sleep(800);
   await judge(page, 'a scene');
 
   // the ontology: Service → Queue by «publishes to» and «consumes», Service → Store by two more

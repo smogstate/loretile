@@ -436,7 +436,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   cw = await cewOf('cew — онтология');
   check(cw.rels.length === RELS.length && cw.extra.length === 0, 'then the held types and their relations: ' + cw.rels.length + '/' + RELS.length + ' ' + cw.extra.join(', '));
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(2500);
-  const drawn = await page.evaluate(() => [document.querySelectorAll('svg.graph line.edge').length, [...document.querySelectorAll('svg.graph .edge-text')].map((e) => e.textContent)]);
+  const drawn = await page.evaluate(() => [document.querySelectorAll('svg.graph path.edge').length, [...document.querySelectorAll('svg.graph .edge-text')].map((e) => e.textContent)]);
   check(drawn[0] >= RELS.length + 2 && ['belongs to', 'breaches', 'concerns', 'is governed by'].every((w) => drawn[1].includes(w)), 'the ontology\'s map draws them: ' + drawn[0] + ' links');
 
   // a reply cut at the output cap: the document is read again in halves, and the second half's

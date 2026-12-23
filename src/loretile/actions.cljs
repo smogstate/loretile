@@ -100,21 +100,37 @@
     (do (swap! answers dissoc [gid node]) (swap! forms assoc [gid node] {:action (:id a) :values {} :whole (parts/item (some-> (:form a) keyword))}))
     (run-action! gid node a nil)))
 
+(defonce ^:private confirming (r/atom nil))   ; [gid node action-id] asking to be confirmed
+
 (defn section
-  "The node's actions — absent when none applies — the open form, the last answer."
-  [gid node]
+  "The node's actions — absent when none applies — the open form, the last
+   answer. `opts` {:confirm {action-id words} — those asked to be confirmed
+   in place first (never window.confirm), :apart #{action-id} — set apart
+   from the others, at the row's end}: the caller knows which of an add-on's
+   actions undo work (Flow's Cancel, loretile.processes)."
+  [gid node & [{:keys [confirm apart]}]]
   (let [as (sync/addon-actions gid node)
         k [gid node]
         {:keys [action values tried?]} (get @forms k)
         p (profile-of gid)
         open (some #(when (= action (:id %)) %) as)
-        {:keys [busy? href text error] :as ans} (get @answers k)]
+        {:keys [busy? href text error] :as ans} (get @answers k)
+        sure (some #(when (= @confirming (conj k (:id %))) %) as)
+        button (fn [a] ^{:key (str (:addon a) "/" (:id a))}
+                 [:button.btn.addon-action {:data-action (:id a) :disabled busy?
+                                            :on-click #(if (get confirm (:id a)) (reset! confirming (conj k (:id a))) (begin! gid node a))} (label a)])]
     (when (or (seq as) ans)
       [:div.addon-actions
        [:div.row
-        (for [a as]
-          ^{:key (str (:addon a) "/" (:id a))}
-          [:button.btn.addon-action {:data-action (:id a) :disabled busy? :on-click #(begin! gid node a)} (label a)])]
+        (for [a (remove #(contains? apart (:id %)) as)] (button a))
+        (when-let [xs (seq (filter #(contains? apart (:id %)) as))]
+          [:span.addon-actions-apart (for [a xs] (button a))])]
+       (when sure
+         [:div.addon-action-confirm {:role "alertdialog" :aria-label (label sure)}
+          [:p (get confirm (:id sure))]
+          [:div.row
+           [:button.btn.danger.addon-action-confirm-yes {:on-click #(do (reset! confirming nil) (begin! gid node sure))} (t :ui/confirm)]
+           [:button.btn.addon-action-confirm-back {:on-click #(reset! confirming nil)} (t :ui/confirm-back)]]])
        (when (and open (seq (:wizard open)))
          ;; the form type's WIZARD: the same values and parts, walked in pages; the same body
          ^{:key (str (:addon open) "/" (:id open))}

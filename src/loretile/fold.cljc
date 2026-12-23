@@ -1567,6 +1567,8 @@
                       (true? (:symmetric? w)) (assoc :symmetric? true))))]
     (profile/normalize (cond-> {:id "ontology" :title (or (get-in kg [:graph :title]) "")
                                 :node-types types :relations rels}
+                         ;; its types' palette (ui/palettes): carried to every data graph in its copy
+                         (string? (get-in kg [:graph :palette])) (assoc :palette (get-in kg [:graph :palette]))
                          (seq interfaces) (assoc :interfaces interfaces)
                          (seq value-types) (assoc :value-types value-types)))))
 

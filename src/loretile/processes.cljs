@@ -22,9 +22,11 @@
             [promesa.core :as p]
             [reagent.core :as r]
             [loretile.actions :as actions]
+            [loretile.conversations :as conv]
             [loretile.fields :as fields]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
+            [loretile.identity :as identity]
             [loretile.profile :as profile]
             [loretile.store :as store]
             [loretile.typing :as typing]))
@@ -54,13 +56,16 @@
   "An r/atom holding `body`'s answer (`:loading` first, nil when it fails),
    asked again after each action the add-on answered (`actions/answered`) —
    at once and once more a moment later, the engine's own write may land
-   after its answer (Start's new case, Retry's state). → [the atom, stop!]."
+   after its answer (Start's new case, Retry's state). → [the atom, stop!,
+   ask! — asked again now and a few times over the next seconds (the engine
+   moves a case after a decision in its own time)]."
   [body]
   (let [v (r/atom :loading) k (gensym "asking") timers (atom [])
         load! #(-> (call! body) (p/then (fn [x] (reset! v x))) (p/catch (fn [_] (when (= :loading @v) (reset! v nil)))))]
     (load!)
     (add-watch actions/answered k (fn [_ _ _ _] (load!) (swap! timers conj (js/setTimeout load! 1500))))
-    [v (fn [] (remove-watch actions/answered k) (run! js/clearTimeout @timers))]))
+    [v (fn [] (remove-watch actions/answered k) (run! js/clearTimeout @timers))
+     (fn [] (load!) (doseq [ms [1000 2500 5000 10000]] (swap! timers conj (js/setTimeout load! ms))))]))
 
 (defn available?
   "Did Flow's edge answer when last asked? True before the first answer (no
@@ -412,13 +417,56 @@
        ^{:key k} [:<> [:dt {:data-field k} (if f (fields/field-label f) (fields/humanize k))]
                   [:dd (if f (fields/shown-text node f v) (fields/shown-value node v))]])]))
 
+(defn- relative
+  "Epoch ms `at` from now in the reader's words — «in 2 days», «3 hours ago»."
+  [at]
+  (let [s (/ (- at (js/Date.now)) 1000) a (js/Math.abs s)
+        [n unit] (cond (< a 3600) [(/ s 60) "minute"] (< a 86400) [(/ s 3600) "hour"] :else [(/ s 86400) "day"])]
+    (.format (js/Intl.RelativeTimeFormat. (name @i18n/locale) #js {:numeric "auto"}) (js/Math.round n) unit)))
+
+(defn- who-decides "A card's roles in words, or «anyone»." [{:keys [roles]}]
+  (if (seq roles) (str/join ", " (map fields/humanize roles)) (t :ui/proc-anyone)))
+
+(defn- waiting
+  "What the case waits on: per card, «Waiting for: <roles> — step <step> ·
+   due <in …>» (the date on hover); then its decision — the task card itself
+   (conv/task-card) when this person may decide it, else in one line why not:
+   they started the case, decided an earlier step, lack the role, it is past
+   its deadline, or someone decided it already (who, when). `reload!` after a
+   decision: the case moves on."
+  [cards d ws reload!]
+  (let [step-title (fn [sid] (or (some #(when (= sid (:id %)) (profile/shown % :title)) (:steps d)) sid))]
+    [:<>
+     (for [{:keys [id status deadline step may why decider-name decided-by claimed-at outcome] :as c} cards
+           :let [role (who-decides c) open? (= "open" status)]]
+       ^{:key id}
+       [:section.proc-waiting {:data-card id :class (when-not open? "settled")}
+        [:p.proc-waiting-head {:role "status"}
+         [icons/icon (if open? :clock :person)]
+         [:span (t (if open? :ui/proc-waiting :ui/proc-waited) {"{who}" role "{step}" (step-title step)})]
+         (when (and open? deadline)
+           [:<> " · " [:time.proc-due {:date-time (.toISOString (js/Date. deadline)) :title (when-said deadline)}
+                       (t :ui/proc-due {"{when}" (relative deadline)})]])]
+        (cond
+          may [:ul.task-cards [conv/task-card c (constantly nil) {:here? true :on-decided reload! :words ws}]]
+          :else
+          [:p.muted.proc-why {:data-why why}
+           (case why
+             "initiator" (t :ui/proc-why-initiator {"{role}" role})
+             "excluded" (t :ui/proc-why-excluded {"{role}" role})
+             "role" (t :ui/proc-why-role {"{role}" role})
+             "expired" (t :ui/task-expired)
+             "withdrawn" (t :ui/task-withdrawn)
+             "decided" (t :ui/proc-why-decided {"{name}" (or (not-empty decider-name) decided-by) "{when}" (when-said claimed-at) "{outcome}" (word ws outcome)})
+             (t :ui/proc-why-role {"{role}" role}))])])]))
+
 (defn case-page
   "#/g/<cases>/case/<id>: the case — its fields by their labels, the Start
    form's parts each a group under its relation's name, its references — its
    actions, the diagram with its position, the timeline."
   [gid cid popup]
-  (r/with-let [[v stop!] (asking {:op "case" :graph gid :case cid}) sel (r/atom nil)]
-    (let [{c :case d :diagram :keys [runs current done] :as x} @v
+  (r/with-let [[v stop! reload!] (asking {:op "case" :graph gid :case cid :author (identity/current)}) sel (r/atom nil)]
+    (let [{c :case d :diagram :keys [runs current done cards] :as x} @v
           kg (store/kg-of gid) p (some-> kg store/profile-of)
           ws (outcome-words gid)
           node-href #(str "#/g/" (enc %1) "/c/" (enc %2))]
@@ -433,6 +481,8 @@
           [:p.muted.proc-case-meta
            (when (:release c) [:span (t :ui/proc-release {"{version}" (:release c)})])
            [:a.proc-conv-link {:href (node-href gid cid)} [icons/icon :chat] (t :ui/proc-conversation)]]
+          ;; what it waits on, and the decision right here when it is this person's
+          (when (seq cards) [waiting cards d ws reload!])
           (when (seq (:fields c)) [facts p (get-in kg [:concepts cid :kind]) cid (:fields c)])
           ;; the Start form's parts (in this graph): a group per relation, each part its name, type and fields
           (for [[rel ps] (group-by :relation (:parts c))]
@@ -452,7 +502,8 @@
                (for [[rel xs] ids]
                  ^{:key rel} [:<> [:dt (profile/label p (if (keyword? rel) rel (keyword rel)))]
                               [:dd (for [x xs] ^{:key x} [:<> [:a {:href (node-href g x)} (or (some-> (get-in rk [:concepts x]) (profile/shown :title)) x)] " "])]])]))
-          (if (:available? x) [actions/section gid cid] [unavailable])
+          ;; Cancel undoes the case: asked in place, set apart from «Where is it»
+          (if (:available? x) [actions/section gid cid {:confirm {"cancel" (t :ui/proc-cancel-confirm)} :apart #{"cancel"}}] [unavailable])
           (when d
             [:div.proc-split
              [:div.proc-diagram-wrap [diagram d {:current current :done done :selected @sel :on-step #(reset! sel %) :words ws}]]

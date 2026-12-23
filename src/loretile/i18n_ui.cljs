@@ -28,6 +28,26 @@
    :ui/processes {:ru "Процессы" :de "Prozesse" :en "Processes"}
    :ui/proc-all {:ru "Все процессы" :de "Alle Prozesse" :en "All processes"}
    :ui/proc-unavailable {:ru "Процессы сейчас недоступны" :de "Prozesse sind gerade nicht verfügbar" :en "Processes are unavailable right now"}
+   ;; the case page: what it waits on, and the decision right there (processes/waiting)
+   :ui/proc-waiting {:ru "Ждёт: {who} — шаг «{step}»" :de "Wartet auf: {who} — Schritt „{step}“" :en "Waiting for: {who} — step “{step}”"}
+   :ui/proc-waited {:ru "Шаг «{step}» решён — дело идёт дальше" :de "Schritt „{step}“ ist entschieden — der Fall geht weiter" :en "Step “{step}” is decided — the case moves on"}
+   :ui/proc-due {:ru "срок {when}" :de "fällig {when}" :en "due {when}"}
+   :ui/proc-anyone {:ru "любой участник" :de "jede Person" :en "anyone"}
+   :ui/proc-why-initiator {:ru "Вы начали это дело — решает другой человек с ролью «{role}»"
+                           :de "Sie haben diesen Fall begonnen — eine andere Person mit der Rolle „{role}“ entscheidet"
+                           :en "You started this case — another {role} decides"}
+   :ui/proc-why-excluded {:ru "Вы решали более ранний шаг этого дела — решает другой человек с ролью «{role}»"
+                          :de "Sie haben einen früheren Schritt dieses Falls entschieden — eine andere Person mit der Rolle „{role}“ entscheidet"
+                          :en "You decided an earlier step of this case — another {role} decides"}
+   :ui/proc-why-role {:ru "Этот шаг решает только роль «{role}»" :de "Diesen Schritt entscheidet nur die Rolle „{role}“" :en "Only a {role} decides this step"}
+   :ui/proc-why-decided {:ru "Решение: {outcome} — {name}, {when}" :de "Entschieden: {outcome} — {name}, {when}" :en "Decided: {outcome} — by {name}, {when}"}
+   :ui/proc-cancel-confirm {:ru "Отменить это дело? Оно остановится там, где сейчас, и дальше не пойдёт."
+                            :de "Diesen Fall abbrechen? Er hält an, wo er steht, und läuft nicht weiter."
+                            :en "Cancel this case? It stops where it is and goes no further."}
+   :ui/task-confirm-end {:ru "«{outcome}» — на этом дело закончится. Подтвердить?" :de "„{outcome}“ beendet den Fall. Bestätigen?" :en "“{outcome}” ends the case. Confirm?"}
+   :ui/task-open-case {:ru "Открыть дело" :de "Fall öffnen" :en "Open the case"}
+   :ui/confirm {:ru "Подтвердить" :de "Bestätigen" :en "Confirm"}
+   :ui/confirm-back {:ru "Назад" :de "Zurück" :en "Back"}
    :ui/proc-decide-unavailable {:ru "Процессы недоступны — ничего не решено, попробуйте чуть позже"
                                 :de "Prozesse sind nicht verfügbar — nichts wurde entschieden, versuchen Sie es gleich noch einmal"
                                 :en "Processes are unavailable — nothing was decided, try again shortly"}
@@ -204,6 +224,16 @@
    :ui/kind-ico-onto {:ru "Онтология" :de "Ontologie" :en "Ontology"}
    :ui/kind-ico-data {:ru "Граф данных" :de "Datengraph" :en "Data graph"}
    :ui/n-fields-1 {:ru "{n} поле" :de "{n} Feld" :en "{n} field"}
+   :ui/n-nodes-1 {:ru "{n} узел" :de "{n} Knoten" :en "{n} node"}
+   :ui/n-nodes-2 {:ru "{n} узла" :de "{n} Knoten" :en "{n} nodes"}
+   :ui/n-nodes-5 {:ru "{n} узлов" :de "{n} Knoten" :en "{n} nodes"}
+   :ui/palette {:ru "Цвета типов" :de "Farben der Typen" :en "Colours of types"}
+   :ui/palette-lead {:ru "Палитра для типов без своего цвета — здесь и во всех графах данных на этой онтологии." :de "Die Palette für Typen ohne eigene Farbe — hier und in allen Datengraphen auf dieser Ontologie." :en "The palette for types without a colour of their own — here and in every data graph on this ontology."}
+   :ui/palette-calm {:ru "Спокойная" :de "Ruhig" :en "Calm"}
+   :ui/palette-vivid {:ru "Яркая" :de "Kräftig" :en "Vivid"}
+   :ui/palette-earth {:ru "Земля" :de "Erde" :en "Earth"}
+   :ui/palette-ocean {:ru "Океан" :de "Ozean" :en "Ocean"}
+   :ui/palette-colour-blind {:ru "Для дальтоников" :de "Farbenblind-sicher" :en "Colour-blind safe"}
    :ui/n-fields-2 {:ru "{n} поля" :de "{n} Felder" :en "{n} fields"}
    :ui/n-fields-5 {:ru "{n} полей" :de "{n} Felder" :en "{n} fields"}
    :ui/all-graphs {:ru "Все графы…" :de "Alle Graphen…" :en "All graphs…"}
@@ -1051,11 +1081,8 @@
    :learn/tutor-thinking {:ru "…думаю…" :de "…denke nach…" :en "…thinking…"}
    :learn/tutor-error {:ru "Ошибка: " :de "Fehler: " :en "Error: "}
    :learn/next-round {:ru "Раунд {n}: закрыть пробелы" :de "Runde {n}: Lücken schließen" :en "Round {n}: close the gaps"}
-   :ui/ego {:ru "Окружение выбранной темы" :de "Umfeld des gewählten Themas" :en "Neighbourhood of the selected topic"}
    :ui/tidy {:ru "Разложить по кругам от выбранной темы" :de "Ringförmig um das gewählte Thema anordnen" :en "Rearrange in rings around the selected topic"}
    ;; the same words in a data graph (-data) and an ontology graph (-onto): i18n/tk picks them
-   :ui/ego-data {:ru "Окружение выбранного узла" :de "Umfeld des gewählten Knotens" :en "Neighbourhood of the selected node"}
-   :ui/ego-onto {:ru "Окружение выбранного типа" :de "Umfeld des gewählten Typs" :en "Neighbourhood of the selected type"}
    :ui/tidy-data {:ru "Разложить по кругам от выбранного узла" :de "Ringförmig um den gewählten Knoten anordnen" :en "Rearrange in rings around the selected node"}
    :ui/tidy-onto {:ru "Разложить по кругам от выбранного типа" :de "Ringförmig um den gewählten Typ anordnen" :en "Rearrange in rings around the selected type"}
    :ui/link-mode-hint-data {:ru "Режим связи: выберите первый узел, затем второй." :de "Verknüpfungsmodus: Wählen Sie den ersten Knoten, dann den zweiten." :en "Link mode: pick the first node, then the second."}

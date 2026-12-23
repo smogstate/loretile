@@ -313,6 +313,96 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         '(b) its reference by its relation\'s words and the guarantor\'s title');
       await shot(page, 'case');
 
+      // WAITING AND DECIDING on the case page: Flow posts the Approve card (roles credit-officer, the
+      // initiator excluded, its run as context-ref); everyone may view the cases graph
+      const grant = await fetch(live.base + 'api/graph/grant', { method: 'POST', headers: { LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES, 'content-type': 'application/json', origin: live.base.replace(/\/$/, '') },
+        body: JSON.stringify({ graph: CG, principal: '*', role: 'viewer' }) });
+      check(grant.status === 200, '(b) everyone may view the cases graph: ' + grant.status);
+      const flowCard = (body) => asFlow(live, 'api/cards', body).then((r) => r.json());
+      const { conversation: cv } = await flowCard({ op: 'start', id: 'cv-live', graph: CG, target: { kind: 'node', id: C }, title: 'Application of Ada', key: C });
+      const approveCard = await flowCard({ op: 'post', id: 'card-live', conversation: cv && cv.id,
+        card: { task: true, title: 'Approve — Application of Ada', outcomes: ['approve', 'reject', 'ask-for-documents'], roles: ['credit-officer'],
+          exclude: [ADA], 'context-ref': `${C}/6-approve`, deadline: Date.now() + 2 * 86400000 } });
+      check(approveCard && approveCard.card, '(b) Flow posted the Approve card: ' + JSON.stringify(approveCard).slice(0, 200));
+      const caseHash = '#/g/' + encodeURIComponent(CG) + '/case/' + C;
+      const openAs = async (login, roles, hash, vp = { width: 1280, height: 900 }) => {
+        const pg = await browser.newPage();
+        pg.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+        await pg.setViewport(vp);
+        await pg.setExtraHTTPHeaders({ LORETILE_USER: login, LORETILE_ROLES: roles });
+        await pg.goto(live.base, { waitUntil: 'networkidle0' });
+        await pg.evaluate(() => { localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
+          for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
+        await pg.goto(live.base + hash, { waitUntil: 'networkidle0' });
+        return pg;
+      };
+      // the initiator (Ada, a credit officer too): the band, the reason, no buttons
+      await page.goto(live.base + caseHash, { waitUntil: 'networkidle0' });
+      await page.reload({ waitUntil: 'networkidle0' });
+      check(await until(page, () => document.querySelector('.proc-waiting .proc-waiting-head'), 15000), '(b) the case page: a waiting band');
+      const band = await page.$eval('.proc-waiting-head', (e) => e.textContent).catch(() => '');
+      check(/Ждёт: Credit officer/.test(band) && /«(Одобрение|Approve)»/.test(band) && /срок (через 2 дня|послезавтра)/.test(band), '(b) the band names the role, the step and the deadline relatively: ' + band);
+      check(await page.$eval('.proc-waiting .proc-due', (e) => !!e.title && !!e.getAttribute('datetime')).catch(() => false), '(b) the absolute date on hover');
+      const why = await page.$eval('.proc-why', (e) => e.dataset.why + ' ' + e.textContent).catch(() => '(none)');
+      check(/^initiator Вы начали это дело/.test(why) && await page.$('.proc-waiting .task-outcome') === null, '(b) the initiator: «Вы начали это дело», no buttons: ' + why);
+      // a person without the role
+      const carl = await openAs('carl@acme.com', 'clerk', caseHash);
+      check(await until(carl, () => document.querySelector('.proc-why[data-why="role"]'), 15000)
+        && /только роль «Credit officer»/.test(await carl.$eval('.proc-why', (e) => e.textContent)) && await carl.$('.proc-waiting .task-outcome') === null,
+        '(b) without the role: «Этот шаг решает только роль…», no buttons: ' + await carl.$eval('.proc-waiting', (e) => e.textContent).catch(() => '(none)'));
+      await carl.close();
+      // a credit officer who did not start it: the card's decision right there
+      const bert = await openAs('bert@acme.com', 'credit-officer', caseHash);
+      check(await until(bert, () => document.querySelectorAll('.proc-waiting .task-outcome').length === 3, 15000), '(b) a credit officer: the card\'s three outcomes on the case page');
+      const outs = await bert.$$eval('.proc-waiting .task-outcome', (bs) => bs.map((b) => { const r = b.getBoundingClientRect(); return { t: b.textContent, l: r.left, r: r.right, top: r.top }; }));
+      const gaps = outs.slice(1).filter((b, i) => Math.abs(b.top - outs[i].top) < 2).map((b, i) => b.l - outs[i].r);
+      check(gaps.length > 0 && gaps.every((g) => g >= 8), '(b) the outcome buttons do not touch (≥ 8 px): ' + JSON.stringify(gaps));
+      check(outs.map((o) => o.t).join('|') === 'Одобрить|Отклонить|Запросить документы', '(b) the outcomes by the enum\'s labels: ' + outs.map((o) => o.t).join(' | '));
+      if (SHOTS) await shot(bert, 'case-decide');
+      for (const [vp, name] of [[{ width: 600, height: 1000, deviceScaleFactor: 2 }, 'tablet'], [{ width: 390, height: 844, deviceScaleFactor: 2, hasTouch: true, isMobile: true }, 'phone']]) {
+        await bert.setViewport(vp); await sleep(400);
+        const box = await bert.$eval('.proc-waiting', (e) => { const r = e.getBoundingClientRect(); return r.right <= window.innerWidth + 1 && r.width > 200; }).catch(() => false);
+        check(box && await noOverflow(bert), `(b) ${name} ${vp.width}: the band and the card fit, no overflow`);
+        if (name === 'phone') {
+          const h = await bert.$$eval('.proc-waiting .task-outcome', (bs) => bs.map((b) => b.getBoundingClientRect().height));
+          check(h.every((x) => x >= 44), '(b) phone: 44 px touch targets: ' + JSON.stringify(h));
+        }
+        if (SHOTS) {
+          await shot(bert, 'case-decide-' + vp.width);
+          await bert.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]); await sleep(200);
+          await shot(bert, 'case-decide-' + vp.width + '-dark');
+          await bert.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
+        }
+      }
+      await bert.setViewport({ width: 1280, height: 900 }); await sleep(300);
+      if (SHOTS) { await bert.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]); await sleep(200); await shot(bert, 'case-decide-dark'); await bert.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]); }
+      await bert.click('.proc-waiting .task-outcome[data-outcome="reject"]');
+      check(await until(bert, () => /«Отклонить» — на этом дело закончится/.test((document.querySelector('.task-confirm') || {}).textContent || '')), '(b) Reject ends the case: confirmation in the card, the outcome in words');
+      if (SHOTS) await shot(bert, 'case-confirm');
+      await bert.click('.task-confirm-back');
+      check(await until(bert, () => !document.querySelector('.task-confirm') && document.querySelectorAll('.proc-waiting .task-outcome').length === 3), '(b) Back keeps it open: the outcomes again');
+      const still = await flowCard({ op: 'get', id: 'g-1', card: approveCard.card.id });
+      check(still.status === 'open', '(b) nothing decided by Back: ' + still.status);
+      // My tasks: the card links to its case page
+      const bertTasks = await openAs('bert@acme.com', 'credit-officer', '#/conversations');
+      check(await until(bertTasks, (c) => document.querySelector(`.task-card .task-case-link[href*="/case/${c}"]`), 15000, C), '(b) the task card in My tasks links to its case page');
+      await bertTasks.close();
+      // approve (no confirmation: it does not end the case) — then Flow moves the case on
+      await bert.click('.proc-waiting .task-outcome[data-outcome="approve"]');
+      let decided = null;
+      for (let i = 0; i < 50 && !(decided && decided.status === 'decided'); i++) { await sleep(200); decided = await flowCard({ op: 'get', id: 'g-' + i, card: approveCard.card.id }); }
+      check(decided && decided.status === 'decided' && decided.outcome === 'approve', '(b) decided on the case page: approve, by Bert — ' + JSON.stringify(decided && [decided.status, decided.outcome, decided['decider-name']]));
+      const t2 = new Date().toISOString();
+      const moved = await (await asFlow(live, 'api/patch', { graph: CG, id: 'move-1', mode: 'merge',
+        nodes: [{ id: `${C}/6-approve`, properties: { 'flow/ended-at': t2, 'flow/outcome': 'approve' } },
+          { id: `${C}/7-open-account`, type: 'flow/StepRun', title: 'open-account', properties: { 'flow/started-at': t2, 'flow/command': `${C}/7` } }],
+        edges: [{ from: `${C}/7-open-account`, relation: 'flow/run-of', to: 'open-account' }, { from: C, relation: 'flow/current', to: `${C}/7-open-account` }],
+        remove: { edges: [{ from: C, relation: 'flow/current', to: `${C}/6-approve` }] } })).json();
+      check(moved.stored, '(b) Flow moves the case on (as its engine would): ' + JSON.stringify(moved).slice(0, 200));
+      check(await until(bert, () => document.querySelector('.proc-step.current[data-step="open-account"]') && !document.querySelector('.proc-waiting'), 15000),
+        '(b) the page refreshes: the case at «Open account», the band gone: ' + await bert.$eval('.proc-case', (e) => (e.querySelector('.proc-waiting') || {}).textContent || 'no band').catch(() => '(none)'));
+      await bert.close();
+
       // Home: the Flow kinds; the health tile for an operator
       await page.goto(live.base + '#/home', { waitUntil: 'networkidle0' }); await sleep(1000);
       await page.click('.home-plus'); await sleep(300);
@@ -346,7 +436,15 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       // an action's answer: the case page asks again (no reload)
       await page.goto(live.base + '#/g/' + encodeURIComponent(CG) + '/case/' + C, { waitUntil: 'networkidle0' });
       await until(page, () => document.querySelector('.proc-case .addon-action[data-action="cancel"]'), 10000);
+      check(await page.$('.proc-case .addon-actions-apart .addon-action[data-action="cancel"]') !== null
+        && await page.$('.proc-case .addon-actions-apart .addon-action[data-action="where-is-it"]') === null, '(b) Cancel set apart from «Where is it»');
       await page.click('.proc-case .addon-action[data-action="cancel"]');
+      check(await until(page, () => /Отменить это дело/.test((document.querySelector('.addon-action-confirm') || {}).textContent || '')), '(b) Cancel asks in place first');
+      await page.click('.addon-action-confirm-back');
+      check(await until(page, () => !document.querySelector('.addon-action-confirm')) && !got.some((g) => /"cancel"/.test(g.body || '')), '(b) Back: nothing sent');
+      await page.click('.proc-case .addon-action[data-action="cancel"]');
+      await until(page, () => document.querySelector('.addon-action-confirm-yes'));
+      await page.click('.addon-action-confirm-yes');
       check(await until(page, () => document.querySelector('.proc-case h2 .proc-count.st-cancelled'), 10000), '(b) after Cancel the case page shows its new state without a reload: ' + JSON.stringify(got.slice(-1)));
       // English screenshots for the report
       if (SHOTS) {

@@ -1093,7 +1093,9 @@
                   ;; … nor in their inbox
                   body (if (and (access/on?) (vector? (:tasks body)))
                          (update body :tasks (fn [ts] (filterv #(access/role (:graph %) p) ts)))
-                         body)]
+                         body)
+                  ;; Flow installed: a case's card names its case and the outcomes that end it
+                  body (if (and (processes/installed) (vector? (:tasks body))) (update body :tasks #(mapv processes/with-case %)) body)]
               (send-json! ex status (json/write-str body :escape-unicode false))))))
 
 (defn- processes-api!
@@ -1106,7 +1108,10 @@
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (not (map? b)) (send-text! ex 400 "POST {:op list|process|step|case …}")
-      :else (let [[status body] (processes/api (some-> *person* (select-keys [:id :name :roles])) b)]
+      ;; sign-in off: who the body's `author` says (as the tasks) — whose cards a case page may decide
+      :else (let [[status body] (processes/api (or (some-> *person* (select-keys [:id :name :roles]))
+                                                   (when-not (signing-in?) (when (map? (:author b)) (select-keys (:author b) [:id :name]))))
+                                               b)]
               (send-edn! ex status body)))))
 
 (defn- home-api!

@@ -19,6 +19,7 @@
             [loretile.typing :as typing]
             [loretile.server.access :as access]
             [loretile.server.addons :as addons]
+            [loretile.server.cards :as cards]
             [loretile.server.config :as config]
             [loretile.server.graphs :as graphs]
             [loretile.server.people :as people]
@@ -244,11 +245,46 @@
           (= "rules" (:rung decision)) {:kind "system" :name "rules"}
           (seq receipts) {:kind "system" :name (some :channel receipts)})))
 
+(defn- ending
+  "The outcomes of the step run `run` of kg `kg` (pack prefix `p`) ran that
+   END its case: those whose way (`next`, diagram `d`) leads to a last step
+   — one with no way on. → [outcome …]."
+  [kg p d run]
+  (let [{:keys [out]} (reader kg p)
+        step (:to (first (out run "run-of")))
+        nexts (filter #(= "next" (:kind %)) (:edges d))
+        onward (set (map :from nexts))]
+    (vec (distinct (for [e nexts :when (and step (= step (:from e)) (not (onward (:to e))))
+                         o (:outcomes e)]
+                     o)))))
+
+(defn with-case
+  "Task card `c`, when it is a case's (its graph a cases graph, its
+   conversation on a node there), with that case — `:case` {:graph :id},
+   `:step` it waits at (its `context-ref` run's step, else the case's
+   current one's) — and `:ends`, the outcomes that end the case (`ending`):
+   they ask to be confirmed. Another card as it is."
+  [c]
+  (let [gid (:graph c)
+        pid (when (string? gid) (second (re-find cases-re gid)))
+        p (when (and pid (:node c)) (prefix-of gid))
+        kg (when p (:kg (graphs/kg-of gid)))]
+    (if-not kg
+      c
+      (let [{:keys [out]} (reader kg p)
+            run (or (when (get-in kg [:concepts (:context-ref c)]) (:context-ref c))
+                    (:to (first (out (:node c) "current"))))]
+        (assoc c :case {:graph gid :id (:node c)}
+               :step (:to (first (out run "run-of")))
+               :ends (if run (ending kg p (diagram kg p pid) run) []))))))
+
 (defn case-of
   "Case `cid` of cases graph `gid`: {:case {:id :title :state :initiator :release
    :fields [[name value]]} :runs [{:id :title :step :kind :started :ended
    :outcome :branch :who :decision :receipts :documents}] :diagram :current
-   :done :process :conversation?}, or nil."
+   :done :process :cards}, or nil — `:cards` those it waits on
+   (cards/on-node, `with-case`), each `:may` or `:why` not for `who`
+   (\"initiator\" when they started it)."
   [gid cid who]
   (when-let [[kg p] (readable-kg gid who)]
     (when-let [c (get-in kg [:concepts cid])]
@@ -288,6 +324,10 @@
          :process pid
          :diagram (when pid (diagram kg p pid))
          :current (some #(when (= cur (:id %)) (:step %)) runs)
+         ;; the cards the case waits on, each with whether THIS person may decide it, else why not
+         :cards (mapv (fn [k] (cond-> (with-case k)
+                                (and (= "excluded" (:why k)) (some? (:id who)) (= (:id who) (prop c "initiator"))) (assoc :why "initiator")))
+                      (cards/on-node who (access/on?) gid cid cur))
          :done (vec (distinct (keep #(when (:ended %) (:step %)) runs)))}))))
 
 (defn api

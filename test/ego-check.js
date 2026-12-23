@@ -367,11 +367,13 @@ async function seed(app, gid, evs) {
     check(spread(ys) > 600, `a chain in layers mode is not one row (spread ${Math.round(spread(xs))} × ${Math.round(spread(ys))})`);
     const ends = await page.evaluate(() => {
       const r = document.querySelector('svg.graph').getBoundingClientRect();
-      return [...document.querySelectorAll('svg.graph line.edge')].filter((l) => {
+      const arcs = [...document.querySelectorAll('svg.graph path.edge:not(.edge-loop)')];
+      return arcs.filter((l) => {
         const m = l.getScreenCTM(); const pt = (x, y) => new DOMPoint(+x, +y).matrixTransform(m);
-        return [pt(l.getAttribute('x1'), l.getAttribute('y1')), pt(l.getAttribute('x2'), l.getAttribute('y2'))]
+        const [x1, y1, , , x2, y2] = (l.getAttribute('d').match(/-?\d*\.?\d+(?:e[-+]?\d+)?/g) || []).map(Number);
+        return [pt(x1, y1), pt(x2, y2)]
           .some((p) => p.x < r.x - 1 || p.x > r.right + 1 || p.y < r.y - 1 || p.y > r.bottom + 1);
-      }).length + '/' + document.querySelectorAll('svg.graph line.edge').length;
+      }).length + '/' + arcs.length;
     });
     check(/^0\//.test(ends), `framed, every shown edge has both ends in view (out: ${ends})`);
   } finally {

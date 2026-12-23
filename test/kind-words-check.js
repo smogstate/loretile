@@ -123,7 +123,7 @@ const COURSE = {
   check(badChat.length === 0, 'the assistant\'s reading, pile and composer say nodes, never topics or material, on a data graph'
     + (badChat.length ? ' — ' + badChat.map(([l, k, s]) => `${k} (${l}): ${s}`).join(' | ') : ''));
   check(!/Смысл изменился/.test(said('pencil')),'the pencil has no «meaning changed» checkbox outside a course');
-  check(/Окружение выбранного узла/.test(said('map')), 'the rail: «Окружение выбранного узла»');
+  check(/Разложить по кругам от выбранного узла/.test(said('map')), 'the rail: «Разложить по кругам от выбранного узла»');
 
   // --- a course on a data graph keeps the model's words (novice walk 2026-12-06: one
   // question made «Системы нашей команды» an «обучение» graph — «Тема» in the rail,

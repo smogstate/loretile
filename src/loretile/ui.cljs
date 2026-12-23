@@ -335,7 +335,8 @@
   [id]
   (some-> (get @positions id) live))
 
-(def R 27)                                ; node radius
+(def R 27)                                ; node radius (× its size: `node-r`)
+(def ^:private leaf-scale 0.82)           ; a small graph's least node: 22 units, a 44 px target at 1:1
 (defonce canvas-w (atom 900))            ; the svg's width in px, for the zoom level
 
 ;; layout: :layers (prerequisites flow left → right, read like a syllabus) or
@@ -433,13 +434,30 @@
 ;; their half sizes (`boxes!`); a node not in it is a circle. Read by every tick.
 (defonce ^:private box-of (js/Map.))
 
+(declare focus-root)
+
+;; the selection as the map last drew it (`map-view` sets it before its children):
+;; a plain atom, so an edge's render does not subscribe to the selection — a tap
+;; re-renders only the links of the old and the new selection
+(defonce ^:private sel-now (atom nil))
+
+(defn- node-r
+  "Node `id`'s radius as drawn: R × its size — a small graph's by how many build
+   on it (`importance`), a star system's or a scene's by its links (`hood-marks`
+   :scale; absent: `:default`) — and a quarter more while it is the selection
+   (`sel-now`; the halo, chips and edges follow)."
+  [id]
+  (let [hm @hood-marks]
+    (* R (get (:scale hm) id (:default hm 1)) (if (= id @sel-now) 1.25 1))))
+
+(defn- base-r "Node `id`'s radius unselected (`node-r`)." [id] (let [hm @hood-marks] (* R (get (:scale hm) id (:default hm 1)))))
+
 (defn- rim
-  "Node `id`'s shape as drawn: an ontology's box (#js [hw hh]), else its radius —
-   a star system's and a scene's nodes are sized by their links (`hood-marks`
-   :scale) — an edge stops at THAT rim, or its arrow hides under the circle
+  "Node `id`'s shape as drawn: an ontology's box (#js [hw hh]), else its radius
+   (`node-r`) — an edge stops at THAT rim, or its arrow hides under the circle
    (2026-12-04: «I don't see edge directions in a view»)."
   [id]
-  (or (.get box-of id) (* R (get-in @hood-marks [:scale id] 1))))
+  (or (.get box-of id) (node-r id)))
 
 (defn- reach
   "How far a node's rim is from its centre along unit (ux, uy): `s` a radius or a box's #js [hw hh]."
@@ -453,33 +471,55 @@
   [s]
   (if (number? s) s (js/Math.hypot (aget s 0) (aget s 1))))
 
+;; GENTLE CURVES (the calmer map, 2026-12-23): every link a quadratic arc bent
+;; sideways by `bend` of its length (at most 500 units of it) — a little for the
+;; ordering relation, more for any other; bent to the left of from → to, so a
+;; link back the other way curves apart from it
+(defn- bend-of [ord?] (if ord? 0.18 0.32))
+
+(defn- ctrl
+  "The control point of the arc from spot `q` (an edge's `from`) to `p` (its `to`)."
+  [p q bend]
+  (let [dx (- (:x p) (:x q)) dy (- (:y p) (:y q))
+        k (* bend (min 1 (/ 500 (max 1 (js/Math.hypot dx dy)))))]
+    [(- (/ (+ (:x p) (:x q)) 2) (* dy k)) (+ (/ (+ (:y p) (:y q)) 2) (* dx k))]))
+
+(defn- curve-at
+  "The arc's point `t` of the way from `p` (its `to`) to `q` (its `from`)."
+  [p q bend t]
+  (let [[cx cy] (ctrl p q bend) u (- 1 t)]
+    [(+ (* u u (:x p)) (* 2 u t cx) (* t t (:x q)))
+     (+ (* u u (:y p)) (* 2 u t cy) (* t t (:y q)))]))
+
 (defn- edge-geom
   "The shape of an edge between spots `p` (its `to`) and `q` (its `from`):
-   {:d} for a loop (a type related to itself), else {:x1 :y1 :x2 :y2}
-   shortened to the node rims (`rp` / `rq` their shapes — `rim` — R by default)."
-  [p q loop? & [rp rq]]
+   {:d} — a loop (a type related to itself), else the arc (`ctrl`) with its ends
+   {:x1 :y1 :x2 :y2} trimmed to the node rims along it (`rp` / `rq` their
+   shapes — `rim` — R by default)."
+  [p q loop? & [rp rq bend]]
   (if loop?
     (let [{:keys [x y]} p
-          r (if (or (nil? rp) (number? rp)) R (aget rp 1))]
+          r (if (or (nil? rp) (number? rp)) (or rp R) (aget rp 1))]
       {:d (str "M" (- x 7) "," (- y r) " C" (- x 28) "," (- y r 38) " "
                (+ x 28) "," (- y r 38) " " (+ x 7) "," (- y r))})
-    (let [dx (- (:x q) (:x p)) dy (- (:y q) (:y p))
-          d (max 1 (js/Math.sqrt (+ (* dx dx) (* dy dy))))
-          ux (/ dx d) uy (/ dy d)
-          r1 (+ (reach (or rp R) ux uy) 2) r2 (+ (reach (or rq R) ux uy) 6)]
-      {:x1 (+ (:x p) (* ux r1)) :y1 (+ (:y p) (* uy r1))
-       :x2 (- (:x q) (* ux r2)) :y2 (- (:y q) (* uy r2))})))
+    (let [[cx cy] (ctrl p q (or bend 0))
+          end (fn [{:keys [x y]} s gap]
+                (let [dx (- cx x) dy (- cy y) d (max 1e-6 (js/Math.hypot dx dy))
+                      ux (/ dx d) uy (/ dy d) r (+ (reach (or s R) ux uy) gap)]
+                  [(+ x (* ux r)) (+ y (* uy r))]))
+          [x1 y1] (end p rp 2) [x2 y2] (end q rq 6)]
+      {:x1 x1 :y1 y1 :x2 x2 :y2 y2
+       :d (let [f #(.toFixed ^js % 1)] (str "M" (f x1) "," (f y1) "Q" (f cx) "," (f cy) " " (f x2) "," (f y2)))})))
 
 (defn- text-spot
   "Where a relation's name stands (its baseline's middle): `at` #js [t dx dy] —
-   `t` of the way from `p` (its `to`) to `q`, moved by dx dy; none: the
-   middle, just above the line. Above a loop."
-  [p q loop? & [^js at]]
+   `t` of the way along the arc from `p` (its `to`) to `q`, moved by dx dy; none:
+   the middle, just above the line. Above a loop."
+  [p q loop? & [^js at bend]]
   (if loop?
     [(:x p) (- (:y p) R 38)]
-    (let [t (if at (aget at 0) 0.5)]
-      [(+ (:x p) (* t (- (:x q) (:x p))) (if at (aget at 1) 0))
-       (+ (:y p) (* t (- (:y q) (:y p))) (if at (aget at 2) -4))])))
+    (let [[x y] (curve-at p q (or bend 0) (if at (aget at 0) 0.5))]
+      [(+ x (if at (aget at 1) 0)) (+ y (if at (aget at 2) -4))])))
 
 ;; where each relation's name was put (`place-edge-labels`): label key -> #js [t dx dy],
 ;; read by the render and by `draw-live!` alike, so a tick and a render agree
@@ -501,12 +541,11 @@
                     (case kind
                       "sel" (do (.setAttribute el "x" (:x p)) (.setAttribute el "y" (+ (:y p) (js/Number (.getAttribute el "data-dy")))))
                       "text" (let [^js at (.get label-at (aget v 4))
-                                   [x y] (text-spot p q (= from to) at)]
+                                   [x y] (text-spot p q (= from to) at (aget v 5))]
                                (.setAttribute el "x" x) (.setAttribute el "y" y))
                       "loop" (.setAttribute el "d" (:d (edge-geom p q true (rim to))))
-                      (let [{:keys [x1 y1 x2 y2]} (edge-geom p q false (rim to) (rim from))]
-                        (.setAttribute el "x1" x1) (.setAttribute el "y1" y1)
-                        (.setAttribute el "x2" x2) (.setAttribute el "y2" y2)))))))))
+                      ;; an arc: its `bend` kept with it
+                      (.setAttribute el "d" (:d (edge-geom p q false (rim to) (rim from) (aget v 4)))))))))))
 
 (defn- el-ref
   "A ref callback keeping `k`'s element in `m` (nil — React 19 treats a
@@ -773,6 +812,28 @@
                     (settle!)))))]
       (if (pos? dur) (js/requestAnimationFrame step) (step t0)))))
 
+(defonce ^:private importance-memo (atom nil))
+
+(defn- importance
+  "SIZE BY IMPORTANCE (the calmer map): id -> a small graph's node size, × R —
+   how many build on it (its incoming links of the ordering relation, where the
+   graph has any), else how connected it is (its links but one). A leaf 0.82
+   (a 44 px target at 1:1), growing on √ to at most 3× that, so only real hubs
+   grow big. Once per edge set; a node not in it is a leaf (`:default`)."
+  [kg]
+  (let [ord (profile/ordering-relation (fold/profile kg))
+        [k v] @importance-memo]
+    (if (= k [(:edges kg) ord])
+      v
+      (let [es (remove #(= :grounded-in (:type %)) (:edges kg))
+            by-ord? (and ord (some #(= ord (:type %)) es))
+            n (frequencies (if by-ord? (keep #(when (= ord (:type %)) (:to %)) es) (mapcat (juxt :from :to) es)))
+            v {:default leaf-scale
+               :scale (into {} (map (fn [[id c]] [id (* leaf-scale (min 3 (+ 1 (* (if by-ord? 0.5 0.3) (js/Math.sqrt (max 0 (if by-ord? c (dec c))))))))]))
+                            n)}]
+        (reset! importance-memo [[(:edges kg) ord] v])
+        v))))
+
 (defn- build-sim!
   "(Re)build the simulation when the node/edge signature changes; keep
    surviving nodes at their old spots so the graph doesn't reshuffle.
@@ -780,8 +841,9 @@
    ponytail: one svg element per node and edge — past ~1000 nodes a canvas
    or level-of-detail culling is the next step."
   [kg w h]
-  ;; a small graph's nodes are all R: a big graph's sizes (`rim`) must not outlive it
-  (when-not (starry? kg) (reset! hood-marks nil))
+  ;; a small graph's nodes are sized by `importance`: a big graph's sizes (`rim`) must not outlive it
+  (when-not (starry? kg)
+    (let [v (importance kg)] (when-not (identical? v @hood-marks) (reset! hood-marks v))))
   (let [ids (concat (or (:ids (hood kg)) (keys (:concepts kg)))
                     (when-not (scene-kg? kg) (map key (filter #(= :concept (:of (val %))) (:proposals kg)))))
         in? (set ids)
@@ -801,7 +863,17 @@
         layers? (and (= :layers @layout-mode) (not (starry? kg)) (some #(= ord (:type %)) (:edges kg)))
         dep (when layers? (depths kg (filter (:concepts kg) ids)))
         maxd (apply max 0 (vals dep))
-        col-x (fn [id] (when-let [d (get dep id)] (+ (/ w 2) (* (- d (/ maxd 2)) col-w))))]
+        col-x (fn [id] (when-let [d (get dep id)] (+ (/ w 2) (* (- d (/ maxd 2)) col-w))))
+        ;; 2–8 types: each type drawn toward a band of its own (the soft grounds
+        ;; behind them, `grounds`, need its nodes together); an ontology's are types
+        kinds (when-not (:ontology-graph? kg) (vec (sort (distinct (keep #(get-in kg [:concepts % :kind]) ids)))))
+        ;; layers: a horizontal band per type (x is the column); free: a spot per type on a ring
+        band (when (<= 2 (count kinds) 8)
+               (let [k (count kinds) ring (* 90 (js/Math.sqrt (count ids)))]
+                 (zipmap kinds (map (fn [i] (if layers?
+                                              [0 (* (- i (/ (dec k) 2)) 260)]
+                                              (let [a (* 2 js/Math.PI (/ i k))] [(* ring (js/Math.cos a)) (* ring (js/Math.sin a))])))
+                                    (range)))))]
     (when (not= sig (:sig @sim-state))
       (some-> (:sim @sim-state) (.stop))
       (if (starry? kg)
@@ -831,6 +903,7 @@
                                                 ;; each column vertically — a pull alone lost to 100
                                                 ;; nodes' repulsion and the long links (2026-10-03)
                                                 (when-let [cx (col-x id)] {:col cx :x cx :fx cx})
+                                                (when-let [[bx by] (get band (get-in kg [:concepts id :kind]))] {:band by :bandx bx :kind (str (get-in kg [:concepts id :kind]))})
                                                 ;; put there by the author: stays there, whatever the layout
                                                 (when-let [[x y] (place-of id)] {:x x :y y :fx x :fy y})))
                                 ids))
@@ -854,12 +927,25 @@
                     ;; free ones took the whole shift and flew off, a patch's new types
                     ;; 600–1500 units out of view (2026-12-10). Weak gravity alone:
                     ;; layers: each topic pulled to its depth's column; free: toward the graph
-                    (.force "x" (-> (d3f/forceX (fn [^js n] (or (.-col n) mx)))
-                                    (.strength (fn [^js n] (if (.-col n) 0.7 0.06)))))
-                    (.force "y" (-> (d3f/forceY my) (.strength 0.08)))
+                    (.force "x" (-> (d3f/forceX (fn [^js n] (or (.-col n) (+ mx (or (.-bandx n) 0)))))
+                                    (.strength (fn [^js n] (cond (.-col n) 0.7 (.-band n) 0.22 :else 0.06)))))
+                    (.force "y" (-> (d3f/forceY (fn [^js n] (+ my (or (.-band n) 0))))
+                                    (.strength (fn [^js n] (if (.-band n) 0.22 0.08)))))
+                    ;; a type gathers (the grounds behind it, `grounds`): each node pulled
+                    ;; weakly toward its type's centroid — links still shape the map
+                    (.force "group" (when band
+                                      (fn [alpha]
+                                        (let [c (js/Map.)]
+                                          (doseq [^js n nodes :when (.-band n)]
+                                            (let [k (.-kind n) ^js v (or (.get c k) (let [v #js [0 0 0]] (.set c k v) v))]
+                                              (aset v 0 (+ (aget v 0) (.-x n))) (aset v 1 (+ (aget v 1) (.-y n))) (aset v 2 (inc (aget v 2)))))
+                                          (doseq [^js n nodes :when (.-band n)]
+                                            (let [^js v (.get c (.-kind n)) k (* alpha 0.12)]
+                                              (set! (.-vx n) (+ (.-vx n) (* k (- (/ (aget v 0) (aget v 2)) (.-x n)))))
+                                              (set! (.-vy n) (+ (.-vy n) (* k (- (/ (aget v 1) (aget v 2)) (.-y n)))))))))))
                     (.force "collide" (-> (d3f/forceCollide (let [gap (if layers? 16 34)]
-                                                             ;; an ontology's box: round its corners, a little closer
-                                                             (fn [^js n] (if-let [b (.get box-of (.-id n))] (+ (outer-r b) (* 0.6 gap)) (+ R gap)))))
+                                                             ;; an ontology's box: round its corners, a little closer; a disc: room to grow a quarter when selected
+                                                             (fn [^js n] (if-let [b (.get box-of (.-id n))] (+ (outer-r b) (* 0.6 gap)) (+ (* 1.25 (base-r (.-id n))) gap)))))
                                          (.iterations 3))))]
         (let [publish! #(reset! positions
                                 ;; no clamp to the canvas any more: the map pans and
@@ -896,7 +982,25 @@
 
 ;; --- map --------------------------------------------------------------------
 
-(def ^:private type-palette ["#4f7cff" "#2fa36b" "#c94f7c" "#d9822b" "#7c5cd6" "#1f9bb0" "#b08a1f" "#5b6b7c"])
+;; ONE FAMILY OF COLOURS (the calmer map, 2026-12-23): a type without a colour of
+;; its own takes one of eight harmonised hues of its ONTOLOGY's palette — the
+;; ontology graph's `:palette` (an engine graph field like `:color-scheme`, set
+;; on #/ontology, carried to every data graph in its copy: `fold/vocabulary*`);
+;; «calm» by default. Tokens `--pal-<name>-1` … `-8` (app.css, light and dark).
+(def palettes ["calm" "vivid" "earth" "ocean" "colour-blind"])
+
+(defn palette-color
+  "Hue `i` (from 0, round the eight) of palette `pal` (unknown or nil: calm)."
+  [pal i]
+  (str "var(--pal-" (if (some #{pal} palettes) pal "calm") "-" (inc (mod i 8)) ")"))
+
+(defn- hex-of
+  "A colour for `<input type=color>`: a palette token resolved to its hex as drawn now."
+  [c]
+  (let [v (if (and c (str/starts-with? c "var("))
+            (.trim (.getPropertyValue (js/getComputedStyle js/document.documentElement) (subs c 4 (dec (count c)))))
+            c)]
+    (if (and v (re-matches #"#[0-9a-fA-F]{6}" v)) v "#8a8a8a")))
 
 (defn- type-style
   "A type's style as its ontology gives it: `:color` (else a palette colour
@@ -907,7 +1011,8 @@
         i (first (keep-indexed #(when (= kind (:id %2)) %1) ts))]
     (when i
       (let [t (nth ts i)]
-        {:color (or (:color t) (nth type-palette (mod i (count type-palette)))) :icon (:icon t)}))))
+        ;; by its place in the vocabulary: the same in the ontology and in every graph on it
+        {:color (or (:color t) (palette-color (:palette p) i)) :icon (:icon t)}))))
 
 (defn graph-type-style
   "A type's style in this graph: the graph's own `:type-style` overrides
@@ -955,7 +1060,7 @@
         ;; would snap back mid-drag. The browser's own `change` fires once,
         ;; when a colour is chosen (React's onChange fires on every step)
         ^{:key (str "c" (:color style))}
-        [:input.prop-color {:type "color" :default-value (or (:color style) "#8a8a8a")
+        [:input.prop-color {:type "color" :default-value (hex-of (:color style))
                             :ref (fn [el]
                                    (when el (set! (.-onchange el) #(put! {:color (.. % -target -value)})))
                                    ;; React 19 runs a function returned by a ref as its cleanup
@@ -977,10 +1082,14 @@
 (defn edge-line
   "On the model's ordering relation the arrow points prerequisite →
    dependent (from = dependent, to = prerequisite); on any other the reading
-   direction, at its `to` end. Shortened to the node rims."
-  [{:keys [from to type ghost?] :as e} dim?]
+   direction, at its `to` end. A gentle arc (`ctrl`) trimmed to the node rims.
+   `state`: :lit (an end is the selection), :dim (outside the focus) or nil."
+  [{:keys [from to type ghost?] :as e} state]
   (let [p (pos to) q (pos from)
-        ord? (= type (profile/ordering-relation (store/profile)))]
+        ord? (= type (profile/ordering-relation (store/profile)))
+        bend (bend-of ord?)
+        hover #(hover-labels! (fn [v] (= (label-key e) (aget v 4))) %)
+        cls (str "edge edge-" (name type) (case state :dim " dim" :lit " lit" nil))]
     (cond
       (not (and p q)) nil
       ;; a relation from a type to itself (an ontology graph: process
@@ -988,22 +1097,22 @@
       (= from to)
       [:path {:d (:d (edge-geom p q true (rim to)))
               :ref (el-ref edge-els [from type to ghost?] [from to "loop"])
-              :on-pointer-enter #(hover-labels! (fn [v] (= (label-key e) (aget v 4))) true)
-              :on-pointer-leave #(hover-labels! (fn [v] (= (label-key e) (aget v 4))) false)
+              :on-pointer-enter #(hover true)
+              :on-pointer-leave #(hover false)
               :fill "none"
-              :class (str "edge edge-loop edge-" (name type) (when dim? " dim"))}]
+              :class (str cls " edge-loop")}]
       :else
-      (let [{:keys [x1 y1 x2 y2]} (edge-geom p q false (rim to) (rim from))]
-        [:line {:x1 x1 :y1 y1 :x2 x2 :y2 y2
-                :ref (el-ref edge-els [from type to ghost?] [from to "line"])
-                ;; its name, if crowded off the map, shows while the pointer is on it
-                :on-pointer-enter #(hover-labels! (fn [v] (= (label-key e) (aget v 4))) true)
-                :on-pointer-leave #(hover-labels! (fn [v] (= (label-key e) (aget v 4))) false)
-                :class (str "edge edge-" (name type) (when dim? " dim") (when ghost? " edge-ghost"))
-                :marker-end (when ord? "url(#arrow)")
+      (let [arrow (if (= state :lit) "url(#arrow-hi)" "url(#arrow)")]
+        [:path {:d (:d (edge-geom p q false (rim to) (rim from) bend))
+                :ref (el-ref edge-els [from type to ghost?] [from to "line" bend])
+                ;; its name shows while the pointer is on it
+                :on-pointer-enter #(hover true)
+                :on-pointer-leave #(hover false)
+                :class (str cls (when ghost? " edge-ghost"))
+                :marker-end (when ord? arrow)
                 ;; any other relation: the reading direction —
                 ;; role —performs→ process points at the process (the `to` end)
-                :marker-start (when-not ord? "url(#arrow)")}]))))
+                :marker-start (when-not ord? arrow)}]))))
 
 
 ;; --- relation names: placed where they cover no node -------------------------
@@ -1119,7 +1228,7 @@
           (when (= id sel)
             (doseq [ang [-35 35 145] :let [a (* (/ js/Math.PI 180) ang) cx (+ x (* d (js/Math.cos a))) cy (+ y (* d (js/Math.sin a)))]]
               (grid-add! nodes #js [cx cy 22] #js [(- cx 22) (- cy 22) (+ cx 22) (+ cy 22)]))))
-      (let [r (* R (get-in hm [:scale id] 1))
+      (let [r (node-r id)
             t (str (some-> (get-in kg [:concepts id]) (profile/shown :title)))
             t (if (or (= id sel) (<= (count t) 20)) t (str (subs t 0 19) "…"))
             fs (if (= id (:key hm)) 15 12.5)
@@ -1142,10 +1251,10 @@
       (when (pos? more)
         (let [b #js [(- mx (* 1.5 f)) (- my (* 0.7 f)) (+ mx (* 1.5 f)) (+ my (* 2 f))]] (grid-add! nodes b b))))
     (.clear label-at)
-    (let [;; the box of `e`'s name at #js [t dx dy] (the arithmetic of `text-spot`)
-          box (fn [{:keys [from to]} hw p q ^js sp]
-                (let [x (if (= from to) (:x p) (+ (:x p) (* (aget sp 0) (- (:x q) (:x p))) (aget sp 1)))
-                      y (if (= from to) (- (:y p) R 38) (+ (:y p) (* (aget sp 0) (- (:y q) (:y p))) (aget sp 2)))]
+    (let [ord (profile/ordering-relation (fold/profile kg))
+          ;; the box of `e`'s name at #js [t dx dy] (`text-spot`, along its arc)
+          box (fn [{:keys [from to type]} hw p q ^js sp]
+                (let [[x y] (text-spot p q (= from to) sp (bend-of (= ord type)))]
                   #js [(- x hw) (- y 10.5) (+ x hw) (+ y 4.5)]))
           ;; the selected topic's names first, then short edges: they have the fewest spots
           els (sort-by (fn [[{:keys [from to]} _ _ _ len]] (if (or (= sel from) (= sel to)) (- len 1e6) len))
@@ -1202,13 +1311,14 @@
   "A relation's name where `place-edge-labels` put it ([#js [t dx dy] crowded?]); above
    the loop of a type → same type. `lit?`: an end or the edge is selected."
   [{:keys [from to type] :as e} label [at crowded?] lit?]
-  (let [p (pos to) q (pos from)]
+  (let [p (pos to) q (pos from)
+        bend (bend-of (= type (profile/ordering-relation (store/profile))))]
     (when (and p q (seq label))
-      (let [[x y] (text-spot p q (= from to) at)]
+      (let [[x y] (text-spot p q (= from to) at bend)]
         ;; tapping it opens the edge's properties in its source node's popup
         [:text.edge-text {:x x :y y :text-anchor "middle"
                           :class (str (when crowded? "crowded") (when lit? " lit"))
-                          :ref (el-ref edge-els [:text from type to] [from to "text" (label-key e)])
+                          :ref (el-ref edge-els [:text from type to] [from to "text" (label-key e) bend])
                           :on-pointer-down #(.stopPropagation %)
                           :on-click #(do (reset! edge-open [from type to]) (goto! (str "#/c/" (js/encodeURIComponent from))))}
          label]))))
@@ -1345,7 +1455,8 @@
 
 (defonce ^:private view-reset
   (add-watch store/current ::view-reset
-             (fn [_ _ old new] (when (not= old new) (reset! vb nil) (reset! positions {}) (reset! level nil)))))
+             ;; the sim too: two graphs of the same ids and links have the same signature, and the new one was never laid out
+             (fn [_ _ old new] (when (not= old new) (reset! vb nil) (reset! positions {}) (swap! sim-state assoc :sig nil) (reset! level nil)))))
 (defonce ^:private pointers (atom {}))   ; pointer-id -> [clientX clientY]
 (def ^:private min-w 200)
 ;; the farthest out: `zoom-max` (a big graph's neighbourhood can be wider than 8000)
@@ -1474,8 +1585,11 @@
   (reset! level-drag nil)
   (let [[x0 y0] @tap-from x (.-clientX e) y (.-clientY e)]
     (reset! tap-from nil)
-    (when (and @level x0 (empty? @pointers) (< (js/Math.hypot (- x x0) (- y y0)) 6))
-      (some-> (js/document.elementFromPoint x y) (.closest "[data-hit]") open-hit!))))
+    (when (and x0 (empty? @pointers) (< (js/Math.hypot (- x x0) (- y y0)) 6))
+      (if @level
+        (some-> (js/document.elementFromPoint x y) (.closest "[data-hit]") open-hit!)
+        ;; a tap on the map's ground clears the selection: the map undims (the calmer map)
+        (when-not (or @link-mode @path-from) (reset! graph-sel nil) (reset! edge-open nil))))))
 
 (defn- glyph
   "Stroke icon inside the node, kintale style: drawn in the node's paper
@@ -1559,9 +1673,7 @@
      [:circle.orbit-hit {:r 22}]
      body]))
 
-;; --- ego focus + rearrange (kintale graph tools nav-ego / nav-tidy) -------
-
-(defonce ego-mode (r/atom false))
+;; --- neighbourhood + rearrange (kintale graph tools / nav-tidy) -------
 
 (defonce ^:private adjacency-cache (atom [nil nil]))
 
@@ -3127,13 +3239,15 @@
 (defn- focus-root []
   (or @graph-sel (when (= :concept (:view @route)) (:id @route))))
 
-(defn- ego-focus
-  "Ego mode: the selected node and its depth-1 neighbourhood; the map dims
-   the rest. Computed at render, so re-selecting re-focuses by itself."
-  [kg]
-  (when @ego-mode
-    (when-let [root (focus-root)]
-      {:ids (conj (get (adjacency kg) root #{}) root)})))
+(defn- sel-focus
+  "NEIGHBOURHOOD ON SELECTION (the calmer map, 2026-12-23 — it replaced the rail's
+   ego mode): the selected node and its depth-1 neighbours are lit, the map dims
+   the rest; `:sel` the selection. Only for a node on the map (`shown`: a big
+   graph's drawn part). Computed at render, so re-selecting re-focuses by itself."
+  [kg shown]
+  (when-let [root (focus-root)]
+    (when (and (contains? (:concepts kg) root) (or (nil? shown) (contains? shown root)))
+      {:sel root :ids (conj (get (adjacency kg) root #{}) root)})))
 
 (defn- fit-all!
   "Frame every node shown (kintale fit-to-ids): a rearrange, a layout switch,
@@ -3225,8 +3339,11 @@
         (reset! in-courses-memo [(:courses kg) (:edges kg) ids])
         ids))))
 
-(defn node [kg id focus & [mark]]
-  ;; `mark` = :edit | :remove | :other — a merge-file change waiting on its card
+(defn node [kg id focus mark selected? near?]
+  ;; `mark` = :edit | :remove | :other — a merge-file change waiting on its card;
+  ;; `selected?` it is the selection, `near?` in the selection's neighbourhood
+  ;; (`sel-focus`: the svg's `has-sel` dims the rest in CSS) — arguments, so a tap
+  ;; re-renders only the nodes whose part changed
   (let [c (get-in kg [:concepts id])
         p (pos id)
         ;; status, glyph and material counts are LEARNING marks: on a node with
@@ -3237,11 +3354,12 @@
         learnable? (and (not (:ontology-graph? kg)) (or (pos? n-lo) (pos? n-it) in-course?))
         status (if learnable? (fold/concept-status kg id) :plain)
         empty? (and in-course? (= :accepted status) (zero? n-lo) (zero? n-it))
-        selected? (or (= id @graph-sel) (= id (:id @route)))
         linking? (= id (:from @link-mode))
-        focus-class (str (when focus
-                           (cond ((:ids focus #{}) id) ""
-                                 ((:targets focus #{}) id) " in-target"
+        ;; an open course's reach (`course-focus`): its rings, the rest dimmed — and the
+        ;; selection's neighbourhood (`near`) on top: dimmed outside either
+        focus-class (str (when near? " near")
+                         (when focus
+                           (cond ((:targets focus #{}) id) " in-target"
                                  ((:closure focus #{}) id) " in-closure"
                                  :else " dim"))
                          ;; the property filter (a map tool) dims the rest
@@ -3250,10 +3368,11 @@
         map-prop (get-in kg [:graph :map-prop])
         ;; a big graph's map is a star system: size by links, moons small
         hm (when (starry? kg) @hood-marks)
+        hub? ((hubs kg) id)
         in-scene? (scene-kg? kg)
         ;; an ontology's map: a box (`boxes!`), its chips round its half diagonal
         bx (box-now id)
-        rr (if bx (js/Math.hypot (:hw bx) (:hh bx)) (* R (get-in hm [:scale id] 1)))
+        rr (if bx (js/Math.hypot (:hw bx) (:hh bx)) (node-r id))
         ;; a box drawn `k` units out from its rim
         rect (fn [k attrs] [:rect (merge {:x (- (+ (:hw bx) k)) :y (- (+ (:hh bx) k)) :width (* 2 (+ (:hw bx) k)) :height (* 2 (+ (:hh bx) k))
                                           :rx (if (:pill? bx) (+ (:hh bx) k) (+ 7 k))} attrs)])]
@@ -3262,7 +3381,7 @@
                        (when selected? " selected")
                        (when mark (str " pending-" (name mark)))
                        ;; well-connected topics keep their titles when zoomed far out
-                       (when ((hubs kg) id) " hub")
+                       (when hub? " hub")
                        (when (get-in hm [:moon id]) " moon")
                        (when (= id (:key hm)) " star")
                        ;; an ontology's interfaces and value types are told by their mark (the legend's)
@@ -3528,6 +3647,74 @@
     (build-sim! kg w h)
     (when el (remember!))))
 
+(declare graph-type-style)
+
+(defn- hull
+  "The convex hull of points [[x y] …] (monotone chain), counter-clockwise."
+  [pts]
+  (let [ps (sort (distinct pts))
+        cross (fn [[ox oy] [ax ay] [bx by]] (- (* (- ax ox) (- by oy)) (* (- ay oy) (- bx ox))))
+        half (fn [ps] (reduce (fn [h p] (conj (loop [h h] (if (and (>= (count h) 2) (<= (cross (h (- (count h) 2)) (peek h) p) 0)) (recur (pop h)) h)) p)) [] ps))]
+    (if (< (count ps) 3) (vec ps) (into (pop (half ps)) (pop (half (reverse ps)))))))
+
+(defn- inside? "Is [x y] inside convex polygon `poly` (counter-clockwise)?" [poly [x y]]
+  (every? (fn [[[ax ay] [bx by]]] (>= (- (* (- bx ax) (- y ay)) (* (- by ay) (- x ax))) 0))
+          (map vector poly (conj (subvec poly 1) (first poly)))))
+
+(def ^:private ground-pad 20)   ; a member's rim to its hull; the stroke rounds it out by as much again
+
+(defn- grounds
+  "SOFT CLUSTER GROUNDS (the calmer map, 2026-12-23): on a small data graph
+   with 2–8 types among its nodes, each type of 2+ nodes ONE soft shape behind
+   its members — the convex hull of their discs, padded and rounded (the path
+   stroked in its own fill, round joins), in its type's colour at low alpha —
+   its name and count once, over its top edge, where no node stands. The layout
+   gathers a type (`build-sim!`: a weak pull toward its own centroid and a spot of
+   its own). NONE AT ALL when, settled, two grounds still overlap by more than a
+   quarter of the smaller (sampled): types mixed across the map make a patchwork
+   that tells nothing — no ground is better than a mess. Drawn when `positions`
+   is published (a big map's ticks do not move them)."
+  [kg ids]
+  (let [groups (group-by #(get-in kg [:concepts % :kind]) ids)]
+    (when (<= 2 (count groups) 8)
+      (let [gs (vec (for [[kind ms] groups
+                          :when (and kind (>= (count ms) 2))
+                          :let [at (keep (fn [id] (when-let [q (pos id)] [id q])) ms)
+                                poly (hull (for [[id {:keys [x y]}] at, :let [r (+ (base-r id) ground-pad)], k (range 12)
+                                                 :let [a (* k (/ js/Math.PI 6))]]
+                                             [(+ x (* r (js/Math.cos a))) (+ y (* r (js/Math.sin a)))]))]
+                          :when (>= (count poly) 3)]
+                      {:kind kind :n (count ms) :poly poly}))
+            ;; how much of the smaller of two hulls the other covers, on a 16 × 16 sample of its box
+            cover (fn [a b]
+                    (let [[a b] (if (< (count (filter identity [1])) 0) [a b] [a b])
+                          xs (map first (:poly a)) ys (map second (:poly a))
+                          x0 (apply min xs) x1 (apply max xs) y0 (apply min ys) y1 (apply max ys)
+                          pts (for [i (range 16) j (range 16)] [(+ x0 (* (+ i 0.5) (/ (- x1 x0) 16))) (+ y0 (* (+ j 0.5) (/ (- y1 y0) 16)))])
+                          in-a (filter #(inside? (:poly a) %) pts)]
+                      (/ (count (filter #(inside? (:poly b) %) in-a)) (max 1 (count in-a)))))
+            bad? (some (fn [[a b]] (> (max (cover a b) (cover b a)) 0.25))
+                       (for [i (range (count gs)) j (range (inc i) (count gs))] [(gs i) (gs j)]))
+            nodes (keep (fn [id] (when-let [q (pos id)] [q (base-r id)])) ids)
+            p (store/profile-of kg)]
+        (when (and (>= (count gs) 2) (not bad?))
+          [:g.grounds {:aria-hidden true}
+           (for [{:keys [kind n poly]} gs
+                 :let [c (or (:color (graph-type-style kg kind)) "var(--muted)")
+                       d (str "M" (str/join "L" (map (fn [[x y]] (str (.toFixed x 1) "," (.toFixed y 1))) poly)) "Z")
+                       ;; its top edge, the name over it — unless a node stands there (then none)
+                       [tx ty] (first (sort-by second poly))
+                       ly (- ty ground-pad 14)
+                       w (+ 8 (/ (label-w (str (profile/kind-label p kind)) 13) 2))
+                       clear (not-any? (fn [[{:keys [x y]} r]] (and (< (js/Math.abs (- x tx)) (+ w r)) (< (- ly 14 r) y (+ ly 18 r)))) nodes)]]
+             ^{:key kind}
+             [:g.ground
+              [:path {:d d :style {:fill c :stroke c :stroke-width (* 2 ground-pad)}}]
+              (when clear
+                [:<>
+                 [:text.ground-name {:x tx :y ly} (profile/kind-label p kind)]
+                 [:text.ground-n {:x tx :y (+ ly 13)} (tn n [:ui/n-nodes-1 :ui/n-nodes-2 :ui/n-nodes-5])]])])])))))
+
 (defn map-view [kg]
   (r/create-class
    {:component-did-mount
@@ -3598,9 +3785,13 @@
                                     (let [k (/ w (max 1 @canvas-w))]
                                       (cond (> k 2.2) "lod-far" (> k 0.85) "lod-mid" :else "lod-near")))
                                   ;; the level's ground: where the map is, at a glance (a view: the system's)
-                                  (when-not (scene/on?) (case (first @level) :galaxy " lvl-galaxy" :universe " lvl-universe" nil)))
+                                  (when-not (scene/on?) (case (first @level) :galaxy " lvl-galaxy" :universe " lvl-universe" nil))
+                                  ;; a selection on the map: CSS dims all but its neighbourhood (`.near`, `.edge.lit`)
+                                  (when (and (not @level) (sel-focus kg (some-> (hood kg) :ids set))) " has-sel"))
                       ;; graph units per screen px — a «+N» chip's own scale (kept within reason far out)
-                      :style (merge {"--chip-k" (when-let [{:keys [w]} @vb] (-> (/ w (max 1 @canvas-w)) (max 0.5) (min 2.5)))}
+                      :style (merge {"--chip-k" (when-let [{:keys [w]} @vb] (-> (/ w (max 1 @canvas-w)) (max 0.5) (min 2.5)))
+                                     ;; a link's width: graph units at 1:1 and closer, never under its px far out
+                                     "--ek" (when-let [{:keys [w]} @vb] (-> (/ w (max 1 @canvas-w)) (max 1) (min 8)))}
                                     ;; the blueprint's grid pans and zooms with the map (a cell 28 units, never under 14 px)
                                     (when-let [{:keys [cx cy w h]} @vb]
                                       (let [k (/ (or @canvas-w 900) (max 1 w))
@@ -3612,19 +3803,27 @@
                       :on-pointer-down bg-down! :on-pointer-move bg-move!
                       :on-pointer-up bg-up! :on-pointer-cancel bg-up!}
           [:defs
-           [:marker#arrow {:viewBox "0 0 10 10" :refX 8 :refY 5
-                           :markerWidth 7 :markerHeight 7 :orient "auto-start-reverse"}
-            [:path {:d "M 0 1 L 9 5 L 0 9 z"}]]]
+           ;; small arrowheads (quiet links); a lit link's in its colour
+           (for [id ["arrow" "arrow-hi"]]
+             ^{:key id}
+             [:marker {:id id :viewBox "0 0 10 10" :refX 8 :refY 5
+                       :markerWidth 6 :markerHeight 6 :orient "auto-start-reverse"}
+              [:path {:d "M 0 1 L 9 5 L 0 9 z"}]])]
           ;; a big graph's galaxy or universe instead of the star system
           (if (and @level (big? kg))
             [level-picture kg]
           (let [_ (boxes! kg (:ontology-graph? (store/kg)))   ; an ontology's map: boxes, before any node or edge asks
                 ps @positions   ; deref: a publish re-renders (a tick only moves elements — draw-live!)
-                focus (or (ego-focus kg) (course-focus kg))
-                lit (or (:ids focus) (some-> (:closure focus) set))
                 marks (chat/pending-marks)
                 ;; a big graph: only the neighbourhood is drawn
                 shown (some-> (hood kg) :ids set)
+                sf (sel-focus kg shown)
+                cf (course-focus kg)
+                sel (:sel sf)
+                near (:ids sf #{})
+                _ (reset! sel-now sel)
+                ;; a course's reach: a link dims unless both its ends are in it
+                reach (some-> (:closure cf) set (into (:targets cf)))
                 ;; … and, while they fade (build-hood!), the topics leaving it
                 drawn (when shown (into shown (filter (:concepts kg)) (keys ps)))
                 hm (when shown @hood-marks)
@@ -3633,6 +3832,8 @@
                         (remove #(= :grounded-in (:type %)) (:edges kg)))
                 node-ids (if shown (filter drawn (keys (:concepts kg))) (keys (:concepts kg)))]
             [:<>
+             ;; a small data graph: each type's soft ground behind its nodes
+             (when-not (or shown (:ontology-graph? kg)) [grounds kg node-ids])
              ;; the star system: faint orbits, an arc per relation with its count
              (when-let [[cx cy] (:centre hm)]
                (let [centre (:key hm)
@@ -3659,36 +3860,40 @@
              ;; the ones across it faint — they crossed it every which way
              (let [h (hood kg)
                    tree (when shown (or (:tree h) (when-let [par (or (:parent h) (when-not (:kind h) {}))] (set (map (fn [[k v]] #{k v}) par)))))]
-               (for [e edges]
-                 ^{:key (str e)} [edge-line e (or (and lit (not (and (lit (:from e)) (lit (:to e)))))
-                                                  (and tree (not (tree #{(:from e) (:to e)}))))]))
+               (for [e edges
+                     :let [{:keys [from to]} e
+                           on-sel? (and sel (or (= sel from) (= sel to)))]]
+                 ^{:key (str e)} [edge-line e (cond on-sel? :lit
+                                                    ;; (a selection dims the rest in CSS: `has-sel`)
+                                                    (or (and reach (not (and (reach from) (reach to))))
+                                                        (and tree (not (tree #{from to})))) :dim)]))
              ;; a proposed link, dashed like a ghost topic (a merge file's or the chat's)
              (for [[k p] (:proposals kg) :when (= :edge (:of p))]
                ^{:key (str k)} [edge-line (assoc p :ghost? true) false])
-             (for [id node-ids] ^{:key id} [node kg id focus (get marks id)])
+             (for [id node-ids] ^{:key id} [node kg id cf (get marks id) (= id sel) (contains? near id)])
              ;; the selected node's whole title, drawn on top of its neighbours'
              ;; labels — re-ordering the nodes instead moved the tapped one mid-tap
              ;; and swallowed the click that completes a link
              (let [sel (focus-root)]
                (when-let [p (and sel (not (box-now sel)) (pos sel))]
-                 (let [dy (+ 16 (* R (get-in (when shown @hood-marks) [:scale sel] 1)))]
+                 (let [dy (+ 16 (node-r sel))]
                  [:text.node-label.sel-label {:x (:x p) :y (+ (:y p) dy) :data-dy dy :pointer-events "none"
                                               :ref (el-ref edge-els :sel-label [sel sel "sel"])}
                   (some-> (get-in kg [:concepts sel]) (profile/shown :title))])))
-             ;; the relations ARE the content: name them on the map —
-             ;; the top layer, each where it covers no node or title (`place-edge-labels`;
-             ;; Denis 2026-12-04: under the nodes «publishes to» read «ishes to»)
+             ;; the relations' names ON DEMAND (the calmer map, 2026-12-23): only the
+             ;; selected node's links (and an open link's), placed clear of nodes and
+             ;; titles in the top layer (`place-edge-labels`; Denis 2026-12-04: under
+             ;; the nodes «publishes to» read «ishes to»); any other while its link or
+             ;; an end is hovered, at its middle
              (do
                (let [sel (focus-root) eo @edge-open
+                     lit? (fn [{:keys [from type to]}] (or (= sel from) (= sel to) (= eo [from type to])))
                      labelled (mapv (fn [e] [e (edge-label kg (:type e))]) edges)
-                     spots (place-edge-labels kg node-ids labelled hm sel)
-                     ;; one relation everywhere, or past 80 links: the names say nothing
-                     ;; new or bury the map — shown on hover and selection only (the legend names them)
-                     quiet? (or (> (count labelled) 80) (<= (count (distinct (map (comp :type first) labelled))) 1))]
+                     spots (place-edge-labels kg node-ids (filterv (comp lit? first) labelled) hm sel)]
                  [:g.edge-labels
-                  (for [[{:keys [from type to] :as e} label] labelled]
-                    ^{:key (str "lbl" e)} [edge-text e label (let [[at crowded?] (get spots (label-key e))] [at (or crowded? quiet?)])
-                                           (or (= sel from) (= sel to) (= eo [from type to]))])]))]))
+                  (for [[e label] labelled
+                        :let [l? (lit? e)]]
+                    ^{:key (str "lbl" e)} [edge-text e label (let [[at crowded?] (get spots (label-key e))] [at (or crowded? (not l?))]) l?])]))]))
           (when-not (or @level (scene-kg? kg))
             (for [g (filter #(= :concept (:of (val %))) (:proposals kg))]
               ^{:key (key g)} [ghost-node g]))])])}))
@@ -6306,7 +6511,7 @@
             [:<>
              [:b (:title p)]
              [:p.legend-onto
-              [:span.legend-type [:i.swatch.sw-type {:style {:background (str "conic-gradient(" (str/join "," (take 4 type-palette)) ")")}}] (t :ui/legend-onto-type)]
+              [:span.legend-type [:i.swatch.sw-type {:style {:background (str "conic-gradient(" (str/join "," (map #(palette-color (:palette p) %) (range 4))) ")")}}] (t :ui/legend-onto-type)]
               [:span.legend-type [:i.swatch.sw-interface] (t :ui/legend-onto-interface)]
               [:span.legend-type [:i.swatch.sw-value-type] (t :ui/legend-onto-value-type)]]
              ;; the relations by their words — «берёт общие поля из», never `implements`
@@ -7313,6 +7518,26 @@
   [gid]
   (r/with-let [_ (sync/copy-settled! gid)] nil))
 
+(defn- palette-section
+  "An ontology's colours (Denis 2026-12-23: «Colour schemes selectable in the
+   ontology»): the palette its types without a colour of their own take, here
+   and in every data graph on it — `[:graph-set {:palette name}]` on the
+   ontology graph, one change; each scheme shown by its eight hues."
+  [kg]
+  (let [cur (or (some #{(get-in kg [:graph :palette])} palettes) "calm")]
+    [:section.palette-section
+     [:h3 (t :ui/palette)]
+     [:p.muted (t :ui/palette-lead)]
+     [:div.palettes {:role "radiogroup" :aria-label (t :ui/palette)}
+      (for [pal palettes]
+        ^{:key pal}
+        [:label.palette {:class (when (= pal cur) "on")}
+         [:input {:type "radio" :name "palette" :value pal :checked (= pal cur)
+                  :on-change #(store/append! {:ev/type :change :ops [[:graph-set {:palette pal}]]})}]
+         [:span.palette-name (t (keyword "ui" (str "palette-" pal)))]
+         [:span.palette-swatches {:aria-hidden true}
+          (for [i (range 8)] ^{:key i} [:i.swatch {:style {:background (palette-color pal i)}}])]])]]))
+
 (defn ontology-page
   "The graph's vocabulary, read like Settings (sections, no modals): node
    types and relations with their inverse, endpoints, and how many nodes
@@ -7357,6 +7582,7 @@
      ;; the model check, in words — absent while the model is clean
      [model-check-section kg p]
      [graph-props-section kg]
+     (when (and onto? (not (store/read-only? @store/current)) (nil? @store/as-of)) [palette-section kg])
      [owner-section kg]
      (when-not fixed? [:p.muted.vocab-hint (t :ui/vocab-hint)])
      [:section
@@ -7922,9 +8148,6 @@
           [:button.rbtn.nav-link (assoc (named :ui/link) :class (when @link-mode "on") :aria-pressed (boolean @link-mode)
                                         :on-click #(swap! link-mode (fn [m] (when-not m {:from nil}))))
            [icons/icon :link]])
-        [:button.rbtn.nav-ego (assoc (named :ui/ego) :class (when @ego-mode "on") :aria-pressed (boolean @ego-mode)
-                                     :on-click #(swap! ego-mode not))
-         [icons/icon :lineage]]
         [:button.rbtn.nav-tidy (assoc (named :ui/tidy) :on-click #(rearrange! (or (scene/kg) (store/kg))))
          [icons/icon :tidy]]
         (when (and writable? (fold/courseable? kg))

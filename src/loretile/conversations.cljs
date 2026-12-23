@@ -847,28 +847,39 @@
          title)
        (when removed (t :ui/conv-removed))))
 
-(defn- task-card
+(defn task-card
   "One open task card: its title, graph and deadline, its form (the fields
    of its type, only when its client takes the values — at its own edge;
    walked in pages when its type has a wizard, the outcomes on its Review),
-   a button per outcome, why a decision was refused."
-  [_ _]
-  (let [values (r/atom {}) whole (r/atom {:kind nil :title "" :props {} :links {}})]
-    (fn [{:keys [id title deadline fields outcomes graph conversation decide-url upload-url client wizard] :as c} graph-name]
+   a button per outcome, why a decision was refused. An outcome that ENDS its
+   case (`:ends`, the server's processes/with-case) asks to be confirmed in
+   the card first; a case's card links to its case page. `opts` {:here? —
+   shown on its case page: no graph, deadline or case link (the page says
+   them); :on-decided (fn []) after a decision is answered; :words {outcome
+   label} — the outcomes' words when its form names none (processes/outcome-words)}."
+  [_ _ & _]
+  (let [values (r/atom {}) whole (r/atom {:kind nil :title "" :props {} :links {}}) confirming (r/atom nil)]
+    (fn [{:keys [id title deadline fields outcomes graph conversation decide-url upload-url client wizard ends] :as c} graph-name & [{:keys [here? on-decided words]}]]
       (let [busy? (contains? @task-busy id)
             ;; the buttons ARE the decision: the type's own `outcome` field is no input
             ;; beside them (a select said one thing, a button another) — its labels name them
             of (when (seq outcomes) (some #(when (= "outcome" (last (str/split (str (:name %)) #"/"))) %) fields))
             fields (if of (vec (remove #{of} fields)) fields)
-            word #(let [l (fields/label (:labels of) %)] (if (= l (str %)) (fields/humanize %) l))
-            decide! (fn [o vs] (decide-task! c o (cond-> vs of (assoc (:name of) o))))
-            wizard? (and decide-url (seq fields) (seq wizard))]
+            word #(let [l (fields/label (:labels of) %)] (if (= l (str %)) (or (get words (str %)) (fields/humanize %)) l))
+            decide! (fn [o vs] (reset! confirming nil)
+                      (p/then (decide-task! c o (cond-> vs of (assoc (:name of) o))) #(when on-decided (on-decided))))
+            wizard? (and decide-url (seq fields) (seq wizard))
+            ends (set ends)
+            sure @confirming]
         [:li.task-card {:data-id id}
          [:b.task-title title]
-         [:span.task-meta.muted (graph-name graph) (when deadline [:<> " · " (t :ui/task-due {"{when}" (when-said deadline)})])
-          ;; E9: it reached the person through someone they stand in for
-          (when-let [f (:for c)] [:span.task-for " · " (t :ui/task-for {"{name}" (:name f)})])]
+         (when-not here?
+           [:span.task-meta.muted (graph-name graph) (when deadline [:<> " · " (t :ui/task-due {"{when}" (when-said deadline)})])
+            ;; E9: it reached the person through someone they stand in for
+            (when-let [f (:for c)] [:span.task-for " · " (t :ui/task-for {"{name}" (:name f)})])])
+         (when (and here? (:for c)) [:span.task-meta.muted.task-for (t :ui/task-for {"{name}" (:name (:for c))})])
          ;; its form type's WIZARD (loretile.wizard-card): its pages, an outcome per button on Review
+         ;; ponytail: an ending outcome asks no confirmation on a wizard's Review (its submit is the wizard's)
          (when wizard?
            [wizard-card/card {:st whole :pages wizard :kind (some-> (:form c) keyword) :graph graph :fields fields :all-fields fields
                               :draft (str "task " id)
@@ -880,12 +891,23 @@
            [fields/form fields @values (fn [n v] (swap! values #(if (nil? v) (dissoc % n) (assoc % n v)))) {}
             ;; a file field's file goes to the client's upload door, named by the card
             {:upload (when upload-url {:client client :url upload-url :headers {"x-card" id}})}])
-         [:div.row.task-outcomes
-          (when-not wizard?
-            (for [o outcomes]
-              ^{:key o} [:button.task-outcome {:data-outcome o :disabled busy? :on-click #(decide! o @values)} (word o)]))
-          (when conversation
-            [:button.task-open-conv {:on-click #(go-id! graph conversation)} (t :ui/task-open-conv)])]
+         (if sure
+           ;; an outcome that ends the case: said, and confirmed here — never window.confirm
+           [:div.task-confirm {:role "alertdialog" :aria-label (word sure)}
+            [:p (t :ui/task-confirm-end {"{outcome}" (word sure)})]
+            [:div.row.task-outcomes
+             [:button.btn.primary.task-confirm-yes {:data-outcome sure :disabled busy? :on-click #(decide! sure @values)} (t :ui/confirm)]
+             [:button.btn.task-confirm-back {:on-click #(reset! confirming nil)} (t :ui/confirm-back)]]]
+           [:div.row.task-outcomes
+            (when-not wizard?
+              (for [o outcomes]
+                ^{:key o} [:button.task-outcome {:data-outcome o :disabled busy? :class (when (ends o) "ends")
+                                                 :on-click #(if (ends o) (reset! confirming o) (decide! o @values))} (word o)]))
+            (when (and (:case c) (not here?) (store/flow?))
+              [:a.task-case-link {:href (str "#/g/" (js/encodeURIComponent (get-in c [:case :graph])) "/case/" (js/encodeURIComponent (get-in c [:case :id])))}
+               (t :ui/task-open-case)])
+            (when conversation
+              [:button.task-open-conv {:on-click #(go-id! graph conversation)} (t :ui/task-open-conv)])])
          (when-let [e (:why (get @task-errors id))] [:p.conv-error.task-error {:role "alert"} e])]))))
 
 (defn- tasks-section

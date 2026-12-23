@@ -46,8 +46,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const m = g.getAttribute('transform').match(/translate\(([-\d.e]+),([-\d.e]+)\)/);
     const x = +m[1], y = +m[2];
     // the line nearest to the node at one of its ends: within the rim when the links follow it
-    const gap = Math.min(...[...document.querySelectorAll('line.edge')].map((l) => Math.min(
-      Math.hypot(+l.getAttribute('x1') - x, +l.getAttribute('y1') - y), Math.hypot(+l.getAttribute('x2') - x, +l.getAttribute('y2') - y))));
+    // a link is an arc «M x1,y1 Q cx,cy x2,y2» (ui/edge-geom)
+    const gap = Math.min(...[...document.querySelectorAll('path.edge:not(.edge-loop)')].map((l) => {
+      const [x1, y1, , , x2, y2] = (l.getAttribute('d').match(/-?\d*\.?\d+(?:e[-+]?\d+)?/g) || []).map(Number);
+      return Math.min(Math.hypot(x1 - x, y1 - y), Math.hypot(x2 - x, y2 - y)); }));
     const r = g.getBoundingClientRect();
     return { x, y, gap, sx: r.x + r.width / 2, sy: r.y + r.height / 2 };
   }, who);

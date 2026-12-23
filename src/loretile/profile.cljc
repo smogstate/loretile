@@ -93,7 +93,9 @@
    [:node-types [:vector {:min 1} node-type-schema]]
    [:relations [:vector relation-schema]]
    [:interfaces {:optional true} [:vector interface-schema]]
-   [:value-types {:optional true} [:vector value-type-schema]]])
+   [:value-types {:optional true} [:vector value-type-schema]]
+   ;; the palette its types without a colour take (ui/palettes)
+   [:palette {:optional true} :string]])
 
 (defn qname
   "An id's whole name: a keyword without its colon, its prefix kept — an

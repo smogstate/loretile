@@ -453,6 +453,23 @@
 (defn client-settings "Client `n`'s settings, [:clients <n>] — {:ticket-key :decide-url :upload-url}." [n]
   (some (fn [[k v]] (when (= (name k) (str n)) v)) (config/get-in-config [:clients])))
 
+(defn- for-browser
+  "Card `c` as the browser shows it: its form's fields (typing/describe of
+   its graph's ontology, `profiles` gid → profile) and its type's `wizard`
+   pages, its client's `decide-url` / `upload-url` when it decides at its own
+   edge, and `:node` — the node its conversation is on (a case's card links
+   to its case)."
+  [profiles c]
+  (let [cl (client-settings (:client c))
+        node (ffirst (q "SELECT json_extract(target, '$.id') FROM conversations WHERE id=? AND json_extract(target, '$.kind')='node'" (:conversation c)))]
+    (cond-> c
+      (:form c) (assoc :fields (:fields (typing/describe (profiles (:graph c)) (keyword (:form c)))))
+      ;; its type's wizard, pages resolved (loretile.wizard): the card walks its form in them
+      (:form c) (as-> c (if-let [w (wizard/pages (profiles (:graph c)) (keyword (:form c)))] (assoc c :wizard w) c))
+      (:decide-url cl) (assoc :decide-url (:decide-url cl))
+      (:upload-url cl) (assoc :upload-url (:upload-url cl))
+      node (assoc :node node))))
+
 (defn- open-cards
   "Open cards not past their deadline whose roles meet `roles` (nil: every
    one) and that exclude none of `ids`, by deadline (none last), at most 200."
@@ -488,13 +505,37 @@
                 (sort-by (juxt #(nil? (:deadline %)) #(or (:deadline %) 0) :created))
                 (take 200))
         profiles (memoize #(fold/profile (graphs/heads %)))]
-    (vec (for [c cs :let [cl (client-settings (:client c))]]
-           (cond-> c
-             (:form c) (assoc :fields (:fields (typing/describe (profiles (:graph c)) (keyword (:form c)))))
-             ;; its type's wizard, pages resolved (loretile.wizard): the card walks its form in them
-             (:form c) (as-> c (if-let [w (wizard/pages (profiles (:graph c)) (keyword (:form c)))] (assoc c :wizard w) c))
-             (:decide-url cl) (assoc :decide-url (:decide-url cl))
-             (:upload-url cl) (assoc :upload-url (:upload-url cl)))))))
+    (mapv #(for-browser profiles %) cs)))
+
+(defn- why-not
+  "Why `person` may not decide card `c` now — decided | withdrawn | expired
+   | excluded | role — as claim! would judge it, or nil: they may (`:for`
+   the absent person they would decide it for, E9)."
+  [c person check-roles?]
+  (let [roles (person-roles person check-roles?)]
+    (cond
+      (#{"decided" "withdrawn"} (:status c)) {:why (:status c)}
+      (or (= "expired" (:status c)) (some-> (until-of c) (< (now)))) {:why "expired"}
+      (excluded? c (:id person)) {:why "excluded"}
+      (and roles (roles-problem c roles))
+      (if-let [d (when (nil? (roles-problem c (people/held-roles (:id person))))
+                   (first (filter #(and (nil? (roles-problem c (:roles %))) (not (excluded? c (:id %)))) (delegators-of (:id person)))))]
+        {:for (select-keys d [:id :name])}
+        {:why "role"}))))
+
+(defn on-node
+  "The cards of graph `gid`'s conversations on node `nid` (a case): the
+   open ones, and those decided or withdrawn of `run` (the step it still
+   waits at: their `context-ref`) — each as the inbox gives it
+   (`for-browser`) with, for `person`, `:may` true or `:why` not (`why-not`)."
+  [person check-roles? gid nid run]
+  (let [profiles (memoize #(fold/profile (graphs/heads %)))]
+    (vec (for [c (map ->card (q (str "SELECT " card-cols " FROM cards WHERE conversation IN
+                                      (SELECT id FROM conversations WHERE graph=? AND json_extract(target, '$.kind')='node' AND json_extract(target, '$.id')=?)
+                                      AND (status='open' OR context_ref=?) ORDER BY created")
+                                gid nid (str run)))
+               :let [{:keys [why] :as w} (why-not c person check-roles?)]]
+           (merge (for-browser profiles c) (if why w (assoc w :may true)))))))
 
 (defn stamp
   "What moves when a card that may be `person`'s does — posted, decided,

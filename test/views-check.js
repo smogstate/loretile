@@ -175,13 +175,14 @@ const STATE = () => {
           const c = g.querySelector('circle.node-body') || g.querySelector('circle:not(.halo)');
           return { x: +m[1], y: +m[2], r: +(c.getAttribute('r') || 0) * (c.transform && c.getCTM && 1) };
         });
-        for (const l of svg.querySelectorAll('line.edge[marker-start], line.edge[marker-end]')) {
-          const end = l.getAttribute('marker-start') ? [+l.getAttribute('x1'), +l.getAttribute('y1')] : [+l.getAttribute('x2'), +l.getAttribute('y2')];
+        for (const l of svg.querySelectorAll('path.edge[marker-start], path.edge[marker-end]')) {
+          const [x1, y1, , , x2, y2] = (l.getAttribute('d').match(/-?\d*\.?\d+(?:e[-+]?\d+)?/g) || []).map(Number);
+          const end = l.getAttribute('marker-start') ? [x1, y1] : [x2, y2];
           const n = nodes.reduce((b, n) => (Math.hypot(n.x - end[0], n.y - end[1]) < Math.hypot(b.x - end[0], b.y - end[1]) ? n : b), nodes[0]);
           const r = n.r * (n.scale || 1);
           if (Math.hypot(n.x - end[0], n.y - end[1]) < r) out.push([Math.round(Math.hypot(n.x - end[0], n.y - end[1])), r]);
         }
-        return { hidden: out, lines: svg.querySelectorAll('line.edge[marker-start], line.edge[marker-end]').length };
+        return { hidden: out, lines: svg.querySelectorAll('path.edge[marker-start], path.edge[marker-end]').length };
       });
       check(hidden.lines > 0 && hidden.hidden.length === 0, `every arrow stands outside its node's circle (${hidden.lines} arrows, under a circle: ${JSON.stringify(hidden.hidden)})`);
     }

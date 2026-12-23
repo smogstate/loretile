@@ -97,14 +97,16 @@ const enc = encodeURIComponent;
       const box = (t) => { const n = g(t); const m = n.getAttribute('transform').match(/translate\(([-\d.e]+),([-\d.e]+)\)/); const r = n.querySelector('.node-body');
         return { cx: +m[1], cy: +m[2], hw: +r.getAttribute('width') / 2, hh: +r.getAttribute('height') / 2 }; };
       const out = (b, x, y) => Math.hypot(Math.max(Math.abs(x - b.cx) - b.hw, 0), Math.max(Math.abs(y - b.cy) - b.hh, 0));
-      const l = document.querySelector('svg.graph line.edge[class*="takes"]');
+      const l = document.querySelector('svg.graph path.edge[class*="takes"]');
       if (!l) return null;
-      const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map((a) => +l.getAttribute(a));
-      // measured ALONG the line (a slanted line's end is nearer the box than its gap): out of the
+      // an arc «M x1,y1 Q cx,cy x2,y2» (ui/edge-geom), each end trimmed along the way to its control point
+      const [x1, y1, cx, cy, x2, y2] = (l.getAttribute('d').match(/-?\d*\.?\d+(?:e[-+]?\d+)?/g) || []).map(Number);
+      // measured ALONG the arc's end (a slanted end is nearer the box than its gap): out of the
       // box at the end, on or in it a gap's length further in
-      const len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+      const u = (x, y) => { const d = Math.hypot(cx - x, cy - y); return [(cx - x) / d, (cy - y) / d]; };
+      const [u1x, u1y] = u(x1, y1), [u2x, u2y] = u(x2, y2);
       const b1 = box('Loan'), b2 = box('Borrower');
-      return { to: out(b1, x1, y1), toIn: out(b1, x1 - 2.3 * ux, y1 - 2.3 * uy), from: out(b2, x2, y2), fromIn: out(b2, x2 + 6.3 * ux, y2 + 6.3 * uy),
+      return { to: out(b1, x1, y1), toIn: out(b1, x1 - 2.3 * u1x, y1 - 2.3 * u1y), from: out(b2, x2, y2), fromIn: out(b2, x2 - 6.3 * u2x, y2 - 6.3 * u2y),
         marker: l.getAttribute('marker-start') || l.getAttribute('marker-end') };
     });
     check(ends && ends.to > 0.1 && ends.to <= 2.1 && ends.toIn < 0.01 && ends.from > 0.1 && ends.from <= 6.1 && ends.fromIn < 0.01 && ends.marker, `the arrow stops at the box's edge (${ends && ends.to.toFixed(2)} from Loan, ${ends && ends.from.toFixed(2)} from Borrower)`);

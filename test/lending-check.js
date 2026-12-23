@@ -116,7 +116,7 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   'the webhook channel and triggers (pack 1.6.0, r7): the CRM signs its webhooks, a trigger starts Loan approval, a subscription tells the CRM a case ended, a schedule every working morning');
   check(/:node-set "borrower-maria-huber" \{[^\n]*:kind :Borrower/.test(log),
     'r8: borrowers a Start form\'s guarantor is picked among');
-  const linked = await page.evaluate(() => document.querySelectorAll('svg.graph line.edge').length);
+  const linked = await page.evaluate(() => document.querySelectorAll('svg.graph path.edge').length);
   check(linked >= 12, 'its transitions are drawn: ' + linked + ' links');
 
   // --- the ontology: Loan application's personal fields, the pack's version ---------------
