@@ -9,6 +9,9 @@
 // width no two of its items intersect, each is inside the viewport and holds
 // its own content (the tag gives way with an ellipsis), a long title too.
 // Usage: node test/tablet-check.js (it starts the server: test/lib/app.js);
+// A node's window on a READ-ONLY graph (a demo original; Denis 2026-12-23, a cases graph on the same tablet: «can't
+// minimize it»): its minimize, maximize and close are drawn and inside the viewport at the tablet's, a phone's and a
+// desktop's width, minimize shrinks it to its title strip, and the body is the part that scrolls.
 // SHOTS=<dir> saves screenshots there.
 const puppeteer = require('puppeteer-core');
 const { startApp, learning } = require('./lib/app');
@@ -106,6 +109,39 @@ async function header(browser) {
   } finally { await app.stop(); }
 }
 
+async function readOnlyPopup(browser) {
+  const app = await startApp({ demos: true });
+  try {
+    for (const [width, height, ua] of [[600, 1000, ANDROID], [390, 844, PHONE], [1280, 800, ANDROID]]) {
+      const page = await browser.newPage();
+      await page.emulate({ viewport: { width, height, deviceScaleFactor: 2, isMobile: width < 1000, hasTouch: true }, userAgent: ua });
+      await page.evaluateOnNewDocument((SEEN) => { localStorage.setItem('loretile-locale', 'ru'); SEEN.forEach((k) => localStorage.setItem(k, '1')); }, SEEN);
+      await page.goto(app.base + '#/g/' + encodeURIComponent('urn:loretile:demo:sql') + '/c/select', { waitUntil: 'networkidle0' });
+      await app.loaded(page);
+      await page.waitForSelector('.gpopup .panel-head', { timeout: 15000 }).catch(() => {});
+      await sleep(800);
+      const at = `read-only node window ${width}×${height}`;
+      const m = await page.evaluate(() => {
+        const r = (e) => { const b = e.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, w: b.width }; };
+        const pn = document.querySelector('.gpopup .panel');
+        return { W: innerWidth, H: innerHeight, ro: !!document.querySelector('.app.read-only'),
+          tools: ['.pt-min', '.pt-max', '.pt-close'].map((s) => { const e = document.querySelector('.gpopup ' + s); return e && r(e); }),
+          body: pn && { oy: getComputedStyle(pn).overflowY, sh: pn.scrollHeight, ch: pn.clientHeight } };
+      });
+      check(m.ro, `${at}: the graph is read-only (a demo original)`);
+      check(m.tools.every((b) => b && b.w > 0 && b.left >= 0 && b.right <= m.W + 0.5 && b.top >= 0 && b.bottom <= m.H + 0.5),
+        `${at}: minimize, maximize and close are drawn inside the viewport (${JSON.stringify(m.tools.map((b) => b && Math.round(b.w)))})`);
+      check(m.body && m.body.oy === 'auto' && m.body.sh > m.body.ch, `${at}: the body is the part that scrolls (${JSON.stringify(m.body)})`);
+      await page.click('.gpopup .pt-min'); await sleep(400);
+      const h = await page.evaluate(() => document.querySelector('.gpopup').getBoundingClientRect().height);
+      check(h < 90, `${at}: minimize shrinks it to its title strip (${Math.round(h)} px)`);
+      SHOTS && await page.screenshot({ path: `${SHOTS}/readonly-popup-${width}x${height}.png` });
+      await page.evaluate(() => cljs.core.reset_BANG_(loretile.ui.win_size, cljs.core.keyword('normal')));
+      await page.close();
+    }
+  } finally { await app.stop(); }
+}
+
 (async () => {
   const app = await startApp({});
   await app.seed('demo', graph());
@@ -159,6 +195,7 @@ async function header(browser) {
     }
     await app.stop();
     await header(browser);
+    await readOnlyPopup(browser);
   } finally { await browser.close(); await app.stop(); }
   console.log(failures ? `${failures} FAILED` : 'ALL PASS');
   process.exit(failures ? 1 : 0);

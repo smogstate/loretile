@@ -888,7 +888,7 @@ select.node-type { margin-bottom: 8px; }
 /* a demo's shared original (novice walk 2026-12-06): nothing that writes in the author's panels, one way on —
    «Дублировать…»; the learner's assistant (.panel.guide) writes nothing to the graph and keeps its composer */
 /* … but an add-on's actions (E2) write nothing here: they post to the add-on, a viewer runs them too */
-.app.read-only .panel:not(.guide) :not(.panel-head) button:not(.duplicate-open):not(.addon-actions *), .app.read-only .panel:not(.guide) :not(.panel-head) input:not(.addon-actions *),
+.app.read-only .panel:not(.guide) :not(.panel-head) button:not(.duplicate-open):not(.addon-actions *):not(.ptools *), .app.read-only .panel:not(.guide) :not(.panel-head) input:not(.addon-actions *),
 .app.read-only .panel:not(.guide) :not(.panel-head) select:not(.addon-actions *), .app.read-only .panel:not(.guide) :not(.panel-head) textarea:not(.addon-actions *),
 .app.read-only .panel:not(.guide) .pt-rm, .app.read-only .panel:not(.guide) .chip-x, .app.read-only .panel:not(.guide) .pt-edit { display: none; }
 /* an included declaration (wiki/Ontology-Includes.md § 2.6): read-only, only its include changes it */
