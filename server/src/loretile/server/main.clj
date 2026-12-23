@@ -8,6 +8,9 @@
      POST /api/llm                → the provider and model of the body's `task` ([:llm :tasks], loretile.server.llm-route;
                                     none: [:llm :url]) with its token, inside [:llm :daily-tokens]
                                     (loretile.server.llm-cap; past it 429 {:error \"llm-daily-cap\" :used :cap :resets})
+                                    — a NAMED CLIENT of [:api :clients] (Flow) too, by its token, naming a task
+                                    [:llm :tasks] maps (else 400 llm-task-not-routed); the answer's headers
+                                    X-Loretile-Provider and X-Loretile-Model say what served it
      POST /api/llm/models         → the models a sitting may be put on (`/model`): each provider's live list, names only
      POST /api/llm/usage          → today's {:used :cap :resets} of that cap (cap null: none set)
      POST /api/embed              → [:llm :embed-url] with the gateway token, else
@@ -492,12 +495,25 @@
       (map? m) [r (.getBytes ^String (json/write-str (cond-> (dissoc m "task" "choice") (:model r) (assoc "model" (:model r)))) StandardCharsets/UTF_8)]
       :else [r body])))
 
+(defn- task-named
+  "The task a model call's `body` names (its `task`), or nil."
+  [body]
+  (when (bytes? body)
+    (let [m (try (json/read-str (String. ^bytes body StandardCharsets/UTF_8)) (catch Exception _ nil))]
+      (when (map? m) (some-> (get m "task") str)))))
+
 (defn- proxy! [^HttpExchange ex url-key]
   (let [body (when (= "POST" (.getRequestMethod ex)) (read-bytes ex))
-        [route body] (if (and (= :url url-key) (bytes? body)) (routed body) [nil body])
+        ;; a NAMED CLIENT (Flow) names a task the operator mapped ([:llm :tasks]): never the default by a typo —
+        ;; its release pins the model the task serves
+        unrouted (when (and *client* (= :url url-key))
+                   (let [t (task-named body)]
+                     (when-not (and t (get-in (config/get-in-config [:llm :tasks]) [(keyword t)])) (or t ""))))
+        [route body] (if (and (= :url url-key) (bytes? body) (nil? unrouted)) (routed body) [nil body])
         url (if (map? route) (:url route) (config/get-in-config [:llm url-key]))]
     (cond
       (not= "POST" (.getRequestMethod ex)) (send-text! ex 405 "Method not allowed")
+      unrouted (send-json! ex 400 (json/write-str {:error "llm-task-not-routed" :task unrouted}))
       ;; a choice the catalogue does not list: never another model in its place (the browser says so)
       (= ::refused route) (send-json! ex 400 (json/write-str {:error "llm-choice-not-offered"}))
       (str/blank? url) (send-text! ex 404 (str "llm " (name url-key) " is not configured"))
@@ -520,7 +536,12 @@
         ;; operator sees what the gateway answered and how long it took; a
         ;; call past [:llm :timeout-ms] is logged as failed by the handler)
         (when route
-          (log "llm call:" (name (:task route)) "→" (:provider route) (str (:model route)) (.statusCode r) "in" (quot (- (System/nanoTime) t0) 1000000) "ms," (alength ^bytes body) "bytes sent," (alength ^bytes (.body r)) "received"))
+          (log "llm call:" (name (:task route)) "→" (:provider route) (str (:model route)) (.statusCode r) "in" (quot (- (System/nanoTime) t0) 1000000) "ms," (alength ^bytes body) "bytes sent," (alength ^bytes (.body r)) "received"
+               (if *client* (str "· client " *client*) "")))
+        ;; what served it, for a client's receipt (Flow's: the provider and the model, never a url or a key)
+        (when route
+          (.set (.getResponseHeaders ex) "X-Loretile-Provider" (str (:provider route)))
+          (when (:model route) (.set (.getResponseHeaders ex) "X-Loretile-Model" (str (:model route)))))
         (send! ex (.statusCode r)
                (.orElse (.firstValue (.headers r) "content-type") "application/json")
                (.body r))))))))
@@ -1247,9 +1268,10 @@
 (defn- graph-client
   "The named client of [:api :clients] whose token request `ex` bears, when it
    asks for a graph op of `client-graph-ops` — or /api/people (a person's
-   channels, E10) — else nil."
+   channels, E10), or /api/llm (the AI gateway: Flow's typed AI calls, wiki/
+   Flow.md § 9 — the same routes and daily cap as a person's) — else nil."
   [^HttpExchange ex path]
-  (when (or (= path "/api/people")
+  (when (or (#{"/api/people" "/api/llm"} path)
             (and (str/starts-with? path "/api/graph/") (client-graph-ops (subs path (count "/api/graph/")))))
     (some (fn [[n tk]] (when (and (string? tk) (seq tk) (bearer? ex tk)) (name n)))
           (config/get-in-config [:api :clients]))))

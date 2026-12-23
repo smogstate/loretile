@@ -48,8 +48,23 @@ process's calendar), the interface `DocumentStore` (a ChannelOut:
 `Document` (`attached-to` its case, `caused-by` its step run), the type
 `MessageTemplate` (`subject`, `text`, `html` — {{name}} placeholders filled
 from the step's mapping) and a put step's `sends`, and a receipt's
-`recipient-hash` and `on-behalf-of`. Wizards, triggers, harnesses and sandboxes, AI
-sessions and eval sets wait (wiki/Flow.md § 2.3).
+`recipient-hash` and `on-behalf-of`. 1.5.0 ADDS AI steps (slice 8, wiki/Flow.md
+§ 9, § 9b, § 10c): an AI task's gateway task (`model-task`), its PINNED model
+id (`model`), `samples` (asked k times: agreement), `misfit-retries`,
+`max-tokens`; the type `ModelGateway` (Loretile's own AI gateway, a
+first-party channel); a decision step's LADDER — rules (its table, `climb-on`
+the result that climbs), then AI tasks (`escalates-to`, by `order`), then a
+person (`human-task`) — with `auto-threshold` (the Wilson lower bound of
+measured accuracy an AI answer must reach to be taken), `min-labels`,
+`spot-check` (the share of auto answers a person also decides, the suggestion
+hidden) and `person-only` outcomes; a human step `advised-by` an AI step (its
+answer shown as advice); `EvalSet` and `EvalCase` (the release gate's evals);
+the `CallProcessStep` (`may-start` its allowed children, `wait`, `choose-by`),
+a process's budgets (`max-depth`, `max-children`, `ai-token-budget`) and a
+case's `called-by`; a receipt's `ai-model`, `provider`, `tokens-in`,
+`tokens-out`, `latency-ms`, `result-hash`, `audit-ref`; a decision's `rung` and
+`evidence`. Wizards, triggers, harnesses, sandboxes and AI sessions wait
+(wiki/Flow.md § 2.3).
 
 Same conventions as build_platform.py: every translatable string next to its
 Russian original, the same ids in every locale. Regenerate:
@@ -57,7 +72,7 @@ python3 kg/demo/build_pack_flow.py"""
 from build_platform import L, LOCS, edn, log, tr
 
 T0 = 1757250000000
-VERSION = "1.4.0"   # 1.0.1: TestCase `copy: false`; 1.1.0: fork/join and saga; 1.2.0: the HTTP channel; 1.3.0: entity workflows;
+VERSION = "1.5.0"   # 1.5.0: AI steps, the decision ladder, eval sets, call process (slice 8); 1.0.1: TestCase `copy: false`; 1.1.0: fork/join and saga; 1.2.0: the HTTP channel; 1.3.0: entity workflows;
                     # 1.4.0: working time, documents, message templates — each ADDED only
 CORE = "urn:loretile:pack:core:1.0.0"   # included, prefix «core»
 WRITER = "flow"                          # the named client Flow writes as (Sign-In slice 2)
@@ -89,6 +104,7 @@ AUTH = {"none": L("Без входа", "None", "Keine"),
         "basic": L("Логин и пароль (Basic)", "User and password (basic)", "Benutzer und Passwort (Basic)"),
         "api-key": L("Ключ API в заголовке", "API key in a header", "API-Schlüssel im Header"),
         "oauth2-client-credentials": L("OAuth2, учётные данные клиента", "OAuth2 client credentials", "OAuth2-Client-Credentials")}
+RUNG = {"rules": L("Правила", "Rules", "Regeln"), "ai": L("ИИ", "AI", "KI"), "person": L("Человек", "Person", "Mensch")}
 DAYS = {"mon": L("Пн", "Mon", "Mo"), "tue": L("Вт", "Tue", "Di"), "wed": L("Ср", "Wed", "Mi"),
         "thu": L("Чт", "Thu", "Do"), "fri": L("Пт", "Fri", "Fr"), "sat": L("Сб", "Sat", "Sa"), "sun": L("Вс", "Sun", "So")}
 
@@ -232,12 +248,38 @@ DECLS = [
                  "entity": f(L("Тип узла в графе данных, за которым идёт процесс: дело — его тень в графе записей",
                                "The type of the data graph's node the process follows: the case is its shadow in the records graph",
                                "Der Typ des Knotens im Datengraphen, dem der Prozess folgt: der Fall ist sein Schatten im Eintragsgraphen"),
-                             value="type-ref", kinds=["type"])}}),
+                             value="type-ref", kinds=["type"]),
+                 # 1.5.0 — budgets that flow down to the cases it calls (wiki/Flow.md § 10c): a child inherits what is left
+                 "max-depth": f(L("Как глубоко дела могут вызывать дела; нет — 4", "How deep cases may call cases; absent — 4",
+                                  "Wie tief Fälle Fälle aufrufen dürfen; fehlt — 4"), value="integer", min=1, max=10),
+                 "max-children": f(L("Сколько дел может начать дело со всеми потомками; нет — 10", "How many cases a case and its descendants may start; absent — 10",
+                                     "Wie viele Fälle ein Fall mit allen Nachkommen beginnen darf; fehlt — 10"), value="integer", min=0, max=1000),
+                 "ai-token-budget": f(L("Сколько токенов ИИ может потратить дело со всеми потомками", "How many AI tokens a case and its descendants may spend",
+                                        "Wie viele KI-Token ein Fall mit allen Nachkommen verbrauchen darf"), value="integer", min=1)}}),
     ("HumanStep", None, L("Шаг человека", "Human step", "Menschlicher Schritt"),
      L("Шаг, где человек решает карточку задачи с формой.", "A step where a person decides a task card with a form.",
        "Ein Schritt, in dem ein Mensch eine Aufgabenkarte mit Formular entscheidet."), {}),
     ("DecisionStep", None, L("Шаг решения", "Decision step", "Entscheidungsschritt"),
-     L("Шаг, который решает по таблице решений.", "A step that decides by a decision table.", "Ein Schritt, der nach einer Entscheidungstabelle entscheidet."), {}),
+     L("Шаг, который решает по таблице решений — или по лестнице: правила, затем ИИ, затем человек.",
+       "A step that decides by a decision table — or by a ladder: rules, then AI, then a person.",
+       "Ein Schritt, der nach einer Entscheidungstabelle entscheidet — oder über eine Leiter: Regeln, dann KI, dann ein Mensch."),
+     # 1.5.0 — the decision LADDER (wiki/Flow.md § 9b): confidence is MEASURED, never the model's own word
+     {"fields": {
+         "climb-on": f(L("Результат таблицы, с которым решение идёт выше по лестнице; нет — когда ни одна строка не подошла",
+                         "The table's result that hands the decision up the ladder; absent — when no row matches",
+                         "Das Ergebnis der Tabelle, das die Entscheidung die Leiter hinaufgibt; fehlt — wenn keine Zeile passt"), value="text", min=1),
+         "auto-threshold": f(L("Нижняя граница Уилсона (95 %) измеренной точности, с которой ответ ИИ принимается сам; нет — никогда",
+                               "The Wilson lower bound (95 %) of the measured accuracy an AI answer needs to be taken by itself; absent — never",
+                               "Die Wilson-Untergrenze (95 %) der gemessenen Genauigkeit, mit der eine KI-Antwort von selbst gilt; fehlt — nie"),
+                             value="number", min=0.5, max=0.9999),
+         "min-labels": f(L("Сколько ответов людей нужно на исход, прежде чем ИИ решает сам; нет — 30",
+                           "How many people's answers an outcome needs before the AI decides it alone; absent — 30",
+                           "Wie viele Antworten von Menschen ein Ergebnis braucht, bevor die KI es allein entscheidet; fehlt — 30"),
+                         value="integer", min=1, max=100000),
+         "spot-check": f(L("Доля решений ИИ, которые человек решает ещё раз, не видя подсказки", "The share of AI decisions a person decides again, the suggestion hidden",
+                           "Der Anteil der KI-Entscheidungen, die ein Mensch erneut entscheidet, ohne den Vorschlag zu sehen"), value="number", min=0, max=1),
+         "person-only": f(L("Исходы, которые решает только человек", "The outcomes only a person decides", "Die Ergebnisse, die nur ein Mensch entscheidet"),
+                          value="list", distinct=True, items={"value": "text", "min": 1})}}),
     ("PutStep", None, L("Шаг отправки", "Put step", "Sendeschritt"),
      L("Шаг, который отправляет сообщение в канал и не ждёт ответа.", "A step that puts a message into a channel and waits for no reply.",
        "Ein Schritt, der eine Nachricht in einen Kanal sendet und auf keine Antwort wartet."),
@@ -277,7 +319,18 @@ DECLS = [
          "max-turns": f(L("Сколько ходов можно сделать", "How many turns it may take", "Wie viele Züge erlaubt sind"), value="integer", min=1, max=200),
          "human-needed": f(L("Человек смотрит ответ", "A person reviews the answer", "Ein Mensch prüft die Antwort"), value="boolean"),
          "on-budget": f(L("Что делать, когда ходы кончились", "What happens when the turns run out", "Was geschieht, wenn die Züge aufgebraucht sind"),
-                        value="text", enum=list(BUDGET), labels=BUDGET)}}),
+                        value="text", enum=list(BUDGET), labels=BUDGET),
+         # 1.5.0 — a tool-less typed call through Loretile's AI gateway (wiki/Flow.md § 9)
+         "model-task": f(L("Задача шлюза ИИ, которой отвечает ИИ-модель (её выбирает оператор сервера)", "The AI gateway's task whose AI model answers (the server's operator maps it)",
+                           "Die Aufgabe des KI-Gateways, deren KI-Modell antwortet (der Betreiber des Servers ordnet sie zu)"),
+                         value="text", pattern="^[a-z][a-z0-9-]{0,63}$", example="flow-assess"),
+         "model": f(L("Id ИИ-модели у провайдера, закреплённый в выпуске: другой — новый выпуск", "The provider's AI model id this release pins: another one is a new release",
+                      "Die Id des KI-Modells beim Anbieter, die dieses Release festlegt: eine andere ist ein neues Release"), value="text", min=1),
+         "samples": f(L("Сколько раз спросить: ответы должны совпасть", "How many times to ask: the answers must agree", "Wie oft gefragt wird: die Antworten müssen übereinstimmen"),
+                      value="integer", min=1, max=5),
+         "misfit-retries": f(L("Сколько раз переспросить ответ, не подходящий к типу; нет — один", "How many times an answer that does not fit its type is asked again; absent — once",
+                               "Wie oft eine Antwort, die nicht zu ihrem Typ passt, neu erfragt wird; fehlt — einmal"), value="integer", min=0, max=3),
+         "max-tokens": f(L("Самый длинный ответ, в токенах", "The longest answer, in tokens", "Die längste Antwort, in Token"), value="integer", min=16, max=64000)}}),
     ("DecisionTable", None, L("Таблица решений", "Decision table", "Entscheidungstabelle"),
      L("Таблица, которая решает по входам дела; строки проверяются по порядку.",
        "A table that decides from a case's inputs; its rows are tried in order.",
@@ -334,6 +387,36 @@ DECLS = [
     ("LoretileGraph", None, L("Граф Loretile", "Loretile graph", "Loretile-Graph"),
      L("Канал, которым Flow пишет записи дела в граф.", "The channel Flow writes a case's records into the graph through.",
        "Der Kanal, über den Flow die Einträge eines Falls in den Graphen schreibt."), {}),
+    # 1.5.0 — Loretile's own AI gateway (api/llm), a first-party channel: Flow holds no provider key
+    ("ModelGateway", None, L("Шлюз ИИ", "AI gateway", "KI-Gateway"),
+     L("Шлюз ИИ сервера Loretile: ИИ-модель, ключи и дневной лимит — на сервере; Flow называет только задачу.",
+       "The Loretile server's AI gateway: the AI model, the keys and the daily cap are the server's; Flow names only the task.",
+       "Das KI-Gateway des Loretile-Servers: KI-Modell, Schlüssel und Tageslimit sind des Servers; Flow nennt nur die Aufgabe."), {}),
+    ("CallProcessStep", None, L("Шаг вызова процесса", "Call process step", "Prozessaufruf-Schritt"),
+     L("Шаг, который начинает дочернее дело другого процесса — только из разрешённых — и ждёт его или нет.",
+       "A step that starts a child case of another process — only one it may start — and waits for it, or not.",
+       "Ein Schritt, der einen Kindfall eines anderen Prozesses beginnt — nur eines erlaubten — und auf ihn wartet oder nicht."),
+     {"fields": {
+         "wait": f(L("Ждать конца дочернего дела; нет — ждать", "Wait for the child case to end; absent — wait",
+                     "Auf das Ende des Kindfalls warten; fehlt — warten"), value="boolean"),
+         "choose-by": f(L("Путь в данных дела, где правило или ИИ назвали процесс: steps.triage.process", "The path in the case's data where a rule or an AI named the process: steps.triage.process",
+                          "Der Pfad in den Daten des Falls, wo eine Regel oder eine KI den Prozess nannte: steps.triage.process"),
+                        value="text", pattern="^[A-Za-z_][A-Za-z0-9_.-]{0,200}$", example="steps.triage.process")}}),
+    ("EvalSet", None, L("Набор оценки", "Eval set", "Evaluationssatz"),
+     L("Случаи с входом и ожидаемым ответом для задачи ИИ; выпуск проходит его перед одобрением.",
+       "Cases with an input and the expected answer for an AI task; a release passes it before it is approved.",
+       "Fälle mit Eingabe und erwarteter Antwort für eine KI-Aufgabe; ein Release besteht ihn vor der Genehmigung."),
+     {"copy": False, "fields": {
+         "threshold": f(L("Какая доля случаев должна совпасть", "The share of cases that must match", "Der Anteil der Fälle, der übereinstimmen muss"),
+                        value="number", min=0, max=1, required=True)}}),
+    ("EvalCase", None, L("Случай оценки", "Eval case", "Evaluationsfall"),
+     L("Один вход задачи ИИ и ответ, который от неё ждут, поле за полем.", "One input of an AI task and the answer expected of it, field by field.",
+       "Eine Eingabe einer KI-Aufgabe und die erwartete Antwort, Feld für Feld."),
+     {"copy": False, "fields": {
+         "eval-input": f(L("Вход (JSON)", "The input (JSON)", "Die Eingabe (JSON)"), value="text", min=2, required=True),
+         "expected": f(L("Ожидаемые поля ответа (JSON)", "The expected fields of the answer (JSON)", "Die erwarteten Felder der Antwort (JSON)"), value="text", min=2, required=True),
+         "stub-answer": f(L("Ответ заглушки ИИ в CI (JSON); нет — ожидаемый", "The stub AI's answer in CI (JSON); absent — the expected one",
+                            "Die Antwort der Stub-KI in CI (JSON); fehlt — die erwartete"), value="text", min=2)}}),
     ("Calendar", None, L("Календарь", "Calendar", "Kalender"),
      L("Рабочее время, по которому считаются сроки.", "The working time deadlines are counted in.", "Die Arbeitszeit, in der Fristen gezählt werden."),
      {"fields": {"zone": f(L("Часовой пояс", "The time zone", "Die Zeitzone"), value="text", min=1, example="Europe/Berlin"),
@@ -385,7 +468,12 @@ DECLS = [
          "input-values": f(L("Значения входов", "The input values", "Die Werte der Eingaben"), value="text"),
          "trace": f(L("Ход вычисления ZEN", "ZEN's trace", "Der Verlauf von ZEN"), value="text"),
          "table-hash": f(L("Отпечаток таблицы", "The table's hash", "Der Hash der Tabelle"), value="text", min=1),
-         "engine-version": f(L("Версия ZEN", "ZEN's version", "Die Version von ZEN"), value="text")}}),
+         "engine-version": f(L("Версия ZEN", "ZEN's version", "Die Version von ZEN"), value="text"),
+         # 1.5.0 — the ladder: who decided, and the measured evidence (never the model's own word)
+         "rung": f(L("Кто решил: правила, ИИ или человек", "Who decided: the rules, an AI or a person", "Wer entschied: die Regeln, eine KI oder ein Mensch"),
+                   value="text", enum=list(RUNG), labels=RUNG),
+         "evidence": f(L("Измеренное основание: согласие, ответы людей, нижняя граница, порог (JSON)", "The measured evidence: agreement, people's answers, the lower bound, the threshold (JSON)",
+                         "Die gemessene Grundlage: Übereinstimmung, Antworten von Menschen, die Untergrenze, die Schwelle (JSON)"), value="text")}}),
     ("Receipt", None, L("Квитанция", "Receipt", "Beleg"),
      L("След одного действия: вызова канала или решения человека — с успехом или ошибкой.",
        "The trace of one act: a channel call or a person's decision — a success or an error.",
@@ -406,7 +494,16 @@ DECLS = [
                                "Der Hash der Adresse, an die eine Nachricht ging (nie die Adresse)"),
                              value="text", pattern="^sha256:[0-9a-f]{64}$"),
          "on-behalf-of": f(L("Отсутствующий, за которого решил заместитель", "The absent person a delegate decided for",
-                             "Die abwesende Person, für die eine Vertretung entschied"), value="text", min=1)}}),
+                             "Die abwesende Person, für die eine Vertretung entschied"), value="text", min=1),
+         # 1.5.0 — an AI call's receipt: the full prompt and answer are in Flow's audit store, never here
+         "ai-model": f(L("ИИ-модель, которая ответила", "The AI model that answered", "Das KI-Modell, das antwortete"), value="text", min=1),
+         "provider": f(L("Провайдер ИИ", "The AI provider", "Der KI-Anbieter"), value="text", min=1),
+         "tokens-in": f(L("Токены запроса", "The request's tokens", "Die Token der Anfrage"), value="integer", min=0),
+         "tokens-out": f(L("Токены ответа", "The answer's tokens", "Die Token der Antwort"), value="integer", min=0),
+         "latency-ms": f(L("Сколько ждали ответа, мс", "How long the answer took, ms", "Wie lange die Antwort dauerte, ms"), value="integer", min=0),
+         "result-hash": f(L("Отпечаток ответа", "The answer's hash", "Der Hash der Antwort"), value="text", pattern="^sha256:[0-9a-f]{64}$"),
+         "audit-ref": f(L("Где полный запрос и ответ в журнале аудита Flow", "Where the full prompt and answer are in Flow's audit store",
+                          "Wo Anfrage und Antwort vollständig im Audit-Speicher von Flow liegen"), value="text", min=1)}}),
     # 1.4.0 — a document a person uploaded: its bytes in the document store, this record in the cases graph
     ("Document", None, L("Документ", "Document", "Dokument"),
      L("Документ, загруженный в дело: имя, тип, размер и отпечаток; байты — в хранилище документов.",
@@ -424,14 +521,14 @@ DECLS = [
                          value="text", min=1)}}),
 ]
 
-STEPS = ["HumanStep", "DecisionStep", "PutStep", "TakeStep", "CallStep", "AIStep"]
+STEPS = ["HumanStep", "DecisionStep", "PutStep", "TakeStep", "CallStep", "AIStep", "CallProcessStep"]
 RECORDS = ["StepRun", "Decision", "Receipt", "Document"]
 
 # (from, relation, to, link rules); a relation's words once, in WORDS
 IMPLEMENTS = ([(s, "implements", "Step") for s in STEPS] + [(r, "implements", "Recorded") for r in RECORDS] + [
     ("Process", "implements", "core/Owned"), ("Operation", "implements", "core/Documented"),
     ("Conversation", "implements", "Interactive"), ("Conversation", "implements", "ChannelIn"),
-    ("LoretileGraph", "implements", "ChannelOut")])
+    ("LoretileGraph", "implements", "ChannelOut"), ("ModelGateway", "implements", "ChannelOut")])
 EXTENDS = [("Performer", "extends", "core/Party"), ("ChannelOut", "extends", "Channel"),
            ("ChannelIn", "extends", "Channel"), ("Interactive", "extends", "ChannelOut"),
            ("DocumentStore", "extends", "ChannelOut")]   # 1.4.0
@@ -484,6 +581,14 @@ RELATIONS = [
     ("Document", "caused-by", "StepRun", ONE),
     ("PutStep", "sends", "MessageTemplate", ONE),
     ("Process", "keeps-documents-in", "DocumentStore", ONE),
+    # 1.5.0 — AI steps, the ladder, evals, processes calling processes
+    ("DecisionStep", "escalates-to", "AITask", {"fields": {"order": NEXT_FIELDS["fields"]["order"]}}),
+    ("DecisionStep", "human-task", "HumanTask", ONE),
+    ("HumanStep", "advised-by", "AIStep", ONE),
+    ("EvalSet", "evaluates", "AITask", EXACTLY),
+    ("EvalCase", "eval-in", "EvalSet", EXACTLY),
+    ("CallProcessStep", "may-start", "Process", {"min": 1}),
+    ("Case", "called-by", "StepRun", ONE),
 ]
 
 # relation → (label, inverse, description)
@@ -561,6 +666,26 @@ WORDS = {
                    L("A → B: ответ операции A (reply) переводится сопоставлением B в её тип ответа.",
                      "A → B: operation A's reply (reply) is mapped by B into its reply type.",
                      "A → B: die Antwort von Operation A (reply) wird nach B in ihren Antworttyp übertragen.")),
+    "escalates-to": (L("если правила не решили, спросить", "escalates to", "eskaliert an"), L("ступень лестницы", "is a rung of", "ist eine Stufe von"),
+                     L("A → B: когда правила шага A не решили, его решает задача ИИ B (по порядку), затем человек.",
+                       "A → B: when step A's rules do not decide, AI task B decides it (in order), then a person.",
+                       "A → B: entscheiden die Regeln von Schritt A nicht, entscheidet KI-Aufgabe B (der Reihe nach), dann ein Mensch.")),
+    "advised-by": (L("с советом", "advised by", "beraten durch"), L("советует", "advises", "berät"),
+                   L("A → B: карточка шага A показывает ответ шага ИИ B как совет; решает человек.",
+                     "A → B: step A's card shows AI step B's answer as advice; the person decides.",
+                     "A → B: die Karte von Schritt A zeigt die Antwort von KI-Schritt B als Rat; der Mensch entscheidet.")),
+    "evaluates": (L("оценивает", "evaluates", "evaluiert"), L("оценивается набором", "is evaluated by", "wird evaluiert durch"),
+                  L("A → B: набор оценки A проверяет задачу ИИ B.", "A → B: eval set A checks AI task B.", "A → B: Evaluationssatz A prüft KI-Aufgabe B.")),
+    "eval-in": (L("случай набора", "case of", "Fall von"), L("содержит случай", "has case", "hat Fall"),
+                L("A → B: случай оценки A входит в набор B.", "A → B: eval case A belongs to eval set B.", "A → B: Evaluationsfall A gehört zu Satz B.")),
+    "may-start": (L("может начать", "may start", "darf beginnen"), L("начинается шагом", "may be started by", "darf begonnen werden von"),
+                  L("A → B: шаг A может начать дочернее дело процесса B — и никакого другого.",
+                    "A → B: step A may start a child case of process B — and of no other.",
+                    "A → B: Schritt A darf einen Kindfall von Prozess B beginnen — und keines anderen.")),
+    "called-by": (L("вызвано из", "called by", "aufgerufen von"), L("вызвало дело", "called the case", "rief den Fall auf"),
+                  L("A → B: дочернее дело A начато выполнением шага B родительского дела.",
+                    "A → B: child case A was started by the parent's step run B.",
+                    "A → B: Kindfall A wurde vom Schrittlauf B des Elternfalls begonnen.")),
     "attached-to": (L("приложен к", "attached to", "angehängt an"), L("приложенный документ", "has the document", "hat das Dokument"),
                     L("A → B: документ A загружен в дело B.", "A → B: document A was uploaded into case B.", "A → B: Dokument A wurde in Fall B hochgeladen.")),
     "sends": (L("отправляет", "sends", "sendet"), L("отправляется шагом", "is sent by", "wird gesendet von"),

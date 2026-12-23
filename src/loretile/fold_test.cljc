@@ -582,14 +582,14 @@
              app (fn [props] (ch [:node-set "loan-1" {:title "Loan 1" :status :accepted :kind :LoanApplication :properties props}]))]
          (testing "the pack: a whole model of its own, including Core"
            (is (nil? (typing/problems (f/vocabulary pack))) "the model check finds nothing")
-           (is (= "1.4.0" (get-in pack [:graph :pack-version])))
+           (is (= "1.5.0" (get-in pack [:graph :pack-version])))
            (is (true? (get-in pack [:concepts "document" :properties "upload"])) "a document is an uploaded file's reference (pack 1.4.0)")
            (is (true? (:record (some #(when (= :Document (:id %)) %) (:node-types (f/vocabulary pack))))) "an uploaded document is a record")
            (is (= {:graph "urn:loretile:pack:core"} (get-in pack [:concepts "core/Party" :included-from])))
            (is (true? (:record (some #(when (= :StepRun (:id %)) %) (:node-types (f/vocabulary pack))))) "a step run is a record"))
          (testing "the ontology includes Core and Flow, and its model check passes"
            (is (:ontology-graph? model))
-           (is (= #{"urn:loretile:pack:core:1.0.0" "urn:loretile:pack:flow:1.4.0"} (set (map :urn (get-in model [:graph :includes])))))
+           (is (= #{"urn:loretile:pack:core:1.0.0" "urn:loretile:pack:flow:1.5.0"} (set (map :urn (get-in model [:graph :includes])))))
            (is (true? (:upload (some #(when (= "payslip" (:name %)) %) (:fields (typing/describe v :LoanApplication)))))
                "the payslip is a document field: a form takes a file")
            (is (= {:graph "urn:loretile:pack:flow"} (get-in model [:concepts "flow/Case" :included-from])))
@@ -599,11 +599,22 @@
                "a type-ref's interface is renamed with the include")
            (is (some? copy) "whole: a data graph can take it"))
          (testing "the process: its steps and transitions fit, a loop allowed"
-           (is (= 53 (count (:concepts data))))
+           (is (= 91 (count (:concepts data))))
            (is (= oid (get-in data [:ontology :graph])))
            (is (empty? (f/link-gaps data)) "every step in its process, every task, table, operation and row where it belongs")
-           (is (= 10 (count (filter #(= "loan-approval" (:to %)) (filter #(= :flow/step-of (:type %)) (:edges data))))))
-           (is (= 15 (count (filter #(= :flow/next (:type %)) (:edges data)))))
+           (is (= 12 (count (filter #(= "loan-approval" (:to %)) (filter #(= :flow/step-of (:type %)) (:edges data))))))
+           (is (= 19 (count (filter #(= :flow/next (:type %)) (:edges data)))))
+           (let [to (fn [from rel] (keep #(when (and (= rel (:type %)) (= from (:from %))) (:to %)) (:edges data)))]
+             (testing "AI steps, the ladder, eval sets and a child process (pack 1.5.0, r6)"
+               (is (= ["pre-assess"] (to "approve" :flow/advised-by)) "Approve's card shows the pre-assessment as advice")
+               (is (= "flow-assess" (get-in data [:concepts "pre-assess-task" :properties "flow/model-task"])))
+               (is (= #{"triage-small" "triage-large"} (set (to "triage" :flow/escalates-to))) "the ladder's two AI rungs")
+               (is (= ["fraud-verdict-task"] (to "triage" :flow/human-task)) "and its person")
+               (is (= ["fraud-review"] (to "fraud-referral" :flow/may-start)))
+               (is (= 10 (count (filter #(and (= :flow/eval-in (:type %)) (= "pre-assess-evals" (:to %))) (:edges data)))) "ten eval cases")
+               (is (some? (f/guard data (ch [:node-set "triage" {:title "T" :status :accepted :kind :flow/DecisionStep :properties {"flow/auto-threshold" 1.5}}])))
+                   "a threshold is a share below one")
+               (is (some? (f/guard data (ch [:edge-set "fraud-referral" :flow/may-start "approve" {}]))) "a child is a process")))
            (is (= "Borrower" (get-in data [:concepts "borrower-watch" :properties "flow/entity"]))
                "an entity process (pack 1.3.0): «Borrower watch» follows a Borrower of a data graph")
            (is (= 3 (count (filter #(= "borrower-watch" (:to %)) (filter #(= :flow/step-of (:type %)) (:edges data))))))

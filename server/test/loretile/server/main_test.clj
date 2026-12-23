@@ -135,3 +135,11 @@
         (is (true? (config/load!)) "changed: new")
         (is (= 8 (config/get-in-config [:server :max-request-mb]))))
       (finally (reset! config/current saved)))))
+
+(deftest a-named-client-reaches-the-ai-gateway
+  ;; Flow's typed AI calls (wiki/Flow.md § 9) come through api/llm by the client's own token — the same routes and
+  ;; daily cap as a person's; any other path but the client doors stays a person's
+  (with-redefs [config/get-in-config (fn [path] (get-in {:api {:clients {"flow" "f-token"}}} path))]
+    (is (= "flow" (#'main/graph-client (request "f-token") "/api/llm")))
+    (is (nil? (#'main/graph-client (request "wrong") "/api/llm")))
+    (is (nil? (#'main/graph-client (request "f-token") "/api/tasks")))))

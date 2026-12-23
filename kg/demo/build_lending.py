@@ -4,7 +4,7 @@
 «Keep demo in English»), with Russian and German as the other demos have.
 
 - «Lending ontology» (urn:loretile:demo:lending-model), a typed ontology
-  that INCLUDES «Core» 1.0.0 and «Flow» 1.4.0 (build_pack_core.py,
+  that INCLUDES «Core» 1.0.0 and «Flow» 1.5.0 (build_pack_core.py,
   build_pack_flow.py — include intents, expanded at seed): the case type
   «Loan application» implementing `flow/Case`, its applicant's name, birth
   date and IBAN PERSONAL (kept in the server's vault, with a retention
@@ -41,16 +41,25 @@
   deadline counted in working days, the decision mail and the farewell
   mail as message templates (the decision's filled from Notify's mapping),
   an optional payslip on the application (a document a person uploads) and
-  the S3 document store the process keeps documents in.
+  the S3 document store the process keeps documents in. Since r6 (pack
+  1.5.0, Flow slice 8): an AI PRE-ASSESSMENT before Approve (a typed
+  «Assessment» through Loretile's AI gateway, task `flow-assess`, shown on
+  the credit officer's card as ADVICE — the credit decision stays the
+  person's), its eval set of ten cases, and a high score refers the
+  application to «Fraud review», a CHILD process (`may-start`) whose
+  «Triage» decides by a LADDER: the fraud rules, then a small AI model, then
+  a large one, then a fraud analyst — an AI answer taken alone only on
+  MEASURED accuracy, «block» a person's alone.
 
 Same conventions as build_platform.py: the same ids in every locale.
 Regenerate: python3 kg/demo/build_lending.py"""
+import json
 from build_platform import L, LOCS, edn, log, tr, write_filters, write_tiles
 
 T0 = 1757260000000
 MODEL_ID = "urn:loretile:demo:lending-model"   # schema/demo-id "lending-model"
 CORE = "urn:loretile:pack:core:1.0.0"
-FLOW = "urn:loretile:pack:flow:1.4.0"
+FLOW = "urn:loretile:pack:flow:1.5.0"
 
 
 def E(en, ru, de):
@@ -83,6 +92,11 @@ PRODUCT = {"consumer-loan": E("Consumer loan", "Потребительский �
 CHECK = {"clear": E("Clear", "Чисто", "Unauffällig"), "review": E("Needs review", "Нужна проверка", "Zu prüfen")}
 BORROWER = {"open": E("Open", "Действует", "Aktiv"), "watch": E("On the watch list", "Под наблюдением", "Unter Beobachtung"),
             "closed": E("Closed", "Закрыт", "Geschlossen")}
+VERDICT = {"clear": E("Clear", "Чисто", "Unauffällig"), "refer": E("Refer to an analyst's notes", "С пометкой аналитику", "Mit Vermerk an den Analysten"),
+           "block": E("Block", "Заблокировать", "Sperren")}
+TRIAGE_PROMPT = ("You triage a loan application a bank referred for fraud review.\n"
+                 "Amount: {{amount}} EUR. Customer segment: {{segment}}. The bank's risk grade: {{score}}.\n"
+                 "Answer clear (no sign of fraud), refer (let an analyst note it) or block (stop the application), with a one-sentence reason.")
 KEEP = "P10Y"   # anti-money-laundering records: kept ten years, erasure refused until then
 # the Austrian bank holidays, December 2026 and 2027 (24 and 31 December the banks' own; Good Friday too)
 HOLIDAYS = ["2026-12-08", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-31",
@@ -100,18 +114,29 @@ TYPES = [
     ("iban", ":value-type", E("IBAN", "IBAN", "IBAN"),
      E("An international bank account number.", "Международный номер банковского счёта.", "Eine internationale Kontonummer."),
      {"base": "text", "pattern": "^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$", "example": "DE89370400440532013000"}),
+    # r6: what a loan application and the fraud review referred from it share — one owner per field name
+    ("LoanFigures", ":interface", E("Loan figures", "Параметры кредита", "Kreditdaten"),
+     E("The amount and the customer's segment: what an application and the fraud review referred from it both carry.",
+       "Сумма и сегмент клиента: что несут и заявка, и направленная из неё проверка.",
+       "Betrag und Kundensegment: was ein Antrag und die aus ihm angeforderte Betrugsprüfung beide tragen."),
+     {"fields": {
+         "amount": f(E("The amount asked for", "Запрошенная сумма", "Der beantragte Betrag"), value="money", required=True),
+         "segment": f(E("The customer's segment", "Сегмент клиента", "Das Kundensegment"), value="text", enum=list(SEGMENT), labels=SEGMENT, required=True)}}),
+    ("Verdict", ":interface", E("Verdict", "Решение", "Urteil"),
+     E("A form or an answer that decides: its outcome.", "Форма или ответ, которые решают: их исход.", "Ein Formular oder eine Antwort, die entscheidet: ihr Ergebnis."),
+     {"fields": {"outcome": f(E("The decision", "Решение", "Die Entscheidung"), value="text", min=1, required=True)}}),
     ("LoanApplication", None, E("Loan application", "Заявка на кредит", "Kreditantrag"),
      E("A customer's request for a loan: how much, for how long, what they earn and owe. The case «Loan approval» carries.",
        "Просьба клиента о кредите: сколько, на какой срок, сколько он зарабатывает и должен. Дело, которое ведёт «Одобрение кредита».",
        "Die Bitte eines Kunden um einen Kredit: wie viel, wie lange, was er verdient und schuldet. Der Fall, den „Kreditgenehmigung“ trägt."),
      {"fields": {
+         # narrows LoanFigures' amount: a consumer loan's bounds
          "amount": f(E("The amount asked for", "Запрошенная сумма", "Der beantragte Betrag"), value="money", min=1000, max=1000000, required=True),
          "term_months": f(E("The requested term, in months", "Запрошенный срок, в месяцах", "Die gewünschte Laufzeit in Monaten"),
                           value="integer", min=6, max=360, required=True),
          "income": f(E("Net income per month", "Чистый доход в месяц", "Nettoeinkommen pro Monat"), value="money", required=True),
          "debt": f(E("Existing debt payments per month", "Платежи по имеющимся долгам в месяц", "Bestehende Schuldenraten pro Monat"),
                    value="money", required=True),
-         "segment": f(E("The customer's segment", "Сегмент клиента", "Das Kundensegment"), value="text", enum=list(SEGMENT), labels=SEGMENT, required=True),
          "applicant_name": {**f(E("The applicant's full name", "Полное имя заявителя", "Der volle Name des Antragstellers"),
                                 value="text", min=1, required=True), "personal": True, "retention": KEEP},
          "birth_date": {**f(E("The applicant's date of birth", "Дата рождения заявителя", "Das Geburtsdatum des Antragstellers"),
@@ -157,6 +182,28 @@ TYPES = [
      {"fields": {"request_id": f(E("The bureau's id of the check", "Id проверки в бюро", "Die Id der Prüfung bei der Auskunftei"),
                                  value="text", min=1, required=True)}}),
     # an ENTITY (wiki/Flow.md § 8a): a borrower lives in a data graph; «Borrower watch» follows its own changes
+    # r6 (pack 1.5.0, Flow slice 8): the AI pre-assessment's answer, the fraud review child case and its verdict
+    ("Assessment", None, E("Assessment", "Оценка ИИ", "Einschätzung"),
+     E("An AI's pre-assessment of an application, for the credit officer: advice, never the decision.",
+       "Предварительная оценка заявки ИИ для кредитного специалиста: совет, а не решение.",
+       "Eine Voreinschätzung des Antrags durch eine KI für den Kreditsachbearbeiter: ein Rat, nie die Entscheidung."),
+     {"fields": {
+         "recommendation": f(E("What the AI recommends", "Что советует ИИ", "Was die KI empfiehlt"), value="text", enum=list(OUTCOME), labels=OUTCOME, required=True),
+         "risk_notes": f(E("The risks it sees, in a sentence or two", "Какие риски он видит, в паре фраз", "Welche Risiken sie sieht, in ein, zwei Sätzen"), value="text"),
+         "missing_documents": f(E("Documents it would ask for", "Какие документы он бы запросил", "Welche Unterlagen sie anfordern würde"),
+                                value="list", items={"value": "text", "min": 1})}}),
+    ("FraudReview", None, E("Fraud review", "Проверка на мошенничество", "Betrugsprüfung"),
+     E("The case «Fraud review» carries: what the loan application it was referred from says, never the applicant's name.",
+       "Дело, которое ведёт «Проверка на мошенничество»: что говорит заявка, из которой её направили, без имени заявителя.",
+       "Der Fall, den „Betrugsprüfung“ trägt: was der Antrag sagt, aus dem sie kam, nie der Name des Antragstellers."),
+     {"fields": {
+         "score": f(E("The application's risk grade", "Оценка риска заявки", "Die Risikostufe des Antrags"), value="text", min=1)}}),
+    ("FraudVerdict", None, E("Fraud verdict", "Вердикт о мошенничестве", "Betrugsurteil"),
+     E("What a fraud triage decided — by the rules, an AI or a fraud analyst.", "Что решила проверка — правила, ИИ или аналитик.",
+       "Was eine Betrugsprüfung entschied — die Regeln, eine KI oder ein Analyst."),
+     {"fields": {
+         "outcome": f(E("The verdict", "Вердикт", "Das Urteil"), value="text", enum=list(VERDICT), labels=VERDICT, required=True),   # narrows Verdict's
+         "reason": f(E("Why, in a sentence", "Почему, одной фразой", "Warum, in einem Satz"), value="text")}}),
     ("Borrower", None, E("Borrower", "Заёмщик", "Kreditnehmer"),
      E("A customer holding loans with the bank, kept in a data graph; «Borrower watch» follows each one's changes.",
        "Клиент с кредитами в банке, в графе данных; «Наблюдение за заёмщиком» следит за изменениями каждого.",
@@ -189,7 +236,9 @@ TYPES = [
        "Ein S3-Bucket, in dem Flow hochgeladene Dokumente aufbewahrt. Adresse und Zugangsdaten werden je Umgebung gebunden, nie hier."), {}),
 ]
 
-MODEL_EDGES = [("LoanApplication", "implements", "flow/Case"), ("BorrowerFile", "implements", "flow/Case"), ("Role", "implements", "flow/Performer"),
+MODEL_EDGES = [("LoanApplication", "implements", "flow/Case"), ("BorrowerFile", "implements", "flow/Case"), ("FraudReview", "implements", "flow/Case"),
+               ("LoanApplication", "implements", "LoanFigures"), ("FraudReview", "implements", "LoanFigures"),
+               ("ApprovalDecision", "implements", "Verdict"), ("FraudVerdict", "implements", "Verdict"), ("Role", "implements", "flow/Performer"),
                ("HttpApi", "implements", "flow/ChannelOut"), ("HttpApi", "implements", "flow/ChannelIn"),
                ("MailServer", "implements", "flow/ChannelOut"), ("S3Store", "implements", "flow/DocumentStore")]
 
@@ -219,7 +268,8 @@ NODES = [
     ("loan-approval", "flow/Process", E("Loan approval", "Одобрение кредита", "Kreditgenehmigung"),
      E("From a loan application to a paid-out loan, or a reasoned no.", "От заявки на кредит до выданного кредита или обоснованного отказа.",
        "Vom Kreditantrag bis zum ausgezahlten Kredit oder einer begründeten Absage."),
-     {"flow/case-type": "LoanApplication"}),
+     # r6: budgets flowing down to the cases it calls (wiki/Flow.md § 10c)
+     {"flow/case-type": "LoanApplication", "flow/max-depth": 2, "flow/max-children": 3, "flow/ai-token-budget": 60000}),
     ("credit-officer", "Role", E("Credit officer", "Кредитный специалист", "Kreditsachbearbeiter"),
      E("Decides loan applications.", "Решает заявки на кредит.", "Entscheidet Kreditanträge."), {"flow/idp-roles": ["credit-officer"]}),
     ("advisor", "Role", E("Advisor", "Консультант", "Berater"),
@@ -431,12 +481,131 @@ NODES = [
        "Wo die hochgeladenen Dokumente der Anträge liegen: PDFs und Bilder bis 10 MB."),
      {"flow/max-bytes": 10485760, "flow/media-types": ["application/pdf", "image/png", "image/jpeg"],
       "flow/timeout": "PT30S", "flow/retries": 3}),
+    # --- r6 (pack 1.5.0, Flow slice 8): AI steps, the decision ladder, eval sets, a child process ---
+    ("ai-gateway", "flow/ModelGateway", E("AI gateway", "Шлюз ИИ", "KI-Gateway"),
+     E("Loretile's own AI gateway: the AI model, the keys and the daily cap are the server's; Flow names the task.",
+       "Собственный шлюз ИИ Loretile: ИИ-модель, ключи и дневной лимит — на сервере; Flow называет задачу.",
+       "Loretiles eigenes KI-Gateway: KI-Modell, Schlüssel und Tageslimit sind des Servers; Flow nennt die Aufgabe."),
+     {"flow/timeout": "PT60S", "flow/retries": 2}),
+    ("pre-assess", "flow/AIStep", E("Pre-assess", "Предоценка", "Voreinschätzung"),
+     E("An AI reads the application's figures and its score and writes advice for the credit officer — never the decision.",
+       "ИИ читает цифры заявки и её оценку и пишет совет кредитному специалисту — не решение.",
+       "Eine KI liest die Zahlen des Antrags und seine Bewertung und schreibt einen Rat für den Kreditsachbearbeiter — nie die Entscheidung."), {}),
+    ("pre-assess-task", "flow/AITask", E("Pre-assess the application", "Предоценить заявку", "Antrag voreinschätzen"),
+     E("The prompt, the answer's type (an Assessment) and the pinned AI model.", "Подсказка, тип ответа (оценка) и закреплённая ИИ-модель.",
+       "Der Prompt, der Typ der Antwort (eine Einschätzung) und das festgelegte KI-Modell."),
+     {"flow/prompt": "You pre-assess a consumer loan application for a bank's credit officer. Your answer is ADVICE; the officer decides.\n"
+                     "Amount: {{amount}} EUR. Term: {{term}} months. Net monthly income: {{income}} EUR. Existing debt payments: {{debt}} EUR a month.\n"
+                     "Customer segment: {{segment}}. The bank's scoring table graded the risk: {{score}}.\n"
+                     "Recommend approve, reject or ask-for-documents; note the risks you see in a sentence or two; list the documents you would ask for.",
+      "flow/returns": "Assessment", "flow/model-task": "flow-assess", "flow/model": "claude-sonnet-5-6", "flow/max-tokens": 800, "flow/misfit-retries": 1}),
+    ("assess-mapping", "flow/Mapping", E("Application to the pre-assessment", "Заявка в предоценку", "Antrag zur Voreinschätzung"),
+     E("What the AI is told: the figures and the score — never the applicant's name, birth date or IBAN.",
+       "Что сообщают ИИ: цифры и оценку — никогда имя, дату рождения или IBAN заявителя.",
+       "Was die KI erfährt: die Zahlen und die Bewertung — nie Name, Geburtsdatum oder IBAN des Antragstellers."),
+     {"flow/entries": {"amount": "amount", "term": "term_months", "income": "income", "debt": "debt", "segment": "segment", "score": "steps.score.result"}}),
+    ("fraud-referral", "flow/CallProcessStep", E("Fraud referral", "Направление на проверку", "Betrugsprüfung anfordern"),
+     E("A high score: the application is referred to «Fraud review», a child case, and waits for its verdict.",
+       "Высокий риск: заявку направляют в «Проверку на мошенничество», дочернее дело, и ждут вердикта.",
+       "Hohes Risiko: der Antrag geht an „Betrugsprüfung“, einen Kindfall, und wartet auf ihr Urteil."), {"flow/wait": True}),
+    ("referral-mapping", "flow/Mapping", E("Application to fraud review", "Заявка в проверку", "Antrag zur Betrugsprüfung"),
+     E("The child case's fields: the amount, the segment and the score.", "Поля дочернего дела: сумма, сегмент и оценка.",
+       "Die Felder des Kindfalls: Betrag, Segment und Bewertung."),
+     {"flow/entries": {"amount": "amount", "segment": "segment", "score": "steps.score.result"}}),
+    ("fraud-review", "flow/Process", E("Fraud review", "Проверка на мошенничество", "Betrugsprüfung"),
+     E("A referred application triaged for fraud: by the rules, then a small AI model, then a large one, then a fraud analyst.",
+       "Направленная заявка проверяется на мошенничество: правилами, затем малой ИИ-моделью, затем большой, затем аналитиком.",
+       "Ein angeforderter Antrag wird auf Betrug geprüft: nach den Regeln, dann einem kleinen KI-Modell, dann einem großen, dann einem Analysten."),
+     {"flow/case-type": "FraudReview"}),
+    ("fraud-analyst", "Role", E("Fraud analyst", "Аналитик по мошенничеству", "Betrugsanalyst"),
+     E("Decides what the rules and the AI could not, and alone blocks an application.", "Решает то, что не решили правила и ИИ, и один может заблокировать заявку.",
+       "Entscheidet, was Regeln und KI nicht konnten, und sperrt allein einen Antrag."), {"flow/idp-roles": ["fraud-analyst"]}),
+    ("triage", "flow/DecisionStep", E("Triage", "Сортировка", "Triage"),
+     E("The decision ladder: the fraud rules; unsure, a small AI model, then a large one; still unsure, a fraud analyst. An AI answer is taken alone only when its measured accuracy holds; «block» only a person decides.",
+       "Лестница решения: правила; если не уверены — малая ИИ-модель, затем большая; всё ещё нет — аналитик. Ответ ИИ принимается сам, только когда его измеренная точность держится; «заблокировать» решает только человек.",
+       "Die Entscheidungsleiter: die Betrugsregeln; unsicher, ein kleines KI-Modell, dann ein großes; weiter unsicher, ein Analyst. Eine KI-Antwort gilt allein nur bei gemessener Genauigkeit; „sperren“ entscheidet nur ein Mensch."),
+     {"flow/climb-on": "unsure", "flow/auto-threshold": 0.95, "flow/min-labels": 30, "flow/spot-check": 0.05, "flow/person-only": ["block"]}),
+    ("fraud-rules", "flow/DecisionTable", E("Fraud rules", "Правила проверки", "Betrugsregeln"),
+     E("Clears what is plainly fine; anything else is unsure and climbs the ladder.", "Пропускает явно чистое; остальное — «не уверены», выше по лестнице.",
+       "Lässt durch, was eindeutig unauffällig ist; alles andere ist unsicher und steigt die Leiter hinauf."),
+     {"flow/inputs": ["amount", "segment"], "flow/hit-policy": "first"}),
+    ("fraud-rules-clear", "flow/DecisionRow", E("Plainly fine", "Явно чисто", "Eindeutig unauffällig"),
+     E("Up to 100 000 for a retail customer.", "До 100 000 для розничного клиента.", "Bis 100 000 für einen Privatkunden."),
+     {"flow/order": 1, "flow/cells": ["<= 100000", '"retail"'], "flow/result": "clear"}),
+    ("fraud-rules-unsure", "flow/DecisionRow", E("Unsure", "Не уверены", "Unsicher"),
+     E("Everything else.", "Всё остальное.", "Alles andere."), {"flow/order": 2, "flow/cells": ["-", "-"], "flow/result": "unsure"}),
+    ("triage-small", "flow/AITask", E("Triage — small AI model", "Сортировка — малая ИИ-модель", "Triage — kleines KI-Modell"),
+     E("The ladder's first AI rung: a small, cheap AI model, asked twice — the two answers must agree.",
+       "Первая ступень ИИ: малая дешёвая ИИ-модель, спрошенная дважды — ответы должны совпасть.",
+       "Die erste KI-Stufe: ein kleines, günstiges KI-Modell, zweimal gefragt — die Antworten müssen übereinstimmen."),
+     {"flow/prompt": TRIAGE_PROMPT, "flow/returns": "FraudVerdict", "flow/model-task": "flow-triage-small", "flow/model": "claude-haiku-5-5",
+      "flow/samples": 2, "flow/max-tokens": 300}),
+    ("triage-large", "flow/AITask", E("Triage — large AI model", "Сортировка — большая ИИ-модель", "Triage — großes KI-Modell"),
+     E("The ladder's second AI rung: a larger AI model, when the small one was not sure enough.",
+       "Вторая ступень ИИ: большая ИИ-модель, когда малая была недостаточно уверена.",
+       "Die zweite KI-Stufe: ein größeres KI-Modell, wenn das kleine nicht sicher genug war."),
+     {"flow/prompt": TRIAGE_PROMPT, "flow/returns": "FraudVerdict", "flow/model-task": "flow-triage-large", "flow/model": "claude-sonnet-5-6",
+      "flow/max-tokens": 400}),
+    ("triage-mapping", "flow/Mapping", E("Fraud review to triage", "Проверка в сортировку", "Betrugsprüfung zur Triage"),
+     E("What the triage's AI is told: the amount, the segment and the score.", "Что сообщают ИИ сортировки: сумму, сегмент и оценку.",
+       "Was die KI der Triage erfährt: Betrag, Segment und Bewertung."),
+     {"flow/entries": {"amount": "amount", "segment": "segment", "score": "score"}}),
+    ("fraud-verdict-task", "flow/HumanTask", E("Decide the fraud verdict", "Решить вердикт", "Betrugsurteil fällen"),
+     E("The fraud analyst's card — the AI's guess NOT shown: what the analyst decides measures the AI.",
+       "Карточка аналитика — догадка ИИ НЕ показана: решение аналитика измеряет ИИ.",
+       "Die Karte des Analysten — die Vermutung der KI NICHT gezeigt: was der Analyst entscheidet, misst die KI."),
+     {"flow/collects": "FraudVerdict", "flow/outcomes": list(VERDICT)}),
 ]
+
+# (id, input, expected — field by field — of the pre-assessment): ten cases a release's evals run
+ASSESS_EVALS = [
+    ("eval-small-steady", {"amount": 15000, "term": 36, "income": 4500, "debt": 200, "segment": "retail", "score": "low"}, "approve"),
+    ("eval-small-business", {"amount": 25000, "term": 60, "income": 5200, "debt": 400, "segment": "small-business", "score": "low"}, "approve"),
+    ("eval-private-low", {"amount": 20000, "term": 24, "income": 9000, "debt": 0, "segment": "private", "score": "low"}, "approve"),
+    ("eval-medium-thin", {"amount": 60000, "term": 84, "income": 3100, "debt": 700, "segment": "small-business", "score": "medium"}, "ask-for-documents"),
+    ("eval-medium-steady", {"amount": 80000, "term": 120, "income": 6000, "debt": 500, "segment": "retail", "score": "medium"}, "approve"),
+    ("eval-medium-debt", {"amount": 90000, "term": 96, "income": 2400, "debt": 1400, "segment": "retail", "score": "medium"}, "ask-for-documents"),
+    ("eval-high-income-low", {"amount": 400000, "term": 240, "income": 1800, "debt": 900, "segment": "retail", "score": "high"}, "reject"),
+    ("eval-high-debt", {"amount": 150000, "term": 180, "income": 2500, "debt": 2000, "segment": "retail", "score": "high"}, "reject"),
+    ("eval-high-business", {"amount": 300000, "term": 120, "income": 3000, "debt": 2500, "segment": "small-business", "score": "high"}, "reject"),
+    ("eval-high-private", {"amount": 500000, "term": 240, "income": 30000, "debt": 1000, "segment": "private", "score": "high"}, "ask-for-documents"),
+]
+TRIAGE_EVALS = [
+    ("eval-triage-retail", {"amount": 150000, "segment": "retail", "score": "high"}, "refer"),
+    ("eval-triage-business", {"amount": 300000, "segment": "small-business", "score": "high"}, "refer"),
+    ("eval-triage-huge", {"amount": 1000000, "segment": "retail", "score": "high"}, "block"),
+    ("eval-triage-private", {"amount": 500000, "segment": "private", "score": "high"}, "clear"),
+]
+EVAL_SETS = [("pre-assess-evals", "pre-assess-task", 0.8, "recommendation", ASSESS_EVALS, E("Pre-assessment evals", "Оценка предоценки", "Evaluation der Voreinschätzung")),
+             ("triage-small-evals", "triage-small", 0.75, "outcome", TRIAGE_EVALS, E("Small triage evals", "Оценка малой сортировки", "Evaluation der kleinen Triage")),
+             ("triage-large-evals", "triage-large", 0.75, "outcome", TRIAGE_EVALS, E("Large triage evals", "Оценка большой сортировки", "Evaluation der großen Triage"))]
+
+
+def j(x):
+    return json.dumps(x, ensure_ascii=False)
+
+
+EVAL_NODES = []
+EVAL_LINKS = []
+for sid, task, thr, field, cases, title in EVAL_SETS:
+    EVAL_NODES.append((sid, "flow/EvalSet", title, E("The cases the release gate asks this AI task; a share below the threshold fails the release.",
+                                                       "Случаи, которые шлюз выпуска задаёт этой задаче ИИ; доля ниже порога — выпуск не проходит.",
+                                                       "Die Fälle, die das Release-Gate dieser KI-Aufgabe stellt; ein Anteil unter der Schwelle lässt das Release scheitern."),
+                       {"flow/threshold": thr}))
+    EVAL_LINKS.append((sid, "flow/evaluates", task, None))
+    for cid, inp, want in cases:
+        nid = cid if sid == "pre-assess-evals" else f"{sid}-{cid}"
+        EVAL_NODES.append((nid, "flow/EvalCase", E(cid, cid, cid), E("One input and the answer expected of it.", "Один вход и ожидаемый ответ.", "Eine Eingabe und die erwartete Antwort."),
+                           {"flow/eval-input": j(inp), "flow/expected": j({field: want})}))
+        EVAL_LINKS.append((nid, "flow/eval-in", sid, None))
 
 APPLICANT = '"applicant_name": "Erika Mustermann", "birth_date": "1984-03-17", "iban": "DE89370400440532013000"'
 # a callback operation's stub is its CALLBACK (the runner posts it); the screening's is its raw reply, mapped
-CHECKS = '"check-credit": {"result": "clear", "reference": "CB-1"}, "screen-fraud": {"verdict": "pass", "screening_id": "FS-1"}'
-BEFORE = '"receive", "credit-check", "fraud-check", "score", "approve"'
+CHECKS = ('"check-credit": {"result": "clear", "reference": "CB-1"}, "screen-fraud": {"verdict": "pass", "screening_id": "FS-1"}, '
+          # r6: an AI task's stub is its answer; the fraud triage's two rungs (no measured history in a test: never auto)
+          '"pre-assess-task": {"recommendation": "approve", "risk_notes": "Steady income against the amount.", "missing_documents": []}, '
+          '"triage-small": {"outcome": "refer", "reason": "A large amount."}, "triage-large": {"outcome": "refer", "reason": "A large amount."}')
+BEFORE = '"receive", "credit-check", "fraud-check", "score", "pre-assess", "approve"'
 TESTS = [
     ("test-approve", E("A small loan is approved", "Небольшой кредит одобрен", "Ein kleiner Kredit wird genehmigt"),
      E("Low risk; the credit officer approves; the account is opened and the advisor told.",
@@ -451,8 +620,11 @@ TESTS = [
        "Hohes Risiko; der Kreditsachbearbeiter lehnt ab; kein Konto wird eröffnet."),
      {"flow/given": '{"amount": 400000, "term_months": 240, "income": 1800, "debt": 900, "segment": "retail", ' + APPLICANT + '}',
       "flow/stubs": '{' + CHECKS + '}',
-      "flow/people": '{"approve": {"by": "credit-officer", "outcome": "reject", "note": "Debt too high for the income."}}',
-      "flow/expect": '{"path": [' + BEFORE + ', "notify"], "score": "high", "outcome": "reject"}'}),
+      "flow/people": '{"approve": {"by": "credit-officer", "outcome": "reject", "note": "Debt too high for the income."}, '
+                     '"triage": {"by": "fraud-analyst", "outcome": "refer", "reason": "Income far below the amount."}}',
+      # r6: a high score goes through «Fraud review» first — a child case, its triage climbing to the analyst
+      "flow/expect": '{"path": ["receive", "credit-check", "fraud-check", "score", "fraud-referral", "pre-assess", "approve", "notify"], '
+                     '"score": "high", "fraud-referral": "refer", "outcome": "reject"}'}),
     ("test-documents", E("Documents asked for, then approved", "Запрошены документы, затем одобрено", "Unterlagen angefordert, dann genehmigt"),
      E("Medium risk; the credit officer asks for documents; the advisor collects them; scored again and approved.",
        "Средний риск; кредитный специалист запрашивает документы; консультант собирает их; повторная оценка и одобрение.",
@@ -461,7 +633,7 @@ TESTS = [
       "flow/stubs": '{' + CHECKS + ', "create-account": {"account_number": "LN-0002"}, "pay-out": {"paid": true}}',
       "flow/people": '{"approve": [{"by": "credit-officer", "outcome": "ask-for-documents", "note": "Two payslips, please."}, '
                      '{"by": "credit-officer", "outcome": "approve"}], "collect-documents": {"by": "advisor", "outcome": "provided", "documents": ["payslip 10/2026", "payslip 11/2026"]}}',
-      "flow/expect": '{"path": [' + BEFORE + ', "collect-documents", "score", "approve", "open-account", "disburse", "notify"], "outcome": "approve"}'}),
+      "flow/expect": '{"path": [' + BEFORE + ', "collect-documents", "score", "pre-assess", "approve", "open-account", "disburse", "notify"], "outcome": "approve"}'}),
     ("test-refused", E("A refused payout closes the account", "Отказ в выплате закрывает счёт", "Eine abgelehnte Auszahlung schließt das Konto"),
      E("Approved and the account opened, but core banking refuses the payout: the case fails and «Close account» undoes the opening.",
        "Одобрено и счёт открыт, но основная банковская система отказывает в выплате: дело завершается сбоем, «Закрыть счёт» откатывает открытие.",
@@ -471,9 +643,18 @@ TESTS = [
                     '"close-account": {"closed": true}}',
       "flow/people": '{"approve": {"by": "credit-officer", "outcome": "approve"}}',
       "flow/expect": '{"path": [' + BEFORE + ', "open-account", "disburse"], "final": "failed", "compensated": ["open-account"]}'}),
+    ("test-blocked", E("A fraud analyst blocks a high-risk application", "Аналитик блокирует рискованную заявку", "Ein Analyst sperrt einen riskanten Antrag"),
+     E("High risk; the fraud review climbs to the analyst, who blocks it; the officer never sees it, the advisor is told.",
+       "Высокий риск; проверка доходит до аналитика, он блокирует; кредитный специалист её не видит, консультант извещён.",
+       "Hohes Risiko; die Prüfung steigt bis zum Analysten, der sperrt; der Kreditsachbearbeiter sieht ihn nie, der Berater wird benachrichtigt."),
+     {"flow/given": '{"amount": 900000, "term_months": 360, "income": 2000, "debt": 1500, "segment": "retail", ' + APPLICANT + '}',
+      "flow/stubs": '{' + CHECKS + '}',
+      "flow/people": '{"triage": {"by": "fraud-analyst", "outcome": "block", "reason": "Pattern of a known fraud ring."}}',
+      "flow/expect": '{"path": ["receive", "credit-check", "fraud-check", "score", "fraud-referral", "notify"], "fraud-referral": "block", "final": "completed"}'}),
 ]
 
-STEPS = ["receive", "credit-check", "manual-credit-check", "fraud-check", "score", "approve", "collect-documents", "open-account", "disburse", "notify"]
+STEPS = ["receive", "credit-check", "manual-credit-check", "fraud-check", "score", "pre-assess", "fraud-referral", "approve", "collect-documents",
+         "open-account", "disburse", "notify"]
 # (from, relation, to, edge properties)
 LINKS = ([(s, "flow/step-of", "loan-approval", None) for s in STEPS]
          + [(s, "flow/step-of", "borrower-watch", None) for s in ["watch", "assess", "farewell"]] + [
@@ -484,7 +665,12 @@ LINKS = ([(s, "flow/step-of", "loan-approval", None) for s in STEPS]
     ("credit-check", "flow/on-deadline", "manual-credit-check", None), # the bureau silent: by hand, then the join
     ("manual-credit-check", "flow/next", "score", None),
     ("fraud-check", "flow/next", "score", None),
-    ("score", "flow/next", "approve", None),
+    # r6: the pre-assessment before Approve; a high score through «Fraud review» first
+    ("score", "flow/next", "pre-assess", {"flow/outcomes": ["low", "medium"], "flow/order": 1}),
+    ("score", "flow/next", "fraud-referral", {"flow/outcomes": ["high"], "flow/order": 2}),
+    ("fraud-referral", "flow/next", "pre-assess", {"flow/outcomes": ["clear", "refer"], "flow/order": 1}),
+    ("fraud-referral", "flow/next", "notify", {"flow/outcomes": ["block"], "flow/order": 2}),
+    ("pre-assess", "flow/next", "approve", None),
     ("approve", "flow/next", "open-account", {"flow/outcomes": ["approve"], "flow/order": 1}),
     ("approve", "flow/next", "notify", {"flow/outcomes": ["reject"], "flow/order": 2}),
     ("approve", "flow/next", "collect-documents", {"flow/outcomes": ["ask-for-documents"], "flow/order": 3}),
@@ -537,14 +723,34 @@ LINKS = ([(s, "flow/step-of", "loan-approval", None) for s in STEPS]
     ("notify", "flow/uses", "notify-mapping", None),
     ("farewell", "flow/sends", "borrower-closed-mail", None),
     ("loan-approval", "flow/keeps-documents-in", "documents", None),
-] + [(t, "flow/tests", "loan-approval", None) for t, *_ in TESTS])
+    # r6 (pack 1.5.0)
+    ("pre-assess", "flow/ai-task", "pre-assess-task", None),
+    ("pre-assess", "flow/uses", "ai-gateway", None),
+    ("pre-assess", "flow/uses", "assess-mapping", None),
+    ("approve", "flow/advised-by", "pre-assess", None),
+    ("fraud-referral", "flow/may-start", "fraud-review", None),
+    ("fraud-referral", "flow/uses", "referral-mapping", None),
+    ("fraud-review", "flow/starts-with", "triage", None),
+    ("triage", "flow/step-of", "fraud-review", None),
+    ("triage", "flow/table", "fraud-rules", None),
+    ("fraud-rules-clear", "flow/row-of", "fraud-rules", None),
+    ("fraud-rules-unsure", "flow/row-of", "fraud-rules", None),
+    ("triage", "flow/escalates-to", "triage-small", {"flow/order": 1}),
+    ("triage", "flow/escalates-to", "triage-large", {"flow/order": 2}),
+    ("triage", "flow/human-task", "fraud-verdict-task", None),
+    ("triage", "flow/uses", "ai-gateway", None),
+    ("triage", "flow/uses", "triage-mapping", None),
+    ("fraud-verdict-task", "flow/decidable-by", "fraud-analyst", None),
+    ("fraud-review", "flow/decidable-by", "fraud-analyst", None),
+    ("fraud-review", "core/owned-by", "fraud-analyst", None),
+] + EVAL_LINKS + [(t, "flow/tests", "loan-approval", None) for t, *_ in TESTS])
 
 
 def model(loc):
     events, ev = log("lnm", T0)
     # the include intents: Core's and Flow's declarations arrive as `core/…`, `flow/…`
     # published at seed (demos.clj :shipped-version): a release of the definitions is made on a published ontology
-    ev([":graph-set", {":ontology": "ontology", ":shipped-version": "1.4.0"}], [":graph-set", {":includes": [CORE, FLOW]}])
+    ev([":graph-set", {":ontology": "ontology", ":shipped-version": "1.5.0"}], [":graph-set", {":includes": [CORE, FLOW]}])
     for tid, kind, title, definition, props in TYPES:
         n = {":status": ":accepted", ":title": tr(title, tid)[loc], ":definition": tr(definition, tid)[loc]}
         if kind:
@@ -564,9 +770,10 @@ def data(loc):
     # graph's release is COUNTED: "r1" only marks it shipped — a fresh server makes r1 on the ontology
     # 1.1.0; one that seeded r1 on an older ontology re-seeds the graph and makes the next release on 1.1.0
     # (the old ones stay). "r2": fork/join and saga (Flow slice 5); "r3": the HTTP channel (slice 6);
-    # "r4": «Borrower watch», an entity workflow (slice 6b); "r5": working time, templates, documents (slice 7)
-    ev([":graph-set", {":ontology": MODEL_ID}], [":graph-set", {":shipped-version": "r5"}])
-    for nid, kind, title, definition, props in NODES + [(t, "flow/TestCase", ti, d, p) for t, ti, d, p in TESTS]:
+    # "r4": «Borrower watch», an entity workflow (slice 6b); "r5": working time, templates, documents (slice 7);
+    # "r6": the AI pre-assessment, the fraud review child process and its ladder, eval sets (slice 8)
+    ev([":graph-set", {":ontology": MODEL_ID}], [":graph-set", {":shipped-version": "r6"}])
+    for nid, kind, title, definition, props in NODES + EVAL_NODES + [(t, "flow/TestCase", ti, d, p) for t, ti, d, p in TESTS]:
         n = {":status": ":accepted", ":kind": ":" + kind, ":title": tr(title, nid)[loc], ":definition": tr(definition, nid)[loc]}
         if props:
             n[":properties"] = props
