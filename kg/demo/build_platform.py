@@ -12,7 +12,7 @@ production», a data graph of 31 nodes on it (teams, services, stores, queues,
 releases). Not learning: nothing here is a topic.
 
 The model's first op carries the include INTENT, [:graph-set {:includes
-["urn:loretile:pack:core:1.0.0"]}]: the server expands it at seed into the
+["urn:loretile:pack:core:1.1.0"]}]: the server expands it at seed into the
 real include from the pack's published version (loretile.server.demos
 `expand-intents`) — never a hash here.
 
@@ -30,7 +30,7 @@ import os
 T0 = 1757200000000
 LOCS = ("ru", "en", "de")
 MODEL_ID = "urn:loretile:demo:platform-model"   # schema/demo-id "platform-model"
-CORE = "urn:loretile:pack:core:1.0.0"            # the pack it includes (build_pack_core.py), prefix «core»
+CORE = "urn:loretile:pack:core:1.1.0"            # the pack it includes (build_pack_core.py), prefix «core»
 
 
 def tr(d, what):
@@ -58,6 +58,81 @@ def edn(v):
 
 def L(ru, en, de):
     return {"ru": ru, "en": en, "de": de}
+
+
+# --- shipped text in every language (profile/shown, 2026-12-23) ----------------
+TEXTS = ("title", "definition", "description", "label", "inverse")
+
+
+def localize(out):
+    """{loc: events} → the same logs, each node, edge and graph title also
+    carrying its words in the other languages: `:i18n` {"ru" {:title …} …} on
+    the op (the app shows the reader's — profile/shown), a field declaration's
+    `description` and a wizard page's `label` as {lc text} — wherever the
+    locales' logs say it differently. The logs must be the same events and ops
+    in every locale (the builders' rule). Returns `out`."""
+    base = out[LOCS[0]]
+    for i in range(len(base)):
+        evs = {l: out[l][i] for l in LOCS}
+        ops_k = ":ops" if ":ops" in base[i] else "ops"
+        for j in range(len(base[i][ops_k])):
+            ops = {l: evs[l][ops_k][j] for l in LOCS}
+            kind = ops[LOCS[0]][0].lstrip(":")
+            at = {"node-set": 2, "edge-set": 4, "graph-set": 1}.get(kind)
+            if at is None or not all(len(o) > at and isinstance(o[at], dict) for o in ops.values()):
+                continue
+            _localize_map({l: ops[l][at] for l in LOCS}, kind)
+    return out
+
+
+def _localize_map(ms, kind):
+    m0 = ms[LOCS[0]]
+    if kind == "node-set" and (":is" in m0 or "is" in m0):
+        return   # a source, an object, an item: no shipped declaration or topic
+    colon = any(k.startswith(":") for k in m0)
+    key = (lambda k: ":" + k) if colon else (lambda k: k)
+    texts = TEXTS if kind != "graph-set" else ("title",)
+    tr_ = {}
+    for t in texts:
+        vs = {l: ms[l].get(key(t)) for l in LOCS}
+        if all(isinstance(v, str) and v for v in vs.values()) and len(set(vs.values())) > 1:
+            tr_[t] = vs
+    if tr_:
+        i18n = {l: {key(t): tr_[t][l] for t in tr_} for l in LOCS}
+        for l in LOCS:
+            ms[l][key("i18n")] = i18n
+    props = {l: ms[l].get(key("properties")) for l in LOCS}
+    if all(isinstance(p, dict) for p in props.values()):
+        _localize_fields({l: props[l].get("fields") for l in LOCS})
+        pages = {l: props[l].get("wizard") for l in LOCS}
+        if all(isinstance(p, list) and len(p) == len(pages[LOCS[0]]) for p in pages.values()):
+            for k in range(len(pages[LOCS[0]])):
+                _per_locale({l: pages[l][k] for l in LOCS}, "label")
+
+
+def _per_locale(ds, k):
+    """`k` of each locale's dict made one {lc text} when the locales differ."""
+    if not all(isinstance(d, dict) for d in ds.values()):
+        return
+    vs = {l: ds[l].get(k) for l in LOCS}
+    if all(isinstance(v, str) and v for v in vs.values()) and len(set(vs.values())) > 1:
+        for l in LOCS:
+            ds[l][k] = dict(vs)
+
+
+def _localize_fields(fs):
+    if not all(isinstance(f, dict) for f in fs.values()):
+        return
+    for name in fs[LOCS[0]]:
+        ds = {l: fs[l].get(name) for l in LOCS}
+        if not all(isinstance(d, dict) for d in ds.values()):
+            continue
+        _per_locale(ds, "description")
+        _localize_fields({l: ds[l].get("fields") for l in LOCS})
+        for sub in ("items", "values"):
+            if all(isinstance(ds[l].get(sub), dict) for l in LOCS):
+                _per_locale({l: ds[l][sub] for l in LOCS}, "description")
+                _localize_fields({l: ds[l][sub].get("fields") for l in LOCS})
 
 
 # --- the model -----------------------------------------------------------------
@@ -451,7 +526,7 @@ def data(loc):
 
 
 def write(name, build, what):
-    out = {loc: build(loc) for loc in LOCS}
+    out = localize({loc: build(loc) for loc in LOCS})
     ids = [[e[":ev/id"] for e in out[l]] for l in LOCS]
     assert ids[0] == ids[1] == ids[2], "locale ev/id sequences diverged"
     for loc in LOCS:

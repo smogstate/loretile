@@ -2119,3 +2119,9 @@ svg.kind-ico { width: 17px; height: 17px; flex: none; color: var(--kind); stroke
 .kpi-group { margin-top: 18px; }
 .kpi-group-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--muted); text-transform: none; }
 .kpi-group .home-grid { margin-top: 8px; }
+
+/* the selection halo (ui/node-view): a tight ring with a soft breathing glow, as a passive tree marks a node */
+@keyframes halo-glow { from { filter: drop-shadow(0 0 2px var(--halo-c)); } to { filter: drop-shadow(0 0 7px var(--halo-c)) drop-shadow(0 0 3px var(--halo-c)); } }
+.graph .halo-g { pointer-events: none; }
+.graph .halo-g .halo { animation: halo-glow 1.4s ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) { .graph .halo-g .halo { animation: none; filter: drop-shadow(0 0 4px var(--halo-c)); } }

@@ -332,10 +332,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   }, t);
   // 7: its own declarations — what it includes from «Основа» (core/…) is not counted
   const model = await listRow('Онтология платформы');
-  check(model && model.server && model.tag === 'онтология' && /узлов: 7/.test(model.meta) && /графов с ней/.test(model.meta),
+  check(model && model.server && model.tag === 'онтология' && /узлов: 8/.test(model.meta) && /графов с ней/.test(model.meta),
     `a server graph never opened here is in the one list: its kind, its size, who uses it (${JSON.stringify(model)})`);
   const prod = await listRow('Платформа — продакшен (2)');
-  check(prod && !prod.server && prod.tag === 'данные · Онтология платформы' && /узлов: 31/.test(prod.meta) && /изменён \d{4}-/.test(prod.meta),
+  check(prod && !prod.server && prod.tag === 'данные · Онтология платформы' && /узлов: 36/.test(prod.meta) && /изменён \d{4}-/.test(prod.meta),
     `a device graph (a demo's duplicate): its kind, size and last change (${JSON.stringify(prod)})`);
   check(model.acts === 2 && prod.acts === 4 && prod.hidden, 'a demo row opens and downloads only (it is everyone\'s); a graph of one\'s own has every action; the exports wait behind «⋯»');
   check(await page.$('.server-graphs') === null, 'no separate «На сервере» block');

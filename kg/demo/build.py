@@ -762,6 +762,8 @@ def build(locale):
 events_ru = build("ru")
 events_de = build("de")
 events_en = build("en")
+from build_platform import localize  # noqa: E402
+localize({"ru": events_ru, "en": events_en, "de": events_de})
 
 assert len(events_ru) == len(events_de) == len(events_en), "locale event counts diverged"
 ids_ru = [e["ev/id"] for e in events_ru]

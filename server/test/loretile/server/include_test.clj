@@ -210,20 +210,20 @@
     (try
       (loretile.server.demos/seed!)
       (is (graphs/exists? core) "seeded with demos off")
-      (is (= "1.0.0" (:version (first (versions/versions core)))) "its version published at seed")
+      (is (= "1.1.0" (:version (first (versions/versions core)))) "its version published at seed")
       (is (graphs/demo? core) "read-only like a demo original")
       (is (:error (graphs/append! core [(ev core [[:node-set "X" {:title "X"}]])] nil)))
-      (is (= 403 (first (versions/publish! core {:version "1.1.0"}))))
+      (is (= 403 (first (versions/publish! core {:version "1.2.0"}))))
       (is (empty? (graphs/data-graphs-of core)))
       (testing "an intent expands into the real include, from the published snapshot"
         (let [U "urn:test:inc:uses-core"
               evs (loretile.server.demos/expand-intents
-                   [(ev U [[:graph-set {:ontology "ontology" :title "Uses core" :includes [(str core ":1.0.0")]}]
+                   [(ev U [[:graph-set {:ontology "ontology" :title "Uses core" :includes [(str core ":1.1.0")]}]
                            [:node-set "Service" {:title "Service"}]])
                     (ev U [[:edge-set "Service" :implements "core/Owned" {}]])])
               r (binding [graphs/*seeding* true fold/*including* true] (graphs/append! U evs 0))]
           (is (nil? (:error r)) (pr-str r))
-          (is (= [(str core ":1.0.0")] (map :urn (pins U))))
+          (is (= [(str core ":1.1.0")] (map :urn (pins U))))
           (is (= {:graph core} (:included-from (node U "core/Owned"))))
           (is (= "Uses core" (get-in (graphs/heads U) [:graph :title])) "the intent's other keys kept")
           (is (:error (loretile.server.demos/expand-intents [(ev U [[:graph-set {:includes [(str core ":9.0.0")]}]])]))

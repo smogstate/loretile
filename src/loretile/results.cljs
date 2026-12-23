@@ -257,12 +257,12 @@
                    ^{:key field} [field-input (some #(get-in % [:fields field]) (vals ftypes)) #(put! :value %)])]
          :type [:select.act-type {:value (or type "") :on-change #(put! :type (not-empty (.. % -target -value)))}
                 [:option {:value ""} (t :ui/act-pick-type)]
-                (for [nt (profile/node-types p)] ^{:key (:id nt)} [:option {:value (name (:id nt))} (:label nt)])]
+                (for [nt (profile/node-types p)] ^{:key (:id nt)} [:option {:value (name (:id nt))} (profile/shown nt :label)])]
          :link [:div.act-row
                 [:select.act-relation {:value (or relation "") :on-change #(put! :relation (not-empty (.. % -target -value)))}
                  [:option {:value ""} (t :ui/act-pick-relation)]
                  (for [rel (profile/relations p) :when (and (not= :grounded-in (:id rel)) (fits? rel))]
-                   ^{:key (:id rel)} [:option {:value (name (:id rel))} (:label rel)])]
+                   ^{:key (:id rel)} [:option {:value (name (:id rel))} (profile/shown rel :label)])]
                 [:select.act-direction {:value (or direction "out") :on-change #(put! :direction (.. % -target -value))}
                  [:option {:value "out"} (t :ui/act-out)] [:option {:value "in"} (t :ui/act-in)]]
                 [target-search picked]])

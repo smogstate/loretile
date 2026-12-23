@@ -27,6 +27,7 @@
             [loretile.i18n :refer [t]]
             [loretile.identity :as identity]
             [loretile.parts :as parts]
+            [loretile.profile :as profile]
             [loretile.sync :as sync]
             [loretile.typing :as typing]
             [loretile.wizard :as wizard]))
@@ -55,7 +56,8 @@
   (let [by-name (into {} (map (juxt :name identity)) (concat all-fields fields))
         rel-by (into {} (map (juxt :relation identity)) rels)
         declared (for [pg pages :let [ns (set (:fields pg))]]
-                   (assoc pg :title? (and title? (contains? ns "title")) :definition? (and title? (contains? ns "definition"))
+                   ;; a shipped page's label per language ({lc text}): the reader's
+                   (assoc pg :label (profile/text (:label pg)) :title? (and title? (contains? ns "title")) :definition? (and title? (contains? ns "definition"))
                           :fields (vec (keep by-name (remove wizard/own-fields (:fields pg))))
                           :rels (vec (keep rel-by (:relations pg)))))
         placed (set (mapcat #(map :name (:fields %)) declared))
@@ -129,7 +131,7 @@
        (doall
         (for [rel (:rels pg) :let [es (get-in it [:links (:relation rel)])] :when (seq es)]
           ^{:key (str (:relation rel))}
-          [:p.wizard-review-rel [:span.muted (:label rel) ": "] (str/join ", " (map entry-title es))]))]))
+          [:p.wizard-review-rel [:span.muted (profile/shown rel :label) ": "] (str/join ", " (map entry-title es))]))]))
    (when-let [sk (seq (filter :skip? ss))]
      [:p.muted.wizard-skipped (t :ui/wizard-skipped {"{pages}" (str/join ", " (map :label sk))})])])
 

@@ -112,7 +112,7 @@
              (empty? processes) [:p.muted.proc-none (t :ui/proc-none)]
              :else
              [:ul.proc-list
-              (for [{:keys [graph graph-title id title release] cs :counts} processes]
+              (for [{:keys [graph graph-title id release] cs :counts :as row} processes :let [title (profile/shown row :title)]]
                 ^{:key (str graph "/" id)}
                 [:li.proc-row {:data-process id}
                  [:div.proc-row-head
@@ -262,7 +262,7 @@
      [:g.proc-edge-labels
       (for [{:keys [i label]} es :when label :let [[[lx ly] anchor] (spots i)]]
         ^{:key i} [:text.proc-edge-label {:x lx :y ly :text-anchor anchor :data-edge i} label])]
-     (for [{:keys [id title kind]} (:steps d) :let [[x y] (at id)] :when x]
+     (for [{:keys [id kind] :as st} (:steps d) :let [[x y] (at id) title (profile/shown st :title)] :when x]
        ^{:key id}
        [:g.proc-step {:class [(when (= id current) "current") (when (done id) "done") (when (= id selected) "selected")]
                       :data-step id :data-kind kind :role "button" :tab-index 0
@@ -294,7 +294,7 @@
         [:section.proc-ai {:data-step sid}
          [:h3 (t :ui/proc-ladder)]
          [:ol.proc-ladder
-          (for [[i {:keys [rung title model samples]}] (map-indexed vector ladder)]
+          (for [[i {:keys [rung model samples] :as l}] (map-indexed vector ladder) :let [title (profile/shown l :title)]]
             ^{:key i} [:li {:data-rung rung} [:b (i18n/enum-label "proc-rung" (keyword rung))] " · " title
                        (when model [:span.muted " · " model]) (when samples [:span.muted " × " samples])])]
          (let [{:keys [auto-threshold min-labels spot-check person-only]} thresholds]
@@ -328,7 +328,8 @@
    the map's) beside it, with its AI panel."
   [gid pid popup]
   (r/with-let [[v stop!] (asking {:op "process" :graph gid :process pid}) sel (r/atom nil)]
-    (let [{:keys [title release cases] d :diagram :as x} @v
+    (let [{:keys [release cases] d :diagram :as x} @v
+          title (profile/shown x :title)
           ws (outcome-words gid)]
       [:div.page.proc-page.proc-process
        (cond
@@ -374,7 +375,8 @@
 
 (defn- timeline [runs ws]
   [:ol.proc-timeline
-   (for [{:keys [id step-title title kind started ended outcome who decision receipts documents]} runs]
+   (for [{:keys [id step-title step-i18n title kind started ended outcome who decision receipts documents]} runs
+        :let [step-title (profile/shown {:title step-title :i18n step-i18n} :title)]]
      ^{:key id}
      [:li.proc-run {:data-run id :class (if ended "ended" "running")}
       [:div.proc-run-head
@@ -449,7 +451,7 @@
               [:dl.proc-fields.proc-refs
                (for [[rel xs] ids]
                  ^{:key rel} [:<> [:dt (profile/label p (if (keyword? rel) rel (keyword rel)))]
-                              [:dd (for [x xs] ^{:key x} [:<> [:a {:href (node-href g x)} (or (get-in rk [:concepts x :title]) x)] " "])]])]))
+                              [:dd (for [x xs] ^{:key x} [:<> [:a {:href (node-href g x)} (or (some-> (get-in rk [:concepts x]) (profile/shown :title)) x)] " "])]])]))
           (if (:available? x) [actions/section gid cid] [unavailable])
           (when d
             [:div.proc-split

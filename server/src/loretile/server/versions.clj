@@ -57,8 +57,10 @@
   (let [d (.digest (MessageDigest/getInstance "SHA-256") (.getBytes s StandardCharsets/UTF_8))]
     (apply str (map #(format "%02x" (bit-and % 0xff)) d))))
 
-(def ^:private node-keys [:id :kind :title :definition :status :color :icon :properties])
-(def ^:private edge-keys [:from :type :to :label :inverse :description :ordering? :acyclic? :symmetric? :properties])
+;; `:i18n` (a shipped text in other languages, profile/shown) travels and is hashed:
+;; absent on everything but shipped graphs, it changes no other graph's hash
+(def ^:private node-keys [:id :kind :title :definition :status :color :icon :properties :i18n])
+(def ^:private edge-keys [:from :type :to :label :inverse :description :ordering? :acyclic? :symmetric? :properties :i18n])
 
 (defn snapshot
   "What a version of `kg` keeps: its nodes and edges (an ontology's: its

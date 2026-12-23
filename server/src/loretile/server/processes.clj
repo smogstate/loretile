@@ -28,6 +28,13 @@
 
 (def pack "Flow's pack, whose names the views read." "urn:loretile:pack:flow")
 
+
+(defn- shipped
+  "Map `m` (a title for the app) with node `n`'s shipped translations
+   (`:i18n`, profile/shown), when it has some."
+  [m n]
+  (cond-> m (:i18n n) (assoc :i18n (:i18n n))))
+
 (defn installed
   "The Flow add-on as configured — [name settings] of the [:addons] entry named
    «flow» — or nil: then nothing of Flow exists here."
@@ -79,7 +86,7 @@
         e (fn [k x] {:from (:from x) :to (:to x) :kind k :outcomes (vec (prop x "outcomes")) :order (prop x "order")})]
     {:start (:to (first (out pid "starts-with")))
      :steps (vec (for [s (sort steps) :let [n (cs s)] :when n]
-                   {:id s :title (or (:title n) s) :kind (kind n) :definition (:definition n)}))
+                   (shipped {:id s :title (or (:title n) s) :kind (kind n) :definition (:definition n)} n)))
      :edges (vec (concat (for [s (sort steps) x (sort-by #(or (prop % "order") 0) (out s "next")) :when (steps (:to x))] (e "next" x))
                          (for [s (sort steps) x (out s "on-deadline") :when (steps (:to x))] (e "deadline" x))))}))
 
@@ -130,7 +137,7 @@
                               rel (release-row (latest-approved id))]
                         [pid node] (sort-by first ((:of-kind (reader kg p)) "Process"))
                         :let [cgs (cases-graphs ids id pid who)]]
-                    {:graph id :graph-title (or title (get-in h [:graph :title]) id) :id pid :title (or (:title node) pid) :release rel
+                    {:graph id :graph-title (or title (get-in h [:graph :title]) id) :id pid :title (or (:title node) pid) :i18n (:i18n node) :release rel
                      :counts (apply merge-with + {} (map #(state-counts % p) cgs)) :cases-graphs (vec cgs)}))
         op? (operator? who fl)]
     (cond-> {:available? reachable? :processes rows}
@@ -157,7 +164,7 @@
   [gid pid who]
   (when-let [[kg p] (readable-kg gid who)]
     (when-let [n (get-in kg [:concepts pid])]
-      {:graph gid :id pid :title (or (:title n) pid) :diagram (diagram kg p pid) :release (release-row (latest-approved gid))
+      {:graph gid :id pid :title (or (:title n) pid) :i18n (:i18n n) :diagram (diagram kg p pid) :release (release-row (latest-approved gid))
        :cases (vec (take 50 (mapcat #(sort-by :id (cases-in % who)) (reverse (cases-graphs (mapv :id (graphs/list-graphs)) gid pid who)))))})))
 
 (defn- json-of [s] (when (string? s) (try (json/read-str s) (catch Exception _ nil))))
@@ -204,15 +211,15 @@
     (when-let [s (get-in kg [:concepts sid])]
       (let [{:keys [kind prop out]} (reader kg p)
             cs (:concepts kg)
-            task (fn [id] (let [t (cs id)] (cond-> {:id id :title (or (:title t) id)}
+            task (fn [id] (let [t (cs id)] (cond-> (shipped {:id id :title (or (:title t) id)} t)
                                              (prop t "model") (assoc :model (prop t "model"))
                                              (prop t "model-task") (assoc :model-task (prop t "model-task"))
                                              (prop t "samples") (assoc :samples (prop t "samples")))))
             k (kind s)
             ladder (case k
-                     "DecisionStep" (vec (concat (for [x (out sid "table")] {:rung "rules" :title (or (:title (cs (:to x))) (:to x))})
+                     "DecisionStep" (vec (concat (for [x (out sid "table")] (shipped {:rung "rules" :title (or (:title (cs (:to x))) (:to x))} (cs (:to x))))
                                                  (for [x (sort-by #(or (prop % "order") 0) (out sid "escalates-to"))] (assoc (task (:to x)) :rung "ai"))
-                                                 (for [x (out sid "human-task")] {:rung "person" :title (or (:title (cs (:to x))) (:to x))})))
+                                                 (for [x (out sid "human-task")] (shipped {:rung "person" :title (or (:title (cs (:to x))) (:to x))} (cs (:to x))))))
                      "AIStep" (vec (for [x (out sid "ai-task")] (assoc (task (:to x)) :rung "ai")))
                      nil)
             ds (vec (mapcat (fn [cg] (when-let [[ckg cp] (readable-kg cg who)] (decisions-of ckg cp sid)))
@@ -260,7 +267,7 @@
                                                            (for [[f k] [["status" :status] ["channel" :channel] ["by" :by] ["at" :at] ["message" :message]
                                                                         ["error-class" :error-class] ["ai-model" :ai-model] ["tokens-in" :tokens-in] ["tokens-out" :tokens-out]]
                                                                  :let [v (prop x f)] :when (some? v)] [k v]))))]
-                                       {:id rid :title (:title r) :step step :kind (kind (cs step)) :step-title (:title (cs step))
+                                       {:id rid :title (:title r) :step step :kind (kind (cs step)) :step-title (:title (cs step)) :step-i18n (:i18n (cs step))
                                         :started (prop r "started-at") :ended (prop r "ended-at") :outcome (prop r "outcome") :branch (prop r "branch")
                                         :who (when (or (prop r "ended-at") (seq rs)) (who-did rs dec)) :decision dec :receipts (vec (sort-by :at rs))
                                         :documents (vec (for [[did dn] (by-kind "Document")] {:id did :name (prop dn "file-name") :type (prop dn "media-type") :size (prop dn "size-bytes")}))})))

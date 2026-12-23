@@ -391,7 +391,8 @@ def build(loc):
     return bind_first(events)
 
 
-out = {loc: build(loc) for loc in LOCS}
+from build_platform import localize  # noqa: E402
+out = localize({loc: build(loc) for loc in LOCS})
 ids = [[e["ev/id"] for e in out[l]] for l in LOCS]
 assert ids[0] == ids[1] == ids[2], "locale ev/id sequences diverged"
 for loc in LOCS:

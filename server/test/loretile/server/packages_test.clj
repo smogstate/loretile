@@ -39,7 +39,7 @@
 
 (defn- pack-log [version]
   (text (ev "pa-0" [:graph-set {:ontology "ontology" :title "Addon test" :prefix "at" :pack-version version}]
-            [:graph-set {:includes ["urn:loretile:pack:core:1.0.0"]}])
+            [:graph-set {:includes ["urn:loretile:pack:core:1.1.0"]}])
         (ev "pa-1" [:node-set "Widget" {:title (str "Widget " version)}])))
 (def model-log (text (ev "am-0" [:graph-set {:ontology "ontology" :title "Addon model"}] [:graph-set {:includes [(str P ":1.0.0")]}])
                      (ev "am-1" [:node-set "Gadget" {:title "Gadget"}])))
@@ -57,7 +57,7 @@
   (merge {:id id :version version :sha256 (sha log) :log log} more))
 
 (defn- packages [pack-version]
-  [(pkg P pack-version (pack-log pack-version) :requires ["urn:loretile:pack:core:1.0.0"])
+  [(pkg P pack-version (pack-log pack-version) :requires ["urn:loretile:pack:core:1.1.0"])
    (pkg M "1" model-log :requires [P]
         :filters "{:id \"gadgets\" :title {:en \"Gadgets\" :ru \"Гаджеты\" :de \"Gadgets\"} :text \"n:Gadget\"}\n"
         :tiles "{:id \"all-gadgets\" :title {:en \"All gadgets\" :ru \"Все гаджеты\" :de \"Alle Gadgets\"} :query \"MATCH (n:Gadget) RETURN n ORDER BY n.title\" :display \"list\"}\n")
@@ -149,7 +149,7 @@
   ;; required that version was refused for good (2026-12-23)
   (let [id (schema/pack-id "addon-retry")
         log (text (ev "pr-0" [:graph-set {:ontology "ontology" :title "Retry pack" :prefix "rp" :pack-version "1.0.0"}]
-                      [:graph-set {:includes ["urn:loretile:pack:core:1.0.0"]}])
+                      [:graph-set {:includes ["urn:loretile:pack:core:1.1.0"]}])
                   (ev "pr-1" [:node-set "Thing" {:title "Thing"}]))
         urn (str id ":1.0.0")]
     (with-redefs [versions/publish! (fn [& _] [409 {:text "refused (simulated older core)"}])]

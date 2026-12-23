@@ -352,7 +352,7 @@
                   (when (seq path) " — ")
                   (str/join "; " (concat (when title? [(t :ui/parts-name-it)])
                                          (for [[f ps] fields] (str f ": " (str/join ", " (map #(fields/why-text % {:name f}) ps))))
-                                         (for [[rel x] few] (str (:label (profile/relation p rel)) ": " (few-line x)))))))]
+                                         (for [[rel x] few] (str (profile/label p rel) ": " (few-line x)))))))]
     (when (seq xs) (str/join " · " xs))))
 
 (defn focus-first-problem!
@@ -427,12 +427,12 @@
          [:div {:class (if owns? "parts-group" "refs-group") :data-relation (typing/key-name relation)}
           [:h4 label
            (cond rs [:span.muted.parts-count
-                     (str " " (str/join " · " (for [{:keys [end n max]} rs] (str (or (some #(when (= end (:id %)) (:label %)) (:interfaces p)) (type-label p end)) " " n (when max (str "/" max))))))]
+                     (str " " (str/join " · " (for [{:keys [end n max]} rs] (str (or (some #(when (= end (:id %)) (profile/shown % :label)) (:interfaces p)) (type-label p end)) " " n (when max (str "/" max))))))]
                  (or min max) [:span.muted.parts-count (str " " n (when max (str "/" max)))])]
           (if owns?
             [:<>
              (doall
-              (for [e (sort-by #(get-in kg [:concepts (:to %) :title]) es)
+              (for [e (sort-by #(some-> (get-in kg [:concepts (:to %)]) (profile/shown :title)) es)
                     :let [pc (get-in kg [:concepts (:to e)]) pid (:id pc)
                           fs (when (typing/checked? p (:kind pc)) (:fields (typing/describe p (:kind pc))))]]
                 ^{:key pid}

@@ -241,7 +241,9 @@
 (def ^:private not-content
   "What changes a node or a link without changing what it SAYS: the fold's
    stamps, the mark itself, a type's colour and icon."
-  #{:changed-by :changed-at :version :stale? :reviewed :added-by :color :icon})
+  #{:changed-by :changed-at :version :stale? :reviewed :added-by :color :icon
+    ;; a shipped text in other languages: the same words (profile/shown) — a reseed reopens no review
+    :i18n})
 
 (defn content-changed?
   "Does node or link `new` say something other than `old` — beyond the
@@ -254,6 +256,29 @@
   "Op map `w` with `:reviewed true` as the mark: who wrote the event, when."
   [w e]
   (cond-> w (true? (:reviewed w)) (assoc :reviewed {:by (:ev/actor e) :at (:ev/ts e)})))
+
+(def ^:private shipped-texts
+  "The texts a shipped graph carries in every language (`:i18n`, profile/shown)."
+  [:title :definition :description :label :inverse])
+
+(defn- i18n-problem
+  "Why `v`, written as `:i18n`, is no {language {text-key text}}, or nil."
+  [v]
+  (when-not (or (nil? v) (and (map? v) (every? (fn [[lc m]] (and (or (string? lc) (keyword? lc)) (map? m) (every? string? (vals m)))) v)))
+    {:error :invalid-schema :detail {:i18n ["{language {title|definition|description|label|inverse text}}"]}}))
+
+(defn- own-words
+  "`new` (what op `w` left of `old`) without the shipped translations of each
+   text `w` CHANGED: once a person writes a title, theirs is shown in every
+   language — an op that sets `:i18n` itself (a builder's, a copy's) keeps it."
+  [old new w]
+  (let [ks (filter #(and (contains? w %) (not= (get old %) (get w %))) shipped-texts)]
+    (if (or (empty? ks) (contains? w :i18n) (not (map? (:i18n new))))
+      new
+      (let [i (into {} (keep (fn [[lc m]] (let [m (if (map? m) (apply dissoc m (concat ks (map name ks))) m)]
+                                            (when (seq m) [lc m]))))
+                    (:i18n new))]
+        (if (seq i) (assoc new :i18n i) (dissoc new :i18n))))))
 
 (defn- reopened
   "`new` (what an op `w` left of `old`) without its review mark when the op
@@ -530,6 +555,7 @@
                  ;; an author who re-versions a stale object or topic has acted on it
                  (and edit (#{:concepts :objects} at)) (dissoc :stale?))
             n2 (reopened n n2 b e)
+            n2 (own-words n n2 b)
             u (:updated b)
             n2 (cond-> n2 (and u (= :sources at)) (update :version (fnil inc 1)))
             d (d-node d a at n2)]
@@ -541,7 +567,7 @@
   (let [h (heads (over r d))
         ;; authors MERGE: each names only themself
         a (cond-> a (contains? a :authors) (update :authors #(merge-props (get-in h [:graph :authors]) %)))
-        g (merge-props (:graph h) a)
+        g (own-words (:graph h) (merge-props (:graph h) a) a)
         d (d-heads d (cond-> {:graph g :ontology-graph? (= types-ontology (:ontology g))}
                        (contains? a :authors) (assoc :authors (or (:authors g) {}))
                        (contains? a :owner) (assoc :owner (:owner g))))
@@ -593,7 +619,7 @@
       (d-prop d k (merge-props (merge prop {:from a :to c :type b :of :edge}) w))
       prop (-> d (d-prop k nil) (d-edge k (stamp (merge-props (dissoc prop :of) w))))
       :else (d-edge d k (let [base (or old {:from a :type b :to c :provenance :authored})]
-                          (stamp (reopened base (merge-props base w) w0 e)))))))
+                          (stamp (own-words base (reopened base (merge-props base w) w0 e) w0)))))))
 
 (defn- edge-remove [r d a b c]
   (let [ov (over r d)
@@ -820,6 +846,7 @@
           (and (nil? cls) (not (:ontology-graph? h)) (record-problem p e a n at kind b))
           (record-problem p e a n at kind b)
           review review
+          (i18n-problem (:i18n b)) (i18n-problem (:i18n b))
           (and (contains? b :properties) (properties-problem (:properties b)))
           {:error :invalid-schema :detail {:properties [(properties-problem (:properties b))]}}
           (and (nil? cls) (not (:ontology-graph? h)) (marks-problem p e a n kind b))
@@ -909,6 +936,7 @@
           (and (contains? d :included-from) (mark-problem (:included-from d))) (mark-problem (:included-from d))
           own-name own-name
           review review
+          (i18n-problem (:i18n d)) (i18n-problem (:i18n d))
           (and (contains? d :properties) (properties-problem (:properties d)))
           {:error :invalid-schema :detail {:properties [(properties-problem (:properties d))]}}
           (or oa oc)
@@ -980,6 +1008,12 @@
                [k (into {} (for [pk (keys (get m k))] [pk (get-in old [:properties pk])]))]
                [k (if (= :reviewed k) (when (get old k) true) (get old k))]))))
 
+(defn- with-shipped
+  "Keys `ks` an undo restores, with `:i18n` when op map `m` rewrote a text of
+   `old` that carried translations (`own-words` dropped them)."
+  [old m ks]
+  (cond-> ks (and (:i18n old) (not (contains? m :i18n)) (some #(contains? m %) shipped-texts)) (conj :i18n)))
+
 (defn- inverse-op
   "The ops that undo one op, read off the graph just before it."
   [kg [op a b c d]]
@@ -988,11 +1022,11 @@
     :node-set (let [[k n] (node-at kg a)]
                 (if (and n (not= :proposals k))
                   (when-let [ks (seq (keys (apply dissoc b (concat managed [:is :updated]))))]
-                    [[:node-set a (back n b ks)]])
+                    [[:node-set a (back n b (with-shipped n b ks))]])
                   [[:node-remove a]]))
     :node-remove (restore-node-ops kg a)
     :edge-set (if-let [old (first (filter (same-edge? [a b c]) (:edges kg)))]
-                [[:edge-set a b c (back old d (keys (dissoc d :from :to :type :status)))]]
+                [[:edge-set a b c (back old d (with-shipped old d (keys (dissoc d :from :to :type :status))))]]
                 [[:edge-remove a b c]])
     :edge-remove (cond
                    (contains? (:object-links kg) {:from a :to c :type b}) [[:edge-set a b c {}]]
@@ -1472,8 +1506,16 @@
         kind-of #(case (:kind %) :interface :interface :value-type :value-type :type)
         ps #(get-in % [:properties %2])
         links (fn [t from] (set (for [e (:edges kg) :when (and (= t (:type e)) (= from (:from e)))] (keyword (:to e)))))
+        ;; a shipped declaration's words in every language (profile/shown): {lc {:label :description}}
+        i18n (fn [c] (not-empty (into {} (for [[lc m] (:i18n c) :when (map? m)
+                                               :let [w (cond-> {}
+                                                         (string? (or (:title m) (get m "title"))) (assoc :label (or (:title m) (get m "title")))
+                                                         (string? (or (:definition m) (get m "definition"))) (assoc :description (or (:definition m) (get m "definition"))))]
+                                               :when (seq w)]
+                                           [(name lc) w]))))
         words (fn [c] (cond-> {:id (keyword (:id c)) :label (or (not-empty (:title c)) (:id c))}
-                        (seq (:definition c)) (assoc :description (:definition c))))
+                        (seq (:definition c)) (assoc :description (:definition c))
+                        (i18n c) (assoc :i18n (i18n c))))
         types (vec (for [c live :when (= :type (kind-of c))]
                      (cond-> (words c)
                        (string? (:color c)) (assoc :color (:color c))
@@ -1500,6 +1542,10 @@
                         :let [es (filter #(and (ends (keyword (:from %))) (ends (keyword (:to %)))) es)]
                         :when (seq es)
                         :let [w (apply merge (map #(select-keys % [:label :inverse :description :ordering? :acyclic? :symmetric?]) es))
+                              ;; its words in every language, merged over its edges like the words themselves
+                              wi (not-empty (apply merge-with merge (for [e es :when (map? (:i18n e))]
+                                                                      (into {} (for [[lc m] (:i18n e) :when (map? m)]
+                                                                                 [(name lc) (into {} (for [[k v] m :when (string? v)] [(keyword k) v]))])))))
                               fields (apply merge (keep #(let [f (ps % "fields")] (if (map? f) (typing/->fields f) (when (some? f) {"fields" f}))) es))
                               owns (let [os (keep #(ps % "owns") es)] (or (first (remove boolean? os)) (some true? os)))
                               ;; written by a client alone (the engine's own links: Flow's flow/current …)
@@ -1514,6 +1560,7 @@
                       (some? owns) (assoc :owns? owns)
                       (some? wby) (assoc :written-by wby)
                       (seq (:inverse w)) (assoc :inverse (:inverse w))
+                      wi (assoc :i18n wi)
                       (seq (:description w)) (assoc :description (:description w))
                       (true? (:ordering? w)) (assoc :ordering? true)
                       (true? (:acyclic? w)) (assoc :acyclic? true)

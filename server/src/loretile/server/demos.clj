@@ -25,7 +25,7 @@
    graph property :pack-version) published at seed — and a demo's whose log
    names a :shipped-version («Lending»: its ontology 1.0.0, then its
    definitions' release r1, `publish-shipped!`). A shipped log may carry
-   an include INTENT, [:graph-set {:includes [\"urn:loretile:pack:core:1.0.0\"]}],
+   an include INTENT, [:graph-set {:includes [\"urn:loretile:pack:core:1.1.0\"]}],
    expanded at seed into the real include change (`fold/include-ops` from the
    published snapshot) — the builders never compute a hash. A graph's seed
    fingerprint chains those of its model and of the packs it includes: a

@@ -140,15 +140,50 @@
                                  (boolean (some ends (kinds-of p kind)))))]
       (and (ok (:from r) from-kind) (ok (:to r) to-kind)))))
 
+;; --- shipped text in the reader's language (2026-12-23) ----------------------------
+;; A shipped graph (a pack, a demo, an add-on's package) is seeded in ONE
+;; language; its builder puts the other two beside each text as the engine
+;; field `:i18n` {"ru" {:title … :definition …} …} on nodes and edges (the
+;; vocabulary carries it as {lc {:label :description :inverse}}) and a field
+;; declaration's `description` may be {lc text}, like `labels`. Only what is
+;; SHOWN follows the reader; search, exports and the server read the stored text.
+
+(defonce ^{:doc "The reader's language as a function (the browser's i18n sets it: it derefs
+   the locale, so a render re-runs when it changes); nil on the server."}
+  reader-locale (atom (constantly nil)))
+
+(defn- lc-of [m lc]
+  (when (and lc (map? m)) (or (get m lc) (get m (keyword lc)))))
+
+(defn shown
+  "Text `k` of `x` (a node, an edge, a profile's type or relation) as a reader
+   sees it: its shipped translation in the reader's language (`:i18n`), else
+   the stored text. `lc` defaults to the reader's."
+  ([x k] (shown x k (@reader-locale)))
+  ([x k lc]
+   (let [m (lc-of (:i18n x) lc)
+         v (when (map? m) (or (get m k) (get m (name k))))]
+     (if (and (string? v) (seq v)) v (get x k)))))
+
+(defn text
+  "A text that may be given per language ({lc text} — a declaration's
+   `description`, a wizard page's `label`): the reader's, else English, else
+   any; a plain text as it is."
+  ([v] (text v (@reader-locale)))
+  ([v lc]
+   (if (map? v)
+     (let [s (or (lc-of v lc) (lc-of v "en") (first (vals v)))] (when (string? s) s))
+     v)))
+
 (defn label
   "A relation's label in reading direction; `inverse?` = seen from `to`."
   ([p type] (label p type false))
   ([p type inverse?]
    (let [r (relation p type)]
-     (or (when inverse? (:inverse r)) (:label r) (qname type)))))
+     (or (when inverse? (shown r :inverse)) (shown r :label) (qname type)))))
 
 (defn kind-label [p kind]
-  (or (:label (node-type-of p kind)) (some-> kind qname)))
+  (or (some-> (node-type-of p kind) (shown :label)) (some-> kind qname)))
 
 (defn reserved-ids
   "Relation ids no profile may use: the two that build a typed ontology. A

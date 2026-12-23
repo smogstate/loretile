@@ -320,7 +320,7 @@
   "Node `id`'s title — the graph's, else a new node another card of the
    same message proposes (`siblings`), else the id."
   [id siblings]
-  (or (get-in (store/kg) [:concepts id :title])
+  (or (some-> (get-in (store/kg) [:concepts id]) (profile/shown :title))
       (some #(when (and (= "node" (:kind %)) (= id (:node %))) (:title %)) siblings)
       id))
 
@@ -330,7 +330,7 @@
    cards of the same message)."
   [{:keys [kind node title from type to]} & [siblings]]
   (let [title-of #(title-in % siblings)
-        link #(str (title-of from) " —" (or (:label (profile/relation (store/profile) (keyword type))) type) "→ " (title-of to))]
+        link #(str (title-of from) " —" (profile/label (store/profile) (keyword type)) "→ " (title-of to))]
     (case kind
       "node" (t :ui/conv-card-node {"{title}" title})
       "link" (t :ui/conv-card-link {"{link}" (link)})

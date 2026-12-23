@@ -491,7 +491,7 @@
          (let [v (f/vocabulary model)
                ch (fn [& ops] (e :change :ops (vec ops)))]
            (is (nil? (typing/problems v)) "the model check finds nothing")
-           (is (= ["urn:loretile:pack:core:1.0.0"] (map :urn (get-in model [:graph :includes]))) "it includes «Core» 1.0.0")
+           (is (= ["urn:loretile:pack:core:1.1.0"] (map :urn (get-in model [:graph :includes]))) "it includes «Core» 1.1.0")
            (is (= {:graph "urn:loretile:pack:core"} (get-in model [:concepts "core/Owned" :included-from])) "Owned is Core's")
            (is (nil? (get-in model [:concepts "Owned"])) "and no own Owned beside it")
            (is (= #{:core/Owned} (:extends (some #(when (= :Operated (:id %)) %) (:interfaces v)))) "Operated extends core/Owned")
@@ -3283,6 +3283,54 @@ its processes and roles.'''@en .
   (is (schema/shipped? "urn:loretile:pack:core"))
   (is (schema/shipped? (schema/demo-id "sql")))
   (is (not (schema/shipped? "urn:acme:pack:core"))))
+
+;; --- shipped text in the reader's language (2026-12-23) ----------------------------
+
+(def ^:private shipped-onto
+  [(ch [:graph-set {:ontology "ontology" :title "Lending" :i18n {"ru" {:title "Кредиты"}}}]
+       [:node-set "Officer" {:title "Credit officer" :definition "Decides." :i18n {"ru" {:title "Кредитный инспектор" :definition "Решает."}
+                                                                                 "de" {:title "Kreditsachbearbeiter"}}
+                             :properties {"fields" {"grade" {"value" "text" "description" {"ru" "Разряд" "en" "Grade" "de" "Stufe"}}}}}]
+       [:node-set "Case" {:title "Case" :i18n {"ru" {:title "Дело"}}}]
+       [:edge-set "Officer" :decides "Case" {:label "decides" :inverse "decided by" :i18n {"ru" {:label "решает" :inverse "решается"}}}])])
+
+(deftest a-shipped-text-follows-the-reader
+  (let [okg (f/kg shipped-onto)
+        p (f/vocabulary okg)
+        officer (first (filter #(= :Officer (:id %)) (:node-types p)))]
+    (testing "the vocabulary carries each language's words; shown picks the reader's, else the stored"
+      (is (= "Кредитный инспектор" (profile/shown officer :label "ru")))
+      (is (= "Kreditsachbearbeiter" (profile/shown officer :label "de")))
+      (is (= "Decides." (profile/shown officer :description "de")) "a text not translated: the stored one")
+      (is (= "Credit officer" (profile/shown officer :label nil)) "no reader (the server): the stored text")
+      (is (= "решается" (profile/shown (profile/relation p :decides) :inverse "ru")))
+      (is (= "Credit officer" (profile/kind-label p :Officer)) "the server reads the stored text"))
+    (testing "a declaration's description per language, the reader's"
+      (is (= "Разряд" (profile/text (get-in officer [:fields "grade" :description]) "ru")))
+      (is (= "Grade" (profile/text {"ru" "Разряд" "en" "Grade"} "fr")) "else English")
+      (is (= "Grade" (:description (first (:fields (typing/describe p :Officer))))) "described in the reader's (none: English)")
+      (is (empty? (typing/problems p)) "the model check takes it"))
+    (testing "a person's new title wins in every language; another text's translation stays"
+      (let [k2 (f/kg (conj shipped-onto (assoc (ch [:node-set "Officer" {:title "Loan officer"}]) :ev/actor "a-anna")))
+            n (get-in k2 [:concepts "Officer"])]
+        (is (= "Loan officer" (profile/shown n :title "ru")))
+        (is (= "Решает." (profile/shown n :definition "ru")) "the definition kept its translations")
+        (is (= "Loan officer" (profile/shown n :title "de"))))
+      (let [k2 (f/kg (conj shipped-onto (ch [:node-set "Case" {:title "Case"}])))]
+        (is (= "Дело" (profile/shown (get-in k2 [:concepts "Case"]) :title "ru")) "the same words again change nothing"))
+      (let [k2 (f/kg (conj shipped-onto (ch [:edge-set "Officer" :decides "Case" {:label "rules on"}])))
+            ed (first (filter #(= :decides (:type %)) (:edges k2)))]
+        (is (= "rules on" (profile/shown ed :label "ru")))
+        (is (= "решается" (profile/shown ed :inverse "ru"))))
+      (let [k2 (f/kg (conj shipped-onto (ch [:graph-set {:title "My lending"}])))]
+        (is (= "My lending" (profile/shown (:graph k2) :title "ru")) "a graph retitled"))
+      (let [edit (assoc (ch [:node-set "Officer" {:title "Loan officer"}]) :ev/actor "a-anna")
+            u (f/undo-ops okg edit)
+            k3 (f/kg (into shipped-onto [edit (ch-ops u)]))]
+        (is (= "Кредитный инспектор" (profile/shown (get-in k3 [:concepts "Officer"]) :title "ru")) "undone: the translations back")))
+    (testing "the same words: no review re-opened by a reseed that adds them; the shape is checked"
+      (is (not (f/content-changed? {:title "a"} {:title "a" :i18n {"ru" {:title "б"}}})))
+      (is (= :invalid-schema (:error (f/guard okg (ch [:node-set "Case" {:i18n {"ru" "Дело"}}]))))))))
 
 ;; --- records, writers, personal values (wiki/Flow.md § 14: E8, E14) -------------------
 

@@ -10,7 +10,7 @@
                      \"url\": \"<absolute, or relative to the add-on's url>\",
                      \"filters\": \"<optional: one filter a line>\",
                      \"tiles\": \"<optional: one tile a line>\",
-                     \"requires\": [\"urn:loretile:pack:core:1.0.0\"]}]}
+                     \"requires\": [\"urn:loretile:pack:core:1.1.0\"]}]}
 
    — the same files the core seeds its demos from (kg/demo/*.edn,
    *.filters.edn, *.tiles.edn), listed dependencies first. Each is VERIFIED

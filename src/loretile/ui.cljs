@@ -1041,11 +1041,11 @@
   [kg onto?]
   (if-not onto?
     (do (when @boxes-memo (reset! boxes-memo nil) (.clear box-of)) nil)
-    (let [[k bs] @boxes-memo]
-      (if (identical? k (:concepts kg))
+    (let [[k bs lc] @boxes-memo]
+      (if (and (identical? k (:concepts kg)) (= lc @i18n/locale))
         bs
         (let [bs (into {} (for [[id c] (:concepts kg)
-                                :let [t (str (:title c))
+                                :let [t (str (profile/shown c :title))
                                       t (if (> (count t) 26) (str (subs t 0 25) "…") t)
                                       pill? (= :value-type (:kind c))
                                       sub (when-not pill? (fields-line c))]]
@@ -1055,7 +1055,7 @@
                                    :hh (if sub 23 15) :title t :sub sub})]))]
           (.clear box-of)
           (doseq [[id {:keys [hw hh]}] bs] (.set box-of id #js [hw hh]))
-          (reset! boxes-memo [(:concepts kg) bs])
+          (reset! boxes-memo [(:concepts kg) bs @i18n/locale])
           bs)))))
 
 (defn- box-now "Node `id`'s box on the map drawn now, or nil (a circle)." [id] (get (second @boxes-memo) id))
@@ -1120,7 +1120,7 @@
             (doseq [ang [-35 35 145] :let [a (* (/ js/Math.PI 180) ang) cx (+ x (* d (js/Math.cos a))) cy (+ y (* d (js/Math.sin a)))]]
               (grid-add! nodes #js [cx cy 22] #js [(- cx 22) (- cy 22) (+ cx 22) (+ cy 22)]))))
       (let [r (* R (get-in hm [:scale id] 1))
-            t (str (get-in kg [:concepts id :title]))
+            t (str (some-> (get-in kg [:concepts id]) (profile/shown :title)))
             t (if (or (= id sel) (<= (count t) 20)) t (str (subs t 0 19) "…"))
             fs (if (= id (:key hm)) 15 12.5)
             hw (+ 3 (* 0.54 (label-w t fs)))   ; bold: a little wider
@@ -1621,7 +1621,7 @@
                                                (when (pos? n) [id n])))))
                        (sort-by (fn [[id n]] [(- n) id]))
                        (take 20)
-                       (mapv (fn [[id n]] [id (get-in kg [:concepts id :title]) n])))]
+                       (mapv (fn [[id n]] [id (some-> (get-in kg [:concepts id]) (profile/shown :title)) n])))]
             (reset! top-hubs-cache [(:edges kg) v])
             v)))))
 
@@ -1664,7 +1664,7 @@
    sorted by title, every one of them. A neighbour by two relations sits in
    the first group (outgoing first, then by relation name)."
   [kg x]
-  (let [title #(get-in kg [:concepts % :title] "")
+  (let [title #(or (some-> (get-in kg [:concepts %]) (profile/shown :title)) "")
         rank (fn [[type out?]] [(if out? 0 1) (name type)])]
     (->> (fold/edges-at kg x)
          (keep (fn [{:keys [from to type]}]
@@ -2655,7 +2655,7 @@
         ;; (a galaxy is named by its top hub, often the centre itself), nor a bare
         ;; «Galaxy» while the names load: the hub's or the centre's title meanwhile
         named (or (get gal "name") (some #(when (= here (get % "id")) (get % "name")) (get uni "galaxies")))
-        around (get-in kg [:concepts (if (= lv :galaxy) hub centre) :title])
+        around (some-> (get-in kg [:concepts (if (= lv :galaxy) hub centre)]) (profile/shown :title))
         nm (cond named (t :ui/level-group {"{name}" (short-title named 22)})
                  around (t :ui/level-group-around {"{name}" (short-title around 16)})
                  :else (t :ui/level-galaxy))
@@ -2673,7 +2673,7 @@
      ;; the star system — unless the galaxy shown is not the one it is in
      (when (or (not= lv :galaxy) (nil? shown) (= shown here))
        [:<> [:span.level-sep "›"]
-        (part (short-title (get-in kg [:concepts centre :title]) 32) to-system! (nil? lv) "system")])]))
+        (part (short-title (some-> (get-in kg [:concepts centre]) (profile/shown :title)) 32) to-system! (nil? lv) "system")])]))
 
 ;; --- VIEWS (wiki/Views.md): the bar over the map — what the scene shows in
 ;; words, back / forward through the draft, Save, Home — the saved views'
@@ -2728,7 +2728,7 @@
 (defn- title-of
   "Topic `id`'s title: the scene's graph's, the open graph's, else the id."
   [id]
-  (or (get-in (scene/kg) [:concepts id :title]) (get-in (store/kg) [:concepts id :title]) id))
+  (or (some-> (get-in (scene/kg) [:concepts id]) (profile/shown :title)) (some-> (get-in (store/kg) [:concepts id]) (profile/shown :title)) id))
 
 (defn step-words
   "Recipe `rc` in words, «Topic 8 · neighbours · path → Topic 40»: a step about the
@@ -3347,13 +3347,18 @@
        ;; selection halo — kintale: a ring offset from the node, in the node's
        ;; own colour (Denis 2026-11-19: the accent brown looked foreign on a
        ;; blueprint map and around coloured types); accent when it has none
+       ;; sized for the EYE, not the graph (Denis 2026-12-23: «a link to a node in a big graph — I am lost» — then
+       ;; «too big, like the PoE2 passive tree»): a bright ring HUGGING the node, 4 px clear and 3 px thick on screen,
+       ;; never under 20 px across however far out (`k` graph units per screen px), with a soft breathing glow
        (when (or selected? linking?)
-         (if bx
-           (rect 6 {:class "halo" :fill "none" :stroke "var(--kind, var(--accent))" :stroke-width 2 :opacity 0.7
-                    :stroke-dasharray (when linking? "6 4")})
-           [:circle.halo {:r (+ rr 8) :fill "none" :stroke (or (:color (node-style kg c)) "var(--accent)")
-                     :stroke-width 2 :opacity 0.7
-                     :stroke-dasharray (when linking? "6 4")}]))
+         (let [k (or (when-let [{:keys [w]} @vb] (/ w (max 1 @canvas-w))) 1)
+               color (if bx "var(--kind, var(--accent))" (or (:color (node-style kg c)) "var(--accent)"))
+               sw (* 3 k)
+               attrs {:fill "none" :stroke color :stroke-width sw :stroke-dasharray (when linking? (str (* 6 k) " " (* 4 k)))}]
+           [:g.halo-g {:style {"--halo-c" color}}
+            (if bx
+              (rect (* 4 k) (assoc attrs :class "halo"))
+              [:circle.halo (assoc attrs :r (max (+ rr (* 4 k)) (* 10 k)))])]))
        ;; a taught node's readiness (ready, stale, nothing yet) is its fill; else its type's colour
        (if bx
          ;; its border in its type's colour — the colour its nodes have in every data graph (the legend's)
@@ -3415,7 +3420,7 @@
                                 (not (or @store/as-of (store/read-only? @store/current))) :plus)))]
            [glyph g "var(--card)" rr]))
        ;; the selected node shows its whole title; every node tells it on hover
-       [:title (:title c)]
+       [:title (profile/shown c :title)]
        ;; in a scene: its links leading out of the scene — a tap adds those neighbours.
        ;; On a big graph's map (Denis 2026-12-03: «allow user to open and close
        ;; those»): a planet's moons left off it (`build-hood!`) — «+N» opens the
@@ -3459,7 +3464,7 @@
        (when-not bx
          [:text.node-label {:y (+ rr 16)}
           ;; the selected one is drawn whole in the top layer (map-view)
-          (when-not selected? (let [t (:title c)] (if (> (count t) 20) (str (subs t 0 19) "…") t)))])
+          (when-not selected? (let [t (str (profile/shown c :title))] (if (> (count t) 20) (str (subs t 0 19) "…") t)))])
        ;; the graph's chosen property, under the title (2026-11-20)
        (when-let [v (and map-prop (get-in c [:properties map-prop]))]
          [:text.node-prop {:y (if bx (+ (:hh bx) 16) (+ rr (if learnable? 44 30)))} (let [v (str v)] (if (> (count v) 22) (str (subs v 0 21) "…") v))])
@@ -3550,7 +3555,7 @@
             (if @level
               [level-note kg]
               [hood-note centre (count ids) (or (:total (store/window-of)) (count (:concepts kg)))
-               (get-in kg [:concepts centre :title])]))
+               (some-> (get-in kg [:concepts centre]) (profile/shown :title))]))
           [:div.map-left
            [asof-banner]
            ;; (not over an empty graph, nor in the past view: a scene is of the graph as it stands)
@@ -3669,7 +3674,7 @@
                  (let [dy (+ 16 (* R (get-in (when shown @hood-marks) [:scale sel] 1)))]
                  [:text.node-label.sel-label {:x (:x p) :y (+ (:y p) dy) :data-dy dy :pointer-events "none"
                                               :ref (el-ref edge-els :sel-label [sel sel "sel"])}
-                  (get-in kg [:concepts sel :title])])))
+                  (some-> (get-in kg [:concepts sel]) (profile/shown :title))])))
              ;; the relations ARE the content: name them on the map —
              ;; the top layer, each where it covers no node or title (`place-edge-labels`;
              ;; Denis 2026-12-04: under the nodes «publishes to» read «ishes to»)
@@ -3727,7 +3732,7 @@
                         :on-change #(do (reset! need false) (reset! kind (keyword (.. % -target -value))))}
      (when-not @kind [:option {:value "" :disabled true} (t :ui/pick-type)])
      (for [nt (profile/node-types p)]
-       ^{:key (:id nt)} [:option {:value (name (:id nt))} (:label nt)])]))
+       ^{:key (:id nt)} [:option {:value (name (:id nt))} (profile/shown nt :label)])]))
 
 ;; the type last added in each graph, on this device — the add dialog starts on it
 (def ^:private last-type-key "loretile-last-type")
@@ -3935,8 +3940,16 @@
                                   :on-change #(reset! material (.. % -target -checked))}]
    " " (i18n/tk (fold/graph-kind (store/kg)) :ui/material-change)])
 
+(defn- unshown
+  "An edit's texts `d` of node `c` with each one left as shown (its shipped
+   translation, profile/shown) back to the stored text: only what the person
+   CHANGED is written (fold/own-words drops the translations of that alone)."
+  [c d]
+  (reduce (fn [d k] (cond-> d (and (contains? d k) (= (get d k) (str (profile/shown c k))) (not= (get d k) (str (get c k)))) (assoc k (get c k))))
+          d [:title :definition]))
+
 (defn- concept-edit-form [c open]
-  (let [d (r/atom (select-keys c [:title :definition :kind]))
+  (let [d (r/atom (assoc (select-keys c [:title :definition :kind]) :title (profile/shown c :title) :definition (profile/shown c :definition)))
         material (r/atom false)]
     (fn [c open]
       [:div.form.edit
@@ -3949,7 +3962,7 @@
          [:select.node-type {:value (name (or (:kind @d) (:id (first (profile/node-types p)))))
                              :on-change #(swap! d assoc :kind (keyword (.. % -target -value)))}
           (for [nt (profile/node-types p)]
-            ^{:key (:id nt)} [:option {:value (name (:id nt))} (:label nt)])])
+            ^{:key (:id nt)} [:option {:value (name (:id nt))} (profile/shown nt :label)])])
        ;; the compliance payoff: a change of MEANING flags the topic for
        ;; review downstream; a typo does not — a course's notion, absent elsewhere
        (when (let [kg (store/kg)] (or (fold/material? kg (:id c)) (fold/coursed? kg)))
@@ -3959,7 +3972,7 @@
        [:div.row
         [:button.primary {:on-click (fn [_]
                                       (when (seq (:title @d))
-                                        (version! :concept (:id c) (if @material :material :patch) @d)
+                                        (version! :concept (:id c) (if @material :material :patch) (unshown c @d))
                                         (reset! open false)))}
          (t :ui/save)]
         [:button {:on-click #(reset! open false)} (t :ui/cancel)]]])))
@@ -4170,7 +4183,7 @@
 
 (defn edge-type-chooser [kg]
   (when-let [{:keys [from to]} @link-draft]
-    (let [t* (fn [id] (get-in kg [:concepts id :title] id))
+    (let [t* (fn [id] (or (some-> (get-in kg [:concepts id]) (profile/shown :title)) id))
           offered (offered-relations kg from to)]
       [:div.modal {:on-click #(reset! link-draft nil)}
        [:div.form {:on-click #(.stopPropagation %)}
@@ -4500,7 +4513,7 @@
          (when (seq edges)
            [:p.muted.split-edges (t :ui/split-edges-dropped)
             (str/join ", " (for [e edges] (str (edge-label kg (:type e)) " "
-                                               (get-in kg [:concepts (if (= id (:from e)) (:to e) (:from e)) :title]))))])
+                                               (some-> (get-in kg [:concepts (if (= id (:from e)) (:to e) (:from e))]) (profile/shown :title)))))])
          (when taken [:p.error-inline (t :ui/split-id-taken {"{id}" taken})])
          (when dup [:p.error-inline (t :ui/split-dup)])
          [:div.row
@@ -4632,7 +4645,7 @@
    written as ONE `node-set` of what changed on Save. A field only a skipped
    page asks keeps its value: an edit never removes what it did not ask."
   [_ c]
-  (let [st (r/atom {:kind (:kind c) :title (str (:title c)) :definition (str (:definition c)) :props (or (:properties c) {}) :links {}})]
+  (let [st (r/atom {:kind (:kind c) :title (str (profile/shown c :title)) :definition (str (profile/shown c :definition)) :props (or (:properties c) {}) :links {}})]
     (fn [p c]
       (let [fs (:fields (typing/describe p (:kind c))) names (set (map :name fs))]
         [wizard-card/card
@@ -4646,8 +4659,8 @@
                                                      ;; cleared on a page it asked
                                                      (into {} (for [n (keys old) :when (and (names n) (not (contains? (:props @st) n)))] [n nil])))
                                         ch (cond-> {}
-                                             (not= (:title it) (str (:title c))) (assoc :title (:title it))
-                                             (not= (:definition it) (str (:definition c))) (assoc :definition (:definition it))
+                                             (not= (:title it) (str (profile/shown c :title))) (assoc :title (:title it))
+                                             (not= (:definition it) (str (profile/shown c :definition))) (assoc :definition (:definition it))
                                              (seq props) (assoc :properties props))]
                                     (if (empty? ch)
                                       (do (reset! wizard-editing nil) true)
@@ -4742,8 +4755,8 @@
    the link chip; every edit is one `edge-set` op."
   [kg {:keys [from to type] :as e}]
   [:div.edge-props
-   [:p.muted.edge-props-head (str (get-in kg [:concepts from :title] from) " — " (edge-label kg type) " → "
-                                  (get-in kg [:concepts to :title] to))]
+   [:p.muted.edge-props-head (str (or (some-> (get-in kg [:concepts from]) (profile/shown :title)) from) " — " (edge-label kg type) " → "
+                                  (or (some-> (get-in kg [:concepts to]) (profile/shown :title)) to))]
    (let [ev-of (fn [ps] {:ev/type :change :ops [[:edge-set from type to {:properties ps}]]})
          put! #(store/append! (ev-of %))
          p (fold/defined kg)
@@ -4822,13 +4835,13 @@
            [:span.rel-group-tw {:aria-hidden true} (if open? "▾" "▸")]]
           (when open?
             [:div.rel-group-body
-             (for [{:keys [from to type] :as e} (sort-by #(get-in kg [:concepts (if (= :out dir) (:to %) (:from %)) :title]) g)
+             (for [{:keys [from to type] :as e} (sort-by #(some-> (get-in kg [:concepts (if (= :out dir) (:to %) (:from %))]) (profile/shown :title)) g)
                    :let [other (if (= :out dir) to from) ek [from type to]]]
                ^{:key (str other)}
                [:span.chip {:class (str (when (= :in dir) "chip-in") (when (= open-ek ek) " on"))
-                            :title (str label " " (get-in kg [:concepts other :title] other))
+                            :title (str label " " (or (some-> (get-in kg [:concepts other]) (profile/shown :title)) other))
                             :on-click #(goto! (str "#/c/" (js/encodeURIComponent other)))}
-                [:span.chip-t (get-in kg [:concepts other :title] other)]
+                [:span.chip-t (or (some-> (get-in kg [:concepts other]) (profile/shown :title)) other)]
                 (when-let [n (not-empty (fold/edge-props e))] [:span.chip-n (count n)])
                 [:button.chip-props {:title (t :ui/properties) :aria-label (t :ui/properties)
                                      :on-click #(do (.stopPropagation %)
@@ -4927,7 +4940,7 @@
             record? (and data? (fold/record-node? (fold/defined kg) c))]
         [:div.panel {:class (cond from "included" record? "record")}
          [:div.panel-head
-          [win-title win-size (:title c)]
+          [win-title win-size (profile/shown c :title)]
           ;; the node's type — in a model: Тип, Общие поля or Формат значения (store/profile-of)
           [:span.badge.node-type-badge (profile/kind-label p (if (and (:ontology-graph? kg) (not (#{:interface :value-type} (:kind c)))) :type (:kind c)))]
           ;; a status means something on a taught node only; elsewhere «accepted» is every node
@@ -4950,7 +4963,7 @@
            [:p.include-origin.record-note (t :ui/record-note {"{who}" (fold/author-name kg (:added-by c))})])
          [:div.def-row
           [editable concept-edit-form c
-           [:p.def (:definition c)]]]
+           [:p.def (profile/shown c :definition)]]]
          ^{:key (str "props-" id)} [node-props kg c]
          ;; its owned parts and references (typed ontologies): sub-forms, chips, the picker
          (when (and data? (not record?))
@@ -5081,13 +5094,13 @@
                [:<> [:h3 [icons/icon :notes] (i18n/tk (fold/graph-kind kg) :ui/topics-on-source-heading)]
                 (for [cid (take shown concepts)]
                   ^{:key cid} [:span.chip {:on-click #(goto! (str "#/c/" (js/encodeURIComponent cid)))}
-                               (get-in kg [:concepts cid :title] cid)])
+                               (or (some-> (get-in kg [:concepts cid]) (profile/shown :title)) cid)])
                 (more concepts)])
              (when (seq objects)
                [:<> [:h3 [icons/icon :notes] (t :ui/lo-heading-plain)]
                 (for [o (take shown objects)]
                   ^{:key (:id o)} [:span.chip {:on-click #(goto! (str "#/c/" (js/encodeURIComponent (:concept-id o))))}
-                                   (str (get-in kg [:concepts (:concept-id o) :title]) " · " (i18n/enum-label "okind" (:kind o))
+                                   (str (some-> (get-in kg [:concepts (:concept-id o)]) (profile/shown :title)) " · " (i18n/enum-label "okind" (:kind o))
                                         (when (:anchor o) (str " · " (:anchor o))))])
                 (more objects)])
              [:h3 [icons/icon :clip] (t :ui/text-heading)]
@@ -5113,7 +5126,7 @@
   "Why target `r` is not ready, against the rule (1 material + 3 questions
    at its level — fold/publishable-at?) and what it has."
   [kg {:keys [concept level] :as r}]
-  (t :ui/publish-missing {"{title}" (get-in kg [:concepts concept :title] concept)
+  (t :ui/publish-missing {"{title}" (or (some-> (get-in kg [:concepts concept]) (profile/shown :title)) concept)
                           "{level}" (i18n/enum-label "level" level) "{have}" (have-words r)}))
 
 (defn- ready-badge
@@ -5206,7 +5219,7 @@
                [:div.crow {:data-id id}
                 [:input {:type "checkbox" :checked (some? lvl)
                          :on-change #(swap! picked (fn [m] (if lvl (dissoc m id) (assoc m id :apprentice))))}]
-                [:span.crow-title {:title (:definition c)} (:title c)]
+                [:span.crow-title {:title (profile/shown c :definition)} (profile/shown c :title)]
                 [:select {:value (name (or lvl :apprentice)) :disabled (nil? lvl)
                           :on-change #(swap! picked assoc id (keyword (.. % -target -value)))}
                  (for [l [:novice :apprentice :professional]]
@@ -5288,7 +5301,7 @@
                   ^{:key concept}
                   [:div.crow
                    [:span.crow-title {:on-click #(goto! (str "#/c/" (js/encodeURIComponent concept)))}
-                    (get-in kg [:concepts concept :title] concept)]
+                    (or (some-> (get-in kg [:concepts concept]) (profile/shown :title)) concept)]
                    [:span.lo-kind (level-labels level)]
                    [ready-badge kg r]])]
         [:div.panel
@@ -5366,7 +5379,7 @@
   "A graph's title: the server's list (the truth for titles), this device's
    registry, a demo's title in the UI's language — else its id."
   [id]
-  (or (:title (listed-row id)) (demo-title id) (some #(when (= id (:id %)) (:title %)) @store/graphs) id))
+  (or (some-> (listed-row id) (profile/shown :title)) (demo-title id) (some #(when (= id (:id %)) (:title %)) @store/graphs) id))
 
 (defn- ontology-user-ids
   "The graphs that use the ontology graph `oid` — opened here or not (where
@@ -5669,8 +5682,8 @@
 
 (defn- topic-rows [kg & [cache]]
   (let [cache (or cache topic-rows-cache)
-        [k v] @cache]
-    (if (identical? k (:concepts kg))
+        [k v lc] @cache]
+    (if (and (identical? k (:concepts kg)) (= lc @i18n/locale))
       v
       (let [p (fold/profile kg)
             ;; a row says what the node is: a topic, a type, or its type's name
@@ -5678,11 +5691,11 @@
                        :else #(or (some->> (:kind %) (profile/kind-label p)) (t :ui/node-lower)))
             v (vec (for [[id c] (:concepts kg)
                          :let [props (vec (for [[pk pv] (fold/node-props c)] (str (name pk) ": " pv)))]]
-                     {:label (:title c) :icon :notes :hint (hint c) :topic id
-                      ;; a node is found by its properties too (2026-11-20)
-                      :props props :lc (str/lower-case (str (:title c))) :lprops (mapv str/lower-case props)
+                     {:label (profile/shown c :title) :icon :notes :hint (hint c) :topic id
+                      ;; a node is found by its properties too (2026-11-20), and by its stored title beside the shown one
+                      :props props :lc (str/lower-case (str (profile/shown c :title) " " (:title c))) :lprops (mapv str/lower-case props)
                       :run #(goto! (str "#/c/" (js/encodeURIComponent id)))}))]
-        (reset! cache [(:concepts kg) v])
+        (reset! cache [(:concepts kg) v @i18n/locale])
         v))))
 
 (defn- server-topic-rows
@@ -5959,7 +5972,7 @@
             (for [c missing]
               ^{:key (:id c)}
               [:a {:href (str "#/c/" (js/encodeURIComponent (:id c)))}
-               (:title c) (when (fold/stale? kg (:id c)) (t :ui/node-stale-suffix))])])]))))
+               (profile/shown c :title) (when (fold/stale? kg (:id c)) (t :ui/node-stale-suffix))])])]))))
 
 (defn- id-words
   "Ids as a reader sees them: a type or relation by its name (never «:Service»),
@@ -6081,7 +6094,7 @@
                              f (try (some #(when (= field (:name %)) %) (:fields (typing/describe dp (keyword kind)))) (catch :default _ nil))]
                          (t :ui/error-identity-taken {"{type}" (profile/kind-label (store/profile) (keyword kind))
                                                       "{field}" (if f (fields/field-label f) field) "{value}" (str v)
-                                                      "{node}" (or (get-in kg [:concepts holder :title]) holder)}))
+                                                      "{node}" (or (some-> (get-in kg [:concepts holder]) (profile/shown :title)) holder)}))
        :too-many-links (let [[from rel to mx] detail]
                          ;; in words: the node's title, the relation's and the type's labels, never ids
                          (t :ui/error-too-many-links {"{node}" (str "«" (title-of from) "»") "{relation}" (profile/label (store/profile) (keyword rel))
@@ -6304,9 +6317,9 @@
              [:b (:title p)]
              [:p (for [nt (profile/node-types p)]
                    ^{:key (:id nt)}
-                   [:span.legend-type [:i.swatch {:style {:background (or (:color (graph-type-style kg (:id nt))) "var(--muted)")}}] (:label nt) " "])]
+                   [:span.legend-type [:i.swatch {:style {:background (or (:color (graph-type-style kg (:id nt))) "var(--muted)")}}] (profile/shown nt :label) " "])]
              [:p (str/join " · " (for [r (profile/relations p) :when (not= :grounded-in (:id r))]
-                                   (str (:label r) (when (:ordering? r) " →"))))]
+                                   (str (profile/shown r :label) (when (:ordering? r) " →"))))]
              ;; where the graph has a course, the readiness colours and glyphs too
              (when (fold/coursed? kg)
                [:<> [:b (t :tour/legend-t)] [:p (i18n/tk (fold/graph-kind kg) :tour/legend)]])])]))]))
@@ -6508,7 +6521,7 @@
        [:select.cq-rel {:value @rel :on-change #(reset! rel (.. % -target -value))}
         [:option {:value ""} (t :ui/cq-no-pattern-opt)]
         (for [r (profile/relations p) :when (not= :grounded-in (:id r))]
-          ^{:key (:id r)} [:option {:value (name (:id r))} (str (t :ui/cq-pattern) " " (:label r))])])
+          ^{:key (:id r)} [:option {:value (name (:id r))} (str (t :ui/cq-pattern) " " (profile/shown r :label))])])
        (when (and (not @as-query) (seq @rel))
          [:<>
           [:select.cq-dir {:value @dir :on-change #(reset! dir (.. % -target -value))}
@@ -6517,7 +6530,7 @@
           [:select.cq-from {:value @from :on-change #(reset! from (.. % -target -value))}
            [:option {:value ""} (t :ui/cq-any-type)]
            (for [nt (profile/node-types p)]
-             ^{:key (:id nt)} [:option {:value (name (:id nt))} (:label nt)])]])
+             ^{:key (:id nt)} [:option {:value (name (:id nt))} (profile/shown nt :label)])]])
        ;; absent until there is a question to add (never a disabled button) — and, asked as a query, one that fits
        (when (and (not (str/blank? @q)) (or (not @as-query) query-ok?))
        [:button.primary.cq-add
@@ -6549,7 +6562,7 @@
 (defn- title-in
   "Topic `id`'s title: in the graph here, else as the server's report names it."
   [kg id]
-  (or (get-in kg [:concepts id :title]) (get-in (whole-graph-report) [:titles id]) id))
+  (or (some-> (get-in kg [:concepts id]) (profile/shown :title)) (get-in (whole-graph-report) [:titles id]) id))
 
 (defn- cq-section
   "Competency questions with their check — what the graph must answer and
@@ -6690,7 +6703,7 @@
        (for [nt (profile/node-types p)]
          ^{:key (:id nt)}
          [:div.type-style-row
-          [:span.type-style-name (:label nt)]
+          [:span.type-style-name (profile/shown nt :label)]
           [style-controls (graph-type-style kg (:id nt)) (get styles (:id nt)) #(put! (:id nt) %)]])])))
 
 (def ^:private ontology-node-keys
@@ -6747,7 +6760,7 @@
               [:span (t :ui/migration-type {"{type}" (profile/kind-label old kind) "{n}" (get n-kind kind 0)})]
               [:select.migrate-type {:value (name (chosen-type kind))
                                      :on-change #(swap! plan assoc-in [:types kind] (keyword (.. % -target -value)))}
-               (for [nt types] ^{:key (:id nt)} [:option {:value (name (:id nt))} (:label nt)])]])
+               (for [nt types] ^{:key (:id nt)} [:option {:value (name (:id nt))} (profile/shown nt :label)])]])
            (for [rel (:relations breaks)]
              ^{:key (str "r" rel)}
              [:div.migration-row
@@ -6756,7 +6769,7 @@
                                          :on-change #(swap! plan assoc-in [:relations rel]
                                                             (let [v (.. % -target -value)] (if (seq v) (keyword v) :remove)))}
                [:option {:value ""} (t :ui/migration-remove-links)]
-               (for [r rels] ^{:key (:id r)} [:option {:value (name (:id r))} (:label r)])]])
+               (for [r rels] ^{:key (:id r)} [:option {:value (name (:id r))} (profile/shown r :label)])]])
            [:button.primary.migrate-go
             {:on-click (fn []
                          (let [p {:types (into {} (for [kind (:node-types breaks)] [kind (chosen-type kind)]))
@@ -6786,7 +6799,7 @@
    in plain words, one line each. `ro?`: the new model is a shared example
    (read-only) — what it would need is never asked of it: duplicate it."
   [kg old new mapping problems ro?]
-  (let [title #(or (get-in kg [:concepts % :title]) %)
+  (let [title #(or (some-> (get-in kg [:concepts %]) (profile/shown :title)) %)
         kind-of #(let [k (get-in kg [:concepts % :kind])] (get mapping k k))
         n-rel (frequencies (map :type (:edges kg)))]
     (mapcat
@@ -6856,7 +6869,7 @@
                     [:select.rebind-type {:data-kind (name k) :value (or (some-> (get mapping k) name) "")
                                           :on-change #(swap! choice assoc-in [oid k] (let [v (.. % -target -value)] (when (seq v) (keyword v))))}
                      [:option {:value ""} (t :ui/rebind-choose)]
-                     (for [nt (profile/node-types new)] ^{:key (:id nt)} [:option {:value (name (:id nt))} (:label nt)])]]))])
+                     (for [nt (profile/node-types new)] ^{:key (:id nt)} [:option {:value (name (:id nt))} (profile/shown nt :label)])]]))])
              (if (seq words)
                [:div.rebind-breaks
                 [:p (t :ui/rebind-breaks)]
@@ -6956,7 +6969,7 @@
       [:thead [:tr [:th] [:th (t :ui/iface-members)] [:th (t :ui/iface-fields)]]]
       [:tbody
        (for [{:keys [id label extends fields]} is
-             :let [members (for [nt (profile/node-types p) :when (contains? (set (:implements nt)) id)] (:label nt))
+             :let [members (for [nt (profile/node-types p) :when (contains? (set (:implements nt)) id)] (profile/shown nt :label))
                    href (holder-href kg (name id))]]
          ^{:key id}
          [:tr
@@ -7355,12 +7368,12 @@
           [:<>
            [:tr.has-desc
             [:td [:i.swatch {:style {:background (or (:color (graph-type-style kg (:id nt))) "var(--muted)")}}]]
-            [:td.onto-name (:label nt) (onto-id (:id nt) (:label nt))]
+            [:td.onto-name (profile/shown nt :label) (onto-id (:id nt) (profile/shown nt :label))]
             [:td.muted.n (if onto? "" (get n-kind (:id nt) 0))]]
            ;; what it means, on its own full-width line (a column was cut off) —
            ;; read-only: words are edited in the ontology graph
-           (when (seq (:description nt))
-             [:tr.desc-row [:td] [:td.desc-cell {:col-span 2} [:span.describe [:span.desc (:description nt)]]]])])]]]
+           (when (seq (profile/shown nt :description))
+             [:tr.desc-row [:td] [:td.desc-cell {:col-span 2} [:span.describe [:span.desc (profile/shown nt :description)]]]])])]]]
      [:section
       [:h3 (t :ui/relations)]
       [:table.onto
@@ -7368,13 +7381,13 @@
        [:tbody
         ;; «based on the document» is every graph's own link, never the model's
         (for [r (profile/relations p) :when (not= :grounded-in (:id r))
-              :let [label (if (:reserved? r) (edge-label kg (:id r)) (:label r))
-                    kinds #(str/join " | " (for [k %] (or (:label (profile/node-type-of p k)) (some (fn [i] (when (= k (:id i)) (:label i))) (:interfaces p)) (name k))))]]
+              :let [label (if (:reserved? r) (edge-label kg (:id r)) (profile/shown r :label))
+                    kinds #(str/join " | " (for [k %] (or (some-> (profile/node-type-of p k) (profile/shown :label)) (some (fn [i] (when (= k (:id i)) (profile/shown i :label))) (:interfaces p)) (name k))))]]
           ^{:key (:id r)}
           [:<>
           [:tr {:class (when-not (:reserved? r) "has-desc")}
            [:td.onto-name label (onto-id (:id r) label)]
-           [:td (if (:reserved? r) (edge-label kg (:id r) true) (or (:inverse r) "—"))]
+           [:td (if (:reserved? r) (edge-label kg (:id r) true) (or (profile/shown r :inverse) "—"))]
            [:td.muted (if (and (seq (:from r)) (seq (:to r)))
                         (str (kinds (:from r)) " → " (kinds (:to r)))
                         "—")]
@@ -7384,8 +7397,8 @@
                                                     ;; the «no relation without a reader» rule, mechanical
                                                     (when (and (loose (:id r)) (seq (:cqs kg))) (t :ui/rel-unjustified))]))]
            [:td.muted.n (if onto? "" (get n-rel (:id r) 0))]]
-          (when (and (seq (:description r)) (not (:reserved? r)))
-            [:tr.desc-row [:td.desc-cell {:col-span 5} [:span.describe [:span.desc (:description r)]]]])])]]
+          (when (and (seq (profile/shown r :description)) (not (:reserved? r)))
+            [:tr.desc-row [:td.desc-cell {:col-span 5} [:span.describe [:span.desc (profile/shown r :description)]]]])])]]
       ]
      [interfaces-section kg p]
      [value-types-section kg p]
@@ -7396,7 +7409,7 @@
      (when-let [ps (seq (sync/addon-problems @store/current))]
        [:section.addon-section
         [:h3 (t :ui/addon-problems-head {"{n}" (count ps)})]
-        [fields/addon-gaps ps #(get-in kg [:concepts % :title])]])
+        [fields/addon-gaps ps #(some-> (get-in kg [:concepts %]) (profile/shown :title))]])
      ;; a demo original publishes nothing and lists nothing of its own here
      ;; a pack's versions are what includers pin: listed (its buttons absent, read-only)
      (when (or (not (store/demo-original? @store/current)) (schema/pack? @store/current)) ^{:key @store/current} [versions-section kg])
@@ -7422,7 +7435,7 @@
                (merge g (select-keys s [:nodes :updated :courses :includes :version])
                       {:here? true
                        ;; the server's title, else a demo's in the UI's language
-                       :title (or (:title s) (demo-title (:id g)) (:title g))
+                       :title (or (some-> s (profile/shown :title)) (demo-title (:id g)) (:title g))
                        :ontology (or (:ontology g) (:ontology s))
                        :archived (boolean (if s (:archived s) (:archived g)))}))
         mine (set (map :id here))]
@@ -7440,7 +7453,7 @@
   "The title a Graphs row shows — and the filter searches (an example's rows
    carry none: its title in the UI's language)."
   [g]
-  (or (:title g) (demo-title (:id g)) (:id g)))
+  (or (profile/shown g :title) (demo-title (:id g)) (:id g)))
 
 (defn- graph-row
   "One graph: title, kind (a demo tagged «example», with its line), size,
@@ -8017,7 +8030,7 @@
   (let [q (str/lower-case (str/trim q))
         hay (str/lower-case
              (str (:title course) " "
-                  (str/join " " (map #(get-in kg [:concepts (first %) :title] "") (:targets course)))))]
+                  (str/join " " (map #(or (some-> (get-in kg [:concepts (first %)]) (profile/shown :title)) "") (:targets course)))))]
     (or (empty? q) (str/includes? hay q))))
 
 (defn- progress-line [p]

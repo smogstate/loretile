@@ -13,13 +13,13 @@
 // business deadline, the mail templates and the document store (pack 1.4.0,
 // r5); the «Loan application» type marks its three personal fields and has a
 // payslip, a document; the ontology page names the Flow pack's version it
-// includes, and the pack's own page lists 1.8.0. Since r6 (pack 1.5.0) the AI
+// includes, and the pack's own page lists 1.9.0. Since r6 (pack 1.5.0) the AI
 // pre-assessment and the «Fraud review» child process are among its nodes;
 // since r7 (pack 1.6.0) the CRM's signed webhook trigger, its case-ended
 // subscription and the daily «Portfolio review» schedule; since r8 (pack and
 // ontology 1.7.0) the application OWNS its collateral and names up to two
 // guarantors (the Start form's sub-forms and picker); since r9 (pack and
-// ontology 1.8.0) Flow's engine relations say `written-by: flow`.
+// ontology 1.8.0) Flow's engine relations say `written-by: flow`; since r10 (1.9.0) every text carries all three languages.
 // Usage: node test/lending-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
@@ -38,7 +38,7 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   if (!fs.existsSync(path.join(packs, 'lending.en.edn'))) { console.log('SKIP the Flow add-on\'s packs are not at ' + packs + ' (FLOW_SRC)'); process.exit(0); }
   // the demos seeded in English — the demo's own language; the add-on's packages too
   const app = await startApp({ demos: true, env: { APP_DEMOS_LOCALE: 'en' },
-    packages: packagesFrom(packs, [[FLOW, 'pack-flow', ['urn:loretile:pack:core:1.0.0']], [ONTO, 'lending-model', [FLOW]], [DEFS, 'lending', [ONTO]], [COURSE, 'flow-guide', ['urn:loretile:demo:learning-model']]], 'en') });
+    packages: packagesFrom(packs, [[FLOW, 'pack-flow', ['urn:loretile:pack:core:1.1.0']], [ONTO, 'lending-model', [FLOW]], [DEFS, 'lending', [ONTO]], [COURSE, 'flow-guide', ['urn:loretile:demo:learning-model']]], 'en') });
   const BASE = app.base;
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   const page = await browser.newPage();
@@ -128,11 +128,11 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
     .filter((x) => /personal/.test(x.getAttribute('aria-label') || '') && x.checked).length);
   check(personal === 3, 'Loan application marks three fields personal (name, birth date, IBAN): ' + personal);
   check(/applicant_name/.test(await text('.panel')) && /iban/.test(await text('.panel')), 'its personal fields are named in the popup');
-  check(/payslip/.test(await text('.panel')) && /"payslip" \{[^}]*"value" "flow\/document"/.test(await page.evaluate((id) => loretileLog(id), ONTO)),
+  check(/payslip/.test(await text('.panel')) && /"payslip" \{(\{[^}]*\}|[^{}])*"value" "flow\/document"/.test(await page.evaluate((id) => loretileLog(id), ONTO)),
     'and its payslip, a flow/document (an uploaded file)');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(1200);
   const incl = await text('.includes');
-  check(/urn:loretile:pack:flow:1\.8\.0/.test(incl) && /urn:loretile:pack:core:1\.0\.0/.test(incl), 'it includes Flow 1.8.0 and Core 1.0.0: ' + incl);
+  check(/urn:loretile:pack:flow:1\.9\.0/.test(incl) && /urn:loretile:pack:core:1\.1\.0/.test(incl), 'it includes Flow 1.9.0 and Core 1.1.0: ' + incl);
   check(/:edge-set "flow\/Case" :flow\/current "flow\/StepRun" \{[^\n]*"written-by" "flow"/.test(await page.evaluate((id) => loretileLog(id), ONTO)),
     'r9 (1.8.0): the engine\'s own relations (flow/current …) say written-by flow');
   const onto = await page.evaluate((id) => loretileLog(id), ONTO);
@@ -150,7 +150,7 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   await app.loaded(page); await sleep(800);
   check(await current() === FLOW, 'the Flow pack opens');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(1200);
-  check(/1\.8\.0/.test(await text('.version-list')), 'its page lists version 1.8.0: ' + await text('.version-list'));
+  check(/1\.9\.0/.test(await text('.version-list')), 'its page lists version 1.9.0: ' + await text('.version-list'));
 
   await browser.close();
   await app.stop();

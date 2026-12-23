@@ -44,7 +44,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
   const packs = path.join(process.env.FLOW_SRC || path.join(__dirname, '../../loretile-flow'), 'packs');
   if (!fs.existsSync(path.join(packs, 'lending.en.edn'))) { console.log('SKIP the Flow add-on\'s packs are not at ' + packs + ' (FLOW_SRC)'); process.exit(0); }
   const FLOW = 'urn:loretile:pack:flow', ONTO = 'urn:loretile:demo:lending-model';
-  const packages = JSON.stringify({ packages: packagesFrom(packs, [[FLOW, 'pack-flow', ['urn:loretile:pack:core:1.0.0']], [ONTO, 'lending-model', [FLOW]], [DEFS, 'lending', [ONTO]]], 'en')
+  const packages = JSON.stringify({ packages: packagesFrom(packs, [[FLOW, 'pack-flow', ['urn:loretile:pack:core:1.1.0']], [ONTO, 'lending-model', [FLOW]], [DEFS, 'lending', [ONTO]]], 'en')
     .map((p) => ({ version: '1', ...p, sha256: crypto.createHash('sha256').update(p.log, 'utf8').digest('hex') })) });
   // the add-on down: its packages seeded (it answered once), its actions not answering
   const dsrv = http.createServer((req, res) => {
@@ -208,7 +208,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(!/:flow\?/.test(meta), '(a) the backend meta names no Flow');
       await page.goto(none.base + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(800);
       const titles = await page.$$eval('.graph-list .entity-row .entity-title', (es) => es.map((e) => e.textContent));
-      check(titles.includes('Flow') && titles.some((x) => /^Lending/.test(x)), '(a) the Flow pack and the Lending definitions are still graphs: ' + titles.join(' | '));
+      check(titles.includes('Flow') && titles.some((x) => /^Кредитование/.test(x)), '(a) the Flow pack and the Lending definitions are still graphs: ' + titles.join(' | '));
       await page.close();
     }
 
@@ -217,9 +217,10 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       const page = await open(live, '#/processes');
       check(/:flow\? true/.test(await page.$eval('meta[name=loretile-backend]', (m) => m.content)), '(b) the backend meta names Flow');
       check(await until(page, () => document.querySelector('.proc-row[data-process="loan-approval"]')), '(b) the list has «Loan approval»');
+      // the packages are served in English, the page read in Russian: shipped names follow the reader (profile/shown)
       const row = '.proc-row[data-process="loan-approval"]';
       const rowText = await page.$eval(row, (e) => e.textContent);
-      check(/Lending/.test(rowText) && /Выпуск r\d+/.test(rowText), '(b) its definitions graph and its approved release: ' + rowText);
+      check(/Кредитование — процессы/.test(rowText) && /Выпуск r\d+/.test(rowText), '(b) its definitions graph and its approved release: ' + rowText);
       const running = await page.$eval(`${row} .proc-count[data-state="running"] b`, (e) => e.textContent).catch(() => '');
       check(running === '1', '(b) cases by state, read from its cases graph: running ' + running);
       check(await page.$$eval('.proc-row', (rs) => rs.map((r) => r.dataset.process)).then((ps) => ps.includes('fraud-review') && ps.includes('borrower-watch')),
@@ -271,11 +272,11 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await page.$('.proc-step[data-step="pre-assess"][data-kind="AIStep"] .proc-glyph') !== null, '(b) a step\'s kind by its glyph');
       await shot(page, 'diagram');
       await page.click('.proc-step[data-step="approve"]');
-      check(await until(page, () => /Approve/.test((document.querySelector('.proc-step-panel .panel') || {}).textContent || '')), '(b) a step tapped: its popup (the map\'s own)');
+      check(await until(page, () => /Одобрение/.test((document.querySelector('.proc-step-panel .panel') || {}).textContent || '')), '(b) a step tapped: its popup (the map\'s own)');
       check(await page.$('.proc-step-panel .proc-ai') === null, '(b) a person\'s step has no AI panel');
       await page.click('.proc-step[data-step="pre-assess"]');
       check(await until(page, () => document.querySelector('.proc-ai .proc-ladder li[data-rung="ai"]')), '(b) an AI step: its AI panel, its task as the rung');
-      check(await until(page, () => /Channel 1\/1/.test((document.querySelector('.proc-step-panel .refs-group[data-relation$="uses"] .parts-count') || {}).textContent || '')),
+      check(await until(page, () => /Канал 1\/1/.test((document.querySelector('.proc-step-panel .refs-group[data-relation$="uses"] .parts-count') || {}).textContent || '')),
         '(b) a rule per end counts its own: one Channel and one Mapping, never «2/1»: ' + await page.$eval('.proc-step-panel', (e) => [...e.querySelectorAll('[data-relation], h4')].map((x) => x.outerHTML.slice(0, 160)).join('\n')).catch(() => '(none)'));
       await page.click('.proc-step[data-step="score"]');
       check(await until(page, () => document.querySelector('.proc-ai[data-step="score"] .proc-ladder li[data-rung="rules"]')), '(b) a decision step: its ladder (the rules)');
@@ -308,7 +309,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(/Retail|Розн/.test(facts) && !/term_months|\bretail\b/.test(facts), '(b) an enum value by its label');
       check(await page.$eval('.proc-parts[data-relation="pledges"] .proc-part', (e) => /Flat in Vienna/.test(e.textContent) && /250000/.test(e.textContent)).catch(() => false),
         '(b) the Start form\'s part a group of its own under its relation');
-      check(await until(page, () => /Maria Huber/.test((document.querySelector('.proc-refs') || {}).textContent || '')) && !/guaranteed-by/.test(facts),
+      check(await until(page, () => /Мария Хубер/.test((document.querySelector('.proc-refs') || {}).textContent || '')) && !/guaranteed-by/.test(facts),
         '(b) its reference by its relation\'s words and the guarantor\'s title');
       await shot(page, 'case');
 

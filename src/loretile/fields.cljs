@@ -12,6 +12,7 @@
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
             [loretile.design :as design]
+            [loretile.profile :as profile]
             [loretile.store :as store]
             [loretile.sync :as sync]
             [loretile.typing :as typing]))
@@ -148,13 +149,22 @@
         w (if (re-find #"[a-z]" w) (str/lower-case w) w)]
     (if (str/blank? w) (str n) (str (str/upper-case (subs w 0 1)) (subs w 1)))))
 
-(defn field-label
-  "What a field's label reads: its declaration's description when that is
-   short enough to be a label, else its name in words (`humanize`)."
-  [{:keys [name description]}]
+(defn description-of
+  "Field `f`'s description (typing/describe's) in the reader's language: a
+   shipped declaration's per language (`:descriptions`), else as described."
+  [f]
+  (or (some-> (:descriptions f) profile/text) (:description f)))
+
+(defn- field-label* [name description]
   (if (and (string? description) (<= 1 (count (str/trim description)) 40) (not (str/includes? description ".")))
     (str/trim description)
     (humanize name)))
+
+(defn field-label
+  "What a field's label reads: its declaration's description when that is
+   short enough to be a label, else its name in words (`humanize`)."
+  [{:keys [name] :as f}]
+  (if-let [description (description-of f)] (field-label* name description) (humanize name)))
 
 (defn about
   "What field `f` (typing/describe's) asks of its value, in words, one line
@@ -163,8 +173,9 @@
    its pattern, under «format»), its description. Allowed values are not
    repeated: every field with them is a choice. Its raw name always comes
    first: the label reads it in words (`field-label`)."
-  [{:keys [base value value-label value-description required items distinct patterns example description] :as f}]
-  (let [vt? (not (typing/base-types value))
+  [{:keys [base value value-label value-description required items distinct patterns example] :as f}]
+  (let [description (description-of f)
+        vt? (not (typing/base-types value))
         lim (limits f)
         ex (or (some-> example str) (when (= "date-time" base) date-example))
         own-desc (when (and (not= description value-description) (not= description (field-label f))) description)]

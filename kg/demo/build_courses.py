@@ -319,7 +319,8 @@ def main():
     check_topics(topics)
     acyclic(topics)
     check_courses(parted)
-    out = {loc: build(loc, parted) for loc in LOCS}
+    from build_platform import localize
+    out = localize({loc: build(loc, parted) for loc in LOCS})
     ids = [[e["ev/id"] for e in out[l]] for l in LOCS]
     assert ids[0] == ids[1] == ids[2], "locale ev/id sequences diverged"
     for loc in LOCS:

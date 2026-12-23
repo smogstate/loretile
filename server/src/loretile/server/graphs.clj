@@ -70,6 +70,10 @@
                           ;; its first event's time: «new graphs» on the KPI page (loretile.server.kpi)
                           (update :created #(or % (:ev/ts e))))
                 (last-set :title) (assoc :title (second (last-set :title)))
+                ;; a shipped graph's title in every language (profile/shown); a new title of
+                ;; a person's (no :i18n beside it) is shown in every language
+                (some #(contains? % :i18n) sets) (assoc :i18n (some #(when (contains? % :i18n) (:i18n %)) (reverse sets)))
+                (some #(and (contains? % :title) (not (contains? % :i18n)) (not= (:title %) (:title m))) sets) (dissoc :i18n)
                 (last-set :ontology) (assoc :ontology (second (last-set :ontology)))
                 (last-set :archived) (assoc :archived (boolean (second (last-set :archived))))
                 ;; a PINNED data graph (E20) keeps its copy: the ontology sync passes it by

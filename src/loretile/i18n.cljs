@@ -9,7 +9,8 @@
   (:require [clojure.string :as str]
             [reagent.core :as r]
             [loretile.i18n-ui :as ui]
-            [loretile.i18n-chat :as chat]))
+            [loretile.i18n-chat :as chat]
+            [loretile.profile :as profile]))
 
 (def locales [:ru :de :en])
 
@@ -25,6 +26,10 @@
         :en)))
 
 (defonce locale (r/atom (pick)))
+
+;; shipped text follows the reader (profile/shown, profile/text): read through
+;; the atom, so a render that shows it re-runs when the locale changes
+(reset! profile/reader-locale #(name @locale))
 
 (defn set-locale! [l]
   (reset! locale l)

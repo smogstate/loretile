@@ -7,7 +7,7 @@ const { execFileSync } = require('child_process');
 const ONT = 'urn:acme:ontology:platform', DATA = 'urn:acme:platform:prod', BIG = 'urn:acme:platform:landscape';
 const DRAFT = 'urn:acme:ontology:platform-draft', LAND = 'urn:acme:ontology:landscape';
 // the shipped pack the platform ontology includes (build_platform.py CORE): its names are `core/…`
-const CORE = 'urn:loretile:pack:core:1.0.0';
+const CORE = 'urn:loretile:pack:core:1.1.0';
 // an ontology's patch in two: what names nothing of «Core» (sent first, creating the graph),
 // then — after POST /api/graph/include — the rest (a patch never writes an include itself);
 // `late` ids wait for the second part too (the draft's problem: an include needs a sound model)

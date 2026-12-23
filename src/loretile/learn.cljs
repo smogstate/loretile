@@ -13,6 +13,7 @@
    current one autosaves, «start over» shelves it, the palette reopens
    any past one."
   (:require [clojure.string :as str]
+            [loretile.profile :as profile]
             [cljs.reader :as reader]
             [reagent.core :as r]
             [promesa.core :as p]
@@ -405,7 +406,7 @@
 
 (declare enter-plan! offer-final! finish! explain-miss! correct-answer)
 
-(defn- title-of [kg cid] (get-in kg [:concepts cid :title]))
+(defn- title-of [kg cid] (some-> (get-in kg [:concepts cid]) (profile/shown :title)))
 
 (defn- part-of
   "The part topic `cid` belongs to by relation `prel` (a course's `:part`, as
@@ -686,7 +687,7 @@
    boundary is stated as data — the course's own topic titles — so the
    model is not left to guess where the subject ends."
   [kg course locale]
-  (let [titles (keep #(get-in kg [:concepts (first %) :title]) (:targets course))]
+  (let [titles (keep #(some-> (get-in kg [:concepts (first %)]) (profile/shown :title)) (:targets course))]
     (str
      ;; i18n-ignore
      "\n\nГРАНИЦА ТЕМЫ. Ты отвечаешь ТОЛЬКО на вопросы по этому курсу и его темам: "
@@ -714,7 +715,7 @@
                                        (items-of kg (:graph-id course) tid (:locale course)))) targets)]
       ;; i18n-ignore
       (str "Ты — репетитор курса «" (:title course) "» на платформе обучения. Темы курса:\n"
-           (str/join "\n" (map (fn [tid] (str "- " (get-in kg [:concepts tid :title]) ": "
+           (str/join "\n" (map (fn [tid] (str "- " (some-> (get-in kg [:concepts tid]) (profile/shown :title)) ": "
                                                (get-in kg [:concepts tid :definition])
                                                (when-let [o (first-in-order kg (objects-of kg tid (:locale course) (some (fn [[c l]] (when (= c tid) l)) (:targets course))))]
                                                  (str " // " (fold/plain-text (:text o))))))

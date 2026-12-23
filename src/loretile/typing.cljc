@@ -36,6 +36,7 @@
    with a link rule from it)."
   (:require [clojure.set :as set]
             [clojure.string :as str]
+            [loretile.profile :as profile]
             [malli.core :as m]
             [malli.error :as me]))
 
@@ -146,7 +147,7 @@
 
 (defn- ctx [p]
   {:vts (into {} (for [v (:value-types p)] [(key-name (:id v)) (:decl v)]))
-   :vt-words (into {} (for [v (:value-types p)] [(key-name (:id v)) (select-keys v [:label :description])]))
+   :vt-words (into {} (for [v (:value-types p)] [(key-name (:id v)) (into {} (for [k [:label :description] :let [x (profile/shown v k)] :when x] [k x]))]))
    :ifaces (into {} (for [i (:interfaces p)] [(:id i) i]))
    :types (into {} (for [t (:node-types p)] [(:id t) t]))
    :rels (into {} (for [r (:relations p)] [(:id r) r]))})
@@ -418,7 +419,8 @@
    :items [map? "a value or a declaration"]
    :values [map? "a value or a declaration"]
    :fields [map? "an object of field declarations"]
-   :description [string? "text"]
+   ;; a shipped one per language, like labels: {"ru" … "en" … "de" …}
+   :description [#(or (string? %) (and (map? %) (seq %) (every? string? (vals %)))) "a text, or an object of language → text"]
    ;; a type-ref's constraints (E12): the interface named types implement, the kinds named
    :implements [string? "an interface's name"]
    :kinds [#(and (sequential? %) (seq %) (every? #{"type" "interface"} %)) "a non-empty list of type, interface"]
@@ -555,7 +557,7 @@
           :else (or (some (fn [pg] (cond (seq (remove wizard-page-keys (map key-name (keys pg))))
                                          (str "a page has " (str/join ", " (sort wizard-page-keys)))
                                          (not (and (string? (get pg "name")) (not (str/blank? (get pg "name"))))) "every page has a name"
-                                         (not (or (nil? (get pg "label")) (string? (get pg "label")))) "a page's label is text"
+                                         (not (let [l (get pg "label")] (or (nil? l) (string? l) (and (map? l) (seq l) (every? string? (vals l)))))) "a page's label is text, or an object of language → text"
                                          (not (and (strs? (get pg "fields")) (strs? (get pg "relations")))) "a page's fields and relations are lists of names"
                                          (not (or (nil? (get pg "show-if")) (string? (get pg "show-if")))) "a page's show-if is a filter's text"))
                     w)
@@ -913,7 +915,7 @@
         s (cond-> s
             (:enum d) (assoc "enum" (vec (:enum d)))
             (and (:enum d) (seq (labels-of d))) (assoc "x-enum-labels" (labels-of d))
-            (seq (:description d)) (assoc "description" (:description d))
+            (seq (profile/text (:description d))) (assoc "description" (profile/text (:description d)))
             (some? (:example d)) (assoc "examples" [(:example d)])
             (seq (:chain d)) (assoc "x-value-type" (first (:chain d)))
             ;; sent raw; the server keeps it in its vault (E14), and who may write it (E8)
@@ -972,7 +974,10 @@
       (:min decl) (assoc :min (:min decl))
       (:max decl) (assoc :max (:max decl))
       (seq (:patterns decl)) (assoc :patterns (:patterns decl))
-      (:description decl) (assoc :description (:description decl))
+      ;; a shipped declaration's description may be {language text}: the reader's
+      (seq (profile/text (:description decl))) (assoc :description (profile/text (:description decl)))
+      ;; …and every language's, for a reader the describer does not know (a task card the server describes)
+      (map? (:description decl)) (assoc :descriptions (:description decl))
       (:search decl) (assoc :search (:search decl))
       (:personal decl) (assoc :personal true)
       (:retention decl) (assoc :retention (:retention decl))
@@ -1042,7 +1047,7 @@
                                       (cond-> {:end (:to rule) :to (vec (sort-by key-name ts))} min (assoc :min min) max (assoc :max max)))))
                        mins (keep :min rules) maxs (keep :max rules)]
                  :when (seq to)]
-             (cond-> {:relation rid :label (or (:label r) (key-name rid)) :owns? owns? :to (vec (sort-by key-name to))}
+             (cond-> {:relation rid :label (or (profile/shown r :label) (key-name rid)) :owns? owns? :to (vec (sort-by key-name to))}
                apart (assoc :rules apart)
                (and apart (seq mins)) (assoc :min (reduce + mins))
                (and apart (seq maxs) (= (count maxs) (count rules))) (assoc :max (reduce + maxs))
