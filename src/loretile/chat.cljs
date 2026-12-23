@@ -4799,8 +4799,11 @@
         on-key (fn [^js e]
                  (let [{:keys [kind text rows i] :as o} (offer)]
                    (complete/on-key e rows i {:sel sel :pick! #(pick! o %) :close! #(reset! dismissed text)
-                                              ;; Enter completes; on a command already complete it runs (sends)
-                                              :enter? #(or (= :mention kind) (not= text (:text %)))})))]
+                                              ;; Enter completes; on a command already complete it runs (sends) — typed
+                                              ;; out without the space before an argument it may go without, too (/model)
+                                              :enter? #(and (or (= :mention kind) (not= text (:text %)))
+                                                            (not (and (= :cmd kind) (= (str/trim text) (str/trim (:text %)))
+                                                                      (not (:need (:cmd %))) (not (:choices (:cmd %))))))})))]
     (fn [{:keys [ready?]}]
       (let [{:keys [rows i] :as o} (offer)
             open? (boolean (seq rows))

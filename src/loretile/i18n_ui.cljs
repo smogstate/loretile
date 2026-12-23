@@ -1299,7 +1299,6 @@
    :ui/addon-from {:ru "по словам «{addon}»" :de "laut „{addon}“" :en "says “{addon}”"}
    :ui/addon-problems-head {:ru "Замечания подключённых систем ({n})" :de "Hinweise angebundener Systeme ({n})" :en "Notes from connected systems ({n})"}
    ;; an add-on's actions on a node (wiki/Flow.md § 14, E2); {label} is the action's own, from the server's settings
-   :ui/action-send {:ru "{label}: отправить" :de "{label}: absenden" :en "{label}: send"}
    :ui/action-busy {:ru "{label}: отправляется…" :de "{label}: wird gesendet…" :en "{label}: sending…"}
    :ui/action-done {:ru "{label}: готово." :de "{label}: erledigt." :en "{label}: done."}
    :ui/action-open {:ru "Открыть" :de "Öffnen" :en "Open"}
@@ -1393,6 +1392,7 @@
                          :en "Here people talk about the graph as a whole: what it covers, what it is for, what it lacks — anything no single node or link holds."}
    :ui/conv-plus-graph {:ru "+{n} о графе и его видах" :de "+{n} zum Graphen und seinen Ansichten" :en "+{n} about the graph and its views"}
    :ui/conv-mark-title {:ru "Открытое обсуждение — нажмите на узел, чтобы прочитать" :de "Offene Diskussion — Knoten antippen, um sie zu lesen" :en "Open conversation — tap the node to read it"}
+   :ui/conv-viewer-read-only {:ru "Вы можете читать обсуждения этого графа, но ваша роль не позволяет в них писать." :de "Sie können die Besprechungen dieses Graphen lesen, Ihre Rolle erlaubt aber nicht, darin zu schreiben." :en "You can read this graph's conversations, but your role does not let you write in them."}
    :ui/conv-demo-read-only {:ru "Пример только для чтения — продублируйте его, чтобы обсуждать." :de "Das Beispiel ist schreibgeschützt — duplizieren Sie es, um es zu besprechen." :en "Duplicate this example to discuss it — the example itself is read-only."}
    :ui/conv-your-name {:ru "Ваше имя — так его увидят коллеги" :de "Ihr Name, so wie Kollegen ihn sehen" :en "Your name, as colleagues will see it"}
    :ui/conv-name-save {:ru "Сохранить имя" :de "Namen speichern" :en "Save name"}

@@ -88,6 +88,9 @@
  ;; with any of them on, every graph has roles (viewer, editor, owner); its maker owns it, and everyone
  ;; signed in gets this on a new graph — :none (private until shared), :viewer or :editor
  ;; :auth {… :new-graph-access :viewer}             ; env: AUTH_NEW_GRAPH_ACCESS
+ ;; an absence (a stand-in covering a person's inbox) ends at most this many days ahead
+ ;; :auth {… :max-absence-days 30}                  ; env: AUTH_MAX_ABSENCE_DAYS
+ ;; the whole :auth section is read at start only: a change to it in this file waits for a restart
  ;; a person's roles from the IdP's DIRECTORY (E9), cached per person; a failure keeps the last sign-in's
  ;; :auth {… :directory {:source "cognito"           ; env: AUTH_DIRECTORY_SOURCE — "cognito" or "scim"
  ;;                      :region "eu-central-1"       ; env: AUTH_DIRECTORY_REGION — keys: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN (env only)

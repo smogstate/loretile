@@ -75,7 +75,9 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     nodes: [{ id: 'Loan', title: 'Loan' },
             { id: 'doc', type: 'value-type', title: 'Document', properties: { base: 'text', pattern: '^sha256:[0-9a-f]{64}$', upload: true } },
             { id: 'LoanDecision', title: 'LoanDecision', properties: { fields: { amount: { value: 'integer', min: 1 }, note: { value: 'text' },
-              scan: { value: 'doc' } } } }] })).stored,
+              scan: { value: 'doc' },
+              // the decision itself: the card's buttons ARE it — never a second input beside them
+              outcome: { value: 'text', enum: ['approve', 'reject'], labels: { approve: { ru: 'Одобрить', en: 'Approve' }, reject: { ru: 'Отклонить', en: 'Reject' } } } } } }] })).stored,
   'an ontology: Loan and a typed LoanDecision');
   check((await patch({ graph: DATA, id: 'd1', create: { title: 'Заявки', ontology: ONT }, nodes: [{ id: 'case1', type: 'Loan', title: 'Заявка 1' }] })).stored,
     'a cases graph with one case');
@@ -132,6 +134,8 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     check(await page.$$eval(`${a} .fields-form .field-name`, (es) => es.map((e) => e.dataset.field).join(',')) === 'amount,note,scan',
       'the card\'s form: its type\'s fields');
     check(await page.$('.task-card[data-id="B"] .fields-form') === null, 'a client without an edge keeps no values: no form');
+    check(await page.$$eval(`${a} .task-outcome`, (bs) => bs.map((b) => b.textContent).join(',')) === 'Одобрить,Отклонить',
+      'the outcome buttons read their enum labels, never the ids; the outcome field is no input beside them: ' + await page.$$eval(`${a} .task-outcome`, (bs) => bs.map((b) => b.textContent).join(',')));
     await page.type(`${a} .field-input[type=number]`, '50000');
     await page.$eval(`${a} .field-input[type=number]`, (e) => e.blur());
     const scan = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'card-')), 'scan.png');
@@ -144,7 +148,7 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     await page.click(`${a} .task-outcome[data-outcome="approve"]`);
     check(await until(() => !document.querySelector('.task-card[data-id="A"]')), 'decided: it leaves her tasks');
     const g = edge.got[0] || {};
-    check(g.ok && g.claims.sub === OLGA && g.d.outcome === 'approve' && g.d.values && g.d.values.amount === 50000
+    check(g.ok && g.claims.sub === OLGA && g.d.outcome === 'approve' && g.d.values && g.d.values.amount === 50000 && g.d.values.outcome === 'approve'
       && g.d.values.scan === 'sha256:' + crypto.createHash('sha256').update(fs.readFileSync(scan)).digest('hex'),
       'Flow\'s edge got a valid ticket naming her, the outcome and the form\'s values: ' + JSON.stringify(g));
     const A = await flow({ op: 'get', id: 'g-1', card: 'A' });

@@ -120,7 +120,7 @@ const b64 = (b) => Buffer.from(b).toString('base64url');
     await page.click('header .account-btn'); await sleep(300);
     const acct = await page.evaluate(() => [document.querySelector('.account-menu .account-name')?.textContent + ' ' + document.querySelector('.account-menu .account-email')?.textContent,
       [...document.querySelectorAll('.account-menu [role=menuitem]')].map((e) => e.textContent).join('|')]);
-    check(acct[0] === 'Robert P robert.p@acme.com' && acct[1] === 'Настройки|Выйти', `«Выйти» in the account menu, under Settings; the name and the full address on top (${acct.join(' · ')})`);
+    check(acct[0] === 'Robert P robert.p@acme.com' && acct[1] === 'Главная|Настройки|Выйти', `«Выйти» in the account menu, under Settings; the name and the full address on top (${acct.join(' · ')})`);
     await page.evaluate(() => document.querySelector('.burger').click()); await sleep(300);
     check(await page.$('.drawer .nav-sign-out') === null, '… and no longer in the drawer');
     const out = await page.evaluate(async () => { const r = await fetch('auth/logout', { method: 'POST' }); return [r.status, (await r.json()).to]; });

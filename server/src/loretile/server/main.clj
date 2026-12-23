@@ -88,7 +88,7 @@
      POST /api/home             {op list|add|update|undo|watch|seen|remove|reorder|run|examples|vocabulary} → the person's Home of tiles
      POST /api/kpi              {days 7|30|90 graph?} → the core's KPIs over the graphs the person reads (loretile.server.kpi)
      POST /api/drafts           {op get|put|discard target draft?} → the person's unfinished wizard of that target (loretile.server.drafts)
-     POST /api/ticket           {client} → {ticket exp}: an E18 ticket for the signed-in person (loretile.server.ticket)
+     POST /api/ticket           {client locale?} → {ticket exp}: an E18 ticket for the signed-in person — roles, acting, locale (loretile.server.ticket)
      POST /api/people           {op me|absence|absence-clear|search|channels-set …} → the signed-in person's absence,
                                 delegate and channels (E9, E10 — loretile.server.people); a named client with a
                                 [:clients <name>] entry: {op channels person} → {person preferred links}; sign-in on only
@@ -277,6 +277,16 @@
    "watches" #{"watch" "unwatch"}
    "vault" #{"erase"}})
 
+(defn readers-problem
+  "Why create-pinned's `:readers` (when the body has one) is not a list of at
+   most 100 role names — strings, non-blank, no surrounding spaces, ≤ 128 chars — or nil."
+  [b]
+  (when (contains? b :readers)
+    (let [r (:readers b)]
+      (when-not (and (sequential? r) (<= (count r) 100)
+                     (every? #(and (string? %) (not (str/blank? %)) (= % (str/trim %)) (<= (count %) 128)) r))
+        ":readers: a list of at most 100 role names (strings), each viewer of the new graph"))))
+
 (defn- own-view?
   "May person `p` change saved view `id` as a viewer: none yet by that id, or
    their own and not pinned?"
@@ -288,14 +298,17 @@
   "Why person `p` may not run graph op `op` with body `b`, as [status text] — nil
    when they may. Roles from LORETILE_ROLES: «viewer» changes no graph but keeps
    views of their own (saved, renamed, deleted — never pinned for everyone),
-   whatever their grants; «admin» wins over viewer. Who deletes, and every
+   whatever their grants; «admin» wins over viewer. «viewer» is read off every
+   role HELD (`:held`), never the roles an active role narrowed to — acting as
+   another role never lifts it; «admin» off the narrowed ones (acting only
+   ever narrows). Who deletes, and every
    other per-graph right, is the graph's grants' (`access/refusal`, checked
    first). No person (the proxy not trusted): no rule here."
   [p op b]
   (when p
-    (let [has? (fn [r] (some #(= r (str/lower-case %)) (:roles p)))
-          admin? (has? "admin")
-          viewer? (and (has? "viewer") (not admin?))
+    (let [has? (fn [r rs] (some #(= r (str/lower-case (str %))) rs))
+          admin? (has? "admin" (:roles p))
+          viewer? (and (has? "viewer" (or (:held p) (:roles p))) (not admin?))
           w (writes op)
           write? (if (set? w) (contains? w (some-> (:op b) name)) (boolean w))]
       (cond
@@ -759,12 +772,16 @@
                  (send-edn! ex (or (:status r) (if (:error r) 422 200)) r))
         ;; a NEW data graph pinned to a published ontology version (E20), its nodes
         ;; from a data release's snapshot with {:from-release {:graph :version}}
-        "create-pinned" (let [[status body] (versions/create-pinned! gid {:ontology (:ontology b) :title (:title b)
-                                                                           :from-release (:from-release b)
-                                                                           :actor (actor-of b)})]
-                          ;; its maker owns it: the person, or the client («client:flow») — graphs/*on-create*
-                          (when (= 200 status) (embedder/nudge!))
-                          (send-edn! ex status body))
+        "create-pinned" (if-let [why (readers-problem b)]
+                          (send-edn! ex 400 {:error why})
+                          (let [[status body] (binding [graphs/*on-create* (access/on-create who (:readers b))]
+                                                (versions/create-pinned! gid {:ontology (:ontology b) :title (:title b)
+                                                                              :from-release (:from-release b)
+                                                                              :actor (actor-of b)}))]
+                            ;; its maker owns it: the person, or the client («client:flow») — graphs/*on-create*;
+                            ;; with :readers only those roles view it, never "*" (in the same transaction)
+                            (when (= 200 status) (embedder/nudge!))
+                            (send-edn! ex status body)))
         "rows"(send-json! ex 200 (graphs/rows-json gid))
         ;; what a browser holds (wiki/Big-Graphs.md slice 3): the whole graph up to
         ;; 2 000 topics, else the window around :centre
@@ -1137,10 +1154,23 @@
       (conversations/author-problem p) (send-edn! ex 400 {:error (conversations/author-problem p)})
       :else (let [[status body] (drafts/api p b)] (send-edn! ex status body)))))
 
+(defn reader-locale
+  "The language a request's reader reads (ru, de, en — addons/locales): the
+   body's `locale`, else the Accept-Language header's first of them, else
+   [:app :demos-locale], else en — what an add-on is told."
+  [^HttpExchange ex b]
+  (let [ok #(addons/locales (some-> % name str/lower-case))]
+    (or (ok (when (map? b) (:locale b)))
+        (some #(ok (first (str/split (str/trim %) #"[-_;]")))
+              (str/split (str (some-> ex .getRequestHeaders (.getFirst "Accept-Language"))) #","))
+        (ok (config/get-in-config [:app :demos-locale]))
+        "en")))
+
 (defn- ticket-api!
-  "POST /api/ticket {client} → {ticket exp}: an E18 ticket (loretile.server.
+  "POST /api/ticket {client locale?} → {ticket exp}: an E18 ticket (loretile.server.
    ticket) naming the signed-in person to client `client`, signed with its
-   [:clients <client> :ticket-key]. Only a signed-in person gets one: with
+   [:clients <client> :ticket-key] — with their roles, active role and
+   `locale` (`reader-locale`). Only a signed-in person gets one: with
    sign-in off nobody is verified, so there is nothing to vouch for."
   [^HttpExchange ex]
   (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))
@@ -1151,7 +1181,11 @@
       (nil? k) (send-json! ex 404 (json/write-str {:error (str "no [:clients " (pr-str (str (:client b))) " :ticket-key] set")}))
       :else (let [t (ticket/sign k {:sub (:id *person*) :aud (str (:client b))
                                      ;; their groups (people.groups, else as this request names them): a client checks roles from it
-                                     :roles (vec (or (people/roles-of (:id *person*)) (:roles *person*) []))})]
+                                     :roles (vec (or (people/roles-of (:id *person*)) (:roles *person*) []))
+                                     ;; acting as one role: the client passes it on as the cards door's `acting`
+                                     :acting (:acting *person*)
+                                     ;; the reader's language: an add-on's action answers in it
+                                     :locale (reader-locale ex b)})]
               (send-json! ex 200 (json/write-str {:ticket t :exp (:exp (ticket/verify k t {:aud (str (:client b))}))}))))))
 
 (defn- people-api!
@@ -1350,10 +1384,15 @@
         (and role (not= (count rs) (count (:roles p)))) (assoc :acting (first rs))))))
 
 (defn- route! [^HttpExchange ex]
-  (let [p (person ex)
+  (let [p0 (person ex)
+        ;; into `people` once a day (the header mode, a bearer token; a session's sign-in wrote it) — with every role held
+        _ (some-> p0 people/seen!)
+        ;; the directory says they are gone (not found, disabled): their sessions end, nobody signed in
+        gone? (and p0 (graphs/configured?) (people/gone? (:id p0)))
+        _ (when gone? (log "directory: person" (:id p0) "is gone — their sessions ended") (people/end-sessions-of! (:id p0)))
+        ;; roles as the directory has them NOW (cached), never frozen at sign-in; without one, the header's / session's
+        p (when-not gone? (people/in-force p0))
         role (when p (active-role ex))]
-  ;; into `people` once a day (the header mode, a bearer token; a session's sign-in wrote it) — with every role held
-  (some-> p people/seen!)
   (binding [*person* (acting p role)
             people/*acting* (when role {:id (:id p) :role role})]
   (binding [*client* (when-not *person* (graph-client ex (.getPath (.getRequestURI ex))))]

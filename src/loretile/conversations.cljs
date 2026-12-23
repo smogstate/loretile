@@ -156,7 +156,7 @@
   "Card `c`'s decision sent to its client's edge (`decide-url`) with an E18
    ticket: Authorization: Bearer <ticket>, {card graph outcome values}."
   [{:keys [id client graph decide-url]} outcome values]
-  (p/let [{:keys [ticket]} (post-edn! "api/ticket" {:client client})
+  (p/let [{:keys [ticket]} (post-edn! "api/ticket" {:client client :locale (name @i18n/locale)})
           ^js r (-> (js/fetch decide-url #js {:method "POST" :headers #js {"content-type" "application/json" "authorization" (str "Bearer " ticket)}
                                               :body (js/JSON.stringify (clj->js {:card id :graph graph :outcome outcome :values values}))})
                     ;; the edge unreachable: nothing reached it, nothing was decided
@@ -202,6 +202,13 @@
   (refresh-tasks!)
   (js/setInterval #(when-not js/document.hidden (poll!)) 10000)
   (.addEventListener js/document "visibilitychange" #(when-not js/document.hidden (poll!))))
+
+(defn- read-only-words
+  "Why a person writes nothing in graph `gid`'s conversations: an example's
+   original is duplicated to discuss it; any other graph (a cases graph, one
+   they only view) is their role's to say — no «example» there."
+  [gid]
+  (if (store/demo-original? gid) :ui/conv-demo-read-only :ui/conv-viewer-read-only))
 
 (defn- people-of [gid]
   (let [ps (get @people gid)]
@@ -764,7 +771,7 @@
            [:button.conv-news {:on-click bottom!} (str "↓ " (t :ui/conv-new-messages))])
          (cond
            ;; a demo's shared original is read-only, its conversations too: the way in is a duplicate
-           ro? [:p.muted.conv-read-only (t :ui/conv-demo-read-only)]
+           ro? [:p.muted.conv-read-only (t (read-only-words gid))]
            (= "open" status) [composer {:gid gid :send! #(do (reset! away false) (post! gid id %1 %2))}])
          (when-not ro?
            [:div.row.conv-acts
@@ -815,7 +822,7 @@
             [:summary (t :ui/conv-resolved-n {"{n}" (count done)})]
             (for [c (sort-by :changed > done)] ^{:key (:id c)} [row gid c])])
          (cond
-           ro? (when (empty? cs) [:p.muted.conv-read-only (t :ui/conv-demo-read-only)])
+           ro? (when (empty? cs) [:p.muted.conv-read-only (t (read-only-words gid))])
            @starting
            [:div.conv-new-form
             [composer {:gid gid :label (t :ui/conv-start)
@@ -849,6 +856,12 @@
   (let [values (r/atom {}) whole (r/atom {:kind nil :title "" :props {} :links {}})]
     (fn [{:keys [id title deadline fields outcomes graph conversation decide-url upload-url client wizard] :as c} graph-name]
       (let [busy? (contains? @task-busy id)
+            ;; the buttons ARE the decision: the type's own `outcome` field is no input
+            ;; beside them (a select said one thing, a button another) — its labels name them
+            of (when (seq outcomes) (some #(when (= "outcome" (last (str/split (str (:name %)) #"/"))) %) fields))
+            fields (if of (vec (remove #{of} fields)) fields)
+            word #(let [l (fields/label (:labels of) %)] (if (= l (str %)) (fields/humanize %) l))
+            decide! (fn [o vs] (decide-task! c o (cond-> vs of (assoc (:name of) o))))
             wizard? (and decide-url (seq fields) (seq wizard))]
         [:li.task-card {:data-id id}
          [:b.task-title title]
@@ -861,8 +874,8 @@
                               :draft (str "task " id)
                               :upload (when upload-url {:client client :url upload-url :headers {"x-card" id}})
                               :submits (vec (for [o outcomes]
-                                              {:label o :attrs {:class "task-outcome" :data-outcome o}
-                                               :on-submit (fn [it] (decide-task! c o (:props it)) true)}))}])
+                                              {:label (word o) :attrs {:class "task-outcome" :data-outcome o}
+                                               :on-submit (fn [it] (decide! o (:props it)) true)}))}])
          (when (and decide-url (seq fields) (not wizard?))
            [fields/form fields @values (fn [n v] (swap! values #(if (nil? v) (dissoc % n) (assoc % n v)))) {}
             ;; a file field's file goes to the client's upload door, named by the card
@@ -870,7 +883,7 @@
          [:div.row.task-outcomes
           (when-not wizard?
             (for [o outcomes]
-              ^{:key o} [:button.task-outcome {:data-outcome o :disabled busy? :on-click #(decide-task! c o @values)} o]))
+              ^{:key o} [:button.task-outcome {:data-outcome o :disabled busy? :on-click #(decide! o @values)} (word o)]))
           (when conversation
             [:button.task-open-conv {:on-click #(go-id! graph conversation)} (t :ui/task-open-conv)])]
          (when-let [e (:why (get @task-errors id))] [:p.conv-error.task-error {:role "alert"} e])]))))

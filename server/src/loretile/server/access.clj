@@ -247,25 +247,29 @@
 
 (defn owned!
   "Graph `gid` is being made by `who`: they own it, and \"*\" gets
-   [:auth :new-graph-access] (:viewer by default; :none — nothing). Only when
+   [:auth :new-graph-access] (:viewer by default; :none — nothing) — or, with
+   `readers` (a list of role names, create-pinned's :readers), no \"*\" grant
+   at all: each of those roles viewer as \"group:<role>\". Only when
    the graph has no grant yet (a second maker of the same new URN is not an
    owner). Takes no lock of its own: graphs/append! calls it INSIDE the
    transaction that writes the graph's first batch (graphs/*on-create*), so
    a graph is never stored without its owner (a grant lock taken there would
    invert the order `grant!` takes it and the database's in)."
-  [gid who]
+  [gid who & [readers]]
   (when (on?)
     (when (and (empty? (q "SELECT 1 FROM grants WHERE graph=? LIMIT 1" gid)) (seq (principals who)))
       (let [me (first (principals who))
             all (config/get-in-config [:auth :new-graph-access])]
         (put! gid me :owner me)
-        (when (#{:viewer :editor} all) (put! gid "*" all me))))))
+        (if (some? readers)
+          (doseq [r (distinct readers) :let [g (str "group:" r)] :when (not= g me)] (put! gid g :viewer me))
+          (when (#{:viewer :editor} all) (put! gid "*" all me)))))))
 
 (defn on-create
-  "What graphs/*on-create* is bound to for a request by `who`: nil while no
-   sign-in mode is on."
-  [who]
-  (when (on?) #(owned! % who)))
+  "What graphs/*on-create* is bound to for a request by `who` (`readers`: see
+   `owned!`): nil while no sign-in mode is on."
+  [who & [readers]]
+  (when (on?) #(owned! % who readers)))
 
 (defn created!
   "`owned!` after the fact, under the grants' lock — for a graph made outside

@@ -137,7 +137,7 @@ const KEY = 'k'.repeat(40);
     check(await ivan.$(BTN) !== null && await badge(ivan) === null, 'one role: the avatar, no ring or dot');
     await ivan.click(BTN); await ivan.waitForSelector('.account-menu');
     const mi = await menu(ivan);
-    check(mi.who === 'ivan@acme.com' && mi.email === null && !mi.radios.length && !mi.note && mi.items.join('|') === 'Настройки', `one role: a menu without «Act as» (${mi.items.join('|')})`);
+    check(mi.who === 'ivan@acme.com' && mi.email === null && !mi.radios.length && !mi.note && mi.items.join('|') === 'Главная|Настройки', `one role: a menu without «Act as» (${mi.items.join('|')})`);
   } finally {
     await browser.close();
     await app.stop();

@@ -6,7 +6,9 @@
      header  {\"alg\": \"HS256\", \"typ\": \"JWT\"}
      payload {\"sub\": \"u-…\" (the person), \"aud\": \"<client name>\",
               \"iat\": seconds, \"exp\": seconds (≤ 5 min after iat), \"nonce\": \"<32 hex>\",
-              \"roles\": [the person's roles in force — people/roles-of, narrowed to an active role] (optional)}
+              \"roles\": [the person's roles in force — people/roles-of, narrowed to an active role] (optional),
+              \"acting\": \"<role>\" — the role they narrowed themself to (optional; pass it as the cards door's `acting`),
+              \"locale\": \"ru|de|en\" — the language the person reads (optional; answer in it)}
      HMAC-SHA256 over «header.payload» (base64url, no padding) with the
      client's key, [:clients <name> :ticket-key] — shared by the two only.
 
@@ -37,18 +39,20 @@
 (defn sign
   "A ticket for person `sub` to client `aud`, signed with `key`, living
    `seconds` (at most `max-seconds`) from `now` (epoch ms); `roles` (their
-   groups) a signed claim when given."
-  [key {:keys [sub aud seconds now roles] :or {seconds 120}}]
+   groups) and `acting` (their active role) and `locale` signed claims when given."
+  [key {:keys [sub aud seconds now roles acting locale] :or {seconds 120}}]
   (let [iat (quot (or now (System/currentTimeMillis)) 1000)
         nonce (let [b (byte-array 16)] (.nextBytes (SecureRandom.) b) (apply str (map #(format "%02x" %) b)))
         text (str (b64 (utf8 (json/write-str {"alg" "HS256" "typ" "JWT"}))) "."
                   (b64 (utf8 (json/write-str (cond-> {"sub" sub "aud" aud "iat" iat "exp" (+ iat (min seconds max-seconds)) "nonce" nonce}
-                                                  (some? roles) (assoc "roles" (vec roles)))))))]
+                                                  (some? roles) (assoc "roles" (vec roles))
+                                                  (some? acting) (assoc "acting" (str acting))
+                                                  (some? locale) (assoc "locale" (str locale)))))))]
     (str text "." (b64 (hmac key text)))))
 
 (defn verify
   "Ticket `t` checked for client `aud` with `key` at `now` (epoch ms) →
-   {:sub :aud :exp :iat :nonce :roles?}, or {:error why}. `nonces`: an atom of
+   {:sub :aud :exp :iat :nonce :roles? :acting? :locale?}, or {:error why}. `nonces`: an atom of
    {nonce exp} this client keeps — a nonce seen before is a replay (the
    expired ones are dropped as it goes)."
   [key t {:keys [aud now nonces]}]
@@ -70,4 +74,4 @@
           (and nonces (contains? @nonces (:nonce claims))) {:error "replayed"}
           :else (do (when nonces
                       (swap! nonces #(assoc (into {} (filter (fn [[_ e]] (> e now-s))) %) (:nonce claims) (:exp claims))))
-                    (select-keys claims [:sub :aud :exp :iat :nonce :roles])))))))
+                    (select-keys claims [:sub :aud :exp :iat :nonce :roles :acting :locale])))))))

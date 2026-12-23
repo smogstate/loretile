@@ -358,6 +358,22 @@
           (p/catch #(swap! personal-values assoc rid ::erased))))
     (when-not (= ::asking got) got)))
 
+(defonce ^:private person-names (r/atom {}))   ; [gid node] → {id name}, or ::asking
+
+(defn person-name
+  "The name of the signed-in person `id` («u-…») node `node` of graph `gid`
+   names in a field (an engine's «who started the case») — the server reads
+   it off the node (`POST /api/graph/conversations {op people node}`); the
+   id itself until it answers, or when it knows no name."
+  [gid node id]
+  (let [k [gid node] got (get @person-names k)]
+    (when (and (nil? got) gid node)
+      (swap! person-names assoc k ::asking)
+      (-> (graph-op "conversations" {:graph gid :op "people" :node node})
+          (p/then (fn [t] (swap! person-names assoc k (into {} (for [{:strs [id name]} (js->clj (js/JSON.parse t))] [id name])))))
+          (p/catch #(swap! person-names assoc k {}))))
+    (or (when (map? got) (get got id)) id)))
+
 (defn report-failed?
   "Did the ask for graph `gid`'s report (`report`) at the head here fail?"
   [gid]

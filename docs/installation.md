@@ -153,7 +153,8 @@ sent, first and last seen.
 | `[:auth :directory :token-ref]` | `AUTH_DIRECTORY_TOKEN_REF` | — | scim: where its Bearer token is — `env:NAME` or `file:/path`, never the token itself |
 | `[:auth :directory :match]` | `AUTH_DIRECTORY_MATCH` | `"userName"` | scim: the attribute the filter matches |
 | `[:auth :directory :by]` | `AUTH_DIRECTORY_BY` | `"email"` | scim: the person's value it matches — `"email"` or `"sub"` |
-| `[:auth :directory :cache-s]` | `AUTH_DIRECTORY_CACHE_S` | `300` | how long a person's groups are kept before the directory is asked again |
+| `[:auth :directory :cache-s]` | `AUTH_DIRECTORY_CACHE_S` | `300` | how long a person's groups are kept before the directory is asked again — every request reads them, so a role taken away (or a person removed or disabled) in the IdP takes effect here within this many seconds; a person the directory no longer has is signed out |
+| `[:auth :max-absence-days]` | `AUTH_MAX_ABSENCE_DAYS` | `30` | an absence ends at most this many days ahead (and starts no earlier than a day ago) |
 
 **Amazon Cognito** works as the IdP: the issuer is
 `https://cognito-idp.<region>.amazonaws.com/<pool id>`, the app client is
@@ -193,8 +194,10 @@ of their last sign-in and the log names the reason — never the person.
 Settings («Absence»: from, to, a stand-in picked by name — someone who has
 signed in here once). While the absence holds, the stand-in gets the absent
 person's task cards in «My tasks» (marked «for <name>») and may decide them —
-never one that excludes either of them; the card records whom it was decided
-for. It goes ONE step: the cards of someone you stand in for never pass on to
+only cards of a role the stand-in holds themself (a stand-in covers an inbox,
+never gains a role), never one that excludes either of them; the card records
+whom it was decided for. The stand-in must hold at least one of the absent
+person's roles, and an absence lasts at most `[:auth :max-absence-days]` (30). It goes ONE step: the cards of someone you stand in for never pass on to
 your own stand-in. Every absence set or ended is kept in an audit table
 (`absence_log`, beside `people`).
 
@@ -265,7 +268,7 @@ Settings come from three places; a later one wins:
 1. built-in defaults;
 2. an EDN file named by `LORETILE_CONFIG` (`file:///path/config.edn` or a
    plain path) — re-read every 10 seconds, so most changes need no restart
-   (the port does);
+   (the port and the `[:auth …]` section do);
 3. the environment: each setting's path, joined with `_` and upper-cased —
    `[:llm :token-ttl-ms]` is `LLM_TOKEN_TTL_MS`.
 
@@ -1055,7 +1058,7 @@ opens a demo this way (one copy per browser).
 | `[:server :public-dir]` | `SERVER_PUBLIC_DIR` | `"public"` | the app's files |
 | `[:server :max-request-mb]` | `SERVER_MAX_REQUEST_MB` | `64` | a request body at most, after unzipping (a patch, an append) |
 | `[:server :cache-percent]` | `SERVER_CACHE_PERCENT` | `40` | the in-memory caches together, % of the JVM's max heap ([Memory](#memory)) |
-| `[:config :reload-ms]` | `CONFIG_RELOAD_MS` | `10000` | how often the config file is re-read |
+| `[:config :reload-ms]` | `CONFIG_RELOAD_MS` | `10000` | how often the config file is re-read — every section but `[:auth …]`, which is read at start only (a change to it is ignored and logged until a restart) |
 | `[:app :demos]` | `APP_DEMOS` | `true` | seed the demo graphs it lacks (never one you deleted), and replace one a release changed, at every start |
 | `[:app :demos-locale]` | `APP_DEMOS_LOCALE` | `"ru"` | their language |
 | `[:llm :url]` | `LLM_URL` | — | the model endpoint |

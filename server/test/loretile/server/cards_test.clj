@@ -169,10 +169,34 @@
         (is (not= cid nxt) "the 4th message: a new PHASE")
         (is (= cid (:phase-of (nth answers 2))) "started at the cap")
         (is (= cid (ffirst (cstore/rows "SELECT prev FROM conversations WHERE id=?" nxt))) "linked to the one before")
-        (is (= nxt (:conversation (ok (door {:op "post" :id (cmd) :conversation cid :text "дальше"})))) "a post to the first goes to the latest phase")))
+        (is (= nxt (:conversation (ok (door {:op "post" :id (cmd) :conversation cid :text "дальше"})))) "a post to the first goes to the latest phase")
+        (testing "resolve: the conversation and every later phase"
+          (ok (door {:op "resolve" :id (cmd) :conversation cid}))
+          (is (= ["resolved" "resolved"] (map #(:status (conv/one rec %)) [cid nxt]))))))
     (with-redefs [conv/max-per-graph 1]
       (is (= 200 (first (door {:op "start" :id (cmd) :graph rec :target {:kind "node" :id "r1"} :title "ещё"}))) "no conversation cap")
       (is (= 409 (first (conv/start! g {:target {:kind "node" :id "case1"} :text "?" :author {:id "a-x" :name "X"}}))) "an ordinary graph keeps it"))))
+
+(deftest a-client-resolves-its-own-conversation
+  (let [cid (:id (case-conversation "case3"))
+        id (cmd)
+        b {:op "resolve" :id id :conversation cid :note "Кредит выдан"}
+        first-answer (door b)]
+    (is (= "resolved" (get-in (ok first-answer) [:conversation :status])))
+    (is (= {:by "flow" :note "Кредит выдан"} (select-keys (:resolved (conv/one g cid)) [:by :note])) "by the client, with its note")
+    (testing "the same command again: its first answer; another body: id-reused"
+      (is (= first-answer (door b)))
+      (is (= 409 (first (door (assoc b :note "другое"))))))
+    (testing "resolved already: 200, unchanged"
+      (let [was (:resolved (conv/one g cid))]
+        (is (= "resolved" (get-in (ok (door {:op "resolve" :id (cmd) :conversation cid :note "снова"})) [:conversation :status])))
+        (is (= was (:resolved (conv/one g cid))))))
+    (testing "only a conversation the client started"
+      (is (= 403 (first (cards/api "crm" {:op "resolve" :id (cmd) :conversation cid} false))) "another client's")
+      (let [[_ c] (conv/start! g {:target {:kind "node" :id "case3"} :text "Вопрос" :author {:id "a-anna" :name "Анна"}})]
+        (is (= 403 (first (door {:op "resolve" :id (cmd) :conversation (:id c)}))) "a person's")
+        (is (= "open" (:status (conv/one g (:id c)))))))
+    (is (= 404 (first (door {:op "resolve" :id (cmd) :conversation "nope"}))))))
 
 (deftest a-ticket-names-a-person-to-one-client
   (let [k (apply str (repeat 40 "k"))
@@ -180,6 +204,7 @@
         nonces (atom {})]
     (is (= "u-1" (:sub (ticket/verify k t {:aud "flow" :nonces nonces}))))
     (is (= ["advisor" "clerk"] (:roles (ticket/verify k (ticket/sign k {:sub "u-1" :aud "flow" :roles ["advisor" "clerk"]}) {:aud "flow"}))) "the person's roles, signed")
+    (is (= ["advisor" "de"] ((juxt :acting :locale) (ticket/verify k (ticket/sign k {:sub "u-1" :aud "flow" :acting "advisor" :locale "de"}) {:aud "flow"}))) "the active role and locale, signed")
     (is (= "replayed" (:error (ticket/verify k t {:aud "flow" :nonces nonces}))))
     (is (= "for another client" (:error (ticket/verify k t {:aud "crm"}))))
     (is (= "bad signature" (:error (ticket/verify (apply str (repeat 40 "x")) t {:aud "flow"}))))

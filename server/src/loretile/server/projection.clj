@@ -914,10 +914,12 @@
        :in (map first (rows db "SELECT data FROM edges WHERE graph=? AND \"to\"=? AND status='accepted' AND to_seq IS NULL" graph id))})))
 
 (defn fts-query
-  "Words → an FTS5 query: every word as a prefix, any of them (graphstore.js `ftsQuery`)."
-  [text]
+  "Words → an FTS5 query: every word as a prefix, any of them (graphstore.js
+   `ftsQuery`) — words of one letter dropped, but where `min-len` says (a
+   form's picker searches from the first letter typed)."
+  [text & [min-len]]
   (->> (str/split (gs/fold-yo (str/lower-case (or text ""))) #"[^\p{L}\p{N}_]+")
-       (filter #(> (count %) 1))
+       (filter #(>= (count %) (or min-len 2)))
        (map #(str "\"" (str/replace % "\"" "") "\"*"))
        (str/join " OR ")))
 
@@ -933,15 +935,23 @@
    the text as a phrase, not any of its words. `kinds` (type names): only
    nodes of those types (a form's picker)."
   [db graph text limit & [verbatim? kinds]]
-  (let [q (if verbatim? (phrase-query text) (fts-query text))
-        ks (mapv #(str ":" %) kinds)]
-    (if (str/blank? q)
-      []
+  (let [q (if verbatim? (phrase-query text) (fts-query text (when (seq kinds) 1)))
+        ks (mapv #(str ":" %) kinds)
+        of-kinds (when (seq ks) (str " AND json_extract(n.data, '$.kind') IN (" (str/join "," (repeat (count ks) "?")) ")"))]
+    (cond
+      ;; a picker with nothing typed yet: the first nodes of its types, by title
+      (and (seq ks) (str/blank? text))
+      (locked db (apply rows db (str "SELECT n.id, n.class, n.title, n.short, n.parent, 0.0 FROM nodes n"
+                                     " WHERE n.graph=? AND n.class='concepts' AND n.status='accepted' AND n.to_seq IS NULL" of-kinds
+                                     " ORDER BY lower(n.title), n.id LIMIT ?")
+                        (concat [graph] ks [limit])))
+      (str/blank? q) []
+      :else
       ;; a word in the title counts most, then in a search field, then elsewhere
       (locked db (apply rows db (str "SELECT n.id, n.class, n.title, n.short, n.parent, -bm25(nodes_fts, 10.0, 4.0, 1.0) AS score
                                       FROM nodes_fts f JOIN nodes n ON n.rowid = f.rowid
                                       WHERE nodes_fts MATCH ? AND n.graph=? AND n.to_seq IS NULL"
-                                     (when (seq ks) (str " AND json_extract(n.data, '$.kind') IN (" (str/join "," (repeat (count ks) "?")) ")"))
+                                     of-kinds
                                      " ORDER BY bm25(nodes_fts, 10.0, 4.0, 1.0) LIMIT ?")
                         (concat [q graph] ks [limit]))))))
 

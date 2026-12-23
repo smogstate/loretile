@@ -169,3 +169,19 @@
       (is (= 50 (get-in k [:acceptance :value])))
       (is (= 1 (get-in k [:held :value])))
       (is (number? (get-in k [:held :median-ms]))))))
+
+(deftest an-engines-nodes-are-no-ones-to-review
+  ;; the walkthrough 2026-12-23: Flow's cases graph pulled «Review coverage 0%» and
+  ;; «Orphans: needs attention» — a node of a type an engine writes (a `written-by`
+  ;; field, a record type) is out of coverage, reviews and orphans
+  (let [c "urn:test:kpi:cases"
+        okg (loretile.fold/kg [{:ev/id "o1" :ev/ns "o" :ev/actor "a-t" :ev/ts t-now :ev/type :change
+                                :ops [[:graph-set {:ontology "ontology" :title "Cases"}]
+                                      [:node-set "Case" {:title "Case" :properties {"fields" {"state" {"value" "text" "written-by" "flow"}}}}]
+                                      [:node-set "Note" {:title "Note"}]]}])]
+    (graphs/append! c [(e c "c1" t-now "a-t" [:graph-set {:title "Дела"}] (loretile.fold/ontology-copy-op okg "urn:test:kpi:cases-model" "v1"))
+                       (e c "c2" t-now "flow" [:node-set "case1" {:title "Дело" :kind :Case :properties {"state" "running"}}])
+                       (e c "c3" t-now "a-t" [:node-set "n1" {:title "Заметка" :kind :Note}])] 0)
+    (let [k (:kpis (ok (api {:days 30 :graph c} (conj all c))))]
+      (is (= 1 (get-in k [:coverage :accepted])) (pr-str (:coverage k)))
+      (is (= 1 (get-in k [:orphans :value])) "the note alone: the case is the engine's"))))

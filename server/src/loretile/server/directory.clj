@@ -10,7 +10,8 @@
    - \"scim\" — GET <url>/Users?filter=<match> eq \"<value>\"&attributes=groups,
      Bearer from `:token-ref` (env:NAME | file:/path); groups[].display.
 
-   `lookup` → {:groups [..]} | {:not-found true} | {:error reason}: the reason
+   `lookup` → {:groups [..]} | {:not-found true} (SCIM: also a user
+   `active: false`) | {:error reason}: the reason
    names what failed (a status, a parse), never the person or a secret.
    Caching and the fallback are people/roles-of's."
   (:require [clojure.data.json :as json]
@@ -113,7 +114,7 @@
       :else
       (let [enc #(URLEncoder/encode (str %) StandardCharsets/UTF_8)
             q (str (or match "userName") " eq \"" (str/replace v "\"" "\\\"") "\"")
-            uri (URI. (str (str/replace url #"/+$" "") "/Users?filter=" (enc q) "&attributes=groups"))
+            uri (URI. (str (str/replace url #"/+$" "") "/Users?filter=" (enc q) "&attributes=groups,active"))
             [st body] (send! (-> (HttpRequest/newBuilder uri) (.timeout (Duration/ofSeconds 10)) .GET
                                  (.header "authorization" (str "Bearer " tok)) (.header "accept" "application/scim+json, application/json") .build))
             m (try (json/read-str body) (catch Exception _ nil))
@@ -122,6 +123,8 @@
           (not= 200 st) {:error (str "scim: HTTP " st)}
           (not (and (map? m) (or (nil? rs) (sequential? rs)))) {:error "scim: not a ListResponse"}
           (empty? rs) {:not-found true}
+          ;; disabled in the IdP: gone, as one it does not know (people/gone?)
+          (false? (get (first rs) "active")) {:not-found true}
           :else {:groups (vec (keep #(get % "display") (get (first rs) "groups")))})))))
 
 (defn lookup

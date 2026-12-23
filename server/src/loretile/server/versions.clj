@@ -146,7 +146,7 @@
    (for [[n d] gs :let [o (get fs n)] :when (and o (not (and (:required d) (not (:required o)))) (field-narrowed? o d))]
      {:code :narrowed :what what :field n})))
 
-(defn- effective [p id] (into {} (for [f (:fields (typing/describe p id))] [(:name f) (dissoc f :name :origin :label :labels :description :example :value-label :value-description)])))
+(defn- effective [p id] (into {} (for [f (:fields (typing/describe p id))] [(:name f) (dissoc f :name :origin :label :labels :description :example :value-example :value-label :value-description)])))
 
 (defn breaking
   "Why going from snapshot `old` to `new` (canonical, string keys) could

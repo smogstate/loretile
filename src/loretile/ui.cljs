@@ -58,15 +58,17 @@
 
 (defn- with-graph
   "Map address `h` as graph `g`'s DEEP LINK (2026-12-15: «share a URL with the
-   graph opened»): the map `#/g/<urn>`, a node `#/g/<urn>/c/<node>` — the URN
+   graph opened»): the map `#/g/<urn>`, a node `#/g/<urn>/c/<node>`, a Flow
+   process `#/g/<urn>/process/<id>` or case `#/g/<urn>/case/<id>` — the URN
    percent-encoded once. `#/`, `#/c/<node>` (the open graph's, as the app
    writes them) and `g`'s own link spelt otherwise are named so; any other
    address — another graph's link among them — is left as it is."
   [h g]
   (let [e (str "#/g/" (js/encodeURIComponent g))
         [_ lg tail] (re-find #"^#/g/([^/]+)(/.*)?$" h)
-        node (if lg (when (and (= g (decoded lg)) (str/starts-with? (str tail) "/c/")) tail)
-                 (when (str/starts-with? h "#/c/") (subs h 1)))]
+        ;; a node, and the Flow views' process and case pages, keep their graph too
+        node (if lg (when (and (= g (decoded lg)) (re-find #"^/(c|process|case)/" (str tail))) tail)
+                 (when (re-find #"^#/(c|process|case)/" h) (subs h 1)))]
     (cond (nil? g) h
           node (str e node)
           (if lg (and (= g (decoded lg)) (#{nil "/"} tail)) (contains? #{"" "#" "#/"} h)) e
@@ -125,15 +127,17 @@
         ;; Back / Forward onto another graph's entry: restore-map! opens it
         here? (or (nil? g) popped? (= g @store/current) (open-linked! g h0))
         map? (or (nil? tail) (= "/" tail) (str/starts-with? tail "/c/"))
+        ;; a process or a case page names its graph as the map does: a link to one opens it in a fresh tab
+        named? (or map? (some? (re-find #"^/(process|case)/" (str tail))))
         h (cond (not here?) "#/"
                 ;; any other screen of a linked graph is its plain route (Back leaves the link)
-                (and g (not map?)) (let [p (str "#" tail)] (.replaceState js/history nil "" p) p)
+                (and g (not named?)) (let [p (str "#" tail)] (.replaceState js/history nil "" p) p)
                 g (if (#{nil "/"} tail) "#/" (str "#" tail))
                 :else h0)]
     ;; the map and a node keep their graph in the address — the graph of the
     ;; entry (its place's), else the open one
-    (when (and here? (or (nil? g) map?))
-      (let [named (with-graph h0 (or (:g (entry-of-state)) @store/current))]
+    (when (and here? (or (nil? g) named?))
+      (let [named (with-graph h0 (or (when-not (re-find #"^#/(g/[^/]+/)?(process|case)/" h0) (:g (entry-of-state))) @store/current))]
         (when (not= named h0) (.replaceState js/history js/history.state "" named))))
     (reset! route
             (cond
@@ -151,7 +155,8 @@
               ;; the person's Home of tiles (loretile.home): across graphs, no graph needed
               (= h "#/home") {:view :home}
               ;; the core's KPIs (loretile.kpi): across the graphs the person reads, or one
-              (= h "#/kpi") {:view :kpi}
+              ;; the period and graph in the address (#/kpi?days=30&graph=…): loretile.kpi reads them
+              (re-matches #"#/kpi(\?.*)?" h) {:view :kpi}
               ;; conversations (2026-12-16): the person's own list; the open graph's own ones
               (= h "#/conversations") {:view :conversations}
               (= h "#/conversations/graph") {:view :graph-conversations}

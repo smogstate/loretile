@@ -143,3 +143,24 @@
     (is (= "flow" (#'main/graph-client (request "f-token") "/api/llm")))
     (is (nil? (#'main/graph-client (request "wrong") "/api/llm")))
     (is (nil? (#'main/graph-client (request "f-token") "/api/tasks")))))
+
+(deftest auth-is-read-once-at-start
+  (let [was @config/current
+        was-v @@#'config/version
+        f (java.io.File/createTempFile "loretile-config" ".edn")
+        file! (fn [m stamp] (spit f (pr-str m)) (.setLastModified f stamp))
+        base {:graphs {:url (get-in was [:graphs :url])}}]
+    (try
+      (reset! config/current nil)
+      (file! (assoc base :auth {:trust-headers false :new-graph-access :none}) 1000000)
+      (config/load! (.getPath f) {})
+      (is (false? (config/get-in-config [:auth :trust-headers])))
+      (testing "a reload: every other change in force, :auth kept as at start"
+        (file! (assoc base :auth {:trust-headers true :new-graph-access :editor} :llm {:model "m-2"}) 2000000)
+        (is (true? (config/load! (.getPath f) {})))
+        (is (= "m-2" (config/get-in-config [:llm :model])))
+        (is (false? (config/get-in-config [:auth :trust-headers])) "sign-in is not turned off (or on) live")
+        (is (= :none (config/get-in-config [:auth :new-graph-access]))))
+      (is (= {:auth {:a 1} :x 2} (config/kept-auth {:auth {:a 1}} {:auth {:a 2} :x 2})))
+      (is (= {:auth {:a 2}} (config/kept-auth nil {:auth {:a 2}})) "the first load takes it")
+      (finally (reset! config/current was) (reset! @#'config/version was-v) (.delete f)))))

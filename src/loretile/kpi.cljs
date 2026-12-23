@@ -2,10 +2,12 @@
   "THE KPI PAGE, the core's (`#/kpi`, wiki/Code.md § KPIs): what the core
    records, computed by the server (`POST /api/kpi {:days :graph?}`,
    loretile.server.kpi) over the graphs the person reads — or one of them.
-   A period (7 / 30 / 90 days) and a graph picker; each KPI a tile (Home's
+   A period (7 / 30 / 90 days) and a graph picker, both named in the address
+   (#/kpi?days=30&graph=…: a link opens what it shows); each KPI a tile (Home's
    tiles and number) with a sparkline, a status in words beside any colour,
    and where it names graphs, a click into them. Nothing Flow-specific."
   (:require [cljs.reader :as reader]
+            [clojure.string :as str]
             [promesa.core :as p]
             [reagent.core :as r]
             [loretile.home :as home]
@@ -40,11 +42,35 @@
                                                   :else (do (when (:graphs v) (reset! known (:graphs v))) (reset! data v))))))
         (p/catch (fn [e] (when (= n @asked) (reset! data {:error (ex-message e)})))))))
 
+(defn- address
+  "#/kpi with period `d` and graph `g` (nil: all) — a link names what it shows."
+  [d g]
+  (str "#/kpi?days=" d (when g (str "&graph=" (js/encodeURIComponent g)))))
+
+(defn- from-address!
+  "The period and graph the address names (#/kpi?days=…&graph=…), over what
+   this tab chose last."
+  []
+  (let [q (js/URLSearchParams. (or (second (re-find #"^#/kpi\?(.*)$" (str js/location.hash))) ""))
+        d (js/parseInt (.get q "days") 10)
+        g (.get q "graph")]
+    (when (#{7 30 90} d) (reset! days d))
+    (when (.has q "graph") (reset! graph (not-empty g)))))
+
+(defn- name-address!
+  "The address names what the page shows (replaced: no history entry) — also
+   after a plain #/kpi reached it (the drawer's)."
+  []
+  (let [a (address @days @graph)]
+    (when (and (str/starts-with? (str js/location.hash) "#/kpi") (not= a js/location.hash))
+      (.replaceState js/history js/history.state "" a))))
+
 (defn- chose! [d g]
   (reset! days d) (reset! graph g)
   (store/write! period-key (pr-str d))
   (store/write! js/sessionStorage period-key (pr-str d))
   (store/write! js/sessionStorage graph-key (pr-str g))
+  (name-address!)
   (load!))
 
 ;; --- pieces ----------------------------------------------------------------------------------
@@ -188,9 +214,10 @@
              :extra [:a.kpi-conversations-link {:href "#/conversations"} (t :ui/conversations)]}]]]))
 
 (defn page []
-  (r/with-let [_ (load!)]
+  (r/with-let [_ (from-address!) _ (load!)]
     (let [v @data
           gs @known
+          _ (js/setTimeout name-address! 0)
           ;; the open graph first
           gs (concat (filter #(= @store/current (:id %)) gs) (remove #(= @store/current (:id %)) gs))]
       [:div.page.home-page.kpi-page

@@ -36,6 +36,7 @@ const KEY = 'k'.repeat(40);
 const VAULT = Buffer.from([...Array(32).keys()]).toString('base64');
 const LOGIN = 'ada@acme.com';
 const ROLES = 'admin,operator,credit-officer';
+const ADA = 'u-' + crypto.createHash('sha256').update(LOGIN).digest('hex').slice(0, 16);
 const h8 = crypto.createHash('sha256').update(DEFS).digest('hex').slice(0, 8);
 const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => ok(p)); }); });
 
@@ -73,9 +74,17 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       }
       if (req.url === '/problems') return res.end('[]');
       got.push({ url: req.url, body });
+      // Cancel: the engine writes the case's state before it answers (the page must show it without a reload)
+      const b = (() => { try { return JSON.parse(body); } catch (_) { return {}; } })();
+      if (b.action === 'cancel' && liveApp) {
+        return fetch(liveApp.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer tok-f', 'content-type': 'application/json' },
+          body: JSON.stringify({ graph: b.graph, id: 'cancel-' + Date.now(), mode: 'merge', nodes: [{ id: b.node, properties: { 'flow/state': 'cancelled' } }] }) })
+          .then((r) => r.text()).then((t) => { got.push({ cancelled: t }); res.end('{}'); });
+      }
       res.end(JSON.stringify({ case: 'c-000000000009', graph: 'urn:acme:cases:loan-approval:' + h8 + ':r6' }));
     });
   });
+  let liveApp = null;
   await new Promise((ok) => srv.listen(0, ok));
   const EDGE = `http://localhost:${srv.address().port}`;
   const DEAD = `http://127.0.0.1:${await deadPort()}`;
@@ -98,6 +107,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
     }
     return false;
   };
+  liveApp = live;
   check((await Promise.all([none, live, down].map(seededAll))).every(Boolean), 'the add-on\'s packages seeded on every server: «Lending» released');
   // (a)'s add-on removed: the same database, started again without [:addons]
   const cfg = path.join(none.dir, 'config.edn');
@@ -120,7 +130,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       nodes: [
         { id: C, type: 'LoanApplication', title: 'Application of Ada', properties: { amount: 20000, term_months: 24, income: 4000, debt: 200, segment: 'retail',
           applicant_name: 'Ada Lovelace', birth_date: '1984-03-17', iban: 'DE89370400440532013000',
-          'flow/initiator': 'u-0000000000000001', 'flow/release': rel, 'flow/state': 'running',
+          'flow/initiator': ADA, 'flow/release': rel, 'flow/state': 'running',
           // pack 1.7.0: the guarantor the Start form picked — a node of the definitions graph, so a reference, not an edge
           'flow/references-graph': DEFS, 'flow/references': { 'guaranteed-by': ['borrower-maria-huber'] } } },
         // and a part it made: collateral the application owns
@@ -223,6 +233,22 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         && document.querySelector(r + ' .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-input'), 10000, row),
         '(b) the Start form on #/processes offers its parts (pledges) and a picker for its reference (guaranteed-by): '
         + await page.$$eval(`${row} .addon-action-form [data-relation]`, (es) => es.map((e) => e.dataset.relation).join(',')));
+      // the form's polish: each field's own example (none from the money type on every amount), the action's name on its button, room between the buttons
+      const ph = await page.$$eval(`${row} .addon-action-form .fields-form input.field-input`, (es) => es.map((e) => e.placeholder));
+      check(ph.filter((x) => x === '25000').length === 0, '(b) no value type\'s example as every money field\'s placeholder: ' + JSON.stringify(ph));
+      const [send, cancel] = await page.$$eval(`${row} .addon-action-form .addon-action-send, ${row} .addon-action-form .addon-action-cancel`,
+        (bs) => bs.map((b) => { const r = b.getBoundingClientRect(); return { t: b.textContent, l: r.left, r: r.right }; }));
+      check(send && send.t === 'Начать' && cancel && cancel.l - send.r >= 4, '(b) the submit reads the action\'s name, a gap to Cancel: ' + JSON.stringify([send, cancel]));
+      const icons = await page.$$eval(`${row} .addon-action-form .fields-form > .field-row > .field-head .field-info`, (es) => [...new Set(es.map((e) => Math.round(e.getBoundingClientRect().right)))]);
+      check(icons.length === 1, '(b) every ⓘ in one column, one-line label or two: ' + JSON.stringify(icons));
+      // the guarantor's picker: the first borrowers on focus, a search from one letter
+      const pick = `${row} .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-input`;
+      await page.focus(pick);
+      check(await until(page, (r) => document.querySelectorAll(r + ' .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-opt').length > 0, 8000, row),
+        '(b) the picker lists the first borrowers on focus');
+      await page.type(pick, 'M');
+      check(await until(page, (r) => [...document.querySelectorAll(r + ' .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-opt')].some((o) => /Maria/.test(o.textContent)), 8000, row),
+        '(b) one letter finds «Maria»');
       await page.click(`${row} .addon-action-cancel`).catch(() => {});
       await drawer(page);
       check(await page.$('.nav-processes') !== null, '(b) the drawer has Processes');
@@ -238,6 +264,10 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         && at.score < at['pre-assess'] && at['pre-assess'] < at.approve && at.approve < at['open-account'] && at['open-account'] < at.disburse && at.disburse < at.notify,
         '(b) layered top to bottom along next, the two checks side by side: ' + JSON.stringify(at));
       check(await page.$('.proc-edge.loop') !== null, '(b) the loop back (Collect documents → Score) drawn as a loop');
+      const labels = await page.$$eval('.proc-edge-label', (ts) => ts.map((t) => { const b = t.getBoundingClientRect(); return { s: t.textContent, l: b.left, r: b.right, t: b.top, b: b.bottom }; }));
+      check(labels.length > 3 && !labels.some((x) => /^[a-z]+(-[a-z]+)+$|, [a-z]/.test(x.s)), '(b) the ways\' names in words, never the outcome ids: ' + labels.map((x) => x.s).join(' | '));
+      const clash = labels.flatMap((a, i) => labels.slice(i + 1).filter((b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b).map((b) => a.s + ' × ' + b.s));
+      check(clash.length === 0, '(b) no two names overlap: ' + clash.join(', '));
       check(await page.$('.proc-step[data-step="pre-assess"][data-kind="AIStep"] .proc-glyph') !== null, '(b) a step\'s kind by its glyph');
       await shot(page, 'diagram');
       await page.click('.proc-step[data-step="approve"]');
@@ -245,6 +275,8 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await page.$('.proc-step-panel .proc-ai') === null, '(b) a person\'s step has no AI panel');
       await page.click('.proc-step[data-step="pre-assess"]');
       check(await until(page, () => document.querySelector('.proc-ai .proc-ladder li[data-rung="ai"]')), '(b) an AI step: its AI panel, its task as the rung');
+      check(await until(page, () => /Channel 1\/1/.test((document.querySelector('.proc-step-panel .refs-group[data-relation$="uses"] .parts-count') || {}).textContent || '')),
+        '(b) a rule per end counts its own: one Channel and one Mapping, never «2/1»: ' + await page.$eval('.proc-step-panel', (e) => [...e.querySelectorAll('[data-relation], h4')].map((x) => x.outerHTML.slice(0, 160)).join('\n')).catch(() => '(none)'));
       await page.click('.proc-step[data-step="score"]');
       check(await until(page, () => document.querySelector('.proc-ai[data-step="score"] .proc-ladder li[data-rung="rules"]')), '(b) a decision step: its ladder (the rules)');
       check(await until(page, () => /39 \/ 40/.test((document.querySelector('.proc-accuracy tr[data-outcome="low"]') || {}).textContent || '')),
@@ -271,8 +303,13 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         && !document.querySelector('.proc-case .addon-action[data-action="retry"]')), '(b) the operator actions that apply (where is it, cancel; no retry on a running case)');
       check(await page.$(`.proc-conv-link[href$="/c/${C}"]`) !== null, '(b) a link to the case\'s conversation');
       const facts = await page.$eval('.proc-case', (e) => e.textContent);
-      check(/pledges/.test(facts) && /Flat in Vienna/.test(facts) && /250000/.test(facts) && /guaranteed-by/.test(facts) && /borrower-maria-huber/.test(facts),
-        '(b) the Start form\'s part (its collateral, its fields) and its reference (the guarantor\'s id in the definitions graph)');
+      const dts = await page.$$eval('.proc-case > .proc-fields dt', (es) => es.map((e) => e.textContent));
+      check(dts.length > 3 && !dts.some((x) => /^[a-z_]+$/.test(x)), '(b) the case\'s fields by their labels: ' + dts.join(' | '));
+      check(/Retail|Розн/.test(facts) && !/term_months|\bretail\b/.test(facts), '(b) an enum value by its label');
+      check(await page.$eval('.proc-parts[data-relation="pledges"] .proc-part', (e) => /Flat in Vienna/.test(e.textContent) && /250000/.test(e.textContent)).catch(() => false),
+        '(b) the Start form\'s part a group of its own under its relation');
+      check(await until(page, () => /Maria Huber/.test((document.querySelector('.proc-refs') || {}).textContent || '')) && !/guaranteed-by/.test(facts),
+        '(b) its reference by its relation\'s words and the guarantor\'s title');
       await shot(page, 'case');
 
       // Home: the Flow kinds; the health tile for an operator
@@ -293,6 +330,23 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         }
         if (name === 'phone') await shot(page, 'case-phone');
       }
+      await page.setViewport({ width: 1280, height: 900 });
+      // a process's and a case's address keep their graph: pasted into a fresh tab, they open
+      for (const [hash, sel] of [['#/g/' + encodeURIComponent(DEFS) + '/process/loan-approval', '.proc-diagram .proc-step'], ['#/g/' + encodeURIComponent(CG) + '/case/' + C, '.proc-timeline']]) {
+        const fresh = await open(live, hash);
+        check(await until(fresh, (s) => document.querySelector(s), 15000, sel) && /^#\/g\//.test(await fresh.evaluate(() => location.hash)),
+          '(b) a fresh tab opens ' + hash.slice(0, 30) + '…, the address still naming its graph: ' + await fresh.evaluate(() => location.hash));
+        await fresh.close();
+      }
+      // the case's popup: who started it by name, not by id
+      await page.goto(live.base + '#/g/' + encodeURIComponent(CG) + '/c/' + C, { waitUntil: 'networkidle0' });
+      check(await until(page, () => /ada@acme\.com/.test((document.querySelector('.field-row[data-field$="initiator"] .field-value') || {}).textContent || ''), 15000),
+        '(b) «who started the case» names the person: ' + await page.$eval('.field-row[data-field$="initiator"]', (e) => e.textContent).catch(() => '(none)'));
+      // an action's answer: the case page asks again (no reload)
+      await page.goto(live.base + '#/g/' + encodeURIComponent(CG) + '/case/' + C, { waitUntil: 'networkidle0' });
+      await until(page, () => document.querySelector('.proc-case .addon-action[data-action="cancel"]'), 10000);
+      await page.click('.proc-case .addon-action[data-action="cancel"]');
+      check(await until(page, () => document.querySelector('.proc-case h2 .proc-count.st-cancelled'), 10000), '(b) after Cancel the case page shows its new state without a reload: ' + JSON.stringify(got.slice(-1)));
       // English screenshots for the report
       if (SHOTS) {
         const en = await open(live, '#/processes', 'en');

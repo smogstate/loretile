@@ -25,11 +25,21 @@
    people, so roles are NOT checked (documented) — exclusions always are.
 
    DELEGATION (E9, sign-in on): while a person is absent (people/delegators,
-   one hop) their delegate also gets the cards the ABSENT person's roles meet
-   and that do not exclude them — in the inbox («for <name>», `:for`) and the
+   one hop) their delegate also gets the cards the ABSENT person's roles meet,
+   whose roles the delegate HOLDS themself too (a stand-in never gains a
+   role: they cover an inbox), and that do not exclude them — in the inbox («for <name>», `:for`) and the
    stamp — and may decide one through them: the delegate never excluded
    themselves, the route refused when the card excludes the delegator. The
    card records whom it was decided for (`decided_for`).
+
+   ACTING (wiki/Sign-In.md § 3c): a decide may carry `acting`, the role the
+   person narrowed themself to in the app (their E18 ticket's `acting`) — the
+   claim reads their roles as `people/*acting*` leaves them: narrowing only, a
+   role they do not hold is ignored.
+
+   RESOLVE: a client resolves a conversation it STARTED (its `start` command's
+   answer, or a phase its `post` began) — and every later phase still open —
+   idempotent by the command id; one resolved already answers 200 unchanged.
 
    THE INBOX (`inbox`, `stamp`): open cards whose roles meet the person's and
    that do not exclude them, by deadline — through `card_roles`' index and
@@ -271,12 +281,15 @@
    conditional UPDATE, the core's clock → [status body]. `roles` the
    person's (nil: unknown) when `check-roles?`; `delegators` [{:id :roles}]
    those absent whom the person stands in for — tried when their own roles
-   do not suffice."
-  [cmd card-id status {:keys [person outcome values-ref reason roles check-roles? via delegators]}]
+   in force do not suffice, and only for a card whose roles the person HOLDS
+   themself too (`held`, never narrowed): a stand-in covers an inbox, never
+   gains a role."
+  [cmd card-id status {:keys [person outcome values-ref reason roles held check-roles? via delegators]}]
   (let [c (card-of card-id)
         t (now)
         own? (not (and (= "decided" status) check-roles? c (roles-problem c roles)))
-        fits (when-not own? (filter #(nil? (roles-problem c (:roles %))) delegators))
+        covered (when-not own? (filter #(nil? (roles-problem c (:roles %))) delegators))
+        fits (when (and c (nil? (roles-problem c held))) covered)
         stand-in (when-not own? (first (remove #(excluded? c (:id %)) fits)))]
     (cond
       (nil? c) [404 {:error (str "no card " card-id)}]
@@ -289,6 +302,8 @@
       (and (= "decided" status) (excluded? c (:id person))) [403 {:error "excluded: this person may not decide this card"}]
       (and (not own?) (nil? stand-in) (seq fits))
       [403 {:error "excluded: the person this one stands in for may not decide this card"}]
+      (and (not own?) (seq covered) (empty? fits))
+      [403 {:error (str "not-allowed: a stand-in decides only cards whose roles they hold themselves — decided by " (str/join ", " (:roles c)))}]
       (and (not own?) (nil? stand-in)) [403 {:error (roles-problem c roles)}]
       :else
       (let [n (x! "UPDATE cards SET status=?, decider=?, decider_name=?, decision=?, outcome=?, claimed_at=?, values_ref=?, reason=?, changed=?,
@@ -322,10 +337,48 @@
     (and (some? values-ref) (not (and (string? values-ref) (re-matches #"v-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" values-ref))))
     (refused "values-ref: a vault reference, v-<uuid>")
     :else (let [roles (when check-roles? (people/roles-of (:id person)))   ; read before the claim's lock
+                held (when check-roles? (people/held-roles (:id person)))
                 ds (when check-roles? (delegators-of (:id person)))]
             (once client id b #(claim! id (str card) "decided" {:person person :outcome outcome :values-ref values-ref
-                                                                :roles roles :check-roles? check-roles? :via via :delegators ds})
+                                                                :roles roles :held held :check-roles? check-roles? :via via :delegators ds})
                   (:graph (card-of card))))))
+
+(defn- started-by?
+  "Did `client` start conversation `cid` — its first message carries a
+   command of `client`'s (a `start`, or the `post` that began this phase)
+   whose answer names `cid`?"
+  [client cid]
+  (some? (ffirst (q "SELECT 1 FROM conversations c JOIN commands m ON m.client=? AND m.id=json_extract(c.messages, '$[0].command')
+                     WHERE c.id=? AND coalesce(json_extract(m.answer, '$.conversation.id'), json_extract(m.answer, '$.conversation'))=c.id"
+                    client cid))))
+
+(defn- resolve!
+  "op resolve {conversation note?} → {conversation}: the conversation `client`
+   started resolved by `author` (conv/resolve!), and each later phase still
+   open; one resolved already answers unchanged."
+  [client author {:keys [id conversation note] :as b}]
+  (let [cid (some-> conversation str)
+        gid (when cid (ffirst (q "SELECT graph FROM conversations WHERE id=?" cid)))]
+    (cond
+      (nil? gid) [404 {:error (str "no conversation " conversation)}]
+      (and (:graph b) (not= gid (:graph b))) [404 {:error (str "no conversation " conversation " in " (:graph b))}]
+      (and (some? note) (conv/text-problem note)) (refused (conv/text-problem note))
+      (not (started-by? client cid)) [403 {:error (str "not-allowed: conversation " cid " was started by another client")}]
+      :else
+      ;; conv/resolve! re-indexes in a transaction of its own, so it runs BEFORE `once` records
+      ;; the answer — a crash between leaves it resolved, and the retry answers 200 unchanged
+      (conv/writing
+       (fn []
+         (or (when-not (seq (q "SELECT 1 FROM commands WHERE client=? AND id=?" client id))
+               (let [chain (loop [c cid out [cid]]
+                             (if-let [nxt (when (< (count out) 1000) (ffirst (q "SELECT id FROM conversations WHERE prev=? LIMIT 1" c)))]
+                               (recur nxt (conj out nxt))
+                               out))]
+                 (some (fn [c] (when (= "open" (ffirst (q "SELECT status FROM conversations WHERE id=?" c)))
+                                 (let [[st body] (conv/resolve! gid {:id c :author author :note note})]
+                                   (when-not (= 200 st) [st body]))))
+                       chain)))
+             (once client id b (fn [] [200 {:conversation (summary cid)}]) gid)))))))
 
 (defn- withdraw!
   "op withdraw {card reason} — itself a claim: refused once decided."
@@ -349,8 +402,8 @@
 (defn api
   "POST /api/cards {op id on-behalf-of? via? external-id? …} from named
    client `client` → [status body]: op start | post | decide | withdraw |
-   get. `check-roles?`: a sign-in mode is on."
-  [client {:keys [op id via external-id] obo :on-behalf-of :as b} check-roles?]
+   resolve | get. `check-roles?`: a sign-in mode is on."
+  [client {:keys [op id via external-id acting] obo :on-behalf-of :as b} check-roles?]
   (let [person (when obo {:id (str obo) :name (name-of (str obo))})
         author (or person {:id client :name client})]
     (cond
@@ -360,6 +413,7 @@
       (and check-roles? obo (not (str/starts-with? obo "u-"))) (refused "on-behalf-of: a signed-in person's u- id")
       (and (some? via) (not (and (string? via) (<= 1 (count via) 32)))) (refused "via: the channel, 1–32 characters")
       (and (some? external-id) (not (and (string? external-id) (<= 1 (count external-id) 200)))) (refused "external-id: 1–200 characters")
+      (and (some? acting) (not (and obo (string? acting) (<= 1 (count acting) 100)))) (refused "acting: the role on-behalf-of acts as (1–100 characters)")
       :else
       (let [op (some-> op name)
             c (when (#{"decide" "withdraw" "get"} op) (card-of (:card b)))]
@@ -375,10 +429,13 @@
           (case op
             "start" (if (schema/graph-id? (:graph b)) (start! client author b) (refused "graph: the graph's URN"))
             "post" (post! client author b)
-            "decide" (decide! client person b check-roles?)
+            ;; acting: the role the person narrowed themself to — narrowing only (people/narrow)
+            "decide" (binding [people/*acting* (if acting {:id (str obo) :role acting} people/*acting*)]
+                       (decide! client person b check-roles?))
             "withdraw" (withdraw! client author b)
+            "resolve" (resolve! client author b)
             "get" (if c [200 c] [404 {:error (str "no card " (:card b))}])
-            (refused "op: start, post, decide, withdraw or get")))))))
+            (refused "op: start, post, decide, withdraw, resolve or get")))))))
 
 ;; --- the inbox ---------------------------------------------------------------------------
 
@@ -421,8 +478,11 @@
   (let [roles (person-roles person check-roles?)
         own (open-cards roles [(:id person)])
         seen (set (map :id own))
+        ;; a stand-in sees only the absent person's cards whose roles they hold themself (claim!)
+        mine (when roles (set (map (comp str/lower-case str) (people/held-roles (:id person)))))
         theirs (when roles
-                 (for [d (delegators-of (:id person)) c (open-cards (:roles d) [(:id person) (:id d)])]
+                 (for [d (delegators-of (:id person))
+                       c (open-cards (filterv #(mine (str/lower-case (str %))) (:roles d)) [(:id person) (:id d)])]
                    (assoc c :for (select-keys d [:id :name]))))
         cs (->> (concat own (vals (reduce (fn [m c] (if (or (seen (:id c)) (m (:id c))) m (assoc m (:id c) c))) {} theirs)))
                 (sort-by (juxt #(nil? (:deadline %)) #(or (:deadline %) 0) :created))

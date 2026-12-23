@@ -25,6 +25,9 @@
 
 (defonce ^:private forms (r/atom {}))     ; [gid node] → {:action id :values {} :whole item :tried? bool}
 (defonce ^:private answers (r/atom {}))   ; [gid node] → {:label :busy? :href :text :error}
+;; how many actions the add-on answered done: a view of what they change (a process's
+;; cases, a case's state) watches it and asks again (loretile.processes)
+(defonce answered (r/atom 0))
 
 (defn label "An action's label in the app's language, else English, else any." [{l :label id :id}]
   (or (get l @i18n/locale) (:en l) (first (vals l)) id))
@@ -62,7 +65,7 @@
   (let [k [gid node]]
     (swap! forms dissoc k)
     (swap! answers assoc k {:label (label a) :busy? true})
-    (-> (p/let [^js tr (js/fetch "api/ticket" #js {:method "POST" :headers #js {"content-type" "application/edn"} :body (pr-str {:client (:addon a)})})
+    (-> (p/let [^js tr (js/fetch "api/ticket" #js {:method "POST" :headers #js {"content-type" "application/edn"} :body (pr-str {:client (:addon a) :locale (name @i18n/locale)})})
                 tt (.text tr)
                 _ (when-not (.-ok tr) (p/rejected (ex-info (words tt (.-status tr)) {})))
                 ^js r (js/fetch (:url a) #js {:method "POST"
@@ -75,7 +78,8 @@
                 ;; «where is it»: its view shown on the map, its title said
                 (do (swap! answers assoc k {:label (label a) :text (:title v)})
                     (open-view! (or (:graph v) gid) (:view-text v)))
-                (swap! answers assoc k {:label (label a) :href (when (map? v) (link-of v)) :text (when (map? v) (:text v))})))
+                (swap! answers assoc k {:label (label a) :href (when (map? v) (link-of v)) :text (when (map? v) (:text v))}))
+              (swap! answered inc))
             (swap! answers assoc k {:label (label a) :error (words text (.-status r))})))
         (p/catch (fn [e] (swap! answers assoc k {:label (label a)
                                                   :error (if (instance? js/TypeError e) (t :ui/action-unreachable) (ex-message e))}))))))
@@ -121,7 +125,7 @@
                              :upload {:client (:addon open) :url (str/replace (:url open) #"/action$" "/upload")
                                       :headers {"x-graph" gid "x-process" node}}
                              :on-cancel #(swap! forms dissoc k)
-                             :submits [{:label (t :ui/action-send {"{label}" (label open)})
+                             :submits [{:label (label open)
                                         :attrs {:class "addon-action-send"}
                                         :on-submit (fn [it] (run-action! gid node open (:props it) (when (seq (:links it)) (parts/input-of p it))) true)}]}]])
        (when (and open (empty? (:wizard open)))
@@ -139,7 +143,7 @@
                           (if (seq (parts/blocking p whole))
                             (do (swap! forms assoc-in [k :tried?] true) (r/after-render (fn [] (parts/focus-first-problem! ".addon-action-form"))))
                             (run-action! gid node open values (when (seq (:links whole)) (parts/input-of p whole)))))}
-            (t :ui/action-send {"{label}" (label open)})]
+            (label open)]
            [:button.btn.addon-action-cancel {:on-click #(swap! forms dissoc k)} (t :ui/cancel)]]])
        (cond
          busy? [:p.muted.addon-action-busy (t :ui/action-busy {"{label}" (:label ans)})]

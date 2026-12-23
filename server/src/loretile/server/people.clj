@@ -23,6 +23,7 @@
    E10: `channels` — a person's links (mail, teams, telegram) and preferred
    channel, the mail defaulting to `people.email`. Never logged."
   (:require [clojure.data.json :as json]
+            [clojure.set]
             [clojure.string :as str]
             [loretile.server.config :as config]
             [loretile.server.directory :as directory]
@@ -110,25 +111,48 @@
   [id]
   (some-> (held-roles id) (narrow (when (= (str id) (:id *acting*)) (:role *acting*)))))
 
-(defn- held-roles
-  "Person `id`'s groups, or nil for nobody known.
-   With [:auth :directory] on: the directory's, cached `:cache-s` per person;
-   a person it does not know has none; a failure → their groups as of the
+(defn held-roles
+  "Person `id`'s groups — every role they HOLD, never narrowed — or nil for
+   nobody known. With [:auth :directory] on: the directory's, cached `:cache-s`
+   per person (read before the person's row: a hit asks no table); a person it
+   does not know has none and is `gone?`; a failure → their groups as of the
    last sign-in (the log names the reason only). Else those groups."
   [id]
-  (when-let [p (person id)]
-    (let [cfg (config/get-in-config [:auth :directory])
-          now (System/currentTimeMillis)
-          hit (get @looked-up (:id p))]
-      (cond
-        (not (:source cfg)) (:groups p)
-        (and hit (< (- now (:at hit)) (* 1000 (or (:cache-s cfg) 300)))) (:groups hit)
-        :else (let [r (directory/lookup cfg p)
-                    g (cond (:groups r) (vec (:groups r))
-                            (:not-found r) []
-                            :else (do (log "directory: roles as of the last sign-in —" (:error r)) (:groups p)))]
-                (swap! looked-up assoc (:id p) {:at now :groups g})
-                g)))))
+  (let [cfg (config/get-in-config [:auth :directory])
+        now (System/currentTimeMillis)
+        hit (get @looked-up (str id))]
+    (if (and (:source cfg) hit (< (- now (:at hit)) (* 1000 (or (:cache-s cfg) 300))))
+      (:groups hit)
+      (when-let [p (person id)]
+        (if-not (:source cfg)
+          (:groups p)
+          (let [r (directory/lookup cfg p)
+                g (cond (:groups r) (vec (:groups r))
+                        (:not-found r) []
+                        :else (do (log "directory: roles as of the last sign-in —" (:error r)) (:groups p)))]
+            (swap! looked-up assoc (:id p) {:at now :groups g :gone (boolean (:not-found r))})
+            g))))))
+
+(defn directory? "Are roles read from the IdP's directory ([:auth :directory :source])?" []
+  (boolean (config/get-in-config [:auth :directory :source])))
+
+(defn gone?
+  "Has the directory answered that person `id` is not there (not found, or
+   disabled) — as of its cached answer (`held-roles`, at most `:cache-s` old)?"
+  [id]
+  (when (directory?)
+    (held-roles id)
+    (boolean (:gone (get @looked-up (str id))))))
+
+(defn in-force
+  "Signed-in person `p` with the roles they hold NOW (C5): with the directory
+   on, `held-roles` — the one source the cards read too, cached — instead of
+   those frozen into a session or a token at sign-in; without one, `p`'s own
+   (the header's, the session's — the same as `people.groups`)."
+  [p]
+  (if-let [g (and p (directory?) (graphs/configured?) (held-roles (:id p)))]
+    (assoc p :roles (vec g))
+    p))
 
 ;; --- sessions ----------------------------------------------------------------------------
 ;; the table is the truth; `live` a cache of it (one process per database), so a
@@ -171,6 +195,10 @@
   (x! "DELETE FROM sessions WHERE id_hash=?" id-hash)
   (swap! live dissoc id-hash))
 
+(defn end-sessions-of! "Every session of person `id` ended (the directory says they are gone)." [id]
+  (x! "DELETE FROM sessions WHERE person=?" (str id))
+  (swap! live (fn [m] (into {} (remove #(= (str id) (:id (:person (val %))))) m))))
+
 ;; --- E9: absence and delegation ------------------------------------------------------------
 
 (defn- name-of [id] (or (not-empty (str (ffirst (q "SELECT name FROM people WHERE id=?" (str id))))) (str id)))
@@ -195,27 +223,45 @@
   (x! "INSERT INTO absence_log (person, delegate, from_ms, to_ms, action, by, at) VALUES (?,?,?,?,?,?,?)"
       person delegate from to action by (System/currentTimeMillis)))
 
+(defn- shares-a-role?
+  "Does `b` hold at least one role `a` holds (any case)?"
+  [a b]
+  (let [lc #(set (map (comp str/lower-case str) %))]
+    (boolean (seq (clojure.set/intersection (lc (held-roles a)) (lc (held-roles b)))))))
+
 (defn absence-problem
-  "Why person `id` may not be absent `from`–`to` with `delegate`, or nil."
+  "Why person `id` may not be absent `from`–`to` with `delegate`, or nil: at
+   most [:auth :max-absence-days] ahead, from no earlier than a day ago, the
+   delegate someone known here who holds a role in common with `id` (a
+   stand-in covers an inbox, never gains a role — cards/claim!)."
   [id {:keys [from to delegate]}]
-  (cond
-    (not (and (integer? from) (integer? to))) "from, to: epoch milliseconds"
-    (<= to from) "to: after from"
-    (<= to (System/currentTimeMillis)) "to: in the future"
-    (not (and (string? delegate) (<= 1 (count delegate) 64))) "delegate: a person's id"
-    (= delegate id) "delegate: someone else"
-    (nil? (person delegate)) "delegate: nobody known here — they must have signed in once"))
+  (let [now (System/currentTimeMillis)
+        day 86400000
+        days (or (config/get-in-config [:auth :max-absence-days]) 30)]
+    (cond
+      (not (and (integer? from) (integer? to))) "from, to: epoch milliseconds"
+      (<= to from) "to: after from"
+      (<= to now) "to: in the future"
+      (< from (- now day)) "from: at most a day ago"
+      (> to (+ (max from now) (* days day))) (str "to: an absence lasts at most " days " days")
+      (not (and (string? delegate) (<= 1 (count delegate) 64))) "delegate: a person's id"
+      (= delegate id) "delegate: someone else"
+      (nil? (person delegate)) "delegate: nobody known here — they must have signed in once"
+      (not (shares-a-role? id delegate)) "delegate: someone who holds one of your roles")))
 
 (defn set-absence!
   "Person `id` absent `from`–`to`, `delegate` standing in — replacing one set
-   before; logged. → nil, or why not."
+   before; logged, a refusal too (its action «refused: <why>»). → nil, or why not."
   [id {:keys [from to delegate] :as a}]
-  (or (absence-problem id a)
-      (proj/transact! (db) (fn []
-                             (x! "INSERT OR REPLACE INTO absences (person, delegate, from_ms, to_ms, at) VALUES (?,?,?,?,?)"
-                                 id delegate from to (System/currentTimeMillis))
-                             (log! id delegate from to "set" id)
-                             nil))))
+  (if-let [why (absence-problem id a)]
+    (do (when (person id)
+          (log! id (when (string? delegate) delegate) (when (integer? from) from) (when (integer? to) to) (str "refused: " why) id))
+        why)
+    (proj/transact! (db) (fn []
+                           (x! "INSERT OR REPLACE INTO absences (person, delegate, from_ms, to_ms, at) VALUES (?,?,?,?,?)"
+                               id delegate from to (System/currentTimeMillis))
+                           (log! id delegate from to "set" id)
+                           nil))))
 
 (defn clear-absence!
   "Person `id`'s absence ended (none: nothing happens); logged."

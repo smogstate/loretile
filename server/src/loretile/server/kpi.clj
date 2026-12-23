@@ -12,6 +12,7 @@
    connection), the graphs' summaries. Bounded: at most `graph-cap` graphs,
    and graphs past `budget-ms` are left out (`:partial`)."
   (:require [clojure.data.json :as json]
+            [clojure.string :as str]
             [loretile.fold :as fold]
             [loretile.graph-store :as gs]
             [loretile.schema :as schema]
@@ -62,38 +63,66 @@
 (def checked-cap "Nodes a graph's conformance is checked on, at most (by id: «of N checked»)." 2000)
 (def kg-cap "A graph bigger than this (accepted nodes) is not built whole for link rules and the model check." 5000)
 
+(defn- engine-kinds
+  "Graph heads `h`'s ENGINE node types as the projection writes a kind
+   (\":name\"): a record type (E8) or one with a field a client writes
+   (`written-by` — Flow's case: its state, initiator, release). An engine
+   keeps such nodes; no person reviews them or links them by hand."
+  [h]
+  (let [p (fold/profile h)]
+    (vec (for [{:keys [id]} (:node-types p)
+               :when (or (typing/record-type? p id) (seq (:written-by (typing/field-marks p id))))]
+           (str ":" (typing/key-name id))))))
+
+(defn- people-own
+  "A condition: for graph heads `h`, nothing of an engine's (`engine-kinds`);
+   a record graph (`fold/records-graph?`) has nothing a person reviews.
+   `col` the kind's column (an alias's)."
+  [h col]
+  (let [ks (engine-kinds h)]
+    (cond (fold/records-graph? h) "0"
+          (seq ks) (str col " NOT IN (" (str/join "," (map #(str "'" (str/replace % "'" "''") "'") ks)) ")")
+          :else "1")))
+
 (defn- graph-figures
   "Graph `gid`'s rows since `from` (ms): review coverage and the reviews (with
    when their node was added and who reviewed), reopened reviews, new nodes,
    orphans, stale material, who changed what, a sample of current nodes for
-   the type check, whether it holds competency questions."
+   the type check, whether it holds competency questions. Coverage, reviews,
+   reopened reviews and orphans leave an engine's nodes out (`people-own`):
+   Flow's cases are no one's to review."
   [gid from]
-  (graphs/read-graph
+  (let [h (graphs/heads gid)]
+   (graphs/read-graph
    gid
    (fn [db _]
-     (let [one (fn [sql & ps] (first (apply proj/rows db sql ps)))
+     (let [mine (str own " AND " (people-own h "json_extract(data, '$.kind')"))
+           mine-r (people-own h "json_extract(r.data, '$.kind')")
+           mine-p (people-own h "json_extract(p.data, '$.kind')")
+           mine-n (str own " AND " (people-own h "json_extract(n.data, '$.kind')"))
+           one (fn [sql & ps] (first (apply proj/rows db sql ps)))
            col (fn [sql & ps] (mapv first (apply proj/rows db sql ps)))
            cnt (fn [sql & ps] (or (ffirst (apply proj/rows db sql ps)) 0))
            [accepted reviewed oldest]
            (one (str "SELECT count(*), count(reviewed), min(CASE WHEN reviewed IS NULL THEN " at-of " END)"
-                     " FROM nodes WHERE graph=? AND class='concepts' AND status='accepted' AND to_seq IS NULL AND " own) gid)
+                     " FROM nodes WHERE graph=? AND class='concepts' AND status='accepted' AND to_seq IS NULL AND " mine) gid)
            first-row "(SELECT json_extract(f.data, '$.\"changed-at\"') FROM nodes f WHERE f.graph=r.graph AND f.id=r.id AND f.class='concepts' ORDER BY f.from_seq LIMIT 1)"]
        {:accepted (or accepted 0) :reviewed (or reviewed 0) :oldest oldest
         ;; each mark once: it is carried on by the rows after it (one version per change)
         :reviews (vec (proj/rows db (str "SELECT DISTINCT r.id, json_extract(r.data, '$.reviewed.at') AS at, json_extract(r.data, '$.reviewed.by'), " first-row
-                                         " FROM nodes r WHERE r.graph=? AND r.class='concepts' AND r.reviewed IS NOT NULL AND r.reviewed NOT IN ('include','record')"
+                                         " FROM nodes r WHERE r.graph=? AND r.class='concepts' AND r.reviewed IS NOT NULL AND r.reviewed NOT IN ('include','record') AND " mine-r
                                          " AND at >= ? ORDER BY at, r.id") gid from))
         ;; a review taken off by a change of what the node says (fold/reopened): the row
         ;; after a reviewed one, unreviewed, its words or properties changed
         :reopened (col (str "SELECT json_extract(n.data, '$.\"changed-at\"') AS at FROM nodes p JOIN nodes n ON n.graph=p.graph AND n.id=p.id AND n.from_seq=p.to_seq"
-                            " WHERE p.graph=? AND p.class='concepts' AND n.class='concepts' AND p.reviewed IS NOT NULL AND p.reviewed NOT IN ('include','record')"
+                            " WHERE p.graph=? AND p.class='concepts' AND n.class='concepts' AND p.reviewed IS NOT NULL AND p.reviewed NOT IN ('include','record') AND " mine-p
                             " AND n.reviewed IS NULL AND (n.title IS NOT p.title OR n.text_hash IS NOT p.text_hash"
                             " OR json_extract(n.data, '$.properties') IS NOT json_extract(p.data, '$.properties')) AND at >= ? ORDER BY at") gid from)
         ;; a node's first accepted row: when it was added
         :added (col (str "SELECT json_extract(n.data, '$.\"changed-at\"') AS at FROM nodes n WHERE n.graph=? AND n.class='concepts'"
                          " AND (n.reviewed IS NOT 'include') AND n.from_seq = (SELECT min(m.from_seq) FROM nodes m WHERE m.graph=n.graph AND m.id=n.id AND m.class='concepts')"
                          " AND at >= ? ORDER BY at") gid from)
-        :orphans (cnt (str "SELECT count(*) FROM nodes n WHERE n.graph=? AND n.class='concepts' AND n.status='accepted' AND n.to_seq IS NULL AND " own
+        :orphans (cnt (str "SELECT count(*) FROM nodes n WHERE n.graph=? AND n.class='concepts' AND n.status='accepted' AND n.to_seq IS NULL AND " mine-n
                            " AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.graph=n.graph AND e.\"from\"=n.id AND e.to_seq IS NULL)"
                            " AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.graph=n.graph AND e.\"to\"=n.id AND e.to_seq IS NULL)") gid)
         :stale (cnt "SELECT count(*) FROM nodes WHERE graph=? AND class='objects' AND to_seq IS NULL AND json_extract(data, '$.\"stale?\"') = 1" gid)
@@ -101,7 +130,7 @@
         :actors (vec (sort (concat (proj/rows db (str "SELECT json_extract(data, '$.\"changed-by\"') AS who, count(*) FROM nodes WHERE graph=? AND " at-of " >= ? GROUP BY who ORDER BY who") gid from)
                                    (proj/rows db (str "SELECT json_extract(data, '$.\"changed-by\"') AS who, count(*) FROM edges WHERE graph=? AND " at-of " >= ? GROUP BY who ORDER BY who") gid from))))
         :sample (col (str "SELECT data FROM nodes WHERE graph=? AND class='concepts' AND status='accepted' AND to_seq IS NULL AND " own " ORDER BY id LIMIT " checked-cap) gid)
-        :cqs? (pos? (cnt "SELECT count(*) FROM nodes WHERE graph=? AND class='cqs' AND to_seq IS NULL" gid))}))))
+        :cqs? (pos? (cnt "SELECT count(*) FROM nodes WHERE graph=? AND class='cqs' AND to_seq IS NULL" gid))})))))
 
 (defn- questions-of
   "Graph `gid`'s competency questions (loretile.server.questions, counted in

@@ -36,8 +36,9 @@
 (defn- call
   "A request through the server's routes as `login` with `roles`, acting as
    `acting` (the cookie) → [status body-text]."
-  [path body & {:keys [login roles acting method] :or {method "POST"}}]
+  [path body & {:keys [login roles acting method lang] :or {method "POST"}}]
   (let [h (doto (Headers.) (.add "Content-Type" "application/edn") (.add "LORETILE_USER" login) (.add "LORETILE_ROLES" roles))
+        _ (when lang (.add h "Accept-Language" lang))
         out (ByteArrayOutputStream.)
         status (atom nil)]
     (when acting (.add h "Cookie" (str "other=1; loretile-active-role=" (java.net.URLEncoder/encode ^String acting "UTF-8"))))
@@ -64,6 +65,15 @@
   (is (nil? (:acting (main/acting {:id "u-1" :roles ["admin" "advisor"]} "owner"))) "an unheld role: not acting")
   (is (nil? (:acting (main/acting {:id "u-1" :roles ["advisor"]} "advisor"))) "one role: nothing to narrow"))
 
+(deftest acting-never-lifts-viewer
+  (let [p (main/acting {:id "u-1" :roles ["viewer" "credit-officer"]} "credit-officer")]
+    (is (= ["credit-officer"] (:roles p)))
+    (is (= 403 (first (main/role-refusal p "append" {}))) "acting as another role: still a viewer")
+    (is (= 403 (first (main/role-refusal p "conversations" {:op "post"})))))
+  (is (nil? (main/role-refusal (main/acting {:id "u-1" :roles ["viewer" "admin"]} nil) "append" {})) "admin wins over viewer")
+  (is (= 403 (first (main/role-refusal (main/acting {:id "u-1" :roles ["viewer" "admin"]} "viewer") "append" {}))))
+  (is (nil? (main/role-refusal (main/acting {:id "u-1" :roles ["credit-officer"]} "credit-officer") "append" {}))))
+
 (defn- e [gid id & ops] {:ev/id id :ev/ns gid :ev/actor "a-anna" :ev/ts 1792540800000 :ev/type :change :ops (vec ops)})
 
 (deftest tasks-tickets-and-roles-follow-the-active-role
@@ -84,16 +94,24 @@
                              cid))
            adv (card "advisor") clk (card "clerk")
            inbox (fn [acting] (set (map :id (:tasks (json/read-str (second (call "/api/tasks" {:op "inbox"} :login login :roles roles :acting acting)) :key-fn keyword)))))
-           roles-in (fn [acting] (let [[st b] (call "/api/ticket" {:client "flow"} :login login :roles roles :acting acting)]
-                                   (is (= 200 st) b)
-                                   (:roles (ticket/verify key40 (:ticket (json/read-str b :key-fn keyword)) {:aud "flow"}))))]
+           claims (fn [acting & [body lang]]
+                    (let [[st b] (call "/api/ticket" (merge {:client "flow"} body) :login login :roles roles :acting acting :lang lang)]
+                      (is (= 200 st) b)
+                      (ticket/verify key40 (:ticket (json/read-str b :key-fn keyword)) {:aud "flow"})))
+           roles-in (comp :roles claims)]
        (testing "all my roles: both cards, every role on the ticket"
          (is (every? (inbox nil) [adv clk]))
          (is (= ["admin" "advisor" "clerk"] (roles-in nil))))
        (testing "acting as the advisor: the advisor's card only, the ticket narrowed"
          (is (contains? (inbox "advisor") adv))
          (is (not (contains? (inbox "advisor") clk)))
-         (is (= ["advisor"] (roles-in "advisor"))))
+         (is (= ["advisor"] (roles-in "advisor")))
+         (is (= "advisor" (:acting (claims "advisor"))) "the active role, signed: the client passes it on as the cards door's acting")
+         (is (nil? (:acting (claims nil)))))
+       (testing "the reader's locale on the ticket: the body's, else Accept-Language's first known, else the demos' language"
+         (is (= "de" (:locale (claims nil {:locale "de"} "en-US,en"))))
+         (is (= "en" (:locale (claims nil {:locale "fr"} "fr-FR, en-GB;q=0.8, ru;q=0.5"))))
+         (is (= (get-in @config/current [:app :demos-locale]) (:locale (claims nil nil "fr")))))
        (testing "an unheld role is ignored: all roles"
          (is (= ["admin" "advisor" "clerk"] (roles-in "owner"))))
        (testing "people/roles-of narrows only the acting person's"

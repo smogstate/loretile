@@ -12,10 +12,12 @@
             [loretile.server.config :as config]
             [loretile.server.directory :as directory]
             [loretile.server.graphs :as graphs]
+            [loretile.server.main :as main]
             [loretile.server.people :as people]
             [loretile.server.test-model :as tm])
-  (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
-           (java.net InetSocketAddress)
+  (:import (com.sun.net.httpserver Headers HttpExchange HttpHandler HttpServer)
+           (java.io ByteArrayInputStream ByteArrayOutputStream)
+           (java.net InetSocketAddress URI)
            (java.nio.charset StandardCharsets)
            (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
@@ -127,7 +129,7 @@
           (let [{:keys [path query]} (first @seen)
                 q (java.net.URLDecoder/decode query "UTF-8")]
             (is (= "/scim/v2/Users" path))
-            (is (= "filter=emails.value eq \"olga@acme.test\"&attributes=groups" q)))
+            (is (= "filter=emails.value eq \"olga@acme.test\"&attributes=groups,active" q)))
           (is (= [] (people/roles-of nobody)) "not in the directory: no roles")
           (testing "cached per person"
             (people/roles-of olga)
@@ -150,6 +152,48 @@
         (is (= "https://f/u" (get-in (config/build {:clients {"flow" {:upload-url "https://f/u"}}} {}) [:clients "flow" :upload-url]))))
       (finally (.stop s 0)))))
 
+;; --- C5: every request reads the roles held NOW, from the directory ---------------------------
+
+(defn- call
+  "GET `path` through the server's routes as header-mode `login` with `roles` → [status body-text]."
+  [path login roles]
+  (let [h (doto (Headers.) (.add "LORETILE_USER" login) (.add "LORETILE_ROLES" roles))
+        out (ByteArrayOutputStream.) status (atom nil)]
+    (#'main/route! (proxy [HttpExchange] []
+                     (getRequestMethod [] "GET") (getRequestURI [] (URI. path)) (getRequestHeaders [] h)
+                     (getRequestBody [] (ByteArrayInputStream. (byte-array 0))) (getResponseHeaders [] (Headers.))
+                     (sendResponseHeaders [s _] (reset! status s)) (getResponseBody [] out) (close [])))
+    [@status (.toString out "UTF-8")]))
+
+(deftest roles-in-force-are-the-directorys-and-a-leaver-is-signed-out
+  (let [seen (atom [])
+        in-dir (atom {"olga@acme.test" {"groups" [{"display" "staff"}]} "ivan@acme.test" {"groups" [{"display" "admin"}] "active" false}})
+        s (serve! seen (fn [{:keys [query]}]
+                         (let [q (java.net.URLDecoder/decode (str query) "UTF-8")
+                               hit (some (fn [[mail u]] (when (str/includes? q (str "\"" mail "\"")) u)) @in-dir)]
+                           [200 (json/write-str {"Resources" (if hit [hit] [])})])))
+        cfg {:source "scim" :url (str (url-of s) "scim/v2") :token-ref "env:SCIM_TOKEN" :match "emails.value" :by "email" :cache-s 300}
+        hidden (str "urn:test:delegation:hidden-" (subs (str (random-uuid)) 0 8))]
+    (graphs/append! hidden [{:ev/id (str (random-uuid)) :ev/ns hidden :ev/actor "a-anna" :ev/ts 1 :ev/type :change :ops [[:graph-set {:title "Hidden"}]]}] 0)
+    (try
+      (binding [directory/*env* {"SCIM_TOKEN" "scim-tok"}]
+        (with-config {:auth {:trust-headers true :directory cfg}}
+          (testing "the header says admin, the directory says staff: staff — no graph only an admin sees"
+            (let [[st body] (call "/api/graphs" "olga@acme.test" "admin")]
+              (is (= 200 st))
+              (is (not (str/includes? body hidden)))))
+          (testing "disabled in the directory: refused, and every session of theirs ended"
+            (let [ivan (:id (main/person (proxy [HttpExchange] [] (getRequestHeaders [] (doto (Headers.) (.add "LORETILE_USER" "ivan@acme.test"))))))]
+              (someone! ivan "ivan@acme.test" ["admin"] "ivan@acme.test")
+              (people/session! "sess-ivan" {:id ivan :name "Иван" :roles ["admin"]} (+ (System/currentTimeMillis) 3600000))
+              (is (some? (people/session "sess-ivan")))
+              (is (= 401 (first (call "/api/graphs" "ivan@acme.test" "admin"))))
+              (is (nil? (people/session "sess-ivan")) "signed out")))))
+      (testing "no directory: the header's roles stay the source"
+        (with-config {:auth {:trust-headers true}}
+          (is (str/includes? (second (call "/api/graphs" (str "h-" (random-uuid) "@acme.test") "admin")) hidden))))
+      (finally (.stop s 0)))))
+
 ;; --- absence and delegation --------------------------------------------------------------------
 
 (defn- e [gid id & ops] {:ev/id id :ev/ns gid :ev/actor "a-anna" :ev/ts 1792540800000 :ev/type :change :ops (vec ops)})
@@ -163,7 +207,7 @@
 (defn- task [conv card] (let [id (cmd)] (ok (door {:op "post" :id id :conversation conv :card (merge {:task true :title "Одобрить" :outcomes ["approve"]} card)})) id))
 
 (deftest absence-is-set-replaced-cleared-and-audited
-  (let [a (someone! (uid) "Алла" ["x"]) b (someone! (uid) "Борис" ["y"]) c (someone! (uid) "Сеня" ["z"])
+  (let [a (someone! (uid) "Алла" ["x"]) b (someone! (uid) "Борис" ["x" "y"]) c (someone! (uid) "Сеня" ["X" "z"])
         now (System/currentTimeMillis)]
     (is (re-find #"someone else" (people/set-absence! a {:from now :to (+ now 1000) :delegate a})))
     (is (re-find #"nobody known" (people/set-absence! a {:from now :to (+ now 1000) :delegate (uid)})))
@@ -185,7 +229,10 @@
       (is (empty? (people/delegators c (+ now 60000)))))
     (people/clear-absence! a)
     (is (nil? (people/absence-of a)))
-    (is (= [["set" b] ["set" c] ["clear" c]] (map (juxt :action :delegate) (people/absence-log a))) "the audit: every set and the clear")
+    (is (= [["set" b] ["set" c] ["clear" c]] (map (juxt :action :delegate) (remove #(str/starts-with? (:action %) "refused") (people/absence-log a))))
+        "the audit: every set and the clear")
+    (is (= ["refused: delegate: someone else" "refused: delegate: nobody known here — they must have signed in once"]
+           (take 2 (map :action (people/absence-log a)))) "… and every refusal, with its reason")
     (is (every? #(= a (:by %)) (people/absence-log a)))
     (testing "the browser's door"
       (let [{:keys [absence delegations-to-me person]} (second (people/api {:id b :name "Борис"} {:op "me"}))]
@@ -200,12 +247,14 @@
 (deftest a-delegate-decides-for-the-absent-within-the-period
   (let [role (str "officer-" (random-uuid))
         officer (someone! (uid) "Ольга" [role])
-        deputy (someone! (uid) "Денис" ["clerk"])
+        ;; the deputy holds the officer's role too (a stand-in never gains one) but acts as the clerk
+        deputy (someone! (uid) "Денис" ["clerk" role])
         stranger (someone! (uid) "Пётр" ["clerk"])
         conv (:id (:conversation (ok (door {:op "start" :id (cmd) :graph g :target {:kind "node" :id "case1"} :title "Дело"}))))
         mine (fn [p] (set (map :id (cards/inbox {:id p} true))))
         now (System/currentTimeMillis)
         c1 (task conv {:roles [role] :deadline (+ now 3600000)})]
+   (binding [people/*acting* {:id deputy :role "clerk"}]
     (testing "before the absence: not the deputy's"
       (is (not (contains? (mine deputy) c1)))
       (is (= 403 (first (door {:op "decide" :id (cmd) :card c1 :outcome "approve" :on-behalf-of deputy})))))
@@ -248,7 +297,58 @@
         (is (not (contains? (mine deputy) c4)))
         (is (= 403 (first (door {:op "decide" :id (cmd) :card c4 :outcome "approve" :on-behalf-of deputy}))))))
     (testing "sign-in off: no delegation (every card is everyone's, roles unchecked)"
-      (is (nil? (:for (first (cards/inbox {:id deputy} false))))))))
+      (is (nil? (:for (first (cards/inbox {:id deputy} false)))))))))
+
+(deftest acting-narrows-a-decision-at-the-client-door
+  ;; the edge passes the ticket's `acting` on: the person decides as that role alone
+  (let [officer-role (str "credit-officer-" (random-uuid))
+        officer (someone! (uid) "Ольга" [officer-role])
+        both (someone! (uid) "Вера" ["advisor" officer-role])
+        conv (:id (:conversation (ok (door {:op "start" :id (cmd) :graph g :target {:kind "node" :id "case1"} :title "Дело"}))))
+        now (System/currentTimeMillis)]
+    (is (nil? (people/set-absence! officer {:from (- now 1000) :to (+ now 600000) :delegate both})))
+    (testing "acting as the advisor: decided FOR the absent officer"
+      (let [c (task conv {:roles [officer-role]})
+            {:keys [decision]} (ok (door {:op "decide" :id (cmd) :card c :outcome "approve" :on-behalf-of both :acting "advisor"}))]
+        (is (= [both officer] [(:decided-by decision) (:for decision)]))
+        (is (= officer (:decided-for (cards/card-of c))))))
+    (testing "without acting: as themself"
+      (let [c (task conv {:roles [officer-role]})]
+        (is (nil? (get-in (ok (door {:op "decide" :id (cmd) :card c :outcome "approve" :on-behalf-of both})) [:decision :for])))
+        (is (nil? (:decided-for (cards/card-of c))))))
+    (testing "an unheld role is ignored (narrowing only); acting needs on-behalf-of"
+      (let [c (task conv {:roles [officer-role]})]
+        (is (nil? (get-in (ok (door {:op "decide" :id (cmd) :card c :outcome "approve" :on-behalf-of both :acting "admin"})) [:decision :for]))))
+      (is (= 400 (first (door {:op "decide" :id (cmd) :card "x" :outcome "approve" :acting "advisor"})))))
+    (people/clear-absence! officer)))
+
+(deftest an-absence-is-bounded-and-shares-a-role
+  (let [a (someone! (uid) "Алла" ["x"]) b (someone! (uid) "Борис" ["x"]) z (someone! (uid) "Зоя" ["z"])
+        now (System/currentTimeMillis) day 86400000]
+    (is (re-find #"at most 30 days" (people/set-absence! a {:from now :to (+ now (* 31 day)) :delegate b})) "the default cap")
+    (is (nil? (people/set-absence! a {:from now :to (+ now (* 29 day)) :delegate b})))
+    (is (re-find #"a day ago" (people/set-absence! a {:from (- now (* 2 day)) :to (+ now day) :delegate b})) "no backdating")
+    (with-config {:auth {:max-absence-days 2}}
+      (is (re-find #"at most 2 days" (people/set-absence! a {:from now :to (+ now (* 3 day)) :delegate b}))))
+    (is (re-find #"one of your roles" (people/set-absence! a {:from now :to (+ now day) :delegate z})) "a stand-in holds a role in common")
+    (is (= 30 (get-in (config/build {} {}) [:auth :max-absence-days])))
+    (is (= 7 (get-in (config/build {} {"AUTH_MAX_ABSENCE_DAYS" "7"}) [:auth :max-absence-days])))))
+
+(deftest a-stand-in-never-gains-a-role
+  (let [role (str "officer-" (random-uuid))
+        officer (someone! (uid) "Ольга" [role])
+        deputy (someone! (uid) "Денис" ["clerk" role])
+        conv (:id (:conversation (ok (door {:op "start" :id (cmd) :graph g :target {:kind "node" :id "case1"} :title "Дело"}))))
+        now (System/currentTimeMillis)
+        c1 (task conv {:roles [role]})]
+    (is (nil? (people/set-absence! officer {:from (- now 1000) :to (+ now 600000) :delegate deputy})))
+    ;; the deputy loses the officer's role after the absence was set (the directory, a new sign-in)
+    (someone! deputy "Денис" ["clerk"])
+    (is (not (contains? (set (map :id (cards/inbox {:id deputy} true))) c1)) "not in the inbox")
+    (let [[st body] (door {:op "decide" :id (cmd) :card c1 :outcome "approve" :on-behalf-of deputy})]
+      (is (= 403 st))
+      (is (re-find #"hold themselves" (:error body)) "the refusal says why"))
+    (is (= "open" (:status (cards/card-of c1))))))
 
 ;; --- channels ------------------------------------------------------------------------------------
 

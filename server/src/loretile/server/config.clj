@@ -4,7 +4,10 @@
    environment. Each key path doubles as its environment name, Spring
    style: [:llm :token-ttl-ms] is LLM_TOKEN_TTL_MS. The file is re-read
    every [:config :reload-ms]; a file that cannot be read or does not fit
-   the spec keeps the last good config."
+   the spec keeps the last good config. The WHOLE `:auth` section is read
+   once, at start (-main judges its combinations there): a reload that
+   changes it keeps the one in force and logs so — sign-in changes only on
+   restart."
   (:require [clojure.data.json :as json]
             [clojure.edn :as edn]
             [clojure.string :as str]
@@ -70,6 +73,7 @@
    [[:auth :allowed-domains] :strings nil]      ; admit only these verified email domains (oidc, bearer); unset: everyone the IdP signs in
    [[:auth :allowed-groups] :strings nil]       ; admit only members of these groups (the roles claim; oidc, bearer); unset: everyone
    [[:auth :new-graph-access] :keyword :viewer] ; what everyone signed in gets on a NEW graph (its maker owns it): :none, :viewer or :editor
+   [[:auth :max-absence-days] :int 30]           ; an absence (a stand-in covering a person's inbox) ends at most this many days ahead
    ;; E9: a person's roles from the IdP's DIRECTORY (loretile.server.directory), not only the roles claim at sign-in; off while :source is unset
    [[:auth :directory :source] :string nil]      ; "cognito" (AdminListGroupsForUser, keys from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN) or "scim" (GET <url>/Users)
    [[:auth :directory :region] :string nil]      ; cognito: the user pool's region, e.g. eu-central-1
@@ -264,19 +268,27 @@
 
 (defn get-in-config [path] (get-in @current path))
 
+(defn kept-auth
+  "Config `c` read again while `old` is in force: `old`'s `:auth` kept (logged
+   when `c` would change it) — the sign-in's settings change only on restart."
+  [old c]
+  (if (and old (not= (:auth old) (:auth c)))
+    (do (log "config: [:auth …] changed in the file — ignored: auth settings change only on restart")
+        (assoc c :auth (:auth old)))
+    c))
+
 (defn load!
   "Reads the file when it changed; returns true when a new config is in
    force — one that differs from the last (environment variables alone, or
    a file touched but not changed: nothing new, false). Throws when the file
-   is unreadable or invalid."
-  []
-  (let [loc (location)
-        env (System/getenv)
-        r (when loc (read-source loc @version))]
-    (when-not (= r :unchanged)
-      (reset! version (:version r))
-      (let [c (build (some-> r :text edn/read-string) env)]
-        (not= c (first (reset-vals! current c)))))))
+   is unreadable or invalid. After the first load `:auth` stays (`kept-auth`)."
+  ([] (load! (location) (System/getenv)))
+  ([loc env]
+   (let [r (when loc (read-source loc @version))]
+     (when-not (= r :unchanged)
+       (reset! version (:version r))
+       (let [c (kept-auth @current (build (some-> r :text edn/read-string) env))]
+         (not= c (first (reset-vals! current c))))))))
 
 (defn start-reloading! []
   (Thread/startVirtualThread

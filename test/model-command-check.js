@@ -91,8 +91,7 @@ function upstream(models, reply) {
   };
   const slashModel = async () => {
     await page.focus(box); await page.type(box, '/model'); await sleep(150);
-    await page.keyboard.press('Enter'); await sleep(100);   // completes «/model »
-    await page.keyboard.press('Enter');                     // runs it
+    await page.keyboard.press('Enter');   // ONE Enter on a complete command runs it (it no longer only completes «/model »)
     for (let i = 0; i < 40 && !(await page.$('.cmd-sub .cmd-list li')); i++) await sleep(100);
   };
 

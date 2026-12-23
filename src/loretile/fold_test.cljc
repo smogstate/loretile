@@ -2189,6 +2189,30 @@ its processes and roles.'''@en .
                          [:edge-set "c7" :ships-in "r1" ok] [:edge-set "c7" :ships-in "r2" ok])])]
         (is (= :too-many-links (:error (f/guard k (ch (f/ontology-copy-op okg "urn:test:releases" "v2"))))))))))
 
+;; link rules on ends apart (the walkthrough 2026-12-23: «uses 2/1» on a step
+;; with one Channel and one Mapping): each rule counts its own end's links —
+;; the fold's max and min, and what a form or popup offers
+(deftest link-rules-on-ends-apart-count-apart
+  (let [okg (f/kg [(ch [:graph-set {:ontology "ontology" :title "Steps"}]
+                       [:node-set "Step" {:title "Step"}] [:node-set "Channel" {:title "Channel"}] [:node-set "Mapping" {:title "Mapping"}]
+                       [:edge-set "Step" :uses "Channel" {:label "uses" :properties {"max" 1}}]
+                       [:edge-set "Step" :uses "Mapping" {:label "uses" :properties {"min" 1 "max" 1}}])])
+        v (f/vocabulary okg)
+        ok {:status :accepted :provenance :authored}
+        kg (f/kg [(ch [:graph-set {:title "P"}] (f/ontology-copy-op okg "urn:test:steps" "v1"))
+                  (ch [:node-set "s" {:title "S" :kind :Step}] [:node-set "c" {:title "C" :kind :Channel}]
+                      [:node-set "c2" {:title "C2" :kind :Channel}] [:node-set "m" {:title "M" :kind :Mapping}])])
+        both (f/apply-event kg (ch [:edge-set "s" :uses "c" ok] [:edge-set "s" :uses "m" ok]))]
+    (is (= [{:relation :uses :label "uses" :owns? false :to [:Channel :Mapping] :min 1 :max 2
+             :rules [{:end :Channel :to [:Channel] :max 1} {:end :Mapping :to [:Mapping] :min 1 :max 1}]}]
+           (typing/form-relations v :Step))
+        "each rule its own end, the sums for the relation")
+    (is (nil? (f/guard kg (ch [:edge-set "s" :uses "c" ok] [:edge-set "s" :uses "m" ok]))) "one Channel and one Mapping: within both rules")
+    (is (= {} (f/link-gaps both)))
+    (is (= :too-many-links (:error (f/guard both (ch [:edge-set "s" :uses "c2" ok])))) "a second Channel breaks its own rule")
+    (is (= {"s" [{:relation :uses :to :Mapping :min 1 :have 0}]} (f/link-gaps (f/apply-event kg (ch [:edge-set "s" :uses "c" ok]))))
+        "a Channel does not fill the Mapping's min")))
+
 ;; owned parts and references (2026-12-23): `owns` makes a relation a
 ;; composition; a form fills its parts and its link-ruled references, written
 ;; as ONE change (ops/accept-whole) the guard judges whole

@@ -54,6 +54,15 @@
 
 (defn- type-label [p k] (profile/kind-label p k))
 
+(defn- per-rule
+  "Entry `rel`'s rules on ends apart (`typing/form-relations` :rules), each
+   with `:n` — how many of `kinds` (the linked nodes' types) it counts."
+  [rel kinds]
+  (vec (for [r (:rules rel) :let [ts (set (:to r))]] (assoc r :n (count (filter ts kinds))))))
+
+(defn- short-rule "The first of `rs` (`per-rule`'s) short of its min: [have min], or nil." [rs]
+  (some (fn [{:keys [n min]}] (when (and min (< n min)) [n min])) rs))
+
 ;; --- what is wrong ------------------------------------------------------------------
 
 (defn problems
@@ -65,10 +74,14 @@
   (let [req (required-fields p (:kind it))
         fps (when req (select-keys (typing/node-problems p {:kind (:kind it) :properties (select-keys (:props it) (map :name req))} false)
                                    (map :name req)))
-        few (into {} (for [{:keys [relation min]} (relations p (:kind it))
-                           :let [have (count (get-in it [:links relation]))]
-                           :when (and min (< have min))]
-                       [relation [have min]]))]
+        few (into {} (for [{:keys [relation min] :as rel} (relations p (:kind it))
+                           :let [es (get-in it [:links relation])
+                                 have (count es)
+                                 short (if (:rules rel)
+                                         (short-rule (per-rule rel (map #(or (:kind %) (get-in % [:node :kind])) es)))
+                                         (when (and min (< have min)) [have min]))]
+                           :when short]
+                       [relation short]))]
     (cond-> {}
       (and (not top?) (str/blank? (:title it))) (assoc :title? true)
       (seq fps) (assoc :fields fps)
@@ -166,23 +179,25 @@
             kg (if (= g @store/current) (store/kg) (store/kg-of g)) p (store/profile-of kg)
             {:keys [q open? hits at busy?]} @st
             hits (vec (remove #(contains? taken (:id %)) hits))
+            ;; what this browser holds at once, the server's answer when it comes (from the first
+            ;; letter; nothing typed — the first of the types): an action's graph may not be here at all
             ask! (fn [q]
                    (js/clearTimeout @timer)
-                   (swap! st assoc :q q :open? true :at 0)
-                   (if (str/blank? q)
-                     (swap! st assoc :hits (local-hits kg kinds "") :busy? false)
-                     (do (swap! st assoc :hits (local-hits kg kinds q) :busy? true)
-                         (reset! timer
-                                 (js/setTimeout
-                                  #(-> (sync/search g q 12 nil (map typing/key-name kinds))
-                                       (p/then (fn [hs]
-                                                 (when (= q (:q @st))
-                                                   (let [cs (:concepts kg)]
-                                                     (swap! st assoc :busy? false
-                                                            :hits (vec (for [h hs :when (= "concepts" (:class h))]
-                                                                         {:id (:id h) :title (:title h) :kind (get-in cs [(:id h) :kind])})))))))
-                                       (p/catch (fn [_] (swap! st assoc :busy? false))))
-                                  150)))))
+                   (let [local (local-hits kg kinds q)]
+                     (swap! st assoc :q q :open? true :at 0 :hits local :busy? true)
+                     (reset! timer
+                             (js/setTimeout
+                              #(-> (sync/search g (str/trim q) 12 nil (map typing/key-name kinds))
+                                   (p/then (fn [hs]
+                                             (when (= q (:q @st))
+                                               (let [cs (:concepts kg)
+                                                     found (for [h hs :when (= "concepts" (:class h))]
+                                                             {:id (:id h) :title (:title h) :kind (or (get-in cs [(:id h) :kind]) (some (fn [x] (when (= (:id h) (:id x)) (:kind x))) local)
+                                                                                 (when (= 1 (count kinds)) (first kinds)))})
+                                                     ids (set (map :id found))]
+                                                 (swap! st assoc :busy? false :hits (vec (take 12 (concat found (remove (comp ids :id) local)))))))))
+                                   (p/catch (fn [_] (swap! st assoc :busy? false))))
+                              (if (str/blank? q) 0 150)))))
             pick! (fn [h] (when h (on-pick h) (reset! st {:q "" :open? false :hits [] :at 0}) (when-let [el (js/document.getElementById id)] (set! (.-value el) ""))))]
         [:div.picker
          [:input.picker-input
@@ -403,11 +418,17 @@
              :let [tos (set to)
                    es (filter #(and (= id (:from %)) (= relation (:type %))) (:edges kg))
                    n (count es)
-                   few? (and min (< n min))
+                   ;; rules on ends apart: each counts its own end's links (Step uses one Channel AND one Mapping)
+                   rs (when (:rules rel) (per-rule rel (map #(get-in kg [:concepts (:to %) :kind]) es)))
+                   few (if rs (short-rule rs) (when (and min (< n min)) [n min]))
+                   open-rs (filter #(or (nil? (:max %)) (< (:n %) (:max %)) (= 1 (:max %))) rs)
                    tl (if (= 1 (count to)) (type-label p (first to)) label)]]
          ^{:key (str relation)}
          [:div {:class (if owns? "parts-group" "refs-group") :data-relation (typing/key-name relation)}
-          [:h4 label (when (or min max) [:span.muted.parts-count (str " " n (when max (str "/" max)))])]
+          [:h4 label
+           (cond rs [:span.muted.parts-count
+                     (str " " (str/join " · " (for [{:keys [end n max]} rs] (str (or (some #(when (= end (:id %)) (:label %)) (:interfaces p)) (type-label p end)) " " n (when max (str "/" max))))))]
+                 (or min max) [:span.muted.parts-count (str " " n (when max (str "/" max)))])]
           (if owns?
             [:<>
              (doall
@@ -436,10 +457,16 @@
                     [:a.chip-t {:href (str "#/c/" (js/encodeURIComponent (:to e)))} (or (:title o) (:to e))]
                     [:span.type-chip (type-label p (:kind o))]
                     (when writable? [x [:edge id relation (:to e)] (ops/discard-edge e)])]))])
-             (when (and writable? (or (nil? max) (< n max) (= 1 max)))
-               [picker {:kinds tos :taken (set (map :to es))
+             (when (and writable? (if rs (seq open-rs) (or (nil? max) (< n max) (= 1 max))))
+               [picker {:kinds (if rs (set (mapcat :to open-rs)) tos) :taken (set (map :to es))
                         :label (t :ui/ref-search {"{type}" tl})
-                        :on-pick (fn [{to-id :id}]
-                                   (store/append! (ops/change (concat (when (and (= 1 max) (= 1 n)) [[:edge-remove id relation (:to (first es))]])
-                                                                      [[:edge-set id relation to-id {:status :accepted :provenance :authored}]]))))}])])
-          (when few? [:p.node-gaps.parts-few (few-line [n min])])])])))
+                        :on-pick (fn [{to-id :id kind :kind}]
+                                   ;; at a max of 1 a pick replaces the one there — of its own rule's end
+                                   (let [r (some #(when (some #{kind} (:to %)) %) rs)
+                                         was (if rs
+                                               (when (and (= 1 (:max r)) (= 1 (:n r)))
+                                                 (some #(when (some #{(get-in kg [:concepts (:to %) :kind])} (:to r)) (:to %)) es))
+                                               (when (and (= 1 max) (= 1 n)) (:to (first es))))]
+                                     (store/append! (ops/change (concat (when was [[:edge-remove id relation was]])
+                                                                        [[:edge-set id relation to-id {:status :accepted :provenance :authored}]])))))}])])
+          (when few [:p.node-gaps.parts-few (few-line few)])])])))

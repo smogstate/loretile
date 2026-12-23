@@ -796,9 +796,11 @@
 ;; the roles the sign-in proxy names (LORETILE_ROLES; the server enforces them —
 ;; main/role-refusal): «viewer» reads only, «admin» may delete any graph. With no
 ;; sign-in, or neither role, a person edits as before.
-(defn- role? [r] (boolean (some #(= r (str/lower-case %)) (:roles signed-in))))
-(def admin? (role? "admin"))
-(def viewer? "Reads only (admin wins over viewer)." (and (role? "viewer") (not admin?)))
+(defn- role? [r rs] (boolean (some #(= r (str/lower-case %)) rs)))
+(def admin? (role? "admin" (:roles signed-in)))
+(def viewer? "Reads only (admin wins over viewer) — «viewer» off every role HELD:
+  acting as another role never lifts it (main/role-refusal)."
+  (and (role? "viewer" (or (:held signed-in) (:roles signed-in))) (not admin?)))
 
 ;; the ACTIVE ROLE (wiki/Sign-In.md § 3c): a person holding several roles acts as
 ;; one. The choice is a cookie the server reads on every request and narrows the

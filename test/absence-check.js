@@ -1,9 +1,10 @@
 // Absence and delegation, channels (Flow's E9, E10 — wiki/Sign-In.md § 3b).
 // Olga, a credit officer signed in by the proxy (LORETILE_USER, LORETILE_ROLES),
-// marks herself absent in Settings, Denis (a clerk) her stand-in, picked by a
-// name search; a card for her role, posted by a client through /api/cards,
-// reaches Denis's «My tasks» marked «за olga@…» and he decides it — the core
-// records it decided FOR her. Her Channels section saves a mail address and
+// marks herself absent in Settings, Denis her stand-in, picked by a name
+// search — he holds her role too (a stand-in never gains one) but acts as a
+// clerk; a card for her role, posted by a client through /api/cards, reaches
+// Denis's «My tasks» marked «за olga@…» and he decides it — the core records
+// it decided FOR her. Her Channels section saves a mail address and
 // Mail as preferred, which the client reads by POST /api/people {op channels}.
 // Usage: node test/absence-check.js (it starts the server: test/lib/app.js)
 const crypto = require('crypto');
@@ -28,13 +29,14 @@ const OLGA = idOf(OLGA_LOGIN), DENIS = idOf(DENIS_LOGIN);
   check((await patch({ graph: ONT, id: 'o1', create: { title: 'Кредиты', ontology: 'ontology' }, nodes: [{ id: 'Loan', title: 'Loan' }] })).stored, 'an ontology');
   check((await patch({ graph: DATA, id: 'd1', create: { title: 'Заявки', ontology: ONT }, nodes: [{ id: 'case1', type: 'Loan', title: 'Заявка 1' }] })).stored, 'a cases graph');
   // Denis has been here once: someone known may stand in
-  await fetch(app.base + 'api/graphs', { headers: { LORETILE_USER: DENIS_LOGIN, LORETILE_ROLES: 'clerk' } });
+  await fetch(app.base + 'api/graphs', { headers: { LORETILE_USER: DENIS_LOGIN, LORETILE_ROLES: 'clerk,credit-officer' } });
   check((await channels({ op: 'channels', person: 'u-0000000000000000' })).http === 404, 'a client: a person never seen is 404');
   check((await call('api/people', 'tok-c')({ op: 'channels', person: DENIS })).http === 403, 'a client without a [:clients] entry: 403');
 
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
-  const open = async (login, roles, hash) => {
+  const open = async (login, roles, hash, acting) => {
     const page = await browser.newPage();
+    if (acting) await page.setCookie({ name: 'loretile-active-role', value: acting, url: app.base });
     page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
     await page.setViewport({ width: 1280, height: 900 });
     await page.setExtraHTTPHeaders({ LORETILE_USER: login, LORETILE_ROLES: roles });
@@ -87,7 +89,7 @@ const OLGA = idOf(OLGA_LOGIN), DENIS = idOf(DENIS_LOGIN);
     const posted = await flow({ op: 'post', id: 'T1', conversation: conversation.id,
       card: { task: true, title: 'Одобрить кредит', outcomes: ['approve', 'reject'], roles: ['credit-officer'], deadline: Date.now() + 3600000 } });
     check(posted.http === 200, 'a card for the credit officer posted');
-    const denis = await open(DENIS_LOGIN, 'clerk', '#/conversations');
+    const denis = await open(DENIS_LOGIN, 'clerk,credit-officer', '#/conversations', 'clerk');
     check(await until(denis, () => !!document.querySelector('.task-card[data-id="T1"]')), 'it reaches Denis\'s «Мои задачи»');
     const meta = await denis.$eval('.task-card[data-id="T1"] .task-for', (e) => e.textContent).catch(() => '');
     check(/за olga@acme\.com/.test(meta), 'marked «за olga@acme.com»: ' + meta);

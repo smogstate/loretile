@@ -965,6 +965,9 @@
       (:label vt) (assoc :value-label (:label vt))
       (:description vt) (assoc :value-description (:description vt))
       (some? (:example decl)) (assoc :example (:example decl))
+      ;; its example is its value type's, not its own (a money type's 25000 on every amount):
+      ;; a form does not show a number so given as each such field's placeholder
+      (and (some? (:example decl)) (some #(= (:example decl) (:example (get (:vts c) %))) (:chain decl))) (assoc :value-example true)
       (:enum decl) (assoc :enum (:enum decl))
       (:min decl) (assoc :min (:min decl))
       (:max decl) (assoc :max (:max decl))
@@ -1014,7 +1017,9 @@
    `:to` the types a part may be or a reference may name (sorted; an
    interface end gives the types implementing it), `:min` / `:max` the
    strictest of its link rules that apply (a node counted against each), nil
-   when unbounded. Owned first, then by label."
+   when unbounded. Rules on ends that share no type count apart: `:rules`
+   [{:end :to :min :max}] each its own end's links, `:min` / `:max` their
+   sums. Owned first, then by label."
   [p type-id]
   (let [c (ctx p)
         kinds-of (fn [t] (let [ifs (interfaces-of c (:implements (get (:types c) t)))]
@@ -1030,11 +1035,19 @@
                  :let [sets (map types-under ends)
                        both (reduce set/intersection sets)
                        to (if (seq both) both (reduce set/union sets))
+                       ;; rules on DIFFERENT ends (Step uses Channel ≤ 1, Step uses Mapping ≤ 1)
+                       ;; each count their own end's links — together a node may hold both
+                       apart (when (and (empty? both) (< 1 (count rules)))
+                               (vec (for [{:keys [min max] :as rule} rules :let [ts (types-under (:to rule))] :when (seq ts)]
+                                      (cond-> {:end (:to rule) :to (vec (sort-by key-name ts))} min (assoc :min min) max (assoc :max max)))))
                        mins (keep :min rules) maxs (keep :max rules)]
                  :when (seq to)]
              (cond-> {:relation rid :label (or (:label r) (key-name rid)) :owns? owns? :to (vec (sort-by key-name to))}
-               (seq mins) (assoc :min (apply max mins))
-               (seq maxs) (assoc :max (apply min maxs))))
+               apart (assoc :rules apart)
+               (and apart (seq mins)) (assoc :min (reduce + mins))
+               (and apart (seq maxs) (= (count maxs) (count rules))) (assoc :max (reduce + maxs))
+               (and (not apart) (seq mins)) (assoc :min (apply max mins))
+               (and (not apart) (seq maxs)) (assoc :max (apply min maxs))))
            (sort-by (juxt (comp not :owns?) :label))
            vec))))
 

@@ -283,6 +283,33 @@
               "a person is judged as that person — no grant on D, so no graph")))
      {:new-graph-access :none} {:api {:clients {"flow" "tok-f" "other" "tok-o"}}})))
 
+(deftest a-pinned-graph-read-only-by-its-readers
+  (let [O (uniq "r-model") D (uniq "r-defs") C (uniq "r-cases") C2 (uniq "r-open")
+        body #(str "{\"graph\":\"" %1 "\",\"from-release\":{\"graph\":\"" D "\",\"version\":\"r1\"}" %2 "}")]
+    (graph! O "a-1234abcd" [:graph-set {:ontology "ontology" :title "M"}] [:node-set "Loan" {:title "Loan"}])
+    (is (= 200 (first (versions/publish! O {:version "1.0.0" :who "a"}))))
+    (graph! D "a-1234abcd" [:graph-set {:ontology O :title "Definitions"}])
+    (is (= 200 (first (versions/publish! D {:who "a"}))))
+    (versions/approved! D "r1" "b-approver")
+    (signed-in
+     #(do
+        (access/grant! D "client:flow" :viewer "a-1234abcd")
+        (testing ":readers — not a list of role names: 400, nothing made"
+          (doseq [bad ["\"credit-officer\"" "[\"\"]" "[\" x\"]" "[1]" (str "[" (str/join "," (repeat 101 "\"r\"")) "]")]]
+            (is (= 400 (first (call "POST" "/api/graph/create-pinned" :token "tok-f" :body (body C (str ",\"readers\":" bad))))) bad))
+          (is (not (graphs/exists? C))))
+        (testing "with :readers: no grant for everyone, each role a viewer as its group"
+          (let [[s txt] (call "POST" "/api/graph/create-pinned" :token "tok-f" :body (body C ",\"readers\":[\"credit-officer\",\"ops\"]"))]
+            (is (= 200 s) txt))
+          (is (= #{["client:flow" :owner] ["group:credit-officer" :viewer] ["group:ops" :viewer]}
+                 (set (map (juxt :principal :role) (access/grants C)))))
+          (is (= :viewer (access/role C (who "co@acme.com" "credit-officer"))))
+          (is (nil? (access/role C (who "else@acme.com" "clerk"))) "anyone else: no graph"))
+        (testing "without :readers: [:auth :new-graph-access] for everyone, as before"
+          (is (= 200 (first (call "POST" "/api/graph/create-pinned" :token "tok-f" :body (body C2 "")))))
+          (is (= :viewer (access/role C2 (who "else@acme.com" "clerk"))))))
+     {:new-graph-access :viewer} {:api {:clients {"flow" "tok-f"}}})))
+
 (deftest off-is-exactly-today
   (let [g (uniq "off")]
     (graph! g "a-1234abcd")

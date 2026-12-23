@@ -53,8 +53,8 @@ const ONT = 'urn:test:kpi:services', DATA = 'urn:test:kpi:fleet', DATA2 = 'urn:t
     await page.goto(app.base + '#/', { waitUntil: 'networkidle0' });
     await page.click('.burger');
     await tap('.drawer .nav-kpi');
-    await page.waitForFunction(() => location.hash === '#/kpi', { timeout: 5000 }).catch(() => {});
-    check(await page.evaluate(() => location.hash === '#/kpi'), 'the drawer\'s «KPI» opens #/kpi');
+    await page.waitForFunction(() => /^#\/kpi\?days=\d+$/.test(location.hash), { timeout: 5000 }).catch(() => {});
+    check(await page.evaluate(() => /^#\/kpi\?days=\d+$/.test(location.hash)), 'the drawer\'s «KPI» opens #/kpi, the period in the address: ' + await page.evaluate(() => location.hash));
     await ready();
     check((await text('.kpi-page h2')) === 'KPI', 'the page: «KPI»');
     const titles = await page.evaluate(() => [...document.querySelectorAll('.kpi-grid .tile-title')].map((e) => e.textContent));
@@ -100,6 +100,23 @@ const ONT = 'urn:test:kpi:services', DATA = 'urn:test:kpi:fleet', DATA2 = 'urn:t
       return /^#\/(g\/[^/]+)?$/.test(location.hash) && cljs.core.deref(loretile.store.current) === g && s && s.parts && s.parts[0] && s.parts[0].step === 'unreviewed' && s.ids && s.ids.length === 2; }, { timeout: 20000 }, DATA2).then(() => true).catch(() => false);
     check(opened, 'a coverage row opens its graph\'s «Not reviewed» view (two)');
     if (!opened) console.log(await page.evaluate(() => JSON.stringify({ h: location.hash, g: cljs.core.deref(loretile.store.current), s: window.loretileScene && window.loretileScene() })));
+    // the open graph's own row, the map visited before: still its «Not reviewed» view, not just the map
+    await page.goto(app.base + '#/kpi', { waitUntil: 'networkidle0' }); await ready();
+    const own = await page.evaluateHandle(() => [...document.querySelectorAll('.kpi-coverage .kpi-open')].find((b) => b.textContent === 'Двор'));
+    await own.click();
+    const again = await page.waitForFunction(() => { const s = window.loretileScene && window.loretileScene();
+      return /^#\/(g\/[^/]+)?$/.test(location.hash) && s && s.parts && s.parts[0] && s.parts[0].step === 'unreviewed'; }, { timeout: 20000 }).then(() => true).catch(() => false);
+    await sleep(1500);
+    check(again && await page.evaluate(() => { const s = window.loretileScene && window.loretileScene(); return !!(s && s.parts && s.parts[0] && s.parts[0].step === 'unreviewed'); }),
+      'the open graph\'s row too: its «Not reviewed» view stays on');
+
+    // (4b) the address names the period and the graph: a link opens them
+    await page.goto(app.base + '#/kpi?days=90&graph=' + encodeURIComponent(DATA), { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await ready();
+    await page.waitForFunction(() => document.querySelector('.kpi-new-nodes .tile-number')?.textContent === '5', { timeout: 10000 }).catch(() => {});
+    check((await page.$eval('.kpi-graph', (x) => x.value)) === DATA && (await points('new-nodes')) === 13, 'a #/kpi?days=90&graph=… link opens that graph over 90 days');
+    await tap('.kpi-period .chip:nth-child(2)');
+    await sleep(300);
+    check(await page.evaluate((g) => location.hash === '#/kpi?days=30&graph=' + encodeURIComponent(g), DATA), 'a choice is named in the address: ' + await page.evaluate(() => location.hash));
 
     // (5) English, 390 px, dark
     await page.evaluate(() => localStorage.setItem('loretile-locale', 'en'));

@@ -21,9 +21,10 @@
    in English, else in any; else the value itself. Only what is shown — the
    value written stays the raw one."
   [labels x]
-  (let [l (get labels (str x))]
+  ;; keyed by the value's text — or, read from JSON with keywords (a task card's form), by its keyword
+  (let [l (or (get labels (str x)) (get labels (keyword (str x))))]
     (cond (string? l) l
-          (map? l) (or (get l (name @i18n/locale)) (get l "en") (first (vals l)) (str x))
+          (map? l) (let [lc (name @i18n/locale)] (or (get l lc) (get l (keyword lc)) (get l "en") (get l :en) (first (vals l)) (str x)))
           :else (str x))))
 
 (defn- parse-number [base s]
@@ -139,9 +140,11 @@
 (defn humanize
   "A field's name as words for its label: snake_case, kebab-case and
    camelCase split, the first letter capital — «on_call_rota» → «On call
-   rota». The raw name stays in the ⓘ (it is what is written and exported)."
+   rota»; an included name's prefix dropped — «flow/business-deadline» →
+   «Business deadline». The raw name stays in the ⓘ (it is what is written
+   and exported)."
   [n]
-  (let [w (-> (str n) (str/replace #"([a-z0-9])([A-Z])" "$1 $2") (str/replace #"[_\-]+" " ") str/trim)
+  (let [w (-> (last (str/split (str n) #"/")) (str/replace #"([a-z0-9])([A-Z])" "$1 $2") (str/replace #"[_\-]+" " ") str/trim)
         w (if (re-find #"[a-z]" w) (str/lower-case w) w)]
     (if (str/blank? w) (str n) (str (str/upper-case (subs w 0 1)) (subs w 1)))))
 
@@ -271,7 +274,7 @@
    size}; a refusal rejects with its words (too large, a type it does not
    take, else what it said)."
   [{:keys [client url headers]} ^js file]
-  (-> (p/let [^js tr (js/fetch "api/ticket" #js {:method "POST" :headers #js {"content-type" "application/edn"} :body (pr-str {:client client})})
+  (-> (p/let [^js tr (js/fetch "api/ticket" #js {:method "POST" :headers #js {"content-type" "application/edn"} :body (pr-str {:client client :locale (name @i18n/locale)})})
               tt (.text tr)
               _ (when-not (.-ok tr) (p/rejected (ex-info (str "HTTP " (.-status tr)) {})))
               ^js r (js/fetch url #js {:method "POST" :body file
@@ -392,8 +395,10 @@
            ^{:key k} [:input.field-input {:id id :type (case base ("integer" "number") "number" "text")
                                           :step (when (= "number" base) "any")
                                           :default-value (text-of f v)
-                                          ;; an example, never the rules' notation (those are in the ⓘ)
-                                          :placeholder (some-> example str)
+                                          ;; an example, never the rules' notation (those are in the ⓘ); a NUMBER its
+                                          ;; value type gives (money's 25000 on every amount) reads as a default — its
+                                          ;; own only; a format's (a version, a date, an IBAN) stays the hint it is
+                                          :placeholder (when-not (and (:value-example f) (#{"integer" "number"} base)) (some-> example str))
                                           :aria-required required
                                           :aria-invalid (boolean why)
                                           :aria-describedby (not-empty (str/join " " (remove nil? [(when (seq lines) (str id "-tip")) (when why (str id "-why"))])))
@@ -428,12 +433,15 @@
 (defn shown-value
   "A stored value as a reader sees it, read-only: a personal value's vault
    reference (E14) read for this viewer («…» while asked, the erased mark
-   once gone), anything else as text."
+   once gone), a signed-in person's id («u-…», an engine's «who started the
+   case») by their name (`sync/person-name`), anything else as text."
   [node v]
   (if (typing/vault-ref? v)
     (let [got (sync/personal @store/current node v)]
       (cond (nil? got) "…" (= ::sync/erased got) (t :ui/field-erased) :else (str got)))
-    (if (string? v) v (js/JSON.stringify (clj->js v)))))
+    (cond (and (string? v) (re-matches #"u-[0-9a-f]{16}" v)) (sync/person-name @store/current node v)
+          (string? v) v
+          :else (js/JSON.stringify (clj->js v)))))
 
 (defn shown-text
   "Field `f`'s value `v` as a reader reads it: an enum value by its label,

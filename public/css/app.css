@@ -908,7 +908,7 @@ select.node-type { margin-bottom: 8px; }
 .addon-gaps .addon-error { color: var(--danger, #c0392b); }
 .addon-gaps .addon-info { color: var(--muted); }
 .addon-actions { margin: 8px 0; }
-.addon-actions .row { gap: 6px; flex-wrap: wrap; }
+.addon-actions .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .addon-action-form { margin-top: 6px; }
 .node .pack-badge { font-size: 9px; fill: var(--muted); pointer-events: none; letter-spacing: 0.02em; }
 .hint.original-note { font-style: normal; color: var(--fg); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -953,7 +953,8 @@ select.node-type { margin-bottom: 8px; }
 /* a field read only (a viewer, a demo original, the past, an engine's field): its value as text, no input */
 .field-shown .field-name { color: var(--muted); }
 .field-value { font-size: 13.5px; overflow-wrap: anywhere; min-width: 0; }
-.field-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
+/* the ⓘ at the column's edge: one column whether the label takes one line or two */
+.field-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
 /* a label in words (fields/field-label); the raw name is in the ⓘ, and a stray property keeps its name in mono */
 .field-name { font-size: 13.5px; overflow-wrap: anywhere; min-width: 0; }
 .stray-row .field-name { font-family: var(--mono, ui-monospace, monospace); font-size: 13px; }
@@ -2036,6 +2037,11 @@ svg.kind-ico { width: 17px; height: 17px; flex: none; color: var(--kind); stroke
 .proc-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; font-size: 13px; margin: 6px 0; }
 .proc-fields dt { color: var(--muted); }
 .proc-fields dd { margin: 0; overflow-wrap: anywhere; }
+/* the Start form's parts: a group per relation, each part its own small card */
+.proc-parts { margin: 10px 0; }
+.proc-parts h4 { margin: 0 0 4px; font-size: 13px; }
+.proc-part { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 4px 0; }
+.proc-part-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13.5px; }
 
 /* owned parts and references in a typed form (loretile.parts): a sub-form per part, a picker per reference */
 .parts-form, .node-parts { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; min-width: 0; }

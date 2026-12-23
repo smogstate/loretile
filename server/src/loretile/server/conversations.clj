@@ -280,6 +280,16 @@
                          (take (if (integer? limit) (min limit 500) 500)) vec)
      :counts counts}))
 
+(defn named-in
+  "The signed-in people node `node` of graph `gid` names by id in its
+   properties (an engine's «who started the case», `u-…`) — [{:id :name}]:
+   only ids the node itself holds, so nothing is looked up for an id the
+   reader does not already see."
+  [gid node]
+  (let [data (some-> (graphs/node gid node) :node second json/read-str)
+        ids (distinct (for [v (vals (get data "properties")) :when (and (string? v) (re-matches #"u-[0-9a-f]{16}" v))] v))]
+    (vec (for [id ids :let [n (:name (people/person id))] :when (seq (str n))] {:id id :name n}))))
+
 (defn people
   "Who can be @mentioned in graph `gid`: those who wrote in its conversations
    and the graph's named authors (`author-named`), and the signed-in people
@@ -604,7 +614,7 @@
   "POST /api/graph/conversations {:graph :op …} → [status body]: op list
    (the default; `listed`'s filters), search {query status? scope: graph|all
    node-ids? …} (`listed` with `q`: best first, each with its :match), get
-   {id}, people {q? — the «@» completion: `mentionable`}, start, post, decide, release, resolve, reopen. `visible?`:
+   {id}, people {q? — the «@» completion: `mentionable`; node — `named-in`}, start, post, decide, release, resolve, reopen. `visible?`:
    the graphs a search of every graph may name (`listed`)."
   [gid {:keys [op id query scope] :as b} & [visible? directory]]
   (case (or (some-> op name) "list")
@@ -615,7 +625,9 @@
                                    :q (str query) :graph (when-not (= "all" scope) gid) :visible? visible?))])
     "get" (if-let [c (fetch gid id)] [200 c] [404 {:error (str "no conversation " id)}])
     ;; with `q`: the «@» completion (`mentionable`; `directory` from main, sign-in on)
-    "people" [200 (if (contains? b :q) (mentionable gid (:q b) directory) (people gid))]
+    "people" [200 (cond (contains? b :q) (mentionable gid (:q b) directory)
+                        (contains? b :node) (named-in gid (str (:node b)))
+                        :else (people gid))]
     "start" (start! gid b)
     "post" (post! gid b)
     "resolve" (resolve! gid b)

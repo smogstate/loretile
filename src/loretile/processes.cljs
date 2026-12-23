@@ -22,9 +22,12 @@
             [promesa.core :as p]
             [reagent.core :as r]
             [loretile.actions :as actions]
+            [loretile.fields :as fields]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
-            [loretile.store :as store]))
+            [loretile.profile :as profile]
+            [loretile.store :as store]
+            [loretile.typing :as typing]))
 
 (defn- call!
   "POST api/processes `body` (EDN both ways) → a promise of the answer."
@@ -46,6 +49,18 @@
                 (js/clearTimeout @again)
                 (when (pos-int? (:again-ms v)) (reset! again (js/setTimeout refresh! (:again-ms v))))))
       (p/catch (fn [_] (when (nil? @listed) (reset! listed {:processes []}))))))
+
+(defn- asking
+  "An r/atom holding `body`'s answer (`:loading` first, nil when it fails),
+   asked again after each action the add-on answered (`actions/answered`) —
+   at once and once more a moment later, the engine's own write may land
+   after its answer (Start's new case, Retry's state). → [the atom, stop!]."
+  [body]
+  (let [v (r/atom :loading) k (gensym "asking") timers (atom [])
+        load! #(-> (call! body) (p/then (fn [x] (reset! v x))) (p/catch (fn [_] (when (= :loading @v) (reset! v nil)))))]
+    (load!)
+    (add-watch actions/answered k (fn [_ _ _ _] (load!) (swap! timers conj (js/setTimeout load! 1500))))
+    [v (fn [] (remove-watch actions/answered k) (run! js/clearTimeout @timers))]))
 
 (defn available?
   "Did Flow's edge answer when last asked? True before the first answer (no
@@ -87,7 +102,8 @@
 (defn page
   "#/processes — one row per process; `graph-name` names a graph as the app does."
   [{:keys [graph-name]}]
-  (r/with-let [_ (refresh!)]
+  (r/with-let [_ (refresh!)
+               _ (add-watch actions/answered ::list (fn [_ _ _ _] (refresh!) (js/setTimeout refresh! 1500)))]
     (let [{:keys [processes operator?] :as v} @listed]
       [:div.page.proc-page
        [:h2 [icons/icon :play] (t :ui/processes)]
@@ -104,7 +120,7 @@
                   [:span.muted.proc-graph (or (when graph-name (graph-name graph)) graph-title)]]
                  [:div.proc-row-meta [release-line release] [counts cs]]
                  (if (available?) [actions/section graph id] [unavailable])])])])
-    (finally (js/clearTimeout @again))))
+    (finally (js/clearTimeout @again) (remove-watch actions/answered ::list))))
 
 ;; --- the diagram ------------------------------------------------------------------------
 
@@ -143,40 +159,109 @@
 
 (defn- clip [s n] (if (> (count s) n) (str (subs s 0 (dec n)) "…") s))
 
+(defonce ^:private words-memo (atom [nil {}]))
+
+(defn outcome-words
+  "Every enum value's words under graph `gid`'s ontology (its types' fields'
+   `labels`, `fields/label`): value → label — what an outcome id reads as on
+   the diagram, the timeline and a task's buttons. Kept per profile."
+  [gid]
+  (let [p (some-> (store/kg-of gid) store/profile-of)
+        [was m] @words-memo]
+    (if (and p (identical? p was))
+      m
+      (let [m (into {} (for [t (:node-types p) :when (typing/checked? p (:id t))
+                             f (:fields (try (typing/describe p (:id t)) (catch :default _ nil)))
+                             :let [ls (:labels f)] [k _] ls]
+                         [(str k) (fields/label ls k)]))]
+        (when p (reset! words-memo [p m]))
+        m))))
+
+(defn- word "Outcome `o` in `ws` (`outcome-words`), else its id in words." [ws o]
+  (or (get ws (str o)) (fields/humanize o)))
+
+(defn- bez "Cubic Bézier [p0 p1 p2 p3] at `t` → [x y]." [[[x0 y0] [x1 y1] [x2 y2] [x3 y3]] t]
+  (let [u (- 1 t) a (* u u u) b (* 3 u u t) c (* 3 u t t) d (* t t t)]
+    [(+ (* a x0) (* b x1) (* c x2) (* d x3)) (+ (* a y0) (* b y1) (* c y2) (* d y3))]))
+
+(defn- label-box "The box of a label of `w` px at [x y] (its baseline), anchored `anchor`." [w [x y] anchor]
+  (let [x1 (case anchor "start" x "end" (- x w) (- x (/ w 2)))] [x1 (- y 10) (+ x1 w) (+ y 3)]))
+
+(defn- meets? [[a1 b1 a2 b2] [c1 d1 c2 d2]] (and (< a1 c2) (< c1 a2) (< b1 d2) (< d1 b2)))
+
+(defn- place-labels
+  "Each edge's label spot, greedily, in the edges' order: the first candidate
+   [[x y] anchor] whose box clears every step, every way's line (its own too:
+   a name on its line reads struck through) and every label placed before it
+   — else the one that meets the fewest. `es` [{:i :label :cands :pts}] →
+   {i [[x y] anchor]}."
+  [es steps]
+  (let [lines (vec (for [{:keys [pts]} es [x y] pts] [(- x 1) (- y 1) (+ x 1) (+ y 1)]))]
+    (loop [[{:keys [i label cands]} & more] (filter :label es) placed [] out {}]
+      (if (nil? i)
+        out
+        (let [w (+ 4 (* 6.2 (count label)))
+              hits (fn [[at anchor]]
+                     (let [b (label-box w at anchor)]
+                       (+ (* 4 (count (filter #(meets? b %) steps)))
+                          (* 4 (count (filter #(meets? b %) placed)))
+                          (count (filter #(meets? b %) lines)))))
+              [at anchor :as c] (or (some #(when (zero? (hits %)) %) cands) (apply min-key hits (reverse cands)))]
+          (recur more (conj placed (label-box w at anchor)) (assoc out i c)))))))
+
 (defn diagram
   "Process diagram `d` ({:start :steps :edges}) as an SVG; `opts` {:current step
-   :done #{steps} :selected step :on-step (fn [id])}."
-  [d {:keys [current done selected on-step]}]
+   :done #{steps} :selected step :on-step (fn [id]) :words (`outcome-words`)}.
+   Ways' names over every line, each placed clear of the steps, the other
+   ways and each other (`place-labels`)."
+  [d {:keys [current done selected on-step words]}]
   (let [{:keys [at back w h]} (layout d)
         done (set done)
         pad 24 side 60 lane (+ w 18)
-        n-back (atom 0) n-skip (atom 0) labelled (atom {})]
+        n-back (atom 0) n-skip (atom 0)
+        es (vec (for [[i {:keys [from to kind outcomes]}] (map-indexed vector (:edges d))
+                      :let [[x1 y1] (at from) [x2 y2] (at to)] :when (and x1 x2)]
+                  (let [loop? (back [from to])
+                        ;; a way past a layer goes round a side — the side its box is on — so it never runs under a box;
+                        ;; a loop back always on the right
+                        skip? (and (not loop?) (> (- y2 y1) (* 1.5 (+ bh gy))))
+                        right? (or loop? (and skip? (> (+ x1 (/ bw 2)) (/ w 2))))
+                        xs (cond right? (+ lane (* 12 (swap! n-back inc))) skip? (- -14 (* 12 (swap! n-skip inc))))
+                        [ex1 ex2] (if right? [(+ x1 bw) (+ x2 bw)] [x1 x2])
+                        ps (if xs
+                             [[ex1 (+ y1 (/ bh 2))] [xs (+ y1 (/ bh 2))] [xs (+ y2 (/ bh 2))] [ex2 (+ y2 (/ bh 2))]]
+                             (let [ax (+ x1 (/ bw 2)) ay (+ y1 bh) bx (+ x2 (/ bw 2)) m (/ (+ ay y2) 2)]
+                               [[ax ay] [ax m] [bx m] [bx y2]]))
+                        [[a b] [c e] [f g] [k l]] ps
+                        label (cond (= "deadline" kind) (t :ui/proc-deadline)
+                                    (seq outcomes) (clip (str/join ", " (map #(word words %) outcomes)) 28))
+                        side (if right? "start" "end")
+                        dx (if right? 6 -6)]
+                    {:i i :kind kind :loop? loop? :skip? skip? :label label
+                     :path (str "M" a " " b " C" c " " e " " f " " g " " k " " l)
+                     :pts (mapv #(bez ps (/ % 24)) (range 25))
+                     :cands (if xs
+                              ;; a side way's name beside the step it reaches, else further back along it
+                              (concat (for [n (range 6)] [[(+ k dx) (- l 7 (* 13 n))] side])
+                                      (for [n (range 1 4)] [[(+ k dx) (+ l (* 13 n))] side])
+                                      (for [tt [0.85 0.7 0.5 0.3 0.15] o [dx (- dx)]] [(update (bez ps tt) 0 + o) (if (pos? o) "start" "end")]))
+                              ;; beside the line from its middle out: right, left, above, below
+                              (for [tt [0.5 0.4 0.6 0.3 0.7 0.2 0.8] [ox oy anchor] [[6 4 "start"] [-6 4 "end"] [0 -6 "middle"] [0 15 "middle"]]]
+                                [(let [[x y] (bez ps tt)] [(+ x ox) (+ y oy)]) anchor]))})))
+        spots (place-labels es (for [{:keys [id]} (:steps d) :let [[x y] (at id)] :when x] [(- x 2) (- y 2) (+ x bw 2) (+ y bh 2)]))]
     [:svg.proc-diagram {:viewBox (str (- (+ pad side)) " " (- pad) " " (+ w (* 2 (+ pad side))) " " (+ h (* 2 pad)))
                         :aria-label (t :ui/proc-diagram)
                         :style {:max-width (str (+ w (* 2 (+ pad side))) "px")}}
      [:defs [:marker {:id "proc-arrow" :viewBox "0 0 10 10" :refX 9 :refY 5 :markerWidth 7 :markerHeight 7 :orient "auto-start-reverse"}
              [:path {:d "M0 0L10 5L0 10z" :class "proc-arrow"}]]]
-     (for [[i {:keys [from to kind outcomes]}] (map-indexed vector (:edges d))
-           :let [[x1 y1] (at from) [x2 y2] (at to)] :when (and x1 x2)]
-       (let [loop? (back [from to])
-             ;; a way past a layer goes round a side — the side its box is on — so it never runs under a box;
-             ;; a loop back always on the right
-             skip? (and (not loop?) (> (- y2 y1) (* 1.5 (+ bh gy))))
-             right? (or loop? (and skip? (> (+ x1 (/ bw 2)) (/ w 2))))
-             xs (cond right? (+ lane (* 12 (swap! n-back inc))) skip? (- -14 (* 12 (swap! n-skip inc))))
-             [ex1 ex2] (if right? [(+ x1 bw) (+ x2 bw)] [x1 x2])
-             path (if (or loop? skip?)
-                    (str "M" ex1 " " (+ y1 (/ bh 2)) " C" xs " " (+ y1 (/ bh 2)) " " xs " " (+ y2 (/ bh 2)) " " ex2 " " (+ y2 (/ bh 2)))
-                    (let [ax (+ x1 (/ bw 2)) ay (+ y1 bh) bx (+ x2 (/ bw 2)) m (/ (+ ay y2) 2)]
-                      (str "M" ax " " ay " C" ax " " m " " bx " " m " " bx " " y2)))
-             label (cond (= "deadline" kind) (t :ui/proc-deadline) (seq outcomes) (str/join ", " outcomes))]
-         ^{:key i}
-         [:g.proc-edge {:class [(str "k-" kind) (when loop? "loop") (when skip? "skip")]}
-          [:path {:d path :marker-end "url(#proc-arrow)"}]
-          (when label
-            (let [;; a side way's label beside the step it reaches
-                  [lx ly] (if xs [(if right? (+ ex2 6) (- ex2 6)) (- (+ y2 (/ bh 2)) 7 (* 12 (get (swap! labelled update [to right?] (fnil inc -1)) [to right?])))] [(/ (+ x1 x2 bw) 2) (/ (+ y1 bh y2) 2)])]
-              [:text.proc-edge-label {:x lx :y ly :text-anchor (cond (nil? xs) "middle" right? "start" :else "end")} (clip label 24)]))]))
+     (for [{:keys [i kind loop? skip? path]} es]
+       ^{:key i}
+       [:g.proc-edge {:class [(str "k-" kind) (when loop? "loop") (when skip? "skip")]}
+        [:path {:d path :marker-end "url(#proc-arrow)"}]])
+     ;; the names over every line: drawn after them, their halo covers what passes under
+     [:g.proc-edge-labels
+      (for [{:keys [i label]} es :when label :let [[[lx ly] anchor] (spots i)]]
+        ^{:key i} [:text.proc-edge-label {:x lx :y ly :text-anchor anchor :data-edge i} label])]
      (for [{:keys [id title kind]} (:steps d) :let [[x y] (at id)] :when x]
        ^{:key id}
        [:g.proc-step {:class [(when (= id current) "current") (when (done id) "done") (when (= id selected) "selected")]
@@ -224,13 +309,13 @@
            [:table.query-table.proc-accuracy
             [:thead [:tr [:th (t :ui/proc-col-outcome)] [:th (t :ui/proc-col-labels)] [:th (t :ui/proc-col-bound)] [:th (t :ui/proc-col-threshold)]]]
             [:tbody (for [[o {:keys [labels correct lower-bound threshold]}] (sort-by key accuracy)]
-                      ^{:key o} [:tr {:data-outcome o} [:td o] [:td.num (str correct " / " labels)] [:td.num (pct lower-bound)] [:td.num (pct threshold)]])]]
+                      ^{:key o} [:tr {:data-outcome o} [:td (word (outcome-words gid) o)] [:td.num (str correct " / " labels)] [:td.num (pct lower-bound)] [:td.num (pct threshold)]])]]
            [:p.muted (t :ui/proc-accuracy-none)])
          [:p.muted.proc-gap (t :ui/proc-accuracy-gap)]
          (when (seq decisions)
            [:<> [:h4 (t :ui/proc-recent)]
             [:ul.proc-recent (for [[i {:keys [at outcome rung]}] (map-indexed vector decisions)]
-                               ^{:key i} [:li (when-said at) " · " [:b outcome] " · " (i18n/enum-label "proc-rung" (keyword (or rung "person")))])]])
+                               ^{:key i} [:li (when-said at) " · " [:b (word (outcome-words gid) outcome)] " · " (i18n/enum-label "proc-rung" (keyword (or rung "person")))])]])
          (when (seq checks)
            [:<> [:h4 (t :ui/proc-checks)]
             [:ul.proc-checks (for [[n {:keys [status summary]}] checks]
@@ -242,9 +327,9 @@
   "#/g/<definitions>/process/<id>: the diagram; a tapped step's popup (`popup`,
    the map's) beside it, with its AI panel."
   [gid pid popup]
-  (r/with-let [v (r/atom :loading) sel (r/atom nil)
-               _ (-> (call! {:op "process" :graph gid :process pid}) (p/then #(reset! v %)) (p/catch #(reset! v nil)))]
-    (let [{:keys [title release cases] d :diagram :as x} @v]
+  (r/with-let [[v stop!] (asking {:op "process" :graph gid :process pid}) sel (r/atom nil)]
+    (let [{:keys [title release cases] d :diagram :as x} @v
+          ws (outcome-words gid)]
       [:div.page.proc-page.proc-process
        (cond
          (= :loading x) [:p.muted (t :ui/home-loading)]
@@ -256,7 +341,7 @@
           [:div.proc-row-meta [release-line release]]
           (if (:available? x) [actions/section gid pid] [unavailable])
           [:div.proc-split
-           [:div.proc-diagram-wrap [diagram d {:selected @sel :on-step #(reset! sel %)}]]
+           [:div.proc-diagram-wrap [diagram d {:selected @sel :on-step #(reset! sel %) :words ws}]]
            (when-let [s @sel]
              ^{:key s}
              [:aside.proc-step-panel
@@ -269,7 +354,8 @@
              (for [{:keys [graph id title state]} cases]
                ^{:key (str graph "/" id)}
                [:li [:a.proc-case-link {:href (case-href graph id)} title] " " [:span.proc-count {:class (str "st-" state)} (state-label state)]])]
-            [:p.muted (t :ui/proc-no-cases)])])])))
+            [:p.muted (t :ui/proc-no-cases)])])])
+    (finally (stop!))))
 
 ;; --- the case page --------------------------------------------------------------------------
 
@@ -286,7 +372,7 @@
    (when labels (t :ui/proc-evidence {"{labels}" (str correct " / " labels) "{lb}" (pct lower-bound) "{th}" (pct threshold)}))
    (when climbed [:<> " · " (t :ui/proc-climbed {"{why}" climbed})])])
 
-(defn- timeline [runs]
+(defn- timeline [runs ws]
   [:ol.proc-timeline
    (for [{:keys [id step-title title kind started ended outcome who decision receipts documents]} runs]
      ^{:key id}
@@ -294,7 +380,7 @@
       [:div.proc-run-head
        [:b (or step-title title)] " " [who-line who]]
       [:div.muted.proc-run-time (when-said started) (if ended (str " → " (when-said ended)) [:<> " · " (t :ui/proc-running-now)])]
-      (when outcome [:div.proc-run-outcome (t :ui/proc-outcome {"{o}" outcome})])
+      (when outcome [:div.proc-run-outcome (t :ui/proc-outcome {"{o}" (word ws outcome)})])
       (when (= "AIStep" kind) [:div.proc-advice (t :ui/proc-advice)])
       (when decision
         [:div.proc-decision
@@ -312,12 +398,28 @@
         [:ul.proc-documents
          (for [{did :id :keys [name size]} documents] ^{:key did} [:li [icons/icon :clip] name (when size [:span.muted (str " · " size " B")])])])])])
 
+(defn- facts
+  "Fields `fs` ([[name value]] as the server read them) of a node of type
+   `kind` as a reader reads them: each by its declaration's label, its value
+   by its enum's words (`fields/shown-text`); a field the type does not
+   declare by its name in words."
+  [p kind node fs]
+  (let [by (into {} (for [f (when (and kind (typing/checked? p kind)) (:fields (typing/describe p kind)))] [(:name f) f]))]
+    [:dl.proc-fields
+     (for [[k v] fs :let [f (get by k)]]
+       ^{:key k} [:<> [:dt {:data-field k} (if f (fields/field-label f) (fields/humanize k))]
+                  [:dd (if f (fields/shown-text node f v) (fields/shown-value node v))]])]))
+
 (defn case-page
-  "#/g/<cases>/case/<id>: the case, its actions, the diagram with its position, the timeline."
+  "#/g/<cases>/case/<id>: the case — its fields by their labels, the Start
+   form's parts each a group under its relation's name, its references — its
+   actions, the diagram with its position, the timeline."
   [gid cid popup]
-  (r/with-let [v (r/atom :loading) sel (r/atom nil)
-               _ (-> (call! {:op "case" :graph gid :case cid}) (p/then #(reset! v %)) (p/catch #(reset! v nil)))]
-    (let [{c :case d :diagram :keys [runs current done] :as x} @v]
+  (r/with-let [[v stop!] (asking {:op "case" :graph gid :case cid}) sel (r/atom nil)]
+    (let [{c :case d :diagram :keys [runs current done] :as x} @v
+          kg (store/kg-of gid) p (some-> kg store/profile-of)
+          ws (outcome-words gid)
+          node-href #(str "#/g/" (enc %1) "/c/" (enc %2))]
       [:div.page.proc-page.proc-case
        (cond
          (= :loading x) [:p.muted (t :ui/home-loading)]
@@ -328,19 +430,31 @@
           [:h2 (:title c) " " (when (:state c) [:span.proc-count {:class (str "st-" (:state c))} (state-label (:state c))])]
           [:p.muted.proc-case-meta
            (when (:release c) [:span (t :ui/proc-release {"{version}" (:release c)})])
-           [:a.proc-conv-link {:href (str "#/g/" (enc gid) "/c/" (enc cid))} [icons/icon :chat] (t :ui/proc-conversation)]]
-          (when (seq (:fields c))
-            [:dl.proc-fields (for [[k val] (:fields c)] ^{:key k} [:<> [:dt k] [:dd (str val)]])])
-          ;; the Start form's parts (in this graph) and its references (ids in the graph Start ran on)
-          (for [{:keys [relation id title fields]} (:parts c)]
-            ^{:key id} [:dl.proc-fields [:dt relation] [:dd [:a {:href (str "#/g/" (enc gid) "/c/" (enc id))} title]]
-                        (for [[k val] fields] ^{:key k} [:<> [:dt k] [:dd (str val)]])])
+           [:a.proc-conv-link {:href (node-href gid cid)} [icons/icon :chat] (t :ui/proc-conversation)]]
+          (when (seq (:fields c)) [facts p (get-in kg [:concepts cid :kind]) cid (:fields c)])
+          ;; the Start form's parts (in this graph): a group per relation, each part its name, type and fields
+          (for [[rel ps] (group-by :relation (:parts c))]
+            ^{:key rel}
+            [:section.proc-parts {:data-relation rel}
+             [:h4 (profile/label p (keyword rel))]
+             (for [{:keys [id title type fields]} ps :let [k (some-> type keyword)]]
+               ^{:key id}
+               [:div.proc-part
+                [:div.proc-part-head [:a {:href (node-href gid id)} title]
+                 (when k [:span.type-chip (profile/kind-label p k)])]
+                (when (seq fields) [facts p k id fields])])])
+          ;; its references: ids in the graph Start ran on (an edge cannot cross graphs), named by their titles there
           (when-let [{g :graph ids :ids} (:references c)]
-            [:dl.proc-fields (for [[rel xs] ids] ^{:key rel} [:<> [:dt (name rel)] [:dd (for [x xs] ^{:key x} [:<> [:a {:href (str "#/g/" (enc g) "/c/" (enc x))} x] " "])]])])
+            (let [rk (store/kg-of g)]
+              [:dl.proc-fields.proc-refs
+               (for [[rel xs] ids]
+                 ^{:key rel} [:<> [:dt (profile/label p (if (keyword? rel) rel (keyword rel)))]
+                              [:dd (for [x xs] ^{:key x} [:<> [:a {:href (node-href g x)} (or (get-in rk [:concepts x :title]) x)] " "])]])]))
           (if (:available? x) [actions/section gid cid] [unavailable])
           (when d
             [:div.proc-split
-             [:div.proc-diagram-wrap [diagram d {:current current :done done :selected @sel :on-step #(reset! sel %)}]]
+             [:div.proc-diagram-wrap [diagram d {:current current :done done :selected @sel :on-step #(reset! sel %) :words ws}]]
              (when-let [s @sel] ^{:key s} [:aside.proc-step-panel [popup s]])])
           [:h3 (t :ui/proc-timeline)]
-          [timeline runs]])])))
+          [timeline runs ws]])])
+    (finally (stop!))))
