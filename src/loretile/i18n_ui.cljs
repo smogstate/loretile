@@ -27,6 +27,10 @@
    ;; Home of tiles (loretile.home)
    :ui/home {:ru "Главная" :de "Startseite" :en "Home"}
    :ui/pin-to-home {:ru "На Главную" :de "Auf die Startseite" :en "Pin to Home"}
+   :ui/pin-name {:ru "Название плитки" :de "Name der Kachel" :en "Tile name"}
+   :ui/home-name-by {:ru "{type} по {field}" :de "{type} nach {field}" :en "{type} by {field}"}
+   :ui/home-name-count {:ru "Число: {type}" :de "Anzahl: {type}" :en "Count of {type}"}
+   :ui/home-name-query {:ru "Запрос" :de "Abfrage" :en "Query"}
    :ui/home-pinned {:ru "Добавлено на Главную" :de "Auf der Startseite" :en "Pinned to Home"}
    :ui/home-pin-failed {:ru "Не добавлено на Главную: {why} {error}" :de "Nicht auf der Startseite: {why} {error}" :en "Not pinned to Home: {why} {error}"}
    :ui/home-kind-my-tasks {:ru "Мои задачи" :de "Meine Aufgaben" :en "My tasks"}

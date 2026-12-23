@@ -211,7 +211,29 @@
        ;; Save appears with a name: say so, rather than leave it to be guessed
        (when (and ok? (str/blank? @title)) [:p.muted.fx-name-hint (t :ui/fx-name-to-save)])])))
 
-(defonce pin-hook (atom nil))   ; (fn [filter]) — «Pin to Home» on a saved filter (loretile.home sets it)
+(defonce pin-hook (atom nil))   ; (fn [filter]) → a promise of nil | why not — «Pin to Home» on a saved filter (loretile.home sets it)
+
+(defn name-ask
+  "«Pin to Home»'s short name, asked at the pin: `initial` offered (selected),
+   Enter → (save name), a promise of nil (pinned: `done`) or why not (shown
+   here); Escape or Cancel → (done)."
+  [initial save done]
+  (r/with-let [err (r/atom nil) busy (r/atom false)]
+    [:form.view-save.pin-name {:role "dialog" :aria-label (t :ui/pin-name)
+                               :on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (done))
+                               :on-submit (fn [^js e]
+                                            (.preventDefault e)
+                                            (let [s (str/trim (.-value (.namedItem (.. e -target -elements) "name")))]
+                                              (when-not (or (str/blank? s) @busy)
+                                                (reset! busy true)
+                                                (p/let [why (save s)]
+                                                  (reset! busy false)
+                                                  (if why (reset! err why) (done))))))}
+     [:input.pin-name-input {:name "name" :default-value initial :aria-label (t :ui/pin-name) :placeholder (t :ui/pin-name)
+                             :max-length 200 :ref #(when % (.focus %) (.select %))}]
+     [:button.primary.pin-name-ok {:type "submit" :disabled @busy} (t :ui/pin-to-home)]
+     [:button.pin-name-cancel {:type "button" :on-click done} (t :ui/fx-cancel)]
+     (when @err [:p.fx-problems.pin-name-err @err])]))
 
 (defn active
   "The filter the scene on ends with — its text — or nil."
@@ -232,10 +254,12 @@
    of its own — when the graph has fields."
   [& [by-field]]
   (r/with-let [editing (r/atom nil)    ; nil | :new | a filter's id
-               deleting (r/atom nil)]  ; the filter asked «delete?» about
+               deleting (r/atom nil)   ; the filter asked «delete?» about
+               pinning (r/atom nil)]   ; the filter whose tile's name is asked
     (let [fs (of-graph)
           on (active)
-          asked @deleting]   ; read once: never inside the lazy `for` below
+          asked @deleting
+          naming @pinning]   ; read once: never inside the lazy `for` below
       [:div.fx-panel
        [:div.fx-head [:b (t :ui/fx-saved)]]
        (if (empty? fs)
@@ -254,11 +278,13 @@
                  [:button.link.fx-edit {:on-click #(reset! editing (:id f))} (t :ui/fx-edit)]
                  ;; Home (loretile.home sets the hook): its count as a tile
                  (when-let [pin! (and (empty? (:problems f)) @pin-hook)]
-                   [:button.link.fx-pin-home {:on-click #(pin! f)} (t :ui/pin-to-home)])
+                   [:button.link.fx-pin-home {:on-click #(reset! pinning (:id f))} (t :ui/pin-to-home)])
                  (if (= (:id f) asked)
                    [:<> [:button.link.fx-delete-yes {:on-click #(do (reset! deleting nil) (delete! f))} (t :ui/fx-delete-yes)]
                     [:button.link {:on-click #(reset! deleting nil)} (t :ui/fx-cancel)]]
                    [:button.link.fx-delete {:on-click #(reset! deleting (:id f))} (t :ui/fx-delete)])]
+                (when-let [pin! (and (= (:id f) naming) @pin-hook)]
+                  [name-ask (:title f) #(pin! (assoc f :title %)) #(reset! pinning nil)])
                 [:code.fx-text (:text f)]
                 (when (seq (:problems f))
                   [:p.fx-problems (t :ui/fx-broken {"{why}" (problems-text (:problems f) (:why f))})])])])])

@@ -104,9 +104,30 @@ const ONT = 'urn:test:home:services', DATA = 'urn:test:home:fleet';
     await sleep(200);
     await page.click('.query-run');
     await page.waitForSelector('.query-table', { timeout: 10000 }).catch(() => {});
+    // pinning a query asks its tile's name first: a suggestion read off the query; Escape cancels, Enter saves
+    const tilesStored = () => page.evaluate(async () => (await (await fetch('api/home', { method: 'POST', headers: { 'content-type': 'application/edn' },
+      body: '{:op "list" :author {:id "a-test" :name "Вера"} :locale "ru"}' })).text()).split(':made-by "pin"').length - 1);
+    const pinsBefore = await tilesStored();
     await tap('.vb-pin-home');
-    await sleep(600);
+    await page.waitForSelector('.pin-name-input', { timeout: 5000 }).catch(() => {});
+    const offered = await page.evaluate(() => (document.querySelector('.pin-name-input') || {}).value);
+    check(offered === 'Service по team', 'pinning a query asks a name, a suggestion offered: ' + offered);
+    await page.keyboard.press('Escape'); await sleep(400);
+    check(!(await has('.pin-name')) && (await tilesStored()) === pinsBefore && await has('.vb-pin-home'), 'Escape cancels: nothing pinned, the view stays');
+    await tap('.vb-pin-home');
+    await page.waitForSelector('.pin-name-input', { timeout: 5000 });
+    await retype('.pin-name-input', 'Команды');
+    await page.keyboard.press('Enter'); await sleep(800);
+    check(!(await has('.pin-name')) && (await tilesStored()) === pinsBefore + 1, 'Enter pins it');
+    // a tile pinned before names were asked: its query text is shown as the suggestion
+    await page.evaluate(async (d) => fetch('api/home', { method: 'POST', headers: { 'content-type': 'application/edn' },
+      body: `{:op "add" :tile {:kind "query" :graph "${d}" :query "MATCH (s:Service) RETURN count(*) AS n" :title "MATCH (s:Service) RETURN count(*) AS n"} :author {:id "a-test" :name "Вера"} :locale "ru"}` }), DATA);
     await home();
+    ts = await tileTitles();
+    check(ts.includes('Команды'), 'the tile shows the name given: ' + ts.join(' · '));
+    check(ts.includes('Число: Service') && !ts.some((x) => /^MATCH/.test(x)), 'an old tile titled by its query text shows the suggestion');
+    await menu('Число: Service', '.tile-remove');
+    await sleep(400);
     ts = await tileTitles();
     check(ts.includes('Команда альфа'), 'the saved view is a tile: ' + ts.join(' · '));
     const viewTile = await tileOf('Команда альфа');
@@ -241,7 +262,8 @@ const ONT = 'urn:test:home:services', DATA = 'urn:test:home:fleet';
     const n0 = (await tileTitles()).length;
     await page.evaluate(() => [...document.querySelectorAll('.home-example')].find((e) => /Шаги людей/.test(e.textContent)).click());
     await page.waitForFunction((n) => document.querySelectorAll('.home-grid .tile').length === n + 1, { timeout: 10000 }, n0).catch(() => {});
-    await page.waitForFunction(() => [...document.querySelectorAll('.home-grid .tile')].some((e) => e.querySelector('.tile-title').textContent === 'Шаги людей' && e.querySelector('.tile-list li')), { timeout: 15000 }).catch(() => {});
+    // the one just added — the last «Шаги людей» (a first visit's default is another)
+    await page.waitForFunction(() => { const e = [...document.querySelectorAll('.home-grid .tile')].filter((e) => e.querySelector('.tile-title').textContent === 'Шаги людей').pop(); return e && e.querySelector('.tile-list li'); }, { timeout: 15000 }).catch(() => {});
     const steps = await page.evaluate(() => [...document.querySelectorAll('.home-grid .tile')].filter((e) => e.querySelector('.tile-title').textContent === 'Шаги людей').pop().querySelectorAll('.tile-list li').length);
     const twice = (await tileTitles()).filter((x) => x === 'Шаги людей').length;
     check(steps === 3, 'an example added: Lending\'s three human steps as a list (' + steps + ')');

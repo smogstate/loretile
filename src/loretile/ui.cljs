@@ -2670,18 +2670,19 @@
 (defonce ^:private view-more (r/atom nil))   ; the view whose «⋯» is open
 (defonce ^:private views-asked (atom #{}))   ; graphs whose views the open list asked for
 (defonce ^:private save-open (r/atom false))
+(defonce ^:private pin-open (r/atom nil))   ; nil | {:query :name}: «Pin to Home» asks the tile's name
 ;; ONE panel under the view bar at a time (novice walk 2026-12-20: the save form, the
 ;; query editor, a table, Compare and Change piled up over half the map): opening
 ;; one closes the others — whichever control opened it
 (defonce ^:private one-panel
-  (let [panels [save-open filters/query-open results/compare-open results/act-open]]
+  (let [panels [save-open pin-open filters/query-open results/compare-open results/act-open]]
     (doseq [a panels]
       (add-watch a ::one-panel (fn [_ this o n] (when (and n (not o))
                                                    (doseq [b panels :when (not (identical? this b))] (reset! b nil))))))))
 ;; another graph: the save form closes; an open views list lists the new graph's
 (defonce ^:private views-close-watch
   (add-watch store/current ::views-close (fn [_ _ a b] (when (not= a b)
-                                                         (reset! save-open false)
+                                                         (reset! save-open false) (reset! pin-open nil)
                                                          (when (and b @views-open) (p/catch (scene/views! b) (fn [_] nil)))))))
 
 (defn- view-href "A saved view's address, whole." [v]
@@ -3002,9 +3003,9 @@
         [:button.vb-btn.vb-act {:on-click #(reset! results/act-open {:kind :field})} (t :ui/act-btn {"{n}" (count (:ids cur))})])
       ;; Home (loretile.home): this view's query copied into a tile
       (when-let [qt (and cur (filters/query-of))]
-        [:button.vb-btn.vb-pin-home {:title (t :ui/pin-to-home) :on-click #(home/pin! {:kind "query" :graph @store/current :query qt
-                                                                                         :title (when (and saved (not dirty?)) (:title saved))}
-                                                                                        snack!)}
+        [:button.vb-btn.vb-pin-home {:title (t :ui/pin-to-home)
+                                     :on-click #(swap! pin-open (fn [o] (when-not o {:query qt :name (or (when (and saved (not dirty?)) (:title saved))
+                                                                                                     (home/suggest-name qt (filters/vocabulary)))})))}
          (t :ui/pin-to-home)])
       (when cur
         [:button.vb-btn.vb-query {:title (t :ui/query-title) :on-click #(reset! filters/query-open {:text (or (filters/query-of) "") :edit? (some? (filters/query-of))})} (t :ui/query-btn)])
@@ -3018,6 +3019,8 @@
                                (fn [v] (snack! (t :ui/view-saved {"{title}" (:title v)})) (open-view! v))))}
          (t :ui/view-save-galaxy)])]
      (when (and cur @save-open) [save-view-form cur])
+     (when-let [{:keys [query name]} (and cur @pin-open)]
+       ^{:key query} [filters/name-ask name #(home/pin! {:kind "query" :graph @store/current :query query :title %} snack!) #(reset! pin-open nil)])
      (when (and cur (seq rids) (= recipe @bulk-ask))
        [:div.vb-note.review-ask
         [:span (t :ui/review-all-ask {"{n}" (count rids) "{m}" (count redges)})]

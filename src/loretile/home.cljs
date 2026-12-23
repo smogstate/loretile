@@ -108,9 +108,27 @@
    `said!` shows how it went."
   [tile said!]
   (-> (add! (assoc tile :made-by "pin"))
-      (p/then (fn [_] (said! (t :ui/home-pinned))))
-      (p/catch (fn [e] (said! (t :ui/home-pin-failed {"{why}" (filters/problems-text (get-in (ex-data e) [:body :problems]) (get-in (ex-data e) [:body :why]))
-                                                       "{error}" (ex-message e)}))))))
+      (p/then (fn [_] (said! (t :ui/home-pinned)) nil))
+      (p/catch (fn [e] (t :ui/home-pin-failed {"{why}" (filters/problems-text (get-in (ex-data e) [:body :problems]) (get-in (ex-data e) [:body :why]))
+                                              "{error}" (ex-message e)})))))
+
+(defn suggest-name
+  "A short name for a tile of `query`, read off its text: «<type> by <field>»
+   for a grouped count, «count of <type>», the type alone, else «Query» —
+   the type by its title in `voc` (the query vocabulary) when known."
+  [query voc]
+  ;; ponytail: a regex over the text, not the parsed plan — enough for a name offered to be changed
+  (let [q (str query)
+        ty (second (re-find #"(?i)\bMATCH\s*\(\s*\w*\s*:\s*([\w/]+)" q))
+        ty (when ty (or (get-in voc [:types ty :title]) ty))
+        by (second (re-find #"(?i)\bRETURN\s+\w+\.(\w+)(?:\s+AS\s+\w+)?\s*,\s*count\s*\(" q))]
+    (cond (and ty by) (t :ui/home-name-by {"{type}" ty "{field}" by})
+          (and ty (re-find #"(?i)\bRETURN\s+count\s*\(" q)) (t :ui/home-name-count {"{type}" ty})
+          ty ty
+          :else (t :ui/home-name-query))))
+
+(defn raw-query? "A title that is a query's text (pinned before names were asked)." [s]
+  (boolean (re-find #"(?i)^\s*(MATCH|CALL)\b" (str s))))
 
 (defonce ^:private said (r/atom nil))   ; a line shown on Home and under pins made off it
 
@@ -120,7 +138,7 @@
 (reset! filters/pin-hook
         (fn [f] (pin! {:kind "query" :graph @store/current :title (:title f) :display "number"
                        :query (str "MATCH (n) WHERE " (str/trim (:text f)) " RETURN count(*) AS n")}
-                      #(js/alert %))))
+                      (fn [_] nil))))   ; a failure is shown in the name form
 
 ;; --- vocabularies: what the editor colours a tile's query with -------------------------------
 
@@ -139,11 +157,14 @@
 ;; --- drawing an answer ------------------------------------------------------------------------
 
 (defn- tile-title [x]
-  (or (not-empty (:title x))
+  (let [s (not-empty (:title x))]
+    (if (and s (not (raw-query? s)))
+      s
+      ;; a query's text as its title is shown as a name until renamed (display only)
       (case (:kind x)
         "my-tasks" (t :ui/home-kind-my-tasks) "mentions" (t :ui/home-kind-mentions)
         "not-reviewed" (t :ui/home-kind-not-reviewed) "watches" (t :ui/home-kind-watches)
-        (:query x))))
+        (suggest-name (:query x) (vocabulary-of (:graph x)))))))
 
 (defn- cell [x c]
   (cond (map? c) [:a {:href (node-href (:graph x) (:id c)) :on-click #(seen! x)} (or (:title c) (:id c))]
