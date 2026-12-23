@@ -84,6 +84,45 @@
       (graphs/delete! O)
       (is (empty? (versions/versions O))))))
 
+(deftest a-link-rule-on-a-new-end-is-an-addition
+  ;; Flow's pack 1.4.0 (Document → StepRun caused-by, max 1) and 1.5.0
+  ;; (DecisionStep → HumanTask human-task, max 1) were refused as «narrowed»
+  (let [O "urn:test:versions:rules"]
+    (write! O [:graph-set {:ontology "ontology" :title "Rules"}]
+            [:node-set "Step" {:kind :interface :title "Step"}]
+            [:node-set "Task" {:title "Task"}] [:node-set "Human" {:title "Human"}]
+            [:edge-set "Human" :implements "Step" {}]
+            [:edge-set "Human" :gives "Task" {:label "gives" :properties {"min" 1 "max" 1}}])
+    (is (= 200 (first (publish! O "1.0.0"))))
+    (testing "a new type at an end, with a max and a min: a minor"
+      (write! O [:node-set "Decision" {:title "Decision"}]
+              [:edge-set "Decision" :gives "Task" {:label "gives" :properties {"max" 1}}]
+              [:node-set "Robot" {:title "Robot"}]
+              [:edge-set "Robot" :gives "Task" {:label "gives" :properties {"min" 1}}])
+      (is (= 200 (first (publish! O "1.1.0")))))
+    (testing "a max on a pair whose edges could already be there (an interface end), a min on a type already there: a major"
+      (write! O [:edge-set "Step" :gives "Task" {:label "gives"}])
+      (is (= 200 (first (publish! O "1.2.0"))))
+      (write! O [:node-set "Bot" {:title "Bot"}] [:edge-set "Bot" :implements "Step" {}])
+      (is (= 200 (first (publish! O "1.3.0"))))
+      (write! O [:edge-set "Bot" :gives "Task" {:label "gives" :properties {"max" 1}}])
+      (is (= [[:narrowed "gives"]] (mapv (juxt :code :what) (:reasons (second (publish! O "1.4.0"))))))
+      (write! O [:edge-set "Bot" :gives "Task" {:label "gives" :properties {"min" 1}}])
+      (is (= [[:narrowed "gives"]] (mapv (juxt :code :what) (:reasons (second (publish! O "1.4.0")))))))))
+
+(deftest a-limit-every-enum-value-meets-is-an-addition
+  ;; «Lending» 1.5.0: ApprovalDecision came to implement Verdict, whose outcome has min 1 — over an enum of words
+  (let [O "urn:test:versions:enum"]
+    (write! O [:graph-set {:ontology "ontology" :title "Enum"}]
+            [:node-set "Decision" {:title "Decision" :properties {"fields" {"outcome" {"value" "text" "enum" ["approve" "reject"] "required" true}
+                                                                            "note" {"value" "text"}}}}])
+    (is (= 200 (first (publish! O "1.0.0"))))
+    (write! O [:node-set "Verdict" {:kind :interface :title "Verdict" :properties {"fields" {"outcome" {"value" "text" "min" 1 "required" true}
+                                                                                            "note" {"value" "text" "min" 1}}}}]
+            [:edge-set "Decision" :implements "Verdict" {}])
+    (is (= [[:narrowed "Decision" "note"]] (mapv (juxt :code :what :field) (:reasons (second (publish! O "1.1.0")))))
+        "the outcome's every value still taken; free text made to have a letter is narrowed")))
+
 (deftest a-data-graph-publishes-counted-releases
   (let [O "urn:test:versions:model" D "urn:test:versions:loans"]
     (onto! O)

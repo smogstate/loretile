@@ -122,14 +122,17 @@
    nullable, an enum narrowed, a limit tightened, a pattern or value changed?"
   [a b]
   (let [lost? (fn [k] (let [x (get a k) y (get b k)] (and (some? y) (or (nil? x) (seq (set/difference (set x) (set y)))))))
-        num (fn [k] (get a k)) num2 (fn [k] (get b k))]
+        num (fn [k] (get a k)) num2 (fn [k] (get b k))
+        ;; `a` an enum every value of which `b`'s limits and patterns still take
+        ;; (a min 1 an interface adds over an enum of words): those took nothing away
+        held? (and (seq (:enum a)) (#{"text" "integer" "number"} (:base b)) (nil? (#'typing/contradiction (assoc b :enum (:enum a)))))]
     (boolean
      (or (and (:required b) (not (:required a)))
          (and (:nullable a) (false? (:nullable b)))
          (lost? :enum) (lost? :item-enum)
-         (and (some? (num2 :min)) (or (nil? (num :min)) (> (num2 :min) (num :min))))
-         (and (some? (num2 :max)) (or (nil? (num :max)) (< (num2 :max) (num :max))))
-         (seq (set/difference (set (concat (:patterns b) (some-> (:pattern b) vector))) (set (concat (:patterns a) (some-> (:pattern a) vector)))))
+         (and (not held?) (some? (num2 :min)) (or (nil? (num :min)) (> (num2 :min) (num :min))))
+         (and (not held?) (some? (num2 :max)) (or (nil? (num :max)) (< (num2 :max) (num :max))))
+         (and (not held?) (seq (set/difference (set (concat (:patterns b) (some-> (:pattern b) vector))) (set (concat (:patterns a) (some-> (:pattern a) vector))))))
          (and (:distinct b) (not (:distinct a)))
          (some #(not= (get a %) (get b %)) [:value :base :items :values :fields])))))
 
@@ -160,6 +163,11 @@
                                (into {} (for [t (:value-types p)] [(:id t) [:value-type t]]))))
         hp (holders p) hq (holders q)
         nm typing/key-name
+        ;; a node of kind `k` existed before (a type that is or implements it)
+        ;; and — `ends` given — could sit at one of those ends of a relation
+        held? (fn [k & [ends]] (some #(let [ks (profile/kinds-of p (:id %))]
+                                        (and (contains? ks k) (or (nil? ends) (seq (set/intersection ks (set ends))))))
+                                     (:node-types p)))
         rp (into {} (for [r (:relations p) :when (not (:reserved? r))] [(:id r) r]))
         rq (into {} (for [r (:relations q)] [(:id r) r]))]
     (vec
@@ -189,8 +197,14 @@
                        (when (or (some #(and (% r2) (not (% r))) [:acyclic? :symmetric? :ordering?])
                                  (some (fn [{:keys [from to min max]}]
                                          (let [o (rule r from to)]
-                                           (or (and (some? min) (> min (or (:min o) 0)))
-                                               (and (some? max) (or (nil? (:max o)) (< max (:max o)))))))
+                                           (if o
+                                             (or (and (some? min) (> min (or (:min o) 0)))
+                                                 (and (some? max) (or (nil? (:max o)) (< max (:max o)))))
+                                             ;; a rule on a new pair of ends: a min leaves short the nodes
+                                             ;; already there, a max cuts the edges that could already be
+                                             ;; there — neither when no such node or edge could exist
+                                             (or (and (some? min) (pos? min) (held? from))
+                                                 (and (some? max) (held? from (:from r)) (held? to (:to r)))))))
                                        (:rules r2)))
                          [{:code :narrowed :what what}])
                        (field-reasons what (:fields r) (:fields r2))))]
