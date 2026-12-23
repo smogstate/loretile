@@ -39,7 +39,9 @@
    ;; a RECORD type (wiki/Flow.md § 14, E8): its nodes are written by a named client, never by a person
    [:record {:optional true} :boolean]
    ;; `copy: false` — its nodes are left out of a graph seeded from a release (versions/create-pinned!)
-   [:copy {:optional true} :boolean]])
+   [:copy {:optional true} :boolean]
+   ;; a WIZARD (loretile.wizard): its form in pages — [{"name" "label" "fields" "relations" "show-if"}], typing judges the shape
+   [:wizard {:optional true} :any]])
 
 (def interface-schema
   "An interface (loretile.typing): a role or an ability — a named group of
@@ -79,7 +81,9 @@
    [:rules {:optional true} [:vector :map]]
    ;; a composition: its to node is created with and belongs to its from node
    ;; (any value here; the model check refuses one that is not a boolean)
-   [:owns? {:optional true} :any]])
+   [:owns? {:optional true} :any]
+   ;; its links are this client's to write (an engine's own), never a form's
+   [:written-by {:optional true} :any]])
 
 (def schema
   [:map

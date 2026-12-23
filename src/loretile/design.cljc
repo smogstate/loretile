@@ -174,7 +174,13 @@
                        "eine Verknüpfungsregel gibt min und/oder max an — ganze Zahlen, min nicht über max — an einer Kante von einem Typ (oder einer Schnittstelle) zu einem Typ (oder einer Schnittstelle)"]
    :bad-owns          [:relations "`owns` is true or false: true makes the relation a composition — its to node is created with its from node and belongs to it; a symmetric relation owns nothing"
                        "`owns` — true или false: true делает связь составом — узел на её конце создаётся вместе с исходным и принадлежит ему; симметричная связь ничем не владеет"
-                       "`owns` ist true oder false: true macht die Beziehung zu einer Komposition — ihr Zielknoten entsteht mit dem Quellknoten und gehört ihm; eine symmetrische Beziehung besitzt nichts"]})
+                       "`owns` ist true oder false: true macht die Beziehung zu einer Komposition — ihr Zielknoten entsteht mit dem Quellknoten und gehört ihm; eine symmetrische Beziehung besitzt nichts"]
+   :bad-wizard        [:sound "a type's wizard is a list of pages, each with its own name and an optional label, fields, relations (lists of names) and show-if (a filter's text)"
+                       "мастер типа — список страниц, у каждой своё имя и, по желанию, label, fields, relations (списки имён) и show-if (текст фильтра)"
+                       "ein Assistent eines Typs ist eine Liste von Seiten, jede mit eigenem Namen und wahlweise label, fields, relations (Namenslisten) und show-if (Text eines Filters)"]
+   :wizard-names      [:sound "a wizard's page names the type's own fields (or title, definition) and the relations its form fills; a page with show-if asks no required field — skipped, it would leave the node short"
+                       "страница мастера называет поля самого типа (или title, definition) и связи, которые заполняет его форма; на странице с show-if нет обязательных полей — пропущенная, она оставила бы узел неполным"
+                       "eine Seite des Assistenten nennt die Felder des Typs (oder title, definition) und die Beziehungen, die sein Formular füllt; eine Seite mit show-if fragt kein Pflichtfeld — übersprungen ließe sie den Knoten unvollständig"]})
 
 (defn explain
   "Model problem `pr` ({:error kind :detail […]}) for a reader in `lang` (:ru,

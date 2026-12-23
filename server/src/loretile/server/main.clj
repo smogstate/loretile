@@ -39,6 +39,8 @@
      POST /api/graph/addon-actions {:graph :node :locale?} → EDN {:actions [{:addon :id :label :url :form? :fields?}]}: the
                                 add-ons' actions (E2) that apply to the node for the signed-in person; :again-ms
                                 while an add-on's declarations did not answer (ask again then)
+     POST /api/graph/wizard     {:graph :type :values {:title :definition :props}} → EDN {:hidden [page name]}: the type's
+                                wizard pages whose show-if does not hold of the form's values (scenes/wizard-hidden — the one backend)
      POST /api/graph/vault      {:graph :op read|find|erase …} → personal values (E14, loretile.server.vault)
      POST /api/graph/expand|path|select|find {:graph + the step's arguments} → a SCENE (wiki/Views.md,
                                 loretile.server.scenes): a window's rows of its topics + \"scene\" {ids steps hidden}
@@ -84,6 +86,7 @@
                                 idempotent by the command id; the /api/patch door
      POST /api/tasks            {op inbox|stamp|decide} → the person's task cards («My tasks»)
      POST /api/home             {op list|add|update|undo|watch|seen|remove|reorder|run|examples|vocabulary} → the person's Home of tiles
+     POST /api/drafts           {op get|put|discard target draft?} → the person's unfinished wizard of that target (loretile.server.drafts)
      POST /api/ticket           {client} → {ticket exp}: an E18 ticket for the signed-in person (loretile.server.ticket)
      POST /api/people           {op me|absence|absence-clear|search|channels-set …} → the signed-in person's absence,
                                 delegate and channels (E9, E10 — loretile.server.people); a named client with a
@@ -125,6 +128,7 @@
             [loretile.server.embedder :as embedder]
             [loretile.server.graphs :as graphs]
             [loretile.server.home :as home]
+            [loretile.server.drafts :as drafts]
             [loretile.server.llm-cap :as llm-cap]
             [loretile.server.llm-route :as llm-route]
             [loretile.server.log :refer [log]]
@@ -652,7 +656,7 @@
        (catch Exception e (if (::too-big (ex-data e)) ::too-big (throw e)))))
 
 (def ^:private graph-ops #{"events" "append" "delete" "copy" "create-pinned" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "galaxies" "galaxy"
-                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "query" "filter" "filters" "filter-check" "filter-save" "filter-delete" "watches" "compare" "result" "check-change" "tools" "review" "conversations" "publish" "versions" "version" "include" "synced" "addon-problems" "addon-actions" "vault" "access" "grant"
+                             "expand" "path" "select" "find" "cycles" "scene" "views" "view-save" "view-delete" "query" "filter" "filters" "filter-check" "filter-save" "filter-delete" "watches" "compare" "result" "check-change" "tools" "review" "conversations" "publish" "versions" "version" "include" "synced" "addon-problems" "addon-actions" "wizard" "vault" "access" "grant"
                              "release-approve" "release-reject" "release-check" "release-export" "release-import"})
 
 (defn step-of
@@ -838,6 +842,8 @@
         ;; the add-ons' actions on a node (E2) that apply for the signed-in person
         "addon-actions" (send-edn! ex 200 (cond-> {:actions (addons/actions gid (str (:node b)) *person* (some-> (:locale b) name))}
                                              (addons/unknown?) (assoc :again-ms addons/unknown-ms)))
+        ;; a wizard's pages for a form's values: its show-ifs run by the one backend over a row of them
+        "wizard" (send-edn! ex 200 (scenes/wizard-hidden gid (some-> (:type b) str not-empty) (:values b)))
         ;; personal values (E14): read for a viewer, found by an exact value, erased
         "vault" (let [[status body] (graphs/vault-api gid b *person*)] (send-json! ex status (json/write-str body :escape-unicode false)))
         ;; a data graph as the server's ontology sync leaves it: the syncs queued so far run, its refusal
@@ -1102,6 +1108,20 @@
       (conversations/author-problem p) (send-edn! ex 400 {:error (conversations/author-problem p)})
       :else (let [[status body] (home/api p b (visible-to p) may-watch)] (send-edn! ex status body)))))
 
+(defn- drafts-api!
+  "POST /api/drafts {op get|put|discard target draft?} (loretile.server.drafts)
+   — the person's unfinished wizards: signed in, the person is who signed in;
+   with sign-in off, who the body's `author` says (as Home). Only ever its
+   owner's. EDN both ways."
+  [^HttpExchange ex]
+  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))
+        p (if *person* (select-keys *person* [:id]) (when (map? b) (:author b)))]
+    (cond
+      (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
+      (not (map? b)) (send-text! ex 400 "POST {:op get|put|discard :target …}")
+      (conversations/author-problem p) (send-edn! ex 400 {:error (conversations/author-problem p)})
+      :else (let [[status body] (drafts/api p b)] (send-edn! ex status body)))))
+
 (defn- ticket-api!
   "POST /api/ticket {client} → {ticket exp}: an E18 ticket (loretile.server.
    ticket) naming the signed-in person to client `client`, signed with its
@@ -1354,6 +1374,7 @@
       (= path "/api/cards") (cards-api! ex)
       (= path "/api/tasks") (tasks-api! ex)
       (= path "/api/home") (home-api! ex)
+      (= path "/api/drafts") (drafts-api! ex)
       (= path "/api/processes") (processes-api! ex)
       (= path "/api/ticket") (ticket-api! ex)
       (= path "/api/people") (people-api! ex)

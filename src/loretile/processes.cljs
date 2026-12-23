@@ -331,6 +331,12 @@
            [:a.proc-conv-link {:href (str "#/g/" (enc gid) "/c/" (enc cid))} [icons/icon :chat] (t :ui/proc-conversation)]]
           (when (seq (:fields c))
             [:dl.proc-fields (for [[k val] (:fields c)] ^{:key k} [:<> [:dt k] [:dd (str val)]])])
+          ;; the Start form's parts (in this graph) and its references (ids in the graph Start ran on)
+          (for [{:keys [relation id title fields]} (:parts c)]
+            ^{:key id} [:dl.proc-fields [:dt relation] [:dd [:a {:href (str "#/g/" (enc gid) "/c/" (enc id))} title]]
+                        (for [[k val] fields] ^{:key k} [:<> [:dt k] [:dd (str val)]])])
+          (when-let [{g :graph ids :ids} (:references c)]
+            [:dl.proc-fields (for [[rel xs] ids] ^{:key rel} [:<> [:dt (name rel)] [:dd (for [x xs] ^{:key x} [:<> [:a {:href (str "#/g/" (enc g) "/c/" (enc x))} x] " "])]])])
           (if (:available? x) [actions/section gid cid] [unavailable])
           (when d
             [:div.proc-split

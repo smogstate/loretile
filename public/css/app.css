@@ -2067,3 +2067,28 @@ svg.kind-ico { width: 17px; height: 17px; flex: none; color: var(--kind); stroke
 .picker-key { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
 .picker-none { margin: 2px 0; font-size: 13px; }
 .parts-few { margin: 0; }
+
+/* a WIZARD card (loretile.wizard-card): one typed form in pages; the footer stays in view */
+.wizard { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.wizard-progress { margin: 0; font-size: 13px; color: var(--muted); font-weight: 600; }
+.wizard-bar { display: flex; gap: 4px; }
+.wizard-bar span { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
+.wizard-bar span.on { background: var(--accent); }
+.wizard-page { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.wizard-own { display: flex; flex-direction: column; gap: 4px; }
+.wizard-own input, .wizard-own textarea { width: 100%; box-sizing: border-box; min-height: 36px; }
+.wizard-foot { position: sticky; bottom: -18px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end;
+  padding: 10px 0; margin-bottom: -10px; background: var(--card); border-top: 1px solid var(--line); z-index: 1; }
+.wizard-foot .btn { min-height: 40px; }
+.wizard-foot .wizard-back { margin-right: auto; }
+.wizard-draft { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px;
+  background: var(--accent-soft); font-size: 13px; }
+.wizard-review { display: flex; flex-direction: column; gap: 10px; }
+.wizard-review-page { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.wizard-review-head { display: flex; align-items: center; gap: 8px; }
+.wizard-review-head h4 { margin: 0; font-size: 13.5px; }
+.wizard-review-head .wizard-edit { margin-left: auto; min-height: 32px; }
+.wizard-review-page p { margin: 4px 0; overflow-wrap: anywhere; }
+.wizard-skipped { margin: 0; font-size: 13px; }
+.wizard-edit-btn { align-self: flex-start; }
+.task-card .wizard-foot, .node-props .wizard-foot { position: static; margin: 0; }

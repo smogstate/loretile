@@ -1462,10 +1462,11 @@
    and the limits on value types; on a relation's edge `fields` (its edges'
    properties, merged over its edges), `min` / `max` (a link rule: how many
    edges of it a node of the edge's from type has to nodes of its to type) and
-   `owns` (true: a COMPOSITION — the to node is created with its from node and
+   `wizard` on a type (its form in pages, loretile.wizard), `owns` (true: a COMPOSITION — the to node is created with its from node and
    belongs to it, wiki/Typed-Ontology.md § Owned parts; any edge saying so
    makes the relation owning; a value other than true/false reaches the model
-   check)."
+   check) and `written-by` (a client's name: its links are that client's to
+   write — an engine's own, like a field's `written-by` — never a form's)."
   [kg]
   (let [live (for [c (sort-by :id (vals (:concepts kg))) :when (not= :deprecated (:status c))] c)
         kind-of #(case (:kind %) :interface :interface :value-type :value-type :type)
@@ -1484,7 +1485,9 @@
                        ;; E8: a record type — `record: true` on the type node
                        (true? (ps c "record")) (assoc :record true)
                        ;; never copied into a graph seeded from a release (test data: Flow's TestCase)
-                       (false? (ps c "copy")) (assoc :copy false))))
+                       (false? (ps c "copy")) (assoc :copy false)
+                       ;; a WIZARD: the type's form walked in pages (loretile.wizard)
+                       (some? (ps c "wizard")) (assoc :wizard (ps c "wizard")))))
         interfaces (vec (for [c live :when (= :interface (kind-of c))]
                           (cond-> (words c)
                             (some? (ps c "fields")) (assoc :fields (or (typing/->fields (ps c "fields")) (ps c "fields")))
@@ -1499,6 +1502,8 @@
                         :let [w (apply merge (map #(select-keys % [:label :inverse :description :ordering? :acyclic? :symmetric?]) es))
                               fields (apply merge (keep #(let [f (ps % "fields")] (if (map? f) (typing/->fields f) (when (some? f) {"fields" f}))) es))
                               owns (let [os (keep #(ps % "owns") es)] (or (first (remove boolean? os)) (some true? os)))
+                              ;; written by a client alone (the engine's own links: Flow's flow/current …)
+                              wby (first (keep #(ps % "written-by") es))
                               rules (vec (for [e es :let [mn (ps e "min") mx (ps e "max")] :when (or (some? mn) (some? mx))]
                                            (cond-> {:from (keyword (:from e)) :to (keyword (:to e))}
                                              (some? mn) (assoc :min mn) (some? mx) (assoc :max mx))))]]
@@ -1507,6 +1512,7 @@
                       (seq fields) (assoc :fields fields)
                       (seq rules) (assoc :rules rules)
                       (some? owns) (assoc :owns? owns)
+                      (some? wby) (assoc :written-by wby)
                       (seq (:inverse w)) (assoc :inverse (:inverse w))
                       (seq (:description w)) (assoc :description (:description w))
                       (true? (:ordering? w)) (assoc :ordering? true)

@@ -19,7 +19,8 @@
             [loretile.rdf :as rdf]
             [loretile.schema :as schema]
             [loretile.turtle :as turtle]
-            [loretile.typing :as typing]))
+            [loretile.typing :as typing]
+            [loretile.wizard :as wizard]))
 
 ;; The tests say WHAT happens — a topic accepted, an item retired — and `e`
 ;; builds the `change` the app writes for it, through the app's own
@@ -505,7 +506,40 @@
                "a service names its on-call rota: Service narrows it to required")
            (is (nil? (f/guard data (ch [:node-set "db-x" {:kind :Store :status :accepted :title "x"
                                                           :properties {"tier" "standard" "engine" "document"}}])))
-               "a store may leave it out"))))))
+               "a store may leave it out")
+           ;; the Service's WIZARD (loretile.wizard): declared on the type, read into the data graph's copy
+           (let [dp (:profile data)
+                 pgs (wizard/pages dp :Service)
+                 prod (some #(when (= "production" (:name %)) %) pgs)]
+             (is (nil? (wizard/problems v)) "every page names what the type has; the show-if reads")
+             (is (= ["basics" "owner" "endpoints" "production"] (mapv :name pgs)) "four pages, in order")
+             (is (= [:core/owned-by] (:relations (second pgs))) "a relation by its included name")
+             (is (= [:cmp "<>" [:prop "n" "tier"] [:val "experimental"]] (:where prod)) "the show-if, planned by the filter's checker")
+             ;; whether it holds of a form's values is the server's: scenes_test `a-wizard-condition-means-what-the-language-means`
+             (is (nil? (wizard/pages dp :Store)) "a type without one has none")
+             (is (some? (f/guard model (ch [:node-set "Store" {:properties {"wizard" [{"label" "x"}]}}])))
+                 "a page without a name is refused in the ontology graph at once")
+             (let [bad (f/vocabulary (f/apply-event model (ch [:node-set "Store" {:properties {"wizard" [{"name" "a" "fields" ["nope" "engine"] "show-if" "tier = 'x'"}]}}])))]
+               (is (= #{"page «a»: no field «nope»" "page «a» has a show-if: it asks no required field («engine»)"
+                        "page «a» show-if: «tier» is one of critical, experimental, standard — not \"x\""}
+                      (set (map (comp second :detail) (wizard/problems bad))))
+                   "what it names that is not there, a show-if the ontology does not answer, a required field on a conditional page"))))))))
+
+(deftest a-relation-a-client-writes-is-no-forms
+  (let [ch (fn [& ops] (e :change :ops (vec ops)))
+        v (f/vocabulary (f/kg [(ch [:graph-set {:ontology "ontology"}]
+                                   [:node-set "Case" {:kind :interface :title "Case"}]
+                                   [:node-set "Run" {:title "Run"}] [:node-set "Loan" {:title "Loan"}] [:node-set "Car" {:title "Car"}]
+                                   [:edge-set "Loan" :implements "Case" {}]
+                                   [:edge-set "Case" :current "Run" {:properties {"max" 1 "written-by" "flow"}}]
+                                   [:edge-set "Loan" :pledges "Car" {:properties {"owns" true}}])]))]
+    (is (= "flow" (:written-by (profile/relation v :current))) "read onto the relation")
+    (is (= [:pledges] (mapv :relation (typing/form-relations v :Loan))) "the engine's link is never offered to a person")
+    (is (nil? (typing/problems v)))
+    (is (some #(= :bad-declaration (:error %))
+              (typing/problems (f/vocabulary (f/kg [(ch [:graph-set {:ontology "ontology"}] [:node-set "A" {:title "A"}]
+                                                        [:edge-set "A" :x "A" {:properties {"written-by" ""}}])]))))
+        "it names a client")))
 
 ;; «Бизнес», the ready model of how a business works (kg/demo/build_business_model.py):
 ;; a model only, so not course-shaped like demo-log-is-sound's logs — it replays
@@ -2183,7 +2217,9 @@ its processes and roles.'''@en .
               {:relation :owned-by :label "owned by" :owns? false :to [:Team] :max 1}]
              (typing/form-relations v :Service))
           "calls has no rule: the map's link, not the form's; an interface end gives its types")
-      (is (nil? (typing/problems v))))
+      (is (nil? (typing/problems v)))
+      (is (= [true nil] (mapv #(get (typing/relation-json-schema v %) "x-owns") [:has-endpoint :owned-by]))
+          "the schema a client validates with says which relation is a composition (Flow's Start reads it)"))
     (testing "ONE change: the node, its parts, the edges to them and its references"
       (let [e (whole (ep "e1" "/pay") {:relation :owned-by :to "t1"})]
         (is (= [[:node-set "s1" {:kind :Service :title "S1" :status :accepted}]

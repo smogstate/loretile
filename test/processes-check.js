@@ -120,7 +120,11 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       nodes: [
         { id: C, type: 'LoanApplication', title: 'Application of Ada', properties: { amount: 20000, term_months: 24, income: 4000, debt: 200, segment: 'retail',
           applicant_name: 'Ada Lovelace', birth_date: '1984-03-17', iban: 'DE89370400440532013000',
-          'flow/initiator': 'u-0000000000000001', 'flow/release': rel, 'flow/state': 'running' } },
+          'flow/initiator': 'u-0000000000000001', 'flow/release': rel, 'flow/state': 'running',
+          // pack 1.7.0: the guarantor the Start form picked — a node of the definitions graph, so a reference, not an edge
+          'flow/references-graph': DEFS, 'flow/references': { 'guaranteed-by': ['borrower-maria-huber'] } } },
+        // and a part it made: collateral the application owns
+        { id: `${C}/pledges/0`, type: 'Collateral', title: 'Flat in Vienna', properties: { kind: 'property', value: 250000 } },
         run('receive', 1, 0, 1, 'received'), run('credit-check', 2, 1, 2, 'ok'), run('fraud-check', 3, 1, 3, 'clear'),
         run('score', 4, 3, 4, 'low'), run('pre-assess', 5, 4, 5, 'approve'), run('approve', 6, 5, null, null),
         receipt('rc-1', 'Credit bureau: check', { 'flow/status': 'success', 'flow/channel': 'bureau', 'flow/at': t(2) }),
@@ -130,6 +134,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         { id: `${C}/4-score/decision`, type: 'flow/Decision', title: 'Decided by ai: low', properties: { 'flow/command': `${C}/4`, 'flow/rung': 'ai', 'flow/evidence': JSON.stringify(ev) } }],
       edges: [
         { from: C, relation: 'flow/current', to: `${C}/6-approve` },
+        { from: C, relation: 'pledges', to: `${C}/pledges/0` },
         ...['receive', 'credit-check', 'fraud-check', 'score', 'pre-assess', 'approve'].map((s, i) => ({ from: `${C}/${i + 1}-${s}`, relation: 'flow/run-of', to: s })),
         { from: 'rc-1', relation: 'flow/caused-by', to: `${C}/2-credit-check` },
         { from: 'rc-2', relation: 'flow/caused-by', to: `${C}/3-fraud-check` },
@@ -213,6 +218,11 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await page.$('.proc-health.ok') !== null, '(b) an operator sees Flow reachable: ' + await page.$eval('.proc-health', (e) => e.textContent).catch(() => '(none)'));
       await page.click(`${row} .addon-action[data-action="start"]`);
       check(await until(page, (r) => document.querySelector(r + ' .addon-action-form .fields-form'), 5000, row), '(b) Start opens the case type\'s form');
+      // its parts and references read from the ACTION's graph's ontology (the definitions graph's copy), not the open graph's
+      check(await until(page, (r) => document.querySelector(r + ' .addon-action-form .parts-group[data-relation="pledges"]')
+        && document.querySelector(r + ' .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-input'), 10000, row),
+        '(b) the Start form on #/processes offers its parts (pledges) and a picker for its reference (guaranteed-by): '
+        + await page.$$eval(`${row} .addon-action-form [data-relation]`, (es) => es.map((e) => e.dataset.relation).join(',')));
       await page.click(`${row} .addon-action-cancel`).catch(() => {});
       await drawer(page);
       check(await page.$('.nav-processes') !== null, '(b) the drawer has Processes');
@@ -260,6 +270,9 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await until(page, () => document.querySelector('.proc-case .addon-action[data-action="cancel"]') && document.querySelector('.proc-case .addon-action[data-action="where-is-it"]')
         && !document.querySelector('.proc-case .addon-action[data-action="retry"]')), '(b) the operator actions that apply (where is it, cancel; no retry on a running case)');
       check(await page.$(`.proc-conv-link[href$="/c/${C}"]`) !== null, '(b) a link to the case\'s conversation');
+      const facts = await page.$eval('.proc-case', (e) => e.textContent);
+      check(/pledges/.test(facts) && /Flat in Vienna/.test(facts) && /250000/.test(facts) && /guaranteed-by/.test(facts) && /borrower-maria-huber/.test(facts),
+        '(b) the Start form\'s part (its collateral, its fields) and its reference (the guarantor\'s id in the definitions graph)');
       await shot(page, 'case');
 
       // Home: the Flow kinds; the health tile for an operator

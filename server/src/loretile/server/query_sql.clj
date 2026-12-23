@@ -440,6 +440,20 @@
      :cols (mapv second cols)
      :table (when tcols (mapv #(select-keys % [:name :kind :stored]) tcols))})))
 
+(defn over-row
+  "Statement `st` (`statement`'s, a one-node plan's: a filter, a wizard's
+   show-if) read over ONE node NOT YET WRITTEN instead of the projection's
+   rows: `row` (`graph-store/node-row`'s columns — the projection's own
+   shape) put in place of the `nodes` table by a CTE of that name, which
+   shadows it in this statement alone. The same SQL, the same meaning; the
+   statement still runs on the read-only connection under its budget."
+  [{:keys [sql params] :as st} graph {:keys [id title data reviewed]}]
+  (let [cte "nodes(graph, class, id, title, data, reviewed, from_seq, to_seq) AS (SELECT ?, 'concepts', ?, ?, ?, ?, 0, NULL)"
+        rec "WITH RECURSIVE "]
+    (assoc st
+           :sql (if (str/starts-with? sql rec) (str rec cte ", " (subs sql (count rec))) (str "WITH " cte " " sql))
+           :params (into [graph id title data reviewed] params))))
+
 (defn ids
   "The rows of a statement (`statement`'s :cols) → node ids in the order met, once each."
   [cols rows]

@@ -13,10 +13,13 @@
 // business deadline, the mail templates and the document store (pack 1.4.0,
 // r5); the «Loan application» type marks its three personal fields and has a
 // payslip, a document; the ontology page names the Flow pack's version it
-// includes, and the pack's own page lists 1.6.0. Since r6 (pack 1.5.0) the AI
+// includes, and the pack's own page lists 1.8.0. Since r6 (pack 1.5.0) the AI
 // pre-assessment and the «Fraud review» child process are among its nodes;
 // since r7 (pack 1.6.0) the CRM's signed webhook trigger, its case-ended
-// subscription and the daily «Portfolio review» schedule.
+// subscription and the daily «Portfolio review» schedule; since r8 (pack and
+// ontology 1.7.0) the application OWNS its collateral and names up to two
+// guarantors (the Start form's sub-forms and picker); since r9 (pack and
+// ontology 1.8.0) Flow's engine relations say `written-by: flow`.
 // Usage: node test/lending-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
@@ -73,6 +76,11 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   const titles = await page.evaluate(() => [...document.querySelectorAll('svg.graph g.node')].map((g) => g.textContent).join(' | '));
   const steps = ['Receive', 'Credit check', 'Check credit by hand', 'Fraud check', 'Score', 'Pre-assess', 'Fraud referral', 'Approve', 'Collect documents', 'Open account', 'Disburse', 'Notify'];
   check(steps.every((s) => titles.includes(s)) && titles.includes('Loan approval'), 'the map shows the process and its twelve steps: ' + titles);
+  // the relations a Start form for a loan application offers (loretile.parts/relations, the action form's own):
+  // its parts and references alone — never Flow's engine relations, flow/current … written-by flow (pack 1.8.0)
+  const startRels = await page.evaluate(() => cljs.core.clj__GT_js(cljs.core.mapv((r) => cljs.core.str(cljs.core.get(r, cljs.core.keyword('relation'))),
+    loretile.parts.relations(loretile.store.profile(), cljs.core.keyword('LoanApplication')))).map((x) => x.replace(/^:/, '')).sort().join());
+  check(startRels === 'guaranteed-by,pledges', 'the Start form offers pledges (Collateral) and guaranteed-by (Borrower) alone, no flow/ relation: ' + startRels);
   const log = await page.evaluate((id) => loretileLog(id), DEFS);
   check(/:edge-set "collect-documents" :flow\/next "score"/.test(log) && /:edge-set "pre-assess" :flow\/next "approve"/.test(log)
     && /:edge-set "approve" :flow\/next "collect-documents" \{[^}]*"flow\/outcomes" \["ask-for-documents"\]/.test(log),
@@ -106,6 +114,8 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
     && /:edge-set "crm-case-ended" :flow\/delivers-to "crm"/.test(log)
     && /:node-set "daily-portfolio-review" \{[^\n]*"flow\/schedule" "30 7 \* \* 1-5"/.test(log),
   'the webhook channel and triggers (pack 1.6.0, r7): the CRM signs its webhooks, a trigger starts Loan approval, a subscription tells the CRM a case ended, a schedule every working morning');
+  check(/:node-set "borrower-maria-huber" \{[^\n]*:kind :Borrower/.test(log),
+    'r8: borrowers a Start form\'s guarantor is picked among');
   const linked = await page.evaluate(() => document.querySelectorAll('svg.graph line.edge').length);
   check(linked >= 12, 'its transitions are drawn: ' + linked + ' links');
 
@@ -122,7 +132,12 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
     'and its payslip, a flow/document (an uploaded file)');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(1200);
   const incl = await text('.includes');
-  check(/urn:loretile:pack:flow:1\.6\.0/.test(incl) && /urn:loretile:pack:core:1\.0\.0/.test(incl), 'it includes Flow 1.6.0 and Core 1.0.0: ' + incl);
+  check(/urn:loretile:pack:flow:1\.8\.0/.test(incl) && /urn:loretile:pack:core:1\.0\.0/.test(incl), 'it includes Flow 1.8.0 and Core 1.0.0: ' + incl);
+  check(/:edge-set "flow\/Case" :flow\/current "flow\/StepRun" \{[^\n]*"written-by" "flow"/.test(await page.evaluate((id) => loretileLog(id), ONTO)),
+    'r9 (1.8.0): the engine\'s own relations (flow/current …) say written-by flow');
+  const onto = await page.evaluate((id) => loretileLog(id), ONTO);
+  check(/:edge-set "LoanApplication" :pledges "Collateral" \{[^\n]*"owns" true/.test(onto) && /:edge-set "LoanApplication" :guaranteed-by "Borrower" \{[^\n]*"max" 2/.test(onto),
+    'r8 (1.7.0): an application owns its collateral (owns) and names at most two guarantors (a link rule)');
 
   // --- the add-on's course: in the catalog while the add-on is configured --------------------
   await page.goto(BASE + '#/courses', { waitUntil: 'networkidle0' }); await sleep(800);
@@ -135,7 +150,7 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   await app.loaded(page); await sleep(800);
   check(await current() === FLOW, 'the Flow pack opens');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(1200);
-  check(/1\.6\.0/.test(await text('.version-list')), 'its page lists version 1.6.0: ' + await text('.version-list'));
+  check(/1\.8\.0/.test(await text('.version-list')), 'its page lists version 1.8.0: ' + await text('.version-list'));
 
   await browser.close();
   await app.stop();

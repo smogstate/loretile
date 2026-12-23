@@ -6,7 +6,8 @@ and value types read as `core/Owned`, `core/semver` …) — an own interface
 extending an included one, a type implementing one, a type narrowing a field,
 a relation ending at an interface (`core/owned-by`, Core's), an own link rule
 on it; a COMPOSITION — a Service owns its Endpoints (`owns`: an endpoint is
-made with its service, in its form, and belongs to it); a value type, enums with labels, an identity — and «Platform —
+made with its service, in its form, and belongs to it); a WIZARD — a new
+Service is walked in pages, one shown only when it applies; a value type, enums with labels, an identity — and «Platform —
 production», a data graph of 31 nodes on it (teams, services, stores, queues,
 releases). Not learning: nothing here is a topic.
 
@@ -86,6 +87,15 @@ def w(field, loc):
 
 LANGS = {"go": "Go", "java": "Java", "kotlin": "Kotlin", "python": "Python", "rust": "Rust", "typescript": "TypeScript"}
 
+# the Service's wizard: (page name, its label, what it asks)
+SERVICE_WIZARD = [
+    ("basics", L("Основное", "Basics", "Grundlagen"), {"fields": ["title", "slug", "tier", "language"]}),
+    ("owner", L("Владелец", "Owner", "Eigentümer"), {"relations": ["core/owned-by"]}),
+    ("endpoints", L("Точки входа", "Endpoints", "Endpunkte"), {"relations": ["has-endpoint"]}),
+    ("production", L("В продакшене", "In production", "In Produktion"),
+     {"fields": ["replicas", "slo", "regions"], "show-if": "tier <> 'experimental'"}),
+]
+
 # (id, kind, title, definition, properties(loc) )
 TYPES = [
     ("slug", ":value-type", L("Слаг", "Slug", "Slug"),
@@ -114,7 +124,11 @@ TYPES = [
          "slo": {"value": "number", "min": 90, "max": 100, "example": 99.9,
                  "description": tr(L("Цель доступности, в процентах", "Availability target, in percent", "Verfügbarkeitsziel in Prozent"), "slo")[loc]},
          "regions": {"value": "list", "distinct": True, "items": {"value": "text", "enum": list(REGIONS), "labels": REGIONS},
-                     **w("regions", loc)}}}),
+                     **w("regions", loc)}},
+         # a WIZARD (loretile.wizard): the add dialog walks a new service in pages; «In
+         # production» only for a service that is not experimental; `oncall` (required)
+         # is on no page, so it comes on the wizard's own last page before Review
+         "wizard": [{"name": n, "label": tr(lab, "wizard " + n)[loc], **rest} for n, lab, rest in SERVICE_WIZARD]}),
     ("Store", None, L("Хранилище", "Data store", "Datenspeicher"),
      L("Где сервис держит своё состояние.", "Where a service keeps its state.", "Wo ein Dienst seinen Zustand hält."),
      lambda loc: {"fields": {

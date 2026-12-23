@@ -144,7 +144,7 @@
    (zipmap ["events" "rows" "window" "report" "view" "search" "structure" "node" "changesets" "review"
             "galaxies" "galaxy" "expand" "path" "select" "find" "cycles" "scene" "query" "filter"
             "views" "filters" "filter-check" "compare" "result" "check-change" "tools" "versions" "version" "synced"
-            "addon-problems" "addon-actions"
+            "addon-problems" "addon-actions" "wizard"
             ;; a release's check (a named client's test run) and its bundle
             "release-check" "release-export"
             ;; a copy reads its source; the copy is the copier's own (`owned!`)

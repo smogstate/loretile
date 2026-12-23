@@ -6,7 +6,8 @@
    type's fields, `fields/form`), then `POST <edge>/action` with an E18
    ticket for the person (`api/ticket`) and {action node graph values} — with
    {parts links} beside `values` when the form's type has owned parts or
-   link-ruled references (loretile.parts, `parts/input-of`) — a
+   link-ruled references (loretile.parts, `parts/input-of`); a form type
+   with a wizard walks it in pages (loretile.wizard-card), the same body — a
    file field's file first to `<edge>/upload` (`fields/upload!`); the
    answer said under the buttons — done, with a link to what it made ({graph
    case|node}), a `view-text` opened as a query view, or the edge's refusal
@@ -19,7 +20,8 @@
             [loretile.parts :as parts]
             [loretile.scene :as scene]
             [loretile.store :as store]
-            [loretile.sync :as sync]))
+            [loretile.sync :as sync]
+            [loretile.wizard-card :as wizard-card]))
 
 (defonce ^:private forms (r/atom {}))     ; [gid node] → {:action id :values {} :whole item :tried? bool}
 (defonce ^:private answers (r/atom {}))   ; [gid node] → {:label :busy? :href :text :error}
@@ -78,11 +80,19 @@
         (p/catch (fn [e] (swap! answers assoc k {:label (label a)
                                                   :error (if (instance? js/TypeError e) (t :ui/action-unreachable) (ex-message e))}))))))
 
+(defn- profile-of
+  "Graph `gid`'s ontology — the ACTION's graph's, never the open one's: on
+   #/processes a Start form's type lives in the definitions graph (its copy
+   of the case type's ontology), as the server read it for the action. nil
+   while its rows have not come (`store/kg-of` asks for them)."
+  [gid]
+  (some-> (store/kg-of gid) store/profile-of))
+
 (defn begin!
   "Action `a` started on node `node`: its form opened when it has fields,
    else run at once."
   [gid node a]
-  (if (or (seq (:fields a)) (parts/relations (store/profile) (some-> (:form a) keyword)))
+  (if (or (seq (:fields a)) (parts/relations (profile-of gid) (some-> (:form a) keyword)))
     (do (swap! answers dissoc [gid node]) (swap! forms assoc [gid node] {:action (:id a) :values {} :whole (parts/item (some-> (:form a) keyword))}))
     (run-action! gid node a nil)))
 
@@ -92,7 +102,7 @@
   (let [as (sync/addon-actions gid node)
         k [gid node]
         {:keys [action values tried?]} (get @forms k)
-        p (store/profile)
+        p (profile-of gid)
         open (some #(when (= action (:id %)) %) as)
         {:keys [busy? href text error] :as ans} (get @answers k)]
     (when (or (seq as) ans)
@@ -101,14 +111,27 @@
         (for [a as]
           ^{:key (str (:addon a) "/" (:id a))}
           [:button.btn.addon-action {:data-action (:id a) :disabled busy? :on-click #(begin! gid node a)} (label a)])]
-       (when open
+       (when (and open (seq (:wizard open)))
+         ;; the form type's WIZARD: the same values and parts, walked in pages; the same body
+         ^{:key (str (:addon open) "/" (:id open))}
+         [:div.addon-action-form
+          [wizard-card/card {:st (r/cursor forms [k :whole]) :pages (:wizard open) :p p :kind (keyword (:form open)) :graph gid
+                             :fields (:fields open) :all-fields (:fields open) :relations? true
+                             :draft (str "action " gid " " node " " (:addon open) "/" (:id open))
+                             :upload {:client (:addon open) :url (str/replace (:url open) #"/action$" "/upload")
+                                      :headers {"x-graph" gid "x-process" node}}
+                             :on-cancel #(swap! forms dissoc k)
+                             :submits [{:label (t :ui/action-send {"{label}" (label open)})
+                                        :attrs {:class "addon-action-send"}
+                                        :on-submit (fn [it] (run-action! gid node open (:props it) (when (seq (:links it)) (parts/input-of p it))) true)}]}]])
+       (when (and open (empty? (:wizard open)))
          [:div.addon-action-form
           [fields/form (:fields open) values (fn [n v] (swap! forms update-in [k :values] #(if (nil? v) (dissoc % n) (assoc % n v)))) {}
            ;; a file field's file goes to the same edge: <edge>/upload, the graph and the node it is on
            {:upload {:client (:addon open) :url (str/replace (:url open) #"/action$" "/upload")
                      :headers {"x-graph" gid "x-process" node}}}]
           ;; the form type's owned parts and references, sent beside its values
-          [parts/links-editor {:st forms :path [k :whole] :depth 1 :tried? tried? :p p :create? true}]
+          [parts/links-editor {:st forms :path [k :whole] :depth 1 :tried? tried? :p p :create? true :graph gid}]
           (when tried? (when-let [w (parts/summary p (get-in @forms [k :whole]))] [:p.conv-error.parts-summary {:role "alert"} w]))
           [:div.row
            [:button.btn.primary.addon-action-send

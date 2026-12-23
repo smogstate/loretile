@@ -32,6 +32,8 @@
             [loretile.results :as results]
             [loretile.watches :as watches]
             [loretile.typing :as typing]
+            [loretile.wizard :as wizard]
+            [loretile.wizard-card :as wizard-card]
             [loretile.changesets :as cs]
             [loretile.conversations :as conv]
             [loretile.review :as review]
@@ -3789,6 +3791,7 @@
   (let [title (r/atom "") definition (r/atom "") kind (r/atom (default-kind)) need (r/atom false)
         vals (r/atom {}) whys (r/atom {}) tried (r/atom nil)
         whole (r/atom (parts/item @kind))
+        flat (r/atom false)   ; a type's wizard set aside: «All on one page»
         ;; read from the atoms at the moment asked — a click comes right after the
         ;; blur that put its field's value, before any re-render
         now (fn []
@@ -3811,7 +3814,9 @@
                                          [f w (and (nil? (get live n)) (= "required" (:rule pr)))])))
                              req)}))]
     ;; another type remounts the fields (keyed by it): they show the held values, judged afresh
-    (add-watch kind ::whys #(when (not= %3 %4) (reset! whys {}) (reset! whole (parts/item %4))))
+    (add-watch kind ::whys #(when (not= %3 %4) (reset! whys {})
+                                    ;; the name, description and same-named values go with it (a wizard's item too)
+                                    (reset! whole (assoc (parts/item %4) :title @title :definition @definition :props @vals))))
     (fn []
       (let [{:keys [kg p k typed? req props probs bads]} (now)
             tried? (and (some? k) (= k @tried))]
@@ -3820,6 +3825,27 @@
        [error-banner true]
        (when-not (:ontology-graph? kg) [node-type-select kind need])
        (when @need [:p.need-type {:role "alert"} (t :ui/pick-type-first)])
+       (if-let [pages (when (and typed? k (not @flat)) (wizard/pages (fold/defined kg) k))]
+         ;; a type with a WIZARD: its form walked in pages (loretile.wizard-card) — the
+         ;; same item, the same ONE change on submit
+         (let [dp (fold/defined kg)]
+           ^{:key (str "wz-" k)}
+           [wizard-card/card {:st whole :pages pages :p dp :kind k :graph @store/current :title? true :relations? true
+                              :fields req :all-fields (:fields (typing/describe dp k))
+                              :draft (str "type " @store/current " " (typing/key-name k))
+                              :on-cancel #(reset! show-new-concept false)
+                              :on-flat #(let [w @whole] (reset! title (:title w)) (reset! definition (str (:definition w))) (reset! vals (:props w)) (reset! flat true))
+                              :submits [{:label (t :ui/add-of-type {"{type}" (type-word (profile/kind-label p k))})
+                                         :on-submit (fn [it]
+                                                      (let [kg (store/kg) tt (str/trim (:title it)) id (fresh-id tt "t" #{})]
+                                                        (store/after! (store/append! (ops/accept-whole (parts/tree-of it id (fresher kg [id]))))
+                                                                      #(when (nil? %)
+                                                                         (remember-type! k)
+                                                                         (snack! (t :ui/topic-added {"{title}" tt}))
+                                                                         (reset! show-new-concept false)
+                                                                         (goto! (str "#/c/" (js/encodeURIComponent id)))
+                                                                         true))))}]}])
+       [:<>
        ;; semi-controlled (CLAUDE.md gotcha): the map redraws every physics tick,
        ;; and a controlled field dropped keystrokes («Фильтры WHERE» → «иe»);
        ;; the form unmounts on save, so a reopen starts empty
@@ -3878,7 +3904,7 @@
          (if (and typed? k)
            (t :ui/add-of-type {"{type}" (type-word (profile/kind-label p k))})
            (t :ui/add))]
-        [:button {:on-click #(reset! show-new-concept false)} (t :ui/cancel)]]]))))
+        [:button {:on-click #(reset! show-new-concept false)} (t :ui/cancel)]]])]))))
 
 ;; --- editing (kintale's pencil): every entity edits IN PLACE and writes a
 ;; version-created event — never a re-accept (the guard refuses that)
@@ -4590,6 +4616,36 @@
   [open?]
   (store/write! look-key (if open? "1" "0")))
 
+(defonce ^:private wizard-editing (r/atom nil))   ; the node whose popup walks its form in pages
+
+(defn- edit-wizard
+  "A typed node's fields (and name) walked in its type's wizard
+   (loretile.wizard-card) — its parts and references stay the popup's own —
+   written as ONE `node-set` of what changed on Save. A field only a skipped
+   page asks keeps its value: an edit never removes what it did not ask."
+  [_ c]
+  (let [st (r/atom {:kind (:kind c) :title (str (:title c)) :definition (str (:definition c)) :props (or (:properties c) {}) :links {}})]
+    (fn [p c]
+      (let [fs (:fields (typing/describe p (:kind c))) names (set (map :name fs))]
+        [wizard-card/card
+         {:st st :pages (wizard/pages p (:kind c)) :p p :kind (:kind c) :graph @store/current :title? true :relations? false
+          :fields fs :all-fields fs :draft (str "edit " @store/current " " (:id c))
+          :on-cancel #(reset! wizard-editing nil)
+          :submits [{:label (t :ui/save)
+                     :on-submit (fn [it]
+                                  (let [old (:properties c)
+                                        props (merge (into {} (for [[n v] (:props it) :when (and (names n) (not= v (get old n)))] [n v]))
+                                                     ;; cleared on a page it asked
+                                                     (into {} (for [n (keys old) :when (and (names n) (not (contains? (:props @st) n)))] [n nil])))
+                                        ch (cond-> {}
+                                             (not= (:title it) (str (:title c))) (assoc :title (:title it))
+                                             (not= (:definition it) (str (:definition c))) (assoc :definition (:definition it))
+                                             (seq props) (assoc :properties props))]
+                                    (if (empty? ch)
+                                      (do (reset! wizard-editing nil) true)
+                                      (store/after! (store/append! (ops/change [[:node-set (:id c) ch]]))
+                                                    #(when (nil? %) (reset! wizard-editing nil) (snack! (t :ui/saved)) true)))))}]}]))))
+
 (defn- node-props
   "A node's properties in the popup: its own properties first (a typed
    node's form), then how it is drawn — colour and icon, overriding its
@@ -4613,9 +4669,14 @@
          [:dl.record-props
           (doall (for [[k v] (fold/node-props c)]
                    ^{:key k} [:<> [:dt k] [:dd (fields/shown-value id v)]]))]
+         ;; «Edit as wizard»: its form walked in its type's pages, ONE change on Save
+         (and (= id @wizard-editing) (writable?) (wizard/pages p (:kind c)))
+         ^{:key (str "wz-" id)} [edit-wizard p c]
          (typing/checked? p (:kind c))
          (let [fs (:fields (typing/describe p (:kind c))) put-prop! (fn [n v] (put! {:properties {n v}}))]
            [:<>
+            (when (and (writable?) (not (fold/included? c)) (wizard/pages p (:kind c)))
+              [:button.btn.link.wizard-edit-btn {:type "button" :on-click #(reset! wizard-editing id)} (t :ui/wizard-edit)])
             [fields/form fs (:properties c) put-prop! (typing/node-problems p c false)
              {:scope id :unsaved (set (keys held)) :read-only? (not (writable?))
               ;; a map or list field's key or item: guarded, built from the value as it stands

@@ -264,11 +264,19 @@
                                         :started (prop r "started-at") :ended (prop r "ended-at") :outcome (prop r "outcome") :branch (prop r "branch")
                                         :who (when (or (prop r "ended-at") (seq rs)) (who-did rs dec)) :decision dec :receipts (vec (sort-by :at rs))
                                         :documents (vec (for [[did dn] (by-kind "Document")] {:id did :name (prop dn "file-name") :type (prop dn "media-type") :size (prop dn "size-bytes")}))})))
-            cur (:to (first (out cid "current")))]
-        {:case {:id cid :title (or (:title c) cid) :state (prop c "state") :initiator (prop c "initiator") :release (prop c "release")
-                :fields (vec (for [[k v] (sort-by key (:properties c))
-                                   :when (and (string? k) (not (str/starts-with? k pre)) (not (map? v)) (some? v))]
-                               [k v]))}
+            cur (:to (first (out cid "current")))
+            fields-of (fn [x] (vec (for [[k v] (sort-by key (:properties x))
+                                         :when (and (string? k) (not (str/starts-with? k pre)) (not (map? v)) (some? v))]
+                                     [k v])))
+            ;; the Start form's parts (wiki/Typed-Ontology.md § Owned parts): the case's own edges, not the pack's
+            parts (for [e (:edges kg) :let [rel (typing/key-name (:type e)) n (cs (:to e))]
+                        :when (and (= cid (:from e)) n (not (str/starts-with? rel pre)))]
+                    {:relation rel :id (:to e) :title (or (:title n) (:to e)) :type (some-> (:kind n) typing/key-name) :fields (fields-of n)})]
+        {:case (cond-> {:id cid :title (or (:title c) cid) :state (prop c "state") :initiator (prop c "initiator") :release (prop c "release")
+                        :fields (fields-of c)}
+                 (seq parts) (assoc :parts (vec (sort-by (juxt :relation :id) parts)))
+                 ;; what the form picked in the graph Start ran on: ids there (an edge cannot cross graphs)
+                 (seq (prop c "references")) (assoc :references {:graph (prop c "references-graph") :ids (prop c "references")}))
          :runs (vec runs)
          :process pid
          :diagram (when pid (diagram kg p pid))

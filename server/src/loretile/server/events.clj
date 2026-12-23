@@ -139,6 +139,8 @@
              view_id TEXT, display TEXT, size TEXT, watch TEXT, made_by TEXT, history TEXT, seen TEXT, created INTEGER, updated INTEGER)")
   (exec! db "CREATE INDEX IF NOT EXISTS tiles_owner ON tiles (owner)")
   (exec! db "CREATE TABLE IF NOT EXISTS homes (owner TEXT PRIMARY KEY, tiles TEXT, made INTEGER)")
+  ;; a wizard's DRAFTS (loretile.server.drafts): per person and target, never in a graph's events
+  (exec! db "CREATE TABLE IF NOT EXISTS drafts (owner TEXT, target TEXT, draft TEXT, updated INTEGER, PRIMARY KEY (owner, target))")
   ;; conversations: their own database (loretile.server.conversation-store, E19)
   ;; published versions (loretile.server.versions): immutable snapshots beside
   ;; the graph, never in its events — no update, no delete but the graph's own

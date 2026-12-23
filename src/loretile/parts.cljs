@@ -155,27 +155,29 @@
    the graph); nothing typed lists those this browser holds. Each option its
    title, its type and its key; ↑ ↓ Enter Escape, a tap. `taken` ids are
    left out; `on-pick` (fn [{:id :title :kind}]). `label` names it for a
-   screen reader."
+   screen reader. `graph`: the graph searched (nil: the open one) — an
+   action's form picks in the action's graph."
   [_]
   (let [id (str "pick-" (swap! pick-n inc))
         st (r/atom {:q "" :open? false :hits [] :at 0})
         timer (atom nil)]
-    (fn [{:keys [kinds taken on-pick label]}]
-      (let [kg (store/kg) p (store/profile-of kg)
+    (fn [{:keys [kinds taken on-pick label graph]}]
+      (let [g (or graph @store/current)
+            kg (if (= g @store/current) (store/kg) (store/kg-of g)) p (store/profile-of kg)
             {:keys [q open? hits at busy?]} @st
             hits (vec (remove #(contains? taken (:id %)) hits))
             ask! (fn [q]
                    (js/clearTimeout @timer)
                    (swap! st assoc :q q :open? true :at 0)
                    (if (str/blank? q)
-                     (swap! st assoc :hits (local-hits (store/kg) kinds "") :busy? false)
-                     (do (swap! st assoc :hits (local-hits (store/kg) kinds q) :busy? true)
+                     (swap! st assoc :hits (local-hits kg kinds "") :busy? false)
+                     (do (swap! st assoc :hits (local-hits kg kinds q) :busy? true)
                          (reset! timer
                                  (js/setTimeout
-                                  #(-> (sync/search @store/current q 12 nil (map typing/key-name kinds))
+                                  #(-> (sync/search g q 12 nil (map typing/key-name kinds))
                                        (p/then (fn [hs]
                                                  (when (= q (:q @st))
-                                                   (let [cs (:concepts (store/kg))]
+                                                   (let [cs (:concepts kg)]
                                                      (swap! st assoc :busy? false
                                                             :hits (vec (for [h hs :when (= "concepts" (:class h))]
                                                                          {:id (:id h) :title (:title h) :kind (get-in cs [(:id h) :kind])})))))))
@@ -228,7 +230,7 @@
   "One part (or a new node a reference names) at `path` of the form `st`:
    its type when the relation allows several, its name, its required fields,
    its own parts; × removes it."
-  [{:keys [st path depth tried? to p on-remove]}]
+  [{:keys [st path depth tried? to p on-remove graph]}]
   (let [it (get-in @st path)
         k (:kind it)
         ps (when tried? (problems p it false))
@@ -255,11 +257,11 @@
         (fn [n v] (swap! st update-in (conj path :props) #(if (nil? v) (dissoc % n) (assoc % n v))))
         (:fields ps) {:scope ::part}])
      (when (< depth max-depth)
-       [links-editor {:st st :path path :depth (inc depth) :tried? tried? :p p}])]))
+       [links-editor {:st st :path path :depth (inc depth) :tried? tried? :p p :graph graph}])]))
 
 (defn- owned-group
   "An owned relation's parts: each a sub-form, «+ Add <type>» while below its max."
-  [{:keys [st path depth tried? p rel]}]
+  [{:keys [st path depth tried? p rel graph]}]
   (let [{:keys [relation label to min max]} rel
         es (get-in @st (conj path :links relation))
         few (when tried? (get-in (problems p (get-in @st path) (= [] path)) [:few relation]))]
@@ -269,7 +271,7 @@
      (doall
       (for [[i e] (map-indexed vector es)]
         ^{:key (:key e)}
-        [sub-item {:st st :path (into path [:links relation i :node]) :depth depth :tried? tried? :to to :p p
+        [sub-item {:st st :path (into path [:links relation i :node]) :depth depth :tried? tried? :to to :p p :graph graph
                    :on-remove #(swap! st update-in (conj path :links relation) (fn [xs] (vec (concat (subvec xs 0 i) (subvec xs (inc i))))))}]))
      (when few [:p.field-why.parts-few {:role "alert"} (few-line few)])
      (when (or (nil? max) (< (count es) max))
@@ -280,7 +282,7 @@
 (defn- ref-group
   "A reference: the nodes picked, each a chip with ×, the picker while below
    its max (multiple when max > 1), «New <type>» a sub-form when `create?`."
-  [{:keys [st path depth tried? p rel create?]}]
+  [{:keys [st path depth tried? p rel create? graph]}]
   (let [{:keys [relation label to min max]} rel
         es (get-in @st (conj path :links relation))
         few (when tried? (get-in (problems p (get-in @st path) (= [] path)) [:few relation]))
@@ -299,10 +301,10 @@
      (doall
       (for [[i e] (map-indexed vector es) :when (:node e)]
         ^{:key (:key e)}
-        [sub-item {:st st :path (into path [:links relation i :node]) :depth depth :tried? tried? :to to :p p :on-remove #(drop! i)}]))
+        [sub-item {:st st :path (into path [:links relation i :node]) :depth depth :tried? tried? :to to :p p :graph graph :on-remove #(drop! i)}]))
      (when open?
        [:div.ref-pick
-        [picker {:kinds (set to) :taken (set (keep :to es)) :label (t :ui/ref-search {"{type}" (if (= 1 (count to)) (type-label p (first to)) label)})
+        [picker {:kinds (set to) :graph graph :taken (set (keep :to es)) :label (t :ui/ref-search {"{type}" (if (= 1 (count to)) (type-label p (first to)) label)})
                  :on-pick (fn [{:keys [id title kind]}] (swap! st update-in (conj path :links relation) (fnil conj []) {:key (new-key) :to id :title title :kind kind}))}]
         (when (and create? (<= depth max-depth))
           [:button.btn.link.ref-new {:type "button"
@@ -313,12 +315,14 @@
 (defn links-editor
   "The parts and references of the item at `path` of form `st` (an r/atom
    holding an item): one group per `relations` entry. Nothing when its type
-   has none. `create?` (default true): «New <type>» offered beside a picker."
-  [{:keys [st path p] :as o}]
+   has none. `create?` (default true): «New <type>» offered beside a picker.
+   `only` (a set of relation ids): just those — a wizard's page. `graph`:
+   where references are picked (nil: the open graph)."
+  [{:keys [st path p only] :as o}]
   (let [it (get-in @st path)]
     (when-let [rels (relations p (:kind it))]
       [:div.parts-form
-       (for [rel rels]
+       (for [rel rels :when (or (nil? only) (contains? only (:relation rel)))]
          (if (:owns? rel)
            ^{:key (str (:relation rel))} [owned-group (assoc o :rel rel)]
            ^{:key (str (:relation rel))} [ref-group (merge {:create? true} o {:rel rel})]))])))

@@ -19,7 +19,8 @@
             [loretile.server.scenes :as scenes]
             [loretile.server.conversations :as conversations]
             [loretile.server.watches :as watches]
-            [loretile.server.test-model :as tm])
+            [loretile.server.test-model :as tm]
+            [loretile.wizard :as wizard])
   (:import (java.io PushbackReader)
            (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
@@ -893,3 +894,42 @@
       (is (= #{"c3" "c4" "c5"} (set (ids "MATCH (a)-[:requires*1..3]->(b {id: 'c2'}) RETURN a"))))
       (is (= 120 (count (ids "MATCH (s)-[:requires*1..1]->(h {id: 'h'}) RETURN DISTINCT s")))))))
 
+
+;; a WIZARD's show-if (loretile.wizard) on values not yet written: the SERVER runs its
+;; filter plan through the one backend over a row of the form's values (scenes/wizard-hidden)
+(def wiz "urn:test:scenes:wizard")
+(def wiz-pages
+  [["both" "slo > 99 AND 'eu' IN regions"] ["missing" "replicas = 3"] ["not-missing" "NOT replicas = 3"]
+   ["is-null" "replicas IS NULL"] ["false-wins" "NOT (replicas = 3 AND tier = 'standard')"]
+   ["true-wins" "replicas = 3 OR tier = 'critical'"] ["like" "name LIKE 'äR%'"] ["starts" "title STARTS WITH 'pa'"]
+   ["label" "n:Service"] ["production" "tier <> 'experimental'"]])
+(defonce wiz-made
+  (let [okg (fold/kg [(e "o" "w1" [:graph-set {:ontology "ontology" :title "Мастер"}]
+                         [:node-set "Service" {:title "Service"
+                                               :properties {"fields" {"tier" {"value" "text" "enum" ["critical" "standard" "experimental"]}
+                                                                      "slo" {"value" "number"} "replicas" {"value" "integer"}
+                                                                      "regions" {"value" "list" "items" {"value" "text"}} "name" {"value" "text"}}
+                                                            "wizard" (vec (cons {"name" "basics" "fields" ["title" "tier"]}
+                                                                                (for [[n s] wiz-pages] {"name" n "fields" ["name"] "show-if" s})))}}])])]
+    (graphs/append! wiz [(e wiz "w1" [:graph-set {:title "Мастер"}] (fold/ontology-copy-op okg "urn:test:scenes:wizard-onto" "v1"))] 0)))
+
+(deftest a-wizard-condition-means-what-the-language-means
+  (is (nil? (:error wiz-made)) (pr-str wiz-made))
+  (let [p (fold/profile (graphs/heads wiz))
+        hidden #(set (:hidden (scenes/wizard-hidden wiz "Service" %)))
+        h (hidden {:title "Pay" :props {"tier" "critical" "slo" 99.9 "regions" ["eu"] "name" "Ärger"}})]
+    (is (every? :where (rest (wizard/pages p :Service))) "every show-if reads: each is planned")
+    (is (not (h "basics")) "a page without a show-if is asked")
+    (is (not (h "both")))
+    (is (h "missing") "a missing field: unknown — not asked")
+    (is (h "not-missing") "and its negation too")
+    (is (not (h "is-null")))
+    (is (not (h "false-wins")) "false wins an AND")
+    (is (not (h "true-wins")) "true wins an OR")
+    (is (not (h "like")) "LIKE in any case, any alphabet")
+    (is (h "starts") "STARTS WITH exactly")
+    (is (not (h "label")))
+    (testing "the platform's «In production»: asked unless the service is experimental; unknown is no"
+      (is (not (h "production")))
+      (is ((hidden {:title "x" :props {"tier" "experimental"}}) "production"))
+      (is ((hidden {:title "x" :props {}}) "production")))))

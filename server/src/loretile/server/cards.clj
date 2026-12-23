@@ -40,6 +40,7 @@
             [loretile.profile :as profile]
             [loretile.schema :as schema]
             [loretile.typing :as typing]
+            [loretile.wizard :as wizard]
             [loretile.server.config :as config]
             [loretile.server.conversation-store :as cs]
             [loretile.server.conversations :as conv]
@@ -413,7 +414,8 @@
    — and, while someone they stand in for is absent (E9), the cards THAT
    person's roles meet (excluding neither of them), each `:for` {id name};
    by deadline (none last), at most 200. Each with its form's fields
-   (typing/describe of its graph's ontology) and, when its client takes
+   (typing/describe of its graph's ontology; its `wizard` pages when its type
+   has one) and, when its client takes
    decisions at its own edge, that client's `decide-url` (and `upload-url`)."
   [person check-roles?]
   (let [roles (person-roles person check-roles?)
@@ -429,6 +431,8 @@
     (vec (for [c cs :let [cl (client-settings (:client c))]]
            (cond-> c
              (:form c) (assoc :fields (:fields (typing/describe (profiles (:graph c)) (keyword (:form c)))))
+             ;; its type's wizard, pages resolved (loretile.wizard): the card walks its form in them
+             (:form c) (as-> c (if-let [w (wizard/pages (profiles (:graph c)) (keyword (:form c)))] (assoc c :wizard w) c))
              (:decide-url cl) (assoc :decide-url (:decide-url cl))
              (:upload-url cl) (assoc :upload-url (:upload-url cl)))))))
 

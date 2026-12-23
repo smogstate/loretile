@@ -29,6 +29,7 @@
             [loretile.icons :as icons]
             [loretile.identity :as identity]
             [loretile.llm :as llm]
+            [loretile.wizard-card :as wizard-card]
             [loretile.msgtext :as mt]
             [loretile.profile :as profile]
             [loretile.store :as store]
@@ -841,24 +842,35 @@
 
 (defn- task-card
   "One open task card: its title, graph and deadline, its form (the fields
-   of its type, only when its client takes the values — at its own edge), a
-   button per outcome, why a decision was refused."
+   of its type, only when its client takes the values — at its own edge;
+   walked in pages when its type has a wizard, the outcomes on its Review),
+   a button per outcome, why a decision was refused."
   [_ _]
-  (let [values (r/atom {})]
-    (fn [{:keys [id title deadline fields outcomes graph conversation decide-url upload-url client] :as c} graph-name]
-      (let [busy? (contains? @task-busy id)]
+  (let [values (r/atom {}) whole (r/atom {:kind nil :title "" :props {} :links {}})]
+    (fn [{:keys [id title deadline fields outcomes graph conversation decide-url upload-url client wizard] :as c} graph-name]
+      (let [busy? (contains? @task-busy id)
+            wizard? (and decide-url (seq fields) (seq wizard))]
         [:li.task-card {:data-id id}
          [:b.task-title title]
          [:span.task-meta.muted (graph-name graph) (when deadline [:<> " · " (t :ui/task-due {"{when}" (when-said deadline)})])
           ;; E9: it reached the person through someone they stand in for
           (when-let [f (:for c)] [:span.task-for " · " (t :ui/task-for {"{name}" (:name f)})])]
-         (when (and decide-url (seq fields))
+         ;; its form type's WIZARD (loretile.wizard-card): its pages, an outcome per button on Review
+         (when wizard?
+           [wizard-card/card {:st whole :pages wizard :kind (some-> (:form c) keyword) :graph graph :fields fields :all-fields fields
+                              :draft (str "task " id)
+                              :upload (when upload-url {:client client :url upload-url :headers {"x-card" id}})
+                              :submits (vec (for [o outcomes]
+                                              {:label o :attrs {:class "task-outcome" :data-outcome o}
+                                               :on-submit (fn [it] (decide-task! c o (:props it)) true)}))}])
+         (when (and decide-url (seq fields) (not wizard?))
            [fields/form fields @values (fn [n v] (swap! values #(if (nil? v) (dissoc % n) (assoc % n v)))) {}
             ;; a file field's file goes to the client's upload door, named by the card
             {:upload (when upload-url {:client client :url upload-url :headers {"x-card" id}})}])
          [:div.row.task-outcomes
-          (for [o outcomes]
-            ^{:key o} [:button.task-outcome {:data-outcome o :disabled busy? :on-click #(decide-task! c o @values)} o])
+          (when-not wizard?
+            (for [o outcomes]
+              ^{:key o} [:button.task-outcome {:data-outcome o :disabled busy? :on-click #(decide-task! c o @values)} o]))
           (when conversation
             [:button.task-open-conv {:on-click #(go-id! graph conversation)} (t :ui/task-open-conv)])]
          (when-let [e (:why (get @task-errors id))] [:p.conv-error.task-error {:role "alert"} e])]))))

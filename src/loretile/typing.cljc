@@ -542,6 +542,25 @@
     (and (some? max) (not (count? max))) "max is a whole number, 0 or more"
     (and min max (> min max)) "min above max"))
 
+(def wizard-page-keys "What a wizard's page says (loretile.wizard)." #{"name" "label" "fields" "relations" "show-if"})
+
+(defn wizard-shape-problem
+  "Why declaration `w` — a type's `wizard` — is no list of pages, or nil:
+   each page {\"name\" (its own, unique) \"label\"? \"fields\"? [name]
+   \"relations\"? [name] \"show-if\"? a filter's text}, at most 20."
+  [w]
+  (let [strs? #(or (nil? %) (and (sequential? %) (every? string? %)))]
+    (cond (not (and (sequential? w) (seq w) (every? map? w))) "a wizard is a list of pages, each an object"
+          (< 20 (count w)) "a wizard has at most 20 pages"
+          :else (or (some (fn [pg] (cond (seq (remove wizard-page-keys (map key-name (keys pg))))
+                                         (str "a page has " (str/join ", " (sort wizard-page-keys)))
+                                         (not (and (string? (get pg "name")) (not (str/blank? (get pg "name"))))) "every page has a name"
+                                         (not (or (nil? (get pg "label")) (string? (get pg "label")))) "a page's label is text"
+                                         (not (and (strs? (get pg "fields")) (strs? (get pg "relations")))) "a page's fields and relations are lists of names"
+                                         (not (or (nil? (get pg "show-if")) (string? (get pg "show-if")))) "a page's show-if is a filter's text"))
+                    w)
+                (when (not= (count w) (count (distinct (map #(get % "name") w)))) "two pages have one name")))))
+
 (defn staged-problems
   "The model check in its three STAGES — :shape (what the declarations name
    exists, no cycle), :model (who owns each field, narrowing only), :effect
@@ -576,6 +595,13 @@
                           (decl-problems c d (str (key-name rid) "." n))
                           [{:error :bad-declaration :detail [(str (key-name rid) "." n) "a declaration is an object"]}])]
                  pr)
+               ;; a relation's `written-by` names the client that writes its links
+               (for [[rid r] (:rels c) :when (contains? r :written-by)
+                     :let [w (:written-by r)] :when (not (and (string? w) (not (str/blank? w))))]
+                 {:error :bad-declaration :detail [(key-name rid) "written-by names a client"]})
+               ;; a wizard's shape (loretile.wizard judges what it names)
+               (for [[t h] types :when (contains? h :wizard) :let [why (wizard-shape-problem (:wizard h))] :when why]
+                 {:error :bad-wizard :detail [(key-name t) why]})
                (for [[rid r] (:rels c) {:keys [from to] :as rule} (:rules r)
                      :let [why (rule-problem rule)] :when why]
                  {:error :bad-link-rule :detail [(key-name rid) (some-> from key-name) (some-> to key-name) why]})
@@ -648,7 +674,7 @@
   "Model problems the ontology graph refuses at once: malformed as written."
   #{:bad-declaration :unknown-declaration-key :bad-pattern :value-type-cycle
     :extends-cycle :implements-no-interface :extends-no-interface :bad-link-rule :bad-owns
-    :crossed-limits :example-misfit :label-without-value :upload-on-field})
+    :crossed-limits :example-misfit :label-without-value :upload-on-field :bad-wizard})
 
 (defn draft-problems
   "The problems of profile `p` an ontology graph refuses while it is written
@@ -982,7 +1008,9 @@
    it implements) that is a composition (`:owns? true`) — its PARTS, made in
    the form — or that has a link rule from it — a REFERENCE, picked among the
    graph's nodes. A relation the ontology says nothing more of is the map's
-   to link, not the form's. Each [{:relation :label :owns? :to :min :max}]:
+   to link, not the form's, and a relation a client writes (`written-by` —
+   an engine's own links, Flow's flow/current …) no person's. Each
+   [{:relation :label :owns? :to :min :max}]:
    `:to` the types a part may be or a reference may name (sorted; an
    interface end gives the types implementing it), `:min` / `:max` the
    strictest of its link rules that apply (a node counted against each), nil
@@ -998,7 +1026,7 @@
                  :let [owns? (true? (:owns? r))
                        rules (filter #(contains? mine (:from %)) (:rules r))
                        ends (if (seq rules) (map :to rules) (when (and owns? (some mine (:from r))) (:to r)))]
-                 :when (and (seq ends) (or owns? (seq rules)))
+                 :when (and (seq ends) (or owns? (seq rules)) (nil? (:written-by r)))
                  :let [sets (map types-under ends)
                        both (reduce set/intersection sets)
                        to (if (seq both) both (reduce set/union sets))
@@ -1021,11 +1049,13 @@
 
 (defn relation-json-schema
   "Relation `rid`'s schema for an edge's `properties` (JSON Schema), with its
-   link rules as x-rules; nil for an unknown relation."
+   link rules as x-rules and a composition as x-owns (wiki/Typed-Ontology.md
+   § Owned parts and references); nil for an unknown relation."
   [p rid]
   (when-let [r (get (:rels (ctx p)) rid)]
     (merge {"$schema" "https://json-schema.org/draft/2020-12/schema" "title" (:label r)}
            (when (seq (:description r)) {"description" (:description r)})
+           (when (true? (:owns? r)) {"x-owns" true})
            (when (seq (:rules r)) {"x-rules" (vec (for [{:keys [from to min max]} (:rules r)]
                                                      (cond-> {"from" (key-name from) "to" (key-name to)}
                                                        min (assoc "min" min) max (assoc "max" max))))})

@@ -312,6 +312,14 @@
 
 (defonce ^:private action-asks (r/atom {}))   ; [gid node] → {:head :actions :asking?}
 
+(defn wizard-hidden
+  "Which of type `kind`'s wizard pages on graph `gid` the form's `values`
+   {:title :definition :props} do not ask — the server runs each show-if
+   through the one query backend (`POST /api/graph/wizard`,
+   scenes/wizard-hidden). A promise of a set of page names."
+  [gid kind values]
+  (p/then (graph-edn "wizard" {:graph gid :type kind :values values} {:timeout 8000}) #(set (:hidden %))))
+
 (defn addon-actions
   "The add-ons' actions on node `node` of graph `gid` that apply for this
    person (wiki/Flow.md § 14, E2 — `POST /api/graph/addon-actions`):

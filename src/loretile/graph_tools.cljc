@@ -9,7 +9,8 @@
             [loretile.patch :as patch]
             [loretile.profile :as profile]
             [loretile.design :as design]
-            [loretile.typing :as typing]))
+            [loretile.typing :as typing]
+            [loretile.wizard :as wizard]))
 
 (defn words
   "Query words: split on space and punctuation — CLJS regexes have no u
@@ -390,16 +391,21 @@
   (let [v (fold/defined kg)
         ps (typing/problems v)
         n-checked (count (filter #(typing/checked? v (:id %)) (:node-types v)))]
-    (cond
-      (not (typing/typed? v))
-      "This ontology declares no fields, interfaces or value types yet: its types are open (a node takes any properties). Declare fields on a type, or once in an interface several types implement, to have every write checked."
-      (empty? ps)
-      (str "The ontology calculates: " (count (:node-types v)) " types (" n-checked " with declared fields), "
-           (count (:interfaces v)) " interfaces, " (count (:value-types v)) " value types. Every write to a graph using it is checked against its types.")
-      :else
-      (str (count ps) " problem" (when (< 1 (count ps)) "s") " — no data graph takes a copy (and none moves to this version) until they are gone; "
-           "while the ontology is written its graph keeps them, refusing only what can never become right (a malformed declaration, an unsafe pattern, a cycle, implements / extends between the wrong kinds):\n"
-           (str/join "\n" (for [p (take 20 ps)] (str "- " (design/advice p))))))))
+    (str
+      (cond
+        (not (typing/typed? v))
+        "This ontology declares no fields, interfaces or value types yet: its types are open (a node takes any properties). Declare fields on a type, or once in an interface several types implement, to have every write checked."
+        (empty? ps)
+        (str "The ontology calculates: " (count (:node-types v)) " types (" n-checked " with declared fields), "
+             (count (:interfaces v)) " interfaces, " (count (:value-types v)) " value types. Every write to a graph using it is checked against its types.")
+        :else
+        (str (count ps) " problem" (when (< 1 (count ps)) "s") " — no data graph takes a copy (and none moves to this version) until they are gone; "
+             "while the ontology is written its graph keeps them, refusing only what can never become right (a malformed declaration, an unsafe pattern, a cycle, implements / extends between the wrong kinds):\n"
+             (str/join "\n" (for [p (take 20 ps)] (str "- " (design/advice p))))))
+    ;; a wizard's names: reported, never blocking (a wizard is how a form is shown)
+    (when-let [ws (when (empty? ps) (wizard/problems v))]
+      (str "\nWizards — what a page names that is not there (the form shows the rest):\n"
+           (str/join "\n" (for [p (take 20 ws)] (str "- " (design/advice p)))))))))
 
 (defn describe-ontology
   "The graph's vocabulary: node types and relations with their words."

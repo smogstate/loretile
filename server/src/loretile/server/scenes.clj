@@ -37,7 +37,8 @@
             [loretile.server.conversations :as conversations]
             [loretile.server.graphs :as graphs]
             [loretile.server.log :refer [log]]
-            [loretile.server.projection :as proj]))
+            [loretile.server.projection :as proj]
+            [loretile.wizard :as wizard]))
 
 (def scene-cap
   "At most this many topics in a scene: the browser's window (`graphs/window-limit`)."
@@ -374,6 +375,29 @@
   (let [{:keys [plan problems]} (query/check-filter (str text) (vocabulary gid))]
     (when-not problems
       (boolean (seq (:ids (run-part gid plan {:cap 1 :scene [id] :now (clock)})))))))
+
+(defn wizard-hidden
+  "Which of type `kind`'s wizard pages (loretile.wizard) on graph `gid` are
+   NOT asked of form values `values` {:title :definition :props} — a node not
+   yet written. Each page's show-if is its filter's plan
+   (`wizard/show-if-plan`) run by THE backend (query_sql) over one row made
+   from the values in the projection's shape (`graph-store/node-row`,
+   `qsql/over-row`), on the read-only connection under the time budget.
+   True → asked; false or unknown → not (the language's three-valued
+   meaning). A page without a show-if, or one that does not read, is asked.
+   → {:hidden [page name]}."
+  [gid kind {:keys [title definition props]}]
+  (let [p (fold/profile (or (graphs/heads gid) fold/empty-kg))
+        k (some-> kind keyword)
+        row (gs/node-row :concepts "wizard-values"
+                         (cond-> {:kind k :status :accepted :title (some-> title str not-empty)}
+                           (seq definition) (assoc :definition (str definition))
+                           (map? props) (assoc :properties props)))]
+    {:hidden (vec (for [pg (wizard/pages p k) :when (:where pg)
+                        :let [{:keys [plan]} (wizard/show-if-plan p (:show-if pg))
+                              {:keys [sql params]} (qsql/over-row (qsql/statement plan gid {:rows 1 :now (clock)}) gid row)]
+                        :when (empty? (proj/rows-within @graphs/db query-ms sql params))]
+                    (:name pg)))}))
 
 (defn run-query
   "Query or view `text` on graph `gid` (`run-view`) → {:ids :info} — the info

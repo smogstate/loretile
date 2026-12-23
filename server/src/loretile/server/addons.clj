@@ -19,6 +19,7 @@
             [loretile.fold :as fold]
             [loretile.schema :as schema]
             [loretile.typing :as typing]
+            [loretile.wizard :as wizard]
             [loretile.server.cards :as cards]
             [loretile.server.config :as config]
             [loretile.server.graphs :as graphs]
@@ -223,7 +224,7 @@
 (defn actions
   "The add-ons' actions that apply to node `id` of graph `gid` for `person`
    ({:id :roles}, the signed-in one), each {:addon :id :label :url :form?
-   :fields?} — `:url` where the browser posts it (<edge>/action), `:fields`
+   :fields? :wizard?} — `:url` where the browser posts it (<edge>/action), `:fields`
    its form's (typing/describe). An action applies when the node's type is
    its `:on-type` or implements it, the person has one of its `:roles` (none
    listed: anyone who may view the graph), its `:when` holds of the node, and
@@ -251,4 +252,6 @@
                         (or (nil? w) (scenes/holds? gid w id))
                         (every? #(met? gid kg id locale %) requires))]
          (cond-> {:addon n :id (:id x) :label (:label x) :url (str (str/replace (or edge url) #"/+$" "") "/action")}
-           ft (assoc :form ft :fields (:fields (typing/describe p (keyword ft))))))))))
+           ft (assoc :form ft :fields (:fields (typing/describe p (keyword ft))))
+           ;; the form type's wizard (loretile.wizard): the form is walked in its pages
+           (and ft (wizard/pages p (keyword ft))) (assoc :wizard (wizard/pages p (keyword ft)))))))))

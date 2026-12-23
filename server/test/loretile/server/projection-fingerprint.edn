@@ -39,11 +39,11 @@
   "../kg/demo/pack-core.ru.edn"
   {:events "5ee5a0c79b4199a3", :rows "cce2ebe40cd02a94"},
   "../kg/demo/platform-model.de.edn"
-  {:events "ed7f48dd32755c6f", :rows "f1cfb902b0858279"},
+  {:events "6dd6b65d938c7e64", :rows "7862601d7efbaf37"},
   "../kg/demo/platform-model.en.edn"
-  {:events "18587b96e677ad0a", :rows "4d95564c810e6638"},
+  {:events "471d629683bca693", :rows "6cc930bbc36d7c54"},
   "../kg/demo/platform-model.ru.edn"
-  {:events "26506cb662231198", :rows "22a1416dfdf056e7"},
+  {:events "ea3ba0e7f5eb48bb", :rows "3c5979fa21bc4c64"},
   "../kg/demo/platform.de.edn"
   {:events "75bea2c38954af53", :rows "1c5a9adc1d76a168"},
   "../kg/demo/platform.en.edn"

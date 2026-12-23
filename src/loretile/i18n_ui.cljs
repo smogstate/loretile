@@ -1026,6 +1026,24 @@
    :ui/ref-search {:ru "Найти: {type}" :de "{type} suchen" :en "Find {type}"}
    :ui/ref-none {:ru "Ничего не найдено" :de "Nichts gefunden" :en "Nothing found"}
    :ui/ref-new {:ru "+ Создать: {type}" :de "+ Neu: {type}" :en "+ New {type}"}
+   ;; a WIZARD (loretile.wizard-card): one typed form walked in pages
+   :ui/wizard-step {:ru "Шаг {n} из {of} · {page}" :de "Schritt {n} von {of} · {page}" :en "Step {n} of {of} · {page}"}
+   :ui/wizard-next {:ru "Далее" :de "Weiter" :en "Next"}
+   :ui/wizard-back {:ru "Назад" :de "Zurück" :en "Back"}
+   :ui/wizard-review {:ru "Проверка" :de "Überprüfen" :en "Review"}
+   :ui/wizard-rest {:ru "Остальное" :de "Weiteres" :en "Everything else"}
+   :ui/wizard-edit-page {:ru "Изменить" :de "Ändern" :en "Edit"}
+   :ui/wizard-nothing {:ru "Ничего не заполнено" :de "Nichts ausgefüllt" :en "Nothing filled in"}
+   :ui/wizard-skipped {:ru "Не спрашивалось: {pages} — заполненное там не сохранится." :de "Nicht gefragt: {pages} — was dort ausgefüllt war, wird nicht gespeichert." :en "Not asked: {pages} — what was filled in there is left out."}
+   :ui/wizard-fix {:ru "Исправьте отмеченное на этой странице." :de "Bitte das Markierte auf dieser Seite korrigieren." :en "Correct what is marked on this page."}
+   :ui/wizard-draft {:ru "Есть черновик от {when}." :de "Es gibt einen Entwurf vom {when}." :en "There is a draft from {when}."}
+   :ui/wizard-resume {:ru "Продолжить черновик" :de "Entwurf fortsetzen" :en "Resume draft"}
+   :ui/wizard-discard {:ru "Удалить черновик" :de "Entwurf verwerfen" :en "Discard"}
+   :ui/wizard-edit {:ru "Изменить по шагам" :de "Schrittweise bearbeiten" :en "Edit as wizard"}
+   :ui/wizard-name {:ru "Название" :de "Name" :en "Name"}
+   :ui/wizard-definition {:ru "Описание" :de "Beschreibung" :en "Description"}
+   :ui/wizard-unjudged {:ru "Не удалось проверить, какие шаги нужны, — показаны все." :de "Welche Schritte nötig sind, ließ sich nicht prüfen — alle werden gezeigt." :en "Could not check which steps apply — all are shown."}
+   :ui/wizard-flat {:ru "Всё на одной странице" :de "Alles auf einer Seite" :en "All on one page"}
    :ui/view-open-system {:ru "Открыть звёздную систему" :de "Sein Sternsystem öffnen" :en "Open its star system"}
    :ui/fit {:ru "Показать всё (0)" :de "Alles zeigen (0)" :en "Fit everything (0)"}
    :ui/legend-onto-type {:ru "тип — у каждого свой цвет" :de "Typ — jeder in seiner Farbe" :en "type — each its own colour"}

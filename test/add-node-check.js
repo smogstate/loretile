@@ -57,6 +57,8 @@ const SHOTS = process.env.SHOTS;
     await page.keyboard.press('Backspace'); if (text) await page.keyboard.type(text);
     await sleep(250);
   };
+  // Service walks its form in a WIZARD (wizard-check); this check is the flat form's: «All on one page»
+  const onePage = async () => { if (await page.$('.modal .wizard-flat')) { await page.click('.modal .wizard-flat'); await sleep(300); } };
   const add = async () => { await page.click('.modal button.primary'); await sleep(700); };
   const alert = () => page.$eval('.modal p.need-type', (e) => e.textContent).catch(() => null);
   // a reference picked with the keyboard: words typed, the first hit taken by Enter
@@ -84,7 +86,7 @@ const SHOTS = process.env.SHOTS;
     for (const [w, theme] of [[1280, 'light'], [1280, 'dark'], [390, 'light'], [390, 'dark']]) {
       await open(w, theme); await addDialog();
       await page.type('.modal input', 'Сервис отчётов');
-      await page.select('.modal select.node-type', 'Service'); await sleep(300);
+      await page.select('.modal select.node-type', 'Service'); await sleep(300); await onePage();
       await page.screenshot({ path: `${SHOTS}/${w}-${theme}-empty.png` });
       await add(); await sleep(200);
       await page.screenshot({ path: `${SHOTS}/${w}-${theme}-missing.png` });
@@ -102,7 +104,7 @@ const SHOTS = process.env.SHOTS;
   await addDialog();
   await page.type('.modal input', 'Сервис отчётов');
   check((await fields()).length === 0, 'no type chosen: no fields');
-  await page.select('.modal select.node-type', 'Service'); await sleep(300);
+  await page.select('.modal select.node-type', 'Service'); await sleep(300); await onePage();
   const fs = await fields();
   check(JSON.stringify(fs.map((f) => f[0]).sort()) === '["oncall","slug","tier"]', 'Service: its required fields only, the inherited «tier» and the narrowed «oncall» too: ' + JSON.stringify(fs));
   check(fs.some(([n, l]) => n === 'slug' && l === 'Слаг') && fs.some(([n, l]) => n === 'tier' && l === 'Насколько плох простой')
@@ -134,7 +136,7 @@ const SHOTS = process.env.SHOTS;
   await page.select('.modal select.node-type', 'Store'); await sleep(300);
   check(JSON.stringify((await fields()).map((f) => f[0]).sort()) === '["engine","tier"]', 'Store: engine and tier');
   check(await (await fieldEl('tier')).evaluate((e) => e.value) === 'standard', 'the tier chosen for Service is kept');
-  await page.select('.modal select.node-type', 'Service'); await sleep(300);
+  await page.select('.modal select.node-type', 'Service'); await sleep(300); await onePage();
   if (!await (await fieldEl('oncall')).evaluate((e) => e.value)) await typeIn('oncall', 'reports-primary');
   await pickRef('core/owned-by', 'витрин');
   check(/Команда витрины/.test(await page.$eval('.modal .refs-group .ref-chip', (e) => e.textContent).catch(() => '')), 'its owner team picked');
@@ -179,7 +181,7 @@ const SHOTS = process.env.SHOTS;
   await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(400);
   await addDialog();
   await page.type('.modal input', 'Сервис счетов');
-  await page.select('.modal select.node-type', 'Service'); await sleep(300);
+  await page.select('.modal select.node-type', 'Service'); await sleep(300); await onePage();
   check(await page.$('.modal .parts-group[data-relation="has-endpoint"] .part-add') !== null, 'Service owns Endpoints: «+ Добавить: Точка входа»');
   check(await page.$('.modal .refs-group[data-relation="core/owned-by"] .picker-input[role="combobox"]') !== null, 'its owner a combobox');
   await typeIn('slug', 'billing-api'); await typeIn('oncall', 'billing-primary');
