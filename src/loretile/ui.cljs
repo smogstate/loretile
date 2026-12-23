@@ -17,6 +17,7 @@
             [loretile.home :as home]
             [loretile.fold :as fold]
             [loretile.ops :as ops]
+            [loretile.parts :as parts]
             [loretile.person :as person]
             [loretile.graph-tools :as gt]
             [loretile.i18n :as i18n :refer [t tn]]
@@ -3697,6 +3698,14 @@
 
 (defn- focus! [el] (when el (.focus el)))
 
+(defn- fresher
+  "A new node's id maker for one write of several nodes: (fn [title parent-id])
+   → `fresh-id` of «parent title» past every id of `kg` and those it made."
+  [kg & [made]]
+  (let [taken (atom (into (set (keys (:concepts kg))) made))]
+    (fn [title parent]
+      (let [id (fresh-id (str parent " " title) "t" @taken)] (swap! taken conj id) id))))
+
 (defn- node-type-select
   "The model names its node types: the author picks one. Nothing is picked for her
    (novice walk 2026-12-05: on a phone her service silently became the first
@@ -3769,12 +3778,17 @@
    alert sums up which are missing and which are wrong (each field's own
    words stay under it) and the first is focused. The optional fields wait in the new node's
    popup, which opens on success. Values are kept by field name across a type
-   switch and through a refusal."
+   switch and through a refusal. Its OWNED PARTS and link-ruled REFERENCES
+   (loretile.parts: sub-forms, pickers) are filled here too and written with
+   it — the node, its parts and every edge as ONE change (`ops/accept-whole`);
+   a part short of its fields or a relation short of its min stops Add, said
+   in place and summed up."
   []
   ;; a graph never written, on no model, is written now: on the Learning model
   (sync/start-unwritten! @store/current)
   (let [title (r/atom "") definition (r/atom "") kind (r/atom (default-kind)) need (r/atom false)
         vals (r/atom {}) whys (r/atom {}) tried (r/atom nil)
+        whole (r/atom (parts/item @kind))
         ;; read from the atoms at the moment asked — a click comes right after the
         ;; blur that put its field's value, before any re-render
         now (fn []
@@ -3797,7 +3811,7 @@
                                          [f w (and (nil? (get live n)) (= "required" (:rule pr)))])))
                              req)}))]
     ;; another type remounts the fields (keyed by it): they show the held values, judged afresh
-    (add-watch kind ::whys #(when (not= %3 %4) (reset! whys {})))
+    (add-watch kind ::whys #(when (not= %3 %4) (reset! whys {}) (reset! whole (parts/item %4))))
     (fn []
       (let [{:keys [kg p k typed? req props probs bads]} (now)
             tried? (and (some? k) (= k @tried))]
@@ -3819,6 +3833,9 @@
           (fn [n v] (swap! vals #(if (nil? v) (dissoc % n) (assoc % n v))) nil) ; held, no write answer
           (when tried? probs)
           {:scope ::new-node :on-why (fn [n w] (swap! whys assoc n w))}])
+       ;; its parts and references (typed ontologies, loretile.parts)
+       (when (and typed? k)
+         ^{:key (str "parts-" k)} [parts/links-editor {:st whole :path [] :depth 1 :tried? tried? :p (fold/defined kg)}])
        ;; a SUMMARY: each field's own words are under it (novice walk 2026-12-05)
        (when (and tried? (seq bads))
          (let [names #(str/join ", " (map (comp fields/field-label first) %))
@@ -3827,20 +3844,30 @@
             (str/join " " (cond-> []
                             (seq missing) (conj (t :ui/add-fill {"{fields}" (names missing)}))
                             (seq wrong) (conj (t :ui/add-fix {"{fields}" (names wrong)}))))]))
+       ;; and what of its parts and references is not whole (each said in place too)
+       (when tried?
+         (when-let [w (parts/summary (fold/defined kg) @whole)] [:p.need-type.parts-summary {:role "alert"} w]))
        [:div.row
         [:button.primary
          {:on-click (fn [_]
                       ;; «added» only when it was: a refused id or a full
                       ;; storage keeps the form and what was typed in it
-                      (let [{:keys [k typed? req props bads]} (now) bad (first bads)]
+                      (let [{:keys [kg k typed? req props bads]} (now) bad (first bads)
+                            part-bad (when (and typed? k) (seq (parts/blocking (fold/defined kg) @whole)))]
                       (cond
                         (and typed? (nil? k)) (do (reset! need true) (some-> (js/document.querySelector ".modal select.node-type") .focus))
                         bad (do (reset! tried k) (focus-field! (:name (first bad))))
+                        part-bad (do (reset! tried k) (r/after-render #(parts/focus-first-problem! ".modal")))
                         (seq @title)
-                        (let [tt @title id (fresh-id tt "t" #{})]
-                          (store/after! (store/append! (ops/accept-node (cond-> {:id id :title tt :definition @definition}
-                                                                          k (assoc :kind k)
-                                                                          (seq props) (assoc :properties props))))
+                        (let [tt @title id (fresh-id tt "t" #{})
+                              node (cond-> {:id id :title tt :definition @definition}
+                                     k (assoc :kind k)
+                                     (seq props) (assoc :properties props))]
+                          (store/after! (store/append! (if (seq (:links @whole))
+                                                         ;; the node, its parts and every edge: ONE change
+                                                         (ops/accept-whole (parts/tree-of (assoc @whole :title tt :definition @definition :props props)
+                                                                                          id (fresher kg [id])))
+                                                         (ops/accept-node node)))
                                         #(when (nil? %)
                                            (when typed? (remember-type! k))
                                            (snack! (t :ui/topic-added {"{title}" tt}))
@@ -4662,11 +4689,13 @@
        (:ontology-graph? kg)
        [:<>
         [fields/form [{:name "min" :base "integer" :value "integer" :min 0 :description (t :ui/link-min)}
-                      {:name "max" :base "integer" :value "integer" :min 0 :description (t :ui/link-max)}]
+                      {:name "max" :base "integer" :value "integer" :min 0 :description (t :ui/link-max)}
+                      ;; a composition (loretile.parts): the to node is made with the from node, belongs to it
+                      {:name "owns" :base "boolean" :value "boolean" :description (t :ui/link-owns)}]
          props (fn [n v] (put! {n v})) nil {:unsaved (:unsaved kv) :read-only? (not (writable?))}]
         (let [f (get props "fields") decl? (or (nil? f) (map? f))]
           [:<>
-           [kv-editor (str from type to) (sort-by key (apply dissoc props "min" "max" (when decl? ["fields"]))) kv]
+           [kv-editor (str from type to) (sort-by key (apply dissoc props "min" "max" "owns" (when decl? ["fields"]))) kv]
            (when decl?
              [:<>
               [:h4.decl-head (t :ui/decl-fields)]
@@ -4697,7 +4726,9 @@
    relation row)."
   [kg id & [only]]
   (let [es (remove #(= :grounded-in (:type %)) (fold/edges-at kg id))
-        outs (filter #(= id (:from %)) es)
+        ;; a typed node's parts and references are in their own section (loretile.parts)
+        shown (when-not only (set (map :relation (parts/relations (store/profile-of kg) (get-in kg [:concepts id :kind])))))
+        outs (remove #(contains? shown (:type %)) (filter #(= id (:from %)) es))
         ins (filter #(= id (:to %)) es)
         groups (for [[dir xs] [[:out outs] [:in ins]]
                      [rel g] (sort-by (comp str key) (group-by :type xs))
@@ -4852,6 +4883,9 @@
           [editable concept-edit-form c
            [:p.def (:definition c)]]]
          ^{:key (str "props-" id)} [node-props kg c]
+         ;; its owned parts and references (typed ontologies): sub-forms, chips, the picker
+         (when (and data? (not record?))
+           ^{:key (str "parts-" id)} [parts/section {:kg kg :c c :writable? (and (writable?) (not (fold/included? c))) :x guarded-x :fresher fresher}])
          (when (:ontology-graph? kg) [relation-props kg id])
          ;; the competency questions this node leaves unanswered (wiki/Profiles.md)
          (when-let [qs (seq (get (fold/cq-gaps kg) id))]

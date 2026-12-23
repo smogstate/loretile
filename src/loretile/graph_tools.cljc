@@ -338,10 +338,11 @@
                                 (when (:record t) ", a RECORD type: written by a client only, never changed, not curated")
                                 (when (:identity t) (str ", identified by " (:identity t))) ":\n"
                                 (str/join "\n" (map field-line fields)))))
-         (when-let [rs (seq (filter #(or (seq (:fields %)) (seq (:rules %))) (:relations p)))]
-           (str "\nrelations with rules (how many edges of it a node has: max is refused at the write, min is a gap to fill; fields of the edge under \"properties\"):\n"
+         (when-let [rs (seq (filter #(or (seq (:fields %)) (seq (:rules %)) (true? (:owns? %))) (:relations p)))]
+           (str "\nrelations with rules (how many edges of it a node has: max is refused at the write, min is a gap to fill; fields of the edge under \"properties\"; OWNS: a composition — its to node is made with its from node, in the same change, and belongs to it):\n"
                 (str/join "\n" (for [r rs :let [{:keys [fields rules]} (typing/describe-relation p (:id r))]]
                                   (str "- " (profile/qname (:id r))
+                                       (when (true? (:owns? r)) " OWNS")
                                        (when (seq rules) (str ": " (str/join "; " (map typing/rule-text rules))))
                                        (when (seq fields) (str "\n" (str/join "\n" (map field-line fields))))))))))))
 
@@ -372,10 +373,11 @@
                                                (when (:identity t) (str ", identity " (:identity t)))
                                                (when (seq (:fields t)) (str " {" (fields (:fields t)) "}"))))))
                "none")
-           (when-let [rs (seq (filter #(or (seq (:fields %)) (seq (:rules %))) (:relations p)))]
+           (when-let [rs (seq (filter #(or (seq (:fields %)) (seq (:rules %)) (true? (:owns? %))) (:relations p)))]
              (str "\nrelations with declarations: "
                   (str/join "; " (for [r rs]
                                    (str (profile/qname (:id r))
+                                        (when (true? (:owns? r)) " owns")
                                         (when (seq (:rules r)) (str " (" (str/join ", " (map #(try (typing/rule-text %) (catch #?(:clj Exception :cljs :default) _ (pr-str %))) (:rules r))) ")"))
                                         (when (seq (:fields r)) (str " {" (fields (:fields r)) "}")))))))))))
 

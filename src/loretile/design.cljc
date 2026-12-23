@@ -171,7 +171,10 @@
                        "der Schlüssel eines Typs ist eines seiner Felder, Pflicht und nicht null"]
    :bad-link-rule     [:relations "a link rule gives min and/or max, whole numbers, min not above max, on an edge from a type (or interface) to a type (or interface)"
                        "правило связи задаёт min и/или max — целые, min не больше max — на ребре от типа (или интерфейса) к типу (или интерфейсу)"
-                       "eine Verknüpfungsregel gibt min und/oder max an — ganze Zahlen, min nicht über max — an einer Kante von einem Typ (oder einer Schnittstelle) zu einem Typ (oder einer Schnittstelle)"]})
+                       "eine Verknüpfungsregel gibt min und/oder max an — ganze Zahlen, min nicht über max — an einer Kante von einem Typ (oder einer Schnittstelle) zu einem Typ (oder einer Schnittstelle)"]
+   :bad-owns          [:relations "`owns` is true or false: true makes the relation a composition — its to node is created with its from node and belongs to it; a symmetric relation owns nothing"
+                       "`owns` — true или false: true делает связь составом — узел на её конце создаётся вместе с исходным и принадлежит ему; симметричная связь ничем не владеет"
+                       "`owns` ist true oder false: true macht die Beziehung zu einer Komposition — ihr Zielknoten entsteht mit dem Quellknoten und gehört ihm; eine symmetrische Beziehung besitzt nichts"]})
 
 (defn explain
   "Model problem `pr` ({:error kind :detail […]}) for a reader in `lang` (:ru,

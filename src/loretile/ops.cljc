@@ -28,6 +28,24 @@
   [c]
   (change [[:node-set (:id c) (assoc (props c) :status :accepted)]]))
 
+(defn accept-whole
+  "A node made WHOLE (wiki/Typed-Ontology.md § Owned parts and references):
+   `tree` {:id :kind :title :definition :properties :links} where each of
+   `:links` is {:relation rel :to id} — a reference to a node that exists —
+   or {:relation rel :node tree} — a node made with it (an owned part, or a
+   new node a reference names), itself whole. ONE change: each node set
+   before the edges that reach it, every edge written by hand. The guard
+   judges it all at once: a link rule's max, a part's fields, a personal value
+   vaulted on the server like any."
+  [tree]
+  (letfn [(ops-of [{:keys [id links] :as n}]
+            (concat [[:node-set id (-> n (dissoc :id :links) (assoc :status :accepted))]]
+                    (mapcat (fn [{:keys [relation to node]}]
+                              (concat (when node (ops-of node))
+                                      [[:edge-set id relation (or to (:id node)) {:status :accepted :provenance :authored}]]))
+                            links)))]
+    (change (ops-of tree))))
+
 (defn discard-node
   "A proposal rejected or a node removed; its id is never proposed again.
    `material` = the ids of the node's objects and items, removed with it."

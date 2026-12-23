@@ -2036,3 +2036,34 @@ svg.kind-ico { width: 17px; height: 17px; flex: none; color: var(--kind); stroke
 .proc-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; font-size: 13px; margin: 6px 0; }
 .proc-fields dt { color: var(--muted); }
 .proc-fields dd { margin: 0; overflow-wrap: anywhere; }
+
+/* owned parts and references in a typed form (loretile.parts): a sub-form per part, a picker per reference */
+.parts-form, .node-parts { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; min-width: 0; }
+.parts-group, .refs-group { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0; min-width: 0;
+  display: flex; flex-direction: column; gap: 8px; }
+.node-parts .parts-group, .node-parts .refs-group { border: 0; padding: 0; }
+.node-parts h4 { margin: 4px 0 0; font-size: 13.5px; }
+.parts-group > legend, .refs-group > legend { font-size: 13.5px; padding: 0 4px; }
+.parts-group.has-problem, .refs-group.has-problem, .part-item.has-problem { border-color: var(--danger); }
+.parts-count { font-size: 12px; }
+.part-item { border: 1px dashed var(--line); border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px;
+  background: var(--card); min-width: 0; }
+.part-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.part-head .part-link { font-weight: 600; overflow-wrap: anywhere; }
+.part-head > :last-child { margin-left: auto; }
+.part-x, .part-head .chip-x { min-width: 32px; min-height: 32px; }
+.part-title, .picker-input { width: 100%; box-sizing: border-box; min-height: 36px; }
+.part-add, .ref-new { align-self: flex-start; min-height: 36px; }
+.type-chip { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px; white-space: nowrap; }
+.ref-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ref-chip { gap: 6px; cursor: default; }
+.ref-pick { display: flex; flex-direction: column; gap: 6px; }
+.picker { position: relative; min-width: 0; }
+.picker-list { list-style: none; margin: 2px 0 0; padding: 4px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--card); max-height: 240px; overflow-y: auto; }
+.picker-opt { display: flex; align-items: center; gap: 8px; padding: 8px; min-height: 36px; border-radius: 4px; cursor: pointer; flex-wrap: wrap; }
+.picker-opt.on, .picker-opt:hover { background: var(--accent-soft); }
+.picker-title { overflow-wrap: anywhere; }
+.picker-key { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+.picker-none { margin: 2px 0; font-size: 13px; }
+.parts-few { margin: 0; }

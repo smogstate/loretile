@@ -5,7 +5,8 @@ INCLUDES the shipped pack «Core» 1.0.0 (build_pack_core.py: its interfaces
 and value types read as `core/Owned`, `core/semver` …) — an own interface
 extending an included one, a type implementing one, a type narrowing a field,
 a relation ending at an interface (`core/owned-by`, Core's), an own link rule
-on it; a value type, enums with labels, an identity — and «Platform —
+on it; a COMPOSITION — a Service owns its Endpoints (`owns`: an endpoint is
+made with its service, in its form, and belongs to it); a value type, enums with labels, an identity — and «Platform —
 production», a data graph of 31 nodes on it (teams, services, stores, queues,
 releases). Not learning: nothing here is a topic.
 
@@ -74,7 +75,9 @@ WORDS = {"slug": L("Слаг", "Slug", "Slug"), "language": L("Язык", "Langu
          "regions": L("Регионы", "Regions", "Regionen"), "engine": L("Движок", "Engine", "Engine"),
          "delivery": L("Гарантия доставки", "Delivery", "Zustellung"), "channel": L("Канал", "Channel", "Kanal"),
          "size": L("Размер", "Size", "Größe"), "version": L("Версия", "Version", "Version"),
-         "date": L("Дата", "Date", "Datum"), "notes": L("Заметки", "Notes", "Notizen")}
+         "date": L("Дата", "Date", "Datum"), "notes": L("Заметки", "Notes", "Notizen"),
+         "method": L("Метод HTTP", "HTTP method", "HTTP-Methode"), "path": L("Путь", "Path", "Pfad")}
+METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
 
 
 def w(field, loc):
@@ -133,6 +136,12 @@ TYPES = [
        "Die Menschen, denen eine Gruppe von Diensten gehört und die sie betreiben."),
      lambda loc: {"fields": {"channel": {"value": "text", "pattern": "^#[a-z0-9-]+$", "example": "#team-payments", **w("channel", loc)},
                              "size": {"value": "integer", "min": 1, **w("size", loc)}}}),
+    ("Endpoint", None, L("Точка входа", "Endpoint", "Endpunkt"),
+     L("Метод и путь, по которым сервис принимает запросы. Принадлежит своему сервису.",
+       "A method and a path a service answers requests on. It belongs to its service.",
+       "Methode und Pfad, unter denen ein Dienst Anfragen beantwortet. Er gehört zu seinem Dienst."),
+     lambda loc: {"fields": {"method": {"value": "text", "enum": METHODS, "required": True, **w("method", loc)},
+                             "path": {"value": "text", "pattern": "^/", "example": "/orders", "required": True, **w("path", loc)}}}),
     ("Release", None, L("Релиз", "Release", "Release"),
      L("Помеченная версия одного или нескольких сервисов.", "A tagged version of one or more services.",
        "Eine markierte Version eines oder mehrerer Dienste."),
@@ -157,6 +166,9 @@ RELATIONS = [
     ("Operated", "core/owned-by", "Team", None, None, {"min": 1}),
     ("Queue", "core/owned-by", "Team", None, None, {"min": 1}),
     ("Release", "ships", "Service", L("выпускает", "ships", "liefert"), L("выпущен в", "is shipped by", "ausgeliefert durch"), {"min": 1}),
+    # a composition: an endpoint is made with its service (the add dialog's sub-form) and belongs to it
+    ("Service", "has-endpoint", "Endpoint", L("принимает запросы на", "has endpoint", "hat Endpunkt"),
+     L("точка входа сервиса", "is an endpoint of", "ist Endpunkt von"), {"owns": True}),
 ]
 
 # saved filters shipped with the model (write_filters): (id, title, the filter's text)
@@ -292,6 +304,16 @@ RELEASES = [
       "notes": L("Возвраты на несколько способов оплаты.", "Refunds split across payment methods.", "Erstattungen über mehrere Zahlungsarten.")}),
 ]
 
+# endpoints: (service, method, path) — each an Endpoint the service owns
+ENDPOINTS = [("checkout-api", "POST", "/checkout"), ("checkout-api", "GET", "/checkout/{id}"),
+             ("payment-service", "POST", "/payments"), ("payment-service", "POST", "/payments/{id}/refund"),
+             ("catalog-api", "GET", "/products")]
+
+
+def endpoint_id(svc, method, path):
+    return f"{svc}-{method.lower()}-" + "-".join(x for x in path.replace("{", "").replace("}", "").split("/") if x)
+
+
 OWNER = {"team-payments": ["checkout-api", "payment-service", "fraud-scoring", "ledger-service", "invoice-renderer"],
          "team-shop": ["cart-service", "catalog-api", "search-service", "pricing-engine", "recommendations"],
          "team-fulfilment": ["inventory-service", "shipping-service", "order-service"],
@@ -303,6 +325,7 @@ OWNER["team-fulfilment"] += ["orders-db", "order-events"]
 OWNER["team-platform"] += ["session-cache"]
 
 LINKS = [(s, "core/owned-by", t) for t, ss in OWNER.items() for s in ss] + [
+    (svc, "has-endpoint", endpoint_id(svc, method, path)) for svc, method, path in ENDPOINTS] + [
     ("edge-gateway", "calls", "checkout-api"), ("edge-gateway", "calls", "catalog-api"), ("edge-gateway", "calls", "identity-service"),
     ("edge-gateway", "calls", "search-service"), ("edge-gateway", "calls", "cart-service"),
     ("checkout-api", "calls", "cart-service"), ("checkout-api", "calls", "payment-service"), ("checkout-api", "calls", "pricing-engine"),
@@ -404,6 +427,8 @@ def data(loc):
         node(nid, ":Store", title, definition, props)
     for nid, title, definition, props in QUEUES:
         node(nid, ":Queue", title, definition, props)
+    for svc, method, path in ENDPOINTS:
+        node(endpoint_id(svc, method, path), ":Endpoint", {l: f"{method} {path}" for l in LOCS}, None, {"method": method, "path": path})
     for nid, title, props in RELEASES:
         node(nid, ":Release", title, None, {**props, "notes": tr(props["notes"], nid)[loc]})
     for f, rel, to in LINKS:
@@ -428,6 +453,6 @@ if __name__ == "__main__":  # imported by kg/demo/shots-data.js for its names
     n_data = write("platform", data, "the platform in production (data on the platform model)")
     n_filters = write_filters("platform-model", FILTERS, "build_platform.py")
     write_tiles("platform-model", TILES, "build_platform.py")
-    nodes = len(TEAMS) + len(SERVICES) + len(STORES) + len(QUEUES) + len(RELEASES)
+    nodes = len(TEAMS) + len(SERVICES) + len(STORES) + len(QUEUES) + len(RELEASES) + len(ENDPOINTS)
     print(f"platform-model.{{ru,de,en}}.edn: {n_model} events, {len(TYPES)} types, {len(RELATIONS)} relations; "
           f"platform.{{ru,de,en}}.edn: {n_data} events, {nodes} nodes, {len(LINKS)} links; platform-model.filters.edn: {n_filters} filters")

@@ -10,6 +10,8 @@
             [clojure.test :refer [deftest is testing]]
             [clojure.data.json :as json]
             [loretile.fold :as fold]
+            [loretile.ops :as ops]
+            [loretile.typing :as typing]
             [loretile.server.access :as access]
             [loretile.rdf :as rdf]
             [loretile.server.config :as config]
@@ -268,3 +270,44 @@
       (doseq [g [C P]]
         (is (= ref (get-in (props g "p1") ["email" "vault"])) g)
         (is (= {ref "p1@bank.de"} (graphs/personal-values g "p1" nil nil)) g)))))
+
+;; owned parts and references (2026-12-23, wiki/Typed-Ontology.md § Owned parts
+;; and references): a form's node, its parts and every edge are ONE change
+;; (ops/accept-whole) through the server's write path — the guard judges it
+;; whole, a part's personal value is vaulted like any
+(def ^:private OO "urn:test:vault:parts-onto")
+(def ^:private OD "urn:test:vault:parts-data")
+
+(deftest a-node-made-whole-is-one-change-through-the-guard
+  (keyed! the-key)
+  (when-not (graphs/exists? OD)
+    (write! {:graph OO :create {:title "Accounts" :ontology "ontology"}
+             :nodes [{:id "Account" :title "Account" :properties {:fields {:name {:value "text" :required true}}}}
+                     {:id "Holder" :title "Holder" :properties {:fields {:email {:value "text" :personal true}}}}
+                     {:id "Branch" :title "Branch"}]
+             :edges [{:from "Account" :relation "has-holder" :to "Holder" :properties {:owns true :min 1 :max 2}}
+                     {:from "Account" :relation "kept-at" :to "Branch" :properties {:max 1}}]})
+    (write! {:graph OD :create {:title "Accounts" :ontology OO}
+             :nodes [{:id "b1" :type "Branch" :title "B1"} {:id "b2" :type "Branch" :title "B2"}]}))
+  (let [n (atom 0)
+        ev (fn [e] (assoc e :ev/id (str "whole-" (swap! n inc) "-" (random-uuid)) :ev/ns OD :ev/actor "t" :ev/ts 1))
+        holder (fn [id email] {:relation :has-holder :node {:id id :kind :Holder :title id :properties {"email" email}}})
+        whole (fn [id & links] (ev (ops/accept-whole {:id id :kind :Account :title id :properties {"name" id} :links (vec links)})))]
+    (testing "the form relations read through the server's copy"
+      (is (= [:has-holder :kept-at] (mapv :relation (typing/form-relations (:profile (:kg (graphs/kg-of OD))) :Account)))))
+    (testing "ONE change: the node, its parts, the edges; a part's personal value vaulted"
+      (let [r (graphs/append! OD [(whole "a1" (holder "h1" "h1@bank.de") {:relation :kept-at :to "b1"})] 0)
+            kg (:kg (graphs/kg-of OD))]
+        (is (nil? (:error r)) (pr-str r))
+        (is (= 1 (:stored r)) "one event")
+        (is (= #{["a1" :has-holder "h1"] ["a1" :kept-at "b1"]} (set (for [e (:edges kg) :when (= "a1" (:from e))] [(:from e) (:type e) (:to e)]))))
+        (is (string? (get-in (props OD "h1") ["email" "vault"])) "the part's personal value is a reference")
+        (is (not (str/includes? (pr-str (:events (graphs/events-after OD 0))) "h1@bank.de")) "never in the log")
+        (is (empty? (get (fold/link-gaps kg) "a1")))))
+    (testing "max refused, nothing stored; min a gap"
+      (let [r (graphs/append! OD [(whole "a2" (holder "h2" nil) (holder "h3" nil) (holder "h4" nil))] 0)]
+        (is (= :too-many-links (get-in r [:error :error])) (pr-str r))
+        (is (nil? (props OD "a2")) "the whole change refused: no node, no part"))
+      (is (= :too-many-links (get-in (graphs/append! OD [(whole "a3" {:relation :kept-at :to "b1"} {:relation :kept-at :to "b2"})] 0) [:error :error])))
+      (is (nil? (:error (graphs/append! OD [(whole "a4")] 0))))
+      (is (= [{:relation :has-holder :to :Holder :min 1 :have 0}] (get (fold/link-gaps (:kg (graphs/kg-of OD))) "a4"))))))

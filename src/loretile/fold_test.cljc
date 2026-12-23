@@ -480,8 +480,10 @@
              data (replay "platform" (f/kg []) data-evs)]
          (is (:ontology-graph? model) "the model is an ontology graph")
          (is (some? copy) "and a whole one: a data graph can take it")
-         (is (= 31 (count (:concepts data))))
+         (is (= 36 (count (:concepts data))) "31 and five endpoints")
          (is (= oid (get-in data [:ontology :graph])) "the data graph is bound to the model")
+         (is (= [:has-endpoint :core/owned-by] (mapv :relation (typing/form-relations (:profile data) :Service)))
+             "a service's form: its endpoints (owned), its owner team (a link rule)")
          (is (empty? (f/link-gaps data)) "every service, store and queue has its owner, every release ships")
          ;; the shapes the team's course teaches on it: an interface extends one, a
          ;; relation ends at an interface, a type narrows an inherited field
@@ -2152,6 +2154,54 @@ its processes and roles.'''@en .
                      (ch [:node-set "c7" candidate] [:node-set "r1" {:title "R1" :kind :Release}] [:node-set "r2" {:title "R2" :kind :Release}]
                          [:edge-set "c7" :ships-in "r1" ok] [:edge-set "c7" :ships-in "r2" ok])])]
         (is (= :too-many-links (:error (f/guard k (ch (f/ontology-copy-op okg "urn:test:releases" "v2"))))))))))
+
+;; owned parts and references (2026-12-23): `owns` makes a relation a
+;; composition; a form fills its parts and its link-ruled references, written
+;; as ONE change (ops/accept-whole) the guard judges whole
+(def ^:private catalog-ontology
+  [(ch [:graph-set {:ontology "ontology" :title "Catalog"}]
+       [:node-set "Party" {:title "Party" :kind :interface}]
+       [:node-set "Team" {:title "Team"}]
+       [:node-set "Service" {:title "Service"}]
+       [:node-set "Endpoint" {:title "Endpoint" :properties {"fields" {"path" {"value" "text" "required" true}
+                                                                     "token" {"value" "text" "personal" true}}}}]
+       [:edge-set "Team" :implements "Party" {}]
+       [:edge-set "Service" :has-endpoint "Endpoint" {:label "has endpoint" :properties {"owns" true "min" 1 "max" 2}}]
+       [:edge-set "Service" :owned-by "Party" {:label "owned by" :properties {"max" 1}}]
+       [:edge-set "Service" :calls "Service" {:label "calls"}])])
+
+(deftest a-node-is-made-whole
+  (let [okg (f/kg catalog-ontology)
+        v (f/vocabulary okg)
+        kg (f/kg [(ch [:graph-set {:title "Prod"}] (f/ontology-copy-op okg "urn:test:catalog" "v1"))
+                  (ch [:node-set "t1" {:title "T1" :kind :Team}] [:node-set "t2" {:title "T2" :kind :Team}])])
+        ep (fn [id path] {:relation :has-endpoint :node {:id id :kind :Endpoint :title id :properties {"path" path}}})
+        whole (fn [& links] (ch-ops (:ops (ops/accept-whole {:id "s1" :kind :Service :title "S1" :links (vec links)}))))]
+    (testing "read out of the ontology graph: owns, and what a form offers"
+      (is (true? (:owns? (profile/relation v :has-endpoint))))
+      (is (= [{:relation :has-endpoint :label "has endpoint" :owns? true :to [:Endpoint] :min 1 :max 2}
+              {:relation :owned-by :label "owned by" :owns? false :to [:Team] :max 1}]
+             (typing/form-relations v :Service))
+          "calls has no rule: the map's link, not the form's; an interface end gives its types")
+      (is (nil? (typing/problems v))))
+    (testing "ONE change: the node, its parts, the edges to them and its references"
+      (let [e (whole (ep "e1" "/pay") {:relation :owned-by :to "t1"})]
+        (is (= [[:node-set "s1" {:kind :Service :title "S1" :status :accepted}]
+                [:node-set "e1" {:kind :Endpoint :title "e1" :properties {"path" "/pay"} :status :accepted}]
+                [:edge-set "s1" :has-endpoint "e1" {:status :accepted :provenance :authored}]
+                [:edge-set "s1" :owned-by "t1" {:status :accepted :provenance :authored}]]
+               (:ops e)))
+        (is (nil? (f/guard kg e)))
+        (is (= {} (f/link-gaps (f/apply-event kg e))))))
+    (testing "a part is checked like any node; max refused; min a gap"
+      (is (= :property-misfit (:error (f/guard kg (whole (ep "e1" nil))))) "a part's required field")
+      (is (= :too-many-links (:error (f/guard kg (whole (ep "e1" "/a") (ep "e2" "/b") (ep "e3" "/c"))))))
+      (is (= :too-many-links (:error (f/guard kg (whole {:relation :owned-by :to "t1"} {:relation :owned-by :to "t2"})))))
+      (is (= {"s1" [{:relation :has-endpoint :to :Endpoint :min 1 :have 0}]} (f/link-gaps (f/apply-event kg (whole))))))
+    (testing "the model check reads owns"
+      (let [bad (fn [props] (set (map :error (typing/problems (f/vocabulary (f/kg (conj catalog-ontology (ch [:edge-set "Service" :has-endpoint "Endpoint" {:properties props}]))))))))]
+        (is (= #{:bad-owns} (bad {"owns" "yes"})))
+        (is (= :bad-model (:error (f/guard okg (ch [:edge-set "Service" :has-endpoint "Endpoint" {:properties {"owns" 1}}])))))))))
 
 (defn- prof
   "A profile from declarations as an ontology graph writes them."

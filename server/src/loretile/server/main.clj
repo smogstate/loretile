@@ -776,7 +776,9 @@
                                                       (n :valid) (assoc :valid (n :valid))
                                                       (n :recorded) (assoc :recorded (n :recorded)))))
         "search" (send-json! ex 200 (json/write-str (graphs/search gid (str (:q b)) (min 200 (max 1 (or (n :limit) 20)))
-                                                                    (#{"verbatim" "semantic" "hybrid"} (some-> (:mode b) name)))))
+                                                                    (#{"verbatim" "semantic" "hybrid"} (some-> (:mode b) name))
+                                                                    ;; a form's picker: only these types (their names, qualified)
+                                                                    (when (sequential? (:kinds b)) (vec (take 50 (filter string? (:kinds b))))))))
         "structure" (structure! ex gid)
         "node" (if-let [r (graphs/node gid (str (:id b)))]
                  (send-json! ex 200 (json/write-str r))

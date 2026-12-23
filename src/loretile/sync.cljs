@@ -220,9 +220,10 @@
 (defn search
   "The server's search over graph `gid` in `mode` (:hybrid by default,
    :semantic, :verbatim — the server's projection/search): [{:id :class :title :short
-   :parent :score}] best first."
-  [gid text limit & [mode]]
-  (-> (graph-op "search" {:graph gid :q text :limit limit :mode (name (or mode :hybrid))})
+   :parent :score}] best first. `kinds` (type names): only nodes of those
+   types, by words (a form's picker)."
+  [gid text limit & [mode kinds]]
+  (-> (graph-op "search" (cond-> {:graph gid :q text :limit limit :mode (name (or mode :hybrid))} (seq kinds) (assoc :kinds (vec kinds))))
       (p/then (fn [text] (vec (for [[id class title short parent score] (js->clj (js/JSON.parse text))]
                                 {:id id :class class :title title :short short :parent parent :score score}))))))
 

@@ -6,7 +6,16 @@
 // change with title + properties, and the new node's popup opens; a switch of
 // type keeps a same-named value; a server-only refusal (the slug, the type's
 // identity, taken) shows inside the dialog with the values kept; a type with no
-// required field («Очередь») adds as before.
+// required field («Очередь») adds once its owner team is picked (a link rule's min).
+// OWNED PARTS and REFERENCES (loretile.parts, 2026-12-23): a Service owns its
+// Endpoints — «+ Добавить: Точка входа» sub-forms, added and removed, each judged
+// in place (its name, its required method and path), the summary; its owner
+// team is a reference (core/owned-by, min 1, max 1): a combobox searched with
+// the keyboard, hidden at its max, «+ Создать: Команда» a sub-form inline — the
+// node, its parts, the new team and every edge ONE change. In the new node's
+// popup: a part's field edited, a part added (one change) and removed (guarded),
+// the reference replaced by a pick. The read-only original shows parts and
+// chips as text, no input. Phone and tablet: nothing runs off the screen.
 // Usage: node test/add-node-check.js (starts its server: test/lib/app.js);
 // SHOTS=<dir> saves screenshots (1280 and 390, light and dark).
 const puppeteer = require('puppeteer-core');
@@ -50,7 +59,27 @@ const SHOTS = process.env.SHOTS;
   };
   const add = async () => { await page.click('.modal button.primary'); await sleep(700); };
   const alert = () => page.$eval('.modal p.need-type', (e) => e.textContent).catch(() => null);
+  // a reference picked with the keyboard: words typed, the first hit taken by Enter
+  const pickRef = async (rel, words, root = '.modal') => {
+    const sel = `${root} .refs-group[data-relation="${rel}"] .picker-input`;
+    await page.$eval(sel, (e) => { e.scrollIntoView({ block: 'center' }); e.focus(); });
+    await page.keyboard.type(words); await sleep(900);
+    await page.keyboard.press('Enter'); await sleep(300);
+  };
+  const lastEvent = async () => { const ls = (await app.events(await gid())).trim().split('\n'); return ls[ls.length - 1]; };
   const shots = async (tag) => {
+    if (tag === 'the parts') {
+      // the open dialog as it is, at desktop, tablet and phone widths
+      for (const w of [1280, 820, 390]) {
+        await page.setViewport({ width: w, height: w < 500 ? 844 : (w < 1000 ? 1180 : 900), deviceScaleFactor: 1 }); await sleep(400);
+        if (SHOTS) await page.screenshot({ path: `${SHOTS}/${w}-parts.png` });
+        const over = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth
+          || [...document.querySelectorAll('.modal .form *')].some((e) => { const r = e.getBoundingClientRect(); return r.width && r.right > window.innerWidth + 1; }));
+        check(!over, `${tag} ${w}: nothing in the dialog runs off the screen`);
+      }
+      await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1 }); await sleep(300);
+      return;
+    }
     if (!SHOTS) return;
     for (const [w, theme] of [[1280, 'light'], [1280, 'dark'], [390, 'light'], [390, 'dark']]) {
       await open(w, theme); await addDialog();
@@ -107,6 +136,8 @@ const SHOTS = process.env.SHOTS;
   check(await (await fieldEl('tier')).evaluate((e) => e.value) === 'standard', 'the tier chosen for Service is kept');
   await page.select('.modal select.node-type', 'Service'); await sleep(300);
   if (!await (await fieldEl('oncall')).evaluate((e) => e.value)) await typeIn('oncall', 'reports-primary');
+  await pickRef('core/owned-by', 'витрин');
+  check(/Команда витрины/.test(await page.$eval('.modal .refs-group .ref-chip', (e) => e.textContent).catch(() => '')), 'its owner team picked');
 
   // a server-only refusal: the slug is Service's identity, «checkout-api» is taken
   await typeIn('slug', 'checkout-api');
@@ -136,9 +167,98 @@ const SHOTS = process.env.SHOTS;
   await page.type('.modal input', 'Очередь отчётов');
   const b2 = await count();
   await add();
+  check(await count() === b2 && /принадлежит: Нужно не меньше 1, сейчас 0/.test(await alert() || ''), 'Queue without its owner team (min 1): nothing written, said: ' + await alert());
+  check(await page.$('.modal .refs-group.has-problem') !== null, 'the reference marked in place');
+  await pickRef('core/owned-by', 'исполн');
+  await add();
   await page.waitForFunction(() => !document.querySelector('.modal'), { timeout: 10000 }).catch(() => {});
   check(await count() === b2 + 1, 'Queue adds as before');
   check(!/\/c\//.test(await page.evaluate(() => location.hash)), 'and stays on the map');
+
+  // --- owned parts and references -------------------------------------------------------------
+  await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(400);
+  await addDialog();
+  await page.type('.modal input', 'Сервис счетов');
+  await page.select('.modal select.node-type', 'Service'); await sleep(300);
+  check(await page.$('.modal .parts-group[data-relation="has-endpoint"] .part-add') !== null, 'Service owns Endpoints: «+ Добавить: Точка входа»');
+  check(await page.$('.modal .refs-group[data-relation="core/owned-by"] .picker-input[role="combobox"]') !== null, 'its owner a combobox');
+  await typeIn('slug', 'billing-api'); await typeIn('oncall', 'billing-primary');
+  await page.select(`.modal select#${await (await fieldEl('tier')).evaluate((e) => e.id)}`, 'standard'); await sleep(200);
+  const parts = () => page.$$eval('.modal .parts-group .part-item', (xs) => xs.length);
+  await page.click('.modal .part-add'); await sleep(200); await page.click('.modal .part-add'); await sleep(200);
+  check(await parts() === 2, '+ adds a sub-form each time');
+  check(await page.$$eval('.modal .part-item .field-name', (ls) => ls.map((l) => l.dataset.field).join()) === 'method,path,method,path', 'each the part type\'s required fields');
+  await page.click('.modal .part-item:nth-of-type(2) .part-x'); await sleep(200);
+  check(await parts() === 1, '× removes one');
+  const b3 = await count();
+  await add();
+  check(await count() === b3, 'a part without its name and fields, no owner: nothing written');
+  check(await page.$('.modal .part-item.has-problem') !== null && await page.$$eval('.modal .part-item .field-problem', (p) => p.length) === 2, 'the part marked in place, each field its words');
+  const sum = await page.$eval('.modal .parts-summary', (e) => e.textContent).catch(() => '');
+  check(/Точка входа — Дайте название/.test(sum) && /принадлежит: Нужно не меньше 1/.test(sum), 'the summary names the part and the owner: ' + sum);
+  check(await page.evaluate(() => document.activeElement && !!document.activeElement.closest('.part-item, .has-problem')), 'the first problem is focused');
+  await page.type('.modal .part-item .part-title', 'Счёт');
+  await page.select(`.modal select#${await (await fieldEl('method')).evaluate((e) => e.id)}`, 'GET');
+  await typeIn('path', '/invoices');
+  // the owner: searched with the keyboard, ↓ ↑ Enter
+  await page.$eval('.modal .refs-group .picker-input', (e) => e.focus());
+  await page.keyboard.type('команд'); await sleep(900);
+  const opts = await page.$$eval('.modal .picker-list [role="option"]', (os) => os.map((o) => o.textContent));
+  check(opts.length >= 3 && opts.every((o) => /Команда$/.test(o)), 'the search finds teams only, each with its type: ' + JSON.stringify(opts));
+  check(await page.$eval('.modal .picker-input', (e) => e.getAttribute('aria-expanded') === 'true' && !!e.getAttribute('aria-activedescendant')), 'aria: expanded, the active option named');
+  await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowUp'); await sleep(100);
+  const second = await page.$eval('.modal .picker-opt.on .picker-title', (e) => e.textContent);
+  await page.keyboard.press('Enter'); await sleep(300);
+  check(await page.$eval('.modal .refs-group .ref-chip .chip-t', (e) => e.textContent) === second, 'Enter picks the option the arrows reached: ' + second);
+  check(await page.$('.modal .refs-group .picker-input') === null, 'at its max (1) the picker is gone');
+  await page.click('.modal .refs-group .ref-chip .chip-x'); await sleep(200);
+  check(await page.$('.modal .refs-group .picker-input') !== null, 'the chip removed, the picker back');
+  // a new team made inline
+  await page.click('.modal .refs-group .ref-new'); await sleep(200);
+  check(await page.$('.modal .refs-group .part-item[data-type="Team"]') !== null, '«+ Создать: Команда» opens its sub-form');
+  await page.type('.modal .refs-group .part-item .part-title', 'Команда счетов');
+  await shots('the parts');
+  await add();
+  await page.waitForFunction(() => !document.querySelector('.modal'), { timeout: 10000 }).catch(() => {});
+  check(await count() === b3 + 1, 'ONE change stored');
+  const one = await lastEvent();
+  check(/\[:node-set "сервис-счетов" /.test(one) && /\[:node-set "сервис-счетов-счёт" \{[^\]]*:kind :Endpoint/.test(one)
+    && /\[:node-set "сервис-счетов-команда-счетов" \{[^\]]*:kind :Team/.test(one)
+    && /\[:edge-set "сервис-счетов" :has-endpoint "сервис-счетов-счёт"/.test(one) && /\[:edge-set "сервис-счетов" :core\/owned-by "сервис-счетов-команда-счетов"/.test(one),
+    'the service, its endpoint, the new team and both edges in it');
+
+  // --- the popup: parts listed and edited, added and removed; the reference replaced --------------
+  await page.waitForSelector('.node-parts', { timeout: 10000 }).catch(() => {});
+  const popParts = () => page.$$eval('.node-parts .parts-group .part-item', (xs) => xs.length);
+  check(await popParts() === 1 && await page.$('.node-parts .part-item .fields-form input') !== null, 'the popup lists its part with its fields');
+  const b4 = await count();
+  const pathIn = await page.evaluateHandle(() => { const l = document.querySelector('.node-parts .part-item .field-name[data-field="path"]'); return document.getElementById(l.htmlFor); });
+  await pathIn.evaluate((e) => { e.focus(); e.select(); }); await page.keyboard.type('/invoices/v2'); await page.keyboard.press('Enter'); await sleep(900);
+  check(await count() === b4 + 1 && /\[:node-set "сервис-счетов-счёт" \{:properties \{"path" "\/invoices\/v2"\}\}\]/.test(await lastEvent()), 'a part\'s field edited in place: one node-set on the part');
+  await page.click('.node-parts .part-add'); await sleep(200);
+  await page.click('.node-parts .part-save'); await sleep(300);
+  check(await count() === b4 + 1 && await page.$('.node-parts .part-new .part-item.has-problem') !== null, 'a new part short of its fields is not written, marked');
+  await page.type('.node-parts .part-new .part-title', 'Акт');
+  const pnew = (n) => page.evaluateHandle((n) => { const l = document.querySelector(`.node-parts .part-new .field-name[data-field="${n}"]`); return document.getElementById(l.htmlFor); }, n);
+  await page.select(`#${await (await pnew('method')).evaluate((e) => e.id)}`, 'POST');
+  await (await pnew('path')).evaluate((e) => e.focus()); await page.keyboard.type('/acts'); await page.keyboard.press('Tab'); await sleep(200);
+  await page.click('.node-parts .part-save'); await sleep(900);
+  const added = await lastEvent();
+  check(await count() === b4 + 2 && await popParts() === 2 && /\[:node-set "сервис-счетов-акт"/.test(added) && /\[:edge-set "сервис-счетов" :has-endpoint "сервис-счетов-акт"/.test(added),
+    'a part added in the popup: its node and its edge, one change');
+  await page.$eval('.node-parts .part-item[data-type="Endpoint"] .chip-x', (x) => { x.scrollIntoView({ block: 'center' }); x.click(); });
+  await sleep(6500);
+  check(await count() === b4 + 3 && await popParts() === 1 && /:node-remove/.test(await lastEvent()), 'a part removed by its guarded ×');
+  check(/Команда счетов/.test(await page.$eval('.node-parts .refs-group .ref-chip', (e) => e.textContent).catch(() => '')), 'the reference a chip');
+  await pickRef('core/owned-by', 'витрин', '.node-parts');
+  const swap = await lastEvent();
+  check(await count() === b4 + 4 && /:edge-remove "сервис-счетов" :core\/owned-by "сервис-счетов-команда-счетов"/.test(swap) && /:edge-set "сервис-счетов" :core\/owned-by "team-shop"/.test(swap),
+    'at a max of 1 a pick replaces it: one change');
+  check(await page.$$eval('.rel-groups .rel-group.out .rel-group-label', (ls) => ls.every((l) => !/принимает запросы на|принадлежит/.test(l.textContent))), 'the parts and references are not listed again as links');
+  if (SHOTS) for (const w of [390, 820]) {
+    await page.setViewport({ width: w, height: w < 500 ? 844 : 1180, deviceScaleFactor: 1 }); await sleep(400);
+    await page.screenshot({ path: `${SHOTS}/${w}-popup-parts.png` });
+  }
 
   // --- the ontology graph's own add dialog is unchanged ---------------------------------------
   await page.goto(app.base + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
@@ -150,6 +270,17 @@ const SHOTS = process.env.SHOTS;
   await page.evaluate(() => document.querySelector('.modal').click()); await sleep(200);
 
   await shots('the dialog');
+
+  // --- a reader of the original: parts and chips as text, no input ------------------------------------
+  await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1 });
+  await G.openDemo(page, app.base, /продакшен/i); await app.loaded(page); await sleep(500);
+  await page.goto(app.base + '#/c/checkout-api', { waitUntil: 'networkidle0' }); await sleep(800);
+  check(await page.$$eval('.node-parts .parts-group .part-item', (xs) => xs.length) === 2 && await page.$('.node-parts .field-shown') !== null,
+    'the read-only original lists checkout-api\'s two endpoints, their fields as text');
+  check(await page.$$eval('.node-parts input, .node-parts select, .node-parts .part-add, .node-parts .chip-x', (xs) => xs.length) === 0, 'and no input, no add, no ×');
+  check(/Команда платежей/.test(await page.$eval('.node-parts .refs-group .ref-chip', (e) => e.textContent).catch(() => '')), 'its owner a chip');
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/1280-popup-read-only.png` });
+
 
   await browser.close();
   await app.stop();

@@ -10,7 +10,12 @@
 // FILE FIELD (Flow slice 7): the form's `payslip` is of a value type that
 // declares `upload` — a file input; the chosen file goes to the edge's
 // /upload with a ticket, the graph and the node; its answer's ref is the
-// value the action sends, its name shown; a 413 is said in the form.
+// value the action sends, its name shown; a 413 is said in the form. OWNED
+// PARTS and REFERENCES (loretile.parts, 2026-12-23): Application owns its
+// Collateral (`owns`, at most 2) and names its Guarantor (a link rule, at most
+// 1) — a sub-form and a picker in the action's form; the edge receives them
+// beside `values` as {parts [{relation type title values parts links}],
+// links [{relation to}]}.
 // Usage: node test/addon-actions-check.js (it starts the server: test/lib/app.js)
 const crypto = require('crypto');
 const fs = require('fs');
@@ -80,14 +85,20 @@ const b64 = (s) => Buffer.from(s, 'base64url');
               payslip: { value: 'doc' },
               // the engine's own (Flow's state): never in a person's form
               state: { value: 'text', 'written-by': 'flow' } } } },
-            { id: 'Step', title: 'Step' }],
-    edges: [{ from: 'Process', relation: 'starts-with', to: 'Step', properties: { label: 'starts with', min: 1 } }] })).stored, 'an ontology: Process, Application, Step');
+            { id: 'Step', title: 'Step' },
+            { id: 'Collateral', title: 'Collateral', properties: { fields: { kind: { value: 'text', required: true } } } },
+            { id: 'Guarantor', title: 'Guarantor' }],
+    edges: [{ from: 'Process', relation: 'starts-with', to: 'Step', properties: { label: 'starts with', min: 1 } },
+            { from: 'Application', relation: 'pledges', to: 'Collateral', properties: { label: 'pledges', owns: true, max: 2 } },
+            { from: 'Application', relation: 'guaranteed-by', to: 'Guarantor', properties: { label: 'guaranteed by', max: 1 } }] })).stored,
+    'an ontology: Process, Application (owning its Collateral, naming its Guarantor), Step');
   const pub = await admin('publish', { graph: ONT, version: '1.0.0' });
   check(pub.status === 200, 'the ontology published: ' + pub.status + ' ' + (pub.status === 200 ? '' : await pub.text()));
   check((await patch({ graph: DATA, id: 'd1', create: { title: 'Definitions', ontology: ONT },
     nodes: [{ id: 's1', type: 'Step', title: 'S1' },
             { id: 'p1', type: 'Process', title: 'Loan approval', properties: { 'case-type': 'Application' } },
-            { id: 'p2', type: 'Process', title: 'Unfinished', properties: { 'case-type': 'Application' } }],
+            { id: 'p2', type: 'Process', title: 'Unfinished', properties: { 'case-type': 'Application' } },
+            { id: 'g1', type: 'Guarantor', title: 'Bob Guarantee' }],
     edges: [{ from: 'p1', relation: 'starts-with', to: 's1' }] })).stored, 'definitions: p1 starts with s1, p2 with nothing (a gap)');
 
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
@@ -164,6 +175,19 @@ const b64 = (s) => Buffer.from(s, 'base64url');
       'the edge got the bytes with a valid ticket, the graph, the node, the field and the name: ' + JSON.stringify(up.h && { graph: up.h['x-graph'], node: up.h['x-process'], name: up.h['x-file-name'], field: up.h['x-field'], size: up.h.size }));
     await page.type('.addon-action-form .field-input[type=number]', '50000');
     await page.$eval('.addon-action-form .field-input[type=number]', (e) => e.blur());
+    // a part: its sub-form judged before anything is sent
+    await click('.addon-action-form .parts-group[data-relation="pledges"] .part-add'); await sleep(200);
+    const posts = got.filter((x) => x.url === '/action').length;
+    await click('.addon-action-send'); await sleep(500);
+    check(got.filter((x) => x.url === '/action').length === posts && await page.$('.addon-action-form .part-item.has-problem') !== null,
+      'a part short of its name and kind: nothing sent, the part marked');
+    await page.type('.addon-action-form .part-title', 'Car');
+    const kindIn = await page.evaluateHandle(() => { const l = document.querySelector('.addon-action-form .part-item .field-name[data-field="kind"]'); return document.getElementById(l.htmlFor); });
+    await kindIn.evaluate((e) => e.focus()); await page.keyboard.type('vehicle'); await page.keyboard.press('Tab'); await sleep(200);
+    // a reference: the picker over the graph's guarantors
+    await page.$eval('.addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-input', (e) => e.focus());
+    await page.keyboard.type('Bob'); await sleep(900); await page.keyboard.press('Enter'); await sleep(300);
+    check(/Bob Guarantee/.test(await page.$eval('.addon-action-form .ref-chip', (e) => e.textContent).catch(() => '')), 'the guarantor picked');
     await click('.addon-action-send');
     const done = await page.waitForSelector('.addon-action-done .addon-action-link', { timeout: 5000 }).then(() => true, () => false);
     check(done, 'done: the answer with a link: ' + await page.$eval('.addon-actions', (e) => e.textContent).catch(() => '(none)'));
@@ -173,6 +197,9 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     check(Array.isArray(g.claims && g.claims.roles) && g.claims.roles.join() === 'Advisor', 'the ticket carries her roles: ' + JSON.stringify(g.claims));
     check(g.ok && g.claims.sub === ADA && g.d.action === 'start' && g.d.node === 'p1' && g.d.graph === DATA && g.d.values.amount === 50000 && g.d.values.payslip === ref,
       'the edge got a valid ticket naming her and {action node graph values}: ' + JSON.stringify(g));
+    check(JSON.stringify(g.d.parts) === JSON.stringify([{ type: 'Collateral', title: 'Car', values: { kind: 'vehicle' }, parts: [], links: [], relation: 'pledges' }])
+      && JSON.stringify(g.d.links) === JSON.stringify([{ relation: 'guaranteed-by', to: 'g1' }]),
+      'beside its values: its parts and its references: ' + JSON.stringify({ parts: g.d.parts, links: g.d.links }));
     // an answer with a view: «where is it» opens its query as a view on the map
     await at(page, 's1');
     await click('.panel .addon-action[data-action="where-is-it"]');

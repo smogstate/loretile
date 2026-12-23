@@ -1460,8 +1460,12 @@
    edges are no relations: they build the types. Declarations are free
    properties: `fields` on types and interfaces, `identity`, `record` and `copy` on types, `base`
    and the limits on value types; on a relation's edge `fields` (its edges'
-   properties, merged over its edges) and `min` / `max` (a link rule: how many
-   edges of it a node of the edge's from type has to nodes of its to type)."
+   properties, merged over its edges), `min` / `max` (a link rule: how many
+   edges of it a node of the edge's from type has to nodes of its to type) and
+   `owns` (true: a COMPOSITION — the to node is created with its from node and
+   belongs to it, wiki/Typed-Ontology.md § Owned parts; any edge saying so
+   makes the relation owning; a value other than true/false reaches the model
+   check)."
   [kg]
   (let [live (for [c (sort-by :id (vals (:concepts kg))) :when (not= :deprecated (:status c))] c)
         kind-of #(case (:kind %) :interface :interface :value-type :value-type :type)
@@ -1494,6 +1498,7 @@
                         :when (seq es)
                         :let [w (apply merge (map #(select-keys % [:label :inverse :description :ordering? :acyclic? :symmetric?]) es))
                               fields (apply merge (keep #(let [f (ps % "fields")] (if (map? f) (typing/->fields f) (when (some? f) {"fields" f}))) es))
+                              owns (let [os (keep #(ps % "owns") es)] (or (first (remove boolean? os)) (some true? os)))
                               rules (vec (for [e es :let [mn (ps e "min") mx (ps e "max")] :when (or (some? mn) (some? mx))]
                                            (cond-> {:from (keyword (:from e)) :to (keyword (:to e))}
                                              (some? mn) (assoc :min mn) (some? mx) (assoc :max mx))))]]
@@ -1501,6 +1506,7 @@
                              :from (set (map (comp keyword :from) es)) :to (set (map (comp keyword :to) es))}
                       (seq fields) (assoc :fields fields)
                       (seq rules) (assoc :rules rules)
+                      (some? owns) (assoc :owns? owns)
                       (seq (:inverse w)) (assoc :inverse (:inverse w))
                       (seq (:description w)) (assoc :description (:description w))
                       (true? (:ordering? w)) (assoc :ordering? true)
@@ -1886,7 +1892,7 @@
   (-> v
       (dissoc :interfaces :value-types)
       (assoc :node-types [{:id :type :label "type"} {:id :interface :label "interface"} {:id :value-type :label "value type"}])
-      (update :relations (fn [rs] (into (mapv #(dissoc % :ordering? :acyclic? :fields :rules) rs)
+      (update :relations (fn [rs] (into (mapv #(dissoc % :ordering? :acyclic? :fields :rules :owns?) rs)
                                         [{:id :implements :label "implements" :inverse "is implemented by" :from #{:type} :to #{:interface}
                                           :description "type → interface: the type takes the interface's fields and may end its relations"}
                                          {:id :extends :label "extends" :inverse "is extended by" :from #{:interface} :to #{:interface}

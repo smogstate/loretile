@@ -88,6 +88,9 @@ const COURSE = {
   check(await page.$eval('.modal button.primary', (b) => b.textContent) === 'Добавить команду', 'a type in -а is named in the accusative: «Добавить команду»');
   await page.select('.modal select.node-type', 'Queue'); await sleep(200);
   if (SHOTS) await shot('add-dialog-ru');
+  // a queue has its owner team (core/owned-by, min 1): picked in the dialog (loretile.parts)
+  await page.$eval('.modal .refs-group[data-relation="core/owned-by"] .picker-input', (e) => e.focus());
+  await page.keyboard.type('витрин'); await sleep(900); await page.keyboard.press('Enter'); await sleep(300);
   await page.click('.modal button.primary');
   if (process.env.DBG) { await sleep(2000); console.log('DBG', await page.evaluate(() => document.body.innerText.slice(0, 600))); await shot('dbg'); }
   await page.waitForFunction(() => !document.querySelector('.modal input'), { timeout: 10000, polling: 50 });

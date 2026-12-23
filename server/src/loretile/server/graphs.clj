@@ -516,18 +516,19 @@
   "Search graph `gid` (wiki/Graph-Store.md): the query's vector is made HERE,
    by the embedding provider — the store's search (`proj/search`) takes it
    and calls nothing. `mode`: hybrid (default), semantic, verbatim."
-  [gid text limit & [mode]]
-  (:hits (search-why gid text limit mode false)))
+  [gid text limit & [mode kinds]]
+  (:hits (search-why gid text limit mode false kinds)))
 
 (defn search-why
   "`search`, telling more: {:hits [[id class title short parent score why?]]
    :meaning — was the query's meaning searched (a vector made), or words
-   only}. `why?`: each hit ends with why it matched (`proj/search`)."
-  [gid text limit mode why?]
+   only}. `why?`: each hit ends with why it matched (`proj/search`);
+   `kinds`: only nodes of those types, by words."
+  [gid text limit mode why? & [kinds]]
   (let [mode (or mode "hybrid")
         model (embedder/model)
-        v (when (and model (not= "verbatim" mode) (not (str/blank? text))) (query-vec model text))]
-    {:hits (read-graph gid (fn [db _] (proj/search db gid {:text text :vec v :model model :mode mode :limit limit :why? why?})))
+        v (when (and model (not= "verbatim" mode) (empty? kinds) (not (str/blank? text))) (query-vec model text))]
+    {:hits (read-graph gid (fn [db _] (proj/search db gid {:text text :vec v :model model :mode mode :limit limit :why? why? :kinds kinds})))
      :meaning (some? v)}))
 
 ;; --- the API -----------------------------------------------------------------------

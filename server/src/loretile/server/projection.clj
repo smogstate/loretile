@@ -930,16 +930,20 @@
 (defn- fts
   "[[id class title short parent score]] best first, by FTS5 bm25 — the parent
    names a material hit's topic (as the browser's store answers). `verbatim?`:
-   the text as a phrase, not any of its words."
-  [db graph text limit & [verbatim?]]
-  (let [q (if verbatim? (phrase-query text) (fts-query text))]
+   the text as a phrase, not any of its words. `kinds` (type names): only
+   nodes of those types (a form's picker)."
+  [db graph text limit & [verbatim? kinds]]
+  (let [q (if verbatim? (phrase-query text) (fts-query text))
+        ks (mapv #(str ":" %) kinds)]
     (if (str/blank? q)
       []
       ;; a word in the title counts most, then in a search field, then elsewhere
-      (locked db (rows db "SELECT n.id, n.class, n.title, n.short, n.parent, -bm25(nodes_fts, 10.0, 4.0, 1.0) AS score
-                           FROM nodes_fts f JOIN nodes n ON n.rowid = f.rowid
-                           WHERE nodes_fts MATCH ? AND n.graph=? AND n.to_seq IS NULL
-                           ORDER BY bm25(nodes_fts, 10.0, 4.0, 1.0) LIMIT ?" q graph limit)))))
+      (locked db (apply rows db (str "SELECT n.id, n.class, n.title, n.short, n.parent, -bm25(nodes_fts, 10.0, 4.0, 1.0) AS score
+                                      FROM nodes_fts f JOIN nodes n ON n.rowid = f.rowid
+                                      WHERE nodes_fts MATCH ? AND n.graph=? AND n.to_seq IS NULL"
+                                     (when (seq ks) (str " AND json_extract(n.data, '$.kind') IN (" (str/join "," (repeat (count ks) "?")) ")"))
+                                     " ORDER BY bm25(nodes_fts, 10.0, 4.0, 1.0) LIMIT ?")
+                        (concat [q graph] ks [limit]))))))
 
 (defn delta-since
   "What changed in `graph`'s current rows after event `s`, data inline as the
@@ -1147,14 +1151,17 @@
    \"semantic\" — cosine of `vec` against the vectors `model` made (nothing
    without `vec`); \"hybrid\" (default) — any of its words fused with the
    semantic hits by reciprocal rank fusion, words only without `vec`. `why?`:
-   each row ends with why it matched — \"words\", \"meaning\" or \"both\"."
+   each row ends with why it matched — \"words\", \"meaning\" or \"both\".
+   `kinds` (type names): words only, over nodes of those types (a form's
+   picker finds a record by its name or key — wiki/Typed-Ontology.md)."
   ;; `qv`, never `vec`: a local named vec shadowed clojure.core/vec below
-  [db graph {:keys [text model mode limit why?] qv :vec :or {mode "hybrid" limit 20}}]
+  [db graph {:keys [text model mode limit why? kinds] qv :vec :or {mode "hybrid" limit 20}}]
   (let [rows (fn [scored why] (let [info (into {} (map (juxt first identity)) (rows-of db graph (map first scored)))]
                                 (vec (for [[id score] scored :let [r (info id)] :when r] (cond-> (conj r score) why? (conj (why id)))))))
         words-only (fn [hits] (cond->> (vec hits) why? (mapv #(conj % "words"))))
         near #(nearest-in (matrix db graph model) qv (* 2 limit))]
-    (case mode
+    (case (if (seq kinds) "kinds" mode)
+      "kinds" (words-only (fts db graph text limit false kinds))
       "verbatim" (words-only (take limit (fts db graph text limit true)))
       "semantic" (if (and qv model) (rows (map-indexed (fn [i id] [id (/ 1.0 (+ 61 i))]) (take limit (near))) (constantly "meaning")) [])
       (let [words (fts db graph text (* 2 limit))]

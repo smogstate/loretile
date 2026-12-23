@@ -1018,6 +1018,14 @@
    :ui/add-fill {:ru "Заполните: {fields}." :de "Bitte ausfüllen: {fields}." :en "Fill in: {fields}."}
    :ui/add-fix {:ru "Исправьте: {fields}." :de "Bitte korrigieren: {fields}." :en "Correct: {fields}."}
    :ui/add-of-type {:ru "Добавить {type}" :de "{type} hinzufügen" :en "Add {type}"}
+   ;; owned parts and references in a typed form (loretile.parts)
+   :ui/link-owns {:ru "Состав: узел целевого типа создаётся вместе с исходным и принадлежит ему" :de "Komposition: der Knoten des Zieltyps entsteht mit dem Quellknoten und gehört ihm" :en "Composition: the node of the to type is created with the from node and belongs to it"}
+   :ui/parts-add {:ru "+ Добавить: {type}" :de "+ {type} hinzufügen" :en "+ Add {type}"}
+   :ui/parts-name-it {:ru "Дайте название" :de "Bitte benennen" :en "Give it a name"}
+   :ui/parts-too-few {:ru "Нужно не меньше {min}, сейчас {have}" :de "Mindestens {min} nötig, jetzt {have}" :en "At least {min} needed, {have} now"}
+   :ui/ref-search {:ru "Найти: {type}" :de "{type} suchen" :en "Find {type}"}
+   :ui/ref-none {:ru "Ничего не найдено" :de "Nichts gefunden" :en "Nothing found"}
+   :ui/ref-new {:ru "+ Создать: {type}" :de "+ Neu: {type}" :en "+ New {type}"}
    :ui/view-open-system {:ru "Открыть звёздную систему" :de "Sein Sternsystem öffnen" :en "Open its star system"}
    :ui/fit {:ru "Показать всё (0)" :de "Alles zeigen (0)" :en "Fit everything (0)"}
    :ui/legend-onto-type {:ru "тип — у каждого свой цвет" :de "Typ — jeder in seiner Farbe" :en "type — each its own colour"}

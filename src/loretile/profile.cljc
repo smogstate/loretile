@@ -76,7 +76,10 @@
    ;; typed ontologies (loretile.typing): its edges' fields, and how many edges
    ;; of it a node has — judged by the model check, not here
    [:fields {:optional true} :any]
-   [:rules {:optional true} [:vector :map]]])
+   [:rules {:optional true} [:vector :map]]
+   ;; a composition: its to node is created with and belongs to its from node
+   ;; (any value here; the model check refuses one that is not a boolean)
+   [:owns? {:optional true} :any]])
 
 (def schema
   [:map

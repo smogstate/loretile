@@ -29,7 +29,11 @@
    relation) — and :rules [{:from :to :min :max}]: how many edges of it a node
    of type `from` has to nodes of type `to` (either may be an interface).
    Max is refused at the write (loretile.fold); min is a gap the fold
-   computes — a node is written before its edges."
+   computes — a node is written before its edges. A relation marked
+   :owns? true is a COMPOSITION: its to nodes are the from node's PARTS,
+   created with it in one change and removed with it (`form-relations`: what
+   a form for a type offers — its parts, and its references, the relations
+   with a link rule from it)."
   (:require [clojure.set :as set]
             [clojure.string :as str]
             [malli.core :as m]
@@ -152,7 +156,7 @@
   [p]
   (boolean (or (seq (:interfaces p)) (seq (:value-types p))
                (some #(or (seq (:fields %)) (seq (:implements %))) (:node-types p))
-               (some #(or (seq (:fields %)) (seq (:rules %))) (:relations p)))))
+               (some #(or (seq (:fields %)) (seq (:rules %)) (some? (:owns? %))) (:relations p)))))
 
 (defn- interfaces-of
   "Every interface a holder reaches (a type's `implements`, an interface's
@@ -574,7 +578,14 @@
                  pr)
                (for [[rid r] (:rels c) {:keys [from to] :as rule} (:rules r)
                      :let [why (rule-problem rule)] :when why]
-                 {:error :bad-link-rule :detail [(key-name rid) (some-> from key-name) (some-> to key-name) why]}))]
+                 {:error :bad-link-rule :detail [(key-name rid) (some-> from key-name) (some-> to key-name) why]})
+               ;; `owns` says yes or no; a symmetric relation has no owner end
+               (for [[rid r] (:rels c) :when (contains? r :owns?)
+                     :let [o (:owns? r)
+                           why (cond (not (boolean? o)) "owns is true or false"
+                                     (and o (:symmetric? r)) "a symmetric relation owns nothing: neither end is the owner")]
+                     :when why]
+                 {:error :bad-owns :detail [(key-name rid) why]}))]
     (if (seq shape)
       [:shape (vec shape)]
       (let [memo (atom {})
@@ -636,7 +647,7 @@
 (def draft-kinds
   "Model problems the ontology graph refuses at once: malformed as written."
   #{:bad-declaration :unknown-declaration-key :bad-pattern :value-type-cycle
-    :extends-cycle :implements-no-interface :extends-no-interface :bad-link-rule
+    :extends-cycle :implements-no-interface :extends-no-interface :bad-link-rule :bad-owns
     :crossed-limits :example-misfit :label-without-value :upload-on-field})
 
 (defn draft-problems
@@ -961,8 +972,43 @@
   "Relation `rid`'s edge fields (as `describe`'s) and its link rules."
   [p rid]
   (let [c (ctx p)]
-    {:fields (describe-fields c (relation-fields c rid))
-     :rules (vec (:rules (get (:rels c) rid)))}))
+    (cond-> {:fields (describe-fields c (relation-fields c rid))
+             :rules (vec (:rules (get (:rels c) rid)))}
+      (true? (:owns? (get (:rels c) rid))) (assoc :owns true))))
+
+(defn form-relations
+  "What a form for type `type-id` fills beside its fields (wiki/Typed-Ontology.md
+   § Owned parts and references): every relation FROM it (or from an interface
+   it implements) that is a composition (`:owns? true`) — its PARTS, made in
+   the form — or that has a link rule from it — a REFERENCE, picked among the
+   graph's nodes. A relation the ontology says nothing more of is the map's
+   to link, not the form's. Each [{:relation :label :owns? :to :min :max}]:
+   `:to` the types a part may be or a reference may name (sorted; an
+   interface end gives the types implementing it), `:min` / `:max` the
+   strictest of its link rules that apply (a node counted against each), nil
+   when unbounded. Owned first, then by label."
+  [p type-id]
+  (let [c (ctx p)
+        kinds-of (fn [t] (let [ifs (interfaces-of c (:implements (get (:types c) t)))]
+                           (conj (if (:cycle ifs) #{} ifs) t)))
+        mine (kinds-of type-id)
+        types-under (fn [end] (set (filter #(contains? (kinds-of %) end) (keys (:types c)))))]
+    (when (contains? (:types c) type-id)
+      (->> (for [[rid r] (:rels c)
+                 :let [owns? (true? (:owns? r))
+                       rules (filter #(contains? mine (:from %)) (:rules r))
+                       ends (if (seq rules) (map :to rules) (when (and owns? (some mine (:from r))) (:to r)))]
+                 :when (and (seq ends) (or owns? (seq rules)))
+                 :let [sets (map types-under ends)
+                       both (reduce set/intersection sets)
+                       to (if (seq both) both (reduce set/union sets))
+                       mins (keep :min rules) maxs (keep :max rules)]
+                 :when (seq to)]
+             (cond-> {:relation rid :label (or (:label r) (key-name rid)) :owns? owns? :to (vec (sort-by key-name to))}
+               (seq mins) (assoc :min (apply max mins))
+               (seq maxs) (assoc :max (apply min maxs))))
+           (sort-by (juxt (comp not :owns?) :label))
+           vec))))
 
 (defn rule-text
   "A link rule in words: «Candidate → Build: exactly 1»."

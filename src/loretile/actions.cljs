@@ -4,7 +4,9 @@
    the condition, the roles, the requirements judged there), in the node's
    popup and its menu. Running one: its form first when it has one (the
    type's fields, `fields/form`), then `POST <edge>/action` with an E18
-   ticket for the person (`api/ticket`) and {action node graph values} — a
+   ticket for the person (`api/ticket`) and {action node graph values} — with
+   {parts links} beside `values` when the form's type has owned parts or
+   link-ruled references (loretile.parts, `parts/input-of`) — a
    file field's file first to `<edge>/upload` (`fields/upload!`); the
    answer said under the buttons — done, with a link to what it made ({graph
    case|node}), a `view-text` opened as a query view, or the edge's refusal
@@ -14,11 +16,12 @@
             [reagent.core :as r]
             [loretile.fields :as fields]
             [loretile.i18n :as i18n :refer [t]]
+            [loretile.parts :as parts]
             [loretile.scene :as scene]
             [loretile.store :as store]
             [loretile.sync :as sync]))
 
-(defonce ^:private forms (r/atom {}))     ; [gid node] → {:action id :values {}}
+(defonce ^:private forms (r/atom {}))     ; [gid node] → {:action id :values {} :whole item :tried? bool}
 (defonce ^:private answers (r/atom {}))   ; [gid node] → {:label :busy? :href :text :error}
 
 (defn label "An action's label in the app's language, else English, else any." [{l :label id :id}]
@@ -50,9 +53,10 @@
           (set! js/location.hash (str "#/g/" (js/encodeURIComponent g)))))))
 
 (defn run-action!
-  "Action `a` on node `node` of graph `gid`, with its form's `values`: a
-   ticket for the person, then the add-on's edge. A promise."
-  [gid node a values]
+  "Action `a` on node `node` of graph `gid`, with its form's `values` (and
+   `more` — the form's {\"parts\" \"links\"}, `parts/input-of`): a ticket for
+   the person, then the add-on's edge. A promise."
+  [gid node a values & [more]]
   (let [k [gid node]]
     (swap! forms dissoc k)
     (swap! answers assoc k {:label (label a) :busy? true})
@@ -61,7 +65,7 @@
                 _ (when-not (.-ok tr) (p/rejected (ex-info (words tt (.-status tr)) {})))
                 ^js r (js/fetch (:url a) #js {:method "POST"
                                               :headers #js {"content-type" "application/json" "authorization" (str "Bearer " (.-ticket (js/JSON.parse tt)))}
-                                              :body (js/JSON.stringify (clj->js {:action (:id a) :node node :graph gid :values (or values {})}))})
+                                              :body (js/JSON.stringify (clj->js (merge {:action (:id a) :node node :graph gid :values (or values {})} more)))})
                 text (.text r)]
           (if (.-ok r)
             (let [v (try (js->clj (js/JSON.parse text) :keywordize-keys true) (catch :default _ nil))]
@@ -78,8 +82,8 @@
   "Action `a` started on node `node`: its form opened when it has fields,
    else run at once."
   [gid node a]
-  (if (seq (:fields a))
-    (do (swap! answers dissoc [gid node]) (swap! forms assoc [gid node] {:action (:id a) :values {}}))
+  (if (or (seq (:fields a)) (parts/relations (store/profile) (some-> (:form a) keyword)))
+    (do (swap! answers dissoc [gid node]) (swap! forms assoc [gid node] {:action (:id a) :values {} :whole (parts/item (some-> (:form a) keyword))}))
     (run-action! gid node a nil)))
 
 (defn section
@@ -87,7 +91,8 @@
   [gid node]
   (let [as (sync/addon-actions gid node)
         k [gid node]
-        {:keys [action values]} (get @forms k)
+        {:keys [action values tried?]} (get @forms k)
+        p (store/profile)
         open (some #(when (= action (:id %)) %) as)
         {:keys [busy? href text error] :as ans} (get @answers k)]
     (when (or (seq as) ans)
@@ -102,8 +107,16 @@
            ;; a file field's file goes to the same edge: <edge>/upload, the graph and the node it is on
            {:upload {:client (:addon open) :url (str/replace (:url open) #"/action$" "/upload")
                      :headers {"x-graph" gid "x-process" node}}}]
+          ;; the form type's owned parts and references, sent beside its values
+          [parts/links-editor {:st forms :path [k :whole] :depth 1 :tried? tried? :p p :create? true}]
+          (when tried? (when-let [w (parts/summary p (get-in @forms [k :whole]))] [:p.conv-error.parts-summary {:role "alert"} w]))
           [:div.row
-           [:button.btn.primary.addon-action-send {:on-click #(run-action! gid node open (get-in @forms [k :values]))} (t :ui/action-send {"{label}" (label open)})]
+           [:button.btn.primary.addon-action-send
+            {:on-click #(let [{:keys [values whole]} (get @forms k)]
+                          (if (seq (parts/blocking p whole))
+                            (do (swap! forms assoc-in [k :tried?] true) (r/after-render (fn [] (parts/focus-first-problem! ".addon-action-form"))))
+                            (run-action! gid node open values (when (seq (:links whole)) (parts/input-of p whole)))))}
+            (t :ui/action-send {"{label}" (label open)})]
            [:button.btn.addon-action-cancel {:on-click #(swap! forms dissoc k)} (t :ui/cancel)]]])
        (cond
          busy? [:p.muted.addon-action-busy (t :ui/action-busy {"{label}" (:label ans)})]
