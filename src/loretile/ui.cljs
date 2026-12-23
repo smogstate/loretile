@@ -15,6 +15,7 @@
             [loretile.fields :as fields]
             [loretile.filters :as filters]
             [loretile.home :as home]
+            [loretile.kpi :as kpi]
             [loretile.fold :as fold]
             [loretile.ops :as ops]
             [loretile.parts :as parts]
@@ -149,6 +150,8 @@
               (= h "#/graphs") {:view :graphs}
               ;; the person's Home of tiles (loretile.home): across graphs, no graph needed
               (= h "#/home") {:view :home}
+              ;; the core's KPIs (loretile.kpi): across the graphs the person reads, or one
+              (= h "#/kpi") {:view :kpi}
               ;; conversations (2026-12-16): the person's own list; the open graph's own ones
               (= h "#/conversations") {:view :conversations}
               (= h "#/conversations/graph") {:view :graph-conversations}
@@ -5607,6 +5610,7 @@
    (map #(assoc % :cmd true)
         (remove nil?
                 [{:label (t :ui/home) :icon :rows :run #(goto! "#/home")}
+                 {:label (t :ui/kpi) :icon :chart :run #(goto! "#/kpi")}
                  {:label (t :ui/graphs) :icon :graphs :run #(goto! "#/graphs")}
                  {:label (t :ui/conversations) :icon :chat :run #(goto! "#/conversations")}
                  (when-not store/viewer? {:label (t :ui/new-graph) :icon :graph :run #(new-graph-asked!)})
@@ -7682,6 +7686,8 @@
            [:a.nav-courses {:role "button" :tab-index 0 :on-click #(go "#/courses")} [icons/icon :notes] (t :ui/courses)])
          ;; the person's Home of tiles: every graph's, no graph needed
          [:a.nav-home {:role "button" :tab-index 0 :on-click #(go "#/home")} [icons/icon :rows] (t :ui/home)]
+         ;; the core's KPIs, every graph's
+         [:a.nav-kpi {:role "button" :tab-index 0 :on-click #(go "#/kpi")} [icons/icon :chart] (t :ui/kpi)]
          ;; graphs and ontologies are managed in their own views (Denis
          ;; 2026-11-19): open, rename, export, delete — the drawer only navigates
          [:a.nav-graphs {:role "button" :tab-index 0 :on-click #(go "#/graphs")} [icons/icon :graphs] (t :ui/graphs)]
@@ -8382,7 +8388,7 @@
        [:div.hint.link-hint (i18n/tk (fold/graph-kind kg) :ui/link-mode-hint)])
      (when-let [from @path-from]
        [:div.hint.path-hint (i18n/tk (fold/graph-kind kg) :ui/view-path-hint {"{title}" (title-of from)})])
-     (when-not (#{:catalog :learn :settings :graphs :ontology :conversations :graph-conversations :home :processes} (:view @route))
+     (when-not (#{:catalog :learn :settings :graphs :ontology :conversations :graph-conversations :home :kpi :processes} (:view @route))
        [own-copy-note])
      (let [view (:view @route)
            split {:class (str "win-" (name (if (= :chat view) @chat/size @win-size)))}]
@@ -8393,7 +8399,7 @@
          [:div.split split [graphs-page] [chat/chat-view]]
          ;; no graph open (a first visit, the last one deleted): the Graphs view
          ;; stands for every screen of a graph (the learner's catalog spans graphs)
-         (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn :conversations :home :processes} view)))
+         (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn :conversations :home :kpi :processes} view)))
          [graphs-page]
          :else
        (case view
@@ -8414,6 +8420,7 @@
          :ontology [ontology-page kg]
          :graphs [graphs-page]
          :home [home/page]
+         :kpi [kpi/page]
          ;; the Flow add-on's (routed only where it is installed): a step's popup is the map's own
          :processes [proc/page {:graph-name graph-name}]
          :process ^{:key (str @store/current "/" (:id @route))} [proc/process-page @store/current (:id @route) (fn [id] [concept-panel kg id])]

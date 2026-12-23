@@ -66,7 +66,9 @@
   (reduce (fn [m e]
             (let [sets (for [[op a] (:ops e) :when (= :graph-set op)] a)
                   last-set (fn [k] (some #(when (contains? % k) [k (get % k)]) (reverse sets)))]
-              (cond-> (-> m (update :events (fnil inc 0)) (update :updated #(max (or % 0) (or (:ev/ts e) 0))))
+              (cond-> (-> m (update :events (fnil inc 0)) (update :updated #(max (or % 0) (or (:ev/ts e) 0)))
+                          ;; its first event's time: «new graphs» on the KPI page (loretile.server.kpi)
+                          (update :created #(or % (:ev/ts e))))
                 (last-set :title) (assoc :title (second (last-set :title)))
                 (last-set :ontology) (assoc :ontology (second (last-set :ontology)))
                 (last-set :archived) (assoc :archived (boolean (second (last-set :archived))))

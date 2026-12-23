@@ -82,6 +82,74 @@
    :ui/proc-conversation {:ru "Обсуждение дела" :de "Diskussion des Falls" :en "The case's conversation"}
    :ui/home-kind-processes {:ru "Процессы" :de "Prozesse" :en "Processes"}
    :ui/home-kind-flow-health {:ru "Состояние Flow" :de "Flow-Status" :en "Flow status"}
+   ;; the KPI page (loretile.kpi)
+   :ui/kpi {:ru "KPI" :de "KPI" :en "KPIs"}
+   :ui/kpi-period {:ru "Период" :de "Zeitraum" :en "Period"}
+   :ui/kpi-days {:ru "{n} дней" :de "{n} Tage" :en "{n} days"}
+   :ui/kpi-graph {:ru "Граф" :de "Graph" :en "Graph"}
+   :ui/kpi-all-graphs {:ru "Все графы" :de "Alle Graphen" :en "All graphs"}
+   :ui/kpi-in-period {:ru "за {n} дней" :de "in {n} Tagen" :en "in the last {n} days"}
+   :ui/kpi-tokens {:ru "Расход ИИ" :de "KI-Verbrauch" :en "AI usage"}
+   :ui/kpi-tokens-today {:ru "Сегодня: {used} из {cap}" :de "Heute: {used} von {cap}" :en "Today: {used} of {cap}"}
+   :ui/kpi-tokens-no-cap {:ru "Сегодня: {used}, дневного лимита нет" :de "Heute: {used}, kein Tageslimit" :en "Today: {used}, no daily cap"}
+   :ui/kpi-tokens-server {:ru "По всему серверу: вызов ИИ не связан с графом" :de "Für den ganzen Server: ein KI-Aufruf gehört zu keinem Graphen" :en "Across the server: an AI call names no graph"}
+   :ui/kpi-coverage {:ru "Просмотрено" :de "Geprüft" :en "Review coverage"}
+   :ui/kpi-coverage-of {:ru "{reviewed} из {accepted} · не просмотрено {n}" :de "{reviewed} von {accepted} · {n} nicht geprüft" :en "{reviewed} of {accepted} · {n} not reviewed"}
+   :ui/kpi-oldest {:ru "Дольше всех ждёт: {age}" :de "Wartet am längsten: {age}" :en "Waiting longest: {age}"}
+   :ui/kpi-nothing {:ru "Пока нечего считать" :de "Noch nichts zu zählen" :en "Nothing to count yet"}
+   :ui/kpi-reviews {:ru "Просмотры" :de "Prüfungen" :en "Reviews"}
+   :ui/kpi-conversations {:ru "Открытые обсуждения" :de "Offene Diskussionen" :en "Open conversations"}
+   :ui/kpi-conv-sub {:ru "открыто {opened} · решено {resolved}" :de "{opened} eröffnet · {resolved} gelöst" :en "{opened} opened · {resolved} resolved"}
+   :ui/kpi-conv-median {:ru "Медиана до решения: {age}" :de "Median bis zur Lösung: {age}" :en "Median time to resolve: {age}"}
+   :ui/kpi-conv-oldest {:ru "Старейшее открытое: {age}" :de "Älteste offene: {age}" :en "Oldest open: {age}"}
+   :ui/kpi-new-nodes {:ru "Новые узлы" :de "Neue Knoten" :en "New nodes"}
+   :ui/kpi-new-graphs {:ru "Новые графы" :de "Neue Graphen" :en "New graphs"}
+   :ui/kpi-stale {:ru "Устаревший материал" :de "Veraltetes Material" :en "Stale material"}
+   :ui/kpi-gaps {:ru "Вопросы без ответа в графе" :de "Fragen ohne Antwort im Graphen" :en "Questions the graph cannot answer"}
+   :ui/kpi-status-ok {:ru "В норме" :de "Im Plan" :en "On track"}
+   :ui/kpi-status-warn {:ru "Требует внимания" :de "Braucht Aufmerksamkeit" :en "Needs attention"}
+   :ui/kpi-status-low {:ru "Плохо" :de "Kritisch" :en "Off track"}
+   :ui/kpi-partial {:ru "Часть графов не учтена: сервер считал слишком долго. Выберите один граф, чтобы увидеть его целиком." :de "Einige Graphen fehlen: der Server brauchte zu lange. Wählen Sie einen Graphen, um ihn ganz zu sehen." :en "Some graphs were left out: the server took too long. Pick one graph to see it whole."}
+   :ui/kpi-truncated {:ru "Учтены только первые {n} графов." :de "Nur die ersten {n} Graphen sind gezählt." :en "Only the first {n} graphs are counted."}
+   :ui/kpi-trend {:ru "Тренд: {values}" :de "Verlauf: {values}" :en "Trend: {values}"}
+   :ui/kpi-group-review {:ru "Просмотр" :de "Prüfung" :en "Review"}
+   :ui/kpi-group-quality {:ru "Качество данных" :de "Datenqualität" :en "Data quality"}
+   :ui/kpi-group-questions {:ru "Вопросы к графу" :de "Fragen an den Graphen" :en "Questions the graph must answer"}
+   :ui/kpi-group-ai {:ru "ИИ" :de "KI" :en "AI"}
+   :ui/kpi-group-people {:ru "Люди и системы" :de "Menschen und Systeme" :en "People and systems"}
+   :ui/kpi-group-activity {:ru "Активность" :de "Aktivität" :en "Activity"}
+   :ui/kpi-now {:ru "сейчас" :de "jetzt" :en "now"}
+   :ui/kpi-review-lag {:ru "Время до просмотра" :de "Zeit bis zur Prüfung" :en "Review lag"}
+   :ui/kpi-review-lag-sub {:ru "медиана: от добавления до просмотра" :de "Median: vom Hinzufügen bis zur Prüfung" :en "median from added to reviewed"}
+   :ui/kpi-reopened {:ru "Снятые просмотры" :de "Wieder geöffnete Prüfungen" :en "Reopened reviews"}
+   :ui/kpi-reopened-sub {:ru "просмотренные узлы, изменённые после" :de "geprüfte Knoten, danach geändert" :en "reviewed nodes changed afterwards"}
+   :ui/kpi-conformance {:ru "Соответствие онтологии" :de "Konformität zur Ontologie" :en "Ontology conformance"}
+   :ui/kpi-conformance-sub {:ru "{bad} из {n} проверенных не подходят своему типу" :de "{bad} von {n} geprüften passen nicht zu ihrem Typ" :en "{bad} of {n} checked do not fit their type"}
+   :ui/kpi-conformance-capped {:ru "в большом графе проверены первые {n} узлов" :de "in einem großen Graphen die ersten {n} Knoten geprüft" :en "a big graph: its first {n} nodes checked"}
+   :ui/kpi-link-gaps {:ru "Нехватка связей" :de "Fehlende Verknüpfungen" :en "Link-rule gaps"}
+   :ui/kpi-link-gaps-sub {:ru "узлы, которым не хватает связей по правилу" :de "Knoten unter dem Minimum einer Verknüpfungsregel" :en "nodes short of a link rule's minimum"}
+   :ui/kpi-link-gaps-skipped {:ru "не проверено больших графов: {n}" :de "{n} große Graphen nicht geprüft" :en "{n} big graphs not checked"}
+   :ui/kpi-orphans {:ru "Узлы без связей" :de "Knoten ohne Verknüpfung" :en "Orphans"}
+   :ui/kpi-orphans-sub {:ru "из {n} узлов" :de "von {n} Knoten" :en "of {n} nodes"}
+   :ui/kpi-model {:ru "Проблемы онтологии" :de "Probleme der Ontologie" :en "Ontology check problems"}
+   :ui/kpi-model-sub {:ru "в онтологиях с проблемами: {n}" :de "in {n} Ontologien mit Problemen" :en "in {n} ontologies with problems"}
+   :ui/kpi-answered {:ru "Отвеченные вопросы" :de "Beantwortete Fragen" :en "Questions answered"}
+   :ui/kpi-answered-sub {:ru "{a} из {n} без пробелов" :de "{a} von {n} ohne Lücke" :en "{a} of {n} without a gap"}
+   :ui/kpi-acceptance {:ru "Предложения ассистента приняты" :de "Vorschläge des Assistenten angenommen" :en "Assistant's proposals accepted"}
+   :ui/kpi-acceptance-sub {:ru "принято {a} · отклонено {r} · ждут {l}" :de "{a} angenommen · {r} abgelehnt · {l} offen" :en "{a} accepted · {r} refused · {l} left"}
+   :ui/kpi-acceptance-source {:ru "Карточки в обсуждениях; карточки панели ассистента не записываются" :de "Karten in Diskussionen; Karten im Assistenten-Bereich werden nicht aufgezeichnet" :en "Cards in conversations; the assistant panel's cards are not recorded"}
+   :ui/kpi-held {:ru "Отложенное как неуверенное" :de "Als unsicher zurückgehalten" :en "Held as unsure"}
+   :ui/kpi-held-open {:ru "ещё открыто: {n}" :de "noch offen: {n}" :en "still open: {n}"}
+   :ui/kpi-held-median {:ru "медиана до решения: {age}" :de "Median bis zur Entscheidung: {age}" :en "median to a decision: {age}"}
+   :ui/kpi-contributors {:ru "Активные участники" :de "Aktive Mitwirkende" :en "Active contributors"}
+   :ui/kpi-contributors-sub {:ru "авторов {a} · проверяющих {r}" :de "{a} Autoren · {r} Prüfende" :en "{a} authors · {r} reviewers"}
+   :ui/kpi-mix {:ru "Кто вносит изменения" :de "Wer ändert" :en "Authorship"}
+   :ui/kpi-mix-sub {:ru "людьми — {p} из {n} изменений" :de "{p} von {n} Änderungen von Menschen" :en "{p} of {n} changes by people"}
+   :ui/kpi-mix-note {:ru "Принятое из предложений ассистента записано от имени принявшего" :de "Angenommene Vorschläge des Assistenten zählen für die Person, die sie annahm" :en "An accepted assistant proposal is written as the person who accepted it"}
+   :ui/kpi-changesets {:ru "Ожидающие наборы изменений" :de "Offene Änderungssätze" :en "Pending changesets"}
+   :ui/kpi-age-d {:ru "{n} дн." :de "{n} T." :en "{n} d"}
+   :ui/kpi-age-h {:ru "{n} ч" :de "{n} Std." :en "{n} h"}
+   :ui/kpi-age-m {:ru "{n} мин" :de "{n} Min." :en "{n} min"}
    ;; Home of tiles (loretile.home)
    :ui/home {:ru "Главная" :de "Startseite" :en "Home"}
    :ui/pin-to-home {:ru "На Главную" :de "Auf die Startseite" :en "Pin to Home"}

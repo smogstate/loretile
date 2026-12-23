@@ -33,6 +33,8 @@
                "M19 20.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z" "M10.8 7.2 6.2 15.8" "M13.2 7.2l4.6 8.6" "M7.5 18h9"]
    ;; the Graphs view: a stack of graphs (the drawer's Map is :graph)
    :graphs ["M12 3.5l8.5 4.5-8.5 4.5L3.5 8z" "M3.5 12l8.5 4.5 8.5-4.5" "M3.5 16l8.5 4.5 8.5-4.5"]
+   ;; the KPI page (loretile.kpi): a rising line over an axis
+   :chart ["M4 4v16h16" "M7.5 15l3.5-4 3 2.5 5-6"]
    :rows ["M9.5 6h11" "M9.5 12h11" "M9.5 18h11"
           "M4.5 6h0.01" "M4.5 12h0.01" "M4.5 18h0.01"]
    :mic ["M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z"

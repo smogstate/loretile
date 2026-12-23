@@ -86,6 +86,7 @@
                                 idempotent by the command id; the /api/patch door
      POST /api/tasks            {op inbox|stamp|decide} → the person's task cards («My tasks»)
      POST /api/home             {op list|add|update|undo|watch|seen|remove|reorder|run|examples|vocabulary} → the person's Home of tiles
+     POST /api/kpi              {days 7|30|90 graph?} → the core's KPIs over the graphs the person reads (loretile.server.kpi)
      POST /api/drafts           {op get|put|discard target draft?} → the person's unfinished wizard of that target (loretile.server.drafts)
      POST /api/ticket           {client} → {ticket exp}: an E18 ticket for the signed-in person (loretile.server.ticket)
      POST /api/people           {op me|absence|absence-clear|search|channels-set …} → the signed-in person's absence,
@@ -128,6 +129,7 @@
             [loretile.server.embedder :as embedder]
             [loretile.server.graphs :as graphs]
             [loretile.server.home :as home]
+            [loretile.server.kpi :as kpi]
             [loretile.server.drafts :as drafts]
             [loretile.server.llm-cap :as llm-cap]
             [loretile.server.llm-route :as llm-route]
@@ -1108,6 +1110,19 @@
       (conversations/author-problem p) (send-edn! ex 400 {:error (conversations/author-problem p)})
       :else (let [[status body] (home/api p b (visible-to p) may-watch)] (send-edn! ex status body)))))
 
+(defn- kpi-api!
+  "POST /api/kpi {:days 7|30|90 :graph?} (loretile.server.kpi) — the core's
+   KPIs over the graphs the person may view (`visible-to`: `access/role`, the
+   one check; sign-in off — every graph); a graph named without a role is
+   404, like one that never existed. EDN both ways."
+  [^HttpExchange ex]
+  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))
+        p (some-> *person* (select-keys [:id :name :roles]))]
+    (cond
+      (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
+      (not (map? b)) (send-text! ex 400 "POST {:days 7|30|90 :graph?}")
+      :else (let [[status body] (kpi/api b (visible-to p))] (send-edn! ex status body)))))
+
 (defn- drafts-api!
   "POST /api/drafts {op get|put|discard target draft?} (loretile.server.drafts)
    — the person's unfinished wizards: signed in, the person is who signed in;
@@ -1374,6 +1389,7 @@
       (= path "/api/cards") (cards-api! ex)
       (= path "/api/tasks") (tasks-api! ex)
       (= path "/api/home") (home-api! ex)
+      (= path "/api/kpi") (kpi-api! ex)
       (= path "/api/drafts") (drafts-api! ex)
       (= path "/api/processes") (processes-api! ex)
       (= path "/api/ticket") (ticket-api! ex)

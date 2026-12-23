@@ -2092,3 +2092,24 @@ svg.kind-ico { width: 17px; height: 17px; flex: none; color: var(--kind); stroke
 .wizard-skipped { margin: 0; font-size: 13px; }
 .wizard-edit-btn { align-self: flex-start; }
 .task-card .wizard-foot, .node-props .wizard-foot { position: static; margin: 0; }
+
+/* the KPI page (loretile.kpi): Home's grid and tiles, a period and a graph to pick, a sparkline, a status in words */
+.kpi-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 10px 0 0; }
+.kpi-period { display: flex; gap: 6px; flex-wrap: wrap; }
+.kpi-period .chip { color: var(--fg); font: inherit; font-size: 13px; }
+.kpi-period .chip.on { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.kpi-graph-pick { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.kpi-graph { min-width: 0; max-width: min(320px, 70vw); font: inherit; font-size: 13px; padding: 4px 8px; color: var(--fg);
+  background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.kpi-sub { margin: 2px 0 0; font-size: 12.5px; }
+.kpi-spark { display: block; width: 100%; height: 28px; margin-top: 8px; }
+.kpi-spark polyline { stroke: var(--accent); stroke-width: 1.6; }
+.kpi-status { flex: none; font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--fg); }
+.kpi-status::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--ready); }
+.kpi-status.warn::before { background: var(--stale); }
+.kpi-status.low::before { background: var(--danger); }
+.kpi-open { padding: 0; font-size: inherit; text-align: left; }
+.kpi-conversations-link { display: inline-block; margin-top: 6px; font-size: 13px; }
+.kpi-group { margin-top: 18px; }
+.kpi-group-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--muted); text-transform: none; }
+.kpi-group .home-grid { margin-top: 8px; }

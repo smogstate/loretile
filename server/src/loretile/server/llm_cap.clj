@@ -94,3 +94,10 @@
      :cap (config/get-in-config [:llm :daily-tokens])
      :resets (resets)
      :providers (into {} (for [p (route/providers-used (config/get-in-config [:llm]))] [p (proj/spent db table (row day p))]))}))
+
+(defn spend-rows
+  "Every `llm_spend` row of the UTC days `from`..`to` (\"YYYY-MM-DD\", both
+   included), sorted: [[row tokens]] — a day's own row `<day>` and its
+   providers' `<day>/<provider>` (the KPI page, loretile.server.kpi)."
+  [db from to]
+  (proj/rows db (str "SELECT day, tokens FROM " table " WHERE day >= ? AND day < ? ORDER BY day") from (str to "~")))

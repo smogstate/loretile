@@ -80,7 +80,7 @@
 
 ;; --- opening what a tile shows ------------------------------------------------------------
 
-(defn- open-graph!
+(defn open-graph!
   "Graph `gid` open (brought onto this device when it is not here), the map
    on screen, then `f` — as a #/v/ link opens a view's graph (scene/open-saved!)."
   [gid f]
