@@ -294,7 +294,7 @@
 ;; --- physics (kintale graph.cljs pattern: d3-force driven by us) -------------
 
 (defonce sim-state (atom {:sim nil :sig nil}))
-(declare vb fit-all!)   ; the viewport and framing, defined with the pan/zoom code below
+(declare vb fit-all! grounds-memo)   ; the viewport and framing, defined with the pan/zoom code below
 ;; id -> {:x :y :node} — what renders subscribe to. AT SCALE (2026-11-20): a
 ;; tick no longer re-renders the map through React (500 nodes ran at 6 fps):
 ;; it writes the moved nodes and edges straight into the svg (`draw-live!`),
@@ -336,7 +336,8 @@
   (some-> (get @positions id) live))
 
 (def R 27)                                ; node radius (× its size: `node-r`)
-(def ^:private leaf-scale 0.82)           ; a small graph's least node: 22 units, a 44 px target at 1:1
+(def ^:private leaf-scale 0.36)           ; a small graph's least node: ~10 units drawn (its tap target `hit-r`)
+(def ^:private hit-r 22)                  ; a disc's invisible tap target at least: 44 px at 1:1
 (defonce canvas-w (atom 900))            ; the svg's width in px, for the zoom level
 
 ;; layout: :layers (prerequisites flow left → right, read like a syllabus) or
@@ -440,6 +441,24 @@
 ;; a plain atom, so an edge's render does not subscribe to the selection — a tap
 ;; re-renders only the links of the old and the new selection
 (defonce ^:private sel-now (atom nil))
+
+;; BOLD ONLY FOR THE TOP FEW (the calmer map): of the nodes drawn, the 5 most
+;; important (`:top`, titles 600) and a few more (`:titled`, at least 12 or a tenth:
+;; the titles a busy map keeps at mid zoom) — by `hood-marks` :scale, only those
+;; above a leaf. `map-view` sets it before its children (a plain atom, like `sel-now`)
+(defonce ^:private rank-now (atom nil))
+(defonce ^:private crowd-now (atom #{}))   ; titles left to hover (`crowded`)
+(defonce ^:private rank-memo (atom nil))
+
+(defn- ranked [{:keys [scale] :as hm} ids]
+  (let [[k v] @rank-memo n (count ids)]
+    (if (and (identical? (first k) scale) (= (second k) n))
+      v
+      (let [floor (* 1.001 (:default hm 1))
+            order (->> ids (filter #(> (get scale % 0) floor)) (sort-by (juxt #(- (get scale %)) str)))
+            v {:top (set (take 5 order)) :titled (set (take (max 12 (quot n 10)) order))}]
+        (reset! rank-memo [[scale n] v])
+        v))))
 
 (defn- node-r
   "Node `id`'s radius as drawn: R × its size — a small graph's by how many build
@@ -817,8 +836,8 @@
 (defn- importance
   "SIZE BY IMPORTANCE (the calmer map): id -> a small graph's node size, × R —
    how many build on it (its incoming links of the ordering relation, where the
-   graph has any), else how connected it is (its links but one). A leaf 0.82
-   (a 44 px target at 1:1), growing on √ to at most 3× that, so only real hubs
+   graph has any), else how connected it is (its links but one). A leaf 0.36
+   (~10 units drawn; its tap target `hit-r`), growing on √ to at most 3× that, so only real hubs
    grow big. Once per edge set; a node not in it is a leaf (`:default`)."
   [kg]
   (let [ord (profile/ordering-relation (fold/profile kg))
@@ -833,6 +852,56 @@
                             n)}]
         (reset! importance-memo [[(:edges kg) ord] v])
         v))))
+
+;; GROUPS FIRST (the calmer map, 2026-12-23: «It is not how was advertised» — the
+;; grounds overlapped or vanished, one open in two): where a small data graph's
+;; types get grounds, each type is an AREA of its own laid out before its nodes
+(def ^:private group-gap 120)   ; between two areas: both grounds' padding (`ground-pad`) and a name
+
+(defn- group-areas
+  "Where each type's area stands: `gs` [{:r …} …] (sorted: biggest first), `links`
+   {[i j] count} between them. A small deterministic layout of the areas
+   themselves — seeded on a golden-angle spiral, linked areas pulled to touching,
+   a weak gravity (toward `want-x` i, a layered graph's mean depth), and overlaps
+   (closer than both radii + `group-gap`) pushed apart every step, then 60 steps
+   of that alone. `at0` (vec of [x y] or nil each): an area whose nodes already
+   stand somewhere starts there, and then only overlaps move. Each gets `:c` [x y]."
+  [gs links at0 want-x]
+  (let [n (count gs) r (mapv :r gs) x (make-array n) y (make-array n)
+        sep! (fn [] (dotimes [i n]
+                      (loop [j (inc i)]
+                        (when (< j n)
+                          (let [dx (- (aget x j) (aget x i)) dy (- (aget y j) (aget y i))
+                                d (js/Math.hypot dx dy) want (+ (r i) (r j) group-gap)]
+                            (when (< d want)
+                              (let [ux (if (< d 1e-6) (js/Math.cos (+ i j)) (/ dx d)) uy (if (< d 1e-6) (js/Math.sin (+ i j)) (/ dy d))
+                                    h (/ (- want d) 2)]
+                                (aset x i (- (aget x i) (* ux h))) (aset y i (- (aget y i) (* uy h)))
+                                (aset x j (+ (aget x j) (* ux h))) (aset y j (+ (aget y j) (* uy h))))))
+                          (recur (inc j))))))]
+    (dotimes [i n]
+      (let [[x0 y0] (get at0 i)
+            a (* i 2.39996) d (* (+ (r 0) (r i) group-gap) (js/Math.sqrt i))]
+        (aset x i (or x0 (* d (js/Math.cos a)))) (aset y i (or y0 (* d (js/Math.sin a))))))
+    (when-not (some some? at0)
+      (dotimes [_ 300]
+        (doseq [[[i j] w] links]
+          (let [dx (- (aget x j) (aget x i)) dy (- (aget y j) (aget y i)) d (max 1e-6 (js/Math.hypot dx dy))
+                k (* 0.02 (min 1 (/ w 3)) (/ (- d (+ (r i) (r j) group-gap)) d))]
+            (aset x i (+ (aget x i) (* k dx))) (aset y i (+ (aget y i) (* k dy)))
+            (aset x j (- (aget x j) (* k dx))) (aset y j (- (aget y j) (* k dy)))))
+        (dotimes [i n]
+          (aset x i (- (aget x i) (* 0.03 (- (aget x i) (or (get want-x i) 0)))))
+          (aset y i (* 0.97 (aget y i))))
+        (sep!)))
+    (dotimes [_ 60] (sep!))
+    (mapv (fn [g i] (assoc g :c [(aget x i) (aget y i)])) gs (range))))
+
+(defn- jitter
+  "A spot within ±`k` of [x y] that only id `id` decides — the same on every open, every browser."
+  [id [x y] k]
+  (let [h (js/Math.abs (hash (str id)))]
+    [(+ x (- (mod h (* 2 k)) k)) (+ y (- (mod (quot h 4096) (* 2 k)) k))]))
 
 (defn- build-sim!
   "(Re)build the simulation when the node/edge signature changes; keep
@@ -863,22 +932,24 @@
         layers? (and (= :layers @layout-mode) (not (starry? kg)) (some #(= ord (:type %)) (:edges kg)))
         dep (when layers? (depths kg (filter (:concepts kg) ids)))
         maxd (apply max 0 (vals dep))
-        col-x (fn [id] (when-let [d (get dep id)] (+ (/ w 2) (* (- d (/ maxd 2)) col-w))))
-        ;; 2–8 types: each type drawn toward a band of its own (the soft grounds
-        ;; behind them, `grounds`, need its nodes together); an ontology's are types
-        kinds (when-not (:ontology-graph? kg) (vec (sort (distinct (keep #(get-in kg [:concepts % :kind]) ids)))))
-        ;; layers: a horizontal band per type (x is the column); free: a spot per type on a ring
-        band (when (<= 2 (count kinds) 8)
-               (let [k (count kinds) ring (* 90 (js/Math.sqrt (count ids)))]
-                 (zipmap kinds (map (fn [i] (if layers?
-                                              [0 (* (- i (/ (dec k) 2)) 260)]
-                                              (let [a (* 2 js/Math.PI (/ i k))] [(* ring (js/Math.cos a)) (* ring (js/Math.sin a))])))
-                                    (range)))))]
+        kind-of #(get-in kg [:concepts % :kind])
+        ;; 2–8 types (an ontology's nodes are types: none): GROUPS FIRST — each
+        ;; type an area of its own (`group-areas`), its nodes kept inside it, so
+        ;; the soft grounds behind them (`grounds`) never overlap
+        by-kind (when-not (or (:ontology-graph? kg) (starry? kg))
+                  (group-by kind-of (filter kind-of ids)))
+        grouped? (<= 2 (count by-kind) 8)
+        gap (if (and layers? (not grouped?)) 16 34)   ; an area has room: titles side by side
+        ;; a disc's room in the layout (collide): a quarter more to grow when selected, a gap round it
+        coll-r (fn [id] (+ (* 1.25 (base-r id)) gap))]
     (when (not= sig (:sig @sim-state))
       (some-> (:sim @sim-state) (.stop))
       (if (starry? kg)
         (build-hood! kg ids sig)
-      (let [old @positions
+      (let [;; a first layout still running when the graph's rows grow (they arrive in
+            ;; parts while it loads) starts again from the start: where it had got to
+            ;; depends on the machine's speed, and the same graph must open the same
+            old (if (:young @sim-state) {} @positions)
             ;; where a kept node IS: its live spot, without `:node`, or each
             ;; new d3 node held the previous one: a chain growing with every rebuild
             kept-at (fn [id] (some-> (get old id) live (dissoc :node)))
@@ -887,66 +958,117 @@
             centre (fn [ps] (when (seq ps) {:x (/ (reduce + (map :x ps)) (count ps)) :y (/ (reduce + (map :y ps)) (count ps))}))
             ;; what the map gathers round: the nodes already standing (pinned ones too) —
             ;; the canvas middle drew new nodes away from a graph whose places lie elsewhere
-            {mx :x my :y} (or (centre (vals known)) {:x (/ w 2) :y (/ h 2)})
+            ;; nothing standing yet: the world's origin — never the canvas middle, so the
+            ;; same graph is laid out the same on every open and every screen (the d3
+            ;; sim's own randomness is a fixed-seed generator; ids hashed for the rest)
+            {mx :x my :y} (or (centre (vals known)) {:x 0 :y 0})
+            col-x (fn [id] (when-let [d (get dep id)] (+ mx (* (- d (/ maxd 2)) col-w))))
             nbrs (reduce (fn [m {:keys [from to]}] (-> m (update from conj to) (update to conj from))) {} links)
-            nodes (clj->js (map (fn [id] (merge {:id id}
-                                                (or (kept-at id)
-                                                    ;; a new node lands by what it links to (a patch's
-                                                    ;; types beside their neighbours), else where the
-                                                    ;; author is looking: the canvas centre put proposals
-                                                    ;; half off a panned map
-                                                    (let [{:keys [x y]} (or (centre (keep known (get nbrs id)))
-                                                                            (let [{:keys [cx cy]} (or @vb {:cx (/ w 2) :cy (/ h 2)})] {:x cx :y cy}))]
-                                                      {:x (or (col-x id) (+ x (- (rand-int 160) 80)))
-                                                       :y (+ y (- (rand-int 160) 80))}))
-                                                ;; layers: the column is PINNED (fx); physics only orders
-                                                ;; each column vertically — a pull alone lost to 100
-                                                ;; nodes' repulsion and the long links (2026-10-03)
-                                                (when-let [cx (col-x id)] {:col cx :x cx :fx cx})
-                                                (when-let [[bx by] (get band (get-in kg [:concepts id :kind]))] {:band by :bandx bx :kind (str (get-in kg [:concepts id :kind]))})
-                                                ;; put there by the author: stays there, whatever the layout
-                                                (when-let [[x y] (place-of id)] {:x x :y y :fx x :fy y})))
-                                ids))
+            ;; GROUPS FIRST: each type's area, sized by its members' room, laid out as areas (`group-areas`)
+            gs (when grouped?
+                 (let [gs (->> by-kind
+                               (map (fn [[k ms]]
+                                      {:k k :ids (vec (sort-by (juxt (comp - base-r) str) ms))
+                                       :r (+ 30 (js/Math.sqrt (/ (reduce + (map #(let [c (coll-r %)] (* c c)) ms)) 0.8)))}))
+                               (sort-by (juxt (comp - count :ids) (comp str :k)))
+                               vec)
+                       ix (zipmap (map :k gs) (range))
+                       between (frequencies (keep (fn [{:keys [from to]}]
+                                                    (let [a (ix (kind-of from)) b (ix (kind-of to))]
+                                                      (when (and a b (not= a b)) [(min a b) (max a b)])))
+                                                  links))
+                       at0 (when (seq known)
+                             (mapv (fn [{:keys [ids]}] (when-let [c (centre (keep known ids))] [(- (:x c) mx) (- (:y c) my)])) gs))
+                       ;; layers: an area by its members' mean depth, prerequisites left
+                       mean-d (fn [ids] (/ (reduce + (map #(get dep % 0) ids)) (count ids)))
+                       want-x (when layers? (mapv #(* 0.8 col-w (- (mean-d (:ids %)) (/ maxd 2))) gs))]
+                   (mapv (fn [g] (update g :c (fn [[x y]] [(+ x mx) (+ y my)]))) (group-areas gs between at0 want-x))))
+            ;; id -> its area's centre, its reach (the area less its own radius), its spot to start
+            ;; from (a sunflower: the biggest in the middle) and, layered, its x by depth within the area
+            garea (into {} (for [{:keys [k ids r] [cx cy] :c} gs
+                                 :let [m (count ids) ds (keep #(get dep %) ids)
+                                       lo (if (seq ds) (apply min ds) 0) hi (if (seq ds) (apply max ds) 0)
+                                       step (min col-w (/ (* 1.5 r) (max 1 (- hi lo))))]
+                                 [i id] (map-indexed vector ids)
+                                 :let [rho (* 0.85 r (js/Math.sqrt (/ (+ i 0.5) m))) a (* i 2.39996)
+                                       lx (when layers? (+ cx (* step (- (get dep id lo) (/ (+ lo hi) 2)))))]]
+                             [id {:gx cx :gy cy :gr (- r (base-r id)) :kind (str k) :lx lx
+                                  :start [(or lx (+ cx (* rho (js/Math.cos a)))) (+ cy (* rho (js/Math.sin a)))]}]))
+            nodes (clj->js (map (fn [id]
+                                  (let [g (garea id)]
+                                    (merge {:id id}
+                                           (or (kept-at id)
+                                               ;; a first layout: each node at its area's spot for it
+                                               (when (and g (empty? known)) (zipmap [:x :y] (:start g)))
+                                               ;; a new node lands by what it links to (a patch's
+                                               ;; types beside their neighbours), else where the
+                                               ;; author is looking: the canvas centre put proposals
+                                               ;; half off a panned map
+                                               (let [{:keys [x y]} (or (centre (keep known (get nbrs id)))
+                                                                       (let [{:keys [cx cy]} (or @vb {:cx mx :cy my})] {:x cx :y cy}))
+                                                     [jx jy] (jitter id [x y] 80)]
+                                                 {:x (or (when-not g (col-x id)) jx) :y jy}))
+                                           ;; layers: the column is PINNED (fx); physics only orders
+                                           ;; each column vertically — a pull alone lost to 100
+                                           ;; nodes' repulsion and the long links (2026-10-03).
+                                           ;; Grouped: the area holds it, the column is a pull within it
+                                           (when-not grouped? (when-let [cx (col-x id)] {:col cx :x cx :fx cx}))
+                                           (some-> g (dissoc :start))
+                                           ;; put there by the author: stays there, whatever the layout
+                                           (when-let [[x y] (place-of id)] {:x x :y y :fx x :fy y}))))
+                                ;; in one order: the layout reads them in it
+                                (sort-by str ids)))
             ;; ONE spring per pair of nodes, however many relations join them, and
             ;; none for a loop: an ontology's 321 edges over 80 types pulled as
             ;; 321 springs and crushed the map into one heap (2026-12-02)
-            jlinks (clj->js (for [e (vals (into {} (for [e links :when (not= (:from e) (:to e))]
-                                                     [#{(:from e) (:to e)} e])))]
-                              {:source (:to e) :target (:from e) :type (name (:type e))}))
+            jl (vec (for [e (sort-by (juxt (comp str :from) (comp str :to) (comp str :type))
+                                     (vals (into {} (for [e links :when (not= (:from e) (:to e))]
+                                                      [#{(:from e) (:to e)} e]))))]
+                      {:source (:to e) :target (:from e) :type (name (:type e))}))
+            jdeg (frequencies (mapcat (juxt :source :target) jl))
             sim (-> (d3f/forceSimulation nodes 2)
-                    (.force "link" (cond-> (-> (d3f/forceLink jlinks)
+                    (.force "link" (cond-> (-> (d3f/forceLink (clj->js jl))
                                                (.id (fn [n] (.-id n)))
                                                ;; boxes are wider than discs: room for a relation's name between them
                                                (.distance (if (pos? (.-size box-of)) 210 150)))
                                      ;; free: d3's own strength, 1 / the busier end's links —
-                                     ;; a hub's many springs no longer outpull the repulsion
-                                     layers? (.strength 0.15)))
-                    (.force "charge" (-> (d3f/forceManyBody) (.strength (if layers? -160 -520))))
+                                     ;; a hub's many springs no longer outpull the repulsion;
+                                     ;; grouped: a link between two areas barely pulls (the areas hold)
+                                     grouped? (.strength (fn [^js l]
+                                                           (let [^js s (.-source l) ^js t (.-target l)]
+                                                             (cond (not= (.-kind s) (.-kind t)) 0.01
+                                                                   layers? 0.15
+                                                                   :else (/ 1 (min (jdeg (.-id s)) (jdeg (.-id t))))))))
+                                     (and layers? (not grouped?)) (.strength 0.15)))
+                    (.force "charge" (cond-> (-> (d3f/forceManyBody) (.strength (cond layers? -160 grouped? -150 :else -520)))
+                                       grouped? (.distanceMax 400)))
                     ;; NO forceCenter: it shifts every node each tick until their mean is the
                     ;; middle, and a pinned node (a remembered place) snaps back — so the
                     ;; free ones took the whole shift and flew off, a patch's new types
                     ;; 600–1500 units out of view (2026-12-10). Weak gravity alone:
-                    ;; layers: each topic pulled to its depth's column; free: toward the graph
-                    (.force "x" (-> (d3f/forceX (fn [^js n] (or (.-col n) (+ mx (or (.-bandx n) 0)))))
-                                    (.strength (fn [^js n] (cond (.-col n) 0.7 (.-band n) 0.22 :else 0.06)))))
-                    (.force "y" (-> (d3f/forceY (fn [^js n] (+ my (or (.-band n) 0))))
-                                    (.strength (fn [^js n] (if (.-band n) 0.22 0.08)))))
-                    ;; a type gathers (the grounds behind it, `grounds`): each node pulled
-                    ;; weakly toward its type's centroid — links still shape the map
-                    (.force "group" (when band
-                                      (fn [alpha]
-                                        (let [c (js/Map.)]
-                                          (doseq [^js n nodes :when (.-band n)]
-                                            (let [k (.-kind n) ^js v (or (.get c k) (let [v #js [0 0 0]] (.set c k v) v))]
-                                              (aset v 0 (+ (aget v 0) (.-x n))) (aset v 1 (+ (aget v 1) (.-y n))) (aset v 2 (inc (aget v 2)))))
-                                          (doseq [^js n nodes :when (.-band n)]
-                                            (let [^js v (.get c (.-kind n)) k (* alpha 0.12)]
-                                              (set! (.-vx n) (+ (.-vx n) (* k (- (/ (aget v 0) (aget v 2)) (.-x n)))))
-                                              (set! (.-vy n) (+ (.-vy n) (* k (- (/ (aget v 1) (aget v 2)) (.-y n)))))))))))
-                    (.force "collide" (-> (d3f/forceCollide (let [gap (if layers? 16 34)]
-                                                             ;; an ontology's box: round its corners, a little closer; a disc: room to grow a quarter when selected
-                                                             (fn [^js n] (if-let [b (.get box-of (.-id n))] (+ (outer-r b) (* 0.6 gap)) (+ (* 1.25 (base-r (.-id n))) gap)))))
-                                         (.iterations 3))))]
+                    ;; layers: each topic pulled to its depth's column; grouped: to its
+                    ;; area's middle (layered: its depth's x in it); free: toward the graph
+                    (.force "x" (-> (d3f/forceX (fn [^js n] (or (.-col n) (.-lx n) (.-gx n) mx)))
+                                    (.strength (fn [^js n] (cond (.-col n) 0.7 (.-lx n) 0.25 (.-gx n) 0.12 :else 0.06)))))
+                    (.force "y" (-> (d3f/forceY (fn [^js n] (or (.-gy n) my)))
+                                    (.strength (fn [^js n] (if (.-gy n) 0.12 0.08)))))
+                    (.force "collide" (-> (d3f/forceCollide
+                                           ;; an ontology's box: round its corners, a little closer; a disc: `coll-r`
+                                           (fn [^js n] (if-let [b (.get box-of (.-id n))] (+ (outer-r b) (* 0.6 gap)) (coll-r (.-id n)))))
+                                          (.iterations 3)))
+                    ;; LAST: a node never leaves its area — where its next step would take it
+                    ;; past the rim, it stops on the rim (d3 moves a node by vx × 0.6, the
+                    ;; velocity decay); a node the author put somewhere stays there
+                    (.force "contain" (when grouped?
+                                        (fn [_]
+                                          (doseq [^js n nodes :when (and (.-gr n) (nil? (.-fx n)))]
+                                            (let [dx (- (+ (.-x n) (* 0.6 (.-vx n))) (.-gx n))
+                                                  dy (- (+ (.-y n) (* 0.6 (.-vy n))) (.-gy n))
+                                                  d (js/Math.hypot dx dy) lim (.-gr n)]
+                                              (when (> d lim)
+                                                (let [k (/ lim d)]
+                                                  (set! (.-vx n) (/ (- (+ (.-gx n) (* dx k)) (.-x n)) 0.6))
+                                                  (set! (.-vy n) (/ (- (+ (.-gy n) (* dy k)) (.-y n)) 0.6))))))))))]
         (let [publish! #(reset! positions
                                 ;; no clamp to the canvas any more: the map pans and
                                 ;; zooms, and a clamp flattened the ring layout's
@@ -965,7 +1087,8 @@
           (.on sim "end.publish" publish!)
           (publish!))
         (reset! zoom-max 8000)
-        (reset! sim-state {:sim sim :sig sig})
+        (reset! sim-state {:sim sim :sig sig :young (empty? known)})
+        (.on sim "end.young" #(when (identical? sim (:sim @sim-state)) (swap! sim-state assoc :young false)))
         ;; a graph seen for the first time (nothing survives from the old
         ;; positions) opens framed whole, not at 1:1 on its middle
         ;; framed once the layout has SETTLED — a timer framed a layout
@@ -1083,13 +1206,14 @@
   "On the model's ordering relation the arrow points prerequisite →
    dependent (from = dependent, to = prerequisite); on any other the reading
    direction, at its `to` end. A gentle arc (`ctrl`) trimmed to the node rims.
-   `state`: :lit (an end is the selection), :dim (outside the focus) or nil."
-  [{:keys [from to type ghost?] :as e} state]
+   `state`: :lit (an end is the selection), :dim (outside the focus) or nil;
+   `cross?` it runs between two grounds (drawn as their band while not lit)."
+  [{:keys [from to type ghost?] :as e} state & [cross?]]
   (let [p (pos to) q (pos from)
         ord? (= type (profile/ordering-relation (store/profile)))
         bend (bend-of ord?)
         hover #(hover-labels! (fn [v] (= (label-key e) (aget v 4))) %)
-        cls (str "edge edge-" (name type) (case state :dim " dim" :lit " lit" nil))]
+        cls (str "edge edge-" (name type) (case state :dim " dim" :lit " lit" nil) (when cross? " cross"))]
     (cond
       (not (and p q)) nil
       ;; a relation from a type to itself (an ontology graph: process
@@ -3259,7 +3383,10 @@
                                    (if-let [^js b (.get box-of id)]
                                      (let [hw (aget b 0) hh (aget b 1)] [[(- x hw) (- y hh)] [(+ x hw) (+ y hh)]])
                                      [[x y]])))
-                    @positions)]
+                    @positions)
+        ;; and the grounds behind them, with their names (`ground-shapes`, as last drawn)
+        pts (into pts (mapcat (fn [{[x y] :c r :r}] [[(- x r) (- y r 30)] [(+ x r) (+ y r)]]))
+                  (let [[k v] @grounds-memo] (when (identical? (get k 1) (:concepts (store/kg))) (:gs v))))]
     (when (seq pts)
       (reset! vb (if readable? (frame-readable pts nil 1) (framed-clear pts pad))))))
 
@@ -3281,9 +3408,15 @@
    pulled them apart again — and REPLACE the places the author dragged nodes
    to: the rings are what this device remembers now."
   [kg]
-  (if (starry? kg)
+  (cond
+    (starry? kg)
     ;; a big graph's neighbourhood (or a scene): its own layout again, the drags forgotten
     (do (when-not (scene-kg? kg) (forget-places!)) (swap! sim-state assoc :sig nil) (mount-map! kg))
+    ;; a graph laid out by its types' areas (`build-sim!`): that layout again from
+    ;; the start, the drags forgotten — the same as on a first open
+    (and (not (:ontology-graph? kg)) (<= 2 (count (distinct (keep :kind (vals (:concepts kg))))) 8))
+    (do (forget-places!) (reset! positions {}) (swap! sim-state assoc :sig nil) (mount-map! kg))
+    :else
   (let [adj (adjacency kg)
         ids (keys (:concepts kg))
         root (or (focus-root)
@@ -3382,6 +3515,9 @@
                        (when mark (str " pending-" (name mark)))
                        ;; well-connected topics keep their titles when zoomed far out
                        (when hub? " hub")
+                       ;; the few most important bold, a few more titled on a busy map (`ranked`)
+                       (let [rk @rank-now] (str (when (contains? (:top rk) id) " top") (when (contains? (:titled rk) id) " titled")))
+                       (when (contains? @crowd-now id) " crowd")
                        (when (get-in hm [:moon id]) " moon")
                        (when (= id (:key hm)) " star")
                        ;; an ontology's interfaces and value types are told by their mark (the legend's)
@@ -3478,6 +3614,8 @@
             (if bx
               (rect (* 4 k) (assoc attrs :class "halo"))
               [:circle.halo (assoc attrs :r (max (+ rr (* 4 k)) (* 10 k)))])]))
+       ;; a disc's tap target: never under 44 px at 1:1 however small it is drawn (invisible)
+       (when-not bx [:circle.node-hit {:r (max hit-r rr)}])
        ;; a taught node's readiness (ready, stale, nothing yet) is its fill; else its type's colour
        (if bx
          ;; its border in its type's colour — the colour its nodes have in every data graph (the legend's)
@@ -3640,7 +3778,7 @@
     (look-for-tour!)
     (when el
       (reset! canvas-w w)
-      (when (nil? @vb) (reset! vb {:cx (/ w 2) :cy (/ h 2) :w w :h h}))
+      (when (nil? @vb) (reset! vb {:cx 0 :cy 0 :w w :h h}))   ; the layout's origin (`build-sim!`)
       (when-not (.-wheelBound el)
         (set! (.-wheelBound el) true)
         (.addEventListener el "wheel" wheel! #js {:passive false})))
@@ -3649,71 +3787,99 @@
 
 (declare graph-type-style)
 
-(defn- hull
-  "The convex hull of points [[x y] …] (monotone chain), counter-clockwise."
-  [pts]
-  (let [ps (sort (distinct pts))
-        cross (fn [[ox oy] [ax ay] [bx by]] (- (* (- ax ox) (- by oy)) (* (- ay oy) (- bx ox))))
-        half (fn [ps] (reduce (fn [h p] (conj (loop [h h] (if (and (>= (count h) 2) (<= (cross (h (- (count h) 2)) (peek h) p) 0)) (recur (pop h)) h)) p)) [] ps))]
-    (if (< (count ps) 3) (vec ps) (into (pop (half ps)) (pop (half (reverse ps)))))))
+(def ^:private ground-pad 28)   ; a member's rim to its ground's circle
 
-(defn- inside? "Is [x y] inside convex polygon `poly` (counter-clockwise)?" [poly [x y]]
-  (every? (fn [[[ax ay] [bx by]]] (>= (- (* (- bx ax) (- y ay)) (* (- by ay) (- x ax))) 0))
-          (map vector poly (conj (subvec poly 1) (first poly)))))
+(defonce ^:private grounds-memo (atom nil))
 
-(def ^:private ground-pad 20)   ; a member's rim to its hull; the stroke rounds it out by as much again
+(defn- ground-shapes
+  "SOFT CLUSTER GROUNDS (the calmer map, 2026-12-23; round — Denis: «Can we turn
+   these groups round?»): on a small data graph with 2–8 types among its nodes,
+   each type of 2+ nodes ONE soft disc behind its members — centred on their
+   extent, as wide as the farthest member's rim plus `ground-pad` — in its type's
+   colour at low alpha. The layout gives each type a disc-shaped area of its own
+   (`build-sim!`, `group-areas`), so the discs are tight and stand apart; NONE AT
+   ALL when two still touch (dragged nodes can do it) — no ground is better than
+   a mess. → {:gs [{:kind :n :c [x y] :r}] :bands [{:a :b :n}]} or nil; `:bands`
+   the links between two grounds, one per pair (drawn bundled while nothing is
+   selected). Once per publish of `positions` (`ps`): a big map's ticks do not move them."
+  [kg ids edges ps]
+  (let [[k v] @grounds-memo]
+    (if (and k (identical? (k 0) ps) (identical? (k 1) (:concepts kg)) (identical? (k 2) (:edges kg)) (= (k 3) (count ids)))
+      v
+      (let [kind-of #(get-in kg [:concepts % :kind])
+            groups (group-by kind-of ids)
+            v (when (<= 2 (count groups) 8)
+                (let [gs (vec (for [[kind ms] (sort-by (comp str key) groups)
+                                    :when (and kind (>= (count ms) 2))
+                                    :let [at (keep (fn [id] (when-let [q (pos id)] [(:x q) (:y q) (base-r id)])) ms)]
+                                    :when (>= (count at) 2)
+                                    :let [cx (/ (+ (apply min (map first at)) (apply max (map first at))) 2)
+                                          cy (/ (+ (apply min (map second at)) (apply max (map second at))) 2)]]
+                                {:kind kind :n (count ms) :c [cx cy]
+                                 :r (+ ground-pad (apply max (map (fn [[x y r]] (+ r (js/Math.hypot (- x cx) (- y cy)))) at)))}))
+                      touch? (some (fn [[a b]] (< (js/Math.hypot (- (first (:c a)) (first (:c b))) (- (second (:c a)) (second (:c b)))) (+ (:r a) (:r b))))
+                                   (for [i (range (count gs)) j (range (inc i) (count gs))] [(gs i) (gs j)]))
+                      on (set (map :kind gs))]
+                  (when (and (>= (count gs) 2) (not touch?))
+                    {:gs gs
+                     :bands (for [[[a b] n] (frequencies (keep (fn [{:keys [from to]}]
+                                                                 (let [a (kind-of from) b (kind-of to)]
+                                                                   (when (and (not= a b) (on a) (on b)) (sort-by str [a b]))))
+                                                               edges))]
+                              {:a a :b b :n n})})))]
+        (reset! grounds-memo [[ps (:concepts kg) (:edges kg) (count ids)] v])
+        v))))
 
 (defn- grounds
-  "SOFT CLUSTER GROUNDS (the calmer map, 2026-12-23): on a small data graph
-   with 2–8 types among its nodes, each type of 2+ nodes ONE soft shape behind
-   its members — the convex hull of their discs, padded and rounded (the path
-   stroked in its own fill, round joins), in its type's colour at low alpha —
-   its name and count once, over its top edge, where no node stands. The layout
-   gathers a type (`build-sim!`: a weak pull toward its own centroid and a spot of
-   its own). NONE AT ALL when, settled, two grounds still overlap by more than a
-   quarter of the smaller (sampled): types mixed across the map make a patchwork
-   that tells nothing — no ground is better than a mess. Drawn when `positions`
-   is published (a big map's ticks do not move them)."
-  [kg ids]
-  (let [groups (group-by #(get-in kg [:concepts % :kind]) ids)]
-    (when (<= 2 (count groups) 8)
-      (let [gs (vec (for [[kind ms] groups
-                          :when (and kind (>= (count ms) 2))
-                          :let [at (keep (fn [id] (when-let [q (pos id)] [id q])) ms)
-                                poly (hull (for [[id {:keys [x y]}] at, :let [r (+ (base-r id) ground-pad)], k (range 12)
-                                                 :let [a (* k (/ js/Math.PI 6))]]
-                                             [(+ x (* r (js/Math.cos a))) (+ y (* r (js/Math.sin a)))]))]
-                          :when (>= (count poly) 3)]
-                      {:kind kind :n (count ms) :poly poly}))
-            ;; how much of the smaller of two hulls the other covers, on a 16 × 16 sample of its box
-            cover (fn [a b]
-                    (let [[a b] (if (< (count (filter identity [1])) 0) [a b] [a b])
-                          xs (map first (:poly a)) ys (map second (:poly a))
-                          x0 (apply min xs) x1 (apply max xs) y0 (apply min ys) y1 (apply max ys)
-                          pts (for [i (range 16) j (range 16)] [(+ x0 (* (+ i 0.5) (/ (- x1 x0) 16))) (+ y0 (* (+ j 0.5) (/ (- y1 y0) 16)))])
-                          in-a (filter #(inside? (:poly a) %) pts)]
-                      (/ (count (filter #(inside? (:poly b) %) in-a)) (max 1 (count in-a)))))
-            bad? (some (fn [[a b]] (> (max (cover a b) (cover b a)) 0.25))
-                       (for [i (range (count gs)) j (range (inc i) (count gs))] [(gs i) (gs j)]))
-            nodes (keep (fn [id] (when-let [q (pos id)] [q (base-r id)])) ids)
-            p (store/profile-of kg)]
-        (when (and (>= (count gs) 2) (not bad?))
-          [:g.grounds {:aria-hidden true}
-           (for [{:keys [kind n poly]} gs
-                 :let [c (or (:color (graph-type-style kg kind)) "var(--muted)")
-                       d (str "M" (str/join "L" (map (fn [[x y]] (str (.toFixed x 1) "," (.toFixed y 1))) poly)) "Z")
-                       ;; its top edge, the name over it — unless a node stands there (then none)
-                       [tx ty] (first (sort-by second poly))
-                       ly (- ty ground-pad 14)
-                       w (+ 8 (/ (label-w (str (profile/kind-label p kind)) 13) 2))
-                       clear (not-any? (fn [[{:keys [x y]} r]] (and (< (js/Math.abs (- x tx)) (+ w r)) (< (- ly 14 r) y (+ ly 18 r)))) nodes)]]
-             ^{:key kind}
-             [:g.ground
-              [:path {:d d :style {:fill c :stroke c :stroke-width (* 2 ground-pad)}}]
-              (when clear
-                [:<>
-                 [:text.ground-name {:x tx :y ly} (profile/kind-label p kind)]
-                 [:text.ground-n {:x tx :y (+ ly 13)} (tn n [:ui/n-nodes-1 :ui/n-nodes-2 :ui/n-nodes-5])]])])])))))
+  "The grounds `ground-shapes` gave (`g`): a disc each, its name and count over
+   its top, and the bundled links between them — one faint band per pair of
+   grounds, as wide as its links are many (Denis's mockup: «the links between
+   groups merge into one faint band per pair»); a selection's own type's bands
+   step back (`sel-kind`, CSS `.of-sel`)."
+  [kg {:keys [gs bands]} sel-kind]
+  (let [p (store/profile-of kg)
+        c-of (into {} (map (juxt :kind :c) gs))]
+    [:g.grounds {:aria-hidden true}
+     (for [{:keys [kind n] [cx cy] :c r :r} gs
+           :let [c (or (:color (graph-type-style kg kind)) "var(--muted)")]]
+       ^{:key kind}
+       [:g.ground
+        [:circle {:cx cx :cy cy :r r :style {:fill c}}]
+        [:text.ground-name {:x cx :y (- cy r 20)} (profile/kind-label p kind)]
+        [:text.ground-n {:x cx :y (- cy r 7)} (tn n [:ui/n-nodes-1 :ui/n-nodes-2 :ui/n-nodes-5])]])
+     (for [{:keys [a b n]} bands
+           :let [[ax ay] (c-of a) [bx by] (c-of b) f #(.toFixed ^js % 1)]]
+       ^{:key (str a "|" b)}
+       [:path.band {:class (when (and sel-kind (or (= a sel-kind) (= b sel-kind))) "of-sel")
+                    :d (str "M" (f ax) "," (f ay) "Q" (f (+ (/ (+ ax bx) 2) (* 0.12 (- by ay)))) "," (f (- (/ (+ ay by) 2) (* 0.12 (- bx ax))))
+                            " " (f bx) "," (f by))
+                    :style {:stroke-width (str "calc(" (min 14 (+ 1 (/ n 4))) "px * var(--ek, 1))")}}])]))
+
+;; CROWDED TITLES (the calmer map): a title that would cover a more important
+;; one's is left to hover or selection (`.crowd`), as the mockup's quiet — placed
+;; greedily by `hood-marks` :scale. Once per publish of `positions` (never per tap)
+(defonce ^:private crowd-memo (atom nil))
+
+(defn- crowded
+  [kg ids ps]
+  (let [[k v] @crowd-memo]
+    (if (and k (identical? (k 0) ps) (identical? (k 1) (:concepts kg)))
+      v
+      (let [scale (:scale @hood-marks)
+            g (js/Map.)
+            v (persistent!
+               (reduce (fn [out id]
+                         (if-let [q (pos id)]
+                           (let [t (str (profile/shown (get-in kg [:concepts id]) :title))
+                                 t (if (> (count t) 20) (subs t 0 20) t)
+                                 hw (+ 4 (/ (label-w t 12) 2)) y (+ (:y q) (node-r id) 16)
+                                 b #js [(- (:x q) hw) (- y 11) (+ (:x q) hw) (+ y 4)]]
+                             (if (clear? g b) (do (grid-add! g b b) out) (conj! out id)))
+                           out))
+                       (transient #{})
+                       (sort-by (juxt #(- (get scale % 0)) str) ids)))]
+        (reset! crowd-memo [[ps (:concepts kg)] v])
+        v))))
 
 (defn map-view [kg]
   (r/create-class
@@ -3830,10 +3996,21 @@
                 edges (if shown
                         (edges-among kg shown)
                         (remove #(= :grounded-in (:type %)) (:edges kg)))
-                node-ids (if shown (filter drawn (keys (:concepts kg))) (keys (:concepts kg)))]
-            [:<>
-             ;; a small data graph: each type's soft ground behind its nodes
-             (when-not (or shown (:ontology-graph? kg)) [grounds kg node-ids])
+                node-ids (if shown (filter drawn (keys (:concepts kg))) (keys (:concepts kg)))
+                _ (reset! rank-now (ranked @hood-marks node-ids))
+                _ (reset! crowd-now (if (or shown (:ontology-graph? kg)) #{} (crowded kg node-ids ps)))
+                ;; a small data graph: each type's soft ground behind its nodes, the links
+                ;; between two grounds bundled into one band per pair (`ground-shapes`)
+                gr (when-not (or shown (:ontology-graph? kg)) (ground-shapes kg node-ids edges ps))
+                gk (some->> (:gs gr) (map :kind) set)
+                kind-of #(get-in kg [:concepts % :kind])]
+            ;; FAINTER LINKS when nothing is selected: on a dense map (more than two
+            ;; links a node) fainter still; `quiet` — a busy map keeps only its top
+            ;; titles at mid zoom (`ranked`); `bundled` — links between grounds as bands
+            [:g.map-layer {:class (str (when (> (count edges) (* 2 (count node-ids))) "dense")
+                                       (when (> (count node-ids) 40) " quiet")
+                                       (when gr " bundled"))}
+             (when gr [grounds kg gr (when sel (kind-of sel))])
              ;; the star system: faint orbits, an arc per relation with its count
              (when-let [[cx cy] (:centre hm)]
                (let [centre (:key hm)
@@ -3866,7 +4043,9 @@
                  ^{:key (str e)} [edge-line e (cond on-sel? :lit
                                                     ;; (a selection dims the rest in CSS: `has-sel`)
                                                     (or (and reach (not (and (reach from) (reach to))))
-                                                        (and tree (not (tree #{from to})))) :dim)]))
+                                                        (and tree (not (tree #{from to})))) :dim)
+                                  ;; between two grounds: drawn as their band unless lit (CSS `.bundled`)
+                                  (and gk (not= (kind-of from) (kind-of to)) (gk (kind-of from)) (gk (kind-of to)))]))
              ;; a proposed link, dashed like a ghost topic (a merge file's or the chat's)
              (for [[k p] (:proposals kg) :when (= :edge (:of p))]
                ^{:key (str k)} [edge-line (assoc p :ghost? true) false])

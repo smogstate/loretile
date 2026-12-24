@@ -65,6 +65,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     still = Math.hypot(b.x - a.x, b.y - a.y) < 0.5 ? still + 1 : 0;
     a = b;
   }
+  // … and the view still too: a first open frames the map once the layout has ENDED (ui/build-sim!
+  // «end.fit»), which can come after node 0 looks still — the press then hit the ground (2026-12-24)
+  const vbox = () => page.evaluate(() => document.querySelector('svg.graph').getAttribute('viewBox'));
+  for (let i = 0, still = 0, v = await vbox(); i < 40 && still < 2; i++) { await sleep(500); const w = await vbox(); still = v === w ? still + 1 : 0; v = w; }
   // node 0 if it is in view, else a node that is: a first open frames
   // readable, so much of a 400-node map lies outside the view
   who = await page.evaluate((who) => {

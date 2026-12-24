@@ -264,22 +264,34 @@ a.chip { text-decoration: none; color: inherit; }
 .node-label { font-size: 12px; font-weight: 400; fill: var(--fg);
   text-anchor: middle; paint-order: stroke; stroke: var(--map-bg, var(--bg));
   stroke-width: 4px; stroke-linejoin: round; }
-.node.hub .node-label, .node-label.sel-label { font-weight: 600; }
+.node.top .node-label, .node-label.sel-label { font-weight: 600; }
+/* a busy map (ui/map-view .quiet) at mid zoom: titles only on its top nodes (ui/ranked), the selection's neighbourhood and hover */
+.graph.lod-mid .quiet .node:not(.titled):not(.near):not(.selected):not(:hover) .node-label { display: none; }
+/* a disc's tap target (ui/node: 44 px at 1:1 however small it is drawn) */
+.node-hit { fill: transparent; stroke: none; }
 .node-sub { font-size: 10.5px; fill: var(--muted); text-anchor: middle;
   paint-order: stroke; stroke: var(--map-bg, var(--bg)); stroke-width: 3px; }
 /* soft cluster grounds (ui/grounds): a type's faint ground, its name in small caps */
 .grounds { pointer-events: none; }
-/* one shape per type (ui/grounds): opacity on the path, so its fill and its rounding stroke are one layer */
-.ground path { opacity: .08; stroke-linejoin: round; }
-:root[data-theme="dark"] .ground path { opacity: .1; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme]) .ground path { opacity: .1; } }
+/* one disc per type (ui/grounds) */
+.ground circle { opacity: .08; }
+:root[data-theme="dark"] .ground circle { opacity: .1; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .ground circle { opacity: .1; } }
+/* a title that would cover a more important one's (ui/crowded): on hover or selection only */
+.node.crowd:not(:hover):not(.selected) .node-label { display: none; }
 .ground-name { font-size: 13px; font-weight: 600; fill: var(--fg); text-anchor: middle; paint-order: stroke; stroke: var(--map-bg, var(--bg)); stroke-width: 4px; }
 .ground-n { font-size: 10.5px; fill: var(--muted); text-anchor: middle; paint-order: stroke; stroke: var(--map-bg, var(--bg)); stroke-width: 3px; }
 .graph.has-sel .ground { opacity: .5; }
+/* the links between two grounds bundled (ui/grounds): one faint band per pair; a link lit by the selection drawn itself */
+.band { fill: none; stroke: var(--edge); opacity: .28; stroke-linecap: round; }
+.graph.has-sel .band.of-sel { opacity: .06; }
+.bundled .edge.cross:not(.lit) { display: none; }
 .node-ghost { cursor: pointer; }
 /* quiet links: thin, translucent, one colour; the kind of link told by its dash;
    the selected node's own links (.lit) stronger */
-.edge { stroke: var(--edge); stroke-width: calc(1.1px * var(--ek, 1)); fill: none; opacity: .55; }
+.edge { stroke: var(--edge); stroke-width: calc(1.1px * var(--ek, 1)); fill: none; opacity: .5; }
+/* a dense map (more than two links a node, ui/map-view): fainter still */
+.graph:not(.has-sel) .dense .edge:not(.dim):not(.lit) { opacity: .3; }
 .edge.lit { stroke: var(--edge-hi); stroke-width: calc(1.8px * var(--ek, 1)); opacity: 1; }
 .edge-is-confused-with { stroke-dasharray: 4 3; }
 .edge-generalizes, .edge-part-of, .edge-see-also { stroke-dasharray: 2 4; }

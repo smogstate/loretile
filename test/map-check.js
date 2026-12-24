@@ -99,13 +99,19 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   for (const id of ids) {
     await page.evaluate((i) => cljs.core.reset_BANG_(loretile.ui.graph_sel, i), id); await sleep(120);
     covered.push(...await page.evaluate((sel) => [...document.querySelectorAll('svg.graph g.node')].flatMap((g) => {
-      const r = g.querySelector('circle:not(.halo)').getBoundingClientRect(); const [x, y, rad] = [r.x + r.width / 2, r.y + r.height / 2, r.width / 2];
-      return [[0, 0], ...Array.from({ length: 12 }, (_, i) => [0.85, i * 30])].flatMap(([k, deg]) => {
-        const a = deg * Math.PI / 180; const e = document.elementFromPoint(x + k * rad * Math.cos(a), y + k * rad * Math.sin(a));
-        return e && (e.closest('.orbit') || !g.contains(e)) && e.closest('svg.graph') ? [`${sel}: ${e.closest('.orbit, g.node')?.getAttribute('class') || e.tagName}`] : []; }); }), id));
+      // the DRAWN disc: every point is the node; its invisible tap target (circle.node-hit, ≥ 22 units)
+      // beyond it: the node or one of the selection's own chips — never another node
+      const r = g.querySelector('circle.node-body').getBoundingClientRect(); const [x, y, rad] = [r.x + r.width / 2, r.y + r.height / 2, r.width / 2];
+      const hr = g.querySelector('circle.node-hit').getBoundingClientRect().width / 2;
+      const at = (d, deg) => { const a = deg * Math.PI / 180; return document.elementFromPoint(x + d * Math.cos(a), y + d * Math.sin(a)); };
+      const drawn = [[0, 0], ...Array.from({ length: 12 }, (_, i) => [0.85 * rad, i * 30])].flatMap(([d, deg]) => { const e = at(d, deg);
+        return e && (e.closest('.orbit') || !g.contains(e)) && e.closest('svg.graph') ? [`${sel}: ${e.closest('.orbit, g.node')?.getAttribute('class') || e.tagName}`] : []; });
+      const ring = hr > rad + 2 ? Array.from({ length: 12 }, (_, i) => i * 30).flatMap((deg) => { const e = at(0.9 * hr, deg), n = e && e.closest('g.node');
+        return n && n !== g && !e.closest('.orbit') ? [`${sel}: tap target taken by another node`] : []; }) : [];
+      return [...drawn, ...ring]; }), id));
   }
   await page.evaluate(() => cljs.core.reset_BANG_(loretile.ui.graph_sel, null));
-  check(ids.length > 10 && covered.length === 0, `with any of ${ids.length} topics selected, every point inside every node is that node (${covered.slice(0, 3).join('; ') || 'none covered'})`);
+  check(ids.length > 10 && covered.length === 0, `with any of ${ids.length} topics selected, every point inside every drawn node is that node, and its tap target no other node's (${covered.slice(0, 3).join('; ') || 'none covered'})`);
 
   await browser.close();
 
