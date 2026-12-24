@@ -7,6 +7,7 @@
 // Usage: node test/intake-check.js (it starts the server: test/lib/app.js)
 
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
@@ -23,8 +24,28 @@ const FIXTURE = path.join(__dirname, 'fixture-long.txt');
 fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   `[стр. ${i + 1}] Topic ${i + 1} ` + 'lorem ipsum dolor sit amet '.repeat(92)).join('\n'));
 
+// the model the SERVER calls (a run reading a document of more than 20 parts, chat/server-read?):
+// a fake gateway — one candidate per part, named by its paragraph
+const parts = [];
+const gateway = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => (body += c));
+  req.on('end', () => {
+    const b = JSON.parse(body || '{}');
+    const user = (b.messages || []).map((m) => m.content).join('\n');
+    const part = user.slice(user.indexOf('Часть '));
+    const n = (/Paragraph (\d+)/.exec(part) || [])[1];
+    if (user.includes('Часть ')) parts.push(n);
+    const text = String(b.system).includes('одно и то же') ? '{"same": false, "why": "-"}'
+      : JSON.stringify({ candidates: n ? [{ id: 'para-' + n, title: 'Абзац ' + n, type: 'Concept', definition: 'Абзац номер ' + n, quote: 'Paragraph ' + n }] : [] });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ content: [{ type: 'text', text }], usage: { input_tokens: 10, output_tokens: 5 } }));
+  });
+});
+
 (async () => {
-  const app = await startApp({ shape: 'anthropic' });
+  await new Promise((ok) => gateway.listen(0, '127.0.0.1', ok));
+  const app = await startApp({ shape: 'anthropic', llm: `{:url "http://127.0.0.1:${gateway.address().port}/v1/messages" :shape :anthropic :model "test"}` });
   const BASE = app.base;
   const browser = await puppeteer.launch({
     executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--disable-gpu'],
@@ -281,6 +302,36 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   const first = await readBig('first');
   check(first.parts === 5, '«Only the first 100 000 characters» reads five parts: ' + first.parts + ' calls');
 
+  // MORE THAN 20 PARTS: read by a run ON THE SERVER (harness slice 1) — what it costs asked
+  // first, then every part read by one model call there (the gateway), none in the page;
+  // its candidates offered as topic cards. 21 paragraphs of 19 000 characters: 21 parts (within the day's limit the check has)
+  const HUGE = path.join(__dirname, 'fixture-huge.txt');
+  fs.writeFileSync(HUGE, Array.from({ length: 21 }, (_, i) => (`Paragraph ${i + 1} ` + 'y'.repeat(19000)).slice(0, 19000)).join('\n\n') + '\n\n');
+  await page.click('.chat-head .pt-new'); await sleep(200);
+  await page.evaluate(() => { const b = document.querySelector('.confirm-new .keep'); if (b) b.click(); }); await sleep(300);
+  const pageCalls = await topicCalls();
+  await (await page.$('.composer input[type=file]')).uploadFile(HUGE);
+  for (let i = 0; i < 40 && !(await page.$('.card-triage')); i++) await sleep(250);
+  // more than what is left today in the browser's count: «Read all» is not the default then — chosen
+  await page.evaluate(() => { const e = document.querySelector('.card-triage .triage-extent[value="all"]'); if (e) e.click(); });
+  await G.passTriage(page, 'content');
+  let est = '';
+  for (let i = 0; i < 40 && !est; i++) { await sleep(250); est = await page.$eval('.run-estimate .run-line', (e) => e.textContent).catch(() => ''); }
+  check(/частей 21, около [\d\s]+ единиц текста/.test(est), 'a server read says what it costs before it starts: ' + est);
+  check(parts.length === 0, 'and nothing is read before Start');
+  await page.click('.run-estimate .run-go');
+  for (let i = 0; i < 120 && !(await page.$('.run-card .run-dismiss')); i++) await sleep(250);
+  check(parts.length === 21 && new Set(parts).size === 21, `every part read by one model call on the server: ${parts.length} calls, ${new Set(parts).size} parts`);
+  check((await topicCalls()) === pageCalls, 'the page itself called no model for it');
+  // the pile holds them all (the panel shows five at a time)
+  const pile = () => page.evaluate(() => cljs.core.count(cljs.core.filter((c) => cljs.core.seq(cljs.core.get(c, cljs.core.keyword('passages'))), cljs.core.deref(loretile.chat.cards))));
+  let huge = 0;
+  for (let i = 0; i < 40 && huge < 21; i++) { huge = await pile(); if (huge < 21) await sleep(250); }
+  check(huge === 21 && (await page.$$('.card-passages')).length > 0, 'its candidates offered as topic cards, each with its passage: ' + huge);
+  fs.unlinkSync(HUGE);
+  await page.click('.chat-head .pt-new'); await sleep(200);
+  await page.evaluate(() => { const b = document.querySelector('.confirm-new .keep'); if (b) b.click(); }); await sleep(300);
+
   // A THROWN MODEL ERROR leaves nothing busy: said, and the next Send goes to the model
   const BAD = path.join(__dirname, 'fixture-bad.txt');
   fs.writeFileSync(BAD, 'THROW-ME: the model cannot be reached.');
@@ -319,7 +370,7 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   await unsureRead('Пятый граф', false);
   const us = await page.evaluate(() => ({ topics: window.__topics, links: window.__links }));
   check(/поле "unsure": одна короткая фраза/.test(us.topics[0] || '') && /поле "unsure"/.test((us.links || [])[0] || '')
-        && /Поля note, why и unsure пиши на языке пользователя: ru/.test(us.topics[0] || ''),
+        && /Поля note, why и unsure пиши на языке пользователя — на том, на котором пишет пользователь \(если по его словам не ясно — ru\)/.test(us.topics[0] || ''),
     'both readings ask the model to mark what it is unsure about, in the user\'s language');
   check((await unsureLines()).join('|') === 'ИИ не уверен: термин употреблён двусмысленно', 'the unsure node says why on its card: ' + (await unsureLines()).join('|'));
   check(/^Принять все темы \(3\)$/.test(await page.$eval('.accept-all-topics', (e) => e.textContent).catch(() => '')), '«Accept all» counts 3 topics, not the unsure one');
@@ -388,6 +439,7 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   fs.unlinkSync(FIXTURE);
   await browser.close();
   await app.stop();
+  gateway.close();
   console.log(failures === 0 ? 'INTAKE CHECK OK' : 'INTAKE CHECK FAILED: ' + failures);
   process.exit(failures === 0 ? 0 : 1);
 })().catch((e) => { console.error('CHECK CRASHED', e); process.exit(2); });

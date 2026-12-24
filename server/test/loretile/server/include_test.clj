@@ -203,6 +203,29 @@
 
 ;; --- slice 5: shipped packs, include intents ----------------------------------------
 
+(deftest an-optional-pack-is-seeded-only-where-turned-on
+  (let [was @config/current
+        fibo (schema/pack-id "fibo-credit")
+        seed! #(do (swap! config/current (fn [c] (-> c (assoc-in [:app :demos] false) (assoc-in [:server :public-dir] "../public")
+                                                     (assoc-in [:app :packs] %))))
+                   (loretile.server.demos/seed!))]
+    (try
+      (is (not-any? #{fibo} (seed! nil)) "not listed: not seeded")
+      (is (not (graphs/exists? fibo)))
+      (is (contains? (loretile.server.demos/core-ids) fibo) "no add-on may take its id")
+      (is (some #{fibo} (seed! ["fibo-credit" "no-such-pack"])) "listed: seeded (an unknown name is ignored)")
+      (is (graphs/demo? fibo) "read-only like Core")
+      (is (= "1.0.0" (:version (first (versions/versions fibo)))) "its version published at seed")
+      (is (= "fibo" (get-in (graphs/heads fibo) [:graph :prefix])))
+      (testing "an ontology starts from it: includes it at its version, then adds a type of its own"
+        (let [U "urn:test:inc:ews"]
+          (write! U [:graph-set {:ontology "ontology" :title "EWS"}])
+          (is (= 200 (first (include! U :includes [{:urn (str fibo ":1.0.0")}]))))
+          (write! U [:node-set "SyndicatedLoan" {:title "Syndicated loan"}] [:edge-set "SyndicatedLoan" :implements "fibo/CreditAgreement" {}])
+          (is (= {:graph fibo} (:included-from (node U "fibo/Loan"))))
+          (is (:error (graphs/append! U [(ev U [[:node-set "fibo/Loan" {:title "mine"}]])] nil)) "FIBO's declarations stay read-only")))
+      (finally (reset! config/current was)))))
+
 (deftest a-shipped-pack-is-seeded-published-and-includable-by-intent
   (let [was @config/current
         core (schema/pack-id "core")]

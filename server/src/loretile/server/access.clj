@@ -29,6 +29,7 @@
             [loretile.server.oidc :as oidc]
             [loretile.server.projection :as proj]
             [loretile.server.scenes :as scenes]
+            [loretile.server.sessions :as sessions]
             [loretile.schema :as schema]))
 
 (defn on?
@@ -119,6 +120,9 @@
    person {:id :roles} or a client {:client name}; nil — nobody, no role."
   [gid who]
   (cond (not (or (:id who) (:client who))) nil
+        ;; a SESSION graph is its starter's alone (wiki/AI-Platform.md § 3c): no grant, no
+        ;; group, no admin — and only to read: what writes it is the server's run
+        (schema/session-id? gid) (when (and (:id who) (nil? (:client who)) (= (:id who) (sessions/owner-of gid))) :viewer)
         (admin? who) :owner
         :else (get (viewable who) gid)))
 
@@ -207,6 +211,7 @@
         (not (or (:id who) (:client who))) [401 "sign in first"]
         (nil? need) [403 (str "no role allows " op)]
         hidden [404 (str "no graph " hidden)]
+        (and (nil? r) (schema/session-id? gid)) [404 (str "no graph " gid)]
         (and (nil? r) (creating op) (not (graphs/exists? gid))) nil
         (nil? r) [404 (str "no graph " gid)]
         ;; a demo original refuses an edit in its own words (graphs/demo-refusal: «duplicate it»)

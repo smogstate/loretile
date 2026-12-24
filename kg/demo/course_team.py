@@ -193,31 +193,31 @@ TOPICS = [
                "de": "Graphen: Beispiel, Duplikat, eigener Graph",
                "en": "Graphs: an example, a duplicate, your own"},
         definition={
-            "ru": "Страница «Графы» перечисляет графы команды; пример открывается только для чтения, «Дублировать…» делает из него ваш граф, «Новый граф» начинает с нуля.",
-            "de": "Die Seite «Graphen» listet die Graphen des Teams; ein Beispiel öffnet sich nur zum Lesen, «Duplizieren…» macht daraus Ihren Graphen, «Neuer Graph» beginnt bei null.",
-            "en": "The “Graphs” page lists the team's graphs; an example opens read-only, “Duplicate…” makes your own graph from it, “New graph” starts from nothing.",
+            "ru": "Страница «Графы» перечисляет графы команды; пример открывается только для чтения, «Сделать свой граф…» над картой (или «Дублировать…» в меню «⋯» его строки) делает из него ваш граф, «Новый граф» начинает с нуля.",
+            "de": "Die Seite «Graphen» listet die Graphen des Teams; ein Beispiel öffnet sich nur zum Lesen, «Eigenen Graphen anlegen…» über der Karte (oder «Duplizieren…» im Menü «⋯» seiner Zeile) macht daraus Ihren Graphen, «Neuer Graph» beginnt bei null.",
+            "en": "The “Graphs” page lists the team's graphs; an example opens read-only, “Make my own graph…” above the map (or “Duplicate…” in its row's “⋯” menu) makes your own graph from it, “New graph” starts from nothing.",
         },
         explain={
             "ru": P(
                 "«Графы» — список всех графов команды: онтологии и графы данных, у каждого число узлов и дата последней правки. Фишки над списком отбирают «Онтологии», «Данные» или «Примеры». Граф открывается нажатием на название; тот, что открыт, назван в верхней панели.",
-                "Пример общий для всех, поэтому менять его нельзя: над картой сказано, что это общий пример, и рядом стоит «Дублировать…». ==Дубликат — обычный новый граф с вашим названием==: его можно править как угодно, а пример остаётся прежним, и коллеги видят его таким же. Пробовать то, о чём говорит этот курс, удобнее всего на дубликате.",
+                "Пример общий для всех, поэтому менять его нельзя: над картой сказано, что это общий пример, и рядом стоит «Сделать свой граф…». ==Дубликат — обычный новый граф с вашим названием==: его можно править как угодно, а пример остаётся прежним, и коллеги видят его таким же. Пробовать то, о чём говорит этот курс, удобнее всего на дубликате.",
                 "«Новый граф» спрашивает «Что будете описывать?». «Свою онтологию» — будет два графа: онтология и граф данных на ней. «Только онтология» — словарь без данных, граф по нему можно сделать потом. Готовая онтология из списка — сразу граф данных, остаётся его заполнить. Граф, который больше не нужен, убирают в архив или удаляют навсегда.",
             ),
             "de": P(
                 "«Graphen» ist die Liste aller Graphen des Teams: Ontologien und Datengraphen, jeder mit der Zahl seiner Knoten und dem Datum der letzten Änderung. Chips über der Liste filtern «Ontologien», «Daten» oder «Beispiele». Ein Graph öffnet sich per Klick auf den Titel; der geöffnete steht in der oberen Leiste.",
-                "Ein Beispiel gehört allen, darum lässt es sich nicht ändern: über der Karte steht, dass es ein gemeinsames Beispiel ist, und daneben «Duplizieren…». ==Ein Duplikat ist ein gewöhnlicher neuer Graph mit Ihrem Titel==: Sie können ihn beliebig bearbeiten, das Beispiel bleibt, wie es war, und Kollegen sehen es unverändert. Was dieser Kurs zeigt, probieren Sie am besten an einem Duplikat aus.",
+                "Ein Beispiel gehört allen, darum lässt es sich nicht ändern: über der Karte steht, dass es ein gemeinsames Beispiel ist, und daneben «Eigenen Graphen anlegen…». ==Ein Duplikat ist ein gewöhnlicher neuer Graph mit Ihrem Titel==: Sie können ihn beliebig bearbeiten, das Beispiel bleibt, wie es war, und Kollegen sehen es unverändert. Was dieser Kurs zeigt, probieren Sie am besten an einem Duplikat aus.",
                 "«Neuer Graph» fragt «Was möchten Sie beschreiben?». «Ihre eigene Ontologie» — es entstehen zwei Graphen: die Ontologie und ein Datengraph darauf. «Nur die Ontologie» — das Vokabular ohne Daten; einen Graphen danach legen Sie später an. Eine fertige Ontologie aus der Liste — gleich ein Datengraph, der nur noch gefüllt wird. Einen Graphen, den Sie nicht mehr brauchen, legen Sie ins Archiv oder löschen ihn endgültig.",
             ),
             "en": P(
                 "“Graphs” lists all of the team's graphs: ontologies and data graphs, each with its number of nodes and the date of its last change. Chips above the list pick “Ontologies”, “Data” or “Examples”. A graph opens when you click its title; the open one is named in the top bar.",
-                "An example belongs to everyone, so it cannot be changed: above the map it says it is a shared example, and beside that is “Duplicate…”. ==A duplicate is an ordinary new graph with your title==: edit it as you like, while the example stays as it was and colleagues see it unchanged. What this course shows is best tried on a duplicate.",
+                "An example belongs to everyone, so it cannot be changed: above the map it says it is a shared example, and beside that is “Make my own graph…”. ==A duplicate is an ordinary new graph with your title==: edit it as you like, while the example stays as it was and colleagues see it unchanged. What this course shows is best tried on a duplicate.",
                 "“New graph” asks “What will you describe?”. “Your own ontology” — you get two graphs: the ontology and a data graph on it. “Ontology only” — the vocabulary without data; a graph on it can come later. A ready ontology from the list — a data graph at once, waiting to be filled. A graph you no longer need goes into the archive or is deleted for good.",
             ),
         },
         example={
-            "ru": "«Графы» → «Примеры»: «Онтология платформы» и «Платформа — продакшен». Откройте граф данных и нажмите «Дублировать…», название «Платформа — учебная». Открылся ваш граф: «+» и правки работают, а «Платформа — продакшен» у всех осталась прежней.",
-            "de": "«Graphen» → «Beispiele»: «Plattformontologie» und «Plattform — Produktion». Öffnen Sie den Datengraphen und klicken Sie «Duplizieren…», Titel «Plattform — Übung». Ihr Graph ist offen: «+» und Änderungen funktionieren, und «Plattform — Produktion» bleibt für alle, wie es war.",
-            "en": "“Graphs” → “Examples”: “Platform ontology” and “Platform — production”. Open the data graph and click “Duplicate…”, title “Platform — practice”. Your graph opens: “+” and edits work, and “Platform — production” stays as it was for everyone.",
+            "ru": "«Графы» → «Примеры»: «Онтология платформы» и «Платформа — продакшен». Откройте граф данных и нажмите «Сделать свой граф…», название «Платформа — учебная». Открылся ваш граф: «+» и правки работают, а «Платформа — продакшен» у всех осталась прежней.",
+            "de": "«Graphen» → «Beispiele»: «Plattformontologie» und «Plattform — Produktion». Öffnen Sie den Datengraphen und klicken Sie «Eigenen Graphen anlegen…», Titel «Plattform — Übung». Ihr Graph ist offen: «+» und Änderungen funktionieren, und «Plattform — Produktion» bleibt für alle, wie es war.",
+            "en": "“Graphs” → “Examples”: “Platform ontology” and “Platform — production”. Open the data graph and click “Make my own graph…”, title “Platform — practice”. Your graph opens: “+” and edits work, and “Platform — production” stays as it was for everyone.",
         },
         items=[
             sc(ru=("Почему пример нельзя менять?",

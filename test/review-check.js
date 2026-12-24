@@ -48,7 +48,7 @@ fs.writeFileSync(CRAFTED, '{:ev/id "x1" :ev/ns "g" :ev/actor "a" :ev/ts 1 :ev/ty
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
   });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
-  await page.click('.load-demo'); await app.loaded(page); await G.makeCopy(page);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
+  await G.openSql(page, BASE); await app.loaded(page); await G.makeCopy(page);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
   const log0 = await page.evaluate(async () => await loretileLog());
 
   // --- A3 -------------------------------------------------------------------

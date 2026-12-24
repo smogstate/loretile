@@ -43,7 +43,7 @@ const idOf = (login) => 'u-' + crypto.createHash('sha256').update(login).digest(
   try {
     // the owner: a demo duplicated is theirs
     const owner = await as('owner@acme.com');
-    check(await G.openDemo(owner, BASE, /SQL/, { copy: false }), 'the owner opens a demo (everyone reads it)');
+    check(await G.openSql(owner, BASE), 'the owner opens a demo (everyone reads it)');
     check(await G.makeCopy(owner, 'Роли копия'), 'and duplicates it');
     const gid = await owner.evaluate(() => cljs.core.deref(loretile.store.current));
     await owner.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(800);

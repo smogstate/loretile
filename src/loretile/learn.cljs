@@ -418,12 +418,22 @@
 (defn object-media
   "A learning object's picture under its text (`:media-ref`, a same-origin
    path the guard admitted — checked again here), lazy, a tap opens it full
-   size; nil without one."
+   size; nil without one. Its words `:media-alt` (else `alt`); an animation
+   (animated WebP / GIF, or an mp4 played muted in a loop) shows its
+   `:media-still` instead under prefers-reduced-motion — the tap plays it."
   [o alt]
   (when-let [src (:media-ref o)]
     (when (re-matches schema/media-ref-re src)
-      [:a.lo-media {:href src :target "_blank" :rel "noopener"}
-       [:img {:src src :alt (str alt) :loading "lazy"}]])))
+      (let [alt (or (:media-alt o) alt)
+            still (let [s (:media-still o)] (when (and s (re-matches schema/media-ref-re s)) s))
+            calm? (and still (.-matches (js/matchMedia "(prefers-reduced-motion: reduce)")))]
+        [:a.lo-media {:href src :target "_blank" :rel "noopener"}
+         (cond
+           calm? [:img {:src still :alt alt :loading "lazy"}]
+           (str/ends-with? src ".mp4")
+           [:video {:src src :aria-label alt :auto-play true :loop true :muted true :plays-inline true
+                    :style {:display "block" :max-width "100%" :border-radius 8}}]
+           :else [:img {:src src :alt alt :loading "lazy"}])]))))
 
 (defn- deal-next!
   "Pop the queue into a check card, or hand over to `done!` when empty."

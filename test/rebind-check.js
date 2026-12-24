@@ -150,7 +150,7 @@ const COPY = 'urn:test:my-model';
   await app.loaded(page); await sleep(800);
   check(await page.evaluate(() => cljs.core.deref(loretile.store.current)) === LEARNING_MODEL && await has('.app.read-only') && await held() === held0,
     '«Обучение» opens as the shared original, read-only — no graph made');
-  check(await page.$eval('.original-note .duplicate-open', (e) => e.textContent).catch(() => '') === 'Дублировать…', 'its note offers «Дублировать…»');
+  check(await page.$eval('.original-note .duplicate-open', (e) => e.textContent).catch(() => '') === 'Сделать свою онтологию…', 'its note offers «Сделать свою онтологию…»');
   check(await G.makeCopy(page, 'Наше обучение'), 'duplicated under a name of one\'s own');
   check(await held() === held0 + 1 && await page.$eval('.graph-name .graph-title', (e) => e.textContent).catch(() => '') === 'Наше обучение'
     && await page.$eval('.graph-name .kind-tag', (e) => e.textContent).catch(() => '') === 'онтология',

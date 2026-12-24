@@ -14,7 +14,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 // stem → correct option text / cloze key / exercise solution, from the demo log
 const KEY = {};
 const unq = (s) => JSON.parse('"' + s + '"');
-const logs = ['log.edn', 'vineyard.ru.edn'].map((f) => fs.readFileSync(__dirname + '/../kg/demo/' + f, 'utf8')).join('\n');
+const logs = ['sql.ru.edn', 'vineyard.ru.edn'].map((f) => fs.readFileSync(__dirname + '/fixtures/' + f, 'utf8')).join('\n');
 for (const line of logs.split('\n')) {
   const ex = line.match(/:kind :exercise .*:stem "((?:[^"\\]|\\.)*)" .*:solution "((?:[^"\\]|\\.)*)"/);
   if (ex) { KEY[unq(ex[1])] = { solution: unq(ex[2]) }; continue; }
@@ -47,7 +47,7 @@ for (const line of logs.split('\n')) {
   });
   await page.reload({ waitUntil: 'networkidle0' });
   await sleep(300);
-  await page.click('.load-demo');
+  await G.openSql(page, BASE);
   await app.loaded(page); await G.makeCopy(page); await sleep(500);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
 
   const LIVE = '.qcard:not(.done)';
@@ -270,7 +270,7 @@ for (const line of logs.split('\n')) {
   });
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
-  await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
+  await G.openSql(page, BASE, { gid: 'urn:loretile:demo:vineyard' });
   await app.loaded(page); await G.makeCopy(page); await sleep(500);  // the vineyard is authored in below: its duplicate
   await page.goto(BASE + '#/learn/vineyard-season', { waitUntil: 'networkidle0' }); await sleep(500);
   await page.click('.learn .start'); await sleep(300);

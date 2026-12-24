@@ -124,6 +124,11 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     await page.click('.query-run');
     await drawn(2);
     check((await titles()).join() === [T.g, T.h].sort().join(), `edited and shown again: the stores read (${await titles()})`);
+    // equal results drawn equal: a scene of results has no centre made a star (#20)
+    await sleep(500);
+    const radii = await page.evaluate(() => [...document.querySelectorAll('svg.graph .node:not(.node-ghost):not(.selected)')]
+      .map((g) => +((g.querySelector('circle.node-body') || g.querySelector('circle:not(.halo)')).getAttribute('r') || 0)));
+    check(radii.length === 2 && radii[0] > 0 && Math.abs(radii[0] - radii[1]) < 0.5, `two equal results, one size (${radii})`);
 
     // (5b) a view of several parts — what «add neighbours» or «hide» make — reads and shows
     // (the exploratory test 2026-12-20: the editor checked ONE query and refused UNION / EXCEPT)

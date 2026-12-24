@@ -22,7 +22,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.evaluate(() => { localStorage.clear(); { const g = 'urn:loretile:graph:t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); localStorage.setItem('loretile-graphs', '[{:id "' + g + '" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); } localStorage.setItem('loretile-locale', 'ru');
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(300);
-  await page.click('.load-demo'); await app.loaded(page); await G.makeCopy(page); await sleep(2000);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
+  await G.openSql(page, BASE); await app.loaded(page); await G.makeCopy(page); await sleep(2000);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
 
   // x of a node by its title (the <title> every node carries)
   const xOf = (title) => page.evaluate((t) => { const g = [...document.querySelectorAll('.node')].find((n) => n.querySelector(':scope > title')?.textContent.startsWith(t));

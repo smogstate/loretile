@@ -55,7 +55,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
 
   // --- a learning graph: its model's types and relations, described -----------
-  await page.click('.load-demo'); await app.loaded(page);
+  await G.openSql(page, BASE); await app.loaded(page);
   // the example is read-only (no owner to set there): its duplicate, a learning graph of one's own
   check(await G.makeCopy(page), 'the SQL example duplicated');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(300);

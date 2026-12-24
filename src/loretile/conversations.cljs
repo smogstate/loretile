@@ -706,7 +706,7 @@
       (when-not (or own grouped) [:div.conv-meta [:span.conv-who (who m)]])
       (if (:watch m)
         [:p.conv-said [watch-said (:watch m)]]
-        (into [:div.conv-said] (mt/parse (:text m) {:names names :me me})))
+        (into [:div.conv-said] (mt/parse (:text m) {:names names :me me :blocks ai?})))
       (when (seq source) [:blockquote.conv-source [:span.muted (t :ui/conv-source)] " «" source "»"])
       (when-let [{:keys [status title outcome decider-name decider]} (:task m)]
         [:p.conv-task {:class status}
@@ -855,6 +855,27 @@
          title)
        (when removed (t :ui/conv-removed))))
 
+(defn case-title
+  "Case `c` ({:id :title :raw? :process-title :process-i18n :entity-title
+   :started}, the server's) as a reader names it: Flow names a case only
+   «<process> <id>» — then «<process> · <the entity's title>» for an
+   entity's case, else «<process> · <the day it started>»; a real title as
+   it is. The id only on hover (the caller's `:title`)."
+  [{:keys [id title raw? entity-title started] :as c}]
+  (let [pt (profile/shown {:title (:process-title c) :i18n (:process-i18n c)} :title)
+        day (when started (let [d (js/Date. started)] (when-not (js/isNaN (.getTime d)) (.toLocaleDateString d (name @i18n/locale) #js {:day "numeric" :month "short" :year "numeric"}))))]
+    (cond (and pt entity-title) (str pt " · " entity-title)
+          (and pt raw?) (if day (str pt " · " day) (str pt " · " id))
+          :else (or title id))))
+
+(defn- task-due
+  "A card's deadline from now — «due in 58 minutes», red once past —, the date on hover."
+  [deadline]
+  (let [d (js/Date. deadline) ms (.getTime d)]
+    (when-not (js/isNaN ms)
+      [:time.task-due {:class (when (< ms (js/Date.now)) "late") :date-time (.toISOString d) :title (when-said deadline)}
+       (t :ui/task-due {"{when}" (i18n/relative ms)})])))
+
 (defn task-card
   "One open task card: its title, graph and deadline, its form (the fields
    of its type, only when its client takes the values — at its own edge;
@@ -864,7 +885,10 @@
    the card first; a case's card links to its case page. `opts` {:here? —
    shown on its case page: no graph, deadline or case link (the page says
    them); :on-decided (fn []) after a decision is answered; :words {outcome
-   label} — the outcomes' words when its form names none (processes/outcome-words)}."
+   label} — the outcomes' words when its form names none (processes/outcome-words)}.
+   A case's card names the case (not its graph), its deadline from now, a
+   few of its fields (`:summary`, the server's) and the AI's advice when a
+   step gave one — advice, the person decides."
   [_ _ & _]
   (let [values (r/atom {}) whole (r/atom {:kind nil :title "" :props {} :links {}}) confirming (r/atom nil)]
     (fn [{:keys [id title deadline fields outcomes graph conversation decide-url upload-url client wizard ends] :as c} graph-name & [{:keys [here? on-decided words]}]]
@@ -873,19 +897,35 @@
             ;; beside them (a select said one thing, a button another) — its labels name them
             of (when (seq outcomes) (some #(when (= "outcome" (last (str/split (str (:name %)) #"/"))) %) fields))
             fields (if of (vec (remove #{of} fields)) fields)
-            word #(let [l (fields/label (:labels of) %)] (if (= l (str %)) (or (get words (str %)) (fields/humanize %)) l))
+            ;; an outcome's words: its form's, else the caller's, else the case's ontology's (the server's), else its id in words
+            word #(let [l (fields/label (:labels of) %) cl (fields/label (get-in c [:case :labels]) %)]
+                    (cond (not= l (str %)) l (get words (str %)) (get words (str %)) (not= cl (str %)) cl :else (fields/humanize %)))
             decide! (fn [o vs] (reset! confirming nil)
                       (p/then (decide-task! c o (cond-> vs of (assoc (:name of) o))) #(when on-decided (on-decided))))
             wizard? (and decide-url (seq fields) (seq wizard))
             ends (set ends)
             sure @confirming]
         [:li.task-card {:data-id id}
-         [:b.task-title title]
-         (when-not here?
-           [:span.task-meta.muted (graph-name graph) (when deadline [:<> " · " (t :ui/task-due {"{when}" (when-said deadline)})])
-            ;; E9: it reached the person through someone they stand in for
-            (when-let [f (:for c)] [:span.task-for " · " (t :ui/task-for {"{name}" (:name f)})])])
+         [:div.task-head
+          [:b.task-title title]
+          (when-not here?
+            [:span.task-meta.muted
+             ;; a case's card names its case, a link to its page; another its graph
+             (if-let [cc (and (:title (:case c)) (store/flow?) (:case c))]
+               [:a.task-case {:href (str "#/g/" (js/encodeURIComponent (:graph cc)) "/case/" (js/encodeURIComponent (:id cc))) :title (:id cc)} (case-title cc)]
+               (graph-name graph))
+             ;; E9: it reached the person through someone they stand in for
+             (when-let [f (:for c)] [:span.task-for " · " (t :ui/task-for {"{name}" (:name f)})])])
+          (when (and deadline (not here?)) [task-due deadline])]
          (when (and here? (:for c)) [:span.task-meta.muted.task-for (t :ui/task-for {"{name}" (:name (:for c))})])
+         ;; the case at a glance: a few of its fields by their labels (its page shows them all)
+         (when-let [sm (and (not here?) (seq (:summary (:case c))))]
+           [:dl.task-summary
+            (for [{:keys [field value]} sm]
+              ^{:key (:name field)} [:div.task-fact [:dt (fields/field-label field)] [:dd (fields/shown-text (:id (:case c)) field value)]])])
+         ;; what an AI step advised: said as advice — the decision is the person's
+         (when-let [a (:advice (:case c))]
+           [:p.task-advice [icons/icon :spark] [:span (t :ui/task-advice {"{o}" (word a)})]])
          ;; its form type's WIZARD (loretile.wizard-card): its pages, an outcome per button on Review
          ;; ponytail: an ending outcome asks no confirmation on a wizard's Review (its submit is the wizard's)
          (when wizard?

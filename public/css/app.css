@@ -744,6 +744,16 @@ button .ico, .btn .ico { width: 16px; height: 16px; }
 .bar > div { height: 100%; background: var(--accent); transition: width .3s; }
 /* the progress card while a document is read: a proposal card's frame, one
    segment per part (read, being read, failed, waiting), the step and its seconds */
+/* a run on the server (chat/run-card): the same frame; its transcript folded */
+.run-card { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px;
+  padding: 10px 12px; margin: 6px 0; background: var(--card); font-size: 13px; overflow-wrap: anywhere; }
+.run-card .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.run-card .run-line { color: var(--muted); font-variant-numeric: tabular-nums; }
+.run-transcript { margin: 8px 0 0; padding-left: 18px; }
+.run-transcript ul { padding-left: 16px; margin: 2px 0; }
+.run-transcript summary { cursor: pointer; }
+.card-passages { margin: 4px 0; padding-left: 16px; font-size: 12px; }
+.card-passage-doc { font-style: italic; }
 .intake-progress, .reading-resume { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px;
   padding: 10px 12px; margin: 6px 0; background: var(--card); font-size: 13px; }
 .intake-progress .progress-head, .reading-resume .progress-head { overflow-wrap: anywhere; }
@@ -942,7 +952,7 @@ select.node-type { margin-bottom: 8px; }
 .asof-more { display: grid; gap: 6px; }
 .asof-more summary { cursor: pointer; color: var(--muted); }
 .asof-more p { margin: 6px 0; }
-.app.past .panel :not(.panel-head) button, .app.past .panel :not(.panel-head) input,
+.app.past .panel :not(.panel-head) button:not(.ptools *), .app.past .panel :not(.panel-head) input,
 .app.past .panel :not(.panel-head) select, .app.past .panel :not(.panel-head) textarea,
 .app.past .panel .pt-rm, .app.past .panel .chip-x, .app.past .panel .pt-edit { display: none; }
 /* a demo's shared original (novice walk 2026-12-06): nothing that writes in the author's panels, one way on —
@@ -1475,7 +1485,7 @@ p.fx-problems { padding-left: 0; }
 .view-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 3px 6px; border-radius: 10px;
   background: var(--panel); box-shadow: 0 1px 4px rgba(0,0,0,.12); font-size: 13px; max-width: 100%; }
 .vb-btn { border: 0; background: none; padding: 3px 7px; border-radius: 6px; font: inherit; cursor: pointer; color: var(--accent); white-space: nowrap; }
-.vb-btn:hover { background: var(--hover); }
+@media (hover: hover) { .vb-btn:hover { background: var(--hover); } }
 .vb-back, .vb-fwd { font-weight: 700; }
 .vb-words { color: var(--fg); padding: 0 4px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vb-note { padding: 4px 10px; border-radius: 8px; background: var(--panel); color: var(--muted); font-size: 12.5px;
@@ -2286,3 +2296,91 @@ button.fx-pick { cursor: pointer; }
   .action-modal .action-dialog { margin: 0; max-width: none; min-width: 0; height: 100dvh; max-height: 100dvh; border-radius: 0; border: 0; }
   .action-dialog .wizard-foot .btn { flex: 1; justify-content: center; min-height: 44px; }
 }
+
+/* read-only JSON trees (a viewer, a demo's original, the past, an include): fields/json-tree's
+   `read-only?` renders text and role=button folds, never a <button> (the rules above hide them all);
+   what only READS in a panel — a relation group's fold, a link's properties, its conversation — stays */
+.json-tree [role=button], .json-fold[role=button] { cursor: pointer; border-radius: 4px; }
+.json-tree [role=button]:focus-visible, .json-fold[role=button]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.json-tree .json-k, .json-tree .json-v { padding: 0 3px; }
+.json-tree span.json-k, .json-tree span.json-v, .json-tree span.json-v.bool { cursor: auto; }
+.json-tree span.json-badge { cursor: default; }
+.decl-identity-value { font-family: var(--mono, ui-monospace, monospace); }
+.relation-head .rel-id-shown { font-size: 13px; }
+.app.read-only .panel .rel-group-head, .app.past .panel .rel-group-head, .panel.included .rel-group-head, .panel.record .rel-group-head { display: inline-flex !important; }
+.app.read-only .panel .chip .chip-props, .app.past .panel .chip .chip-props, .panel.included .chip .chip-props, .panel.record .chip .chip-props { display: inline-flex !important; }
+.app.read-only .panel .chip .chip-talk { display: inline-flex !important; align-items: center; justify-content: center; }
+
+/* the view bar's actions as icons (ui/view-bar): the words the tooltip and the name read aloud, a count
+   beside the ones that change N, the words on one line; at ≤ 700 px all but Save and Home behind «⋯»,
+   a menu with their words; 44 px on touch */
+.view-bar { flex-wrap: nowrap; }
+.vb-acts { display: flex; align-items: center; gap: 2px; flex: none; position: relative; }
+.vb-btn.vb-ico { display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 30px; height: 30px;
+  padding: 0 6px; color: var(--muted); }
+.vb-ico .ico { width: 17px; height: 17px; }
+.vb-n { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--fg); }
+.vb-lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.vb-btn.vb-more { display: none; }
+.vb-more .ico { stroke-width: 3.2; }
+.vb-extra { display: contents; }
+@media (hover: hover) { .vb-btn.vb-ico:hover { color: var(--fg); } }
+@media (max-width: 700px) {
+  .vb-btn.vb-more { display: inline-flex; }
+  /* the menu hangs from the bar's left edge, so it stays on screen however narrow */
+  .view-bar { position: relative; }
+  .vb-acts { position: static; }
+  .vb-extra { display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; flex-direction: column; align-items: stretch;
+    width: max-content; min-width: 200px; max-width: min(360px, calc(100vw - 24px)); padding: 4px; background: var(--card);
+    border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.2); }
+  .vb-extra.open { display: flex; }
+  .vb-extra .vb-btn.vb-ico { justify-content: flex-start; height: auto; min-height: 36px; padding: 6px 10px; gap: 10px; color: var(--fg); }
+  .vb-extra .vb-lbl { position: static; width: auto; height: auto; clip: auto; overflow: visible; white-space: normal; text-align: left; }
+  .vb-extra .vb-n { display: none; }
+}
+@media (pointer: coarse) {
+  .vb-btn.vb-ico, .vb-back, .vb-fwd { min-width: 44px; min-height: 44px; }
+  .vb-extra .vb-btn.vb-ico { min-height: 44px; }
+}
+
+/* a task card (conv/task-card): the case named, not its graph; its deadline from now (red once past,
+   the date on hover); a few of the case's fields; the AI's advice, said as advice */
+.task-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.task-head .task-meta { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.task-due { margin-left: auto; flex: none; font-size: 12px; padding: 1px 8px; border-radius: 999px; white-space: nowrap;
+  border: 1px solid var(--stale); color: var(--fg); cursor: help; }
+.task-due.late { border-color: var(--danger); color: var(--danger); }
+.task-summary { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 6px; margin: 2px 0; }
+.task-fact { border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; min-width: 0; }
+.task-fact dt { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-fact dd { margin: 0; font-size: 13.5px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.task-advice { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: var(--muted); }
+.task-advice .ico { width: 15px; height: 15px; color: var(--accent); }
+@media (pointer: coarse) { .task-outcomes .btn, .task-outcome, .task-open-conv, .task-case-link { min-height: 44px; } }
+
+/* a process page's step (processes/step-sheet): beside the diagram; at ≤ 700 px the map's bottom
+   sheet over it — the diagram scrolls above, the tapped step brought to the top */
+@media (max-width: 700px) {
+  .proc-page:has(.proc-step-panel) { padding-bottom: 72vh; }
+  .proc-step-panel { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; max-height: 62vh; overflow-y: auto;
+    background: var(--card); border: 1px solid var(--line); border-bottom: none; border-radius: 16px 16px 0 0;
+    box-shadow: 0 -8px 30px rgba(0,0,0,.25); overscroll-behavior: contain; }
+  .proc-step-panel::before { content: ''; display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--line); margin: 8px auto 0; }
+  .proc-step-panel .panel { border: none; padding-top: 0; }
+  .proc-step-panel .panel-head { position: sticky; top: 0; z-index: 3; background: var(--card); margin: 0 -20px; padding: 8px 20px; }
+  .proc-step-panel .proc-ai { padding: 8px 20px 16px; }
+}
+
+/* the case's diagram folded (processes/step-strip): its steps on one line, done ✓, the current one marked */
+.proc-strip { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; margin: 10px 0; padding: 6px 8px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--card); color: inherit; font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.proc-strip-steps { flex: 1 1 auto; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to right, #000 90%, transparent); }
+.proc-strip-steps::-webkit-scrollbar { display: none; }
+.proc-strip-step { flex: none; font-size: 12.5px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.proc-strip-step.done { border-color: var(--ready); background: var(--ready-soft); color: var(--fg); }
+.proc-strip-step.current { border: 2px solid var(--accent); background: var(--accent-soft); color: var(--fg); font-weight: 600; }
+.proc-strip-mark { margin-right: 3px; color: var(--ready); }
+.proc-strip-open { flex: none; font-size: 13px; color: var(--accent); white-space: nowrap; }
+.proc-fold { margin: 10px 0 0; }
+@media (hover: hover) { .proc-strip:hover { border-color: var(--accent); } }
+@media (pointer: coarse) { .proc-strip, .proc-fold { min-height: 44px; } }

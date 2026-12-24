@@ -15,7 +15,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 // item stem → right answer, from the demo, to answer WRONG on purpose
 const KEY = {};
 const unq = (x) => JSON.parse('"' + x + '"');
-for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8').split('\n')) {
+for (const line of fs.readFileSync(__dirname + '/../test/fixtures/sql.ru.edn', 'utf8').split('\n')) {
   const ex = line.match(/:kind :exercise .*:stem "((?:[^"\\]|\\.)*)" .*:solution "((?:[^"\\]|\\.)*)"/);
   if (ex) { KEY[unq(ex[1])] = { solution: unq(ex[2]) }; continue; }
   const sc = line.match(/:stem "([^"]+)" :options \[((?:"[^"]*" ?)+)\] :key (\d+)/);
@@ -38,7 +38,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   await page.evaluate(() => { localStorage.clear(); { const g = 'urn:loretile:graph:t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); localStorage.setItem('loretile-graphs', '[{:id "' + g + '" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); } localStorage.setItem('loretile-locale', 'ru');
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(300);
-  await page.click('.load-demo'); await app.loaded(page); await sleep(500);
+  await G.openSql(page, BASE); await app.loaded(page); await sleep(500);
   await G.makeCopy(page);   // an example opens read-only: links are written in the person's own duplicate
 
   // --- author: link the worked example to the explanation it illustrates --------

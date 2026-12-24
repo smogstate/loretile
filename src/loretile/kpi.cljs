@@ -11,7 +11,7 @@
             [promesa.core :as p]
             [reagent.core :as r]
             [loretile.home :as home]
-            [loretile.i18n :refer [t]]
+            [loretile.i18n :as i18n :refer [t]]
             [loretile.scene :as scene]
             [loretile.store :as store]))
 
@@ -75,7 +75,7 @@
 
 ;; --- pieces ----------------------------------------------------------------------------------
 
-(defn- n [x] (.toLocaleString (or x 0)))
+(defn- n [x] (i18n/num (or x 0)))
 
 (defn- age [ms]
   (when (number? ms)

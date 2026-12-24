@@ -159,14 +159,14 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
     if (JSON.stringify(sql("SELECT batch FROM events WHERE graph='urn:test:g-1' ORDER BY batch")) !== '[[1],[2]]') fail('batches are rows of the events table');
 
     // --- the projection: a demo log judged, projected, read back ---------------------
-    const demo = fs.readFileSync(path.join(ROOT, 'kg/demo/sql.ru.edn'), 'utf8');
+    const demo = fs.readFileSync(path.join(ROOT, 'test/fixtures/sql.ru.edn'), 'utf8');
     const nDemo = (demo.match(/^\{:ev\/id /gm) || []).length;
     r = await post('urn:test:sql', `{:after 0 :events [\n${demo}\n]}`);
     if (r.status !== 200 || !r.text.includes(`:stored ${nDemo}`) || !r.text.includes(`:head ${nDemo}`)) fail(`the demo log is stored, head ${nDemo}: ` + r.status + ' ' + r.text.slice(0, 300));
     // the oracle: the fold's own structure of the same log, on the JVM
     const expected = JSON.parse(execFileSync('java', ['--enable-native-access=ALL-UNNAMED', '-cp', cp, 'clojure.main', '-e',
       `(require '[loretile.fold :as f] '[loretile.graph-store :as gs] '[clojure.edn :as edn])
-       (let [kg (f/kg (edn/read-string (str "[" (slurp "../kg/demo/sql.ru.edn") "]")))
+       (let [kg (f/kg (edn/read-string (str "[" (slurp "../test/fixtures/sql.ru.edn") "]")))
              s (gs/kg-structure kg)]
          (println (str "[" (count (:nodes s)) "," (+ (count (:edges s)) (count (:object-links kg))) "]")))`],
       { cwd: SERVER, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim().split('\n').pop());
@@ -228,7 +228,7 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
       const m = await op('search', { graph: 'urn:test:sql', q: word, mode });
       if (m.status !== 200 || !Array.isArray(JSON.parse(m.text))) fail(`search mode ${mode} answers: ` + m.text.slice(0, 120));
     }
-    const vineyard = fs.readFileSync(path.join(ROOT, 'kg/demo/vineyard.ru.edn'), 'utf8');
+    const vineyard = fs.readFileSync(path.join(ROOT, 'test/fixtures/vineyard.ru.edn'), 'utf8');
     r = await post('urn:test:vineyard', `{:after 0 :events [\n${vineyard}\n]}`);
     if (r.status !== 200) fail('a second demo is stored: ' + r.text.slice(0, 200));
     await sleep(11000); // two embedder rounds

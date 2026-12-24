@@ -1,26 +1,36 @@
-// The guide's screenshots: node kg/demo/shots-courses.js [topic …] [--locale ru,de,en]
+// The guide's pictures and animations, all of them in one command:
+//   node kg/demo/shots-courses.js [name …] [--locale ru,de,en]
 //
-// Starts the app as the checks do (test/lib/app.js: a free port, a fresh
-// SQLite file; build a DEV public/ first — `npx shadow-cljs compile app`),
-// seeds the platform example in the locale's names (shots-data.js; one fresh
-// server per locale) through /api/patch, drives the
-// app to each topic's screen in each locale at 1280×800 and writes
-// public/img/guide/<locale>/<scene>.png (palette-quantized, ≤ ~80 KB) — topics
-// that show the same screen share one file — and kg/demo/shots.json
-// (topic → scene), then reruns build_courses.py so the guide's log names the
-// images it now has. No topic
-// given = every topic that has a scene below; a topic without one (the API and
-// server topics: nothing on screen to show) gets no picture.
-// The images are committed (make bundle copies public/img): rerun this after
-// a UI change, then `UPDATE_FINGERPRINT=1 make test-server` (the server test
-// fingerprints every demo log's rows) and commit the result.
+// Starts the app as the checks do (test/lib/app.js: a free port, a fresh SQLite
+// file, the shipped demos on; build a DEV public/ first — `npx shadow-cljs
+// compile app`), one server per locale. The demos are the course's world: the
+// read-only «Platform — production» and its ontology, and «Platform — practice»,
+// a duplicate made at start (the course's own «in a duplicate»), where a scene
+// writes. The big graph and the draft ontology come from shots-data.js.
+//
+// Each topic (SHOT below) gets a STILL — 1280×800, light theme, the control the
+// topic is about ringed in the app's accent (`mark`; a first topic's also an
+// arrow: «start here») — and may get an ANIMATION of the flow its worked example
+// walks (≤ 8 s, a visible pointer and its taps; recorded by the page's
+// screencast, put together by Pillow). Both are WebP: public/img/guide/<locale>/
+// <name>.webp (animated WebP for the flows, its last frame <name>-still.webp
+// for a reader who asks for less motion). kg/demo/shots.json keeps topic →
+// {still, anim} and each file's words in ru/de/en (ALT); build_courses.py puts
+// the still on the topic's explanation and the animation on its worked example
+// (`:media-ref`, `:media-alt`, `:media-still`), and is rerun at the end. No
+// name given = every still and animation.
+//
+// The images are committed (make bundle copies public/img): rerun this after a
+// UI change, then commit public/img/guide, shots.json and the guide's logs; a
+// shipped log whose text changed is replaced on an existing server at its next
+// start (demos/seed!). SHOTS_KEEP=<dir> keeps the raw screenshots to look at.
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const ROOT = path.resolve(__dirname, '../..');
 const puppeteer = require(path.join(ROOT, 'node_modules/puppeteer-core'));
-const { startApp, demoLog } = require(path.join(ROOT, 'test/lib/app'));
+const { startApp } = require(path.join(ROOT, 'test/lib/app'));
 const { fakeModel } = require(path.join(ROOT, 'test/lib/fake-model'));
 const d = require('./shots-data');
 const D = { ru: d.at('ru'), de: d.at('de'), en: d.at('en') };
@@ -30,18 +40,18 @@ const args = process.argv.slice(2);
 const li = args.indexOf('--locale');
 const LOCALES = li >= 0 ? args.splice(li, 2)[1].split(',') : ['ru', 'de', 'en'];
 const IMG = path.join(ROOT, 'public/img/guide');
+// SHOTS_KEEP=<dir>: the raw screenshots (and a failed mark's page) kept there, to look at
+const KEEP = process.env.SHOTS_KEEP;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'loretile-shots-'));
-const GUIDE = (loc) => 'urn:acme:guide:' + loc;
-// the graphs this device opened; the big one only for its own scenes (every
-// registered graph is kept current, and the landscape's 5 000 topics slowed each page)
-const REGISTRY = (loc, gid) => { const t = D[loc].title; return `[{:id "${d.DATA}" :title "${t(d.DATA)}" :ontology "${d.ONT}" :server? true} {:id "${d.ONT}" :title "${t(d.ONT)}" :ontology "ontology" :server? true} {:id "${GUIDE(loc)}" :title "Loretile" :server? true}${gid === d.BIG ? ` {:id "${d.BIG}" :title "${t(d.BIG)}" :ontology "${d.LAND}" :server? true}`
-  : /:intake-/.test(gid) ? ` {:id "${gid}" :title "${t(d.DATA)}" :ontology "${d.ONT}" :server? true}`
-  : gid === d.DRAFT ? ` {:id "${d.DRAFT}" :title "${t(d.DRAFT)}" :ontology "ontology" :server? true}` : ''}]`; };
+const PROD = 'urn:loretile:demo:platform', MODEL = 'urn:loretile:demo:platform-model', GUIDE = 'urn:loretile:demo:guide';
+const PRACTICE = 'urn:acme:platform:practice';
+const L = (ru, de, en) => ({ ru, de, en });
+const PRACTICE_T = L('Платформа — учебная', 'Plattform — Übung', 'Platform — practice');
+const enc = encodeURIComponent;
 
-// one page on graph `gid` in `loc`; `script`: the fake model's replies in turn;
-// `gid` null: a first visit — no graph on this device
-async function open(browser, base, gid, loc, { hash = '', script = null } = {}) {
-  const page = await browser.newPage();
+// one page in `loc`; `hash` the route (#/g/<urn>… opens a graph); `script`: the fake model's replies in turn
+async function open(c, hash, { script = null, wait = true } = {}) {
+  const page = await c.browser.newPage();
   page.on('pageerror', (e) => console.log('  PAGE ERROR', e.message));
   page.setDefaultNavigationTimeout(120000);
   await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1 });
@@ -57,336 +67,690 @@ async function open(browser, base, gid, loc, { hash = '', script = null } = {}) 
       return orig(url, opts);
     };
   }, script);
-  await page.goto(base, { waitUntil: 'load' });
-  await page.evaluate((gid, loc, reg) => {
+  await page.goto(c.base, { waitUntil: 'load' });
+  await page.evaluate((loc) => {
     localStorage.clear(); sessionStorage.clear();
     localStorage.setItem('loretile-locale', loc); localStorage.setItem('loretile-theme', 'light');
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
-    if (gid) {
-      localStorage.setItem('loretile-graphs', reg);
-      // the open graph is per tab (sessionStorage first, then localStorage)
-      localStorage.setItem('loretile-graph', `"${gid}"`); sessionStorage.setItem('loretile-graph', `"${gid}"`);
-    }
     localStorage.setItem('loretile-author', '{:id "a-docs" :name "Alex"}');
-  }, gid, loc, REGISTRY(loc, gid));
+  }, c.loc);
   await page.reload({ waitUntil: 'load' });
-  if (gid) await page.waitForFunction(() => window.loretile && loretile.store && !loretile.store.loading_QMARK_(), { timeout: 90000, polling: 100 });
-  if (hash) await page.goto(base + hash, { waitUntil: 'load' });
+  // the app settles on its first route (a first visit: the Graphs view), then the hash
+  // changes — never a reload after it: a reload on a deep link lands on «#/»
+  await page.waitForFunction(() => window.loretile && loretile.store, { timeout: 60000, polling: 100 });
   await sleep(1500);
+  await page.goto(c.base + (hash || '#/graphs'), { waitUntil: 'load' });
+  const gid = /^#\/g\/([^/]+)/.exec(hash || '');
+  if (wait && gid) {
+    const want = decodeURIComponent(gid[1]);
+    for (let i = 0; ; i++) {
+      const ok = await page.waitForFunction((g) => cljs.core.deref(loretile.store.current) === g && !loretile.store.loading_QMARK_(),
+        { timeout: 20000, polling: 100 }, want).then(() => true, () => false);
+      if (ok) break;
+      if (i === 2) throw new Error('the graph did not open: ' + want + ' at ' + await page.evaluate(() => location.hash));
+      await page.evaluate((h) => { location.hash = h; }, hash);
+    }
+  }
+  await sleep(1800);
   return page;
 }
+const G = (gid, rest = '') => `#/g/${enc(gid)}${rest ? '/' + rest : ''}`;
+const map = (c, gid = PROD, o) => open(c, G(gid), o).then(async (p) => { await sleep(1500); return p; });
+const node = (c, gid, id, o) => open(c, G(gid, 'c/' + enc(id)), o).then(async (p) => { await sleep(1200); return p; });
 
-// the centre of the map node titled `title` (`D[loc].name[id]`: a node's title in that locale)
+// the centre of the map node titled `title`
 const nodeAt = (page, title) => page.evaluate((title) => {
   const g = [...document.querySelectorAll('svg.graph .node')].find((n) => n.textContent.trim().startsWith(title));
   if (!g) return null;
   const b = (g.querySelector('circle') || g).getBoundingClientRect();
   return [b.x + b.width / 2, b.y + b.height / 2];
 }, title);
-// the box of the first element matching `sel`, grown by `pad`, kept on the page
-const boxOf = (page, sel, pad = 12) => page.evaluate((sel, pad) => {
-  const e = document.querySelector(sel); if (!e) return null;
-  const b = e.getBoundingClientRect();
-  const x = Math.max(0, b.x - pad), y = Math.max(0, b.y - pad);
-  return { x, y, width: Math.min(innerWidth - x, b.width + 2 * pad), height: Math.min(innerHeight - y, b.height + 2 * pad) };
-}, sel, pad);
-// a typed field's row by its raw name (the label reads in words; `data-field` keeps
-// the name), scrolled to; then its ⓘ focused — a scroll closes the tip, so it waits for the scroll first
-const clickField = async (page, field, cls = '.field-info') => {
-  await page.evaluate((field) => {
-    const row = document.querySelector(`.node-props .field-name[data-field="${field}"]`);
-    if (row) row.scrollIntoView({ block: 'center' });
-  }, field);
-  await sleep(600);
-  return page.evaluate((field, cls) => {
-    const row = document.querySelector(`.node-props .field-name[data-field="${field}"]`);
-    const b = row && row.closest('.field-head').querySelector(cls); if (b) b.focus(); return !!row;
-  }, field, cls);
-};
+const nameOf = (c, id) => D[c.loc].name[id];
 const scrollSel = (page, sel, block = 'start') => page.evaluate((sel, block) => {
   const e = document.querySelector(sel); if (e) e.scrollIntoView({ block }); return !!e;
 }, sel, block);
-const scrollTo = (page, text) => page.evaluate((text) => {
-  const e = [...document.querySelectorAll('.panel h3, .panel h4, .panel .field-name')].find((h) => h.textContent.includes(text));
-  if (e) e.scrollIntoView({ block: 'start' }); return !!e;
-}, text);
+// the first element matching `sel` whose text matches `re` (or any), clicked in the page
+const clickText = (page, sel, re) => page.evaluate((sel, src) => {
+  const e = [...document.querySelectorAll(sel)].find((x) => !src || new RegExp(src, 'i').test(x.textContent));
+  if (e) e.click(); return !!e;
+}, sel, re ? re.source : null);
+const step = (page, edn) => page.evaluate((s) => window.loretileSceneStep(s), edn);
 
-// SCENES: name → async (ctx) → the page to shoot, or [page, clip]. ctx: {browser, base, loc}
-const panel = async (c, gid, id, prep) => {
-  const p = await open(c.browser, c.base, gid, c.loc, { hash: '#/c/' + id });
-  await sleep(1200);
-  if (prep) await prep(p);
-  await sleep(500);
-  return p;
-};
-// views saved on the data graph through the server's API (the author's name is the owner)
-const saveView = (base, view) => fetch(base + 'api/graph/view-save', { method: 'POST', headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ graph: d.DATA, view: { owner: 'Alex', ...view } }) }).then((r) => r.json());
+// --- the mark: a ring (and an arrow) in the app's accent, drawn over the page ---------------
+// `target`: a selector (its first match — `{text}` narrows it to one whose text matches),
+// a box {x y width height}, or [x, y, r] a circle round a point
+async function mark(page, target, { arrow = false, pad = 6, text = null, all = false, dir = null, last = false, from = 0 } = {}) {
+  const ok = await page.evaluate((target, arrow, pad, text, all, dir, last, from) => {
+    const boxes = [];
+    if (typeof target === 'string') {
+      const es = [...document.querySelectorAll(target)].filter((e) => {
+        const b = e.getBoundingClientRect(); return b.width && b.height && (!text || new RegExp(text, 'i').test(e.textContent));
+      });
+      // the part of it on screen: cut by every scrolling ancestor (a long list in the popup)
+      const seen = (e) => {
+        let { left: x0, top: y0, right: x1, bottom: y1 } = e.getBoundingClientRect();
+        for (let a = e.parentElement; a; a = a.parentElement) {
+          if (!/auto|scroll|hidden/.test(getComputedStyle(a).overflowY)) continue;
+          const r = a.getBoundingClientRect();
+          x0 = Math.max(x0, r.left); y0 = Math.max(y0, r.top); x1 = Math.min(x1, r.right); y1 = Math.min(y1, r.bottom);
+        }
+        return { x: x0, y: y0, width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) };
+      };
+      const pick = last ? es.slice(-1) : all ? es.slice(from) : es.slice(from, from + 1);
+      for (const e of pick) boxes.push(seen(e));
+    } else if (Array.isArray(target)) {
+      const [x, y, r] = target; boxes.push({ x: x - r, y: y - r, width: 2 * r, height: 2 * r, round: true });
+    } else boxes.push(target);
+    if (!boxes.length) return false;
+    const acc = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#7a5c3e';
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'shot-mark');
+    svg.setAttribute('style', 'position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483646;pointer-events:none;overflow:visible');
+    const W = innerWidth, H = innerHeight;
+    let html = `<defs><marker id="shot-head" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="${acc}"/></marker></defs>`;
+    for (const b0 of boxes) {
+      const b = { x: Math.max(3, b0.x - pad), y: Math.max(3, b0.y - pad) };
+      b.w = Math.min(W - 3, b0.x + b0.width + pad) - b.x; b.h = Math.min(H - 3, b0.y + b0.height + pad) - b.y;
+      const rx = b0.round ? Math.min(b.w, b.h) / 2 : 10;
+      html += `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="${rx}" fill="none" stroke="${acc}" stroke-opacity=".22" stroke-width="11"/>`
+        + `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="${rx}" fill="none" stroke="${acc}" stroke-width="3.5"/>`;
+      if (arrow) {
+        // from the page's middle side towards the ring: ends just outside it
+        const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+        let [dx, dy] = dir || [W / 2 - cx, H / 2 - cy]; const n = Math.hypot(dx, dy) || 1; dx /= n; dy /= n;
+        if (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2) { dx = -0.7; dy = 0.7; }
+        const t = Math.min(dx ? (b.w / 2) / Math.abs(dx) : 1e9, dy ? (b.h / 2) / Math.abs(dy) : 1e9);
+        const ex = cx + dx * (t + 10), ey = cy + dy * (t + 10);
+        const sx = Math.min(W - 10, Math.max(10, ex + dx * 130)), sy = Math.min(H - 10, Math.max(10, ey + dy * 130));
+        html += `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="#fff" stroke-width="10" stroke-linecap="round"/>`
+          + `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${acc}" stroke-width="6" stroke-linecap="round" marker-end="url(#shot-head)"/>`;
+      }
+    }
+    svg.innerHTML = html;
+    document.body.appendChild(svg);
+    return true;
+  }, target, arrow, pad, text, all, dir, last, from);
+  if (!ok && KEEP) await page.screenshot({ path: path.join(KEEP, `fail-${Date.now()}.png`) });
+  if (!ok) throw new Error('nothing to mark: ' + JSON.stringify(target) + (text ? ' ' + text : ''));
+  return page;
+}
+
+// --- the pointer of an animation: an arrow that follows the mouse, a ring at each tap --------
+async function pointer(page) {
+  await page.evaluate(() => {
+    const acc = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#7a5c3e';
+    const cur = document.createElement('div');
+    cur.setAttribute('style', 'position:fixed;left:0;top:0;width:26px;height:26px;z-index:2147483647;pointer-events:none;transform:translate(640px,420px)');
+    cur.innerHTML = '<svg width="26" height="26" viewBox="0 0 26 26"><path d="M3 2 L3 21 L8 16.5 L11.5 24 L15 22.5 L11.5 15 L18 15 Z" fill="#1d1a16" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+    document.body.appendChild(cur);
+    const at = (e) => { cur.style.transform = `translate(${e.clientX - 3}px,${e.clientY - 2}px)`; };
+    window.addEventListener('pointermove', at, true); window.addEventListener('mousemove', at, true);
+    window.addEventListener('pointerdown', (e) => {
+      const r = document.createElement('div');
+      r.setAttribute('style', `position:fixed;left:${e.clientX - 22}px;top:${e.clientY - 22}px;width:44px;height:44px;border-radius:50%;`
+        + `border:3px solid ${acc};background:${acc}33;z-index:2147483646;pointer-events:none;transition:transform .45s ease-out,opacity .45s ease-out;transform:scale(.4);opacity:1`);
+      document.body.appendChild(r);
+      requestAnimationFrame(() => requestAnimationFrame(() => { r.style.transform = 'scale(1.25)'; r.style.opacity = '0'; }));
+      setTimeout(() => r.remove(), 700);
+    }, true);
+  });
+  page.__at = [640, 420];
+}
+async function moveTo(page, x, y) {
+  const [x0, y0] = page.__at || [640, 420];
+  const steps = Math.max(8, Math.round(Math.hypot(x - x0, y - y0) / 28));
+  await page.mouse.move(x, y, { steps }); page.__at = [x, y];
+}
+async function tap(page, x, y, opts) { await moveTo(page, x, y); await sleep(180); await page.mouse.click(x, y, opts); await sleep(250); }
+// the centre of the first element matching `sel` (whose text matches `re`)
+const centre = (page, sel, re) => page.evaluate((sel, src) => {
+  const e = [...document.querySelectorAll(sel)].find((x) => { const b = x.getBoundingClientRect(); return b.width && (!src || new RegExp(src, 'i').test(x.textContent)); });
+  if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const b = e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2];
+}, sel, re ? re.source : null);
+async function tapSel(page, sel, re) {
+  const at = await centre(page, sel, re);
+  if (!at && KEEP) await page.screenshot({ path: path.join(KEEP, `fail-tap-${Date.now()}.png`) });
+  if (!at) throw new Error('nothing to tap: ' + sel + (re ? ' ' + re : ''));
+  await tap(page, ...at);
+}
+const typeSlow = (page, text) => page.keyboard.type(text, { delay: 55 });
+
+// --- STILLS: name → async (ctx) → the page to shoot (marked), or [page, clip] -------------
 const VIEWS = {
   ru: [['Цепочка оплаты', 'Как оформление заказа доходит до уведомлений?'], ['Всё, чем владеет команда платежей', null]],
   de: [['Zahlungskette', 'Wie erreicht der Checkout die Benachrichtigungen?'], ['Alles, was dem Payments-Team gehört', null]],
-  en: [['Payment chain', 'How does the checkout reach notifications?'], ['Payments team services', null]],
+  en: [['Payment chain', 'How does the checkout reach notifications?'], ['Everything the payments team owns', null]],
+};
+const saveViews = (c) => Promise.all(VIEWS[c.loc].map(([title, prompt], i) => c.op('view-save', { graph: PRACTICE, view: { owner: 'Alex',
+  id: `v-${i}-${c.loc}`, title, prompt, pinned: !i,
+  recipe: i ? [{ step: 'expand', id: 'team-payments', depth: 1 }]
+    : [{ step: 'path', from: 'checkout-api', to: 'notification-service', relation: 'calls', 'max-paths': 4 }] } })));
+// a query's view, its editor open with the text
+async function queryScene(c, text, { run = true } = {}) {
+  const p = await map(c, PROD);
+  await p.click('.views-dd summary'); await sleep(700);
+  await p.click('.views-dd .view-new-query'); await sleep(800);
+  await p.evaluate(() => { document.querySelector('.views-dd').open = false; });
+  await p.evaluate(() => { const t = document.querySelector('.query-panel textarea'); t.focus(); t.select(); });
+  await p.keyboard.press('Backspace');
+  await p.keyboard.type(text);
+  await sleep(700);
+  if (run) { await p.click('.query-panel .query-run').catch(() => {}); await sleep(3000); }
+  return p;
+}
+const Q = {
+  nodes: 'MATCH (s:Service) RETURN s',
+  where: 'MATCH (s:Service) WHERE s.tier = "critical" AND s.language = "go" RETURN s',
+  links: 'MATCH (s:Service)-[:core/owned-by]->(t:Team {id: "team-payments"}) RETURN s, t',
+  direction: 'MATCH (x:Service)-[:calls]->(p:Service {id: "payment-service"}) RETURN x, p',
+  steps: 'MATCH (c:Service {id: "checkout-api"})-[:calls*1..3]->(t) RETURN c, t',
+  missing: 'MATCH (s:Service) WHERE NOT EXISTS { (s)-[:core/owned-by]->(:Team) } RETURN s',
+  count: 'MATCH (s:Service) RETURN s.tier AS tier, count(*) AS n ORDER BY n DESC',
+  parts: 'MATCH (s:Service) WHERE s.tier = "critical" RETURN s\nUNION MATCH (q:Queue) RETURN q\nEXCEPT MATCH (n) WHERE n.id IN ["edge-gateway"] RETURN n',
+  help: 'MATCH (s:Servise) WHERE s.tier = critical RETURN s',
 };
 const SCENES = {
+  // where to start: the Graphs view, an arrow at the example to open
+  'start-graphs': async (c) => {
+    const p = await open(c, '#/graphs'); await sleep(800);
+    return mark(p, '.graph-list .entity-row .entity-title', { text: D[c.loc].title(d.DATA), arrow: true, dir: [-1, -0.25] });
+  },
+  // where to start for IT: a fresh server's first screen, the arrow at the first graph's name
   'first-visit': async (c) => {
-    const p = await open(c.browser, c.base, null, c.loc, { hash: '#/graphs' });
-    await p.waitForSelector('.first-visit .new-graph-title', { timeout: 20000 });
-    await p.type('.first-visit .new-graph-title', { ru: 'Каталог сервисов', de: 'Dienstkatalog', en: 'Service catalogue' }[c.loc]);
-    await sleep(800); return p;
-  },
-  'graph-switch': async (c) => {
-    const p = await open(c.browser, c.base, d.DATA, c.loc); await sleep(2000);
-    await p.click('.graph-switch .graph-name'); await sleep(600); return p;
-  },
-  'remove-ring': async (c) => {
-    const p = await open(c.browser, c.base, d.DATA, c.loc); await sleep(2500);
-    const at = await nodeAt(p, D[c.loc].name['checkout-api']); if (at) { await p.mouse.click(...at); await sleep(900); }
-    const del = await p.$('.orbit-del'); const b = del && await del.boundingBox();
-    if (b) { await p.mouse.click(b.x + b.width / 2, b.y + b.height / 2); await sleep(1500); }
-    // close round the topic: the countdown ring is small on the whole map
-    const [x, y] = at || [640, 400];
-    const w = 560, h = 350, cx = Math.min(Math.max(0, x - w / 2), 1280 - w), cy = Math.min(Math.max(0, y - h / 2), 800 - h);
-    return [p, { x: cx, y: cy, width: w, height: h }];
-  },
-  'views-dd': async (c) => {
-    const [[t1, prompt], [t2]] = VIEWS[c.loc];
-    await saveView(c.base, { id: 'v-chain-' + c.loc, title: t1, prompt, pinned: true,
-      recipe: [{ step: 'path', from: 'checkout-api', to: 'notification-service', relation: 'calls', 'max-paths': 4 }] });
-    await saveView(c.base, { id: 'v-team-' + c.loc, title: t2, recipe: [{ step: 'expand', id: 'team-payments', depth: 1 }] });
-    const p = await open(c.browser, c.base, d.DATA, c.loc); await sleep(2500);
-    await p.click('.views-dd summary'); await sleep(1200);
-    await p.click('.views-dd .view-more').catch(() => {}); await sleep(600);
-    return p;
-  },
-  'map': async (c) => { const p = await open(c.browser, c.base, d.DATA, c.loc); await sleep(2500); return p; },
-  'selected': async (c) => {
-    const p = await open(c.browser, c.base, d.DATA, c.loc); await sleep(2500);
-    const at = await nodeAt(p, D[c.loc].name['checkout-api']); if (at) { await p.mouse.click(...at); await sleep(800); }
-    return p;
-  },
-  'node-menu': async (c) => {
-    const p = await open(c.browser, c.base, d.DATA, c.loc); await sleep(2500);
-    const at = await nodeAt(p, D[c.loc].name['checkout-api']); if (at) { await p.mouse.click(...at, { button: 'right' }); await sleep(700); }
-    return p;
+    const p = await open(c, '#/graphs');
+    await p.waitForSelector('.new-graph-title', { timeout: 20000 });
+    return mark(p, '.new-graph-title', { arrow: true });
   },
   'palette': async (c) => {
-    const p = await open(c.browser, c.base, d.DATA, c.loc); await sleep(2000);
+    const p = await map(c, PROD);
     await p.keyboard.down('Control'); await p.keyboard.press('k'); await p.keyboard.up('Control'); await sleep(400);
-    await p.keyboard.type({ ru: 'плат', de: 'zahl', en: 'pay' }[c.loc]); await sleep(700);
-    return p;
+    await p.keyboard.type({ ru: 'главн', de: 'haupt', en: 'ledger' }[c.loc]); await sleep(900);
+    return mark(p, '.cmd-palette');
   },
-  'expand': async (c) => {
-    const p = await open(c.browser, c.base, d.DATA, c.loc);
-    // the recipe the topic explains: «only this» on payment-service, then its neighbours by «calls»
-    await p.evaluate(() => window.loretileSceneStep('{:step "show" :ids ["payment-service"]}'));
-    await sleep(1500);
-    await p.evaluate(() => window.loretileSceneStep('{:step "expand" :id "payment-service" :relation "calls"}'));
-    await sleep(3000); return p;
+  'selected': async (c) => {
+    const p = await map(c, PRACTICE);
+    const at = await nodeAt(p, nameOf(c, 'payment-service')); if (at) { await p.mouse.click(...at); await sleep(900); }
+    return mark(p, '.rail .nav-add', { arrow: true });
   },
-  'path': async (c) => {
-    const p = await open(c.browser, c.base, d.DATA, c.loc);
-    await p.evaluate(() => window.loretileSceneStep('{:step "path" :from "edge-gateway" :to "notification-service" :relation "calls" :max-paths 4}'));
-    await sleep(3000); return p;
+  'make-own': async (c) => { const p = await map(c, PROD); return mark(p, '.original-note .duplicate-open', { arrow: true }); },
+  'ontology-map': async (c) => { const p = await map(c, MODEL); return mark(p, 'svg.graph .node', { text: '^' + typeTitle(c, 'Service') }); },
+  // Service implements Operated, Operated extends Owned: the chain ringed
+  'onto-chain': async (c) => {
+    const p = await map(c, MODEL);
+    const ts = await p.evaluate((ids) => ids.map((id) => {
+      const n = cljs.core.get(cljs.core.get(loretile.store.kg(), cljs.core.keyword('concepts')), id);
+      return n ? cljs.core.get(n, cljs.core.keyword('title')) : id;
+    }), ['Service', 'Operated', 'core/Owned']);
+    return mark(p, 'svg.graph .node', { text: '^(' + ts.join('|') + ')', all: true });
   },
-  'find': async (c) => {
-    const p = await open(c.browser, c.base, d.DATA, c.loc);
-    await p.evaluate((q) => window.loretileSceneStep(`{:step "find" :query "${q}"}`), { ru: 'плат', de: 'zahl', en: 'payment' }[c.loc]);
-    await sleep(3000); return p;
+  // a team's links, grouped: «Owns ← 8» opened (the relation's inverse words)
+  'popup-links': async (c) => {
+    const p = await node(c, PROD, 'team-payments');
+    await p.click('.rel-group-head').catch(() => {}); await sleep(700);
+    await scrollSel(p, '.rel-groups', 'start'); await sleep(500); return mark(p, '.rel-groups');
   },
-  'asof': async (c) => {
-    const p = await open(c.browser, c.base, d.DATA, c.loc); await sleep(2000);
-    await p.click('.nav-asof').catch(() => {}); await sleep(600); return p;
+  'popup-fields': async (c) => { const p = await node(c, PROD, 'payment-service'); return mark(p, '.node-props'); },
+  'onto-service-tree': async (c) => { const p = await node(c, MODEL, 'Service'); await scrollSel(p, '.decl-tree', 'start'); await sleep(500); return mark(p, '.decl-tree'); },
+  // an interface: its badge in the window, its node on the map (dashed)
+  'onto-operated': async (c) => {
+    const p = await node(c, MODEL, 'Operated');
+    return mark(p, '.panel *', { text: '^\\s*(Interface|Schnittstelle|Интерфейс)\\s*$' });
   },
-  'popup': (c) => panel(c, d.DATA, 'payment-service'),
-  'popup-info': (c) => panel(c, d.DATA, 'payment-service', (p) => clickField(p, 'slo')),
-  'popup-enum': (c) => panel(c, d.DATA, 'payment-service', (p) => clickField(p, 'regions', '.no-such')),
-  // a team's links, grouped: «owns ← 5» (the relation's inverse words)
-  'popup-links': (c) => panel(c, d.DATA, 'team-payments', (p) => scrollSel(p, '.rel-groups', 'center')),
-  'onto-service-tree': (c) => panel(c, d.ONT, 'Service', (p) => scrollSel(p, '.decl-tree', 'start')),
-  // a declaration that contradicts itself, refused at once (principle «sound»): Service's
-  // slo written with min 99.9 above its max 90 — the banner says why, nothing is written
-  'onto-sound': (c) => panel(c, d.ONT, 'Service', async (p) => {
-    await scrollSel(p, '.decl-tree', 'start');
-    // twice: the first edit of a session also names its author, and that confirmation clears the banner
-    for (let k = 0; k < 2; k++) {
-      await p.evaluate(() => {
-        const v = (...xs) => cljs.core.PersistentVector.fromArray(xs, true);
-        const fields = cljs.core.get_in(loretile.store.kg(), v(cljs.core.keyword('concepts'), 'Service', cljs.core.keyword('properties'), 'fields'));
-        // the declaration the topic shows: {"value": "number", "min": 99.9, "max": 90}
-        const crossed = cljs.core.assoc(fields, 'slo', cljs.reader.read_string('{"value" "number" "min" 99.9 "max" 90}'));
-        loretile.store.append_BANG_(cljs.reader.read_string(
-          `{:ev/type :change :ops [[:node-set "Service" {:properties {"fields" ${cljs.core.pr_str(crossed)}}}]]}`));
-      });
-      await sleep(1500);
-    }
-  }),
+  'popup-info': async (c) => {
+    const p = await node(c, PRACTICE, 'payment-service');
+    await p.evaluate(() => { const r = document.querySelector('.node-props .field-name[data-field="slo"]'); if (r) r.scrollIntoView({ block: 'center' }); });
+    await sleep(600);
+    await p.evaluate(() => { const r = document.querySelector('.node-props .field-name[data-field="slo"]'); const b = r && r.closest('.field-head').querySelector('.field-info'); if (b) b.focus(); });
+    await sleep(600);
+    return mark(p, '.field-tip.on');
+  },
   'onto-model-check': async (c) => {
     await c.seedDraft();
-    const p = await open(c.browser, c.base, d.DRAFT, c.loc, { hash: '#/ontology' });
-    await sleep(800); await scrollSel(p, '.model-check', 'start'); await sleep(400); return p;
+    const p = await open(c, G(d.DRAFT));
+    await p.goto(c.base + '#/ontology', { waitUntil: 'load' }); await sleep(1500);
+    await scrollSel(p, '.model-check', 'center'); await sleep(500);
+    return mark(p, '.model-check');
   },
-  'ontology-map': async (c) => { const p = await open(c.browser, c.base, d.ONT, c.loc); await sleep(2500); return p; },
-  'onto-operated': (c) => panel(c, d.ONT, 'Operated'),
-  'onto-slug': (c) => panel(c, d.ONT, 'slug'),
-  'onto-team': (c) => panel(c, d.ONT, 'Team'),
-  'onto-release': (c) => panel(c, d.ONT, 'Release'),
-  'ontology-page': (c) => open(c.browser, c.base, d.DATA, c.loc, { hash: '#/ontology' }),
-  // the competency questions: the tracker, and the relations no question needs
-  'onto-ontology-page': async (c) => {
-    const p = await open(c.browser, c.base, d.ONT, c.loc, { hash: '#/ontology' });
-    await sleep(600); await scrollSel(p, 'section.cqs', 'start'); await sleep(400); return p;
+  'rebind': async (c) => {
+    const p = await open(c, G(PRACTICE)); await p.goto(c.base + '#/ontology', { waitUntil: 'load' }); await sleep(1500);
+    await scrollSel(p, 'section.rebind', 'center'); await sleep(400);
+    return mark(p, '.rebind-open, section.rebind');
   },
-  'graphs-page': (c) => open(c.browser, c.base, d.DATA, c.loc, { hash: '#/graphs' }),
-  'settings': (c) => open(c.browser, c.base, d.DATA, c.loc, { hash: '#/settings' }),
-  'commands': async (c) => {
-    const p = await open(c.browser, c.base, d.DATA, c.loc, { hash: '#/chat' });
-    await p.focus('.composer textarea'); await p.type('.composer textarea', '/'); await sleep(600); return p;
+  'includes': async (c) => {
+    const p = await open(c, G(MODEL)); await p.goto(c.base + '#/ontology', { waitUntil: 'load' }); await sleep(1500);
+    await scrollSel(p, 'section.includes', 'center'); await sleep(400);
+    return mark(p, 'section.includes');
   },
-  'talk': async (c) => {
-    const n = D[c.loc].name, chain = (mid) => [n['checkout-api'], n[mid], n['notification-service']].join(' → ');
-    const script = [{ tools: [{ name: 'view-path', args: { from: n['checkout-api'], to: n['notification-service'], relation: 'calls' } }] },
-      { concepts: [], note: { ru: `Две цепочки вызовов: ${chain('order-service')} и ${chain('payment-service')}. Сохранить как вид?`,
-        de: `Zwei Aufrufketten: ${chain('order-service')} und ${chain('payment-service')}. Als Ansicht speichern?`,
-        en: `Two chains of calls: ${chain('order-service')}, and ${chain('payment-service')}. Save this as a view?` }[c.loc] }];
-    const p = await open(c.browser, c.base, d.DATA, c.loc, { hash: '#/chat', script });
-    await p.type('.composer textarea', { ru: 'Как оформление заказа доходит до уведомлений?', de: 'Wie erreicht der Checkout die Benachrichtigungen?', en: 'How does the checkout reach notifications?' }[c.loc]);
-    await p.click('.composer button.primary'); await sleep(5000); return p;
+  'expand': async (c) => {
+    const p = await map(c, PROD);
+    await step(p, '{:step "show" :ids ["payment-service"]}'); await sleep(1500);
+    await step(p, '{:step "expand" :id "payment-service" :relation "calls"}'); await sleep(3000);
+    return mark(p, '.view-bar');
   },
-  'tools': async (c) => {
-    const script = [{ tools: [{ name: 'search-nodes', args: { query: { ru: 'платеж', de: 'zahlung', en: 'payment' }[c.loc] } }] },
-      { concepts: [], note: { ru: 'Платежами занимаются Платёжный сервис (критичный, 8 реплик) и Сервис главной книги; обоими владеет Команда платежей.',
-        de: 'Um Zahlungen kümmern sich der Zahlungsdienst (kritisch, 8 Replikate) und der Hauptbuch-Dienst; beide gehören dem Payments-Team.',
-        en: 'Payments are handled by Payment service (critical, 8 replicas) and Ledger service; the Payments team owns both.' }[c.loc] }];
-    const p = await open(c.browser, c.base, d.DATA, c.loc, { hash: '#/chat', script });
-    await p.type('.composer textarea', { ru: 'Кто занимается платежами?', de: 'Wer kümmert sich um Zahlungen?', en: 'Who handles payments?' }[c.loc]);
-    await p.click('.composer button.primary'); await sleep(4000); return p;
+  'filter-panel': async (c) => {
+    const p = await map(c, PROD);
+    await p.click('.nav-filter'); await sleep(900);
+    return mark(p, '.filter-card');
+  },
+  'views-dd': async (c) => {
+    await saveViews(c);
+    const p = await map(c, PRACTICE);
+    await p.click('.views-dd summary'); await sleep(1000);
+    return mark(p, '.views-dd .view-row', { text: VIEWS[c.loc][1][0] });
+  },
+  'home': async (c) => {
+    const p = await open(c, '#/home'); await sleep(2500);
+    // the two tiles a query made: a number and a bar chart
+    return mark(p, '.tile', { all: true, from: 3 });
+  },
+  'big-star': async (c) => {
+    await c.seedBig(); const p = await open(c, G(d.BIG));
+    await p.waitForFunction(() => document.querySelectorAll('svg.graph .node').length > 10, { timeout: 120000 });
+    await sleep(3000); return mark(p, 'nav.levels');
+  },
+  'asof': async (c) => {
+    const p = await map(c, PROD); await p.click('.nav-asof').catch(() => {}); await sleep(800);
+    return mark(p, '.asof-pop, .asof-wrap');
+  },
+  'conversations': async (c) => {
+    const p = await node(c, PRACTICE, 'fraud-scoring');
+    // the animation (run just before) started it; alone, this starts it
+    if (!(await p.$('.conv-head'))) await startConversation(p, c, false);
+    await scrollSel(p, '.conv-head', 'start'); await sleep(300);
+    if (!(await p.$('.conv-msg'))) { await p.click('.conv-head').catch(() => {}); await sleep(800); }
+    await scrollSel(p, '.conv-head', 'start'); await sleep(500);
+    // the conversation as a whole: its heading and its thread
+    await p.evaluate(() => document.querySelector('.conv-head').parentElement.classList.add('shot-target'));
+    return mark(p, '.shot-target');
   },
   'intake': async (c) => {
     const reply = { concepts: [
-      { id: 'fraud-scoring-v2', title: { ru: 'Скоринг мошенничества v2', de: 'Betrugsbewertung v2', en: 'Fraud scoring v2' }[c.loc], definition: { ru: 'Новая модель оценки риска платежа.', de: 'Das neue Modell zur Risikobewertung einer Zahlung.', en: 'The new model that scores a payment\'s risk.' }[c.loc], type: 'Service' },
-      { id: 'refund-events', title: { ru: 'События возвратов', de: 'Erstattungsereignisse', en: 'Refund events' }[c.loc], definition: { ru: 'Очередь событий возврата.', de: 'Die Warteschlange der Erstattungsereignisse.', en: 'The queue of refund events.' }[c.loc], type: 'Queue' }], note: 'ok' };
-    // a copy of the production graph per locale: the proposals one run makes stay on the server
-    const gid = d.DATA + ':intake-' + c.loc;
-    await c.patch({ ...D[c.loc].data, graph: gid, id: 'intake-' + c.loc });
-    const p = await open(c.browser, c.base, gid, c.loc, { hash: '#/chat', script: [reply, { edges: [] }] });
-    const f = path.join(TMP, { ru: 'заметки-к-релизу.md', de: 'versionshinweise.md', en: 'release-notes.md' }[c.loc]);
-    fs.writeFileSync(f, { ru: '# Платежи 5.3\n\nСкоринг мошенничества v2 заменяет старую модель. Возвраты теперь публикуются в очередь refund-events.\n',
-      de: '# Payments 5.3\n\nBetrugsbewertung v2 ersetzt das alte Modell. Erstattungen gehen jetzt in die Queue refund-events.\n',
-      en: '# Payments 5.3\n\nFraud scoring v2 replaces the old scorer. Refunds now publish to a refund-events queue.\n' }[c.loc]);
+      { id: 'refunds-service', title: L('Сервис возвратов', 'Erstattungsdienst', 'Refunds service')[c.loc], definition: L('Проводит возвраты платежей.', 'Führt Zahlungserstattungen durch.', 'Carries out payment refunds.')[c.loc], type: 'Service' }], note: 'ok' };
+    const p = await open(c, G(PRACTICE), { script: [reply, { edges: [] }] });
+    await p.goto(c.base + '#/chat', { waitUntil: 'load' }); await sleep(800);
+    const f = path.join(TMP, { ru: 'заметка.md', de: 'notiz.md', en: 'note.md' }[c.loc]);
+    fs.writeFileSync(f, L('Сервис возвратов пишет в базу платежей, им владеет команда платежей.\n',
+      'Der Erstattungsdienst schreibt in die Zahlungsdatenbank und gehört dem Payments-Team.\n',
+      'The refunds service writes to the payments database and is owned by the payments team.\n')[c.loc]);
     const input = await p.$('.composer input[type=file]');
-    if (input) { await input.uploadFile(f); await sleep(1500); await p.click('.composer button.primary').catch(() => {}); await sleep(5000); }
-    return p;
+    if (input) { await input.uploadFile(f); await sleep(1500); await p.click('.composer button.primary').catch(() => {}); await sleep(2500); }
+    // the file card asks what to do: «Add its content to this graph» (the default) → Continue
+    await clickText(p, '.card button.primary, .card button', /^(Continue|Weiter|Продолжить)/); await sleep(5000);
+    return mark(p, '.card', { last: true });
   },
-  'learn': async (c) => {
-    const p = await open(c.browser, c.base, GUIDE(c.loc), c.loc, { hash: '#/course/loretile-guide' });
-    await sleep(800); await p.click('.take-course').catch(() => {}); await sleep(1000); return p;
+  'talk': async (c) => {
+    const p = await askPage(c); await p.type('.composer textarea', ASK[c.loc]);
+    await p.click('.composer button.primary'); await sleep(4500);
+    return mark(p, '.msgs .msg-llm', { last: true });
   },
-  'big-star': async (c) => {
-    await c.seedBig(); const p = await open(c.browser, c.base, d.BIG, c.loc);
-    await p.waitForFunction(() => document.querySelectorAll('svg.graph .node').length > 10, { timeout: 120000 });
-    await sleep(3000); return p;
+  'settings': async (c) => {
+    const p = await open(c, G(PROD)); await p.goto(c.base + '#/settings', { waitUntil: 'load' }); await sleep(1500);
+    await scrollSel(p, '.budget, section.budget', 'center'); await sleep(400);
+    return mark(p, '.budget, section.budget');
   },
-  'big-universe': async (c) => {
-    await c.seedBig(); const p = await open(c.browser, c.base, d.BIG, c.loc);
-    await p.waitForFunction(() => document.querySelectorAll('svg.graph .node').length > 10, { timeout: 120000 });
-    await sleep(1200);
-    await p.waitForSelector('.levels button', { timeout: 20000 }); await p.click('.levels button');
-    await p.waitForSelector('.gx-disc', { timeout: 60000 }); await sleep(2000);
-    return p;
+  // the queries course
+  'query-start': async (c) => {
+    const p = await map(c, PROD);
+    await step(p, '{:step "show" :ids ["payment-service"]}'); await sleep(1200);
+    await step(p, '{:step "expand" :id "payment-service"}'); await sleep(2500);
+    return mark(p, '.view-bar .vb-query', { arrow: true });
+  },
+  ...Object.fromEntries(Object.entries(Q).map(([k, text]) => ['query-' + k, async (c) => {
+    const p = await queryScene(c, text, { run: k !== 'help' });
+    return mark(p, k === 'count' ? '.query-table-wrap' : '.query-panel');
+  }])),
+  'query-filter': async (c) => {
+    const p = await map(c, PROD);
+    await p.click('.nav-filter'); await sleep(900);
+    await clickText(p, '.fx-item .fx-pick', /tier = "critical"/); await sleep(600);
+    if (await p.$('.filter-card')) await p.click('.nav-filter');
+    await sleep(2000);
+    return mark(p, '.nav-filter', { arrow: true });
+  },
+};
+// a node's window → «Start a conversation», a message, Send (`slow`: as a person types, the pointer moving)
+async function startConversation(p, c, slow) {
+  await scrollSel(p, '.conv-start-btn', 'center'); await sleep(400);
+  if (slow) await tapSel(p, '.conv-start-btn'); else await p.click('.conv-start-btn');
+  await sleep(500);
+  const text = L('Разве скоринг не критичный? Его вызывает Платёжный сервис.', 'Ist die Betrugsbewertung nicht kritisch? Der Zahlungsdienst ruft sie auf.',
+    'Shouldn\'t fraud scoring be critical? Payment service calls it.')[c.loc];
+  await p.focus('.conv-text');
+  if (slow) await typeSlow(p, text); else await p.keyboard.type(text);
+  await sleep(300);
+  if (slow) await tapSel(p, '.conv-send'); else await p.click('.conv-send');
+  await sleep(2200);
+  // a first message asks who is writing: a name, once
+  if (await p.$('.conv-name-input')) {
+    await p.type('.conv-name-input', 'Alex'); await p.click('.conv-name-save'); await sleep(1500);
+    if (await p.$('.conv-send')) { await p.click('.conv-send').catch(() => {}); await sleep(1500); }
+  }
+}
+const typeTitle = (c, id) => (D[c.loc].ontology.nodes.find((n) => n.id === id) || { title: id }).title;
+const ASK = L('Что пишет в «Базу платежей»?', 'Was schreibt in die Zahlungsdatenbank?', 'What writes to the payments database?');
+const askPage = (c) => {
+  const n = D[c.loc].name;
+  const script = [{ tools: [{ name: 'search-nodes', args: { query: n['payments-db'] || 'payments' } }] },
+    { concepts: [], note: L(`В «${n['payments-db']}» пишут «${n['payment-service']}» и «${n['ledger-service']}». Показать их на карте?`,
+      `In «${n['payments-db']}» schreiben «${n['payment-service']}» und «${n['ledger-service']}». Auf der Karte zeigen?`,
+      `“${n['payment-service']}” and “${n['ledger-service']}” write to “${n['payments-db']}”. Show them on the map?`)[c.loc] }];
+  return open(c, G(PROD), { script }).then(async (p) => { await p.goto(c.base + '#/chat', { waitUntil: 'load' }); await sleep(1000); return p; });
+};
+
+// --- ANIMATIONS: name → { open: ctx → page, act: (page, ctx) → … } — recorded from open's end --
+const ANIMS = {
+  // Graphs view → the example → Ctrl+K → the node: the map flies there, the halo
+  'anim-open-find': {
+    open: (c) => open(c, '#/graphs'),
+    act: async (p, c) => {
+      await sleep(500);
+      await tapSel(p, '.graph-list .entity-row .entity-title', new RegExp(D[c.loc].title(d.DATA)));
+      await sleep(2600);
+      await p.keyboard.down('Control'); await p.keyboard.press('k'); await p.keyboard.up('Control'); await sleep(400);
+      await typeSlow(p, { ru: 'главн', de: 'haupt', en: 'ledger' }[c.loc]); await sleep(600);
+      await p.keyboard.press('Enter'); await sleep(2600);
+    },
+  },
+  // the rail's «+», a type and a name; its required link «owned by» picked in the same form; Add
+  'anim-add-link': {
+    open: (c) => map(c, PRACTICE),
+    act: async (p, c) => {
+      await tapSel(p, '.rail .nav-add'); await sleep(400);
+      await p.select('select.node-type', 'Queue'); await sleep(400);
+      await tapSel(p, '.modal input:not(.picker-input), input:not(.picker-input):not([type=checkbox]):not([type=radio]):not([type=file])');
+      await p.keyboard.type(L('События возвратов', 'Erstattungsereignisse', 'Refund events')[c.loc], { delay: 30 });
+      await tapSel(p, 'input.picker-input');
+      await p.keyboard.type(nameOf(c, 'team-payments').slice(0, 4), { delay: 40 }); await sleep(700);
+      await tapSel(p, '.picker-opt', new RegExp(nameOf(c, 'team-payments'))); await sleep(300);
+      await tapSel(p, 'button.primary', /\S/); await sleep(1500);
+      // the new node's window: «owned by» the team
+      const at = await nodeAt(p, L('События возвратов', 'Erstattungsereignisse', 'Refund events')[c.loc]);
+      if (at) { await tap(p, ...at); await sleep(1600); }
+    },
+  },
+  // the filter button, a saved filter on, then off
+  'anim-filter': {
+    open: (c) => map(c, PROD),
+    act: async (p) => {
+      // on: the map keeps only what the filter names (the card closed to see it) …
+      await tapSel(p, '.nav-filter'); await sleep(600);
+      await tapSel(p, '.fx-item .fx-pick', /tier = "critical"/); await sleep(500);
+      if (await p.$('.filter-card')) await tapSel(p, '.nav-filter');
+      await sleep(1800);
+      // … and off again
+      await tapSel(p, '.nav-filter'); await sleep(500);
+      await tapSel(p, '.fx-item .fx-pick', /tier = "critical"/); await sleep(400);
+      if (await p.$('.filter-card')) await tapSel(p, '.nav-filter');
+      await sleep(1500);
+    },
+  },
+  // a question typed, the answer
+  'anim-ask': {
+    open: (c) => askPage(c),
+    act: async (p, c) => {
+      await tapSel(p, '.composer textarea'); await typeSlow(p, ASK[c.loc]); await sleep(300);
+      await tapSel(p, '.composer button.primary'); await sleep(3500);
+    },
+  },
+  // a node's window → «Start a conversation», a message, Send
+  'anim-discuss': {
+    open: (c) => node(c, PRACTICE, 'fraud-scoring'),
+    act: async (p, c) => {
+      await startConversation(p, c, true);
+      // the conversation, open under the node's links
+      await scrollSel(p, '.conv-head', 'center'); await sleep(300);
+      if (!(await p.$('.conv-msg'))) { await tapSel(p, '.conv-head'); await sleep(600); }
+      await scrollSel(p, '.conv-head', 'start'); await sleep(1200);
+    },
+  },
+  // the example's «Make my own graph…», a name, Create: the duplicate opens, writable
+  'anim-duplicate': {
+    open: (c) => map(c, PROD),
+    act: async (p, c) => {
+      await tapSel(p, '.original-note .duplicate-open'); await sleep(600);
+      await p.$eval('.duplicate-form .duplicate-name', (e) => e.select());
+      await typeSlow(p, L('Моя платформа', 'Meine Plattform', 'My platform')[c.loc]); await sleep(300);
+      await tapSel(p, '.duplicate-form .duplicate-go'); await sleep(2400);
+      // your own graph: the rail's «+» is there now
+      const plus = await centre(p, '.rail .nav-add'); if (plus) { await moveTo(p, plus[0] - 4, plus[1] + 2); await sleep(1200); }
+    },
+  },
+  // Views → New view from a query… → the text → Show
+  'anim-query': {
+    open: (c) => map(c, PROD),
+    act: async (p) => {
+      await tapSel(p, '.views-dd summary'); await sleep(500);
+      await tapSel(p, '.views-dd .view-new-query'); await sleep(700);
+      await p.evaluate(() => { document.querySelector('.views-dd').open = false; });
+      await p.evaluate(() => { const t = document.querySelector('.query-panel textarea'); t.focus(); t.select(); });
+      await p.keyboard.press('Backspace');
+      await typeSlow(p, Q.nodes); await sleep(400);
+      await tapSel(p, '.query-panel .query-run'); await sleep(2600);
+    },
   },
 };
 
-// topic → scene; a topic not here has no picture
+// each picture's words (its `:media-alt`, in the object's locale): what it shows and what is ringed
+const ALT = {
+  'start-graphs': L('Страница «Графы»: стрелка указывает на пример «Платформа — продакшен» — откройте его первым.', 'Die Seite «Graphen»: ein Pfeil zeigt auf das Beispiel «Plattform — Produktion» — öffnen Sie es zuerst.', 'The Graphs page: an arrow points at the example “Platform — production” — open it first.'),
+  'first-visit': L('Первый экран нового сервера: стрелка указывает на поле названия первого графа.', 'Der erste Bildschirm eines neuen Servers: ein Pfeil zeigt auf das Namensfeld des ersten Graphen.', 'A new server\'s first screen: an arrow points at the name field of the first graph.'),
+  'palette': L('Поиск по Ctrl+K поверх карты: набрано начало названия, найден «Сервис главной книги».', 'Die Suche mit Strg+K über der Karte: der Anfang eines Namens getippt, «Hauptbuch-Dienst» gefunden.', 'Search with Ctrl+K over the map: the start of a name typed, “Ledger service” found.'),
+  'selected': L('Карта учебного графа с выбранным узлом; обведена кнопка «+», которая добавляет узел.', 'Die Karte des Übungsgraphen mit einem gewählten Knoten; umrandet ist die Schaltfläche «+», die einen Knoten hinzufügt.', 'The practice graph\'s map with a node selected; ringed is the “+” button that adds a node.'),
+  'make-own': L('Пример открыт только для чтения; стрелка указывает на кнопку «Сделать свой граф…».', 'Das Beispiel ist nur zum Lesen offen; ein Pfeil zeigt auf «Eigenen Graphen anlegen…».', 'The example opens read-only; an arrow points at “Make my own graph…”.'),
+  'ontology-map': L('Карта «Онтологии платформы»: типы — прямоугольники, интерфейсы — пунктир; обведён тип «Сервис».', 'Die Karte der «Plattformontologie»: Typen als Kästen, Schnittstellen gestrichelt; umrandet ist der Typ «Dienst».', 'The “Platform ontology” map: types are boxes, interfaces dashed; the type “Service” is ringed.'),
+  'onto-chain': L('Цепочка на карте онтологии обведена: «Сервис» реализует «Эксплуатируемое», а то расширяет «С владельцем».', 'Die Kette auf der Ontologie-Karte umrandet: «Dienst» implementiert «Betrieben», das «Mit Eigentümer» erweitert.', 'The chain ringed on the ontology map: “Service” implements “Operated”, which extends “Owned”.'),
+  'popup-links': L('Окно «Команды платежей»: обведена группа связей «Владеет ← 8» со всеми её сервисами и хранилищами.', 'Das Fenster des Payments-Teams: umrandet ist die Gruppe «Besitzt ← 8» mit seinen Diensten und Speichern.', 'The “Payments team” window: ringed is the group “Owns ← 8” with its services and stores.'),
+  'popup-fields': L('Окно «Платёжного сервиса»: обведены его поля — язык, регионы, доступность, насколько плох сбой.', 'Das Fenster des Zahlungsdienstes: umrandet sind seine Felder — Sprache, Regionen, Verfügbarkeit, wie schlimm ein Ausfall ist.', 'The “Payment service” window: its fields are ringed — language, regions, availability, how bad an outage is.'),
+  'onto-service-tree': L('Окно типа «Сервис» в онтологии: обведено дерево описаний его полей.', 'Das Fenster des Typs «Dienst» in der Ontologie: umrandet ist der Baum seiner Felddeklarationen.', 'The type “Service” in the ontology: the tree of its field declarations is ringed.'),
+  'onto-operated': L('Окно «Эксплуатируемого»: обведена метка «Интерфейс» — это роль, а не тип.', 'Das Fenster von «Betrieben»: umrandet ist die Marke «Schnittstelle» — eine Rolle, kein Typ.', 'The “Operated” window: the badge “Interface” is ringed — a role, not a type.'),
+  'popup-info': L('Поле доступности в окне сервиса: обведена подсказка ⓘ — формат значения, от 90 до 100.', 'Das Verfügbarkeitsfeld im Fenster eines Dienstes: umrandet ist der Hinweis ⓘ — das Werteformat, von 90 bis 100.', 'The availability field in a service\'s window: the ⓘ tip is ringed — the value\'s format, from 90 to 100.'),
+  'onto-model-check': L('«Проверка онтологии» обведена: одна проблема — унаследованное обязательное поле стало необязательным.', 'Die «Ontologieprüfung» umrandet: ein Problem — ein geerbtes Pflichtfeld wurde optional.', 'The “Ontology check” ringed: one problem — an inherited required field made optional.'),
+  'rebind': L('Онтология графа данных: обведена кнопка «Сменить онтологию…».', 'Die Ontologie eines Datengraphen: umrandet ist «Ontologie wechseln…».', 'A data graph\'s ontology: “Change the ontology…” is ringed.'),
+  'includes': L('Страница онтологии: обведён раздел «Включает» — опубликованная версия «Core».', 'Die Ontologieseite: umrandet ist der Abschnitt «Enthält» — die veröffentlichte Version von «Core».', 'The ontology page: the section “Includes” is ringed — the published version of “Core”.'),
+  'expand': L('Вид «только этот» и соседи «Платёжного сервиса»; обведена полоса вида с его шагами.', 'Die Ansicht «nur dieser» und die Nachbarn des Zahlungsdienstes; umrandet ist die Ansichtsleiste mit ihren Schritten.', 'The view “only this” and the neighbours of “Payment service”; the view bar with its steps is ringed.'),
+  'filter-panel': L('Открыты сохранённые фильтры карты: обведён список — у каждого условие и значки правки, закрепления и удаления.', 'Die gespeicherten Filter der Karte offen: umrandet ist die Liste — jeder mit seiner Bedingung und Symbolen zum Bearbeiten, Anheften und Löschen.', 'The map\'s saved filters open: the list is ringed — each with its condition and icons to edit, pin and delete.'),
+  'views-dd': L('Меню «Виды»: обведён сохранённый вид «Всё, чем владеет команда платежей».', 'Das Menü «Ansichten»: umrandet ist die gespeicherte Ansicht «Alles, was dem Payments-Team gehört».', 'The “Views” menu: the saved view “Everything the payments team owns” is ringed.'),
+  'home': L('«Главная»: обведены две плитки из запросов — число критичных сервисов и сервисы по уровню.', 'Die «Startseite»: umrandet sind zwei Kacheln aus Abfragen — die Zahl kritischer Dienste und Dienste nach Stufe.', 'Home: two tiles made from queries are ringed — the number of critical services and services by tier.'),
+  'asof': L('Часы на карте открыты: обведено поле «Граф на дату».', 'Die Uhr auf der Karte offen: umrandet ist das Feld «Der Graph an einem Datum».', 'The map\'s clock open: the field “The graph on a date” is ringed.'),
+  'conversations': L('Обсуждение у узла «Скоринг мошенничества»: обведены заголовок и первое сообщение.', 'Eine Diskussion an «Betrugsbewertung»: umrandet sind ihr Kopf und die erste Nachricht.', 'A conversation on “Fraud scoring”: its heading and first message are ringed.'),
+  'intake': L('Ассистент прочитал заметку: обведена карточка нового сервиса, пустые обязательные поля подсвечены.', 'Der Assistent hat eine Notiz gelesen: umrandet ist die Karte eines neuen Dienstes, leere Pflichtfelder markiert.', 'The assistant read a note: the card of a new service is ringed, its empty required fields marked.'),
+  'talk': L('Вопрос ассистенту и его ответ: обведён ответ — какие сервисы пишут в базу платежей.', 'Eine Frage an den Assistenten und seine Antwort: umrandet ist die Antwort — welche Dienste in die Zahlungsdatenbank schreiben.', 'A question to the assistant and its answer: the answer is ringed — which services write to the payments database.'),
+  'settings': L('«Настройки»: обведён дневной лимит ассистента и сколько израсходовано сегодня.', 'Die «Einstellungen»: umrandet ist das Tageslimit des Assistenten und wie viel heute verbraucht ist.', 'Settings: the assistant\'s daily limit is ringed, with what was used today.'),
+  'query-start': L('Вид соседей «Платёжного сервиса»: стрелка указывает на кнопку запроса в полосе вида — начните отсюда.', 'Die Nachbarn des Zahlungsdienstes als Ansicht: ein Pfeil zeigt auf die Abfrage-Schaltfläche der Ansichtsleiste — beginnen Sie hier.', 'The neighbours of “Payment service” as a view: an arrow points at the view bar\'s Query button — start here.'),
+  'query-nodes': L('Редактор запроса обведён: MATCH (s:Service) RETURN s — на карте все сервисы.', 'Der Abfrage-Editor umrandet: MATCH (s:Service) RETURN s — auf der Karte alle Dienste.', 'The query editor ringed: MATCH (s:Service) RETURN s — every service on the map.'),
+  'query-where': L('Запрос с WHERE обведён: критичные сервисы на Go.', 'Eine Abfrage mit WHERE umrandet: kritische Dienste in Go.', 'A query with WHERE ringed: critical services written in Go.'),
+  'query-links': L('Запрос со связью обведён: команда платежей и её сервисы.', 'Eine Abfrage mit einer Verbindung umrandet: das Payments-Team und seine Dienste.', 'A query with a link ringed: the payments team and its services.'),
+  'query-direction': L('Запрос по направлению связи обведён: кто вызывает платёжный сервис.', 'Eine Abfrage nach der Richtung umrandet: wer den Zahlungsdienst aufruft.', 'A query by direction ringed: who calls the payment service.'),
+  'query-steps': L('Запрос с цепочкой до трёх шагов обведён: всё, что вызывает оформление заказа.', 'Eine Abfrage mit einer Kette bis drei Schritte umrandet: alles, was der Checkout aufruft.', 'A query with a chain of up to three steps ringed: everything checkout calls.'),
+  'query-missing': L('Запрос с NOT EXISTS обведён: сервисов без команды нет — вид пуст.', 'Eine Abfrage mit NOT EXISTS umrandet: kein Dienst ohne Team — die Ansicht ist leer.', 'A query with NOT EXISTS ringed: no service lacks a team — the view is empty.'),
+  'query-count': L('Ответ запроса со счётом обведён: таблица — сколько сервисов каждого уровня.', 'Die Antwort einer Zählabfrage umrandet: eine Tabelle — wie viele Dienste jeder Stufe.', 'A counting query\'s answer ringed: a table of how many services of each tier.'),
+  'query-parts': L('Запрос из частей обведён: критичные сервисы и очереди, без шлюза.', 'Eine Abfrage aus Teilen umrandet: kritische Dienste und Queues, ohne das Gateway.', 'A query of parts ringed: critical services and queues, without the edge gateway.'),
+  'query-help': L('Запрос с ошибками обведён: под полем сказано, чего нет в онтологии и что имелось в виду.', 'Eine Abfrage mit Fehlern umrandet: unter dem Feld steht, was die Ontologie nicht kennt und was gemeint war.', 'A query with mistakes ringed: under the box it says what the ontology lacks and what was meant.'),
+  'query-filter': L('Фильтр применён: стрелка указывает на кнопку фильтров, на карте только подходящие узлы.', 'Ein Filter angewandt: ein Pfeil zeigt auf die Filter-Schaltfläche, auf der Karte nur die passenden Knoten.', 'A filter applied: an arrow points at the Filters button, only matching nodes stay on the map.'),
+  'big-star': L('Большой граф как звёздная система самого связанного узла; обведены уровни карты.', 'Ein großer Graph als Sternsystem des am stärksten verbundenen Knotens; umrandet sind die Ebenen der Karte.', 'A big graph as the star system of its most connected node; the map\'s levels are ringed.'),
+  'anim-open-find': L('Анимация: открыть пример со страницы «Графы», Ctrl+K, набрать название — карта перелетает к узлу и подсвечивает его.', 'Animation: das Beispiel auf der Seite «Graphen» öffnen, Strg+K, einen Namen tippen — die Karte fliegt zum Knoten und hebt ihn hervor.', 'Animation: open the example from the Graphs page, Ctrl+K, type a name — the map flies to the node and highlights it.'),
+  'anim-add-link': L('Анимация: «+», тип «Очередь», название, владелец — «Команда платежей», добавить; новый узел на карте со своей связью.', 'Animation: «+», der Typ «Queue», ein Name, der Besitzer — das Payments-Team, hinzufügen; der neue Knoten mit seiner Verbindung auf der Karte.', 'Animation: “+”, the type “Queue”, a name, the owner — “Payments team”, add; the new node on the map with its link.'),
+  'anim-filter': L('Анимация: кнопка фильтров, сохранённый фильтр включён — на карте только подходящие узлы, — и снова выключен.', 'Animation: die Filter-Schaltfläche, ein gespeicherter Filter an — nur passende Knoten bleiben —, und wieder aus.', 'Animation: the Filters button, a saved filter on — only matching nodes stay — and off again.'),
+  'anim-ask': L('Анимация: вопрос ассистенту набран и отправлен, ассистент ищет в графе и отвечает.', 'Animation: eine Frage an den Assistenten getippt und gesendet, er sucht im Graphen und antwortet.', 'Animation: a question to the assistant typed and sent; it searches the graph and answers.'),
+  'anim-discuss': L('Анимация: в окне узла «Начать обсуждение», сообщение, отправить — обсуждение появляется у узла.', 'Animation: im Fenster eines Knotens «Diskussion beginnen», eine Nachricht, senden — die Diskussion steht am Knoten.', 'Animation: in a node\'s window “Start a conversation”, a message, send — the conversation appears on the node.'),
+  'anim-duplicate': L('Анимация: «Сделать свой граф…», своё название, «Создать» — открывается ваш граф, его можно менять.', 'Animation: «Eigenen Graphen anlegen…», ein eigener Name, «Erstellen» — Ihr Graph öffnet sich und lässt sich ändern.', 'Animation: “Make my own graph…”, a name of your own, “Create” — your graph opens, ready to change.'),
+  'anim-query': L('Анимация: «Виды» → новый вид из запроса, текст MATCH (s:Service) RETURN s, «Показать» — на карте все сервисы.', 'Animation: «Ansichten» → neue Ansicht aus einer Abfrage, der Text MATCH (s:Service) RETURN s, «Zeigen» — alle Dienste auf der Karte.', 'Animation: Views → New view from a query…, the text MATCH (s:Service) RETURN s, Show — every service on the map.'),
+};
+
+// topic → {still, anim}: the still on the explanation, the animation on the worked example
 const SHOT = {
   // «Loretile for your team» — part 1, your team's graph
-  'graph-why': 'map', 'graph-move': 'popup', 'graph-edit': 'selected', 'graph-graphs': 'graphs-page',
+  'graph-why': { still: 'start-graphs' }, 'graph-move': { still: 'palette', anim: 'anim-open-find' },
+  'graph-edit': { still: 'selected', anim: 'anim-add-link' }, 'graph-graphs': { still: 'make-own', anim: 'anim-duplicate' },
   // part 2 — the ontology
-  'onto-why': 'ontology-map', 'onto-relations': 'popup-links', 'onto-fields': 'onto-service-tree', 'onto-interfaces': 'onto-operated',
-  'onto-implements': 'popup-info', 'onto-extends': 'ontology-map', 'onto-narrowing': 'onto-model-check', 'onto-good': 'ontology-page',
-  'onto-build': 'onto-service-tree',
-  // part 3 — working with the graph (queries, conversations: no picture yet)
-  'work-views': 'expand', 'work-share': 'views-dd', 'work-big': 'big-star', 'work-history': 'asof',
+  'onto-why': { still: 'ontology-map' }, 'onto-relations': { still: 'popup-links' }, 'onto-fields': { still: 'popup-fields' },
+  'onto-interfaces': { still: 'onto-operated' }, 'onto-implements': { still: 'popup-info' }, 'onto-extends': { still: 'onto-chain' },
+  'onto-narrowing': { still: 'onto-model-check' }, 'onto-good': { still: 'rebind' }, 'onto-build': { still: 'onto-service-tree' },
+  'onto-includes': { still: 'includes' },
+  // part 3 — working with the graph
+  'work-views': { still: 'expand' }, 'work-queries': { still: 'filter-panel', anim: 'anim-filter' },
+  'work-share': { still: 'views-dd', anim: 'home' }, 'work-big': { still: 'big-star' }, 'work-history': { still: 'asof' },
+  'work-conversations': { still: 'conversations', anim: 'anim-discuss' },
   // part 4 — the assistant
-  'ai-documents': 'intake', 'ai-asking': 'talk', 'ai-limits': 'settings',
+  'ai-documents': { still: 'intake' }, 'ai-asking': { still: 'talk', anim: 'anim-ask' }, 'ai-limits': { still: 'settings' },
+  // «Running and connecting Loretile»: its first screen only (the rest is outside the app)
+  'use-run-docker': { still: 'first-visit' },
+  // «Queries: asking the graph»
+  'q-what': { still: 'query-start' }, 'q-nodes': { still: 'query-nodes', anim: 'anim-query' }, 'q-where': { still: 'query-where' },
+  'q-links': { still: 'query-links' }, 'q-direction': { still: 'query-direction' }, 'q-steps': { still: 'query-steps' },
+  'q-missing': { still: 'query-missing' }, 'q-count': { still: 'query-count' }, 'q-parts': { still: 'query-parts' },
+  'q-filters': { still: 'query-filter' }, 'q-help': { still: 'query-help' },
 };
 
-// downscale/quantize into public/img/guide/<loc>/<scene>.png, ≤ ~80 KB
-const SHRINK = `
-import os, sys
+// stills: WebP, ≤ ~90 KB; animations: animated WebP from the screencast's frames, ≤ 1.5 MB
+const PY = `
+import json, os, sys
 from PIL import Image
-src, dst = sys.argv[1], sys.argv[2]
-im = Image.open(src).convert('RGB')
-for w, colors in ((im.width, 256), (im.width, 128), (min(im.width, 1100), 128), (min(im.width, 960), 96), (min(im.width, 800), 64), (min(im.width, 800), 40), (min(im.width, 720), 32)):
-    q = im.resize((w, round(im.height * w / im.width)), Image.LANCZOS) if w != im.width else im
-    q = q.quantize(colors=colors, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-    q.save(dst, optimize=True)
-    if os.path.getsize(dst) <= 80_000: break
+mode, dst = sys.argv[1], sys.argv[2]
+if mode == 'still':
+    im = Image.open(sys.argv[3]).convert('RGB')
+    for q in (82, 74, 66, 58):
+        im.save(dst, 'WEBP', quality=q, method=6)
+        if os.path.getsize(dst) <= 90_000: break
+else:
+    spec = json.load(open(sys.argv[3]))
+    fr, end = spec['frames'], spec['end']
+    # 10 frames a second off the screencast (a frame lasts until the next one came);
+    # a flow longer than 8 s is played faster to fit
+    out, t, i = [], fr[0]['t'], 0
+    speed = max(1.0, (end - t) / 8.0)
+    while t < end:
+        while i + 1 < len(fr) and fr[i + 1]['t'] <= t: i += 1
+        if out and out[-1][0] == i: out[-1][1] += 100
+        else: out.append([i, 100])
+        t += 0.1 * speed
+    for w, q in ((1024, 72), (960, 64), (880, 56), (800, 50)):
+        ims = [Image.open(fr[i]['f']).convert('RGB').resize((w, round(800 * w / 1280)), Image.LANCZOS) for i, _ in out]
+        ims[0].save(dst, 'WEBP', save_all=True, append_images=ims[1:], duration=[ms for _, ms in out], loop=0,
+                    quality=q, method=4, minimize_size=True)
+        if os.path.getsize(dst) <= 1_500_000: break
+    # its last frame, for a reader who asks for less motion (the object's :media-still)
+    a = Image.open(dst); a.seek(a.n_frames - 1)
+    a.convert('RGB').save(dst[:-5] + '-still.webp', 'WEBP', quality=80, method=6)
 print(os.path.getsize(dst))
 `;
+// an animated WebP's played length in seconds (its ANMF chunks' durations)
+function played(file) {
+  const b = fs.readFileSync(file); let ms = 0;
+  for (let i = 12; i + 8 <= b.length;) {
+    const n = b.readUInt32LE(i + 4);
+    if (b.toString('latin1', i, i + 4) === 'ANMF') ms += b[i + 20] | (b[i + 21] << 8) | (b[i + 22] << 16);
+    i += 8 + n + (n & 1);
+  }
+  return ms / 1000;
+}
+
+async function record(page, act, c, name) {
+  const cdp = await page.createCDPSession();
+  const dir = path.join(TMP, `${c.loc}-${name}`); fs.mkdirSync(dir, { recursive: true });
+  const frames = [];
+  cdp.on('Page.screencastFrame', (f) => {
+    const file = path.join(dir, `${String(frames.length).padStart(4, '0')}.jpg`);
+    fs.writeFileSync(file, Buffer.from(f.data, 'base64'));
+    frames.push({ f: file, t: f.metadata.timestamp });
+    cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {});
+  });
+  await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 90, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 });
+  await sleep(600);
+  await act(page, c);
+  await sleep(1200);
+  await cdp.send('Page.stopScreencast');
+  const end = Date.now() / 1000;
+  if (!frames.length) throw new Error('no frames');
+  // screencast timestamps are the page's wall clock in seconds
+  const length = end - frames[0].t;
+  if (length > 8.6) console.log(`  ${name}: ${length.toFixed(1)} s recorded, played ×${(length / 8).toFixed(2)}`);
+  const spec = path.join(dir, 'spec.json');
+  fs.writeFileSync(spec, JSON.stringify({ frames, end }));
+  return spec;
+}
 
 (async () => {
-  const topics = args.length ? args : Object.keys(SHOT);
-  // the big graph's scenes last: they are the slow ones
-  const scenes = [...new Set(topics.map((t) => SHOT[t]).filter(Boolean))].sort((a, b) => /^big-/.test(a) - /^big-/.test(b));
-  // one server per locale, seeded in that locale's names (the ids are the same in all)
+  const all = [...Object.keys(SCENES), ...Object.keys(ANIMS)];
+  const names = args.length ? [...new Set(args.flatMap((a) => SHOT[a] ? Object.values(SHOT[a]) : [a]))] : all;
+  for (const n of names) if (!all.includes(n)) throw new Error('no scene ' + n);
+  const used = new Set(Object.values(SHOT).flatMap(Object.values));
+  for (const n of all) if (!used.has(n)) console.log('  scene no topic uses:', n);
+  // the big graph's scene last: the slow one
+  names.sort((a, b) => (a === 'big-star') - (b === 'big-star'));
+  // the conversation's animation starts the one its still then shows: one conversation, not two
+  if (names.includes('conversations') && names.includes('anim-discuss')) {
+    names.splice(names.indexOf('anim-discuss'), 1); names.splice(names.indexOf('conversations'), 0, 'anim-discuss');
+  }
+
   async function serve(loc) {
     const x = D[loc];
-    // packs are seeded in the server's demo language: «Core»'s names in this locale's words
-    const app = await startApp({ config: ':api {:token "t"}', env: { APP_DEMOS_LOCALE: loc } });
+    const app = await startApp({ demos: true, fixtures: false, config: ':api {:token "t"}', env: { APP_DEMOS_LOCALE: loc } });
+    const op = (o, body) => fetch(app.base + 'api/graph/' + o, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      .then(async (r) => { const t = await r.text(); if (!r.ok || /:error|"error"/.test(t)) throw new Error(o + ': ' + t.slice(0, 300)); return t; });
     const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer t', 'content-type': 'application/json' }, body: JSON.stringify(body) })
       .then((r) => r.json()).then((j) => { if (j.error) throw new Error(JSON.stringify(j).slice(0, 300)); return j; });
-    // the platform ontology includes «Core»: its own part, the include, then what names core/…
-    const include = (graph) => fetch(app.base + 'api/graph/include', { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ graph, includes: [{ urn: d.CORE }] }) }).then(async (r) => { const t = await r.text(); if (!r.ok || /:error/.test(t)) throw new Error('include: ' + t.slice(0, 300)); });
-    const withCore = async (p) => { const [a, b] = d.splitCore(p); await patch(a); await include(p.graph); return patch(b); };
-    await withCore(x.ontology);
-    // the model's competency questions before the data graph binds its copy
-    await app.append(d.ONT, '[' + x.cqs.map((q, i) => `{:ev/id "cq-${i}" :ev/ns "docs" :ev/actor "a-docs" :ev/ts ${1764000000000 + i} :ev/type :change :ops [[:node-set "${q.id}" {:is :cq :question ${JSON.stringify(q.question)} :pattern ${q.pattern}}]]}`).join(' ') + ']')
-      .then(async (r) => { const t = await r.text(); if (!r.ok || /:error/.test(t)) throw new Error('cqs: ' + t.slice(0, 300)); });
-    await patch(x.data);
-    // the big graph only when its scenes come (last): held on the server, it slows every page
-    let big = null;
+    // «in a duplicate of the example»: the course's practice graph
+    await op('copy', { graph: PROD, to: PRACTICE, title: PRACTICE_T[loc] });
+    const withCore = async (p) => { const [a, b] = d.splitCore(p); await patch(a); await op('include', { graph: p.graph, includes: [{ urn: d.CORE }] }); return patch(b); };
+    let big = null, draft = null;
     const seedBig = () => big || (big = patch(x.landscapeOntology).then(() => patch(x.bigGraphPatch())));
-    // the model with a problem only for its own scene: every graph seeded shows in the Graphs list
-    let draft = null;
     const seedDraft = () => draft || (draft = withCore(x.draft));
-    if (scenes.includes('learn')) await app.seed(GUIDE(loc), demoLog('guide.' + loc));
-    return { app, patch, seedBig, seedDraft };
+    return { app, op, seedBig, seedDraft };
   }
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new',
     args: ['--no-sandbox', '--disable-gpu'], env: { ...process.env, LANG: process.env.LANG || 'C.UTF-8' } });
-  // topic → scene, merged over what an earlier run wrote
+  for (const n of all) if (!ALT[n]) throw new Error('no words for ' + n);
+  // what the builder reads: topic → {still, anim}, and each file's words
   const MAP = path.join(__dirname, 'shots.json');
-  fs.mkdirSync(path.dirname(MAP), { recursive: true });
-  const old = fs.existsSync(MAP) ? JSON.parse(fs.readFileSync(MAP, 'utf8')) : {};
-  for (const t of topics) if (SHOT[t]) old[t] = SHOT[t];
-  fs.writeFileSync(MAP, JSON.stringify(Object.fromEntries(Object.entries(old).sort()), null, 1) + '\n');
-  let total = 0, made = 0;
-  const failed = [];
+  const sorted = (o) => Object.fromEntries(Object.entries(o).sort());
+  fs.writeFileSync(MAP, JSON.stringify({ topics: sorted(SHOT), alt: sorted(ALT) }, null, 1) + '\n');
+  const sizes = {}, failed = [];
   try {
     for (const loc of LOCALES) {
       fs.mkdirSync(path.join(IMG, loc), { recursive: true });
-      const { app, patch, seedBig, seedDraft } = await serve(loc);
+      const s = await serve(loc);
+      const c = { browser, base: s.app.base, loc, ...s };
       try {
-        for (const scene of scenes) {
+        for (const name of names) for (let attempt = 1; attempt <= 2; attempt++) {
           try {
-            const raw = path.join(TMP, `${loc}-${scene}.png`);
-            const r = await SCENES[scene]({ browser, base: app.base, loc, seedBig, seedDraft, patch });
-            const [page, clip] = Array.isArray(r) ? r : [r, null];
-            await page.screenshot({ path: raw, ...(clip ? { clip } : {}) });
-            await page.close();
-            const size = +execFileSync('python3', ['-c', SHRINK, raw, path.join(IMG, loc, scene + '.png')]).toString().trim();
-            total += size; made++;
-            console.log(`${loc} ${scene}: ${Math.round(size / 1024)} KB`);
-          } catch (e) { failed.push(`${loc} ${scene}`); console.log(`${loc} ${scene}: FAILED ${e.message.split('\n')[0]}`); }
+            const dst = path.join(IMG, loc, name + '.webp');
+            let size;
+            if (SCENES[name]) {
+              const r = await SCENES[name](c);
+              const [page, clip] = Array.isArray(r) ? r : [r, null];
+              const raw = path.join(TMP, `${loc}-${name}.png`);
+              await page.screenshot({ path: raw, ...(clip ? { clip } : {}) });
+              if (KEEP) fs.copyFileSync(raw, path.join(KEEP, `${loc}-${name}.png`));
+              await page.close();
+              size = +execFileSync('python3', ['-c', PY, 'still', dst, raw]).toString().trim();
+            } else {
+              const a = ANIMS[name];
+              const page = await a.open(c);
+              await pointer(page);
+              const spec = await record(page, a.act, c, name);
+              await page.close();
+              size = +execFileSync('python3', ['-c', PY, 'anim', dst, spec]).toString().trim();
+            }
+            sizes[`${loc}/${name}`] = size;
+            console.log(`${loc} ${name}: ${Math.round(size / 1024)} KB${ANIMS[name] ? `, ${played(dst).toFixed(1)} s` : ''}`);
+            break;
+          } catch (e) {
+            // once more: a fresh server's first page can be slow
+            console.log(`${loc} ${name}: ${attempt === 1 ? 'again —' : 'FAILED'} ${e.message.split('\n')[0]}`);
+            if (attempt === 2) failed.push(`${loc} ${name}`);
+            for (const pg of (await browser.pages()).slice(1)) await pg.close().catch(() => {});
+          }
         }
-      } finally { await app.stop(); }
+      } finally { await s.app.stop(); }
     }
   } finally {
     await browser.close();
     fs.rmSync(TMP, { recursive: true, force: true });
   }
-  console.log(`${made} images, ${Math.round(total / 1024)} KB${failed.length ? '; failed: ' + failed.join(', ') : ''}`);
+  const total = Object.values(sizes).reduce((a, b) => a + b, 0);
+  console.log(`${Object.keys(sizes).length} files, ${Math.round(total / 1024)} KB${failed.length ? '; failed: ' + failed.join(', ') : ''}`);
   console.log(execFileSync('python3', [path.join(__dirname, 'build_courses.py')]).toString().trim());
   process.exit(failed.length ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

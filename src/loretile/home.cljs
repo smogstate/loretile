@@ -171,12 +171,12 @@
 (defn- cell [x c]
   (cond (map? c) [:a {:href (node-href (:graph x) (:id c)) :on-click #(seen! x)} (or (:title c) (:id c))]
         (nil? c) [:span.muted "—"]
-        (number? c) (.toLocaleString c)
+        (number? c) (i18n/num c)
         :else (str c)))
 
 (defn- more-link [x res]
   (when (> (or (:total res) 0) (count (or (:items res) (:rows res))))
-    [:button.link.tile-all {:on-click #(open! x {:kind "query"})} (t :ui/home-show-all {"{n}" (.toLocaleString (:total res))})]))
+    [:button.link.tile-all {:on-click #(open! x {:kind "query"})} (t :ui/home-show-all {"{n}" (i18n/num (:total res))})]))
 
 (defn- bars
   "Horizontal bars, inline SVG: one scale from 0, sorted by value, the value
@@ -189,12 +189,12 @@
                  text (if other? (t :ui/home-bar-other {"{n}" count}) label)]]
        ^{:key i}
        [:button.tile-bar {:role "listitem" :class (when-not (seq ids) "still")
-                          :aria-label (str text ": " (.toLocaleString value))
+                          :aria-label (str text ": " (i18n/num value))
                           :on-click #(when (seq ids) (open! x {:kind "ids" :ids ids}))}
         [:span.tile-bar-label {:title text} text]
         [:svg.tile-bar-svg {:viewBox "0 0 100 10" :preserve-aspect-ratio "none" :aria-hidden true}
          [:rect {:x 0 :y 1 :height 8 :width (max 0.5 (* 100 (/ value top))) :rx 1}]]
-        [:span.tile-bar-value (.toLocaleString value)]])]))
+        [:span.tile-bar-value (i18n/num value)]])]))
 
 (defn answer
   "What tile `x` found (`res`, the server's run) drawn as its display — the
@@ -213,7 +213,7 @@
                 ;; Flow's status (operators): does its edge answer, when it last did — the number is the parked cases
                 (when-let [h (:health res)] [proc/health h])
                 [:div.tile-number (when (:open res) {:role "button" :tab-index 0 :on-click #(open! x (:open res))})
-                 (.toLocaleString (or (:value res) 0))]
+                 (i18n/num (or (:value res) 0))]
                 (when (seq (:links res))
                   [:ul.tile-links
                    (for [[i {:keys [label href n] o :open}] (map-indexed vector (:links res))]
@@ -226,7 +226,7 @@
                       ^{:key id}
                       [:li [:a {:href (node-href (:graph x) id) :on-click #(seen! x)} title]
                        (when type [:span.tile-type [:span.tile-dot {:style {:background color}}] type])
-                       (when field [:span.muted.tile-field (str (first field) ": " (second field))])])]
+                       (when field [:span.muted.tile-field (str (first field) ": " (let [v (second field)] (if (number? v) (i18n/num v) v)))])])]
               [more-link x res]]
       "table" [:div.tile-table-wrap
                [:table.query-table
@@ -236,7 +236,7 @@
                [more-link x res]]
       "bar" [bars x res]
       "map" [:div.tile-map
-             [:div.tile-number (.toLocaleString (or (:value res) 0))]
+             [:div.tile-number (i18n/num (or (:value res) 0))]
              [:button.tile-open {:on-click #(open! x (or (:open res) {:kind "query"}))} (t :ui/home-open-map)]]
       [:p.muted (pr-str res)])))
 

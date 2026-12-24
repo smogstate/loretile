@@ -8,10 +8,12 @@
 // node's fields first (labelled in words) and its look folded, links grouped
 // by relation and direction with counts, folded past five, the content capped
 // when maximised, a bottom sheet on a phone; a type the model check names
-// carries a badge.
+// carries a badge. READ ONLY (a viewer, the graph as it stood): a type's field
+// tree reads — keys and values as text, folds open and close, no edit control
+// (2026-12-24: the read-only rule hid every button, and the tree was all buttons).
 // Usage: node test/onto-page-check.js (SHOTS=<dir> saves screenshots)
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, graphOp } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -199,6 +201,100 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
   await page.$eval('.gpopup .panel', (p) => { p.scrollTop = p.scrollHeight; }); await sleep(300);
   const st2 = await page.$eval('.gpopup .panel', (p) => [p.getBoundingClientRect().top, p.querySelector('.panel-head').getBoundingClientRect().top]);
   check(Math.abs(st2[1] - st2[0]) < 2, 'its head stays too: ' + st2.join(' / '));
+
+  // --- read only: a type's field tree as text (2026-12-24, a tablet: rows of bare «:») ---
+  // what a declaration tree shows: each row's key and value as the reader sees them, visible ones only
+  const treeRead = (pg) => pg.evaluate(() => {
+    const seen = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+    const t = document.querySelector('.gpopup .decl-tree .json-tree');
+    if (!t) return null;
+    return { rows: [...t.querySelectorAll('.json-row')].map((r) => {
+      const k = r.querySelector(':scope > .json-k'), v = r.querySelector(':scope > .json-v, :scope > .json-sum');
+      return [seen(k) ? k.textContent : '', seen(v) ? v.textContent : ''];
+    }),
+    buttons: t.closest('.decl-tree').querySelectorAll('button, input, select, textarea, .json-add-row, .json-acts').length,
+    head: seen(document.querySelector('.gpopup .decl-tree .json-head .json-fold')) };
+  });
+  const readsWhole = (r) => r && r.rows.length > 3 && r.rows.every(([k, v]) => k.trim() && v.trim());
+  const foldsWork = (pg, label) => foldsWork1(pg, label).catch((e) => check(false, `${label}: the folds: ${e.message}`));
+  const foldsWork1 = async (pg, label) => {
+    const n0 = (await treeRead(pg)).rows.length;
+    await pg.evaluate(() => [...document.querySelectorAll('.gpopup .decl-tree .json-row')].find((r) => r.querySelector('.json-k').dataset.k === 'slo').querySelector('.json-tw[role=button]').click());
+    await sleep(200);
+    const n1 = (await treeRead(pg)).rows.length;
+    await pg.evaluate(() => [...document.querySelectorAll('.gpopup .decl-tree .json-row')].find((r) => r.querySelector('.json-k').dataset.k === 'slo').querySelector('.json-tw[role=button]').focus());
+    await pg.keyboard.press('Enter'); await sleep(200);
+    const n2 = (await treeRead(pg)).rows.length;
+    await pg.click('.gpopup .decl-tree .json-fold[role=button]'); await sleep(200);
+    const n3 = (await treeRead(pg) || { rows: [] }).rows.length;
+    await pg.click('.gpopup .decl-tree .json-fold[role=button]'); await sleep(200);
+    check(n1 < n0 && n2 === n0 && n3 === 0 && (await treeRead(pg)).rows.length === n0,
+      `${label}: a fold closes by a tap and opens by Enter, the head folds the whole tree: ${[n0, n1, n2, n3].join(' / ')}`);
+  };
+  {
+    const ROT = 'urn:test:onto:ro';
+    const sso = await startApp({ config: ':auth {:trust-headers true} :api {:clients {"svc" "tok-svc"}}' });
+    const put = (body) => fetch(sso.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer tok-svc', 'content-type': 'application/json' },
+      body: JSON.stringify(body) }).then((r) => r.json());
+    check((await put({ graph: ROT, id: 'r1', create: { title: 'Сервисы', ontology: 'ontology' },
+      nodes: [{ id: 'Service', title: 'Service', properties: { identity: 'code', fields: { ...fields, code: { value: 'text', required: true, search: 'words' },
+        tier: { value: 'text', enum: ['gold', 'silver'] } } } }, { id: 'Team', title: 'Team' }],
+      edges: [{ from: 'Service', relation: 'owned-by', to: 'Team', label: 'принадлежит', inverse: 'владеет' }] })).stored, 'a read-only case: an ontology graph');
+    await graphOp(sso.base, 'grant', { graph: ROT, principal: '*', role: 'viewer' }, { LORETILE_USER: 'boss@acme.com', LORETILE_ROLES: 'admin' });
+    const ctx = await browser.createBrowserContext();
+    const vp = await ctx.newPage();
+    vp.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
+    await vp.setExtraHTTPHeaders({ LORETILE_USER: 'viewer@acme.com', LORETILE_ROLES: 'viewer' });
+    for (const [w, h, dpr] of [[1280, 900, 1], [600, 1000, 2]]) {
+      await vp.setViewport({ width: w, height: h, deviceScaleFactor: dpr });
+      await vp.goto(sso.base, { waitUntil: 'networkidle0' });
+      await vp.evaluate(() => {
+        localStorage.setItem('loretile-locale', 'ru');
+        for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
+      });
+      await vp.reload({ waitUntil: 'networkidle0' });
+      await vp.goto(sso.base + '#/g/' + encodeURIComponent(ROT) + '/c/Service', { waitUntil: 'networkidle0' });
+      await vp.waitForSelector('.gpopup .decl-tree .json-row', { timeout: 15000 }).catch(() => {}); await sleep(600);
+      const r = await treeRead(vp);
+      const slo = r && r.rows.find(([k]) => k === 'slo');
+      const words = r && r.rows.map(([k, v]) => k + ': ' + v).join(' | ');
+      check(await vp.$('.app.read-only') !== null && readsWhole(r) && slo && r.head,
+        `${w}×${h}: a viewer reads a type's field tree — every key and value as text: ` + (words || '').slice(0, 300));
+      check(/формат значения: число/.test(words) && /обязательное: да/.test(words) && /поиск: по словам/.test(words) && /допустимые значения: \[ \S+ 2 \]/.test(words),
+        `${w}×${h}: … in words — the value type, a flag as yes, the search mode, an enum's values: ` + (words || '').slice(300, 1200));
+      check(r && r.buttons === 0, `${w}×${h}: … with no edit, kind, «⋯», × or «+ add» control: ` + (r && r.buttons));
+      const ro = await vp.evaluate(() => ({ key: (document.querySelector('.gpopup .decl-identity-value') || {}).textContent,
+        rel: (document.querySelector('.gpopup .rel-id-shown') || {}).textContent,
+        group: !!document.querySelector('.gpopup .rel-group-head') && document.querySelector('.gpopup .rel-group-head').getClientRects().length > 0,
+        relWords: (document.querySelector('.gpopup .relation-row .record-props') || {}).textContent }));
+      check(ro.key === 'code' && ro.rel === 'owned-by' && ro.group && /принадлежит/.test(ro.relWords || '') && /владеет/.test(ro.relWords || ''),
+        `${w}×${h}: the key field, the relation's id and words and its links' heading read too: ` + JSON.stringify(ro));
+      if (SHOTS || process.env.RO_SHOTS) await vp.screenshot({ path: `${process.env.RO_SHOTS || SHOTS}/ro-tree-viewer-${w}.png` });
+      if (w === 1280) await foldsWork(vp, 'a viewer');
+    }
+    await ctx.close();
+    await sso.stop();
+  }
+  // the graph as it stood: the same tree, read
+  {
+    await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1, isMobile: false, hasTouch: false });
+    await open(ONT, '#/c/Service');
+    await page.click('.nav-asof'); await sleep(200);
+    await page.evaluate(() => {
+      const el = document.querySelector('.asof-valid'), d = new Date(Date.now() + 60000);
+      const v = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await sleep(900);
+    await page.keyboard.press('Escape'); await sleep(200);
+    if (!(await page.$('.gpopup .decl-tree'))) { await page.goto(app.base + '#/c/Service', { waitUntil: 'networkidle0' }); await sleep(900); }
+    const r = await treeRead(page);
+    check(await page.$('.app.past') !== null && readsWhole(r) && r.buttons === 0,
+      'in the past a type\'s field tree reads as text, no edit control: ' + (r ? r.rows.map(([k, v]) => k + ': ' + v).join(' | ').slice(0, 200) + ' · ' + r.buttons : 'no tree'));
+    if (SHOTS || process.env.RO_SHOTS) await page.screenshot({ path: `${process.env.RO_SHOTS || SHOTS}/ro-tree-past.png` });
+    await foldsWork(page, 'the past');
+  }
 
   // --- dark ------------------------------------------------------------------------------
   if (SHOTS) {

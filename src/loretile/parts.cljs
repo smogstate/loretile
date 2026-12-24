@@ -408,8 +408,11 @@
    picker below the max (at a max of 1, a pick replaces the one there, one
    change). Read only (`writable?` false): names and chips, no input.
    `x` (fn [key event]) is the popup's guarded removal; `fresher` (fn [kg])
-   → (fn [title parent-id]) a new node's id. Nothing when the type has none."
-  [{:keys [kg c writable? x fresher]}]
+   → (fn [title parent-id]) a new node's id. `reading?` — for one who only
+   reads it: a relation with no link is left out, no count, no gap. Nothing
+   when the type has none. `props-btn` (fn [[from type to]]) → a reference
+   chip's ☰, which opens the edge's own fields (the popup's edge panel)."
+  [{:keys [kg c writable? x fresher reading? props-btn]}]
   (let [p (store/profile-of kg)
         id (:id c)]
     (when-let [rels (relations p (:kind c))]
@@ -422,11 +425,13 @@
                    rs (when (:rules rel) (per-rule rel (map #(get-in kg [:concepts (:to %) :kind]) es)))
                    few (if rs (short-rule rs) (when (and min (< n min)) [n min]))
                    open-rs (filter #(or (nil? (:max %)) (< (:n %) (:max %)) (= 1 (:max %))) rs)
-                   tl (if (= 1 (count to)) (type-label p (first to)) label)]]
+                   tl (if (= 1 (count to)) (type-label p (first to)) label)]
+             :when (not (and reading? (zero? n)))]
          ^{:key (str relation)}
          [:div {:class (if owns? "parts-group" "refs-group") :data-relation (typing/key-name relation)}
           [:h4 (profile/heading label)
-           (cond rs [:span.muted.parts-count
+           (cond reading? nil
+                 rs [:span.muted.parts-count
                      (str " " (str/join " · " (for [{:keys [end n max]} rs] (str (or (some #(when (= end (:id %)) (profile/shown % :label)) (:interfaces p)) (type-label p end)) " " n (when max (str "/" max))))))]
                  (or min max) [:span.muted.parts-count (str " " n (when max (str "/" max)))])]
           (if owns?
@@ -456,6 +461,7 @@
                    [:span.chip.ref-chip
                     [:a.chip-t {:href (str "#/c/" (js/encodeURIComponent (:to e)))} (or (:title o) (:to e))]
                     [:span.type-chip (type-label p (:kind o))]
+                    (when props-btn [props-btn [id relation (:to e)]])
                     (when writable? [x [:edge id relation (:to e)] (ops/discard-edge e)])]))])
              (when (and writable? (if rs (seq open-rs) (or (nil? max) (< n max) (= 1 max))))
                [picker {:kinds (if rs (set (mapcat :to open-rs)) tos) :taken (set (map :to es))
@@ -469,4 +475,4 @@
                                                (when (and (= 1 max) (= 1 n)) (:to (first es))))]
                                      (store/append! (ops/change (concat (when was [[:edge-remove id relation was]])
                                                                         [[:edge-set id relation to-id {:status :accepted :provenance :authored}]])))))}])])
-          (when few [:p.node-gaps.parts-few (few-line few)])])])))
+          (when (and few (not reading?)) [:p.node-gaps.parts-few (few-line few)])])])))

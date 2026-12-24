@@ -64,7 +64,7 @@ fs.writeFileSync(other, '# Посторонний\n\nТекст.\n');
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
   });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
-  await page.click('.load-demo'); await app.loaded(page);
+  await G.openSql(page, BASE); await app.loaded(page);
   await G.makeCopy(page);   // an example opens read-only: the new version goes into the person's own duplicate
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(400);
 

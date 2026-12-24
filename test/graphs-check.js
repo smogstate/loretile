@@ -54,7 +54,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const rows0 = await G.listRows(page, BASE);
   check(rows0.length === 0, 'a fresh install has no graph — none is made for a first visit');
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(600);
-  check(await page.$('.graphs-page .graph-list .load-demo') !== null && await page.$('.first-visit .new-graph-form') !== null,
+  check(await page.$('.graphs-page .graph-list .demo-row') !== null && await page.$('.first-visit .new-graph-form') !== null,
     'the map of no graph is the Graphs view: the demos and the «new graph» form');
   const first = await page.evaluate(() => ({
     text: document.querySelector('.graphs-page').innerText,
@@ -67,14 +67,16 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(!first.lead, 'no lead above a list that has graphs in it');
   // the shipped pack «Основа» is listed too (no add-on: no «Flow») — read-only ontologies, no examples (wiki/Ontology-Includes.md slice 5)
   const packs = ['Основа'];
-  const demoRows = first.rows.filter((r) => !packs.includes(r.t));
-  check(first.rows.length === 9 && demoRows.length === 8 && demoRows.every((r) => r.ex && r.meta.length > 20)
-    && packs.every((p) => first.rows.some((r) => r.t === p && r.ex === false))
-    && new Set(demoRows.map((r) => r.t)).size === 8 && (first.text.match(/SQL для аналитиков/g) || []).length === 1,
+  // the checks' course fixtures (test/lib/app.js: a fake add-on's graphs) are listed too, no examples
+  const fixtures = ['SQL для аналитиков', 'Основы виноградарства'];
+  const demoRows = first.rows.filter((r) => !packs.includes(r.t) && !fixtures.includes(r.t));
+  check(first.rows.length === 8 && demoRows.length === 5 && demoRows.every((r) => r.ex && r.meta.length > 20)
+    && [...packs, ...fixtures].every((p) => first.rows.some((r) => r.t === p && r.ex === false))
+    && new Set(demoRows.map((r) => r.t)).size === 5 && (first.text.match(/SQL для аналитиков/g) || []).length === 1,
     `the demos are shown ONCE: rows of the one list, tagged «пример», each with its line (${first.rows.map((r) => r.t).join(' | ')})`);
   check(first.extra === 0, 'no demo cards, no «Демо-графы» button, no dialog');
   const chips0 = await chips();
-  check(chips0.some(([f, n, on]) => f === 'all' && n === 9 && on) && chips0.some(([f, n]) => f === 'examples' && n === 8)
+  check(chips0.some(([f, n, on]) => f === 'all' && n === 8 && on) && chips0.some(([f, n]) => f === 'examples' && n === 5)
     && chips0.map((c) => c[0]).join() === 'all,models,data,courses,examples', `the list's chips count what they show; one that would show nothing is absent (${JSON.stringify(chips0)})`);
   check(await page.$eval('.first-visit input.new-graph-kind:checked', (e) => e.value).catch(() => '') === 'model',
     'the form starts on «Свою онтологию», never on a course');
@@ -82,16 +84,19 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.type('.first-visit .new-graph-title', 'Мой граф'); await sleep(200);
   check(await page.$eval('.first-visit .new-graph-id', (e) => e.value) === 'urn:local:moy-graf', 'its form offers a URN from the title: urn:local:<slug> by default');
 
-  // load a demo: its ORIGINAL opens, read-only — no graph made behind the person's back (2026-12-09)
+  // open a shipped-like original (the SQL fixture, by its link): read-only — no graph made behind the person's back (2026-12-09)
   const held0 = await held();
-  await page.click('.load-demo');
-  await sleep(2200);
+  await G.openSql(page, BASE);
+  await sleep(1500);
   const demoNodes = await nodes();
   check(demoNodes > 10, 'the demo graph loaded');
   check(await page.evaluate(() => cljs.core.deref(loretile.store.current)) === 'urn:loretile:demo:sql' && await page.$('.app.read-only') !== null
     && await page.$('.rail .nav-add') === null, 'the example opens as its original, read-only: no add on the rail');
   check(await held() === held0, 'opening it made no graph');
-  check(await page.$eval('.original-note .duplicate-open', (e) => e.textContent).catch(() => '') === 'Дублировать…', 'the note offers «Дублировать…»');
+  // one plain line and the one way on, said as what it gives (#12)
+  check(await page.$eval('.original-note .duplicate-open', (e) => e.textContent).catch(() => '') === 'Сделать свой граф…', 'the note offers «Сделать свой граф…»');
+  check(/^Это общий пример: смотрите свободно\. Чтобы менять его/.test(await page.$eval('.original-note span', (e) => e.textContent).catch(() => '')),
+    'the note says in one line why it cannot change and what helps: ' + await page.$eval('.original-note span', (e) => e.textContent).catch(() => ''));
   await page.click('.original-note .duplicate-open');
   await page.waitForSelector('.duplicate-form');
   const form = await page.evaluate(() => ({ name: document.querySelector('.duplicate-name').value, urn: document.querySelector('.duplicate-id').value,
@@ -111,7 +116,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(600);
   check(await nodes() === 0 && (await G.listRows(page, BASE)).length === 3, 'a new graph is empty, the demo untouched');
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
-  check(await page.$('.load-demo') !== null, 'and its empty map offers the demos');
+  check(await page.$('.demo-pick .demo-row') !== null, 'and its empty map offers the demos');
 
   // a graph of your own: create, author in it, and it stays separate
   await G.newGraph(page, BASE, 'Мой учебник');
@@ -400,15 +405,13 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   // «A copy is just a fork, still public. Different id, different name, done»)
   {
     const openDemo = async () => {
-      await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(600);
-      await page.evaluate(() => [...document.querySelectorAll('.graph-list .demo-row')].find((r) => /^Основы виноградарства$/.test(r.textContent)).click());
-      await app.loaded(page); await sleep(600);
+      await G.openSql(page, BASE, { gid: V }); await sleep(300);
       return page.evaluate(() => cljs.core.deref(loretile.store.current));
     };
     const V = 'urn:loretile:demo:vineyard';
     const before = await held();
     check(await openDemo() === V && await page.$('.app.read-only') !== null && await held() === before,
-      'the vineyard demo opens as its original, read-only, and no graph is made');
+      'the vineyard original (a fixture seeded read-only) opens as its original, read-only, and no graph is made');
     // a name of the person's own: the URN follows it
     await page.click('.original-note .duplicate-open'); await page.waitForSelector('.duplicate-form');
     await page.$eval('.duplicate-name', (e) => e.select()); await page.keyboard.press('Backspace');
@@ -426,8 +429,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(600);
     const tags = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.graph-list .entity-row')]
       .map((r) => [r.querySelector('.entity-title').textContent, !!r.querySelector('.example-tag')])));
-    check(tags['Мой виноградник'] === false && tags['Основы виноградарства'] === true,
-      'the list shows the duplicate as an ordinary graph, the demo still as «пример» ' + JSON.stringify(tags));
+    check(tags['Мой виноградник'] === false && tags['Платформа — продакшен'] === true,
+      'the list shows the duplicate as an ordinary graph, a demo still as «пример» ' + JSON.stringify(tags));
     // the original: an edit is refused, in words
     await openDemo();
     const refused = await page.evaluate(() => window.loretileAppend('{:ev/type :change :ops [[:node-set "vine-orig" {:title "В оригинал" :kind :Concept}]]}'));
@@ -454,7 +457,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const all = await shown();
     let cs = await chips();
     const n = (f) => (cs.find((c) => c[0] === f) || [])[1];
-    check(n('all') === all.length && n('examples') === 8 && n('models') >= 3 && n('courses') >= 4 && n('data') >= 5 && n('copies') === undefined,
+    check(n('all') === all.length && n('examples') === 5 && n('models') >= 3 && n('courses') >= 4 && n('data') >= 5 && n('copies') === undefined,
       `the chips count all, models, data, courses and examples — no «copies» (${JSON.stringify(cs)})`);
     await page.click('.filter-chip[data-filter="models"]'); await sleep(200);
     let rows = await shown();
@@ -467,9 +470,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     rows = await shown();
     check(rows.length === 2 && rows.every((t) => /виноград/i.test(t)), `the search finds by title, any case (${rows.join(' | ')})`);
     // an example never opened here has no title of its own: found by the title its row shows
-    await page.$eval('.graph-search', (e) => { e.select(); }); await page.type('.graph-search', 'безопасн'); await sleep(200);
+    await page.$eval('.graph-search', (e) => { e.select(); }); await page.type('.graph-search', 'бизн'); await sleep(200);
     rows = await shown();
-    check(rows.length === 1 && rows[0] === 'Информационная безопасность', `the search finds an example by the title its row shows (${rows.join(' | ')})`);
+    check(rows.length === 1 && rows[0] === 'Бизнес', `the search finds an example by the title its row shows (${rows.join(' | ')})`);
     check(lazyDerefs.length === 0, 'the filter chips render with no reactive deref in a lazy seq: ' + lazyDerefs.join(' | '));
     await page.$eval('.graph-search', (e) => { e.select(); });
     await page.type('.graph-search', 'zzz'); await sleep(200);

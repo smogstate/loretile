@@ -591,6 +591,11 @@
    :ui/new-graph-model-hint {:ru "Сервисы, люди, системы — какие бывают вещи и как они связаны. Будет два графа: онтология и сами данные." :de "Dienste, Menschen, Systeme — welche Dinge es gibt und wie sie zusammenhängen. Es entstehen zwei Graphen: die Ontologie und die Daten." :en "Services, people, systems — what kinds of things there are and how they connect. Two graphs: the ontology and the data itself."}
    :ui/new-graph-model-only {:ru "Только онтология" :de "Nur die Ontologie" :en "Ontology only"}
    :ui/new-graph-model-only-hint {:ru "Какие бывают вещи, их поля и связи — без данных. Граф по ней можно сделать потом." :de "Welche Dinge es gibt, ihre Felder und Verbindungen — ohne Daten. Ein Graph danach kommt später." :en "What kinds of things there are, their fields and links — no data. A graph on it can come later."}
+   ;; an ontology of one's own may start from the opt-in FIBO pack (issue #17)
+   :ui/start-from {:ru "С чего начать" :de "Womit beginnen" :en "Start from"}
+   :ui/start-empty {:ru "С чистого листа" :de "Leer beginnen" :en "Start empty"}
+   :ui/start-fibo {:ru "С FIBO (финансы)" :de "Mit FIBO beginnen (Finanzen)" :en "Start from FIBO (finance)"}
+   :ui/fibo-notice {:ru "Типы FIBO для кредитного риска — стороны и роли, юрлица и владение, кредиты, залоги, гарантии — войдут в онтологию только для чтения; свои вы добавите рядом. Based on FIBO © Enterprise Data Management Council, MIT License." :de "Die FIBO-Typen zum Kreditrisiko — Parteien und Rollen, Rechtsträger und Eigentum, Kredite, Sicherheiten, Garantien — kommen schreibgeschützt in die Ontologie; eigene ergänzen Sie daneben. Based on FIBO © Enterprise Data Management Council, MIT License." :en "FIBO's credit-risk types — parties and roles, legal entities and ownership, loans, collateral, guaranties — come into the ontology read-only; you add your own beside them. Based on FIBO © Enterprise Data Management Council, MIT License."}
    :ui/new-graph-on-model {:ru "По готовой онтологии: {title}" :de "Nach einer fertigen Ontologie: {title}" :en "On a ready ontology: {title}"}
    :ui/new-graph-on-model-hint {:ru "Какие бывают вещи и связи, уже описано — остаётся заполнить." :de "Welche Dinge und Verbindungen es gibt, ist schon beschrieben — es bleibt das Ausfüllen." :en "The kinds of things and links are already described — you fill it in."}
    :ui/new-graph-more {:ru "Дополнительно" :de "Weitere Einstellungen" :en "More settings"}
@@ -1285,6 +1290,15 @@
    :ui/palette-filter {:ru "Фильтр…" :de "Filtern…" :en "Filter…"}
    :ui/palette-loading {:ru "Загрузка…" :de "Wird geladen…" :en "Loading…"}
    :ui/palette-model {:ru "Выбрать ИИ-модель" :de "KI-Modell wählen" :en "Choose AI model"}
+   :ui/palette-sessions {:ru "Сессии ассистента" :de "Sitzungen des Assistenten" :en "Assistant sessions"}
+   ;; a server run's state (chat/run-card, the sessions view)
+   :ui/run-state-queued {:ru "в очереди" :de "in der Warteschlange" :en "queued"}
+   :ui/run-state-running {:ru "читаю" :de "liest" :en "reading"}
+   :ui/run-state-waiting {:ru "ждёт" :de "wartet" :en "waiting"}
+   :ui/run-state-done {:ru "готово" :de "fertig" :en "done"}
+   :ui/run-state-failed {:ru "ошибка" :de "Fehler" :en "failed"}
+   :ui/run-state-stopped {:ru "остановлено" :de "gestoppt" :en "stopped"}
+   :ui/run-state-gone {:ru "сессии больше нет" :de "Sitzung nicht mehr vorhanden" :en "the session is gone"}
    :ui/palette-model-auto {:ru "Автоматически (по задаче)" :de "Automatisch (je Aufgabe)" :en "Automatic (per task)"}
    :ui/palette-graph {:ru "Открыть граф" :de "Graph öffnen" :en "Open graph"}
    :ui/palette-view {:ru "Открыть вид" :de "Ansicht öffnen" :en "Open view"}
@@ -1473,6 +1487,9 @@
    ;; task cards a client posts and a person decides (wiki/Cards.md)
    :ui/tasks-heading {:ru "Мои задачи ({n})" :de "Meine Aufgaben ({n})" :en "My tasks ({n})"}
    :ui/task-due {:ru "срок: {when}" :de "fällig: {when}" :en "due {when}"}
+   :ui/task-advice {:ru "Совет ИИ: {o}. Решает человек." :de "Rat der KI: {o}. Ein Mensch entscheidet." :en "AI advice: {o}. A person decides."}
+   :ui/proc-diagram-unfold {:ru "Показать схему" :de "Diagramm zeigen" :en "Show the diagram"}
+   :ui/proc-diagram-fold {:ru "Свернуть схему" :de "Diagramm einklappen" :en "Fold the diagram"}
    :ui/task-for {:ru "за {name}" :de "für {name}" :en "for {name}"}
    ;; Settings, signed in: absence and a stand-in (E9), channels (E10)
    :ui/absence-heading {:ru "Отсутствие" :de "Abwesenheit" :en "Absence"}
@@ -1598,14 +1615,8 @@
    :ui/general {:ru "Общие" :de "Allgemein" :en "General"}
    :ui/color-theme {:ru "Тема" :de "Design" :en "Theme"}
    :ui/language {:ru "Язык" :de "Sprache" :en "Language"}
-   :ui/demo-sql-t {:ru "SQL для аналитиков" :de "SQL für Analysten" :en "SQL for analysts"}
-   :ui/demo-sql {:ru "навык: отчёты из одной базы" :de "Skill: Berichte aus einer Datenbank" :en "a skill: reports from one database"}
-   :ui/demo-infosec-t {:ru "Информационная безопасность" :de "Informationssicherheit" :en "Information security"}
-   :ui/demo-infosec {:ru "онбординг: цифровая гигиена сотрудника" :de "Onboarding: digitale Hygiene" :en "onboarding: digital hygiene"}
    :ui/demo-guide-t {:ru "Руководства по Loretile" :de "Handbücher zu Loretile" :en "Loretile guides"}
    :ui/demo-guide {:ru "два курса о самом Loretile: для вашей команды и для ИТ" :de "zwei Kurse über Loretile selbst: für Ihr Team und für die IT" :en "two courses on Loretile itself: for your team and for IT"}
-   :ui/demo-vineyard-t {:ru "Основы виноградарства" :de "Grundlagen des Weinbaus" :en "Vineyard basics"}
-   :ui/demo-vineyard {:ru "ремесло: сезон на винограднике" :de "Handwerk: eine Saison im Weinberg" :en "a craft: a season in the vineyard"}
    :ui/demo-platform-t {:ru "Платформа — продакшен" :de "Plattform — Produktion" :en "Platform — production"}
    :ui/demo-platform {:ru "данные: сервисы, хранилища, команды — на онтологии «Онтология платформы»" :de "Daten: Dienste, Speicher, Teams — auf der «Plattformontologie»" :en "data: services, stores, teams — on the «Platform ontology»"}
    :ui/course-order-label {:ru "Порядок" :de "Reihenfolge" :en "Order"}
@@ -1621,7 +1632,6 @@
    :ui/demo-business-model {:ru "онтология: процессы и шаги, роли и команды, системы, бизнес-объекты, документы, правила, показатели" :de "Ontologie: Prozesse und Schritte, Rollen und Teams, Systeme, Geschäftsobjekte, Dokumente, Regeln, Kennzahlen" :en "an ontology: processes and steps, roles and teams, systems, business objects, documents, rules, measures"}
    :ui/demo-platform-model-t {:ru "Онтология платформы" :de "Plattformontologie" :en "Platform ontology"}
    :ui/demo-platform-model {:ru "онтология: типы, поля, форматы значений, правила связей" :de "Ontologie: Typen, Felder, Werteformate, Verknüpfungsregeln" :en "an ontology: types, fields, value formats, link rules"}
-   :ui/load-demo {:ru "Загрузить демо-граф" :de "Demo-Graph laden" :en "Load the demo graph"}
    :ui/demo-confirm {:ru "Заменить текущий граф демо-графом? Текущий пропадёт — сначала сделайте экспорт."
                      :de "Den aktuellen Graphen durch den Demo-Graphen ersetzen? Der aktuelle geht verloren — vorher exportieren."
                      :en "Replace the current graph with the demo? The current one is lost — export it first."}
@@ -1790,15 +1800,19 @@
    :ui/filter-search {:ru "Найти по названию" :de "Nach Titel suchen" :en "Search by title"}
    :ui/filter-none {:ru "Под этот выбор ни один граф не подходит." :de "Kein Graph passt zu dieser Auswahl." :en "No graph matches this choice."}
    :ui/filter-show-all {:ru "Показать все" :de "Alle zeigen" :en "Show all"}
-   :ui/original-read-only-data {:ru "Это общий пример — его нельзя менять. Чтобы добавлять и править узлы, продублируйте его: получится ваш граф."
-                                :de "Das ist ein gemeinsames Beispiel — es lässt sich nicht ändern. Um Knoten hinzuzufügen und zu bearbeiten, duplizieren Sie es: So entsteht Ihr eigener Graph."
-                                :en "This is a shared example — it cannot be changed. To add and edit nodes, duplicate it: you get a graph of your own."}
-   :ui/original-read-only-onto {:ru "Это общий пример — его нельзя менять. Чтобы добавлять типы и связи, продублируйте его: получится ваша онтология."
-                                :de "Das ist ein gemeinsames Beispiel — es lässt sich nicht ändern. Um Typen und Beziehungen hinzuzufügen, duplizieren Sie es: So entsteht Ihre eigene Ontologie."
-                                :en "This is a shared example — it cannot be changed. To add types and relations, duplicate it: you get an ontology of your own."}
-   :ui/original-read-only {:ru "Это общий пример — его нельзя менять. Чтобы добавлять узлы и собирать курсы, продублируйте его: получится ваш граф."
-                           :de "Das ist ein gemeinsames Beispiel — es lässt sich nicht ändern. Um Knoten hinzuzufügen und Kurse zu bauen, duplizieren Sie es: So entsteht Ihr eigener Graph."
-                           :en "This is a shared example — it cannot be changed. To add nodes and make courses, duplicate it: you get a graph of your own."}
+   ;; one plain line and the one way on (#12: «why can't I edit? what does duplicating do?»)
+   :ui/original-read-only-data {:ru "Это общий пример: смотрите свободно. Чтобы менять его, сделайте из него свой граф."
+                                :de "Das ist ein gemeinsames Beispiel: Sehen Sie sich frei um. Um es zu ändern, machen Sie daraus Ihren eigenen Graphen."
+                                :en "This is a shared example: look around freely. To change it, make a graph of your own from it."}
+   :ui/original-read-only-onto {:ru "Это общий пример: смотрите свободно. Чтобы менять типы и связи, сделайте из него свою онтологию."
+                                :de "Das ist ein gemeinsames Beispiel: Sehen Sie sich frei um. Um Typen und Beziehungen zu ändern, machen Sie daraus Ihre eigene Ontologie."
+                                :en "This is a shared example: look around freely. To change its types and relations, make an ontology of your own from it."}
+   :ui/original-read-only {:ru "Это общий пример: смотрите свободно. Чтобы менять его или собирать курсы, сделайте из него свой граф."
+                           :de "Das ist ein gemeinsames Beispiel: Sehen Sie sich frei um. Um es zu ändern oder Kurse zu bauen, machen Sie daraus Ihren eigenen Graphen."
+                           :en "This is a shared example: look around freely. To change it or make courses, make a graph of your own from it."}
+   ;; the banner's button: «Дублировать…»'s naming form, said as what it gives
+   :ui/make-own {:ru "Сделать свой граф…" :de "Eigenen Graphen anlegen…" :en "Make my own graph…"}
+   :ui/make-own-onto {:ru "Сделать свою онтологию…" :de "Eigene Ontologie anlegen…" :en "Make my own ontology…"}
    :ui/rebind-open {:ru "Сменить онтологию…" :de "Ontologie wechseln…" :en "Change the ontology…"}
    :ui/rebind-heading {:ru "Перенести граф на другую онтологию" :de "Den Graphen auf eine andere Ontologie übertragen" :en "Move the graph onto another ontology"}
    :ui/rebind-lead {:ru "Узлы, их поля и связи останутся. Поменяется онтология, по которой граф описан, и типы узлов, которых в ней нет. Ничего не записывается, пока вы не нажмёте «Сменить»; потом это можно отменить."

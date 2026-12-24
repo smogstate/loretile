@@ -24,6 +24,7 @@
    [[:config :reload-ms] :int 10000]
    [[:app :demos] :boolean true]                ; the demo graphs: each one missing and never deleted seeded at start, one a release changed replaced
    [[:app :demos-locale] :string "ru"]          ; … in this language (kg/demo/{slug}.{ru,de,en}.edn)
+   [[:app :packs] :strings nil]                 ; opt-in shipped packs seeded beside Core (loretile.server.demos/optional-packs): "fibo-credit"
    [[:llm :url] :string nil]
    [[:llm :shape] :keyword :openai-compat]
    [[:llm :model] :string nil]
@@ -87,9 +88,17 @@
    [[:auth :directory :cache-s] :int 300]        ; a person's groups kept this many seconds; a failure → their groups as of the last sign-in
    [[:graphs :url] :string "sqlite://data/loretile.sqlite3"]   ; the event store and the projection (relative: the working dir)
    [[:conversations :url] :string nil]          ; the conversations' own SQLite file (sqlite://…); unset: conversations.sqlite3 beside the graphs file
-   [[:vault :url] :string nil]                  ; the vault's own SQLite file (sqlite://…), personal values (wiki/Flow.md § 2.5, E14); unset: vault.sqlite3 beside the graphs file
+   [[:sessions :url] :string nil]               ; the assistant's SESSION GRAPHS and their runs, their own SQLite file (sqlite://…, wiki/AI-Platform.md § 3c); unset: sessions.sqlite3 beside the graphs file
+   [[:sessions :days] :int 30]                  ; a session graph not kept is deleted this many days after it was last written
+   [[:sessions :max-parts] :int 400]            ; a run reads at most this many parts (20 000 characters each): a larger start is refused
+   [[:sessions :max-tokens] :int 5000000]       ; a run spends at most this many model tokens: past it, it fails and says so
+   [[:sessions :runs-per-person] :int 2]        ; runs one person may have queued, running or waiting at once: another start is refused
+   [[:sessions :runs] :int 4]                   ; runs this server reads at once: the others wait in the queue
+   [[:vault :url] :string nil]               ; the vault's own SQLite file (sqlite://…), personal values (wiki/Flow.md § 2.5, E14); unset: vault.sqlite3 beside the graphs file
    [[:vault :key] :string nil]                  ; ENVIRONMENT ONLY (VAULT_KEY): 32 random bytes, base64 — the vault's AES-GCM key; never in the file, never logged; unset: personal fields are refused
    [[:addons] :addons nil]                      ; add-ons asked for a graph's problems (E13): {name {:url "https://…" :token "…"}} — POST <url>/problems {graph node?}; their actions per type (E2): served at GET <url>/actions (or :actions [{:id :type :title :when? :form? :roles? :requires?}] here), posted by the browser to <:edge, else :url>/action; :pack the URN whose names they use; their packages (packs, demos, courses) at GET <url>/packages, seeded (packages.clj)
+   [[:addons-media :file-mb] :int 8]            ; an add-on package's media file (png, webp, gif, mp4 — its course's pictures) at most this many MB; larger: refused
+   [[:addons-media :package-mb] :int 64]        ; … and a package's media together at most this many MB
    [[:clients] :client-settings nil]            ; per named client (wiki/Cards.md): {name {:ticket-key "…" (E18 tickets, ≥ 32 chars) :decide-url "https://…" (where the app sends a card's decision) :upload-url "https://…" (where a card's form sends a file — its inbox entries carry it)}}
    [[:releases :required-checks] :checks nil]])  ; the checks a data graph's release must have PASSED before it is approved (E11): {check client}, e.g. {"flow-tests" "flow"} — each posted (POST /api/graph/release-check) only by that named client; a plain list ["flow-tests"] lets any named client post them; unset: none
 

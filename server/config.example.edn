@@ -8,7 +8,9 @@
           ;; :cache-percent 40                  ; the in-memory caches together, % of the JVM's max heap
           }
  :config {:reload-ms 10000}
- :app    {:demos true}                    ; false: no demo graphs offered
+ :app    {:demos true                     ; false: no demo graphs offered
+          ;; :packs ["fibo-credit"]          ; opt-in packs beside Core: «FIBO: credit risk» (FIBO, EDM Council, MIT)
+          }
 
  :llm {:url "https://llm-gateway.example/v1/chat/completions"
        :shape :openai-compat              ; or :anthropic (the gateway speaks /v1/messages)
@@ -109,6 +111,16 @@
  ;; unset: conversations.sqlite3 beside the graphs file — back up the two together
  :conversations {:url "sqlite:///var/lib/loretile/conversations.sqlite3"}
 
+ ;; the assistant's session graphs (its memory while it reads documents on the server)
+ ;; and their runs: their own SQLite file, so their many writes never wait for a graph's;
+ ;; unset: sessions.sqlite3 beside the graphs file. Cheaper to lose than the graphs file
+ ;; (a session is read again). A session not kept is deleted :days after its last write
+ ;; Only with sign-in on is a session one PERSON's; with it off, the starting browser's
+ ;; (a secret cookie). Its documents' text and quotes are kept there unencrypted for :days.
+ ;; Bounds: parts and tokens per run, runs per person, runs at once on this server
+ :sessions {:url "sqlite:///var/lib/loretile/sessions.sqlite3" :days 30
+            :max-parts 400 :max-tokens 5000000 :runs-per-person 2 :runs 4}
+
  ;; the vault (wiki/Flow.md § 2.5, E14): personal field values, encrypted, in a third
  ;; SQLite file — back up the three together. Its key is set from the ENVIRONMENT only:
  ;; VAULT_KEY=$(openssl rand -base64 32) — never here (the file is refused with one);
@@ -118,7 +130,9 @@
  ;; add-ons asked for a graph's problems (E13), shown with its gaps:
  ;; POST <url>/problems {graph node?} → [{node? text severity}]
  ;; :addons {"flow" {:url "https://flow.acme.com/checker" :token "…" :pack "urn:loretile:pack:flow"}}  ; env: ADDONS (EDN)
- ;;   — its own graphs (Flow's pack, «Lending», its course) are fetched from <url>/packages and seeded read-only
+ ;;   — its own graphs (Flow's pack, «Lending», its course) are fetched from <url>/packages and seeded read-only,
+ ;;     its course's pictures from <url>/media/<path>, verified, served at /addon-media/<name>/<path>
+ ;; :addons-media {:file-mb 8 :package-mb 64}   ; an add-on's media: a file, a package at most (env: ADDONS_MEDIA_FILE_MB …)
  ;;   … with actions (E2): :edge "https://flow.acme.com" (the browser posts <edge>/action; else :url)
  ;;   :pack "urn:loretile:pack:flow" (whose names its actions use); the actions it serves at GET <url>/actions,
  ;;   or :actions [{:id "start" :type "flow/Process" :title "Start" :form "case-type" :requires [:no-gaps :released]}]

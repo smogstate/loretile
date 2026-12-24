@@ -13,7 +13,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 // item stem → correct option text / cloze key / exercise solution, from the demo log
 const KEY = {};
 const unq = (s) => JSON.parse('"' + s + '"');
-for (const line of fs.readFileSync(__dirname + '/../kg/demo/log.edn', 'utf8').split('\n')) {
+for (const line of fs.readFileSync(__dirname + '/../test/fixtures/sql.ru.edn', 'utf8').split('\n')) {
   const ex = line.match(/:kind :exercise .*:stem "((?:[^"\\]|\\.)*)" .*:solution "((?:[^"\\]|\\.)*)"/);
   if (ex) { KEY[unq(ex[1])] = { solution: unq(ex[2]) }; continue; }
   const sc = line.match(/:stem "([^"]+)" :options \[((?:"[^"]*" ?)+)\] :key (\d+)/);
@@ -56,7 +56,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/log.edn', 'utf8').sp
   });
   await page.reload({ waitUntil: 'networkidle0' });
   await sleep(300);
-  await page.click('.load-demo');
+  await G.openSql(page, BASE);
   await app.loaded(page); await G.makeCopy(page); await sleep(300);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
 
   const text = (sel) => page.$eval(sel, (e) => e.textContent).catch(() => '');
@@ -442,7 +442,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/log.edn', 'utf8').sp
     await ph.goto(BASE, { waitUntil: 'networkidle0' });
     await ph.evaluate(() => { localStorage.clear(); { const g = 'urn:loretile:graph:t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); localStorage.setItem('loretile-graphs', '[{:id "' + g + '" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); } localStorage.setItem('loretile-locale', 'ru'); for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
     await ph.reload({ waitUntil: 'networkidle0' }); await sleep(1000);
-    await ph.tap('.load-demo'); await app.loaded(ph); await sleep(300);
+    await G.openSql(ph, BASE); await app.loaded(ph); await sleep(300);
     await ph.goto(BASE + '#/learn/sql-analyst', { waitUntil: 'networkidle0' }); await sleep(600);
     await ph.tap('.learn .start'); await sleep(600);
     // what a finger leaves behind: the pointer resting on the first answer

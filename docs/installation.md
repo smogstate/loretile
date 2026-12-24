@@ -433,6 +433,37 @@ leave `:embed-url` unset and the local model makes the vectors.
   `conversations.sqlite3` in the graphs file's folder. A database from an
   earlier release has its conversations moved there once, at start. Like the
   graphs file, a write told «stored» survives a power cut.
+- **Assistant sessions** (what the assistant learns while it reads large or
+  several documents on the server — their parts, quotes, candidates, the
+  transcript — and the runs doing it) have a file of their own too:
+  `[:sessions :url]`, by default `sessions.sqlite3` in the graphs file's
+  folder. Only a document of more than 20 parts (20 000 characters each), or
+  several files at once, is read there; anything smaller is read in the
+  browser as before. A session belongs to the person who started it — but
+  that is a real boundary only with SIGN-IN ON: with it off there are no
+  people to keep apart (the author is whatever a browser says), so a session
+  is bound to the browser that started it (a secret `loretile-browser`
+  cookie, HttpOnly, made at its first start) — another browser cannot read
+  it by naming the same author, and the same person on another browser does
+  not see it either. One not kept is deleted `[:sessions :days]` (30) days
+  after its last write. Until then the documents' text and the quotes taken
+  from them are kept in that file AS THEY ARE — not encrypted, not in the
+  vault, whatever personal data they quote: treat the file like the
+  documents themselves. A run survives a restart: it goes on from its last
+  finished step. Bounds: a run reads at most `[:sessions :max-parts]` (400)
+  parts and spends at most `[:sessions :max-tokens]`; one person has at most
+  `[:sessions :runs-per-person]` (2) runs at once, the server reads
+  `[:sessions :runs]` (4) at once (the others queue). The browser shows what
+  a reading costs (parts, units of text, its share of what is left of today's
+  limit) before it starts. The model failing for a while (unreachable, a
+  timeout, 429/5xx) is waited for with a growing pause, up to six tries per
+  part, then the run fails and says why. A run that reaches the daily cap
+  waits — within that UTC day only: once the day is over it stops, so it
+  never spends the next day's budget unasked; Resume goes on.
+  ONE server process per file: at start the server notes itself (process id,
+  start time, heartbeat) in the sessions file and REFUSES TO START, saying
+  why, while another live process's note is fresh (30 s) — on a restart
+  after a crash, wait half a minute; a clean stop removes the note.
 - **Personal data** (a field an ontology declares `personal: true`) is kept
   in a THIRD file, the vault — `[:vault :url]`, by default `vault.sqlite3` in
   the graphs file's folder — never in the graphs file: the graph holds a
@@ -445,12 +476,19 @@ leave `:embed-url` unset and the local model makes the vectors.
   (`POST /api/graph/vault {graph, op: "erase", node, field?}`), a period
   such as `P10Y` is kept that long and then deleted by the server (checked at
   start and daily). The key cannot be rotated yet.
-- **Backup:** there are THREE files — back them up together: copy them while
-  the server is stopped, or use SQLite's online backup on each
+- **Backup:** there are FOUR files — back them up together, in this order:
+  the graphs file, the conversations file, the vault, then the sessions file
+  (its session graphs and its `runs` table — what each run is doing). Copy
+  them while the server is stopped, or use SQLite's online backup on each
   (`sqlite3 loretile.sqlite3 ".backup backup.sqlite3"`,
   `sqlite3 conversations.sqlite3 ".backup conversations-backup.sqlite3"`,
-  `sqlite3 vault.sqlite3 ".backup vault-backup.sqlite3"`). Keep `VAULT_KEY`
+  `sqlite3 vault.sqlite3 ".backup vault-backup.sqlite3"`,
+  `sqlite3 sessions.sqlite3 ".backup sessions-backup.sqlite3"`). Keep `VAULT_KEY`
   apart from the backups: a vault backup without its key reads as nothing.
+  **Restore** on a stopped server only, all four together. A sessions file
+  older than the others only means a run reads a part again (it goes on from
+  its last finished step); lost, the readings in it are gone and their
+  documents are read again — nothing in a graph depends on it.
 - **Add-ons** (`[:addons]`) are other systems that judge a graph — Flow's
   definition checker first. The server asks each one `POST <url>/problems`
   with `{graph, node?}` (Bearer its `:token`) and shows what it answers,
@@ -472,6 +510,15 @@ leave `:embed-url` unset and the local model makes the vectors.
   nothing of it on the server. An add-on REMOVED from `[:addons]`: what it
   seeded stays as ordinary read-only graphs (one line at start names them); its
   courses leave the catalog and its tiles the Home page.
+  A package may list **media** — its course's pictures (`{path, sha256, type,
+  bytes}`; PNG, WebP, GIF or MP4): the server fetches each from
+  `GET <url>/media/<path>` (Bearer the token), checks its type, size (at most
+  `[:addons-media :file-mb]` each, `[:addons-media :package-mb]` a package) and
+  SHA-256, keeps it in `addon-media/<add-on>/` beside the graphs file and serves
+  it at `/addon-media/<add-on>/<path>` while the add-on is configured (a refused
+  file is logged: `… media … refused: …`). That folder needs no backup: a file
+  missing is fetched again when the add-on next answers; removed from
+  `[:addons]`, the add-on's media are deleted.
 - An add-on's **actions** — Flow's «Start», «Where is it», «Retry», «Cancel» —
   are buttons on a node's window and menu. The server asks `GET <url>/actions`
   (Bearer its token) once a minute for `[{id, type, title, when?, form?,
@@ -517,9 +564,9 @@ leave `:embed-url` unset and the local model makes the vectors.
 
 ## Demo graphs
 
-With `[:app :demos true]` (the default) the server seeds seven demo graphs —
-three to learn from (SQL for analysts, information security, vineyard basics),
-an ontology with a data graph on it (the platform ontology, the platform in
+With `[:app :demos true]` (the default) the server seeds five demo graphs —
+the Learning ontology («Обучение», which courses are built on), an ontology
+with a data graph on it (the platform ontology, the platform in
 production), «Loretile guides» (two courses on Loretile itself, with
 screenshots: «Loretile for your team», which Help opens, and «Running and
 connecting Loretile», for whoever runs it) and «Business», a ready ontology of how
@@ -527,8 +574,13 @@ a business works (processes and steps, roles and teams, systems, business
 objects, documents, rules, measures) to put a graph on — at every start, each demo it lacks and never deleted (a
 demo added in a later release reaches a database that already holds graphs; a
 demo you deleted stays gone), as
-`urn:loretile:demo:sql`, `…:infosec`, `…:vineyard`, `…:platform-model`,
-`…:platform`, `…:guide` and `…:business-model`. The
+`urn:loretile:demo:learning-model` (seeded whether demos are on or not),
+`…:platform-model`, `…:platform`, `…:guide` and `…:business-model`. The
+three example courses earlier releases shipped — `urn:loretile:demo:sql`,
+`…:infosec`, `…:vineyard` — are retired: a server that holds one deletes it at
+its next start (one line in the log; its id is then gone for good, like any
+deleted graph), unless another graph uses it as its ontology. A copy someone
+made of one («Duplicate…») is their own graph and stays. The
 shipped pack `urn:loretile:pack:core` («Core») is seeded at every start whether demos
 are on or not, its version published. An add-on's own packs, demos and courses
 (Flow's pack, «Lending», «Working with processes») come with the add-on — see
@@ -548,6 +600,21 @@ gone. With `[:app :demos false]` only the Learning ontology is refreshed.
 
 - `[:app :demos-locale]` — their language: `"ru"` (default), `"de"` or `"en"`.
 - `[:app :demos false]` — no demo graphs, and the app offers none.
+- `[:app :packs ["fibo-credit"]]` — OPT-IN shipped packs, seeded beside «Core»
+  at every start (read-only, their version published) only where listed
+  (`APP_PACKS=fibo-credit`; default: none). One exists: `fibo-credit`,
+  «FIBO: credit risk» (`urn:loretile:pack:fibo-credit`), a curated credit-risk
+  slice of FIBO, the Financial Industry Business Ontology (release
+  master_2026Q3 — parties and their roles, legal entities, ownership and
+  control, loans and credit facilities, collateral, guaranties, currencies,
+  ratings, credit events; FIBO's own names under the prefix `fibo/`). Based on
+  FIBO © Enterprise Data Management Council, MIT License
+  (https://github.com/edmcouncil/fibo — the licence travels in the pack's
+  files and in `kg/standards/fibo/LICENSE`). Where it is installed, the «new
+  graph» form and «Build the graph by talking» offer «Start from FIBO
+  (finance)»: the new ontology INCLUDES the pack at its version and extends
+  it. Dropped from the list, the pack's graph stays (an ontology may include
+  it) and is no longer refreshed.
 
 ## Changesets
 
@@ -1061,6 +1128,7 @@ opens a demo this way (one copy per browser).
 | `[:config :reload-ms]` | `CONFIG_RELOAD_MS` | `10000` | how often the config file is re-read — every section but `[:auth …]`, which is read at start only (a change to it is ignored and logged until a restart) |
 | `[:app :demos]` | `APP_DEMOS` | `true` | seed the demo graphs it lacks (never one you deleted), and replace one a release changed, at every start |
 | `[:app :demos-locale]` | `APP_DEMOS_LOCALE` | `"ru"` | their language |
+| `[:app :packs]` | `APP_PACKS` | none | opt-in shipped packs seeded beside Core (`"fibo-credit"`: «FIBO: credit risk») |
 | `[:llm :url]` | `LLM_URL` | — | the model endpoint |
 | `[:llm :shape]` | `LLM_SHAPE` | `:openai-compat` | `:openai-compat` or `:anthropic` |
 | `[:llm :model]` | `LLM_MODEL` | — | the model's name |
@@ -1096,9 +1164,17 @@ opens a demo this way (one copy per browser).
 | `[:mcp :clients]` | `MCP_CLIENTS` | — | one token per agent, `{name token}`; writes carry the name |
 | `[:graphs :url]` | `GRAPHS_URL` | `"sqlite://data/loretile.sqlite3"` | the SQLite file |
 | `[:conversations :url]` | `CONVERSATIONS_URL` | — | the conversations' own SQLite file (`sqlite://…`); unset: `conversations.sqlite3` in the graphs file's folder |
+| `[:sessions :url]` | `SESSIONS_URL` | — | the assistant's session graphs and runs, their own SQLite file (`sqlite://…`); unset: `sessions.sqlite3` in the graphs file's folder |
+| `[:sessions :days]` | `SESSIONS_DAYS` | `30` | a session not kept is deleted this many days after its last write |
+| `[:sessions :max-parts]` | `SESSIONS_MAX_PARTS` | `400` | a run reads at most this many parts (20 000 characters each): a larger start is refused |
+| `[:sessions :max-tokens]` | `SESSIONS_MAX_TOKENS` | `5000000` | a run spends at most this many model tokens; past it, it fails and says so |
+| `[:sessions :runs-per-person]` | `SESSIONS_RUNS_PER_PERSON` | `2` | runs one person may have queued, running or waiting at once |
+| `[:sessions :runs]` | `SESSIONS_RUNS` | `4` | runs the server reads at once; the others wait in the queue |
 | `[:vault :url]` | `VAULT_URL` | — | the vault's own SQLite file (`sqlite://…`) — personal field values; unset: `vault.sqlite3` in the graphs file's folder |
 | `[:vault :key]` | `VAULT_KEY` | — | ENVIRONMENT ONLY (refused in the file): 32 random bytes, base64 (`openssl rand -base64 32`) — the key the vault encrypts with; unset: writes of personal fields are refused |
 | `[:addons]` | `ADDONS` | — | add-ons asked for a graph's problems, `{name {:url "https://…" :token "…"}}` (EDN): `POST <url>/problems {graph, node?, locale?}` → `[{node?, text, severity}]`, shown with the graph's gaps; their actions per type: `GET <url>/actions` → `[{id, type, title, when?, form?, roles?, requires?}]` (or `:actions [...]` here, the same shape), posted by the browser to `<:edge, else :url>/action` with a ticket (`[:clients <name> :ticket-key]` needed); `:pack "urn:…"` the pack whose names they use; their own graphs (packs, demos, courses) at `GET <url>/packages?locale=…` → `{packages: [{id, version, sha256, log \| url, filters?, tiles?, requires?}]}`, seeded read-only (404: none) |
+| `[:addons-media :file-mb]` | `ADDONS_MEDIA_FILE_MB` | 8 | an add-on package's media file (its course's pictures: PNG, WebP, GIF, MP4, fetched from `<url>/media/<path>`, verified by SHA-256, served at `/addon-media/<add-on>/<path>`) at most this many MB; larger: refused |
+| `[:addons-media :package-mb]` | `ADDONS_MEDIA_PACKAGE_MB` | 64 | … and one package's media together at most this many MB |
 | `[:releases :required-checks]` | `RELEASES_REQUIRED_CHECKS` | — | the checks a data graph's release must have passed before it is approved, each bound to the named client that posts it: `{"flow-tests" "flow"}` (EDN in the environment); a plain list (comma-separated) lets any named client post them ([Releases](#releases-approval-checks-environments)) |
 | `[:clients]` | `CLIENTS` | — | per named client, `{name {:ticket-key "…" :decide-url "https://…" :upload-url "https://…"}}` (EDN): the key (≥ 32 characters) its E18 tickets are signed with, where the app sends the decision of a task card that client posted (no `:decide-url` — the app decides through the server), and where a card's file field sends its file; an entry also lets the client read people's channels (`POST /api/people {op channels}`) |
 

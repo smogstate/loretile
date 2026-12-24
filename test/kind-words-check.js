@@ -40,7 +40,9 @@ const COURSE = {
     await page.goto(app.base, { waitUntil: 'networkidle0' });
     await page.evaluate((loc) => { localStorage.clear(); localStorage.setItem('loretile-locale', loc); for (const k of ['tour', 'chat-tour', 'learn-tour', 'views-tour']) localStorage.setItem(`loretile-${k}-done`, '1'); }, loc);
     await page.goto(app.base + '#/graphs', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
-    await page.evaluate((re) => [...document.querySelectorAll('.demo-row')].find((b) => new RegExp(re, 'i').test((b.querySelector('b') || b).textContent)).click(), demo);
+    // the SQL course is the checks' fixture (test/lib/app.js), opened by its link
+    if (demo === 'SQL') await G.openSql(page, app.base);
+    else await page.evaluate((re) => [...document.querySelectorAll('.demo-row')].find((b) => new RegExp(re, 'i').test((b.querySelector('b') || b).textContent)).click(), demo);
     await app.loaded(page); await G.makeCopy(page); await sleep(900);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
   };
   const showTwo = (a, b) => page.evaluate((a, b) => loretile.scene.show_BANG_(cljs.core.vector(a, b)), a, b);
@@ -123,7 +125,8 @@ const COURSE = {
   check(badChat.length === 0, 'the assistant\'s reading, pile and composer say nodes, never topics or material, on a data graph'
     + (badChat.length ? ' — ' + badChat.map(([l, k, s]) => `${k} (${l}): ${s}`).join(' | ') : ''));
   check(!/Смысл изменился/.test(said('pencil')),'the pencil has no «meaning changed» checkbox outside a course');
-  check(/Разложить по кругам от выбранного узла/.test(said('map')), 'the rail: «Разложить по кругам от выбранного узла»');
+  // «Rearrange» is gone (2026-12-24); «Reset layout» says no kind word and is absent on the first look
+  check(!/Разложить по кругам/.test(said('map')) && !/Вернуть исходную раскладку/.test(said('map')), 'the rail: no «Rearrange», and «Reset layout» only once the map has moved');
 
   // --- a course on a data graph keeps the model's words (novice walk 2026-12-06: one
   // question made «Системы нашей команды» an «обучение» graph — «Тема» in the rail,

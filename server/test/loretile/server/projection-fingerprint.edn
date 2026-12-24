@@ -7,37 +7,29 @@
   "../kg/demo/business-model.ru.edn"
   {:events "057a2b4f01b636ee", :rows "d15b57c7f0020b64"},
   "../kg/demo/guide.de.edn"
-  {:events "a8ccb75c47f0f559", :rows "7d8297d9665fdc70"},
+  {:events "33ebcb7873a81ac6", :rows "f14ec050d175f7ca"},
   "../kg/demo/guide.en.edn"
-  {:events "93199f2a3ab25d60", :rows "fdc03a660c25be1c"},
+  {:events "6fb8bfaaf47c7227", :rows "587767367d6044f1"},
   "../kg/demo/guide.ru.edn"
-  {:events "f7bfe20353e282d9", :rows "233842fca90ce006"},
-  "../kg/demo/infosec.de.edn"
-  {:events "cf0692df0c4e9abd", :rows "04bdba3dc5d99b98"},
-  "../kg/demo/infosec.en.edn"
-  {:events "c5209d09be67b5b8", :rows "7e80b3f5cd26a826"},
-  "../kg/demo/infosec.ru.edn"
-  {:events "037bf31d3ee744a4", :rows "8e88bb0347955467"},
+  {:events "0bbc30e3ad3639a7", :rows "541b29bfd7240b62"},
   "../kg/demo/learning-model.de.edn"
   {:events "274b1811ee44e155", :rows "aa1c341dbaf4ba31"},
   "../kg/demo/learning-model.en.edn"
   {:events "6511c1db158c3010", :rows "6e190ee62714551d"},
   "../kg/demo/learning-model.ru.edn"
   {:events "8c73c988b8a33eb2", :rows "69209a27789bc41a"},
-  "../kg/demo/log.de.edn"
-  {:events "a52b707f96444941", :rows "c0d6142ea46150e8"},
-  "../kg/demo/log.edn"
-  {:events "b85f3f6205096d0e", :rows "691abc1098bccd0f"},
-  "../kg/demo/log.en.edn"
-  {:events "310e53b23173713a", :rows "9df397cd580b12b1"},
-  "../kg/demo/log.ru.edn"
-  {:events "b85f3f6205096d0e", :rows "691abc1098bccd0f"},
   "../kg/demo/pack-core.de.edn"
   {:events "e3d302e76a16caf4", :rows "b2c1d1a5eef31d93"},
   "../kg/demo/pack-core.en.edn"
   {:events "003f61092bbb3bf2", :rows "2c4d3a835adc22dc"},
   "../kg/demo/pack-core.ru.edn"
   {:events "b4a865bf1dd97dd9", :rows "1d543ffaa5c2d95f"},
+  "../kg/demo/pack-fibo-credit.de.edn"
+  {:events "e0316750dd4c9174", :rows "f43193896aea221f"},
+  "../kg/demo/pack-fibo-credit.en.edn"
+  {:events "7e5000e98f31d2ce", :rows "59944bedbd83ad96"},
+  "../kg/demo/pack-fibo-credit.ru.edn"
+  {:events "17d654c4dd801d8e", :rows "8c97e636f78c4e19"},
   "../kg/demo/platform-model.de.edn"
   {:events "d38909ec461b320c", :rows "5ca4f3346c1c1bf4"},
   "../kg/demo/platform-model.en.edn"
@@ -50,17 +42,11 @@
   {:events "cbfd978417f93bfb", :rows "e4f1d7def88ef627"},
   "../kg/demo/platform.ru.edn"
   {:events "ab4cad09fc6e82c2", :rows "0b8214655e07824b"},
-  "../kg/demo/sql.de.edn"
-  {:events "a52b707f96444941", :rows "c0d6142ea46150e8"},
-  "../kg/demo/sql.en.edn"
-  {:events "310e53b23173713a", :rows "9df397cd580b12b1"},
-  "../kg/demo/sql.ru.edn"
-  {:events "b85f3f6205096d0e", :rows "691abc1098bccd0f"},
-  "../kg/demo/vineyard.de.edn"
-  {:events "2c459f6bcfcea908", :rows "eba83440ad48ecf1"},
-  "../kg/demo/vineyard.en.edn"
-  {:events "16c13c20f36228e9", :rows "d3fb3484f5bf1f99"},
-  "../kg/demo/vineyard.ru.edn"
-  {:events "3746c23d18ff3a5a", :rows "e05c9090d5a6341c"},
+  "../kg/demo/session-model.de.edn"
+  {:events "186e1384bad99328", :rows "dfc383431414c45a"},
+  "../kg/demo/session-model.en.edn"
+  {:events "d3789e977f4e1fa4", :rows "7ca285f94a701015"},
+  "../kg/demo/session-model.ru.edn"
+  {:events "515b51cb812f4ccd", :rows "2604eee15b2f55da"},
   "../kg/ontologies/business.edn"
   {:events "6f01f533e0805584", :rows "e94da8833aa440a8"}}}

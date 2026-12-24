@@ -47,7 +47,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(/Авторизует, списывает и возвращает платежи/.test(p), 'its definition in Russian');
     check(await page.$eval('.gpopup .node-type-badge', (e) => e.textContent) === 'Сервис', 'the type badge in Russian');
     check(/Язык/.test(p) && !/\bLanguage\b/.test(p), 'a field\'s label in Russian (its description per language)');
-    check(/принимает запросы на/.test(p) && !/has endpoint/.test(p), 'a relation\'s words in Russian' + (/принимает запросы на/.test(p) ? '' : ': ' + p.replace(/\n/g, ' / ').slice(0, 900)));
+    check(/Принимает запросы на/.test(p) && !/has endpoint/.test(p), 'a relation\'s words in Russian' + (/Принимает запросы на/.test(p) ? '' : ': ' + p.replace(/\n/g, ' / ').slice(0, 900)));
     await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(800);
     const labels = await page.$$eval('svg.graph text.node-label', (ts) => ts.map((t) => t.textContent).join(' | '));
     check(/Команда платежей/.test(labels) && !/Payments team/.test(labels), 'the map\'s labels in Russian');

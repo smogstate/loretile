@@ -83,18 +83,7 @@
 (defn case-href [gid cid] (str "#/g/" (enc gid) "/case/" (enc cid)))
 (defn- when-said [s] (when s (let [d (js/Date. s)] (if (js/isNaN (.getTime d)) (str s) (.toLocaleString d (name @i18n/locale))))))
 
-(defn case-title
-  "Case `c` ({:id :title :raw? :process-title :process-i18n :entity-title
-   :started}, the server's) as a reader names it: Flow names a case only
-   «<process> <id>» — then «<process> · <the entity's title>» for an
-   entity's case, else «<process> · <the day it started>»; a real title as
-   it is. The id only on hover (the caller's `:title`)."
-  [{:keys [id title raw? entity-title started] :as c}]
-  (let [pt (profile/shown {:title (:process-title c) :i18n (:process-i18n c)} :title)
-        day (when started (let [d (js/Date. started)] (when-not (js/isNaN (.getTime d)) (.toLocaleDateString d (name @i18n/locale) #js {:day "numeric" :month "short" :year "numeric"}))))]
-    (cond (and pt entity-title) (str pt " · " entity-title)
-          (and pt raw?) (if day (str pt " · " day) (str pt " · " id))
-          :else (or title id))))
+(def case-title "A case as a reader names it (conv/case-title)." conv/case-title)
 
 (defn- start-opts
   "What Flow's Start says in its dialog: the process and its release, «Start case», «Starting…»."
@@ -302,7 +291,7 @@
 
 ;; --- the AI panel of a step -----------------------------------------------------------------
 
-(defn- pct [x] (if (number? x) (str (.toFixed (* 100 x) 1) " %") "—"))
+(defn- pct [x] (if (number? x) (.format (js/Intl.NumberFormat. (name @i18n/locale) #js {:style "percent" :minimumFractionDigits 1 :maximumFractionDigits 1}) x) "—"))
 
 (defn ai-panel
   "An AI or decision step's ladder, the figures its decisions recorded per
@@ -333,7 +322,7 @@
            [:table.query-table.proc-accuracy
             [:thead [:tr [:th (t :ui/proc-col-outcome)] [:th (t :ui/proc-col-labels)] [:th (t :ui/proc-col-bound)] [:th (t :ui/proc-col-threshold)]]]
             [:tbody (for [[o {:keys [labels correct lower-bound threshold]}] (sort-by key accuracy)]
-                      ^{:key o} [:tr {:data-outcome o} [:td (word (outcome-words gid) o)] [:td.num (str correct " / " labels)] [:td.num (pct lower-bound)] [:td.num (pct threshold)]])]]
+                      ^{:key o} [:tr {:data-outcome o} [:td (word (outcome-words gid) o)] [:td.num (str (i18n/num correct) " / " (i18n/num labels))] [:td.num (pct lower-bound)] [:td.num (pct threshold)]])]]
            [:p.muted (t :ui/proc-accuracy-none)])
          [:p.muted.proc-gap (t :ui/proc-accuracy-gap)]
          (when (seq decisions)
@@ -346,6 +335,28 @@
                                ^{:key n} [:li {:data-check n :class (str "st-" status)} [:b n] " · " status (when summary [:span.muted " — " summary])])]])]))))
 
 ;; --- the process page -----------------------------------------------------------------------
+
+(defn- narrow? [] (.-matches (js/matchMedia "(max-width: 700px)")))
+
+(defn- pick!
+  "Step `id` tapped on the diagram: selected (`sel`); narrow, where its popup
+   is a bottom sheet, the step scrolled to the top so the sheet leaves it in sight."
+  [sel id]
+  (let [same? (= id @sel)
+        up! #(some-> (js/document.querySelector (str ".proc-step[data-step=\"" (js/CSS.escape id) "\"]"))
+                     (as-> el (.scrollBy js/window 0 (- (.-top (.getBoundingClientRect el)) 72))))]
+    (reset! sel id)
+    ;; after the render that opens the sheet (and pads the page so it can scroll that far); open already: now
+    (when (narrow?) (if same? (up!) (r/after-render up!)))))
+
+(defn- step-sheet
+  "A tapped step's popup (`popup`, the map's — read as its reader reads it)
+   beside the diagram; at ≤ 700 px a bottom sheet over it (CSS). × or Escape
+   closes it. `extra` under it (the AI panel)."
+  [sel s popup extra]
+  [:aside.proc-step-panel {:on-key-down #(when (= "Escape" (.-key %)) (reset! sel nil))}
+   [popup s {:on-close #(reset! sel nil)}]
+   extra])
 
 (defn process-page
   "#/g/<definitions>/process/<id>: the diagram; a tapped step's popup (`popup`,
@@ -366,11 +377,10 @@
           [:div.proc-row-meta [release-line release]]
           (if (:available? x) [actions/section gid pid (start-opts title release)] [unavailable])
           [:div.proc-split
-           [:div.proc-diagram-wrap [diagram d {:selected @sel :on-step #(reset! sel %) :words ws}]]
+           [:div.proc-diagram-wrap [diagram d {:selected @sel :on-step #(pick! sel %) :words ws}]]
            (when-let [s @sel]
              ^{:key s}
-             [:aside.proc-step-panel
-              [popup s]
+             [step-sheet sel s popup
               (when (#{"AIStep" "DecisionStep"} (some #(when (= s (:id %)) (:kind %)) (:steps d)))
                 [ai-panel gid pid s])])]
           [:h3 (t :ui/proc-cases)]
@@ -394,7 +404,7 @@
 
 (defn- evidence-line [{:strs [labels correct lower-bound threshold climbed]}]
   [:span.proc-evidence
-   (when labels (t :ui/proc-evidence {"{labels}" (str correct " / " labels) "{lb}" (pct lower-bound) "{th}" (pct threshold)}))
+   (when labels (t :ui/proc-evidence {"{labels}" (str (i18n/num correct) " / " (i18n/num labels)) "{lb}" (pct lower-bound) "{th}" (pct threshold)}))
    (when climbed [:<> " · " (t :ui/proc-climbed {"{why}" climbed})])])
 
 (defn- timeline [runs ws]
@@ -436,13 +446,6 @@
        ^{:key k} [:<> [:dt {:data-field k} (if f (fields/field-label f) (fields/humanize k))]
                   [:dd (if f (fields/shown-text node f v) (fields/shown-value node v))]])]))
 
-(defn- relative
-  "Epoch ms `at` from now in the reader's words — «in 2 days», «3 hours ago»."
-  [at]
-  (let [s (/ (- at (js/Date.now)) 1000) a (js/Math.abs s)
-        [n unit] (cond (< a 3600) [(/ s 60) "minute"] (< a 86400) [(/ s 3600) "hour"] :else [(/ s 86400) "day"])]
-    (.format (js/Intl.RelativeTimeFormat. (name @i18n/locale) #js {:numeric "auto"}) (js/Math.round n) unit)))
-
 (defn- who-decides "A card's roles in words, or «anyone»." [{:keys [roles]}]
   (if (seq roles) (str/join ", " (map fields/humanize roles)) (t :ui/proc-anyone)))
 
@@ -465,7 +468,7 @@
          [:span (t (if open? :ui/proc-waiting :ui/proc-waited) {"{who}" role "{step}" (step-title step)})]
          (when (and open? deadline)
            [:<> " · " [:time.proc-due {:date-time (.toISOString (js/Date. deadline)) :title (when-said deadline)}
-                       (t :ui/proc-due {"{when}" (relative deadline)})]])]
+                       (t :ui/proc-due {"{when}" (i18n/relative deadline)})]])]
         (cond
           may [:ul.task-cards [conv/task-card c (constantly nil) {:here? true :on-decided reload! :words ws}]]
           :else
@@ -479,12 +482,30 @@
              "decided" (t :ui/proc-why-decided {"{name}" (or (not-empty decider-name) decided-by) "{when}" (when-said claimed-at) "{outcome}" (word ws outcome)})
              (t :ui/proc-why-role {"{role}" role}))])])]))
 
+(defn- step-strip
+  "The case's diagram FOLDED: its steps in the diagram's order (layer by
+   layer) on one line — done ✓, the current one marked, the rest to come;
+   a tap anywhere on it unfolds the diagram (`open!`)."
+  [d current done open!]
+  (let [{:keys [at]} (layout d)
+        done (set done)
+        steps (sort-by (fn [{:keys [id]}] (let [[x y] (at id)] [(or y 1e9) (or x 0)])) (:steps d))]
+    [:button.proc-strip {:aria-expanded false :aria-label (t :ui/proc-diagram-unfold) :title (t :ui/proc-diagram-unfold) :on-click open!}
+     ;; the current step brought into sight (the strip scrolls sideways; a tap unfolds)
+     (into [:span.proc-strip-steps {:ref (fn [^js el] (when-let [^js c (some-> el (.querySelector ".current"))]
+                                                       (set! (.-scrollLeft el) (max 0 (- (.-offsetLeft c) (.-offsetLeft el) 48)))))}]
+           (for [{:keys [id] :as st} steps :let [title (profile/shown st :title)]]
+             [:span.proc-strip-step {:data-step id :class (cond (= id current) "current" (done id) "done")}
+              (when (and (done id) (not= id current)) [:span.proc-strip-mark "✓"]) title]))
+     [:span.proc-strip-open (t :ui/proc-diagram-unfold)]]))
+
 (defn case-page
   "#/g/<cases>/case/<id>: the case — its fields by their labels, the Start
    form's parts each a group under its relation's name, its references — its
    actions, the diagram with its position, the timeline."
   [gid cid popup]
   (r/with-let [[v stop! reload!] (asking {:op "case" :graph gid :case cid :author (identity/current)}) sel (r/atom nil)
+               whole? (r/atom false)   ; the diagram unfolded from its strip
                ;; just started here (actions/started): said once its title is read
                said! (fn [x] (when (and (not= :loading x) (= @actions/started [gid cid]))
                                (reset! actions/started nil)
@@ -530,9 +551,13 @@
           ;; Cancel undoes the case: asked in place, set apart from «Where is it»
           (if (:available? x) [actions/section gid cid {:confirm {"cancel" (t :ui/proc-cancel-confirm)} :apart #{"cancel"}}] [unavailable])
           (when d
-            [:div.proc-split
-             [:div.proc-diagram-wrap [diagram d {:current current :done done :selected @sel :on-step #(reset! sel %) :words ws}]]
-             (when-let [s @sel] ^{:key s} [:aside.proc-step-panel [popup s]])])
+            (if @whole?
+              [:<>
+               [:button.btn.proc-fold {:aria-expanded true :on-click #(reset! whole? false)} (t :ui/proc-diagram-fold)]
+               [:div.proc-split
+                [:div.proc-diagram-wrap [diagram d {:current current :done done :selected @sel :on-step #(pick! sel %) :words ws}]]
+                (when-let [s @sel] ^{:key s} [step-sheet sel s popup nil])]]
+              [step-strip d current done #(reset! whole? true)]))
           [:h3 (t :ui/proc-timeline)]
           [timeline runs ws]])])
     ;; a Cancel left asking must not greet the next visit (`actions/confirming` outlives a page)

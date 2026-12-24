@@ -258,7 +258,7 @@ const SHOTS = process.env.SHOTS;
   const swap = await lastEvent();
   check(await count() === b4 + 4 && /:edge-remove "сервис-счетов" :core\/owned-by "сервис-счетов-команда-счетов"/.test(swap) && /:edge-set "сервис-счетов" :core\/owned-by "team-shop"/.test(swap),
     'at a max of 1 a pick replaces it: one change');
-  check(await page.$$eval('.rel-groups .rel-group.out .rel-group-label', (ls) => ls.every((l) => !/принимает запросы на|принадлежит/.test(l.textContent))), 'the parts and references are not listed again as links');
+  check(await page.$$eval('.rel-groups .rel-group.out .rel-group-label', (ls) => ls.every((l) => !/принимает запросы на|принадлежит/i.test(l.textContent))), 'the parts and references are not listed again as links');
   if (SHOTS) for (const w of [390, 820]) {
     await page.setViewport({ width: w, height: w < 500 ? 844 : 1180, deviceScaleFactor: 1 }); await sleep(400);
     await page.screenshot({ path: `${SHOTS}/${w}-popup-parts.png` });

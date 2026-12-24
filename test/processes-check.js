@@ -345,8 +345,16 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await page.$('.proc-step-panel .proc-ai') === null, '(b) a person\'s step has no AI panel');
       await page.click('.proc-step[data-step="pre-assess"]');
       check(await until(page, () => document.querySelector('.proc-ai .proc-ladder li[data-rung="ai"]')), '(b) an AI step: its AI panel, its task as the rung');
-      check(await until(page, () => /Канал 1\/1/.test((document.querySelector('.proc-step-panel .refs-group[data-relation$="uses"] .parts-count') || {}).textContent || '')),
-        '(b) a rule per end counts its own: one Channel and one Mapping, never «2/1»: ' + await page.$eval('.proc-step-panel', (e) => [...e.querySelectorAll('[data-relation], h4')].map((x) => x.outerHTML.slice(0, 160)).join('\n')).catch(() => '(none)'));
+      // read as its reader reads it (a demo's original): a rule per end its own chips (one Channel and one Mapping), no «n/max» count,
+      // no relation with no link, no review row, authorship, «Look», conversations or «duplicate» note
+      check(await until(page, () => (document.querySelectorAll('.proc-step-panel .refs-group[data-relation$="uses"] .ref-chip') || []).length === 2)
+        && await page.$('.proc-step-panel .parts-count') === null,
+        '(b) reading: a rule per end its own chips, no count: ' + await page.$eval('.proc-step-panel', (e) => [...e.querySelectorAll('[data-relation], h4')].map((x) => x.outerHTML.slice(0, 160)).join('\n')).catch(() => '(none)'));
+      check(await page.$$eval('.proc-step-panel .refs-group, .proc-step-panel .parts-group', (gs) => gs.every((g) => g.querySelector('.ref-chip, .part-item')))
+        && !(await page.$('.proc-step-panel .review-row, .proc-step-panel .authorship, .proc-step-panel .node-look, .proc-step-panel .conv-section, .proc-step-panel .conv-chg-editor-only, .proc-step-panel .node-gaps'))
+        && !(await page.$('.original-note')),
+        '(b) reading: no empty relation, no review, authorship, look, conversations or gaps; no «duplicate» banner on the page');
+      check(await page.$('.proc-step-panel .pt-min') === null && await page.$('.proc-step-panel .pt-close') !== null, '(b) the popup has only ×, no min / max');
       await page.click('.proc-step[data-step="score"]');
       check(await until(page, () => document.querySelector('.proc-ai[data-step="score"] .proc-ladder li[data-rung="rules"]')), '(b) a decision step: its ladder (the rules)');
       check(await until(page, () => /39 \/ 40/.test((document.querySelector('.proc-accuracy tr[data-outcome="low"]') || {}).textContent || '')),
@@ -357,6 +365,22 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(!/c-000000000002/.test(raw[0]) && / · \d{1,2} дек/.test(raw[0]) && raw[1] === 'c-000000000002',
         '(b) a case Flow named by its id: «<process> · <day>», the id on hover: ' + JSON.stringify(raw));
       await shot(page, 'diagram-ai-panel');
+      // ≤ 700 px: the step's popup is the map's bottom sheet over the diagram, the tapped step in sight above it; × closes it
+      await page.click('.proc-step-panel .pt-close'); await until(page, () => !document.querySelector('.proc-step-panel'), 3000);
+      for (const vp of [{ width: 600, height: 1000, deviceScaleFactor: 2 }, { width: 390, height: 844, deviceScaleFactor: 2 }]) {
+        await page.setViewport(vp); await sleep(300);
+        await page.click('.proc-step[data-step="score"]'); await sleep(900);
+        const sh = await page.evaluate(() => { const p = document.querySelector('.proc-step-panel'); const st = document.querySelector('.proc-step[data-step="score"]');
+          if (!p || !st) return null; const r = p.getBoundingClientRect(), s = st.getBoundingClientRect();
+          return { fixed: getComputedStyle(p).position === 'fixed', bottom: Math.round(r.bottom - innerHeight), w: Math.round(r.width), stepAbove: s.bottom <= r.top + 1 && s.top >= 0,
+                   ai: !!p.querySelector('.proc-ai'), y: Math.round(scrollY), st: Math.round(s.top), top: Math.round(r.top), dh: document.documentElement.scrollHeight, title: (p.querySelector('.panel-head h2') || {}).textContent }; });
+        check(sh && sh.fixed && Math.abs(sh.bottom) <= 1 && sh.w >= vp.width - 2 && sh.stepAbove && sh.ai && await noOverflow(page),
+          `(b) ${vp.width} px: the step a bottom sheet, the step in sight above it, its AI panel in the sheet: ` + JSON.stringify(sh));
+        if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'step-sheet-' + vp.width + '.png') });
+        await page.click('.proc-step-panel .pt-close');
+        check(await until(page, () => !document.querySelector('.proc-step-panel'), 3000), `(b) ${vp.width} px: × closes the sheet, the page stays`);
+      }
+      await page.setViewport({ width: 1280, height: 900 }); await sleep(300);
 
       // the case page
       await page.click(`.proc-case-link[href*="${C}"]`);
@@ -370,8 +394,17 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(/39 \/ 40/.test(score) && /89/.test(score), '(b) the decision with its evidence: ' + score);
       check(await page.$$eval('.proc-run[data-run$="3-fraud-check"] .proc-receipt', (rs) => rs.length) === 2
         && await page.$('.proc-run[data-run$="3-fraud-check"] .proc-receipt.st-error') !== null, '(b) receipts as rows, an error marked');
+      // the diagram FOLDED to a strip by default: done ✓, the current one marked; a tap unfolds it
+      check(await page.$('.proc-strip .proc-strip-step.current[data-step="approve"]') !== null && await page.$('.proc-strip .proc-strip-step.done[data-step="receive"]') !== null
+        && await page.$('.proc-case .proc-diagram') === null && await page.$$eval('.proc-strip-step', (es) => es.length) === 12,
+        '(b) the case\'s diagram folded: a strip of its twelve steps, the current one marked, the done ✓');
+      if (SHOTS) await shot(page, 'case-strip');
+      await page.click('.proc-strip');
+      check(await until(page, () => document.querySelector('.proc-case .proc-diagram')), '(b) a tap on the strip unfolds the diagram');
       check(await page.$('.proc-step.current[data-step="approve"]') !== null && await page.$('.proc-step.done[data-step="receive"]') !== null
         && await page.$('.proc-step.done[data-step="approve"]') === null, '(b) the diagram: its current step highlighted, its completed ones marked');
+      await page.click('.proc-fold');
+      check(await until(page, () => document.querySelector('.proc-strip') && !document.querySelector('.proc-case .proc-diagram')), '(b) «Fold the diagram» folds it back');
       check(await until(page, () => document.querySelector('.proc-case .addon-action[data-action="cancel"]') && document.querySelector('.proc-case .addon-action[data-action="where-is-it"]')
         && !document.querySelector('.proc-case .addon-action[data-action="retry"]')), '(b) the operator actions that apply (where is it, cancel; no retry on a running case)');
       check(await page.$(`.proc-conv-link[href$="/c/${C}"]`) !== null, '(b) a link to the case\'s conversation');
@@ -379,8 +412,8 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       const dts = await page.$$eval('.proc-case > .proc-fields dt', (es) => es.map((e) => e.textContent));
       check(dts.length > 3 && !dts.some((x) => /^[a-z_]+$/.test(x)), '(b) the case\'s fields by their labels: ' + dts.join(' | '));
       check(/Retail|Розн/.test(facts) && !/term_months|\bretail\b/.test(facts), '(b) an enum value by its label');
-      check(await page.$eval('.proc-parts[data-relation="pledges"] .proc-part', (e) => /Flat in Vienna/.test(e.textContent) && /250000/.test(e.textContent)).catch(() => false),
-        '(b) the Start form\'s part a group of its own under its relation');
+      check(await page.$eval('.proc-parts[data-relation="pledges"] .proc-part', (e) => /Flat in Vienna/.test(e.textContent) && /250\s000/.test(e.textContent)).catch(() => false),
+        '(b) the Start form\'s part a group of its own under its relation, its number in the reader\'s format («250 000»)');
       { const hs = await page.$$eval('.proc-parts h4, .proc-refs dt', (es) => es.map((e) => e.textContent.trim()));
         check(hs.length > 1 && hs.every((h) => h[0] === h[0].toLocaleUpperCase()), '(b) relation words as headings start with a capital (ru): ' + hs.join(' | '));
         // in English, in a context of its own (its storage never this page's)
@@ -392,6 +425,8 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         await en.goto(live.base + '#/g/' + encodeURIComponent(CG) + '/case/' + C, { waitUntil: 'networkidle0' });
         await until(en, () => document.querySelector('.proc-parts h4'), 15000);
         const he = await en.$$eval('.proc-parts h4, .proc-refs dt', (es) => es.map((e) => e.textContent.trim()));
+        check(/250,000/.test(await en.$eval('.proc-case', (e) => e.textContent)) && /20,000/.test(await en.$eval('.proc-case > .proc-fields', (e) => e.textContent)),
+          '(b) numbers in English: «20,000», «250,000»');
         check(he.length > 1 && he.every((h) => h[0] === h[0].toLocaleUpperCase()),
           '(b) … and in English: ' + he.join(' | '));
         await ctx.close(); }
@@ -473,6 +508,17 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       // My tasks: the card links to its case page
       const bertTasks = await openAs('bert@acme.com', 'credit-officer', '#/conversations');
       check(await until(bertTasks, (c) => document.querySelector(`.task-card .task-case-link[href*="/case/${c}"]`), 15000, C), '(b) the task card in My tasks links to its case page');
+      const tc = await bertTasks.evaluate(() => { const c = document.querySelector('.task-card'); const q = (s) => (c.querySelector(s) || {}); return {
+        meta: q('.task-meta').textContent || '', caseHref: q('.task-case').getAttribute ? q('.task-case').getAttribute('href') : '',
+        due: q('.task-due').textContent || '', dueTitle: q('.task-due').title || '',
+        facts: [...c.querySelectorAll('.task-fact')].map((f) => f.querySelector('dt').textContent + '=' + f.querySelector('dd').textContent),
+        advice: q('.task-advice').textContent || '' }; });
+      check(/Application of Ada/.test(tc.meta) && !/cases/.test(tc.meta) && (tc.caseHref || '').endsWith('/case/' + C), '(b) the card names its case (a link), not the cases graph: ' + JSON.stringify(tc));
+      check(/срок: через 2 дня|послезавтра/.test(tc.due) && tc.dueTitle.length > 4, '(b) its deadline from now, the date on hover: ' + tc.due + ' / ' + tc.dueTitle);
+      check(tc.facts.length >= 2 && tc.facts.length <= 4 && tc.facts.some((f) => /20\s000/.test(f)) && !tc.facts.some((f) => /^[a-z_]+=/.test(f) || /Ada Lovelace|DE89/.test(f)),
+        '(b) a few of the case\'s fields by their labels, no personal one, numbers in the reader\'s format: ' + tc.facts.join(' | '));
+      check(/Совет ИИ: Одобрить\. Решает человек\./.test(tc.advice), '(b) the AI\'s advice, as advice: ' + tc.advice);
+      if (SHOTS) { await shot(bertTasks, 'my-tasks'); await bertTasks.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, hasTouch: true, isMobile: true }); await sleep(600); await shot(bertTasks, 'my-tasks-390'); }
       await bertTasks.close();
       // approve (no confirmation: it does not end the case) — then Flow moves the case on
       await bert.click('.proc-waiting .task-outcome[data-outcome="approve"]');
@@ -486,7 +532,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         edges: [{ from: `${C}/7-open-account`, relation: 'flow/run-of', to: 'open-account' }, { from: C, relation: 'flow/current', to: `${C}/7-open-account` }],
         remove: { edges: [{ from: C, relation: 'flow/current', to: `${C}/6-approve` }] } })).json();
       check(moved.stored, '(b) Flow moves the case on (as its engine would): ' + JSON.stringify(moved).slice(0, 200));
-      check(await until(bert, () => document.querySelector('.proc-step.current[data-step="open-account"]') && !document.querySelector('.proc-waiting'), 15000),
+      check(await until(bert, () => document.querySelector('.proc-strip-step.current[data-step="open-account"]') && !document.querySelector('.proc-waiting'), 15000),
         '(b) the page refreshes: the case at «Open account», the band gone: ' + await bert.$eval('.proc-case', (e) => (e.querySelector('.proc-waiting') || {}).textContent || 'no band').catch(() => '(none)'));
       await bert.close();
 

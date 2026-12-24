@@ -71,7 +71,7 @@ const SQL_DRAFTS = { exercises: [
 
   // --- Python, on a craft topic -----------------------------------------------
   await fresh();
-  await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
+  await G.openSql(page, BASE, { gid: 'urn:loretile:demo:vineyard' });
   await app.loaded(page); await sleep(500);
   await G.makeCopy(page);   // an example opens read-only: the bench is on the person's own duplicate
   await page.goto(BASE + '#/c/ripeness', { waitUntil: 'networkidle0' }); await sleep(700);
@@ -110,7 +110,7 @@ const SQL_DRAFTS = { exercises: [
 
   // --- SQL: the graph's seed is the engine's to keep -------------------------
   await fresh();
-  await page.click('.load-demo'); await app.loaded(page); await sleep(500);
+  await G.openSql(page, BASE); await app.loaded(page); await sleep(500);
   await G.makeCopy(page);
   await page.goto(BASE + '#/c/having', { waitUntil: 'networkidle0' }); await sleep(700);
   check(await page.$eval('.draft-ex select.ex-runtime', (e) => e.value) === 'pglite', 'in the SQL graph it defaults to SQL');

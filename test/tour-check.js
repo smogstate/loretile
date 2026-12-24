@@ -26,7 +26,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' });
   await sleep(400);
   check(await page.$('.graphs-page') !== null && await page.$('.driver-popover') === null, 'a first visit is the Graphs view, with no tour');
-  await page.click('.load-demo'); await app.loaded(page);
+  await G.openSql(page, BASE); await app.loaded(page);
   await sleep(2200 + 1600); // demo + the 1.5s auto-trigger
   check(await page.$('.driver-popover') !== null, 'map tour fires on the first non-empty map');
   check(/тема|пререквизит/i.test(await page.$eval('.driver-popover', (e) => e.textContent)), 'first step explains the map');

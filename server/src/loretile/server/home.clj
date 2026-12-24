@@ -128,7 +128,7 @@
              (cond-> {:id id :title (or (:title n) id)}
                tn (assoc :type (or (get-in voc [:types tn :title]) tn)
                          :color (when i (or (:color (nth ts i)) (nth palette (mod i (count palette))))))
-               f (assoc :field [f (let [v (get-in n [:properties f])] (if (coll? v) (str/join ", " v) (str v)))])))))))
+               f (assoc :field [f (let [v (get-in n [:properties f])] (cond (coll? v) (str/join ", " v) (number? v) v :else (str v)))])))))))
 
 (defn- one-value? [{:keys [columns rows]}] (and (= 1 (count columns)) (= 1 (count rows)) (number? (ffirst rows))))
 (defn- bars? [{:keys [columns rows]}]
@@ -329,8 +329,22 @@
                                                               :display (:display e) :made-by "shipped"}))))]
       (set-order! (:id who) ids))))
 
-(defn- listed [who] (mapv #(assoc (dissoc % :owner :seen) :watchable (boolean (and (= "query" (:kind %)) (:graph %) (not (graphs/demo? (:graph %))))))
-                          (ordered (:id who))))
+(defn- retitled
+  "Tile `t` titled in `locale` when it is a shipped example (made-by
+   «shipped») whose title is still one of the example's own, in any
+   language — the reader's language follows; a person's rename stays."
+  [locale shipped-of t]
+  (if-let [e (and locale (= "shipped" (:made-by t))
+                  (some #(when (and (= (:query %) (:query t)) (some #{(:title t)} (vals (:title %)))) %) (shipped-of (:graph t))))]
+    (assoc t :title (or (get-in e [:title (keyword locale)]) (:title t)))
+    t))
+
+(defn- listed [who & [locale]]
+  (let [sh (delay (shipped))
+        onto (delay (into {} (for [{:keys [id ontology]} (graphs/list-graphs)] [id (if (map? ontology) (:graph ontology) ontology)])))
+        shipped-of #(get @sh (get @onto %))]
+    (mapv #(retitled locale shipped-of (assoc (dissoc % :owner :seen) :watchable (boolean (and (= "query" (:kind %)) (:graph %) (not (graphs/demo? (:graph %)))))))
+          (ordered (:id who)))))
 
 (defn api
   "POST /api/home {op …} as `who` {:id :name :roles} — the signed-in person,
@@ -342,14 +356,14 @@
         mine (when id (one owner id))
         gone [404 {:error (str "no tile " id)}]]
     (case (some-> op name)
-      "list" (do (first-visit! who (:locale b)) [200 {:tiles (listed who)}])
+      "list" (do (first-visit! who (:locale b)) [200 {:tiles (listed who (:locale b))}])
       "add" (let [_ (first-visit! who (:locale b))
                   t (merge {:display nil} (select-keys tile [:kind :title :graph :query :view-id :display :size :made-by]))]
               (or (problem t who)
                   (when (>= (count (ordered owner)) per-person) [409 {:error (str "at most " per-person " tiles")}])
                   (let [nid (insert! owner t)]
                     (set-order! owner (conj (mapv :id (ordered owner)) nid))
-                    [200 (some #(when (= nid (:id %)) %) (listed who))])))
+                    [200 (some #(when (= nid (:id %)) %) (listed who (:locale b)))])))
       "update" (if-not mine gone
                  (let [t (merge mine (select-keys b [:title :query :display :size]))
                        new-query? (and (contains? b :query) (not= (:query b) (:query mine)))]
@@ -358,28 +372,28 @@
                                (not-empty (:title t)) (:query t) (:display t) (:size t)
                                (json/write-str (if new-query? (vec (take history-depth (cons (:query mine) (:history mine)))) (:history mine)))
                                (System/currentTimeMillis) id)
-                           [200 (some #(when (= id (:id %)) %) (listed who))]))))
+                           [200 (some #(when (= id (:id %)) %) (listed who (:locale b)))]))))
       ;; the query before the last change back (the history one shorter)
       "undo" (cond (not mine) gone
                    (empty? (:history mine)) [409 {:error "nothing to undo"}]
                    :else (do (x! "UPDATE tiles SET query=?, history=?, updated=? WHERE id=?"
                                  (first (:history mine)) (json/write-str (vec (rest (:history mine)))) (System/currentTimeMillis) id)
-                             [200 (some #(when (= id (:id %)) %) (listed who))]))
+                             [200 (some #(when (= id (:id %)) %) (listed who (:locale b)))]))
       ;; an ordinary watch on the tile's query (loretile.server.watches, kind tile)
       "watch" (cond
                 (not mine) gone
                 (not= "query" (:kind mine)) (refused "only a query tile is watched")
-                (and (:on b) (:watch mine)) [200 (some #(when (= id (:id %)) %) (listed who))]
+                (and (:on b) (:watch mine)) [200 (some #(when (= id (:id %)) %) (listed who (:locale b)))]
                 (:on b) (or (may-watch (:graph mine))
                             (let [[st w] (watches/watch! (:graph mine) {:kind "tile" :ref id :author (select-keys who [:id :name])})]
                               (if (not= 200 st)
                                 [st w]
                                 (let [{:keys [ids]} (scenes/run-view (:graph mine) (:query mine) {:cap scenes/scene-cap})]
                                   (x! "UPDATE tiles SET watch=?, seen=? WHERE id=?" (:id w) (json/write-str (vec ids)) id)
-                                  [200 (some #(when (= id (:id %)) %) (listed who))]))))
+                                  [200 (some #(when (= id (:id %)) %) (listed who (:locale b)))]))))
                 :else (do (when (:watch mine) (watches/unwatch! (:graph mine) (:watch mine)))
                           (x! "UPDATE tiles SET watch=NULL, seen=NULL WHERE id=?" id)
-                          [200 (some #(when (= id (:id %)) %) (listed who))]))
+                          [200 (some #(when (= id (:id %)) %) (listed who (:locale b)))]))
       ;; looked at: «+N · −M» starts again from what it shows now
       "seen" (if-not mine gone
                (let [{:keys [ids]} (when (and (:watch mine) (= :ok (readable (:graph mine) who)))
@@ -395,7 +409,7 @@
                       ids (filterv have (distinct (map str (:ids b))))]
                   (if (not= (set ids) have)
                     (refused "ids: every tile of this Home, once each, in the new order")
-                    (do (set-order! owner ids) [200 {:tiles (listed who)}])))
+                    (do (set-order! owner ids) [200 {:tiles (listed who (:locale b))}])))
       ;; a stored tile by its id, or one not stored yet (a card's preview, a pin)
       "run" (cond mine [200 (run mine who visible?)]
                   id gone

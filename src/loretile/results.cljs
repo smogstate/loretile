@@ -18,7 +18,7 @@
             [loretile.fold :as fold]
             [loretile.fields :as fields]
             [loretile.filters :as filters]
-            [loretile.i18n :refer [t]]
+            [loretile.i18n :as i18n :refer [t]]
             [loretile.ops :as ops]
             [loretile.profile :as profile]
             [loretile.query :as query]
@@ -184,7 +184,7 @@
       (p/then (fn [{:keys [ids truncated problems why]}]
                 (cond
                   (seq problems) (swap! act-open assoc :busy false :error (filters/problems-text problems why))
-                  truncated (swap! act-open assoc :busy false :error (t :ui/act-too-many {"{n}" (.toLocaleString 5000)}))
+                  truncated (swap! act-open assoc :busy false :error (t :ui/act-too-many {"{n}" (i18n/num 5000)}))
                   :else
                   (let [e (change-of @act-open @picked ids)]
                     (if (empty? (:ops e))
@@ -207,7 +207,7 @@
     (-> (complete-ids)
         (p/then (fn [{:keys [ids truncated]}]
                   (cond
-                    truncated (swap! act-open assoc :busy false :confirm nil :error (t :ui/act-too-many {"{n}" (.toLocaleString 5000)}))
+                    truncated (swap! act-open assoc :busy false :confirm nil :error (t :ui/act-too-many {"{n}" (i18n/num 5000)}))
                     (not= asked (count ids)) (swap! act-open assoc :busy false :confirm {:n (count ids) :changed true})
                     :else (store/after! (store/append! (change-of @act-open @picked ids))
                                         (fn [err] (if (nil? err)

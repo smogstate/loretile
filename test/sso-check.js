@@ -45,7 +45,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const me = await page.evaluate(() => cljs.core.get(cljs.core.deref(loretile.store.author), cljs.core.keyword('id')));
     check(/^u-[0-9a-f]{16}$/.test(me || ''), `the page knows the person the proxy named (${me})`);
 
-    await page.click('.load-demo'); await app.loaded(page); await sleep(500);
+    await G.openSql(page, BASE); await app.loaded(page); await sleep(500);
     await G.makeCopy(page);
     await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(300);
     await page.evaluate(() => document.querySelector('.rail .nav-add').click());

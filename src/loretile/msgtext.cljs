@@ -48,10 +48,55 @@
           (recur (+ at (count (g 0))) (-> out (into (lines (subs s from at))) (conj piece))))
         (into out (lines (subs s from)))))))
 
+(defn- cells [line]
+  (mapv str/trim (str/split (str/replace (str/trim line) #"^\||\|$" "") #"\|" -1)))
+
+;; a block's look travels with it (the chat and a conversation alike; no stylesheet of its own)
+(def ^:private cell-style {:border "1px solid var(--line)" :padding "4px 8px" :text-align "left" :vertical-align "top" :min-width "5em"})
+
+(def ^:private table-rule #"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+(def ^:private bullet #"^\s*[-*•]\s+(.*)$")
+(def ^:private numbered #"^\s*\d+[.)]\s+(.*)$")
+
+(defn- blocks
+  "A model's Markdown, the few blocks an answer uses (public issues #8, #21):
+   «# heading», «- item» / «1. item» lists and | tables | (a header row, a
+   rule row, then rows) — a table scrolls sideways in a narrow panel.
+   Everything else is lines of inline text."
+  [s opts]
+  (loop [ls (str/split s #"\n" -1) out [] para []]
+    (let [flush (fn [out] (if (seq para) (into out (inline (str/replace (str/join "\n" para) #"\n+$" "") opts)) out))
+          [l nxt] ls]
+      (cond
+        (empty? ls) (flush out)
+        (and (str/starts-with? (str/trim l) "|") nxt (re-matches table-rule nxt))
+        (let [rows (take-while #(str/starts-with? (str/trim %) "|") (drop 2 ls))
+              cell (fn [tag c] (into [tag {:style cell-style}] (inline c opts)))]
+          (recur (drop (+ 2 (count rows)) ls)
+                 (conj (flush out)
+                       [:div.md-table {:style {:overflow-x "auto" :max-width "100%" :margin "6px 0"}}
+                        [:table {:style {:border-collapse "collapse" :font-size "13px"}}
+                                       [:thead (into [:tr] (map #(cell :th %) (cells l)))]
+                                       (into [:tbody] (map (fn [r] (into [:tr] (map #(cell :td %) (cells r)))) rows))]])
+                 []))
+        (re-matches #"^\s*#{1,6}\s+.*" l)
+        (recur (rest ls) (conj (flush out) (into [:div.md-h {:style {:font-weight 600 :margin "6px 0 2px"}}] (inline (str/replace l #"^\s*#+\s+|\s+#+\s*$" "") opts))) [])
+        (or (re-matches bullet l) (re-matches numbered l))
+        (let [re (if (re-matches bullet l) bullet numbered)
+              items (take-while #(re-matches re %) ls)]
+          (recur (drop (count items) ls)
+                 (conj (flush out) (into [(if (= re bullet) :ul :ol) {:style {:margin "4px 0" :padding-left "20px"}}]
+                                         (map #(into [:li] (inline (second (re-matches re %)) opts)) items)))
+                 []))
+        ;; a blank line between blocks is no line of its own
+        (and (str/blank? l) (empty? para)) (recur (rest ls) out [])
+        :else (recur (rest ls) out (conj para l))))))
+
 (defn parse
   "`text` as hiccup children: a ``` block a `[:pre [:code …]]`, the rest
    inline. `opts`: :names — whose «@Name» is a mention chip, :me — the
-   reader's own name (their chip stands out)."
+   reader's own name (their chip stands out), :blocks — headings, lists and
+   tables too (an assistant's answer)."
   [text & [opts]]
   (let [parts (str/split (str text) #"```" -1)
         ;; an unclosed ``` is text
@@ -59,5 +104,5 @@
     (vec (mapcat (fn [i part]
                    (if (odd? i)
                      [[:pre [:code (str/replace part #"^\n|\n$" "")]]]
-                     (when (seq part) (inline part opts))))
+                     (when (seq part) (if (:blocks opts) (blocks part opts) (inline part opts)))))
                  (range) closed))))

@@ -37,7 +37,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const xy = (re) => page.evaluate((src) => {
       const n = [...document.querySelectorAll('svg.graph .node')].find((x) => new RegExp(src).test(x.textContent));
       if (!n) return null;
-      const r = n.querySelector('circle').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2];
+      const r = (n.querySelector('circle') || n.querySelector('rect') || n).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2];
     }, re.source);
     const add = async (title, type) => {
       await page.click('.rail .nav-add'); await page.waitForSelector('.modal input');
@@ -164,7 +164,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(800);
     check(await page.$('.rail .nav-add') === null && await page.$('.rail .nav-course') === null && await page.$('.rail .nav-link') === null && await page.$('.tracker') === null,
       'the read-only original offers no add, link, course door or readiness tracker');
-    check(/Дублировать…/.test(await page.$eval('.original-note', (e) => e.textContent).catch(() => '')), 'it offers «Дублировать…» instead');
+    check(/Сделать свой граф…/.test(await page.$eval('.original-note', (e) => e.textContent).catch(() => '')), 'it offers «Сделать свой граф…» instead');
     await page.goto(BASE + '#/course/new', { waitUntil: 'networkidle0' }); await sleep(500);
     check(await page.$('.course-summary') === null && await page.$('.panel .original-note') !== null, 'and no course composer, even by its address');
     await page.click('.burger'); await sleep(300);

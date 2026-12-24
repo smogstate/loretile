@@ -80,6 +80,8 @@ const edn = (v) => (typeof v === 'string' ? JSON.stringify(v) : String(v));
 // the model (the server fills in the copy), an old tag becomes its type and a
 // topic with none is a Concept. A log that names an ontology is left as it is.
 const LEARNING_MODEL = 'urn:loretile:demo:learning-model';
+// the checks' course fixtures (test/fixtures/build_sql.py, build_vineyard.py), as a fake add-on seeds them
+const SQL = 'urn:loretile:demo:sql', VINEYARD = 'urn:loretile:demo:vineyard';
 const TYPES = { fact: 'Fact', definition: 'Concept', procedure: 'Procedure', principle: 'Principle', judgment: 'Judgment' };
 // the end of the map that opens at `i` (a «{»), strings skipped
 const mapEnd = (s, i) => {
@@ -137,16 +139,27 @@ async function startApp(opts = {}) {
   const port = opts.port || await freePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loretile-check-'));
   let addon = null;
+  // demos on, the checks' course graphs too (no longer shipped, 2026-12-24): the SQL
+  // and vineyard fixtures, served by a fake add-on as urn:loretile:demo:sql / :vineyard
+  // — read-only like a shipped demo (`fixtures: false`: none; none beside a check's own add-on)
+  if (opts.demos && opts.fixtures !== false && !opts.packages && !/:addons /.test(opts.config || '')) {
+    const loc = (opts.env || {}).APP_DEMOS_LOCALE || (/:demos-locale "(\w+)"/.exec(opts.config || '') || [])[1] || 'ru';
+    const fx = packagesFrom(path.join(ROOT, 'test/fixtures'), [[SQL, 'sql'], [VINEYARD, 'vineyard']], loc);
+    opts = { ...opts, packages: fx, addonName: 'fixtures' };
+  }
   if (opts.packages) {
     const crypto = require('crypto');
     const body = JSON.stringify({ packages: opts.packages.map((p) => ({ version: '1', ...p, sha256: crypto.createHash('sha256').update(p.log, 'utf8').digest('hex') })) });
     addon = require('http').createServer((req, res) => {
-      if (req.url.startsWith('/packages')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(body); } else { res.writeHead(404); res.end(); }
+      if (req.url.startsWith('/packages')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(body); }
+      // the fixtures' add-on answers the core's other questions with nothing
+      else if (opts.addonName === 'fixtures' && /^\/(problems|actions)/.test(req.url)) { res.writeHead(200, { 'content-type': 'application/json' }); res.end('[]'); }
+      else { res.writeHead(404); res.end(); }
     });
     const aport = await freePort();
     await new Promise((ok) => addon.listen(aport, '127.0.0.1', ok));
     addon.unref();
-    if (!/:addons /.test(opts.config || '')) opts = { ...opts, config: `${opts.config || ''} :addons {"${opts.addonName || 'flow'}" {:url "http://127.0.0.1:${aport}" :pack "urn:loretile:pack:flow"}}` };
+    if (!/:addons /.test(opts.config || '')) opts = { ...opts, config: `${opts.config || ''} :addons {"${opts.addonName || 'flow'}" {:url "http://127.0.0.1:${aport}"${opts.addonName === 'fixtures' ? '' : ' :pack "urn:loretile:pack:flow"'}}}` };
     opts.addonUrl = `http://127.0.0.1:${aport}`;
   }
   const llm = [`:url "http://127.0.0.1:9/never"`, `:shape :${opts.shape || 'anthropic'}`, `:model ${edn(opts.model || 'test')}`];
@@ -182,8 +195,10 @@ async function startApp(opts = {}) {
   await boot();
   // the add-on's packages: seeded by the server in the background, soon after start
   for (let i = 0; opts.packages; i++) {
-    const listed = await fetch(base + 'api/graphs').then((r) => r.text(), () => '');
-    if (opts.packages.every((p) => listed.includes(`"${p.id}"`))) break;
+    // as an admin: signed in, a list for nobody names nothing (headers a server not signed in ignores)
+    const listed = await fetch(base + 'api/graphs', { headers: { LORETILE_USER: 'a-check', LORETILE_ROLES: 'admin' } }).then((r) => r.text(), () => '');
+    // (or the server says it seeded it: a list under OIDC names nothing for a request without a session)
+    if (opts.packages.every((p) => listed.includes(`"${p.id}"`) || new RegExp(`package ${p.id} \\S+ seeded`).test(log))) break;
     if (i > 120) throw new Error('the add-on\'s packages were not seeded:\n' + log);
     await sleep(250);
   }
@@ -226,8 +241,9 @@ async function startApp(opts = {}) {
   return app;
 }
 
-// a demo log from kg/demo as an EDN vector string (what app.seed takes)
-const demoLog = (name) => '[' + fs.readFileSync(path.join(ROOT, 'kg/demo', name + '.edn'), 'utf8')
+// a demo log from kg/demo (or a fixture from test/fixtures: sql.ru, vineyard.ru …)
+// as an EDN vector string (what app.seed takes)
+const demoLog = (name) => '[' + fs.readFileSync(path.join(ROOT, fs.existsSync(path.join(ROOT, 'test/fixtures', name + '.edn')) ? 'test/fixtures' : 'kg/demo', name + '.edn'), 'utf8')
   .split('\n').filter((l) => l.trim() && !l.startsWith(';')).join('\n') + ']';
 
 /**
@@ -240,4 +256,4 @@ const packagesFrom = (dir, entries, locale = 'ru') => entries.map(([id, base, re
   return { id, log: fs.readFileSync(path.join(dir, `${base}.${locale}.edn`), 'utf8'), filters: opt(base + '.filters.edn'), tiles: opt(base + '.tiles.edn'), requires: requires || [] };
 });
 
-module.exports = { startApp, packagesFrom, demoLog, urn, FIRST, graphOp, appendEdn, learning, kinded, LEARNING_MODEL };
+module.exports = { startApp, packagesFrom, demoLog, urn, FIRST, graphOp, appendEdn, learning, kinded, LEARNING_MODEL, SQL, VINEYARD };

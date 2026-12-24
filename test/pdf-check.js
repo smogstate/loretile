@@ -111,7 +111,7 @@ const MOCK_OPS = {
 
   // duplicate concept dropped: 2 concepts + 1 edge = 3 cards, and a notice
   check((await page.$$('.card')).length === 2, 'duplicate proposal dropped (2 topic cards, not 3)');
-  check(/Пропущено/.test(await page.$eval('.msgs', (e) => e.textContent)), 'drop notice shown');
+  check(/Не предложено повторно/.test(await page.$eval('.msgs', (e) => e.textContent)), 'drop notice shown');
   check(await page.$('.doc-chip') === null, 'chip cleared after send');
   const evid = await page.evaluate(() =>
     Array.from(document.querySelectorAll('.card p')).some((p) => /стр\. 1/.test(p.textContent)));

@@ -3,6 +3,7 @@
 // on the device), stripped from what the tutor model sees, always visible to
 // the author. Usage: make engines; node test/marks-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
+const G = require('./lib/graphs');
 const fs = require('fs');
 const { startApp } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -10,7 +11,7 @@ let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
 const KEY = {};
-for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'utf8').split('\n')) {
+for (const line of fs.readFileSync(__dirname + '/../test/fixtures/vineyard.ru.edn', 'utf8').split('\n')) {
   const sc = line.match(/:stem "([^"]+)" :options \[((?:"[^"]*" ?)+)\] :key (\d+)/);
   if (sc) { const opts = [...sc[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]); KEY[sc[1]] = opts[+sc[3]]; continue; }
   const cz = line.match(/:text "([^"]+)" :key "([^"]+)"/);
@@ -59,7 +60,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
   });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
-  await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
+  await G.openSql(page, BASE, { gid: 'urn:loretile:demo:vineyard' });
   await app.loaded(page);
   await page.goto(BASE + '#/learn/vineyard-season', { waitUntil: 'networkidle0' }); await sleep(500);
   await page.click('.learn .start'); await sleep(300);

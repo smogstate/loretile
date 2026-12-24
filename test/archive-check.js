@@ -36,7 +36,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(await page.evaluate(() => !!document.querySelector('.graphs-page')), 'a first visit opens the Graphs view');
     await page.waitForSelector('.server-row', { timeout: 10000 }).catch(() => null);
     // and the shipped pack «Основа» (urn:loretile:pack:core, wiki/Ontology-Includes.md slice 5): no example, seeded too; no add-on, so nothing of Flow's
-    check((await page.$$('.graph-list .server-row')).length === 9, 'it lists the eight demo graphs the server seeded (the Learning model one of them) and the shipped pack, in the one list');
+    check((await page.$$('.graph-list .server-row')).length === 8, 'it lists the five demo graphs the server seeded (the Learning model one of them), the shipped pack and the checks\' two course fixtures, in the one list');
     check(await page.evaluate(() => localStorage.getItem('loretile-graphs')) === null && await page.$('.graph-switch') === null,
       'no graph is made for a first visit: the registry is empty, the top bar names none');
     check(await page.$('.first-visit .new-graph-form') !== null
@@ -45,8 +45,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(await page.title() === 'Loretile', 'the tab names no graph');
 
     // the demos are everyone's and read-only (no archive, rename or delete in their rows):
-    // the graphs archived and deleted below are copies of them, made by the server
-    for (const [demo, to, title] of [['vineyard', 'urn:test:vineyard', 'Мой виноградник'], ['infosec', 'urn:test:infosec', 'Моя безопасность'], ['sql', 'urn:test:sql', 'Мой SQL']]) {
+    // the graphs archived and deleted below are copies of them (the vineyard and SQL
+    // the checks' fixtures, seeded as demos), made by the server
+    for (const [demo, to, title] of [['vineyard', 'urn:test:vineyard', 'Мой виноградник'], ['guide', 'urn:test:guide', 'Мои руководства'], ['sql', 'urn:test:sql', 'Мой SQL']]) {
       check((await app.op('copy', { graph: 'urn:loretile:demo:' + demo, to, title })).ok, 'a copy of the ' + demo + ' demo: ' + title);
     }
 
@@ -91,14 +92,14 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(l.list.includes('Мой виноградник') && !l.archived.length, 'back in the list [' + l.list + ']');
 
     // delete: from the server, for good
-    check(await click('.graph-list', 'Моя безопасность', 'button.delete'), 'a graph can be deleted');
+    check(await click('.graph-list', 'Мои руководства', 'button.delete'), 'a graph can be deleted');
     await sleep(200);
-    check(await click('.graph-list', 'Моя безопасность', 'button.delete-yes'), 'once asked in its row');
+    check(await click('.graph-list', 'Мои руководства', 'button.delete-yes'), 'once asked in its row');
     await sleep(1500);
     l = await listed();
-    check(!l.list.includes('Моя безопасность') && !l.archived.includes('Моя безопасность'), 'gone from the Graphs view');
-    check(!/urn:test:infosec/.test(await onServer()), 'gone from the server');
-    const r = await fetch(BASE + 'api/graph/rows', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: 'urn:test:infosec' }) });
+    check(!l.list.includes('Мои руководства') && !l.archived.includes('Мои руководства'), 'gone from the Graphs view');
+    check(!/urn:test:guide/.test(await onServer()), 'gone from the server');
+    const r = await fetch(BASE + 'api/graph/rows', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: 'urn:test:guide' }) });
     check(r.status !== 200 || !/"head":[1-9]/.test(await r.text()), 'its projection too');
 
     // a graph of this device the server never had (an old first visit's, kept here
@@ -150,11 +151,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     l = await listed();
     check(l.list.includes('Мой виноградник') && !l.archived.includes('Мой виноградник'), 'un-archived elsewhere: back in this device\'s list');
 
-    // only the demos the server holds are offered (the operator deletes the infosec demo)
-    check((await app.op('delete', { graph: 'urn:loretile:demo:infosec' })).ok, 'the infosec demo deleted on the server');
+    // only the demos the server holds are offered (the operator deletes the Business demo)
+    check((await app.op('delete', { graph: 'urn:loretile:demo:business-model' })).ok, 'the Business demo deleted on the server');
     await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await sleep(800);
     const offered = await page.$$eval('.graph-list .demo-graph .entity-title', (rs) => rs.map((r) => r.textContent));
-    check(offered.length === 7 && !offered.includes('Информационная безопасность'), 'the list offers only the demos the server holds [' + offered + ']');
+    check(offered.length === 4 && !offered.includes('Бизнес'), 'the list offers only the demos the server holds [' + offered + ']');
     check(await page.$$eval('.graph-list .demo-graph', (rs) => rs.length && rs.every((r) => !r.querySelector('button.archive, button.delete, button.rename'))),
       'a demo is everyone\'s: its row offers no rename, archive or delete');
 

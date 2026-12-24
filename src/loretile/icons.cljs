@@ -121,7 +121,13 @@
    ;; the filter panel (loretile.filters): the applied one (a disc filled by CSS), reset, by field
    :check-circle ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z" "M8 12.5l2.7 2.7L16 9.5"]
    :reset ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z" "M9 9l6 6" "M15 9l-6 6"]
-   :sliders ["M4 7h9" "M17 7h3" "M15 5v4" "M4 12h3" "M11 12h9" "M9 10v4" "M4 17h11" "M19 17h1" "M17 15v4"]})
+   :sliders ["M4 7h9" "M17 7h3" "M15 5v4" "M4 12h3" "M11 12h9" "M9 10v4" "M4 17h11" "M19 17h1" "M17 15v4"]
+   ;; the view bar (ui/view-bar): save, the query, Home, mark all reviewed, more
+   :bookmark ["M6 3.5h12v17l-6-4.5-6 4.5z"]
+   :code ["M8.5 7L3.5 12l5 5" "M15.5 7l5 5-5 5"]
+   :home ["M3.5 11L12 4l8.5 7" "M5.5 9.5V20h13V9.5" "M10 20v-5.5h4V20"]
+   :check-double ["M2.5 12.5l4 4L14 9" "M10.5 15.5l1 1L21 7"]
+   :more ["M5 12h.01" "M12 12h.01" "M19 12h.01"]})
 
 (defn icon
   ([k] (icon k nil))

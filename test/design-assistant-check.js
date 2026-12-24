@@ -141,12 +141,12 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 
   // relation rules: a link a node lacks is named in its popup; an edge's fields are a form
   const gaps = await page.$eval('.link-gaps', (e) => e.textContent).catch(() => '');
-  check(/Не хватает связей/.test(gaps) && /входит в/.test(gaps) && /0\/1/.test(gaps), 'a Candidate with no ships-in edge shows the gap: ' + gaps);
+  check(/Не хватает связей/.test(gaps) && /Входит в/.test(gaps) && /0\/1/.test(gaps), 'a Candidate with no ships-in edge shows the gap: ' + gaps);
   check((await patch({ graph: DEL, id: 'd-r1', nodes: [{ id: 'r1', type: 'Release', title: 'R1' }],
     edges: [{ from: 'c8', relation: 'ships-in', to: 'r1', properties: { approved: false } }] })).stored, 'an edge c8 → r1');
   await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(800);
   check(await page.$('.link-gaps') === null, 'and the gap is gone');
-  await page.evaluate(() => [...document.querySelectorAll('.links .chip')].find((c) => /R1/.test(c.textContent)).querySelector('.chip-props').click());
+  await page.evaluate(() => [...document.querySelectorAll('.links .chip, .node-parts .ref-chip')].find((c) => /R1/.test(c.textContent)).querySelector('.chip-props').click());
   await sleep(400);
   const approved = await fieldInput('.edge-props', 'approved');
   check(approved && await approved.evaluate((e) => e.type) === 'checkbox', "the edge's popup shows its relation's fields as a form");

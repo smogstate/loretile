@@ -564,7 +564,7 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
       return [r.status, await r.text()];
     }, op, body);
     const owner = await as('owner@acme.com');
-    check(await G.openDemo(owner, app2.base, /SQL/, { copy: false }) && await G.makeCopy(owner, 'Упоминания'), 'signed in: the owner duplicates a demo');
+    check(await G.openSql(owner, app2.base) && await G.makeCopy(owner, 'Упоминания'), 'signed in: the owner duplicates a demo');
     const gid = await owner.evaluate(() => cljs.core.deref(loretile.store.current));
     const nid = await owner.evaluate(() => cljs.core.name(cljs.core.first(cljs.core.keys(cljs.core.get(loretile.store.kg(), cljs.core.keyword('concepts'))))));
     const anna = await as('anna@acme.com');

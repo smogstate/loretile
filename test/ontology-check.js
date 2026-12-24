@@ -50,7 +50,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   };
 
   // a learning graph shows the learning chrome
-  await page.click('.load-demo');
+  await G.openSql(page, BASE);
   await app.loaded(page);
   await G.makeCopy(page);   // an example opens read-only: the course door is on the person's own duplicate
   check((await railTitles()).includes('Курс'), 'learning graph: the course button is on the rail');
@@ -96,7 +96,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await (await nodeByTitle(/Выставление/)).click(); await sleep(250);
   await (await nodeByTitle(/Выставление/)).click(); await sleep(600);
   const panel = await page.$eval('.gpopup .panel', (e) => e.textContent);
-  check(/выполняется ←\s*1\s*▾\s*Бухгалтер/.test(panel), 'the receiving end reads the inverse label, links grouped: ' + panel.slice(0, 300));
+  check(/Выполняется ←\s*1\s*▾\s*Бухгалтер/.test(panel), 'the receiving end reads the inverse label, links grouped: ' + panel.slice(0, 300));
   check(!/Вопросы \(/.test(panel), 'no questions section on a node with none');
   // course words only where courses are made (novice walk 2026-12-11): a graph not on «Обучение», with no course
   check(await page.$('.gpopup .panel .addbtn') === null, 'and no «+ материал» / «+ вопрос»: not on «Обучение», no course');

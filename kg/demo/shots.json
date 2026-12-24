@@ -1,22 +1,334 @@
 {
- "ai-asking": "talk",
- "ai-documents": "intake",
- "ai-limits": "settings",
- "graph-edit": "selected",
- "graph-graphs": "graphs-page",
- "graph-move": "popup",
- "graph-why": "map",
- "onto-build": "onto-service-tree",
- "onto-extends": "ontology-map",
- "onto-fields": "onto-service-tree",
- "onto-good": "ontology-page",
- "onto-implements": "popup-info",
- "onto-interfaces": "onto-operated",
- "onto-narrowing": "onto-model-check",
- "onto-relations": "popup-links",
- "onto-why": "ontology-map",
- "work-big": "big-star",
- "work-history": "asof",
- "work-share": "views-dd",
- "work-views": "expand"
+ "topics": {
+  "ai-asking": {
+   "still": "talk",
+   "anim": "anim-ask"
+  },
+  "ai-documents": {
+   "still": "intake"
+  },
+  "ai-limits": {
+   "still": "settings"
+  },
+  "graph-edit": {
+   "still": "selected",
+   "anim": "anim-add-link"
+  },
+  "graph-graphs": {
+   "still": "make-own",
+   "anim": "anim-duplicate"
+  },
+  "graph-move": {
+   "still": "palette",
+   "anim": "anim-open-find"
+  },
+  "graph-why": {
+   "still": "start-graphs"
+  },
+  "onto-build": {
+   "still": "onto-service-tree"
+  },
+  "onto-extends": {
+   "still": "onto-chain"
+  },
+  "onto-fields": {
+   "still": "popup-fields"
+  },
+  "onto-good": {
+   "still": "rebind"
+  },
+  "onto-implements": {
+   "still": "popup-info"
+  },
+  "onto-includes": {
+   "still": "includes"
+  },
+  "onto-interfaces": {
+   "still": "onto-operated"
+  },
+  "onto-narrowing": {
+   "still": "onto-model-check"
+  },
+  "onto-relations": {
+   "still": "popup-links"
+  },
+  "onto-why": {
+   "still": "ontology-map"
+  },
+  "q-count": {
+   "still": "query-count"
+  },
+  "q-direction": {
+   "still": "query-direction"
+  },
+  "q-filters": {
+   "still": "query-filter"
+  },
+  "q-help": {
+   "still": "query-help"
+  },
+  "q-links": {
+   "still": "query-links"
+  },
+  "q-missing": {
+   "still": "query-missing"
+  },
+  "q-nodes": {
+   "still": "query-nodes",
+   "anim": "anim-query"
+  },
+  "q-parts": {
+   "still": "query-parts"
+  },
+  "q-steps": {
+   "still": "query-steps"
+  },
+  "q-what": {
+   "still": "query-start"
+  },
+  "q-where": {
+   "still": "query-where"
+  },
+  "use-run-docker": {
+   "still": "first-visit"
+  },
+  "work-big": {
+   "still": "big-star"
+  },
+  "work-conversations": {
+   "still": "conversations",
+   "anim": "anim-discuss"
+  },
+  "work-history": {
+   "still": "asof"
+  },
+  "work-queries": {
+   "still": "filter-panel",
+   "anim": "anim-filter"
+  },
+  "work-share": {
+   "still": "views-dd",
+   "anim": "home"
+  },
+  "work-views": {
+   "still": "expand"
+  }
+ },
+ "alt": {
+  "anim-add-link": {
+   "ru": "Анимация: «+», тип «Очередь», название, владелец — «Команда платежей», добавить; новый узел на карте со своей связью.",
+   "de": "Animation: «+», der Typ «Queue», ein Name, der Besitzer — das Payments-Team, hinzufügen; der neue Knoten mit seiner Verbindung auf der Karte.",
+   "en": "Animation: “+”, the type “Queue”, a name, the owner — “Payments team”, add; the new node on the map with its link."
+  },
+  "anim-ask": {
+   "ru": "Анимация: вопрос ассистенту набран и отправлен, ассистент ищет в графе и отвечает.",
+   "de": "Animation: eine Frage an den Assistenten getippt und gesendet, er sucht im Graphen und antwortet.",
+   "en": "Animation: a question to the assistant typed and sent; it searches the graph and answers."
+  },
+  "anim-discuss": {
+   "ru": "Анимация: в окне узла «Начать обсуждение», сообщение, отправить — обсуждение появляется у узла.",
+   "de": "Animation: im Fenster eines Knotens «Diskussion beginnen», eine Nachricht, senden — die Diskussion steht am Knoten.",
+   "en": "Animation: in a node's window “Start a conversation”, a message, send — the conversation appears on the node."
+  },
+  "anim-duplicate": {
+   "ru": "Анимация: «Сделать свой граф…», своё название, «Создать» — открывается ваш граф, его можно менять.",
+   "de": "Animation: «Eigenen Graphen anlegen…», ein eigener Name, «Erstellen» — Ihr Graph öffnet sich und lässt sich ändern.",
+   "en": "Animation: “Make my own graph…”, a name of your own, “Create” — your graph opens, ready to change."
+  },
+  "anim-filter": {
+   "ru": "Анимация: кнопка фильтров, сохранённый фильтр включён — на карте только подходящие узлы, — и снова выключен.",
+   "de": "Animation: die Filter-Schaltfläche, ein gespeicherter Filter an — nur passende Knoten bleiben —, und wieder aus.",
+   "en": "Animation: the Filters button, a saved filter on — only matching nodes stay — and off again."
+  },
+  "anim-open-find": {
+   "ru": "Анимация: открыть пример со страницы «Графы», Ctrl+K, набрать название — карта перелетает к узлу и подсвечивает его.",
+   "de": "Animation: das Beispiel auf der Seite «Graphen» öffnen, Strg+K, einen Namen tippen — die Karte fliegt zum Knoten und hebt ihn hervor.",
+   "en": "Animation: open the example from the Graphs page, Ctrl+K, type a name — the map flies to the node and highlights it."
+  },
+  "anim-query": {
+   "ru": "Анимация: «Виды» → новый вид из запроса, текст MATCH (s:Service) RETURN s, «Показать» — на карте все сервисы.",
+   "de": "Animation: «Ansichten» → neue Ansicht aus einer Abfrage, der Text MATCH (s:Service) RETURN s, «Zeigen» — alle Dienste auf der Karte.",
+   "en": "Animation: Views → New view from a query…, the text MATCH (s:Service) RETURN s, Show — every service on the map."
+  },
+  "asof": {
+   "ru": "Часы на карте открыты: обведено поле «Граф на дату».",
+   "de": "Die Uhr auf der Karte offen: umrandet ist das Feld «Der Graph an einem Datum».",
+   "en": "The map's clock open: the field “The graph on a date” is ringed."
+  },
+  "big-star": {
+   "ru": "Большой граф как звёздная система самого связанного узла; обведены уровни карты.",
+   "de": "Ein großer Graph als Sternsystem des am stärksten verbundenen Knotens; umrandet sind die Ebenen der Karte.",
+   "en": "A big graph as the star system of its most connected node; the map's levels are ringed."
+  },
+  "conversations": {
+   "ru": "Обсуждение у узла «Скоринг мошенничества»: обведены заголовок и первое сообщение.",
+   "de": "Eine Diskussion an «Betrugsbewertung»: umrandet sind ihr Kopf und die erste Nachricht.",
+   "en": "A conversation on “Fraud scoring”: its heading and first message are ringed."
+  },
+  "expand": {
+   "ru": "Вид «только этот» и соседи «Платёжного сервиса»; обведена полоса вида с его шагами.",
+   "de": "Die Ansicht «nur dieser» und die Nachbarn des Zahlungsdienstes; umrandet ist die Ansichtsleiste mit ihren Schritten.",
+   "en": "The view “only this” and the neighbours of “Payment service”; the view bar with its steps is ringed."
+  },
+  "filter-panel": {
+   "ru": "Открыты сохранённые фильтры карты: обведён список — у каждого условие и значки правки, закрепления и удаления.",
+   "de": "Die gespeicherten Filter der Karte offen: umrandet ist die Liste — jeder mit seiner Bedingung und Symbolen zum Bearbeiten, Anheften und Löschen.",
+   "en": "The map's saved filters open: the list is ringed — each with its condition and icons to edit, pin and delete."
+  },
+  "first-visit": {
+   "ru": "Первый экран нового сервера: стрелка указывает на поле названия первого графа.",
+   "de": "Der erste Bildschirm eines neuen Servers: ein Pfeil zeigt auf das Namensfeld des ersten Graphen.",
+   "en": "A new server's first screen: an arrow points at the name field of the first graph."
+  },
+  "home": {
+   "ru": "«Главная»: обведены две плитки из запросов — число критичных сервисов и сервисы по уровню.",
+   "de": "Die «Startseite»: umrandet sind zwei Kacheln aus Abfragen — die Zahl kritischer Dienste und Dienste nach Stufe.",
+   "en": "Home: two tiles made from queries are ringed — the number of critical services and services by tier."
+  },
+  "includes": {
+   "ru": "Страница онтологии: обведён раздел «Включает» — опубликованная версия «Core».",
+   "de": "Die Ontologieseite: umrandet ist der Abschnitt «Enthält» — die veröffentlichte Version von «Core».",
+   "en": "The ontology page: the section “Includes” is ringed — the published version of “Core”."
+  },
+  "intake": {
+   "ru": "Ассистент прочитал заметку: обведена карточка нового сервиса, пустые обязательные поля подсвечены.",
+   "de": "Der Assistent hat eine Notiz gelesen: umrandet ist die Karte eines neuen Dienstes, leere Pflichtfelder markiert.",
+   "en": "The assistant read a note: the card of a new service is ringed, its empty required fields marked."
+  },
+  "make-own": {
+   "ru": "Пример открыт только для чтения; стрелка указывает на кнопку «Сделать свой граф…».",
+   "de": "Das Beispiel ist nur zum Lesen offen; ein Pfeil zeigt auf «Eigenen Graphen anlegen…».",
+   "en": "The example opens read-only; an arrow points at “Make my own graph…”."
+  },
+  "onto-chain": {
+   "ru": "Цепочка на карте онтологии обведена: «Сервис» реализует «Эксплуатируемое», а то расширяет «С владельцем».",
+   "de": "Die Kette auf der Ontologie-Karte umrandet: «Dienst» implementiert «Betrieben», das «Mit Eigentümer» erweitert.",
+   "en": "The chain ringed on the ontology map: “Service” implements “Operated”, which extends “Owned”."
+  },
+  "onto-model-check": {
+   "ru": "«Проверка онтологии» обведена: одна проблема — унаследованное обязательное поле стало необязательным.",
+   "de": "Die «Ontologieprüfung» umrandet: ein Problem — ein geerbtes Pflichtfeld wurde optional.",
+   "en": "The “Ontology check” ringed: one problem — an inherited required field made optional."
+  },
+  "onto-operated": {
+   "ru": "Окно «Эксплуатируемого»: обведена метка «Интерфейс» — это роль, а не тип.",
+   "de": "Das Fenster von «Betrieben»: umrandet ist die Marke «Schnittstelle» — eine Rolle, kein Typ.",
+   "en": "The “Operated” window: the badge “Interface” is ringed — a role, not a type."
+  },
+  "onto-service-tree": {
+   "ru": "Окно типа «Сервис» в онтологии: обведено дерево описаний его полей.",
+   "de": "Das Fenster des Typs «Dienst» in der Ontologie: umrandet ist der Baum seiner Felddeklarationen.",
+   "en": "The type “Service” in the ontology: the tree of its field declarations is ringed."
+  },
+  "ontology-map": {
+   "ru": "Карта «Онтологии платформы»: типы — прямоугольники, интерфейсы — пунктир; обведён тип «Сервис».",
+   "de": "Die Karte der «Plattformontologie»: Typen als Kästen, Schnittstellen gestrichelt; umrandet ist der Typ «Dienst».",
+   "en": "The “Platform ontology” map: types are boxes, interfaces dashed; the type “Service” is ringed."
+  },
+  "palette": {
+   "ru": "Поиск по Ctrl+K поверх карты: набрано начало названия, найден «Сервис главной книги».",
+   "de": "Die Suche mit Strg+K über der Karte: der Anfang eines Namens getippt, «Hauptbuch-Dienst» gefunden.",
+   "en": "Search with Ctrl+K over the map: the start of a name typed, “Ledger service” found."
+  },
+  "popup-fields": {
+   "ru": "Окно «Платёжного сервиса»: обведены его поля — язык, регионы, доступность, насколько плох сбой.",
+   "de": "Das Fenster des Zahlungsdienstes: umrandet sind seine Felder — Sprache, Regionen, Verfügbarkeit, wie schlimm ein Ausfall ist.",
+   "en": "The “Payment service” window: its fields are ringed — language, regions, availability, how bad an outage is."
+  },
+  "popup-info": {
+   "ru": "Поле доступности в окне сервиса: обведена подсказка ⓘ — формат значения, от 90 до 100.",
+   "de": "Das Verfügbarkeitsfeld im Fenster eines Dienstes: umrandet ist der Hinweis ⓘ — das Werteformat, von 90 bis 100.",
+   "en": "The availability field in a service's window: the ⓘ tip is ringed — the value's format, from 90 to 100."
+  },
+  "popup-links": {
+   "ru": "Окно «Команды платежей»: обведена группа связей «Владеет ← 8» со всеми её сервисами и хранилищами.",
+   "de": "Das Fenster des Payments-Teams: umrandet ist die Gruppe «Besitzt ← 8» mit seinen Diensten und Speichern.",
+   "en": "The “Payments team” window: ringed is the group “Owns ← 8” with its services and stores."
+  },
+  "query-count": {
+   "ru": "Ответ запроса со счётом обведён: таблица — сколько сервисов каждого уровня.",
+   "de": "Die Antwort einer Zählabfrage umrandet: eine Tabelle — wie viele Dienste jeder Stufe.",
+   "en": "A counting query's answer ringed: a table of how many services of each tier."
+  },
+  "query-direction": {
+   "ru": "Запрос по направлению связи обведён: кто вызывает платёжный сервис.",
+   "de": "Eine Abfrage nach der Richtung umrandet: wer den Zahlungsdienst aufruft.",
+   "en": "A query by direction ringed: who calls the payment service."
+  },
+  "query-filter": {
+   "ru": "Фильтр применён: стрелка указывает на кнопку фильтров, на карте только подходящие узлы.",
+   "de": "Ein Filter angewandt: ein Pfeil zeigt auf die Filter-Schaltfläche, auf der Karte nur die passenden Knoten.",
+   "en": "A filter applied: an arrow points at the Filters button, only matching nodes stay on the map."
+  },
+  "query-help": {
+   "ru": "Запрос с ошибками обведён: под полем сказано, чего нет в онтологии и что имелось в виду.",
+   "de": "Eine Abfrage mit Fehlern umrandet: unter dem Feld steht, was die Ontologie nicht kennt und was gemeint war.",
+   "en": "A query with mistakes ringed: under the box it says what the ontology lacks and what was meant."
+  },
+  "query-links": {
+   "ru": "Запрос со связью обведён: команда платежей и её сервисы.",
+   "de": "Eine Abfrage mit einer Verbindung umrandet: das Payments-Team und seine Dienste.",
+   "en": "A query with a link ringed: the payments team and its services."
+  },
+  "query-missing": {
+   "ru": "Запрос с NOT EXISTS обведён: сервисов без команды нет — вид пуст.",
+   "de": "Eine Abfrage mit NOT EXISTS umrandet: kein Dienst ohne Team — die Ansicht ist leer.",
+   "en": "A query with NOT EXISTS ringed: no service lacks a team — the view is empty."
+  },
+  "query-nodes": {
+   "ru": "Редактор запроса обведён: MATCH (s:Service) RETURN s — на карте все сервисы.",
+   "de": "Der Abfrage-Editor umrandet: MATCH (s:Service) RETURN s — auf der Karte alle Dienste.",
+   "en": "The query editor ringed: MATCH (s:Service) RETURN s — every service on the map."
+  },
+  "query-parts": {
+   "ru": "Запрос из частей обведён: критичные сервисы и очереди, без шлюза.",
+   "de": "Eine Abfrage aus Teilen umrandet: kritische Dienste und Queues, ohne das Gateway.",
+   "en": "A query of parts ringed: critical services and queues, without the edge gateway."
+  },
+  "query-start": {
+   "ru": "Вид соседей «Платёжного сервиса»: стрелка указывает на кнопку запроса в полосе вида — начните отсюда.",
+   "de": "Die Nachbarn des Zahlungsdienstes als Ansicht: ein Pfeil zeigt auf die Abfrage-Schaltfläche der Ansichtsleiste — beginnen Sie hier.",
+   "en": "The neighbours of “Payment service” as a view: an arrow points at the view bar's Query button — start here."
+  },
+  "query-steps": {
+   "ru": "Запрос с цепочкой до трёх шагов обведён: всё, что вызывает оформление заказа.",
+   "de": "Eine Abfrage mit einer Kette bis drei Schritte umrandet: alles, was der Checkout aufruft.",
+   "en": "A query with a chain of up to three steps ringed: everything checkout calls."
+  },
+  "query-where": {
+   "ru": "Запрос с WHERE обведён: критичные сервисы на Go.",
+   "de": "Eine Abfrage mit WHERE umrandet: kritische Dienste in Go.",
+   "en": "A query with WHERE ringed: critical services written in Go."
+  },
+  "rebind": {
+   "ru": "Онтология графа данных: обведена кнопка «Сменить онтологию…».",
+   "de": "Die Ontologie eines Datengraphen: umrandet ist «Ontologie wechseln…».",
+   "en": "A data graph's ontology: “Change the ontology…” is ringed."
+  },
+  "selected": {
+   "ru": "Карта учебного графа с выбранным узлом; обведена кнопка «+», которая добавляет узел.",
+   "de": "Die Karte des Übungsgraphen mit einem gewählten Knoten; umrandet ist die Schaltfläche «+», die einen Knoten hinzufügt.",
+   "en": "The practice graph's map with a node selected; ringed is the “+” button that adds a node."
+  },
+  "settings": {
+   "ru": "«Настройки»: обведён дневной лимит ассистента и сколько израсходовано сегодня.",
+   "de": "Die «Einstellungen»: umrandet ist das Tageslimit des Assistenten und wie viel heute verbraucht ist.",
+   "en": "Settings: the assistant's daily limit is ringed, with what was used today."
+  },
+  "start-graphs": {
+   "ru": "Страница «Графы»: стрелка указывает на пример «Платформа — продакшен» — откройте его первым.",
+   "de": "Die Seite «Graphen»: ein Pfeil zeigt auf das Beispiel «Plattform — Produktion» — öffnen Sie es zuerst.",
+   "en": "The Graphs page: an arrow points at the example “Platform — production” — open it first."
+  },
+  "talk": {
+   "ru": "Вопрос ассистенту и его ответ: обведён ответ — какие сервисы пишут в базу платежей.",
+   "de": "Eine Frage an den Assistenten und seine Antwort: umrandet ist die Antwort — welche Dienste in die Zahlungsdatenbank schreiben.",
+   "en": "A question to the assistant and its answer: the answer is ringed — which services write to the payments database."
+  },
+  "views-dd": {
+   "ru": "Меню «Виды»: обведён сохранённый вид «Всё, чем владеет команда платежей».",
+   "de": "Das Menü «Ansichten»: umrandet ist die gespeicherte Ansicht «Alles, was dem Payments-Team gehört».",
+   "en": "The “Views” menu: the saved view “Everything the payments team owns” is ringed."
+  }
+ }
 }

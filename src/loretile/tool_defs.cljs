@@ -229,6 +229,34 @@
              (opened! (when (store/switch-graph! id) id))
              (when-let [g (get @server-listed id)] (p/then (sync/open-server-graph! g) opened!)))))})
 
+;; the person's own sessions on the server (loretile.server.sessions): found here, loaded
+;; only behind a card the person taps — never another person's (the server answers none)
+(tools/register!
+ {:name "search-sessions" :confirm :auto
+  :args {:query "words"}
+  ;; i18n-ignore
+  :doc "найти СВОИ прошлые сессии ассистента на сервере (прочитанные документы и что в них найдено) по словам — в названии, документах, кандидатах, репликах; вернёт id сессии, название, когда, сколько документов и кандидатов, состояние. Чтобы продолжить одну — предложи load-session"
+  :handler (fn [_ {:keys [query]}]
+             (-> (chat/refresh-sessions! (str query))
+                 (p/then (fn [ss]
+                           (if (empty? ss)
+                             (str "no session of yours matches «" query "»")
+                             (str/join "\n" (for [s (take 10 ss)]
+                                              (str (:session s) " — «" (:title s) "», " (chat/session-when (:at s)) ", "
+                                                   (:documents s) " documents, " (:candidates s) " candidates, " (:state s)))))))))})
+
+(tools/register!
+ {:name "load-session" :confirm :action
+  :args {:id "session id from search-sessions"}
+  ;; i18n-ignore
+  :doc "загрузить свою сессию (из search-sessions) в эту беседу: её граф откроется, её кандидаты станут карточками"
+  :label (fn [_ {:keys [id]}]
+           (when-let [s (some #(when (= (str id) (:session %)) %) @chat/server-sessions)]
+             (t :chat/action-load-session {"{title}" (:title s) "{when}" (chat/session-when (:at s))})))
+  :run (fn [_ {:keys [id]}]
+         (when-let [s (some #(when (= (str id) (:session %)) %) @chat/server-sessions)]
+           (chat/load-session! s)))})
+
 (tools/register!
  {:name "apply-changeset" :confirm :action
   :args {:id "changeset id from list-changesets"}

@@ -87,3 +87,19 @@
   "t for a counted thing: `ks` = [one few many] keys; {n} substituted."
   [n ks & [replacements]]
   (t (plural n ks) (merge {"{n}" (str n)} replacements)))
+
+(defn num
+  "Number `x` as the reader writes it — «250 000» ru, «250.000» de,
+   «250,000» en (Intl.NumberFormat); `integer?` no fraction. Anything else as text."
+  ([x] (num x false))
+  ([x integer?]
+   (if (and (number? x) (js/isFinite x))
+     (.toLocaleString x (name @locale) (if integer? #js {:maximumFractionDigits 0} #js {}))
+     (str x))))
+
+(defn relative
+  "Epoch ms `at` from now in the reader's words — «in 58 minutes», «3 hours ago»."
+  [at]
+  (let [s (/ (- at (js/Date.now)) 1000) a (js/Math.abs s)
+        [n unit] (cond (< a 3600) [(/ s 60) "minute"] (< a 86400) [(/ s 3600) "hour"] :else [(/ s 86400) "day"])]
+    (.format (js/Intl.RelativeTimeFormat. (name @locale) #js {:numeric "auto"}) (js/Math.round n) unit)))

@@ -49,7 +49,7 @@
 
 (deftest the-tables-judge-like-the-fold
   (let [db (temp-db)
-        evs (tm/bound (read-log "../kg/demo/sql.ru.edn"))
+        evs (tm/bound (read-log "../test/fixtures/sql.ru.edn"))
         g "sql"
         _ (proj/rebuild! db g evs)
         kg (fold/kg evs)
@@ -98,7 +98,7 @@
   (doseq [path logs :let [evs (read-log path) kg (fold/kg evs)]]
     (is (= (comparable kg) (comparable (gs/rows->kg (read-dump (proj/kg->dump-json kg {}))))) path))
   (testing "a learner pinned at a publication: the graph of fold/events-at, read back"
-    (let [evs (read-log "../kg/demo/sql.ru.edn")
+    (let [evs (read-log "../test/fixtures/sql.ru.edn")
           course (first (keys (:courses (fold/kg evs))))
           cut (fold/publication-cut evs course)
           kg (fold/kg (fold/events-at evs cut))]
@@ -130,7 +130,7 @@
   ;; rebuild failed (2026-12-02, «table nodes_fts has no column title»)
   (let [f (File/createTempFile "projection-old" ".sqlite3")
         path (.getPath f)
-        evs (read-log "../kg/demo/sql.ru.edn")]
+        evs (read-log "../test/fixtures/sql.ru.edn")]
     (.delete f)
     (with-open [c (java.sql.DriverManager/getConnection (str "jdbc:sqlite:" path))
                 s (.createStatement c)]
@@ -154,7 +154,7 @@
   ;; wiki/Big-Graphs.md slice 3: past the limit a browser holds the topics
   ;; around a centre — found by walking edges in SQL — with what they need
   (let [db (temp-db)
-        evs (read-log "../kg/demo/sql.ru.edn")
+        evs (read-log "../test/fixtures/sql.ru.edn")
         g "urn:test:win"
         whole (fold/kg evs)]
     (proj/rebuild! db g evs)
@@ -228,7 +228,7 @@
 
 (deftest an-edge-page-lists-grounded-in-when-asked
   (let [db (temp-db)
-        evs (read-log "../kg/demo/sql.ru.edn")
+        evs (read-log "../test/fixtures/sql.ru.edn")
         g "urn:test:page"
         whole (fold/kg evs)]
     (proj/rebuild! db g evs)
@@ -277,7 +277,7 @@
   ;; a bound graph's heads carry its ontology's copy; a build asks for them once per
   ;; event — read again only when they changed (100k typed topics: 155 s → 35 s, 2026-12-21)
   (let [db (temp-db)
-        evs (tm/bound (read-log "../kg/demo/sql.ru.edn"))]
+        evs (tm/bound (read-log "../test/fixtures/sql.ru.edn"))]
     (proj/rebuild! db "urn:test:heads" evs)
     (let [a (proj/heads-of db "urn:test:heads") b (proj/heads-of db "urn:test:heads")]
       (is (seq (:profile a)) "a bound graph's heads hold its profile")

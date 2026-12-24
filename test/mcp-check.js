@@ -1,11 +1,11 @@
 // The MCP server over a log.edn (wiki/Profiles.md): a coding agent's view of
 // a curated graph. Spawns the built server on the SQL demo, speaks JSON-RPC
 // over stdio, and checks the handshake, the tool list and the reads.
-// Usage: node test/mcp-check.js [out/mcp.js] [kg/demo/sql.ru.edn]
+// Usage: node test/mcp-check.js [out/mcp.js] [test/fixtures/sql.ru.edn]
 const { spawn } = require('child_process');
 const path = require('path');
 const SERVER = process.argv[2] || path.join(__dirname, '..', 'out', 'mcp.js');
-const LOG = process.argv[3] || path.join(__dirname, '..', 'kg', 'demo', 'sql.ru.edn');
+const LOG = process.argv[3] || path.join(__dirname, 'fixtures', 'sql.ru.edn');
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 

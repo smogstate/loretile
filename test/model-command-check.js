@@ -172,6 +172,8 @@ function upstream(models, reply) {
     'a chat turn now goes to A, Anthropic\'s wire: ' + (c && c.body.model));
 
   // (8) a model the list no longer has: said, back on automatic — never another in silence
+  // (the sitting is saved 700 ms after its last change: wait until it holds the choice)
+  await page.waitForFunction(() => /:choice \{[^}]*"a-model"/.test(localStorage.getItem('loretile-sessions') || ''), { timeout: 10000 }).catch(() => {});
   await page.evaluate(() => {
     const s = localStorage.getItem('loretile-sessions');
     localStorage.setItem('loretile-sessions', s.replace(/:choice \{[^}]*\}/, ':choice {:provider "fake-a" :model "a-gone"}'));

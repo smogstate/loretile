@@ -44,7 +44,7 @@ const ENUMS = /\b(worked-example|single-choice|multi-choice|explain-back|apprent
     }, loc);
     await page.reload({ waitUntil: 'networkidle0' });
     await sleep(300);
-    await page.click('.load-demo');
+    await G.openSql(page, BASE);
     await app.loaded(page); await G.makeCopy(page); await sleep(500);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
 
     const screens = [

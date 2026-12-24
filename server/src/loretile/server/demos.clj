@@ -30,6 +30,9 @@
    published snapshot) — the builders never compute a hash. A graph's seed
    fingerprint chains those of its model and of the packs it includes: a
    re-seeded pack re-seeds its includers.
+   An OPTIONAL pack (`optional-packs`: «FIBO: credit risk») is domain content,
+   seeded the same way but only where [:app :packs] names it; dropped from
+   the setting, the graph stays and is no longer refreshed.
 
    ADD-ONS CARRY THEIR OWN (`loretile.server.packages`): the core ships only
    general content — Core, the Learning model, the examples, the guide. An
@@ -49,16 +52,33 @@
 
 ;; an ontology before the data graphs on it (kg/demo/build_platform.py,
 ;; build_learning_model.py, build_lending.py); a model no data demo uses goes anywhere (build_business_model.py)
-(def slugs ["learning-model" "sql" "infosec" "vineyard" "platform-model" "platform" "guide" "business-model"])
+(def slugs ["learning-model" "platform-model" "platform" "guide" "business-model"])
+
+;; demos a release no longer ships (2026-12-24: the three example courses —
+;; Loretile ships its own, the guide): `retire!` deletes each one THE CORE seeded
+(def retired ["sql" "infosec" "vineyard"])
 
 ;; shipped packs, before everything that may include them — a pack before the packs
 ;; including it (kg/demo/build_pack_core.py)
 (def packs ["core"])
 
+;; shipped packs seeded only where [:app :packs] names them — domain content, not
+;; every installation's (kg/demo/build_pack_fibo.py: «FIBO: credit risk»)
+(def optional-packs ["fibo-credit"])
+
+(defn- packs-on
+  "Core, then each optional pack the installation turns on, in `optional-packs`' order."
+  []
+  (concat packs (filter (set (config/get-in-config [:app :packs])) optional-packs)))
+
+;; the core's own ontologies (urn:loretile:model:<slug>): seeded ALWAYS, demos on
+;; or off, read-only; the session's memory (kg/demo/build_session_model.py), file <slug>-model
+(def core-models ["session"])
+
 (defn core-ids
   "The graphs the core itself ships: no add-on's package may take one's id."
   []
-  (set (concat (map schema/pack-id packs) (map schema/demo-id slugs))))
+  (set (concat (map schema/pack-id (concat packs optional-packs)) (map schema/demo-id slugs) (map schema/model-id core-models))))
 
 (defn- read-log [text]
   (into [] (comp (remove #(or (str/blank? %) (str/starts-with? % ";"))) (map edn/read-string))
@@ -186,6 +206,20 @@
     (when (or written (graphs/exists? gid)) (publish-shipped! gid shipped))
     written))
 
+(defn- retire!
+  "Each `retired` demo the core seeded (its fingerprint not an add-on's —
+   test/lib/app.js's fake add-on seeds the SQL and vineyard fixtures under the
+   same ids) deleted for good (`graphs/delete!`: its id answers 410 and is
+   never seeded again; refused while another graph has it as its ontology —
+   logged, kept). A person's duplicate is their own graph under its own id,
+   untouched. Once: a deleted one is gone at the next start."
+  [st]
+  (doseq [s retired
+          :let [gid (schema/demo-id s) fp (events/demo-log st gid)]
+          :when (and (graphs/exists? gid) (not (str/starts-with? (str fp) "addon:")))]
+    (let [r (graphs/delete! gid)]
+      (log "retired demo" gid (if (:deleted r) "deleted" (str "kept: " (:error r)))))))
+
 (defn seed!
   "Demos on, every demo of `slugs` (the Learning model always): seeded when
    the server lacks it and never deleted; REPLACED when it was seeded from
@@ -195,7 +229,8 @@
    none was kept (a database from before fingerprints). Since 0.107.0 nobody
    edits an original (read-only, nothing copies it unasked) and progress
    lives in browsers: replacing one loses nothing; its saved views stay.
-   Then each demo ontology's SHIPPED FILTERS (`seed-filters!`).
+   Then each demo ontology's SHIPPED FILTERS (`seed-filters!`). First, the
+   demos a release retired go (`retire!`).
    → the ids seeded or replaced."
   []
   (when (graphs/configured?)
@@ -205,7 +240,9 @@
           on? (config/get-in-config [:app :demos])
           loc (config/get-in-config [:app :demos-locale])
           dir (io/file (config/get-in-config [:server :public-dir]) "demo")]
-      (loop [[[gid file always?] & more] (concat (for [p packs] [(schema/pack-id p) (str "pack-" p) true])
+      (retire! st)
+      (loop [[[gid file always?] & more] (concat (for [p (packs-on)] [(schema/pack-id p) (str "pack-" p) true])
+                                                 (for [m core-models] [(schema/model-id m) (str m "-model") true])
                                                  (for [s slugs] [(schema/demo-id s) s (= s "learning-model")]))
              done []]
         (if-not gid

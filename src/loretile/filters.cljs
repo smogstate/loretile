@@ -271,16 +271,18 @@
           on (active)
           asked @deleting
           naming @pinning
+          ed @editing
           pin! @pin-hook]   ; read once: never inside the lazy `for` below
       [:div.fx-panel
        [:div.fx-head [:b (t :ui/fx-saved)]]
        (if (empty? fs)
          (when-not (= :new @editing) [:p.muted.fx-none (t :ui/fx-none)])
          [:ul.fx-list
+          (doall
           (for [f fs :let [on? (= on (:text f)) broken? (seq (:problems f))]]
             ^{:key (:id f)}
             [:li.fx-item {:class [(when broken? "broken") (when on? "on")]}
-             (if (= (:id f) @editing)
+             (if (= (:id f) ed)
                [form f #(reset! editing nil)]
                [:<>
                 [:div.fx-row
@@ -306,7 +308,7 @@
                 (when (and pin! (= (:id f) naming))
                   [name-ask (:title f) #(pin! (assoc f :title %)) #(reset! pinning nil)])
                 (when broken?
-                  [:p.fx-problems (t :ui/fx-broken {"{why}" (problems-text (:problems f) (:why f))})])])])])
+                  [:p.fx-problems (t :ui/fx-broken {"{why}" (problems-text (:problems f) (:why f))})])])]))])
        (when (= :new @editing) [form nil #(reset! editing nil)])
        [:div.fx-actions
         (when on [icon-btn "fx-clear" :reset (t :ui/fx-clear) clear! {:label? true}])

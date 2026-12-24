@@ -187,10 +187,7 @@
 (def demos
   "The demo graphs: [slug title-key description-key] (kg/demo; the server
    seeds them as urn:loretile:demo:<slug>, their logs carry no title)."
-  [[:sql :ui/demo-sql-t :ui/demo-sql]
-   [:infosec :ui/demo-infosec-t :ui/demo-infosec]
-   [:vineyard :ui/demo-vineyard-t :ui/demo-vineyard]
-   ;; an ontology and a data graph on it, not learning (kg/demo/build_platform.py)
+  [;; an ontology and a data graph on it, not learning (kg/demo/build_platform.py)
    [:platform :ui/demo-platform-t :ui/demo-platform]
    [:platform-model :ui/demo-platform-model-t :ui/demo-platform-model]
    ;; «Обучение», the starter model every course demo is on (kg/demo/build_learning_model.py)
@@ -974,20 +971,31 @@
               err))
     {:error :no-whole-ontology}))
 
-(defn- vocabulary-ops
+(defn vocabulary-ops
   "A vocabulary written as an ontology graph's nodes and edges — what an
    old graph's own ontology becomes when it moves over. A relation open at
    an end (any type) has no edge to draw and is left out."
   [p]
   (concat
    (for [t (:node-types p)]
-     [:node-set (name (:id t)) (cond-> {:title (:label t)}
+     [:node-set (profile/qname (:id t)) (cond-> {:title (:label t)}
                                  (seq (:description t)) (assoc :definition (:description t))
                                  (:color t) (assoc :color (:color t))
                                  (:icon t) (assoc :icon (:icon t)))])
    (for [r (:relations p) :when (not= :grounded-in (:id r)) f (:from r) to (:to r)]
-     [:edge-set (name f) (:id r) (name to)
+     [:edge-set (profile/qname f) (:id r) (profile/qname to)
       (select-keys r [:label :inverse :description :ordering? :acyclic? :symmetric?])])))
+
+(defonce ^{:private true :doc "Each ontology graph made in this session: the promise of its
+  first write's answer (`new-ontology-graph!`) — what has to wait for the server
+  to hold the graph (an include, `sync/start-from-pack!`) reads it."}
+  first-writes (atom {}))
+
+(defn first-write
+  "The answer to ontology graph `id`'s first write — a promise (nil once
+   stored, else the refusal) — or nil when it was not made in this session."
+  [id]
+  (get @first-writes id))
 
 (defn new-ontology-graph!
   "Shelve what is open, start an ontology graph (optionally from a
@@ -1002,7 +1010,7 @@
     (when (and (shelve! @current @events)
                (open! id [] (conj @graphs {:id id :title title :ontology fold/types-ontology})))
       ;; its first event goes to the server like any edit
-      (append! ev)
+      (swap! first-writes assoc id (append! ev))
       id)))
 
 (defn create-graph!

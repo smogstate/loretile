@@ -70,7 +70,7 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 10 }, (_, i) =>
   const said = await page.$eval('.msgs', (e) => e.textContent);
   check(banner === '', 'no red banner while or after reading: ' + banner.slice(0, 90));
   check(refused === 0, `nothing written twice — no refused write (${refused} refused)`);
-  check(/Пропущено[^:]*: \d+/.test(said), 'the chat counts what it skipped');
+  check(/Не предложено повторно: \d+/.test(said), 'the chat counts what it skipped');
   const log = await page.evaluate(() => loretileLog());
   const proposed = new Set([...log.matchAll(/\[:node-set "(t-\d+)" \{[^{}]*:status :proposed/g)].map((m) => m[1]));
   check(proposed.size === 10, `every page's topic proposed once (${proposed.size} of 10)`);

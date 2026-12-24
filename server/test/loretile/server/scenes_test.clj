@@ -360,7 +360,7 @@
 
 (deftest steps-on-a-demo-log-agree-with-the-fold
   (let [gid "urn:test:scenes:sql"
-        evs (tm/bound (read-log "../kg/demo/sql.en.edn"))
+        evs (tm/bound (read-log "../test/fixtures/sql.en.edn"))
         _ (graphs/append! gid evs 0)
         kg (fold/kg evs)
         links (for [{:keys [from to type]} (:edges kg) :when (not= :grounded-in type)] [from to])

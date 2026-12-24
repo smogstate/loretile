@@ -22,7 +22,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.evaluate(() => { localStorage.clear(); { const g = 'urn:loretile:graph:t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); localStorage.setItem('loretile-graphs', '[{:id "' + g + '" :title "Мой граф"}]'); localStorage.setItem('loretile-graph', JSON.stringify(g)); sessionStorage.setItem('loretile-graph', JSON.stringify(g)); } localStorage.setItem('loretile-locale', 'ru'); localStorage.setItem('loretile-tour-done','1'); localStorage.setItem('loretile-chat-tour-done','1'); localStorage.setItem('loretile-learn-tour-done','1'); localStorage.setItem('loretile-views-tour-done', '1'); });
   await page.reload({ waitUntil: 'networkidle0' });
   await sleep(300);
-  await page.click('.load-demo');
+  await G.openSql(page, BASE);
   await app.loaded(page); await G.makeCopy(page);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
   await page.goto(BASE + '#/c/group-by', { waitUntil: 'networkidle0' });
   await sleep(800);

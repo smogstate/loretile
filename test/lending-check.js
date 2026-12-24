@@ -124,8 +124,10 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   await app.loaded(page); await sleep(800);
   check(await current() === ONTO, 'it is the lending ontology');
   await page.goto(BASE + '#/c/LoanApplication', { waitUntil: 'networkidle0' }); await sleep(1500);
-  const personal = await page.evaluate(() => [...document.querySelectorAll('.json-flag')]
-    .filter((x) => /personal/.test(x.getAttribute('aria-label') || '') && x.checked).length);
+  // a demo's original reads: its declaration tree's flags are words (yes / no), never checkboxes
+  const personal = await page.evaluate(() => [...document.querySelectorAll('.decl-tree .json-row')]
+    .filter((r) => (r.querySelector(':scope > .json-k') || {}).dataset?.k === 'personal'
+      && /^yes$/.test(((r.querySelector(':scope > .json-v.bool') || {}).textContent || '').trim())).length);
   check(personal === 3, 'Loan application marks three fields personal (name, birth date, IBAN): ' + personal);
   check(/applicant_name/.test(await text('.panel')) && /iban/.test(await text('.panel')), 'its personal fields are named in the popup');
   check(/payslip/.test(await text('.panel')) && /"payslip" \{(\{[^}]*\}|[^{}])*"value" "flow\/document"/.test(await page.evaluate((id) => loretileLog(id), ONTO)),

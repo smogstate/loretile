@@ -199,4 +199,13 @@
           (is (= 5 (count tiles)))
           (is (= ["shipped" "shipped"] (map :made-by (drop 3 tiles))))
           (is (every? #(schema/shipped? (:graph %)) (drop 3 tiles)))))
+      (testing "a-shipped-example-follows-the-readers-language: made in Russian, read in English; a rename stays"
+        (let [who {:id "a-ru" :name "Ру"}
+              ru (drop 3 (:tiles (ok (api who {:op "list" :locale "ru"}))))
+              en (drop 3 (:tiles (ok (api who {:op "list" :locale "en"}))))]
+          (is (= 2 (count ru)))
+          (is (every? #(re-find #"[а-яА-Я]" (:title %)) ru) (pr-str (map :title ru)))
+          (is (not-any? #(re-find #"[а-яА-Я]" (:title %)) en) (pr-str (map :title en)))
+          (ok (api who {:op "update" :id (:id (first en)) :title "Мой счётчик" :locale "en"}))
+          (is (= "Мой счётчик" (:title (nth (:tiles (ok (api who {:op "list" :locale "en"}))) 3))) "a person's own title is kept")))
       (finally (reset! config/current was)))))

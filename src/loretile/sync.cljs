@@ -601,6 +601,35 @@
                    nil))
         (p/finally #(reset! store/opening nil)))))
 
+(declare sync!)
+
+;; «Start from FIBO (finance)» (issue #17): the opt-in pack a new ontology may include
+(def fibo-pack (schema/pack-id "fibo-credit"))
+
+(defn pack-offer
+  "Shipped pack `pack` (its base URN) as a new ontology may start from it: its
+   latest published version's URN, when this server holds the pack (an
+   opt-in pack exists only where [:app :packs] turned it on) — else nil, and
+   nothing offers it."
+  [pack]
+  (let [l @listed]
+    (when (sequential? l)
+      (some #(when (and (= pack (:id %)) (:version %)) (str pack ":" (:version %))) l))))
+
+(defn start-from-pack!
+  "Ontology graph `oid` just made (`store/new-ontology-graph!`) INCLUDES pack
+   version `urn` once the server holds the graph — the include path (POST
+   api/graph/include): the pack's declarations read-only in it, extended by
+   its own. A promise of nil when included and pulled, else the refusal
+   (in the banner)."
+  [oid urn]
+  (p/let [err (store/first-write oid)]
+    (if err
+      err
+      (-> (graph-op "include" {:graph oid :includes [{:urn urn}] :actor (:id @store/author)})
+          (p/then (fn [_] (sync! oid) nil))
+          (p/catch (fn [e] (let [r {:error :include-failed :text (ex-message e)}] (reset! store/last-error r) r)))))))
+
 (defonce ^:private booted (atom nil))   ; how this boot built the graph: :rows | nil
 
 (defn start-unwritten!

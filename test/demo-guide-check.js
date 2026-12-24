@@ -61,7 +61,7 @@ const DIAG = +((LOG.split('\n').find((l) => l.includes('[:node-set "loretile-gui
       // team's course never says «your copy» opens (novice walk 2026-12-11)
       const STALE = /мо[яюей] копи|сво[яюей] копи|ваш[аейу]* копи|my copy|own copy|your copy|meine Kopie|eigene Kopie|Ihre Kopie/i;
       const stale = lines.map((l) => (l.match(STALE) || [])[0]).filter(Boolean);
-      const dup = { ru: '«Дублировать…»', de: '«Duplizieren…»', en: '“Duplicate…”' }[loc];
+      const dup = { ru: '«Сделать свой граф…»', de: '«Eigenen Graphen anlegen…»', en: '“Make my own graph…”' }[loc];   // the banner's button (#12)
       check(stale.length === 0 && log.some((l) => l.includes('[:node-set "o-lt-graph-graphs"') && l.includes(dup)),
         `${loc}: the team's course says an example opens read-only and ${dup} makes your own graph (stale: ${[...new Set(stale)].join(', ') || 'none'})`);
       check(/docker/i.test(log.filter((l) => /\[:node-set "o-lt-use-run-docker"/.test(l)).join('')), `${loc}: Docker is in the IT course`);
@@ -199,7 +199,7 @@ const DIAG = +((LOG.split('\n').find((l) => l.includes('[:node-set "loretile-gui
       await page.evaluate((e) => e.scrollIntoView(), img);
       await page.waitForFunction((e) => e.complete, {}, img).catch(() => {});
       const [w, src, alt, lazy] = await page.evaluate((e) => [e.naturalWidth, e.getAttribute('src'), e.alt, e.loading], img);
-      check(w > 400 && /^img\/guide\/ru\/[a-z-]+\.png$/.test(src) && alt.length > 3 && lazy === 'lazy',
+      check(w > 400 && /^img\/guide\/ru\/[a-z-]+\.webp$/.test(src) && alt.length > 3 && lazy === 'lazy',
         `the image loads, same-origin, lazy, with an alt (${src}, ${w} px)`);
       check(images.some(([u, st]) => u.endsWith(src) && st === 200), 'served 200 from the app');
     }

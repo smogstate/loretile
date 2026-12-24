@@ -55,7 +55,29 @@
 
 (defonce ^:private store (delay (events/sqlite @db)))
 
-(defn event-store "The event store: the `events` table beside the projection." [] @store)
+;; SESSION GRAPHS (urn:loretile:session:<id>, wiki/AI-Platform.md § 3c) live in
+;; their OWN file — the same event store and projection code, the same guard —
+;; so a sitting's many writes never queue behind people's edits on the main
+;; file, and an expired one is dropped from there. [:sessions :url]; unset,
+;; `sessions.sqlite3` beside the graphs file. Everything below that takes a
+;; graph id reads and writes the file that graph lives in.
+(defn sessions-path
+  "The sessions' SQLite file: [:sessions :url], else `sessions.sqlite3` beside the graphs file."
+  []
+  (or (db-path (config/get-in-config [:sessions :url]))
+      (str (java.io.File. (.getParentFile (.getAbsoluteFile (java.io.File. ^String (db-path (config/get-in-config [:graphs :url]))))) "sessions.sqlite3"))))
+
+(defonce sessions-db (delay (let [p (sessions-path)] (log "session graphs in" p) (proj/open p))))
+
+(defonce ^:private sessions-store (delay (events/sqlite @sessions-db)))
+
+(defn- db-of "The projection graph `gid` lives in." [gid] (if (schema/session-id? gid) @sessions-db @db))
+
+(defn event-store
+  "The event store: the `events` table beside the projection — graph `gid`'s
+   (a session graph's is the sessions file's)."
+  ([] @store)
+  ([gid] (if (schema/session-id? gid) @sessions-store @store)))
 
 ;; --- what the server knows of a graph -----------------------------------------------
 
@@ -123,11 +145,11 @@
    rows that lag the batches, or none, are rebuilt now. Call under the
    graph's lock."
   [gid g]
-  (if (proj/stale-version? @db gid (event-count g))
+  (if (proj/stale-version? (db-of gid) gid (event-count g))
     (rebuild-later! gid)
-    (when-let [ms (proj/ensure! @db gid (event-count g) #(vec (mapcat second (events/batches (event-store) gid))))]
+    (when-let [ms (proj/ensure! (db-of gid) gid (event-count g) #(vec (mapcat second (events/batches (event-store gid) gid))))]
       (log "projection of" gid "rebuilt:" (event-count g) "events in" ms "ms")))
-  @db)
+  (db-of gid))
 
 ;; kept in loretile.server.cache (one memory budget, the least recently used
 ;; dropped first): [:head-kg gid] → [event count, the graph as it stands],
@@ -141,27 +163,27 @@
    came meanwhile and swap them in."
   [gid]
   (try
-    (let [st (event-store)
+    (let [st (event-store gid)
           t (System/nanoTime)
           evs (vec (mapcat second (events/batches st gid)))]
-      (proj/rebuild-aside! @db gid evs)
+      (proj/rebuild-aside! (db-of gid) gid evs)
       (locking (lock-of gid)
         (let [all (vec (mapcat second (events/batches-after st gid 0)))]
           (if (or (deleted? gid) (empty? all))
             ;; deleted while it was rebuilt: swapped in, the rows would bring it back
-            (proj/clear! @db (proj/aside-name gid))
+            (proj/clear! (db-of gid) (proj/aside-name gid))
             (let [later (subvec all (min (count evs) (count all)))]
-              (proj/swap-in! @db gid (count evs) later)
+              (proj/swap-in! (db-of gid) gid (count evs) later)
               ;; answers kept from the old rows: the head did not move, they would pass for current
               (cache/forget-graph! gid)
               (log "projection of" gid "rebuilt aside and swapped in:" (count all) "events in"
                    (quot (- (System/nanoTime) t) 1000000) "ms"))))))
     (catch Throwable e
       (log "rebuilding" gid "failed:" (ex-message e))
-      (try (proj/clear! @db (proj/aside-name gid)) (catch Throwable _)))
+      (try (proj/clear! (db-of gid) (proj/aside-name gid)) (catch Throwable _)))
     ;; swapped in (its transaction ended it), deleted or failed: over. A crash
     ;; never gets here — the row stays for the next start
-    (finally (proj/rebuild-over! @db gid)
+    (finally (proj/rebuild-over! (db-of gid) gid)
              (swap! rebuilding disj gid))))
 
 (defn rebuild-later!
@@ -169,7 +191,7 @@
    noted in the database first, so a restart takes it up again."
   [gid]
   (when-not (contains? (first (swap-vals! rebuilding conj gid)) gid)
-    (proj/rebuild-queued! @db gid)
+    (proj/rebuild-queued! (db-of gid) gid)
     (.submit ^java.util.concurrent.ExecutorService @rebuilder ^Runnable #(rebuild-aside! gid))))
 
 (defn rebuild-stale!
@@ -178,14 +200,15 @@
    cleared when it starts again), is rebuilt aside in the background — no
    request waits for it."
   []
-  (doseq [gid (distinct (concat (proj/rebuilds-left @db) (proj/graphs-of-another-version @db)))]
+  (doseq [d [@db @sessions-db]   ; the sessions file's graphs too
+          gid (distinct (concat (proj/rebuilds-left d) (proj/graphs-of-another-version d)))]
     (rebuild-later! gid)))
 
 (defn read-graph
   "(f db g) under graph `gid`'s lock, its projection caught up: a read of
    one state (loretile.server.scenes reads its steps so)."
   [gid f]
-  (let [st (event-store)]
+  (let [st (event-store gid)]
     (locking (lock-of gid)
       (let [g (loaded st gid)]
         (f (projected gid g) g)))))
@@ -299,7 +322,7 @@
   [gid]
   (let [k [:recorded gid]
         [_ {:keys [batch times]}] (cache/fetch k)
-        more (events/batches-after (event-store) gid (or batch 0))
+        more (events/batches-after (event-store gid) gid (or batch 0))
         times (into (or times []) (for [[_ evs] more e evs] (long (or (:ev/recorded e) (:ev/ts e) 0))))
         v {:batch (or (first (last more)) batch 0) :times times}]
     (when (seq more) (cache/keep! k [nil v] (* 8 (count times))))
@@ -432,7 +455,7 @@
    tools on the SQL reader take its place (wiki/Big-Graphs.md slice 2, item 2)."
   [gid n]
   (let [[k v] (cache/fetch [:head-kg gid])
-        db (projected gid (loaded (event-store) gid))
+        db (projected gid (loaded (event-store gid) gid))
         v (cond
             (= k n) v
             ;; kept, and the graph moved on: only the rows changed since — as a
@@ -452,7 +475,7 @@
    (`fold/course-changes`, on the graph as it stands). `valid` / `recorded`
    (ms): the graph as it stood (`fold/events-as-of`)."
   [gid {:keys [course pin valid recorded] :as params}]
-  (let [st (event-store)]
+  (let [st (event-store gid)]
     (locking (lock-of gid)
       (let [g (loaded st gid)
             n (event-count g)
@@ -474,18 +497,18 @@
   "Does the server hold graph `gid` — any event? No fold (`kg-of` folds the
    whole graph, once per head: after every write, again)."
   [gid]
-  (let [st (event-store)]
+  (let [st (event-store gid)]
     (locking (lock-of gid) (pos? (event-count (loaded st gid))))))
 
 (defn kg-of
   "Graph `gid` as it stands (from the projection's rows, cached per head):
    {:kg :last-id :events n}, or nil when the server holds no such graph."
   [gid]
-  (let [st (event-store)]
+  (let [st (event-store gid)]
     (locking (lock-of gid)
       (let [g (loaded st gid) n (event-count g)]
         (when (pos? n)
-          {:kg (head-kg gid n) :last-id (:last-id (proj/head @db gid)) :events n})))))
+          {:kg (head-kg gid n) :last-id (:last-id (proj/head (db-of gid) gid)) :events n})))))
 
 (defn heads
   "Graph `gid`'s graph-level state — the fold's heads off the projection: its
@@ -549,7 +572,10 @@
   (let [st (event-store)
         counts (proj/concept-counts @db)
         courses (proj/course-list @db)]
+    ;; the core's own ontologies (the session's) are the assistant's: no graph a person
+    ;; opens, lists, counts or builds on — not in the Graphs view, Home, KPIs or MCP
     (vec (for [gid (events/graph-ids st)
+               :when (not (schema/core-model? gid))
                :let [g (locking (lock-of gid) (loaded st gid))
                      n (get counts gid)
                      cs (get courses gid)]]
@@ -642,7 +668,7 @@
    mode applies instead of folding."
   ([gid after] (events-after gid after nil))
   ([gid after since]
-   (let [st (event-store)]
+   (let [st (event-store gid)]
      (locking (lock-of gid)
        (let [g (loaded st gid)]
          (if (and after (pos? after) (< after (get-in g [:meta :reset] 0)))
@@ -657,7 +683,7 @@
   "Was graph `gid` deleted? Its id is never stored again: an edit still on its
    way, or another browser that still lists it, would bring it back."
   [gid]
-  (contains? (events/deleted-ids (event-store)) gid))
+  (contains? (events/deleted-ids (event-store gid)) gid))
 
 (defn delete!
   "Graph `gid` gone for good: its events, its projection rows and its
@@ -665,7 +691,7 @@
    its id is kept as deleted. Refused while another graph has it as its
    ontology. → {:deleted gid} or {:status n :error …}."
   [gid]
-  (let [st (event-store)
+  (let [st (event-store gid)
         users (keep #(when (and (= gid (:ontology %)) (not= gid (:id %))) (:id %)) (list-graphs))]
     (cond
       (not (some #{gid} (events/graph-ids st))) {:status 404 :error (str "no graph " gid)}
@@ -677,7 +703,7 @@
         ;; its personal values: those no other graph holds, past any retention (vault/drop-graph!)
         (let [n (vault/drop-graph! (vault/vault) gid (System/currentTimeMillis))]
           (log "graph" gid "deleted:" n "personal values with it"))
-        (proj/clear! @db gid)
+        (proj/clear! (db-of gid) gid)
         (swap! graphs dissoc gid)
         (cache/forget-graph! gid)
         (reset! cs-headers nil)
@@ -699,7 +725,7 @@
    graph is new). No op: {:empty true}; `build` answering {:error …}: 400. The
    duplicate check comes before `base`: a resend's first copy moved the graph."
   [gid e base create? build]
-  (let [st (event-store)]
+  (let [st (event-store gid)]
     (locking (lock-of gid)
       (let [g (loaded st gid)
             n (event-count g)
@@ -746,6 +772,17 @@
    versions/import! refuses a bundle holding any (foreign data names no row here)."
   false)
 
+(def ^:dynamic *session-run*
+  "True while a session's RUN writes its step (loretile.server.sessions/commit!):
+   the ONE writer of a session graph (urn:loretile:session:…) — `append!`
+   refuses every other path to one (a patch, MCP's create-graph and change,
+   a copy `:to` one, the graph door), whatever it names."
+  false)
+
+(def session-refusal
+  {:error :session-graph-run-only
+   :detail "a session graph is written by its run alone (POST /api/session)"})
+
 (def ^:dynamic *on-create*
   "A fn of the graph id, called INSIDE the transaction that writes a new
    graph's first batch (`append!`): main binds it to give the graph its owner
@@ -778,14 +815,14 @@
   [gid events]
   (if-not *seeding*
     {:error demo-refusal}
-    (let [st (event-store)]
+    (let [st (event-store gid)]
       (locking (lock-of gid)
         (let [g (loaded st gid)
               fresh (fold/bound (vec (distinct (filter #(and (map? %) (string? (:ev/id %))) events))) kg-of)
               n (inc (:seq g))
               meta (meta-of {:id gid :reset n} fresh)
-              r (proj/append! @db gid 0 fresh #(events/write-batch! st gid n fresh meta)
-                              #(do (events/clear-graph! st gid) (proj/clear-rows! @db gid)))]
+              r (proj/append! (db-of gid) gid 0 fresh #(events/write-batch! st gid n fresh meta)
+                              #(do (events/clear-graph! st gid) (proj/clear-rows! (db-of gid) gid)))]
           ;; answers kept by event count: the new log may reach the old one's
           (cache/forget-graph! gid)
           (or r (do (swap! graphs assoc gid {:seq n :meta meta})
@@ -954,12 +991,16 @@
    `create?`: the browser made this graph — refused (409) when the id is
    already taken."
   [gid events after & [since create?]]
-  (let [st (event-store)]
+  (let [st (event-store gid)]
     (locking (lock-of gid)
-      (if (deleted? gid)
+      (cond
+        (and (schema/session-id? gid) (not *session-run*))
+        {:status 403 :error session-refusal :event (some #(when (map? %) (:ev/id %)) events)}
+        (deleted? gid)
         ;; checked again under the lock: a POST that passed the route's check
         ;; while `delete!` ran would otherwise write batch 1 of an empty graph
         {:status 410 :error (str "graph " gid " was deleted")}
+        :else
         (let [g (loaded st gid)
               ids (keep #(when (map? %) (:ev/id %)) events)
               seen (events/known st gid ids)
@@ -1041,7 +1082,7 @@
    ponytail: the source log read whole into memory once (as `rebuild-aside!`
    does) — read it batch by batch if a copy of a 1M-topic graph ever matters."
   [gid to {:keys [title ontology actor]}]
-  (let [st (event-store)
+  (let [st (event-store gid)
         evs (read-graph gid (fn [_ _] (vec (mapcat second (events/batches st gid)))))
         bind (when ontology (when-let [{:keys [kg last-id]} (kg-of ontology)] (fold/ontology-copy-op kg ontology last-id)))
         props (cond-> (or (second bind) {}) (not (str/blank? title)) (assoc :title title))]

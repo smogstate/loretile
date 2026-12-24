@@ -88,6 +88,8 @@
      POST /api/home             {op list|add|update|undo|watch|seen|remove|reorder|run|examples|vocabulary} → the person's Home of tiles
      POST /api/kpi              {days 7|30|90 graph?} → the core's KPIs over the graphs the person reads (loretile.server.kpi)
      POST /api/drafts           {op get|put|discard target draft?} → the person's unfinished wizard of that target (loretile.server.drafts)
+     POST /api/session          {op start|status|stop|candidates|transcript|list …} → the assistant's sessions on the server:
+                                  a run reading documents into a session graph, private to its starter (loretile.server.sessions)
      POST /api/ticket           {client locale?} → {ticket exp}: an E18 ticket for the signed-in person — roles, acting, locale (loretile.server.ticket)
      POST /api/people           {op me|absence|absence-clear|search|channels-set …} → the signed-in person's absence,
                                 delegate and channels (E9, E10 — loretile.server.people); a named client with a
@@ -131,6 +133,7 @@
             [loretile.server.home :as home]
             [loretile.server.kpi :as kpi]
             [loretile.server.drafts :as drafts]
+            [loretile.server.sessions :as sessions]
             [loretile.server.llm-cap :as llm-cap]
             [loretile.server.llm-route :as llm-route]
             [loretile.server.log :refer [log]]
@@ -197,7 +200,8 @@
    "css" "text/css" "json" "application/json" "svg" "image/svg+xml" "png" "image/png"
    "ico" "image/x-icon" "wasm" "application/wasm" "edn" "application/edn; charset=utf-8"
    "txt" "text/plain; charset=utf-8" "zip" "application/zip" "data" "application/octet-stream"
-   "woff2" "font/woff2" "map" "application/json"})
+   "woff2" "font/woff2" "map" "application/json" "webp" "image/webp" "gif" "image/gif"
+   "jpg" "image/jpeg" "jpeg" "image/jpeg" "mp4" "video/mp4"})
 
 (defn- type-of [^File f]
   (get types (str/lower-case (or (second (re-find #"\.([^.]+)$" (.getName f))) ""))
@@ -437,14 +441,13 @@
    `route` (llm-route/route; nil: the single-provider keys')."
   [^HttpExchange ex url ^bytes body tok & [route]]
   (let [{:keys [auth-header auth-prefix timeout-ms shape]} (or route (config/get-in-config [:llm]))
+        sent (into {} (keep (fn [h] (when-let [v (some-> ex .getRequestHeaders (.getFirst h))] [h v]))) passed-headers)
         b (-> (HttpRequest/newBuilder (URI. url))
               (.timeout (Duration/ofMillis timeout-ms))
               (.POST (HttpRequest$BodyPublishers/ofByteArray body)))]
-    (doseq [h passed-headers
-            :let [v (.getFirst (.getRequestHeaders ex) h)]
-            :when v]
-      (.header b h v))
-    (when (and route (= :anthropic shape) (nil? (.getFirst (.getRequestHeaders ex) "anthropic-version")))
+    (doseq [[h v] sent] (.header b h v))
+    (when-not (get sent "Content-Type") (.header b "Content-Type" "application/json"))   ; the server's own call (model-ask!)
+    (when (and route (= :anthropic shape) (nil? (get sent "anthropic-version")))
       (.header b "anthropic-version" "2023-06-01"))
     (when tok (.header b auth-header (str auth-prefix (:token tok))))
     (.send ^HttpClient @http (.build b) (HttpResponse$BodyHandlers/ofByteArray))))
@@ -548,7 +551,10 @@
         (send-json! ex (if (= code "llm-daily-cap") 429 503)
                     (json/write-str (merge {:error code} (try (llm-cap/usage (llm-db)) (catch Exception _ nil)))))
       (let [t0 (System/nanoTime)
-            tok (if route (route-token route) (token/current))
+            ;; no token: nothing was sent, what the cap held is given back; a call sent
+            ;; that never answers keeps its worst case (wiki/Code.md § SERVER CAP)
+            tok (try (if route (route-token route) (token/current))
+                     (catch Throwable e (when held (llm-cap/settle! (llm-db) held 0)) (throw e)))
             ^HttpResponse r (forward ex url body tok route)
             ^HttpResponse r (if (and tok (:gen tok) (= 401 (.statusCode r)))
                               (do (token/invalidate! (:gen tok))
@@ -568,6 +574,50 @@
         (send! ex (.statusCode r)
                (.orElse (.firstValue (.headers r) "content-type") "application/json")
                (.body r))))))))
+
+(defn model-ask!
+  "A model call the SERVER makes itself — a session's run (loretile.server.
+   sessions) — routed like api/llm by `task` (llm-route/route), INSIDE the
+   same daily cap (llm-cap/admit! … settle!), in the provider's shape:
+   `system` and `user` text → {:text :tokens-in :tokens-out :ms}, or
+   {:error code :status?} (the cap: \"llm-daily-cap\")."
+  [{:keys [task system user max-tokens]}]
+  (let [llm (config/get-in-config [:llm])
+        r (llm-route/route llm task)
+        mt (or max-tokens (:max-output r) (:max-output llm) 4096)
+        m (if (= :anthropic (:shape r))
+            {"system" system "messages" [{"role" "user" "content" user}] "max_tokens" mt}
+            {"messages" [{"role" "system" "content" system} {"role" "user" "content" user}] "max_tokens" mt})
+        body (.getBytes ^String (json/write-str (cond-> m (:model r) (assoc "model" (:model r)))) StandardCharsets/UTF_8)]
+    (if (str/blank? (:url r))
+      {:error "llm-not-configured"}
+      (let [held (llm-cap/admit! (llm-db) (llm-cap/worst body mt) (:provider r))]
+        (if-let [code (:refused held)]
+          {:error code}
+          (let [t0 (System/nanoTime)
+                ;; no token, unreachable, timed out: that call fails — the run waits and tries again;
+                ;; no token gives back what the cap held (nothing sent), a call sent keeps its worst case
+                tok (try (route-token r) (catch Exception e (log "llm call (server) failed:" (ex-message e)) ::none))
+                ^HttpResponse resp (when-not (= ::none tok)
+                                     (try (forward nil (:url r) body tok r)
+                                          (catch Exception e (log "llm call (server) failed:" (ex-message e)) nil)))]
+            (if (nil? resp)
+              (do (when (= ::none tok) (llm-cap/settle! (llm-db) held 0)) {:error "llm-unreachable"})
+          (let [ms (quot (- (System/nanoTime) t0) 1000000)
+                rb ^bytes (.body resp)]
+            (llm-cap/settle! (llm-db) held (llm-cap/used body rb))
+            (log "llm call (server):" (name (:task r)) "→" (:provider r) (str (:model r)) (.statusCode resp) "in" ms "ms")
+            (if (not= 200 (.statusCode resp))
+              {:error "llm-failed" :status (.statusCode resp)}
+              (let [j (try (json/read-str (String. rb StandardCharsets/UTF_8)) (catch Exception _ nil))
+                    u (get j "usage")
+                    text (or (some->> (get j "content") (filter #(= "text" (get % "type"))) (map #(get % "text")) seq (str/join "\n"))
+                             (get-in j ["choices" 0 "message" "content"]))]
+                (if (string? text)
+                  {:text text :ms ms
+                   :tokens-in (or (get u "input_tokens") (get u "prompt_tokens") 0)
+                   :tokens-out (or (get u "output_tokens") (get u "completion_tokens") 0)}
+                  {:error "llm-unreadable" :status 200})))))))))))
 
 (defn- llm-models!
   "POST api/llm/models → {models: [{provider model name?}]}: what a sitting
@@ -729,6 +779,9 @@
       ;; the person's roles (the sign-in proxy's LORETILE_ROLES)
       (role-refusal *person* op b) (let [[st text] (role-refusal *person* op b)] (send-edn! ex st {:error text}))
       (and (#{"access" "grant"} op) (not (access/on?))) (send-text! ex 404 "per-graph access needs a sign-in mode ([:auth …])")
+      ;; a session graph is read here, written only by its run (loretile.server.sessions)
+      (and (schema/session-id? gid) (not (#{"events" "rows" "structure" "node" "search" "report"} op)))
+      (send-edn! ex 403 {:error "a session graph is written by its run alone: POST /api/session"})
       ;; a deleted graph stays deleted: no edit brings it back, no read finds it
       (graphs/deleted? gid) (if (= "delete" op)
                               (send-edn! ex 200 {:deleted gid})
@@ -1095,7 +1148,7 @@
                          (update body :tasks (fn [ts] (filterv #(access/role (:graph %) p) ts)))
                          body)
                   ;; Flow installed: a case's card names its case and the outcomes that end it
-                  body (if (and (processes/installed) (vector? (:tasks body))) (update body :tasks processes/with-cases) body)]
+                  body (if (and (processes/installed) (vector? (:tasks body))) (update body :tasks processes/with-cases p) body)]
               (send-json! ex status (json/write-str body :escape-unicode false))))))
 
 (defn- processes-api!
@@ -1158,6 +1211,51 @@
       (not (map? b)) (send-text! ex 400 "POST {:op get|put|discard :target …}")
       (conversations/author-problem p) (send-edn! ex 400 {:error (conversations/author-problem p)})
       :else (let [[status body] (drafts/api p b)] (send-edn! ex status body)))))
+
+(def ^:private browser-cookie "loretile-browser")
+
+(defn- browser-secret
+  "Request `ex`'s browser secret (the `loretile-browser` cookie), or nil."
+  [^HttpExchange ex]
+  (some (fn [part] (let [[k v] (str/split (str/trim part) #"=" 2)]
+                     (when (and (= k browser-cookie) (re-matches #"[A-Za-z0-9_-]{32,64}" (str v))) v)))
+        (str/split (str (.getFirst (.getRequestHeaders ex) "Cookie")) #";")))
+
+(defn- sha256-hex [^String s]
+  (apply str (map #(format "%02x" %) (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes s StandardCharsets/UTF_8)))))
+
+(defn- session-api!
+  "POST /api/session {op …} (loretile.server.sessions): the assistant's
+   sessions on the server — estimate and start a read of documents, its
+   status, stop and resume it, its candidates, its transcript, the person's
+   list. Signed in, the person is who signed in; with sign-in OFF, who the
+   body's `author` says (as Home) AND this browser: there are no people to
+   keep apart, so a session is bound to a secret cookie made at its start —
+   another browser naming the same author reads none of it. A start into a
+   graph needs an editor's role on it (signed in). EDN both ways."
+  [^HttpExchange ex]
+  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))
+        op (when (map? b) (some-> (:op b) name))
+        secret (when-not *person* (or (browser-secret ex) (when (= "start" op) (.replace (str (random-uuid) (random-uuid)) "-" ""))))
+        p (if *person*
+            (select-keys *person* [:id])
+            (when (map? b) (assoc (select-keys (:author b) [:id :name]) :browser (some-> secret sha256-hex))))
+        role (when (and (#{"start" "estimate"} op) (access/on?)) (access/role (str (:graph b)) *person*))]
+    (cond
+      (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
+      (= ::too-big b) (send-text! ex 413 (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped)"))
+      (not (map? b)) (send-text! ex 400 "POST {:op estimate|start|status|stop|resume|offered|candidates|transcript|list …}")
+      (and (nil? *person*) (conversations/author-problem (:author b))) (send-edn! ex 400 {:error (conversations/author-problem (:author b))})
+      ;; a read INTO a graph the person may not view: as if it did not exist; one they only view: refused
+      (and (#{"start" "estimate"} op) (access/on?) (nil? role)) (send-edn! ex 404 {:error (str "no graph " (:graph b))})
+      (and (#{"start" "estimate"} op) (access/on?) (not (access/at-least? role :editor)))
+      (send-edn! ex 403 {:error (str "a reading goes into a graph you may edit: your role on " (:graph b) " is " (name role))})
+      :else (let [usage (when (#{"start" "estimate"} op) (try (llm-cap/usage (llm-db)) (catch Exception _ nil)))
+                  [st body] (sessions/api p b usage)]
+              ;; the browser's secret, made at its first start: HttpOnly, this door only
+              (when (and secret (not (browser-secret ex)) (= 200 st))
+                (.add (.getResponseHeaders ex) "Set-Cookie" (str browser-cookie "=" secret "; Path=/api/session; HttpOnly; SameSite=Strict; Max-Age=31536000")))
+              (send-edn! ex st body)))))
 
 (defn reader-locale
   "The language a request's reader reads (ru, de, en — addons/locales): the
@@ -1435,6 +1533,7 @@
       (= path "/api/home") (home-api! ex)
       (= path "/api/kpi") (kpi-api! ex)
       (= path "/api/drafts") (drafts-api! ex)
+      (= path "/api/session") (session-api! ex)
       (= path "/api/processes") (processes-api! ex)
       (= path "/api/ticket") (ticket-api! ex)
       (= path "/api/people") (people-api! ex)
@@ -1449,6 +1548,13 @@
                                (send-text! ex (if (graphs/configured?) 405 404) "GET the list of graphs"))
       (str/starts-with? path "/api/graph/") (graph-api! ex (subs path (count "/api/graph/")))
       (str/starts-with? path "/api/") (send-text! ex 404 "Not found")
+      ;; an add-on's verified media (packages.clj), static like public/
+      (str/starts-with? path "/addon-media/")
+      (let [f (packages/media-file (subs path (count "/addon-media/")))]
+        (cond (not (#{"GET" "HEAD"} (.getRequestMethod ex))) (send-text! ex 405 "Method not allowed")
+              f (do (.set (.getResponseHeaders ex) "Cache-Control" "no-cache")
+                    (send! ex 200 (type-of f) (Files/readAllBytes (.toPath f))))
+              :else (send-text! ex 404 "Not found")))
       :else (serve-file! ex)))))))
 
 (defn- handler []
@@ -1485,6 +1591,12 @@
   (when-let [ks (seq (ignored-keys))]
     (log "sign-in is on: ignoring" (str/join ", " (map pr-str ks)) "— only named clients ([:api :clients], [:mcp :clients], [:changesets :clients]) get in"))
   (config/start-reloading!)
+  ;; ONE server process per database file: another live one's fresh note refuses this start
+  (when (graphs/configured?)
+    (when-let [why (sessions/claim-holder!)]
+      (log "refusing to start:" why)
+      (System/exit 1))
+    (.addShutdownHook (Runtime/getRuntime) (Thread. #(try (sessions/release-holder!) (catch Throwable _)))))
   (when (graphs/configured?) (demos/seed!))
   ;; the add-ons' own packs, demos and courses: asked in the background, until each answers
   (when (graphs/configured?) (packages/start!))
@@ -1497,6 +1609,8 @@
   ;; shut that long). They run after, in order, on one thread; a request to a graph
   ;; one of them is projecting waits on that graph's lock, as any first access does.
   (start!)
+  ;; the assistant's runs on the server (session graphs): one loop, resuming what a stop left
+  (when (graphs/configured?) (sessions/start! model-ask!))
   (when (graphs/configured?)
     (future
       (try

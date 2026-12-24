@@ -42,7 +42,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
   });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
-  await page.click('.load-demo'); await app.loaded(page); await sleep(500);
+  await G.openSql(page, BASE); await app.loaded(page); await sleep(500);
   check((await page.evaluate(() => localStorage.getItem('loretile-author'))) === null, 'only reading writes no author record');
   await G.makeCopy(page);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
 

@@ -39,7 +39,7 @@
   [s]
   (and (urn? s) (not (versioned-urn? s))))
 
-(defn demo-id "The demo graph of `slug` (sql, infosec, vineyard)." [slug] (str "urn:loretile:demo:" slug))
+(defn demo-id "The demo graph of `slug` (guide, platform …)." [slug] (str "urn:loretile:demo:" slug))
 
 (defn pack-id
   "The shipped pack `n` (core): an ontology of declarations others include
@@ -49,12 +49,27 @@
 
 (defn pack? [id] (let [p (pack-id "")] (= p (subs (str id) 0 (min (count (str id)) (count p))))))
 
+(defn model-id
+  "A CORE ontology of the assistant's own (`session`: a sitting's memory,
+   wiki/AI-Platform.md § 3c) — shipped, seeded always, read-only; no example,
+   so never in the Graphs view."
+  [slug]
+  (str "urn:loretile:model:" slug))
+
+(defn core-model? [id] (let [p (model-id "") s (str id)] (= p (subs s 0 (min (count s) (count p))))))
+
+(defn session-id?
+  "Is `id` a SESSION graph (urn:loretile:session:<id>) — a sitting's memory,
+   kept in the sessions database, never in the Graphs view?"
+  [id]
+  (let [p "urn:loretile:session:" s (str id)] (and (> (count s) (count p)) (= p (subs s 0 (count p))))))
+
 (defn shipped?
-  "Is graph `id` one the server ships and seeds — a demo original or a pack?
-   Read-only: only the seeding writes it."
+  "Is graph `id` one the server ships and seeds — a demo original, a pack or
+   a core ontology? Read-only: only the seeding writes it."
   [id]
   (let [d (demo-id "") s (str id)]
-    (or (pack? s) (= d (subs s 0 (min (count s) (count d)))))))
+    (or (pack? s) (core-model? s) (= d (subs s 0 (min (count s) (count d)))))))
 
 (def level [:enum :novice :apprentice :professional])
 ;; node types and relations come from the graph's model (wiki/Profiles.md):
@@ -113,7 +128,11 @@
 ;; path under the app's own static img/ or demo/ (public/, served beside the
 ;; app) — no scheme, no host, no «..» or hidden segment — so no graph makes a
 ;; reader's browser fetch from elsewhere. Checked by the guard with the shape.
-(def media-ref-re #"^(?:img|demo)/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.(?:png|jpe?g|webp|gif)$")
+;; An add-on's course names its own verified media under addon-media/<add-on>/
+;; (server/…/packages.clj serves them there, same-origin). :media-alt is the
+;; picture's words in the object's locale (else the topic's title);
+;; :media-still a still of an animation, shown under prefers-reduced-motion.
+(def media-ref-re #"^(?:img|demo|addon-media)/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\.(?:png|jpe?g|webp|gif|mp4)$")
 
 (def object-payload
   [:map
@@ -125,6 +144,8 @@
    [:audience {:optional true} [:set :string]]
    [:text {:optional true} :string]
    [:media-ref {:optional true} [:re media-ref-re]]
+   [:media-alt {:optional true} :string]
+   [:media-still {:optional true} [:re media-ref-re]]
    [:grounded-in {:optional true} :string]     ; source id
    [:anchor {:optional true} :string]])        ; where in it: "p12" (page) or a heading slug
 

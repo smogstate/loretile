@@ -106,9 +106,25 @@
    :chat/file-tag {:ru "файл: " :de "Datei: " :en "file: "}
    :chat/nothing-proposed {:ru "Предложений нет." :de "Keine Vorschläge." :en "Nothing proposed."}
    :chat/proposals-note {:ru "Предложения готовы." :de "Vorschläge sind fertig." :en "Proposals are ready."}
-   :chat/dropped-prefix {:ru "Пропущено (дубли/уже отклонённое): "
-                          :de "Übersprungen (Duplikate/bereits verworfen): "
-                          :en "Skipped (duplicates/already discarded): "}
+   ;; plain words: what happened and that nothing needs doing (issue #11)
+   :chat/dropped {:ru "Не предложено повторно: {n} — это уже есть в графе или вы отклонили это раньше. Делать ничего не нужно."
+                  :de "Nicht erneut vorgeschlagen: {n} — schon im Graphen oder früher von Ihnen verworfen. Sie müssen nichts tun."
+                  :en "Not proposed again: {n} — already in the graph, or you discarded them before. Nothing to do."}
+   ;; a read-only example (a demo's original): nothing written, nothing lost (issues #5, #18)
+   :chat/action-asks {:ru "Выше остались вопросы. Ответьте на них, чтобы уточнить, — или постройте онтологию сейчас из того, что уже сказано." :de "Oben stehen noch Fragen. Beantworten Sie sie, um mehr zu klären — oder bauen Sie die Ontologie jetzt aus dem bisher Gesagten." :en "There are questions above. Answer them to clarify more — or build the ontology now from what you have given."}
+   :chat/action-clarify {:ru "Уточнить ещё" :de "Weiter klären" :en "Clarify more"}
+   :chat/action-build-now {:ru "Построить из сказанного" :de "Aus dem Gesagten bauen" :en "Build from what you've given"}
+   :chat/read-only-tag {:ru "Пример только для чтения" :de "Beispiel, nur zum Lesen" :en "Read-only example"}
+   :chat/read-only-lead {:ru "Это общий пример, в нём ничего не сохраняется. Дублируйте его — и продолжайте в своей копии: то, что вы спросили или приняли, будет сделано там. Или начните свой граф — ваш текст останется в поле ввода."
+                         :de "Dies ist ein gemeinsames Beispiel, darin wird nichts gespeichert. Duplizieren Sie es und machen Sie in Ihrer Kopie weiter: Was Sie gefragt oder übernommen haben, geschieht dort. Oder beginnen Sie einen eigenen Graphen — Ihr Text bleibt im Eingabefeld."
+                         :en "This is a shared example, so nothing is saved in it. Duplicate it and carry on in your own copy: what you asked or accepted is done there. Or start a graph of your own — your text stays in the message field."}
+   :chat/read-only-viewer {:ru "Этот граф вам доступен только для чтения, здесь ничего не сохраняется." :de "Diesen Graphen können Sie nur lesen, hier wird nichts gespeichert." :en "You can only read this graph, so nothing is saved here."}
+   :chat/read-only-duplicate {:ru "Дублировать и продолжить" :de "Duplizieren und weitermachen" :en "Duplicate and continue"}
+   :chat/read-only-new {:ru "Начать новый граф" :de "Neuen Graphen beginnen" :en "Start a new graph"}
+   :chat/read-only-copied {:ru "Открыта ваша копия «{title}» — продолжаю в ней." :de "Ihre Kopie „{title}“ ist offen — ich mache dort weiter." :en "Your copy “{title}” is open — carrying on there."}
+   :chat/read-only-held {:ru "Готово предложений: {n}, но этот пример только для чтения. Дублируйте его ниже — в вашей копии они появятся снова."
+                         :de "{n} Vorschläge bereit, aber dieses Beispiel ist nur zum Lesen. Duplizieren Sie es unten — in Ihrer Kopie entstehen sie neu."
+                         :en "{n} proposals are ready, but this example is read-only. Duplicate it below and they are made again in your copy."}
    :chat/concept-tag {:ru "концепт" :de "Konzept" :en "concept"}
    :chat/accept {:ru "Принять" :de "Annehmen" :en "Accept"}
    :chat/discard {:ru "Отклонить" :de "Verwerfen" :en "Discard"}
@@ -223,6 +239,44 @@
    :chat/parts-stopped-data {:ru "Остановлено: прочитано частей {i} из {n}, предложено узлов: {c}. Чтение можно продолжить ниже."
                              :de "Nach {i} von {n} Teilen angehalten, vorgeschlagene Knoten: {c}. Unten lässt sich weiterlesen."
                              :en "Stopped after {i} of {n} parts, nodes proposed: {c}. Reading can be continued below."}
+   ;; documents read on the server (chat/run-card, harness slice 1)
+   :chat/run-started {:ru "Читаю на сервере (документов: {n}) — можно закрыть вкладку, чтение продолжится." :de "Ich lese auf dem Server ({n} Dokumente) — der Tab darf geschlossen werden, das Lesen geht weiter." :en "Reading on the server ({n} documents) — you may close the tab, the reading goes on."}
+   :chat/run-progress {:ru "частей прочитано: {done} из {n} · кандидатов: {c}" :de "{done} von {n} Teilen gelesen · Kandidaten: {c}" :en "{done} of {n} parts read · candidates: {c}"}
+   :chat/run-offered {:ru "Чтение закончено: предлагаю {n} — карточками ниже, каждая с цитатами." :de "Lesen beendet: {n} Vorschläge — als Karten unten, jede mit ihren Zitaten." :en "Reading finished: {n} proposals — as cards below, each with its quotes."}
+   :chat/run-transcript {:ru "Ход работы" :de "Verlauf" :en "Transcript"}
+   :chat/run-transcript-empty {:ru "Пока ничего не сделано." :de "Noch nichts getan." :en "Nothing done yet."}
+   :chat/run-step {:ru "шаг: {status} · прочитано {in}, написано {out} · {ms} мс" :de "Schritt: {status} · gelesen {in}, geschrieben {out} · {ms} ms" :en "step: {status} · read {in}, wrote {out} · {ms} ms"}
+   :chat/run-needs-graph {:ru "Несколько документов сразу читаются в граф данных — откройте его и приложите их снова." :de "Mehrere Dokumente auf einmal werden in einen Datengraphen gelesen — öffnen Sie ihn und hängen Sie sie erneut an." :en "Several documents at once are read into a data graph — open one and attach them again."}
+   :chat/session-loaded {:ru "Сессия «{title}» загружена." :de "Sitzung „{title}“ geladen." :en "Session \"{title}\" loaded."}
+   :chat/session-row {:ru "{when} · документов {docs} · кандидатов {c} · {state}" :de "{when} · {docs} Dokumente · {c} Kandidaten · {state}" :en "{when} · {docs} documents · {c} candidates · {state}"}
+   :chat/session-sitting {:ru "прежняя беседа" :de "frühere Unterhaltung" :en "earlier conversation"}
+   :chat/session-expires-soon {:ru "скоро удалится" :de "wird bald gelöscht" :en "expires soon"}
+   :chat/action-load-session {:ru "Загрузить сессию «{title}» от {when}?" :de "Sitzung „{title}“ vom {when} laden?" :en "Load the session \"{title}\" from {when}?"}
+   ;; before a server read starts: what it costs (chat/run-estimate-card)
+   :chat/run-estimate {:ru "Прочитать на сервере: частей {parts}, около {tokens} единиц текста." :de "Auf dem Server lesen: {parts} Teile, etwa {tokens} Texteinheiten." :en "Read on the server: {parts} parts, about {tokens} units of text."}
+   :chat/run-estimate-share {:ru "Это около {pct}% того, что осталось от дневного лимита." :de "Das sind etwa {pct} % dessen, was vom Tageslimit übrig ist." :en "That is about {pct}% of what is left of today's limit."}
+   :chat/run-go {:ru "Читать" :de "Lesen" :en "Read"}
+   :chat/run-cancelled {:ru "Не читаю." :de "Nicht gelesen." :en "Not read."}
+   :chat/run-resume {:ru "Продолжить" :de "Fortsetzen" :en "Resume"}
+   :chat/run-too-big {:ru "Это больше, чем сервер читает за один раз: разделите документы." :de "Das ist mehr, als der Server auf einmal liest: teilen Sie die Dokumente auf." :en "That is more than the server reads at once: split the documents."}
+   :chat/run-too-many {:ru "У вас уже читается столько документов, сколько можно сразу: остановите одно чтение или дождитесь его конца." :de "Bei Ihnen laufen schon so viele Lesevorgänge, wie gleichzeitig erlaubt sind: stoppen Sie einen oder warten Sie, bis er endet." :en "You already have as many readings running as are allowed at once: stop one, or wait for it to end."}
+   ;; why a server read waits, stopped or failed (sessions.clj's codes, chat/run-why)
+   :chat/run-why-daily-cap {:ru "ждёт: дневной лимит исчерпан" :de "wartet: das Tageslimit ist erreicht" :en "waiting: today's limit is used up"}
+   :chat/run-why-retry {:ru "ассистент сейчас недоступен ({a}) — попробую ещё раз" :de "der Assistent ist gerade nicht erreichbar ({a}) — ich versuche es erneut" :en "the assistant is unavailable right now ({a}) — trying again"}
+   :chat/run-why-not-configured {:ru "ассистент на сервере не настроен" :de "der Assistent ist auf dem Server nicht eingerichtet" :en "the assistant is not set up on the server"}
+   :chat/run-why-model-refused {:ru "ассистент отказал в запросе (код {a})" :de "der Assistent hat die Anfrage abgelehnt (Code {a})" :en "the assistant refused the request (code {a})"}
+   :chat/run-why-retries {:ru "часть {a} не прочитана после нескольких попыток ({b})" :de "Teil {a} nach mehreren Versuchen nicht gelesen ({b})" :en "part {a} was not read after several tries ({b})"}
+   :chat/run-why-token-limit {:ru "достигнут предел одного чтения ({a} единиц текста)" :de "die Grenze eines Lesevorgangs ist erreicht ({a} Texteinheiten)" :en "one reading's limit is reached ({a} units of text)"}
+   :chat/run-why-cap-day-ended {:ru "остановлено: дневной лимит {a} кончился, а новый день без вас не тратится — «Продолжить»" :de "gestoppt: das Tageslimit vom {a} ist aufgebraucht, der neue Tag wird nicht ohne Sie verbraucht — „Fortsetzen“" :en "stopped: the limit of {a} was used up, and a new day is not spent without you — Resume"}
+   :chat/run-why-internal {:ru "ошибка: {a}" :de "Fehler: {a}" :en "error: {a}"}
+   ;; the transcript's tool calls in the reader's words (chat/call-words)
+   :chat/run-tool-read {:ru "чтение части" :de "Teil lesen" :en "read a part"}
+   :chat/run-tool-merge {:ru "слияние" :de "Zusammenführen" :en "merge"}
+   :chat/run-merge {:ru "Слияние одинаковых" :de "Gleiches zusammenführen" :en "Merging the same"}
+   :chat/run-merge-input {:ru "открытых кандидатов: {n}" :de "offene Kandidaten: {n}" :en "open candidates: {n}"}
+   :chat/run-result-part {:ru "кандидатов {c}, противоречий {x}" :de "{c} Kandidaten, {x} Widersprüche" :en "{c} candidates, {x} contradictions"}
+   :chat/run-result-dropped {:ru "отброшено ссылок не на цитату: {n}" :de "verworfene Verweise, die auf kein Zitat zeigen: {n}" :en "references to no quote dropped: {n}"}
+   :chat/run-result-merge {:ru "слито {n}" :de "{n} zusammengeführt" :en "{n} merged"}
    ;; a long document's reading that stopped before its last part (chat/reading-card)
    :chat/resume-title {:ru "Чтение прервано" :de "Lesen unterbrochen" :en "Reading interrupted"}
    :chat/resume-read {:ru "прочитано частей: {i} из {n}" :de "{i} von {n} Teilen gelesen" :en "{i} of {n} parts read"}
@@ -295,6 +349,11 @@
    ;; --- the ontology interview (wiki/Profiles.md §CQ) ---
    :chat/mode-ontology {:ru "режим онтологии" :de "Ontologiemodus" :en "ontology mode"}
    :chat/onto-opening {:ru "Соберём онтологию этого графа. Для чего он: кто будет им пользоваться — программы, которые читают граф, новые сотрудники, поддержка? Опишите в двух словах, и я задам пару уточняющих вопросов." :de "Bauen wir die Ontologie dieses Graphen. Wofür ist er: wer wird ihn nutzen — Programme, die den Graphen lesen, neue Mitarbeiter, der Support? Beschreiben Sie es kurz, dann stelle ich ein paar Rückfragen." :en "Let's build this graph's ontology. What is it for: who will use it — programs that read the graph, new hires, support? Describe it briefly and I will ask a few follow-up questions."}
+   ;; the interview started from FIBO (issue #17): where each type and relation on a card comes from
+   :chat/onto-fibo-start {:ru "Начнём с модуля FIBO «кредитный риск»: стороны и их роли (заёмщик, кредитор, гарант), юрлица, владение и контроль, кредиты и кредитные линии, залоги, гарантии, валюты, рейтинги и кредитные события уже есть. Для чего ваш граф? Я спрошу только о том, чего в FIBO нет." :de "Wir beginnen mit dem FIBO-Modul „Kreditrisiko“: Parteien und ihre Rollen (Kreditnehmer, Kreditgeber, Garant), Rechtsträger, Eigentum und Kontrolle, Kredite und Kreditlinien, Sicherheiten, Garantien, Währungen, Ratings und Kreditereignisse sind schon da. Wofür ist Ihr Graph? Ich frage nur nach dem, was FIBO fehlt." :en "We start from FIBO's credit-risk module: parties and their roles (borrower, lender, guarantor), legal entities, ownership and control, loans and credit facilities, collateral, guaranties, currencies, ratings and credit events are there already. What is your graph for? I will ask only about what FIBO lacks."}
+   :chat/origin-from-fibo {:ru "из FIBO" :de "aus FIBO" :en "from FIBO"}
+   :chat/origin-adapted {:ru "по мотивам FIBO" :de "nach FIBO angepasst" :en "adapted from FIBO"}
+   :chat/origin-added {:ru "добавлено" :de "hinzugefügt" :en "added"}
    :chat/onto-doc-later {:ru "Документы — после онтологии: сначала договоримся о типах и связях, потом разберу документ." :de "Dokumente kommen nach der Ontologie: erst die Typen und Verknüpfungen, dann das Dokument." :en "Documents come after the ontology: the types and links first, then the document."}
    :chat/cq-tag {:ru "вопрос к графу" :de "Frage an den Graphen" :en "question to the graph"}
    :chat/cq-asks-from {:ru "спрашивают о:" :de "gefragt über:" :en "asked about:"}
@@ -331,7 +390,7 @@
    :guide/nokey {:ru "Ассистент работает с вашим ключом модели — задайте его в настройках:"
                  :de "Der Assistent arbeitet mit Ihrem Modellschlüssel — legen Sie ihn in den Einstellungen fest:"
                  :en "The assistant works with your model key — set it in Settings:"}
-   :chat/questions-drafted {:ru "Составлено вопросов: {n} (отброшено с ошибкой формы: {bad}). Примите подходящие." :de "{n} Fragen entworfen ({bad} mit Formfehlern verworfen). Nehmen Sie die passenden an." :en "{n} questions drafted ({bad} dropped as malformed). Accept the ones that fit."}
+   :chat/questions-drafted {:ru "Составлено вопросов: {n} (ещё {bad} пришли неполными и не показаны). Примите подходящие." :de "{n} Fragen entworfen (weitere {bad} kamen unvollständig und werden nicht gezeigt). Nehmen Sie die passenden an." :en "{n} questions drafted ({bad} more came back incomplete and are not shown). Accept the ones that fit."}
    :chat/question-draft-tag {:ru "Вопрос" :de "Frage" :en "Question"}
    :chat/build-tag {:ru "Ваш курс" :de "Ihr Kurs" :en "Your course"}
    :chat/build-lead {:ru "Цель: «{goal}». Примите темы и материалы выше, потом — следующий шаг." :de "Ziel: „{goal}“. Nehmen Sie die Themen und Materialien oben an, dann den nächsten Schritt." :en "Goal: “{goal}”. Accept the topics and material above, then the next step."}

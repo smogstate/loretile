@@ -262,8 +262,17 @@ const STATE = () => {
     const bar = await page.evaluate(() => { const r = (s) => { const e = document.querySelector(s); return e && e.getBoundingClientRect(); };
       const w = r('.vb-words'), b = r('.vb-back'), h = r('.vb-home'), bar = r('.view-bar');
       return { one: !!(w && b && Math.abs((w.top + w.height / 2) - (b.top + b.height / 2)) < 4 && w.height < 24),
-               cut: getComputedStyle(document.querySelector('.vb-words')).textOverflow, inside: bar.right <= 390 - 60, actions: !!(h && h.top >= w.bottom - 2) }; });
-    check(bar.one && bar.cut === 'ellipsis' && bar.inside && bar.actions, 'at 390 px the bar keeps ← and the words on one line, the actions under them: ' + JSON.stringify(bar));
+               cut: getComputedStyle(document.querySelector('.vb-words')).textOverflow, inside: bar.right <= 390 - 60, actions: !!(h && Math.abs((h.top + h.height / 2) - (w.top + w.height / 2)) < 6),
+               icons: [...document.querySelectorAll('.view-bar .vb-ico')].filter((b) => b.offsetParent).every((b) => b.getAttribute('aria-label') && b.title && !/underline/.test(getComputedStyle(b).textDecorationLine)),
+               more: !!document.querySelector('.vb-more') && getComputedStyle(document.querySelector('.vb-more')).display !== 'none' }; });
+    check(bar.one && bar.cut === 'ellipsis' && bar.inside && bar.actions && bar.icons, 'at 390 px the bar is ONE line: ←, the words, its actions as labelled icons: ' + JSON.stringify(bar));
+    if (bar.more) {
+      await page.click('.vb-more'); await sleep(200);
+      const m = await page.evaluate(() => { const x = document.querySelector('.vb-extra'); const r = x.getBoundingClientRect();
+        return { open: x.classList.contains('open') && r.height > 30, inside: r.left >= 0 && r.right <= innerWidth, words: [...x.querySelectorAll('.vb-lbl')].every((l) => l.offsetWidth > 20) }; });
+      check(m.open && m.inside && m.words, '«⋯» opens the rest of the actions as a menu with their words, on screen: ' + JSON.stringify(m));
+      await page.click('.vb-more'); await sleep(150);
+    }
     await shot('views-bar-phone');
     await page.click('.vb-fwd'); await sleep(600);
     await page.setViewport({ width: 1280, height: 900 }); await sleep(500);

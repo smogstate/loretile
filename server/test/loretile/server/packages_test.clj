@@ -6,7 +6,9 @@
    changed log replaces; a bad hash, an unmet requirement or an id the core
    ships is refused; an add-on down at start is seeded when it first answers;
    removed, what it seeded stays, its courses and tiles gone. Without any
-   add-on nothing of Flow's is on the server."
+   add-on nothing of Flow's is on the server. MEDIA: a package's pictures
+   fetched, verified, kept and served same-origin; refused on a bad hash,
+   type or size; gone with the add-on."
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
@@ -15,6 +17,7 @@
             [loretile.server.demos :as demos]
             [loretile.server.graphs :as graphs]
             [loretile.server.home :as home]
+            [loretile.server.main :as main]
             [loretile.server.packages :as packages]
             [loretile.server.scenes :as scenes]
             [loretile.server.versions :as versions])
@@ -157,3 +160,70 @@
       (is (nil? (versions/version {:urn urn})) "its version is not published"))
     (is (nil? (demos/seed-log! id log false "addon:retry:")) "the next seed writes nothing: the graph is unchanged")
     (is (some? (versions/version {:urn urn})) "but it publishes the version refused before")))
+
+;; --- media ------------------------------------------------------------------------------
+
+(def png (byte-array (concat [0x89 0x50 0x4E 0x47 0x0D 0x0A 0x1A 0x0A] (range 100))))
+(def webp (byte-array (concat (map int "RIFF") [40 0 0 0] (map int "WEBPVP8 ") (range 28))))
+
+(defn- bsha [^bytes b] (format "%064x" (BigInteger. 1 (.digest (java.security.MessageDigest/getInstance "SHA-256") b))))
+(defn- entry [path type ^bytes b & {:as more}] (merge {:path path :type type :bytes (alength b) :sha256 (bsha b)} more))
+
+(defn- media-addon
+  "GET /packages → @served; GET /media/<path> → (@files path)."
+  [port served files]
+  (let [s (HttpServer/create (InetSocketAddress. "127.0.0.1" (int port)) 0)
+        send (fn [ex st ^bytes out] (.sendResponseHeaders ex st (if out (alength out) -1)) (with-open [o (.getResponseBody ex)] (when out (.write o out))))]
+    (.createContext s "/packages" (reify HttpHandler (handle [_ ex] (send ex 200 (.getBytes (json/write-str {:packages @served}) "UTF-8")))))
+    (.createContext s "/media/" (reify HttpHandler
+                                  (handle [_ ex] (if-let [b (@files (subs (.getPath (.getRequestURI ex)) (count "/media/")))]
+                                                   (send ex 200 b) (send ex 404 nil)))))
+    (.start s)
+    s))
+
+(defn- http-get [url]
+  (let [r (.send (java.net.http.HttpClient/newHttpClient) (.build (java.net.http.HttpRequest/newBuilder (java.net.URI. url)))
+                 (java.net.http.HttpResponse$BodyHandlers/ofByteArray))]
+    [(.statusCode r) (.orElse (.firstValue (.headers r) "content-type") nil) (.body r)]))
+
+(deftest an-addons-media-is-verified-kept-and-served
+  (let [was @config/current
+        port (free-port) web (free-port)
+        cid (schema/demo-id "addon-media-course")
+        log (text (ev "mc-0" [:graph-set {:ontology "urn:loretile:demo:learning-model" :title "Media course"}]))
+        files (atom {"shots/start.webp" webp "a.png" png "bad-hash.png" png "liar.webp" png "big.png" png})
+        good [(entry "shots/start.webp" "image/webp" webp) (entry "a.png" "image/png" png)]
+        served (atom [(pkg cid "1" log :requires ["urn:loretile:demo:learning-model"]
+                           :media (into good [(assoc (entry "bad-hash.png" "image/png" png) :sha256 (bsha webp))
+                                              (entry "liar.webp" "image/webp" png)          ; png bytes called webp
+                                              (entry "script.svg" "image/svg+xml" png)      ; not a type it takes
+                                              (entry "../escape.png" "image/png" png)       ; not a plain path
+                                              (entry "big.png" "image/png" png :bytes (* 9 1024 1024))]))])]
+    (swap! config/current #(-> % (assoc-in [:app :demos] true) (assoc-in [:server :public-dir] "../public")
+                                 (assoc-in [:server :port] web)
+                                 (assoc :addons {"media" {:url (str "http://127.0.0.1:" port) :token "tok-m"}})))
+    (let [a (media-addon port served files) srv (main/start!)
+          at (fn [p] (http-get (str "http://127.0.0.1:" web "/addon-media/media/" p)))]
+      (try
+        (demos/seed!)
+        (forget!)
+        (packages/seed-all!)
+        (testing "the verified ones kept and served same-origin, with their type"
+          (let [[st ct b] (at "shots/start.webp")] (is (= [200 "image/webp"] [st ct])) (is (= (seq webp) (seq b))))
+          (is (= [200 "image/png"] (take 2 (at "a.png")))))
+        (testing "a bad hash, a type its bytes are not, a type it does not take, a path out, too large: refused"
+          (doseq [p ["bad-hash.png" "liar.webp" "script.svg" "../escape.png" "big.png"]]
+            (is (= 404 (first (at p))) p))
+          (is (not (.exists (java.io.File. (packages/media-root) "escape.png")))))
+        (testing "a file the package no longer lists is gone"
+          (swap! served (fn [ps] [(assoc (first ps) :media [(first good)])]))
+          (forget!)
+          (packages/seed-all!)
+          (is (= 200 (first (at "shots/start.webp"))))
+          (is (= 404 (first (at "a.png")))))
+        (testing "the add-on removed: its media gone, from the door and the disk"
+          (swap! config/current dissoc :addons)
+          (is (= 404 (first (at "shots/start.webp"))))
+          (packages/seed-all!)
+          (is (not (.exists (java.io.File. (packages/media-root) "media")))))
+        (finally (.stop a 0) (.stop srv 0) (forget!) (reset! config/current was))))))

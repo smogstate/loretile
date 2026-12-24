@@ -3,6 +3,7 @@
 // provider reports; a call that could cross the budget refused BEFORE it is sent.
 // Usage: make engines; node test/budget-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
+const G = require('./lib/graphs');
 const fs = require('fs');
 const { startApp } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -10,7 +11,7 @@ let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
 const KEY = {};
-for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'utf8').split('\n')) {
+for (const line of fs.readFileSync(__dirname + '/../test/fixtures/vineyard.ru.edn', 'utf8').split('\n')) {
   const sc = line.match(/:stem "([^"]+)" :options \[((?:"[^"]*" ?)+)\] :key (\d+)/);
   if (sc) { const opts = [...sc[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]); KEY[sc[1]] = opts[+sc[3]]; continue; }
   const cz = line.match(/:text "([^"]+)" :key "([^"]+)"/);
@@ -65,7 +66,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
     localStorage.setItem('loretile-llm-budget', '100000');
   });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
-  await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
+  await G.openSql(page, BASE, { gid: 'urn:loretile:demo:vineyard' });
   await app.loaded(page); await sleep(500);
   await page.goto(BASE + '#/learn/vineyard-season', { waitUntil: 'networkidle0' }); await sleep(500);
   await page.click('.learn .start'); await sleep(300);

@@ -33,12 +33,12 @@ async function boot(browser, base) {
 }
 
 async function withDemos(browser) {
-  const app = await startApp({ demos: true });
+  const app = await startApp({ demos: true, fixtures: false });   // the demos the release ships, nothing of the checks'
   try {
     const { page, errors } = await boot(browser, app.base);
-    await page.waitForSelector('.load-demo', { timeout: 15000 }).then((b) => b.click(), () => errors.push('no demo control on the empty map'));
+    await page.waitForSelector('.demo-row', { timeout: 15000 }).then((b) => b.click(), () => errors.push('no demo control on the empty map'));
     const drawn = await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length > 0, { timeout: 30000 }).then(() => true, () => false);
-    if (!drawn) errors.push('the SQL demo opened, but the map drew no topic');
+    if (!drawn) errors.push('a demo opened, but the map drew no node');
     await page.close();
     return errors;
   } finally { await app.stop(); }

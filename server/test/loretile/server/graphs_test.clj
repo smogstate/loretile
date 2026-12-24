@@ -1,6 +1,7 @@
 (ns loretile.server.graphs-test
   "Graphs kept by the server (loretile.server.graphs), through its API."
   (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
             [clojure.edn]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
@@ -480,15 +481,51 @@
   (graphs/append! "urn:test:before-the-guide" [(ev "x1")] 0)
   (let [was @config/current
         guide (loretile.schema/demo-id "guide")
-        vineyard (loretile.schema/demo-id "vineyard")]
+        vineyard (loretile.schema/demo-id "vineyard-once")
+        ;; the shipped demos and, beside them, a fixture shipped as one more under an id no other test uses
+        ;; (deleted for good here)
+        pub (str (Files/createTempDirectory "loretile-demos" (make-array FileAttribute 0)))
+        dir (doto (java.io.File. pub "demo") .mkdirs)]
+    (doseq [^java.io.File f (.listFiles (java.io.File. "../public/demo")) :when (.endsWith (.getName f) ".edn")]
+      (io/copy f (java.io.File. dir (.getName f))))
+    (io/copy (java.io.File. "../test/fixtures/vineyard.ru.edn") (java.io.File. dir "vineyard-once.ru.edn"))
     (swap! config/current #(-> % (assoc-in [:app :demos] true) (assoc-in [:app :demos-locale] "ru")
-                                 (assoc-in [:server :public-dir] "../public")))
+                                 (assoc-in [:server :public-dir] pub)))
     (try
-      (loretile.server.demos/seed!)
-      (is (graphs/exists? guide) "seeded into a database that already held graphs")
-      (is (= {:deleted vineyard} (graphs/delete! vineyard)))
-      (is (not-any? #{vineyard} (loretile.server.demos/seed!)) "a deleted demo is never seeded again")
-      (is (not (graphs/exists? vineyard)))
+      (with-redefs [loretile.server.demos/slugs (conj loretile.server.demos/slugs "vineyard-once")
+                    loretile.server.demos/retired []]
+        (loretile.server.demos/seed!)
+        (is (graphs/exists? guide) "seeded into a database that already held graphs")
+        (is (= {:deleted vineyard} (graphs/delete! vineyard)))
+        (is (not-any? #{vineyard} (loretile.server.demos/seed!)) "a deleted demo is never seeded again")
+        (is (not (graphs/exists? vineyard))))
+      (finally (reset! config/current was)))))
+
+;; a demo a release retired (2026-12-24: SQL, infosec, vineyard) is deleted at
+;; the next start — the one the core seeded; a person's duplicate stays theirs
+(deftest a-retired-demo-goes-its-duplicate-stays
+  (let [was @config/current
+        sql (loretile.schema/demo-id "sql-retired")
+        pub (str (Files/createTempDirectory "loretile-demos" (make-array FileAttribute 0)))
+        dir (doto (java.io.File. pub "demo") .mkdirs)]
+    (doseq [^java.io.File f (.listFiles (java.io.File. "../public/demo")) :when (.endsWith (.getName f) ".edn")]
+      (io/copy f (java.io.File. dir (.getName f))))
+    (io/copy (java.io.File. "../test/fixtures/sql.ru.edn") (java.io.File. dir "sql-retired.ru.edn"))
+    (swap! config/current #(-> % (assoc-in [:app :demos] true) (assoc-in [:app :demos-locale] "ru")
+                                 (assoc-in [:server :public-dir] pub)))
+    (try
+      ;; an older release shipped it
+      (with-redefs [loretile.server.demos/slugs (conj loretile.server.demos/slugs "sql-retired")
+                    loretile.server.demos/retired []]
+        (loretile.server.demos/seed!))
+      (is (graphs/exists? sql))
+      (is (= "urn:test:my-sql" (:id (graphs/copy! sql "urn:test:my-sql" {}))))
+      ;; this release retires it (an id of its own: deleted for good here)
+      (with-redefs [loretile.server.demos/retired ["sql-retired"]]
+        (loretile.server.demos/seed!)
+        (is (graphs/deleted? sql) "retired: deleted for good")
+        (is (graphs/exists? "urn:test:my-sql") "the duplicate stays")
+        (is (empty? (filter #{sql} (loretile.server.demos/seed!))) "and never seeded again"))
       (finally (reset! config/current was)))))
 
 ;; the saved filters a demo ontology ships with (kg/demo/<slug>.filters.edn): each
@@ -572,37 +609,40 @@
         dir (doto (java.io.File. pub "demo") .mkdirs)
         file #(java.io.File. dir (str % ".ru.edn"))
         ship! (fn [slug text] (spit (file slug) text :encoding "UTF-8"))
-        real #(slurp (str "../kg/demo/" % ".ru.edn") :encoding "UTF-8")
+        ;; the Learning model as shipped and two data graphs on it — test fixtures, once shipped demos
+        real #(slurp (str (if (= % "learning-model") "../kg/demo/" "../test/fixtures/") % ".ru.edn") :encoding "UTF-8")
         model loretile.fold/learning-model-id
         sql (loretile.schema/demo-id "sql")
-        infosec (loretile.schema/demo-id "infosec")
+        vineyard (loretile.schema/demo-id "vineyard")
         st (graphs/event-store)
         batches #(events/batches st %)
         title-of (fn [gid id] (let [k (:kg (graphs/kg-of gid))] (or (get-in k [:concepts id :title]) (get-in k [:sources id :title]))))
         seed! (fn [on?] (swap! config/current assoc-in [:app :demos] on?) (loretile.server.demos/seed!))]
     (swap! config/current #(-> % (assoc-in [:app :demos-locale] "ru") (assoc-in [:server :public-dir] pub)))
-    (doseq [s ["learning-model" "sql" "infosec"]] (ship! s (real s)))
+    (doseq [s ["learning-model" "sql" "vineyard"]] (ship! s (real s)))
+    (with-redefs [loretile.server.demos/slugs ["learning-model" "sql" "vineyard"]
+                  loretile.server.demos/retired []]
     (try
       (seed! true)   ; whatever an earlier test left: now seeded from these files
       (proj/exec! @graphs/db "INSERT OR REPLACE INTO views (id, graph, title, recipe, pinned, created, changed) VALUES ('v-sql', ?, 'Мой вид', '[]', 1, 1, 1)" sql)
       (graphs/append! "urn:test:on-the-model-2" [{:ev/id "m1" :ev/ns "t" :ev/actor "t" :ev/ts 1 :ev/type :change
                                                   :ops [[:graph-set {:title "Мой курс" :ontology model}] [:node-set "a" {:title "A" :kind :Fact}]]}] 0)
       (testing "unchanged: untouched, nothing rewritten"
-        (let [before (mapv batches [model sql infosec])]
+        (let [before (mapv batches [model sql vineyard])]
           (is (= [] (seed! true)))
-          (is (= before (mapv batches [model sql infosec])))))
+          (is (= before (mapv batches [model sql vineyard])))))
       (testing "a changed log replaces the original; the graphs on its model with it"
         (ship! "sql" (str/replace (real "sql") "Учебник SQL для аналитиков" "Учебник SQL, издание второе"))
         (ship! "learning-model" (str/replace (real "learning-model") "Короткое название в одну строку." "Название в одну строку."))
         (let [old-seq (first (last (batches sql)))
               old-head (:events (graphs/kg-of sql))
-              old-infosec (batches infosec)]
-          (is (= [model sql infosec] (seed! true)) "the model changed: every graph on it takes its new copy")
+              old-vineyard (batches vineyard)]
+          (is (= [model sql vineyard] (seed! true)) "the model changed: every graph on it takes its new copy")
           (is (= "Учебник SQL, издание второе" (title-of sql "src-sql-book")) "the events changed under the same ids")
           (is (= "Название в одну строку." (get-in (:kg (graphs/kg-of model)) [:concepts "phrase" :definition])))
           (is (= 1 (count (batches sql))) "the old batches gone")
           (is (< old-seq (ffirst (batches sql))) "numbered after them")
-          (is (not= old-infosec (batches infosec)))
+          (is (not= old-vineyard (batches vineyard)))
           (is (not (graphs/deleted? sql)) "never kept as deleted")
           (is (= ["v-sql"] (mapv :id (loretile.server.scenes/views sql nil))) "its saved views kept")
           (testing "a browser pulling from before is told to fetch it whole"
@@ -627,14 +667,14 @@
           (is (= s (batches sql)))
           (is (= "Учебник SQL, издание второе" (title-of sql "src-sql-book")))))
       (testing "a deleted demo stays gone, its log changed or not"
-        (is (= {:deleted infosec} (graphs/delete! infosec)))
-        (ship! "infosec" (str (real "infosec") "\n"))
+        (is (= {:deleted vineyard} (graphs/delete! vineyard)))
+        (ship! "vineyard" (str (real "vineyard") "\n"))
         (seed! true)
-        (is (not (graphs/exists? infosec))))
+        (is (not (graphs/exists? vineyard))))
       (finally
         (ship! "sql" (real "sql"))
         (seed! true)
-        (reset! config/current was)))))
+        (reset! config/current was))))))
 
 ;; «Обучение» (the Learning model) is on every server: seeded when absent —
 ;; demos off, the database already holding graphs — and never deleted

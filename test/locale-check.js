@@ -48,7 +48,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
   });
   await page.reload({ waitUntil: 'networkidle0' }); await sleep(400);
-  await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /vineyard/i.test(b.textContent)).click());
+  await G.openSql(page, BASE, { gid: 'urn:loretile:demo:vineyard' });
   await app.loaded(page); await G.makeCopy(page);  // a demo opens read-only: this check edits its duplicate (2026-12-09)
   // …authored by someone whose interface is Russian: the graph's language must win
   await page.evaluate(() => localStorage.setItem('loretile-locale', 'ru'));

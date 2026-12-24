@@ -4,7 +4,8 @@
    author accepts/edits/discards → same events as the manual door.
    The LLM returns strict JSON ops; cards render from data — the model
    never touches the fold directly."
-  (:require [clojure.string :as str]
+  (:require [cljs.reader]
+            [clojure.string :as str]
             [promesa.core :as p]
             [reagent.core :as r]
             [loretile.a2ui :as a2ui]
@@ -20,9 +21,11 @@
             [loretile.profile :as profile]
             [loretile.blobs :as blobs]
             [loretile.context :as context]
+            [loretile.msgtext :as msgtext]
             [loretile.complete :as complete]
             [loretile.conversations :as conv]
             [loretile.exercise :as ex]
+            [loretile.identity :as ident]
             [loretile.schema :as schema]
             [loretile.session :as session]
             [loretile.tour :as tour]
@@ -59,6 +62,7 @@
 ;;  :perspective :own (what a model read describes — the file card's choice, `perspective-block`)
 ;;  :cuts [[at cap upto]] (re-cuts, `cut-parts`) :parts [{:from :to :status}]}
 (defonce reading (r/atom nil))
+(defonce run (r/atom nil))       ; the sitting's server session (a run reading documents there): {:session :graph :title :state :parts :done :candidates :offered?}
 ;; its graph deleted (or forgotten here, sync/prune!): nothing left to continue into
 (defonce ^:private reading-gone
   (add-watch store/graphs ::reading
@@ -88,7 +92,7 @@
 (defn- slice [] {:msgs @msgs
                  :cards (mapv #(cond-> % (get-in % [:data :doc :source-id]) (update-in [:data :doc] dissoc :text)) @cards)
                  :doc (some-> @doc (dissoc :file)) :graph @graph :decided @decided :onto @onto
-                  :reading @reading :outcomes @outcomes :choice @llm/choice})
+                  :reading @reading :outcomes @outcomes :choice @llm/choice :run @run})
 
 (defn- schedule-save! []
   (when-not @restoring?
@@ -96,7 +100,7 @@
     (reset! save-timer (js/setTimeout #(session/save-current! (slice)) 700))))
 
 (defonce ^:private autosave
-  (doseq [a [msgs cards doc graph decided onto reading outcomes llm/choice]] (add-watch a ::autosave (fn [_ _ _ _] (schedule-save!)))))
+  (doseq [a [msgs cards doc graph decided onto reading outcomes llm/choice run]] (add-watch a ::autosave (fn [_ _ _ _] (schedule-save!)))))
 
 (defn- flush-save!
   "Shelving reads STORAGE, so a sitting whose debounced save has not fired
@@ -106,14 +110,19 @@
   (reset! save-timer nil)
   (when (seq @msgs) (session/save-current! (slice))))
 
+(declare watch-run! say!)
+
 (defn- load-sitting! [s]
   (reset! restoring? true)
   (reset! msgs (vec (:msgs s))) (reset! cards (vec (:cards s))) (reset! doc (:doc s))
   (reset! graph (:graph s)) (reset! decided (or (:decided s) 0)) (reset! onto (:onto s))
   (reset! reading (:reading s)) (reset! outcomes (or (:outcomes s) {}))
   (reset! llm/choice (:choice s))
+  (reset! run (:run s))
   (reset! surfaces (a2ui/replay (:msgs s)))
-  (reset! restoring? false))
+  (reset! restoring? false)
+  ;; a server run this sitting started: followed again (a reload, a closed tab)
+  (when (and @run (not (:offered? @run))) (watch-run!)))
 
 (declare refresh-models!)
 
@@ -179,6 +188,23 @@
   "Are the open cards from a graph other than the open one?"
   []
   (boolean (and @graph (seq @cards) (not (store/append-to? @graph)))))
+
+;; the composer's text put back (`start-own!`): what was typed is never lost
+(defonce ^:private refill (r/atom nil))
+
+(defn- offer-copy!
+  "The open graph is read-only (a shared example's original, a viewer's):
+   nothing is written and nothing thrown away (public issues #5, #18) — what
+   was asked or decided waits in ONE card offering «Duplicate and continue»
+   (`copy-and-continue!` runs `then` in the copy) or «Start a new graph»
+   (`start-own!`, the typed words back in the composer). `then`: {:accept
+   card} | {:triage card} | {:compose true} | {:gap [node cq]} | {:intake
+   said :typed text}."
+  [then]
+  (reset! graph @store/current)
+  (swap! cards (fn [cs] (conj (vec (remove #(= :read-only (:card %)) cs))
+                              {:card :read-only :data {:id "read-only" :then then}})))
+  nil)
 
 ;; --- pdf --------------------------------------------------------------------
 ;; pdf.js lives as committed assets in public/js (offline, deterministic),
@@ -616,7 +642,10 @@
          ;; i18n-ignore
          (str " \"objects\":[{\"concept\":\"slug\",\"kind\":\"explanation\",\"level\":\"novice|apprentice|professional\",\"text\":\"подробности узла, если материал даёт больше, чем определение: списки, пороги, сроки, шаги — полностью, каждый пункт, а не пересказом\"}]," "\n"))
        ;; i18n-ignore
-       " \"questions\":[{\"concept\":\"slug\",\"question\":\"что уточнить у владельца процесса\"}]," "\n"
+       " \"questions\":[{\"concept\":\"slug узла, о котором вопрос (пусто, если узла нет)\",\"question\":\"что уточнить у владельца процесса\"}]," "\n"
+       ;; each question shown once, never re-asked (public issues #7, #10)
+       ;; i18n-ignore
+       "Вопросы — только в questions, в note их не повторяй. Не спрашивай снова то, что уже спрошено или на что пользователь уже ответил в разговоре." "\n"
        ;; i18n-ignore
        " \"note\":\"короткий комментарий куратору\"}" "\n"
        ;; i18n-ignore
@@ -702,12 +731,22 @@
     :same-sentence "оба названы в одном предложении материала"
     (str sig)))
 
-(defn- answer-language
-  "One line appended to every intake instruction: user-facing commentary
-   fields follow the UI language."
+(defn- person-language
+  "The language the person writes in, the interface's when that is unclear —
+   never the graph's (public issue #9: an English question on a Russian
+   example was answered in Russian)."
   []
   ;; i18n-ignore
-  (str "\nПоля note, why и unsure пиши на языке пользователя: " (name @i18n/locale) "."))
+  (str "том, на котором пишет пользователь (если по его словам не ясно — " (name @i18n/locale) ")"))
+
+(defn- answer-language
+  "One line appended to every intake instruction: whatever the assistant
+   says to the person follows the person's language."
+  []
+  ;; i18n-ignore
+  (str "\nПоля note, why и unsure пиши на языке пользователя — на " (person-language)
+       ;; i18n-ignore
+       ". Так же всё, что ты говоришь человеку (вопросы ask и questions, story, ответ прозой), — каким бы ни был язык графа и материала."))
 
 (defn- content-language
   "What learners will read is written in the GRAPH's language, whatever the
@@ -724,13 +763,18 @@
    value formats (a file into a model, the interview, the probe): their names
    and descriptions in the graph's language — the interface's for a new model
    (2026-12-15: a dropped English spec came back with Russian type names, the
-   prompts being Russian and nothing saying otherwise)."
-  []
-  ;; i18n-ignore
-  (str "\nНазвания типов, связей и полей (title, label, inverse), их описания и подписи значений пиши на языке: "
-       (store/locale-for-new)
-       ;; i18n-ignore
-       ", каким бы ни был язык материала."))
+   prompts being Russian and nothing saying otherwise). `new?`: an ontology
+   made from what the person says (the interview) — in the PERSON's language,
+   never that of the graph the talk runs in (an example's, issue #9)."
+  [& [new?]]
+  (str
+   (if new?
+     ;; i18n-ignore
+     (str "\nНазвания типов, связей и полей (title, label, inverse), их описания и подписи значений пиши на " (person-language))
+     ;; i18n-ignore
+     (str "\nНазвания типов, связей и полей (title, label, inverse), их описания и подписи значений пиши на языке: " (store/locale-for-new)))
+   ;; i18n-ignore
+   ", каким бы ни был язык материала."))
 
 (defn- pairs-block [kg cands]
   (let [c* (fn [id] (or (get-in kg [:concepts id]) (get-in kg [:proposals id]) {:id id}))
@@ -1161,11 +1205,11 @@
     "view-current" "view-save" "view-list" "view-open" "view-rename" "view-pin" "filter-propose" "tile-propose" "filter-list" "view-query" "query-help"})
 (defn- intake-reads []
   (cond-> (into view-reads #{"search-nodes" "open-node" "list-nodes" "list-edges" "find-cycles" "check-cqs" "describe-ontology"
-                             "check-model" "validate-json" "list-graphs" "list-changesets" "list-conversations" "search-conversations" "open-conversation"})
+                             "check-model" "validate-json" "list-graphs" "list-changesets" "list-conversations" "search-conversations" "open-conversation" "search-sessions"})
     (fold/coursed? (store/kg)) (into #{"list-courses" "learner-gaps"})))
 (defn- intake-acts []
   (let [kg (store/kg)]
-    (cond-> #{"go-to-node" "create-graph" "create-model" "open-graph" "apply-changeset" "view-delete"}
+    (cond-> #{"go-to-node" "create-graph" "create-model" "open-graph" "apply-changeset" "view-delete" "load-session"}
       (material?) (conj "draft-exercises")
       (fold/coursed? kg) (conj "start-course"))))
 
@@ -1292,7 +1336,9 @@
        [:summary (t (if (:dropped m) :chat/ctx-dropped :chat/ctx-summarized))]
        [:div.ctx-summary-text (:text m)]])
   [:div {:class (str "msg msg-" (name (:who m)))}
-   (:text m)
+   ;; the AI model writes Markdown: its marks, lists and tables shown as such,
+   ;; as text — never HTML (public issues #8, #21); what a person typed as typed
+   (if (= :llm (:who m)) (into [:<>] (msgtext/parse (:text m) {:blocks true})) (:text m))
    (when-let [{:keys [graph id]} (:conversation m)]
      [:div.row [:button.shared-open {:on-click #(conv/go-id! graph id)} [icons/icon :chat] (t :chat/shared-open)]])
    (when-let [sid (:surface m)] [a2ui/surface (assoc ctx :sid sid)])
@@ -1535,6 +1581,38 @@
                {:from (:from e) :rel (:type e) :to (:to e)})
              digest-chars))
 
+(defn- norm-q [s] (str/trim (str/lower-case (str/replace (str s) #"[\s?.!…:;,«»\"*_-]+" " "))))
+
+(defn- sort-questions
+  "The reply's questions to the person (public issues #7, #10): one already
+   asked in this sitting is dropped — answered or not, it was shown; one on
+   a topic of this reply or of the graph rides under that topic (by topic);
+   the rest, about nothing that exists yet, are said in the answer itself,
+   once — never a card naming an id. {:carded :asked}"
+  [questions concepts kg]
+  (let [shown (concat (keep #(when (= :llm (:who %)) (norm-q (:text %))) @msgs)
+                      (for [c @cards q (cons (:data c) (:questions c)) :when (:question q)] (norm-q (:question q))))
+        fresh? (fn [q] (let [n (norm-q (:question q))] (and (seq n) (not-any? #(str/includes? % n) shown))))
+        topic? (fn [q] (or (some #(= (:concept q) (:id %)) concepts) (get-in kg [:concepts (:concept q)])))
+        qs (filter fresh? questions)]
+    {:carded (vec (sort-by :concept (filter topic? qs))) :asked (vec (remove topic? qs))
+     :repeated (vec (remove fresh? questions))}))
+
+(defn- note-with
+  "The answer's note with each question shown ONCE (issues #7, #10): a line
+   that repeats a carded question or one asked before left out, the asked
+   ones listed unless the note already says them."
+  [note carded asked & [repeated]]
+  (let [gone (filter #(seq (norm-q (:question %))) (concat carded repeated))
+        has? (fn [l] (some #(str/includes? (norm-q l) (norm-q (:question %))) gone))
+        all (str/split-lines (str note))
+        ls (vec (remove has? all))
+        ;; a heading whose questions all went elsewhere goes with them
+        ls (if (and (< (count ls) (count all)) (str/ends-with? (str/trim (str (peek ls))) ":")) (pop ls) ls)
+        note (str/trim (str/join "\n" ls))
+        more (remove #(str/includes? (norm-q note) (norm-q (:question %))) asked)]
+    (not-empty (str note (when (seq more) (str (when (seq note) "\n\n") (str/join "\n" (map #(str "- " (str/trim (:question %))) more))))))))
+
 (defn- intake-part!
   "One part of the material → topic cards, then link cards judged over
    this part's topics. `prior` = topics proposed from earlier parts of the
@@ -1580,17 +1658,21 @@
                             (nil? (profile/node-type-of p (keyword (:type %)))))
             ;; what the graph or the pile has already is skipped, not written
             {waiting true fits false} (group-by (comp boolean new-type?) (new-nodes (:concepts ops)))
+            ;; a read-only example takes no proposal: they are counted and
+            ;; made again in a copy (`offer-copy!`, issue #5)
+            held (if (store/read-only? home) (+ (count fits) (count waiting)) 0)
             ;; proposals land in the event log too — the map shows them as
             ;; dashed ghosts; the guard drops duplicates and re-proposals of
             ;; discarded things, and their cards with them. Concepts from a
             ;; document carry its source id into the accept (→ grounded-in)
-            fits (vec (map #(cond-> % src (assoc :source-id src)) fits))
-            waiting (map #(cond-> % src (assoc :source-id src)) waiting)]
+            fits (if (pos? held) [] (vec (map #(cond-> % src (assoc :source-id src)) fits)))
+            waiting (if (pos? held) [] (map #(cond-> % src (assoc :source-id src)) waiting))]
        ;; each proposal goes through the guard (the server's, in backend mode)
        (store/after-all!
         (map #(store/append! (ops/propose-node (concept-payload %) :llm-drafted) quiet) fits)
         (fn [rs]
-       (let [ok-c (vec (keep-indexed (fn [i c] (when (nil? (nth rs i)) c)) fits))]
+       (let [ok-c (vec (keep-indexed (fn [i c] (when (nil? (nth rs i)) c)) fits))
+             {:keys [carded asked repeated]} (sort-questions (:questions ops) (into ok-c waiting) (store/kg))]
         (when (seq waiting) (add-type-drafts! oid waiting))
         ;; drops are expected here and reported in-chat — not in the banner
         (reset! store/last-error nil)
@@ -1598,13 +1680,17 @@
         ;; proposed ACTIONS become one-tap cards; ones that point at nothing
         ;; are dropped — nothing runs until the user taps
         (let [ctx {:kg (store/kg) :graph-id @store/current}]
-          (swap! cards into (keep #(when ((intake-acts) (str (:name %))) (tools/action-card ctx %)) (:actions ops))))
+          (swap! cards into (keep #(when ((intake-acts) (str (:name %)))
+                                     ;; asked questions beside «create the ontology»: two clear choices (issue #6)
+                                     (cond-> (tools/action-card ctx %)
+                                       (and (seq asked) (= "create-model" (str (:name %)))) (assoc-in [:data :asks] (count asked))))
+                                  (:actions ops))))
         ;; step-1 edges (if a model still returns them) are ignored — step 2
         ;; judges engine candidates instead
         (swap! cards into (map #(if-let [k (some (fn [w] (when (= (:id w) (get-in % [:data :id])) (:type w))) waiting)]
                                   (assoc % :waits-type (str k)) %)
                                (ops->cards
-                                (assoc ops :concepts (into ok-c waiting)
+                                (assoc ops :concepts (into ok-c waiting) :questions carded
                                        ;; material only where it belongs, whatever the reply holds
                                        :objects (when (material?) (map #(cond-> % src (assoc :source-id src)) (:objects ops)))))))
         ;; a changeset: what it changes or retires among the existing nodes
@@ -1627,9 +1713,9 @@
                                       (update :concepts merge (into {} (map (juxt :id identity) prior)))
                                       (update :concepts #(into {} (map (fn [[id c]] [id (stepped c)])) %)))
                                   batch home)]
-          {:concepts batch
-           :dropped (- (count (:concepts ops)) (count ok-c) (count waiting))
-           :note (:note ops)
+          {:concepts batch :held held
+           :dropped (- (count (:concepts ops)) (count ok-c) (count waiting) held)
+           :note (note-with (:note ops) carded asked repeated)
            :ui (when-not d (:ui ops))}))))))))
 
 (defn- part-label [{:keys [i n from to]}]
@@ -2054,7 +2140,8 @@
                      ;; with the read and view tools: «покажи …» in an ontology graph is a
                      ;; map request, not material (2026-12-03: it came back as type cards)
                      (-> (ask-with-tools! (str vocab-instruction (perspective-block d) (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction)
-                                               (model-language) (answer-language) (known)
+                                               ;; an empty ontology designed from words: the person's language
+                                               (model-language (and (nil? d) (nil? (fold/content-locale (store/kg))))) (answer-language) (known)
                                                ;; what the earlier parts proposed (the rolling digest): a part
                                                ;; reuses an id for the same thing under another name
                                                (when-let [dg (cards-digest (proposed-so-far types relations interfaces value-types))]
@@ -2236,6 +2323,10 @@
         empty-open? (and home (nothing-open?))
         ;; the work moves to another graph: cards left here would follow it
         leave! #(or (empty? @cards) (new-conversation!))]
+    ;; read into a read-only example: the card waits for a copy (a new model is no write here)
+    (if (and home (store/read-only? home) (not= "model" choice) (not (and (= "here" choice) (:ontology-graph? (store/kg)))))
+      (offer-copy! {:triage c})
+      (do
     (resolve-card! c)
     ;; «Go» reads the file from the start, as Send did before the card: an
     ;; unfinished reading of the same source is dropped, not continued
@@ -2275,7 +2366,7 @@
                  (store/after! (store/bind! home choice)
                                #(if % (reset! store/last-error %) (content-intake! home doc nil said)))
                  (store/after! (store/create-graph! (doc-stem doc) choice)
-                               #(when % (data-intake! % doc nil said))))))))))))
+                               #(when % (data-intake! % doc nil said))))))))))))))
 
 (defn design-model!
   "A model the person asked for in words (the assistant's create-model, the
@@ -2341,16 +2432,16 @@
   (let [ui (atom nil)   ; a typed answer's interface (one part: no document)
         track? (or (some? resume) (some? (track-reading! home :data d (or said text) parts)))]
     (-> (read-parts! {:ps parts :cuts (:cuts resume []) :todo (:todo resume :waiting) :step :concepts :track? track? :split? true}
-                     {:prior seed :dropped 0 :notes [] :accepted 0}
-                     (fn [{:keys [prior dropped notes accepted] :as acc} part]
+                     {:prior seed :dropped 0 :notes [] :accepted 0 :held 0}
+                     (fn [{:keys [prior dropped notes accepted held] :as acc} part]
                        (let [before (set @cards)]
                          (p/let [r (intake-part! home d (material part) prior #(swap! progress assoc :step %) hist)
                                  ;; «Accept everything it proposes»: this part's cards, as they arrive
                                  n (if (:auto? d) (auto-accept! home (remove before @cards)) 0)]
                            (when (some? (:ui r)) (reset! ui (:ui r)))
                            (assoc acc :prior (into prior (:concepts r)) :dropped (+ dropped (:dropped r)) :notes (conj notes (:note r))
-                                  :accepted (+ accepted n))))))
-        (p/then (fn [{:keys [parts prior dropped notes accepted]}]
+                                  :accepted (+ accepted n) :held (+ held (:held r 0)))))))
+        (p/then (fn [{:keys [parts prior dropped notes accepted held]}]
                   (let [n (count parts)
                         i (count (filter #(#{:done :failed} (:status %)) parts))
                         c (- (count prior) (count seed))]
@@ -2361,12 +2452,14 @@
                                            (cond
                                              (< i n) (i18n/tk (fold/graph-kind (store/kg)) :chat/parts-stopped {"{i}" i "{n}" n "{c}" c})
                                              (> n 1) (i18n/tk (fold/graph-kind (store/kg)) :chat/parts-done {"{n}" n "{c}" c})
+                                             (pos? held) (str (some #(when (seq %) (str % "\n\n")) notes) (t :chat/read-only-held {"{n}" held}))
                                              ;; «ready» only when something was proposed (issue #14)
                                              :else (or (some not-empty notes) (cond @ui "" (pos? c) (t :chat/proposals-note) :else (t :chat/nothing-proposed)))))}
                                   (when-let [cs (turn-cards before)] {:cards cs})
                                   (a2ui/take! surfaces @ui)))
                     (when (pos? dropped)
-                      (swap! msgs conj {:who :sys :text (str (t :chat/dropped-prefix) dropped)}))
+                      (swap! msgs conj {:who :sys :text (t :chat/dropped {"{n}" dropped})}))
+                    (when (and (pos? held) (nil? d)) (offer-copy! {:intake (or said text) :typed text}))
                     (when (and d (= i n) (store/append-to? home)) (add-missing-steps! d prior)))))
         (p/catch (fn [e]
                    (swap! msgs conj {:who :sys :text (if (:wrong-graph (ex-data e))
@@ -2387,13 +2480,239 @@
          (f)
          (js/setTimeout wait 150))))))
 
+;; --- documents read ON THE SERVER (harness slice 1, wiki/AI-Platform.md § 3d) ----
+;; ONLY what the browser's intake cannot do goes to the server until slice 2 brings
+;; its features there (links between topics, typed fields, the file card's
+;; perspective, «accept everything»): a document of more than `server-parts` parts,
+;; or several documents at once. It is read by a RUN on the server
+;; (loretile.server.sessions): it survives a closed tab, keeps its memory in a
+;; SESSION GRAPH (the sitting's `run` names it — a reload reattaches), and has a
+;; Stop. Before it starts, an ESTIMATE (parts, units of text, share of today's
+;; limit) with Start / Cancel. When it has ended, its candidates become the
+;; intake's topic cards — on its home graph, whenever the person is there, ONCE
+;; across tabs (the server's `offered`) — each citing its passages; nothing is
+;; written to the graph until a card is accepted. A session is the person's alone.
+
+(defonce server-sessions (r/atom nil))   ; the person's sessions as the server last listed them (/sessions, the palette)
+(defonce run-estimate (r/atom nil))      ; a server read asked about before it starts: {:home :docs :estimate}
+(def ^:private server-parts 20)
+
+(defn session!
+  "POST api/session `body` as this person (EDN both ways) → promise of the
+   answer; a refusal rejects with the server's reason."
+  [body]
+  (-> (js/fetch "api/session" #js {:method "POST" :headers #js {"content-type" "application/edn"}
+                                   :body (pr-str (assoc body :author (select-keys (ident/current) [:id :name])))})
+      (p/then (fn [^js r] (p/let [text (.text r)
+                                  v (try (cljs.reader/read-string text) (catch :default _ {:error text}))]
+                            (if (.-ok r) v (p/rejected (ex-info (str (or (:error v) (str "HTTP " (.-status r)))) {:status (.-status r)}))))))))
+
+(defn server-read?
+  "Is `docs` read on the server — several, or one of more than `server-parts`
+   parts (what the browser's intake cannot carry)?"
+  [docs]
+  (or (> (count docs) 1)
+      (> (count (fold/text-chunks (str (:text (first docs))) chunk-chars)) server-parts)))
+
+(defn- ended? [state] (contains? #{"done" "stopped" "failed"} state))
+
+(def ^:private why-keys
+  {"daily-cap" :chat/run-why-daily-cap "retry" :chat/run-why-retry "not-configured" :chat/run-why-not-configured
+   "model-refused" :chat/run-why-model-refused "retries" :chat/run-why-retries "token-limit" :chat/run-why-token-limit
+   "cap-day-ended" :chat/run-why-cap-day-ended "internal" :chat/run-why-internal})
+
+(defn run-why
+  "A run's error (sessions.clj's `code|a|b`) in the reader's words, or nil."
+  [error]
+  (when (seq error)
+    (let [[code a b] (str/split (str error) #"\|" 3)]
+      (t (get why-keys code :chat/run-why-internal) {"{a}" (or a code) "{b}" (or b "")}))))
+
+(defonce ^:private offering (atom nil))   ; the session whose cards this tab is claiming now (never saved)
+
+(defn- offer-candidates!
+  "The session's open candidates → topic cards, each with the passages it
+   rests on; what the graph or the pile holds already is left out. Only on
+   its home graph, and ONCE across tabs: the server's `offered` claim says
+   which tab shows them, `shown` (after the sitting is saved with them) ends
+   it — a claim never confirmed (a tab closed between) lapses and another
+   tab, or this one 5 s later, claims again."
+  [{:keys [session] home :graph}]
+  (when (and (= session (:session @run)) (= home @store/current) (not (:offered? @run)) (not= session @offering))
+    (reset! offering session)
+    (-> (p/let [{first? :first} (session! {:op "offered" :session session})
+                {cs :candidates} (when first? (session! {:op "candidates" :session session}))]
+          (if (and first? (= session (:session @run)) (= home @store/current))
+            (let [by-id (into {} (map (juxt :id identity)) cs)
+                  fresh (new-nodes (for [c cs :when (seq (:id c))]
+                                     (cond-> {:id (:id c) :title (:title c) :definition (str (:definition c))
+                                              :evidence (str (:quote (first (:passages c))))}
+                                       (:type c) (assoc :type (:type c)))))]
+              (when (empty? @cards) (reset! decided 0))
+              (reset! graph home)
+              (swap! cards into (for [c fresh] {:card :concept :data c :objects [] :questions [] :no-proposal true
+                                                :passages (vec (take 5 (:passages (by-id (:id c)))))}))
+              (swap! run assoc :offered? true)
+              (swap! msgs conj {:who :llm :text (if (seq fresh)
+                                                   (t :chat/run-offered {"{n}" (count fresh)})
+                                                   (t :chat/nothing-proposed))})
+              (flush-save!)
+              (session! {:op "shown" :session session}))
+            ;; another tab holds the claim: shown there, or it lapses and is claimed again
+            (p/let [s (session! {:op "status" :session session})]
+              (if (:offered s)
+                (swap! run assoc :offered? true)
+                (js/setTimeout #(when (= session (:session @run)) (offer-candidates! @run)) 5000)))))
+        (p/finally #(reset! offering nil)))))
+
+(defonce ^:private run-timer (atom nil))
+(defn- stop-polling! [] (some-> @run-timer js/clearInterval) (reset! run-timer nil))
+
+;; the sitting's run replaced or dropped: the old one is no longer followed
+(defonce ^:private run-replaced
+  (add-watch run ::timer (fn [_ _ was now] (when (not= (:session was) (:session now)) (stop-polling!)))))
+
+;; a run that ended while the person was elsewhere: its cards when they come to its home graph
+(defonce ^:private run-home
+  (add-watch store/current ::run-home
+             (fn [_ _ _ now]
+               (let [r @run]
+                 (when (and r (ended? (:state r)) (not (:offered? r)) (= now (:graph r)))
+                   (offer-candidates! r))))))
+
+(defn- watch-run!
+  "Follow the sitting's run every 1.5 s until it ends; then offer its candidates."
+  []
+  (stop-polling!)
+  (let [poll (fn poll []
+               (when-let [{:keys [session]} @run]
+                 (-> (session! {:op "status" :session session})
+                     (p/then (fn [s]
+                               (when (= session (:session @run))
+                                 (swap! run merge (select-keys s [:state :parts :done :candidates :title :error :resumable]))
+                                 ;; offered elsewhere (another tab, another sitting): never twice
+                                 (when (:offered s) (swap! run assoc :offered? true))
+                                 (when (ended? (:state s))
+                                   (stop-polling!)
+                                   (when-not (:offered? @run) (offer-candidates! @run))))))
+                     (p/catch (fn [e] (when (= 404 (:status (ex-data e)))
+                                        (stop-polling!)
+                                        (swap! run assoc :state "gone")))))))]
+    (poll)
+    (reset! run-timer (js/setInterval poll 1500))))
+
+(defn- refusal-text
+  "Why the server would not read: its 413 / 429 in the reader's words, else its text."
+  [e]
+  (case (:status (ex-data e))
+    413 (t :chat/run-too-big)
+    429 (t :chat/run-too-many)
+    (str (t :chat/error-prefix) (ex-message e))))
+
+(defn- server-read!
+  "Documents `docs` ({:name :text :source-id}) to be read into data graph
+   `home` by a run on the server: first the server's ESTIMATE, shown with
+   Start / Cancel (`run-estimate-card`); the run starts only on Start."
+  [home docs]
+  (reset! graph home)
+  (let [ds (vec (for [d docs] {:name (:name d) :text (:text d) :source (:source-id d)}))]
+    (-> (session! {:op "estimate" :graph home :documents ds})
+        (p/then (fn [e] (reset! run-estimate {:home home :docs ds :estimate e})))
+        (p/catch (fn [e] (swap! msgs conj {:who :sys :text (refusal-text e)}))))))
+
+(defn start-run!
+  "The estimated read started (Start on the estimate card)."
+  []
+  (when-let [{:keys [home docs]} @run-estimate]
+    (reset! run-estimate nil)
+    (-> (session! {:op "start" :graph home :title (str/join ", " (map :name docs)) :documents docs})
+        (p/then (fn [{:keys [session]}]
+                  (reset! run {:session session :graph home :title (str/join ", " (map :name docs)) :state "queued"
+                               :documents (count docs)})
+                  (flush-save!)   ; a tab closed at once still finds its run again
+                  (swap! msgs conj {:who :sys :text (t :chat/run-started {"{n}" (count docs)})})
+                  (watch-run!)))
+        (p/catch (fn [e] (swap! msgs conj {:who :sys :text (refusal-text e)}))))))
+
+(defn cancel-run! [] (reset! run-estimate nil) (swap! msgs conj {:who :sys :text (t :chat/run-cancelled)}))
+
+(defn stop-run! []
+  (when-let [{:keys [session]} @run]
+    (p/then (session! {:op "stop" :session session}) #(swap! run assoc :state (:state %)))))
+
+(defn resume-run!
+  "A stopped or failed run goes on from where it ended; its cards offered again when it ends."
+  []
+  (when-let [{:keys [session]} @run]
+    (p/then (session! {:op "resume" :session session})
+            (fn [s] (swap! run assoc :state (:state s) :error nil :offered? false) (watch-run!)))))
+
+(defn refresh-sessions!
+  "The person's sessions from the server (`query`: those whose title or memory has its words)."
+  [& [query]]
+  (-> (session! (cond-> {:op "list"} (seq query) (assoc :query query)))
+      (p/then (fn [{ss :sessions}] (reset! server-sessions (vec ss)) ss))
+      (p/catch (fn [_] (reset! server-sessions []) []))))
+
+(defn load-session!
+  "Server session `s` becomes the sitting's run: its graph opened, its progress
+   followed, its candidates offered as cards once it has ended."
+  [{:keys [session home title] :as s}]
+  (let [go! (fn []
+              (reset! run (assoc (select-keys s [:session :state :parts :done :candidates :title]) :graph home))
+              (swap! msgs conj {:who :sys :text (t :chat/session-loaded {"{title}" title})})
+              (watch-run!))]
+    (cond
+      @busy (refuse-busy!)
+      (= home @store/current) (go!)
+      (store/graph-on-device? home) (when (store/switch-graph! home) (go!))
+      :else (p/then (sync/open-server-graph! {:id home}) (fn [_] (when (= home @store/current) (go!)))))))
+
+(defn session-when [ms] (when ms (.toLocaleString (js/Date. ms) @i18n/locale #js {:day "numeric" :month "short" :hour "2-digit" :minute "2-digit"})))
+
+(defn session-state-label [{:keys [state expires]}]
+  (if (and (= "done" state) expires (< (- expires (js/Date.now)) (* 3 86400000)))
+    (t :chat/session-expires-soon)
+    (i18n/enum-label "run-state" (keyword (or state "queued")))))
+
+(defn- attach-files!
+  "Several files at once (📎 with several, or dropped): each read, kept as the
+   graph's source as one file is, then read together on the server."
+  [files]
+  (let [home @store/current]
+    (cond
+      @busy (say-busy!)
+      (foreign?) (refuse-claim!)
+      (or (nil? home) (store/read-only? home) (:ontology-graph? (store/kg)) (nothing-open?))
+      (say! (t :chat/run-needs-graph))
+      :else
+      (do (reset! busy true)
+          (-> (p/all (for [^js f files]
+                       (p/let [d (read-file f)
+                               src (content-id (:text d))
+                               ext (or (second (re-find #"\.([A-Za-z0-9]+)$" (:name d))) "bin")]
+                         (blobs/put! (str src "." (.toLowerCase ext)) f)
+                         (blobs/put! (str src ".md") (:text d))
+                         (when-not (get-in (store/kg) [:sources src])
+                           (store/append! (ops/add-source {:id src :title (:name d) :ref (str src "." (.toLowerCase ext))})))
+                         (assoc (select-keys d [:name :pages]) :text (subs (:text d) 0 (min (count (:text d)) max-doc-chars)) :source-id src))))
+              (p/then (fn [docs]
+                        (swap! msgs conj {:who :user :text (str/join "\n" (for [d docs] (str (t :chat/file-tag) (:name d))))})
+                        (server-read! home (vec (remove blank-doc? docs)))))
+              (p/catch (fn [e] (swap! msgs conj {:who :sys :text (str (t :chat/file-read-error) (ex-message e))})))
+              (p/finally #(reset! busy false)))))))
+
 ;; a graph on no model yet (never written, or its model's copy on its way):
-;; written on the Learning model first, read once its types are here
+;; written on the Learning model first, read once its types are here. A big
+;; document (`server-read?`) is read by a run on the server instead
 (defn- data-intake! [home d text said]
-  (if (empty? (profile/node-types (store/profile)))
-    (do (sync/start-unwritten! home)
-        (when-typed! #(when (= home @store/current) (content-intake! home d text said))))
-    (content-intake! home d text said)))
+  (let [go! #(if (and d (:text d) (not (:resume d)) (server-read? [d]))
+               (server-read! home [d])
+               (content-intake! home d text said))]
+    (if (empty? (profile/node-types (store/profile)))
+      (do (sync/start-unwritten! home)
+          (when-typed! #(when (= home @store/current) (go!))))
+      (go!))))
 
 (defn- source-items
   "The topics document `src` already proposed or wrote in `kg` — the digest a
@@ -3013,11 +3332,13 @@
             err))))))
 
 (defn accept! [{:keys [card data] :as c}]
-  (if (foreign?)
-    (refuse-foreign!)
+  (cond
+    (foreign?) (refuse-foreign!)
+    ;; an example's original takes no write: the card waits for a copy (issue #5)
+    (and (not= :question card) (store/read-only? @store/current)) (offer-copy! {:accept c})
     ;; ONE unit of work: a topic and its ticked material and questions reach
     ;; the server as one batch (store/as-one!)
-    (held-first! c "accepted" #(store/as-one! (fn [] (accept-card! c))))))
+    :else (held-first! c "accepted" #(store/as-one! (fn [] (accept-card! c))))))
 
 (defn- accept-card! [{:keys [card data] :as c}]
   ;; a card that carries `:ev` has its event made already (a changeset, an
@@ -3078,7 +3399,7 @@
 
 (def ^:private pinned?
   "The guided steps pinned above the pile — never a proposal to accept."
-  (comp #{:build-next :profile-next :missing-steps :triage :type-draft :relation-draft :derive-next :model-check} :card))
+  (comp #{:build-next :profile-next :missing-steps :triage :type-draft :relation-draft :derive-next :model-check :read-only} :card))
 
 (defn- bare-ends
   "A relation card's ends neither in the graph nor a pending type card: it
@@ -3191,7 +3512,7 @@
 
 (defn- discard-card! [{:keys [card data] :as c}]
   (do
-      (when (= :concept card)
+      (when (and (= :concept card) (not (:no-proposal c)))
         (store/append! (ops/discard-node (:id data)))
         ;; its link cards can never be accepted now — they go with it
         (swap! cards (fn [cs] (vec (remove #(and (= :edge (:card %))
@@ -3238,7 +3559,8 @@
 ;; or discarded by whoever reads them (`conv-apply!`, written as them).
 
 (def ^:private conv-reads
-  ;; the graph's reads, no map: an answer is a message, not a view
+  ;; the graph's reads, no map: an answer is a message, not a view — and never a
+  ;; person's own sessions (search-sessions, load-session): a conversation is read by all
   #{"search-nodes" "open-node" "list-nodes" "list-edges" "find-cycles" "check-cqs" "describe-ontology" "check-model"
     "list-conversations" "open-conversation"})
 
@@ -3494,13 +3816,66 @@
      ;; i18n-ignore
      (str "\nЗадано вопросов: " asks ". Пока их меньше " min-asks ", не предлагай — спроси (если только тебя не просят закончить)."))))
 
+(defn- included?
+  "Is declaration `k` (a type or relation id) the included FIBO pack's (`fibo/…`)?"
+  [k]
+  (str/starts-with? (profile/qname k) "fibo/"))
+
+(defn- fibo-block
+  "The interview started from FIBO (issue #17): the pack's declarations as the
+   new ontology will include them (`fibo/` names, read-only), and how to build
+   on them. Empty while the pack's seed is on its way (asked at the choice)."
+  []
+  (when-let [kg (when (:start @onto) (store/kg-of sync/fibo-pack))]
+    (let [q #(str "fibo/" %)
+          kinds {:interface "интерфейс" :value-type "тип значения"}]   ; i18n-ignore
+      (str
+       ;; i18n-ignore
+       "\nОнтология начинается с модуля FIBO «кредитный риск» (EDM Council): он ВКЛЮЧЁН в неё и только для чтения. Его объявления:" "\n"
+       (str/join "\n" (for [[id n] (sort-by key (:concepts kg))]
+                        (str "- " (q id) " (" (get kinds (:kind n) "тип") "): " (:title n) " — " (:definition n))))   ; i18n-ignore
+       "\n"
+       (str/join "\n" (for [e (:edges kg) :when (not (#{:implements :extends} (:type e)))]
+                        (str "- связь " (q (name (:type e))) ": " (q (:from e)) " → " (q (:to e)) " («" (:label e) "»)")))   ; i18n-ignore
+       (str/join "" (for [e (:edges kg) :when (#{:implements :extends} (:type e))]
+                      (str "\n- " (q (:from e)) " " (name (:type e)) " " (q (:to e)))))
+       ;; i18n-ignore
+       "\nСпрашивай ТОЛЬКО о том, чего в модуле нет. Где тип или связь FIBO подходит по смыслу — бери её id как есть (fibo/Loan, fibo/hasBorrower) в from, to, asks_from и relation.id и не заводи своего с тем же смыслом." "\n"
+       ;; i18n-ignore
+       "У интерфейса FIBO (fibo/CreditAgreement, fibo/PartyRole …) не бывает узлов: свой тип, который им является, дай в node_types с полем \"implements\":\"fibo/…\" (только интерфейс). Объявления fibo/ не меняй и не повторяй в node_types." "\n"))))
+
+(defn- origin
+  "Where a type or relation on an interview card comes from, the interview
+   started from FIBO: :from-fibo (included), :adapted (an own type
+   implementing a FIBO interface) or :added."
+  [k]
+  (cond (included? k) :from-fibo
+        (some #(when (= k (:id %)) (some-> (:implements %) included?)) (:node-types @onto)) :adapted
+        :else :added))
+
 (defn start-ontology-interview!
-  "A fresh sitting in a graph with no ontology yet: the assistant opens."
+  "A fresh sitting in a graph with no ontology yet: the assistant opens.
+   Where the FIBO pack is installed, the sitting first offers to start from
+   it (`start-choice`)."
   [graph-id]
   (when (new-conversation!)
   (reset! graph graph-id)
   (reset! onto {:graph graph-id :asks 0 :accepted []})
   (swap! msgs conj {:who :llm :text (t :chat/onto-opening)})))
+
+(defn- start-choice
+  "«Start from FIBO (finance)» / «Start empty» — the interview's first step
+   where the opt-in pack is installed, until one is picked (absent elsewhere)."
+  []
+  (when-let [urn (and @onto (not (contains? @onto :start)) (empty? (:accepted @onto)) (sync/pack-offer sync/fibo-pack))]
+    [:div.msg.msg-llm.start-choices
+     [:div.row
+      [:button.primary.start-fibo {:on-click #(do (store/kg-of sync/fibo-pack)   ; its declarations, for the prompt
+                                                  (swap! onto assoc :start urn)
+                                                  (swap! msgs conj {:who :llm :text (t :chat/onto-fibo-start)}))}
+       (t :ui/start-fibo)]
+      [:button.start-empty {:on-click #(swap! onto assoc :start nil)} (t :ui/start-empty)]]
+     [:p.muted.fibo-notice (t :ui/fibo-notice)]]))
 
 (defn- cq-card [i {:keys [question relation asks_from]}]
   {:card :cq
@@ -3519,7 +3894,7 @@
   (let [hist (history) before (set @cards)]
   (swap! msgs conj (cond-> {:who :user :text text} (and said (not= said text)) (assoc :said said)))
   (reset! busy true)
-  (-> (p/let [{raw :text} (llm/ask! (str (ontology-instruction (:asks @onto)) (model-language) (answer-language))
+  (-> (p/let [{raw :text} (llm/ask! (str (ontology-instruction (:asks @onto)) (fibo-block) (model-language true) (answer-language))
                                     (llm/joined (conj hist {:role :user :text (or said text)}))
                                     {:task :design})]
         (when (store/append-to? home)
@@ -3531,7 +3906,8 @@
                 (swap! onto assoc :story (:story ops) :title (:title ops)
                        :node-types (vec (for [t (:node_types ops) :when (seq (:id t))]
                                           (cond-> {:id (keyword (:id t)) :label (or (:label t) (:id t))}
-                                            (seq (:description t)) (assoc :description (:description t)))))
+                                            (seq (:description t)) (assoc :description (:description t))
+                                            (seq (:implements t)) (assoc :implements (keyword (:implements t))))))
                        :ordering (some-> (:ordering ops) keyword))
                 (when (empty? @cards) (reset! decided 0))
                 (swap! cards (fn [cs] (-> (vec (remove #(= :profile-next (:card %)) cs))
@@ -3581,8 +3957,24 @@
       (empty? (:accepted o)) (swap! msgs conj {:who :sys :text (t :chat/onto-accept-first)})
       (profile/problems p) (swap! msgs conj {:who :sys :text (str (t :chat/onto-problems) (pr-str (profile/problems p)))})
       (not (store/append-to? home)) (refuse-foreign!)
+      (store/read-only? home) (offer-copy! {:compose true})
       :else
-      (when-let [oid (store/new-ontology-graph! (str (t :ui/ontology-of) " " (or (not-empty (:title o)) (store/graph-title home))) p)]
+      (when-let [oid (store/new-ontology-graph! (str (t :ui/ontology-of) " " (or (not-empty (:title o)) (store/graph-title home)))
+                                                (when-not (:start o) p))]
+        ;; started from FIBO: the pack included first, then only what is the ontology's own
+        ;; (FIBO's types and relations come with the include; an own type implementing a
+        ;; FIBO interface says so) — ponytail: a FIBO relation drawn between own types is
+        ;; dropped, the include brings the relation, not that edge
+        (store/after! (when-let [urn (:start o)]
+                        (p/let [err (sync/start-from-pack! oid urn)
+                                own (concat (store/vocabulary-ops {:node-types (remove (comp included? :id) (:node-types p))
+                                                                   :relations (remove (comp included? :id) (:relations p))})
+                                            (for [t (:node-types o) :when (and (:implements t) (included? (:implements t)) (not (included? (:id t))))]
+                                              [:edge-set (profile/qname (:id t)) :implements (profile/qname (:implements t)) {}]))]
+                          (or err (when (seq own) (store/append! {:ev/type :change :ops (vec own)})))))
+          (fn [err]
+        (if err
+          (do (reset! store/last-error err) (reset! onto nil))
         ;; bound once the server has the ontology: before, bind! finds it empty
         (store/after-all!
          (vec (for [{:keys [question relation asks-from]} (:accepted o)]
@@ -3605,7 +3997,7 @@
             (reset! onto nil)
             ;; the answers named real things (people, systems, steps): read them as content
             (when (seq answers)
-              (content-intake! home {:name (t :chat/interview-answers) :text answers} nil))))))))))))
+              (content-intake! home {:name (t :chat/interview-answers) :text answers} nil)))))))))))))))
 
 (defn- rel-label
   "A relation named on a card, in the model's own words."
@@ -3674,7 +4066,9 @@
    source when it has one, else among existing nodes → proposal cards."
   [node-id {:keys [id question pattern] :as cq}]
   ;; another graph's cards are never claimed for this one (review 2026-10-16 A9)
-  (if (foreign?) (refuse-claim!)
+  (cond (foreign?) (refuse-claim!)
+        (store/read-only? @store/current) (offer-copy! {:gap [node-id cq]})
+        :else
   (when-not @busy
     (let [home @store/current
           kg (store/kg)
@@ -3899,6 +4293,13 @@
                     (when (:inverse relation) (str " / " (:inverse relation)))
                     (when (seq (:from relation)) (str " · " (tname (first (:from relation))) " → " (tname (first (:to relation)))))
                     (when asks-from (str " · " (t :chat/cq-asks-from) " " (tname asks-from))))]
+     ;; started from FIBO: each name on the card says where it comes from
+     (when (:start @onto)
+       [:p.card-origin
+        (for [k (distinct (remove nil? [(:id relation) (first (:from relation)) (first (:to relation))]))
+              :let [o (origin k)]]
+          ^{:key (str k)}
+          [:span {:class (str "origin origin-" (name o))} (str (tname k) ": " (t (case o :from-fibo :chat/origin-from-fibo :adapted :chat/origin-adapted :chat/origin-added))) " "])])
      [:div.row
       [:button.primary.cq-accept {:disabled (foreign?) :on-click #(accept-cq! c)} (t :chat/accept)]
       [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
@@ -4171,7 +4572,12 @@
                        (profile/kind-label p (keyword (:type data)))))]
    (when (false? (:stated data)) [:span.card-tag.tag-inferred (t :chat/inferred)])
    [:b (:title data)] [:p (:definition data)]
-   (when (seq (:evidence data)) [:p.muted "«" (:evidence data) "»"])
+   (if-let [ps (seq (:passages c))]
+     ;; a server session's candidate: the passages it rests on, with their documents
+     [:ul.card-passages
+      (for [[i {:keys [quote doc]}] (map-indexed vector ps)]
+        ^{:key i} [:li.muted "«" quote "»" (when doc [:span.card-passage-doc (str " — " doc)])])]
+     (when (seq (:evidence data)) [:p.muted "«" (:evidence data) "»"]))
    [unsure-line data]
    (when-let [d (fold/near-duplicate (store/kg) data)]
      [:p.card-dup (t :chat/looks-like {"{title}" (:title d)})])
@@ -4284,16 +4690,74 @@
       [:button.reversion-patch {:disabled (foreign?) :on-click #(reversion-answer! c :patch)} (t :chat/reversion-patch)]
       [:button.primary.reversion-material {:disabled (foreign?) :on-click #(reversion-answer! c :material)} (t :chat/reversion-material)]]]))
 
+(defn- when-open!
+  "`f` once the open graph's rows are here (a copy just made) — at most 15 s."
+  [f]
+  (let [t0 (js/Date.now)]
+    ((fn wait [] (if (or (not (store/loading?)) (> (- (js/Date.now) t0) 15000)) (f) (js/setTimeout wait 150))))))
+
+(defn copy-and-continue!
+  "«Duplicate and continue» on the read-only card: the example duplicated as
+   the person's own graph (sync/duplicate!, ids kept — the pile's cards name
+   the same nodes there) and what waited run in it: the card accepted, the
+   file read, the ontology written, the question looked into, or the typed
+   words read again. A failed copy keeps the card (the banner says why)."
+  [{:keys [data] :as c}]
+  (let [gid @store/current {:keys [accept triage compose gap intake]} (:then data)]
+    (when-not (or @busy @store/opening)
+      (drop-card! c)
+      (p/let [to (sync/duplicate! gid (store/new-graph-id) (str (store/graph-title gid) " (2)"))]
+        (if-not to
+          (swap! cards conj c)
+          (do (reset! graph to)
+              (when (:graph @onto) (swap! onto assoc :graph to))
+              ;; the address named the example: it names nothing now, the copy stays open
+              (when (str/starts-with? (str js/location.hash) "#/g/") (set! js/location.hash "#/"))
+              (swap! msgs conj {:who :sys :text (t :chat/read-only-copied {"{title}" (store/graph-title to)})})
+              (when-open! #(when (= to @store/current)
+                             (cond accept (accept! accept)
+                                   triage (triage-go! triage)
+                                   compose (compose-profile!)
+                                   gap (apply fill-gap! gap)
+                                   intake (data-intake! to nil nil intake))))))))))
+
+(defn start-own!
+  "«Start a new graph» on the read-only card: this sitting shelved (nothing
+   deleted), the Graphs view's «new graph» form, the typed words back in the
+   composer to send there."
+  [{:keys [data] :as c}]
+  (drop-card! c)
+  (when (new-conversation!)
+    (when-let [s (not-empty (get-in data [:then :typed]))] (reset! refill s))
+    (set! js/location.hash "#/graphs")))
+
+(defmethod card-view :read-only [{:keys [data] :as c}]
+  (let [demo? (store/demo-original? @store/current)]
+    [:div.card.card-build.card-read-only
+     [:span.card-tag (t :chat/read-only-tag)]
+     [:p (t (if demo? :chat/read-only-lead :chat/read-only-viewer))]
+     (when demo?
+       [:div.row
+        [:button.primary.read-only-copy {:disabled (or @busy (some? @store/opening)) :on-click #(copy-and-continue! c)}
+         (t :chat/read-only-duplicate)]
+        (when (seq (get-in data [:then :typed]))
+          [:button.read-only-new {:on-click #(start-own! c)} (t :chat/read-only-new)])])]))
+
 (defmethod card-view :action [{:keys [data] :as c}]
-  [:div.card.card-action
-   [:span.card-tag (t :chat/action-tag)]
-   [:div.row
-    [:button.primary.action-do {:disabled (foreign?)
-                                :on-click (fn [_]
-                                            (resolve-card! c)
-                                            (tools/run-action! {:kg (store/kg) :graph-id @store/current} data))}
-     (:label data)]
-    [:button.action-hide {:on-click #(resolve-card! c)} (t :chat/action-hide)]]])
+  (let [run! (fn [_] (resolve-card! c) (tools/run-action! {:kg (store/kg) :graph-id @store/current} data))]
+    [:div.card.card-action
+     [:span.card-tag (t :chat/action-tag)]
+     (if (:asks data)
+       ;; questions asked in the same answer: clarify more, or build now (issue #6)
+       [:<>
+        [:p [:b (:label data)]]
+        [:p.muted (t :chat/action-asks)]
+        [:div.row
+         [:button.action-clarify {:on-click #(some-> (js/document.querySelector ".composer textarea") .focus)} (t :chat/action-clarify)]
+         [:button.primary.action-do {:disabled (foreign?) :on-click run!} (t :chat/action-build-now)]]]
+       [:div.row
+        [:button.primary.action-do {:disabled (foreign?) :on-click run!} (:label data)]
+        [:button.action-hide {:on-click #(resolve-card! c)} (t :chat/action-hide)]])]))
 
 (defmethod card-view :item-draft [{:keys [data] :as c}]
   (let [{:keys [concept stem options key]} data]
@@ -4453,7 +4917,7 @@
                             (set! (.-value el) "")))
                         (fit!)))
       [:textarea (merge attrs
-                        {:default-value "" :placeholder placeholder :rows 1
+                        {:default-value (or value "") :placeholder placeholder :rows 1
                          :ref #(when % (reset! !el %))
                          :on-change #(on-change (.. % -target -value))
                          :on-key-down (fn [^js e]
@@ -4529,11 +4993,14 @@
 
 (defn- sessions! [q]
   (let [ps (past-choices)]
-    (cond
-      (str/blank? q) (say! (if (seq ps)
-                             (str (t :chat/cmd-sessions-head) "\n" (str/join "\n" (for [s ps] (str "· " (:title s) " — " (:when s)))))
-                             (t :chat/cmd-sessions-none)))
-      :else (if-let [s (named ps q)] (open-past! s) (say! (t :chat/cmd-no-session {"{name}" q}))))))
+    (if (str/blank? q)
+      ;; the palette's sessions view: the person's sessions on the server, then this device's sittings
+      (palette/open-at! :sessions)
+      (p/let [ss (refresh-sessions! q)]
+        (cond
+          (= 1 (count ss)) (load-session! (first ss))
+          (seq ss) (say! (str (t :chat/cmd-sessions-head) "\n" (str/join "\n" (for [s ss] (str "· " (:title s) " — " (session-when (:at s)))))))
+          :else (if-let [s (named ps q)] (open-past! s) (say! (t :chat/cmd-no-session {"{name}" q}))))))))
 
 (defn- views! [] (p/catch (scene/views!) (fn [e] (say! (str (t :chat/error-prefix) (ex-message e))) nil)))
 
@@ -4622,6 +5089,7 @@
     ;; = the ✎ control: undecided cards are asked about first
     :run #(if (seq @cards) (reset! confirm-new true) (new-conversation!))}
    {:cmd "sessions" :desc (t :chat/cmd-sessions) :arg (t :chat/arg-words) :run sessions!
+    ;; this device's sittings complete it; bare, it opens the palette's sessions view (the server's too)
     :choices #(for [s (past-choices)] {:label (:title s) :hint (:when s) :desc (:last s)})}
    {:cmd "stop" :desc (t :chat/cmd-stop) :run stop!
     :when #(and @busy (> (:n @progress 0) 1))}
@@ -4748,8 +5216,9 @@
    list above it: an ARIA combobox whose options are commands, arguments
    or topics. `on-send` gets the text and the topics mentioned in it."
   [_]
-  (let [draft (r/atom "") !el (atom nil)
-        at (r/atom {:text "" :caret 0})   ; what the list is computed from
+  (let [;; the words a read-only example could not take, back to send elsewhere (`start-own!`)
+        draft (r/atom (let [s @refill] (reset! refill nil) (or s ""))) !el (atom nil)
+        at (r/atom {:text @draft :caret (count @draft)})   ; what the list is computed from
         dismissed (r/atom nil)            ; the text Esc closed the list on
         sel (r/atom 0)
         picked (r/atom [])                ; topics put in after «@»
@@ -4814,9 +5283,10 @@
          ;; a file dropped on the composer = the 📎 button
          {:on-drag-over (fn [^js e] (.preventDefault e))
           :on-drop (fn [^js e]
-                     (when-let [f (some-> e .-dataTransfer .-files (aget 0))]
-                       (.preventDefault e)
-                       (attach! f)))}
+                     (let [fs (some-> e .-dataTransfer .-files array-seq vec)]
+                       (when (seq fs)
+                         (.preventDefault e)
+                         (if (> (count fs) 1) (attach-files! fs) (attach! (first fs))))))}
          [:div.chat-field
           [grow-textarea
            {:value @draft :!el !el
@@ -4830,11 +5300,12 @@
             :on-submit submit!}]
           [:label.chat-attach {:title (t :chat/attach-title)}
            [icons/icon :clip]
-           [:input {:type "file" :accept accept-types :style {:display "none"}
+           [:input {:type "file" :accept accept-types :style {:display "none"} :multiple true
                     :ref #(reset! file-input %)
                     :on-change (fn [ev]
-                                 (when-let [f (aget (.. ev -target -files) 0)]
-                                   (attach! f)
+                                 (let [fs (vec (array-seq (.. ev -target -files)))]
+                                   (cond (> (count fs) 1) (attach-files! fs)
+                                         (seq fs) (attach! (first fs)))
                                    (set! (.. ev -target -value) "")))}]]
           ;; enabled while a call runs: Send then says what runs (`say-busy!`)
           [:button.primary.chat-sendbtn
@@ -4955,6 +5426,81 @@
          (t :chat/resume-open {"{title}" (store/graph-title graph)})])
       [:button.resume-drop {:on-click #(reset! reading nil)} (t :chat/resume-dismiss)]]]))
 
+(def ^:private tool-keys {"read-part" :chat/run-tool-read "merge" :chat/run-tool-merge})
+
+(defn- call-words
+  "A tool call's input and result (sessions.clj's model-readable summary) in the reader's words."
+  [{:keys [input result]}]
+  (let [[_ c x d] (re-find #"^(\d+) candidates, (\d+) contradictions(?:, (\d+) references dropped)?$" (str result))
+        [_ m] (re-find #"^(\d+) merged$" (str result))
+        [_ o] (re-find #"^(\d+) open candidates$" (str input))
+        [_ err] (re-find #"^error: (.*)$" (str result))]
+    (str (if o (t :chat/run-merge-input {"{n}" o}) input)
+         (cond c (str " → " (t :chat/run-result-part {"{c}" c "{x}" x}) (when d (str " · " (t :chat/run-result-dropped {"{n}" d}))))
+               m (str " → " (t :chat/run-result-merge {"{n}" m}))
+               err (str " → " (t :chat/error-prefix) err)
+               (seq result) (str " → " result)))))
+
+(defn- transcript-view
+  "The session's transcript, folded: its turns, under each its steps (units
+   of text, time) and their tool calls (what went in, what came back)."
+  [session]
+  (r/with-let [turns (r/atom nil)
+               _ (p/then (session! {:op "transcript" :session session}) #(reset! turns (:turns %)))]
+    (cond
+      (nil? @turns) [:p.muted (t :ui/palette-loading)]
+      (empty? @turns) [:p.muted (t :chat/run-transcript-empty)]
+      :else
+      [:ol.run-transcript
+       (for [{:keys [id message steps]} @turns]
+         ^{:key id}
+         [:li [:details
+               [:summary (if (= "merge" message) (t :chat/run-merge) message)]
+               [:ul
+                (for [{sid :id :keys [status calls] :as st} steps]
+                  ^{:key sid}
+                  [:li (t :chat/run-step {"{status}" (i18n/enum-label "run-state" (keyword (or status "done")))
+                                          "{in}" (get st :tokens-in 0) "{out}" (get st :tokens-out 0) "{ms}" (get st :duration 0)})
+                   [:ul (for [[i {:keys [tool] :as c}] (map-indexed vector calls)]
+                          ^{:key i} [:li [:code (if-let [k (tool-keys tool)] (t k) tool)] " " (call-words c)])]])]]])])))
+
+(defn- run-estimate-card
+  "What a server read will cost, asked before it starts: parts, units of
+   text, the share of what is left of today's limit — Start or Cancel."
+  []
+  (let [{{:keys [parts tokens share refusal]} :estimate docs :docs} @run-estimate]
+    [:div.run-card.run-estimate
+     [:span.card-tag.progress-head (str/join ", " (map :name docs))]
+     [:p.run-line (t :chat/run-estimate {"{parts}" parts "{tokens}" (fmt-n (or tokens 0))})
+      (when share (str " " (t :chat/run-estimate-share {"{pct}" (max 1 (js/Math.round (* 100 share)))})))]
+     (when refusal [:p.card-why (t :chat/run-too-big)])
+     [:div.row
+      (when-not refusal [:button.primary.run-go {:on-click start-run!} (t :chat/run-go)])
+      [:button.run-cancel {:on-click cancel-run!} (t :chat/cancel)]]]))
+
+(defn- run-card
+  "The sitting's server run: its documents, parts read of all, candidates so
+   far, why it waits or failed, Stop while it runs, Resume once it stopped,
+   the transcript folded; dismissed once it ended. Only its line is announced."
+  []
+  (r/with-let [open? (r/atom false)]
+    (let [{:keys [session title state parts done candidates error resumable]} @run]
+      [:div.run-card
+       [:span.card-tag.progress-head (str title)]
+       [:div.run-line {:role "status" :aria-live "polite"}
+        (str (i18n/enum-label "run-state" (keyword (or state "queued"))) " · "
+             (t :chat/run-progress {"{done}" (or done 0) "{n}" (or parts "…") "{c}" (or candidates 0)})
+             (when-let [w (run-why error)] (str " · " w)))]
+       [:div.row
+        (when-not (ended? state)
+          [:button.stop.run-stop {:on-click stop-run!} (t :chat/stop)])
+        (when (and (ended? state) resumable)
+          [:button.run-resume {:on-click resume-run!} (t :chat/run-resume)])
+        [:button.run-transcript-btn {:on-click #(swap! open? not) :aria-expanded @open?} (t :chat/run-transcript)]
+        (when (ended? state)
+          [:button.run-dismiss {:on-click #(reset! run nil)} (t :chat/resume-dismiss)])]
+       (when @open? ^{:key session} [transcript-view session])])))
+
 (defn- card-with-why
   "A card, and when the server refused its accept, why — under it, in the
    banner's words; its accept stays to try again."
@@ -5062,11 +5608,15 @@
         (let [ctx (surface-ctx surfaces act! true)]
           (for [[i m] (map-indexed vector @msgs)]
             ^{:key i} [msg-view ctx m]))
+        [start-choice]
         (when @busy
           ;; a document's parts get the bar; a message, the working line
           (if (let [{:keys [n from]} @progress] (or from (> n 1))) [intake-progress] [tools/working :chat/thinking]))
         ;; a reading that stopped before its last part: continue it (gone with its graph)
-        (when (and (not @busy) @reading (store/graph-on-device? (:graph @reading))) [reading-card])]
+        (when (and (not @busy) @reading (store/graph-on-device? (:graph @reading))) [reading-card])
+        ;; a run on the server: its progress, Stop, its transcript
+        (when @run [run-card])
+        (when @run-estimate [run-estimate-card])]
        (when (or (seq @cards) (seq (fold/cq-gaps (store/kg))) (seq (sync/addon-problems @store/current))) [cards-panel])
        (when-let [d @doc]
          [:div.doc-chip

@@ -161,7 +161,7 @@ const questionsFor = (user) => {
   check(await page.evaluate(() => window.__qcalls) === 3, 'drafted in batches of four topics: three replies');
   const cm = await text('.chat .msgs');
   check(/часть 2 из 3 — Ошибка:/.test(cm), 'the batch that answered garbage is reported, and costs only its own topics');
-  check(/Составлено вопросов: 15 \(отброшено с ошибкой формы: 2\)/.test(cm),
+  check(/Составлено вопросов: 15 \(ещё 2 пришли неполными/.test(cm),
     'the other batches\' questions arrive; a malformed one and one for a topic not asked about are dropped');
   check(await page.$eval('.cards .card', (e) => e.classList.contains('card-build')) && (await page.$$('.card-item-draft')).length === 5,
     'with fifteen drafts in the pile, the «Your course» card stays pinned on top');

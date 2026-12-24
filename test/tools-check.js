@@ -16,7 +16,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 // last publication (so the pinned learner sees it all): material in another
 // language and above the course's level, a German question on every topic, and
 // a topic outside the course that requires WHERE
-const SQL = fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8').split('\n').filter((l) => l.trim() && !l.startsWith(';'));
+const SQL = fs.readFileSync(__dirname + '/../test/fixtures/sql.ru.edn', 'utf8').split('\n').filter((l) => l.trim() && !l.startsWith(';'));
 const lastPub = SQL.map((l, i) => (/\[:node-set "sql-analyst" \{/.test(l) && /:is :course/.test(l) ? i : -1)).filter((i) => i >= 0).pop();
 const topics = [...new Set(SQL.filter((l) => !/:is :/.test(l)).map((l) => (l.match(/\[\[:node-set "([^"]+)" \{[^\n]*:status :accepted/) || [])[1]).filter(Boolean))];
 const x = (n, ops) => `{:ev/id "x-${n}" :ev/ns "demo" :ev/actor "demo-author" :ev/ts 1756808000000 :ev/type :change :ops ${ops}}`;
@@ -137,6 +137,10 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   check(!calls.some((c) => /ПОСЛЕДНИЙ КРУГ|КРУГИ ПОИСКА ИСЧЕРПАНЫ/.test(c.system)), 'three rounds are far from the limit: no request is hurried');
   m = await msgs();
   check(m.some((x) => /Три круга, и ответ/.test(x)) && !m.some((x) => /круга поиска — предел/.test(x)), 'the answer arrives, no limit notice');
+  // the ROUND limit, not the day's budget (budget-check's): 30 rounds resend every earlier
+  // round, and after this check's earlier calls they reach the default 400 000 tokens near
+  // round 29 («Дневной лимит ассистента исчерпан») — a fresh, roomy budget for this one
+  await page.evaluate(() => { localStorage.removeItem('loretile-llm-usage'); localStorage.setItem('loretile-llm-budget', '5000000'); });
   await say([{ tools: [{ name: 'search-nodes', args: { query: 'x' } }] }], 'ищи без конца');
   // 30 rounds take a while: wait for the limit notice
   await page.waitForFunction(() => [...document.querySelectorAll('.chat .msg')].some((m) => /30 кругов поиска — предел/.test(m.textContent)), { timeout: 120000 }).catch(() => {});
@@ -150,7 +154,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   // --- actions: proposed as one-tap cards, never run by the model -------------
   // (a fresh day's count: the 30-round limit above spends most of a day's budget —
   // with the view-query, filter and query-help tools of 2026-12-19, the calls below reached it)
-  await page.evaluate(() => localStorage.removeItem('loretile-llm-usage'));
+  await page.evaluate(() => { localStorage.removeItem('loretile-llm-usage'); localStorage.removeItem('loretile-llm-budget'); });
   await say([{ concepts: [], note: 'Вот куда стоит пойти.',
                actions: [{ name: 'go-to-node', args: { id: 'group-by' } },
                          { name: 'start-course', args: { course: 'sql-analyst' } },

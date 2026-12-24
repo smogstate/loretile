@@ -15,7 +15,7 @@ let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
 const KEY = {};
-for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'utf8').split('\n')) {
+for (const line of fs.readFileSync(__dirname + '/../test/fixtures/vineyard.ru.edn', 'utf8').split('\n')) {
   const sc = line.match(/:stem "([^"]+)" :options \[((?:"[^"]*" ?)+)\] :key (\d+)/);
   if (sc) { const opts = [...sc[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]); KEY[sc[1]] = opts[+sc[3]]; continue; }
   const cz = line.match(/:text "([^"]+)" :key "([^"]+)"/);
@@ -104,7 +104,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
 
   // --- #3 + #6 on a three-question topic -------------------------------------
   await fresh();
-  await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
+  await G.openSql(page, BASE, { gid: 'urn:loretile:demo:vineyard' });
   await app.loaded(page); await sleep(300);
   await page.goto(BASE + '#/learn/vineyard-season', { waitUntil: 'networkidle0' }); await sleep(500);
   await page.click('.learn .start'); await sleep(300);
@@ -151,7 +151,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
 
   // --- a target whose every question was burned blocks the pass ---------------
   await fresh();
-  await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
+  await G.openSql(page, BASE, { gid: 'urn:loretile:demo:vineyard' });
   await app.loaded(page); await sleep(300);
   await page.evaluate(() => {
     const gid = (localStorage.getItem('loretile-graph') || '').replace(/"/g, '');
@@ -179,7 +179,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
 
   // --- #4: a novice pass does not credit a professional target -----------------
   await fresh();
-  await page.click('.load-demo'); await app.loaded(page); await sleep(300);
+  await G.openSql(page, BASE); await app.loaded(page); await sleep(300);
   await G.makeCopy(page);   // an example opens read-only: what follows writes to the person's own duplicate
   const plant = (level) => page.evaluate((lvl) => {
     const gid = (localStorage.getItem('loretile-graph') || '').replace(/"/g, '');   // stored as an EDN string
@@ -211,7 +211,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
 
   // --- #8 #9 #11: what a learner reads, and which publication a retake gets ---
   await fresh();
-  await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
+  await G.openSql(page, BASE, { gid: 'urn:loretile:demo:vineyard' });
   await app.loaded(page); await sleep(300);
   await G.makeCopy(page);   // an example opens read-only: what follows writes to the person's own duplicate
   // events written on the server into the open graph; the page reads them on its next load
@@ -268,7 +268,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
   // deprecation is one-way and blocks republishing, so a learner pinned to
   // the old cut kept learning a retired topic with no word about it
   await fresh();
-  await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
+  await G.openSql(page, BASE, { gid: 'urn:loretile:demo:vineyard' });
   await app.loaded(page); await sleep(300);
   await G.makeCopy(page);   // an example opens read-only: what follows writes to the person's own duplicate
   await page.goto(BASE + '#/learn/vineyard-season', { waitUntil: 'networkidle0' }); await sleep(500);
@@ -304,7 +304,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/vineyard.ru.edn', 'u
   KEY[GEN] = 'да';
   const genRun = async (personal) => {
     await fresh();
-    await page.evaluate(() => [...document.querySelectorAll('button.demo-row')].find((b) => /виноград/i.test(b.textContent)).click());
+    await G.openSql(page, BASE, { gid: 'urn:loretile:demo:vineyard' });
     await app.loaded(page); await sleep(300);
     await G.makeCopy(page);   // an example opens read-only: what follows writes to the person's own duplicate
     // the person's duplicate of the demo: that graph is marked the learner's own

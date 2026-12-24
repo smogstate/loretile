@@ -15,11 +15,11 @@ let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
 const ROOT = path.join(__dirname, '..');
-const G = 'urn:loretile:demo:vineyard';
+const G = 'urn:loretile:demo:platform';
 
 (async () => {
   // the app's public/ copied (the server serves no file outside it: no symlink)
-  // with a demo/ of our own: vineyard's log a file we change
+  // with a demo/ of our own: the platform's log a file we change
   const pub = fs.mkdtempSync(path.join(os.tmpdir(), 'loretile-pub-'));
   for (const f of fs.readdirSync(path.join(ROOT, 'public'))) {
     if (f !== 'demo' && f !== 'models') fs.cpSync(path.join(ROOT, 'public', f), path.join(pub, f), { recursive: true, dereference: true });
@@ -28,8 +28,8 @@ const G = 'urn:loretile:demo:vineyard';
   for (const f of fs.readdirSync(path.join(ROOT, 'kg/demo')).filter((f) => f.endsWith('.edn'))) {
     fs.copyFileSync(path.join(ROOT, 'kg/demo', f), path.join(pub, 'demo', f));
   }
-  const vineyard = path.join(pub, 'demo', 'vineyard.ru.edn');
-  const app = await startApp({ demos: true, env: { SERVER_PUBLIC_DIR: pub } });
+  const shipped = path.join(pub, 'demo', 'platform.ru.edn');
+  const app = await startApp({ demos: true, fixtures: false, env: { SERVER_PUBLIC_DIR: pub } });
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   try {
     const page = await browser.newPage();
@@ -41,7 +41,7 @@ const G = 'urn:loretile:demo:vineyard';
         localStorage.clear(); sessionStorage.setItem('seeded', '1');
         localStorage.setItem('loretile-locale', 'ru');
         for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
-        localStorage.setItem('loretile-graphs', `[{:id "${g}" :title "Виноградник" :server? true}]`);
+        localStorage.setItem('loretile-graphs', `[{:id "${g}" :title "Платформа" :server? true}]`);
         localStorage.setItem('loretile-graph', `"${g}"`);
       }
     }, G);
@@ -49,17 +49,17 @@ const G = 'urn:loretile:demo:vineyard';
     await app.loaded(page);
     const onMap = (t) => page.evaluate((t) => [...document.querySelectorAll('svg.graph .node')].some((n) => n.textContent.includes(t)), t);
     const waitFor = async (f, ms) => { for (let t = 0; t < ms; t += 500) { if (await f()) return true; await sleep(500); } return false; };
-    check(await waitFor(() => onMap('Терруар'), 10000), 'the original is open, its topic on the map');
+    check(await waitFor(() => onMap('Команда платежей'), 10000), 'the original is open, its topic on the map');
 
-    // a release with a changed log: the topic renamed, a later topic gone — fewer events than the rows held
-    const lines = fs.readFileSync(vineyard, 'utf8').split('\n');
-    const changed = lines.map((l) => l.replace('{:title "Терруар"', '{:title "Терруар и склон"'));
-    fs.writeFileSync(vineyard, changed.slice(0, changed.length - 6).join('\n') + '\n');
+    // a release with a changed log: the node renamed, later links gone — fewer events than the rows held
+    const lines = fs.readFileSync(shipped, 'utf8').split('\n');
+    const changed = lines.map((l) => l.replaceAll(':title "Команда платежей"', ':title "Команда платежей и касс"'));
+    fs.writeFileSync(shipped, changed.slice(0, changed.length - 6).join('\n') + '\n');
     await app.down();
     await app.up();
-    check(/demo graph urn:loretile:demo:vineyard replaced/.test(app.log()), 'the server replaced the original at start');
+    check(/demo graph urn:loretile:demo:platform replaced/.test(app.log()), 'the server replaced the original at start');
     const t0 = Date.now();
-    check(await waitFor(() => onMap('Терруар и склон'), 30000),
+    check(await waitFor(() => onMap('Команда платежей и касс'), 30000),
       `the open page shows the new log without a reload (${Math.round((Date.now() - t0) / 1000)} s)`);
     const heads = await page.evaluate((g) => {
       const s = window.loretile.store;

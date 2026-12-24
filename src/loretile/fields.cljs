@@ -452,6 +452,7 @@
       (cond (nil? got) "…" (= ::sync/erased got) (t :ui/field-erased) :else (str got)))
     (cond (and (string? v) (re-matches #"u-[0-9a-f]{16}" v)) (sync/person-name @store/current node v)
           (string? v) v
+          (number? v) (i18n/num v)
           :else (js/JSON.stringify (clj->js v)))))
 
 (defn shown-text
@@ -461,6 +462,8 @@
   (cond (boolean? v) (t (if v :ui/field-yes :ui/field-no))
         (and (sequential? v) (seq (:item-labels f))) (str/join ", " (map #(label (:item-labels f) %) v))
         (and (some? v) (seq (:labels f))) (label (:labels f) v)
+        ;; in the reader's format, an integer field without a fraction (no currency: none is declared)
+        (number? v) (i18n/num v (= "integer" (:base f)))
         :else (shown-value node v)))
 
 (defn shown-row
@@ -799,7 +802,7 @@
    guarded removal; a type also chooses its key field (`identity`), made
    required by the same write (`as-key`). `explain` (fn [err]) words a
    refusal the tree has no words of its own for."
-  [{:keys [fields eff vts identity? own put! x p problems explain] idf :identity}]
+  [{:keys [fields eff vts identity? own put! x p problems explain read-only?] idf :identity}]
   (let [fields (if (map? fields) fields {})
         decl-key? (fn [path] (and (seq path) (decl-path? (pop path))))
         ;; `put-v!`, never `set!`: in ClojureScript `(set! x)` is the assignment special
@@ -817,6 +820,13 @@
                             (and (decl-flags (peek path)) (decl-key? path) (boolean? v))
                             [:input.json-flag {:type "checkbox" :checked v :aria-label (t (decl-key-words (peek path)))
                                                :on-change #(put-v! (.. % -target -checked))}]))
+              ;; read only: a declaration's value type and search mode in words
+              :value-text (fn [path v]
+                            (when (and (decl-key? path) (string? v))
+                              (case (peek path)
+                                ("value" "items" "values") (if (typing/base-types v) (i18n/enum-label "base" v) (or (some #(when (= v (:id %)) (:label %)) vts) v))
+                                "search" (some (fn [[m k]] (when (= m v) (t k))) search-modes)
+                                nil)))
               ;; a declaration's keys in words; the key itself stays its tooltip
               :key-label (fn [path] (when (decl-key? path) (some-> (decl-key-words (peek path)) t)))
               ;; a new key here is a field (the type's own, a record's nested one)
@@ -851,7 +861,7 @@
                              (str fix (when (and (#{:bad-declaration :unknown-declaration-key} (:error pr)) (string? k) (not (not-a-declaration? pr)))
                                         (str " (" k (when (string? why) (str ": " why)) ")")))))))}]
     [:div.decls.decl-tree
-     [json-tree {:v fields :put! #(put! {"fields" %}) :scope own :where [:decl own] :hook hook :x x :explain explain}]
+     [json-tree {:v fields :put! #(put! {"fields" %}) :scope own :where [:decl own] :hook hook :x x :explain explain :read-only? read-only?}]
      ;; the fields its interfaces bring, which it does not narrow
      (when-let [up (seq (remove #(or (contains? fields (:name %)) (= [own] (:origin %))) eff))]
        [:p.muted.decl-inherited
@@ -859,7 +869,10 @@
            {"{fields}" (str/join ", " (for [{:keys [name value base origin]} up]
                                         (str name " — " (if (typing/base-types value) (i18n/enum-label "base" base) value)
                                              " (" (str/join ", " origin) ")")))})])
-     (when identity?
+     (cond
+       (and identity? read-only?)
+       (when idf [:p.decl-identity [:span (t :ui/decl-identity)] " " [:span.decl-identity-value idf]])
+       identity?
        [:label.decl-identity {:title (t :ui/decl-identity-hint)}
         [:span (t :ui/decl-identity)]
         [:select.decl-identity-select {:value (or idf "")
@@ -1055,9 +1068,18 @@
 
 (declare tree-rows)
 
+(defn- ro-fold
+  "A fold toggle a read-only panel keeps: no <button> (the read-only rule
+   hides every one), a role=button span that Enter and Space flip."
+  [tag label open? flip! & kids]
+  (into [tag {:role "button" :tab-index 0 :aria-label label :title label :aria-expanded open?
+              :on-click flip!
+              :on-key-down #(when (#{"Enter" " "} (.-key %)) (.preventDefault %) (flip!))}]
+        kids))
+
 (defn- entry-row
   "One key or item at `path` holding `v`; `n` the list's length (nil in an object)."
-  [{:keys [o scope where root write! x taken! ed edit! mn menu! hook] :as cx} path v n]
+  [{:keys [o scope where root write! x taken! ed edit! mn menu! hook ro?] :as cx} path v n]
   (let [k (peek path) up (pop path) depth (dec (count path))
         kind (json-kind v) coll (coll? v)
         ;; a tap flips what the caller opens by default (a declaration: open)
@@ -1079,6 +1101,25 @@
                  #(let [nk (loop [nk (str k "_copy")] (if (contains? parent nk) (recur (str nk "_")) nk))]
                     (write! (at root up (fn [m] (assoc m nk v)))))]])]
     [:<>
+     (if ro?
+     ;; read only (a viewer, a demo's original, the past, an include): text, no
+     ;; button but the folds — the read-only CSS hides every button in a panel
+     [:div.json-row {:role "treeitem" :aria-level (inc depth) :aria-expanded (when coll open?) :style {"--depth" depth}}
+      (if coll [ro-fold :span.json-tw (t (if open? :ui/json-close :ui/json-open)) open? flip! (if open? "▾" "▸")] [:span.json-tw])
+      (if n
+        [:span.json-k.json-idx (str (inc k))]
+        (let [w (some-> (:key-label hook) (apply [path]))]
+          [:span.json-k {:title k :data-k k :class (when w "worded")} (or w k)]))
+      [:span.json-colon ":"]
+      (cond
+        coll [:span.json-sum {:on-click flip!} (preview v)]
+        :else (let [w (some-> (:value-text hook) (apply [path v]))]
+                [:span.json-v {:class (if w "worded" (case kind "number" "num" "empty" "nul" "yes-no" "bool" "str"))}
+                 (cond w w
+                       (nil? v) (t :ui/json-kind-empty)
+                       (boolean? v) (t (if v :ui/field-yes :ui/field-no))
+                       :else (str v))]))
+      [:span.json-at [:span.json-badge {:title (str (t :ui/json-kind) ": " kind-name)} (glyph kind)]]]
      [:div.json-row {:role "treeitem" :aria-level (inc depth) :aria-expanded (when coll open?) :style {"--depth" depth}}
       (if coll
         [:button.json-tw {:aria-label (t (if open? :ui/json-close :ui/json-open)) :title (t (if open? :ui/json-close :ui/json-open))
@@ -1127,7 +1168,7 @@
                             :aria-expanded (= mn [path :more])
                             :on-click #(menu! (when-not (= mn [path :more]) [path :more]))} "⋯"]
         (when (= mn [path :more]) [menu close! more])]
-       (x path v)]]
+       (x path v)]])
      ;; what the caller says of this entry (a declaration's model problems), in words
      (when-let [ws (when-let [u (:under hook)] (seq (u path)))]
        [:div.json-under {:style {"--depth" depth} :aria-live "polite"}
@@ -1310,9 +1351,9 @@
    (if (map? v)
      (for [[k x] (sort-by key v)] ^{:key k} [entry-row cx (conj path k) x nil])
      (let [n (count v)] (for [[i x] (map-indexed vector v)] ^{:key i} [entry-row cx (conj path i) x n])))
-   (if (= path (:path (:draft cx)))
-     ^{:key "draft"} [draft-row cx v path]
-     [add-row cx v path])])
+   (cond (:ro? cx) nil
+         (= path (:path (:draft cx))) ^{:key "draft"} [draft-row cx v path]
+         :else [add-row cx v path])])
 
 ;; the last value refused per [node property] (`json-tree`'s :under shows its problems):
 ;; outside the component — a refusal remounts the popup (store/taken-back) and the
@@ -1348,13 +1389,18 @@
    words to show under an entry — asked of the value as stored and of the
    last one refused (kept until a write goes through)}. `folded?` — a
    node's value (a field, a free property): folded until opened, so a popup
-   reads its heads, not every row; a declaration's tree opens."
+   reads its heads, not every row; a declaration's tree opens.
+   `read-only?` (a viewer, a demo's original, the graph as it stood, an
+   include): keys and values as text — the hook's :key-label, and its
+   :value-text (fn [path v]) for a value's words, booleans as yes / no —
+   the kind glyph as text, the folds still fold (no <button>: the
+   read-only CSS hides them all), no edit, kind, «⋯», × nor «+ add» row."
   [_]
   (let [gen (r/atom 0) bad (r/atom nil) ed (r/atom nil) mn (r/atom nil)]
-    (fn [{:keys [v text put! x scope where end decl hook folded? explain]}]
+    (fn [{:keys [v text put! x scope where end decl hook folded? explain read-only?]}]
       (let [o @opened why @bad e @ed m @mn tr (let [r (get @refused-vals [scope where])] (when (= v (:over r)) (:v r))) ; deref'd here, never inside a lazy `for`
             dr (get @drafts [scope where])
-            raw? (toggled? o scope [where :raw])
+            raw? (and (not read-only?) (toggled? o scope [where :raw]))
             ;; `folded?` (a node's value): shown folded until opened — the popup reads the head, not every row
             open? (not= (boolean (not folded?)) (toggled? o scope [where []]))
             out #(if text (js/JSON.stringify (clj->js %)) %)
@@ -1379,7 +1425,7 @@
             rm-of (fn [path was] (fn [now] (if (string? now)
                                              (if-let [p (json-in-text now)] (js/JSON.stringify (clj->js (json-without-armed p path was))) now)
                                              (json-without-armed now path was))))
-            cx {:o o :scope scope :where where :root v :write! write! :ed e :mn m :hook hook :decl decl
+            cx {:o o :scope scope :where where :root v :write! write! :ed e :mn m :hook hook :decl decl :ro? read-only?
                 :draft dr :draft-now #(get @drafts [scope where])
                 :draft! #(swap! drafts (fn [ds] (if % (assoc ds [scope where] %) (dissoc ds [scope where]))))
                 :edit! (fn [path part] (reset! ed (when path [path part])))
@@ -1393,21 +1439,25 @@
                 :taken! #(reset! bad (t :ui/json-key-taken {"{key}" %}))}]
         [:<>
          [:div.json-head
-          (if raw?
-            [:span.json-summary.muted (preview v)]
+          (cond
+            raw? [:span.json-summary.muted (preview v)]
+            read-only? [ro-fold :span.json-fold (t (if open? :ui/json-close :ui/json-open)) open? #(toggle! scope [where []])
+                        [:span.json-caret {:aria-hidden true} (if open? "▾" "▸")] [:span.json-summary (preview v)]]
+            :else
             [:button.json-fold {:aria-expanded open? :title (t (if open? :ui/json-close :ui/json-open))
                                 :on-click #(toggle! scope [where []])}
              [:span.json-caret {:aria-hidden true} (if open? "▾" "▸")] [:span.json-summary (preview v)]])
           (when text [:span.json-textmark {:title (t :ui/json-in-text-hint)} (t :ui/json-in-text)])
+          (when-not read-only?
           [:button.json-raw-toggle {:class (when raw? "on") :aria-pressed raw?
                                     :title (t (if raw? :ui/json-as-tree :ui/json-as-text))
                                     :aria-label (t (if raw? :ui/json-as-tree :ui/json-as-text))
-                                    :on-click #(do (reset! bad nil) (toggle! scope [where :raw]))} "{ }"]]
+                                    :on-click #(do (reset! bad nil) (toggle! scope [where :raw]))} "{ }"])]
          end
          (when (or raw? open?)
            ^{:key @gen}
            [:div.json-body
-            (when text
+            (when (and text (not read-only?))
               [:button.json-make {:on-click #(store/after! (put! v) (fn [r] (when (some? r) (swap! gen inc))))}
                (t (if (map? v) :ui/json-make-object :ui/json-make-list))])
             (if raw?

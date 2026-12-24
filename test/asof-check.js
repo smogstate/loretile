@@ -77,6 +77,10 @@ const TZ = 'UTC';
   check(await page.$('.panel') !== null, 'a topic opens in the past');
   check(await page.evaluate(() => [...document.querySelectorAll('.panel .pt-edit, .panel .pt-rm')].every((e) => getComputedStyle(e).display === 'none')),
     'no pencil and no removal in the past panel');
+  // the window tools stay in the past: minimise, maximise, close (#19 named this rule too)
+  check(await page.evaluate(() => { const bs = [...document.querySelectorAll('.panel .ptools button')];
+    return bs.length >= 2 && bs.every((b) => getComputedStyle(b).display !== 'none'); }),
+    'the panel\'s window tools are drawn in the past');
 
   // a write is refused with the banner
   await page.evaluate(() => { location.hash = '#/'; });

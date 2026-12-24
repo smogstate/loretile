@@ -12,7 +12,7 @@ let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
 const KEY = {};
-for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8').split('\n')) {
+for (const line of fs.readFileSync(__dirname + '/../test/fixtures/sql.ru.edn', 'utf8').split('\n')) {
   const sc = line.match(/:stem "([^"]+)" :options \[((?:"[^"]*" ?)+)\] :key (\d+)/);
   if (sc) { const opts = [...sc[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]); KEY[sc[1]] = opts[+sc[3]]; continue; }
   const cz = line.match(/:text "([^"]+)" :key "([^"]+)"/);
@@ -85,20 +85,19 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   check(!/urn:loretile:graph:/.test(await page.evaluate(async () => (await (await fetch('api/graphs')).text()))), 'and no graph was made');
   check(/данные · Обучение · 2 курса/.test(await page.$eval('.graph-name .kind-tag', (e) => e.textContent).catch(() => '')),
     'the top bar names its model and counts its courses — never «обучение» for a graph');
-  await G.openDemo(page, BASE, /SQL/);
+  await G.openSql(page, BASE);
   await app.loaded(page); await sleep(800);
   // each demo is its OWN graph: the map shows one at a time, the catalog spans all
   const sqlNodes = await page.evaluate(() => document.querySelectorAll('.node').length);
-  for (const name of ['Информационная', 'виноградар']) {
-    await G.openDemo(page, BASE, new RegExp(name));
-    await app.loaded(page); await sleep(800);
-  }
+  // (the checks' two course fixtures: SQL and the vineyard)
+  await G.openSql(page, BASE, { gid: 'urn:loretile:demo:vineyard' });
+  await app.loaded(page); await sleep(800);
   const lastNodes = await page.evaluate(() => document.querySelectorAll('.node').length);
   check(lastNodes > 10 && lastNodes < sqlNodes + 10,
-    `the map shows ONE graph at a time, not all three merged (${sqlNodes} then ${lastNodes})`);
+    `the map shows ONE graph at a time, not both merged (${sqlNodes} then ${lastNodes})`);
   // one graph per demo opened — a first visit makes no graph of its own
   const rows = await G.listRows(page, BASE);
-  check(rows.length === 3, 'the Graphs view lists the three demos opened, and no graph made behind the person\'s back');
+  check(rows.length === 2, 'the Graphs view lists the two course graphs opened, and no graph made behind the person\'s back');
   check(rows.filter((r) => r.startsWith('*')).length === 1, 'exactly one graph is open');
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(600);
 
@@ -126,7 +125,7 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   check(await page.$('.catalog') !== null, 'the learning hat opens the catalog');
   check(await page.$eval('.hats .hat.on', (e) => /Учиться/.test(e.textContent)), 'the learner\'s hat is «Учиться» and marked active');
   check(await page.$('.tracker') === null, "the author's readiness tracker is absent on the learner side");
-  check((await page.$$('.course-card:not(.listed-course)')).length === 4, 'every course of every graph opened has a card (the SQL graph has two)');
+  check((await page.$$('.course-card:not(.listed-course)')).length === 3, 'every course of every graph opened has a card (the SQL graph has two)');
   check((await page.$$('.course-card.listed-course')).length >= 1, 'and the graphs not opened yet keep theirs (the guide)');
   check(/не начат/.test(await text('.course-card .badge')), 'a fresh course reads as not started');
   check(await page.$('.course-card .cc-edit') === null, "the learner's catalog carries no author's edit button");
@@ -202,11 +201,11 @@ for (const line of fs.readFileSync(__dirname + '/../kg/demo/sql.ru.edn', 'utf8')
   // re-picking a loaded demo SWITCHES to its graph, never duplicates it
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' });
   await sleep(600);
-  await G.openDemo(page, BASE, /SQL/);
+  await G.openSql(page, BASE);
   await sleep(1500);
   check(await page.evaluate(() => document.querySelectorAll('.node').length) === sqlNodes,
     're-picking a demo switches to its graph rather than duplicating it');
-  check((await G.listRows(page, BASE)).length === 3, 'and no extra graph appeared');
+  check((await G.listRows(page, BASE)).length === 2, 'and no extra graph appeared');
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(600);
 
   // the palette keeps the two kinds apart

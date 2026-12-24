@@ -64,6 +64,21 @@ async function openDemo(page, base, re, { copy = false } = {}) {
   return ok && (!copy || makeCopy(page));
 }
 
+// the checks' SQL course graph (test/fixtures/sql.ru.edn, seeded read-only as
+// urn:loretile:demo:sql by test/lib/app.js with demos on — once the shipped SQL
+// demo, picked from the empty map's «.load-demo»): opened by its link, the
+// read-only original; `{ copy: true }` then duplicates it. `gid`: another fixture.
+async function openSql(page, base, { copy = false, gid = 'urn:loretile:demo:sql' } = {}) {
+  const url = base + '#/g/' + encodeURIComponent(gid) + '/';
+  // already there (a page reset since): a goto to the same address does nothing — read it again
+  if (page.url() === url) await page.reload({ waitUntil: 'networkidle0' });
+  else await page.goto(url, { waitUntil: 'networkidle0' });
+  await page.waitForFunction((g) => window.loretile && loretile.store && cljs.core.deref(loretile.store.current) === g
+    && !loretile.store.loading_QMARK_(), { timeout: 30000, polling: 100 }, gid);
+  await sleep(300);
+  return !copy || makeCopy(page);
+}
+
 // titles of the rows in the Graphs view; the open one is marked with «*»
 async function listRows(page, base) {
   await page.goto(base + '#/graphs', { waitUntil: 'networkidle0' });
@@ -170,4 +185,4 @@ async function graphFromOntologyFile(page, file, title) {
     return true;
   }, text, path.basename(file), title);
 }
-module.exports = { typeUrn, pickKind, openDemo, makeCopy, duplicate: makeCopy, openGraph, listRows, newGraph, graphFromOntologyFile, passTriage, sleep };
+module.exports = { openSql, typeUrn, pickKind, openDemo, makeCopy, duplicate: makeCopy, openGraph, listRows, newGraph, graphFromOntologyFile, passTriage, sleep };

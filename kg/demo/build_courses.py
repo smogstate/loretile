@@ -14,8 +14,9 @@ learner feed takes them in that order wherever `requires` allows
 (learn/course-scope). `requires` also runs ACROSS parts of one course.
 
 A topic's explanation carries its screenshot as `:media-ref`
-img/guide/<locale>/<scene>.png (public/img/guide; kg/demo/shots.json: topic →
-scene) — only when that file exists: the images are
+img/guide/<locale>/<name>.webp, its worked example an animation of the flow
+(public/img/guide; kg/demo/shots.json: topic → {still, anim}) — only when that
+file exists: the images are
 made by kg/demo/shots-courses.js, which reruns this builder when it is done.
 Regenerate: python3 kg/demo/build_courses.py"""
 import importlib
@@ -240,18 +241,45 @@ def check_courses(parted):
                 assert r in mine, f"{c['id']}: {t['id']} requires {r}, a topic of another course"
     bad = technical_words(course_topics(COURSES[0], parted))
     assert not bad, "technical words in the business course: " + "; ".join(bad)
+    for t in course_topics(COURSES[0], parted):
+        for name in SHOTS.get(t["id"], {}).values():
+            for l in LOCS:
+                w = BUSINESS_WORDS.search(ALT.get(name, {}).get(l, ""))
+                assert not w, f"{t['id']} ({l}): a technical word in the words of {name}: «{w.group(0)}»"
     for pid, _, title, intro in PARTS:
         if pid in COURSES[0]["parts"]:
             for l in LOCS:
                 assert not BUSINESS_WORDS.search(title[l] + intro[l]), f"{pid} ({l}): technical words"
 
 
-# topic → the screen its picture shows (public/img/guide/<loc>/<scene>.png —
-# the app's own static images, served as img/guide/…; topics on one screen
-# share the file), written by shots-courses.js
+# topic → {"still": name, "anim": name} (public/img/guide/<loc>/<name>.webp —
+# the app's own static images, served as img/guide/…): the still on the topic's
+# explanation, the animation (an animated WebP) on its worked example; written
+# by shots-courses.js
 IMG = os.path.join(HERE, "..", "..", "public", "img", "guide")
 _shots = os.path.join(HERE, "shots.json")
-SHOTS = json.load(open(_shots)) if os.path.isfile(_shots) else {}
+_json = json.load(open(_shots)) if os.path.isfile(_shots) else {}
+SHOTS, ALT = _json.get("topics", {}), _json.get("alt", {})
+
+
+def media(loc, name):
+    """img/guide/<loc>/<name>.webp when that file exists, else None."""
+    if name and os.path.isfile(os.path.join(IMG, loc, name + ".webp")):
+        return f"img/guide/{loc}/{name}.webp"
+
+
+def with_media(o, loc, name):
+    """`o` with the picture `name` — its ref, its words in `loc`, and for an
+    animation its last frame (`:media-still`, shown under reduced motion)."""
+    ref = media(loc, name)
+    if ref:
+        o["media-ref"] = ref
+        if ALT.get(name, {}).get(loc):
+            o["media-alt"] = ALT[name][loc]
+        still = media(loc, name + "-still")
+        if still:
+            o["media-still"] = still
+    return o
 
 
 def build(loc, parted):
@@ -281,15 +309,13 @@ def build(loc, parted):
         i = t["id"]
         o = {"id": f"o-{P}-{i}", "concept-id": i, "kind": ":explanation", "level": ":apprentice",
              "locale": loc, "origin": ":authored", "text": t["explain"][loc], "grounded-in": t["source"]}
-        shot = SHOTS.get(i)
-        if shot and os.path.isfile(os.path.join(IMG, loc, shot + ".png")):
-            o["media-ref"] = f"img/guide/{loc}/{shot}.png"
-        ev("object-added", object=o)
+        shot = SHOTS.get(i, {})
+        ev("object-added", object=with_media(o, loc, shot.get("still")))
         if t.get("example"):
             x = f"o-{P}-{i}-x"
-            ev("object-added", object={"id": x, "concept-id": i, "kind": ":worked-example", "level": ":apprentice",
-                                       "locale": loc, "origin": ":authored", "text": t["example"][loc],
-                                       "grounded-in": t["source"]})
+            ex = {"id": x, "concept-id": i, "kind": ":worked-example", "level": ":apprentice",
+                  "locale": loc, "origin": ":authored", "text": t["example"][loc], "grounded-in": t["source"]}
+            ev("object-added", object=with_media(ex, loc, shot.get("anim")))
             ev("edge-accepted", edge={"from": x, "to": o["id"], "type": ":example-of", "provenance": ":authored"})
     for t in topics:
         for n, it in enumerate(t["items"], 1):

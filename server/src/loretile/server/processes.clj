@@ -291,7 +291,37 @@
         p (when pid (prefix-of gid))
         kg (when p (:kg (graphs/kg-of gid)))]
     (when kg
-      (let [{:keys [out]} (reader kg p)] {:kg kg :out out :d (diagram kg p pid)}))))
+      (let [rd (reader kg p)] {:kg kg :out (:out rd) :rd rd :p p :d (diagram kg p pid) :prof (fold/profile (graphs/heads gid))}))))
+
+(def ^:private summary-max "How many of a case's fields its task card shows." 4)
+
+(defn- card-case
+  "What a task card shows of case `cid` (kg `kg`, reader `rd`, pack prefix
+   `p`, profile `prof`): `naming`'s (its title), `:summary` — up to four of
+   its type's REQUIRED fields it has, never a personal or pack one, each
+   {:field (typing/describe's) :value} — `:advice`, the outcome the latest
+   AI step of the case gave (advice, never a decision), and `:labels` {value
+   {locale words}}: the ontology's words for `outcomes` and the advice (a
+   card on My tasks has no form naming them)."
+  [{:keys [kg rd p prof]} gid cid who outcomes]
+  (let [{:keys [kind prop out of-kind]} rd
+        cs (:concepts kg) n (cs cid) pre (str p "/")
+        runs (sort-by :started (for [[rid r] (of-kind "StepRun") :when (str/starts-with? rid (str cid "/"))]
+                                 {:started (prop r "started-at") :outcome (prop r "outcome")
+                                  :ai? (= "AIStep" (kind (cs (:to (first (out rid "run-of"))))))}))
+        fs (when (and (:kind n) (typing/checked? prof (:kind n))) (:fields (typing/describe prof (:kind n))))]
+    (cond-> (naming kg gid prop who cid n (:started (first runs)))
+      true (assoc :summary (vec (take summary-max
+                                      (for [f fs :let [v (get-in n [:properties (:name f)])]
+                                            :when (and (:required f) (some? v) (not (coll? v)) (not (typing/vault-ref? v))
+                                                       (not (str/starts-with? (str (:name f)) pre)))]
+                                        {:field f :value v}))))
+      (some :ai? runs) (assoc :advice (:outcome (last (filter #(and (:ai? %) (:outcome %)) runs))))
+      true (as-> x (let [wanted (set (keep #(some-> % str) (cons (:advice x) outcomes)))]
+                     (assoc x :labels (into {} (for [t (:node-types prof) :when (typing/checked? prof (:id t))
+                                                     f (:fields (typing/describe prof (:id t))) [k l] (:labels f)
+                                                     :let [k (if (keyword? k) (name k) (str k))] :when (wanted k)]
+                                                 [k l]))))))))
 
 (defn with-case
   "Task card `c`, when it is a case's (its graph a cases graph, its
@@ -299,20 +329,24 @@
    `:step` it waits at (its `context-ref` run's step; with no context-ref,
    the case's current one's) — and `:ends`, the outcomes that end the case
    (`ending`): they ask to be confirmed — only off the card's OWN run (a
-   context-ref not written yet: none, never another step's). Another card as
-   it is. `graph-of` gid → `case-graph` (memoised by the caller over a list)."
-  ([c] (with-case case-graph c))
-  ([graph-of c]
-   (if-let [{:keys [kg out d]} (when (:node c) (graph-of (:graph c)))]
+   context-ref not written yet: none, never another step's). The case also as
+   its card shows it (`card-case`: its title, summary, the AI's advice), read
+   as `who`. Another card as it is. `graph-of` gid → `case-graph` (memoised
+   by the caller over a list)."
+  ([c] (with-case case-graph c nil))
+  ([graph-of c] (with-case graph-of c nil))
+  ([graph-of c who]
+   (if-let [{:keys [kg out d] :as g} (when (:node c) (graph-of (:graph c)))]
      (let [own (when (get-in kg [:concepts (:context-ref c)]) (:context-ref c))
            run (or own (when (nil? (:context-ref c)) (:to (first (out (:node c) "current")))))]
-       (assoc c :case {:graph (:graph c) :id (:node c)}
+       (assoc c :case (merge (when (and (:rd g) (get-in kg [:concepts (:node c)])) (card-case g (:graph c) (:node c) who (:outcomes c)))
+                             {:graph (:graph c) :id (:node c)})
               :step (:to (first (out run "run-of")))
               :ends (if own (ending out d own) [])))
      c)))
 
-(defn with-cases "Task cards `cs` each `with-case`, each cases graph read once." [cs]
-  (let [g (memoize case-graph)] (mapv #(with-case g %) cs)))
+(defn with-cases "Task cards `cs` each `with-case` as `who`, each cases graph read once." [cs & [who]]
+  (let [g (memoize case-graph)] (mapv #(with-case g % who) cs)))
 
 (defn case-of
   "Case `cid` of cases graph `gid`: {:case {:id :title :state :initiator :release
@@ -364,7 +398,7 @@
          ;; the cards the case waits on, each with whether THIS person may decide it, else why not
          :cards (mapv (fn [k] (cond-> k
                                 (and (= "excluded" (:why k)) (some? (:id who)) (= (:id who) (prop c "initiator"))) (assoc :why "initiator")))
-                      (with-cases (cards/on-node who (access/on?) gid cid cur)))
+                      (with-cases (cards/on-node who (access/on?) gid cid cur) who))
          :done (vec (distinct (keep #(when (:ended %) (:step %)) runs)))}))))
 
 (defn api
