@@ -16,6 +16,7 @@
             [loretile.chat :as chat]
             [loretile.fold :as fold]
             [loretile.i18n :as i18n :refer [t]]
+            [loretile.icons :as icons]
             [loretile.query :as query]
             [loretile.scene :as scene]
             [loretile.store :as store]
@@ -245,13 +246,23 @@
   []
   (let [ss (pop (scene/steps))] (if (seq ss) (scene/rewrite! ss) (scene/home!))))
 
+(defn- icon-btn
+  "An action of the panel as an icon button: its words its tooltip and its
+   name for a screen reader; `label?` also shows them beside the icon (the
+   footer, where the panel is wide enough — CSS hides them where it is not)."
+  [cls ico words on-click & [{:keys [label? on?]}]]
+  [:button {:class (str "icon-btn " cls (when on? " on")) :title words :aria-label words :on-click on-click}
+   [icons/icon ico] (when label? [:span.fx-lbl words])])
+
 (defn panel
   "The Filter button's first level: the ontology's saved filters by name —
-   the one the scene ends with marked, a tap applies one, each opens for
-   editing, is deleted; a filter the ontology no longer answers is marked
-   with why. Below: «Clear filter» while one is on, «New filter…» (an empty
-   form), and `by-field` ({:open! :on?}) — the quick field filter, a level
-   of its own — when the graph has fields."
+   one tap on a row applies it, a second takes it off (the applied one a
+   filled check and «Applied» in words); each row's actions are icons (edit,
+   pin to Home, delete — delete asks inside the row); a filter the ontology
+   no longer answers is marked with why. Below, icons too: «Clear filter»
+   while one is on, «New filter…» (an empty form), and `by-field`
+   ({:open! :on?}) — the quick field filter, a level of its own — when the
+   graph has fields."
   [& [by-field]]
   (r/with-let [editing (r/atom nil)    ; nil | :new | a filter's id
                deleting (r/atom nil)   ; the filter asked «delete?» about
@@ -259,41 +270,49 @@
     (let [fs (of-graph)
           on (active)
           asked @deleting
-          naming @pinning]   ; read once: never inside the lazy `for` below
+          naming @pinning
+          pin! @pin-hook]   ; read once: never inside the lazy `for` below
       [:div.fx-panel
        [:div.fx-head [:b (t :ui/fx-saved)]]
        (if (empty? fs)
          (when-not (= :new @editing) [:p.muted.fx-none (t :ui/fx-none)])
          [:ul.fx-list
-          (for [f fs :let [on? (= on (:text f))]]
+          (for [f fs :let [on? (= on (:text f)) broken? (seq (:problems f))]]
             ^{:key (:id f)}
-            [:li.fx-item {:class [(when (seq (:problems f)) "broken") (when on? "on")]}
+            [:li.fx-item {:class [(when broken? "broken") (when on? "on")]}
              (if (= (:id f) @editing)
                [form f #(reset! editing nil)]
                [:<>
                 [:div.fx-row
-                 (if (seq (:problems f))
-                   [:span.fx-name (:title f)]
-                   [:button.link.fx-name {:title (:text f) :aria-pressed on? :on-click #(apply! (:text f))} (when on? "✓ ") (:title f)])
-                 [:button.link.fx-edit {:on-click #(reset! editing (:id f))} (t :ui/fx-edit)]
-                 ;; Home (loretile.home sets the hook): its count as a tile
-                 (when-let [pin! (and (empty? (:problems f)) @pin-hook)]
-                   [:button.link.fx-pin-home {:on-click #(reset! pinning (:id f))} (t :ui/pin-to-home)])
-                 (if (= (:id f) asked)
-                   [:<> [:button.link.fx-delete-yes {:on-click #(do (reset! deleting nil) (delete! f))} (t :ui/fx-delete-yes)]
-                    [:button.link {:on-click #(reset! deleting nil)} (t :ui/fx-cancel)]]
-                   [:button.link.fx-delete {:on-click #(reset! deleting (:id f))} (t :ui/fx-delete)])]
-                (when-let [pin! (and (= (:id f) naming) @pin-hook)]
+                 ;; the row is the tap target: it applies the filter, or takes the applied one off
+                 (into (if broken?
+                         [:div.fx-pick]
+                         [:button.fx-pick {:title (:text f) :aria-pressed on? :on-click #(if on? (clear!) (apply! (:text f)))}])
+                       [(when on? [icons/icon :check-circle "fx-on-ico"])
+                        [:span.fx-pick-body [:span.fx-name (:title f)] [:code.fx-text (:text f)]]
+                        (when on? [:span.fx-sr (t :ui/fx-applied)])])
+                 (when-not (= (:id f) asked)
+                   [:div.fx-acts
+                    [icon-btn "fx-edit" :pencil (t :ui/fx-edit) #(reset! editing (:id f))]
+                    ;; Home (loretile.home sets the hook): its count as a tile
+                    (when (and pin! (not broken?))
+                      [icon-btn "fx-pin-home" :pin (t :ui/pin-to-home) #(reset! pinning (:id f))])
+                    [icon-btn "fx-delete" :trash (t :ui/fx-delete) #(reset! deleting (:id f))]])]
+                (when (= (:id f) asked)
+                  [:div.fx-confirm {:role "group" :aria-label (t :ui/fx-delete-ask)}
+                   [:span (t :ui/fx-delete-ask)]
+                   [:button.danger.fx-delete-yes {:on-click #(do (reset! deleting nil) (delete! f))} (t :ui/fx-delete)]
+                   [:button.fx-delete-no {:on-click #(reset! deleting nil)} (t :ui/fx-cancel)]])
+                (when (and pin! (= (:id f) naming))
                   [name-ask (:title f) #(pin! (assoc f :title %)) #(reset! pinning nil)])
-                [:code.fx-text (:text f)]
-                (when (seq (:problems f))
+                (when broken?
                   [:p.fx-problems (t :ui/fx-broken {"{why}" (problems-text (:problems f) (:why f))})])])])])
        (when (= :new @editing) [form nil #(reset! editing nil)])
        [:div.fx-actions
-        (when on [:button.link.fx-clear {:on-click clear!} (t :ui/fx-clear)])
-        (when-not (= :new @editing) [:button.link.fx-new {:on-click #(reset! editing :new)} (t :ui/fx-new)])
+        (when on [icon-btn "fx-clear" :reset (t :ui/fx-clear) clear! {:label? true}])
+        (when-not (= :new @editing) [icon-btn "fx-new" :plus (t :ui/fx-new) #(reset! editing :new) {:label? true}])
         (when by-field
-          [:button.link.fx-by-field {:class (when (:on? by-field) "on") :on-click (:open! by-field)} (t :ui/fx-by-field)])]])))
+          [icon-btn "fx-by-field" :sliders (t :ui/fx-by-field) (:open! by-field) {:label? true :on? (:on? by-field)}])]])))
 
 ;; --- a view as a query ------------------------------------------------------------------
 

@@ -1095,7 +1095,7 @@
                          (update body :tasks (fn [ts] (filterv #(access/role (:graph %) p) ts)))
                          body)
                   ;; Flow installed: a case's card names its case and the outcomes that end it
-                  body (if (and (processes/installed) (vector? (:tasks body))) (update body :tasks #(mapv processes/with-case %)) body)]
+                  body (if (and (processes/installed) (vector? (:tasks body))) (update body :tasks processes/with-cases) body)]
               (send-json! ex status (json/write-str body :escape-unicode false))))))
 
 (defn- processes-api!

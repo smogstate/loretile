@@ -207,17 +207,18 @@
 
 (defn win-tools
   "Windows-style min / max·restore / close for a panel head. `size` is the
-   atom that owns the state (panels share win-size, the chat has its own)."
-  [size]
+   atom that owns the state (panels share win-size, the chat has its own);
+   `before` buttons of the head's own go first, in the SAME row (one size, one gap)."
+  [size & before]
   [:span.ptools
+   (into [:<>] before)
    [:button.rbtn.sm.pt-min {:title (t :ui/minimize) :aria-label (t :ui/minimize)
                             :on-click #(swap! size (fn [s] (if (= s :min) :normal :min)))}
     [icons/icon :minus]]
    [:button.rbtn.sm.pt-max {:title (if (= @size :max) (t :ui/restore) (t :ui/maximize))
                             :aria-label (t :ui/maximize)
-                            :style {:font-size "17px" :line-height 1}
                             :on-click #(swap! size (fn [s] (if (= s :max) :normal :max)))}
-    (if (= @size :max) "\u29c9" "\u26f6")]
+    [icons/icon (if (= @size :max) :restore :expand)]]
    [:button.rbtn.sm.pt-close {:title (t :ui/close) :aria-label (t :ui/close) :on-click #(goto! "#/")}
     [icons/icon :close]]])
 
@@ -338,6 +339,12 @@
 (def R 27)                                ; node radius (× its size: `node-r`)
 (def ^:private leaf-scale 0.36)           ; a small graph's least node: ~10 units drawn (its tap target `hit-r`)
 (def ^:private hit-r 22)                  ; a disc's invisible tap target at least: 44 px at 1:1
+(defn- chip-d
+  "How far the selected node's orbit chips stand from its centre (`rr` its drawn radius): their
+   22-unit targets wholly OUTSIDE its tap target (`max hit-r rr`) — a chip over it turns a second
+   tap on the selection into a removal (2026-11-27, again 2026-12-24 with the small leaves)."
+  [rr]
+  (+ (max hit-r rr) 24))
 (defonce canvas-w (atom 900))            ; the svg's width in px, for the zoom level
 
 ;; layout: :layers (prerequisites flow left → right, read like a syllabus) or
@@ -349,10 +356,10 @@
 ;; where the author PUT nodes (Denis 2026-12-02: «drag node over and it's
 ;; there … rearrange button rearranges … local storage is ok»): a dropped node
 ;; stays where it was dropped, on this device, per graph — {graph {id [x y]}}.
-;; The layout never moves it; Rearrange and a layout switch forget the graph's.
+;; The layout never moves it; Reset layout and a layout switch forget the graph's.
 (def ^:private places-key "loretile-positions")
 (defonce ^:private places
-  (atom (try (js->clj (js/JSON.parse (or (.getItem js/localStorage places-key) "{}"))) (catch :default _ {}))))
+  (r/atom (try (js->clj (js/JSON.parse (or (.getItem js/localStorage places-key) "{}"))) (catch :default _ {}))))
 (defn- place-of [id] (get-in @places [@store/current id]))
 (defn- save-places! [] (store/write! places-key (js/JSON.stringify (clj->js @places))))
 (defn- place!
@@ -526,7 +533,8 @@
                 (let [dx (- cx x) dy (- cy y) d (max 1e-6 (js/Math.hypot dx dy))
                       ux (/ dx d) uy (/ dy d) r (+ (reach (or s R) ux uy) gap)]
                   [(+ x (* ux r)) (+ y (* uy r))]))
-          [x1 y1] (end p rp 2) [x2 y2] (end q rq 6)]
+          ;; 2 units off each rim: an arrowhead's tip (`defs`, refX at its tip) stands just clear of the node
+          [x1 y1] (end p rp 2) [x2 y2] (end q rq 2)]
       {:x1 x1 :y1 y1 :x2 x2 :y2 y2
        :d (let [f #(.toFixed ^js % 1)] (str "M" (f x1) "," (f y1) "Q" (f cx) "," (f cy) " " (f x2) "," (f y2)))})))
 
@@ -885,7 +893,8 @@
         (aset x i (or x0 (* d (js/Math.cos a)))) (aset y i (or y0 (* d (js/Math.sin a))))))
     (when-not (some some? at0)
       (dotimes [_ 300]
-        (doseq [[[i j] w] links]
+        ;; sorted: `links` is a map built in the order the rows came (an array map up to 8)
+        (doseq [[[i j] w] (sort links)]
           (let [dx (- (aget x j) (aget x i)) dy (- (aget y j) (aget y i)) d (max 1e-6 (js/Math.hypot dx dy))
                 k (* 0.02 (min 1 (/ w 3)) (/ (- d (+ (r i) (r j) group-gap)) d))]
             (aset x i (+ (aget x i) (* k dx))) (aset y i (+ (aget y i) (* k dy)))
@@ -896,6 +905,28 @@
         (sep!)))
     (dotimes [_ 60] (sep!))
     (mapv (fn [g i] (assoc g :c [(aget x i) (aget y i)])) gs (range))))
+
+(defn- type-groups
+  "GROUPS FIRST, the ONE rule (Denis 2026-12-24: «Sometimes nodes grouped sometimes
+   not — WHY»): a data graph's nodes `ids` (its topics; proposals left out) by type
+   whenever 2+ groups stand among them — untyped ones a group of their own
+   (`::untyped`), past 8 types the 7 biggest and the rest one `::other` — else nil
+   (one type: nothing to group). Never an ontology's (its nodes ARE types, boxes);
+   a big graph's window and a scene never come here (`build-sim!`: starry).
+   → {group [id …]}. The layout (`build-sim!`), the grounds (`ground-shapes`) and
+   Reset layout read it; `group-of` inverts it."
+  [kg ids]
+  (when-not (:ontology-graph? kg)
+    (let [g (group-by #(or (get-in kg [:concepts % :kind]) ::untyped) (filter #(contains? (:concepts kg) %) ids))
+          typed (sort-by (juxt (comp - count val) (comp str key)) (dissoc g ::untyped))
+          g (if (> (count typed) 8)
+              (cond-> (into {::other (vec (mapcat val (drop 7 typed)))} (take 7 typed))
+                (g ::untyped) (assoc ::untyped (g ::untyped)))
+              g)]
+      (when (<= 2 (count g)) g))))
+
+(defn- group-of "Node id → its group, from `type-groups`' answer `gs`." [gs]
+  (into {} (for [[k ms] gs id ms] [id k])))
 
 (defn- jitter
   "A spot within ±`k` of [x y] that only id `id` decides — the same on every open, every browser."
@@ -932,13 +963,11 @@
         layers? (and (= :layers @layout-mode) (not (starry? kg)) (some #(= ord (:type %)) (:edges kg)))
         dep (when layers? (depths kg (filter (:concepts kg) ids)))
         maxd (apply max 0 (vals dep))
-        kind-of #(get-in kg [:concepts % :kind])
-        ;; 2–8 types (an ontology's nodes are types: none): GROUPS FIRST — each
+        ;; 2+ types (an ontology's nodes are types: none): GROUPS FIRST — each
         ;; type an area of its own (`group-areas`), its nodes kept inside it, so
         ;; the soft grounds behind them (`grounds`) never overlap
-        by-kind (when-not (or (:ontology-graph? kg) (starry? kg))
-                  (group-by kind-of (filter kind-of ids)))
-        grouped? (<= 2 (count by-kind) 8)
+        by-kind (when-not (starry? kg) (type-groups kg ids))
+        grouped? (some? by-kind)
         gap (if (and layers? (not grouped?)) 16 34)   ; an area has room: titles side by side
         ;; a disc's room in the layout (collide): a quarter more to grow when selected, a gap round it
         coll-r (fn [id] (+ (* 1.25 (base-r id)) gap))]
@@ -949,7 +978,9 @@
       (let [;; a first layout still running when the graph's rows grow (they arrive in
             ;; parts while it loads) starts again from the start: where it had got to
             ;; depends on the machine's speed, and the same graph must open the same
-            old (if (:young @sim-state) {} @positions)
+            ;; — only while they arrive (`store/loading?`): a live pull or the person's own add
+            ;; during the first layout keeps every node where it has got to
+            old (if (and (:young @sim-state) (store/loading?)) {} @positions)
             ;; where a kept node IS: its live spot, without `:node`, or each
             ;; new d3 node held the previous one: a chain growing with every rebuild
             kept-at (fn [id] (some-> (get old id) live (dissoc :node)))
@@ -973,12 +1004,13 @@
                                (sort-by (juxt (comp - count :ids) (comp str :k)))
                                vec)
                        ix (zipmap (map :k gs) (range))
+                       gof (group-of by-kind)
                        between (frequencies (keep (fn [{:keys [from to]}]
-                                                    (let [a (ix (kind-of from)) b (ix (kind-of to))]
+                                                    (let [a (ix (gof from)) b (ix (gof to))]
                                                       (when (and a b (not= a b)) [(min a b) (max a b)])))
                                                   links))
                        at0 (when (seq known)
-                             (mapv (fn [{:keys [ids]}] (when-let [c (centre (keep known ids))] [(- (:x c) mx) (- (:y c) my)])) gs))
+                             (mapv (fn [{:keys [ids]}] (when-let [c (centre (keep known (remove place-of ids)))] [(- (:x c) mx) (- (:y c) my)])) gs))
                        ;; layers: an area by its members' mean depth, prerequisites left
                        mean-d (fn [ids] (/ (reduce + (map #(get dep % 0) ids)) (count ids)))
                        want-x (when layers? (mapv #(* 0.8 col-w (- (mean-d (:ids %)) (/ maxd 2))) gs))]
@@ -1005,6 +1037,9 @@
                                                ;; author is looking: the canvas centre put proposals
                                                ;; half off a panned map
                                                (let [{:keys [x y]} (or (centre (keep known (get nbrs id)))
+                                                                       ;; nothing standing yet (a first layout): the layout's own
+                                                                       ;; origin — the canvas is wherever the last graph left it
+                                                                       (when (empty? known) {:x mx :y my})
                                                                        (let [{:keys [cx cy]} (or @vb {:cx mx :cy my})] {:x cx :y cy}))
                                                      [jx jy] (jitter id [x y] 80)]
                                                  {:x (or (when-not g (col-x id)) jx) :y jy}))
@@ -1110,7 +1145,7 @@
 ;; ontology graph's `:palette` (an engine graph field like `:color-scheme`, set
 ;; on #/ontology, carried to every data graph in its copy: `fold/vocabulary*`);
 ;; «calm» by default. Tokens `--pal-<name>-1` … `-8` (app.css, light and dark).
-(def palettes ["calm" "vivid" "earth" "ocean" "colour-blind"])
+(def palettes fold/palettes)
 
 (defn palette-color
   "Hue `i` (from 0, round the eight) of palette `pal` (unknown or nil: calm)."
@@ -1347,7 +1382,7 @@
             :let [^js bx (.get box-of id)]]
       (if bx
         ;; an ontology's box holds its title: the box (and the selected one's chips) is what to clear
-        (let [hw (+ 3 (aget bx 0)) hh (+ 3 (aget bx 1)) d (+ (outer-r bx) 24)]
+        (let [hw (+ 3 (aget bx 0)) hh (+ 3 (aget bx 1)) d (chip-d (outer-r bx))]
           (grid-add! nodes #js [(- x hw) (- y hh) (+ x hw) (+ y hh)] #js [(- x hw) (- y hh) (+ x hw) (+ y hh)])
           (when (= id sel)
             (doseq [ang [-35 35 145] :let [a (* (/ js/Math.PI 180) ang) cx (+ x (* d (js/Math.cos a))) cy (+ y (* d (js/Math.sin a)))]]
@@ -1362,9 +1397,9 @@
             b #js [(- x hw) (- by (* 0.8 fs) 2) (+ x hw) (+ by (* 0.25 fs) 2)]]
         (grid-add! nodes #js [x y rr] #js [(- x rr) (- y rr) (+ x rr) (+ y rr)])
         (grid-add! nodes b b)
-        ;; the selected topic's orbit chips (`orbit-chip`: at r + 24, 44 px targets)
+        ;; the selected topic's orbit chips (`orbit-chip`: at `chip-d`, 44 px targets)
         (when (= id sel)
-          (doseq [ang [-35 35 145] :let [a (* (/ js/Math.PI 180) ang) cx (+ x (* (+ r 24) (js/Math.cos a))) cy (+ y (* (+ r 24) (js/Math.sin a)))]]
+          (doseq [ang [-35 35 145] :let [a (* (/ js/Math.PI 180) ang) d (chip-d r) cx (+ x (* d (js/Math.cos a))) cy (+ y (* d (js/Math.sin a)))]]
             (grid-add! nodes #js [cx cy 22] #js [(- cx 22) (- cy 22) (+ cx 22) (+ cy 22)]))))))
     ;; a star system's arc names and their «+M» (`hood-marks`, drawn at its own font size)
     (doseq [{:keys [lx ly label n more mx my]} (:arcs hm)
@@ -1713,7 +1748,10 @@
       (if @level
         (some-> (js/document.elementFromPoint x y) (.closest "[data-hit]") open-hit!)
         ;; a tap on the map's ground clears the selection: the map undims (the calmer map)
-        (when-not (or @link-mode @path-from) (reset! graph-sel nil) (reset! edge-open nil))))))
+        ;; — and closes the node's popup with it: the popup is the selection's
+        (when-not (or @link-mode @path-from)
+          (reset! graph-sel nil) (reset! edge-open nil)
+          (when (= :concept (:view @route)) (goto! "#/")))))))
 
 (defn- glyph
   "Stroke icon inside the node, kintale style: drawn in the node's paper
@@ -1784,7 +1822,7 @@
   ;; covered the node's own rim, and a second tap to open a selected topic
   ;; armed its removal — «a course teaches this topic» on a course target, a
   ;; silent 6 s countdown on any other (2026-11-27)
-  (let [a (* (/ js/Math.PI 180) ang) d (+ rr 24)]
+  (let [a (* (/ js/Math.PI 180) ang) d (chip-d rr)]
     [:g {:class (str "orbit " cls)
          :transform (str "translate(" (* d (js/Math.cos a)) "," (* d (js/Math.sin a)) ")")
          ;; the node under the chip must not start a drag or a select
@@ -1797,7 +1835,7 @@
      [:circle.orbit-hit {:r 22}]
      body]))
 
-;; --- neighbourhood + rearrange (kintale graph tools / nav-tidy) -------
+;; --- neighbourhood + reset layout (kintale graph tools) -------
 
 (defonce ^:private adjacency-cache (atom [nil nil]))
 
@@ -3336,16 +3374,6 @@
         (when-let [kind (get-in skg [:concepts id :kind])]
           (item "nm-type" (t :ui/view-all-of-type {"{type}" (profile/kind-label (store/profile-of skg) kind)}) #(scene/select! (name kind))))]])))
 
-(defn- bfs-rings
-  "id -> hop distance from root; unreachable ids get (inc max-found)."
-  [root adj ids]
-  (loop [ring {root 0} frontier #{root} d 1]
-    (let [nxt (set (remove ring (mapcat #(adj % #{}) frontier)))]
-      (if (seq nxt)
-        (recur (into ring (map #(vector % d) nxt)) nxt (inc d))
-        (let [far (inc (apply max 0 (vals ring)))]
-          (into ring (map #(vector % far) (remove ring ids))))))))
-
 (defonce ^:private hub-cache (atom nil))
 (defn- hubs
   "Topics with three or more links: they keep their titles when zoomed far
@@ -3374,7 +3402,7 @@
       {:sel root :ids (conj (get (adjacency kg) root #{}) root)})))
 
 (defn- fit-all!
-  "Frame every node shown (kintale fit-to-ids): a rearrange, a layout switch,
+  "Frame every node shown (kintale fit-to-ids): a layout switch,
    «Fit» and the key 0; `readable?` (a graph's first open): at a readable zoom
    (`frame-readable`), round its middle when it cannot show them all."
   [pad & [readable?]]
@@ -3401,53 +3429,35 @@
 (defn- fit-btn []
   [:button.rbtn.nav-fit {:title (t :ui/fit) :aria-label (t :ui/fit) :on-click fit!} [icons/icon :fit]])
 
-(defn- rearrange!
-  "Ring layout by BFS depth from the selected node (or the best-connected
-   one): ring d at radius d·step, members spread evenly. The rings stay
-   PINNED (kintale relayout-pinned) — released on a timer the springs
-   pulled them apart again — and REPLACE the places the author dragged nodes
-   to: the rings are what this device remembers now."
+(defonce ^:private touched (r/atom #{}))   ; graphs whose star system or scene a drag moved this session (not remembered)
+
+(defn- resettable?
+  "Has the open graph's map moved off its first look — dragged places, or a drag
+   in a star system or a scene? Only then is «Reset layout» rendered."
+  []
+  (or (seq (get @places @store/current)) (contains? @touched @store/current)))
+
+(defn- reset-layout!
+  "«Reset layout» (Denis 2026-12-24: Rearrange never came back to the first look):
+   EXACTLY the first open's look — the same deterministic layout (`build-sim!` from
+   nothing known: grouped or not) and, once it settles, the same framing (`fit-all!`
+   readable, as on a first open) — this graph's dragged places forgotten; then a
+   snackbar whose Undo puts every place and the view back."
   [kg]
-  (cond
-    (starry? kg)
-    ;; a big graph's neighbourhood (or a scene): its own layout again, the drags forgotten
-    (do (when-not (scene-kg? kg) (forget-places!)) (swap! sim-state assoc :sig nil) (mount-map! kg))
-    ;; a graph laid out by its types' areas (`build-sim!`): that layout again from
-    ;; the start, the drags forgotten — the same as on a first open
-    (and (not (:ontology-graph? kg)) (<= 2 (count (distinct (keep :kind (vals (:concepts kg))))) 8))
-    (do (forget-places!) (reset! positions {}) (swap! sim-state assoc :sig nil) (mount-map! kg))
-    :else
-  (let [adj (adjacency kg)
-        ids (keys (:concepts kg))
-        root (or (focus-root)
-                 (first (sort-by (fn [id] [(- (count (adj id #{}))) id]) ids)))
-        rings (bfs-rings root adj ids)
-        by-ring (group-by val rings)
-        ^js hub (:node (pos root))
-        hx (if hub (.-x hub) 0) hy (if hub (.-y hub) 0)
-        step 170
-        ;; a ring is wide enough for its members side by side (a node and its
-        ;; label: `gap` apart) and outside the ring before it — fixed radii
-        ;; piled 40 nodes of one ring onto each other (2026-12-02)
-        gap 130
-        radius (reduce (fn [m d] (let [n (count (get by-ring d))
-                                       prev (get m (dec d) 0)]
-                                   (assoc m d (if (zero? d) 0 (max (+ prev step) (/ (* n gap) (* 2 js/Math.PI)))))))
-                       {} (sort (keys by-ring)))]
-    (doseq [[d members] by-ring
-            :let [ms (sort (map key members)) n (count ms)]
-            [i id] (map-indexed vector ms)]
-      (when-let [^js nd (:node (pos id))]
-        (let [a (+ (* 2 js/Math.PI (/ i (max n 1))) (* d 0.4))
-              r (get radius d)
-              x (+ hx (* r (js/Math.cos a))) y (+ hy (* r (js/Math.sin a)))]
-          (set! (.-x nd) x) (set! (.-y nd) y)
-          (set! (.-fx nd) x) (set! (.-fy nd) y))))
-    (place! (into {} (for [id ids :let [^js nd (:node (pos id))] :when (and nd (some? (.-fx nd)))]
-                       [id [(.-fx nd) (.-fy nd)]]))
-            true)
-    (reheat!)
-    (js/setTimeout (fn [] (cool!) (fit-all! 90)) 250))))
+  (let [g @store/current before (get @places g) view @vb]
+    (when-not (scene-kg? kg) (forget-places!))
+    (swap! touched disj g)
+    (reset! positions {})
+    (swap! sim-state assoc :sig nil :young false)
+    (mount-map! kg)
+    (snack! (t :ui/layout-reset)
+            {:label (t :ui/undo)
+             :run (fn []
+                    (when (and (= g @store/current) (seq before)) (place! before true))
+                    ;; the places pinned again where they were, every other node from where it is now
+                    (swap! sim-state assoc :sig nil)
+                    (mount-map! (or (scene/kg) (store/kg)))
+                    (reset! vb view))})))
 
 (defn- course-focus
   "When a course is open: its targets and their requires-closure — the map
@@ -3592,10 +3602,10 @@
                               ;; nodes shoots them to the moon»)
                               (if (.-dragged n)
                                 ;; dropped: it stays where the author put it, remembered
-                                ;; on this device (Rearrange or a layout switch forgets it)
+                                ;; on this device (Reset layout or a layout switch forgets it)
                                 (do (cool!)
                                     ;; a star system or a scene is laid out anew each time: a drag there lasts until then
-                                    (when-not (starry? kg) (place! {id [(.-fx n) (.-fy n)]})))
+                                    (if (starry? kg) (swap! touched conj @store/current) (place! {id [(.-fx n) (.-fy n)]})))
                                 (node-click id)))))
            :on-pointer-cancel #(end-press!)
            :on-touch-end (fn [^js e] (when @held-lift (reset! held-lift false) (.preventDefault e)))}
@@ -3803,29 +3813,35 @@
    the links between two grounds, one per pair (drawn bundled while nothing is
    selected). Once per publish of `positions` (`ps`): a big map's ticks do not move them."
   [kg ids edges ps]
+  ;; ponytail: once per publish of `positions` — past 150 nodes (`live-only`) that is only when
+  ;; the layout settles, so the grounds lag a running layout or a drag and catch up at its end
+  ;; (end.publish); per-tick grounds from the sim's nodes if a big grouped map needs them live
   (let [[k v] @grounds-memo]
     (if (and k (identical? (k 0) ps) (identical? (k 1) (:concepts kg)) (identical? (k 2) (:edges kg)) (= (k 3) (count ids)))
       v
-      (let [kind-of #(get-in kg [:concepts % :kind])
-            groups (group-by kind-of ids)
-            v (when (<= 2 (count groups) 8)
+      (let [groups (type-groups kg ids)
+            gof (group-of groups)
+            ;; a node the author dragged (a remembered place, or held now): out of its area —
+            ;; its ground stays where the area is, a faint tether to it (`grounds`)
+            held? (fn [id] (or (place-of id) (some-> ^js (:node (get ps id)) .-fx some?)))
+            v (when groups
                 (let [gs (vec (for [[kind ms] (sort-by (comp str key) groups)
-                                    :when (and kind (>= (count ms) 2))
-                                    :let [at (keep (fn [id] (when-let [q (pos id)] [(:x q) (:y q) (base-r id)])) ms)]
-                                    :when (>= (count at) 2)
+                                    :when (>= (count ms) 2)
+                                    :let [at (keep (fn [id] (when-let [q (and (not (held? id)) (pos id))] [(:x q) (:y q) (base-r id)])) ms)]
+                                    :when (seq at)
                                     :let [cx (/ (+ (apply min (map first at)) (apply max (map first at))) 2)
                                           cy (/ (+ (apply min (map second at)) (apply max (map second at))) 2)]]
-                                {:kind kind :n (count ms) :c [cx cy]
+                                {:kind kind :n (count ms) :c [cx cy] :held (filterv held? ms)
                                  :r (+ ground-pad (apply max (map (fn [[x y r]] (+ r (js/Math.hypot (- x cx) (- y cy)))) at)))}))
                       touch? (some (fn [[a b]] (< (js/Math.hypot (- (first (:c a)) (first (:c b))) (- (second (:c a)) (second (:c b)))) (+ (:r a) (:r b))))
                                    (for [i (range (count gs)) j (range (inc i) (count gs))] [(gs i) (gs j)]))
                       on (set (map :kind gs))]
                   (when (and (>= (count gs) 2) (not touch?))
-                    {:gs gs
-                     :bands (for [[[a b] n] (frequencies (keep (fn [{:keys [from to]}]
-                                                                 (let [a (kind-of from) b (kind-of to)]
-                                                                   (when (and (not= a b) (on a) (on b)) (sort-by str [a b]))))
-                                                               edges))]
+                    {:gs gs :of gof
+                     :bands (for [[[a b] n] (sort-by (comp str key) (frequencies (keep (fn [{:keys [from to]}]
+                                                                                         (let [a (gof from) b (gof to)]
+                                                                                           (when (and a b (not= a b) (on a) (on b)) (vec (sort-by str [a b])))))
+                                                                                       edges)))]
                               {:a a :b b :n n})})))]
         (reset! grounds-memo [[ps (:concepts kg) (:edges kg) (count ids)] v])
         v))))
@@ -3840,12 +3856,18 @@
   (let [p (store/profile-of kg)
         c-of (into {} (map (juxt :kind :c) gs))]
     [:g.grounds {:aria-hidden true}
-     (for [{:keys [kind n] [cx cy] :c r :r} gs
-           :let [c (or (:color (graph-type-style kg kind)) "var(--muted)")]]
-       ^{:key kind}
-       [:g.ground
+     (for [{:keys [kind n held] [cx cy] :c r :r} gs
+           :let [own? (not (#{::untyped ::other} kind))
+                 c (or (when own? (:color (graph-type-style kg kind))) "var(--muted)")]]
+       ^{:key (str kind)}
+       [:g.ground {:data-group (case kind ::untyped "untyped" ::other "other" (str kind))}
         [:circle {:cx cx :cy cy :r r :style {:fill c}}]
-        [:text.ground-name {:x cx :y (- cy r 20)} (profile/kind-label p kind)]
+        ;; a dragged member's faint tether back to its ground's rim
+        (for [id held :let [q (pos id)] :when q
+              :let [dx (- (:x q) cx) dy (- (:y q) cy) d (js/Math.hypot dx dy)] :when (> d r)]
+          ^{:key id} [:line.tether {:x1 (:x q) :y1 (:y q) :x2 (+ cx (* r (/ dx d))) :y2 (+ cy (* r (/ dy d)))}])
+        [:text.ground-name {:x cx :y (- cy r 20)}
+         (case kind ::untyped (t :ui/ground-untyped) ::other (t :ui/ground-other) (profile/kind-label p kind))]
         [:text.ground-n {:x cx :y (- cy r 7)} (tn n [:ui/n-nodes-1 :ui/n-nodes-2 :ui/n-nodes-5])]])
      (for [{:keys [a b n]} bands
            :let [[ax ay] (c-of a) [bx by] (c-of b) f #(.toFixed ^js % 1)]]
@@ -3892,7 +3914,9 @@
       ;; build-sim! reads the layout in did-update, outside the render: deref'd
       ;; here so a switch re-renders and lays out at once — not at the next
       ;; publish, which a cooling small graph no longer makes every tick
-      @layout-mode
+      (let [_ @layout-mode
+            ;; the big graph's neighbourhood, ONCE a render (`hood` moves its centre and the window)
+            hd (hood kg)]
       ;; the map's colour scheme is a graph property (Denis 2026-11-19); a
       ;; graph describing types defaults to the blueprint look
       [:div.map-wrap {:class (str "scheme-" (color-scheme kg))}
@@ -3901,7 +3925,7 @@
        (when (store/loading?) [:div.hood-note.graph-loading (t :ui/server-graphs-loading)])
        ;; a big graph says what part of it the map shows, and how to move;
        ;; the view bar (wiki/Views.md) is over every map — a scene's in place of the levels
-       (let [{:keys [centre ids kind] :as h} (hood kg)
+       (let [{:keys [centre ids kind] :as h} hd
              home-hood? (and h (not kind))]
          [:<>
           (when home-hood?
@@ -3953,7 +3977,7 @@
                                   ;; the level's ground: where the map is, at a glance (a view: the system's)
                                   (when-not (scene/on?) (case (first @level) :galaxy " lvl-galaxy" :universe " lvl-universe" nil))
                                   ;; a selection on the map: CSS dims all but its neighbourhood (`.near`, `.edge.lit`)
-                                  (when (and (not @level) (sel-focus kg (some-> (hood kg) :ids set))) " has-sel"))
+                                  (when (and (not @level) (sel-focus kg (some-> hd :ids set))) " has-sel"))
                       ;; graph units per screen px — a «+N» chip's own scale (kept within reason far out)
                       :style (merge {"--chip-k" (when-let [{:keys [w]} @vb] (-> (/ w (max 1 @canvas-w)) (max 0.5) (min 2.5)))
                                      ;; a link's width: graph units at 1:1 and closer, never under its px far out
@@ -3969,12 +3993,15 @@
                       :on-pointer-down bg-down! :on-pointer-move bg-move!
                       :on-pointer-up bg-up! :on-pointer-cancel bg-up!}
           [:defs
-           ;; small arrowheads (quiet links); a lit link's in its colour
+           ;; slim arrowheads (Denis 2026-12-24: «a bit more elegant»): a narrow, slightly
+           ;; concave head, 5 × 4 units on a 1.1-unit link — in stroke widths, so it
+           ;; scales with its link (and the zoom); its tip at the path's end, solid on a
+           ;; dashed link; the link's colour (a lit link's), its opacity (the path's own)
            (for [id ["arrow" "arrow-hi"]]
              ^{:key id}
-             [:marker {:id id :viewBox "0 0 10 10" :refX 8 :refY 5
-                       :markerWidth 6 :markerHeight 6 :orient "auto-start-reverse"}
-              [:path {:d "M 0 1 L 9 5 L 0 9 z"}]])]
+             [:marker {:id id :viewBox "0 0 10 8" :refX 10 :refY 4 :markerUnits "strokeWidth"
+                       :markerWidth 4.5 :markerHeight 3.6 :orient "auto-start-reverse"}
+              [:path {:d "M0,0 L10,4 L0,8 L2.5,4 z"}]])]
           ;; a big graph's galaxy or universe instead of the star system
           (if (and @level (big? kg))
             [level-picture kg]
@@ -3982,7 +4009,7 @@
                 ps @positions   ; deref: a publish re-renders (a tick only moves elements — draw-live!)
                 marks (chat/pending-marks)
                 ;; a big graph: only the neighbourhood is drawn
-                shown (some-> (hood kg) :ids set)
+                shown (some-> hd :ids set)
                 sf (sel-focus kg shown)
                 cf (course-focus kg)
                 sel (:sel sf)
@@ -4003,7 +4030,8 @@
                 ;; between two grounds bundled into one band per pair (`ground-shapes`)
                 gr (when-not (or shown (:ontology-graph? kg)) (ground-shapes kg node-ids edges ps))
                 gk (some->> (:gs gr) (map :kind) set)
-                kind-of #(get-in kg [:concepts % :kind])]
+                ;; a node's group (its type, «Untyped», «Other types»: `type-groups`)
+                kind-of (if gr (:of gr) #(get-in kg [:concepts % :kind]))]
             ;; FAINTER LINKS when nothing is selected: on a dense map (more than two
             ;; links a node) fainter still; `quiet` — a busy map keeps only its top
             ;; titles at mid zoom (`ranked`); `bundled` — links between grounds as bands
@@ -4035,7 +4063,7 @@
                        (btn "ego-more ego-less" mx my (if (pos? more) "1.3em" 0) "−" (t :ui/fold-back) #(open! centre :arcs key true)))])]))
              ;; a star system: the links that hold it (star — planet — moon) drawn,
              ;; the ones across it faint — they crossed it every which way
-             (let [h (hood kg)
+             (let [h hd
                    tree (when shown (or (:tree h) (when-let [par (or (:parent h) (when-not (:kind h) {}))] (set (map (fn [[k v]] #{k v}) par)))))]
                (for [e edges
                      :let [{:keys [from to]} e
@@ -4075,7 +4103,7 @@
                     ^{:key (str "lbl" e)} [edge-text e label (let [[at crowded?] (get spots (label-key e))] [at (or crowded? (not l?))]) l?])]))]))
           (when-not (or @level (scene-kg? kg))
             (for [g (filter #(= :concept (:of (val %))) (:proposals kg))]
-              ^{:key (key g)} [ghost-node g]))])])}))
+              ^{:key (key g)} [ghost-node g]))])]))}))
 
 ;; --- forms ------------------------------------------------------------------
 
@@ -5214,7 +5242,7 @@
          ^{:key (str (name dir) rel)}
          [:div.rel-group {:class (name dir)}
           [:button.rel-group-head {:aria-expanded open? :on-click #(swap! rel-folds assoc k (not open?))}
-           [:span.rel-group-label label (if (= :out dir) " →" " ←")]
+           [:span.rel-group-label (profile/heading label) (if (= :out dir) " →" " ←")]
            [:span.rel-group-n (count g)]
            [:span.rel-group-tw {:aria-hidden true} (if open? "▾" "▸")]]
           (when open?
@@ -5337,10 +5365,10 @@
             (when-let [n (not-empty (filter #(= id (first (fields/problem-at %))) (typing/problems (fold/defined kg))))]
               [:a.badge.problem-badge {:href "#/ontology" :title (t :ui/model-problems-badge {"{n}" (count n)})}
                (t :ui/model-problems-badge {"{n}" (count n)})]))
-          [:button.rbtn.sm.node-link {:title (t :ui/node-copy-link) :aria-label (t :ui/node-copy-link)
-                                      :on-click #(copy-link! (href-of (with-graph (str "#/c/" (js/encodeURIComponent id)) @store/current)))}
-           [icons/icon :link]]
-          [win-tools win-size]]
+          [win-tools win-size
+           [:button.rbtn.sm.node-link {:title (t :ui/node-copy-link) :aria-label (t :ui/node-copy-link)
+                                       :on-click #(copy-link! (href-of (with-graph (str "#/c/" (js/encodeURIComponent id)) @store/current)))}
+            [icons/icon :link]]]]
          (when from
            [:p.include-origin (t :ui/included-from-version {"{title}" (:title from) "{v}" (or (:version from) "?")})])
          (when record?
@@ -5360,7 +5388,7 @@
          (when-let [gs (seq (get (fold/link-gaps kg) id))]
            [:p.node-gaps.link-gaps (t :ui/link-gaps) ": "
             (str/join " · " (for [{:keys [relation to min have]} gs]
-                              (str (edge-label kg relation) " → " (profile/kind-label (store/profile-of kg) to) " (" have "/" min ")")))])
+                              (str (profile/heading (edge-label kg relation)) " → " (profile/kind-label (store/profile-of kg) to) " (" have "/" min ")")))])
          ;; what the server's add-ons say of it (E13), each marked with its add-on's name
          [fields/addon-gaps (filter #(= id (:node %)) (sync/addon-problems @store/current))]
          ;; what the add-ons offer to do with it (E2): only the actions that apply, for this person
@@ -8327,8 +8355,10 @@
           [:button.rbtn.nav-link (assoc (named :ui/link) :class (when @link-mode "on") :aria-pressed (boolean @link-mode)
                                         :on-click #(swap! link-mode (fn [m] (when-not m {:from nil}))))
            [icons/icon :link]])
-        [:button.rbtn.nav-tidy (assoc (named :ui/tidy) :on-click #(rearrange! (or (scene/kg) (store/kg))))
-         [icons/icon :tidy]]
+        ;; only when the map has moved off its first look (absence, never disabled)
+        (when (resettable?)
+          [:button.rbtn.nav-reset (assoc (named :ui/reset-layout) :on-click #(reset-layout! (or (scene/kg) (store/kg))))
+           [icons/icon :tidy]])
         (when (and writable? (fold/courseable? kg))
           [:a.rbtn.nav-course (assoc (named :ui/course) :href "#/course/new") [icons/icon :notes]])
         [:button.rbtn.nav-search (assoc (named (case (graph-kind kg) :learning :ui/search :ontology :ui/search-type :ui/search-node))

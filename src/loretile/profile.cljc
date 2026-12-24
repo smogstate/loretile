@@ -97,6 +97,15 @@
    ;; the palette its types without a colour take (ui/palettes)
    [:palette {:optional true} :string]])
 
+
+(defn heading
+  "A word of the ontology — a relation's, read with `label` — as a HEADING or a label
+   (a popup's link group, a form's section, a case page's part group): its first
+   letter upper-cased, in any alphabet, the rest as written. Display only: the
+   stored word stays; in a sentence (a name on the map, «X requires Y») it is
+   shown as written."
+  [s]
+  (let [s (str s)] (if (= "" s) s (str (str/upper-case (subs s 0 1)) (subs s 1)))))
 (defn qname
   "An id's whole name: a keyword without its colon, its prefix kept — an
    INCLUDED declaration is `prefix/name` (wiki/Ontology-Includes.md § 2.0b),

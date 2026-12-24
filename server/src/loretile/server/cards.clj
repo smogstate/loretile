@@ -457,25 +457,32 @@
   "Card `c` as the browser shows it: its form's fields (typing/describe of
    its graph's ontology, `profiles` gid → profile) and its type's `wizard`
    pages, its client's `decide-url` / `upload-url` when it decides at its own
-   edge, and `:node` — the node its conversation is on (a case's card links
-   to its case)."
+   edge; `:node` — the node its conversation is on (a case's card links to
+   its case) — comes with it from its query (`with-node`)."
   [profiles c]
-  (let [cl (client-settings (:client c))
-        node (ffirst (q "SELECT json_extract(target, '$.id') FROM conversations WHERE id=? AND json_extract(target, '$.kind')='node'" (:conversation c)))]
+  (let [cl (client-settings (:client c))]
     (cond-> c
       (:form c) (assoc :fields (:fields (typing/describe (profiles (:graph c)) (keyword (:form c)))))
       ;; its type's wizard, pages resolved (loretile.wizard): the card walks its form in them
       (:form c) (as-> c (if-let [w (wizard/pages (profiles (:graph c)) (keyword (:form c)))] (assoc c :wizard w) c))
       (:decide-url cl) (assoc :decide-url (:decide-url cl))
-      (:upload-url cl) (assoc :upload-url (:upload-url cl))
-      node (assoc :node node))))
+      (:upload-url cl) (assoc :upload-url (:upload-url cl)))))
+
+(def ^:private node-col
+  "SQL: the node a card's conversation (joined as `v`) is on, or NULL — beside `card-cols`, in the same query."
+  "CASE WHEN json_extract(v.target, '$.kind')='node' THEN json_extract(v.target, '$.id') END")
+
+(defn- with-node "A row of `card-cols` + `node-col` → the card with its `:node`." [row]
+  (let [c (->card row) n (nth row 26 nil)] (cond-> c n (assoc :node n))))
+
+(def ^:private card-cols-c (str/join ", " (map #(str "c." (str/trim %)) (str/split card-cols #","))))
 
 (defn- open-cards
   "Open cards not past their deadline whose roles meet `roles` (nil: every
    one) and that exclude none of `ids`, by deadline (none last), at most 200."
   [roles ids]
   (let [[rsql rps] (when roles (roles-in roles))]
-    (map ->card (apply q (str "SELECT " (str/join ", " (map #(str "c." (str/trim %)) (str/split card-cols #","))) " FROM cards c
+    (map with-node (apply q (str "SELECT " card-cols-c ", " node-col " FROM cards c LEFT JOIN conversations v ON v.id=c.conversation
                               WHERE c.status='open' AND (coalesce(c.decidable_until, c.deadline) IS NULL OR coalesce(c.decidable_until, c.deadline) > ?)"
                               rsql
                               " AND NOT EXISTS (SELECT 1 FROM json_each(c.exclude) WHERE value IN (" (str/join "," (repeat (count ids) "?")) "))
@@ -509,19 +516,28 @@
 
 (defn- why-not
   "Why `person` may not decide card `c` now — decided | withdrawn | expired
-   | excluded | role — as claim! would judge it, or nil: they may (`:for`
+   | excluded | role — exactly as claim! would judge it (roles as decide!
+   reads them: nil, never signed in, is «role»), or nil: they may (`:for`
    the absent person they would decide it for, E9)."
   [c person check-roles?]
-  (let [roles (person-roles person check-roles?)]
+  (let [roles (when check-roles? (people/roles-of (:id person)))]
     (cond
       (#{"decided" "withdrawn"} (:status c)) {:why (:status c)}
       (or (= "expired" (:status c)) (some-> (until-of c) (< (now)))) {:why "expired"}
       (excluded? c (:id person)) {:why "excluded"}
-      (and roles (roles-problem c roles))
-      (if-let [d (when (nil? (roles-problem c (people/held-roles (:id person))))
-                   (first (filter #(and (nil? (roles-problem c (:roles %))) (not (excluded? c (:id %)))) (delegators-of (:id person)))))]
-        {:for (select-keys d [:id :name])}
-        {:why "role"}))))
+      (and check-roles? (roles-problem c roles))
+      ;; claim!'s stand-in: a delegator whose roles meet the card, for a card whose roles the person holds themself
+      (let [covered (filter #(nil? (roles-problem c (:roles %))) (delegators-of (:id person)))
+            fits (when (nil? (roles-problem c (people/held-roles (:id person)))) covered)]
+        (if-let [d (first (remove #(excluded? c (:id %)) fits))]
+          {:for (select-keys d [:id :name])}
+          {:why (if (seq fits) "excluded" "role")})))))
+
+(def ^:private narrow-keys
+  "What a reader who may NOT decide a card sees of it — what a conversation's message gives
+   (`conversations` cards-of) and where the case waits: never its exclusions, values, reason,
+   client, ticket or for whom it was decided."
+  [:id :graph :status :title :outcomes :deadline :decided-by :decider-name :outcome :claimed-at :roles :context-ref :node])
 
 (defn on-node
   "The cards of graph `gid`'s conversations on node `nid` (a case): the
@@ -530,12 +546,14 @@
    (`for-browser`) with, for `person`, `:may` true or `:why` not (`why-not`)."
   [person check-roles? gid nid run]
   (let [profiles (memoize #(fold/profile (graphs/heads %)))]
-    (vec (for [c (map ->card (q (str "SELECT " card-cols " FROM cards WHERE conversation IN
-                                      (SELECT id FROM conversations WHERE graph=? AND json_extract(target, '$.kind')='node' AND json_extract(target, '$.id')=?)
-                                      AND (status='open' OR context_ref=?) ORDER BY created")
-                                gid nid (str run)))
+    (vec (for [c (map #(assoc (->card %) :node nid)
+                      (q (str "SELECT " card-cols " FROM cards WHERE conversation IN
+                               (SELECT id FROM conversations WHERE graph=? AND json_extract(target, '$.kind')='node' AND json_extract(target, '$.id')=?)
+                               AND (status='open' OR context_ref=?) ORDER BY created")
+                         gid nid (str run)))
                :let [{:keys [why] :as w} (why-not c person check-roles?)]]
-           (merge (for-browser profiles c) (if why w (assoc w :may true)))))))
+           ;; one who may not decide it sees only what its conversation shows (`narrow-keys`)
+           (if why (merge (select-keys c narrow-keys) w) (merge (for-browser profiles c) w {:may true}))))))
 
 (defn stamp
   "What moves when a card that may be `person`'s does — posted, decided,

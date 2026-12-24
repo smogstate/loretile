@@ -151,13 +151,38 @@
 (defn- readable-kg [gid who]
   (when (and (string? gid) (may? gid who)) (when-let [p (prefix-of gid)] (when-let [kg (:kg (graphs/kg-of gid))] [kg p]))))
 
+(defn- naming
+  "What a reader names case `cid` (node `n`, `prop` its kg's reader) by:
+   Flow titles a case «<process> <id>» — its own id or its entity's — so
+   beside `:title` it says `:raw?` (only that), the process's title
+   (`:process-title`, `:process-i18n`: the reader's language), an entity
+   case's entity's own title in its graph when `who` may read it
+   (`:entity-title`), and `:started` (its first step run's start) — the
+   browser names it from these (loretile.processes/case-title)."
+  [kg gid prop who cid n started]
+  (let [pid (when (string? gid) (second (re-find cases-re gid)))
+        pn (get-in kg [:concepts pid])
+        eg (prop n "entity-graph") en (prop n "entity-node")
+        title (:title n)
+        et (when (and (string? eg) (string? en) (may? eg who)) (:title (get-in (:kg (graphs/kg-of eg)) [:concepts en])))]
+    (cond-> {:title (or title cid)
+             :raw? (or (nil? title) (= title cid) (str/ends-with? title (str " " cid)) (and (string? en) (str/ends-with? title (str " " en))))}
+      pn (assoc :process-title (:title pn) :process-i18n (:i18n pn))
+      et (assoc :entity-title et)
+      started (assoc :started started))))
+
 (defn- cases-in
-  "The cases of cases graph `cg` (the nodes with a pack `state`): [{:graph :id :title :state}]."
+  "The cases of cases graph `cg` (the nodes with a pack `state`): [{:graph :id :title :state}
+   and `naming`'s]."
   [cg who]
   (when-let [[kg p] (readable-kg cg who)]
-    (let [{:keys [prop]} (reader kg p)]
+    (let [{:keys [prop of-kind]} (reader kg p)
+          ;; each case's first step run's start (a run's id is «<case>/…»)
+          started (reduce (fn [m [rid r]] (let [i (str/index-of rid "/") at (prop r "started-at")]
+                                            (if (and i (string? at)) (update m (subs rid 0 i) #(if (and % (neg? (compare % at))) % at)) m)))
+                          {} (of-kind "StepRun"))]
       (for [[id n] (:concepts kg) :let [s (prop n "state")] :when (string? s)]
-        {:graph cg :id id :title (or (:title n) id) :state s}))))
+        (merge {:graph cg :id id :state s} (naming kg cg prop who id n (started id)))))))
 
 (defn process
   "Process `pid` of definitions graph `gid`: {:title :graph :diagram :release
@@ -246,37 +271,48 @@
           (seq receipts) {:kind "system" :name (some :channel receipts)})))
 
 (defn- ending
-  "The outcomes of the step run `run` of kg `kg` (pack prefix `p`) ran that
-   END its case: those whose way (`next`, diagram `d`) leads to a last step
-   — one with no way on. → [outcome …]."
-  [kg p d run]
-  (let [{:keys [out]} (reader kg p)
-        step (:to (first (out run "run-of")))
-        nexts (filter #(= "next" (:kind %)) (:edges d))
-        onward (set (map :from nexts))]
-    (vec (distinct (for [e nexts :when (and step (= step (:from e)) (not (onward (:to e))))
+  "The outcomes of the step run `run` (`out` its kg's reader) that END its case:
+   those whose `next` way leads DIRECTLY to a last step — one with no way on at
+   all; a deadline way counts as onward, never as an end. → [outcome …].
+   ponytail: one hop — an outcome reaching a last step only through automatic
+   steps (Approve → Book → Done) is not told; walking them needs the pack to say
+   which steps a case never waits at (every way here reaches Notify)."
+  [out d run]
+  (let [step (:to (first (out run "run-of")))
+        ways (group-by :from (filter #(#{"next" "deadline"} (:kind %)) (:edges d)))]
+    (vec (distinct (for [e (ways step) :when (and step (= "next" (:kind e)) (empty? (ways (:to e))))
                          o (:outcomes e)]
                      o)))))
+
+(defn ^:private case-graph
+  "What `with-case` reads of cases graph `gid`, once: {:kg :out :d} or nil."
+  [gid]
+  (let [pid (when (string? gid) (second (re-find cases-re gid)))
+        p (when pid (prefix-of gid))
+        kg (when p (:kg (graphs/kg-of gid)))]
+    (when kg
+      (let [{:keys [out]} (reader kg p)] {:kg kg :out out :d (diagram kg p pid)}))))
 
 (defn with-case
   "Task card `c`, when it is a case's (its graph a cases graph, its
    conversation on a node there), with that case — `:case` {:graph :id},
-   `:step` it waits at (its `context-ref` run's step, else the case's
-   current one's) — and `:ends`, the outcomes that end the case (`ending`):
-   they ask to be confirmed. Another card as it is."
-  [c]
-  (let [gid (:graph c)
-        pid (when (string? gid) (second (re-find cases-re gid)))
-        p (when (and pid (:node c)) (prefix-of gid))
-        kg (when p (:kg (graphs/kg-of gid)))]
-    (if-not kg
-      c
-      (let [{:keys [out]} (reader kg p)
-            run (or (when (get-in kg [:concepts (:context-ref c)]) (:context-ref c))
-                    (:to (first (out (:node c) "current"))))]
-        (assoc c :case {:graph gid :id (:node c)}
-               :step (:to (first (out run "run-of")))
-               :ends (if run (ending kg p (diagram kg p pid) run) []))))))
+   `:step` it waits at (its `context-ref` run's step; with no context-ref,
+   the case's current one's) — and `:ends`, the outcomes that end the case
+   (`ending`): they ask to be confirmed — only off the card's OWN run (a
+   context-ref not written yet: none, never another step's). Another card as
+   it is. `graph-of` gid → `case-graph` (memoised by the caller over a list)."
+  ([c] (with-case case-graph c))
+  ([graph-of c]
+   (if-let [{:keys [kg out d]} (when (:node c) (graph-of (:graph c)))]
+     (let [own (when (get-in kg [:concepts (:context-ref c)]) (:context-ref c))
+           run (or own (when (nil? (:context-ref c)) (:to (first (out (:node c) "current")))))]
+       (assoc c :case {:graph (:graph c) :id (:node c)}
+              :step (:to (first (out run "run-of")))
+              :ends (if own (ending out d own) [])))
+     c)))
+
+(defn with-cases "Task cards `cs` each `with-case`, each cases graph read once." [cs]
+  (let [g (memoize case-graph)] (mapv #(with-case g %) cs)))
 
 (defn case-of
   "Case `cid` of cases graph `gid`: {:case {:id :title :state :initiator :release
@@ -315,8 +351,9 @@
             parts (for [e (:edges kg) :let [rel (typing/key-name (:type e)) n (cs (:to e))]
                         :when (and (= cid (:from e)) n (not (str/starts-with? rel pre)))]
                     {:relation rel :id (:to e) :title (or (:title n) (:to e)) :type (some-> (:kind n) typing/key-name) :fields (fields-of n)})]
-        {:case (cond-> {:id cid :title (or (:title c) cid) :state (prop c "state") :initiator (prop c "initiator") :release (prop c "release")
-                        :fields (fields-of c)}
+        {:case (cond-> (merge {:id cid :state (prop c "state") :initiator (prop c "initiator") :release (prop c "release")
+                               :fields (fields-of c)}
+                              (naming kg gid prop who cid c (:started (first runs))))
                  (seq parts) (assoc :parts (vec (sort-by (juxt :relation :id) parts)))
                  ;; what the form picked in the graph Start ran on: ids there (an edge cannot cross graphs)
                  (seq (prop c "references")) (assoc :references {:graph (prop c "references-graph") :ids (prop c "references")}))
@@ -325,9 +362,9 @@
          :diagram (when pid (diagram kg p pid))
          :current (some #(when (= cur (:id %)) (:step %)) runs)
          ;; the cards the case waits on, each with whether THIS person may decide it, else why not
-         :cards (mapv (fn [k] (cond-> (with-case k)
+         :cards (mapv (fn [k] (cond-> k
                                 (and (= "excluded" (:why k)) (some? (:id who)) (= (:id who) (prop c "initiator"))) (assoc :why "initiator")))
-                      (cards/on-node who (access/on?) gid cid cur))
+                      (with-cases (cards/on-node who (access/on?) gid cid cur)))
          :done (vec (distinct (keep #(when (:ended %) (:step %)) runs)))}))))
 
 (defn api

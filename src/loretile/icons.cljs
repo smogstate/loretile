@@ -65,6 +65,7 @@
    :moon ["M20.5 14.8A8 8 0 0 1 9.2 3.5 7 7 0 1 0 20.5 14.8z"]
    :minus ["M6 12h12"]
    :expand ["M8 3H3v5" "M16 3h5v5" "M3 16v5h5" "M21 16v5h-5"]
+   :restore ["M8 8h12v12H8z" "M4 16V4h12"]
    :shrink ["M8 3v5H3" "M16 3v5h5" "M8 21v-5H3" "M16 21v-5h5"]
    ;; «Fit»: the frame round what the map shows
    :fit ["M8 3H3v5" "M16 3h5v5" "M3 16v5h5" "M21 16v5h-5" "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"]
@@ -116,7 +117,11 @@
    :play ["M8 5.5v13l10.5-6.5z"]
    ;; an AI step's glyph (loretile.processes)
    :spark ["M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z" "M19 15l.8 2.2 2.2.8-2.2.8L19 21l-.8-2.2-2.2-.8 2.2-.8z"]
-   :pencil ["M17 3.5l3.5 3.5L8 19.5H4.5V16z" "M14.5 6l3.5 3.5"]})
+   :pencil ["M17 3.5l3.5 3.5L8 19.5H4.5V16z" "M14.5 6l3.5 3.5"]
+   ;; the filter panel (loretile.filters): the applied one (a disc filled by CSS), reset, by field
+   :check-circle ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z" "M8 12.5l2.7 2.7L16 9.5"]
+   :reset ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z" "M9 9l6 6" "M15 9l-6 6"]
+   :sliders ["M4 7h9" "M17 7h3" "M15 5v4" "M4 12h3" "M11 12h9" "M9 10v4" "M4 17h11" "M19 17h1" "M17 15v4"]})
 
 (defn icon
   ([k] (icon k nil))

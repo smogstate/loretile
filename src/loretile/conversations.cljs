@@ -203,12 +203,16 @@
   (js/setInterval #(when-not js/document.hidden (poll!)) 10000)
   (.addEventListener js/document "visibilitychange" #(when-not js/document.hidden (poll!))))
 
-(defn- read-only-words
-  "Why a person writes nothing in graph `gid`'s conversations: an example's
-   original is duplicated to discuss it; any other graph (a cases graph, one
-   they only view) is their role's to say — no «example» there."
-  [gid]
-  (if (store/demo-original? gid) :ui/conv-demo-read-only :ui/conv-viewer-read-only))
+;; who talks (access/op-roles "conversations"): anyone who may READ the graph starts,
+;; posts, @mentions — a demo's original and a graph shared as viewer too: a conversation
+;; is no graph write. Only the global «viewer» role writes nothing (main/role-refusal).
+(defn- mute? "Writes this person nothing in any conversation?" [] store/viewer?)
+
+(defn- may-resolve?
+  "May this person resolve or reopen conversation `c` of `gid`: they started
+   it, or they write the graph."
+  [gid c]
+  (and (not (mute?)) (or (not (store/read-only? gid)) (= (:id (identity/current)) (get-in c [:opened :by])))))
 
 (defn- people-of [gid]
   (let [ps (get @people gid)]
@@ -431,9 +435,12 @@
        decided
        [:p.muted.conv-chg-decided
         (t (if (= "accepted" decided) :ui/conv-card-accepted-by :ui/conv-card-discarded-by) {"{name}" (:name card)})
-        (when (and (= "accepted" decided) (:change card) (= "open" status) (not (store/read-only? gid)))
+        (when (and (= "accepted" decided) (:change card) (= "open" status) (may-resolve? gid c))
           [:button.conv-resolve-with {:on-click #(resolve! gid cid (card-line card siblings) (:change card))} (t :ui/conv-resolve-with)])]
-       (and (= gid @store/current) (:apply! @assistant) (not (store/read-only? gid)))
+       ;; accepting WRITES the graph: an editor's (access/op-roles: decide); others are told why
+       (store/read-only? gid)
+       [:p.muted.conv-chg-editor-only (t (if (store/demo-original? gid) :ui/conv-demo-read-only :ui/conv-card-editor-only))]
+       (and (= gid @store/current) (:apply! @assistant))
        [:div.row
         [:button.primary.conv-chg-accept {:disabled (contains? @deciding k) :on-click #(decide! gid c m card "accepted")} (t :ui/conv-card-accept)]
         [:button.conv-chg-discard {:disabled (contains? @deciding k) :on-click #(decide! gid c m card "discarded")} (t :ui/conv-card-discard)]])
@@ -737,7 +744,7 @@
       (let [ps (people-of gid)
             me (identity/current)
             names (vec (distinct (keep :name ps)))
-            ro? (store/read-only? gid)
+            ro? (mute?)
             items (loop [[m & more] messages prev nil k 0 out []]
                     (if (nil? m)
                       out
@@ -770,16 +777,17 @@
          (when @news
            [:button.conv-news {:on-click bottom!} (str "↓ " (t :ui/conv-new-messages))])
          (cond
-           ;; a demo's shared original is read-only, its conversations too: the way in is a duplicate
-           ro? [:p.muted.conv-read-only (t (read-only-words gid))]
+           ;; the global viewer role: reads only
+           ro? [:p.muted.conv-read-only (t :ui/conv-viewer-read-only)]
            (= "open" status) [composer {:gid gid :send! #(do (reset! away false) (post! gid id %1 %2))}])
          (when-not ro?
            [:div.row.conv-acts
             (when (and (= "open" status) (:answer! @assistant) (llm/ready?))
               [:button.conv-ask {:disabled (contains? @thinking id) :on-click #(ask! gid c)} [icons/icon :chat] (t :ui/conv-ask)])
-            (if (= "open" status)
-              [:button.conv-resolve {:on-click #(status! gid id "resolve")} (t :ui/conv-resolve)]
-              [:button.conv-reopen {:on-click #(status! gid id "reopen")} (t :ui/conv-reopen)])])]))))
+            (when (may-resolve? gid c)
+              (if (= "open" status)
+                [:button.conv-resolve {:on-click #(status! gid id "resolve")} (t :ui/conv-resolve)]
+                [:button.conv-reopen {:on-click #(status! gid id "reopen")} (t :ui/conv-reopen)]))])]))))
 
 (defn- clip [s n] (let [s (str s)] (if (> (count s) n) (str (subs s 0 n) "…") s)))
 
@@ -812,7 +820,7 @@
       (let [cs (filter pred (:conversations (of-graph gid)))
             open (filter #(= "open" (:status %)) cs)
             done (remove #(= "open" (:status %)) cs)
-            ro? (store/read-only? gid)]
+            ro? (mute?)]
         [:div.conversations
          (when (seq cs) [:h3 [icons/icon :chat] (t (or heading :ui/conv-heading) {"{n}" (count open)})])
          (when (and empty (empty? cs)) [:p.muted.conv-empty empty])
@@ -822,7 +830,7 @@
             [:summary (t :ui/conv-resolved-n {"{n}" (count done)})]
             (for [c (sort-by :changed > done)] ^{:key (:id c)} [row gid c])])
          (cond
-           ro? (when (empty? cs) [:p.muted.conv-read-only (t (read-only-words gid))])
+           ro? (when (empty? cs) [:p.muted.conv-read-only (t :ui/conv-viewer-read-only)])
            @starting
            [:div.conv-new-form
             [composer {:gid gid :label (t :ui/conv-start)

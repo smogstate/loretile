@@ -34,7 +34,7 @@
 
 ;; --- drafts ----------------------------------------------------------------------------
 
-(defn- drafts!
+(defn drafts!
   "POST api/drafts `body` as this person → a promise of the answer; a
    refusal (404: none) rejects."
   [body]
@@ -69,7 +69,7 @@
     (vec (for [pg all :when (or (:title? pg) (:definition? pg) (seq (:fields pg)) (seq (:rels pg)))]
            (assoc pg :skip? (contains? hidden (:name pg)))))))
 
-(defn- page-problems
+(defn page-problems
   "What stops page `pg` of item `it`: {:title? :fields {name [reason]} :parts?
    :bad #{name}} — empty when it may be left. `p` the profile (nil: only
    required fields judged), `whys` the live check's words of typed fields."
@@ -131,7 +131,7 @@
        (doall
         (for [rel (:rels pg) :let [es (get-in it [:links (:relation rel)])] :when (seq es)]
           ^{:key (str (:relation rel))}
-          [:p.wizard-review-rel [:span.muted (profile/shown rel :label) ": "] (str/join ", " (map entry-title es))]))]))
+          [:p.wizard-review-rel [:span.muted (profile/heading (profile/shown rel :label)) ": "] (str/join ", " (map entry-title es))]))]))
    (when-let [sk (seq (filter :skip? ss))]
      [:p.muted.wizard-skipped (t :ui/wizard-skipped {"{pages}" (str/join ", " (map :label sk))})])])
 

@@ -1224,6 +1224,13 @@
 (defn- ch [& ops] (e :change :ops (vec ops)))
 (defn- ch-ops [ops] (e :change :ops (vec ops)))
 
+(deftest a-palette-is-one-of-five
+  (let [kg (f/kg [(ch [:graph-set {:ontology "ontology" :title "Т"}])])]
+    (doseq [p f/palettes] (is (nil? (f/guard kg (ch [:graph-set {:palette p}]))) p))
+    (is (nil? (f/guard kg (ch [:graph-set {:palette nil}]))) "nil clears it")
+    (doseq [bad ["neon" "" 3 {:a 1}]]
+      (is (= :invalid-schema (:error (f/guard kg (ch [:graph-set {:palette bad}])))) (pr-str bad)))))
+
 (def shop-ontology
   [(ch [:graph-set {:ontology "ontology" :title "Магазин"}]
        [:node-set "process" {:title "процесс" :definition "Шаг работы." :color "#2fa36b"}]

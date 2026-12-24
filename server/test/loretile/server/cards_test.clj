@@ -214,3 +214,51 @@
     (testing "the setting is checked"
       (is (thrown? Exception (config/build {:clients {"flow" {:ticket-key "short"}}} {})))
       (is (= "https://f/d" (get-in (config/build {} {"CLIENTS" "{\"flow\" {:decide-url \"https://f/d\"}}"}) [:clients "flow" :decide-url]))))))
+
+(deftest a-case-page-reader-who-may-not-decide-sees-the-narrow-card
+  (let [cid (:id (case-conversation "case3"))
+        p (str "u-" (random-uuid)) boss (str "u-" (random-uuid))
+        role (str "officer-" (random-uuid))
+        card-id (task cid {:roles [role] :exclude [p boss] :context-ref "run-x" :title "Решить"})]
+    (people/signed-in! {:id p :name "Пётр" :roles [role]})
+    (let [c (first (filter #(= card-id (:id %)) (cards/on-node {:id p} true g "case3" "run-x")))]
+      (is (= "excluded" (:why c)))
+      (is (= #{:id :graph :status :title :outcomes :roles :context-ref :node :why} (set (keys c)))
+          (str "only what a conversation shows, never :exclude, :client, :reason …: " (pr-str c))))))
+
+(deftest why-not-judges-as-the-claim-does
+  (let [cid (:id (case-conversation "case3"))
+        p (str "u-" (random-uuid)) d (str "u-" (random-uuid)) stranger (str "u-" (random-uuid))
+        role (str "officer-" (random-uuid))
+        why (fn [card-id who] (:why (first (filter #(= card-id (:id %)) (cards/on-node {:id who} true g "case3" "none")))))]
+    (testing "(a) the only stand-in whose roles fit is excluded: «excluded», as claim! answers"
+      (with-redefs [people/roles-of (fn [id] (get {p ["clerk"] d [role]} id))
+                    people/held-roles (fn [_] [role "clerk"])
+                    people/delegators (fn [id] (when (= id p) [{:id d :name "Дора"}]))]
+        (let [ex (task cid {:roles [role] :exclude [d]})
+              ok-card (task cid {:roles [role]})]
+          (is (= "excluded" (why ex p)))
+          (is (= [403 true] (let [[s b] (cards/decide! "loretile" {:id p :name "Пётр"} {:id (cmd) :card ex :outcome "approve"} true)]
+                              [s (boolean (re-find #"excluded" (:error b)))]))
+              "the claim refuses it the same way")
+          (is (= d (:id (:for (first (filter #(= ok-card (:id %)) (cards/on-node {:id p} true g "case3" "none"))))))
+              "not excluded: they may, for the absent one"))))
+    (testing "(b) never signed in (no roles known), roles checked: «role» — even on a card naming none"
+      (let [any-card (task cid {})]
+        (is (= "role" (why any-card stranger)))
+        (is (= 403 (first (cards/decide! "loretile" {:id stranger :name "Кто-то"} {:id (cmd) :card any-card :outcome "approve"} true))))))))
+
+(deftest my-tasks-reads-each-cards-node-in-its-one-query
+  (let [role (str "bench-" (random-uuid)) olga (str "u-" (random-uuid))
+        cid (:id (case-conversation "case1"))]
+    (people/signed-in! {:id olga :name "Ольга" :roles [role]})
+    (let [bench-ids (set (doall (for [_ (range 200)] (task cid {:roles [role] :deadline (+ (System/currentTimeMillis) 3600000)}))))
+          run #(cards/inbox {:id olga} true)
+          _ (dotimes [_ 3] (run))
+          ts (sort (for [_ (range 15)] (let [t0 (System/nanoTime)] (run) (/ (- (System/nanoTime) t0) 1e6))))
+          xs (run)]
+      (println (format "inbox of %d cards: median %.1f ms" (count xs) (nth ts 7)))
+      ;; the inbox holds at most 200, other tests' open cards (no roles: everyone's) among them
+      (let [mine (filter #(bench-ids (:id %)) xs)]
+        (is (>= (count mine) 150) (str (count mine) " of the 200"))
+        (is (every? #(= "case1" (:node %)) mine) "each with its node")))))

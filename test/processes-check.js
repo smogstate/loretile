@@ -81,10 +81,12 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
           body: JSON.stringify({ graph: b.graph, id: 'cancel-' + Date.now(), mode: 'merge', nodes: [{ id: b.node, properties: { 'flow/state': 'cancelled' } }] }) })
           .then((r) => r.text()).then((t) => { got.push({ cancelled: t }); res.end('{}'); });
       }
+      if (b.action === 'start' && startAnswer) return setTimeout(() => res.end(JSON.stringify(startAnswer)), 900);
       res.end(JSON.stringify({ case: 'c-000000000009', graph: 'urn:acme:cases:loan-approval:' + h8 + ':r6' }));
     });
   });
   let liveApp = null;
+  let startAnswer = null;   // what Start answers: a case that exists (seeded below)
   await new Promise((ok) => srv.listen(0, ok));
   const EDGE = `http://localhost:${srv.address().port}`;
   const DEAD = `http://127.0.0.1:${await deadPort()}`;
@@ -135,6 +137,9 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
           'flow/references-graph': DEFS, 'flow/references': { 'guaranteed-by': ['borrower-maria-huber'] } } },
         // and a part it made: collateral the application owns
         { id: `${C}/pledges/0`, type: 'Collateral', title: 'Flat in Vienna', properties: { kind: 'property', value: 250000 } },
+        { id: 'c-000000000002', type: 'LoanApplication', title: 'Loan approval c-000000000002', properties: { amount: 5000, term_months: 12, income: 3000, debt: 0, segment: 'retail',
+          applicant_name: 'Bob Byte', birth_date: '1990-01-01', iban: 'DE89370400440532013000', 'flow/initiator': ADA, 'flow/release': rel, 'flow/state': 'completed' } },
+        { id: 'c-000000000002/1-receive', type: 'flow/StepRun', title: 'receive', properties: { 'flow/started-at': t(0), 'flow/ended-at': t(1), 'flow/outcome': 'received', 'flow/command': 'c-000000000002/1' } },
         run('receive', 1, 0, 1, 'received'), run('credit-check', 2, 1, 2, 'ok'), run('fraud-check', 3, 1, 3, 'clear'),
         run('score', 4, 3, 4, 'low'), run('pre-assess', 5, 4, 5, 'approve'), run('approve', 6, 5, null, null),
         receipt('rc-1', 'Credit bureau: check', { 'flow/status': 'success', 'flow/channel': 'bureau', 'flow/at': t(2) }),
@@ -157,6 +162,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
   const seeded = await Promise.all([live, down].map(seedCases));
   check(seeded.every((s) => s.made === 200 && s.stored), 'a pinned cases graph of «Loan approval» with one running case, seeded as Flow: ' + JSON.stringify(seeded.map((s) => [s.made, s.stored, s.stored ? '' : s.p])));
   const { CG, C } = seeded[0];
+  startAnswer = { case: C, graph: CG };
 
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   const open = async (app, hash = '', locale = 'ru') => {
@@ -228,29 +234,92 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await until(page, (r) => document.querySelector(r + ' .addon-action[data-action="start"]'), 10000, row), '(b) «Начать» on the row (the actions door)');
       check(await page.$('.proc-health.ok') !== null, '(b) an operator sees Flow reachable: ' + await page.$eval('.proc-health', (e) => e.textContent).catch(() => '(none)'));
       await page.click(`${row} .addon-action[data-action="start"]`);
-      check(await until(page, (r) => document.querySelector(r + ' .addon-action-form .fields-form'), 5000, row), '(b) Start opens the case type\'s form');
+      const dlg = '.modal .action-dialog';
+      check(await until(page, (r) => document.querySelectorAll('.modal .action-dialog[role=dialog]').length === 1 && document.querySelector(r + ' .addon-action-form .fields-form'), 5000, dlg),
+        '(b) Start opens ONE dialog with the case type\'s form');
+      check(await page.$(`${row} .addon-action-form`) === null, '(b) nothing unfolds inline under the row');
+      const procTitle = await page.$eval(`${row} .proc-title`, (e) => e.textContent);
+      const head = await page.$eval(`${dlg} h3`, (e) => e.textContent).catch(() => ''), sub = await page.$eval(`${dlg} .action-dialog-sub`, (e) => e.textContent).catch(() => '');
+      check(head === `Начать «${procTitle}»` && /^Выпуск r\d+$/.test(sub) && await page.$(`${dlg} .action-dialog-x[aria-label]`) !== null,
+        '(b) its header: the process and its release, a close icon: ' + head + ' / ' + sub);
       // its parts and references read from the ACTION's graph's ontology (the definitions graph's copy), not the open graph's
       check(await until(page, (r) => document.querySelector(r + ' .addon-action-form .parts-group[data-relation="pledges"]')
-        && document.querySelector(r + ' .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-input'), 10000, row),
+        && document.querySelector(r + ' .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-input'), 10000, dlg),
         '(b) the Start form on #/processes offers its parts (pledges) and a picker for its reference (guaranteed-by): '
-        + await page.$$eval(`${row} .addon-action-form [data-relation]`, (es) => es.map((e) => e.dataset.relation).join(',')));
+        + await page.$$eval(`${dlg} .addon-action-form [data-relation]`, (es) => es.map((e) => e.dataset.relation).join(',')));
       // the form's polish: each field's own example (none from the money type on every amount), the action's name on its button, room between the buttons
-      const ph = await page.$$eval(`${row} .addon-action-form .fields-form input.field-input`, (es) => es.map((e) => e.placeholder));
+      const ph = await page.$$eval(`${dlg} .addon-action-form .fields-form input.field-input`, (es) => es.map((e) => e.placeholder));
       check(ph.filter((x) => x === '25000').length === 0, '(b) no value type\'s example as every money field\'s placeholder: ' + JSON.stringify(ph));
-      const [send, cancel] = await page.$$eval(`${row} .addon-action-form .addon-action-send, ${row} .addon-action-form .addon-action-cancel`,
+      const [cancel, send] = await page.$$eval(`${dlg} .wizard-foot .addon-action-cancel, ${dlg} .wizard-foot .addon-action-send`,
         (bs) => bs.map((b) => { const r = b.getBoundingClientRect(); return { t: b.textContent, l: r.left, r: r.right }; }));
-      check(send && send.t === 'Начать' && cancel && cancel.l - send.r >= 4, '(b) the submit reads the action\'s name, a gap to Cancel: ' + JSON.stringify([send, cancel]));
-      const icons = await page.$$eval(`${row} .addon-action-form .fields-form > .field-row > .field-head .field-info`, (es) => [...new Set(es.map((e) => Math.round(e.getBoundingClientRect().right)))]);
+      check(send && send.t === 'Начать дело' && cancel && cancel.t === 'Отмена' && send.l - cancel.r >= 4, '(b) the footer: Cancel on the left, «Начать дело» on the right: ' + JSON.stringify([cancel, send]));
+      const names = await page.$$eval('.action-dialog button', (bs) => bs.filter((b) => b.offsetParent).map((b) => (b.getAttribute('aria-label') || b.textContent).trim()).filter(Boolean));
+      check(new Set(names).size === names.length && !names.includes('Начать'), '(b) no two buttons of one name, none the page\'s «Начать»: ' + names.join(' | '));
+      // required fields: judged before anything is sent, the first one focused, the missing counted by the footer
+      const sent = got.filter((g) => g.url === '/action').length;
+      await page.click(`${dlg} .addon-action-send`);
+      check(await until(page, () => /Не заполнено обязательных полей: \d+/.test((document.querySelector('.action-dialog-summary') || {}).textContent || '')
+        && document.activeElement && document.activeElement.closest('.action-dialog .has-problem'), 5000)
+        && got.filter((g) => g.url === '/action').length === sent, '(b) empty required fields: nothing sent, the first focused, the summary by the footer: '
+        + await page.$eval('.action-dialog-summary', (e) => e.textContent).catch(() => '(none)'));
+      const icons = await page.$$eval(`${dlg} .addon-action-form .fields-form > .field-row > .field-head .field-info`, (es) => [...new Set(es.map((e) => Math.round(e.getBoundingClientRect().right)))]);
       check(icons.length === 1, '(b) every ⓘ in one column, one-line label or two: ' + JSON.stringify(icons));
       // the guarantor's picker: the first borrowers on focus, a search from one letter
-      const pick = `${row} .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-input`;
+      const pick = `${dlg} .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-input`;
       await page.focus(pick);
-      check(await until(page, (r) => document.querySelectorAll(r + ' .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-opt').length > 0, 8000, row),
+      check(await until(page, (r) => document.querySelectorAll(r + ' .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-opt').length > 0, 8000, dlg),
         '(b) the picker lists the first borrowers on focus');
       await page.type(pick, 'M');
-      check(await until(page, (r) => [...document.querySelectorAll(r + ' .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-opt')].some((o) => /Maria/.test(o.textContent)), 8000, row),
+      check(await until(page, (r) => [...document.querySelectorAll(r + ' .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-opt')].some((o) => /Maria/.test(o.textContent)), 8000, dlg),
         '(b) one letter finds «Maria»');
-      await page.click(`${row} .addon-action-cancel`).catch(() => {});
+      // Esc closes it; what was typed is kept as a draft, offered when it opens again
+      const nameIn = await page.evaluateHandle(() => document.getElementById(document.querySelector('.action-dialog .field-name[data-field="applicant_name"]').htmlFor));
+      await nameIn.evaluate((e) => e.focus()); await page.keyboard.type('Ada');
+      await page.click(`${dlg} h3`); await sleep(200);   // its blank space: the dialog keeps the focus
+      await page.keyboard.press('Escape');
+      check(await until(page, () => !document.querySelector('.action-dialog'), 3000), '(b) Esc closes the dialog');
+      await sleep(500);
+      await page.click(`${row} .addon-action[data-action="start"]`);
+      check(await until(page, () => document.querySelector('.action-dialog .wizard-draft .wizard-resume'), 8000), '(b) opened again: the draft offered');
+      await page.click('.action-dialog .wizard-resume'); await sleep(200);
+      check((await page.$$eval('.action-dialog .fields-form input.field-input', (es) => es.map((e) => e.value))).includes('Ada'), '(b) Resume: the value typed is back');
+      await page.click(`${dlg} .addon-action-cancel`);
+      check(await until(page, () => !document.querySelector('.action-dialog'), 3000), '(b) Cancel closes it');
+      // a narrow screen: a full-screen sheet, its footer in view
+      for (const [vp, name] of [[{ width: 600, height: 1000, deviceScaleFactor: 2 }, 'tablet'], [{ width: 390, height: 844, deviceScaleFactor: 2, hasTouch: true, isMobile: true }, 'phone']]) {
+        await page.setViewport(vp); await sleep(300);
+        await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
+        await page.click(`${row} .addon-action[data-action="start"]`);
+        await until(page, () => document.querySelector('.action-dialog .fields-form'), 5000);
+        const geo = await page.evaluate(() => { const d = document.querySelector('.action-dialog').getBoundingClientRect(), f = document.querySelector('.action-dialog .wizard-foot').getBoundingClientRect();
+          return { l: d.left, t: d.top, w: d.width, h: d.height, fb: f.bottom, W: innerWidth, H: innerHeight }; });
+        check(geo.l === 0 && geo.t === 0 && Math.abs(geo.w - geo.W) < 1 && Math.abs(geo.h - geo.H) < 1 && geo.fb <= geo.H + 1, `(b) ${name} ${vp.width}: a full-screen sheet, the footer in view: ` + JSON.stringify(geo));
+        // measured in the page itself: under isMobile emulation $$eval's rects read 0 (the page's own read 44)
+        const hs = await page.evaluate(() => [...document.querySelectorAll('.action-dialog .wizard-foot .btn')].map((b) => b.getBoundingClientRect().height));
+        check(hs.every((x) => x >= 44), `(b) ${name}: 44 px footer buttons: ` + JSON.stringify(hs));
+        if (SHOTS) await shot(page, 'start-sheet-' + vp.width + '-dark');
+        await page.click('.action-dialog-x');
+        check(await until(page, () => !document.querySelector('.action-dialog'), 3000), `(b) ${name}: the close icon closes it`);
+        await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
+      }
+      await page.setViewport({ width: 1280, height: 900 }); await until(page, (r) => document.querySelector(r + ' .addon-action[data-action="start"]'), 10000, row);
+      await page.click(`${row} .addon-action[data-action="start"]`);
+      await until(page, () => document.querySelector('.action-dialog .wizard-draft'), 5000); await sleep(300);   // the draft kept by Cancel, offered
+      if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'start-dialog-1280.png') });
+      await page.click('.action-dialog .wizard-discard'); await sleep(200);
+      await page.click(`${dlg} .addon-action-cancel`); await until(page, () => !document.querySelector('.action-dialog'), 3000);
+      // an action with NO fields (Borrower watch): one tap starts it — «Запускается…» — then its case page, said by the snackbar
+      const watch = '.proc-row[data-process="borrower-watch"]';
+      await page.click(`${watch} .addon-action[data-action="start"]`);
+      check(await until(page, (w) => (document.querySelector(w + ' .addon-action[data-action="start"]') || {}).textContent === 'Запускается…', 2000, watch)
+        && await page.$('.action-dialog') === null, '(b) no fields: no dialog, the button says «Запускается…»');
+      check(await until(page, (c) => location.hash.endsWith('/case/' + c), 8000, C), '(b) then the new case\'s page: ' + await page.evaluate(() => location.hash));
+      check(await until(page, () => /Дело начато · Application of Ada/.test((document.querySelector('.snack') || {}).textContent || ''), 8000),
+        '(b) the snackbar: «Дело начато · <its title>»: ' + await page.$eval('.snack', (e) => e.textContent).catch(() => '(none)'));
+      if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'started-case-1280.png') });
+      await page.goto(live.base + '#/processes', { waitUntil: 'networkidle0' });
+      await until(page, (r) => document.querySelector(r + ' .addon-action'), 10000, row);
+      check(await page.$('.addon-action-done') === null, '(b) back on the list: no stale «готово» line');
       await drawer(page);
       check(await page.$('.nav-processes') !== null, '(b) the drawer has Processes');
       await page.mouse.click(1200, 400); await sleep(200);
@@ -284,6 +353,9 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         '(b) the measured figures per outcome its decisions recorded, the gap said: ' + await page.$eval('.proc-ai', (e) => e.textContent).catch(() => '(none)'));
       check(await page.$('.proc-ai .proc-gap') !== null && await page.$('.proc-ai .proc-checks') === null || true, '(b) the panel notes where the labels live');
       check(await page.$(`.proc-case-link[href*="${C}"]`) !== null, '(b) the process page lists its case');
+      const raw = await page.$eval('.proc-case-link[href$="c-000000000002"]', (e) => [e.textContent, e.title]).catch(() => ['', '']);
+      check(!/c-000000000002/.test(raw[0]) && / · \d{1,2} дек/.test(raw[0]) && raw[1] === 'c-000000000002',
+        '(b) a case Flow named by its id: «<process> · <day>», the id on hover: ' + JSON.stringify(raw));
       await shot(page, 'diagram-ai-panel');
 
       // the case page
@@ -309,6 +381,20 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(/Retail|Розн/.test(facts) && !/term_months|\bretail\b/.test(facts), '(b) an enum value by its label');
       check(await page.$eval('.proc-parts[data-relation="pledges"] .proc-part', (e) => /Flat in Vienna/.test(e.textContent) && /250000/.test(e.textContent)).catch(() => false),
         '(b) the Start form\'s part a group of its own under its relation');
+      { const hs = await page.$$eval('.proc-parts h4, .proc-refs dt', (es) => es.map((e) => e.textContent.trim()));
+        check(hs.length > 1 && hs.every((h) => h[0] === h[0].toLocaleUpperCase()), '(b) relation words as headings start with a capital (ru): ' + hs.join(' | '));
+        // in English, in a context of its own (its storage never this page's)
+        const ctx = await browser.createBrowserContext(); const en = await ctx.newPage();
+        await en.setExtraHTTPHeaders({ LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES });
+        await en.goto(live.base, { waitUntil: 'networkidle0' });
+        await en.evaluate(() => { localStorage.setItem('loretile-locale', 'en');
+          for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
+        await en.goto(live.base + '#/g/' + encodeURIComponent(CG) + '/case/' + C, { waitUntil: 'networkidle0' });
+        await until(en, () => document.querySelector('.proc-parts h4'), 15000);
+        const he = await en.$$eval('.proc-parts h4, .proc-refs dt', (es) => es.map((e) => e.textContent.trim()));
+        check(he.length > 1 && he.every((h) => h[0] === h[0].toLocaleUpperCase()),
+          '(b) … and in English: ' + he.join(' | '));
+        await ctx.close(); }
       check(await until(page, () => /Мария Хубер/.test((document.querySelector('.proc-refs') || {}).textContent || '')) && !/guaranteed-by/.test(facts),
         '(b) its reference by its relation\'s words and the guarantor\'s title');
       await shot(page, 'case');
@@ -374,7 +460,8 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
           await bert.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
         }
       }
-      await bert.setViewport({ width: 1280, height: 900 }); await sleep(300);
+      // leaving isMobile reloads the page: wait for the card again
+      await bert.setViewport({ width: 1280, height: 900 }); await until(bert, () => document.querySelector('.proc-waiting .task-outcome[data-outcome="reject"]'), 15000);
       if (SHOTS) { await bert.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]); await sleep(200); await shot(bert, 'case-decide-dark'); await bert.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]); }
       await bert.click('.proc-waiting .task-outcome[data-outcome="reject"]');
       check(await until(bert, () => /«Отклонить» — на этом дело закончится/.test((document.querySelector('.task-confirm') || {}).textContent || '')), '(b) Reject ends the case: confirmation in the card, the outcome in words');
@@ -442,6 +529,13 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await until(page, () => /Отменить это дело/.test((document.querySelector('.addon-action-confirm') || {}).textContent || '')), '(b) Cancel asks in place first');
       await page.click('.addon-action-confirm-back');
       check(await until(page, () => !document.querySelector('.addon-action-confirm')) && !got.some((g) => /"cancel"/.test(g.body || '')), '(b) Back: nothing sent');
+      // a confirmation left open does not outlive the page: away and back, it is gone
+      await page.click('.proc-case .addon-action[data-action="cancel"]');
+      await until(page, () => document.querySelector('.addon-action-confirm'));
+      await page.evaluate((h) => { location.hash = h; }, '#/g/' + encodeURIComponent(CG) + '/c/' + C); await sleep(600);
+      await page.evaluate((h) => { location.hash = h; }, '#/g/' + encodeURIComponent(CG) + '/case/' + C);
+      await until(page, () => document.querySelector('.proc-case .addon-action[data-action="cancel"]'), 10000);
+      check(!(await page.$('.addon-action-confirm')), '(b) a Cancel left asking, the page left and opened again: it asks no more');
       await page.click('.proc-case .addon-action[data-action="cancel"]');
       await until(page, () => document.querySelector('.addon-action-confirm-yes'));
       await page.click('.addon-action-confirm-yes');

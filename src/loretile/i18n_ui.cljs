@@ -224,6 +224,10 @@
    :ui/kind-ico-onto {:ru "Онтология" :de "Ontologie" :en "Ontology"}
    :ui/kind-ico-data {:ru "Граф данных" :de "Datengraph" :en "Data graph"}
    :ui/n-fields-1 {:ru "{n} поле" :de "{n} Feld" :en "{n} field"}
+   :ui/reset-layout {:ru "Вернуть исходную раскладку" :de "Layout zurücksetzen" :en "Reset layout"}
+   :ui/layout-reset {:ru "Раскладка сброшена" :de "Layout zurückgesetzt" :en "Layout reset"}
+   :ui/ground-untyped {:ru "Без типа" :de "Ohne Typ" :en "Untyped"}
+   :ui/ground-other {:ru "Другие типы" :de "Weitere Typen" :en "Other types"}
    :ui/n-nodes-1 {:ru "{n} узел" :de "{n} Knoten" :en "{n} node"}
    :ui/n-nodes-2 {:ru "{n} узла" :de "{n} Knoten" :en "{n} nodes"}
    :ui/n-nodes-5 {:ru "{n} узлов" :de "{n} Knoten" :en "{n} nodes"}
@@ -1081,10 +1085,7 @@
    :learn/tutor-thinking {:ru "…думаю…" :de "…denke nach…" :en "…thinking…"}
    :learn/tutor-error {:ru "Ошибка: " :de "Fehler: " :en "Error: "}
    :learn/next-round {:ru "Раунд {n}: закрыть пробелы" :de "Runde {n}: Lücken schließen" :en "Round {n}: close the gaps"}
-   :ui/tidy {:ru "Разложить по кругам от выбранной темы" :de "Ringförmig um das gewählte Thema anordnen" :en "Rearrange in rings around the selected topic"}
    ;; the same words in a data graph (-data) and an ontology graph (-onto): i18n/tk picks them
-   :ui/tidy-data {:ru "Разложить по кругам от выбранного узла" :de "Ringförmig um den gewählten Knoten anordnen" :en "Rearrange in rings around the selected node"}
-   :ui/tidy-onto {:ru "Разложить по кругам от выбранного типа" :de "Ringförmig um den gewählten Typ anordnen" :en "Rearrange in rings around the selected type"}
    :ui/link-mode-hint-data {:ru "Режим связи: выберите первый узел, затем второй." :de "Verknüpfungsmodus: Wählen Sie den ersten Knoten, dann den zweiten." :en "Link mode: pick the first node, then the second."}
    :ui/link-mode-hint-onto {:ru "Режим связи: выберите первый тип, затем второй." :de "Verknüpfungsmodus: Wählen Sie den ersten Typ, dann den zweiten." :en "Link mode: pick the first type, then the second."}
    :ui/view-path-hint-data {:ru "Путь от «{title}»: нажмите второй узел или найдите его (Ctrl+K). Esc — отмена" :de "Pfad von „{title}“: tippen Sie den zweiten Knoten an oder suchen Sie ihn (Strg+K). Esc — abbrechen" :en "Path from «{title}»: tap the other node or find it (Ctrl+K). Esc — cancel"}
@@ -1331,6 +1332,14 @@
    :ui/action-open {:ru "Открыть" :de "Öffnen" :en "Open"}
    :ui/action-failed {:ru "{label}: не получилось — {why}" :de "{label}: hat nicht geklappt — {why}" :en "{label}: it did not work — {why}"}
    :ui/action-unreachable {:ru "подключённая система не отвечает" :de "das angebundene System antwortet nicht" :en "the connected system does not answer"}
+   ;; an action's form as a dialog (a sheet on a narrow screen): «Start “Loan approval”»
+   :ui/action-dialog-title {:ru "{label} «{name}»" :de "{label} „{name}“" :en "{label} “{name}”"}
+   :ui/action-sending {:ru "{label}…" :de "{label}…" :en "{label}…"}
+   :ui/action-missing {:ru "Не заполнено обязательных полей: {n}" :de "Leere Pflichtfelder: {n}" :en "Required fields left empty: {n}"}
+   :ui/proc-start-case {:ru "Начать дело" :de "Fall starten" :en "Start case"}
+   :ui/proc-starting {:ru "Запускается…" :de "Wird gestartet…" :en "Starting…"}
+   :ui/proc-case-started {:ru "Дело начато · {title}" :de "Fall gestartet · {title}" :en "Case started · {title}"}
+   :ui/proc-case-started-bare {:ru "Дело начато" :de "Fall gestartet" :en "Case started"}
    ;; a file field (a value type that declares `upload`): the file goes to the add-on's edge
    :ui/upload-busy {:ru "Загружается…" :de "Wird hochgeladen…" :en "Uploading…"}
    :ui/upload-too-large {:ru "файл слишком большой" :de "die Datei ist zu groß" :en "the file is too large"}
@@ -1420,7 +1429,8 @@
    :ui/conv-plus-graph {:ru "+{n} о графе и его видах" :de "+{n} zum Graphen und seinen Ansichten" :en "+{n} about the graph and its views"}
    :ui/conv-mark-title {:ru "Открытое обсуждение — нажмите на узел, чтобы прочитать" :de "Offene Diskussion — Knoten antippen, um sie zu lesen" :en "Open conversation — tap the node to read it"}
    :ui/conv-viewer-read-only {:ru "Вы можете читать обсуждения этого графа, но ваша роль не позволяет в них писать." :de "Sie können die Besprechungen dieses Graphen lesen, Ihre Rolle erlaubt aber nicht, darin zu schreiben." :en "You can read this graph's conversations, but your role does not let you write in them."}
-   :ui/conv-demo-read-only {:ru "Пример только для чтения — продублируйте его, чтобы обсуждать." :de "Das Beispiel ist schreibgeschützt — duplizieren Sie es, um es zu besprechen." :en "Duplicate this example to discuss it — the example itself is read-only."}
+   :ui/conv-demo-read-only {:ru "Пример только для чтения — изменения применяются в его дубликате." :de "Das Beispiel ist schreibgeschützt — Änderungen werden in seinem Duplikat übernommen." :en "The example itself is read-only — changes are applied in a duplicate of it."}
+   :ui/conv-card-editor-only {:ru "Изменения в граф вносит только его редактор." :de "Änderungen übernimmt nur, wer diesen Graphen bearbeiten darf." :en "Only an editor of this graph applies changes."}
    :ui/conv-your-name {:ru "Ваше имя — так его увидят коллеги" :de "Ihr Name, so wie Kollegen ihn sehen" :en "Your name, as colleagues will see it"}
    :ui/conv-name-save {:ru "Сохранить имя" :de "Namen speichern" :en "Save name"}
    :ui/conv-placeholder {:ru "Сообщение…" :de "Nachricht…" :en "Message…"}
@@ -1874,7 +1884,8 @@
    :ui/query-count-example {:ru "MATCH (a) RETURN labels(a) AS тип, count(*) AS сколько" :de "MATCH (a) RETURN labels(a) AS typ, count(*) AS anzahl" :en "MATCH (a) RETURN labels(a) AS type, count(*) AS n"}
    :ui/fx-example {:ru "поле = \"значение\" — условие на узел; type = Тип — его тип;\n= <> < > IN (..) IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR;\nEXISTS { (n)-[:связь]->() } — есть такая связь." :de "feld = \"wert\" — eine Bedingung an den Knoten; type = Typ — sein Typ;\n= <> < > IN (..) IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR;\nEXISTS { (n)-[:beziehung]->() } — eine solche Verbindung besteht." :en "field = \"value\" — a condition on the node; type = Type — its type;\n= <> < > IN (..) IS NULL, STARTS WITH, CONTAINS, NOT, AND, OR;\nEXISTS { (n)-[:relation]->() } — such a link exists."}
    :ui/fx-name-to-save {:ru "Чтобы сохранить фильтр, дайте ему название." :de "Um den Filter zu speichern, geben Sie ihm einen Namen." :en "Give the filter a name to save it."}
-   :ui/fx-delete-yes {:ru "Удалить?" :de "Löschen?" :en "Delete?"}
+   :ui/fx-delete-ask {:ru "Удалить этот фильтр?" :de "Diesen Filter löschen?" :en "Delete this filter?"}
+   :ui/fx-applied {:ru "Применён" :de "Angewendet" :en "Applied"}
    :ui/watch-started {:ru "Слежу: когда узлы изменятся, напишу в «Обсуждениях» с упоминанием вас." :de "Beobachtet: Ändern sich die Knoten, steht es unter «Diskussionen», mit Erwähnung von Ihnen." :en "Watching: when its nodes change, you are mentioned in Conversations."}
    :ui/query-ask {:ru "Или скажите словами, что показать, — ассистент напишет запрос" :de "Oder sagen Sie in Worten, was zu zeigen ist — der Assistent schreibt die Abfrage" :en "Or say in words what to show — the assistant writes the query"}
    :ui/fx-words-types {:ru "Типы и их поля" :de "Typen und ihre Felder" :en "Types and their fields"}

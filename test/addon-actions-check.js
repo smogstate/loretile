@@ -28,7 +28,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
-const ONT = 'urn:test:actions:model', DATA = 'urn:test:actions:defs', CASES = 'urn:test:actions:cases';
+const ONT = 'urn:test:actions:model', DATA = 'urn:test:actions:defs';
 const KEY = 'k'.repeat(40);
 const LOGIN = 'ada@acme.com';
 const ADA = 'u-' + crypto.createHash('sha256').update(LOGIN).digest('hex').slice(0, 16);
@@ -63,7 +63,8 @@ const b64 = (s) => Buffer.from(s, 'base64url');
       }
       if (d.action === 'where-is-it') return res.end(JSON.stringify({ case: d.node, title: 'At the first step', 'view-text': 'MATCH (n:Step) RETURN n' }));
       if (!(d.values && d.values.amount)) { res.writeHead(422); return res.end('{"error":"the application names no amount"}'); }
-      res.end(JSON.stringify({ case: 'case-1', graph: CASES, release: 'r1' }));
+      // (its cases graph here the definitions graph itself: the page it opens must exist)
+      res.end(JSON.stringify({ case: 'case-1', graph: DATA, release: 'r1' }));
     });
   });
   await new Promise((ok) => srv.listen(0, ok));
@@ -146,13 +147,17 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     await at(page, 'p1');
     await click('.panel .addon-action[data-action="start"]');
     check(await page.waitForSelector('.addon-action-form .fields-form', { timeout: 5000 }).then(() => true, () => false), 'the form opens');
+    // a DIALOG over the page (the button stays the one way in): its header names the action and the process
+    check(await page.$$eval('.modal .action-dialog[role=dialog]', (ds) => ds.length) === 1
+      && /Начать «Loan approval»/.test(await page.$eval('.action-dialog h3', (e) => e.textContent).catch(() => '')),
+      'one dialog, «Начать «Loan approval»»: ' + await page.$eval('.action-dialog h3', (e) => e.textContent).catch(() => '(none)'));
+    check(await page.$('.panel .addon-action-form') === null, 'nothing unfolds inline under the button');
     const names = await page.$$eval('.addon-action-form .field-name', (es) => es.map((e) => e.dataset.field).join(','));
     check(names === 'amount,note,payslip', 'its fields are Application\'s, but the one the engine writes: ' + names);
     // the edge refuses: its words shown
     await click('.addon-action-send');
     const refused = await page.waitForFunction(() => /names no amount/.test((document.querySelector('.addon-action-error') || {}).textContent || ''), { timeout: 5000 }).then(() => true, () => false);
-    check(refused, 'the edge\'s refusal in its words: ' + await page.$eval('.addon-actions', (e) => e.textContent).catch(() => '(none)'));
-    await click('.panel .addon-action[data-action="start"]');
+    check(refused && await page.$('.action-dialog .addon-action-error') !== null, 'the edge\'s refusal in its words, inside the dialog: ' + await page.$eval('.action-dialog', (e) => e.textContent).catch(() => '(none)'));
     await page.waitForSelector('.addon-action-form .field-input[type=number]', { timeout: 5000 });
     // the file field: a file input; a file too large is said in the form, another one uploaded
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'upload-'));
@@ -189,10 +194,12 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     await page.keyboard.type('Bob'); await sleep(900); await page.keyboard.press('Enter'); await sleep(300);
     check(/Bob Guarantee/.test(await page.$eval('.addon-action-form .ref-chip', (e) => e.textContent).catch(() => '')), 'the guarantor picked');
     await click('.addon-action-send');
-    const done = await page.waitForSelector('.addon-action-done .addon-action-link', { timeout: 5000 }).then(() => true, () => false);
-    check(done, 'done: the answer with a link: ' + await page.$eval('.addon-actions', (e) => e.textContent).catch(() => '(none)'));
-    const href = await page.$eval('.addon-action-link', (e) => e.getAttribute('href')).catch(() => '');
-    check(href === '#/g/' + encodeURIComponent(CASES) + '/c/case-1', 'the link names the new case: ' + href);
+    // done: the dialog closed, the new case's PAGE opened (not the map's popup), «Дело начато» said
+    const caseAt = '#/g/' + encodeURIComponent(DATA) + '/case/case-1';
+    const landed = await page.waitForFunction((h) => location.hash === h, { timeout: 5000 }, caseAt).then(() => true, () => false);
+    check(landed && await page.$('.action-dialog') === null, 'done: the dialog closed, the case page opened: ' + await page.evaluate(() => location.hash));
+    check(await page.waitForFunction(() => /Дело начато/.test((document.querySelector('.snack') || {}).textContent || ''), { timeout: 8000 }).then(() => true, () => false),
+      'the snackbar says the case started');
     const g = got.filter((x) => x.url === '/action').pop() || {};
     check(Array.isArray(g.claims && g.claims.roles) && g.claims.roles.join() === 'Advisor', 'the ticket carries her roles: ' + JSON.stringify(g.claims));
     check(g.ok && g.claims.sub === ADA && g.d.action === 'start' && g.d.node === 'p1' && g.d.graph === DATA && g.d.values.amount === 50000 && g.d.values.payslip === ref,

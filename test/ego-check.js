@@ -293,6 +293,14 @@ async function seed(app, gid, evs) {
       check(kids(g2, 'a1') === 30 && kids(g2, 'a0') === 30 && moved(f1, g2, 'Ступица') <= 3, `a1's moons open beside a0's (${kids(g2, 'a1')}), the centre where it was`);
       check(ov2.length === 0, `no two topics overlap after they gave way (${ov2.length}${ov2.length ? ': ' + ov2[0] : ''})`);
       await shot('ego-7b-two-fans');
+      // map-check's ring check on the star system: no node's invisible tap target (circle.node-hit) is taken by another node
+      const taken = await page.evaluate(() => [...document.querySelectorAll('svg.graph g.node')].flatMap((g) => {
+        const body = g.querySelector('circle.node-body'), hit = g.querySelector('circle.node-hit'); if (!body || !hit) return [];
+        const r = body.getBoundingClientRect(), hr = hit.getBoundingClientRect().width / 2, [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+        if (hr <= r.width / 2 + 2) return [];
+        return Array.from({ length: 12 }, (_, i) => i * Math.PI / 6).flatMap((a) => { const e = document.elementFromPoint(x + 0.9 * hr * Math.cos(a), y + 0.9 * hr * Math.sin(a));
+          const n = e && e.closest('g.node'); return n && n !== g ? [g.querySelector(':scope > title').textContent + ' ← ' + n.querySelector(':scope > title').textContent] : []; }); }));
+      check(taken.length === 0, `two fans open: no node's tap target is taken by another (moons included; ${taken.length}${taken.length ? ': ' + [...new Set(taken)].slice(0, 4).join('; ') : ''})`);
       await tap('Луч 1', '.moons-badge.fold'); await sleep(900);
       await tap('Луч 0', '.moons-badge'); await sleep(900);
       const f3 = await page.evaluate(STATE);

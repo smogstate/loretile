@@ -281,7 +281,7 @@
         es (get-in @st (conj path :links relation))
         few (when tried? (get-in (problems p (get-in @st path) (= [] path)) [:few relation]))]
     [:fieldset.parts-group {:data-relation (typing/key-name relation) :class (when few "has-problem")}
-     [:legend label (when (and min (pos? min)) [:span.field-req {:aria-hidden true} " *"])
+     [:legend (profile/heading label) (when (and min (pos? min)) [:span.field-req {:aria-hidden true} " *"])
       (when (or min max) [:span.muted.parts-count (str " " (count es) (when max (str "/" max)))])]
      (doall
       (for [[i e] (map-indexed vector es)]
@@ -304,7 +304,7 @@
         drop! (fn [i] (swap! st update-in (conj path :links relation) (fn [xs] (vec (concat (subvec xs 0 i) (subvec xs (inc i)))))))
         open? (or (nil? max) (< (count es) max))]
     [:fieldset.refs-group {:data-relation (typing/key-name relation) :class (when few "has-problem")}
-     [:legend label (when (and min (pos? min)) [:span.field-req {:aria-hidden true} " *"])]
+     [:legend (profile/heading label) (when (and min (pos? min)) [:span.field-req {:aria-hidden true} " *"])]
      (when (some :to es)
        [:div.ref-chips
         (doall
@@ -352,7 +352,7 @@
                   (when (seq path) " — ")
                   (str/join "; " (concat (when title? [(t :ui/parts-name-it)])
                                          (for [[f ps] fields] (str f ": " (str/join ", " (map #(fields/why-text % {:name f}) ps))))
-                                         (for [[rel x] few] (str (profile/label p rel) ": " (few-line x)))))))]
+                                         (for [[rel x] few] (str (profile/heading (profile/label p rel)) ": " (few-line x)))))))]
     (when (seq xs) (str/join " · " xs))))
 
 (defn focus-first-problem!
@@ -425,7 +425,7 @@
                    tl (if (= 1 (count to)) (type-label p (first to)) label)]]
          ^{:key (str relation)}
          [:div {:class (if owns? "parts-group" "refs-group") :data-relation (typing/key-name relation)}
-          [:h4 label
+          [:h4 (profile/heading label)
            (cond rs [:span.muted.parts-count
                      (str " " (str/join " · " (for [{:keys [end n max]} rs] (str (or (some #(when (= end (:id %)) (profile/shown % :label)) (:interfaces p)) (type-label p end)) " " n (when max (str "/" max))))))]
                  (or min max) [:span.muted.parts-count (str " " n (when max (str "/" max)))])]

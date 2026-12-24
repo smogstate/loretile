@@ -83,6 +83,25 @@
 (defn case-href [gid cid] (str "#/g/" (enc gid) "/case/" (enc cid)))
 (defn- when-said [s] (when s (let [d (js/Date. s)] (if (js/isNaN (.getTime d)) (str s) (.toLocaleString d (name @i18n/locale))))))
 
+(defn case-title
+  "Case `c` ({:id :title :raw? :process-title :process-i18n :entity-title
+   :started}, the server's) as a reader names it: Flow names a case only
+   «<process> <id>» — then «<process> · <the entity's title>» for an
+   entity's case, else «<process> · <the day it started>»; a real title as
+   it is. The id only on hover (the caller's `:title`)."
+  [{:keys [id title raw? entity-title started] :as c}]
+  (let [pt (profile/shown {:title (:process-title c) :i18n (:process-i18n c)} :title)
+        day (when started (let [d (js/Date. started)] (when-not (js/isNaN (.getTime d)) (.toLocaleDateString d (name @i18n/locale) #js {:day "numeric" :month "short" :year "numeric"}))))]
+    (cond (and pt entity-title) (str pt " · " entity-title)
+          (and pt raw?) (if day (str pt " · " day) (str pt " · " id))
+          :else (or title id))))
+
+(defn- start-opts
+  "What Flow's Start says in its dialog: the process and its release, «Start case», «Starting…»."
+  [title release]
+  {:name title :subtitle (when release (t :ui/proc-release {"{version}" (:version release)}))
+   :submit {"start" (t :ui/proc-start-case)} :busy {"start" (t :ui/proc-starting)}})
+
 (def ^:private states ["running" "parked" "failed" "completed" "cancelled"])
 (defn- state-label [s] (i18n/enum-label "proc-state" (keyword s)))
 
@@ -124,7 +143,7 @@
                   [:a.proc-title {:href (process-href graph id)} title]
                   [:span.muted.proc-graph (or (when graph-name (graph-name graph)) graph-title)]]
                  [:div.proc-row-meta [release-line release] [counts cs]]
-                 (if (available?) [actions/section graph id] [unavailable])])])])
+                 (if (available?) [actions/section graph id (start-opts title release)] [unavailable])])])])
     (finally (js/clearTimeout @again) (remove-watch actions/answered ::list))))
 
 ;; --- the diagram ------------------------------------------------------------------------
@@ -345,7 +364,7 @@
           [:p.proc-crumb [:a {:href "#/processes"} (t :ui/processes)] " ›"]
           [:h2 title]
           [:div.proc-row-meta [release-line release]]
-          (if (:available? x) [actions/section gid pid] [unavailable])
+          (if (:available? x) [actions/section gid pid (start-opts title release)] [unavailable])
           [:div.proc-split
            [:div.proc-diagram-wrap [diagram d {:selected @sel :on-step #(reset! sel %) :words ws}]]
            (when-let [s @sel]
@@ -357,9 +376,9 @@
           [:h3 (t :ui/proc-cases)]
           (if (seq cases)
             [:ul.proc-cases
-             (for [{:keys [graph id title state]} cases]
+             (for [{:keys [graph id state] :as c} cases]
                ^{:key (str graph "/" id)}
-               [:li [:a.proc-case-link {:href (case-href graph id)} title] " " [:span.proc-count {:class (str "st-" state)} (state-label state)]])]
+               [:li [:a.proc-case-link {:href (case-href graph id) :title id} (case-title c)] " " [:span.proc-count {:class (str "st-" state)} (state-label state)]])]
             [:p.muted (t :ui/proc-no-cases)])])])
     (finally (stop!))))
 
@@ -465,7 +484,13 @@
    form's parts each a group under its relation's name, its references — its
    actions, the diagram with its position, the timeline."
   [gid cid popup]
-  (r/with-let [[v stop! reload!] (asking {:op "case" :graph gid :case cid :author (identity/current)}) sel (r/atom nil)]
+  (r/with-let [[v stop! reload!] (asking {:op "case" :graph gid :case cid :author (identity/current)}) sel (r/atom nil)
+               ;; just started here (actions/started): said once its title is read
+               said! (fn [x] (when (and (not= :loading x) (= @actions/started [gid cid]))
+                               (reset! actions/started nil)
+                               (@actions/say! (if-let [c (:case x)] (t :ui/proc-case-started {"{title}" (case-title c)}) (t :ui/proc-case-started-bare)))))
+               _ (add-watch v ::started (fn [_ _ _ x] (said! x)))
+               _ (said! @v)]
     (let [{c :case d :diagram :keys [runs current done cards] :as x} @v
           kg (store/kg-of gid) p (some-> kg store/profile-of)
           ws (outcome-words gid)
@@ -477,7 +502,7 @@
          :else
          [:<>
           [:p.proc-crumb [:a {:href "#/processes"} (t :ui/processes)] " ›"]
-          [:h2 (:title c) " " (when (:state c) [:span.proc-count {:class (str "st-" (:state c))} (state-label (:state c))])]
+          [:h2 [:span.proc-case-title {:title cid} (case-title c)] " " (when (:state c) [:span.proc-count {:class (str "st-" (:state c))} (state-label (:state c))])]
           [:p.muted.proc-case-meta
            (when (:release c) [:span (t :ui/proc-release {"{version}" (:release c)})])
            [:a.proc-conv-link {:href (node-href gid cid)} [icons/icon :chat] (t :ui/proc-conversation)]]
@@ -488,7 +513,7 @@
           (for [[rel ps] (group-by :relation (:parts c))]
             ^{:key rel}
             [:section.proc-parts {:data-relation rel}
-             [:h4 (profile/label p (keyword rel))]
+             [:h4 (profile/heading (profile/label p (keyword rel)))]
              (for [{:keys [id title type fields]} ps :let [k (some-> type keyword)]]
                ^{:key id}
                [:div.proc-part
@@ -500,7 +525,7 @@
             (let [rk (store/kg-of g)]
               [:dl.proc-fields.proc-refs
                (for [[rel xs] ids]
-                 ^{:key rel} [:<> [:dt (profile/label p (if (keyword? rel) rel (keyword rel)))]
+                 ^{:key rel} [:<> [:dt (profile/heading (profile/label p (if (keyword? rel) rel (keyword rel))))]
                               [:dd (for [x xs] ^{:key x} [:<> [:a {:href (node-href g x)} (or (some-> (get-in rk [:concepts x]) (profile/shown :title)) x)] " "])]])]))
           ;; Cancel undoes the case: asked in place, set apart from «Where is it»
           (if (:available? x) [actions/section gid cid {:confirm {"cancel" (t :ui/proc-cancel-confirm)} :apart #{"cancel"}}] [unavailable])
@@ -510,4 +535,5 @@
              (when-let [s @sel] ^{:key s} [:aside.proc-step-panel [popup s]])])
           [:h3 (t :ui/proc-timeline)]
           [timeline runs ws]])])
-    (finally (stop!))))
+    ;; a Cancel left asking must not greet the next visit (`actions/confirming` outlives a page)
+    (finally (stop!) (actions/forget-confirm!))))

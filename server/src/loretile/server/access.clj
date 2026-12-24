@@ -22,6 +22,7 @@
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
             [loretile.server.config :as config]
+            [loretile.server.conversations :as conversations]
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
             [loretile.server.log :refer [log]]
@@ -154,7 +155,15 @@
             ;; maker-checker (E11): an editor approves — never one who changed the release (versions/approve!)
             "release-approve" "release-reject" "release-import"] (repeat :editor))
    (zipmap ["delete" "access" "grant"] (repeat :owner))
-   {"conversations" (writing #{"start" "post" "decide" "release" "reopen" "resolve"})
+   ;; conversations are no graph writes: a reader talks (start, post, @mention) — on a
+   ;; demo original too —, resolves or reopens one they started; a card's decision
+   ;; leads to a graph write: an editor's (the change itself through the guard as them)
+   {"conversations" (fn [who b]
+                      (case (some-> (:op b) name)
+                        ("decide" "release") :editor
+                        ("resolve" "reopen") (if (and (:id who) (= (:id who) (get-in (conversations/one (str (:graph b)) (:id b)) [:opened :by])))
+                                               :viewer :editor)
+                        :viewer))
     "watches" (writing #{"watch" "unwatch"})
     ;; personal values (E14): read and found by a viewer, erased by an editor
     "vault" (writing #{"erase"})

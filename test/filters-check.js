@@ -166,6 +166,79 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта', 
     check(fs.map((f) => f.title).sort().join() === 'Бета,Команда альфа', 'saved from the card: both filters on the server');
     check(/Фильтр «Бета» сохранён/.test(await text('.msgs')), 'the chat says where it went');
 
+    // (6b) the panel's layout at desktop, tablet (dark, DPR 2, touch) and phone: nothing
+    // spills out of it, a title is one line, the actions are labelled icons (44 px on
+    // touch), no underlined links; one tap applies, a second takes it off; delete asks
+    // inside the row
+    const LONG = 'Заёмщики под наблюдением';
+    check((await app.op('filter-save', { graph: DATA, filter: { title: LONG,
+      text: 'team = "alpha" or team = "beta" or team = "gamma" or replicas >= 4 and replicas <= 100 and title STARTS WITH "А"' } })).ok, 'a third filter with a long text');
+    const measure = () => page.evaluate(() => {
+      const cardEl = document.querySelector('.filter-card'), card = cardEl.getBoundingClientRect();
+      const name = (e) => (e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className) || e.tagName;
+      const out = [...cardEl.querySelectorAll('*')].filter((e) => { const r = e.getBoundingClientRect();
+        return r.width > 0 && (r.left < card.left - 0.5 || r.right > card.right + 0.5); }).map(name);
+      const lines = (e) => { const rg = document.createRange(); rg.selectNodeContents(e);
+        return new Set([...rg.getClientRects()].filter((r) => r.width > 0).map((r) => Math.round(r.top))).size; };
+      return { out, hscroll: cardEl.scrollWidth > cardEl.clientWidth + 1,
+        inView: card.left >= 0 && card.right <= innerWidth + 0.5 && card.top >= 0 && card.bottom <= innerHeight + 0.5,
+        titles: [...cardEl.querySelectorAll('.fx-item .fx-name')].map((e) => ({ t: e.textContent, lines: lines(e) })),
+        acts: [...cardEl.querySelectorAll('.fx-acts button, .fx-actions button')].map((b) => { const r = b.getBoundingClientRect();
+          return { label: b.getAttribute('aria-label'), w: r.width, h: r.height }; }),
+        underlined: [...cardEl.querySelectorAll('button, a')].filter((b) => getComputedStyle(b).textDecorationLine.includes('underline')).map(name),
+        coarse: matchMedia('(pointer: coarse)').matches };
+    });
+    const inside = (sel) => page.evaluate((s) => { const c = document.querySelector('.filter-card').getBoundingClientRect(); const e = document.querySelector(s);
+      return !!e && [e, ...e.querySelectorAll('*')].every((x) => { const r = x.getBoundingClientRect(); return r.left >= c.left - 0.5 && r.right <= c.right + 0.5; }); }, sel);
+    const itemOf = (title) => page.evaluate((t) => [...document.querySelectorAll('.fx-item')].findIndex((li) => (li.querySelector('.fx-name') || {}).textContent === t) + 1, title);
+    for (const [label, vp, dark] of [['desktop-1280', { width: 1280, height: 900 }],
+      ['tablet-600', { width: 600, height: 1000, deviceScaleFactor: 2, hasTouch: true, isMobile: true }, true],
+      ['phone-390', { width: 390, height: 844, deviceScaleFactor: 2, hasTouch: true, isMobile: true }]]) {
+      await page.setViewport(vp);
+      await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }]);
+      await page.goto(app.base + '#/', { waitUntil: 'networkidle0' });
+      await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+      await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length >= 1, { timeout: 30000 });
+      await page.click('.nav-filter');
+      await page.waitForFunction((n) => document.querySelectorAll('.fx-item .fx-name').length === n, { timeout: 10000 }, 3).catch(() => {});
+      const i = await itemOf(LONG);
+      await page.click(`.fx-item:nth-child(${i}) .fx-name`);
+      await page.waitForSelector('.fx-item.on', { timeout: 10000 }).catch(() => {});
+      await sleep(300);
+      const m = await measure();
+      await shot(`panel-${label}`);
+      check(m.out.length === 0 && !m.hscroll && m.inView, `${label}: nothing spills out of the panel, the panel in the viewport (${m.out.slice(0, 5).join(' · ') || 'ok'})`);
+      check(m.titles.length === 3 && m.titles.every((x) => x.t.length >= 40 || x.lines === 1), `${label}: each title on one line (${m.titles.map((x) => x.lines).join(',')})`);
+      check(m.acts.length >= 7 && m.acts.every((a) => a.label), `${label}: every action an icon button with an aria-label (${m.acts.length})`);
+      if (vp.hasTouch) check(m.coarse && m.acts.every((a) => a.w >= 44 && a.h >= 44), `${label}: touch targets ≥ 44 px (${m.acts.map((a) => Math.round(Math.min(a.w, a.h))).join(',')})`);
+      check(m.underlined.length === 0, `${label}: no underlined links in the panel (${m.underlined.join(' · ')})`);
+      check(/Применён/.test(await text('.fx-item.on')) && await page.evaluate(() => document.querySelector('.fx-item.on .fx-pick').getAttribute('aria-pressed') === 'true'),
+        `${label}: the applied one says so in words and aria-pressed, not by colour alone`);
+      await page.click(`.fx-item:nth-child(${i}) .fx-name`);
+      await page.waitForFunction(() => !document.querySelector('.fx-item.on'), { timeout: 10000 }).catch(() => {});
+      check(!(await has('.fx-item.on')), `${label}: a second tap on the applied one takes it off`);
+      await page.click(`.fx-item:nth-child(${i}) .fx-pin-home`);
+      await page.waitForSelector('.fx-item .pin-name-input', { timeout: 5000 }).catch(() => {});
+      check(await page.evaluate((t) => (document.querySelector('.fx-item .pin-name-input') || {}).value === t, LONG) && await inside('.fx-item .pin-name'),
+        `${label}: the pin icon asks the tile's name inside the row`);
+      await page.keyboard.press('Escape'); await sleep(150);
+      await page.click(`.fx-item:nth-child(${i}) .fx-delete`);
+      await page.waitForSelector('.fx-confirm', { timeout: 5000 }).catch(() => {});
+      await shot(`confirm-${label}`);
+      check(/Удалить этот фильтр\?/.test(await text('.fx-confirm')) && await inside('.fx-confirm') && !(await measure()).hscroll,
+        `${label}: delete asks inside the row, the question within the panel`);
+      if (label !== 'phone-390') { await page.click('.fx-confirm .fx-delete-no'); await sleep(150); check(!(await has('.fx-confirm')) && (await stored()).length === 3, `${label}: Cancel keeps it`); }
+      else {
+        await page.click('.fx-confirm .fx-delete-yes');
+        await page.waitForFunction(() => document.querySelectorAll('.fx-item').length === 2, { timeout: 10000 }).catch(() => {});
+        check((await stored()).length === 2, `${label}: Delete removes it`);
+      }
+    }
+    await page.setViewport({ width: 1280, height: 900 });
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
+    await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
+    await page.waitForFunction(() => document.querySelectorAll('svg.graph .node').length >= 1, { timeout: 30000 });
+
     // (7) delete
     await page.click('.nav-filter');
     await page.waitForSelector('.fx-item .fx-delete');

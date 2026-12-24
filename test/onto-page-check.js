@@ -155,8 +155,8 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
     return !!f && !!l && !l.open && (f.compareDocumentPosition(l) & Node.DOCUMENT_POSITION_FOLLOWING) > 0; }), 'the fields come first, the look folded after them');
   const groups = () => page.$$eval('.gpopup .rel-group', (gs) => gs.map((g) => [g.querySelector('.rel-group-label').textContent, g.querySelector('.rel-group-n').textContent,
     g.querySelector('.rel-group-head').getAttribute('aria-expanded'), g.querySelectorAll('.chip').length]));
-  check(JSON.stringify(await groups()) === JSON.stringify([['вызывает →', '7', 'false', 0], ['принадлежит →', '1', 'true', 1]]),
-    'links grouped by relation and direction with counts, seven folded: ' + JSON.stringify(await groups()));
+  check(JSON.stringify(await groups()) === JSON.stringify([['Вызывает →', '7', 'false', 0], ['Принадлежит →', '1', 'true', 1]]),
+    'links grouped by relation and direction with counts, seven folded, each heading its word with a capital: ' + JSON.stringify(await groups()));
   await page.click('.gpopup .rel-group .rel-group-head'); await sleep(300);
   check((await groups())[0][3] === 7 && (await groups())[0][2] === 'true', 'a tap opens the group: seven chips');
   await shot('popup-desktop');
@@ -175,7 +175,7 @@ const ONT = 'urn:test:onto:model', ONT2 = 'urn:test:onto:clean', DATA = 'urn:tes
   await page.click('.gpopup .pt-max'); await sleep(200);
   // the chip opens the other end
   await page.evaluate(() => [...document.querySelectorAll('.gpopup .chip')].find((c) => /Сервис 2/.test(c.textContent)).click()); await sleep(800);
-  check(/\/c\/s2$/.test(page.url()) && JSON.stringify((await groups()).map((g) => g.slice(0, 2))) === JSON.stringify([['вызывается ←', '2']]),
+  check(/\/c\/s2$/.test(page.url()) && JSON.stringify((await groups()).map((g) => g.slice(0, 2))) === JSON.stringify([['Вызывается ←', '2']]),
     'a chip opens its node, which reads the relation back: ' + JSON.stringify(await groups()));
 
   // --- a model's own kinds in the UI's words (2026-12-09: «interface» / «value type» in every language)

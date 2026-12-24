@@ -768,6 +768,8 @@
               (on-cycle cyc)
               (recur (rest starts) (:color res)))))))))
 
+(def palettes "The palettes an ontology's types may take (`:palette`, ui/palette-color): calm the default." ["calm" "vivid" "earth" "ocean" "colour-blind"])
+
 (defn- op-problem
   "Why one op may not apply to the graph as it stands (read through `r`), or
    nil. Structure for every graph; conformance to the ontology in a data
@@ -786,6 +788,9 @@
       (let [g (merge-props (:graph h) a)]
         (cond
           (and (contains? a :includes) (not *including*)) {:error :included-read-only :detail :includes}
+          ;; an ontology's types' palette (ui/palettes): one of `palettes`, nil to clear
+          (and (contains? a :palette) (some? (:palette a)) (not (some #{(:palette a)} palettes)))
+          {:error :invalid-schema :detail {:palette [(str "one of " (str/join ", " palettes) ", or nil")]}}
           (and (contains? a :forked) (not (or (nil? (:forked a)) (and (map? (:forked a)) (every? string? (keys (:forked a)))
                                                                          (every? schema/graph-id? (vals (:forked a)))))))
           {:error :invalid-schema :detail {:forked ["{prefix base-URN}: the prefixes an import made the graph's own"]}}
@@ -1568,6 +1573,8 @@
     (profile/normalize (cond-> {:id "ontology" :title (or (get-in kg [:graph :title]) "")
                                 :node-types types :relations rels}
                          ;; its types' palette (ui/palettes): carried to every data graph in its copy
+                         ;; ponytail: a PINNED data graph keeps the copy of its pinned version (the server's
+                         ;; sync passes it by), so a palette chosen later reaches it only with a new pin
                          (string? (get-in kg [:graph :palette])) (assoc :palette (get-in kg [:graph :palette]))
                          (seq interfaces) (assoc :interfaces interfaces)
                          (seq value-types) (assoc :value-types value-types)))))

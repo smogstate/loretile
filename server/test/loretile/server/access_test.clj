@@ -81,7 +81,8 @@
               (str op " as " (name r) " (needs " (name need) ")")))
         (is (= 404 (first (access/refusal g nobody op b))) (str op " with no role: 404, as for no graph")))
       (testing "the rows that depend on the body"
-        (is (= :editor (access/needed "conversations" viewer {:op "post"})))
+        (is (= :viewer (access/needed "conversations" viewer {:op "post"})) "a reader talks")
+        (is (= :editor (access/needed "conversations" viewer {:op "decide"})) "a card's decision writes the graph")
         (is (= :viewer (access/needed "conversations" viewer {:op "list"})))
         (is (= :editor (access/needed "watches" viewer {:op "watch"})))
         (is (= :editor (access/needed "view-save" viewer {:view {:title "t" :pinned true}})) "a pinned view is the editors'")
@@ -376,3 +377,41 @@
         (is (= 8 (count (second (ask "zowner@mention.test" "zmany"))))))
       (testing "someone without a role on the graph asks nothing: 404"
         (is (= 404 (first (ask "zandrei@mention.test" "zan")))))))))
+
+(deftest a-reader-talks-an-editor-decides
+  (signed-in
+   (fn []
+     (let [g (uniq "talk") demo "urn:loretile:demo:talk-test"
+           conv (fn [login roles b] (let [[s t] (call "POST" "/api/graph/conversations" :login login :roles roles :body b)]
+                                      [s (when (= 200 s) (json/read-str t :key-fn keyword))]))
+           owner (login->id "talk-owner@acme.com")]
+       (graph! g owner)
+       (access/created! g {:id owner})
+       (access/grant! g "*" nil owner)
+       (access/grant! g "group:credit-officer" :viewer owner)
+       (testing "a viewer by group (a cases graph's credit officer) starts and posts"
+         (let [[s c] (conv "co@acme.com" "credit-officer,advisor" {:graph g :op "start" :target {:kind "graph"} :text "Why this rate?"})]
+           (is (= 200 s))
+           (is (= 200 (first (conv "co@acme.com" "credit-officer" {:graph g :op "post" :id (:id c) :text "@talk-owner look"}))))
+           (testing "cannot decide a card — that writes the graph"
+             (is (= 403 (first (conv "co@acme.com" "credit-officer" {:graph g :op "decide" :id (:id c) :message "m" :card "k" :status "accepted"}))))
+             (is (= 403 (first (conv "co@acme.com" "credit-officer" {:graph g :op "release" :id (:id c) :message "m" :card "k" :change "x"})))))
+           (testing "resolves and reopens the one they started"
+             (is (= 200 (first (conv "co@acme.com" "credit-officer" {:graph g :op "resolve" :id (:id c)}))))
+             (is (= 200 (first (conv "co@acme.com" "credit-officer" {:graph g :op "reopen" :id (:id c)})))))
+           (testing "another viewer may not resolve it; an editor may"
+             (is (= 403 (first (conv "co2@acme.com" "credit-officer" {:graph g :op "resolve" :id (:id c)}))))
+             (is (= 200 (first (conv "talk-owner@acme.com" nil {:graph g :op "resolve" :id (:id c)})))))))
+       (testing "the global viewer role writes nothing, conversations included"
+         (is (= 403 (first (conv "v@acme.com" "credit-officer,viewer" {:graph g :op "start" :target {:kind "graph"} :text "hi"})))))
+       (testing "no role: 404"
+         (is (= 404 (first (conv "else@acme.com" "clerk" {:graph g :op "start" :target {:kind "graph"} :text "hi"})))))
+       (testing "a demo original takes a conversation, never a graph write"
+         (binding [graphs/*seeding* true] (graph! demo "x"))
+         (reset! @#'access/cache {})
+         (is (= 200 (first (conv "reader@acme.com" nil {:graph demo :op "start" :target {:kind "graph"} :text "A question"}))))
+         (let [me (login->id "reader@acme.com")
+               [s _] (call "POST" "/api/graph/append" :login "reader@acme.com"
+                           :body {:graph demo :events [{:ev/id (str (random-uuid)) :ev/ns demo :ev/actor me :ev/ts 1 :ev/type :change
+                                                        :ops [[:graph-set {:title "Mine"}]]}]})]
+           (is (not= 200 s) "the graph stays read-only")))))))

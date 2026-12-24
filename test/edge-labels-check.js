@@ -117,6 +117,8 @@ async function selected(page, where, title, pair) {
   await page.mouse.move(5, 300); await sleep(100);
   const s = await survey(page);
   const shown = s.labels.filter((l) => l.shown).map((l) => ({ ...l, ...shrink(l) }));
+  const onNode = shown.filter((l) => s.circles.some((c) => onCircle(l, c)) || s.titles.some((t) => meets(l, shrink(t))));
+  check(onNode.length === 0, `${where}, «${title}» selected: no shown name sits on a node or its title (${shown.length} shown${onNode.length ? '; on one: ' + onNode.map((l) => l.text).join(', ') : ''})`);
   const pairs = [];
   shown.forEach((a, i) => shown.slice(i + 1).forEach((b) => { if (meets(a, b)) pairs.push(a.text + '/' + b.text); }));
   check(pair.every((t) => shown.some((l) => l.text === t)) && pairs.length === 0,

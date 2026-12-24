@@ -132,6 +132,19 @@ async function readOnlyPopup(browser) {
       check(m.tools.every((b) => b && b.w > 0 && b.left >= 0 && b.right <= m.W + 0.5 && b.top >= 0 && b.bottom <= m.H + 0.5),
         `${at}: minimize, maximize and close are drawn inside the viewport (${JSON.stringify(m.tools.map((b) => b && Math.round(b.w)))})`);
       check(m.body && m.body.oy === 'auto' && m.body.sh > m.body.ch, `${at}: the body is the part that scrolls (${JSON.stringify(m.body)})`);
+      // its head's buttons — copy link, minimize, maximize, close — one row: one size, one centre line (the title's
+      // first line), one gap (Denis 2026-12-24 from the tablet: «the icons by the popup a bit off»)
+      const hd = await page.evaluate(() => {
+        const bs = ['.node-link', '.pt-min', '.pt-max', '.pt-close'].map((s) => document.querySelector('.gpopup .panel-head ' + s)).filter(Boolean).map((e) => e.getBoundingClientRect());
+        const h2 = document.querySelector('.gpopup .panel-head h2'); const hb = h2.getBoundingClientRect(); const lh = parseFloat(getComputedStyle(h2).lineHeight);
+        const svg = ['.node-link', '.pt-min', '.pt-max', '.pt-close'].every((s) => document.querySelector('.gpopup .panel-head ' + s + ' svg'));
+        return { n: bs.length, w: bs.map((b) => b.width), h: bs.map((b) => b.height), cy: bs.map((b) => b.top + b.height / 2), gaps: bs.slice(1).map((b, i) => b.left - bs[i].right),
+          line: hb.top + lh / 2, svg, head: (() => { const r = document.querySelector('.gpopup .panel-head').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: Math.min(r.height, 90) }; })() };
+      });
+      const spread = (xs) => Math.max(...xs) - Math.min(...xs);
+      check(hd.n === 4 && hd.svg && spread(hd.w) <= 1 && spread(hd.h) <= 1 && spread(hd.cy) <= 1 && spread(hd.gaps) <= 1 && Math.abs(hd.cy[0] - hd.line) <= 1,
+        `${at}: the head's four buttons are icons of one size, on one centre line with the title's first, equally spaced (${JSON.stringify({ w: hd.w, cy: hd.cy.map(Math.round), gaps: hd.gaps, line: Math.round(hd.line), svg: hd.svg })})`);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/popup-head-${width}.png`, clip: hd.head });
       await page.click('.gpopup .pt-min'); await sleep(400);
       const h = await page.evaluate(() => document.querySelector('.gpopup').getBoundingClientRect().height);
       check(h < 90, `${at}: minimize shrinks it to its title strip (${Math.round(h)} px)`);

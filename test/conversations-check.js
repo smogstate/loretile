@@ -16,7 +16,7 @@
 // typed text kept) and the burger shows her news; a link's chip lit on load, both its ends
 // marked; «+N about the whole graph»; «Share» twice is one conversation, the confirmation
 // opens it; Enter sends; the Mentioned card shows the mentioning message; an example's
-// read-only original offers no composer and stays off Open / All.
+// read-only original takes a reply (no graph write) and stays off Open / All; signed in, a viewer of a graph replies.
 // Usage: node test/conversations-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
@@ -454,8 +454,9 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
     check(await until((id) => /^Иван: @Вера посмотри, пожалуйста$/.test((document.querySelector(`.conv-card[data-id="${id}"] .conv-card-first`) || {}).textContent || ''), 10000, onB.id),
       `the Mentioned card: «${await text(`.conv-card[data-id="${onB.id}"] .conv-card-first`)}»`);
 
-    // (22) EXAMPLES: a demo's read-only original — its conversation offers no composer, Resolve or
-    // the assistant, and it is not on the person's Open / All
+    // (22) EXAMPLES: a demo's read-only original takes conversations (no graph write): its
+    // conversation offers the composer, not Resolve (another's), and it is not on the person's
+    // Open / All until they write in it
     const MODEL = 'urn:loretile:demo:learning-model';
     const onDemo = await app.op('conversations', { graph: MODEL, op: 'start', target: { kind: 'node', id: 'Concept' }, text: 'Что такое понятие?', author: BORIS }).then((r) => r.json());
     check(onDemo.status === 'open', 'a conversation on an example\'s original');
@@ -469,10 +470,18 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
     await page.$eval(`.gpopup .conv[data-id="${onDemo.id}"]`, (c) => { if (!c.classList.contains('expanded')) c.querySelector('.conv-head').click(); });
     await page.waitForSelector(`.gpopup .conv.expanded[data-id="${onDemo.id}"] .conv-thread`, { timeout: 5000 });
     const demoSel = `.gpopup .conv.expanded[data-id="${onDemo.id}"]`;
-    check(!(await page.$(demoSel + ' textarea')) && !(await page.$(demoSel + ' .conv-resolve')) && !(await page.$(demoSel + ' .conv-ask'))
-          && !(await page.$('.gpopup .conv-start-btn')),
-      'on the original: no composer, no Resolve, no «Спросить ассистента», nothing to start');
-    check(/продублируйте его, чтобы обсуждать/.test(await text(demoSel + ' .conv-read-only') || ''), `it says how: «${await text(demoSel + ' .conv-read-only')}»`);
+    check(await page.$(demoSel + ' textarea') && !(await page.$(demoSel + ' .conv-resolve')) && await page.$('.gpopup .conv-start-btn')
+          && !(await page.$(demoSel + ' .conv-read-only')),
+      'on the original: a composer and «start», no Resolve (Борис started it), no read-only words');
+    await page.type(demoSel + ' textarea', 'Это узел онтологии');
+    await page.keyboard.press('Enter');
+    let replied = false, seen = null;
+    for (let i = 0; i < 50 && !replied; i++) {
+      seen = await app.op('conversations', { graph: MODEL, op: 'get', id: onDemo.id }).then((r) => r.json());
+      replied = seen.messages.length === 2 && seen.messages[1].text === 'Это узел онтологии';
+      if (!replied) await sleep(200);
+    }
+    check(replied, 'the person replies on the example\'s original: ' + (replied ? '' : JSON.stringify(seen.messages.map((m) => m.text)) + ' ' + (await text(demoSel + ' .conv-error') || '')));
 
     // (23) A MESSENGER: others' messages left, the person's own right; formatting (bold, code, a
     // link) rendered, «<script>» shown as text; Shift+Enter a new line, Enter sends; one author's
@@ -594,6 +603,22 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
     await anna.click('.conv-tab.mentioned');
     check(await anna.waitForFunction((id) => document.querySelector(`.conv-card[data-id="${id}"]`), { timeout: 10000 }, cid).then(() => true).catch(() => false),
       'Anna\'s Mentioned shows it');
+    // a graph shared as VIEWER: Anna talks — replies, starts — but no Resolve of another's conversation
+    await anna.goto(app2.base + '#/g/' + encodeURIComponent(gid) + '/c/' + encodeURIComponent(nid), { waitUntil: 'networkidle0' });
+    await anna.waitForSelector(cSel, { timeout: 15000 });
+    await anna.$eval(cSel, (c) => { if (!c.classList.contains('expanded')) c.querySelector('.conv-head').click(); });
+    check(await anna.waitForSelector(cSel + ' textarea', { timeout: 5000 }).then(() => true).catch(() => false)
+          && !(await anna.$(cSel + ' .conv-resolve')) && await anna.$('.gpopup .conv-start-btn'),
+      'a viewer of the graph: the composer and «start», no Resolve of the owner\'s conversation');
+    await anna.type(cSel + ' textarea', 'Я посмотрю');
+    await anna.keyboard.press('Enter');
+    let annas = null;
+    for (let i = 0; i < 50 && !annas; i++) {
+      const got = JSON.parse((await post(owner, 'conversations', `{:graph "${gid}" :op "get" :id "${cid}"}`))[1]);
+      annas = got.messages.find((m) => m.text === 'Я посмотрю');
+      if (!annas) await sleep(200);
+    }
+    check(annas && annas.author === idOf('anna@acme.com'), 'the viewer\'s reply is stored as hers: ' + JSON.stringify(annas));
   } finally {
     await browser2.close();
     await app2.stop();

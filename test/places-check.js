@@ -1,8 +1,10 @@
 // Nodes stay where the author drags them (Denis 2026-12-02: «drag node over
 // and it's there; the rearrange button rearranges; local storage is ok»): a
 // dropped node is not pulled back by the layout, is where it was after a
-// reload (this device remembers it, per graph), and Rearrange — or switching
-// the layout — lays the map out again and forgets the places.
+// reload (this device remembers it, per graph), and Reset layout (2026-12-24) brings
+// back EXACTLY the first open's look — every node on its first spot, the same framing —
+// forgetting the places, its snackbar's Undo puts them back; the button only while
+// there is something to reset; switching the layout forgets the places too.
 // Usage: node test/places-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
@@ -44,6 +46,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
     await page.waitForFunction(() => document.querySelectorAll('.node').length >= 8, { timeout: 30000 });
     await settle('Узел 7'); await sleep(1500);   // the map frames itself once the layout settles
+    const spots = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.node')].map((g) => {
+      const m = g.getAttribute('transform').match(/translate\(([-\d.e]+),([-\d.e]+)\)/); return [(g.querySelector('.node-label, .box-title') || g).textContent.trim(), [+m[1], +m[2]]]; })));
+    const viewBox = () => page.$eval('svg.graph', (e) => e.getAttribute('viewBox').split(' ').map(Number));
+    const first = await spots(), firstVb = await viewBox();
+    check(await page.$('.nav-reset') === null, 'an untouched map has no Reset layout button');
     const a = await node('Узел 7');
     // drag Узел 7 well away from where the layout put it
     await page.mouse.move(a.sx, a.sy); await page.mouse.down();
@@ -67,17 +74,32 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const r = await settle('Узел 7');
     check(Math.hypot(r.x - b.x, r.y - b.y) < 2, `after a reload it is where it was put (off by ${Math.round(Math.hypot(r.x - b.x, r.y - b.y))})`);
 
-    // Rearrange: the map is laid out again, the rings are what is remembered now —
-    // judged on every node together (one node may land near where it was)
-    const spots = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.node')].map((g) => {
-      const m = g.getAttribute('transform').match(/translate\(([-\d.e]+),([-\d.e]+)\)/); return [(g.querySelector('.node-label, .box-title') || g).textContent.trim(), [+m[1], +m[2]]]; })));
-    const before = await spots();
-    await page.click('.nav-tidy'); await sleep(1500);
-    await settle('Узел 7');
-    const now = await spots();
-    const moved = Object.keys(before).reduce((sum, k) => sum + (now[k] ? Math.hypot(now[k][0] - before[k][0], now[k][1] - before[k][1]) : 0), 0);
-    const after = (await page.evaluate(() => JSON.parse(localStorage.getItem('loretile-positions'))))['urn:loretile:graph:demo'] || {};
-    check(moved > 80 && Object.keys(after).length === 8, `Rearrange lays the map out again (the nodes moved ${Math.round(moved)} units in all; ${Object.keys(after).length} places kept)`);
+    // Reset layout: exactly the first open's look — every node, and the framing — the places forgotten
+    check(await page.$('.nav-reset') !== null, 'a dragged node: Reset layout is offered');
+    // its snackbar's Undo (asked at once: it stays 6 s): the place and the view as they were
+    const before = await spots(), beforeVb = await viewBox();
+    await page.click('.nav-reset'); await sleep(500);
+    const undo = await page.$('.snack .snack-act');
+    check(!!undo, 'Reset layout: a snackbar offers Undo');
+    if (undo) { await undo.click(); await sleep(1500); }
+    const back = await spots(), backVb = await viewBox();
+    const kept = (await page.evaluate(() => JSON.parse(localStorage.getItem('loretile-positions') || '{}')))['urn:loretile:graph:demo'] || {};
+    check(kept.n7 && Math.hypot(back['Узел 7'][0] - before['Узел 7'][0], back['Узел 7'][1] - before['Узел 7'][1]) < 2
+      && Math.max(...beforeVb.map((v, i) => Math.abs(v - backVb[i]))) < 0.5, 'Undo puts the dragged node and the view back, its place remembered again');
+    // and again, left alone: exactly the first open's look
+    await page.click('.nav-reset'); await sleep(1500);
+    await settle('Узел 7'); await sleep(1500);
+    const now = await spots(), nowVb = await viewBox();
+    const off = Math.max(...Object.keys(first).map((k) => now[k] ? Math.hypot(now[k][0] - first[k][0], now[k][1] - first[k][1]) : Infinity));
+    const vbOff = Math.max(...firstVb.map((v, i) => Math.abs(v - nowVb[i])));
+    check(off < 0.5, `Reset layout: every node back on its first open's spot (at most ${off.toFixed(2)} units off)`);
+    check(vbOff < 0.5, `Reset layout: the first open's framing (${firstVb.map(Math.round).join(' ')} vs ${nowVb.map(Math.round).join(' ')})`);
+    const forgot = (await page.evaluate(() => JSON.parse(localStorage.getItem('loretile-positions') || '{}')))['urn:loretile:graph:demo'];
+    check(!forgot || Object.keys(forgot).length === 0, 'Reset layout forgets the dragged places');
+    check(await page.$('.nav-reset') === null, 'and its button is gone: nothing to reset');
+    // a place again, for the layout switch below
+    { const p7 = await node('Узел 7'); await page.mouse.move(p7.sx, p7.sy); await page.mouse.down();
+      for (let i = 1; i <= 8; i++) { await page.mouse.move(p7.sx + i * 12, p7.sy + i * 8); await sleep(30); } await page.mouse.up(); await sleep(800); }
     // switching the layout forgets the places
     await page.click('.nav-layout'); await sleep(1200);
     check(!(await page.evaluate(() => JSON.parse(localStorage.getItem('loretile-positions'))))['urn:loretile:graph:demo'], 'switching the layout forgets the places');

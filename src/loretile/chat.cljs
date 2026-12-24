@@ -5037,9 +5037,8 @@
           [icons/icon :minus]]
          [:button.rbtn.sm.pt-max {:title (if (= @size :max) (t :chat/restore) (t :chat/maximize))
                                   :aria-label (t :chat/maximize)
-                                  :style {:font-size "17px" :line-height 1}
                                   :on-click #(swap! size (fn [s] (if (= s :max) :normal :max)))}
-          (if (= @size :max) "\u29c9" "\u26f6")]
+          [icons/icon (if (= @size :max) :restore :expand)]]
          [:button.rbtn.sm.pt-close {:title (t :chat/close) :aria-label (t :chat/close)
                                     :on-click #(set! js/location.hash "#/")}
           [icons/icon :close]]]]
