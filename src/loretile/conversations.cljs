@@ -319,6 +319,7 @@
 
 (defonce ^:private deciding (r/atom #{}))     ; [message-id card-id] being written
 (defonce ^:private card-errors (r/atom {}))   ; [message-id card-id] → why it was not written
+(defonce ^:private stale (r/atom #{}))        ; [message-id card-id] refused: what it changes changed since it was proposed
 
 (defn- title-in
   "Node `id`'s title — the graph's, else a new node another card of the
@@ -398,8 +399,10 @@
    CLAIMED on the server first (`claim!` — decided once, so a stale Accept
    or two people at the same moment write it once), then an accept's change
    written through the guard as the person (`apply!`); refused, the claim is
-   given back (`release!`) and the card says why. A link whose new end is
-   still a card here says to accept that one first."
+   given back (`release!`) and the card says why — refused because what it
+   changes changed since it was proposed (:stale-base), it asks for a second
+   look (`stale`). A link whose new end is still a card here says to accept
+   that one first."
   [gid {cid :id} {mid :id siblings :cards} card status]
   (let [k [mid (:id card)] acc? (= "accepted" status)]
     (if-let [first-title (when acc? (needs-first card siblings))]
@@ -409,9 +412,10 @@
         (swap! card-errors dissoc k)
         (-> (p/let [change (when acc? (str (random-uuid)))
                     claimed (claim! gid cid mid card status change siblings)
-                    {:keys [error]} (when acc? (p/catch ((:apply! @assistant) card change) (fn [e] {:error (ex-message e)})))]
+                    {:keys [error] old :stale} (when acc? (p/catch ((:apply! @assistant) card change) (fn [e] {:error (ex-message e)})))]
+              (swap! stale (if old #(conj % k) #(disj % k)))
               (if error
-                (do (swap! card-errors assoc k error)
+                (do (when-not old (swap! card-errors assoc k error))
                     (-> (release! gid cid mid card change) (p/then #(wrote! gid %)) (p/catch (fn [_] (refresh! gid)))))
                 (do (wrote! gid claimed)
                     (settled! gid claimed mid status))))
@@ -424,9 +428,13 @@
    original) — or who decided it; an accepted one offers «Resolve with this
    change» while the conversation is open."
   [gid {cid :id :keys [status] :as c} {mid :id siblings :cards :as m} {:keys [kind lines why] :as card}]
-  (let [k [mid (:id card)] decided (:status card)]
-    [:div.conv-chg {:class (str "k-" kind (when decided (str " " decided))) :data-card (:id card)}
+  (let [k [mid (:id card)] decided (:status card)
+        ;; changed since it was proposed: a second look, its node's values NOW beside the proposal
+        again (and (not decided) (contains? @stale k))
+        lines (or (when again (some-> (:now @assistant) (apply [card]))) lines)]
+    [:div.conv-chg {:class (str "k-" kind (when decided (str " " decided)) (when again " stale")) :data-card (:id card)}
      [:b.conv-chg-what (card-line card siblings)]
+     (when again [:p.conv-stale {:role "alert"} (t :chat/stale-card)])
      (when (and (= "node" kind) (seq (:definition card))) [:p.conv-chg-def (:definition card)])
      (for [[i [f old new]] (map-indexed vector lines)]
        ^{:key i} [:p.chg-line (when (seq f) [:span.muted (str f ": ")]) (when (seq old) [:s old]) (when (seq old) " → ") [:ins new]])
@@ -440,6 +448,12 @@
        ;; accepting WRITES the graph: an editor's (access/op-roles: decide); others are told why
        (store/read-only? gid)
        [:p.muted.conv-chg-editor-only (t (if (store/demo-original? gid) :ui/conv-demo-read-only :ui/conv-card-editor-only))]
+       ;; «Apply anyway»: the same card made on the graph as its rows stand now — what it shows
+       (and again (= gid @store/current) (:apply! @assistant))
+       [:div.row
+        [:button.primary.conv-stale-apply {:disabled (contains? @deciding k)
+                                           :on-click #(decide! gid c m (assoc card :base (store/seed-head gid)) "accepted")} (t :chat/stale-apply)]
+        [:button.conv-chg-discard {:disabled (contains? @deciding k) :on-click #(decide! gid c m card "discarded")} (t :ui/conv-card-discard)]]
        (and (= gid @store/current) (:apply! @assistant))
        [:div.row
         [:button.primary.conv-chg-accept {:disabled (contains? @deciding k) :on-click #(decide! gid c m card "accepted")} (t :ui/conv-card-accept)]

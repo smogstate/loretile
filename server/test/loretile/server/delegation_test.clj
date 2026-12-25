@@ -8,6 +8,7 @@
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [loretile.server.aws :as aws]
             [loretile.server.cards :as cards]
             [loretile.server.config :as config]
             [loretile.server.directory :as directory]
@@ -65,11 +66,11 @@
 (deftest sigv4-matches-awss-published-example
   (testing "the derived signing key (AWS docs: «Examples of how to derive a signing key»)"
     (is (= "f4780e2d9f65fa895f9c67b32ce1baf0b0d8a43505a000a1a9e090d414db404d"
-           (apply str (map #(format "%02x" %) (directory/signing-key "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY" "20120215" "us-east-1" "iam"))))))
+           (apply str (map #(format "%02x" %) (aws/signing-key "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY" "20120215" "us-east-1" "iam"))))))
   (testing "the test suite's get-vanilla"
     (is (= (str "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, SignedHeaders=host;x-amz-date, "
                 "Signature=5fa00fa31553b73ebf1942676e86291e8372ff2a2260956d9b8aae1d763fbf31")
-           (directory/authorization {:method "GET" :path "/" :query "" :headers {"Host" "example.amazonaws.com" "X-Amz-Date" "20150830T123600Z"}
+           (aws/authorization {:method "GET" :path "/" :query "" :headers {"Host" "example.amazonaws.com" "X-Amz-Date" "20150830T123600Z"}
                                      :payload "" :region "us-east-1" :service "service" :amz-date "20150830T123600Z"
                                      :access-key "AKIDEXAMPLE" :secret-key "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"})))))
 

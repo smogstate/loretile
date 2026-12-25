@@ -13,7 +13,7 @@
 // business deadline, the mail templates and the document store (pack 1.4.0,
 // r5); the «Loan application» type marks its three personal fields and has a
 // payslip, a document; the ontology page names the Flow pack's version it
-// includes, and the pack's own page lists 1.9.0. Since r6 (pack 1.5.0) the AI
+// includes, and the pack's own page lists 1.10.0 (end steps). Since r6 (pack 1.5.0) the AI
 // pre-assessment and the «Fraud review» child process are among its nodes;
 // since r7 (pack 1.6.0) the CRM's signed webhook trigger, its case-ended
 // subscription and the daily «Portfolio review» schedule; since r8 (pack and
@@ -134,7 +134,7 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
     'and its payslip, a flow/document (an uploaded file)');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(1200);
   const incl = await text('.includes');
-  check(/urn:loretile:pack:flow:1\.9\.0/.test(incl) && /urn:loretile:pack:core:1\.1\.0/.test(incl), 'it includes Flow 1.9.0 and Core 1.1.0: ' + incl);
+  check(/urn:loretile:pack:flow:1\.10\.0/.test(incl) && /urn:loretile:pack:core:1\.1\.0/.test(incl), 'it includes Flow 1.10.0 and Core 1.1.0: ' + incl);
   check(/:edge-set "flow\/Case" :flow\/current "flow\/StepRun" \{[^\n]*"written-by" "flow"/.test(await page.evaluate((id) => loretileLog(id), ONTO)),
     'r9 (1.8.0): the engine\'s own relations (flow/current …) say written-by flow');
   const onto = await page.evaluate((id) => loretileLog(id), ONTO);
@@ -152,7 +152,7 @@ const DEFS = 'urn:loretile:demo:lending', ONTO = 'urn:loretile:demo:lending-mode
   await app.loaded(page); await sleep(800);
   check(await current() === FLOW, 'the Flow pack opens');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(1200);
-  check(/1\.9\.0/.test(await text('.version-list')), 'its page lists version 1.9.0: ' + await text('.version-list'));
+  check(/1\.10\.0/.test(await text('.version-list')), 'its page lists version 1.10.0: ' + await text('.version-list'));
 
   await browser.close();
   await app.stop();

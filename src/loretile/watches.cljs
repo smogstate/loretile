@@ -8,6 +8,7 @@
             [reagent.core :as r]
             [loretile.i18n :refer [t]]
             [loretile.identity :as identity]
+            [loretile.notice :as notice]
             [loretile.store :as store]
             [loretile.sync :as sync]))
 
@@ -68,7 +69,7 @@
   [kind ref w said!]
   (r/with-let [open (r/atom false) report (r/atom "nodes") op (r/atom ">") n (r/atom "5")]
     ;; every atom read ONCE here — never inside the lazy `for` below (it would not re-render)
-    (let [fail #(said! (ex-message %)) opened @open chosen @report]
+    (let [fail #(notice/notice! {:kind :error :text (ex-message %)}) opened @open chosen @report]
       (cond
         w [:span.watch-choice
            [:span.muted.watch-what (what-text w)] " "

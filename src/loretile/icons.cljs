@@ -118,6 +118,17 @@
    ;; an AI step's glyph (loretile.processes)
    :spark ["M12 3l1.9 5.6L19.5 10.5l-5.6 1.9L12 18l-1.9-5.6L4.5 10.5l5.6-1.9z" "M19 15l.8 2.2 2.2.8-2.2.8L19 21l-.8-2.2-2.2-.8 2.2-.8z"]
    :pencil ["M17 3.5l3.5 3.5L8 19.5H4.5V16z" "M14.5 6l3.5 3.5"]
+   ;; LUCIDE icons (lucide.dev, v1.96.0, ISC — THIRD_PARTY.md), path data copied
+   ;; verbatim; a <circle>/<rect> written as the same path. An ontology's ways
+   ;; on (the Graphs view, the graph menu): EXTEND — Lucide `layers-plus` (a layer on
+   ;; top; `git-branch-plus` beside `git-fork` read as its twin at 18 px); FORK —
+   ;; `git-fork`; the Graphs row's ARCHIVE — `archive`
+   :extend ["M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 .83.18 2 2 0 0 0 .83-.18l8.58-3.9a1 1 0 0 0 0-1.831z"
+            "M16 17h6" "M19 14v6" "M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 .825.178"
+            "M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l2.116-.962"]
+   :fork ["M9 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0" "M3 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0" "M15 6a3 3 0 1 0 6 0a3 3 0 1 0 -6 0" "M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9" "M12 12v3"]
+   :archive ["M3 3h18a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"
+             "M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" "M10 12h4"]
    ;; the filter panel (loretile.filters): the applied one (a disc filled by CSS), reset, by field
    :check-circle ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z" "M8 12.5l2.7 2.7L16 9.5"]
    :reset ["M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z" "M9 9l6 6" "M15 9l-6 6"]
@@ -127,7 +138,44 @@
    :code ["M8.5 7L3.5 12l5 5" "M15.5 7l5 5-5 5"]
    :home ["M3.5 11L12 4l8.5 7" "M5.5 9.5V20h13V9.5" "M10 20v-5.5h4V20"]
    :check-double ["M2.5 12.5l4 4L14 9" "M10.5 15.5l1 1L21 7"]
-   :more ["M5 12h.01" "M12 12h.01" "M19 12h.01"]})
+   :more ["M5 12h.01" "M12 12h.01" "M19 12h.01"]
+   ;; Lucide (processes) — lucide.dev, ISC licence: path data verbatim; a <circle>/<rect> written as the same
+   ;; shape in path data (this map holds paths only). The Processes views' icon buttons, badges and state glyphs.
+   :map-pin ["M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"
+             "M9 10a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"]                                   ; map-pin
+   :rotate-cw ["M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" "M21 3v5h-5"]         ; rotate-cw
+   :circle-x ["M2 12a10 10 0 1 0 20 0a10 10 0 1 0 -20 0" "m15 9-6 6" "m9 9 6 6"]        ; circle-x
+   :refresh-ccw-dot ["M3 2v6h6" "M21 12A9 9 0 0 0 6 5.3L3 8" "M21 22v-6h-6" "M3 12a9 9 0 0 0 15 6.7l3-2.7"
+                     "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"]                             ; refresh-ccw-dot
+   :plug ["M12 22v-5" "M9 8V2" "M15 8V2" "M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"]  ; plug
+   :workflow ["M5 3h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" "M7 11v4a2 2 0 0 0 2 2h4"
+              "M15 13h4a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2z"]  ; workflow
+   :loader ["M12 2v4" "m16.2 7.8 2.9-2.9" "M18 12h4" "m16.2 16.2 2.9 2.9" "M12 18v4" "m4.9 19.1 2.9-2.9" "M2 12h4" "m4.9 4.9 2.9 2.9"]  ; loader
+   :pause ["M15 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"
+           "M7 4h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"]       ; pause
+   :triangle-alert ["m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" "M12 9v4" "M12 17h.01"]  ; triangle-alert
+   ;; notices (loretile.notice) use :info, :check-circle, :triangle-alert, :circle-x, :undo
+   :check ["M20 6 9 17l-5-5"]                                                       ; check
+   ;; Lucide (trajectory): a session's run as a tree (loretile.trajectory) — circles written as paths
+   :lc-circle-check ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z" "m9 12 2 2 4-4"]
+   :lc-circle-x ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z" "m15 9-6 6" "m9 9 6 6"]
+   :lc-circle-minus ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z" "M8 12h8"]
+   :lc-circle ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z"]
+   :lc-rotate-ccw ["M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" "M3 3v5h5"]
+   :lc-history ["M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" "M3 3v5h5" "M12 7v5l4 2"]
+   :lc-loader-circle ["M21 12a9 9 0 1 1-6.219-8.56"]
+   :lc-hourglass ["M5 22h14" "M5 2h14" "M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"
+                  "M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"]
+   :lc-chevron-right ["m9 18 6-6-6-6"]
+   :lc-chevron-down ["m6 9 6 6 6-6"]
+   :lc-play ["M6 3l14 9-14 9z"]
+   :lc-file-text ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" "M14 2v4a2 2 0 0 0 2 2h4" "M10 9H8" "M16 13H8" "M16 17H8"]
+   :lc-git-merge ["M18 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" "M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" "M6 21V9a9 9 0 0 0 9 9"]
+   :lc-scale ["m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" "m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"
+              "M7 21h10" "M12 3v18" "M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"]
+   :lc-bot ["M12 8V4H8" "M6 8h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z" "M2 14h2" "M20 14h2" "M15 13v2" "M9 13v2"]
+   :lc-wrench ["M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"]
+   :lc-route ["M6 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" "M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" "M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"]})
 
 (defn icon
   ([k] (icon k nil))

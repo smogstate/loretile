@@ -7,6 +7,7 @@
             [clojure.test :refer [deftest is testing]]
             [loretile.fold]
             [loretile.graph-store]
+            [loretile.ops :as ops]
             [loretile.query]
             [loretile.schema]
             [loretile.server.cache :as cache]
@@ -143,6 +144,34 @@
       (is (= (comparable whole) (comparable k)) "after two writes, the kept graph is the fold")
       (is (= #{"a" "c"} (set (keys (:concepts k)))))
       (is (= [["c" :requires "a"]] (map (juxt :from :type :to) (:edges k)))))))
+
+(deftest a-card-made-against-an-older-graph-is-refused
+  ;; a card's change carries the event count its rows stood at when it was
+  ;; proposed (:ev/base, ops/based): the guard refuses it — a write and a
+  ;; validation alike — when a node or link it writes says something else
+  ;; since; never for a review mark, a node it makes, or a change with no base
+  (let [g "urn:test:stale-base"
+        e (fn [id base & ops] (ops/based {:ev/id id :ev/ns g :ev/actor "a-ann" :ev/ts 1 :ev/type :change :ops (vec ops)} base))
+        refused (fn [x] (:error (graphs/append! g [x] nil)))]
+    (is (nil? (refused (e "e1" nil tm/bind [:node-set "x" {:title "X" :kind :Concept :definition "one"}]
+                          [:node-set "y" {:title "Y" :kind :Concept}] [:edge-set "x" :requires "y" {}]))))
+    ;; event 1: the cards are proposed; then x is edited (2), y reviewed (3)
+    (is (nil? (refused (e "e2" nil [:node-set "x" {:definition "two"}]))))
+    (is (nil? (refused (assoc (e "e3" nil [:node-set "y" {:reviewed true}]) :ev/actor "a-rev"))))
+    (testing "a card on x proposed at 1 is refused: x says something else since"
+      (is (= {:error :stale-base :detail "x"} (refused (e "c1" 1 [:node-set "x" {:definition "card"}]))))
+      (is (= [:stale-base] (map :error (:problems (graphs/with-reader g #(loretile.fold/every-problem % (e "c1" 1 [:node-set "x" {:definition "card"}]) [])))))
+          "validation lists it"))
+    (testing "made again on the current base, it goes through"
+      (is (nil? (refused (e "c2" 3 [:node-set "x" {:definition "card"}]))))
+      (is (= "card" (graphs/with-reader g #(:definition (second (loretile.fold/node % "x")))))))
+    (testing "a review mark is no change, a node the card makes is not judged, no base judges nothing"
+      (is (nil? (refused (e "c3" 1 [:node-set "y" {:definition "why"}]))))
+      (is (nil? (refused (e "c4" 1 [:node-set "z" {:title "Z" :kind :Concept}]))))
+      (is (nil? (refused (e "c5" nil [:node-set "x" {:definition "popup"}])))))
+    (testing "a link removed since: a card on it is stale"
+      (is (nil? (refused (e "e6" nil [:edge-remove "x" :requires "y"]))))
+      (is (= {:error :stale-base :detail ["x" :requires "y"]} (refused (e "c6" 1 [:edge-set "x" :requires "y" {:justification "j"}])))))))
 
 (defn- wait-until
   "Polls `f` until it is truthy, at most 30 s → its last value."

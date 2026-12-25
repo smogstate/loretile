@@ -22,11 +22,13 @@
             [promesa.core :as p]
             [reagent.core :as r]
             [loretile.actions :as actions]
+            [loretile.notice :as notice]
             [loretile.conversations :as conv]
             [loretile.fields :as fields]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
             [loretile.identity :as identity]
+            [loretile.listing :as listing]
             [loretile.profile :as profile]
             [loretile.store :as store]
             [loretile.typing :as typing]))
@@ -85,54 +87,135 @@
 
 (def case-title "A case as a reader names it (conv/case-title)." conv/case-title)
 
+;; the open case page's names for the top bar (ui/graph-switch): {:graph :case :title :process}, nil elsewhere
+(defonce heading (r/atom nil))
+
+;; a case just started (actions/started): the person stays where they are; a done notice says it, with «Open»
+;; (its case page), once its title is read — and the mark on it in a Cases tab fades after a few seconds
+(defonce ^:private _started-said
+  (add-watch actions/started ::said
+             (fn [_ _ _ [g c :as now]]
+               (when now
+                 (let [say! #(notice/notice! {:kind :done :text % :action {:label (t :ui/action-open) :run (fn [] (set! js/location.hash (case-href g c)))}})]
+                   (-> (call! {:op "case" :graph g :case c})
+                       (p/then #(say! (if-let [x (:case %)] (t :ui/proc-case-started {"{title}" (case-title x)}) (t :ui/proc-case-started-bare))))
+                       (p/catch #(say! (t :ui/proc-case-started-bare))))
+                   (js/setTimeout #(when (= now @actions/started) (reset! actions/started nil)) 6000))))))
+
+(defn- version-no "A release id «r7» as its number «7»." [v] (str/replace (str v) #"^r(?=\d)" ""))
+(defn- day [s] (when s (let [d (js/Date. s)] (when-not (js/isNaN (.getTime d)) (.toLocaleDateString d (name @i18n/locale) #js {:day "numeric" :month "short"})))))
+
 (defn- start-opts
-  "What Flow's Start says in its dialog: the process and its release, «Start case», «Starting…»."
+  "What Flow's Start says in its dialog: the process and its version, «Start case», «Starting…»."
   [title release]
-  {:name title :subtitle (when release (t :ui/proc-release {"{version}" (:version release)}))
+  {:name title :subtitle (when release (t :ui/proc-version {"{n}" (version-no (:version release))}))
    :submit {"start" (t :ui/proc-start-case)} :busy {"start" (t :ui/proc-starting)}})
 
 (def ^:private states ["running" "parked" "failed" "completed" "cancelled"])
 (defn- state-label [s] (i18n/enum-label "proc-state" (keyword s)))
+(def ^:private state-glyphs {"running" :loader "parked" :pause "failed" :triangle-alert "completed" :check "cancelled" :circle-x})
+(defn- state-glyph "A case state's small glyph (Lucide), beside its word." [s]
+  (when-let [g (state-glyphs s)] [icons/icon g "st-ico"]))
+(defn- end-label "How a case ended (pack 1.10.0's `end-state`) in words." [e] (i18n/enum-label "proc-end" (keyword e)))
 
-(defn- counts [cs]
-  [:span.proc-counts
-   (for [s states :let [n (get cs s 0)] :when (or (pos? n) (#{"running" "parked" "failed" "completed"} s))]
-     ^{:key s} [:span.proc-count {:class (when (pos? n) (str "st-" s)) :data-state s} (state-label s) " " [:b n]])])
+(defn- count-tags
+  "A process's cases by state as the row's tags — a state with none absent;
+   the completed ones by how they ended where an end step said (`ends`), the
+   rest (cases of a release without end states) as completed."
+  [cs ends]
+  (doall (concat
+          (for [s states :let [n (cond-> (get cs s 0) (= "completed" s) (- (reduce + (vals ends))))] :when (pos? n)]
+            ^{:key s} [:span.kind-tag.proc-count {:class (str "st-" s) :data-state s} [state-glyph s] (state-label s) " " [:b n]])
+          (for [[e n] (sort-by key ends) :when (pos? n)]
+            ^{:key (str "end-" e)} [:span.kind-tag.proc-count.st-completed {:data-end e} [state-glyph "completed"] (end-label e) " " [:b n]]))))
 
-(defn- release-line [rel]
+(defn- release-line
+  "A process's version as a person reads it: «Version 7 · in use since 23 Dec»."
+  [rel]
   (if rel
-    [:span.proc-release (t :ui/proc-release {"{version}" (:version rel)})]
+    (let [n (version-no (:version rel)) since (day (or (:approved-at rel) (:at rel)))]
+      [:span.proc-release (if since (t :ui/proc-version-since {"{n}" n "{date}" since}) (t :ui/proc-version {"{n}" n}))])
     [:span.proc-release.muted (t :ui/proc-no-release)]))
+
+(defn- details-lines
+  "What an author or operator may want: the release's own id (and who
+   approved it), the graph that keeps it."
+  [rel graph]
+  [:<>
+   (when rel [:div.proc-release-id (t :ui/proc-release {"{version}" (:version rel)})
+              (when-let [who (:approved-by-name rel)] [:<> " · " (t :ui/proc-approved-by {"{name}" who})])])
+   (when graph [:div.proc-graph (t :ui/proc-in-graph {"{graph}" graph})])])
+
+(defn- details "`details-lines` folded under «Details»." [rel graph]
+  [:details.proc-details [:summary (t :ui/proc-details)] [details-lines rel graph]])
 
 (defn health
   "Operators' status: does Flow's edge answer, when it last did, cases parked."
   [{:keys [available? seen parked]}]
-  [:p.proc-health {:class (if available? "ok" "down")}
+  ;; one short line, as the Graphs view's notices: when it last answered on hover
+  [:p.muted.proc-health {:class (if available? "ok" "down") :title (when seen (t :ui/proc-seen {"{when}" (when-said seen)}))}
    [:span.proc-dot] (if available? (t :ui/proc-health-ok) (t :ui/proc-unavailable))
-   (when seen [:span.muted " · " (t :ui/proc-seen {"{when}" (when-said seen)})])
-   (when parked [:span " · " (t :ui/proc-parked {"{n}" parked})])])
+   (when (pos? (or parked 0)) [:span " · " (t :ui/proc-parked {"{n}" parked})])])
+
+(def ^:private filters
+  "The list's chips, as the Graphs view's (`listing/filter-bar`): [key label test]."
+  [[:all :ui/filter-all (constantly true)]
+   [:running :ui/proc-filter-running #(pos? (get-in % [:counts "running"] 0))]
+   [:attention :ui/proc-filter-attention #(pos? (+ (get-in % [:counts "parked"] 0) (get-in % [:counts "failed"] 0)))]
+   [:unused :ui/proc-filter-unused #(nil? (:release %))]])
+
+(def ^:private filter-key "loretile-processes-filter")
+(defonce ^:private chosen (listing/remembered filter-key))
+(defn- choose! [k] (listing/choose! chosen filter-key k))
+
+(defn- row-title [row] (profile/shown row :title))
+
+(defn- process-row
+  "One process, laid out as the Graphs view's row: the title (the whole row
+   leads to the process page — its link stretched over the row), the version
+   and the cases by state as tags; since when it is in use; the details
+   (release, approver, graph) behind «⋯». No Start here (Denis 2026-12-24):
+   a case starts on the process page."
+  [{:keys [graph id release ends] cs :counts :as row} graph-name]
+  (let [since (some-> release ((fn [r] (day (or (:approved-at r) (:at r))))))]
+    [:li.entity-row.proc-row {:data-process id}
+     [:span.entity-head
+      ;; the kind glyph, as a graph row's (`ui/kind-mark`): the Processes heading's play
+      (into [:svg.ico.kind-ico.proc-kind {:viewBox "0 0 24 24" :aria-hidden true}] (for [d (icons/icon-paths :play)] [:path {:d d}]))
+      [:a.entity-title.proc-title {:href (process-href graph id)} (row-title row)]
+      (when release [:span.kind-tag.proc-release (t :ui/proc-version {"{n}" (version-no (:version release))})])
+      (count-tags cs ends)]
+     [:span.muted.entity-meta
+      (cond (nil? release) (t :ui/proc-no-release) since (t :ui/proc-in-use-since {"{date}" since}))
+      (when-not (available?) [:span.proc-unavailable {:role "status"} (when release " · ") (t :ui/proc-unavailable)])]
+     [:span.entity-actions
+      [listing/more-menu [details-lines release graph-name]]]]))
 
 (defn page
-  "#/processes — one row per process; `graph-name` names a graph as the app does."
+  "#/processes — laid out as the Graphs view (Denis 2026-12-24: «exactly the
+   same», `listing`): the heading, a line on what a process is, the
+   operators' notice, the chips and the title search, one row per process.
+   `graph-name` names a graph as the app does."
   [{:keys [graph-name]}]
   (r/with-let [_ (refresh!)
-               _ (add-watch actions/answered ::list (fn [_ _ _ _] (refresh!) (js/setTimeout refresh! 1500)))]
-    (let [{:keys [processes operator?] :as v} @listed]
-      [:div.page.proc-page
-       [:h2 [icons/icon :play] (t :ui/processes)]
+               _ (add-watch actions/answered ::list (fn [_ _ _ _] (refresh!) (js/setTimeout refresh! 1500)))
+               query (r/atom "")]
+    (let [{:keys [processes operator?] :as v} @listed
+          {:keys [counts f rows]} (listing/filtered filters processes @chosen @query row-title)]
+      [:div.settings-page.processes-page
+       [:h2 (t :ui/processes)]
+       [:p.muted.proc-intro (t :ui/proc-intro)]
+       ;; where the Graphs view says its notices
        (when operator? [health v])
        (cond (nil? v) [:p.muted (t :ui/home-loading)]
              (empty? processes) [:p.muted.proc-none (t :ui/proc-none)]
              :else
-             [:ul.proc-list
-              (for [{:keys [graph graph-title id release] cs :counts :as row} processes :let [title (profile/shown row :title)]]
-                ^{:key (str graph "/" id)}
-                [:li.proc-row {:data-process id}
-                 [:div.proc-row-head
-                  [:a.proc-title {:href (process-href graph id)} title]
-                  [:span.muted.proc-graph (or (when graph-name (graph-name graph)) graph-title)]]
-                 [:div.proc-row-meta [release-line release] [counts cs]]
-                 (if (available?) [actions/section graph id (start-opts title release)] [unavailable])])])])
+             [:<>
+              [listing/filter-bar filters {:counts counts :f f :on-choose choose! :query query :label (t :ui/processes)}]
+              (when (empty? rows) [listing/filter-none (t :ui/proc-filter-none) query choose!])
+              [:ul.entity-list.proc-list
+               (for [{:keys [graph graph-title id] :as row} rows]
+                 ^{:key (str graph "/" id)} [process-row row (or (when graph-name (graph-name graph)) graph-title)])]])])
     (finally (js/clearTimeout @again) (remove-watch actions/answered ::list))))
 
 ;; --- the diagram ------------------------------------------------------------------------
@@ -222,12 +305,40 @@
               [at anchor :as c] (or (some #(when (zero? (hits %)) %) cands) (apply min-key hits (reverse cands)))]
           (recur more (conj placed (label-box w at anchor)) (assoc out i c)))))))
 
+(def ^:private trigger-glyphs {"schedule" :clock "webhook" :plug "graph-event" :workflow})
+
+(defn- start-event
+  "The START EVENT, BPMN-like: a thin ring left of the first step at [sx sy]
+   with an arrow to it, «Start» under it, the process's triggers on it as
+   small badges (a clock, a plug, the graph glyph — each its tooltip). Click
+   or Enter: `on-start`."
+  [[sx sy] {:keys [label title on-start triggers words busy?]}]
+  (let [cx (- sx 46) cy (+ sy (/ bh 2)) r 13]
+    [:g.proc-start {:role "button" :tab-index 0 :aria-label title :aria-busy (boolean busy?)
+                    :on-click #(when on-start (on-start))
+                    :on-key-down #(when (and on-start (#{"Enter" " "} (.-key %))) (.preventDefault %) (on-start))}
+     [:title title]
+     [:path.proc-start-way {:d (str "M" (+ cx r) " " cy " L" (- sx 1) " " cy) :marker-end "url(#proc-arrow)"}]
+     [:circle.proc-start-ring {:cx cx :cy cy :r r}]
+     [:text.proc-start-label {:x cx :y (+ cy r 15) :text-anchor "middle"} label]
+     (for [[i {:keys [id kind schedule] :as tr}] (map-indexed vector triggers)
+           :let [[bx by] (nth [[(- cx 13) (- cy 13)] [(+ cx 13) (- cy 13)] [cx (- cy 19)] [(- cx 19) cy]] (min i 3))
+                 tip (str (word words kind) " — " (profile/shown tr :title) (when schedule (str " (" schedule ")")))]]
+       ^{:key id}
+       [:g.proc-trigger {:data-trigger kind :transform (str "translate(" bx "," by ")")}
+        [:title tip]
+        [:circle {:r 8}]
+        (into [:g.proc-trigger-glyph {:transform "translate(-6,-6) scale(0.5)"}]
+              (for [d (icons/icon-paths (get trigger-glyphs kind :clock))] [:path {:d d}]))])]))
+
 (defn diagram
-  "Process diagram `d` ({:start :steps :edges}) as an SVG; `opts` {:current step
-   :done #{steps} :selected step :on-step (fn [id]) :words (`outcome-words`)}.
-   Ways' names over every line, each placed clear of the steps, the other
-   ways and each other (`place-labels`)."
-  [d {:keys [current done selected on-step words]}]
+  "Process diagram `d` ({:start :steps :edges :triggers}) as an SVG; `opts`
+   {:current step :done #{steps} :selected step :on-step (fn [id]) :words
+   (`outcome-words`) :start (`start-event`'s, absent: no start event)}. Ways'
+   names over every line, each placed clear of the steps, the other ways and
+   each other (`place-labels`); an end step (pack 1.10.0) a thick ring named
+   by its end state."
+  [d {:keys [current done selected on-step words start]}]
   (let [{:keys [at back w h]} (layout d)
         done (set done)
         pad 24 side 60 lane (+ w 18)
@@ -275,6 +386,7 @@
      [:g.proc-edge-labels
       (for [{:keys [i label]} es :when label :let [[[lx ly] anchor] (spots i)]]
         ^{:key i} [:text.proc-edge-label {:x lx :y ly :text-anchor anchor :data-edge i} label])]
+     (when-let [at0 (and start (at (:start d)))] [start-event at0 (assoc start :triggers (:triggers d) :words words)])
      (for [{:keys [id kind] :as st} (:steps d) :let [[x y] (at id) title (profile/shown st :title)] :when x]
        ^{:key id}
        [:g.proc-step {:class [(when (= id current) "current") (when (done id) "done") (when (= id selected) "selected")]
@@ -283,10 +395,15 @@
                       :on-click #(when on-step (on-step id))
                       :on-key-down #(when (and on-step (#{"Enter" " "} (.-key %))) (.preventDefault %) (on-step id))}
         [:title title]
-        [:rect {:width bw :height bh :rx 8}]
-        (when-let [g (glyphs kind)]
-          (into [:g.proc-glyph {:transform "translate(10,13) scale(0.8)"}] (for [d (icons/icon-paths g)] [:path {:d d}])))
-        [:text.proc-step-title {:x 38 :y (+ (/ bh 2) 5)} (clip (str title) 18)]
+        (if (= "EndStep" kind)
+          ;; an END: a thick ring, named by how the case ends there
+          [:<> [:rect.proc-end-hit {:width bw :height bh}]
+           [:circle.proc-end-ring {:cx (/ bw 2) :cy 16 :r 14}]
+           [:text.proc-end-label {:x (/ bw 2) :y 44 :text-anchor "middle"} (clip (end-label (:end-state st)) 22)]]
+          [:<> [:rect {:width bw :height bh :rx 8}]
+           (when-let [g (glyphs kind)]
+             (into [:g.proc-glyph {:transform "translate(10,13) scale(0.8)"}] (for [d (icons/icon-paths g)] [:path {:d d}])))
+           [:text.proc-step-title {:x 38 :y (+ (/ bh 2) 5)} (clip (str title) 18)]])
         (when (done id) [:text.proc-step-mark {:x (- bw 10) :y 16 :text-anchor "end"} "✓"])])]))
 
 ;; --- the AI panel of a step -----------------------------------------------------------------
@@ -358,14 +475,76 @@
    [popup s {:on-close #(reset! sel nil)}]
    extra])
 
+(def ^:private case-filters
+  "A process's Cases tab's chips (`listing/filter-bar`, as the Graphs view's): [key label test]."
+  [[:all :ui/filter-all (constantly true)]
+   [:running :ui/proc-filter-running #(= "running" (:state %))]
+   [:mine :ui/proc-cf-mine :waiting-me?]
+   [:started-me :ui/proc-cf-started-me :mine?]
+   [:held :ui/proc-cf-held #(= "parked" (:state %))]
+   [:ended :ui/proc-cf-ended #(#{"completed" "cancelled" "failed"} (:state %))]])
+
+(def ^:private cases-key "loretile-cases-filter")
+(defonce ^:private cases-chosen (listing/remembered cases-key))
+(defn- choose-case! [k] (listing/choose! cases-chosen cases-key k))
+
+(defn- case-row
+  "One case, laid out as the Graphs view's row: its title (the whole row
+   opens its case page), its state (or how it ended) as a tag; the step it
+   is at, who it waits for, when it started."
+  [{:keys [graph id state end-state started waiting] :as c} ws fresh?]
+  [:li.entity-row.proc-row.proc-case-row {:data-case id :class (when fresh? "fresh")}
+   [:span.entity-head
+    [:a.entity-title.proc-title {:href (case-href graph id) :title id} (case-title c)]
+    [:span.kind-tag.proc-count {:class (str "st-" state) :data-state state} [state-glyph state] (if end-state (end-label end-state) (state-label state))]]
+   [:span.muted.entity-meta
+    (str/join " · " (remove nil? [(when (and (:step-title c) (not= "completed" state)) (profile/shown {:title (:step-title c) :i18n (:step-i18n c)} :title))
+                                   (when (seq waiting) (t :ui/proc-case-waits {"{who}" (str/join ", " (map fields/humanize waiting))}))
+                                   (when-let [d (day started)] (t :ui/proc-case-started-on {"{date}" d}))]))]])
+
+(defn- cases-tab
+  "Every case of the process across all its versions' cases graphs, newest
+   first — the one just started here (`actions/started`) first, marked for a
+   moment; chips and the title search as the Graphs view's."
+  [cases ws query]
+  (let [just @actions/started
+        fresh? (fn [{:keys [graph id]}] (= just [graph id]))
+        all (sort-by (fn [c] [(if (fresh? c) 0 1) (- (or (some-> (:started c) js/Date. .getTime) 0))]) cases)
+        {:keys [counts f rows]} (listing/filtered case-filters all @cases-chosen @query case-title)]
+    (if (empty? cases)
+      [:p.muted (t :ui/proc-no-cases)]
+      [:<>
+       [listing/filter-bar case-filters {:counts counts :f f :on-choose choose-case! :query query :label (t :ui/proc-cases)}]
+       (when (empty? rows) [listing/filter-none (t :ui/proc-case-filter-none) query choose-case!])
+       [:ul.entity-list.proc-case-list
+        (for [c rows] ^{:key (str (:graph c) "/" (:id c))} [case-row c ws (fresh? c)])]])))
+
+(defn- start-popover
+  "What the start event says to one who may not start a case here: how cases
+   start — by a person, or automatically (the triggers)."
+  [d ws close!]
+  (let [trs (:triggers d)]
+    [:div.proc-start-pop {:role "dialog" :aria-label (t :ui/proc-start)}
+     [:p (if (seq trs)
+           (t :ui/proc-start-here-auto {"{list}" (str/join "; " (for [tr trs] (str (word ws (:kind tr)) " — " (profile/shown tr :title))))})
+           (t :ui/proc-start-here))]
+     (when-not (available?) [unavailable])
+     [:button.btn.link {:type "button" :on-click close!} (t :ui/close)]]))
+
 (defn process-page
-  "#/g/<definitions>/process/<id>: the diagram; a tapped step's popup (`popup`,
-   the map's) beside it, with its AI panel."
+  "#/g/<definitions>/process/<id>: two tabs — «Definition» (the diagram; its
+   START EVENT the way to start a case — the Start form for whoever may, how
+   cases start for anyone else; a tapped step's popup, `popup`, the map's,
+   beside it with its AI panel) and «Cases» (every case of it, `cases-tab`)."
   [gid pid popup]
-  (r/with-let [[v stop!] (asking {:op "process" :graph gid :process pid}) sel (r/atom nil)]
+  (r/with-let [[v stop!] (asking {:op "process" :graph gid :process pid}) sel (r/atom nil)
+               tab (r/atom :definition) pop (r/atom false) query (r/atom "")]
     (let [{:keys [release cases] d :diagram :as x} @v
           title (profile/shown x :title)
-          ws (outcome-words gid)]
+          ws (outcome-words gid)
+          a (actions/action-of gid pid "start")
+          up? (:available? x)
+          on-start #(if (and a up?) (actions/begin! gid pid a) (swap! pop not))]
       [:div.page.proc-page.proc-process
        (cond
          (= :loading x) [:p.muted (t :ui/home-loading)]
@@ -375,21 +554,29 @@
           [:p.proc-crumb [:a {:href "#/processes"} (t :ui/processes)] " ›"]
           [:h2 title]
           [:div.proc-row-meta [release-line release]]
-          (if (:available? x) [actions/section gid pid (start-opts title release)] [unavailable])
-          [:div.proc-split
-           [:div.proc-diagram-wrap [diagram d {:selected @sel :on-step #(pick! sel %) :words ws}]]
-           (when-let [s @sel]
-             ^{:key s}
-             [step-sheet sel s popup
-              (when (#{"AIStep" "DecisionStep"} (some #(when (= s (:id %)) (:kind %)) (:steps d)))
-                [ai-panel gid pid s])])]
-          [:h3 (t :ui/proc-cases)]
-          (if (seq cases)
-            [:ul.proc-cases
-             (for [{:keys [graph id state] :as c} cases]
-               ^{:key (str graph "/" id)}
-               [:li [:a.proc-case-link {:href (case-href graph id) :title id} (case-title c)] " " [:span.proc-count {:class (str "st-" state)} (state-label state)]])]
-            [:p.muted (t :ui/proc-no-cases)])])])
+          ;; no Start button: the start event is the way in; the dialog and its answer still come from the door
+          (if up? [actions/section gid pid (assoc (start-opts title release) :hide #{"start"})] [unavailable])
+          [details release (store/graph-title gid)]
+          [:div.conv-tabs.proc-tabs {:role "tablist"}
+           (doall (for [[k label n] [[:definition :ui/proc-tab-definition] [:cases :ui/proc-cases (count cases)]]]
+                    ^{:key k}
+                    [:button.conv-tab {:role "tab" :class (str (name k) (when (= k @tab) " on")) :aria-selected (= k @tab) :data-tab (name k)
+                                       :on-click #(reset! tab k)}
+                     (t label) (when (pos? (or n 0)) [:span.chip-n n])]))]
+          (case @tab
+            :cases [cases-tab cases ws query]
+            [:div.proc-split
+             [:div.proc-diagram-wrap
+              [diagram d {:selected @sel :on-step #(pick! sel %) :words ws
+                          :start {:label (if (actions/busy? gid pid "start") (t :ui/proc-starting) (if a (actions/label a) (t :ui/proc-start)))
+                                  :busy? (actions/busy? gid pid "start")
+                                  :title (t :ui/proc-start-aria {"{name}" title}) :on-start on-start}}]
+              (when @pop [start-popover d ws #(reset! pop false)])]
+             (when-let [s @sel]
+               ^{:key s}
+               [step-sheet sel s popup
+                (when (#{"AIStep" "DecisionStep"} (some #(when (= s (:id %)) (:kind %)) (:steps d)))
+                  [ai-panel gid pid s])])])])])
     (finally (stop!))))
 
 ;; --- the case page --------------------------------------------------------------------------
@@ -506,12 +693,10 @@
   [gid cid popup]
   (r/with-let [[v stop! reload!] (asking {:op "case" :graph gid :case cid :author (identity/current)}) sel (r/atom nil)
                whole? (r/atom false)   ; the diagram unfolded from its strip
-               ;; just started here (actions/started): said once its title is read
-               said! (fn [x] (when (and (not= :loading x) (= @actions/started [gid cid]))
-                               (reset! actions/started nil)
-                               (@actions/say! (if-let [c (:case x)] (t :ui/proc-case-started {"{title}" (case-title c)}) (t :ui/proc-case-started-bare)))))
-               _ (add-watch v ::started (fn [_ _ _ x] (said! x)))
-               _ (said! @v)]
+               ;; the top bar names the case and its process, never the cases graph (`heading`)
+               _ (add-watch v ::heading (fn [_ _ _ x] (reset! heading (when-let [c (and (map? x) (:case x))]
+                                                                         {:graph gid :case cid :title (case-title c)
+                                                                          :process (profile/shown {:title (:process-title c) :i18n (:process-i18n c)} :title)}))))]
     (let [{c :case d :diagram :keys [runs current done cards] :as x} @v
           kg (store/kg-of gid) p (some-> kg store/profile-of)
           ws (outcome-words gid)
@@ -523,9 +708,10 @@
          :else
          [:<>
           [:p.proc-crumb [:a {:href "#/processes"} (t :ui/processes)] " ›"]
-          [:h2 [:span.proc-case-title {:title cid} (case-title c)] " " (when (:state c) [:span.proc-count {:class (str "st-" (:state c))} (state-label (:state c))])]
+          [:h2 [:span.proc-case-title {:title cid} (case-title c)] " " (when (:state c) [:span.proc-count {:class (str "st-" (:state c))} [state-glyph (:state c)] (state-label (:state c))])
+           ;; how it ended, when an end step said so (pack 1.10.0)
+           (when-let [e (:end-state c)] [:span.kind-tag.proc-end-state {:data-end e} (t :ui/proc-end-state {"{state}" (end-label e)})])]
           [:p.muted.proc-case-meta
-           (when (:release c) [:span (t :ui/proc-release {"{version}" (:release c)})])
            [:a.proc-conv-link {:href (node-href gid cid)} [icons/icon :chat] (t :ui/proc-conversation)]]
           ;; what it waits on, and the decision right here when it is this person's
           (when (seq cards) [waiting cards d ws reload!])
@@ -549,7 +735,9 @@
                  ^{:key rel} [:<> [:dt (profile/heading (profile/label p (if (keyword? rel) rel (keyword rel))))]
                               [:dd (for [x xs] ^{:key x} [:<> [:a {:href (node-href g x)} (or (some-> (get-in rk [:concepts x]) (profile/shown :title)) x)] " "])]])]))
           ;; Cancel undoes the case: asked in place, set apart from «Where is it»
-          (if (:available? x) [actions/section gid cid {:confirm {"cancel" (t :ui/proc-cancel-confirm)} :apart #{"cancel"}}] [unavailable])
+          (if (:available? x) [actions/section gid cid {:confirm {"cancel" (t :ui/proc-cancel-confirm)} :apart #{"cancel"}
+                                                         :icons {"where-is-it" :map-pin "retry" :rotate-cw "cancel" :circle-x "reconcile" :refresh-ccw-dot}}]
+            [unavailable])
           (when d
             (if @whole?
               [:<>
@@ -559,6 +747,7 @@
                 (when-let [s @sel] ^{:key s} [step-sheet sel s popup nil])]]
               [step-strip d current done #(reset! whole? true)]))
           [:h3 (t :ui/proc-timeline)]
-          [timeline runs ws]])])
+          [timeline runs ws]
+          [details (when-let [r (:release c)] {:version r}) (store/graph-title gid)]])])
     ;; a Cancel left asking must not greet the next visit (`actions/confirming` outlives a page)
-    (finally (stop!) (actions/forget-confirm!))))
+    (finally (stop!) (actions/forget-confirm!) (reset! heading nil))))

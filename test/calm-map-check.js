@@ -182,7 +182,7 @@ const SEEN = ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-t
       const draggedAt = await o.tr();
       const g3 = (s) => (s.split('|').find((x) => x.startsWith('Gamma 3@')) || '');
       await q.click('.nav-reset'); await sleep(500);
-      const undo = await q.$('.snack .snack-act'); if (undo) { await undo.click(); await sleep(1500); }
+      const undo = await q.$('.notice .notice-act'); if (undo) { await undo.click(); await sleep(1500); }
       check(!!undo && g3(await o.tr()) === g3(draggedAt), 'Reset layout\'s Undo: the dragged node back where it was dropped');
       await q.click('.nav-reset'); await sleep(1000);
       let a = await o.tr();

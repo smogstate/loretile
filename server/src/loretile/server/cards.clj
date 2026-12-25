@@ -555,6 +555,19 @@
            ;; one who may not decide it sees only what its conversation shows (`narrow-keys`)
            (if why (merge (select-keys c narrow-keys) w) (merge (for-browser profiles c) w {:may true}))))))
 
+(defn open-by-node
+  "The OPEN cards of graph `gid`'s conversations on nodes, in one query:
+   {node [{:roles :deadline :may?}]} — `:may?` whether `person` may decide it
+   (`why-not`). What a process's Cases tab says a case waits for."
+  [person check-roles? gid]
+  (group-by :node
+            (for [row (q (str "SELECT " card-cols ", (SELECT json_extract(target, '$.id') FROM conversations WHERE id=cards.conversation)
+                               FROM cards WHERE status='open' AND conversation IN
+                               (SELECT id FROM conversations WHERE graph=? AND json_extract(target, '$.kind')='node') ORDER BY created")
+                         gid)
+                  :let [c (->card (butlast row))]]
+              {:node (last row) :roles (:roles c) :deadline (:deadline c) :may? (nil? (:why (why-not c person check-roles?)))})))
+
 (defn stamp
   "What moves when a card that may be `person`'s does — posted, decided,
    withdrawn — for the inbox's poll: a stamp PER PERSON, read through the

@@ -1,7 +1,7 @@
 (ns loretile.ui
   "M0.2 manual editor, kintale UI language throughout: stroke icons,
    physics graph (d3-force, draggable, halos, glyphs-in-nodes), dashed =
-   «not yet real» (ghost proposals), command palette, snackbar."
+   «not yet real» (ghost proposals), command palette, notices (loretile.notice)."
   (:require [clojure.string :as str]
             [cljs.reader :as reader]
             ["d3-force-3d" :as d3f]
@@ -16,6 +16,7 @@
             [loretile.filters :as filters]
             [loretile.home :as home]
             [loretile.kpi :as kpi]
+            [loretile.trajectory :as trajectory]
             [loretile.fold :as fold]
             [loretile.ops :as ops]
             [loretile.parts :as parts]
@@ -23,10 +24,12 @@
             [loretile.graph-tools :as gt]
             [loretile.i18n :as i18n :refer [t tn]]
             [loretile.icons :as icons]
+            [loretile.notice :as notice]
             [loretile.identity :as who]
             [loretile.learn :as learn]
             [loretile.llm :as llm]
             [loretile.palette :as palette]
+            [loretile.listing :as listing]
             [loretile.processes :as proc]
             [loretile.profile :as profile]
             [loretile.query :as query]
@@ -47,7 +50,7 @@
 ;; --- routing ---------------------------------------------------------------
 
 (declare fly-to! graph-sel)   ; the route watcher brings an opened topic into view (and selects it)
-(declare prop-filter prop-keys filter-passes? undo-asked! redo-asked! dialog-open? error-banner link-written!)
+(declare duplicating prop-filter prop-keys filter-passes? undo-asked! redo-asked! dialog-open? error-banner link-written!)
 (declare writable? error-text)   ; the views menu and the view bar (watch, act) use them; defined below   ; the map's property filter (with the rail, below)
 (defonce route (r/atom {:view :map}))
 ;; the topic tapped on the map (node-click); a route to another topic clears it
@@ -159,6 +162,8 @@
               (re-matches #"#/kpi(\?.*)?" h) {:view :kpi}
               ;; conversations (2026-12-16): the person's own list; the open graph's own ones
               (= h "#/conversations") {:view :conversations}
+              ;; a server session's transcript page: its conversation and its trajectory (loretile.trajectory)
+              (str/starts-with? h "#/sessions/") {:view :session :id (js/decodeURIComponent (subs h 11))}
               (= h "#/conversations/graph") {:view :graph-conversations}
               ;; the Flow add-on's views (loretile.processes) — no route at all where it is not installed
               (and (store/flow?) (= h "#/processes")) {:view :processes}
@@ -237,17 +242,18 @@
 (defn- peer-pills
   "What others did on the last sync (wiki/Graph-Sync.md phase C, vintry's
    peer toasts): equal pills bottom-right, a round icon, a bold count, a
-   label; red for what needs a person; gone after 8 s."
+   label; red for what needs a person; gone after 8 s. The app's own notice
+   (loretile.notice) is the column's last pill."
   []
-  (when-let [{:keys [key items]} @sync/activity]
-    ^{:key key}
+  (let [{:keys [key items]} @sync/activity]
     [:div.peer-pills
      (for [{:keys [kind n hot?]} items]
-       ^{:key kind}
+       ^{:key (str key kind)}
        [:div.peer-pill {:class [(name kind) (when hot? "hot")]}
         [:span.peer-pill-ico [icons/icon (pill-icons kind)]]
         [:span.peer-pill-n n]
-        [:span.peer-pill-label (t (i18n/plural n (mapv #(keyword "ui" (str "peer-" (name kind) "-" %)) ["1" "2" "5"])))]])]))
+        [:span.peer-pill-label (t (i18n/plural n (mapv #(keyword "ui" (str "peer-" (name kind) "-" %)) ["1" "2" "5"])))]])
+     [notice/view]]))
 
 (defn apply-theme! []
   (if-let [t @theme]
@@ -265,24 +271,12 @@
     (reset! theme next)
     (.setItem js/localStorage theme-key next)
     (apply-theme!)))
-(defonce snack (r/atom nil))   ; {:text :action {:label :run :undo?} :at}
-
-(defonce ^:private snack-n (atom 0))
-
 (defn snack!
-  "One message at a time, the latest wins. `action` {:label :run} is its
-   button (an edit's «Undo», an undo's «Redo»): such a snack stays 6 s. An
-   edit's own words that follow its «Changed · Undo» at once («Removed»,
-   «Topic added») keep that undo."
-  ([text] (snack! text nil))
-  ([text action]
-   ;; each message owns its timer: the same text twice in a row was hidden
-   ;; early by the FIRST one's timer (undo-check, 2026-11-20)
-   (let [n (swap! snack-n inc)
-         now (js/Date.now)
-         action (or action (let [{a :action at :at} @snack] (when (and (:undo? a) (< (- now at) 1000)) a)))]
-     (reset! snack {:text text :action action :at now})
-     (js/setTimeout #(when (= @snack-n n) (reset! snack nil)) (if action 6000 2500)))))
+  "A notice (loretile.notice) in the peer pills' look: `text` done, or with
+   `action` {:label :run} — an edit's «Undo», an undo's «Redo» — an undoable
+   change. A kind of its own goes through `notice/notice!`."
+  ([text] (notice/notice! {:kind :done :text text}))
+  ([text action] (notice/notice! {:kind (if action :undo :done) :text text :action action})))
 
 (defn- local-day
   "A timestamp (ms) as a day in the UI's language — «11 Dec 2026», «11.12.2026» by locale — nil for none."
@@ -3493,7 +3487,7 @@
    EXACTLY the first open's look — the same deterministic layout (`build-sim!` from
    nothing known: grouped or not) and, once it settles, the same framing (`fit-all!`
    readable, as on a first open) — this graph's dragged places forgotten; then a
-   snackbar whose Undo puts every place and the view back."
+   notice whose Undo puts every place and the view back."
   [kg]
   (let [g @store/current before (get @places g) view @vb]
     (when-not (scene-kg? kg) (forget-places!))
@@ -6552,6 +6546,8 @@
        :view-failed (t :ui/view-failed {"{why}" detail})
        :store-refused (t :ui/error-store-refused {"{why}" (error-text detail)})
        :requires-cycle (t :ui/error-cycle {"{detail}" (edge-words detail)})
+       ;; a card or a confirmed action made against an older graph (ops/based)
+       :stale-base (t :chat/stale-card)
        :was-discarded (i18n/tk (fold/graph-kind (store/kg)) :ui/error-discarded)
        :missing-endpoint (i18n/tk (fold/graph-kind (store/kg)) :ui/error-missing-endpoint)
        :exists (i18n/tk (fold/graph-kind (store/kg)) :ui/error-exists {"{detail}" detail})
@@ -6584,6 +6580,7 @@
                                          (cond why (schema-words why) refused (error-text refused) :else ""))}))
        :bad-edn (t :ui/error-bad-edn)
        :duplicate-failed (t :ui/error-duplicate-failed)
+       :include-failed (t :ui/error-include-failed)
        :demo-read-only (t :ui/error-demo-read-only)
        ;; an ontology's included declarations (wiki/Ontology-Includes.md): only an include changes them
        :included-read-only (t :ui/error-included-read-only {"{detail}" (if (vector? detail) (edge-words detail) (id-words detail))})
@@ -6634,8 +6631,9 @@
   "The validator's own text of a broken shape, for an expert — under the
    banner's «details»; nil for any other error."
   [err]
-  (let [{:keys [error detail]} (if (#{:server-refused :store-refused} (:error err)) (:detail err) err)]
+  (let [{:keys [error detail text]} (if (#{:server-refused :store-refused} (:error err)) (:detail err) err)]
     (case error
+      :include-failed text
       (:invalid-schema :bad-profile) (pr-str detail)
       :bad-import (some-> (or (:why detail) (:detail (:refused detail))) pr-str)
       nil)))
@@ -6644,7 +6642,7 @@
   "Is a dialog open over the page? Its errors show inside it (2026-12-05: a
    banner behind a dimmed backdrop went unseen — «Add» seemed to do nothing)."
   []
-  (boolean (or @show-new-concept @link-draft @new-graph-form)))
+  (boolean (or @show-new-concept @link-draft @new-graph-form @duplicating)))
 
 (defn close-dialogs!
   "Every dialog closed — on Escape and on any change of the address (a dialog
@@ -6657,9 +6655,9 @@
 ;; (nor does a snack's «Undo» leave the map: it belongs to the graph shown there)
 (add-watch route ::dialogs (fn [_ _ o n] (when (not= o n)
                                            (close-dialogs!)
-                                           (when (and (:action @snack) (not (#{:map :concept} (:view n)))) (reset! snack nil)))))
+                                           (when (and (= :undo (:kind @notice/current)) (not (#{:map :concept} (:view n)))) (notice/dismiss!)))))
 ;; nor into another graph: «Добавлено: «Сервис»» followed into the next one (novice walk 2026-12-11)
-(add-watch store/current ::snack (fn [_ _ o n] (when (not= o n) (reset! snack nil))))
+(add-watch store/current ::snack (fn [_ _ o n] (when (not= o n) (notice/dismiss!))))
 
 (defn- retry!
   "The banner's «Retry»: what was held for want of a connection goes again,
@@ -6890,34 +6888,68 @@
   (-> (sync/open-demo! id (assoc (listed-row id) :title (graph-name id)))
       (.then #(when % (goto! "#/")))))
 
-(defonce duplicating (r/atom nil))   ; nil | the id of the graph being duplicated
+(defonce duplicating (r/atom nil))   ; nil | [the graph's id, :duplicate | :fork | :extend]
 
 (defn- duplicate-asked!
   "«Дублировать…» on graph `id` (any graph that opens — a read-only example
    among them, 2026-12-09): the form asks its name; nothing marks the new
-   graph a copy («a different id, a different name, done»)."
+   graph a copy («a different id, a different name, done»). On an ontology
+   (2026-12-24) the same form is FORK (`:fork`, the same copy) or EXTEND
+   (`:extend`: a new ontology including `id`'s latest published version)."
+  [id & [mode]]
+  (reset! duplicating [id (or mode :duplicate)]))
+
+(defn- extend-urn
+  "Ontology `id`'s latest published version as an include names it
+   (urn:…:1.0.0), or nil — none published: no Extend (absence, never disabled)."
   [id]
-  (reset! duplicating id))
+  (when-let [v (:version (listed-row id))] (str id ":" v)))
+
+(defn- onto-ways
+  "An ontology's two ways on, Extend (when it has a published version) and
+   Fork — as `[class mode icon label tip]`; none for a viewer, who makes no graph."
+  [id]
+  (when-not store/viewer?
+    (cond-> []
+      (extend-urn id) (conj ["extend-graph" :extend :extend (t :ui/extend) (t :ui/extend-tip)])
+      true (conj ["fork-graph" :fork :fork (t :ui/fork) (t :ui/fork-tip)]))))
 
 (defn- duplicate-form
   "The «Дублировать…» form: a name, prefilled «<title> (2)», and under
    «Дополнительно» the URN offered from it (as the «new graph» form's), checked
-   as typed. «Создать» makes the graph (sync/duplicate!) and opens it."
-  [gid close!]
-  (let [title (r/atom (str (graph-name gid) " (2)"))
+   as typed. «Создать» makes the graph (sync/duplicate!) and opens it. EXTEND
+   whose include failed keeps the form and says so: the ontology is `made`,
+   and «Создать» includes into it again."
+  [gid mode close!]
+  (let [title (r/atom (if (= :extend mode)
+                        (t :ui/extend-name {"{title}" (graph-name gid)})
+                        (str (graph-name gid) " (2)")))
         urn (r/atom (urn-of @title))
-        typed? (r/atom false)]
-    (fn [gid close!]
+        typed? (r/atom false)
+        made (r/atom nil)]
+    (fn [gid mode close!]
       (let [id (str/trim @urn)
-            problem (when (seq id) (urn-problem id))
+            problem (when (and (seq id) (not @made)) (urn-problem id))
+            done #(when % (close!) (goto! "#/"))
             go! (fn []
                   (let [tt (str/trim @title)]
-                    (when (and (seq tt) (not (urn-problem id)))
+                    (when (and (seq tt) (or @made (not (urn-problem id))))
                       (when @typed? (store/write! urn-org-key (second (str/split id #":"))))
-                      (-> (sync/duplicate! gid id tt)
-                          (p/then #(when % (close!) (goto! "#/")))))))]
-        [:div.form.duplicate-form {:on-click #(.stopPropagation %)}
-         [:h3 [icons/icon :graph] " " (t :ui/duplicate-heading {"{title}" (graph-name gid)})]
+                      (if (= :extend mode)
+                        ;; a new ontology, opened, that INCLUDES the latest published version
+                        ;; (POST api/graph/include — wiki/Ontology-Includes.md): its own types go beside
+                        (when-let [inc (extend-urn gid)]
+                          (when-let [oid (or @made (store/new-ontology-graph! tt nil id))]
+                            (p/then (sync/start-from-pack! oid inc)
+                                    (fn [err]
+                                      (cond (nil? err) (done true)
+                                            (= :include-failed (:error err)) (reset! made oid)
+                                            ;; its first write never stored: nothing left behind, «Создать» makes it anew
+                                            :else (store/delete-graph! oid))))))
+                        (-> (sync/duplicate! gid id tt) (p/then done))))))]
+        [:div.form.duplicate-form {:class (when (= :extend mode) "extend-form") :on-click #(.stopPropagation %)}
+         [:h3 [icons/icon (case mode :extend :extend :fork :fork :graph)] " "
+          (t (case mode :extend :ui/extend-heading :fork :ui/fork-heading :ui/duplicate-heading) {"{title}" (graph-name gid)})]
          [error-banner true]
          [:input.duplicate-name {:default-value @title :auto-focus true :aria-label (t :ui/new-graph-name)
                                  :on-key-down #(when (= "Enter" (.-key %)) (go!))
@@ -6936,9 +6968,9 @@
           [:button.duplicate-cancel {:on-click close!} (t :ui/cancel)]]]))))
 
 (defn- duplicate-modal []
-  (when-let [gid @duplicating]
+  (when-let [[gid mode] @duplicating]
     [:div.modal {:on-click #(reset! duplicating nil)}
-     ^{:key gid} [duplicate-form gid #(reset! duplicating nil)]]))
+     ^{:key (str gid mode)} [duplicate-form gid mode #(reset! duplicating nil)]]))
 
 (defn- help-command
   "«Справка» (novice walk 2026-12-05): the guide course — a demo graph —
@@ -6963,14 +6995,20 @@
   "A demo's shared original is read-only: instead of controls that can only
    fail (add, link, the course door — novice walk 2026-12-06), one way on —
    «Дублировать…»'s form (2026-12-09), said as what it gives — «Сделать свой
-   граф…» (#12): a graph of the person's own, named by them."
+   граф…» (#12): a graph of the person's own, named by them. An ONTOLOGY
+   example (2026-12-24, Denis: «make nice icons in the Graphs view», not
+   buttons in a banner) says only where its ways on are — Extend and Fork
+   in the graph menu above (and in the Graphs view)."
   []
   (let [id @store/current]
     (when (and (store/demo-original? id) (not store/viewer?))
       (let [kind (fold/graph-kind (store/kg))]
-        [:div.hint.original-note {:role "note"}
-         [:span (i18n/tk kind :ui/original-read-only)] " "
-         [:button.primary.duplicate-open {:on-click #(duplicate-asked! id)} (i18n/tk kind :ui/make-own)]]))))
+        (if (= :ontology kind)
+          [:div.hint.original-note {:role "note"}
+           [:span (t (if (extend-urn id) :ui/original-read-only-onto :ui/original-read-only-onto-fork))]]
+          [:div.hint.original-note {:role "note"}
+           [:span (i18n/tk kind :ui/original-read-only)] " "
+           [:button.primary.duplicate-open {:on-click #(duplicate-asked! id)} (i18n/tk kind :ui/make-own)]])))))
 
 (defn- app-version
   "The release a bundle was built as (`make dist` stamps
@@ -7977,7 +8015,7 @@
   (let [l @sync/listed
         srv (when (sequential? l) (into {} (map (juxt :id identity)) l))
         here (for [g @store/graphs :let [s (get srv (:id g))]]
-               (merge g (select-keys s [:nodes :updated :courses :includes :version])
+               (merge g (select-keys s [:nodes :updated :courses :includes :version :cases?])
                       {:here? true
                        ;; the server's title, else a demo's in the UI's language
                        :title (or (some-> s (profile/shown :title)) (demo-title (:id g)) (:title g))
@@ -8011,6 +8049,7 @@
           open? (= id @store/current)
           title (row-title g)
           slug (demo-slug id)
+          onto? (= fold/types-ontology (:ontology g))
           href (str "#/g/" (js/encodeURIComponent id) "/")
           ;; a demo opens as its read-only original; a graph opened here by its link; any other is brought here first
           open! #(cond
@@ -8036,7 +8075,8 @@
           ;; a demo not opened yet keeps the classes the checks pick it by
           :else [:button.entity-title {:class (when slug "demo-row") :on-click open!} title])
         [:span.kind-tag {:class (kind-class (= fold/types-ontology (:ontology g)))} (kind-tag (:ontology g))]
-        (when slug [:span.kind-tag.example-tag (t :ui/example)])]
+        (when slug [:span.kind-tag.example-tag (t :ui/example)])
+        (when (:cases? g) [:span.kind-tag.cases-tag (t :ui/cases-tag)])]
        [:span.muted.entity-meta
         (str/join " · " (remove nil? [(when slug (t (nth (first (filter #(= slug (first %)) demos)) 2)))
                                       (when (:nodes g) (t :ui/graph-nodes {"{n}" (:nodes g)}))
@@ -8047,37 +8087,47 @@
                                       (when-let [n (:included-by g)] (t :ui/included-by {"{n}" n}))
                                       (when open? (t :ui/open-now))]))]
        [:span.entity-actions
-        (when-not open?
-          [:button.open-graph {:class (when-not here? "open-server") :on-click open!} (t :ui/open)])
+        ;; the open row too (2026-12-24: without it a row showed only «⋯» and a bare «open»)
+        [:button.open-graph {:class (when-not here? "open-server") :on-click open!} (t :ui/open)]
         ;; a demo is everyone's and read-only: no rename, archive or delete (its copy has them);
         ;; a viewer (of the site, or of this graph) changes none
+        ;; an ontology's ways on, as icons beside Open (Denis 2026-12-24); in «⋯» too
+        (when onto?
+          (doall (for [[cls mode ic _ tip] (onto-ways id)]
+                   ^{:key cls}
+                   [:button.icon-way {:class cls :title tip :aria-label tip :on-click #(duplicate-asked! id mode)}
+                    [icons/icon ic]])))
         (when-not (or slug (store/read-only? id))
           [:<>
            [:button.rename {:title (t :ui/rename) :aria-label (t :ui/rename) :on-click #(swap! editing not)}
             [icons/icon :pencil]]
-           [:button.archive {:on-click #(-> (store/archive-graph! id (not (:archived g))) (p/then refresh!))}
-            (t (if (:archived g) :ui/unarchive :ui/archive))]])
+           ;; an icon like rename and delete (Denis 2026-12-24: «Open» the row's one text button)
+           (let [w (t (if (:archived g) :ui/unarchive :ui/archive))]
+             [:button.archive {:title w :aria-label w :class (when (:archived g) "unarchive")
+                               :on-click #(-> (store/archive-graph! id (not (:archived g))) (p/then refresh!))}
+              [icons/icon :archive]])])
         (when (and (empty? users) (not slug) (not store/viewer?) (store/may-delete? id))
           [:button.delete {:title (t :ui/delete) :aria-label (t :ui/delete) :aria-expanded @asking
                            :on-click #(swap! asking not)}
            [icons/icon :trash]])
-        ;; a native disclosure: no state to keep, Escape and the keyboard for free
-        [:details.more-menu
-         [:summary {:title (t :ui/more) :aria-label (t :ui/more)} "⋯"]
-         [:div.more-items
+        [listing/more-menu
           ;; a data graph moves onto another model (2026-12-06) — never a shared original
           (when (and (schema/graph-id? (:ontology g)) (not slug) (not (store/read-only? id)))
             [:button.rebind-graph {:on-click #(rebind-asked! id)} (t :ui/rebind-open)])
           ;; any graph that opens can be duplicated: a new id, a name of the person's own (2026-12-09)
           ;; — not by a viewer, who makes no graph
-          (when-not store/viewer?
-            [:button.duplicate-graph {:on-click #(duplicate-asked! id)} (t :ui/duplicate)])
+          (if onto?
+            (doall (for [[cls mode ic label tip] (onto-ways id)]
+                     ^{:key cls}
+                     [:button {:class (str cls "-item") :title tip :on-click #(duplicate-asked! id mode)} [icons/icon ic] label]))
+            (when-not store/viewer?
+              [:button.duplicate-graph {:on-click #(duplicate-asked! id)} (t :ui/duplicate)]))
           [:button.export-log {:on-click #(store/export-edn! id)} (t :ui/export-copy)]
           ;; md and Turtle are written from the graph's rows, held for a graph opened here
           (when here?
             [:<>
              [:button.export-agent {:on-click #(store/export-md! id)} (t :ui/export-text)]
-             [:button.export-ttl {:on-click #(store/export-ttl! id (:version g))} (t :ui/export-rdf)]])]]]
+             [:button.export-ttl {:on-click #(store/export-ttl! id (:version g))} (t :ui/export-rdf)]])]]
        ;; asked in the row, never window.confirm (novice walk 2026-12-05)
        (when (and @asking (empty? users))
          [:div.confirm-new.delete-confirm {:role "alertdialog" :aria-label (t :ui/delete)}
@@ -8096,7 +8146,7 @@
                            (-> (.text f)
                                (.then #(store/after! (store/import-as-new-graph! (str/replace (.-name f) #"\.edn$" "") %)
                                                      (fn [id] (when id
-                                                                (when @store/last-import-forked (snack! (t :ui/import-forked)))
+                                                                (when @store/last-import-forked (notice/notice! {:kind :warning :text (t :ui/import-forked)}))
                                                                 (goto! "#/"))))))))}]])
 
 (defn- first-visit
@@ -8111,20 +8161,20 @@
 (def ^:private graph-filters
   "The Graphs view's chips (2026-12-09, «the list of graphs is growing
    fast»): [key label test-of-a-row]. Tags, not kinds: a row may pass several."
-  [[:all :ui/filter-all (constantly true)]
+  [[:all :ui/filter-all #(not (:cases? %))]
    [:models :ui/filter-models #(= fold/types-ontology (:ontology %))]
-   [:data :ui/filter-data #(not= fold/types-ontology (:ontology %))]
+   [:data :ui/filter-data #(and (not= fold/types-ontology (:ontology %)) (not (:cases? %)))]
    [:courses :ui/filter-courses #(seq (:courses %))]
-   [:examples :ui/filter-examples #(demo-slug (:id %))]])
+   [:examples :ui/filter-examples #(demo-slug (:id %))]
+   ;; Flow's cases graphs (the server marks them, only while Flow is installed): out of All and Data, their own chip
+   [:cases :ui/filter-cases :cases?]])
 
 (def ^:private filter-key "loretile-graphs-filter")
 
 ;; the chip chosen, remembered in this browser
-(defonce ^:private graphs-filter
-  (r/atom (or (try (some-> (js/localStorage.getItem filter-key) keyword) (catch :default _ nil)) :all)))
+(defonce ^:private graphs-filter (listing/remembered filter-key))
 
-(defn- choose-filter! [k]
-  (when (store/write! filter-key (name k)) (reset! graphs-filter k)))
+(defn- choose-filter! [k] (listing/choose! graphs-filter filter-key k))
 
 (defn graphs-page
   "Every graph in one list, archived ones apart at the end; a device with
@@ -8136,12 +8186,8 @@
     (fn []
       (let [all (graph-rows)
             first? (empty? @store/graphs)
-            counts (into {} (for [[k _ ok?] graph-filters] [k (count (filter ok? all))]))
             ;; a chip that passes nothing is absent: one remembered so reads as All
-            f (if (pos? (get counts @graphs-filter 0)) @graphs-filter :all)
-            q (str/lower-case (str/trim @query))
-            ok? (nth (some #(when (= f (first %)) %) graph-filters) 2)
-            rows (filter #(and (ok? %) (or (empty? q) (str/includes? (str/lower-case (row-title %)) q))) all)
+            {:keys [counts f rows]} (listing/filtered graph-filters all @graphs-filter @query row-title)
             row (fn [g]
                   (let [id (:id g)
                         users (filter #(and (= id (:ontology %)) (not= id (:id %))) all)
@@ -8172,20 +8218,10 @@
            (cond (nil? l) [:p.muted (t :ui/server-graphs-loading)]
                  (or (= :error l) (:stale (meta l))) [:p.muted.list-stale (t :ui/server-graphs-offline)]))
          (when (seq all)
-           [:div.graph-filter
-            [:div.filter-chips {:role "group" :aria-label (t :ui/graphs)}
-             ;; realised here: `t` reads the locale atom, a lazy seq warned and flashed English
-             (doall (for [[k label] graph-filters :let [n (get counts k 0)] :when (pos? n)]
-                      ^{:key k}
-                      [:button.chip.filter-chip {:class (when (= k f) "on") :data-filter (name k) :aria-pressed (= k f)
-                                                 :on-click #(choose-filter! k)}
-                       (t label) [:span.chip-n n]]))]
-            [:input.graph-search {:type "search" :value @query :placeholder (t :ui/filter-search) :aria-label (t :ui/filter-search)
-                                  :on-change #(reset! query (.. % -target -value))}]])
+           [listing/filter-bar graph-filters {:counts counts :f f :on-choose choose-filter! :query query :label (t :ui/graphs)}])
          ;; a choice that hides everything says so, with the way back
          (when (and (seq all) (empty? rows))
-           [:p.muted.filter-none (t :ui/filter-none) " "
-            [:button.link.filter-show-all {:on-click #(do (reset! query "") (choose-filter! :all))} (t :ui/filter-show-all)]])
+           [listing/filter-none (t :ui/filter-none) query choose-filter!])
          [:ul.entity-list.graph-list (for [g (remove :archived rows)] (row g))]
          (when-let [as (seq (filter :archived rows))]
            [:section.archived-graphs
@@ -8489,12 +8525,12 @@
 (defn- undo-asked! []
   (if-some [r (store/undo!)]
     (store/after! r #(when % (snack! (t :ui/undone) {:label (t :ui/redo-short) :run redo-asked!})))
-    (snack! (t :ui/nothing-to-undo))))
+    (notice/notice! {:kind :info :text (t :ui/nothing-to-undo)})))
 
 (defn- redo-asked! []
   (if-some [r (store/redo!)]
     (store/after! r #(when % (snack! (t :ui/redone) (undo-action))))
-    (snack! (t :ui/nothing-to-redo))))
+    (notice/notice! {:kind :info :text (t :ui/nothing-to-redo)})))
 
 ;; every undoable edit of the open graph, once stored: «Changed · Undo» (2026-12-05 —
 ;; Ctrl+Z alone was invisible, and a phone has none); the edit's own words may follow
@@ -8542,7 +8578,7 @@
        (let [now (js/Date.now)]
          (if (< (- now @esc-at) 1500)
            (do (reset! esc-at 0) (scene/home!))
-           (do (reset! esc-at now) (snack! (t :ui/view-esc-again)))))
+           (do (reset! esc-at now) (notice/notice! {:kind :info :text (t :ui/view-esc-again)}))))
 
        ;; a topic open over the map, nothing above it: Escape closes it
        (and (= "Escape" (.-key e)) (= :concept (:view @route))
@@ -8557,7 +8593,7 @@
        (fit!)
 
        (= "Escape" (.-key e))
-       (do (close-dialogs!) (reset! link-mode nil))))))
+       (do (close-dialogs!) (reset! link-mode nil) (notice/dismiss!))))))
 
 ;; --- the catalog: the LEARNER's home, separate from the author's map ---------
 ;; Two hats, one switch (Denis 2026-09-11): the map is where courses are
@@ -8741,6 +8777,14 @@
    tap lists this device's recent graphs and «All graphs…»."
   [kg]
   (r/with-let [open (r/atom false)]
+    (if-let [{:keys [title process]} (when (= :case (:view @route)) (let [h @proc/heading] (when (= (:graph h) @store/current) h)))]
+      ;; a case page: the case and its process, never the cases graph's own title (Flow names it by release);
+      ;; a heading of another graph's case (a late answer): the open graph as anywhere, never an empty bar
+      [:div.graph-switch.case-switch
+       [:a.graph-name {:href "#/processes" :title (str title " — " process)}
+        (into [:svg.ico.kind-ico.proc-kind {:viewBox "0 0 24 24" :aria-hidden true}] (map (fn [d] [:path {:d d}]) (icons/icon-paths :play)))
+        [:span.graph-title title]
+        (when process [:span.kind-tag process])]]
     (when-let [gid @store/current]
       (let [close! #(reset! open false)
             title (graph-name gid)]
@@ -8767,6 +8811,13 @@
                   [:span.kind-tag {:class (kind-class onto?)} (kind-tag o)]])))
              [:a.graph-conversations {:role "menuitem" :href "#/conversations/graph" :on-click close!}
               [icons/icon :chat] (t :ui/conv-about-graph)]
+             ;; an ontology's ways on, with the Graphs view's icons (2026-12-24)
+             (when (:ontology-graph? kg)
+               (doall (for [[cls mode ic label tip] (onto-ways gid)]
+                        ^{:key cls}
+                        [:button.graph-way {:class (str cls "-item") :role "menuitem" :title tip
+                                  :on-click #(do (close!) (duplicate-asked! gid mode))}
+                         [icons/icon ic] label])))
              [:a.all-graphs {:role "menuitem" :href "#/graphs" :on-click close!} (t :ui/all-graphs)]
              [:button.graph-link {:role "menuitem" :on-click #(do (close!) (copy-link! (href-of (with-graph "#/" gid))))}
               [icons/icon :link] (t :ui/view-copy-link)]]])
@@ -8775,7 +8826,7 @@
          (when-let [d (when (and (:ontology-graph? kg) (store/whole-ontology? gid))
                         (first (filter #(= gid (:ontology %)) @store/graphs)))]
            [:a.to-data {:href (str "#/g/" (js/encodeURIComponent (:id d)) "/")}
-            (t :ui/to-data {"{title}" (graph-name (:id d))})])]))))
+            (t :ui/to-data {"{title}" (graph-name (:id d))})])])))))
 
 (defn- open-conversation!
   "A conversation from the Conversations page, on its entity (its graph's
@@ -8951,7 +9002,7 @@
      (when-let [from @path-from]
        [:div.hint.path-hint (i18n/tk (fold/graph-kind kg) :ui/view-path-hint {"{title}" (title-of from)})])
      ;; a process or case page is read, not authored: running a process needs no copy (Flow's views)
-     (when-not (#{:catalog :learn :settings :graphs :ontology :conversations :graph-conversations :home :kpi :processes :process :case} (:view @route))
+     (when-not (#{:catalog :learn :settings :graphs :ontology :conversations :graph-conversations :home :kpi :session :processes :process :case} (:view @route))
        [own-copy-note])
      (let [view (:view @route)
            split {:class (str "win-" (name (if (= :chat view) @chat/size @win-size)))}]
@@ -8962,7 +9013,7 @@
          [:div.split split [graphs-page] [chat/chat-view]]
          ;; no graph open (a first visit, the last one deleted): the Graphs view
          ;; stands for every screen of a graph (the learner's catalog spans graphs)
-         (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn :conversations :home :kpi :processes} view)))
+         (and (nil? @store/current) (not (#{:settings :graphs :catalog :learn :conversations :home :kpi :session :processes} view)))
          [graphs-page]
          :else
        (case view
@@ -8984,6 +9035,7 @@
          :graphs [graphs-page]
          :home [home/page]
          :kpi [kpi/page]
+         :session ^{:key (:id @route)} [trajectory/page (:id @route)]
          ;; the Flow add-on's (routed only where it is installed): a step's popup is the map's own
          :processes [proc/page {:graph-name graph-name}]
          ;; read as its reader reads it when the graph takes no write from them (no authoring detail)
@@ -9001,8 +9053,4 @@
          :catalog [:div.split.catalog-split {:class "win-normal"} [catalog kg] [guide/view]]
          :learn [learn/view (:id @route)]
          [map-view mkg])))
-     (when-let [{:keys [text action]} @snack]
-       [:div.snack {:role "status"} [:span text]
-        ;; an «Undo» is offered only while there is something to undo — never «Nothing to undo»
-        (when (and action (or (not (:undo? action)) (store/can-undo?))) [:button.snack-act {:on-click #(do (reset! snack nil) ((:run action)))} (:label action)])])
      [peer-pills]]))

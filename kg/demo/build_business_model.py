@@ -156,7 +156,10 @@ def model(loc):
         events.append({":ev/id": f"bsm-{len(events):03d}", ":ev/ns": "demo", ":ev/actor": "demo-author",
                        ":ev/ts": T0 + len(events) * 60000, ":ev/type": ":change", ":ops": list(ops)})
 
-    ev([":graph-set", {":ontology": "ontology", ":title": tr(L("Бизнес", "Business", "Geschäft"), "title")[loc], ":includes": [CORE]}])
+    # published at seed as 1.0.0 (demos/publish-shipped!): an example another ontology may EXTEND
+    # (include) — a changed model needs a greater version
+    ev([":graph-set", {":ontology": "ontology", ":title": tr(L("Бизнес", "Business", "Geschäft"), "title")[loc], ":includes": [CORE],
+                       ":shipped-version": "1.0.0"}])
     for tid, kind, title, definition, props in TYPES:
         n = {":status": ":accepted", ":title": tr(title, tid)[loc], ":definition": tr(definition, tid)[loc]}
         if kind:

@@ -237,7 +237,7 @@ const KEY = 'k'.repeat(40);
       'the optional note, on no page: the wizard\'s own last page');
     await page.click('.addon-action-form .wizard-next'); await sleep(300);
     await page.click('.addon-action-form .wizard-submit');
-    await page.waitForFunction(() => /started/.test((document.querySelector('.addon-action-done') || {}).textContent || ''), { timeout: 5000 }).catch(() => {});
+    await page.waitForFunction(() => /started/.test((document.querySelector('.notice') || {}).textContent || ''), { timeout: 5000 }).catch(() => {});
     const g = got.filter((x) => x.url === '/action').pop() || {};
     check(JSON.stringify(g.d) === JSON.stringify({ action: 'apply', node: 'desk', graph: DATA, values: { amount: 500 },
       parts: [{ type: 'Collateral', title: 'Car', values: { kind: 'vehicle' }, parts: [], links: [], relation: 'pledges' }], links: [] }),

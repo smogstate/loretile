@@ -51,7 +51,7 @@
 
 (defn model-id
   "A CORE ontology of the assistant's own (`session`: a sitting's memory,
-   wiki/AI-Platform.md § 3c) — shipped, seeded always, read-only; no example,
+   wiki/Harness.md § 3.2) — shipped, seeded always, read-only; no example,
    so never in the Graphs view."
   [slug]
   (str "urn:loretile:model:" slug))
@@ -227,9 +227,12 @@
    ;; node accepted), "ontology" = the built-in one for describing vocabularies,
    ;; any other = a graph of the set, carried as `:ontology-copy` at
    ;; `:ontology-version`. A nil value removes a property. `:edit` marks an
-   ;; edit's level for publish and pin.
+   ;; edit's level for publish and pin. `:ev/base`: the graph's event count
+   ;; the change was made against (a card proposed then, ops/based) — the
+   ;; guard refuses it when what it writes changed since (fold/stale-problems).
    :change (conj (ev :change :ops [:vector {:min 1} change-op])
-                 [:edit {:optional true} [:enum :patch :material]])})
+                 [:edit {:optional true} [:enum :patch :material]]
+                 [:ev/base {:optional true} [:int {:min 1}]])})
 
 (defn valid? [e] (when-let [s (get events (:ev/type e))] (m/validate s e)))
 

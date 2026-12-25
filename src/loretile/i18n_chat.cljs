@@ -48,6 +48,9 @@
                            :de " — einzeln, nach den Regeln des Graphen; Abgelehntes bleibt als Karte, alles Angenommene ungeprüft"
                            :en " — one by one, by the graph's rules; what is refused stays a card, everything accepted stays unreviewed"}
    :chat/auto-tally {:ru "Принято {n}, осталось {m}." :de "Angenommen {n}, offen {m}." :en "Accepted {n}, left {m}."}
+   :chat/auto-tally-stale {:ru "Из них {k} изменились с тех пор, как были предложены, — посмотрите ещё раз." :de "Davon haben sich {k} geändert, seit sie vorgeschlagen wurden — bitte noch einmal ansehen." :en "{k} of them changed since they were proposed — review them again."}
+   :chat/stale-card {:ru "Это изменилось с тех пор, как было предложено, — посмотрите ещё раз." :de "Das hat sich geändert, seit es vorgeschlagen wurde — bitte noch einmal prüfen." :en "This changed since it was proposed — review again."}
+   :chat/stale-apply {:ru "Всё равно применить к текущей версии" :de "Trotzdem auf die aktuelle Version anwenden" :en "Apply anyway to the current version"}
    :chat/triage-perspective-q {:ru "Что должна описывать онтология?" :de "Was soll die Ontologie beschreiben?" :en "What should the ontology describe?"}
    :chat/perspective-data {:ru "То, о чём говорит документ (его данные)" :de "Die Dinge im Dokument (seine Daten)" :en "The things in the document (its data)"}
    :chat/perspective-business {:ru "Как работает бизнес — процессы, роли, системы, бизнес-объекты" :de "Wie das Geschäft funktioniert — Prozesse, Rollen, Systeme, Geschäftsobjekte" :en "How the business works — processes, roles, systems, business objects"}
@@ -245,9 +248,55 @@
    :chat/run-offered {:ru "Чтение закончено: предлагаю {n} — карточками ниже, каждая с цитатами." :de "Lesen beendet: {n} Vorschläge — als Karten unten, jede mit ihren Zitaten." :en "Reading finished: {n} proposals — as cards below, each with its quotes."}
    :chat/run-transcript {:ru "Ход работы" :de "Verlauf" :en "Transcript"}
    :chat/run-transcript-empty {:ru "Пока ничего не сделано." :de "Noch nichts getan." :en "Nothing done yet."}
+   ;; the transcript page of a server session (loretile.trajectory)
+   :chat/traj-open {:ru "Траектория" :de "Verlauf als Baum" :en "Trajectory"}
+   :chat/traj-title {:ru "Ход сессии" :de "Ablauf der Sitzung" :en "Session transcript"}
+   :chat/traj-back {:ru "← К ассистенту" :de "← Zum Assistenten" :en "← Back to the assistant"}
+   :chat/traj-tab-trajectory {:ru "Траектория" :de "Verlauf als Baum" :en "Trajectory"}
+   :chat/traj-tab-conversation {:ru "Разговор" :de "Gespräch" :en "Conversation"}
+   :chat/traj-tree {:ru "Шаги чтения" :de "Schritte des Lesens" :en "Steps of the reading"}
+   :chat/traj-gone {:ru "Этой сессии нет — или она не ваша." :de "Diese Sitzung gibt es nicht — oder sie gehört nicht Ihnen." :en "This session does not exist — or it is not yours."}
+   :chat/traj-ms {:ru "{n} мс" :de "{n} ms" :en "{n} ms"}
+   :chat/traj-s {:ru "{n} с" :de "{n} s" :en "{n} s"}
+   :chat/traj-units {:ru "{in} → {out}" :de "{in} → {out}" :en "{in} → {out}"}
+   :chat/traj-cost-title {:ru "единиц текста: прочитано → написано" :de "Texteinheiten: gelesen → geschrieben" :en "units of text: read → written"}
+   :chat/traj-cost {:ru "{n} из дневного лимита" :de "{n} vom Tageslimit" :en "{n} of today's limit"}
+   :chat/traj-total-time {:ru "Время работы" :de "Arbeitszeit" :en "Time working"}
+   :chat/traj-total-units {:ru "Единиц текста" :de "Texteinheiten" :en "Units of text"}
+   :chat/traj-total-calls {:ru "Вызовов ИИ-модели" :de "KI-Modell-Aufrufe" :en "AI model calls"}
+   :chat/traj-total-retries {:ru "Повторов" :de "Wiederholungen" :en "Retries"}
+   :chat/traj-total-cost {:ru "Стоимость" :de "Kosten" :en "Cost"}
+   :chat/traj-total-failed {:ru "Не удалось" :de "Fehlgeschlagen" :en "Failed"}
+   :chat/traj-kind-part {:ru "Часть документа" :de "Teil eines Dokuments" :en "A document's part"}
+   :chat/traj-kind-model {:ru "Вызов ИИ-модели" :de "KI-Modell-Aufruf" :en "AI model call"}
+   :chat/traj-task {:ru "Задача: {task}" :de "Aufgabe: {task}" :en "Task: {task}"}
+   :chat/traj-model {:ru "ИИ-модель: {model}" :de "KI-Modell: {model}" :en "AI model: {model}"}
+   :chat/traj-reply {:ru "Ответ: {n} символов" :de "Antwort: {n} Zeichen" :en "Reply: {n} characters"}
+   :chat/traj-retried {:ru "повторено {n} раз" :de "{n}-mal wiederholt" :en "tried again {n} times"}
+   :chat/traj-retried-why {:ru "повторено {n} раз — {why}" :de "{n}-mal wiederholt — {why}" :en "tried again {n} times — {why}"}
+   :chat/traj-documents {:ru "Документов: {d}, частей: {p}" :de "Dokumente: {d}, Teile: {p}" :en "Documents: {d}, parts: {p}"}
+   :chat/traj-candidates {:ru "Кандидаты ({n}):" :de "Kandidaten ({n}):" :en "Candidates ({n}):"}
+   :chat/traj-passages {:ru "Цитат: {n}" :de "Zitate: {n}" :en "Passages: {n}"}
+   :chat/traj-contradictions {:ru "Противоречия ({n}):" :de "Widersprüche ({n}):" :en "Contradictions ({n}):"}
+   :chat/traj-questions {:ru "Вопросы ({n}):" :de "Fragen ({n}):" :en "Questions ({n}):"}
+   ;; a compaction names what it replaced (chat/summary-view)
+   :chat/ctx-replaced {:ru "Сжато ранних сообщений: {n}" :de "{n} frühere Nachrichten zusammengefasst" :en "Summarised {n} earlier messages"}
+   :chat/ctx-show {:ru "Показать их" :de "Zeigen" :en "Show them"}
+   :chat/ctx-hide {:ru "Скрыть" :de "Ausblenden" :en "Hide them"}
+   :chat/ctx-not-kept {:ru "Ещё {n} уже не хранятся: в беседе остаются последние сообщения." :de "{n} weitere sind nicht mehr gespeichert: das Gespräch behält die letzten Nachrichten." :en "{n} more are no longer kept: a sitting keeps its latest messages."}
    :chat/run-step {:ru "шаг: {status} · прочитано {in}, написано {out} · {ms} мс" :de "Schritt: {status} · gelesen {in}, geschrieben {out} · {ms} ms" :en "step: {status} · read {in}, wrote {out} · {ms} ms"}
    :chat/run-needs-graph {:ru "Несколько документов сразу читаются в граф данных — откройте его и приложите их снова." :de "Mehrere Dokumente auf einmal werden in einen Datengraphen gelesen — öffnen Sie ihn und hängen Sie sie erneut an." :en "Several documents at once are read into a data graph — open one and attach them again."}
    :chat/session-loaded {:ru "Сессия «{title}» загружена." :de "Sitzung „{title}“ geladen." :en "Session \"{title}\" loaded."}
+   ;; kept sessions and topic memory (loretile.memory)
+   :chat/run-keep {:ru "Сохранить" :de "Behalten" :en "Keep"}
+   :chat/memory-used {:ru "Использована память ({n})" :de "Genutztes Gedächtnis ({n})" :en "Used memory ({n})"}
+   :chat/memory-from {:ru "— из вашей сессии «{title}» от {day}" :de "— aus Ihrer Sitzung „{title}“ vom {day}" :en "— from your session \"{title}\" of {day}"}
+   :chat/memory-drop {:ru "Не использовать" :de "Nicht verwenden" :en "Don't use"}
+   :chat/memory-stale {:ru "может быть устаревшим — сейчас: {now}" :de "möglicherweise veraltet — jetzt: {now}" :en "may be out of date — now: {now}"}
+   :chat/memory-gone {:ru "больше не действуют: {n}" :de "nicht mehr gültig: {n}" :en "no longer hold: {n}"}
+   :chat/traj-memory-offered {:ru "Предложено ассистенту" :de "Dem Assistenten angeboten" :en "Offered to the assistant"}
+   :chat/traj-memory-dropped {:ru "Убрано: «Не использовать»" :de "Entfernt: „Nicht verwenden“" :en "Dropped: \"Don't use\""}
+   :chat/fold-size {:ru "Свёрнуто сообщений: {n} · контекст {before} → {after} единиц текста" :de "{n} Nachrichten gefaltet · Kontext {before} → {after} Texteinheiten" :en "{n} messages folded · context {before} → {after} units of text"}
    :chat/session-row {:ru "{when} · документов {docs} · кандидатов {c} · {state}" :de "{when} · {docs} Dokumente · {c} Kandidaten · {state}" :en "{when} · {docs} documents · {c} candidates · {state}"}
    :chat/session-sitting {:ru "прежняя беседа" :de "frühere Unterhaltung" :en "earlier conversation"}
    :chat/session-expires-soon {:ru "скоро удалится" :de "wird bald gelöscht" :en "expires soon"}
@@ -256,12 +305,15 @@
    :chat/run-estimate {:ru "Прочитать на сервере: частей {parts}, около {tokens} единиц текста." :de "Auf dem Server lesen: {parts} Teile, etwa {tokens} Texteinheiten." :en "Read on the server: {parts} parts, about {tokens} units of text."}
    :chat/run-estimate-share {:ru "Это около {pct}% того, что осталось от дневного лимита." :de "Das sind etwa {pct} % dessen, was vom Tageslimit übrig ist." :en "That is about {pct}% of what is left of today's limit."}
    :chat/run-go {:ru "Читать" :de "Lesen" :en "Read"}
+   ;; a document going up to the server's file store before a server read (chat/upload-card)
+   :chat/upload-progress {:ru "Загружено {pct}%" :de "{pct} % hochgeladen" :en "{pct}% uploaded"}
    :chat/run-cancelled {:ru "Не читаю." :de "Nicht gelesen." :en "Not read."}
    :chat/run-resume {:ru "Продолжить" :de "Fortsetzen" :en "Resume"}
    :chat/run-too-big {:ru "Это больше, чем сервер читает за один раз: разделите документы." :de "Das ist mehr, als der Server auf einmal liest: teilen Sie die Dokumente auf." :en "That is more than the server reads at once: split the documents."}
    :chat/run-too-many {:ru "У вас уже читается столько документов, сколько можно сразу: остановите одно чтение или дождитесь его конца." :de "Bei Ihnen laufen schon so viele Lesevorgänge, wie gleichzeitig erlaubt sind: stoppen Sie einen oder warten Sie, bis er endet." :en "You already have as many readings running as are allowed at once: stop one, or wait for it to end."}
    ;; why a server read waits, stopped or failed (sessions.clj's codes, chat/run-why)
    :chat/run-why-daily-cap {:ru "ждёт: дневной лимит исчерпан" :de "wartet: das Tageslimit ist erreicht" :en "waiting: today's limit is used up"}
+   :chat/run-why-retried {:ru "ассистент был недоступен ({a})" :de "der Assistent war nicht erreichbar ({a})" :en "the assistant was unavailable ({a})"}
    :chat/run-why-retry {:ru "ассистент сейчас недоступен ({a}) — попробую ещё раз" :de "der Assistent ist gerade nicht erreichbar ({a}) — ich versuche es erneut" :en "the assistant is unavailable right now ({a}) — trying again"}
    :chat/run-why-not-configured {:ru "ассистент на сервере не настроен" :de "der Assistent ist auf dem Server nicht eingerichtet" :en "the assistant is not set up on the server"}
    :chat/run-why-model-refused {:ru "ассистент отказал в запросе (код {a})" :de "der Assistent hat die Anfrage abgelehnt (Code {a})" :en "the assistant refused the request (code {a})"}
@@ -269,6 +321,8 @@
    :chat/run-why-token-limit {:ru "достигнут предел одного чтения ({a} единиц текста)" :de "die Grenze eines Lesevorgangs ist erreicht ({a} Texteinheiten)" :en "one reading's limit is reached ({a} units of text)"}
    :chat/run-why-cap-day-ended {:ru "остановлено: дневной лимит {a} кончился, а новый день без вас не тратится — «Продолжить»" :de "gestoppt: das Tageslimit vom {a} ist aufgebraucht, der neue Tag wird nicht ohne Sie verbraucht — „Fortsetzen“" :en "stopped: the limit of {a} was used up, and a new day is not spent without you — Resume"}
    :chat/run-why-internal {:ru "ошибка: {a}" :de "Fehler: {a}" :en "error: {a}"}
+   :chat/run-why-session-old {:ru "Это чтение сделано прежней версией: его можно смотреть, но не продолжить" :de "Dieser Lesevorgang stammt aus einer älteren Version: er lässt sich ansehen, aber nicht fortsetzen" :en "This reading was made by an older version and can be read but not continued"}
+   :chat/edit-nothing-left {:ru "«{title}»: менять больше нечего — граф уже говорит то же." :de "«{title}»: nichts mehr zu ändern — der Graph sagt schon dasselbe." :en "«{title}»: nothing left to change — the graph already says the same."}
    ;; the transcript's tool calls in the reader's words (chat/call-words)
    :chat/run-tool-read {:ru "чтение части" :de "Teil lesen" :en "read a part"}
    :chat/run-tool-merge {:ru "слияние" :de "Zusammenführen" :en "merge"}
@@ -277,6 +331,19 @@
    :chat/run-result-part {:ru "кандидатов {c}, противоречий {x}" :de "{c} Kandidaten, {x} Widersprüche" :en "{c} candidates, {x} contradictions"}
    :chat/run-result-dropped {:ru "отброшено ссылок не на цитату: {n}" :de "verworfene Verweise, die auf kein Zitat zeigen: {n}" :en "references to no quote dropped: {n}"}
    :chat/run-result-merge {:ru "слито {n}" :de "{n} zusammengeführt" :en "{n} merged"}
+   :chat/run-tool-link {:ru "связи между найденным" :de "Verknüpfungen des Gefundenen" :en "links between what was found"}
+   :chat/run-tool-settle {:ru "сверка с графом и вопросы" :de "Abgleich mit dem Graphen und Fragen" :en "checked against the graph, questions asked"}
+   :chat/run-link-input {:ru "пар, где связь вероятна: {n}" :de "Paare mit wahrscheinlicher Verknüpfung: {n}" :en "pairs likely linked: {n}"}
+   :chat/run-result-links {:ru "связей {n}" :de "{n} Verknüpfungen" :en "{n} links"}
+   :chat/run-result-questions {:ru "вопросов {n}" :de "{n} Fragen" :en "{n} questions"}
+   :chat/run-result-settle {:ru "расхождений с графом {x}, вопросов в обсуждения {q}" :de "{x} Abweichungen vom Graphen, {q} Fragen in Gespräche" :en "{x} differences from the graph, {q} questions put to conversations"}
+   ;; a contradiction a server reading found (chat card-view :contradiction): which side is right
+   :chat/contra-tag {:ru "противоречие" :de "Widerspruch" :en "contradiction"}
+   :chat/contra-graph {:ru "В графе: «{value}»{by}" :de "Im Graphen: «{value}»{by}" :en "The graph says «{value}»{by}"}
+   :chat/contra-graph-by {:ru ", принял {name}" :de ", angenommen von {name}" :en ", accepted by {name}"}
+   :chat/contra-graph-stands {:ru "Пока вы не решите, остаётся значение графа." :de "Bis Sie entscheiden, bleibt der Wert des Graphen." :en "Until you decide, the graph's value stands."}
+   :chat/contra-pick {:ru "Верно это" :de "Das stimmt" :en "This one is right"}
+   :chat/contra-keep {:ru "Оставить как в графе" :de "Wie im Graphen lassen" :en "Keep the graph's"}
    ;; a long document's reading that stopped before its last part (chat/reading-card)
    :chat/resume-title {:ru "Чтение прервано" :de "Lesen unterbrochen" :en "Reading interrupted"}
    :chat/resume-read {:ru "прочитано частей: {i} из {n}" :de "{i} von {n} Teilen gelesen" :en "{i} of {n} parts read"}

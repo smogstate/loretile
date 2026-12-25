@@ -88,6 +88,8 @@
      POST /api/home             {op list|add|update|undo|watch|seen|remove|reorder|run|examples|vocabulary} → the person's Home of tiles
      POST /api/kpi              {days 7|30|90 graph?} → the core's KPIs over the graphs the person reads (loretile.server.kpi)
      POST /api/drafts           {op get|put|discard target draft?} → the person's unfinished wizard of that target (loretile.server.drafts)
+     POST /api/files            {op start|part|finish|abort|get …} → originals in the file store, uploaded in parts;
+                                  get streams one back to who may read a graph or session holding it (loretile.server.files)
      POST /api/session          {op start|status|stop|candidates|transcript|list …} → the assistant's sessions on the server:
                                   a run reading documents into a session graph, private to its starter (loretile.server.sessions)
      POST /api/ticket           {client locale?} → {ticket exp}: an E18 ticket for the signed-in person — roles, acting, locale (loretile.server.ticket)
@@ -133,7 +135,9 @@
             [loretile.server.home :as home]
             [loretile.server.kpi :as kpi]
             [loretile.server.drafts :as drafts]
+            [loretile.server.files :as files]
             [loretile.server.sessions :as sessions]
+            [loretile.server.session-memory :as session-memory]
             [loretile.server.llm-cap :as llm-cap]
             [loretile.server.llm-route :as llm-route]
             [loretile.server.log :refer [log]]
@@ -177,9 +181,17 @@
     (.toByteArray bo)))
 
 (defn- send!
-  "The response — gzipped when the client takes it and it is text worth it."
-  [^HttpExchange ex status content-type ^bytes body]
-  (let [h (.getResponseHeaders ex)
+  "The response — gzipped when the client takes it and it is text worth it.
+   `body` bytes, or an InputStream sent as it is read (a file from the store),
+   `size` bytes long when known."
+  [^HttpExchange ex status content-type body & [size]]
+  (if (instance? InputStream body)
+    (with-open [^InputStream in body]
+      (when content-type (.set (.getResponseHeaders ex) "Content-Type" content-type))
+      (.sendResponseHeaders ex status (long (or size 0)))
+      (with-open [out (.getResponseBody ex)] (.transferTo in out)))
+  (let [^bytes body body
+        h (.getResponseHeaders ex)
         gz? (gzip? ex content-type body)
         body (if gz? (gzipped body) body)]
     (when content-type (.set h "Content-Type" content-type))
@@ -188,7 +200,7 @@
     (if (or (= "HEAD" (.getRequestMethod ex)) (zero? (alength body)))
       (.sendResponseHeaders ex status -1)
       (do (.sendResponseHeaders ex status (alength body))
-          (with-open [out (.getResponseBody ex)] (.write out body))))))
+          (with-open [out (.getResponseBody ex)] (.write out body)))))))
 
 (defn- send-text! [ex status text]
   (send! ex status "text/plain; charset=utf-8" (.getBytes (str text) StandardCharsets/UTF_8)))
@@ -614,7 +626,7 @@
                     text (or (some->> (get j "content") (filter #(= "text" (get % "type"))) (map #(get % "text")) seq (str/join "\n"))
                              (get-in j ["choices" 0 "message" "content"]))]
                 (if (string? text)
-                  {:text text :ms ms
+                  {:text text :ms ms :model (some-> (or (get j "model") (:model r)) str)
                    :tokens-in (or (get u "input_tokens") (get u "prompt_tokens") 0)
                    :tokens-out (or (get u "output_tokens") (get u "completion_tokens") 0)}
                   {:error "llm-unreadable" :status 200})))))))))))
@@ -1214,15 +1226,83 @@
 
 (def ^:private browser-cookie "loretile-browser")
 
-(defn- browser-secret
-  "Request `ex`'s browser secret (the `loretile-browser` cookie), or nil."
+(defn- browser-secrets
+  "Request `ex`'s browser secrets (every `loretile-browser` cookie, as sent —
+   an H1 browser's at Path=/api/session first, then one at Path=/api)."
   [^HttpExchange ex]
-  (some (fn [part] (let [[k v] (str/split (str/trim part) #"=" 2)]
-                     (when (and (= k browser-cookie) (re-matches #"[A-Za-z0-9_-]{32,64}" (str v))) v)))
-        (str/split (str (.getFirst (.getRequestHeaders ex) "Cookie")) #";")))
+  (vec (distinct (keep (fn [part] (let [[k v] (str/split (str/trim part) #"=" 2)]
+                                    (when (and (= k browser-cookie) (re-matches #"[A-Za-z0-9_-]{32,64}" (str v))) v)))
+                       (str/split (str (.getFirst (.getRequestHeaders ex) "Cookie")) #";")))))
 
 (defn- sha256-hex [^String s]
   (apply str (map #(format "%02x" %) (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes s StandardCharsets/UTF_8)))))
+
+(defn- browser-who
+  "Who a sessions or files request is from: signed in, the person; with
+   sign-in OFF, the body's `author` AND this browser's secret (the
+   `loretile-browser` cookie, made on a `mint?` request that has none) →
+   [who cookies-to-set]. On the SESSIONS door (`sessions?`) the cookie moves
+   to Path=/api (H1 set it at Path=/api/session, which the files door never
+   sees): its value set again at /api and the /api/session copy expired; two
+   secrets at once (a files upload minted one before the old reached /api) —
+   the one owning a session of the author wins and the other's uploads
+   become its (files/migrate-who!)."
+  [^HttpExchange ex b mint? & [sessions?]]
+  (if *person*
+    ;; the name too: what a conversation the reading starts is signed with; the roles: what
+    ;; a kept session's memory is offered by (session-memory reads only graphs they may read)
+    [(select-keys *person* [:id :name :roles]) []]
+    (let [had (browser-secrets ex)
+          author (when (map? b) (select-keys (:author b) [:id :name]))
+          secret (or (when (and sessions? (> (count had) 1) (:id author))
+                       (first (filter #(sessions/browser-owns? (:id author) (sha256-hex %)) had)))
+                     (first had)
+                     (when mint? (.replace (str (random-uuid) (random-uuid)) "-" "")))
+          set-it (str browser-cookie "=" secret "; Path=/api; HttpOnly; SameSite=Strict; Max-Age=31536000")]
+      (when (:id author)
+        (doseq [o had :when (not= o secret)]
+          (files/migrate-who! (assoc author :browser (sha256-hex o)) (assoc author :browser (sha256-hex secret)))))
+      [(when author (assoc author :browser (some-> secret sha256-hex)))
+       (cond (empty? had) (if secret [set-it] [])
+             sessions? [set-it (str browser-cookie "=; Path=/api/session; HttpOnly; SameSite=Strict; Max-Age=0")]
+             :else [])])))
+
+(defn- set-cookies!
+  "The browser's secret cookies `cs` (browser-who): HttpOnly, the sessions and files doors only."
+  [^HttpExchange ex cs]
+  (doseq [c cs] (.add (.getResponseHeaders ex) "Set-Cookie" c)))
+
+(defn- file-readable?
+  "May `who` read file row `row`: they brought it (an upload nothing took
+   yet), or they may read a graph or session holding it (access/role; a
+   session only its starter's, from its browser with sign-in off)."
+  [who row]
+  (boolean (and row (or (files/brought? (:sha256 row) who)
+                        (some #(cond (schema/session-id? %) (sessions/mine? % who)
+                                     (access/on?) (access/role % *person*)
+                                     :else (graphs/exists? %))
+                              (files/holders-of (:sha256 row)))))))
+
+(defn- with-files
+  "A session start's `documents` with their files resolved: a `text-key`'s
+   text read from the store, a `file`'s reference the store's row — each
+   only when `who` may read it → the documents, nil (one they may not), or
+   {:refusal why} (a text-key that is no text file or too large)."
+  [who documents]
+  (if-not (sequential? documents)
+    documents
+    (reduce (fn [acc d]
+              (let [t (when (and (map? d) (:text-key d)) (files/row-of (:text-key d)))
+                    f (when (and (map? d) (:file d)) (files/row-of (get-in d [:file :key])))]
+                (cond (not (map? d)) (conj acc d)
+                      (and (:text-key d) (not (file-readable? who t))) (reduced nil)
+                      ;; a text read whole into memory: a text file, and bounded ([:files :max-text-mb])
+                      (and t (files/text-refusal t)) (reduced {:refusal (files/text-refusal t)})
+                      (and (:file d) (not (file-readable? who f))) (reduced nil)
+                      :else (conj acc (cond-> d
+                                        t (assoc :text-key (:key t) :text (files/text-of (:key t)))
+                                        f (assoc :file (select-keys f [:key :sha256 :type :size])))))))
+            [] documents)))
 
 (defn- session-api!
   "POST /api/session {op …} (loretile.server.sessions): the assistant's
@@ -1232,15 +1312,15 @@
    body's `author` says (as Home) AND this browser: there are no people to
    keep apart, so a session is bound to a secret cookie made at its start —
    another browser naming the same author reads none of it. A start into a
-   graph needs an editor's role on it (signed in). EDN both ways."
+   graph needs an editor's role on it (signed in). A document may come as
+   references into the file store (`text-key`, `file` — files.clj), each one
+   the person may read. EDN both ways."
   [^HttpExchange ex]
   (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))
         op (when (map? b) (some-> (:op b) name))
-        secret (when-not *person* (or (browser-secret ex) (when (= "start" op) (.replace (str (random-uuid) (random-uuid)) "-" ""))))
-        p (if *person*
-            (select-keys *person* [:id])
-            (when (map? b) (assoc (select-keys (:author b) [:id :name]) :browser (some-> secret sha256-hex))))
-        role (when (and (#{"start" "estimate"} op) (access/on?)) (access/role (str (:graph b)) *person*))]
+        [p cookies] (browser-who ex b (= "start" op) true)
+        role (when (and (#{"start" "estimate"} op) (access/on?)) (access/role (str (:graph b)) *person*))
+        docs (when (and (#{"start" "estimate"} op) (map? b)) (with-files p (:documents b)))]
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (= ::too-big b) (send-text! ex 413 (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped)"))
@@ -1248,13 +1328,80 @@
       (and (nil? *person*) (conversations/author-problem (:author b))) (send-edn! ex 400 {:error (conversations/author-problem (:author b))})
       ;; a read INTO a graph the person may not view: as if it did not exist; one they only view: refused
       (and (#{"start" "estimate"} op) (access/on?) (nil? role)) (send-edn! ex 404 {:error (str "no graph " (:graph b))})
+      ;; a session kept for a conversation: one of a graph the person reads
+      (and (= "start" op) (access/on?) (map? (:conversation b))
+           (nil? (access/role (str (get-in b [:conversation :graph])) *person*)))
+      (send-edn! ex 404 {:error (str "no conversation " (get-in b [:conversation :id]))})
       (and (#{"start" "estimate"} op) (access/on?) (not (access/at-least? role :editor)))
       (send-edn! ex 403 {:error (str "a reading goes into a graph you may edit: your role on " (:graph b) " is " (name role))})
+      (and (#{"start" "estimate"} op) (nil? docs) (some? (:documents b))) (send-edn! ex 404 {:error "no such file"})
+      (:refusal docs) (send-edn! ex 413 {:error (:refusal docs)})
       :else (let [usage (when (#{"start" "estimate"} op) (try (llm-cap/usage (llm-db)) (catch Exception _ nil)))
-                  [st body] (sessions/api p b usage)]
-              ;; the browser's secret, made at its first start: HttpOnly, this door only
-              (when (and secret (not (browser-secret ex)) (= 200 st))
-                (.add (.getResponseHeaders ex) "Set-Cookie" (str browser-cookie "=" secret "; Path=/api/session; HttpOnly; SameSite=Strict; Max-Age=31536000")))
+                  [st body] (session-memory/api p (cond-> b docs (assoc :documents docs)) usage)]
+              (when (or (= 200 st) (seq (browser-secrets ex))) (set-cookies! ex cookies))
+              (send-edn! ex st body)))))
+
+(def ^:private inline-types
+  "What `get` shows in the page (a player, an image, the PDF viewer); anything else downloads."
+  ;; never a PDF: under the sandbox Chrome's viewer shows nothing, and without it a PDF's
+  ;; scripts would run beside the app — a PDF downloads (sandboxed, nosniff), the safe one
+  #{"image/png" "image/gif" "image/jpeg" "image/webp" "video/mp4" "audio/mpeg" "audio/ogg" "audio/wav"})
+
+(defn- served-as
+  "How file `row` is served, never run as part of the app: [content-type
+   disposition] — html as plain text, a download unless an image, audio
+   or video (a PDF downloads: the sandbox blanks Chrome's viewer)."
+  [row]
+  (let [t (str (:type row))]
+    [(cond (= "text/html" t) "text/plain; charset=utf-8"
+           (str/starts-with? t "text/") (str t "; charset=utf-8")
+           :else t)
+     (if (inline-types t) "inline" "attachment")]))
+
+(defn- send-file!
+  "File `row`'s bytes from stream `in` (the folder store): `served-as`, no
+   sniffing, a sandbox. A small text file goes through `send!`'s bytes (gzip)."
+  [^HttpExchange ex row ^InputStream in]
+  (let [t (str (:type row))
+        [ct disposition] (served-as row)
+        h (.getResponseHeaders ex)]
+    (.set h "X-Content-Type-Options" "nosniff")
+    (.set h "Content-Security-Policy" "sandbox")
+    (.set h "Content-Disposition" disposition)
+    (if (and (str/starts-with? t "text/") (<= (or (:size row) 0) (* 8 1024 1024)))
+      (send! ex 200 ct (with-open [in in] (.readAllBytes in)))
+      (send! ex 200 ct in (:size row)))))
+
+(defn- files-api!
+  "POST /api/files {op …} (loretile.server.files): originals uploaded — in
+   parts through the server (file://), straight to the bucket presigned
+   (s3://) — start | urls | part | finish | abort, and `get {key}` — to who
+   may read them: the bytes streamed (file://) or {url} a presigned GET (s3://)
+   (`file-readable?`; anyone else: 404). Who: as the sessions door — signed
+   in, the person; sign-in off, the body's author and this browser. EDN."
+  [^HttpExchange ex]
+  (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))
+        op (when (map? b) (some-> (:op b) name))
+        [p cookies] (browser-who ex b (= "start" op))]
+    (cond
+      (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
+      (= ::too-big b) (send-text! ex 413 (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped): a smaller part"))
+      (not (map? b)) (send-text! ex 400 "POST {:op start|part|finish|abort|get …}")
+      (and (nil? *person*) (conversations/author-problem (:author b))) (send-edn! ex 400 {:error (conversations/author-problem (:author b))})
+      (= "get" op)
+      (let [row (files/row-of (:key b))
+            ok (file-readable? p row)
+            ;; a bucket: a short-lived presigned GET, S3 naming the type and disposition — the
+            ;; bytes never pass the server, and never come from the app's origin
+            url (when ok (let [[ct d] (served-as row)] (files/download-url row ct d)))
+            in (when (and ok (not url)) (files/open (files/store) (:key row)))]
+        (cond url (send-edn! ex 200 {:url url})
+              in (send-file! ex row in)
+              :else (send-edn! ex 404 {:error (str "no file " (:key b))})))
+      (and (= "start" op) (access/on?) (not (access/edits-any? *person*)))
+      (send-edn! ex 403 {:error "an uploaded file is read into a graph you may edit: you may edit none"})
+      :else (let [[st body] (files/api p b)]
+              (when (= 200 st) (set-cookies! ex cookies))
               (send-edn! ex st body)))))
 
 (defn reader-locale
@@ -1534,6 +1681,7 @@
       (= path "/api/kpi") (kpi-api! ex)
       (= path "/api/drafts") (drafts-api! ex)
       (= path "/api/session") (session-api! ex)
+      (= path "/api/files") (files-api! ex)
       (= path "/api/processes") (processes-api! ex)
       (= path "/api/ticket") (ticket-api! ex)
       (= path "/api/people") (people-api! ex)
@@ -1543,6 +1691,8 @@
       (= path "/api/graphs") (if (and (= "GET" (.getRequestMethod ex)) (graphs/configured?))
                                (send-edn! ex 200 (let [vs (versions/latest-all)]
                                                    (cond->> (packages/listed (mapv #(if-let [v (get vs (:id %))] (assoc % :version v) %) (graphs/list-graphs)))
+                                                     ;; Flow installed: its cases graphs (by Flow's naming, `processes/cases-re`) say so — their own kind in the Graphs view
+                                                     (processes/installed) (mapv #(cond-> % (re-find processes/cases-re (str (:id %))) (assoc :cases? true)))
                                                      ;; signed in: only what they may view, each with their :role
                                                      (access/on?) (access/visible *person*))))
                                (send-text! ex (if (graphs/configured?) 405 404) "GET the list of graphs"))
@@ -1611,6 +1761,14 @@
   (start!)
   ;; the assistant's runs on the server (session graphs): one loop, resuming what a stop left
   (when (graphs/configured?) (sessions/start! model-ask!))
+  ;; uploads nobody took, files nothing holds, a store delete that failed: swept now and HOURLY,
+  ;; on its own thread — never under a graph's lock (files.clj)
+  (when (graphs/configured?)
+    (Thread/startVirtualThread
+     #(loop []
+        (try (files/sweep!) (catch Throwable e (log "files sweep:" (ex-message e))))
+        (Thread/sleep 3600000)
+        (recur))))
   (when (graphs/configured?)
     (future
       (try

@@ -61,13 +61,13 @@ check(jargonHits.length === 0, `no jargon in user-facing strings${jargonHits.len
 // 7. the ontology is «онтология» / Ontologie / ontology in everything a person
 //    reads (Denis 2026-12-19); «модель» / Modell / model names only the AI
 //    model — «ИИ-модель» / KI-Modell / AI model — in the keys listed here
-const aiModel = new Set([':ui/budget-unrecorded', ':learn/tutor-nokey', ':guide/nokey', ':chat/doc-truncated', ':chat/model-prefix', ':chat/reply-not-json', ':chat/gaps-lead', ':chat/probe-pitfalls', ':chat/cmd-help-head', ':ui/palette-model', ':chat/cmd-model', ':chat/arg-model', ':chat/model-set', ':chat/model-auto-set', ':chat/model-gone', ':chat/model-none', ':chat/model-this']);
+const aiModel = new Set([':ui/budget-unrecorded', ':learn/tutor-nokey', ':guide/nokey', ':chat/doc-truncated', ':chat/model-prefix', ':chat/reply-not-json', ':chat/gaps-lead', ':chat/probe-pitfalls', ':chat/cmd-help-head', ':ui/palette-model', ':chat/cmd-model', ':chat/arg-model', ':chat/model-set', ':chat/model-auto-set', ':chat/model-gone', ':chat/model-none', ':chat/model-this', ':chat/traj-total-calls', ':chat/traj-kind-model', ':chat/traj-model', ':ui/traj-kind-model']);
 const modelHits = [...entries].filter(([k, v]) => !aiModel.has(k) && /модел|model/i.test(v.body.replace(/\{[a-z-]+\}/g, ''))).map(([k]) => k);
 check(modelHits.length === 0, `the ontology is never called a model${modelHits.length ? ': ' + modelHits.join(', ') : ''}`);
 
 const used = new Set();
 const cyr = [];
-for (const f of ['ui.cljs', 'chat.cljs', 'learn.cljs', 'tour.cljs', 'fold.cljc', 'session.cljs', 'store.cljs', 'llm.cljs', 'guide.cljs', 'tools.cljs', 'tool_defs.cljs', 'conversations.cljs', 'filters.cljs', 'home.cljs', 'kpi.cljs']) {
+for (const f of ['ui.cljs', 'chat.cljs', 'learn.cljs', 'tour.cljs', 'fold.cljc', 'session.cljs', 'store.cljs', 'llm.cljs', 'guide.cljs', 'tools.cljs', 'tool_defs.cljs', 'conversations.cljs', 'filters.cljs', 'home.cljs', 'kpi.cljs', 'trajectory.cljs']) {
   const src = read(f);
   for (const m of src.matchAll(/\((?:i18n\/)?tn?\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)/g)) used.add(m[1]);
   for (const m of src.matchAll(/\(pop\*\s+"[^"]*"\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)(?:\s+[^\s()]+)?\)/g)) { used.add(m[1]); used.add(m[2]); }

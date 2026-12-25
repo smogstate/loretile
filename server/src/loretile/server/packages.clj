@@ -42,6 +42,7 @@
             [loretile.server.config :as config]
             [loretile.server.demos :as demos]
             [loretile.server.events :as events]
+            [loretile.server.files :as files]
             [loretile.server.graphs :as graphs]
             [loretile.server.log :refer [log]]
             [loretile.server.versions :as versions])
@@ -92,15 +93,6 @@
     (when (str/starts-with? u "sqlite://")
       (File. (.getParentFile (.getAbsoluteFile (File. (subs u (count "sqlite://"))))) "addon-media"))))
 
-(defn- sniffed
-  "The media type `b`'s first bytes say, or nil."
-  [^bytes b]
-  (let [s (String. b 0 (int (min 12 (alength b))) "ISO-8859-1")]
-    (cond (str/starts-with? s "\u0089PNG") "image/png"
-          (str/starts-with? s "GIF8") "image/gif"
-          (and (= 12 (count s)) (str/starts-with? s "RIFF") (= "WEBP" (subs s 8))) "image/webp"
-          (and (= 12 (count s)) (= "ftyp" (subs s 4 8))) "video/mp4")))
-
 (defn- mb [k] (* 1024 1024 (long (config/get-in-config [:addons-media k]))))
 
 (defn- media-refusal
@@ -119,7 +111,7 @@
   (cond (nil? b) "not fetched"
         (not= (alength b) (:bytes m)) (str "its size is " (alength b) " bytes, not the " (:bytes m) " declared")
         (not= (str/lower-case (:sha256 m)) (sha256-bytes b)) "its sha256 does not match its bytes"
-        (not= (:type m) (sniffed b)) (str "its bytes are not " (:type m))))
+        (not= (:type m) (files/sniff b nil)) (str "its bytes are not " (:type m))))
 
 (defn- get-bytes
   "GET `url` with `token` → its body when 200, at most `cap` + 1 bytes read, else nil."

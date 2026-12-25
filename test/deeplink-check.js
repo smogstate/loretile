@@ -66,7 +66,7 @@ const enc = encodeURIComponent;
     await t1.waitForSelector('.graph-menu .graph-link');
     await t1.click('.graph-menu .graph-link');
     const graphLink = await copied(t1);
-    const snack = await t1.waitForSelector('.snack', { timeout: 3000 }).then((e) => e.evaluate((x) => x.textContent)).catch(() => '');
+    const snack = await t1.waitForSelector('.notice', { timeout: 3000 }).then((e) => e.evaluate((x) => x.textContent)).catch(() => '');
     check(graphLink === app.base + '#/g/' + enc(A) && /Ссылка скопирована/.test(snack), `the graph menu copies the graph's link (${graphLink}; ${snack})`);
     // a node: its address, its popup's «copy link to this node»
     await t1.evaluate(() => { window.__copied = ''; location.hash = '#/c/n1'; });

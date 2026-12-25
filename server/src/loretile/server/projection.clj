@@ -341,6 +341,16 @@
                      [(keyword c) nid n]))
   (discarded? [_ k] (some? (value db "SELECT 1 FROM discarded WHERE graph=? AND key=?" graph (pr-str k))))
   (keyed [_ kind field value] (keyed db graph kind field value))
+  ;; the row standing after event n (its history: from_seq/to_seq), ::fold/now while it is the current one
+  (was [_ k n]
+    (let [at "from_seq <= ? AND (to_seq IS NULL OR to_seq > ?)"]
+      (if (string? k)
+        (when-let [[c d to] (first (rows db (str "SELECT class, data, to_seq FROM nodes WHERE graph=? AND id=? AND " at) graph k n n))]
+          (if (nil? to) ::fold/now (gs/row->node c d)))
+        (let [[from to type] k]
+          (when-let [[d t] (first (rows db (str "SELECT data, to_seq FROM edges WHERE graph=? AND \"from\"=? AND type=? AND \"to\"=? AND status='accepted' AND " at)
+                                        graph from (kw-str type) to n n))]
+            (if (nil? t) ::fold/now (gs/row->edge d)))))))
   (materialize [_] (gs/rows->kg (dump db graph))))
 
 (defn reader

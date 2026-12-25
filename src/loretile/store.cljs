@@ -499,7 +499,7 @@
 ;; reactive: the rail's undo button is there only while there is something to undo
 (defonce ^:private undo-stack (r/atom {}))   ; graph id -> [ev-id …]
 (defonce ^:private redo-stack (r/atom {}))   ; graph id -> [ev-id of an undo …]
-;; (fn [gid ev]) — an undoable edit of the open graph was stored: the snackbar offers its undo
+;; (fn [gid ev]) — an undoable edit of the open graph was stored: the notice offers its undo
 (defonce on-edit (atom nil))
 ;; the banner's words for an error (`ui/error-text`), set by the UI at load: a
 ;; refused card says on itself why (chat cannot require the UI)
@@ -641,7 +641,7 @@
         (when undo?
           (swap! undo-stack update gid (fnil conj []) (:ev/id ev))
           (swap! redo-stack dissoc gid)))
-      ;; the snackbar's «Undo» first: the writer's own words, on the answer, follow it
+      ;; the notice's «Undo» first: the writer's own words, on the answer, follow it
       (when-let [e (when (= gid @current) (:ev (last (filter :undo? mine))))]
         (some-> @on-edit (apply [gid e])))
       (doseq [{:keys [ok]} mine] (ok nil))
@@ -1201,7 +1201,9 @@
    2026-10-16 A3). `skip` = ids already in the graph, not replayed."
   [text & [base skip]]
   (try
-    (let [[evs fork?] (fold/fork-includes (vec (reader/read-string (str "[" text "]"))))]
+    (let [[evs fork?] (fold/fork-includes (vec (reader/read-string (str "[" text "]"))))
+          ;; a card's base names an event count of the graph it was written in: none here
+          evs (mapv #(dissoc % :ev/base) evs)]
       (reset! last-import-forked fork?)
       (if-let [bad (first (remove schema/valid? evs))]
         {:error {:error :bad-import :detail {:event (:ev/id bad) :why (schema/explain bad)}}}

@@ -79,7 +79,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // its snackbar's Undo (asked at once: it stays 6 s): the place and the view as they were
     const before = await spots(), beforeVb = await viewBox();
     await page.click('.nav-reset'); await sleep(500);
-    const undo = await page.$('.snack .snack-act');
+    const undo = await page.$('.notice .notice-act');
     check(!!undo, 'Reset layout: a snackbar offers Undo');
     if (undo) { await undo.click(); await sleep(1500); }
     const back = await spots(), backVb = await viewBox();

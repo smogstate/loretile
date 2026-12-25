@@ -649,7 +649,7 @@
          (is (some? (f/guard data (ch [:edge-set "take-order" :follows "invoice" {}]))) "the steps' order has no cycle")
          (is (some? (f/guard data (ch (node "x" :System {"core/criticality" "urgent"})))) "criticality is one of its values")))))
 
-;; the SESSION ONTOLOGY (kg/demo/build_session_model.py, wiki/AI-Platform.md § 3c):
+;; the SESSION ONTOLOGY (kg/demo/build_session_model.py, wiki/Harness.md § 3.2):
 ;; replays through schema + guard, passes the model check, and a session graph on
 ;; its copy takes a document, a part, a passage and a candidate supported by it —
 ;; a candidate's kind one of its values, a part of ONE document
@@ -668,7 +668,7 @@
              node (fn [id kind props] [:node-set id {:title id :status :accepted :kind kind :properties props}])
              data (f/kg [(ch [:graph-set {:title "session"}] copy)
                          (ch (node "d1" :Document {"source" "src-1"}) (node "p1" :Part {"index" 0})
-                             (node "q1" :Passage {"quote" "the credit committee approves"})
+                             (node "q1" :Passage {"passage-kind" "quote" "quote" "the credit committee approves"})
                              (node "c1" :Candidate {"kind" "node" "proposal" "{}" "status" "open"})
                              [:edge-set "p1" :part-of "d1" {}] [:edge-set "q1" :quotes "p1" {}] [:edge-set "c1" :supported-by "q1" {}])])]
          (is (:ontology-graph? model) "an ontology graph")
@@ -677,7 +677,15 @@
          (is (some? copy) "whole: a session graph can take it")
          (is (= 4 (count (:concepts data))) "a session graph takes its nodes")
          (is (some? (f/guard data (ch (node "c2" :Candidate {"kind" "poem" "proposal" "{}"})))) "a candidate's kind is one of its values")
-         (is (some? (f/guard data (ch (node "d2" :Document {"source" "s"}) [:edge-set "p1" :part-of "d2" {}]))) "a part of one document")))))
+         (is (some? (f/guard data (ch (node "d2" :Document {"source" "s"}) [:edge-set "p1" :part-of "d2" {}]))) "a part of one document")
+         (is (= "session" (get-in model [:graph :prefix])) "its names are session/… where included")
+         (is (some? (f/guard data (ch (node "q2" :Passage {"quote" "x"})))) "a passage says what kind it is: quote, turn or inference")
+         (is (nil? (f/guard data (ch (node "q3" :Passage {"passage-kind" "inference" "quote" "nobody approves above 10 m"})
+                                     [:edge-set "q3" :inferred-from "q1" {}])))
+             "an inference rests on passages, quoting no part")
+         (is (nil? (f/guard data (ch [:node-set "c1" {:properties {"kind" "node" "proposal" "{}" "status" "accepted"
+                                                                   "became" {"graph" "urn:x:y" "id" "n1"}}}])))
+             "became: the accepted node's graph and id")))))
 
 ;; --- publish and pin (wiki/Data-Model.md) ------------------------------------
 ;; A published version is a CUT in the log, not a copy: a learner pinned at

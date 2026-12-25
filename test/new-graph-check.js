@@ -91,7 +91,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(await page.$('.saving-sign') === null || (await sleep(1500), await page.$('.saving-sign') === null), 'nothing is left «saving…»');
     check(await page.$('.to-data') === null, 'no way to the data while the model has no type');
     // making the graphs is the app's own write: no «Изменено · Отменить» that undoes nothing (novice walk 2026-12-11)
-    check(await page.$('.snack .snack-act') === null, 'no «Отменить» after making the graphs: ' + await page.$eval('.snack', (e) => e.textContent).catch(() => '—'));
+    check(await page.$('.notice .notice-act') === null, 'no «Отменить» after making the graphs: ' + await page.$eval('.notice', (e) => e.textContent).catch(() => '—'));
 
     await add('Сервис'); await add('Человек');
     await link(/^Человек/, /^Сервис/);
@@ -99,9 +99,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(/владеет/.test(await page.$eval('svg.graph', (e) => e.textContent)), 'the model: two types and «владеет» between them');
     const toData = await page.$eval('.to-data', (e) => e.textContent).catch(() => '');
     check(toData === 'Заполнить: Системы нашей команды →', `the top bar leads to the data graph (${toData})`);
-    check(await page.$('.snack') !== null, 'the link\'s snack is up before switching graphs');
+    check(await page.$('.notice') !== null, 'the link\'s snack is up before switching graphs');
     await page.click('.to-data'); await sleep(1200); await app.loaded(page);
-    check(await page.$('.snack') === null, 'and it does not follow into the data graph');
+    check(await page.$('.notice') === null, 'and it does not follow into the data graph');
     b = await bar();
     check(b.title === 'Системы нашей команды' && b.tag === 'данные · Системы нашей команды — онтология', `the data graph on its model (${b.title} · ${b.tag})`);
 

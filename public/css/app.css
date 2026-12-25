@@ -1,5 +1,5 @@
 /* Design system ported from kintale (public/index.html tokens, 2026-09-01):
-   same palette, buttons, cards, chips, cmd-palette, snackbar, focus rules. */
+   same palette, buttons, cards, chips, cmd-palette, focus rules. */
 :root { color-scheme: light dark;
   --bg: #faf7f2; --fg: #1f1a14; --muted: #6b6156; --card: #ffffff;
   --accent: #7a5c3e; --accent-soft: #ede4d8; --line: #e5dccf;
@@ -17,7 +17,9 @@
   --pal-earth-1: #8a5a2b; --pal-earth-2: #6b7a3a; --pal-earth-3: #b08a3e; --pal-earth-4: #7a4a3a; --pal-earth-5: #5a6b4a; --pal-earth-6: #a0703a; --pal-earth-7: #6e5a45; --pal-earth-8: #8a8a50;
   --pal-ocean-1: #1f5f9e; --pal-ocean-2: #1f8a8a; --pal-ocean-3: #2f8a5a; --pal-ocean-4: #3a6fb5; --pal-ocean-5: #148f9e; --pal-ocean-6: #4a9a7a; --pal-ocean-7: #2a4f7a; --pal-ocean-8: #5a8fb0;
   --pal-colour-blind-1: #c28600; --pal-colour-blind-2: #209ce2; --pal-colour-blind-3: #009E73; --pal-colour-blind-4: #a1960d; --pal-colour-blind-5: #0072B2; --pal-colour-blind-6: #D55E00; --pal-colour-blind-7: #CC79A7; --pal-colour-blind-8: #949494;
-  --onto: #5b5bd6; --data: #12a594; }
+  --onto: #5b5bd6; --data: #12a594;
+  /* the notices' kinds (loretile.notice): ≥ 4.5:1 against --card */
+  --ok: #3f7a42; --warn: #9a6b12; }
 :root[data-theme="dark"] {
   --bg: #171310; --fg: #ece5da; --muted: #a3988a; --card: #211c17;
   --accent: #d9b054; --accent-soft: #302a18; --line: #332c24;
@@ -32,7 +34,7 @@
   --pal-earth-1: #c49464; --pal-earth-2: #a6b56a; --pal-earth-3: #dcb76a; --pal-earth-4: #b78070; --pal-earth-5: #94a882; --pal-earth-6: #d6a06a; --pal-earth-7: #ab957d; --pal-earth-8: #c2c288;
   --pal-ocean-1: #6aa2e0; --pal-ocean-2: #5ac7c7; --pal-ocean-3: #6cc79a; --pal-ocean-4: #82a8ec; --pal-ocean-5: #52c6d4; --pal-ocean-6: #86cfae; --pal-ocean-7: #7c9cc8; --pal-ocean-8: #95c0dc;
   --pal-colour-blind-1: #F0B000; --pal-colour-blind-2: #70C4F0; --pal-colour-blind-3: #1FBF90; --pal-colour-blind-4: #F5EB60; --pal-colour-blind-5: #3C9BE0; --pal-colour-blind-6: #F07A30; --pal-colour-blind-7: #E096C0; --pal-colour-blind-8: #B8B8B8;
-  --onto: #9b9ef0; --data: #3cc9b3; }
+  --onto: #9b9ef0; --data: #3cc9b3; --ok: #7fb183; --warn: #d9a854; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
     --bg: #171310; --fg: #ece5da; --muted: #a3988a; --card: #211c17;
@@ -48,7 +50,7 @@
   --pal-earth-1: #c49464; --pal-earth-2: #a6b56a; --pal-earth-3: #dcb76a; --pal-earth-4: #b78070; --pal-earth-5: #94a882; --pal-earth-6: #d6a06a; --pal-earth-7: #ab957d; --pal-earth-8: #c2c288;
   --pal-ocean-1: #6aa2e0; --pal-ocean-2: #5ac7c7; --pal-ocean-3: #6cc79a; --pal-ocean-4: #82a8ec; --pal-ocean-5: #52c6d4; --pal-ocean-6: #86cfae; --pal-ocean-7: #7c9cc8; --pal-ocean-8: #95c0dc;
   --pal-colour-blind-1: #F0B000; --pal-colour-blind-2: #70C4F0; --pal-colour-blind-3: #1FBF90; --pal-colour-blind-4: #F5EB60; --pal-colour-blind-5: #3C9BE0; --pal-colour-blind-6: #F07A30; --pal-colour-blind-7: #E096C0; --pal-colour-blind-8: #B8B8B8;
-  --onto: #9b9ef0; --data: #3cc9b3; } }
+  --onto: #9b9ef0; --data: #3cc9b3; --ok: #7fb183; --warn: #d9a854; } }
 
 * { box-sizing: border-box; }
 body { margin: 0; font-family: system-ui, sans-serif;
@@ -375,28 +377,6 @@ label.check input { width: auto; margin: 0; }
 .cmd-ico { width: 15px; height: 15px; }
 .cmd-empty { color: var(--muted); font-size: 12px; padding: 6px 8px; margin: 0; }
 
-/* snackbar (kintale .kt-snack) */
-.snack { position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px;
-  z-index: 200; background: var(--card); color: var(--fg);
-  border: 1px solid var(--line); border-left: 4px solid var(--accent);
-  font-size: 13.5px; padding: 10px 16px; border-radius: 10px;
-  max-width: min(340px, 80vw); box-shadow: 0 6px 24px rgba(0,0,0,.25);
-  animation: snack-in .2s ease-out; }
-.snack { display: flex; align-items: center; gap: 14px; }
-.snack .snack-act { background: transparent; border: none; color: var(--accent); font-weight: 600;
-  padding: 4px 2px; margin: -4px 0; font-size: 13.5px; cursor: pointer; white-space: nowrap; }
-/* a phone: the snack keeps clear of the rail */
-@media (max-width: 600px) {
-  .snack { left: 12px; right: 68px; transform: none; max-width: none; animation: none; }
-  /* a topic open as a bottom sheet: the snack goes up, under the header (and the banner) */
-  .app:has(.gpopup) .snack { bottom: auto; top: 62px; right: 12px; }
-  .app:has(> .error):has(.gpopup) .snack { top: 136px; }
-  /* the assistant open (a sheet over the map): up too, never over its cards and composer */
-  .app:has(.split .chat) .snack { bottom: auto; top: 62px; right: 12px; }
-  .app:has(> .error):has(.split .chat) .snack { top: 136px; }
-}
-@keyframes snack-in { from { transform: translate(-50%, 8px); opacity: 0; }
-  to { transform: translate(-50%, 0); } }
 /* an edit the server has not answered yet (store/saving): calm, never an alarm */
 .saving-sign { position: fixed; left: 50%; transform: translateX(-50%); top: 62px; z-index: 150;
   background: var(--card); color: var(--muted); border: 1px solid var(--line);
@@ -663,7 +643,6 @@ button.primary.chat-sendbtn:hover:not(:disabled) { filter: brightness(1.08); }
      (novice walk 2026-12-11); × or – gives the map back */
   .split:not(.win-min) > .chat { top: 0; right: 0; bottom: 0; left: 0; z-index: 10;
     border: none; border-radius: 0; box-shadow: none; }
-  .app:has(.split:not(.win-min) > .chat) .snack { right: 12px; }
   .chat-head > .muted { display: none; }   /* the gear says it; the title stays */
   /* the mode badge takes its own line: beside four buttons it pushed the close button off the panel */
   .chat-head { flex-wrap: wrap; row-gap: 4px; gap: 6px; }
@@ -749,6 +728,9 @@ button .ico, .btn .ico { width: 16px; height: 16px; }
   padding: 10px 12px; margin: 6px 0; background: var(--card); font-size: 13px; overflow-wrap: anywhere; }
 .run-card .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
 .run-card .run-line { color: var(--muted); font-variant-numeric: tabular-nums; }
+/* «Keep» is a toggle: one label, pressed when the session is kept */
+.run-card .run-keep[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.run-card .run-keep[aria-pressed="true"]::before { content: "✓ "; }
 .run-transcript { margin: 8px 0 0; padding-left: 18px; }
 .run-transcript ul { padding-left: 16px; margin: 2px 0; }
 .run-transcript summary { cursor: pointer; }
@@ -1356,21 +1338,90 @@ p.fx-problems { padding-left: 0; }
 .server-graphs { margin-top: 18px; }
 
 /* what others did on the last sync (wiki/Graph-Sync.md phase C, vintry's
-   peer toasts): equal pills bottom-right, above the snack */
-.peer-pills { position: fixed; right: 72px; bottom: 64px; z-index: 185;
-  display: flex; flex-direction: column; gap: 8px; align-items: flex-end; pointer-events: none; }
-.peer-pill { width: 210px; display: flex; align-items: center; gap: 9px; border-radius: 12px;
+   peer toasts): equal pills bottom-right, in one line; the app's own notice (loretile.notice,
+   Denis 2026-12-24: the flat snackbar is gone) is the column's last pill, in
+   the same look: a round icon by its kind, a bold lead, the text, an action, × */
+.peer-pills { position: fixed; right: var(--notice-right); bottom: var(--notice-bottom); z-index: 200;
+  /* the width it may take (it holds no click itself: pointer-events) — and ONE line in
+     it, the notice last, in the corner: a strip kept for the column holds it whole */
+  width: calc(100vw - var(--notice-right) - 12px); container: notices / inline-size;
+  display: flex; flex-direction: row; justify-content: flex-end; gap: 8px; align-items: flex-end; pointer-events: none; }
+/* WHERE THE COLUMN STANDS (2026-12-25: an 8 s notice lay over an open popup's
+   Deprecate and took its click): never over something a person can press —
+   from layout alone, nothing measured. The column stands left of the rail and
+   above the map's foot; a surface that holds the right side puts its width in
+   --notice-right, one that holds the bottom keeps a strip for the column (its
+   --notice-bottom); a page ends with room for it. One rule per layout. */
+.app { --notice-right: 72px; --notice-bottom: 64px; }
+/* a page (no map) scrolls under the column: it stands in the corner and the page
+   ends with room for it — its last rows' «⋯» come clear of it */
+.app:not(:has(> .map-wrap, > .split > .map-wrap, > .map-page)) { --notice-right: 16px; --notice-bottom: 16px; padding-bottom: 92px; }
+/* a column on the right (the assistant, a course, a source, the guide): left of it —
+   and of the rail at the map's edge beside it */
+.app:has(> .split.win-normal) { --notice-right: 496px; }
+.app:has(> .split.win-normal > .map-wrap) { --notice-right: 552px; }
+.app:has(> .split.win-min) { --notice-right: calc(min(360px, 60vw) + 16px); }
+.app:has(> .split.win-min > .map-wrap) { --notice-right: calc(min(360px, 60vw) + 72px); }
+/* the assistant or a panel the whole width: it keeps a strip below its composer */
+.split.win-max > :is(.chat, .panel) { padding-bottom: 76px; }
+.app:has(> .split.win-max) { --notice-right: 16px; --notice-bottom: 12px; }
+/* a node's popup: beside it (it ends 70 px above the map's foot: below it where the
+   screen is too narrow to stand beside); maximised, it keeps a strip at its foot */
+@media (min-width: 788px) { .app:has(.gpopup:not(.win-min):not(.win-max)) { --notice-right: calc(min(440px, 100vw - 76px) + 76px); } }
+@media (min-width: 601px) and (max-width: 787px) { .app:has(.gpopup:not(.win-min):not(.win-max)) { --notice-bottom: 12px; } }
+.gpopup.win-max { padding-bottom: 72px; }
+@media (min-width: 701px) { .app:has(.gpopup.win-max) { --notice-bottom: 20px; } }
+/* the filter panel opens left of the rail, down the map: left of it */
+.app:has(.filter-card) { --notice-right: calc(min(460px, 100vw - 80px) + 72px); }
+.peer-pill, .notice { display: flex; align-items: center; gap: 9px; border-radius: 12px;
   background: color-mix(in srgb, var(--card) 90%, transparent); color: var(--fg);
   border: 1px solid var(--line); padding: 6px 13px 6px 6px; box-shadow: 0 4px 14px rgba(0,0,0,.12);
   font-size: 13.5px; animation: peer-in .22s ease-out both; }
-.peer-pill-ico { flex: none; width: 30px; height: 30px; border-radius: 50%; display: inline-flex;
+.peer-pill { flex: 0 1 210px; min-width: 0; overflow: hidden; flex-wrap: nowrap; margin: 0; }   /* never `.links`' wrap */
+.peer-pill-ico, .notice-ico { flex: none; width: 30px; height: 30px; border-radius: 50%; display: inline-flex;
   align-items: center; justify-content: center; background: var(--accent); color: var(--card); }
 .peer-pill.hot .peer-pill-ico { background: var(--danger); color: #fff; }
-.peer-pill-ico svg { width: 16px; height: 16px; stroke-width: 2.2; }
-.peer-pill-n { font-weight: 800; }
+.peer-pill-ico svg, .notice-ico svg { width: 16px; height: 16px; stroke-width: 2.2; }
+.peer-pill-n, .notice-lead { font-weight: 800; }
 .peer-pill-label { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice { pointer-events: auto; min-width: min(210px, 100%); max-width: 360px; padding-right: 4px;
+  background: var(--card); line-height: 1.35; }
+.notice.done .notice-ico { background: var(--ok); }
+.notice.warning .notice-ico { background: var(--warn); }
+.notice.error { border-color: color-mix(in srgb, var(--danger) 45%, var(--line)); }
+.notice.error .notice-ico { background: var(--danger); }
+.notice-body { flex: 1; min-width: 0; padding: 2px 0; }
+.notice-act { flex: none; background: transparent; border: none; color: var(--accent); font-weight: 700;
+  font-size: 13.5px; padding: 6px 6px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+.notice-act:hover { background: var(--accent-soft); }
+.notice-x { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
+  background: transparent; border: none; border-radius: 50%; color: var(--muted); cursor: pointer; padding: 0; }
+.notice-x:hover { background: var(--hover); color: var(--fg); }
+.notice-x svg { width: 14px; height: 14px; }
+/* too narrow a line for the pills beside the notice (a phone, beside the assistant on a
+   tablet): the notice alone, the line's width, while it shows */
+@container notices (max-width: 460px) {
+  .peer-pills:has(> .notice) > .peer-pill { display: none; }
+  .notice { flex: 1 1 auto; max-width: none; min-width: 0; }
+}
 @keyframes peer-in { from { opacity: 0; transform: translateX(12px); } }
-@media (max-width: 600px) { .peer-pills { right: 64px; bottom: 72px; } .peer-pill { width: 190px; } }
+@media (prefers-reduced-motion: reduce) { .peer-pill, .notice { animation: none; } }
+/* ≤ 700 px the assistant takes the screen whole, a panel floats like the popup:
+   the assistant keeps a strip below its composer, the column stands below a panel */
+@media (max-width: 700px) {
+  .split:not(.win-min) > .chat { padding-bottom: 76px; }
+  .app:has(> .split:not(.win-min) > .chat) { --notice-right: 12px; --notice-bottom: 12px; }
+  .app:has(> .split:not(.win-min) > .panel) { --notice-right: 72px; --notice-bottom: 12px; }
+  .app:has(.gpopup.win-max) { --notice-right: 12px; --notice-bottom: 8px; }
+}
+/* a phone: the column the width of the screen, clear of the rail; a node's bottom
+   sheet keeps a strip at its foot for it (the sheet covers the rail) */
+@media (max-width: 600px) {
+  .app { --notice-right: 64px; --notice-bottom: 72px; }
+  .gpopup:not(.win-min) { padding-bottom: 72px; }
+  .app:has(.gpopup:not(.win-min):not(.win-max)) { --notice-right: 12px; --notice-bottom: 8px; }
+  .app:has(.filter-card) { --notice-right: 64px; }
+}
 .relation-props .relation-head input.rel-id { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 13px; padding: 4px 8px; height: 30px; flex: 1; min-width: 0; }
 .chat-lead .row { margin-top: 12px; }
 
@@ -1523,7 +1574,7 @@ p.fx-problems { padding-left: 0; }
 .view-save input[name=title] { width: min(260px, 60vw); padding: 5px 8px; }
 .view-pinned-label { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); }
 .view-save .primary { padding: 5px 12px; }
-/* above the snackbar (200), like the other menus: a «Изменено · Отменить» left over covered its last entries */
+/* above the notices (200), like the other menus: a «Изменено · Отменить» left over covered its last entries */
 .node-menu-scrim { position: fixed; inset: 0; z-index: 250; }
 .node-menu { position: fixed; z-index: 251; min-width: 200px; max-width: 280px; max-height: calc(100vh - 16px); overflow-y: auto; display: flex; flex-direction: column;
   background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px; box-shadow: 0 8px 28px rgba(0,0,0,.2); font-size: 13.5px; }
@@ -1592,6 +1643,12 @@ p.fx-problems { padding-left: 0; }
 .msg-summary { align-self: stretch; font-size: 12px; padding: 0 4px; background: none; font-style: normal; }
 .msg-summary summary { cursor: pointer; }
 .ctx-summary-text { white-space: pre-wrap; margin-top: 4px; }
+.ctx-summary-text.fold { white-space: normal; }
+.fold-part ul, .memory-items { margin: 2px 0 4px; padding-left: 18px; }
+.memory-kind { font-weight: 600; }
+.memory-dropped .memory-text { text-decoration: line-through; }
+.memory-drop { margin-left: 6px; font-size: 0.85em; }
+.memory-stale, .traj-memory-stale { color: var(--warn); }
 
 /* a star or disc pressed with the mouse (a drag, a tap) wears no focus ring; the keyboard's still does */
 svg.graph [tabindex]:focus:not(:focus-visible) { outline: none; }
@@ -1732,10 +1789,10 @@ header > .graph-switch { min-width: min(9em, 40vw); }
 .graph-menu { position: absolute; top: calc(100% + 6px); left: 0; z-index: 251; min-width: 300px;
   max-width: min(420px, calc(100vw - 32px)); padding: 6px; display: flex; flex-direction: column;
   background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 28px rgba(0,0,0,.18); }
-.graph-menu a, .graph-menu .graph-link { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; color: var(--fg); text-decoration: none; }
-.graph-menu .graph-link { border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
-.graph-menu .graph-link svg { width: 16px; height: 16px; }
-.graph-menu a:hover, .graph-menu a:focus-visible, .graph-menu .graph-link:hover, .graph-menu .graph-link:focus-visible { background: var(--hover); }
+.graph-menu a, .graph-menu :is(.graph-link, .graph-way) { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; color: var(--fg); text-decoration: none; }
+.graph-menu :is(.graph-link, .graph-way) { border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.graph-menu :is(.graph-link, .graph-way) svg { width: 16px; height: 16px; }
+.graph-menu a:hover, .graph-menu a:focus-visible, .graph-menu :is(.graph-link, .graph-way):hover, .graph-menu :is(.graph-link, .graph-way):focus-visible { background: var(--hover); }
 .graph-menu .graph-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .graph-menu .all-graphs { border-top: 1px solid var(--line); margin-top: 4px; color: var(--accent); }
 @media (max-width: 560px) { .graph-name .kind-tag { display: none; }
@@ -1753,6 +1810,9 @@ header > .graph-switch { min-width: min(9em, 40vw); }
 .more-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; display: flex; flex-direction: column; gap: 4px;
   padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
   box-shadow: 0 6px 20px rgba(0,0,0,.15); white-space: nowrap; }
+/* an ontology's Extend / Fork: the row's icons, said again with their words */
+.more-items button:has(.ico) { display: flex; align-items: center; gap: 6px; }
+.more-items .ico { width: 16px; height: 16px; }
 .first-visit { margin: 18px 0; }
 /* a first visit on a wide screen (novice walk 2026-12-11): the form beside the list, so
    the examples are on the first screen too — not in the assistant's split pane */
@@ -1834,6 +1894,8 @@ table.onto td.onto-name .onto-id { display: block; color: var(--muted); font-siz
 
 /* a card the server refused (chat/card-with-why): why, under it; its accept stays */
 .card-refused { margin: -4px 2px 10px; font-size: 12.5px; color: var(--danger, #d03b3b); }
+/* a card made against an older graph (chat/stale?, conversations' `stale`): a second look */
+.card-stale, .conv-stale { margin: 4px 0; font-size: 12.5px; font-weight: 600; color: var(--danger, #d03b3b); }
 
 /* conversations (loretile.conversations, 2026-12-16) */
 .chip .chip-talk { border: 0; background: none; padding: 0; margin: -3px 0; width: 24px; height: 24px; flex: none; border-radius: 50%; opacity: .5; cursor: pointer; color: inherit; }
@@ -2000,7 +2062,6 @@ svg.kind-ico { width: 17px; height: 17px; flex: none; color: var(--kind); stroke
 .home-plus-wrap { position: relative; }
 .home-plus { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); background: var(--card);
   color: var(--fg); font-size: 22px; line-height: 1; cursor: pointer; }
-.home-said { margin: 8px 0; color: var(--muted); }
 .home-grid { list-style: none; padding: 0; margin: 14px 0; display: grid; gap: 12px;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
 .tile { position: relative; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
@@ -2052,22 +2113,31 @@ svg.kind-ico { width: 17px; height: 17px; flex: none; color: var(--kind); stroke
 .proc-page { max-width: 1200px; margin: 0 auto; padding: 16px; box-sizing: border-box; width: 100%; }
 .proc-page h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .proc-page h2 .ico { width: 20px; height: 20px; flex: none; }
-.proc-list, .proc-cases, .proc-recent, .proc-checks, .proc-receipts, .proc-documents { list-style: none; padding: 0; margin: 8px 0; }
-.proc-row { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 12px 14px; margin-bottom: 10px; }
-.proc-row-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
-.proc-title { font-weight: 600; font-size: 17px; }
-.proc-graph, .proc-row-meta { font-size: 13px; overflow-wrap: anywhere; }
-.proc-row-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0; }
-.proc-counts { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; }
+.proc-cases, .proc-recent, .proc-checks, .proc-receipts, .proc-documents { list-style: none; padding: 0; margin: 8px 0; }
+/* #/processes is laid out as the Graphs view (.settings-page, .entity-row, loretile.listing); the whole
+   row leads to the process page: the title's link stretched over it, «⋯» above it */
+.proc-row { position: relative; }
+.proc-row:hover .entity-title { text-decoration: underline; }
+.proc-row .proc-title::after { content: ""; position: absolute; inset: 0; border-radius: 12px; }
+.proc-row .entity-actions { position: relative; z-index: 1; }
+.proc-row .more-items > div { font-size: 13px; padding: 4px 8px; color: var(--muted); }
+.proc-graph { font-size: 13px; overflow-wrap: anywhere; }
+.proc-row-meta { font-size: 13px; overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0; }
 .proc-count { font-size: 13px; color: var(--muted); white-space: nowrap; }
 .proc-count b { color: var(--fg); font-variant-numeric: tabular-nums; }
+.kind-tag.proc-count { font-size: 11.5px; color: var(--accent); }
+.kind-tag.proc-count b { color: inherit; }
 .proc-count.st-parked b, .proc-count.st-parked { color: var(--stale); }
 .proc-count.st-failed b, .proc-count.st-failed { color: var(--danger); }
 .proc-unavailable { font-size: 14px; margin: 6px 0; }
-.proc-health { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; font-size: 14px; margin: 4px 0 10px; }
+.proc-health { display: flex; align-items: center; gap: 4px; font-size: 14px; margin: 4px 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+svg.kind-ico.proc-kind { --kind: var(--accent); }
 .proc-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ready); display: inline-block; margin-right: 4px; }
 .proc-health.down .proc-dot { background: var(--danger); }
 .proc-crumb { margin: 0; font-size: 13px; }
+.proc-intro { margin: 0 0 10px; font-size: 14px; }
+.proc-details { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
+.proc-details summary { cursor: pointer; min-height: 24px; }
 .proc-split { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; margin: 10px 0; }
 .proc-diagram-wrap { flex: 1 1 320px; min-width: 0; }
 .proc-diagram { width: 100%; height: auto; display: block; }
@@ -2083,7 +2153,35 @@ svg.kind-ico { width: 17px; height: 17px; flex: none; color: var(--kind); stroke
 .proc-edge.k-deadline path, .proc-edge.loop path { stroke-dasharray: 5 4; }
 .proc-edge.k-deadline path { stroke: var(--stale); }
 .proc-arrow { fill: var(--muted); }
-.proc-edge-label { font-size: 11px; fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+/* the start event (a thin ring, BPMN-like) with its triggers as badges; an end step a thick ring */
+.proc-start { cursor: pointer; }
+.proc-start-ring { fill: var(--card); stroke: var(--accent); stroke-width: 1.6; }
+.proc-start:hover .proc-start-ring, .proc-start:focus-visible .proc-start-ring { stroke-width: 3; }
+.proc-start:focus-visible { outline: none; }
+.proc-start:focus-visible .proc-start-label { text-decoration: underline; }
+.proc-start-way { fill: none; stroke: var(--muted); stroke-width: 1.4; }
+.proc-start-label { font-size: 12px; fill: var(--accent); font-weight: 600; }
+.proc-trigger circle { fill: var(--card); stroke: var(--accent); stroke-width: 1.2; }
+.proc-trigger-glyph path { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.proc-step rect.proc-end-hit, .proc-step:hover rect.proc-end-hit, .proc-step.selected rect.proc-end-hit, .proc-step.done rect.proc-end-hit, .proc-step.current rect.proc-end-hit { fill: transparent; stroke: none; }
+.proc-end-ring { fill: var(--card); stroke: var(--fg); stroke-width: 4; }
+.proc-step.selected .proc-end-ring, .proc-step:hover .proc-end-ring { stroke: var(--accent); }
+.proc-step.done .proc-end-ring { stroke: var(--ready); }
+.proc-end-label { font-size: 12px; fill: var(--fg); }
+.proc-start-pop { position: relative; max-width: 420px; margin: 6px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-size: 14px; }
+.proc-start-pop p { margin: 0 0 6px; }
+.proc-tabs { margin: 12px 0 4px; }
+/* small icon buttons (an add-on action given an icon: its name the tooltip and aria-label) and state glyphs */
+.btn.icon-action { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; min-height: 36px; padding: 6px; }
+.btn.icon-action .ico { width: 18px; height: 18px; }
+@media (pointer: coarse) { .btn.icon-action { min-width: 44px; min-height: 44px; } }
+.st-ico { width: 12px; height: 12px; flex: none; margin-right: 3px; }
+.proc-count { display: inline-flex; align-items: center; gap: 0 2px; }
+.proc-tabs .chip-n { margin-left: 6px; }
+.proc-case-row.fresh { border-color: var(--accent); background: var(--accent-soft); transition: background 1s; }
+.case-switch .graph-name { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: inherit; min-width: 0; }
+.case-switch .kind-tag { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
+.proc-edge-label {font-size: 11px; fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
 .proc-step-panel { flex: 1 1 300px; min-width: 0; max-width: 100%; }
 .proc-step-panel .panel { position: static; max-height: none; width: auto; }
 .proc-ai { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; font-size: 14px; }
@@ -2384,3 +2482,54 @@ button.fx-pick { cursor: pointer; }
 .proc-fold { margin: 10px 0 0; }
 @media (hover: hover) { .proc-strip:hover { border-color: var(--accent); } }
 @media (pointer: coarse) { .proc-strip, .proc-fold { min-height: 44px; } }
+
+/* the transcript page of a server session (loretile.trajectory): the run as a tree */
+.card-slot { display: contents; }
+.traj-page { padding: 12px 16px 32px; max-width: 980px; }
+.traj-page .home-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.traj-page .home-head h2 { display: inline-flex; align-items: center; gap: 8px; }
+.traj-back { margin-left: auto; font-size: 14px; }
+.traj-tabs { display: flex; gap: 6px; margin: 8px 0 12px; }
+.traj-tabs .chip { color: var(--fg); font: inherit; font-size: 13px; }
+.traj-tabs .chip.on { background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.traj-totals { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 0 0 12px; padding: 10px 12px; background: var(--card);
+  border: 1px solid var(--line); border-radius: 10px; }
+.traj-totals > div { display: flex; flex-direction: column; min-width: 90px; }
+.traj-totals dt { font-size: 12px; color: var(--muted); }
+.traj-totals dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.traj-failed-total dd { color: var(--danger); }
+.traj-run-why { color: var(--danger); margin: 0 0 10px; }
+.traj-tree, .traj-tree ul { list-style: none; margin: 0; padding: 0; }
+.traj-row { border-bottom: 1px solid var(--line); padding: 6px 4px; outline: none; }
+.traj-row:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 6px; }
+.traj-level-2 { padding-left: 30px; }
+.traj-line { display: flex; align-items: center; gap: 6px; cursor: pointer; flex-wrap: wrap; min-height: 28px; }
+.traj-twisty { width: 18px; display: inline-flex; flex: none; }
+.traj-twisty .ico, .traj-ico .ico { width: 16px; height: 16px; }
+.traj-ico { display: inline-flex; flex: none; }
+.traj-kind { color: var(--muted); }
+.traj-status-ok { color: var(--ready); }
+.traj-status-retried, .traj-status-waiting { color: var(--stale); }
+.traj-status-failed { color: var(--danger); }
+.traj-status-skipped, .traj-status-pending, .traj-status-dropped { color: var(--muted); }
+.traj-status-offered { color: var(--ready); }
+.traj-status-stale { color: var(--warn); }
+.traj-label { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.traj-figures { display: inline-flex; gap: 10px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; flex-wrap: wrap; }
+.traj-retries { color: var(--stale); font-weight: 600; }
+.traj-failed > .traj-line .traj-label { color: var(--danger); }
+.traj-reason { color: var(--danger); margin: 2px 0 0 48px; font-size: 13px; }
+.traj-skipped .traj-label, .traj-pending .traj-label { color: var(--muted); }
+.traj-details { margin: 4px 0 2px 48px; font-size: 13px; }
+.traj-details p { margin: 2px 0; }
+.traj-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0; }
+.traj-chip { font: inherit; font-size: 12px; color: var(--fg); }
+.traj-retry-note { color: var(--stale); }
+.traj-gone { color: var(--muted); }
+@media (max-width: 520px) {
+  .traj-level-2 { padding-left: 18px; }
+  .traj-reason, .traj-details { margin-left: 24px; }
+  .traj-figures { width: 100%; padding-left: 48px; }
+}
+.ctx-replaced { font-size: 13px; margin: 2px 0 6px; }
+.ctx-folded { border-left: 2px solid var(--line); padding-left: 10px; margin: 4px 0 10px; opacity: .85; }

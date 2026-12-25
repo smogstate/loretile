@@ -4,7 +4,7 @@
 |---|---|---|
 | `public/js/pdf.min.mjs`, `public/js/pdf.worker.min.mjs` | [pdf.js](https://github.com/mozilla/pdf.js) 6.5.438, Mozilla Foundation | Apache-2.0 (notice in file header) |
 | `public/css/driver.css` | [driver.js](https://github.com/kamranahmedse/driver.js) 1.14.0, Kamran Ahmed | MIT |
-| some icon paths in `src/loretile/icons.cljs` (e.g. `:link`, `:pin`) | [Lucide](https://github.com/lucide-icons/lucide) / [Feather](https://github.com/feathericons/feather) | ISC (Lucide) / MIT (Feather) — texts below |
+| some icon paths in `src/loretile/icons.cljs` (e.g. `:link`, `:pin`; `:extend`, `:fork`, `:archive` from Lucide 1.96.0) | [Lucide](https://github.com/lucide-icons/lucide) / [Feather](https://github.com/feathericons/feather) | ISC (Lucide) / MIT (Feather) — texts below |
 | `kg/standards/fibo/` (FIBO's RDF/XML sources, release master_2026Q3, unmodified), `kg/demo/pack-fibo-credit.*.edn` (derived: a curated, translated credit-risk slice) | [FIBO](https://github.com/edmcouncil/fibo), the Financial Industry Business Ontology, © Enterprise Data Management Council. «FIBO» is a trademark of EDM Council, Inc.; used descriptively, no endorsement. Third-party content, not a contribution under the CLA | MIT — `kg/standards/fibo/LICENSE`, text below; notice in each pack file's header |
 | `test/data/208topics.csv`, `test/data/prerequisite_annotation.csv` | [LectureBank](https://github.com/Yale-LILY/LectureBank) (`LB-Paper/`), Yale LILY Lab | No licence stated upstream; included unmodified for the prerequisite benchmark (`test/edge-bench.js`). Cite: Li et al., *What Should I Learn First: Introducing LectureBank for NLP Education and Prerequisite Chain Learning*, AAAI 2019. |
 

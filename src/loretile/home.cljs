@@ -20,6 +20,7 @@
             [loretile.filters :as filters]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.identity :as identity]
+            [loretile.notice :as notice]
             [loretile.processes :as proc]
             [loretile.scene :as scene]
             [loretile.store :as store]
@@ -131,9 +132,7 @@
 (defn raw-query? "A title that is a query's text (pinned before names were asked)." [s]
   (boolean (re-find #"(?i)^\s*(MATCH|CALL)\b" (str s))))
 
-(defonce ^:private said (r/atom nil))   ; a line shown on Home and under pins made off it
-
-(defn- say! [text] (reset! said text) (js/setTimeout #(when (= text @said) (reset! said nil)) 5000))
+(defn- say! "A refusal, in the app's notice." [text] (notice/notice! {:kind :error :text text}))
 
 ;; a saved filter's count as a tile (the filter is a WHERE on one node n)
 (reset! filters/pin-hook
@@ -386,7 +385,6 @@
          [:button.home-plus {:aria-label (t :ui/home-add) :title (t :ui/home-add) :aria-haspopup "menu" :aria-expanded @plus
                              :on-click #(swap! plus not)} "+"]
          (when @plus [:<> [:div.menu-scrim {:on-click #(reset! plus false)}] [plus-menu #(reset! plus false)]])]]
-       (when-let [s @said] [:p.home-said {:role "status"} s])
        (cond (nil? ts) [:p.muted (t :ui/home-loading)]
              (empty? ts) [:p.muted.home-empty (t :ui/home-empty)]
              ;; a Flow tile left from when the add-on was installed: nothing of it renders now

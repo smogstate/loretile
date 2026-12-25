@@ -159,7 +159,7 @@ const SHOTS = process.env.SHOTS;
   check(/"reports-api"/.test(log) && /"tier" "standard"/.test(log) && /:title "Сервис отчётов"/.test(log)
     && /\[:node-set "сервис-отчётов" \{[^\]]*:properties \{[^}]*"slug" "reports-api"/.test(log), 'with the title and both properties in one node-set');
   check(/\/c\/%D1%81/.test(await page.evaluate(() => location.hash)) && await page.$('.node-props .fields-form') !== null, 'the new node\'s popup opens, its fields there');
-  check(/Добавлено: «Сервис отчётов»/.test(await page.$eval('.snack', (e) => e.textContent).catch(() => '')), 'the toast says it was added');
+  check(/Добавлено: «Сервис отчётов»/.test(await page.$eval('.notice', (e) => e.textContent).catch(() => '')), 'the toast says it was added');
 
   // --- a type with none: as before --------------------------------------------------------------
   await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(400);

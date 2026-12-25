@@ -29,23 +29,23 @@
    :ui/proc-all {:ru "Все процессы" :de "Alle Prozesse" :en "All processes"}
    :ui/proc-unavailable {:ru "Процессы сейчас недоступны" :de "Prozesse sind gerade nicht verfügbar" :en "Processes are unavailable right now"}
    ;; the case page: what it waits on, and the decision right there (processes/waiting)
-   :ui/proc-waiting {:ru "Ждёт: {who} — шаг «{step}»" :de "Wartet auf: {who} — Schritt „{step}“" :en "Waiting for: {who} — step “{step}”"}
-   :ui/proc-waited {:ru "Шаг «{step}» решён — дело идёт дальше" :de "Schritt „{step}“ ist entschieden — der Fall geht weiter" :en "Step “{step}” is decided — the case moves on"}
+   :ui/proc-waiting {:ru "Ждёт решения: {who} — шаг «{step}»" :de "Wartet auf die Entscheidung: {who} — Schritt „{step}“" :en "Waiting for {who} to decide — step “{step}”"}
+   :ui/proc-waited {:ru "Шаг «{step}» решён — дело идёт дальше" :de "Schritt „{step}“ ist entschieden — der Vorgang geht weiter" :en "Step “{step}” is decided — the case moves on"}
    :ui/proc-due {:ru "срок {when}" :de "fällig {when}" :en "due {when}"}
    :ui/proc-anyone {:ru "любой участник" :de "jede Person" :en "anyone"}
    :ui/proc-why-initiator {:ru "Вы начали это дело — решает другой человек с ролью «{role}»"
-                           :de "Sie haben diesen Fall begonnen — eine andere Person mit der Rolle „{role}“ entscheidet"
+                           :de "Sie haben diesen Vorgang begonnen — eine andere Person mit der Rolle „{role}“ entscheidet"
                            :en "You started this case — another {role} decides"}
    :ui/proc-why-excluded {:ru "Вы решали более ранний шаг этого дела — решает другой человек с ролью «{role}»"
-                          :de "Sie haben einen früheren Schritt dieses Falls entschieden — eine andere Person mit der Rolle „{role}“ entscheidet"
+                          :de "Sie haben einen früheren Schritt dieses Vorgangs entschieden — eine andere Person mit der Rolle „{role}“ entscheidet"
                           :en "You decided an earlier step of this case — another {role} decides"}
    :ui/proc-why-role {:ru "Этот шаг решает только роль «{role}»" :de "Diesen Schritt entscheidet nur die Rolle „{role}“" :en "Only a {role} decides this step"}
    :ui/proc-why-decided {:ru "Решение: {outcome} — {name}, {when}" :de "Entschieden: {outcome} — {name}, {when}" :en "Decided: {outcome} — by {name}, {when}"}
    :ui/proc-cancel-confirm {:ru "Отменить это дело? Оно остановится там, где сейчас, и дальше не пойдёт."
-                            :de "Diesen Fall abbrechen? Er hält an, wo er steht, und läuft nicht weiter."
+                            :de "Diesen Vorgang abbrechen? Er hält an, wo er steht, und läuft nicht weiter."
                             :en "Cancel this case? It stops where it is and goes no further."}
-   :ui/task-confirm-end {:ru "«{outcome}» — на этом дело закончится. Подтвердить?" :de "„{outcome}“ beendet den Fall. Bestätigen?" :en "“{outcome}” ends the case. Confirm?"}
-   :ui/task-open-case {:ru "Открыть дело" :de "Fall öffnen" :en "Open the case"}
+   :ui/task-confirm-end {:ru "«{outcome}» — на этом дело закончится. Подтвердить?" :de "„{outcome}“ beendet den Vorgang. Bestätigen?" :en "“{outcome}” ends the case. Confirm?"}
+   :ui/task-open-case {:ru "Открыть дело" :de "Vorgang öffnen" :en "Open the case"}
    :ui/confirm {:ru "Подтвердить" :de "Bestätigen" :en "Confirm"}
    :ui/confirm-back {:ru "Назад" :de "Zurück" :en "Back"}
    :ui/proc-decide-unavailable {:ru "Процессы недоступны — ничего не решено, попробуйте чуть позже"
@@ -53,20 +53,57 @@
                                 :en "Processes are unavailable — nothing was decided, try again shortly"}
    :ui/proc-none {:ru "В графах, которые вы читаете, процессов нет." :de "In den Graphen, die Sie lesen, gibt es keine Prozesse." :en "No processes in the graphs you can read."}
    :ui/proc-not-found {:ru "Не найдено — или у вас нет доступа." :de "Nicht gefunden — oder kein Zugriff." :en "Not found — or not yours to read."}
+   ;; the Processes page's one line, and a process's version as a person reads it (the release's id only under «Details»)
+   :ui/proc-intro {:ru "Процесс — это набор шагов; каждое дело — один его проход, от начала до конца."
+                   :de "Ein Prozess ist eine Folge von Schritten; jeder Vorgang ist ein Durchlauf, vom Anfang bis zum Ende."
+                   :en "A process is a set of steps; each case is one run of it, from start to finish."}
+   :ui/proc-version {:ru "Версия {n}" :de "Version {n}" :en "Version {n}"}
+   :ui/proc-version-since {:ru "Версия {n} · действует с {date}" :de "Version {n} · gilt seit {date}" :en "Version {n} · in use since {date}"}
+   :ui/proc-no-release {:ru "Пока не действует — нет одобренной версии" :de "Noch nicht in Gebrauch — keine Version freigegeben" :en "Not in use yet — no version approved"}
+   :ui/proc-details {:ru "Подробнее" :de "Details" :en "Details"}
+   :ui/proc-in-use-since {:ru "действует с {date}" :de "gilt seit {date}" :en "in use since {date}"}
+   ;; the list's chips (listing/filter-bar, as the Graphs view's)
+   :ui/proc-filter-running {:ru "В работе" :de "Laufend" :en "Running"}
+   :ui/proc-filter-attention {:ru "Требуют внимания" :de "Brauchen Aufmerksamkeit" :en "Needs attention"}
+   :ui/proc-filter-unused {:ru "Не действуют" :de "Nicht in Gebrauch" :en "Not in use"}
+   :ui/proc-filter-none {:ru "Под этот выбор ни один процесс не подходит." :de "Kein Prozess passt zu dieser Auswahl." :en "No process matches this choice."}
    :ui/proc-release {:ru "Выпуск {version}" :de "Release {version}" :en "Release {version}"}
-   :ui/proc-no-release {:ru "Нет одобренного выпуска" :de "Kein freigegebenes Release" :en "No approved release"}
+   :ui/proc-approved-by {:ru "одобрил(а) {name}" :de "freigegeben von {name}" :en "approved by {name}"}
+   :ui/proc-in-graph {:ru "Хранится в графе «{graph}»" :de "Im Graphen „{graph}“" :en "Kept in the graph “{graph}”"}
    :ui/proc-state-running {:ru "в работе" :de "läuft" :en "running"}
-   :ui/proc-state-parked {:ru "остановлено" :de "angehalten" :en "parked"}
+   :ui/proc-state-parked {:ru "остановлено" :de "angehalten" :en "on hold"}
    :ui/proc-state-failed {:ru "сбой" :de "fehlgeschlagen" :en "failed"}
    :ui/proc-state-completed {:ru "завершено" :de "abgeschlossen" :en "completed"}
    :ui/proc-state-cancelled {:ru "отменено" :de "abgebrochen" :en "cancelled"}
+   ;; how a case ended (Flow pack 1.10.0, an end step's `end-state`)
+   :ui/proc-end-approved {:ru "одобрено" :de "genehmigt" :en "approved"}
+   :ui/proc-end-rejected {:ru "отклонено" :de "abgelehnt" :en "rejected"}
+   :ui/proc-end-withdrawn {:ru "отозвано" :de "zurückgezogen" :en "withdrawn"}
+   :ui/proc-end-cancelled {:ru "отменено" :de "abgebrochen" :en "cancelled"}
+   :ui/proc-end-done {:ru "готово" :de "erledigt" :en "done"}
+   :ui/proc-end-state {:ru "итог: {state}" :de "Ende: {state}" :en "ended: {state}"}
+   ;; the process page's tabs, its start event, its Cases tab (processes/process-page)
+   :ui/proc-tab-definition {:ru "Схема" :de "Ablauf" :en "Definition"}
+   :ui/proc-start {:ru "Начать" :de "Starten" :en "Start"}
+   :ui/proc-start-aria {:ru "Начать дело процесса «{name}»" :de "Einen Vorgang von „{name}“ starten" :en "Start a case of “{name}”"}
+   :ui/proc-start-here {:ru "Дела этого процесса начинаются здесь — их начинает человек." :de "Vorgänge dieses Prozesses beginnen hier — eine Person startet sie." :en "Cases of this process start here — by a person."}
+   :ui/proc-start-here-auto {:ru "Дела этого процесса начинаются здесь — их начинает человек или они начинаются сами: {list}."
+                             :de "Vorgänge dieses Prozesses beginnen hier — eine Person startet sie, oder sie beginnen von selbst: {list}."
+                             :en "Cases of this process start here — by a person, or automatically: {list}."}
+   :ui/proc-cf-mine {:ru "Ждут меня" :de "Warten auf mich" :en "Waiting for me"}
+   :ui/proc-cf-started-me {:ru "Начаты мной" :de "Von mir begonnen" :en "Started by me"}
+   :ui/proc-cf-held {:ru "Остановлены" :de "Angehalten" :en "On hold"}
+   :ui/proc-cf-ended {:ru "Завершены" :de "Beendet" :en "Ended"}
+   :ui/proc-case-waits {:ru "ждёт: {who}" :de "wartet auf: {who}" :en "waits for {who}"}
+   :ui/proc-case-started-on {:ru "начато {date}" :de "begonnen am {date}" :en "started {date}"}
+   :ui/proc-case-filter-none {:ru "Под этот выбор ни одно дело не подходит." :de "Kein Vorgang passt zu dieser Auswahl." :en "No case matches this choice."}
    :ui/proc-health-ok {:ru "Flow на связи" :de "Flow ist erreichbar" :en "Flow is reachable"}
    :ui/proc-seen {:ru "последний ответ {when}" :de "zuletzt erreicht {when}" :en "last seen {when}"}
-   :ui/proc-parked {:ru "остановленных дел: {n}" :de "angehaltene Fälle: {n}" :en "parked cases: {n}"}
+   :ui/proc-parked {:ru "остановленных дел: {n}" :de "angehaltene Vorgänge: {n}" :en "cases on hold: {n}"}
    :ui/proc-diagram {:ru "Схема процесса" :de "Prozessdiagramm" :en "Process diagram"}
    :ui/proc-deadline {:ru "по сроку" :de "bei Fristablauf" :en "on deadline"}
-   :ui/proc-cases {:ru "Дела" :de "Fälle" :en "Cases"}
-   :ui/proc-no-cases {:ru "Дел пока нет." :de "Noch keine Fälle." :en "No cases yet."}
+   :ui/proc-cases {:ru "Дела" :de "Vorgänge" :en "Cases"}
+   :ui/proc-no-cases {:ru "Дел пока нет — начните первое." :de "Noch keine Vorgänge — starten Sie einen." :en "No cases yet — start one."}
    :ui/proc-ladder {:ru "Лестница решения" :de "Entscheidungsleiter" :en "Decision ladder"}
    :ui/proc-rung-rules {:ru "правила" :de "Regeln" :en "rules"}
    :ui/proc-rung-ai {:ru "ИИ" :de "KI" :en "AI"}
@@ -87,8 +124,8 @@
                           :de "Die Antworten von Menschen bewahrt Flow; hier stehen die Zahlen, die die letzten Entscheidungen festhielten."
                           :en "People's labels are kept in Flow; shown here are the figures the latest decisions recorded."}
    :ui/proc-recent {:ru "Последние решения" :de "Letzte Entscheidungen" :en "Recent decisions"}
-   :ui/proc-checks {:ru "Проверки одобренного выпуска" :de "Prüfungen des freigegebenen Release" :en "Checks of the approved release"}
-   :ui/proc-timeline {:ru "Ход дела" :de "Verlauf des Falls" :en "Timeline"}
+   :ui/proc-checks {:ru "Проверки действующей версии" :de "Prüfungen der gültigen Version" :en "Checks of the version in use"}
+   :ui/proc-timeline {:ru "Ход дела" :de "Verlauf des Vorgangs" :en "Timeline"}
    :ui/proc-who-ai {:ru "ИИ · {name}" :de "KI · {name}" :en "AI · {name}"}
    :ui/proc-who-system {:ru "система" :de "System" :en "system"}
    :ui/proc-running-now {:ru "идёт сейчас" :de "läuft gerade" :en "in progress"}
@@ -99,7 +136,7 @@
    :ui/proc-climbed {:ru "выше по лестнице: {why}" :de "die Leiter hinauf: {why}" :en "handed up: {why}"}
    :ui/proc-status-success {:ru "успех" :de "Erfolg" :en "success"}
    :ui/proc-status-error {:ru "ошибка" :de "Fehler" :en "error"}
-   :ui/proc-conversation {:ru "Обсуждение дела" :de "Diskussion des Falls" :en "The case's conversation"}
+   :ui/proc-conversation {:ru "Обсуждение дела" :de "Diskussion des Vorgangs" :en "The case's conversation"}
    :ui/home-kind-processes {:ru "Процессы" :de "Prozesse" :en "Processes"}
    :ui/home-kind-flow-health {:ru "Состояние Flow" :de "Flow-Status" :en "Flow status"}
    ;; the KPI page (loretile.kpi)
@@ -474,7 +511,7 @@
    :ui/ontologies {:ru "Онтологии" :de "Ontologien" :en "Ontologies"}
    :ui/ontologies-none {:ru "Онтологий пока нет. Начните новую." :de "Noch keine Ontologien. Beginnen Sie eine neue." :en "No ontologies yet. Start a new one."}
    :ui/used-by {:ru "графов с ней: {n}" :de "Graphen damit: {n}" :en "graphs using it: {n}"}
-   :ui/open-now {:ru "открыт" :de "geöffnet" :en "open"}
+   :ui/open-now {:ru "открыт сейчас" :de "gerade geöffnet" :en "open now"}
    :ui/rename {:ru "Переименовать" :de "Umbenennen" :en "Rename"}
    :ui/delete {:ru "Удалить" :de "Löschen" :en "Delete"}
    :ui/error-graph-deleted {:ru "Граф «{title}» удалили — его больше нет." :de "Der Graph «{title}» wurde gelöscht — es gibt ihn nicht mehr." :en "The graph «{title}» was deleted — it is gone."}
@@ -1299,6 +1336,26 @@
    :ui/run-state-failed {:ru "ошибка" :de "Fehler" :en "failed"}
    :ui/run-state-stopped {:ru "остановлено" :de "gestoppt" :en "stopped"}
    :ui/run-state-gone {:ru "сессии больше нет" :de "Sitzung nicht mehr vorhanden" :en "the session is gone"}
+   ;; a trajectory row's outcome and kind (loretile.trajectory)
+   :ui/traj-outcome-ok {:ru "готово" :de "fertig" :en "done"}
+   :ui/traj-outcome-retried {:ru "готово после повторов" :de "fertig nach Wiederholungen" :en "done after retries"}
+   :ui/traj-outcome-failed {:ru "не удалось" :de "fehlgeschlagen" :en "failed"}
+   :ui/traj-outcome-running {:ru "идёт" :de "läuft" :en "running"}
+   :ui/traj-outcome-waiting {:ru "ждёт повтора" :de "wartet auf Wiederholung" :en "waiting to try again"}
+   :ui/traj-outcome-skipped {:ru "пропущено" :de "übersprungen" :en "skipped"}
+   :ui/traj-outcome-pending {:ru "впереди" :de "steht aus" :en "pending"}
+   :ui/traj-outcome-offered {:ru "предложено" :de "angeboten" :en "offered"}
+   :ui/traj-outcome-dropped {:ru "не используется" :de "nicht verwendet" :en "not used"}
+   :ui/traj-outcome-stale {:ru "может быть устаревшим" :de "möglicherweise veraltet" :en "may be out of date"}
+   :ui/traj-kind-memory {:ru "Память" :de "Gedächtnis" :en "Memory"}
+   :ui/traj-kind-memory-item {:ru "Запись памяти" :de "Gedächtniseintrag" :en "Memory item"}
+   :ui/traj-kind-setup {:ru "Подготовка" :de "Vorbereitung" :en "Setup"}
+   :ui/traj-kind-part {:ru "Часть документа" :de "Teil eines Dokuments" :en "A document's part"}
+   :ui/traj-kind-merge {:ru "Слияние одинаковых" :de "Gleiches zusammenführen" :en "Merging the same"}
+   :ui/traj-kind-links {:ru "Связи между найденным" :de "Verknüpfungen des Gefundenen" :en "Links between what was found"}
+   :ui/traj-kind-settle {:ru "Сверка с графом" :de "Abgleich mit dem Graphen" :en "Checked against the graph"}
+   :ui/traj-kind-model {:ru "Вызов ИИ-модели" :de "KI-Modell-Aufruf" :en "AI model call"}
+   :ui/traj-kind-tool {:ru "Вызов инструмента" :de "Werkzeugaufruf" :en "Tool call"}
    :ui/palette-model-auto {:ru "Автоматически (по задаче)" :de "Automatisch (je Aufgabe)" :en "Automatic (per task)"}
    :ui/palette-graph {:ru "Открыть граф" :de "Graph öffnen" :en "Open graph"}
    :ui/palette-view {:ru "Открыть вид" :de "Ansicht öffnen" :en "Open view"}
@@ -1350,10 +1407,10 @@
    :ui/action-dialog-title {:ru "{label} «{name}»" :de "{label} „{name}“" :en "{label} “{name}”"}
    :ui/action-sending {:ru "{label}…" :de "{label}…" :en "{label}…"}
    :ui/action-missing {:ru "Не заполнено обязательных полей: {n}" :de "Leere Pflichtfelder: {n}" :en "Required fields left empty: {n}"}
-   :ui/proc-start-case {:ru "Начать дело" :de "Fall starten" :en "Start case"}
+   :ui/proc-start-case {:ru "Начать дело" :de "Vorgang starten" :en "Start case"}
    :ui/proc-starting {:ru "Запускается…" :de "Wird gestartet…" :en "Starting…"}
-   :ui/proc-case-started {:ru "Дело начато · {title}" :de "Fall gestartet · {title}" :en "Case started · {title}"}
-   :ui/proc-case-started-bare {:ru "Дело начато" :de "Fall gestartet" :en "Case started"}
+   :ui/proc-case-started {:ru "Дело начато: {title}" :de "Vorgang gestartet: {title}" :en "Case started: {title}"}
+   :ui/proc-case-started-bare {:ru "Дело начато" :de "Vorgang gestartet" :en "Case started"}
    ;; a file field (a value type that declares `upload`): the file goes to the add-on's edge
    :ui/upload-busy {:ru "Загружается…" :de "Wird hochgeladen…" :en "Uploading…"}
    :ui/upload-too-large {:ru "файл слишком большой" :de "die Datei ist zu groß" :en "the file is too large"}
@@ -1687,6 +1744,21 @@
                        :en "Link mode: click the topic that needs another first, then the topic it needs."}
    ;; the assistant's tools in words (tools/trace-text, i18n/enum-label "tool")
    :ui/tool-search-nodes {:ru "поиск по графу" :de "Suche im Graphen" :en "search the graph"}
+   ;; results as handles (loretile.handles)
+   :ui/tool-result {:ru "листает большой результат" :de "blättert in einem großen Ergebnis" :en "pages a big result"}
+   :ui/tool-result-find {:ru "ищет в большом результате" :de "sucht in einem großen Ergebnis" :en "searches a big result"}
+   ;; topic memory (loretile.memory): what kind of thing a kept session remembers
+   :ui/memory-kind-decision {:ru "решение" :de "Entscheidung" :en "decision"}
+   :ui/memory-kind-question {:ru "открытый вопрос" :de "offene Frage" :en "open question"}
+   :ui/memory-kind-contradiction {:ru "противоречие" :de "Widerspruch" :en "contradiction"}
+   :ui/memory-kind-accepted {:ru "принято" :de "angenommen" :en "accepted"}
+   :ui/memory-kind-candidate {:ru "найдено" :de "gefunden" :en "found"}
+   :ui/memory-kind-passage {:ru "цитата" :de "Zitat" :en "quote"}
+   ;; a structured fold's headings (context/fold-of)
+   :ui/fold-facts {:ru "Факты" :de "Fakten" :en "Facts"}
+   :ui/fold-decisions {:ru "Решения" :de "Entscheidungen" :en "Decisions"}
+   :ui/fold-open {:ru "Открытые вопросы" :de "Offene Fragen" :en "Open questions"}
+   :ui/fold-handles {:ru "Большие результаты" :de "Große Ergebnisse" :en "Big results"}
    :ui/tool-open-node {:ru "узел" :de "Knoten" :en "node"}
    :ui/tool-list-nodes {:ru "список узлов" :de "Knotenliste" :en "list of nodes"}
    :ui/tool-list-edges {:ru "связи" :de "Beziehungen" :en "relations"}
@@ -1725,6 +1797,10 @@
    :ui/error-duplicate-failed {:ru "Граф не продублировался — проверьте соединение и попробуйте ещё раз."
                                :de "Der Graph wurde nicht dupliziert — Verbindung prüfen und erneut versuchen."
                                :en "The graph was not duplicated — check the connection and try again."}
+   ;; a new ontology made to include another (Extend, «start from FIBO»): the graph is there, the include is not
+   :ui/error-include-failed {:ru "Новая онтология создана, но пока пуста: исходная онтология в неё не включилась. Попробуйте ещё раз — или удалите новую в «Графах»."
+                             :de "Die neue Ontologie ist angelegt, aber noch leer: Die Ausgangsontologie ließ sich nicht einbinden. Versuchen Sie es erneut — oder löschen Sie die neue unter „Graphen“."
+                             :en "The new ontology was created but is still empty: the one it starts from could not be included. Try again — or delete the new one in Graphs."}
    ;; others changed the open graph while a field of the popup was being typed in
    :ui/remote-changed {:ru "Граф изменили." :de "Der Graph wurde geändert." :en "The graph was changed."}
    :ui/remote-refresh {:ru "Обновить" :de "Aktualisieren" :en "Refresh"}
@@ -1793,6 +1869,8 @@
                         :en "group by «{rel}»"}
    ;; the Graphs view's filter (2026-12-09: «the list is growing fast»)
    :ui/filter-all {:ru "Все" :de "Alle" :en "All"}
+   :ui/filter-cases {:ru "Дела" :de "Vorgänge" :en "Cases"}
+   :ui/cases-tag {:ru "дела" :de "Vorgänge" :en "cases"}
    :ui/filter-models {:ru "Онтологии" :de "Ontologien" :en "Ontologies"}
    :ui/filter-data {:ru "Данные" :de "Daten" :en "Data"}
    :ui/filter-courses {:ru "Курсы" :de "Kurse" :en "Courses"}
@@ -1804,15 +1882,28 @@
    :ui/original-read-only-data {:ru "Это общий пример: смотрите свободно. Чтобы менять его, сделайте из него свой граф."
                                 :de "Das ist ein gemeinsames Beispiel: Sehen Sie sich frei um. Um es zu ändern, machen Sie daraus Ihren eigenen Graphen."
                                 :en "This is a shared example: look around freely. To change it, make a graph of your own from it."}
-   :ui/original-read-only-onto {:ru "Это общий пример: смотрите свободно. Чтобы менять типы и связи, сделайте из него свою онтологию."
-                                :de "Das ist ein gemeinsames Beispiel: Sehen Sie sich frei um. Um Typen und Beziehungen zu ändern, machen Sie daraus Ihre eigene Ontologie."
-                                :en "This is a shared example: look around freely. To change its types and relations, make an ontology of your own from it."}
+   ;; an ontology example: no button (Denis 2026-12-24) — where its ways on are, in the graph menu above
+   :ui/original-read-only-onto {:ru "Это общая онтология: смотрите свободно. Чтобы строить на ней свою или менять её, откройте меню графа вверху: «Расширить…» или «Скопировать…»."
+                                :de "Das ist eine gemeinsame Ontologie: Sehen Sie sich frei um. Um darauf aufzubauen oder sie zu ändern, öffnen Sie oben das Graph-Menü: „Erweitern…“ oder „Abspalten…“."
+                                :en "This is a shared ontology: look around freely. To build on it or change it, open the graph menu above: «Extend…» or «Fork…»."}
+   :ui/original-read-only-onto-fork {:ru "Это общая онтология: смотрите свободно. Чтобы менять её, откройте меню графа вверху: «Скопировать…»."
+                                     :de "Das ist eine gemeinsame Ontologie: Sehen Sie sich frei um. Um sie zu ändern, öffnen Sie oben das Graph-Menü: „Abspalten…“."
+                                     :en "This is a shared ontology: look around freely. To change it, open the graph menu above: «Fork…»."}
    :ui/original-read-only {:ru "Это общий пример: смотрите свободно. Чтобы менять его или собирать курсы, сделайте из него свой граф."
                            :de "Das ist ein gemeinsames Beispiel: Sehen Sie sich frei um. Um es zu ändern oder Kurse zu bauen, machen Sie daraus Ihren eigenen Graphen."
                            :en "This is a shared example: look around freely. To change it or make courses, make a graph of your own from it."}
    ;; the banner's button: «Дублировать…»'s naming form, said as what it gives
    :ui/make-own {:ru "Сделать свой граф…" :de "Eigenen Graphen anlegen…" :en "Make my own graph…"}
-   :ui/make-own-onto {:ru "Сделать свою онтологию…" :de "Eigene Ontologie anlegen…" :en "Make my own ontology…"}
+   ;; an ontology's two ways on (2026-12-24): EXTEND — a new ontology that includes this one's
+   ;; published version; FORK — an independent copy (ru «Скопировать»: a plain word, where «форк»
+   ;; is a developer's and «ответвить» would sound like Extend)
+   :ui/extend {:ru "Расширить…" :de "Erweitern…" :en "Extend…"}
+   :ui/fork {:ru "Скопировать…" :de "Abspalten…" :en "Fork…"}
+   :ui/extend-tip {:ru "Расширить — своя онтология поверх этой" :de "Erweitern — eine eigene Ontologie auf dieser aufbauen" :en "Extend — build your own ontology on this one"}
+   :ui/fork-tip {:ru "Скопировать — независимая копия, чтобы её менять" :de "Abspalten — eine unabhängige Kopie zum Ändern" :en "Fork — an independent copy to change"}
+   :ui/extend-heading {:ru "Расширить «{title}»" :de "„{title}“ erweitern" :en "Extend «{title}»"}
+   :ui/fork-heading {:ru "Скопировать «{title}» для изменений" :de "„{title}“ abspalten" :en "Fork «{title}»"}
+   :ui/extend-name {:ru "{title} — расширение" :de "{title} – Erweiterung" :en "{title} — extension"}
    :ui/rebind-open {:ru "Сменить онтологию…" :de "Ontologie wechseln…" :en "Change the ontology…"}
    :ui/rebind-heading {:ru "Перенести граф на другую онтологию" :de "Den Graphen auf eine andere Ontologie übertragen" :en "Move the graph onto another ontology"}
    :ui/rebind-lead {:ru "Узлы, их поля и связи останутся. Поменяется онтология, по которой граф описан, и типы узлов, которых в ней нет. Ничего не записывается, пока вы не нажмёте «Сменить»; потом это можно отменить."

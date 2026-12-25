@@ -194,12 +194,14 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     await page.keyboard.type('Bob'); await sleep(900); await page.keyboard.press('Enter'); await sleep(300);
     check(/Bob Guarantee/.test(await page.$eval('.addon-action-form .ref-chip', (e) => e.textContent).catch(() => '')), 'the guarantor picked');
     await click('.addon-action-send');
-    // done: the dialog closed, the new case's PAGE opened (not the map's popup), «Дело начато» said
+    // done: the dialog closed, the person STAYS where they are; the snackbar says «Дело начато» with «Открыть» — the case's page
     const caseAt = '#/g/' + encodeURIComponent(DATA) + '/case/case-1';
-    const landed = await page.waitForFunction((h) => location.hash === h, { timeout: 5000 }, caseAt).then(() => true, () => false);
-    check(landed && await page.$('.action-dialog') === null, 'done: the dialog closed, the case page opened: ' + await page.evaluate(() => location.hash));
-    check(await page.waitForFunction(() => /Дело начато/.test((document.querySelector('.snack') || {}).textContent || ''), { timeout: 8000 }).then(() => true, () => false),
-      'the snackbar says the case started');
+    check(await page.waitForFunction(() => !document.querySelector('.action-dialog') && /Дело начато/.test((document.querySelector('.notice') || {}).textContent || '')
+      && (document.querySelector('.notice .notice-act') || {}).textContent === 'Открыть', { timeout: 8000 }).then(() => true, () => false),
+      'done: the dialog closed, the snackbar says the case started, with «Открыть»');
+    check(!/\/case\//.test(await page.evaluate(() => location.hash)), 'the page stays where it was: ' + await page.evaluate(() => location.hash));
+    await click('.notice .notice-act');
+    check(await page.waitForFunction((h) => location.hash === h, { timeout: 5000 }, caseAt).then(() => true, () => false), '«Открыть»: the case page: ' + await page.evaluate(() => location.hash));
     const g = got.filter((x) => x.url === '/action').pop() || {};
     check(Array.isArray(g.claims && g.claims.roles) && g.claims.roles.join() === 'Advisor', 'the ticket carries her roles: ' + JSON.stringify(g.claims));
     check(g.ok && g.claims.sub === ADA && g.d.action === 'start' && g.d.node === 'p1' && g.d.graph === DATA && g.d.values.amount === 50000 && g.d.values.payslip === ref,
@@ -210,7 +212,7 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     // an answer with a view: «where is it» opens its query as a view on the map
     await at(page, 's1');
     await click('.panel .addon-action[data-action="where-is-it"]');
-    const viewed = await page.waitForFunction(() => /Where is it/.test((document.querySelector('.addon-action-done') || {}).textContent || '')
+    const viewed = await page.waitForFunction(() => /Where is it/.test((document.querySelector('.notice') || {}).textContent || '')
       && loretile.scene && loretile.scene.on_QMARK_(), { timeout: 5000 }).then(() => true, () => false);
     check(viewed, 'a view-text answer: said, and its query on the map as a view');
   } finally {

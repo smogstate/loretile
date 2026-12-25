@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Builds kg/demo/session-model.{ru,de,en}.edn — the SESSION ONTOLOGY
-(urn:loretile:model:session, wiki/AI-Platform.md § 3c): how the assistant
+(urn:loretile:model:session, wiki/Harness.md § 3.2): how the assistant
 keeps what a sitting learns — the documents it read, their parts and the
 passages it quotes, the candidates it proposes from them (each supported by
 at least one passage), contradictions, questions, decisions, topics, results
@@ -15,6 +15,14 @@ python3 kg/demo/build_session_model.py"""
 from build_platform import L, LOCS, edn, localize, tr
 
 T0 = 1766500000000
+# 1.1.0 (harness slice 2): the `session` prefix declared; a Passage's kind (quote · turn · inference)
+# and quotes of a Turn, inferred-from; personal values vaulted (Candidate.personal, Passage.personal-quote);
+# `became` the accepted node's graph and id; Contradiction concerns a Candidate's field (or the graph's
+# value); a Question's conversation; a Decision chose a Passage. A changed shipped ontology needs a
+# greater version (demos/publish-shipped!).
+# 1.2.0 (harness slice 2, part C1 — the trajectory view): a Step records its model and task, its
+# model calls, the reply's size, and how many times it was tried again and why (all optional).
+VERSION = "1.2.0"
 
 # enum values' labels: one table for every enum below
 LABELS = {
@@ -30,6 +38,9 @@ LABELS = {
     "channel": L("Канал", "Channel", "Kanal"), "node": L("Узел", "Node", "Knoten"), "link": L("Связь узлов", "Link", "Verknüpfung"),
     "value": L("Значение", "Value", "Wert"), "filter": L("Фильтр", "Filter", "Filter"), "view": L("Вид", "View", "Ansicht"),
     "tile": L("Плитка", "Tile", "Kachel"),
+    # Passage.passage-kind
+    "quote": L("Цитата документа", "Quote", "Zitat"), "turn": L("Слова человека", "A person's words", "Worte einer Person"),
+    "inference": L("Вывод", "Inference", "Schluss"),
     # statuses
     "open": L("Открыто", "Open", "Offen"), "merged": L("Слито", "Merged", "Zusammengeführt"),
     "accepted": L("Принято", "Accepted", "Angenommen"), "rejected": L("Отклонено", "Rejected", "Abgelehnt"),
@@ -95,7 +106,12 @@ TYPES = [
       "document-kind": enum(["policy", "handbook", "form", "email", "bpmn", "web", "other"], L("Вид документа", "Kind of document", "Art des Dokuments")),
       "authority": f("integer", L("Вес источника, 1–5", "Authority, 1–5", "Gewicht der Quelle, 1–5"), min=1, max=5),
       "dated": f("text", L("Дата документа", "Dated", "Datiert")),
-      "language": f("text", L("Язык", "Language", "Sprache"))}),
+      "language": f("text", L("Язык", "Language", "Sprache")),
+      # the original as received, in the file store (loretile.server.files): a reference, never the bytes
+      "file": f("text", L("Ключ оригинала в хранилище файлов", "The original's key in the file store", "Schlüssel des Originals im Dateispeicher")),
+      "sha256": f("text", L("SHA-256 оригинала", "The original's SHA-256", "SHA-256 des Originals"), pattern="^[0-9a-f]{64}$"),
+      "media-type": f("text", L("Тип файла", "Media type", "Medientyp")),
+      "size": f("integer", L("Размер, байт", "Size, bytes", "Größe, Bytes"), min=0)}),
     ("Part", L("Часть", "Part", "Teil"),
      L("Ограниченный кусок документа, как его прочитали — по одному вызову модели.",
        "A bounded piece of a document as read — one model call each.",
@@ -105,7 +121,12 @@ TYPES = [
     ("Passage", L("Цитата", "Passage", "Textstelle"),
      L("Доказательство: точные слова из части документа.", "Evidence: exact words from a part.",
        "Beleg: genaue Worte aus einem Teil."),
-     {"quote": f("text", L("Точная цитата", "The exact quote", "Das genaue Zitat"), True),
+     {"passage-kind": enum(["quote", "turn", "inference"], L("Вид цитаты", "Kind of passage", "Art der Textstelle"), True),
+      "quote": f("text", L("Точная цитата (или формулировка вывода)", "The exact quote (or the inference's statement)",
+                           "Das genaue Zitat (oder die Aussage des Schlusses)"), True),
+      "personal-quote": f("text", L("Цитата с персональными данными — в хранилище", "A quote of personal data — in the vault",
+                                    "Ein Zitat mit personenbezogenen Daten — im Tresor"), personal=True),
+      "value": f("text", L("Значение, которое она называет", "The value it states", "Der Wert, den sie nennt")),
       "page": f("integer", L("Страница", "Page", "Seite"), min=0),
       "offset": f("integer", L("Позиция в части", "Offset in the part", "Position im Teil"), min=0)}),
     ("Candidate", L("Кандидат", "Candidate", "Kandidat"),
@@ -118,16 +139,24 @@ TYPES = [
       "proposal": f("text", L("Предложение — что он запишет (JSON)", "Proposal — what it would write (JSON)", "Vorschlag — was er schreiben würde (JSON)"), True),
       "confidence": f("number", L("Уверенность, 0–1", "Confidence, 0–1", "Sicherheit, 0–1"), min=0, max=1),
       "status": enum(["open", "merged", "accepted", "rejected"], STATUS_WORDS),
-      "became": f("text", L("Каким узлом стал в настоящем графе", "The node it became in the real graph", "Der Knoten, der daraus im echten Graphen wurde"))}),
+      "became": f("map", L("Каким узлом стал в настоящем графе: граф и id", "The node it became in the real graph: graph and id",
+                           "Der Knoten, der daraus im echten Graphen wurde: Graph und ID"),
+                  fields={"graph": {"value": "text", "required": True}, "id": {"value": "text", "required": True}}),
+      "personal": f("text", L("Персональные значения предложения (JSON) — в хранилище", "The proposal's personal values (JSON) — in the vault",
+                              "Die personenbezogenen Werte des Vorschlags (JSON) — im Tresor"), personal=True)}),
     ("Contradiction", L("Противоречие", "Contradiction", "Widerspruch"),
      L("Цитаты, которые друг с другом не согласны.", "Passages that disagree.", "Textstellen, die sich widersprechen."),
      {"about": f("text", L("О чём", "About", "Worum es geht"), True),
-      "status": enum(["open", "resolved"], STATUS_WORDS)}),
+      "status": enum(["open", "resolved"], STATUS_WORDS),
+      "field": f("text", L("Поле, о котором спор", "The field in dispute", "Das strittige Feld")),
+      "graph-value": f("text", L("Что говорит граф", "What the graph says", "Was der Graph sagt")),
+      "graph-by": f("text", L("Кто принял значение в графе", "Who accepted the graph's value", "Wer den Wert im Graphen angenommen hat"))}),
     ("Question", L("Вопрос", "Question", "Frage"),
      L("Что спросить у человека.", "What to ask the person.", "Was die Person gefragt werden soll."),
      {"text": f("text", L("Вопрос", "The question", "Die Frage"), True),
       "status": enum(["open", "answered", "dropped"], STATUS_WORDS),
-      "answer": f("text", L("Ответ", "Answer", "Antwort"))}),
+      "answer": f("text", L("Ответ", "Answer", "Antwort")),
+      "conversation": f("text", L("Обсуждение, где его задали", "The conversation it was asked in", "Das Gespräch, in dem sie gestellt wurde"))}),
     ("Decision", L("Решение человека", "Decision", "Entscheidung"),
      L("Что решил человек: принял, отклонил, ответил, слил.", "What a person decided: accepted, rejected, answered, merged.",
        "Was eine Person entschieden hat: angenommen, abgelehnt, beantwortet, zusammengeführt."),
@@ -166,7 +195,13 @@ TYPES = [
      {"status": enum(["running", "done", "failed", "stopped"], STATUS_WORDS),
       "tokens-in": f("integer", L("Токенов на входе", "Tokens in", "Tokens hinein"), min=0),
       "tokens-out": f("integer", L("Токенов на выходе", "Tokens out", "Tokens heraus"), min=0),
-      "cost": f("number", L("Стоимость", "Cost", "Kosten"), min=0)}),
+      "cost": f("number", L("Стоимость", "Cost", "Kosten"), min=0),
+      "model": f("text", L("ИИ-модель", "AI model", "KI-Modell")),
+      "task": f("text", L("Задача", "Task", "Aufgabe")),
+      "calls": f("integer", L("Вызовов ИИ-модели", "AI model calls", "KI-Modell-Aufrufe"), min=0),
+      "reply-chars": f("integer", L("Символов ответа", "Reply characters", "Zeichen der Antwort"), min=0),
+      "retries": f("integer", L("Повторов", "Retries", "Wiederholungen"), min=0),
+      "retried-for": f("text", L("Почему повторён", "Why it was retried", "Warum wiederholt"))}),
     ("ToolCall", L("Вызов инструмента", "Tool call", "Werkzeugaufruf"),
      L("Какой инструмент, с чем, что вернул.", "Which tool, with what, what came back.", "Welches Werkzeug, womit, was zurückkam."),
      {"tool": f("text", L("Инструмент", "Tool", "Werkzeug"), True),
@@ -219,6 +254,16 @@ RETURNED = rel(L("вернул", "returned", "lieferte"), L("возвращён"
 PRODUCED = rel(L("создал", "produced", "erzeugte"), L("создан", "produced by", "erzeugt von"),
                L("Вызов → кандидаты и цитаты, которые он записал.", "Tool call → the candidates and passages it wrote.",
                  "Aufruf → die Kandidaten und Textstellen, die er schrieb."))
+INFERRED = rel(L("выведено из", "inferred from", "geschlossen aus"), L("основание вывода", "grounds", "Grundlage von"),
+               L("Вывод → цитаты или результаты, на которых он стоит.", "Inference → the passages or results it rests on.",
+                 "Schluss → die Textstellen oder Ergebnisse, auf denen er beruht."))
+CONCERNS = rel(L("касается", "concerns", "betrifft"), L("под вопросом в", "disputed in", "strittig in"),
+               L("Противоречие → кандидат, о поле которого спор.", "Contradiction → the candidate whose field is in dispute.",
+                 "Widerspruch → der Kandidat, um dessen Feld es geht."))
+CHOSE = rel(L("выбрало", "chose", "wählte"), L("выбрана в", "chosen by", "gewählt von"),
+            L("Решение → цитата, которую человек счёл верной (нет — осталось значение графа).",
+              "Decision → the passage the person found right (none: the graph's value stands).",
+              "Entscheidung → die Textstelle, die die Person für richtig hielt (keine: der Wert des Graphen bleibt)."))
 FOLDS = rel(L("сохраняет", "keeps", "bewahrt"), L("сохранено в", "kept by", "bewahrt in"),
             L("Свёртка → что она сохранила.", "Fold → what the fold kept.", "Faltung → was sie bewahrt hat."))
 
@@ -228,16 +273,21 @@ SAME_FIELDS = {"fields": {"reason": {"value": "text"}, "by": {"value": "text", "
 # (from, relation, to, words, flags, link rules / edge fields)
 RELATIONS = [
     ("Part", "part-of", "Document", PART_OF, {}, {"min": 1, "max": 1}),
-    ("Passage", "quotes", "Part", QUOTES, {}, {"min": 1, "max": 1}),
+    ("Passage", "quotes", "Part", QUOTES, {}, {"max": 1}),
+    ("Passage", "quotes", "Turn", QUOTES, {}, {"max": 1}),
+    ("Passage", "inferred-from", "Passage", INFERRED, {":acyclic?": True}, None),
+    ("Passage", "inferred-from", "Result", INFERRED, {}, None),
     ("Candidate", "supported-by", "Passage", SUPPORTED, {}, {"min": 1}),
     ("Candidate", "same-as", "Candidate", SAME, {":symmetric?": True}, SAME_FIELDS),
     ("Candidate", "merged-into", "Candidate", MERGED, {":acyclic?": True}, {"max": 1}),
-    ("Contradiction", "contradicts", "Passage", CONTRA, {}, {"min": 2}),
+    ("Contradiction", "contradicts", "Passage", CONTRA, {}, {"min": 1}),
+    ("Contradiction", "concerns", "Candidate", CONCERNS, {}, {"max": 1}),
     ("Question", "asks-about", "Candidate", ASKS, {}, None),
     ("Question", "asks-about", "Contradiction", ASKS, {}, None),
     ("Decision", "decides", "Candidate", DECIDES, {}, None),
     ("Decision", "decides", "Contradiction", DECIDES, {}, None),
     ("Decision", "decides", "Question", DECIDES, {}, None),
+    ("Decision", "chose", "Passage", CHOSE, {}, {"max": 1}),
     ("Document", "covers", "Topic", COVERS, {}, None),
     ("Candidate", "precedes", "Candidate", PRECEDES, {":acyclic?": True}, None),
     ("Result", "from", "Result", FROM, {":acyclic?": True}, None),
@@ -262,7 +312,8 @@ def model(loc):
                        ":ev/ts": T0 + len(events) * 60000, ":ev/type": ":change", ":ops": list(ops)})
 
     ev([":graph-set", {":ontology": "ontology",
-                       ":title": tr(L("Память сессии", "Session memory", "Sitzungsgedächtnis"), "title")[loc]}])
+                       ":title": tr(L("Память сессии", "Session memory", "Sitzungsgedächtnis"), "title")[loc],
+                       ":prefix": "session", ":shipped-version": VERSION}])
     for iid, title, definition, spec, _ in INTERFACES:
         ev([":node-set", iid, {":kind": ":interface", ":status": ":accepted", ":title": tr(title, iid)[loc],
                                ":definition": tr(definition, iid)[loc], ":properties": {"fields": fields(loc, spec)}}])
@@ -287,7 +338,7 @@ if __name__ == "__main__":
     out = localize({loc: model(loc) for loc in LOCS})
     for loc in LOCS:
         with open(__file__.replace("build_session_model.py", f"session-model.{loc}.edn"), "w") as fh:
-            fh.write(";; Core ontology — the session's memory (urn:loretile:model:session). GENERATED by build_session_model.py.\n")
+            fh.write(f";; Core ontology — the session's memory (urn:loretile:model:session) {VERSION}. GENERATED by build_session_model.py.\n")
             for e in out[loc]:
                 fh.write(edn(e) + "\n")
-    print(f"session-model.{{ru,de,en}}.edn: {len(out['ru'])} events, {len(TYPES)} types, {len(RELATIONS)} relations")
+    print(f"session-model.{{ru,de,en}}.edn: {len(out['ru'])} events, {len(TYPES)} types, {len(RELATIONS)} relations, version {VERSION}")

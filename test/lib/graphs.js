@@ -26,12 +26,18 @@ async function openGraph(page, base, re) {
 // DUPLICATES it — the note's «Дублировать…» (.original-note .duplicate-open)
 // opens the form, its name prefilled «<title> (2)» (or `name`), «Создать» makes
 // the graph and opens it. A check that EDITS a demo edits that graph. true once
-// it is the open graph.
+// it is the open graph. An ONTOLOGY example's note has no button (2026-12-24):
+// its copy is «Скопировать…» (Fork) in the top bar's graph menu — the same form.
 async function makeCopy(page, name) {
   const was = await page.evaluate(() => cljs.core.deref(loretile.store.current));
-  for (let i = 0; i < 50 && !(await page.$('.original-note .duplicate-open')); i++) await sleep(100);
-  if (!(await page.$('.original-note .duplicate-open'))) return false;
-  await page.click('.original-note .duplicate-open');
+  const onto = () => page.evaluate(() => !!document.querySelector('.graph-switch.k-onto'));
+  for (let i = 0; i < 50 && !(await page.$('.original-note .duplicate-open')) && !(await page.$('.original-note') && await onto()); i++) await sleep(100);
+  if (await page.$('.original-note .duplicate-open')) await page.click('.original-note .duplicate-open');
+  else if (await page.$('.original-note')) {
+    await page.click('.graph-switch .graph-name');
+    if (!(await page.waitForSelector('.graph-menu .fork-graph-item', { timeout: 3000 }).catch(() => null))) return false;
+    await page.click('.graph-menu .fork-graph-item');
+  } else return false;
   await page.waitForSelector('.duplicate-form .duplicate-go', { timeout: 5000 });
   if (name) {
     await page.$eval('.duplicate-form .duplicate-name', (e) => e.select());

@@ -478,7 +478,9 @@ def write_tiles(slug, tiles, builder):
 def model(loc):
     events, ev = log("plm", T0)
     # the include intent: Core's declarations arrive as `core/…` before the platform's own
-    ev([":graph-set", {":ontology": "ontology", ":includes": [CORE]}])
+    # published at seed as 1.0.0 (demos/publish-shipped!): an example another ontology may EXTEND
+    # (include) — a changed model needs a greater version
+    ev([":graph-set", {":ontology": "ontology", ":includes": [CORE], ":shipped-version": "1.0.0"}])
     for tid, kind, title, definition, props in TYPES:
         n = {":status": ":accepted", ":title": tr(title, tid)[loc], ":definition": tr(definition, tid)[loc],
              ":properties": props(loc)}

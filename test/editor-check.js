@@ -57,7 +57,7 @@ const check = (ok, name) => {
   };
   await addConcept('SELECT: выборка', 'Как достать строки из таблицы');
   await addConcept('Фильтры WHERE', 'Как отобрать нужные строки');
-  check((await page.$eval('.snack', (e) => e.textContent).catch(() => '')).startsWith('Добавлено: «Фильтры WHERE»'), 'the toast says «Добавлено: «…»» (no gender to agree with)');
+  check((await page.$eval('.notice', (e) => e.textContent).catch(() => '')).startsWith('Добавлено: «Фильтры WHERE»'), 'the toast says «Добавлено: «…»» (no gender to agree with)');
   await sleep(1200); // physics settle
   const tiles = await nodes();
   check(tiles.length === 2, 'two concept nodes on the map');
@@ -207,9 +207,9 @@ const check = (ok, name) => {
   check((await nodes()).length === 1, 'topic removed after the ring closes');
   check((await page.$$('.edge-requires')).length === 0, 'its links went with it');
   // once written, the removal is an edit like any: «Удалено · Отменить», no second countdown
-  const sn = await page.$eval('.snack', (e) => e.textContent).catch(() => '');
+  const sn = await page.$eval('.notice', (e) => e.textContent).catch(() => '');
   check(/Удалено/.test(sn) && /Отменить/.test(sn), 'the written removal offers its undo in the snackbar: ' + sn);
-  await page.click('.snack .snack-act'); await sleep(700);
+  await page.click('.notice .notice-act'); await sleep(700);
   check((await nodes()).length === 2, '«Отменить» brings the topic back');
 
   await browser.close();

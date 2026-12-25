@@ -55,7 +55,7 @@
 
 (defonce ^:private store (delay (events/sqlite @db)))
 
-;; SESSION GRAPHS (urn:loretile:session:<id>, wiki/AI-Platform.md § 3c) live in
+;; SESSION GRAPHS (urn:loretile:session:<id>, wiki/Harness.md § 3.4) live in
 ;; their OWN file — the same event store and projection code, the same guard —
 ;; so a sitting's many writes never queue behind people's edits on the main
 ;; file, and an expired one is dropped from there. [:sessions :url]; unset,
@@ -685,6 +685,13 @@
   [gid]
   (contains? (events/deleted-ids (event-store gid)) gid))
 
+(defn- let-go-files!
+  "files/let-go! of graph `gid` (its node `node`), never failing what called
+   it: a failure is logged and the hourly sweep finishes it."
+  [gid node]
+  (try ((requiring-resolve 'loretile.server.files/let-go!) gid node)
+       (catch Exception e (log "graph" gid "let go of its files only partly — the hourly sweep goes on:" (ex-message e)))))
+
 (defn delete!
   "Graph `gid` gone for good: its events, its projection rows and its
    changesets (the vectors stay — keyed by text, other graphs may share them);
@@ -698,6 +705,7 @@
       (seq users) {:status 409 :error (str "graphs use " gid " as their ontology: " (str/join ", " users))}
       (= gid fold/learning-model-id) {:status 409 :error "the Learning ontology is kept: courses and older graphs bind to it"}
       :else
+      (do
       (locking (lock-of gid)
         (events/delete-graph! st gid (keep #(when (= gid (:graph %)) (:id %)) (vals (headers st))))
         ;; its personal values: those no other graph holds, past any retention (vault/drop-graph!)
@@ -706,8 +714,11 @@
         (proj/clear! (db-of gid) gid)
         (swap! graphs dissoc gid)
         (cache/forget-graph! gid)
-        (reset! cs-headers nil)
-        {:deleted gid}))))
+        (reset! cs-headers nil))
+      ;; the files it held, AFTER the graph's lock: those nothing else holds go (a
+      ;; failure is retried by the hourly sweep; files.clj requires this ns, hence resolved)
+      (let-go-files! gid nil)
+      {:deleted gid}))))
 
 ;; --- writes from outside (loretile.server.patch) ---------------------------------
 
@@ -954,12 +965,18 @@
   "Node `id`'s personal values (of `field`, or all) erased from the vault —
    every version THIS graph's rows hold — and the references it holds of
    another graph's rows (a copy's of its original's) let go: erasing through a
-   copy never reaches the original, which its own editors erase →
+   copy never reaches the original, which its own editors erase; erasing the
+   whole node (no `field`) lets go of the files it holds (files/let-go!) →
    {:erased n} (rows deleted + references let go) or {:error :retained :detail until-ms}."
   [gid id field]
   (let [v (vault/vault)
         r (vault/erase! v gid id field (System/currentTimeMillis))]
-    (if (:error r) r {:erased (+ (:erased r) (vault/let-go! v gid id field))})))
+    (if (:error r)
+      r
+      (let [n (+ (:erased r) (vault/let-go! v gid id field))]
+        ;; then the node's files (originals it held): those nothing else holds are deleted
+        (when-not field (let-go-files! gid id))
+        {:erased n}))))
 
 (defn vault-api
   "POST /api/graph/vault {graph op …} (E14) → [status body]: `read` {node

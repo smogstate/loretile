@@ -77,8 +77,8 @@
 
 (defn diagram
   "Process `pid` of kg `kg` (pack prefix `p`) as a flow: {:start :steps [{:id
-   :title :kind :definition}] :edges [{:from :to :kind next|deadline|call
-   :outcomes :order}]} — its steps (`step-of`), the ways between them (`next`
+   :title :kind :definition :end-state?}] :edges [{:from :to :kind next|deadline|call
+   :outcomes :order}] :triggers [{:id :title :kind :schedule}]} — its steps (`step-of`), the ways between them (`next`
    with its outcomes and order, `on-deadline`)."
   [kg p pid]
   (let [{:keys [kind prop out in]} (reader kg p)
@@ -87,7 +87,13 @@
         e (fn [k x] {:from (:from x) :to (:to x) :kind k :outcomes (vec (prop x "outcomes")) :order (prop x "order")})]
     {:start (:to (first (out pid "starts-with")))
      :steps (vec (for [s (sort steps) :let [n (cs s)] :when n]
-                   (shipped {:id s :title (or (:title n) s) :kind (kind n) :definition (:definition n)} n)))
+                   (shipped (cond-> {:id s :title (or (:title n) s) :kind (kind n) :definition (:definition n)}
+                              ;; pack 1.10.0: an end step names how the case ends
+                              (prop n "end-state") (assoc :end-state (prop n "end-state")))
+                            n)))
+     ;; what starts a case without a person (pack 1.6.0): the start event's badges
+     :triggers (vec (for [x (sort-by :from (in pid "triggers")) :let [n (cs (:from x))] :when n]
+                      (shipped {:id (:from x) :title (or (:title n) (:from x)) :kind (prop n "trigger-kind") :schedule (prop n "schedule")} n)))
      :edges (vec (concat (for [s (sort steps) x (sort-by #(or (prop % "order") 0) (out s "next")) :when (steps (:to x))] (e "next" x))
                          (for [s (sort steps) x (out s "on-deadline") :when (steps (:to x))] (e "deadline" x))))}))
 
@@ -108,6 +114,15 @@
   "Cases by state in cases graph `cg` — ONE query, as the viewer: {state n}."
   [cg p]
   (let [{:keys [steps]} (scenes/run-view cg (str "MATCH (c:`" p "/Case`) RETURN c.`" p "/state` AS state, count(c) AS cases") {:cap 50})]
+    (into {} (for [[s n] (:rows (:table (peek steps))) :when (and (string? s) (number? n))] [s n]))))
+
+(defn- end-counts
+  "The ENDED cases of cases graph `cg` by how they ended (pack 1.10.0, the case's `ended-as`), as the viewer: {end n} —
+   {} on a graph pinned to an older pack (no such field: the query is refused). The ONE place ended cases are
+   counted by their end (the list's tags, Home's tile)."
+  [cg p]
+  (let [{:keys [steps]} (try (scenes/run-view cg (str "MATCH (c:`" p "/Case`) WHERE c.`" p "/ended-as` IS NOT NULL RETURN c.`" p "/ended-as` AS ended, count(c) AS cases") {:cap 50})
+                             (catch Exception _ nil))]
     (into {} (for [[s n] (:rows (:table (peek steps))) :when (and (string? s) (number? n))] [s n]))))
 
 (defn- operator?
@@ -139,7 +154,8 @@
                         [pid node] (sort-by first ((:of-kind (reader kg p)) "Process"))
                         :let [cgs (cases-graphs ids id pid who)]]
                     {:graph id :graph-title (or title (get-in h [:graph :title]) id) :id pid :title (or (:title node) pid) :i18n (:i18n node) :release rel
-                     :counts (apply merge-with + {} (map #(state-counts % p) cgs)) :cases-graphs (vec cgs)}))
+                     :counts (apply merge-with + {} (map #(state-counts % p) cgs)) :ends (apply merge-with + {} (map #(end-counts % p) cgs))
+                     :cases-graphs (vec cgs)}))
         op? (operator? who fl)]
     (cond-> {:available? reachable? :processes rows}
       seen (assoc :seen seen)
@@ -181,8 +197,18 @@
           started (reduce (fn [m [rid r]] (let [i (str/index-of rid "/") at (prop r "started-at")]
                                             (if (and i (string? at)) (update m (subs rid 0 i) #(if (and % (neg? (compare % at))) % at)) m)))
                           {} (of-kind "StepRun"))]
-      (for [[id n] (:concepts kg) :let [s (prop n "state")] :when (string? s)]
-        (merge {:graph cg :id id :state s} (naming kg cg prop who id n (started id)))))))
+      (let [{:keys [out]} (reader kg p)
+            ;; what each case waits for: its open cards (one query per cases graph)
+            waits (cards/open-by-node who (access/on?) cg)]
+        (for [[id n] (:concepts kg) :let [s (prop n "state")] :when (string? s)]
+          (let [run (:to (first (out id "current")))
+                step (when run (:to (first (out run "run-of"))))
+                sn (get-in kg [:concepts step])
+                ws (get waits id)]
+            (cond-> (merge {:graph cg :id id :state s :mine? (boolean (and (:id who) (= (:id who) (prop n "initiator"))))} (naming kg cg prop who id n (started id)))
+              (prop n "ended-as") (assoc :end-state (prop n "ended-as"))
+              sn (assoc :step-title (:title sn) :step-i18n (:i18n sn))
+              (seq ws) (assoc :waiting (vec (distinct (mapcat :roles ws))) :waiting-me? (boolean (some :may? ws))))))))))
 
 (defn process
   "Process `pid` of definitions graph `gid`: {:title :graph :diagram :release
@@ -191,7 +217,7 @@
   (when-let [[kg p] (readable-kg gid who)]
     (when-let [n (get-in kg [:concepts pid])]
       {:graph gid :id pid :title (or (:title n) pid) :i18n (:i18n n) :diagram (diagram kg p pid) :release (release-row (latest-approved gid))
-       :cases (vec (take 50 (mapcat #(sort-by :id (cases-in % who)) (reverse (cases-graphs (mapv :id (graphs/list-graphs)) gid pid who)))))})))
+       :cases (vec (take 500 (mapcat #(sort-by :id (cases-in % who)) (reverse (cases-graphs (mapv :id (graphs/list-graphs)) gid pid who)))))})))
 
 (defn- json-of [s] (when (string? s) (try (json/read-str s) (catch Exception _ nil))))
 
@@ -272,15 +298,19 @@
 
 (defn- ending
   "The outcomes of the step run `run` (`out` its kg's reader) that END its case:
-   those whose `next` way leads DIRECTLY to a last step — one with no way on at
-   all; a deadline way counts as onward, never as an end. → [outcome …].
+   those whose `next` way leads DIRECTLY to a last step — an END step (pack
+   1.10.0), one with no way on at all, or one whose every way on reaches an end
+   step (Notify → Closed); a deadline way counts as onward, never as an end.
+   → [outcome …].
    ponytail: one hop — an outcome reaching a last step only through automatic
    steps (Approve → Book → Done) is not told; walking them needs the pack to say
    which steps a case never waits at (every way here reaches Notify)."
   [out d run]
   (let [step (:to (first (out run "run-of")))
-        ways (group-by :from (filter #(#{"next" "deadline"} (:kind %)) (:edges d)))]
-    (vec (distinct (for [e (ways step) :when (and step (= "next" (:kind e)) (empty? (ways (:to e))))
+        ways (group-by :from (filter #(#{"next" "deadline"} (:kind %)) (:edges d)))
+        end? (set (keep #(when (= "EndStep" (:kind %)) (:id %)) (:steps d)))
+        last? (fn [s] (or (end? s) (every? (comp end? :to) (ways s))))]
+    (vec (distinct (for [e (ways step) :when (and step (= "next" (:kind e)) (last? (:to e)))
                          o (:outcomes e)]
                      o)))))
 
@@ -386,7 +416,7 @@
                         :when (and (= cid (:from e)) n (not (str/starts-with? rel pre)))]
                     {:relation rel :id (:to e) :title (or (:title n) (:to e)) :type (some-> (:kind n) typing/key-name) :fields (fields-of n)})]
         {:case (cond-> (merge {:id cid :state (prop c "state") :initiator (prop c "initiator") :release (prop c "release")
-                               :fields (fields-of c)}
+                               :end-state (prop c "ended-as") :fields (fields-of c)}
                               (naming kg gid prop who cid c (:started (first runs))))
                  (seq parts) (assoc :parts (vec (sort-by (juxt :relation :id) parts)))
                  ;; what the form picked in the graph Start ran on: ids there (an edge cannot cross graphs)

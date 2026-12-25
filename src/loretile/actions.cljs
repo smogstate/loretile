@@ -12,8 +12,8 @@
    link-ruled references (loretile.parts, `parts/input-of`); a form type
    with a wizard walks it in pages (loretile.wizard-card), the same body — a
    file field's file first to `<edge>/upload` (`fields/upload!`); the
-   answer: a new CASE ({case graph}) opens its case page (it says «Case
-   started»), a `view-text` opens as a query view, another is said under the
+   answer: a new CASE ({case graph}) — the person stays; «Case started · Open»
+   (loretile.processes), a `view-text` opens as a query view, another is said under the
    buttons with a link to what it made; a refusal in the edge's words —
    inside the dialog (its values kept), else beside the button."
   (:require ["react-dom" :refer [createPortal]]
@@ -23,6 +23,7 @@
             [loretile.fields :as fields]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
+            [loretile.notice :as notice]
             [loretile.parts :as parts]
             [loretile.scene :as scene]
             [loretile.store :as store]
@@ -66,10 +67,9 @@
       (do (add-watch store/current ::view (fn [_ _ _ now] (when (= now g) (remove-watch store/current ::view) (js/setTimeout draft! 0))))
           (set! js/location.hash (str "#/g/" (js/encodeURIComponent g)))))))
 
-;; the app's snackbar (ui/snack!, wired by loretile.core: ui requires this namespace)
-(defonce say! (atom (fn [_ & _])))
-;; the case an action just started, [graph case] — its page says so once it has read its title (loretile.processes)
-(defonce started (atom nil))
+;; the case an action just started, [graph case]: the person STAYS where they are and a notice says so with
+;; «Open» (loretile.processes watches it); a list showing it marks it for a moment
+(defonce started (r/atom nil))
 
 (defn- send!
   "Action `a` on node `node` of graph `gid` with `values` (and `more`, the
@@ -90,20 +90,22 @@
       (p/catch (fn [e] (p/rejected (ex-info (if (instance? js/TypeError e) (t :ui/action-unreachable) (ex-message e)) {}))))))
 
 (defn- done!
-  "Action `a` on [gid node] answered `v`: a view shown, a new CASE's page
-   opened (its page says «Case started» — `started`), else the answer said
-   under the buttons."
+  "Action `a` on [gid node] answered `v`: a view shown; a new CASE — the
+   person stays where they are (`started`: a notice says «Case started ·
+   Open», loretile.processes); else the answer said in a notice, with «Open»
+   when it made something."
   [gid node a v]
-  (let [k [gid node]]
+  (let [said! (fn [text href]
+                (notice/notice! {:kind :done :text (str (t :ui/action-done {"{label}" (label a)}) (when text (str " " text)))
+                                 :action (when href {:label (t :ui/action-open) :run #(set! js/location.hash href)})}))]
+    (swap! answers dissoc [gid node])
     (cond
       ;; «where is it»: its view shown on the map, its title said
-      (string? (:view-text v)) (do (swap! answers assoc k {:id (:id a) :label (label a) :text (:title v)})
+      (string? (:view-text v)) (do (said! (:title v) nil)
                                    (open-view! (or (:graph v) gid) (:view-text v)))
       (and (string? (:case v)) (string? (:graph v)))
-      (do (swap! answers dissoc k)
-          (reset! started [(:graph v) (:case v)])
-          (set! js/location.hash (link-of v)))
-      :else (swap! answers assoc k {:id (:id a) :label (label a) :href (link-of v) :text (:text v)}))
+      (reset! started [(:graph v) (:case v)])
+      :else (said! (:text v) (link-of v)))
     (swap! answered inc)))
 
 (defn run-action!
@@ -115,6 +117,12 @@
     (-> (send! gid node a values more)
         (p/then #(done! gid node a %))
         (p/catch (fn [e] (swap! answers assoc k {:id (:id a) :label (label a) :error (ex-message e)}))))))
+
+(defn action-of "Action `id` of the add-on's on [gid node] for this person, or nil (it does not apply)." [gid node id]
+  (some #(when (= id (:id %)) %) (sync/addon-actions gid node)))
+
+(defn busy? "Is action `id` on [gid node] running (sent, not yet answered)?" [gid node id]
+  (let [ans (get @answers [gid node])] (boolean (and (:busy? ans) (= id (:id ans))))))
 
 (defn- profile-of
   "Graph `gid`'s ontology — the ACTION's graph's, never the open one's: on
@@ -270,28 +278,33 @@
    at the row's end, :submit {action-id words} the form's primary button
    (else the action's name), :busy {action-id words} its button while it
    runs (else «<name>…»), :name the node's name in the dialog's header,
-   :subtitle under it}: the caller knows its add-on's actions (Flow's
+   :subtitle under it, :icons {action-id icon} — a small icon button with
+   its name as tooltip and aria-label, :hide #{action-id} — no button, the caller opens it
+   with `begin!`}: the caller knows its add-on's actions (Flow's
    Start, Cancel — loretile.processes)."
   [gid node & [opts]]
   (r/with-let [k0 [gid node]]
-    (let [{:keys [confirm apart submit busy]} opts
+    (let [{:keys [confirm apart submit busy hide icons]} opts
           as (sync/addon-actions gid node)
           k [gid node]
           {:keys [action]} (get @forms k)
           p (profile-of gid)
           open (some #(when (= action (:id %)) %) as)
-          {:keys [busy? text error] :as ans} (get @answers k)
-          href (:href ans)
+          {:keys [busy? error] :as ans} (get @answers k)
           busy-of (fn [a] (or (get busy (:id a)) (t :ui/action-sending {"{label}" (label a)})))
           sure (some #(when (= @confirming (conj k (:id %))) %) as)
           button (fn [a] ^{:key (str (:addon a) "/" (:id a))}
-                   [:button.btn.addon-action {:data-action (:id a) :disabled (boolean (or busy? (= a open))) :aria-busy (boolean (and busy? (= (:id a) (:id ans))))
-                                              :on-click #(if (get confirm (:id a)) (reset! confirming (conj k (:id a))) (begin! gid node a))}
-                    (if (and busy? (= (:id a) (:id ans))) (busy-of a) (label a))])]
+                   (let [ico (get icons (:id a)) running? (and busy? (= (:id a) (:id ans)))]
+                     ;; `icons`: a small icon button, its name its tooltip and aria-label (never the tooltip alone)
+                     [:button.btn.addon-action {:data-action (:id a) :disabled (boolean (or busy? (= a open))) :aria-busy (boolean running?)
+                                                :class (when ico "icon-action") :title (when ico (if running? (busy-of a) (label a))) :aria-label (when ico (label a))
+                                                :on-click #(if (get confirm (:id a)) (reset! confirming (conj k (:id a))) (begin! gid node a))}
+                      (cond ico [icons/icon ico] running? (busy-of a) :else (label a))]))]
       (when (or (seq as) ans)
         [:div.addon-actions
          [:div.row
-          (for [a (remove #(contains? apart (:id %)) as)] (button a))
+          ;; `hide`: actions the caller offers its own way in to (a process's Start: its start circle)
+          (for [a (remove #(or (contains? apart (:id %)) (contains? hide (:id %))) as)] (button a))
           (when-let [xs (seq (filter #(contains? apart (:id %)) as))]
             [:span.addon-actions-apart (for [a xs] (button a))])
           ;; a refusal of an action run at once: beside its button, in words
@@ -304,10 +317,6 @@
              [:button.btn.addon-action-confirm-back {:on-click #(reset! confirming nil)} (t :ui/confirm-back)]]])
          (when open
            ^{:key (str (:addon open) "/" (:id open))}
-           [dialog k open p (assoc opts :submit-label (or (get submit (:id open)) (label open)) :busy-label (busy-of open))])
-         (when (and ans (not busy?) (not error))
-           [:p.addon-action-done (t :ui/action-done {"{label}" (:label ans)})
-            (when text [:<> " " text])
-            (when href [:<> " " [:a.addon-action-link {:href href} (t :ui/action-open)]])])]))
+           [dialog k open p (assoc opts :submit-label (or (get submit (:id open)) (label open)) :busy-label (busy-of open))])]))
     ;; gone from the page: its answer with it (no stale «done» when it comes back)
     (finally (swap! answers dissoc k0))))

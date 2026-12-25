@@ -88,12 +88,20 @@
    [[:auth :directory :cache-s] :int 300]        ; a person's groups kept this many seconds; a failure → their groups as of the last sign-in
    [[:graphs :url] :string "sqlite://data/loretile.sqlite3"]   ; the event store and the projection (relative: the working dir)
    [[:conversations :url] :string nil]          ; the conversations' own SQLite file (sqlite://…); unset: conversations.sqlite3 beside the graphs file
-   [[:sessions :url] :string nil]               ; the assistant's SESSION GRAPHS and their runs, their own SQLite file (sqlite://…, wiki/AI-Platform.md § 3c); unset: sessions.sqlite3 beside the graphs file
+   [[:sessions :url] :string nil]               ; the assistant's SESSION GRAPHS and their runs, their own SQLite file (sqlite://…, wiki/Harness.md § 3.4); unset: sessions.sqlite3 beside the graphs file
    [[:sessions :days] :int 30]                  ; a session graph not kept is deleted this many days after it was last written
    [[:sessions :max-parts] :int 400]            ; a run reads at most this many parts (20 000 characters each): a larger start is refused
    [[:sessions :max-tokens] :int 5000000]       ; a run spends at most this many model tokens: past it, it fails and says so
    [[:sessions :runs-per-person] :int 2]        ; runs one person may have queued, running or waiting at once: another start is refused
    [[:sessions :runs] :int 4]                   ; runs this server reads at once: the others wait in the queue
+   [[:files :url] :string nil]                  ; the FILE STORE for originals (loretile.server.files): file:///path or s3://bucket/prefix; unset: files/ beside the graphs file
+   [[:files :region] :string nil]               ; s3: the bucket's region; unset: AWS_REGION, else AWS_DEFAULT_REGION, else us-east-1
+   [[:files :endpoint] :string nil]             ; s3: another endpoint (https://host:port, MinIO and the like), addressed path-style; unset: AWS, virtual-hosted
+   [[:files :kms-key] :string nil]              ; s3: the KMS key id objects are encrypted with (aws:kms always); unset: the bucket's AWS-managed key
+   [[:files :max-mb] :int 2048]                 ; one file at most this many MB: a larger upload is refused at its start
+   [[:files :uploads-max] :int 200]             ; uploads open on this whole server at once, however many people or browsers: another start waits (429)
+   [[:files :pending-mb] :int 20480]            ; MB of uploads on this whole server — what the open ones state, and the finished ones no reading has taken yet: past it, another start waits (429)
+   [[:files :max-text-mb] :int 32]              ; a document's TEXT a server reading takes from the store (read whole) at most this many MB — [:sessions :max-parts] 400 × 20 000 characters, up to 4 bytes each
    [[:vault :url] :string nil]               ; the vault's own SQLite file (sqlite://…), personal values (wiki/Flow.md § 2.5, E14); unset: vault.sqlite3 beside the graphs file
    [[:vault :key] :string nil]                  ; ENVIRONMENT ONLY (VAULT_KEY): 32 random bytes, base64 — the vault's AES-GCM key; never in the file, never logged; unset: personal fields are refused
    [[:addons] :addons nil]                      ; add-ons asked for a graph's problems (E13): {name {:url "https://…" :token "…"}} — POST <url>/problems {graph node?}; their actions per type (E2): served at GET <url>/actions (or :actions [{:id :type :title :when? :form? :roles? :requires?}] here), posted by the browser to <:edge, else :url>/action; :pack the URN whose names they use; their packages (packs, demos, courses) at GET <url>/packages, seeded (packages.clj)

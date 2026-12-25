@@ -446,10 +446,11 @@ leave `:embed-url` unset and the local model makes the vectors.
   cookie, HttpOnly, made at its first start) — another browser cannot read
   it by naming the same author, and the same person on another browser does
   not see it either. One not kept is deleted `[:sessions :days]` (30) days
-  after its last write. Until then the documents' text and the quotes taken
-  from them are kept in that file AS THEY ARE — not encrypted, not in the
-  vault, whatever personal data they quote: treat the file like the
-  documents themselves. A run survives a restart: it goes on from its last
+  after its last write. Until then the quotes taken from the documents are
+  kept in that file, and the documents themselves (as received, and their
+  text) in the file store below, AS THEY ARE — not in the vault, whatever
+  personal data they hold: treat the file and the store like the documents
+  themselves. A run survives a restart: it goes on from its last
   finished step. Bounds: a run reads at most `[:sessions :max-parts]` (400)
   parts and spends at most `[:sessions :max-tokens]`; one person has at most
   `[:sessions :runs-per-person]` (2) runs at once, the server reads
@@ -464,6 +465,88 @@ leave `:embed-url` unset and the local model makes the vectors.
   start time, heartbeat) in the sessions file and REFUSES TO START, saying
   why, while another live process's note is fresh (30 s) — on a restart
   after a crash, wait half a minute; a clean stop removes the note.
+- **Originals — the file store.** Every file a reading on the server takes
+  in (a document as received, and the text read out of it) is kept in a FILE
+  STORE, never in SQLite: `[:files :url]` — `file:///path` (unset: a
+  `files/` folder in the graphs file's folder) or `s3://bucket/prefix`. Files
+  are named by their content (`sha256/<hex>`): the same bytes are stored
+  once (every upload still sends its bytes — the server never tells anyone
+  a file is here). One file is at most `[:files :max-mb]` (2048) MB — with
+  s3:// at most 5 GB (5120), CopyObject's limit; one person has at most 8
+  uploads open at once, together at most twice that, and the whole server
+  at most `[:files :uploads-max]` (200), together at most `[:files :pending-mb]`
+  (20480) MB. Both sums count FINISHED uploads too until a reading takes
+  them (each as 1 MB at least; one nothing takes is let go after a day):
+  this is the bound on what uploads alone may take of the disk. With
+  sign-in on, only a person who may edit some graph uploads (403
+  otherwise). A document's text a reading takes from
+  the store is at most `[:files :max-text-mb]` (32) MB (it is read whole)
+  and must decode as UTF-8 text.
+  - With **`file://`** the browser sends a file THROUGH THE SERVER in parts
+    (8 MB each, or less when `[:server :max-request-mb]` is small), staged in
+    `file-uploads/` in the graphs file's folder until the whole file's
+    SHA-256 is checked.
+  - With **`s3://`** the browser sends it STRAIGHT TO THE BUCKET — the bytes
+    never pass the server. The server answers each upload with PRESIGNED
+    requests (15 minutes, asked again when they lapse), always to
+    `<prefix>/incoming/<upload>`: up to 16 MB one PUT whose
+    `x-amz-checksum-sha256` and length are signed, so S3 itself refuses
+    other bytes; larger, a MULTIPART upload (8–64 MB parts, each part's
+    checksum and length signed), which the server completes and copies in
+    place so S3 checksums it whole. Then the server checks the size and
+    SHA-256 and copies it to `sha256/<hex>` (metadata replaced).
+    Downloads are presigned GETs too (15 minutes, the type and
+    `Content-Disposition` named by S3). The bucket needs this **CORS** rule
+    (your app's origin in `AllowedOrigins`):
+    ```json
+    [{"AllowedOrigins": ["https://loretile.example.com"],
+      "AllowedMethods": ["PUT", "GET"],
+      "AllowedHeaders": ["content-type", "x-amz-checksum-sha256",
+                         "x-amz-server-side-encryption",
+                         "x-amz-server-side-encryption-aws-kms-key-id"],
+      "ExposeHeaders": ["ETag", "x-amz-checksum-sha256"],
+      "MaxAgeSeconds": 3000}]
+    ```
+    and these **lifecycle** rules as the backstop for uploads a crash left
+    behind (the server's hourly sweep aborts those it knows of a day old):
+    `AbortIncompleteMultipartUpload` after 1 day, and expire objects under
+    `<prefix>/incoming/` after 1 day. A file read is never shown as part of
+    the app (see below); a PDF downloads.
+  A file is kept while something holds it — today only SESSIONS hold files
+  (the session that read it; an upload nothing took is let go a day after
+  its last part) — and deleted when nothing does: a session expired, or a
+  graph deleted, lets go of what it held (a node's personal-data erasure,
+  `POST /api/graph/vault {op: "erase", node}`, will let go of the node's
+  files once data graphs hold them). The server SWEEPS hourly: uploads
+  nobody took, files nothing holds, a delete the store refused (kept and
+  tried again). Who may read a file: who brought it, and who may read a
+  graph or session holding it (a session only its starter). A file read
+  from the server is never shown as part of the app: plain text for html, a
+  download unless an image, audio or video (a PDF downloads), `nosniff`, a
+  sandbox.
+  **S3**: the bucket's region `[:files :region]` (else `AWS_REGION`, else
+  `AWS_DEFAULT_REGION`); credentials only from `AWS_ACCESS_KEY_ID` /
+  `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN`, else the ECS task role, else
+  the EC2 instance role (IMDSv2) — never the config file (a presigned
+  request carries the role's session token: it holds at most as long as
+  the role's keys). The role needs on the bucket `s3:PutObject`,
+  `s3:GetObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload`,
+  `s3:ListBucket` (a missing object then answers 404, not 403) and
+  `s3:ListBucketMultipartUploads`, and `kms:GenerateDataKey` /
+  `kms:Decrypt` on the key. Every object is written with server-side
+  encryption `aws:kms` — the key `[:files :kms-key]`, unset the bucket's
+  AWS-managed key. Another S3-compatible store (MinIO and the like):
+  `[:files :endpoint]` (`https://host:port`), addressed path-style — it
+  must support SHA-256 checksums and be reached over https (the page may
+  connect only to https origins — its content security policy).
+  **Retention** is the bucket's: the server sets no expiry on an original —
+  set a LIFECYCLE rule on the bucket (e.g. expire objects under the prefix
+  after the period your evidence must be kept, and noncurrent versions after
+  30 days). **Backups**: turn on the bucket's VERSIONING — the bucket keeps
+  its own history. On a versioned bucket a deleted file (an erasure
+  included) is gone only once its noncurrent versions expire: the lifecycle
+  rule above completes it. A `file://` folder is backed up with the four
+  SQLite files (copy it after them: a file the graphs file names is then there).
 - **Personal data** (a field an ontology declares `personal: true`) is kept
   in a THIRD file, the vault — `[:vault :url]`, by default `vault.sqlite3` in
   the graphs file's folder — never in the graphs file: the graph holds a
@@ -478,7 +561,9 @@ leave `:embed-url` unset and the local model makes the vectors.
   start and daily). The key cannot be rotated yet.
 - **Backup:** there are FOUR files — back them up together, in this order:
   the graphs file, the conversations file, the vault, then the sessions file
-  (its session graphs and its `runs` table — what each run is doing). Copy
+  (its session graphs and its `runs` table — what each run is doing) — and
+  the file store's folder after them when it is `file://` (an S3 bucket
+  keeps its own versions). Copy
   them while the server is stopped, or use SQLite's online backup on each
   (`sqlite3 loretile.sqlite3 ".backup backup.sqlite3"`,
   `sqlite3 conversations.sqlite3 ".backup conversations-backup.sqlite3"`,
@@ -1170,6 +1255,14 @@ opens a demo this way (one copy per browser).
 | `[:sessions :max-tokens]` | `SESSIONS_MAX_TOKENS` | `5000000` | a run spends at most this many model tokens; past it, it fails and says so |
 | `[:sessions :runs-per-person]` | `SESSIONS_RUNS_PER_PERSON` | `2` | runs one person may have queued, running or waiting at once |
 | `[:sessions :runs]` | `SESSIONS_RUNS` | `4` | runs the server reads at once; the others wait in the queue |
+| `[:files :url]` | `FILES_URL` | — | the file store for originals: `file:///path` or `s3://bucket/prefix`; unset: `files/` in the graphs file's folder |
+| `[:files :region]` | `FILES_REGION` | — | S3: the bucket's region; unset: `AWS_REGION`, else `AWS_DEFAULT_REGION`, else `us-east-1` |
+| `[:files :endpoint]` | `FILES_ENDPOINT` | — | S3: another endpoint (`https://host:port` — MinIO and the like), addressed path-style; unset: AWS, virtual-hosted |
+| `[:files :kms-key]` | `FILES_KMS_KEY` | — | S3: the KMS key id objects are encrypted with (always `aws:kms`); unset: the bucket's AWS-managed key |
+| `[:files :max-mb]` | `FILES_MAX_MB` | `2048` | one file at most this many MB: a larger upload is refused at its start |
+| `[:files :uploads-max]` | `FILES_UPLOADS_MAX` | `200` | uploads open on the whole server at once, however many people or browsers (with sign-in off a client can make up browsers): another start waits (429) |
+| `[:files :pending-mb]` | `FILES_PENDING_MB` | `20480` | MB of uploads on the whole server at once — what the open ones state, and the finished ones no reading has taken yet (let go after a day): past it another start waits (429) — the bound on staged (file://), pending (s3://) and unread bytes |
+| `[:files :max-text-mb]` | `FILES_MAX_TEXT_MB` | `32` | a document's text a server reading takes from the store (read whole) at most this many MB — `[:sessions :max-parts]` × 20 000 characters, up to 4 bytes each |
 | `[:vault :url]` | `VAULT_URL` | — | the vault's own SQLite file (`sqlite://…`) — personal field values; unset: `vault.sqlite3` in the graphs file's folder |
 | `[:vault :key]` | `VAULT_KEY` | — | ENVIRONMENT ONLY (refused in the file): 32 random bytes, base64 (`openssl rand -base64 32`) — the key the vault encrypts with; unset: writes of personal fields are refused |
 | `[:addons]` | `ADDONS` | — | add-ons asked for a graph's problems, `{name {:url "https://…" :token "…"}}` (EDN): `POST <url>/problems {graph, node?, locale?}` → `[{node?, text, severity}]`, shown with the graph's gaps; their actions per type: `GET <url>/actions` → `[{id, type, title, when?, form?, roles?, requires?}]` (or `:actions [...]` here, the same shape), posted by the browser to `<:edge, else :url>/action` with a ticket (`[:clients <name> :ticket-key]` needed); `:pack "urn:…"` the pack whose names they use; their own graphs (packs, demos, courses) at `GET <url>/packages?locale=…` → `{packages: [{id, version, sha256, log \| url, filters?, tiles?, requires?}]}`, seeded read-only (404: none) |

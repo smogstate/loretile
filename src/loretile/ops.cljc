@@ -13,6 +13,14 @@
   ([ops] (change ops nil))
   ([ops edit] (cond-> {:ev/type :change :ops (vec ops)} edit (assoc :edit edit))))
 
+(defn based
+  "Change `e` as made against the graph at event `head` (a card proposed
+   then: the event count its rows stood at, store/seed-head): the guard
+   refuses it (:stale-base) when what it writes changed since. No head (0,
+   nil): as without."
+  [e head]
+  (cond-> e (pos-int? head) (assoc :ev/base head)))
+
 (defn- props [m] (dissoc m :id))
 (defn- edge-op [op {:keys [from type to]} & [p]] (cond-> [op from type to] p (conj p)))
 

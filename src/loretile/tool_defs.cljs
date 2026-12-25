@@ -235,7 +235,7 @@
  {:name "search-sessions" :confirm :auto
   :args {:query "words"}
   ;; i18n-ignore
-  :doc "найти СВОИ прошлые сессии ассистента на сервере (прочитанные документы и что в них найдено) по словам — в названии, документах, кандидатах, репликах; вернёт id сессии, название, когда, сколько документов и кандидатов, состояние. Чтобы продолжить одну — предложи load-session"
+  :doc "найти СВОИ прошлые сессии ассистента на сервере (прочитанные документы и что в них найдено) по словам и по смыслу — в названии, документах, кандидатах, решениях, вопросах; лучшие первыми; вернёт id сессии, название, когда, сколько документов и кандидатов, состояние, что совпало. Чтобы продолжить одну — предложи load-session"
   :handler (fn [_ {:keys [query]}]
              (-> (chat/refresh-sessions! (str query))
                  (p/then (fn [ss]
@@ -243,7 +243,8 @@
                              (str "no session of yours matches «" query "»")
                              (str/join "\n" (for [s (take 10 ss)]
                                               (str (:session s) " — «" (:title s) "», " (chat/session-when (:at s)) ", "
-                                                   (:documents s) " documents, " (:candidates s) " candidates, " (:state s)))))))))})
+                                                   (:documents s) " documents, " (:candidates s) " candidates, " (:state s)
+                                                   (when-let [{:keys [why text]} (:match s)] (str " · matched by " why ": " text))))))))))})
 
 (tools/register!
  {:name "load-session" :confirm :action

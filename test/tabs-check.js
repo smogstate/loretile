@@ -69,13 +69,13 @@ const A = 'urn:test:alpha', B = 'urn:test:beta';
     await sleep(3000);
     await t1.bringToFront();
     let snack = '';
-    for (let i = 0; i < 20 && !snack; i++) { snack = await t1.$eval('.snack', (e) => e.textContent).catch(() => ''); if (!snack) await sleep(100); }
+    for (let i = 0; i < 20 && !snack; i++) { snack = await t1.$eval('.notice', (e) => e.textContent).catch(() => ''); if (!snack) await sleep(100); }
     check(/«Альфа» удалён в другой вкладке/.test(snack), 'tab 1 gets a neutral notice: ' + snack);
     check(await banner(t1) === '', 'no error banner in tab 1: ' + await banner(t1));
     check(await t1.evaluate(() => location.hash) === '#/graphs' && await t1.$('.graphs-page, .graphs') !== null, 'tab 1 is on the Graphs view');
     check(await current(t1) === B, 'tab 1 left the deleted graph for the one left (B)');
-    await sleep(3000);
-    check(!(await t1.$('.snack')), 'the notice goes on its own (never stale)');
+    await sleep(5000);
+    check(!(await t1.$('.notice')), 'the notice goes on its own (never stale)');
     check(await current(t2) === B && await banner(t2) === '', 'tab 2 is untouched');
   } finally {
     await browser.close();

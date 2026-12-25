@@ -288,7 +288,7 @@ const STATE = () => {
     await page.click('.vb-link'); await sleep(400);
     const clip = await page.evaluate(() => navigator.clipboard.readText()).catch((e) => 'unread: ' + e.message);
     check(clip === app.base.replace(/\/$/, '') + '/#/v/' + vid || clip.endsWith('#/v/' + vid), `«Copy link» puts the view's address in the clipboard: ${clip}`);
-    check(/Ссылка скопирована/.test(await page.$eval('.snack', (e) => e.textContent).catch(() => '')), 'and a snack says so');
+    check(/Ссылка скопирована/.test(await page.$eval('.notice', (e) => e.textContent).catch(() => '')), 'and a snack says so');
     await page.click('.views-btn'); await page.waitForSelector('.views-menu .view-link', { timeout: 5000 }).catch(() => {});
     check(!!(await page.$('.views-menu .view-link')), 'a saved view\'s row in the menu copies its link too');
     await page.click('.views-btn');

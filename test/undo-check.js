@@ -63,7 +63,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await page.$('.prop-row') !== null, 'Ctrl+Z inside a text field leaves the graph alone');
   await key('KeyZ');
   check(await page.$('.prop-row') === null && /"срок" nil/.test(await log()), 'Ctrl+Z reverses the property — a new change, nothing erased');
-  check(/Отменено/.test(await page.$eval('.snack', (e) => e.textContent).catch(() => '')), 'and says so');
+  check(/Отменено/.test(await page.$eval('.notice', (e) => e.textContent).catch(() => '')), 'and says so');
 
   // undo the node itself, then redo it
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(500);
@@ -75,7 +75,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await key('KeyY');
   check(((await log()).match(/"срок" "3 дня"/g) || []).length === 2, 'Ctrl+Y redoes the earlier undo — the property is back');
   await key('KeyY');
-  check(/Нечего возвращать/.test(await page.$eval('.snack', (e) => e.textContent).catch(() => '')), 'nothing more to redo, and it says so');
+  check(/Нечего возвращать/.test(await page.$eval('.notice', (e) => e.textContent).catch(() => '')), 'nothing more to redo, and it says so');
 
   // the palette offers both
   await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control'); await sleep(300);
@@ -86,7 +86,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   // a fresh edit forgets what was undone
   await addNode('Третья');
   await key('KeyY');
-  check(await nodes() === 3 && /Нечего возвращать/.test(await page.$eval('.snack', (e) => e.textContent).catch(() => '')),
+  check(await nodes() === 3 && /Нечего возвращать/.test(await page.$eval('.notice', (e) => e.textContent).catch(() => '')),
     'after a fresh edit there is nothing to redo');
   // the log only grew: every undo is an appended change
   // three nodes made by hand, each creation still there; 10 changes = the graph
@@ -99,18 +99,23 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   // VISIBLE UNDO (2026-12-05): a snackbar after each edit, its «Отменить»
   // undoes, the undo's «Вернуть» redoes; the rail's ↶ only while there is
   // something to undo — at 390 px on a touch screen too
-  const snack = () => page.$eval('.snack', (e) => e.textContent).catch(() => '');
+  const snack = () => page.$eval('.notice', (e) => e.textContent).catch(() => '');
   const undoBtn = () => page.$('.rail .nav-undo');
   const tap = async (sel) => { const el = await page.$(sel); if (!el) return false; await el.tap(); return true; };
   await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await sleep(400);
   await addNode('Четвёртая', 'Section');
   check(/Добавлено: «Четвёртая»/.test(await snack()) && /Отменить/.test(await snack()), 'after an edit: its words and «Отменить» in the snackbar: ' + await snack());
+  // the notice has the peer pills' look: a pill bottom-right, a round icon (aria-hidden), its kind's class
+  const look = await page.$eval('.peer-pills .notice', (e) => { const i = e.querySelector('.notice-ico'); const r = i.getBoundingClientRect(), cs = getComputedStyle(i);
+    return { kind: e.className, role: e.getAttribute('role'), round: cs.borderRadius === '50%' && Math.abs(r.width - r.height) < 1, hidden: i.querySelector('svg').getAttribute('aria-hidden'),
+      x: e.querySelector('.notice-x') !== null, right: innerWidth - e.getBoundingClientRect().right < 120 }; }).catch((e) => ({ e: String(e) }));
+  check(/\bundo\b/.test(look.kind) && look.role === 'status' && look.round && look.hidden === 'true' && look.x && look.right, 'the notice is a pill: a round icon, «undo», status, ×, bottom-right: ' + JSON.stringify(look));
   check(!!(await undoBtn()), 'the rail offers ↶ when there is something to undo');
   const title = await page.$eval('.rail .nav-undo', (e) => e.getAttribute('title') + '|' + e.getAttribute('aria-label'));
   check(/Ctrl\+Z/.test(title) && /Отменить/.test(title), 'the rail\'s ↶ names itself and its shortcut: ' + title);
-  await page.click('.snack .snack-act'); await sleep(600);
+  await page.click('.notice .notice-act'); await sleep(600);
   check(await nodes() === 3 && /Отменено/.test(await snack()) && /Вернуть/.test(await snack()), 'the snackbar\'s «Отменить» undoes, then offers «Вернуть»: ' + await snack());
-  await page.click('.snack .snack-act'); await sleep(600);
+  await page.click('.notice .notice-act'); await sleep(600);
   check(await nodes() === 4 && /Возвращено/.test(await snack()), '«Вернуть» redoes it');
 
   // a field edit in the popup: one edit, one snackbar
@@ -140,11 +145,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await addNode('С телефона');
   const n5 = await nodes();
   check(!!(await undoBtn()), 'on a phone the rail offers ↶ after an edit');
-  const box = await page.$eval('.snack', (e) => { const r = e.getBoundingClientRect(); return [r.left, r.right, innerWidth]; }).catch(() => [0, 0, 0]);
+  const box = await page.$eval('.notice', (e) => { const r = e.getBoundingClientRect(); return [r.left, r.right, innerWidth]; }).catch(() => [0, 0, 0]);
   check(box[0] >= 0 && box[1] <= box[2], 'the snackbar fits the phone\'s width ' + JSON.stringify(box));
   await tap('.rail .nav-undo'); await sleep(700);
   check(await nodes() === n5 - 1 && /Вернуть/.test(await snack()), 'a tap on ↶ undoes it');
-  await tap('.snack .snack-act'); await sleep(700);
+  await tap('.notice .notice-act'); await sleep(700);
   check(await nodes() === n5, 'a tap on «Вернуть» redoes it');
 
   await browser.close();

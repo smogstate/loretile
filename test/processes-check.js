@@ -25,6 +25,7 @@ const net = require('net');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 const { startApp, packagesFrom } = require('./lib/app');
+const N = require('./lib/notice');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -138,7 +139,10 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         // and a part it made: collateral the application owns
         { id: `${C}/pledges/0`, type: 'Collateral', title: 'Flat in Vienna', properties: { kind: 'property', value: 250000 } },
         { id: 'c-000000000002', type: 'LoanApplication', title: 'Loan approval c-000000000002', properties: { amount: 5000, term_months: 12, income: 3000, debt: 0, segment: 'retail',
-          applicant_name: 'Bob Byte', birth_date: '1990-01-01', iban: 'DE89370400440532013000', 'flow/initiator': ADA, 'flow/release': rel, 'flow/state': 'completed' } },
+          applicant_name: 'Bob Byte', birth_date: '1990-01-01', iban: 'DE89370400440532013000', 'flow/initiator': ADA, 'flow/release': rel, 'flow/state': 'completed', 'flow/ended-as': 'approved' } },
+        // a case of a release without end states: completed, no `ended-as`
+        { id: 'c-000000000003', type: 'LoanApplication', title: 'Application of Cyd', properties: { amount: 7000, term_months: 12, income: 3000, debt: 0, segment: 'retail',
+          applicant_name: 'Cyd Chip', birth_date: '1991-01-01', iban: 'DE89370400440532013000', 'flow/initiator': ADA, 'flow/release': rel, 'flow/state': 'completed' } },
         { id: 'c-000000000002/1-receive', type: 'flow/StepRun', title: 'receive', properties: { 'flow/started-at': t(0), 'flow/ended-at': t(1), 'flow/outcome': 'received', 'flow/command': 'c-000000000002/1' } },
         run('receive', 1, 0, 1, 'received'), run('credit-check', 2, 1, 2, 'ok'), run('fraud-check', 3, 1, 3, 'clear'),
         run('score', 4, 3, 4, 'low'), run('pre-assess', 5, 4, 5, 'approve'), run('approve', 6, 5, null, null),
@@ -205,7 +209,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await page.$('.home-plus-menu') !== null && await page.$('.home-add-processes') === null && await page.$('.home-add-flow-health') === null,
         '(a) Home\'s «+» offers no Flow kind');
       await page.goto(none.base + '#/processes', { waitUntil: 'networkidle0' }); await sleep(500);
-      check(await page.$('.proc-page') === null && await page.$('.proc-unavailable') === null, '(a) #/processes shows nothing of Flow');
+      check(await page.$('.proc-page, .processes-page') === null && await page.$('.proc-unavailable') === null, '(a) #/processes shows nothing of Flow');
       await page.goto(none.base + '#/g/' + encodeURIComponent(CG) + '/case/' + C, { waitUntil: 'networkidle0' }); await sleep(500);
       check(await page.$('.proc-page') === null, '(a) no case page route');
       const api = await fetch(none.base + 'api/processes', { method: 'POST', headers: { 'content-type': 'application/edn', LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES, origin: none.base.replace(/\/$/, '') }, body: '{:op "list"}' });
@@ -226,26 +230,85 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       // the packages are served in English, the page read in Russian: shipped names follow the reader (profile/shown)
       const row = '.proc-row[data-process="loan-approval"]';
       const rowText = await page.$eval(row, (e) => e.textContent);
-      check(/Кредитование — процессы/.test(rowText) && /Выпуск r\d+/.test(rowText), '(b) its definitions graph and its approved release: ' + rowText);
+      // laid out as the Graphs view's row: title and tags, the meta line, «⋯» at the end
+      const shown = await page.$eval(row, (e) => [e.querySelector(':scope > .entity-head .kind-tag.proc-release'), e.querySelector(':scope > .entity-meta')].map((x) => x && x.textContent)).catch(() => []);
+      check(/^Версия \d+$/.test(shown[0]) && /^действует с /.test(shown[1]) && !/r\d|Выпуск/.test(shown.join(' ')), '(b) its version as a person reads it — a tag, and since when in the meta line; no release id at first level: ' + JSON.stringify(shown));
+      check(await page.$eval(`${row} > .entity-actions > details.more-menu`, (d) => !d.open && /Кредитование — процессы/.test(d.textContent) && /Выпуск r\d+/.test(d.textContent)).catch(() => false),
+        '(b) its definitions graph and its approved release behind the row\'s closed «⋯»: ' + rowText);
+      check(await page.$('.settings-page.processes-page .entity-list > li.entity-row.proc-row') !== null, '(b) the Graphs view\'s page and row (settings-page, entity-list, entity-row)');
+      check(/Процесс — это набор шагов/.test(await page.$eval('.proc-intro', (e) => e.textContent).catch(() => '')), '(b) the page says what a process and a case are');
+      const ended = await page.$eval(`${row} .proc-count[data-end="approved"]`, (e) => e.textContent).catch(() => '');
+      const completed = await page.$eval(`${row} .proc-count[data-state="completed"]`, (e) => e.textContent).catch(() => '');
+      check(ended === 'одобрено 1' && completed === 'завершено 1', '(b) the ended cases counted by how they ended, one no end step named as completed: ' + ended + ' | ' + completed);
       const running = await page.$eval(`${row} .proc-count[data-state="running"] b`, (e) => e.textContent).catch(() => '');
       check(running === '1', '(b) cases by state, read from its cases graph: running ' + running);
       check(await page.$$eval('.proc-row', (rs) => rs.map((r) => r.dataset.process)).then((ps) => ps.includes('fraud-review') && ps.includes('borrower-watch')),
         '(b) every process of the definitions graph has its row');
-      check(await until(page, (r) => document.querySelector(r + ' .addon-action[data-action="start"]'), 10000, row), '(b) «Начать» on the row (the actions door)');
       check(await page.$('.proc-health.ok') !== null, '(b) an operator sees Flow reachable: ' + await page.$eval('.proc-health', (e) => e.textContent).catch(() => '(none)'));
-      await page.click(`${row} .addon-action[data-action="start"]`);
+      const hl = await page.$eval('.proc-health', (e) => ({ t: e.textContent, title: e.title, h: e.getBoundingClientRect().height, lh: parseFloat(getComputedStyle(e).lineHeight) || 20 })).catch(() => ({}));
+      check(hl.t === 'Flow на связи' && /^последний ответ /.test(hl.title) && hl.h < 1.6 * hl.lh,
+        '(b) the health line: one short line (no stopped cases → no count), the last answer on hover: ' + JSON.stringify(hl));
+      check(await page.$$eval('.proc-row > .entity-head', (hs) => hs.every((h) => h.firstElementChild.matches('svg.kind-ico[aria-hidden=true]'))), '(b) each row\'s kind glyph before its title, as a graph row\'s');
+      // no Start on the list (a case starts on the process page); the whole row leads there, its one link the title
+      check(await page.$('.proc-row .addon-action') === null, '(b) no row has an add-on action (no «Начать» on the list)');
+      check(await page.$$eval('.proc-row', (rs) => rs.every((r) => [...r.querySelectorAll('a, button, input, select, textarea, [tabindex], [role=button]')].length === 1
+        && r.querySelector('a.proc-title'))), '(b) each row: one interactive element, its title link (besides the «⋯» toggle)');
+      // the Graphs view's chips and title search (listing/filter-bar): counts that match the rows, a chip of 0 absent
+      const chips = await page.$$eval('.processes-page .filter-chip', (cs) => cs.map((c) => [c.dataset.filter, +c.querySelector('.chip-n').textContent]));
+      const nRows = async () => page.$$eval('.proc-row', (rs) => rs.length);
+      const total = await nRows();
+      check(chips.length >= 2 && chips[0][0] === 'all' && chips[0][1] === total && chips.every(([, n]) => n > 0), '(b) chips with counts, All first, none of 0: ' + JSON.stringify(chips));
+      for (const [k, n] of chips) {
+        await page.click(`.processes-page .filter-chip[data-filter="${k}"]`); await sleep(150);
+        check(await nRows() === n && await page.$eval(`.filter-chip[data-filter="${k}"]`, (c) => c.getAttribute('aria-pressed') === 'true'), `(b) the chip «${k}» shows its ${n} row(s)`);
+      }
+      if (chips.some(([k]) => k === 'running')) { await page.click('.filter-chip[data-filter="running"]'); await sleep(150); }
+      check(await page.$$eval('.proc-row', (rs) => rs.map((r) => r.dataset.process).join()) === 'loan-approval', '(b) «В работе»: only the process with a running case');
+      await page.reload({ waitUntil: 'networkidle0' });
+      check(await until(page, () => document.querySelector('.filter-chip[data-filter="running"][aria-pressed="true"]') && document.querySelectorAll('.proc-row').length === 1, 10000)
+        && await page.evaluate(() => localStorage.getItem('loretile-processes-filter')) === 'running', '(b) the chip chosen survives a reload (loretile-processes-filter)');
+      await page.click('.filter-chip[data-filter="all"]'); await sleep(150);
+      await page.type('.processes-page .graph-search', 'одобр'); await sleep(200);
+      check(await page.$$eval('.proc-row', (rs) => rs.map((r) => r.dataset.process).join()) === 'loan-approval', '(b) the title search narrows by the shown title, case ignored');
+      await page.click('.processes-page .graph-search', { clickCount: 3 }); await page.keyboard.type('zzz'); await sleep(200);
+      check(await page.$('.proc-row') === null && await page.$('.processes-page .filter-none .filter-show-all') !== null, '(b) nothing matches: said, with «Показать все»');
+      await page.click('.filter-show-all'); await sleep(200);
+      check(await nRows() === total, '(b) «Показать все» brings every row back');
+      const procTitle = await page.$eval(`${row} .proc-title`, (e) => e.textContent);
+      const metaAt = await page.$eval(row, (e) => { const b = e.getBoundingClientRect(); return { x: b.left + b.width * 0.6, y: b.bottom - 8 }; });
+      await page.mouse.click(metaAt.x, metaAt.y);   // beside the title: blank space of the row
+      check(await until(page, () => /\/process\/loan-approval$/.test(location.hash), 8000), '(b) a click anywhere on the row opens the process page: ' + await page.evaluate(() => location.hash));
+      await page.goto(live.base + '#/processes', { waitUntil: 'networkidle0' });
+      await until(page, (r) => document.querySelector(r + ' .proc-title'), 10000, row);
+      await page.focus(`${row} .proc-title`); await page.keyboard.press('Enter');
+      check(await until(page, () => /\/process\/loan-approval$/.test(location.hash), 8000), '(b) and from the keyboard: the title link, Enter');
+      // the START EVENT is the way in: a ring left of the first step, «Начать» under it; no Start button on the page
+      const start = '.proc-process .proc-start .proc-start-ring';
+      check(await until(page, (s) => document.querySelector(s), 10000, start), '(b) the start event on the process page');
+      check(await page.$('.proc-process .addon-action[data-action="start"]') === null
+        && await page.$eval('.proc-process .proc-start', (g) => g.getAttribute('role') === 'button' && g.tabIndex === 0 && /Начать дело процесса/.test(g.getAttribute('aria-label'))
+          && g.querySelector('.proc-start-label').textContent === 'Начать'),
+        '(b) no Start button; the start event a button reached by the keyboard, labelled «Начать»');
+      const geoS = await page.evaluate(() => { const r = document.querySelector('.proc-start-ring').getBoundingClientRect(), f = document.querySelector('.proc-step[data-step="receive"]').getBoundingClientRect();
+        return { right: r.right, left: f.left, cy: r.top + r.height / 2, ft: f.top, fb: f.bottom }; });
+      check(geoS.right < geoS.left && geoS.cy > geoS.ft && geoS.cy < geoS.fb, '(b) the start event left of the first step, level with it: ' + JSON.stringify(geoS));
+      check(await page.$eval('.proc-start .proc-trigger[data-trigger="webhook"] title', (e) => e.textContent).then((x) => /CRM|crm|Вебхук|Webhook/.test(x)).catch(() => false),
+        '(b) its trigger (the CRM\'s webhook) a badge on it, with a tooltip');
+      await page.$eval('.proc-process .proc-start', (g) => g.focus()); await page.keyboard.press('Enter');
+      check(await until(page, () => document.querySelector('.modal .action-dialog[role=dialog]'), 5000), '(b) Enter on the start event opens the Start form');
+      await page.keyboard.press('Escape'); await until(page, () => !document.querySelector('.action-dialog'), 3000); await sleep(400);
+      await page.click(start);
       const dlg = '.modal .action-dialog';
       check(await until(page, (r) => document.querySelectorAll('.modal .action-dialog[role=dialog]').length === 1 && document.querySelector(r + ' .addon-action-form .fields-form'), 5000, dlg),
         '(b) Start opens ONE dialog with the case type\'s form');
-      check(await page.$(`${row} .addon-action-form`) === null, '(b) nothing unfolds inline under the row');
-      const procTitle = await page.$eval(`${row} .proc-title`, (e) => e.textContent);
+      check(await page.$('.proc-process .addon-action-form') === null, '(b) nothing unfolds inline on the page');
       const head = await page.$eval(`${dlg} h3`, (e) => e.textContent).catch(() => ''), sub = await page.$eval(`${dlg} .action-dialog-sub`, (e) => e.textContent).catch(() => '');
-      check(head === `Начать «${procTitle}»` && /^Выпуск r\d+$/.test(sub) && await page.$(`${dlg} .action-dialog-x[aria-label]`) !== null,
+      check(head === `Начать «${procTitle}»` && /^Версия \d+$/.test(sub) && await page.$(`${dlg} .action-dialog-x[aria-label]`) !== null,
         '(b) its header: the process and its release, a close icon: ' + head + ' / ' + sub);
       // its parts and references read from the ACTION's graph's ontology (the definitions graph's copy), not the open graph's
       check(await until(page, (r) => document.querySelector(r + ' .addon-action-form .parts-group[data-relation="pledges"]')
         && document.querySelector(r + ' .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-input'), 10000, dlg),
-        '(b) the Start form on #/processes offers its parts (pledges) and a picker for its reference (guaranteed-by): '
+        '(b) the Start form on the process page offers its parts (pledges) and a picker for its reference (guaranteed-by): '
         + await page.$$eval(`${dlg} .addon-action-form [data-relation]`, (es) => es.map((e) => e.dataset.relation).join(',')));
       // the form's polish: each field's own example (none from the money type on every amount), the action's name on its button, room between the buttons
       const ph = await page.$$eval(`${dlg} .addon-action-form .fields-form input.field-input`, (es) => es.map((e) => e.placeholder));
@@ -279,7 +342,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       await page.keyboard.press('Escape');
       check(await until(page, () => !document.querySelector('.action-dialog'), 3000), '(b) Esc closes the dialog');
       await sleep(500);
-      await page.click(`${row} .addon-action[data-action="start"]`);
+      await page.click(start);
       check(await until(page, () => document.querySelector('.action-dialog .wizard-draft .wizard-resume'), 8000), '(b) opened again: the draft offered');
       await page.click('.action-dialog .wizard-resume'); await sleep(200);
       check((await page.$$eval('.action-dialog .fields-form input.field-input', (es) => es.map((e) => e.value))).includes('Ada'), '(b) Resume: the value typed is back');
@@ -289,7 +352,8 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       for (const [vp, name] of [[{ width: 600, height: 1000, deviceScaleFactor: 2 }, 'tablet'], [{ width: 390, height: 844, deviceScaleFactor: 2, hasTouch: true, isMobile: true }, 'phone']]) {
         await page.setViewport(vp); await sleep(300);
         await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
-        await page.click(`${row} .addon-action[data-action="start"]`);
+        await until(page, (s) => document.querySelector(s), 10000, start);   // a viewport turned mobile reloads the page
+        await page.click(start);
         await until(page, () => document.querySelector('.action-dialog .fields-form'), 5000);
         const geo = await page.evaluate(() => { const d = document.querySelector('.action-dialog').getBoundingClientRect(), f = document.querySelector('.action-dialog .wizard-foot').getBoundingClientRect();
           return { l: d.left, t: d.top, w: d.width, h: d.height, fb: f.bottom, W: innerWidth, H: innerHeight }; });
@@ -302,34 +366,112 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         check(await until(page, () => !document.querySelector('.action-dialog'), 3000), `(b) ${name}: the close icon closes it`);
         await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
       }
-      await page.setViewport({ width: 1280, height: 900 }); await until(page, (r) => document.querySelector(r + ' .addon-action[data-action="start"]'), 10000, row);
-      await page.click(`${row} .addon-action[data-action="start"]`);
+      await page.setViewport({ width: 1280, height: 900 }); await until(page, (s) => document.querySelector(s), 10000, start);
+      await page.click(start);
       await until(page, () => document.querySelector('.action-dialog .wizard-draft'), 5000); await sleep(300);   // the draft kept by Cancel, offered
       if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'start-dialog-1280.png') });
       await page.click('.action-dialog .wizard-discard'); await sleep(200);
       await page.click(`${dlg} .addon-action-cancel`); await until(page, () => !document.querySelector('.action-dialog'), 3000);
       // an action with NO fields (Borrower watch): one tap starts it — «Запускается…» — then its case page, said by the snackbar
-      const watch = '.proc-row[data-process="borrower-watch"]';
-      await page.click(`${watch} .addon-action[data-action="start"]`);
-      check(await until(page, (w) => (document.querySelector(w + ' .addon-action[data-action="start"]') || {}).textContent === 'Запускается…', 2000, watch)
-        && await page.$('.action-dialog') === null, '(b) no fields: no dialog, the button says «Запускается…»');
-      check(await until(page, (c) => location.hash.endsWith('/case/' + c), 8000, C), '(b) then the new case\'s page: ' + await page.evaluate(() => location.hash));
-      check(await until(page, () => /Дело начато · Application of Ada/.test((document.querySelector('.snack') || {}).textContent || ''), 8000),
-        '(b) the snackbar: «Дело начато · <its title>»: ' + await page.$eval('.snack', (e) => e.textContent).catch(() => '(none)'));
-      if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'started-case-1280.png') });
+      await page.goto(live.base + '#/g/' + encodeURIComponent(DEFS) + '/process/borrower-watch', { waitUntil: 'networkidle0' });
+      await until(page, (s) => document.querySelector(s) && /Наблюдение/.test((document.querySelector('.proc-process h2') || {}).textContent || ''), 10000, start);
+      await sleep(300);
+      await page.click(start);
+      check(await until(page, () => (document.querySelector('.proc-start-label') || {}).textContent === 'Запускается…', 2000)
+        && await page.$('.action-dialog') === null, '(b) no fields: no dialog, the start event says «Запускается…»');
+      // the person STAYS where they are: the snackbar says it, «Открыть» goes to the case page
+      check(await until(page, () => /Дело начато: Application of Ada/.test((document.querySelector('.notice') || {}).textContent || '')
+        && (document.querySelector('.notice .notice-act') || {}).textContent === 'Открыть', 8000),
+        '(b) the snackbar: «Дело начато: <its title> · Открыть»: ' + await page.$eval('.notice', (e) => e.textContent).catch(() => '(none)'));
+      check(/\/process\/borrower-watch$/.test(await page.evaluate(() => location.hash)) && await page.$eval('.notice', (e) => e.getAttribute('role') === 'status'),
+        '(b) still on the process page; the snackbar a live region');
+      check(await page.$('.proc-process .addon-action-done') === null && await page.$eval('.notice', (e) => e.classList.contains('done')),
+        '(b) a done notice, and no inline line under Start echoing it');
+      const under = await N.covered(page);
+      check(under.length === 0, '(b) the Start notice covers no control of the process page' + (under.length ? ': ' + under.join(', ') : ''));
+      if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'snackbar-1280.png') });
+      // a Cases tab opened meanwhile: the case just started at the top, marked for a moment
+      await page.evaluate((h) => { location.hash = h; }, '#/g/' + encodeURIComponent(DEFS) + '/process/loan-approval');
+      await until(page, () => document.querySelector('.proc-tabs [data-tab="cases"]') && /Одобрение кредита/.test((document.querySelector('.proc-process h2') || {}).textContent || ''), 10000);
+      await page.evaluate(() => document.querySelector('.proc-tabs [data-tab="cases"]').click());
+      check(await until(page, (c) => { const r = document.querySelector('.proc-case-list > .proc-case-row'); return r && r.dataset.case === c && r.classList.contains('fresh'); }, 4000, C),
+        '(b) the Cases tab: the new case first, marked');
+      // the snackbar's «Открыть» — on a start again (an action's snack does not follow to another page): the case page
+      await page.evaluate((h) => { location.hash = h; }, '#/g/' + encodeURIComponent(DEFS) + '/process/borrower-watch');
+      await until(page, (s) => document.querySelector(s) && /Наблюдение/.test((document.querySelector('.proc-process h2') || {}).textContent || ''), 10000, start);
+      await page.click(start);
+      check(await until(page, () => document.querySelector('.notice .notice-act'), 8000), '(b) started again: the snackbar offers «Открыть»');
+      await page.click('.notice .notice-act');
+      check(await until(page, (c) => location.hash.endsWith('/case/' + c), 8000, C), '(b) «Открыть» goes to the case page: ' + await page.evaluate(() => location.hash));
+      if (SHOTS) {
+        await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+        await page.evaluate((h) => { location.hash = h; }, '#/g/' + encodeURIComponent(DEFS) + '/process/borrower-watch');
+        await until(page, (s) => document.querySelector(s) && /Наблюдение/.test((document.querySelector('.proc-process h2') || {}).textContent || ''), 15000, start);
+        await sleep(500); await page.click(start);
+        await until(page, () => document.querySelector('.notice .notice-act'), 8000);
+        await page.screenshot({ path: path.join(SHOTS, 'snackbar-390.png') });
+        await page.setViewport({ width: 1280, height: 900 });
+      }
       await page.goto(live.base + '#/processes', { waitUntil: 'networkidle0' });
-      await until(page, (r) => document.querySelector(r + ' .addon-action'), 10000, row);
+      await until(page, (r) => document.querySelector(r + ' .proc-title'), 10000, row);
       check(await page.$('.addon-action-done') === null, '(b) back on the list: no stale «готово» line');
+      // a notice (and peer pills) cover no control of the list scrolled to its last rows' «⋯», nor of a
+      // process page — at 1280 and 390 px (test/lib/notice.js; wiki/Code.md § NOTICES)
+      for (const vp of [{ width: 1280, height: 900 }, { width: 390, height: 844, isMobile: true, hasTouch: true }]) {
+        await page.setViewport(vp); await sleep(300);
+        for (const hash of ['#/processes', '#/g/' + encodeURIComponent(DEFS) + '/process/loan-approval']) {
+          await page.evaluate((h) => { location.hash = h; }, hash); await sleep(900);
+          await N.show(page); await page.evaluate(() => window.scrollTo(0, 1e6)); await sleep(400);
+          const c = await N.covered(page);
+          check(c.length === 0, `(b) ${vp.width}px ${hash.slice(0, 12)}…: a notice covers no control` + (c.length ? ': ' + c.join(', ') : ''));
+        }
+      }
+      await page.setViewport({ width: 1280, height: 900 });
+      await page.evaluate(() => { loretile.notice.dismiss_BANG_(); cljs.core.reset_BANG_(loretile.sync.activity, null); location.hash = '#/processes'; window.scrollTo(0, 0); });
+      await until(page, (r) => document.querySelector(r + ' .proc-title'), 10000, row);
       await drawer(page);
       check(await page.$('.nav-processes') !== null, '(b) the drawer has Processes');
       await page.mouse.click(1200, 400); await sleep(200);
       check((await paletteLabels(page, 'Проц')).includes('Процессы ›'), '(b) the palette offers «Процессы ›»');
+      // the Graphs view: Flow's cases graphs their own kind — «дела», out of All and Data, a «Дела» chip; the search still finds them
+      await page.keyboard.press('Escape');
+      await page.goto(live.base + '#/graphs', { waitUntil: 'networkidle0' });
+      await until(page, () => document.querySelector('.graph-list .entity-row'), 10000);
+      await page.evaluate(() => { const c = document.querySelector('.filter-chip[data-filter="all"]'); if (c) c.click(); });
+      await sleep(200);
+      const gchips = await page.$$eval('.graphs-page .filter-chip', (cs) => Object.fromEntries(cs.map((c) => [c.dataset.filter, +c.querySelector('.chip-n').textContent])));
+      const listed = async () => page.$$eval('.graph-list .entity-row', (rs) => rs.map((r) => [r.querySelector('.entity-title').textContent, !!r.querySelector('.cases-tag')]));
+      const allRows = await listed();
+      check(gchips.cases >= 1 && allRows.every(([, c]) => !c) && gchips.all === allRows.length, '(b) the Graphs view: cases graphs out of All, a «Дела» chip: ' + JSON.stringify(gchips));
+      await page.click('.filter-chip[data-filter="cases"]'); await sleep(200);
+      const caseRows = await listed();
+      check(caseRows.length === gchips.cases && caseRows.every(([t, c]) => c && /cases, r\d/.test(t)), '(b) the «Дела» chip: the cases graphs, each tagged «дела»: ' + JSON.stringify(caseRows));
+      if (SHOTS) for (const [vp, w] of [[{ width: 1280, height: 900, deviceScaleFactor: 2 }, 1280], [{ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, 390]]) {
+        await page.setViewport(vp); await until(page, () => document.querySelector('.filter-chip[data-filter="cases"].on'), 10000); await sleep(300);
+        await page.screenshot({ path: path.join(SHOTS, 'graphs-cases-chip-' + w + '.png') });
+      }
+      await page.setViewport({ width: 1280, height: 900 }); await until(page, () => document.querySelector('.filter-chip[data-filter="all"]'), 10000);
+      await page.click('.filter-chip[data-filter="all"]'); await sleep(200);
+      await page.type('.graphs-page .graph-search', 'cases'); await sleep(200);
+      check((await listed()).some(([, c]) => c), '(b) the title search under All finds a cases graph');
+      await page.click('.graphs-page .graph-search', { clickCount: 3 }); await page.keyboard.press('Backspace');
+      await page.goto(live.base + '#/processes', { waitUntil: 'networkidle0' });
+      await until(page, (r) => document.querySelector(r + ' .proc-title'), 10000, row);
 
       // the diagram
       await page.click(`${row} .proc-title`);
       check(await until(page, () => document.querySelectorAll('.proc-diagram .proc-step').length > 0, 15000), '(b) the process page draws its diagram');
       const at = await page.$$eval('.proc-diagram .proc-step', (gs) => Object.fromEntries(gs.map((g) => [g.dataset.step, g.getBoundingClientRect().top])));
-      check(Object.keys(at).length === 12, '(b) twelve steps: ' + Object.keys(at).length);
+      check(Object.keys(at).length === 15, '(b) fifteen steps (a refusal\'s own Notify and an end per way): ' + Object.keys(at).length);
+      const ends = await page.$$eval('.proc-step[data-kind="EndStep"]', (gs) => Object.fromEntries(gs.map((g) => [g.dataset.step,
+        !!g.querySelector('circle.proc-end-ring') && !g.querySelector('rect:not(.proc-end-hit)') && g.querySelector('.proc-end-label').textContent])));
+      check(ends['loan-approved'] === 'одобрено' && ends['loan-rejected'] === 'отклонено' && at.notify < at['loan-approved'] && at['notify-rejection'] < at['loan-rejected'],
+        '(b) each way its own end, a thick ring named by its end state: «одобрено» after Notify, «отклонено» after the refusal\'s: ' + JSON.stringify(ends));
+      if (SHOTS) for (const [vp, w] of [[{ width: 1280, height: 900, deviceScaleFactor: 2 }, 1280], [{ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, 390]]) {
+        await page.setViewport(vp); await until(page, () => document.querySelector('.proc-start-ring'), 10000); await sleep(400);
+        await page.screenshot({ path: path.join(SHOTS, 'diagram-start-end-' + w + '.png'), fullPage: true });
+      }
+      await page.setViewport({ width: 1280, height: 900 }); await until(page, () => document.querySelector('.proc-start-ring'), 10000); await sleep(300);
       check(at.receive < at['credit-check'] && Math.abs(at['credit-check'] - at['fraud-check']) < 1 && at['fraud-check'] < at.score
         && at.score < at['pre-assess'] && at['pre-assess'] < at.approve && at.approve < at['open-account'] && at['open-account'] < at.disburse && at.disburse < at.notify,
         '(b) layered top to bottom along next, the two checks side by side: ' + JSON.stringify(at));
@@ -360,13 +502,41 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await until(page, () => /39 \/ 40/.test((document.querySelector('.proc-accuracy tr[data-outcome="low"]') || {}).textContent || '')),
         '(b) the measured figures per outcome its decisions recorded, the gap said: ' + await page.$eval('.proc-ai', (e) => e.textContent).catch(() => '(none)'));
       check(await page.$('.proc-ai .proc-gap') !== null && await page.$('.proc-ai .proc-checks') === null || true, '(b) the panel notes where the labels live');
-      check(await page.$(`.proc-case-link[href*="${C}"]`) !== null, '(b) the process page lists its case');
-      const raw = await page.$eval('.proc-case-link[href$="c-000000000002"]', (e) => [e.textContent, e.title]).catch(() => ['', '']);
+      // the CASES tab: every case of the process, in the Graphs view's rows, with its chips and the search
+      await page.click('.proc-step-panel .pt-close').catch(() => {}); await sleep(200);
+      await page.click('.proc-tabs [data-tab="cases"]');
+      check(await until(page, (c) => document.querySelector(`.proc-case-row[data-case="${c}"] a.entity-title`), 8000, C), '(b) the Cases tab lists its case');
+      const crow = await page.$eval(`.proc-case-row[data-case="${C}"]`, (e) => [e.querySelector('.kind-tag').textContent, e.querySelector('.entity-meta').textContent]).catch(() => []);
+      check(crow[0] === 'в работе' && /Одобрение|Approve/.test(crow[1]) && /начато \d/.test(crow[1]) && !/ждёт/.test(crow[1]),
+        '(b) a case row: its state, the step it is at, when it started (no card yet: no «ждёт»): ' + JSON.stringify(crow));
+      check(await page.$eval('.proc-case-row[data-case="c-000000000002"] .kind-tag', (e) => e.textContent).catch(() => '') === 'одобрено', '(b) an ended case by how it ended');
+      const cchips = await page.$$eval('.proc-process .filter-chip', (cs) => cs.map((c) => [c.dataset.filter, +c.querySelector('.chip-n').textContent]));
+      const cn = async () => page.$$eval('.proc-case-row', (rs) => rs.length);
+      const ctotal = await cn();
+      check(cchips[0] && cchips[0][0] === 'all' && cchips[0][1] === ctotal && cchips.every(([, n]) => n > 0)
+        && ['running', 'ended', 'started-me'].every((k) => cchips.some(([x]) => x === k)), '(b) the Cases tab\'s chips, with counts, none of 0: ' + JSON.stringify(cchips));
+      for (const [k, n] of cchips) {
+        await page.click(`.proc-process .filter-chip[data-filter="${k}"]`); await sleep(150);
+        check(await cn() === n, `(b) the case chip «${k}» shows its ${n} row(s)`);
+      }
+      await page.click('.proc-process .filter-chip[data-filter="all"]'); await sleep(150);
+      await page.type('.proc-process .graph-search', 'ada'); await sleep(200);
+      check(await page.$$eval('.proc-case-row', (rs) => rs.map((r) => r.dataset.case).join()) === C, '(b) the search narrows the cases by title');
+      await page.$eval('.proc-process .graph-search', (e) => e.select()); await page.keyboard.press('Backspace'); await sleep(200);
+      if (SHOTS) for (const [vp, w] of [[{ width: 1280, height: 900, deviceScaleFactor: 2 }, 1280], [{ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true }, 390]]) {
+        await page.setViewport(vp); await until(page, () => document.querySelector('.proc-tabs'), 10000);
+        await page.click('.proc-tabs [data-tab="cases"]'); await until(page, () => document.querySelector('.proc-case-row'), 8000); await sleep(300);
+        await page.screenshot({ path: path.join(SHOTS, 'process-cases-tab-' + w + '.png'), fullPage: true });
+      }
+      await page.setViewport({ width: 1280, height: 900 }); await until(page, () => document.querySelector('.proc-tabs'), 10000);
+      await page.click('.proc-tabs [data-tab="cases"]'); await until(page, () => document.querySelector('.proc-case-row'), 8000);
+      const raw = await page.$eval('.proc-case-row[data-case="c-000000000002"] a.entity-title', (e) => [e.textContent, e.title]).catch(() => ['', '']);
       check(!/c-000000000002/.test(raw[0]) && / · \d{1,2} дек/.test(raw[0]) && raw[1] === 'c-000000000002',
         '(b) a case Flow named by its id: «<process> · <day>», the id on hover: ' + JSON.stringify(raw));
       await shot(page, 'diagram-ai-panel');
       // ≤ 700 px: the step's popup is the map's bottom sheet over the diagram, the tapped step in sight above it; × closes it
-      await page.click('.proc-step-panel .pt-close'); await until(page, () => !document.querySelector('.proc-step-panel'), 3000);
+      // back to the diagram («Схема»): the step's popup, a sheet at ≤ 700 px
+      await page.click('.proc-tabs [data-tab="definition"]'); await until(page, () => document.querySelector('.proc-diagram .proc-step'), 5000);
       for (const vp of [{ width: 600, height: 1000, deviceScaleFactor: 2 }, { width: 390, height: 844, deviceScaleFactor: 2 }]) {
         await page.setViewport(vp); await sleep(300);
         await page.click('.proc-step[data-step="score"]'); await sleep(900);
@@ -382,8 +552,9 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       }
       await page.setViewport({ width: 1280, height: 900 }); await sleep(300);
 
-      // the case page
-      await page.click(`.proc-case-link[href*="${C}"]`);
+      // the case page: a row of the Cases tab opens it
+      await page.click('.proc-tabs [data-tab="cases"]').catch(() => {}); await until(page, (c) => document.querySelector(`.proc-case-row[data-case="${c}"] a.entity-title`), 8000, C);
+      await page.click(`.proc-case-row[data-case="${C}"] a.entity-title`);
       check(await until(page, () => document.querySelectorAll('.proc-timeline .proc-run').length === 6, 15000), '(b) the case page: six step runs on the timeline');
       const runs = await page.$$eval('.proc-run', (rs) => rs.map((r) => r.querySelector('.proc-run-head b').textContent));
       check(runs[0] === 'Receive' && runs[runs.length - 1] === 'Approve', '(b) in the order they started: ' + runs.join(' › '));
@@ -396,8 +567,11 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         && await page.$('.proc-run[data-run$="3-fraud-check"] .proc-receipt.st-error') !== null, '(b) receipts as rows, an error marked');
       // the diagram FOLDED to a strip by default: done ✓, the current one marked; a tap unfolds it
       check(await page.$('.proc-strip .proc-strip-step.current[data-step="approve"]') !== null && await page.$('.proc-strip .proc-strip-step.done[data-step="receive"]') !== null
-        && await page.$('.proc-case .proc-diagram') === null && await page.$$eval('.proc-strip-step', (es) => es.length) === 12,
-        '(b) the case\'s diagram folded: a strip of its twelve steps, the current one marked, the done ✓');
+        && await page.$('.proc-case .proc-diagram') === null && await page.$$eval('.proc-strip-step', (es) => es.length) === 15,
+        '(b) the case\'s diagram folded: a strip of its fifteen steps, the current one marked, the done ✓');
+      // the top bar names the case and its process — never the cases graph's own title
+      const bar = await page.$eval('header .graph-switch', (e) => [e.classList.contains('case-switch'), (e.querySelector('.graph-title') || {}).textContent, (e.querySelector('.kind-tag') || {}).textContent, e.textContent]).catch(() => []);
+      check(bar[0] && bar[1] === 'Application of Ada' && /Одобрение кредита|Loan approval/.test(bar[2]) && !/cases, r\d/.test(bar[3]), '(b) the top bar: the case and its process: ' + JSON.stringify(bar));
       if (SHOTS) await shot(page, 'case-strip');
       await page.click('.proc-strip');
       check(await until(page, () => document.querySelector('.proc-case .proc-diagram')), '(b) a tap on the strip unfolds the diagram');
@@ -407,6 +581,10 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await until(page, () => document.querySelector('.proc-strip') && !document.querySelector('.proc-case .proc-diagram')), '(b) «Fold the diagram» folds it back');
       check(await until(page, () => document.querySelector('.proc-case .addon-action[data-action="cancel"]') && document.querySelector('.proc-case .addon-action[data-action="where-is-it"]')
         && !document.querySelector('.proc-case .addon-action[data-action="retry"]')), '(b) the operator actions that apply (where is it, cancel; no retry on a running case)');
+      check(await page.$$eval('.proc-case .addon-action', (bs) => bs.length > 0 && bs.every((b) => b.classList.contains('icon-action') && b.querySelector('svg.ico')
+        && b.getAttribute('aria-label') && b.title === b.getAttribute('aria-label') && !b.textContent.trim())),
+        '(b) the operator actions are small icon buttons, each its name as tooltip and aria-label');
+      check(await page.$$eval('.proc-case h2 .proc-count svg.st-ico', (s) => s.length) === 1, '(b) the case\'s state with its glyph');
       check(await page.$(`.proc-conv-link[href$="/c/${C}"]`) !== null, '(b) a link to the case\'s conversation');
       const facts = await page.$eval('.proc-case', (e) => e.textContent);
       const dts = await page.$$eval('.proc-case > .proc-fields dt', (es) => es.map((e) => e.textContent));
@@ -462,7 +640,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       await page.reload({ waitUntil: 'networkidle0' });
       check(await until(page, () => document.querySelector('.proc-waiting .proc-waiting-head'), 15000), '(b) the case page: a waiting band');
       const band = await page.$eval('.proc-waiting-head', (e) => e.textContent).catch(() => '');
-      check(/Ждёт: Credit officer/.test(band) && /«(Одобрение|Approve)»/.test(band) && /срок (через 2 дня|послезавтра)/.test(band), '(b) the band names the role, the step and the deadline relatively: ' + band);
+      check(/Ждёт решения: Credit officer/.test(band) && /«(Одобрение|Approve)»/.test(band) && /срок (через 2 дня|послезавтра)/.test(band), '(b) the band names the role, the step and the deadline relatively: ' + band);
       check(await page.$eval('.proc-waiting .proc-due', (e) => !!e.title && !!e.getAttribute('datetime')).catch(() => false), '(b) the absolute date on hover');
       const why = await page.$eval('.proc-why', (e) => e.dataset.why + ' ' + e.textContent).catch(() => '(none)');
       check(/^initiator Вы начали это дело/.test(why) && await page.$('.proc-waiting .task-outcome') === null, '(b) the initiator: «Вы начали это дело», no buttons: ' + why);
@@ -472,6 +650,16 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         && /только роль «Credit officer»/.test(await carl.$eval('.proc-why', (e) => e.textContent)) && await carl.$('.proc-waiting .task-outcome') === null,
         '(b) without the role: «Этот шаг решает только роль…», no buttons: ' + await carl.$eval('.proc-waiting', (e) => e.textContent).catch(() => '(none)'));
       await carl.close();
+      // the process's Cases tab, for a credit officer who did not start it: who it waits for, and «Ждут меня»
+      {
+        const pg = await openAs('bert@acme.com', 'credit-officer', '#/g/' + encodeURIComponent(DEFS) + '/process/loan-approval');
+        await until(pg, () => document.querySelector('.proc-tabs [data-tab="cases"]'), 15000);
+        await pg.click('.proc-tabs [data-tab="cases"]');
+        const meta = await until(pg, (c) => /ждёт: Credit officer/.test((document.querySelector(`.proc-case-row[data-case="${c}"] .entity-meta`) || {}).textContent || ''), 10000, C);
+        const mine = await pg.$eval('.proc-process .filter-chip[data-filter="mine"] .chip-n', (e) => e.textContent).catch(() => '');
+        check(meta && mine === '1', '(b) a case row says who it waits for; «Ждут меня» counts the card this person may decide: ' + mine);
+        await pg.close();
+      }
       // a credit officer who did not start it: the card's decision right there
       const bert = await openAs('bert@acme.com', 'credit-officer', caseHash);
       check(await until(bert, () => document.querySelectorAll('.proc-waiting .task-outcome').length === 3, 15000), '(b) a credit officer: the card\'s three outcomes on the case page');
@@ -589,7 +777,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       // English screenshots for the report
       if (SHOTS) {
         const en = await open(live, '#/processes', 'en');
-        await until(en, () => document.querySelector('.proc-row .addon-action'), 10000);
+        await until(en, () => document.querySelector('.proc-row .proc-title'), 10000);
         await shot(en, 'list-en');
         await en.goto(live.base + '#/g/' + encodeURIComponent(DEFS) + '/process/loan-approval', { waitUntil: 'networkidle0' });
         await until(en, () => document.querySelector('.proc-diagram .proc-step'), 10000);
@@ -609,6 +797,15 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await until(page, (r) => document.querySelector(r + ' .proc-unavailable'), 10000, row), '(c) the row says «Процессы сейчас недоступны»: '
         + await page.$eval(row, (e) => e.textContent).catch(() => '(none)'));
       check(await page.$(`${row} .addon-action`) === null, '(c) no Start');
+      await page.goto(down.base + '#/g/' + encodeURIComponent(DEFS) + '/process/loan-approval', { waitUntil: 'networkidle0' });
+      check(await until(page, () => document.querySelector('.proc-process .proc-unavailable'), 10000) && await page.$('.proc-process .addon-action') === null,
+        '(c) the process page: the notice where Start would be');
+      await page.click('.proc-process .proc-start .proc-start-ring');
+      check(await until(page, () => /Дела этого процесса начинаются здесь/.test((document.querySelector('.proc-start-pop') || {}).textContent || '')
+        && document.querySelector('.proc-start-pop .proc-unavailable')) && await page.$('.action-dialog') === null,
+        '(c) the start event, Flow down: how cases start, and that processes are unavailable — no form');
+      await page.goto(down.base + '#/processes', { waitUntil: 'networkidle0' });
+      await until(page, () => document.querySelector('.proc-health'), 10000);
       check(await page.$('.proc-health.down') !== null, '(c) the operator\'s status: unavailable');
       await shot(page, 'unavailable');
       const cg = seeded[1].CG;

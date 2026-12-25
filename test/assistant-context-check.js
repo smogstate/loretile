@@ -5,7 +5,9 @@
 // turn sent meanwhile is kept after the summary), the next turn carries the
 // summary and the recent turns, not the old ones; /compact compacts now and
 // folds the old summary in; a failed compaction drops the old turns with a
-// quiet line, never an error; the context meter shows; it all survives a reload.
+// quiet line, never an error; the context meter shows; the summary names the
+// messages it replaced («Summarised N earlier messages · Show them», read-only);
+// it all survives a reload; a sitting kept by 0.157.0 shows what it folded too.
 // Usage: node test/assistant-context-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
@@ -117,6 +119,30 @@ const long = (tag) => tag + ' ' + 'подробности про сервисы 
     check(/сжат/.test(line), 'a quiet line says the earlier conversation was summarized: ' + line);
     await page.click('.msg-summary summary');
     check((await page.$eval('.msg-summary', (e) => e.open && e.textContent)).includes('СВОДКА-1'), 'it opens to show the summary');
+    // the compaction names what it replaced: «Summarised N earlier messages · Show them»
+    const visible = () => page.$$eval('.msgs > .msg', (ms) => ms.map((m) => m.textContent).join(' | '));
+    const replaced = await page.$eval('.ctx-replaced', (e) => e.textContent).catch(() => '');
+    const nRep = +((/(\d+)/.exec(replaced) || [])[1] || 0);
+    check(/Сжато ранних сообщений: \d+/.test(replaced) && nRep >= 2, 'the summary says how many earlier messages it replaced: ' + replaced);
+    check(!(await visible()).includes('Первый вопрос про Альфу'), 'the replaced messages are out of the conversation view');
+    await page.click('.ctx-show'); await sleep(250);
+    const folded = await page.$eval('.ctx-folded', (e) => e.textContent).catch(() => '');
+    check(folded.includes('Первый вопрос про Альфу') && folded.includes('Ответ-1'), '«Show them» reveals the replaced messages: ' + folded.slice(0, 120));
+    check(await page.$$eval('.ctx-folded .msg', (ms) => ms.length) === nRep, 'all of them, as many as it says');
+    check(await page.$$eval('.ctx-folded button:not(.ctx-show), .ctx-folded input, .ctx-folded textarea', (bs) => bs.length) === 0, 'read-only: nothing in them acts');
+    await page.click('.ctx-show'); await sleep(250);
+    check(await page.$('.ctx-folded') === null, 'and hides them again');
+    // ONE compaction shape (H2 C1 + C2): the summary's :fold-id, :replaced = the ids of the messages :folded-by it, the context measured
+    const shape = await page.evaluate(() => {
+      const ms = cljs.core.clj__GT_js(cljs.core.deref(loretile.chat.msgs));
+      const s = ms.find((m) => m.who === 'summary');
+      return { s, by: ms.filter((m) => s && m['folded-by'] === s['fold-id']).map((m) => m['msg-id']) };
+    });
+    const sm = shape.s || {};
+    check(/^f-\d+$/.test(sm['fold-id'] || '') && Array.isArray(sm.replaced) && sm.replaced.length === nRep
+      && JSON.stringify(sm.replaced) === JSON.stringify(shape.by) && sm.before > sm.after && sm.after > 0,
+    'one compaction shape: :fold-id, :replaced the ids of the messages :folded-by it, :before > :after: '
+      + JSON.stringify({ id: sm['fold-id'], replaced: sm.replaced, by: shape.by, before: sm.before, after: sm.after }));
     check(!(await page.$$eval('.msg.msg-sys', (ms) => ms.map((m) => m.textContent).join(' '))).match(/Ошибка/), 'no error bubble');
 
     await say('Следующий после сводки');
@@ -128,12 +154,15 @@ const long = (tag) => tag + ' ' + 'подробности про сервисы 
     await sleep(1000);
     await open();
     check(!!(await page.$('.ctx-meter')) && !!(await page.$('.msg-summary')), 'after a reload: the meter and the summary line');
+    await page.click('.ctx-show').catch(() => {}); await sleep(250);
+    check(((await page.$eval('.ctx-folded', (e) => e.textContent).catch(() => '')) || '').includes('Первый вопрос про Альфу'), 'after a reload the replaced messages are still there to show (kept with the sitting)');
     await say('После перезагрузки');
     body = await lastTurn();
     check(body.includes('СВОДКА-1') && body.includes('Следующий после сводки') && !body.includes('Первый вопрос про Альфу'), 'the context survives a reload');
 
     // /compact: now, folding the old summary in
-    await page.evaluate(() => { window.__summary = 'СВОДКА-2'; });
+    // this time a STRUCTURED fold (handles/fold-of): shown under its headings, its JSON read by the next turn
+    await page.evaluate(() => { window.__summary = JSON.stringify({ gist: 'СВОДКА-2', facts: ['ФАКТ-1'], decisions: ['РЕШЕНИЕ-1'], open: [], handles: [] }); });
     // an automatic one may still run (the meter's «…»): /compact comes after it
     await page.waitForFunction(() => !/…/.test(document.querySelector('.ctx-meter').textContent), { timeout: 5000 });
     const before = await compacts();
@@ -146,6 +175,16 @@ const long = (tag) => tag + ' ' + 'подробности про сервисы 
     await say('После второй сводки');
     body = await lastTurn();
     check(body.includes('СВОДКА-2') && !body.includes('СВОДКА-1'), 'the next turn carries the new summary only');
+    check(body.includes('РЕШЕНИЕ-1') && body.includes('decisions'), 'the next turn reads the structured fold: its gist and its JSON');
+    const fv = await page.$$eval('.msgs > .msg-summary', (ms) => { const m = ms[ms.length - 1]; return m ? [!!m.querySelector('.fold-gist'), m.textContent] : [false, '']; });
+    check(fv[0] && fv[1].includes('РЕШЕНИЕ-1'), 'the structured fold shown under its headings: ' + fv[1].slice(0, 120));
+    const s2 = await page.evaluate(() => {
+      const ms = cljs.core.clj__GT_js(cljs.core.deref(loretile.chat.msgs));
+      const ss = ms.filter((m) => m.who === 'summary');
+      const last = ss[ss.length - 1];
+      return { fold: !!last.fold, n: last.replaced.length, older: ss.length > 1 && last.replaced.includes(ss[0]['msg-id']) };
+    });
+    check(s2.fold && s2.n > 0 && s2.older, 'the structured one in the same shape, the older summary among what it replaced: ' + JSON.stringify(s2));
 
     // a failed compaction: the oldest turns dropped, a quiet line, no error
     await say('Ещё один ход');
@@ -160,6 +199,24 @@ const long = (tag) => tag + ' ' + 'подробности про сервисы 
     await say('После сбоя');
     body = await lastTurn();
     check(body.includes('СВОДКА-2') && body.includes('После сбоя'), 'the previous summary is still carried');
+
+    // a sitting kept by 0.157.0: its summaries name no messages (:replaced), its compacted messages no summary (:folded-by)
+    await page.evaluate(() => localStorage.setItem('loretile-sessions', `{:archived [] :current {:at "2026-12-20T10:00:00.000Z" :msgs [
+      {:who :user :text "СТАРЫЙ-вопрос-1" :compacted true} {:who :llm :text "СТАРЫЙ-ответ-1" :compacted true}
+      {:who :summary :text "СТАРАЯ-СВОДКА-1" :compacted true}
+      {:who :user :text "СТАРЫЙ-вопрос-2" :compacted true} {:who :llm :text "СТАРЫЙ-ответ-2" :compacted true}
+      {:who :summary :text "СТАРАЯ-СВОДКА-2"} {:who :user :text "ЖИВОЙ-вопрос"} {:who :llm :text "ЖИВОЙ-ответ"}]}}`));
+    await open();
+    const seen = await visible();
+    check(seen.includes('ЖИВОЙ-вопрос') && !seen.includes('СТАРЫЙ-вопрос-2'), 'a 0.157.0 sitting: its live messages shown, the compacted ones folded');
+    const old = await page.$eval('.ctx-replaced', (e) => e.textContent).catch(() => '');
+    check(/Сжато ранних сообщений: 3/.test(old), '… and its summary says how many it replaced: ' + old);
+    await page.click('.ctx-show').catch(() => {}); await sleep(250);
+    const olds = await page.$eval('.ctx-folded', (e) => e.textContent).catch(() => '');
+    check(olds.includes('СТАРЫЙ-вопрос-2') && olds.includes('СТАРЫЙ-ответ-2') && !olds.includes('СТАРЫЙ-вопрос-1'), '«Show them» brings them back: ' + olds.slice(0, 160));
+    await page.click('.ctx-folded .ctx-show').catch(() => {}); await sleep(250);
+    const older = await page.$eval('.ctx-folded .ctx-folded', (e) => e.textContent).catch(() => '');
+    check(older.includes('СТАРЫЙ-вопрос-1') && older.includes('СТАРЫЙ-ответ-1'), '… and the older summary among them its own: ' + older.slice(0, 160));
   } finally {
     await browser.close();
     await app.stop();

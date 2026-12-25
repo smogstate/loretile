@@ -1,4 +1,4 @@
-// Documents read ON THE SERVER (harness slice 1, wiki/AI-Platform.md § 3d;
+// Documents read ON THE SERVER (harness slice 1, wiki/Harness.md § 3;
 // loretile.server.sessions, chat/server-read!): two documents attached at once
 // are asked about first (parts, units of text, share of today's limit — Read /
 // Cancel), then start a run on the server — its progress in the sitting, the page closed
@@ -151,7 +151,7 @@ async function slashSessions(page) {
     // 3. the transcript, folded
     await page.click('.run-card .run-transcript-btn');
     const turns = await until(async () => { const n = await page.$$('.run-transcript > li'); return n.length && n; }, 5000);
-    check(turns && turns.length === 3, `3. the transcript: a turn per model call (${turns ? turns.length : 0})`);
+    check(turns && turns.length === 5, `3. the transcript: a turn per part, the merge, the links, the settling (${turns ? turns.length : 0})`);
     check(await page.$eval('.run-transcript details', (d) => !d.open).catch(() => false), '3. folded by default');
 
     // 4. a second run, stopped

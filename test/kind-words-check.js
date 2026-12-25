@@ -96,7 +96,7 @@ const COURSE = {
   await page.click('.modal button.primary');
   if (process.env.DBG) { await sleep(2000); console.log('DBG', await page.evaluate(() => document.body.innerText.slice(0, 600))); await shot('dbg'); }
   await page.waitForFunction(() => !document.querySelector('.modal input'), { timeout: 10000, polling: 50 });
-  check(/^Добавлено: «Очередь поиска»/.test(await page.$eval('.snack', (e) => e.textContent).catch(() => '')), 'the toast: «Добавлено: «Очередь поиска»» (no gender of «тема»)');
+  check(/^Добавлено: «Очередь поиска»/.test(await page.$eval('.notice', (e) => e.textContent).catch(() => '')), 'the toast: «Добавлено: «Очередь поиска»» (no gender of «тема»)');
   await tap('.rail .nav-add');
   check(await page.$eval('.modal select.node-type', (s) => s.value) === 'Queue', 'the type last added in this graph is remembered');
   check(await page.$eval('.modal button.primary', (b) => b.textContent) === 'Добавить очередь', 'and the button names it');

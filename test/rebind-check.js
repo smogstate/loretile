@@ -104,9 +104,9 @@ const COPY = 'urn:test:my-model';
   check(/моя копия/.test(await page.$eval('.bound-title', (e) => e.textContent)), 'the page names the new model');
   check(await page.evaluate((copy) => /:ontology "urn:test:my-model"/.test(localStorage.getItem('loretile-graphs')) && copy, COPY),
     'the registry follows the move');
-  const snack = await page.$eval('.snack', (e) => e.textContent).catch(() => '');
+  const snack = await page.$eval('.notice', (e) => e.textContent).catch(() => '');
   check(/моя копия/.test(snack) && /Отменить/.test(snack), 'the snackbar says so, with «Отменить»: ' + snack);
-  await page.click('.snack .snack-act');
+  await page.click('.notice .notice-act');
   await page.waitForFunction(() => /Обучение»/.test(document.querySelector('.bound-title').textContent)
     && !/копия/.test(document.querySelector('.bound-title').textContent), { timeout: 15000 });
   const l2 = await log();
@@ -150,7 +150,7 @@ const COPY = 'urn:test:my-model';
   await app.loaded(page); await sleep(800);
   check(await page.evaluate(() => cljs.core.deref(loretile.store.current)) === LEARNING_MODEL && await has('.app.read-only') && await held() === held0,
     '«Обучение» opens as the shared original, read-only — no graph made');
-  check(await page.$eval('.original-note .duplicate-open', (e) => e.textContent).catch(() => '') === 'Сделать свою онтологию…', 'its note offers «Сделать свою онтологию…»');
+  check(await page.$('.original-note .duplicate-open') === null && /«Скопировать…»/.test(await page.$eval('.original-note span', (e) => e.textContent).catch(() => '')), 'its note has no button: it names the graph menu\'s ways on');
   check(await G.makeCopy(page, 'Наше обучение'), 'duplicated under a name of one\'s own');
   check(await held() === held0 + 1 && await page.$eval('.graph-name .graph-title', (e) => e.textContent).catch(() => '') === 'Наше обучение'
     && await page.$eval('.graph-name .kind-tag', (e) => e.textContent).catch(() => '') === 'онтология',

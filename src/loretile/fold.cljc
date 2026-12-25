@@ -51,6 +51,7 @@
   (children [r id] "[[k id node]]: the objects and items about topic id")
   (discarded? [r k] "was this proposal key rejected")
   (keyed [r kind field value] "the ids of the current topics and proposals of type `kind` whose free property `field` holds `value` — a type's identity looked up")
+  (was [r k n] "node id `k` ([filed-key node]) or edge key `k` [from to type] (the accepted edge) as it stood after event `n`: nil when it was not there, ::now when it stands so still, ::unknown when the reader keeps no history (a folded kg) — a card's base checked (`stale-problems`)")
   (materialize [r] "the whole graph as a kg — only for whole-graph checks (a migration, an ontology graph)"))
 
 ;; ---------------------------------------------------------------------------
@@ -391,6 +392,7 @@
   ;; ponytail: a scan of the topics and proposals (the projection's is an index,
   ;; proj/keyed); an index in the kg if a big typed log is ever replayed here
   (keyed [_ kind field value] (for [at [:concepts :proposals] [id n] (get kg at) :when (holds-key? kind field value n)] id))
+  (was [_ _ _] ::unknown)
   (materialize [_] kg))
 
 (defn map-reader "A reader over a folded kg." [kg] (->MapReader kg))
@@ -444,6 +446,8 @@
   (keyed [_ kind field value] (let [dn (:nodes d)]
                                 (concat (remove #(contains? dn %) (keyed base kind field value))
                                         (for [[id [at n]] dn :when (and n (#{:concepts :proposals} at) (holds-key? kind field value n))] id))))
+  ;; the store's history: the guard asks it of the graph before the change (`stale-problems`)
+  (was [_ k n] (was base k n))
   (materialize [_] (apply-delta (materialize base) d)))
 
 (defn- over [r d] (->Overlay r d))
@@ -1291,6 +1295,26 @@
   [ops]
   (some (fn [[op a]] (and (= :graph-set op) (map? a) (contains? a :includes))) ops))
 
+(defn- stale-problems
+  "A change made against the graph at event `(:ev/base e)` — a card proposed
+   then, accepted now (ops/based): each node or accepted link `ops` write
+   that stood then and SAYS something else now (`content-changed?`: a review
+   mark or a stamp is no change), or is gone — {:error :stale-base :detail
+   id | [from type to]}. What was not there then is not judged (a card's own
+   new node, or one another card made since); no base, nothing judged; a
+   reader with no history (a folded kg) judges nothing."
+  [r ops e]
+  (when-let [n (:ev/base e)]
+    (for [k (distinct (keep (fn [[op a b c]] (case op (:node-set :node-remove) a (:edge-set :edge-remove) [a c b] nil)) ops))
+          :let [then (was r k n)]
+          :when (and (some? then) (not (#{::now ::unknown} then)))
+          :let [node? (string? k)
+                now (if node? (node r k) (edge r (k 0) (k 2) (k 1)))]
+          :when (if node?
+                  (or (not= (first then) (first now)) (content-changed? (second then) (second now)))
+                  (or (nil? now) (content-changed? then now)))]
+      {:error :stale-base :detail (if node? k [(k 0) (k 2) (k 1)])})))
+
 (defn- change-problems
   "The problems of change `ops` read through `r`, in the order the guard
    meets them, and the reader over the graph as the change would leave it:
@@ -1305,17 +1329,21 @@
   (let [migration? (and (not (:ontology-graph? (heads r)))
                         (some (fn [[op a]] (and (= :graph-set op) (contains? a :ontology-copy) (:ontology-copy a))) ops))
         cycles (atom [])
+        ;; made against an older graph (a card's base): judged first, on the graph before the change
+        stale (stale-problems r ops e)
         [d op-errs]
-        (loop [d {} i 0 [o & more] ops errs []]
-          (if-not o
-            [d errs]
-            (if-let [x (or (when all? (some->> (schema/op-explain o) (hash-map :error :invalid-schema :detail)))
-                           (binding [*cycles* cycles] (op-problem (over r d) o e migration?)))]
-              (if all?
-                (recur (if (= :node-set (first o)) (or (try (op-delta r d o e) (catch #?(:clj Exception :cljs :default) _ nil)) d) d)
-                       (inc i) more (conj errs (assoc x :op i)))
-                [nil [x]])
-              (recur (op-delta r d o e) (inc i) more errs))))]
+        (if (and (seq stale) (not all?))
+          [nil [(first stale)]]
+          (loop [d {} i 0 [o & more] ops errs (vec stale)]
+            (if-not o
+              [d errs]
+              (if-let [x (or (when all? (some->> (schema/op-explain o) (hash-map :error :invalid-schema :detail)))
+                             (binding [*cycles* cycles] (op-problem (over r d) o e migration?)))]
+                (if all?
+                  (recur (if (= :node-set (first o)) (or (try (op-delta r d o e) (catch #?(:clj Exception :cljs :default) _ nil)) d) d)
+                         (inc i) more (conj errs (assoc x :op i)))
+                  [nil [x]])
+                (recur (op-delta r d o e) (inc i) more errs)))))]
     (if (and (not all?) (seq op-errs))
       [op-errs nil]
       (let [after (over r d)

@@ -120,11 +120,17 @@
    person {:id :roles} or a client {:client name}; nil — nobody, no role."
   [gid who]
   (cond (not (or (:id who) (:client who))) nil
-        ;; a SESSION graph is its starter's alone (wiki/AI-Platform.md § 3c): no grant, no
+        ;; a SESSION graph is its starter's alone (wiki/Harness.md § 3.5): no grant, no
         ;; group, no admin — and only to read: what writes it is the server's run
         (schema/session-id? gid) (when (and (:id who) (nil? (:client who)) (= (:id who) (sessions/owner-of gid))) :viewer)
         (admin? who) :owner
         :else (get (viewable who) gid)))
+
+(defn edits-any?
+  "May `who` edit any graph at all? (An uploaded file is read into a graph
+   its reader edits: with none, it could never be used.)"
+  [who]
+  (or (admin? who) (boolean (some #(at-least? % :editor) (vals (viewable who))))))
 
 (defn visible
   "The rows of graphs `who` may view (`rows` of the list, each {:id …}), each

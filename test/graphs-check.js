@@ -437,12 +437,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await sleep(300);
     check(/demo-read-only/.test(refused || '') && await app.events(V) === original, 'a change to the demo original is refused, nothing stored');
     check(/общий для всех/.test(await page.$eval('.error .error-text', (e) => e.textContent).catch(() => '')), 'and the banner says why, in words');
-    // any graph duplicates from its row's «⋯» — a model is just another model
+    // any graph duplicates from its row's «⋯» — an ontology's is «Скопировать…» (Fork, 2026-12-24): a model is just another model
     await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(600);
     await page.evaluate(() => [...document.querySelectorAll('.graph-list .entity-row')]
-      .find((r) => r.querySelector('.entity-title').textContent === 'Онтология платформы').querySelector('.more-menu .duplicate-graph').click());
+      .find((r) => r.querySelector('.entity-title').textContent === 'Онтология платформы').querySelector('.more-menu .fork-graph-item').click());
     await page.waitForSelector('.duplicate-form');
-    check(await page.$eval('.duplicate-name', (e) => e.value) === 'Онтология платформы (2)', 'a row\'s «⋯» offers «Дублировать…» too');
+    check(await page.$eval('.duplicate-name', (e) => e.value) === 'Онтология платформы (2)', 'an ontology row\'s «⋯» offers «Скопировать…» (Fork), the same form');
     await page.click('.duplicate-go'); await app.loaded(page); await sleep(1000);
     b = await bar();
     check(b.title === 'Онтология платформы (2)' && b.tag === 'онтология' && await page.$('.app.read-only') === null && await page.$('.rail .nav-add') !== null,

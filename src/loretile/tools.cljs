@@ -22,18 +22,40 @@
    ([:llm :native-tools] false) writes our JSON in its reply
    ({\"tools\": [{\"name\" …}]}) and gets the same hands.
 
-   Handlers are (fn [ctx args] -> string): ctx {:kg :graph-id}; the string
-   is what the model reads. Tool definitions live in loretile.tool-defs,
+   Handlers are (fn [ctx args] -> string): ctx {:kg :graph-id :results?};
+   the string is what the model reads. `:results` is the caller's store of
+   big results (loretile.handles, an atom): a sitting's own, else a fresh
+   one per `converse!` — never shared between sittings, conversations or
+   graphs. Tool definitions live in loretile.tool-defs,
    loaded at boot (they need the learner loop, which needs the chat)."
   (:require [clojure.string :as str]
             [promesa.core :as p]
             [reagent.core :as r]
             [loretile.i18n :refer [t] :as i18n]
+            [loretile.handles :as handles]
             [loretile.llm :as llm]
             [loretile.scene :as scene]
             [loretile.sync :as sync]))
 
 (defonce ^:private registry (atom {}))
+
+;; RESULTS AS HANDLES (loretile.handles): a caller's big results, in memory
+;; only — never in the sitting's localStorage. The STORE is the caller's
+;; (ctx :results, an atom): the chat gives each sitting its own, every other
+;; `converse!` gets a fresh one; each entry names its graph.
+(defn results-store "A new, empty store of big results." [] (atom handles/empty-store))
+(defn- kept-result!
+  "A call's result as the model reads it: whole, or a handle's preview kept in ctx's store."
+  [{:keys [results graph-id]} name args r]
+  (let [out (volatile! nil)]
+    (swap! results (fn [st] (let [[st2 txt] (handles/kept st graph-id name args r)] (vreset! out txt) st2)))
+    @out))
+
+(defn- handles-here?
+  "May this call read big results back (`result`, `result-find`)? Only where
+   its `:allowed` names the tool, never a tutor's (`:fence`)."
+  [{:keys [allowed fence]} name]
+  (and (not fence) (or (nil? allowed) (contains? allowed name))))
 
 ;; the round of reads in flight, [{:name :args} …]: the chat's working line
 ;; names them while they run (the Wisp way: what it is doing, not «thinking»)
@@ -151,13 +173,17 @@
    server's graph reads, and the browser's for the rest. A tutor's `:fence`
    keeps every read here — what a learner of its course may read is decided
    by the browser."
-  [{:keys [allowed fence graph-id]}]
+  [{:keys [allowed fence graph-id] :as ctx}]
   (p/let [srv (when-not fence (server-reads graph-id))]
     (let [ok? #(or (nil? allowed) (allowed (:name %)))
           srv (filter ok? srv)
           here (set (map :name srv))]
       (vec (sort-by :name (concat srv (for [t (reads) :when (and (ok? t) (not (here (:name t))))]
-                                        (assoc (select-keys t [:name :doc :args]) :schema (schema-of (:args t))))))))))
+                                        (assoc (select-keys t [:name :doc :args]) :schema (schema-of (:args t))))
+                                  ;; a big result's handle is read back where the caller allows it — never a tutor's fenced reads (small, the browser's)
+                                  (for [{:keys [name description inputSchema]} handles/tools :when (handles-here? ctx name)]
+                                    {:name name :doc description :schema inputSchema
+                                     :args (into {} (for [[k v] (:properties inputSchema)] [k (or (:description v) (:type v) "")]))})))))))
 
 (defn- reads-block
   "The read tools in the prompt: a word on using them (native calls), or —
@@ -194,6 +220,9 @@
   (let [name (str name) tool (get @registry name)]
     {:name name :args args
      :result (cond
+               (handles/tool-names name) (if (and (handles-here? ctx name) (:results ctx))
+                                           (handles/run @(:results ctx) (:graph-id ctx) name (or args {}))
+                                           (str name " is not available here"))
                (contains? (:server ctx) name)
                (-> (sync/graph-op "tools" {:graph (:graph-id ctx) :name name :args (with-view name (or args {}))})
                    (p/catch (fn [e] (if tool
@@ -233,11 +262,13 @@
 (defn- run-round!
   "A round of calls: the first `max-calls` run (the working line names them,
    `on-call` sees each); the rest are answered «not run» — a native call
-   needs its answer. Promise of the calls with their :result."
+   needs its answer. A big result becomes a handle only where the caller
+   may read handles back (`handles-here?`); elsewhere it stays whole, as a
+   tutor's does. Promise of the calls with their :result."
   [ctx calls on-call]
   (let [now (vec (take max-calls calls))]
     (reset! running now)
-    (p/let [done (p/all (map (fn [c] (p/let [r (:result (run-call ctx c))] (assoc c :result r))) now))]
+    (p/let [done (p/all (map (fn [c] (p/let [r (:result (run-call ctx c))] (assoc c :result (if (handles-here? ctx "result") (kept-result! ctx (:name c) (:args c) r) r)))) now))]
       (reset! running nil)
       (doseq [r done] (when on-call (on-call r)))
       (into (vec done) (for [c (drop max-calls calls)]
@@ -260,6 +291,8 @@
    (p/let [offer (offered ctx)
            native? (and (llm/native-tools? task) (seq offer))
            system (str system (reads-block offer native?))
+           ;; no store given: this call's own (a conversation's answer, a course's targets — never a sitting's)
+           ctx (update ctx :results #(or % (results-store)))
            ctx (assoc ctx :server (set (keep #(when (:server? %) (:name %)) offer)))
            opts (cond-> {:max-tokens max-tokens :task task} native? (assoc :tools (mapv #(select-keys % [:name :doc :schema]) offer)))]
      ;; `fixed?`: this round's reply was already asked again once

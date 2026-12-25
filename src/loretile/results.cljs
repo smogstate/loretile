@@ -195,21 +195,23 @@
                                   (swap! act-open assoc :busy false :problems ps
                                          ;; one line per REASON: its first case and how many more there are
                                          :reasons (vec (for [[_ g] (group-by :error ps)] [(error-text (first g)) (dec (count g))])))
-                                  (swap! act-open assoc :busy false :confirm {:n (count ids) :ops (count (:ops e))})))))))))
+                                  ;; the question is asked of the nodes as they stand: the write is made against them (ops/based)
+                                  (swap! act-open assoc :busy false :confirm {:n (count ids) :ops (count (:ops e)) :base (store/seed-head @store/current)})))))))))
       (p/catch #(swap! act-open assoc :busy false :error (ex-message %)))))
 
 (defn- write!
   "Write pressed: the complete nodes asked AGAIN — a view that changed since
    the question asks again with its new count — then the one change."
   [picked error-text]
-  (let [asked (:n (:confirm @act-open))]
+  (let [{asked :n base :base} (:confirm @act-open)]
     (swap! act-open assoc :busy true)
     (-> (complete-ids)
         (p/then (fn [{:keys [ids truncated]}]
                   (cond
                     truncated (swap! act-open assoc :busy false :confirm nil :error (t :ui/act-too-many {"{n}" (i18n/num 5000)}))
                     (not= asked (count ids)) (swap! act-open assoc :busy false :confirm {:n (count ids) :changed true})
-                    :else (store/after! (store/append! (change-of @act-open @picked ids))
+                    ;; a node changed since the question: refused (:stale-base), asked again on Apply
+                    :else (store/after! (store/append! (ops/based (change-of @act-open @picked ids) base))
                                         (fn [err] (if (nil? err)
                                                     (reset! act-open nil)
                                                     (swap! act-open assoc :busy false :confirm nil :error (error-text err))))))))

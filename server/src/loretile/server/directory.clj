@@ -4,8 +4,8 @@
    implementation per source:
 
    - \"cognito\" — AdminListGroupsForUser (paged by NextToken), signed with
-     AWS Signature Version 4 written here (`authorization`; no AWS SDK in the
-     core). The keys ONLY from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY /
+     AWS Signature Version 4 (`aws/authorization`; no AWS SDK in the core).
+     The keys ONLY from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY /
      AWS_SESSION_TOKEN — never config, never logged.
    - \"scim\" — GET <url>/Users?filter=<match> eq \"<value>\"&attributes=groups,
      Bearer from `:token-ref` (env:NAME | file:/path); groups[].display.
@@ -15,40 +15,12 @@
    names what failed (a status, a parse), never the person or a secret.
    Caching and the fallback are people/roles-of's."
   (:require [clojure.data.json :as json]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [loretile.server.aws :as aws])
   (:import (java.net URI URLEncoder)
            (java.net.http HttpClient HttpRequest HttpRequest$BodyPublishers HttpResponse$BodyHandlers)
            (java.nio.charset StandardCharsets)
-           (java.security MessageDigest)
-           (java.time Duration ZoneOffset ZonedDateTime)
-           (java.time.format DateTimeFormatter)
-           (javax.crypto Mac)
-           (javax.crypto.spec SecretKeySpec)))
-
-;; --- AWS Signature Version 4 -------------------------------------------------------------
-
-(defn- hex [^bytes b] (apply str (map #(format "%02x" %) b)))
-(defn- sha256-hex [^String s] (hex (.digest (MessageDigest/getInstance "SHA-256") (.getBytes s StandardCharsets/UTF_8))))
-(defn- hmac ^bytes [^bytes k ^String s]
-  (let [m (Mac/getInstance "HmacSHA256")] (.init m (SecretKeySpec. k "HmacSHA256")) (.doFinal m (.getBytes s StandardCharsets/UTF_8))))
-
-(defn signing-key "SigV4's derived key for `date` (yyyyMMdd), `region`, `service`." ^bytes [secret date region service]
-  (reduce hmac (.getBytes (str "AWS4" secret) StandardCharsets/UTF_8) [date region service "aws4_request"]))
-
-(defn authorization
-  "The SigV4 Authorization header of a request: `method`, `path` (\"/\"),
-   `query` (canonical already, \"\" for none), `headers` {name value} — host
-   and x-amz-date among them, every one signed —, `payload`, at `amz-date`
-   (yyyyMMdd'T'HHmmss'Z'), with `access-key` / `secret-key`."
-  [{:keys [method path query headers payload region service access-key secret-key amz-date]}]
-  (let [hs (into (sorted-map) (map (fn [[k v]] [(str/lower-case (name k)) (str/trim (str v))])) headers)
-        signed (str/join ";" (keys hs))
-        creq (str/join "\n" [method path (or query "") (apply str (map (fn [[k v]] (str k ":" v "\n")) hs)) signed (sha256-hex (or payload ""))])
-        date (subs amz-date 0 8)
-        scope (str date "/" region "/" service "/aws4_request")
-        sts (str/join "\n" ["AWS4-HMAC-SHA256" amz-date scope (sha256-hex creq)])]
-    (str "AWS4-HMAC-SHA256 Credential=" access-key "/" scope ", SignedHeaders=" signed
-         ", Signature=" (hex (hmac (signing-key secret-key date region service) sts)))))
+           (java.time Duration)))
 
 ;; --- the sources -------------------------------------------------------------------------
 
@@ -66,12 +38,12 @@
   [{:keys [region user-pool-id endpoint]} username next-token]
   (let [uri (URI. (or endpoint (str "https://cognito-idp." region ".amazonaws.com/")))
         payload (json/write-str (cond-> {"UserPoolId" user-pool-id "Username" username "Limit" 60} next-token (assoc "NextToken" next-token)))
-        amz-date (.format (ZonedDateTime/now ZoneOffset/UTC) (DateTimeFormatter/ofPattern "yyyyMMdd'T'HHmmss'Z'"))
+        amz-date (aws/amz-date)
         tok (not-empty (env "AWS_SESSION_TOKEN"))
         hs (cond-> {"content-type" "application/x-amz-json-1.1" "host" (.getAuthority uri) "x-amz-date" amz-date
                     "x-amz-target" "AWSCognitoIdentityProviderService.AdminListGroupsForUser"}
              tok (assoc "x-amz-security-token" tok))
-        auth (authorization {:method "POST" :path (or (not-empty (.getRawPath uri)) "/") :query "" :headers hs :payload payload
+        auth (aws/authorization {:method "POST" :path (or (not-empty (.getRawPath uri)) "/") :query "" :headers hs :payload payload
                              :region region :service "cognito-idp" :amz-date amz-date
                              :access-key (env "AWS_ACCESS_KEY_ID") :secret-key (env "AWS_SECRET_ACCESS_KEY")})
         b (reduce (fn [^java.net.http.HttpRequest$Builder b [k v]] (if (= "host" k) b (.header b k v)))

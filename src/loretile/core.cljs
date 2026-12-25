@@ -1,6 +1,6 @@
 (ns loretile.core
   (:require [reagent.dom.client :as rdc]
-            [loretile.actions :as actions]
+            [loretile.notice :as notice]
             [loretile.i18n :as i18n]
             [loretile.llm :as llm]
             [loretile.chat :as chat]
@@ -54,14 +54,12 @@
   (cs/refresh!)                     ; changesets the server holds for it (wiki/Changesets.md)
   (conv/watch!)                     ; conversations kept current, the badge too (wiki/Code.md § Conversations)
   (ui/apply-theme!)
-  ;; an add-on action's words in the app's snackbar (loretile.actions cannot require ui)
-  (reset! actions/say! ui/snack!)
   ;; each tab keeps its own open graph; one deleted in another tab: a neutral
   ;; notice — when this tab is looked at, not while hidden — and this tab
   ;; lands on the Graphs view
   (store/watch-other-tabs! (fn [title]
                              (ui/goto! "#/graphs")
-                             (let [say! #(ui/snack! (i18n/t :ui/graph-gone-elsewhere {"{title}" title}))]
+                             (let [say! #(notice/notice! {:kind :info :text (i18n/t :ui/graph-gone-elsewhere {"{title}" title})})]
                                (if js/document.hidden
                                  (.addEventListener js/document "visibilitychange" say! #js {:once true})
                                  (say!)))))

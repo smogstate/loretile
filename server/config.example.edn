@@ -121,6 +121,17 @@
  :sessions {:url "sqlite:///var/lib/loretile/sessions.sqlite3" :days 30
             :max-parts 400 :max-tokens 5000000 :runs-per-person 2 :runs 4}
 
+ ;; the FILE STORE for originals (documents as received, and their texts): file:///path,
+ ;; or s3://bucket/prefix in production (credentials from AWS_* or the task/instance role,
+ ;; never here; every object SSE-KMS — :kms-key, else the bucket's AWS-managed key).
+ ;; Unset: files/ beside the graphs file. Expiry: a lifecycle rule on the bucket;
+ ;; backups: the bucket's versioning (a file:// folder: with the SQLite files). With s3://
+ ;; the browser uploads STRAIGHT TO THE BUCKET (presigned): the bucket needs a CORS rule
+ ;; and an AbortIncompleteMultipartUpload lifecycle rule — docs/installation.md
+ ;; :files {:url "s3://my-loretile-originals/originals" :region "eu-central-1" :max-mb 2048 :max-text-mb 32
+ ;;         :endpoint "https://minio.acme.com:9000"   ; another S3-compatible store; unset: AWS
+ ;;         :uploads-max 200 :pending-mb 20480}       ; the whole server's open uploads; the MB they state, with the finished ones not read yet
+
  ;; the vault (wiki/Flow.md § 2.5, E14): personal field values, encrypted, in a third
  ;; SQLite file — back up the three together. Its key is set from the ENVIRONMENT only:
  ;; VAULT_KEY=$(openssl rand -base64 32) — never here (the file is refused with one);
