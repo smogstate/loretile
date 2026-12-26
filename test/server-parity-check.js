@@ -17,7 +17,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, liveEval } = require('./lib/app');
 
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -112,16 +112,16 @@ const cardWith = (page, re, sel = '.card') => page.evaluateHandle((src, sel) => 
 
     // 2. Beta accepted BEFORE its limit is decided: then the newer policy's 20 — an edit card of the winner
     const betaCard = await cardWith(page, '^(?!.*противоречие).*Beta.*клиент Beta');
-    await page.evaluate((c) => c.querySelector('button.primary').click(), betaCard);
+    await liveEval(page, (c) => c.querySelector('button.primary').click(), betaCard);
     const log1 = await until(async () => { const l = await app.events('clients'); return /"beta"/.test(l) && l; }, 8000) || '';
     check(!/"limit"/.test(log1.slice(log1.indexOf('"beta"'))), '2. accepted first: no limit — neither document\'s was proposed');
     check(!/beta@bank\.de/.test(log1) && /"email" \{"vault"/.test(log1), '2. its email in the vault, a reference in the log; its evidence redacted');
     check(/:ev\/actor "a-vera"/.test(log1), '2. written as this person');
     const beta = await cardWith(page, 'лимит 20', '.card-contra');
-    await page.evaluate((c) => [...c.querySelectorAll('.contra-side')].find((s) => /лимит 20/.test(s.textContent)).querySelector('button').click(), beta);
+    await liveEval(page, (c) => [...c.querySelectorAll('.contra-side')].find((s) => /лимит 20/.test(s.textContent)).querySelector('button').click(), beta);
     const betaEdit = await until(() => cardWith(page, 'Beta', '.card-change').then((h) => h.asElement()), 8000);
     check(!!betaEdit, '2. the winner for a node accepted already: an edit card');
-    if (betaEdit) await page.evaluate((c) => c.querySelector('button.primary').click(), betaEdit);
+    if (betaEdit) await liveEval(page, (c) => c.querySelector('button.primary').click(), betaEdit);
     check(await until(async () => /"beta" \{:properties \{"limit" 20/.test(await app.events('clients')) || /"limit" 20/.test(await app.events('clients')), 8000),
       '2. applied: Beta\'s limit the person chose');
     // its card gone from the pile first: the cards after it are drawn anew then, and a click on one picked before is lost
@@ -131,12 +131,12 @@ const cardWith = (page, re, sel = '.card') => page.evaluateHandle((src, sel) => 
     const acmeEdit0 = await page.$$eval('.card-change', (cs) => cs.map((c) => c.textContent).join(' | '));
     check(/ACME/.test(acmeEdit0) && /Berlin/.test(acmeEdit0) && !/100000/.test(acmeEdit0), '3. ACME\'s edit card: what the document adds, not the disputed limit');
     const acme = await cardWith(page, '50000', '.card-contra');
-    await page.evaluate((c) => [...c.querySelectorAll('.contra-side')].find((s) => /100000/.test(s.textContent)).querySelector('button').click(), acme);
+    await liveEval(page, (c) => [...c.querySelectorAll('.contra-side')].find((s) => /100000/.test(s.textContent)).querySelector('button').click(), acme);
     check(await until(async () => (await page.$$('.card-contra')).length === 1, 8000), '3. answered');
     const acmeEdit = await until(async () => { const t = await page.$$eval('.card-change', (cs) => cs.map((c) => c.textContent).join(' | ')); return /ACME/.test(t) && /100000/.test(t) && t; }, 8000);
     check(!!acmeEdit && /Berlin/.test(acmeEdit), '3. its edit card made again: the winner AND what the document adds');
     const ae = await cardWith(page, 'ACME', '.card-change');
-    await page.evaluate((c) => c.querySelector('button.primary').click(), ae);
+    await liveEval(page, (c) => c.querySelector('button.primary').click(), ae);
     check(await until(async () => { const l = await app.events('clients'); return /"limit" 100000/.test(l) && /"city" "Berlin"/.test(l); }, 8000), '3. applied: ACME\'s limit and city');
 
     // 3b. Zeta: a colleague wrote the document's words meanwhile — its edit card has nothing left, and says so
@@ -144,7 +144,7 @@ const cardWith = (page, re, sel = '.card') => page.evaluateHandle((src, sel) => 
     await page.evaluate(() => loretile.sync.sync_BANG_ && loretile.sync.sync_BANG_());
     await until(async () => page.evaluate(() => cljs.core.pr_str(cljs.core.get_in(loretile.store.kg(), cljs.core.vector(cljs.core.keyword('concepts'), 'zeta'))).includes('Rome')), 20000);
     const zeta = await cardWith(page, 'Zeta: limit', '.card-contra');
-    await page.evaluate((c) => [...c.querySelectorAll('.contra-side')].find((s) => /лимит 8/.test(s.textContent)).querySelector('button').click(), zeta);
+    await liveEval(page, (c) => [...c.querySelectorAll('.contra-side')].find((s) => /лимит 8/.test(s.textContent)).querySelector('button').click(), zeta);
     check(await until(async () => /Zeta.*менять больше нечего/.test(await page.$eval('.chat', (e) => e.textContent).catch(() => '')) || /Zeta.*менять больше нечего/.test(await page.content()), 8000),
       '3b. an edit card left with nothing to change says so, never vanishes in silence');
     check(!(await page.$$eval('.card-change', (cs) => cs.map((c) => c.textContent).join(' | '))).includes('Zeta'), '3b. and goes');
@@ -152,11 +152,11 @@ const cardWith = (page, re, sel = '.card') => page.evaluateHandle((src, sel) => 
     // 4. the question put to colleagues once accepted; the link once its ends are in
     const qc = await until(() => cardWith(page, 'Кто утвердил лимит Beta', '.card-q').then((h) => h.asElement()), 8000);
     check(!!qc, '4. the question waits as a card');
-    await page.evaluate((c) => c.querySelector('button.primary').click(), qc);
+    await liveEval(page, (c) => c.querySelector('button.primary').click(), qc);
     check(await until(async () => /Кто утвердил лимит Beta/.test(await convs()), 8000), '4. accepted: the question is a conversation');
     const link = await until(() => cardWith(page, '—(обслуживает|serves)→').then((h) => h.asElement()), 8000);
     check(!!link, '4. the engine\'s pair, judged: a link card of the ontology\'s relation, shown once its ends are in');
-    if (link) await page.evaluate((c) => c && c.querySelector('button.primary').click(), link);
+    if (link) await liveEval(page, (c) => c && c.querySelector('button.primary').click(), link);
     check(await until(async () => /:serves/.test(await app.events('clients')), 8000), '4. the link accepted');
 
     // 5. the decisions written back to the session

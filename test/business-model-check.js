@@ -11,7 +11,7 @@ const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
-const { startApp, appendEdn } = require('./lib/app');
+const { startApp, appendEdn, liveEval, liveAll } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -82,7 +82,7 @@ const EDGES = { edges: [
   await (await page.$('.composer input[type=file]')).uploadFile(DOC); await sleep(1200);
   check(/По готовой онтологии: Бизнес/.test(await page.$eval(`.card-triage .triage-choice[value="${BIZ}"]`, (e) => e.closest('label').textContent).catch(() => '')),
     'a file dropped with no graph open: «On a ready ontology: Бизнес»');
-  await page.evaluate(() => [...document.querySelectorAll('.card-triage button')].pop().click()); await sleep(200);
+  await liveEval(page, () => [...document.querySelectorAll('.card-triage button')].pop().click()); await sleep(200);
 
   // --- the original: read-only, its types there; refused over the API too ---------------
   check(await G.openDemo(page, BASE, /^Бизнес$/), 'it opens from its row');
@@ -123,7 +123,7 @@ const EDGES = { edges: [
   const first = (await page.evaluate(() => window.__calls))[0] || {};
   check(/BusinessObject/.test(first.system || '') && /Process/.test(first.system || ''), 'the model is told the Business model\'s types');
   for (let i = 0; i < 3; i++) {
-    await page.evaluate(() => { [...document.querySelectorAll('.accept-all-topics, .accept-all-links')].forEach((b) => b.click()); });
+    await liveAll(page, '.accept-all-topics, .accept-all-links');
     await sleep(800);
   }
   const dl = await logOf(gid);

@@ -3,7 +3,7 @@
 // an exercise added to the English graph used to never reach its learners.
 // Usage: make engines; node test/locale-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -94,12 +94,12 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.click('.learn .start'); await sleep(400);
   let seen = false;
   for (let n = 0; n < 20 && !seen; n++) {
-    const live = await page.$('.qcard:not(.done)');
-    if (!live) break;
+    const card = await page.$('.qcard:not(.done)');
+    if (!card) break;
     if ((await text('.qcard:not(.done) .stem')) === STEM) { seen = true; break; }
     // move on: any answer will do
-    if (await page.$('.qcard:not(.done) .opt')) await page.click('.qcard:not(.done) .opt');
-    else if (await page.$('.qcard:not(.done) input')) { await page.type('.qcard:not(.done) input', 'x'); await page.click('.qcard:not(.done) button.primary'); }
+    if (await page.$('.qcard:not(.done) .opt')) await live(page, '.qcard:not(.done) .opt');
+    else if (await page.$('.qcard:not(.done) input')) { await page.type('.qcard:not(.done) input', 'x'); await live(page, '.qcard:not(.done) button.primary'); }
     else break;
     await sleep(200);
   }
@@ -121,7 +121,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const benchSys = await page.evaluate(() => window.__llmCalls[window.__llmCalls.length - 1].system);
   check(/на языке: en/.test(benchSys), 'the bench asks for exercises in the graph\'s language');
   for (let i = 0; i < 300 && !(await page.$('.card-ex')); i++) await sleep(100);
-  await page.click('.card-ex button.primary'); await sleep(400);
+  await live(page, '.card-ex button.primary'); await sleep(400);
   const drafted = (await logText()).split('{:ev/id').find((e) => e.includes('Print two plus two.')) || '';
   check(/:locale "en"/.test(drafted), 'an accepted drafted exercise is stamped "en"');
 
@@ -134,7 +134,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const intakeSys = await page.evaluate(() => window.__llmCalls.find((c) => /Онтология этой базы/.test(c.system || '')).system);
   check(/черновики объектов и вопросы пиши на языке: en/.test(intakeSys) && /evidence приводи дословно/.test(intakeSys),
     'the intake asks for drafts in the graph\'s language, evidence verbatim');
-  await page.evaluate(() => [...document.querySelectorAll('.cards .card')].find((c) => /Bud load/.test(c.textContent)).querySelector('button.primary').click());
+  await liveEval(page, () => [...document.querySelectorAll('.cards .card')].find((c) => /Bud load/.test(c.textContent)).querySelector('button.primary').click());
   await sleep(400);
   const lo = (await logText()).split('{:ev/id').find((e) => e.includes('eight to twelve buds')) || '';
   check(/:is :object/.test(lo) && /:locale "en"/.test(lo), 'a learning object drafted in the chat is stamped "en"');

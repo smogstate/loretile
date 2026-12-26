@@ -9,7 +9,7 @@
 // clickable for ever at the top of the pile.
 // Usage: node test/split-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const G = require('./lib/graphs');
 const fs = require('fs');
 const path = require('path');
@@ -105,12 +105,12 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   // refused again —, discard removes it
   const allTopics = await page.$('.accept-all-topics');
   check(allTopics !== null && /Принять все темы \(12\)/.test(await allTopics.evaluate((e) => e.textContent)), 'one button accepts all 12 topics');
-  await allTopics.click(); await sleep(400);
+  await live(page, '.accept-all-topics'); await sleep(400);
   const accepted = await nodesWith('accepted');
   check(accepted === 12, `all topics accepted in one tap (${accepted})`);
   const allLinks = await page.$('.accept-all-links');
   check(allLinks !== null, 'then the links, also in one tap');
-  if (allLinks) await allLinks.click();
+  if (allLinks) await live(page, '.accept-all-links');
   await page.waitForSelector('.cards .card-refused', { timeout: 10000 }).catch(() => null);
   check(await page.$('div.error') === null, 'the refusal is the card\'s to say, not the banner\'s too');
   // the accepted card goes once the server confirms it; the refused one stays
@@ -119,8 +119,8 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   const why = await page.$eval('.cards .card-refused', (e) => e.textContent).catch(() => '');
   check(stuck.length === 1 && !stuck[0].accept && /замкнула бы цикл: «[^»]+» —.+→ «/.test(why),
     'the refused card stays, names the loop on itself, no Accept that could only be refused again (' + stuck.length + ' left): ' + why.slice(0, 120));
-  const drop = await page.$('.cards .card button:not(.primary)');
-  if (drop) { await drop.click(); await sleep(250); }
+  const drop = '.cards .card button:not(.primary)';
+  if (await page.$(drop)) { await live(page, drop); await sleep(250); }
   check((await page.$$('.cards .card')).length === 0, 'discard removes it');
   const log = await page.evaluate(() => loretileLog());   // a promise in backend mode: evaluate awaits it
   check((log.match(/\[:edge-set "[^"]+" :requires "[^"]+" \{[^{}]*:status :accepted/g) || []).length === 1, 'one direction accepted, the loop never written');

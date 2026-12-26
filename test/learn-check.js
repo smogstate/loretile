@@ -4,7 +4,7 @@
 // deterministic. Usage: node test/learn-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -72,7 +72,7 @@ for (const line of fs.readFileSync(__dirname + '/../test/fixtures/sql.ru.edn', '
       // an executed answer (test/exercise-check.js covers it in depth): submit and wait for the verdict
       await page.type(LIVE + ' textarea.ex-code', right ? key.solution : 'SELECT 1');
       const before = (await page.$$('.qcard.done')).length;
-      await page.click(LIVE + ' .ex-submit');
+      await live(page, LIVE + ' .ex-submit');
       for (let i = 0; i < 600 && (await page.$$('.qcard.done')).length === before; i++) await sleep(100);
       await sleep(120);
       return;
@@ -80,10 +80,10 @@ for (const line of fs.readFileSync(__dirname + '/../test/fixtures/sql.ru.edn', '
     if (await page.$(LIVE + ' .options')) {
       const opts = await page.$$eval(LIVE + ' .opt', (els) => els.map((e) => e.textContent));
       const i = right ? opts.indexOf(key) : opts.findIndex((o) => o !== key);
-      await page.evaluate((i, sel) => document.querySelectorAll(sel + ' .opt')[i].click(), i, LIVE);
+      await liveEval(page, (i, sel) => document.querySelectorAll(sel + ' .opt')[i].click(), i, LIVE);
     } else {
       await page.type(LIVE + ' input', right ? key : 'нет');
-      await page.click(LIVE + ' button.primary');
+      await live(page, LIVE + ' button.primary');
     }
     await sleep(120);
   };
@@ -410,21 +410,21 @@ for (const line of fs.readFileSync(__dirname + '/../test/fixtures/sql.ru.edn', '
     check((await stage()) === 'diagnostic' && await page.$(LIVE + ' .dont-know') !== null && await page.$(LIVE + ' .stop-check') !== null,
       'the diagnostic card offers «I don\'t know this yet» and «Stop the check»');
     const unknown = [];
-    unknown.push(await liveTopic()); await page.click(LIVE + ' .dont-know'); await sleep(200);
+    unknown.push(await liveTopic()); await live(page, LIVE + ' .dont-know'); await sleep(200);
     const log1 = await attemptsLog();
     check(/:ctx :diagnostic/.test(log1) && /:correct\? false/.test(log1) && !/:correct\? true/.test(log1) && !/Неверно/.test(await feedText()),
       '«I don\'t know this yet» counts as not known, with no penalty line');
-    unknown.push(await liveTopic()); await page.click(LIVE + ' .dont-know'); await sleep(200);
+    unknown.push(await liveTopic()); await live(page, LIVE + ' .dont-know'); await sleep(200);
     check(!(await page.$('.offer-new')), 'two misses in a row: no offer yet');
     unknown.push(await liveTopic()); await answer(false); await sleep(200);
     check((await page.$$('.offer-new')).length === 1 && /новая/.test(await text('.offer-new')) && await page.$('.offer-new-yes') !== null && await page.$(LIVE) !== null,
       'three in a row (don\'t know, don\'t know, wrong): the offer to start from the beginning appears, above the next question');
     await page.click('.offer-new-no'); await sleep(300);
     check((await stage()) === 'diagnostic' && await page.$(LIVE) !== null && !(await page.$('.offer-new-yes')), '«no» goes on with the check');
-    for (let i = 0; i < 3 && await page.$(LIVE + ' .dont-know'); i++) { unknown.push(await liveTopic()); await page.click(LIVE + ' .dont-know'); await sleep(200); }
+    for (let i = 0; i < 3 && await page.$(LIVE + ' .dont-know'); i++) { unknown.push(await liveTopic()); await live(page, LIVE + ' .dont-know'); await sleep(200); }
     check((await page.$$('.offer-new')).length === 1 && await page.$(LIVE) !== null, 'the offer comes only once: three more misses, no second offer');
     const rightTopic = await liveTopic(); await answer(true); await sleep(200);
-    await page.click(LIVE + ' .stop-check'); await sleep(400);
+    await live(page, LIVE + ' .stop-check'); await sleep(400);
     const stoppedPlan = await planList();
     check((await stage()) === 'plan' && /остановили/.test(await text('.plan-card .check-stopped')),
       '«Stop the check» enters the plan, saying the check was stopped');
@@ -450,6 +450,17 @@ for (const line of fs.readFileSync(__dirname + '/../test/fixtures/sql.ru.edn', '
     await ph.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await sleep(200);
     const bgs = await ph.$$eval('.qcard:not(.done) .opt', (os) => os.map((o) => getComputedStyle(o).backgroundColor));
     check(bgs.length >= 2 && new Set(bgs).size === 1, `on a phone no option looks chosen before a tap (${[...new Set(bgs)].join(' / ')})`);
+    // an answer tapped twice, the second tap on the question that came to its place: one question answered (loretile.final)
+    for (const sel of ['.opt', '.dont-know']) {
+      const live1 = '.qcard:not(.done) ' + sel, done = () => ph.$$eval('.qcard.done', (cs) => cs.length);
+      const spot = () => ph.$eval(live1, (e) => { e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+      await sleep(1000); const was = await done(), p = await spot(), t = Date.now();
+      await ph.touchscreen.tap(...p);
+      await ph.waitForFunction((n) => document.querySelectorAll('.qcard.done').length > n && document.querySelector('.qcard:not(.done)'), { polling: 10, timeout: 5000 }, was);
+      const q = await spot(); await sleep(Math.max(0, 250 - (Date.now() - t))); await ph.touchscreen.tap(...q);
+      const ms = Date.now() - t; await sleep(800);
+      check(await done() === was + 1, `${sel} tapped twice (${ms} ms) answers one question: ${await done() - was}`);
+    }
     // the header's progress never pushes the page wider than the phone (D1, 2026-11-21)
     // measured with the LONGEST progress the header shows (the final's), on the course's long title
     const widths = await ph.evaluate(() => {

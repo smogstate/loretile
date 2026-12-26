@@ -14,7 +14,7 @@
 // Usage: node test/graphs-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -212,10 +212,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     if (!card) break;
     seen.push(await page.$eval('.qcard:not(.done) .qtopic', (e) => e.textContent));
     if (await page.$('.qcard:not(.done) .opt')) {
-      await page.evaluate(() => document.querySelector('.qcard:not(.done) .opt').click());
+      await liveEval(page, () => document.querySelector('.qcard:not(.done) .opt').click());
     } else {
       await page.type('.qcard:not(.done) input', 'x');
-      await page.click('.qcard:not(.done) button.primary');
+      await live(page, '.qcard:not(.done) button.primary');
     }
     await sleep(160);
   }
@@ -246,10 +246,10 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     if (!(await page.$('.qcard:not(.done)'))) break;
     seen2.push(await page.$eval('.qcard:not(.done) .qtopic', (e) => e.textContent));
     if (await page.$('.qcard:not(.done) .opt')) {
-      await page.evaluate(() => document.querySelector('.qcard:not(.done) .opt').click());
+      await liveEval(page, () => document.querySelector('.qcard:not(.done) .opt').click());
     } else {
       await page.type('.qcard:not(.done) input', 'x');
-      await page.click('.qcard:not(.done) button.primary');
+      await live(page, '.qcard:not(.done) button.primary');
     }
     await sleep(160);
   }

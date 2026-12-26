@@ -21,6 +21,7 @@
             [promesa.core :as p]
             [reagent.core :as r]
             [loretile.fields :as fields]
+            [loretile.final :as final]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
             [loretile.notice :as notice]
@@ -226,7 +227,7 @@
                                       (when (:parts? probs) (parts/summary p whole))]))])
      [:div.wizard-foot
       [:button.btn.addon-action-cancel {:type "button" :on-click #(close! k a)} (t :ui/cancel)]
-      [:button.btn.primary.addon-action-send {:type "button" :disabled busy? :on-click submit!}
+      [final/button :button.btn.primary.addon-action-send {:type "button" :disabled busy? :on-click submit!}
        (if busy? busy-label submit-label)]]]))
 
 (defn- dialog
@@ -301,9 +302,10 @@
           button (fn [a] ^{:key (str (:addon a) "/" (:id a))}
                    (let [ico (get icons (:id a)) running? (and busy? (= (:id a) (:id ans)))]
                      ;; `icons`: a small icon button, its name its tooltip and aria-label (never the tooltip alone)
-                     [:button.btn.addon-action {:data-action (:id a) :disabled (boolean busy?) :aria-busy (boolean running?)
-                                                :class (when ico "icon-action") :title (when ico (if running? (busy-of a) (label a))) :aria-label (when ico (label a))
-                                                :on-click #(if (get confirm (:id a)) (reset! confirming (conj k (:id a))) (begin! gid node a))}
+                     [final/button :button.btn.addon-action
+                      {:data-action (:id a) :disabled (boolean busy?) :aria-busy (boolean running?)
+                       :class (when ico "icon-action") :title (when ico (if running? (busy-of a) (label a))) :aria-label (when ico (label a))
+                       :on-click #(if (get confirm (:id a)) (reset! confirming (conj k (:id a))) (begin! gid node a))}
                       (cond ico [icons/icon ico] running? (busy-of a) :else (label a))]))]
       (when (or (seq as) ans)
         [:div.addon-actions
@@ -318,7 +320,7 @@
            [:div.addon-action-confirm {:role "alertdialog" :aria-label (label sure)}
             [:p (get confirm (:id sure))]
             [:div.row
-             [:button.btn.danger.addon-action-confirm-yes {:on-click #(do (reset! confirming nil) (begin! gid node sure))} (t :ui/confirm)]
+             [final/button :button.btn.danger.addon-action-confirm-yes {:on-click #(do (reset! confirming nil) (begin! gid node sure))} (t :ui/confirm)]
              [:button.btn.addon-action-confirm-back {:on-click #(reset! confirming nil)} (t :ui/confirm-back)]]])
          (when open
            ^{:key (str (:addon open) "/" (:id open))}

@@ -12,7 +12,7 @@ const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { startApp } = require('./lib/app');
+const { startApp, liveEval, live: press } = require('./lib/app');
 const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -132,9 +132,9 @@ fs.writeFileSync(CRAFTED, '{:ev/id "x1" :ev/ns "g" :ev/actor "a" :ev/ts 1 :ev/ty
     await p.bringToFront(); await sleep(200);   // a background tab is throttled
     await p.click('.learn .start'); await sleep(400);
     const live = '.qcard:not(.done)';
-    if (await p.$(live + ' .opt')) await p.evaluate((l) => document.querySelector(l + ' .opt').click(), live);
-    else if (await p.$(live + ' input')) { await p.type(live + ' input', 'x'); await p.click(live + ' button.primary'); }
-    else { await p.type(live + ' textarea.ex-code', 'select 1'); await p.click(live + ' .ex-submit');
+    if (await p.$(live + ' .opt')) await liveEval(p, (l) => document.querySelector(l + ' .opt').click(), live);
+    else if (await p.$(live + ' input')) { await p.type(live + ' input', 'x'); await press(p, live + ' button.primary'); }
+    else { await p.type(live + ' textarea.ex-code', 'select 1'); await press(p, live + ' .ex-submit');
            for (let i = 0; i < 300 && !(await p.$('.qcard.done')); i++) await sleep(100); }
     await sleep(500);
   };

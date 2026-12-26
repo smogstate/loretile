@@ -8,7 +8,7 @@
 // Usage: node test/steps-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -101,7 +101,7 @@ const ONTO = path.join(__dirname, '..', 'kg', 'ontologies', 'business.edn');
   check(!/Sanctions|Buyer Review|FP&A/.test(await text('.card-missing-steps ul')), 'the steps that have a node are not listed');
   check(!/Purchasing|Urgent/.test(card), 'only numbered lists are reported');
 
-  await page.click('.missing-steps-read');
+  await live(page, '.missing-steps-read');
   for (let i = 0; i < 60 && (await page.evaluate(() => window.__topics.length)) < 2; i++) await sleep(200);
   for (let i = 0; i < 60 && await page.$('.intake-progress'); i++) await sleep(200);
   await sleep(400);

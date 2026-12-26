@@ -8,7 +8,7 @@ const G = require('./lib/graphs');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -52,7 +52,7 @@ fs.writeFileSync(other, '# Посторонний\n\nТекст.\n');
     await input.uploadFile(file);
     await sleep(1200);
   };
-  const clickCard = (sel, titleRe, btn) => page.evaluate((sel, src, btn) => {
+  const clickCard = (sel, titleRe, btn) => liveEval(page, (sel, src, btn) => {
     const c = [...document.querySelectorAll(sel)].find((x) => new RegExp(src).test(x.textContent));
     if (!c) return false;
     c.querySelector(btn).click(); return true;
@@ -72,7 +72,7 @@ fs.writeFileSync(other, '# Посторонний\n\nТекст.\n');
   const q = await text('.card-version');
   check(/Учебник SQL для аналитиков v2\.md/.test(q) && /новая версия «Учебник SQL для аналитиков»/.test(q),
     'a document named like one already here is asked about: is it a new version?');
-  await page.click('.card-version .version-yes'); await sleep(400);
+  await live(page, '.card-version .version-yes'); await sleep(400);
   const n = await page.$$eval('.card-reversion', (els) => els.length);
   check(n > 0, 'yes: topics written from the old version each get a «patch or material?» card (' + n + ' shown)');
   check((await text('.chat .msgs')).match(/По старой версии «Учебник SQL для аналитиков» написано тем: (\d+)/),
@@ -81,13 +81,13 @@ fs.writeFileSync(other, '# Посторонний\n\nТекст.\n');
   // by topic id: «GROUP BY» also appears in other topics' material snippets
   const gbCard = await page.$('.card-reversion[data-concept="group-by"]');
   check(gbCard !== null, 'GROUP BY has a card');
-  await page.click('.card-reversion[data-concept="group-by"] .reversion-material');
+  await live(page, '.card-reversion[data-concept="group-by"] .reversion-material');
   await sleep(300);
   check(/«GROUP BY[^»]*» устарела\. Дальше: примите материал из новой версии, затем снимите старый материал/.test(await text('.chat .msgs')),
     '«the meaning changed» says what to do next, or the topic stays stale');
   const patched = await page.$eval('.card-reversion b', (e) => e.textContent).catch(() => '');
   const patchedId = await page.$eval('.card-reversion', (e) => e.dataset.concept).catch(() => '');
-  await page.click('.card-reversion[data-concept="' + patchedId + '"] .reversion-patch');
+  await live(page, '.card-reversion[data-concept="' + patchedId + '"] .reversion-patch');
   check(!!patchedId, patched + ': «just corrections»');
   await sleep(300);
 
@@ -109,14 +109,14 @@ fs.writeFileSync(other, '# Посторонний\n\nТекст.\n');
   const before = await page.$$eval('.card-reversion', (els) => els.length);
   await upload(pg2);
   check(/Документация PostgreSQL 16/.test(await text('.card-version')), 'a similarly named document is asked about too');
-  await page.click('.card-version .version-no'); await sleep(400);
+  await live(page, '.card-version .version-no'); await sleep(400);
   check((await page.$$eval('.card-reversion', (els) => els.length)) === before, '«separate document» lays out no cards');
   check(!(await log()).split('{:ev/id').some((e) => e.includes(':updated {') && e.includes('"src-pg-docs"')), 'and records no change to the other source');
 
   for (const [f, name] of [[de3, 'Fassung 3 '], [fin, 'final_']]) {
     await upload(f);
     check((await text('.card-version')).includes(name + 'Учебник SQL для аналитиков.md'), 'a German/bare version word is recognised: «' + name + '»');
-    await page.click('.card-version .version-no'); await sleep(300);
+    await live(page, '.card-version .version-no'); await sleep(300);
   }
 
   const versionCards = async () => page.$$eval('.card-version', (els) => els.length);

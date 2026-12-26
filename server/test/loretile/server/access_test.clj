@@ -789,8 +789,11 @@
                 (is (= [[200 nil] [409 :unchanged]] (sort-by first (mapv deref (mapv (fn [_] (future (import! as-bob D3 r2))) (range 2))))) "two at once: the second finds the first's"))
               (is (= #{} @held) "no role asked under the graph's lock"))
             (is (= (str O ":1.1.0") (get-in (graphs/heads D3) [:graph :pinned-ontology :urn]))))
-          (testing "a newer one, or an older one than its pin, needs viewer; hidden, never published or another's hash: one answer"
-            (is (= [422 no] (import! as-bob P r2) (import! as-bob P r2 {:preview true}) (import! as-bob D3 r1)
+          (testing "an older one than its pin, which its log holds: back to that one"
+            (is (= [200 nil] (import! as-bob D3 r1 {:preview true}) (import! as-bob D3 r1)))
+            (is (= [(str O ":1.0.0") [:Loan]] (let [g (graphs/heads D3)] [(get-in g [:graph :pinned-ontology :urn]) (map :id (get-in g [:profile :node-types]))]))))
+          (testing "a newer one needs viewer; hidden, never published or another's hash: one answer"
+            (is (= [422 no] (import! as-bob P r2) (import! as-bob P r2 {:preview true})
                    (import! as-bob P (known r2 {"urn" (str O ":9.9.9")})) (import! as-bob P (known r1 {"hash" "0"})) (import! as-bob own r2)
                    (import! as-flow (uniq "rel-flow") r2)))
             (is (= (str O ":1.0.0") (get-in (graphs/heads P) [:graph :pinned-ontology :urn]))))
@@ -847,6 +850,151 @@
             (is (= [200 nil] (import! K own))))
           (testing "pinned, by a release of its own that it did not make: that version alone"
             (is (= [422 no] (import! K old)))))))
+   {:new-graph-access :none}))
+
+;; the version beside a copy is its writer's word: a viewer's own duplicate, said to be on a newer
+;; version, was given that version's declarations by a bundle of their own (2026-12-26). Who has no
+;; role on the ontology is given the copy the graph's own log holds, never the published one
+(deftest a-claimed-version-gives-back-what-was-claimed
+  (signed-in
+   #(let [O (uniq "claim-model") D (uniq "claim-d") P (uniq "claim-p") F (uniq "claim-f") F2 (uniq "claim-f2") F3 (uniq "claim-f3") C (uniq "claim-c")
+          alice "alice@acme.com" bob "bob@acme.com" no {:error :no-ontology :detail O}
+          op (fn [as o b] (let [[s t] (apply call "POST" (str "/api/graph/" o) (concat as [:body b]))]
+                            [s (if (str/starts-with? t "{\"") (json/read-str t) (edn/read-string t))]))
+          as-bob [:login bob] as-mal [:token "tok-c"]
+          v (fn [n] (versions/version {:urn (str O ":" n)}))
+          ;; an empty graph's release on O's version `n`, as anyone can write one
+          bundle (fn [n] (let [onto {"urn" (str O ":" n) "version" n "hash" (:hash (v n))} snap {"nodes" [] "edges" [] "ontology" onto}]
+                           {"format" versions/bundle-format "source" {"graph" "urn:x:y" "version" "r1" "hash" (versions/hash-of (update-keys snap keyword))}
+                            "ontology" onto "snapshot" snap}))
+          import! (fn [as g n & [more]] (let [[s r] (op as "release-import" (merge {:graph g :bundle (bundle n)} more))] [s (:error r)]))
+          tells? (fn [g] (str/includes? (pr-str (graphs/events-after g 0)) "ZQX"))
+          nothing? (fn [as g] (and (= [422 no] (import! as g "3.0.0" {:preview true}) (import! as g "3.0.0")) (not (tells? g))))
+          release (fn [g] (let [[s b] (op as-bob "publish" {:graph g})]
+                            (is (= 200 s) (pr-str b))
+                            (versions/approved! g (:version b) "b-approver")
+                            {:graph g :version (:version b)}))]
+      (private! O alice [:graph-set {:ontology "ontology" :title "HR"}] [:node-set "Person" {:title "Person"}] [:node-set "Case" {:title "Case"}])
+      (is (= 200 (first (versions/publish! O {:version "2.0.0" :who "a"}))))
+      (private! D alice [:graph-set {:ontology O :title "HR data"}] [:node-set "p" {:kind :Person :title "Ann"}])
+      (is (= 200 (first (op [:login alice] "create-pinned" {:graph P :ontology (str O ":2.0.0")}))))
+      (doseq [g [D P]] (access/grant! g (login->id bob) :viewer (login->id alice)))
+      ;; the type D has a node of is gone from the next version: D keeps the copy it has
+      (graph! O (login->id alice) [:node-remove "Person"] [:node-set "Layoff" {:title "ZQX layoff"}] [:node-set "Case" {:properties {"copy" false}}])
+      (is (= 200 (first (versions/publish! O {:version "3.0.0" :who "a"}))))
+      (is (graphs/sync-settled! 10000))
+      (doseq [[g to] [[P F] [D F2]]]
+        (is (= 200 (first (op as-bob "copy" {:graph g :to to}))))
+        (doseq [c ["client:mal" "client:mal2"]] (access/grant! to c :editor (login->id bob))))
+      (let [newer (:event-id (v "3.0.0")) held (select-keys (:graph (graphs/heads F2)) [:ontology :ontology-copy :ontology-version])]
+        (testing "the newer version's id alone, appended to a duplicate of a pinned graph and of a live one"
+          (doseq [g [F F2]]
+            (is (= 200 (first (append-as bob g [[:graph-set {:ontology-version newer}]]))))
+            (doseq [as [as-bob as-mal]] (is (nothing? as g)))))
+        (testing "in a copy of such a graph, and in its file loaded"
+          (is (= 200 (first (op as-bob "copy" {:graph F2 :to F3}))))
+          (is (nothing? as-bob F3))
+          (let [g (uniq "claim-file")]
+            (is (= 200 (first (append-as bob g [[:graph-set (assoc held :title "x")] [:graph-set {:ontology-version newer}]] true))))
+            (is (nothing? as-bob g))))
+        (testing "a client's patch and an agent's change name no version at all"
+          (is (= 400 (first (call "POST" "/api/patch" :token "tok-c" :body (json/write-str {:graph F2 :id (str (random-uuid)) :set {:ontology-version newer}})))))
+          (is (first (tool "tok-m" "change" {:graph F2 :set {:ontology-version newer}})))
+          (is (nothing? as-mal F2)))
+        (testing "a pinned graph made of a release published so"
+          (doseq [g [F F2] :let [r (release g)] as [as-bob as-mal] named [{} {:ontology (str O ":3.0.0")}]]
+            (is (= [422 {:error no}] (op as "create-pinned" (merge {:graph C :from-release r} named))))
+            (is (not (graphs/exists? C)))))
+        (testing "with a copy beside it: that copy comes back, and nothing of the version it is not"
+          (is (= 200 (first (append-as bob F2 [[:graph-set (assoc held :ontology-version newer)] [:node-set "c" {:kind :Case :title "Case 1"}]]))))
+          (is (= [200 {:graph C :pinned-ontology {:urn (str O ":3.0.0") :hash (:hash (v "3.0.0"))}}]
+                 (update (op as-bob "create-pinned" {:graph C :from-release (release F2)}) 1 select-keys [:graph :pinned-ontology])))
+          (is (= #{"p" "c"} (set (keys (:concepts (:kg (graphs/kg-of C)))))) "nor which of its types are test data")
+          (is (= [200 nil] (import! as-bob F2 "3.0.0" {:preview true}) (import! as-bob F2 "3.0.0")))
+          (doseq [g [C F2]]
+            (is (= (:ontology-copy held) (get-in (graphs/heads g) [:graph :ontology-copy])))
+            (is (not (tells? g)))))
+        (testing "a role on the ontology: the version as published"
+          (access/grant! O (login->id bob) :viewer (login->id alice))
+          (let [g (uniq "claim-new")]
+            (is (= [200 nil] (import! as-bob g "3.0.0" {:preview true}) (import! as-bob g "3.0.0")))
+            (is (tells? g))))))
+   {:new-graph-access :none} {:api {:clients {"mal" "tok-c"}} :mcp {:writes true :clients {"mal2" "tok-m"}}}))
+
+;; a graph's own release, once the graph moved off its ontology: the preview said what it would do,
+;; and the import was refused (2026-12-26)
+(deftest a-preview-refuses-what-the-import-does
+  (signed-in
+   #(let [O (uniq "moved-model") M (uniq "moved-to") G (uniq "moved-g") alice "alice@acme.com" bob "bob@acme.com" no {:error :no-ontology :detail O}
+          op (fn [login o b] (let [[s t] (call "POST" (str "/api/graph/" o) :login login :body b)]
+                               [s (if (str/starts-with? t "{\"") (json/read-str t) (edn/read-string t))]))
+          import! (fn [b & [more]] (let [[s r] (op bob "release-import" (merge {:graph G :bundle b} more))] [s (:error r)]))]
+      (doseq [o [O M]] (private! o alice [:graph-set {:ontology "ontology" :title o}] [:node-set "Person" {:title "Person"}]))
+      (is (= 200 (first (versions/publish! O {:version "1.0.0" :who "a"}))))
+      (private! G alice [:graph-set {:ontology O :title "G"}] [:node-set "p" {:kind :Person :title "Ann"}])
+      (access/grant! G (login->id bob) :editor (login->id alice))
+      (is (= 200 (first (op alice "publish" {:graph G}))))
+      (versions/approved! G "r1" "b-approver")
+      (graph! G (login->id alice) [:node-set "q" {:kind :Person :title "Bob"}])
+      (let [r1 (second (op alice "release-export" {:graph G :version "r1"}))]
+        (is (= 200 (first (import! r1 {:preview true}))))
+        (graph! G (login->id alice) [:graph-set {:ontology M}])
+        (is (= [422 no] (import! r1 {:preview true}) (import! r1)))
+        (graph! G (login->id alice) [:graph-set {:ontology O}])
+        (is (= [200 nil] (import! r1 {:preview true}) (import! r1)) "back on it: as before")))
+   {:new-graph-access :none}))
+
+;; a version's id is the same after an upgrade, the copy a graph took of it may not be: a relation
+;; told on many links in the words of another of them, or a shipped ontology seeded in another
+;; language. Nothing compares the two, so such a graph goes on: released, brought back, loaded again
+(deftest a-copy-in-other-words-is-its-versions-still
+  (signed-in
+   #(let [alice "alice@acme.com" bob "bob@acme.com" eve "eve@acme.com" S (str "urn:loretile:demo:words-" (subs (str (random-uuid)) 0 8)) O (uniq "words-model")
+          op (fn [login o b] (let [[s t] (call "POST" (str "/api/graph/" o) :login login :body b)]
+                               [s (if (str/starts-with? t "{\"") (json/read-str t) (edn/read-string t))]))
+          import! (fn [login g b & [more]] (let [[s r] (op login "release-import" (merge {:graph g :bundle b} more))] [s (:error r)]))
+          release (fn [g] (let [[s b] (op alice "publish" {:graph g})]
+                            (is (= 200 s) (pr-str b))
+                            (versions/approved! g (:version b) "b-approver")
+                            (second (op alice "release-export" {:graph g :version (:version b)}))))
+          label (fn [g] (some (fn [r] (when (= :signed-by (:id r)) (:label r))) (get-in (graphs/heads g) [:graph :ontology-copy :relations])))
+          ops (fn [w] [[:graph-set {:ontology "ontology" :title (str "M " w)}] [:node-set "Loan" {:title "Loan"}] [:node-set "Contract" {:title "Contract"}] [:node-set "Party" {:title "Party"}]
+                       [:edge-set "Loan" :signed-by "Party" {:label w}] [:edge-set "Contract" :signed-by "Party" {:label w}]])
+          log (fn [w] [{:ev/id "shipped" :ev/ns S :ev/actor "seed" :ev/ts 1 :ev/type :change :ops (ops w)}])
+          seeding (fn [f] (binding [graphs/*seeding* true] (f)))
+          ;; bob an editor with no role on the ontology, eve one with it (on what is shipped everyone has one)
+          data (fn [o] (let [g (uniq "words-data")]
+                         (private! g alice [:graph-set {:ontology o :title "Data"}] [:node-set "p" {:kind :Party :title "Ann"}])
+                         (doseq [w [bob eve]] (access/grant! g (login->id w) :editor (login->id alice)))
+                         g))
+          other-words (fn [g w] (graph! g "older-server" [:graph-set (update (select-keys (:graph (graphs/heads g)) [:ontology :ontology-version :ontology-copy]) :ontology-copy
+                                                                             (fn [c] (update c :relations (partial mapv (fn [r] (cond-> r (= :signed-by (:id r)) (assoc :label w)))))))]))
+          ;; its own older release brought back, its newer one again, and its file loaded and released into
+          goes-on (fn [g login]
+                    (let [r1 (release g)]
+                      (graph! g (login->id alice) [:node-set (str "n" (random-uuid)) {:kind :Loan :title "New"}])
+                      (let [r2 (release g) to (uniq "words-file")]
+                        (is (= 200 (first (call "POST" "/api/graph/append" :login login
+                                                :body {:graph to :create true :events (map-indexed (fn [i e] (assoc e :ev/ns to :ev/id (str to i))) (:events (graphs/events-after g 0)))}))))
+                        (doseq [[to b] [[g r1] [g r2] [to r1]]] (is (= [200 nil] (import! login to b {:preview true}) (import! login to b)) login)))))]
+      (private! O alice)
+      (apply graph! O (login->id alice) (ops "is signed by"))
+      (is (= 200 (first (versions/publish! O {:version "1.0.0" :who "a"}))))
+      (access/grant! O (login->id eve) :viewer (login->id alice))
+      (is (nil? (access/role O (who bob))))
+      (testing "a relation's words, read off its links in another order by an older server"
+        (doseq [[login label-after] [[bob "signed, in other words"] [eve "is signed by"]] :let [g (data O)]]
+          (other-words g "signed, in other words")
+          (goes-on g login)
+          (is (= label-after (label g)) "without a role the graph keeps its own copy; with one it takes the published")))
+      (testing "a shipped ontology seeded in another language: its version is not published again"
+        (seeding (fn [] (graphs/append! S (log "подписан") 0) (versions/publish! S {:version "1.0.0" :who "seed"})))
+        (let [before [(data S) (data S)]]
+          (seeding (fn [] (graphs/replace! S (log "is signed by"))
+                     (is (= :not-greater (:error (second (versions/publish! S {:version "1.0.0" :who "seed"})))))))
+          (is (graphs/sync-settled! 10000))
+          (access/grant! S (login->id eve) :editor "x")
+          (doseq [login [bob eve] g [(if (= login bob) (first before) (second before)) (data S)]] (goes-on g login)))))
    {:new-graph-access :none}))
 
 ;; the preview's ops were of one read and judged on another: a node a colleague removed between the
@@ -976,6 +1124,7 @@
           (is (= 200 s) t)
           (is (= 200 (first (go "/api/session" "clerk" {:op "stop" :session sid}))))
           (is (= 403 (first (go "/api/session" "viewer" {:op "resume" :session sid}))))
+          (is (= 403 (first (go "/api/session" "viewer" {:op "decide" :session sid :contradiction "x"}))) "nor decided")
           (access/grant! g "*" nil (login->id "owner@acme.com"))
           (is (= 404 (first (go "/api/session" "clerk" {:op "resume" :session sid}))) "it would read on in a graph no longer theirs")
           (access/grant! g "*" :editor (login->id "owner@acme.com"))

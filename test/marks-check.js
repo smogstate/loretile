@@ -5,7 +5,7 @@
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
 const fs = require('fs');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -49,8 +49,8 @@ for (const line of fs.readFileSync(__dirname + '/../test/fixtures/vineyard.ru.ed
     if (await page.$(LIVE + ' .options')) {
       const opts = await page.$$eval(LIVE + ' .opt', (els) => els.map((e) => e.textContent));
       const i = right ? opts.indexOf(key) : opts.findIndex((o) => o !== key);
-      await page.evaluate((i, sel) => document.querySelectorAll(sel + ' .opt')[i].click(), i, LIVE);
-    } else { await page.type(LIVE + ' input', right ? key : 'нет'); await page.click(LIVE + ' button.primary'); }
+      await liveEval(page, (i, sel) => document.querySelectorAll(sel + ' .opt')[i].click(), i, LIVE);
+    } else { await page.type(LIVE + ' input', right ? key : 'нет'); await live(page, LIVE + ' button.primary'); }
     await sleep(200);
   };
 

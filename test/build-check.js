@@ -8,7 +8,7 @@ const puppeteer = require('puppeteer-core');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 const { fakeModel } = require('./lib/fake-model');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -111,7 +111,7 @@ const questionsFor = (user) => {
     await page.keyboard.press('Enter'); await sleep(1400);
   };
   const pick = async (file) => {
-    const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 5000 }), page.click('.guide .card-action .action-do')]);
+    const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 5000 }), live(page, '.guide .card-action .action-do')]);
     await chooser.accept([file]); await sleep(800);
   };
   const graphs = () => page.evaluate(() => localStorage.getItem('loretile-graphs') || '');
@@ -144,7 +144,7 @@ const questionsFor = (user) => {
 
   // accept the topics (their material rides along), five on show at a time
   for (let i = 0; i < 20; i++) {
-    const done = await page.evaluate(() => {
+    const done = await liveEval(page, () => {
       const c = [...document.querySelectorAll('.cards .card')].find((x) => /Степени обжарки|Первый крэк|Тема t\d/.test(x.querySelector('b')?.textContent || ''));
       if (!c) return false; c.querySelector('button.primary').click(); return true;
     });
@@ -155,7 +155,7 @@ const questionsFor = (user) => {
   check(objs.length === 9 && objs.every((e) => /:origin :generated/.test(e)), 'material accepted in a learner\'s own graph is «generated» (no curator vetted it) (' + objs.length + ')');
 
   check(/вопросы для тем: 9/.test(await text('.card-build')), 'the «Your course» step asks for check questions for all nine topics');
-  await page.click('.card-build .build-questions');
+  await live(page, '.card-build .build-questions');
   for (let i = 0; i < 60 && !/Составлено вопросов/.test(await text('.chat .msgs')); i++) await sleep(200);
   await sleep(300);
   check(await page.evaluate(() => window.__qcalls) === 3, 'drafted in batches of four topics: three replies');
@@ -166,8 +166,8 @@ const questionsFor = (user) => {
   check(await page.$eval('.cards .card', (e) => e.classList.contains('card-build')) && (await page.$$('.card-item-draft')).length === 5,
     'with fifteen drafts in the pile, the «Your course» card stays pinned on top');
   for (let i = 0; i < 20; i++) {
-    const c = await page.$('.card-item-draft button.primary');
-    if (!c) break; await c.click(); await sleep(200);
+    if (!await page.$('.card-item-draft button.primary')) break;
+    await live(page, '.card-item-draft button.primary'); await sleep(200);
   }
   const items = nodeOps(await log(), 'item');
   check(items.length === 15 && items.every((e) => /:origin :generated/.test(e) && /:level :novice/.test(e) && /:kind :single-choice/.test(e)),
@@ -176,7 +176,7 @@ const questionsFor = (user) => {
   const bt = await text('.card-build');
   check(/Собрать курс из готовых тем \(5\) и начать/.test(bt) && /вопросы для тем: 4/.test(bt),
     'five topics are ready: the course can be built now, alongside questions for the other four');
-  await page.click('.card-build .build-course'); await sleep(800);
+  await live(page, '.card-build .build-course'); await sleep(800);
   check(/#\/learn\/c-/.test(page.url()) && /Обжарка кофе/.test(await text('.learn')), 'the course is assembled and opens');
   const course = nodeOps(await log(), 'course')[0] || '';
   check(/\["first-crack" :novice\]/.test(course) && /\["roast-levels" :novice\]/.test(course) && /\["t7" :novice\]/.test(course) && !/"t3"/.test(course),

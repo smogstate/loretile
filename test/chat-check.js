@@ -5,7 +5,7 @@
 // Usage: node test/chat-check.js (it starts the server: test/lib/app.js)
 
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -82,11 +82,23 @@ const MOCK_OPS = {
   check(typed === 'GROUP BY складывает строки… HAVING фильтрует корзины…', 'fast typing loses no characters');
   check((await page.$eval('.composer textarea', (e) => e.value)) === '', 'composer cleared after send');
 
+  // «Accept» pressed twice, 220 ms apart, the second time on the card that came to its place: one card decided (loretile.final)
+  {
+    const spot = () => page.$eval('.cards .card button.primary', (e) => { e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+    const left = () => page.$$eval('.cards .card', (cs) => cs.length);
+    const p = await spot(); await sleep(1000);
+    const t = Date.now(); await page.mouse.click(...p);
+    await page.waitForFunction(() => /Разобрано 1 из/.test(document.querySelector('.cards h3').textContent), { timeout: 5000 });
+    const q = await spot(); await sleep(Math.max(0, 220 - (Date.now() - t))); await page.mouse.click(...q);
+    const ms = Date.now() - t; await sleep(1000);
+    const said = await page.$eval('.cards h3', (e) => e.textContent).catch(() => '(all decided)');
+    check(/Разобрано 1 из 3/.test(said) && await left() === 1, `«Accept» pressed twice (${ms} ms) decides one card: ${said}, ${await left()} left`);
+  }
+
   // accept all cards (buttons re-queried each round as list shrinks)
   for (let i = 0; i < 5; i++) {
-    const btn = await page.$('.cards .card button.primary');
-    if (!btn) break;
-    await btn.click();
+    if (!await page.$('.cards .card button.primary')) break;
+    await live(page, '.cards .card button.primary');
     await sleep(150);
   }
   check((await page.$$('.card')).length === 0, 'all cards resolved');

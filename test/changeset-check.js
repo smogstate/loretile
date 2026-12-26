@@ -11,6 +11,7 @@ const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 const { fakeModel } = require('./lib/fake-model');
+const { liveEval } = require('./lib/app');
 const ROOT = path.resolve(__dirname, '..');
 const PORT = 8298;
 const BASE = `http://localhost:${PORT}/`;
@@ -102,7 +103,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(!/STORY-1/.test(await fetch(BASE + 'api/graph/changesets', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: gid }) }).then((r) => r.text())), 'picked up, it is no longer pending (a source of the graph)');
 
     // --- applied: each card through the server ---------------------------------
-    const accept = (re) => page.evaluate((src) => { const c = [...document.querySelectorAll('.cards .card')].find((x) => new RegExp(src).test(x.textContent));
+    const accept = (re) => liveEval(page, (src) => { const c = [...document.querySelectorAll('.cards .card')].find((x) => new RegExp(src).test(x.textContent));
       c.querySelector('button.primary').click(); }, re);
     await accept('Окно возврата'); await sleep(900);
     await accept('Ручное одобрение'); await sleep(900);
@@ -136,7 +137,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     for (let i = 0; i < 60 && (await page.$$('.cards .card')).length < 2; i++) await sleep(200);
     const says = await page.$$eval('.cards .card', (cs) => cs.map((c) => c.textContent).join(' | '));
     check(/Покупатель → Клиент/.test(says) && /делает → оформляет/.test(says) && !/останутся/.test(says), 'its cards say what changes, old → new: ' + says);
-    for (const b of ['.type-accept', '.relation-accept']) { await page.evaluate((b) => { const e = document.querySelector('.cards ' + b); if (e) e.click(); }, b); await sleep(1000); }
+    for (const b of ['.type-accept', '.relation-accept']) { await liveEval(page, (b) => { const e = document.querySelector('.cards ' + b); if (e) e.click(); }, b); await sleep(1000); }
     const held = JSON.parse(await fetch(BASE + 'api/graph/rows', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: onto }) }).then((r) => r.text()));
     const cust = held.nodes.find((n) => n[0] === 'Customer')[2], places = held.edges.map((e) => e[1]).find((e) => e.type === ':places');
     check(cust.title === 'Клиент' && cust.definition === 'У кого есть договор.' && cust.color === '#112233' && places.label === 'оформляет' && places.inverse === 'сделан',

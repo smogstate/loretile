@@ -254,4 +254,19 @@ const packagesFrom = (dir, entries, locale = 'ru') => entries.map(([id, base, re
   return { id, log: fs.readFileSync(path.join(dir, `${base}.${locale}.edn`), 'utf8'), filters: opt(base + '.filters.edn'), tiles: opt(base + '.tiles.edn'), requires: requires || [] };
 });
 
-module.exports = { startApp, packagesFrom, demoLog, urn, FIRST, graphOp, appendEdn, learning, kinded, LEARNING_MODEL, SQL, VINEYARD };
+// A button that decides something for good takes no press for 0.5 s after any press on the page, or
+// after such a button came or went by itself (loretile.final). `rested`: until one is taken again;
+// `live`: a click on such a button then; `liveEval`: page.evaluate then, for a click made in the page.
+const rested = (page) => page.waitForFunction(() => cljs.core.deref(loretile.final$.resting) === null, { timeout: 15000 });
+const live = async (page, sel) => { await page.waitForSelector(sel, { timeout: 15000 }); await rested(page); return page.click(sel); };
+const liveEval = async (page, f, ...args) => { await rested(page); return page.evaluate(f, ...args); };
+// every such button `sel` names, one after another (one that stays, a refused card's, is passed by)
+const liveAll = async (page, sel) => {
+  for (let i = 0, n; i < (n = (await page.$$(sel)).length);) {
+    await liveEval(page, (s, i) => { const b = document.querySelectorAll(s)[i]; if (b) b.click(); }, sel, i);
+    await sleep(300);
+    if ((await page.$$(sel)).length >= n) i++;
+  }
+};
+
+module.exports = { startApp, rested, live, liveEval, liveAll, packagesFrom, demoLog, urn, FIRST, graphOp, appendEdn, learning, kinded, LEARNING_MODEL, SQL, VINEYARD };

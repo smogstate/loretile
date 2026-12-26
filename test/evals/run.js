@@ -11,7 +11,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const puppeteer = require('puppeteer-core');
 const G = require('../lib/graphs');
-const { startApp } = require('../lib/app');
+const { startApp, live, liveEval } = require('../lib/app');
 const { score, failed, AT_MOST, fromRows } = require('./score');
 
 const ROOT = path.resolve(__dirname, '../..');
@@ -130,7 +130,7 @@ async function runOne(browser, app, kase, door, i) {
     if (await page.$(sel)) await page.click(sel);
     const auto = await page.$('.card-triage .triage-auto');
     if (auto && !(await page.$eval('.card-triage .triage-auto', (e) => e.checked))) await auto.click();
-    await page.click('.card-triage .triage-go');
+    await live(page, '.card-triage .triage-go');
     return !!auto;
   };
   let auto = false;
@@ -171,7 +171,7 @@ async function runOne(browser, app, kase, door, i) {
   if (finished && !auto) {
     const tried = [];
     for (let k = 0; k < 40; k++) {
-      const did = await page.evaluate((tried) => {
+      const did = await liveEval(page, (tried) => {
         const bulk = document.querySelector('.accept-all-topics, .accept-all-links');
         if (bulk && !tried.includes('bulk:' + bulk.textContent)) { bulk.click(); return 'bulk:' + bulk.textContent; }
         const refused = (c) => c.nextElementSibling && c.nextElementSibling.matches('.card-refused');

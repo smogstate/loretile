@@ -14,7 +14,7 @@ const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
-const { startApp, appendEdn } = require('./lib/app');
+const { startApp, appendEdn, live, liveEval, liveAll } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -110,7 +110,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
     // a model graph asks too (2026-12-15): «Add its types to this model» is preselected — go
     if (go && await page.$('.card-triage input.triage-choice[value="here"]:checked')) {
       lastCard = await page.$eval('.card-triage', (c) => ({ text: c.textContent, lens: !!c.querySelector('.triage-perspective') }));
-      await page.click('.card-triage .triage-go');
+      await live(page, '.card-triage .triage-go');
     }
     // the reading started about now: a long PDF's checks below count from here
     await sleep(1150);
@@ -133,16 +133,16 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   // title-only stub (2026-12-22 evals: such stubs left the real types empty)
   check(/Примет с собой: (роль, процесс|процесс, роль)/.test(await page.$$eval('.card-relation', (cs) => cs.map((c) => c.textContent).join(' | '))),
     'a relation card says which type cards it brings along');
-  await page.evaluate(() => [...document.querySelectorAll('.card-relation')].find((c) => /выполняет/.test(c.textContent)).querySelector('.relation-accept').click());
+  await liveEval(page, () => [...document.querySelectorAll('.card-relation')].find((c) => /выполняет/.test(c.textContent)).querySelector('.relation-accept').click());
   await sleep(500);
   const l1 = await log();
   check(/:node-set "role" \{:title "роль", :definition "Кто делает\."\}/.test(l1) && /:node-set "process" \{:title "процесс", :definition "Шаг работы\."\}/.test(l1)
         && /:edge-set "role" :performs "process" \{:label "выполняет", :inverse "выполняется"\}/.test(l1),
     'accepting a relation writes its pending types (their cards) and the edge with its words, in one change');
   // the rest in one tap each
-  await page.evaluate(() => { const b = document.querySelector('.accept-all-topics'); if (b) b.click(); });
+  await liveEval(page, () => { const b = document.querySelector('.accept-all-topics'); if (b) b.click(); });
   await sleep(500);
-  await page.evaluate(() => { [...document.querySelectorAll('.relation-accept')].forEach((b) => b.click()); });
+  await liveAll(page, '.relation-accept');
   await sleep(500);
   check(/:definition "Шаг работы\."/.test(await log()), 'a type card accepted later fills in its words (merge)');
   await page.goto(BASE + '#/ontology', { waitUntil: 'networkidle0' }); await sleep(300);
@@ -333,7 +333,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await page.evaluate(() => { window.__delay = 1500; });
   await drop(PDF, A, { go: false });
   check(await page.$eval('.card-triage .triage-auto', (e) => !e.checked).catch(() => false), 'the file card offers «Accept everything it proposes», unticked');
-  await page.click('.card-triage .triage-auto'); await page.click('.card-triage .triage-go');
+  await page.click('.card-triage .triage-auto'); await live(page, '.card-triage .triage-go');
   for (let i = 0; i < 80 && (await doneSegs()) < 2; i++) await sleep(100);
   check(/Принято 3, осталось 1/.test(await page.$eval('.intake-progress .progress-auto', (e) => e.textContent).catch(() => '')),
     'the progress card counts what went in: ' + await page.$eval('.intake-progress .progress-auto', (e) => e.textContent).catch(() => '(none)'));
@@ -358,7 +358,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check(/Принято 2, осталось 1\./.test(await msgs()), 'and says «Accepted 2, left 1»');
   pays = await onPays();
   check(pays.length === 1 && pays[0].status === 'open', 'the same unsure relation read again after the reload: still ONE conversation');
-  await page.click('.card-relation .relation-accept');
+  await live(page, '.card-relation .relation-accept');
   for (let i = 0; i < 20 && (await onPays())[0].status === 'open'; i++) await sleep(250);
   check(/:edge-set "lodger" :pays "stay"/.test(await log()) && /^Принял\(а\): /.test(((await onPays())[0].resolved || {}).note || ''),
     'accepted by hand: in the model, its conversation resolved, «Принял(а): …»');
@@ -396,7 +396,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check(hurried === '15', 'the field left in the same frame as the last keystroke shows the last page too: ' + hurried);
   await page.focus('.card-triage .triage-to');
   await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.type('4'); await sleep(100);
-  await page.click('.card-triage .triage-go'); await sleep(1500);
+  await live(page, '.card-triage .triage-go'); await sleep(1500);
   for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);
   const spaCalls = await page.evaluate(() => window.__calls);
   check(spaCalls.length === 1 && /\[стр\. 1\]/.test(spaCalls[0].user) && /\[стр\. 4\]/.test(spaCalls[0].user) && !/\[стр\. 5\]/.test(spaCalls[0].user),
@@ -417,7 +417,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
                 { id: 'performs', label: 'does', from: 'system', to: 'process' }] };
   const again = async (reply) => {
     await drop(DOC, [reply], { go: false });
-    await page.click('.card-triage .triage-auto'); await page.click('.card-triage .triage-go');
+    await page.click('.card-triage .triage-auto'); await live(page, '.card-triage .triage-go');
     await page.waitForFunction(() => /Предложено типов[^|]*Принято \d/.test([...document.querySelectorAll('.chat .msgs .msg')].map((m) => m.textContent).join('|')), { timeout: 15000 }).catch(() => {});
     await sleep(500);
   };
@@ -463,7 +463,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await page.waitForSelector('.card-type .type-accept', { timeout: 15000 }).catch(() => {});
   const asked = await page.$eval('.card-type', (e) => ({ text: e.textContent, dup: !!e.querySelector('.card-dup'), lines: [...e.querySelectorAll('.chg-line')].map((l) => l.textContent) })).catch(() => ({ lines: [] }));
   check(!asked.dup && asked.lines.join('|') === 'система → программа', 'its card says what changes, not that the words stay: ' + JSON.stringify(asked));
-  for (const b of ['.type-accept', '.relation-accept']) { await page.evaluate((b) => { const e = document.querySelector(b); if (e) e.click(); }, b); await sleep(900); }
+  for (const b of ['.type-accept', '.relation-accept']) { await liveEval(page, (b) => { const e = document.querySelector(b); if (e) e.click(); }, b); await sleep(900); }
   const typed = await rows();
   check(typed.node('system').title === 'программа' && typed.node('system').definition === 'Программа.'
         && ['role', 'system'].every((f) => typed.edge(f, 'performs', 'process').label === 'делает' && typed.edge(f, 'performs', 'process').inverse === 'выполняется'),
@@ -492,12 +492,12 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   const names = await page.$$eval('.card-type b', (bs) => bs.map((b) => b.textContent));
   check(names.includes('процесс') && !names.includes('Process'), 'and it is called what the ontology calls it, not what the document does: ' + names);
   await page.setOfflineMode(true);
-  await page.evaluate(() => document.querySelector('.card-type .type-accept').click()); await sleep(1500);
+  await liveEval(page, () => document.querySelector('.card-type .type-accept').click()); await sleep(1500);
   check(await page.$('.card-type .type-accept') !== null && /Нет связи/.test(await page.$eval('.error', (e) => e.textContent).catch(() => '')), 'accepted with no connection: the banner, and the card is kept');
   await page.setOfflineMode(false);
   await page.evaluate(() => { const b = document.querySelector('.error button.retry') || document.querySelector('.error button'); if (b) b.click(); }); await sleep(1500);
   check(!(await rows()).has('cash'), 'and nothing was written');
-  await page.evaluate(() => document.querySelectorAll('.card-type .type-accept').forEach((b) => b.click())); await sleep(1500);
+  await liveAll(page, '.card-type .type-accept'); await sleep(1500);
   check((await rows()).has('cash') && (await page.$$('.card-type')).length === 0, 'back online, the same cards go in');
   await newChat();
 
@@ -545,7 +545,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   const fileChoices = await page.$$eval('.card-triage .triage-choice', (es) => es.map((e) => e.value + (e.checked ? '*' : '')));
   check(fileChoices.join(',') === 'model*,types' && (await page.evaluate(() => window.__calls.length)) === 0,
     'an ontology file in a data graph: «Extract an ontology» chosen, «its types into this graph\'s model» offered, no content: ' + fileChoices.join(','));
-  await page.evaluate(() => [...document.querySelectorAll('.card-triage button')].pop().click()); await sleep(200);
+  await liveEval(page, () => [...document.querySelectorAll('.card-triage button')].pop().click()); await sleep(200);
 
   // SLICE 4: a kind the ontology lacks — its nodes wait, a card offers to add the type to the ontology graph
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await sleep(300);
@@ -562,7 +562,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check(await page.$('.card-type-draft') !== null && /правило/.test(await pile()) && /Оплата поставщику/.test(await pile()) && !/НДС на услуги<|Ставка 20/.test(await pile()),
     'a type-draft card for «правило»; the fitting node is a card, the waiting one is held back');
   check(/Ждут этого типа: 1/.test(await pile()), 'the draft says how many nodes wait for it');
-  await page.click('.card-type-draft .type-draft-accept'); await sleep(600);
+  await live(page, '.card-type-draft .type-draft-accept'); await sleep(600);
   const ologMatch = await page.evaluate((id) => loretileLog(id) || '', oid);
   check(/:node-set "rule" \{:title "правило"\}/.test(ologMatch), 'accepting writes the type into the ONTOLOGY graph');
   check(/Ставка 20/.test(await pile()), 'its copy comes back here and the waiting node is now a card');
@@ -571,7 +571,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check(!!pairCall || (await page.evaluate(() => window.__calls.length)) >= 2, 'and the pair search runs over it — its links are asked');
   check(await page.$('.card-relation-draft') !== null && /регулируется/.test(await pile()),
     'a link it needs that the ontology lacks comes as a relation draft');
-  await page.evaluate(() => [...document.querySelectorAll('.card:not(.card-relation-draft)')].find((c) => /НДС на услуги/.test(c.textContent)).querySelector('button.primary').click());
+  await liveEval(page, () => [...document.querySelectorAll('.card:not(.card-relation-draft)')].find((c) => /НДС на услуги/.test(c.textContent)).querySelector('button.primary').click());
   await sleep(500);
   check(((await log()).match(/:node-set "vat" \{[^}]*\}/g) || []).some((x) => /:kind :rule/.test(x) && /:status :accepted/.test(x)), 'and is accepted with the new type');
 
@@ -589,11 +589,11 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   check(/ни одна связь из списка эти типы не соединяет/.test(sys2) && !/вероятно (acc2|tax2)/.test(sys2),
     'and the hint for a pair no relation fits names none — it proposed «role requires rule» (real-model run 2026-11-20)');
   check(await page.$('.card-relation-draft') !== null && /проверяет/.test(await pile()), 'a relation-draft card for «проверяет»');
-  await page.click('.card-relation-draft .relation-draft-accept'); await sleep(600);
+  await live(page, '.card-relation-draft .relation-draft-accept'); await sleep(600);
   check(/:edge-set "role" :checks "rule" \{:label "проверяет", :inverse "проверяется"\}/.test(await page.evaluate((id) => loretileLog(id) || '', oid)),
     'accepting writes the relation into the ONTOLOGY graph, between the two types');
-  await page.evaluate(() => { const b = document.querySelector('.accept-all-topics'); if (b) b.click(); }); await sleep(500);
-  await page.evaluate(() => { [...document.querySelectorAll('.card')].filter((c) => /проверяет/.test(c.textContent) && c.querySelector('button.primary')).forEach((c) => c.querySelector('button.primary').click()); });
+  await liveEval(page, () => { const b = document.querySelector('.accept-all-topics'); if (b) b.click(); }); await sleep(500);
+  for (let i = 0; i < 2; i++) { await liveEval(page, () => { const c = [...document.querySelectorAll('.card')].find((c) => /проверяет/.test(c.textContent) && c.querySelector('button.primary')); if (c) c.querySelector('button.primary').click(); }); await sleep(300); }
   await sleep(500);
   check(/:edge-set "acc2" :checks "tax2" \{[^}]*:status :accepted/.test(await log()), 'the waiting link is accepted once its relation and both nodes exist');
 
@@ -603,7 +603,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   fs.writeFileSync(DOC3, '# Коды\n\nАртикул есть у каждого товара.\n');
   await drop(DOC3, [{ concepts: [{ id: 'sku', title: 'Артикул', type: 'Coded', type_label: 'с кодом', definition: 'Есть у каждого товара.' }] }, { edges: [] }]);
   await G.passTriage(page, 'content'); await page.waitForSelector('.card-type-draft', { timeout: 15000 }).catch(() => {});
-  await page.evaluate(() => document.querySelector('.card-type-draft .type-draft-accept').click()); await sleep(1200);
+  await liveEval(page, () => document.querySelector('.card-type-draft .type-draft-accept').click()); await sleep(1200);
   const coded = (await rows()).node('Coded');
   check(coded.title === 'Coded' && coded.kind === ':interface' && await page.$('.card-type-draft') !== null && /«Coded» уже есть в онтологии, но это не тип/.test(await msgs()),
     'a missing type that is an interface of the ontology keeps its title, the card says why it adds nothing: ' + words(coded) + (await msgs()).slice(-160));
@@ -612,7 +612,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   // the document, this graph bound to it at once; then the same document fills it
   await fresh('Пустой 3');
   await drop(DOC, [DREPLY, { concepts: [{ id: 'buh2', title: 'Бухгалтер', type: 'role', definition: 'Ведёт счета.' }] }]);
-  await page.click('.card-triage .triage-go'); await sleep(1500);
+  await live(page, '.card-triage .triage-go'); await sleep(1500);
   const reg3 = await page.evaluate(() => localStorage.getItem('loretile-graphs'));
   const oid3 = (reg3.match(/:id "([^"]+)", :title "Пустой 3 — онтология"(?:, :server\? true)?, :ontology "ontology"/) || [])[1];
   const gid3 = (reg3.match(/:id "([^"]+)", :title "Пустой 3"/) || [])[1];
@@ -625,21 +625,21 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
     'its types are cards; the fill step says it waits until they are decided, with no button yet');
   check(/заполнить «Пустой 3» из /.test(await page.$eval('.card-derive-next', (e) => e.textContent).catch(() => '')),
     'the next step says so in plain words');
-  await page.evaluate(() => { const b = document.querySelector('.accept-all-topics'); if (b) b.click(); }); await sleep(400);
+  await liveEval(page, () => { const b = document.querySelector('.accept-all-topics'); if (b) b.click(); }); await sleep(400);
   check(await page.$$eval('.card-relation', (cs) => cs.some((c) => /идёт после/.test(c.textContent) && /задаёт порядок шагов/.test(c.textContent))),
     'the relation the reply names as the order of steps says so on its card');
-  await page.evaluate(() => { const b = document.querySelector('.accept-all-links'); if (b) b.click(); }); await sleep(400);
+  await liveEval(page, () => { const b = document.querySelector('.accept-all-links'); if (b) b.click(); }); await sleep(400);
   check(/:edge-set "process" :follows "process" \{[^}]*:ordering\? true/.test(await page.evaluate((id) => loretileLog(id) || '', oid3 || '')),
     'and is written as the model\'s ordering relation');
-  await page.evaluate(() => { [...document.querySelectorAll('.relation-accept, .type-accept')].forEach((b) => b.click()); }); await sleep(800);
+  await liveAll(page, '.relation-accept, .type-accept'); await sleep(800);
   check(/:ontology-copy/.test(await page.evaluate((id) => loretileLog(id) || '', gid3)), 'the bound graph follows the model: its copy came with the types');
   check(await page.$('.card-derive-next .derive-wait') === null
     && /Теперь заполнить «Пустой 3» из этого документа/.test(await page.$eval('.card-derive-next .derive-go:not([disabled])', (e) => e.textContent).catch(() => '')), 'decided: the fill step can go');
-  await page.click('.card-derive-next .derive-go'); await sleep(1500);
+  await live(page, '.card-derive-next .derive-go'); await sleep(1500);
   check(await page.evaluate(() => loretile.store.current.state) === gid3, 'filling goes back to «Пустой 3»');
   check(/Бухгалтер/.test(await pile()) && /роль/.test(await pile()),
     'and the document is read as its content — a node card of the model\'s type');
-  await page.evaluate(() => [...document.querySelectorAll('.card')].find((c) => /Бухгалтер/.test(c.textContent) && c.querySelector('button.primary')).querySelector('button.primary').click());
+  await liveEval(page, () => [...document.querySelectorAll('.card')].find((c) => /Бухгалтер/.test(c.textContent) && c.querySelector('button.primary')).querySelector('button.primary').click());
   await sleep(600);
   check(((await log()).match(/:node-set "buh2" \{[^}]*\}/g) || []).some((x) => /:kind :role/.test(x) && /:status :accepted/.test(x)),
     'accepted into the data graph, with the model\'s type');
@@ -648,7 +648,7 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await fresh('Пустой 2');
   await drop(path.join(__dirname, '..', 'kg', 'ontologies', 'business.edn'), [REPLY]);
   check(await page.$eval('.card-triage .triage-choice[value="model"]', (e) => e.checked).catch(() => false), 'an ontology file\'s choice: own model');
-  await page.click('.card-triage .triage-go'); await sleep(800);
+  await live(page, '.card-triage .triage-go'); await sleep(800);
   const reg2 = await page.evaluate(() => localStorage.getItem('loretile-graphs'));
   const oid2 = (reg2.match(/:id "([^"]+)", :title "Пустой 2 — онтология"/) || [])[1];
   check(!!oid2 && new RegExp(':title "Пустой 2"(?:, :server\\? true)?, :ontology "' + oid2 + '"').test(reg2)

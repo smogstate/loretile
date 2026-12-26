@@ -24,7 +24,7 @@ const http = require('http');
 const net = require('net');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
-const { startApp, packagesFrom } = require('./lib/app');
+const { startApp, packagesFrom, live: press, rested } = require('./lib/app');
 const N = require('./lib/notice');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -294,10 +294,10 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(geoS.right < geoS.left && geoS.cy > geoS.ft && geoS.cy < geoS.fb, '(b) the start event left of the first step, level with it: ' + JSON.stringify(geoS));
       check(await page.$eval('.proc-start .proc-trigger[data-trigger="webhook"] title', (e) => e.textContent).then((x) => /CRM|crm|Вебхук|Webhook/.test(x)).catch(() => false),
         '(b) its trigger (the CRM\'s webhook) a badge on it, with a tooltip');
-      await page.$eval('.proc-process .proc-start', (g) => g.focus()); await page.keyboard.press('Enter');
+      await rested(page); await page.$eval('.proc-process .proc-start', (g) => g.focus()); await page.keyboard.press('Enter');
       check(await until(page, () => document.querySelector('dialog.modal .action-dialog'), 5000), '(b) Enter on the start event opens the Start form');
       await page.keyboard.press('Escape'); await until(page, () => !document.querySelector('.action-dialog'), 3000); await sleep(400);
-      await page.click(start);
+      await press(page, start);
       const dlg = '.modal .action-dialog';
       check(await until(page, (r) => document.querySelectorAll('dialog.modal .action-dialog').length === 1 && document.querySelector(r + ' .addon-action-form .fields-form'), 5000, dlg),
         '(b) Start opens ONE dialog with the case type\'s form');
@@ -320,7 +320,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(new Set(names).size === names.length && !names.includes('Начать'), '(b) no two buttons of one name, none the page\'s «Начать»: ' + names.join(' | '));
       // required fields: judged before anything is sent, the first one focused, the missing counted by the footer
       const sent = got.filter((g) => g.url === '/action').length;
-      await page.click(`${dlg} .addon-action-send`);
+      await press(page, `${dlg} .addon-action-send`);
       check(await until(page, () => /Не заполнено обязательных полей: \d+/.test((document.querySelector('.action-dialog-summary') || {}).textContent || '')
         && document.activeElement && document.activeElement.closest('.action-dialog .has-problem'), 5000)
         && got.filter((g) => g.url === '/action').length === sent, '(b) empty required fields: nothing sent, the first focused, the summary by the footer: '
@@ -344,7 +344,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       await page.keyboard.press('Escape');
       check(await until(page, () => !document.querySelector('.action-dialog'), 3000), '(b) Esc closes the dialog');
       await sleep(500);
-      await page.click(start);
+      await press(page, start);
       check(await until(page, () => document.querySelector('.action-dialog .wizard-draft .wizard-resume'), 8000), '(b) opened again: the draft offered');
       check(/Личные данные в черновике не хранятся — введите заново: Полное имя заявителя\./.test(await page.$eval('.action-dialog .wizard-unkept', (e) => e.textContent).catch(() => '')),
         '(b) the offer says the applicant\'s name is to be entered again');
@@ -358,7 +358,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         await page.setViewport(vp); await sleep(300);
         await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
         await until(page, (s) => document.querySelector(s), 10000, start);   // a viewport turned mobile reloads the page
-        await page.click(start);
+        await press(page, start);
         await until(page, () => document.querySelector('.action-dialog .fields-form'), 5000);
         const geo = await page.evaluate(() => { const d = document.querySelector('.action-dialog').getBoundingClientRect(), f = document.querySelector('.action-dialog .wizard-foot').getBoundingClientRect();
           return { l: d.left, t: d.top, w: d.width, h: d.height, fb: f.bottom, W: innerWidth, H: innerHeight }; });
@@ -372,7 +372,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
       }
       await page.setViewport({ width: 1280, height: 900 }); await until(page, (s) => document.querySelector(s), 10000, start);
-      await page.click(start);
+      await press(page, start);
       await until(page, () => document.querySelector('.action-dialog .wizard-draft'), 5000); await sleep(300);   // the draft kept by Cancel, offered
       if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'start-dialog-1280.png') });
       await page.click('.action-dialog .wizard-discard'); await sleep(200);
@@ -381,13 +381,17 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       await page.goto(live.base + '#/g/' + encodeURIComponent(DEFS) + '/process/borrower-watch', { waitUntil: 'networkidle0' });
       await until(page, (s) => document.querySelector(s) && /Наблюдение/.test((document.querySelector('.proc-process h2') || {}).textContent || ''), 10000, start);
       await sleep(300);
-      await page.click(start);
+      // tapped twice, and a key on it: ONE case
+      const starts = () => got.filter((g) => g.url === '/action' && /"start"/.test(g.body)).length, was = starts();
+      await press(page, start); await sleep(200); await page.click(start);
+      await page.$eval('.proc-process .proc-start', (g) => g.focus()); await page.keyboard.press('Enter');
       check(await until(page, () => (document.querySelector('.proc-start-label') || {}).textContent === 'Запускается…', 2000)
         && await page.$('.action-dialog') === null, '(b) no fields: no dialog, the start event says «Запускается…»');
       // the person STAYS where they are: the snackbar says it, «Открыть» goes to the case page
       check(await until(page, () => /Дело начато: Application of Ada/.test((document.querySelector('.notice') || {}).textContent || '')
         && (document.querySelector('.notice .notice-act') || {}).textContent === 'Открыть', 8000),
         '(b) the snackbar: «Дело начато: <its title> · Открыть»: ' + await page.$eval('.notice', (e) => e.textContent).catch(() => '(none)'));
+      check(starts() === was + 1, `(b) the start event pressed twice, then Enter on it: one case started: ${starts() - was}`);
       check(/\/process\/borrower-watch$/.test(await page.evaluate(() => location.hash)) && await page.$eval('.notice', (e) => e.getAttribute('role') === 'status'),
         '(b) still on the process page; the snackbar a live region');
       check(await page.$('.proc-process .addon-action-done') === null && await page.$eval('.notice', (e) => e.classList.contains('done')),
@@ -404,7 +408,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       // the snackbar's «Открыть» — on a start again (an action's snack does not follow to another page): the case page
       await page.evaluate((h) => { location.hash = h; }, '#/g/' + encodeURIComponent(DEFS) + '/process/borrower-watch');
       await until(page, (s) => document.querySelector(s) && /Наблюдение/.test((document.querySelector('.proc-process h2') || {}).textContent || ''), 10000, start);
-      await page.click(start);
+      await press(page, start);
       check(await until(page, () => document.querySelector('.notice .notice-act'), 8000), '(b) started again: the snackbar offers «Открыть»');
       await page.click('.notice .notice-act');
       check(await until(page, (c) => location.hash.endsWith('/case/' + c), 8000, C), '(b) «Открыть» goes to the case page: ' + await page.evaluate(() => location.hash));
@@ -412,7 +416,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
         await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
         await page.evaluate((h) => { location.hash = h; }, '#/g/' + encodeURIComponent(DEFS) + '/process/borrower-watch');
         await until(page, (s) => document.querySelector(s) && /Наблюдение/.test((document.querySelector('.proc-process h2') || {}).textContent || ''), 15000, start);
-        await sleep(500); await page.click(start);
+        await sleep(500); await press(page, start);
         await until(page, () => document.querySelector('.notice .notice-act'), 8000);
         await page.screenshot({ path: path.join(SHOTS, 'snackbar-390.png') });
         await page.setViewport({ width: 1280, height: 900 });
@@ -691,10 +695,22 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
           await bert.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]);
         }
       }
+      // on the phone: «Back» tapped twice, 220 ms apart — the outcomes come back under the finger and take no press yet
+      {
+        const third = '.proc-waiting .task-outcome[data-outcome="ask-for-documents"]';
+        const tap = async (sel) => { const p = await bert.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }); return bert.touchscreen.tap(p.x, p.y); };
+        await bert.$eval('.proc-waiting', (e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        await bert.waitForSelector('.proc-waiting .task-outcome[data-outcome="reject"]:not([aria-disabled="true"])');
+        await tap('.proc-waiting .task-outcome[data-outcome="reject"]'); await bert.waitForSelector('.task-confirm-back'); await sleep(1000);
+        const t = Date.now(); await tap('.task-confirm-back'); await bert.waitForSelector(third); await sleep(Math.max(0, 220 - (Date.now() - t))); await tap(third);
+        const after = Date.now() - t; await sleep(1500);
+        const two = await flowCard({ op: 'get', id: 'g-0', card: approveCard.card.id });
+        check(two.status === 'open', `(b) phone: «Back» tapped twice (${after} ms) decides nothing: ${two.status} ${two.outcome || ''}`);
+      }
       // leaving isMobile reloads the page: wait for the card again
       await bert.setViewport({ width: 1280, height: 900 }); await until(bert, () => document.querySelector('.proc-waiting .task-outcome[data-outcome="reject"]'), 15000);
       if (SHOTS) { await bert.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]); await sleep(200); await shot(bert, 'case-decide-dark'); await bert.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }]); }
-      await bert.click('.proc-waiting .task-outcome[data-outcome="reject"]');
+      await press(bert, '.proc-waiting .task-outcome[data-outcome="reject"]');
       check(await until(bert, () => /«Отклонить» — на этом дело закончится/.test((document.querySelector('.task-confirm') || {}).textContent || '')), '(b) Reject ends the case: confirmation in the card, the outcome in words');
       if (SHOTS) await shot(bert, 'case-confirm');
       await bert.click('.task-confirm-back');
@@ -717,7 +733,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       if (SHOTS) { await shot(bertTasks, 'my-tasks'); await bertTasks.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, hasTouch: true, isMobile: true }); await sleep(600); await shot(bertTasks, 'my-tasks-390'); }
       await bertTasks.close();
       // approve (no confirmation: it does not end the case) — then Flow moves the case on
-      await bert.click('.proc-waiting .task-outcome[data-outcome="approve"]');
+      await press(bert, '.proc-waiting .task-outcome[data-outcome="approve"]');
       let decided = null;
       for (let i = 0; i < 50 && !(decided && decided.status === 'decided'); i++) { await sleep(200); decided = await flowCard({ op: 'get', id: 'g-' + i, card: approveCard.card.id }); }
       check(decided && decided.status === 'decided' && decided.outcome === 'approve', '(b) decided on the case page: approve, by Bert — ' + JSON.stringify(decided && [decided.status, decided.outcome, decided['decider-name']]));
@@ -767,20 +783,20 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       await until(page, () => document.querySelector('.proc-case .addon-action[data-action="cancel"]'), 10000);
       check(await page.$('.proc-case .addon-actions-apart .addon-action[data-action="cancel"]') !== null
         && await page.$('.proc-case .addon-actions-apart .addon-action[data-action="where-is-it"]') === null, '(b) Cancel set apart from «Where is it»');
-      await page.click('.proc-case .addon-action[data-action="cancel"]');
+      await press(page, '.proc-case .addon-action[data-action="cancel"]');
       check(await until(page, () => /Отменить это дело/.test((document.querySelector('.addon-action-confirm') || {}).textContent || '')), '(b) Cancel asks in place first');
       await page.click('.addon-action-confirm-back');
       check(await until(page, () => !document.querySelector('.addon-action-confirm')) && !got.some((g) => /"cancel"/.test(g.body || '')), '(b) Back: nothing sent');
       // a confirmation left open does not outlive the page: away and back, it is gone
-      await page.click('.proc-case .addon-action[data-action="cancel"]');
+      await press(page, '.proc-case .addon-action[data-action="cancel"]');
       await until(page, () => document.querySelector('.addon-action-confirm'));
       await page.evaluate((h) => { location.hash = h; }, '#/g/' + encodeURIComponent(CG) + '/c/' + C); await sleep(600);
       await page.evaluate((h) => { location.hash = h; }, '#/g/' + encodeURIComponent(CG) + '/case/' + C);
       await until(page, () => document.querySelector('.proc-case .addon-action[data-action="cancel"]'), 10000);
       check(!(await page.$('.addon-action-confirm')), '(b) a Cancel left asking, the page left and opened again: it asks no more');
-      await page.click('.proc-case .addon-action[data-action="cancel"]');
+      await press(page, '.proc-case .addon-action[data-action="cancel"]');
       await until(page, () => document.querySelector('.addon-action-confirm-yes'));
-      await page.click('.addon-action-confirm-yes');
+      await press(page, '.addon-action-confirm-yes');
       check(await until(page, () => document.querySelector('.proc-case h2 .proc-count.st-cancelled'), 10000), '(b) after Cancel the case page shows its new state without a reload: ' + JSON.stringify(got.slice(-1)));
       // English screenshots for the report
       if (SHOTS) {
@@ -808,7 +824,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       await page.goto(down.base + '#/g/' + encodeURIComponent(DEFS) + '/process/loan-approval', { waitUntil: 'networkidle0' });
       check(await until(page, () => document.querySelector('.proc-process .proc-unavailable'), 10000) && await page.$('.proc-process .addon-action') === null,
         '(c) the process page: the notice where Start would be');
-      await page.click('.proc-process .proc-start .proc-start-ring');
+      await press(page, '.proc-process .proc-start .proc-start-ring');
       check(await until(page, () => /Дела этого процесса начинаются здесь/.test((document.querySelector('.proc-start-pop') || {}).textContent || '')
         && document.querySelector('.proc-start-pop .proc-unavailable')) && await page.$('.action-dialog') === null,
         '(c) the start event, Flow down: how cases start, and that processes are unavailable — no form');
@@ -827,7 +843,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(posted && posted.card, '(c) Flow posted a task card');
       await page.goto(down.base + '#/conversations', { waitUntil: 'networkidle0' });
       check(await until(page, () => document.querySelector('.task-card .task-outcome[data-outcome="approve"]')), '(c) the card in My tasks');
-      await page.click('.task-card .task-outcome[data-outcome="approve"]');
+      await press(page, '.task-card .task-outcome[data-outcome="approve"]');
       check(await until(page, () => /Процессы недоступны — ничего не решено/.test((document.querySelector('.task-error') || {}).textContent || '')),
         '(c) Decide refused: «Процессы недоступны — ничего не решено, попробуйте чуть позже»: ' + await page.$eval('.task-error', (e) => e.textContent).catch(() => '(none)'));
       const inbox = await (await fetch(down.base + 'api/tasks', { method: 'POST', headers: { 'content-type': 'application/edn', LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES },

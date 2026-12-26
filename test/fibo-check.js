@@ -12,7 +12,7 @@
 // a scripted mock.
 // Usage: node test/fibo-check.js (it starts the servers: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -130,9 +130,9 @@ const pickKind = async (page, v) => { await page.click(`input.new-graph-kind[val
       check(cards.length === 2, 'two question cards');
       check(/from FIBO/.test(cards[0]) && !/added/.test(cards[0]), `FIBO's relation and types: «from FIBO» (${cards[0]})`);
       check(/adapted from FIBO/.test(cards[1]) && /added/.test(cards[1]), `an own type implementing a FIBO interface «adapted», a new one «added» (${cards[1]})`);
-      for (let i = 0; i < 2; i++) { await p.click('.card-cq .cq-accept'); await sleep(250); }
+      for (let i = 0; i < 2; i++) { await live(p, '.card-cq .cq-accept'); await sleep(250); }
       await p.evaluate(() => { window.__script = [{ concepts: [] }]; });
-      await p.click('.compose-profile'); await sleep(3000);
+      await live(p, '.compose-profile'); await sleep(3000);
       const reg = await p.evaluate(() => localStorage.getItem('loretile-graphs'));
       const iid = (reg.match(/:id "([^"]+)", :title "[^"]*Credit early warning"/) || [])[1];
       const ilog = iid ? await p.evaluate((id) => loretileLog(id), iid) : '';

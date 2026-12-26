@@ -13,6 +13,10 @@
 // What the form holds is judged before it goes: a required field empty, a value
 // typed over with one its field does not take, JSON that does not read — nothing
 // is sent, the field is named, the card stays.
+// Two presses within half a second never decide two things (loretile.final): the
+// second press of a double one — the wizard's last «Next», a decision above, the
+// shade of the menu or the palette over a card — decides nothing, by mouse, touch
+// and keyboard; the focus stays on it. Card after card every 0.6 s loses no press.
 // Usage: node test/cards-check.js (it starts the server: test/lib/app.js)
 const crypto = require('crypto');
 const fs = require('fs');
@@ -20,7 +24,7 @@ const os = require('os');
 const path = require('path');
 const http = require('http');
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live, rested } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -81,7 +85,9 @@ const b64 = (s) => Buffer.from(s, 'base64url');
               terms: { value: 'list', items: { value: 'text' } },
               scan: { value: 'doc' },
               // the decision itself: the card's buttons ARE it — never a second input beside them
-              outcome: { value: 'text', enum: ['approve', 'reject'], labels: { approve: { ru: 'Одобрить', en: 'Approve' }, reject: { ru: 'Отклонить', en: 'Reject' } } } } } }] })).stored,
+              outcome: { value: 'text', enum: ['approve', 'reject'], labels: { approve: { ru: 'Одобрить', en: 'Approve' }, reject: { ru: 'Отклонить', en: 'Reject' } } } } } },
+            { id: 'LoanReview', title: 'LoanReview', properties: { fields: { one: { value: 'text' }, two: { value: 'text' }, three: { value: 'text' }, four: { value: 'text' } },
+              wizard: [{ name: 'check', label: 'Check', fields: ['one', 'two', 'three'] }, { name: 'last', label: 'Last', fields: ['four'] }] } }] })).stored,
   'an ontology: Loan and a typed LoanDecision');
   check((await patch({ graph: DATA, id: 'd1', create: { title: 'Заявки', ontology: ONT }, nodes: [{ id: 'case1', type: 'Loan', title: 'Заявка 1' }] })).stored,
     'a cases graph with one case');
@@ -128,7 +134,7 @@ const b64 = (s) => Buffer.from(s, 'base64url');
 
     // past its deadline (nothing asked the list again meanwhile): refused, in her words
     await sleep(Math.max(0, now + 15500 - Date.now()));
-    await page.click('.task-card[data-id="C"] .task-outcome[data-outcome="approve"]');
+    await live(page, '.task-card[data-id="C"] .task-outcome[data-outcome="approve"]');
     const late = await until(() => /Срок истёк/.test((document.querySelector('.task-error') || {}).textContent || ''));
     check(late, 'past its deadline: «Срок истёк — решение не принято.»' + (late ? '' : ' ' + await page.$eval('.tasks', (e) => e.textContent).catch(() => '(no tasks)')));
     check((await crm({ op: 'get', id: 'g-3', card: 'C' })).status === 'expired', 'and it is expired');
@@ -140,7 +146,7 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     check(await page.$('.task-card[data-id="B"] .fields-form') === null, 'a client without an edge keeps no values: no form');
     check(await page.$$eval(`${a} .task-outcome`, (bs) => bs.map((b) => b.textContent).join(',')) === 'Одобрить,Отклонить',
       'the outcome buttons read their enum labels, never the ids; the outcome field is no input beside them: ' + await page.$$eval(`${a} .task-outcome`, (bs) => bs.map((b) => b.textContent).join(',')));
-    const approve = async () => { await page.click(`${a} .task-outcome[data-outcome="approve"]`); await sleep(500); };
+    const approve = async () => { await live(page, `${a} .task-outcome[data-outcome="approve"]`); await sleep(500); };
     const stops = () => page.$eval(`${a} .task-stops`, (e) => e.textContent).catch(() => '(none)');
     await approve();
     check(edge.got.length === 0 && /^Заполните: /.test(await stops()), 'a required field left empty: nothing goes to the edge, the field is named: ' + await stops());
@@ -162,7 +168,7 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     check(await stops() === '(none)', 'all taken: nothing stops it any more');
     const u = edge.uploads[0] || {};
     check(u.ok && u.card === 'A' && u.name === 'scan.png', 'with a valid ticket and the card named: ' + JSON.stringify(u));
-    await page.click(`${a} .task-outcome[data-outcome="approve"]`);
+    await live(page, `${a} .task-outcome[data-outcome="approve"]`);
     check(await until(() => !document.querySelector('.task-card[data-id="A"]')), 'decided: it leaves her tasks');
     const g = edge.got[0] || {};
     check(g.ok && g.claims.sub === OLGA && g.d.outcome === 'approve' && g.d.values && g.d.values.amount === 50000 && JSON.stringify(g.d.values.terms) === '["cash"]' && g.d.values.outcome === 'approve'
@@ -173,11 +179,87 @@ const b64 = (s) => Buffer.from(s, 'base64url');
       'the core holds the claim: by her, the edge\'s decision id, the core\'s clock');
 
     // a client without an edge: claimed straight through the server, as her
-    await page.click('.task-card[data-id="B"] .task-outcome[data-outcome="ok"]');
+    await live(page, '.task-card[data-id="B"] .task-outcome[data-outcome="ok"]');
     check(await until(() => !document.querySelector('.task-card[data-id="B"]')), 'the second card decided directly');
     const B = await crm({ op: 'get', id: 'g-2', card: 'B' });
     check(B.status === 'decided' && B['decided-by'] === OLGA && B.via === 'loretile', 'claimed as her, via loretile: ' + JSON.stringify(B));
 
+
+    // pressed twice, 220 ms apart: the first press puts a decision under the pointer, the second decides nothing
+    const status = async (id) => { const c = await crm({ op: 'get', id: 'g-' + crypto.randomUUID(), card: id }); return c.http === 200 ? c.status : (await flow({ op: 'get', id: 'g-' + crypto.randomUUID(), card: id })).status; };
+    for (const [w, h, touch] of [[1280, 900, false], [390, 844, true]]) {
+      const how = touch ? 'touch at 390' : 'mouse at 1280', n = touch ? 't' : 'm', at = Date.now() + 3600000;
+      await post(flow, 'W' + n, { title: 'Проверка', form: 'LoanReview', deadline: at });
+      for (const [i, id] of ['Z', 'X', 'Y'].entries()) await post(crm, id + n, { title: 'Карточка ' + id, deadline: at + 1000 * (i + 1) });
+      await page.setViewport({ width: w, height: h, isMobile: touch, hasTouch: touch });
+      await page.reload({ waitUntil: 'networkidle0' });
+      check(await until(() => document.querySelectorAll('.task-card').length === 4 && document.querySelector('.task-card .wizard-next')), how + ': a card whose form is a wizard, three plain ones under it');
+      const press = (p) => (touch ? page.touchscreen.tap(p.x, p.y) : page.mouse.click(p.x, p.y));
+      const spot = (sel) => page.$eval(sel, (e) => { e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+      const card = (id) => `.task-card[data-id="${id}${n}"]`, out = (id, o) => `${card(id)} .task-outcome[data-outcome="${o}"]`;
+      // «Next», then 220 ms after it a press on what came to its place — which one, the layout says: it is aimed at
+      let t;
+      const next = async (came, sel) => { const p = await spot(card('W') + ' .wizard-next'); t = Date.now(); await press(p); await page.waitForSelector(came, { timeout: 5000 });
+        const q = await spot(sel); await sleep(Math.max(0, 220 - (Date.now() - t))); await press(q); return Date.now() - t; };
+      await sleep(1000);
+      let ms = await next(card('W') + ' .wizard-page[data-page="last"]', out('Z', 'reject')); await sleep(1000);
+      check(await status('Z' + n) === 'open', `${how}: the wizard's page turned, the card under it moved: the second press (${ms} ms) decides nothing there: ${await status('Z' + n)}`);
+      ms = await next(out('W', 'reject'), out('W', 'reject')); await sleep(100);
+      const resting = await page.$eval(out('W', 'reject'), (e) => e.getAttribute('aria-disabled')).catch(() => '(gone)');
+      // and a key on it meanwhile; it keeps the focus as it comes to life
+      if (resting === 'true') { await page.focus(out('W', 'reject')); await page.keyboard.press('Enter'); }
+      await sleep(1000);
+      check(await status('W' + n) === 'open', `${how}: the last «Next» pressed twice decides nothing (${ms} ms, aria-disabled ${resting}): ${await status('W' + n)}`);
+      check(await page.evaluate((s) => document.activeElement === document.querySelector(s) && !document.activeElement.hasAttribute('aria-disabled'), out('W', 'reject')), how + ': a key decides nothing either, and the focus stays on it');
+      // a decided card leaves, the next comes to its place, under the second press
+      await page.waitForSelector(out('X', 'approve') + ':not([aria-disabled="true"])', { timeout: 5000 });
+      const p = await spot(out('X', 'approve')); t = Date.now(); await press(p);
+      await until((s) => !document.querySelector(s), 5000, card('X'));
+      const gone = Date.now() - t; await sleep(Math.max(0, 220 - gone)); await press(p); await sleep(1000);
+      check(await status('X' + n) === 'decided' && await status('Y' + n) === 'open', `${how}: «Approve» pressed twice decides its card, not the next that came to its place (${gone} ms): ${await status('X' + n)}, ${await status('Y' + n)}`);
+      // a moment later they decide
+      if (await page.$(out('W', 'reject'))) { await page.focus(out('W', 'reject')); await page.keyboard.press('Enter'); await until((s) => !document.querySelector(s), 10000, card('W')); }
+      for (const id of ['Z', 'Y']) if (await page.$(card(id))) { await live(page, out(id, 'approve')); await until((s) => !document.querySelector(s), 10000, card(id)); }
+      check(await status('W' + n) === 'decided' && await status('Y' + n) === 'decided', `${how}: a moment later a press and a key decide: ${await status('W' + n)}, ${await status('Y' + n)}`);
+
+      // what lay over a decision, closed by a press on its shade: the second press falls on the decision
+      const ids = [...'12345678'].map((i) => 'P' + i + n);
+      await Promise.all(ids.map((id, i) => post(crm, id, { title: 'Заявка ' + id, outcomes: ['approve', 'reject', 'ask-for-documents'], deadline: at + 60000 * (i + 1) })));
+      await page.reload({ waitUntil: 'networkidle0' });
+      await until(() => document.querySelectorAll('.task-card').length === 8);
+      const open = async () => { const ss = []; for (const id of ids) ss.push(await status(id)); return ss.filter((x) => x === 'open').length; };
+      for (const [what, state, cover] of [['the menu', 'drawer_open', '.drawer-scrim'], ['the palette', 'palette_open', 'dialog.cmd-scrim']]) {
+        const show = (on) => page.evaluate((k, on) => cljs.core.reset_BANG_(loretile.ui[k], on), state, on);
+        await show(true); await page.waitForSelector(cover); await sleep(1000);
+        const at = await page.evaluate((cover) => [...document.querySelectorAll('.task-outcome')].flatMap((b) => { const r = b.getBoundingClientRect(); return [r.left + 5, r.right - 5].map((x) => ({ x, y: r.y + r.height / 2 })); })
+          .find((p) => p.y > 0 && p.y < innerHeight && document.elementFromPoint(p.x, p.y).matches(cover)), cover);
+        const t = Date.now(); if (at) await press(at);
+        const shut = await until((c) => !document.querySelector(c), 5000, cover);
+        const under = at && await page.evaluate((p) => { const b = document.elementFromPoint(p.x, p.y).closest('.task-outcome'); return b && b.dataset.outcome; }, at);
+        await sleep(Math.max(0, 220 - (Date.now() - t))); if (at) await press(at);
+        const ms = Date.now() - t; await sleep(1000);
+        const left = await open();
+        check(shut && under && left === 8, `${how}: the shade of ${what} pressed twice (${ms} ms) decides nothing on the card under it (${under}): ${left} of 8 open`);
+      }
+      // a press whose own handler lets it go no further (a menu's, a map chip's) counts too
+      await rested(page);
+      await page.evaluate(() => { const b = document.createElement('button'); b.onclick = (e) => e.stopPropagation(); document.body.append(b); b.click(); b.remove(); document.querySelector('.task-outcome').click(); });
+      await sleep(1000);
+      check(await open() === 8, how + ': nor does a press right after one that is not passed on');
+      // card after card, one press every 0.6 s (a card that left later than 0.5 s after its press gives the next one its rest first)
+      await page.evaluate(() => scrollTo(0, 0)); await rested(page);
+      const top = () => page.evaluate(() => { const c = document.querySelector('.task-card'), r = c.querySelector('.task-outcome[data-outcome="approve"]').getBoundingClientRect(); return { id: c.dataset.id, x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+      const paced = [];
+      for (let last = 0, slow = false; paced.length < 8;) {
+        if (slow) await rested(page);
+        const q = await top(); await sleep(Math.max(0, 600 - (Date.now() - last)));
+        const t = Date.now(), gap = last && t - last; last = t; await press(q);
+        const left = await until((s) => !document.querySelector(s), 3000, `.task-card[data-id="${q.id}"]`), ms = Date.now() - t;
+        paced.push([gap, left ? ms : 'lost']); slow = ms > 450;
+        if (!left) break;
+      }
+      check(paced.length === 8 && await open() === 0, `${how}: eight cards, one press every 0.6 s: none is lost [gap, left after ms] ${JSON.stringify(paced)}`);
+    }
 
     // excluded: not hers — its decide refused
     const st = await page.evaluate(async () => (await fetch('api/tasks', { method: 'POST', headers: { 'content-type': 'application/edn' },

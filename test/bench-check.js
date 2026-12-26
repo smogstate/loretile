@@ -4,7 +4,7 @@
 // the author as cards. The model is mocked; the runtimes are real.
 // Usage: make engines; node test/bench-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -94,12 +94,12 @@ const SQL_DRAFTS = { exercises: [
   check(/неверных ответов отвергнуто — 1/.test(await text('.card-ex')), 'a card says it was checked by running it');
 
   // accept one, discard the other
-  const accept = async (re) => page.evaluate((src) => {
+  const accept = async (re) => liveEval(page, (src) => {
     const card = [...document.querySelectorAll('.card-ex')].find((c) => new RegExp(src).test(c.textContent));
     card.querySelector('button.primary').click();
   }, re);
   await accept('средний сахар'); await sleep(300);
-  await page.evaluate(() => document.querySelector('.card-ex button:not(.primary)').click()); await sleep(300);
+  await liveEval(page, () => document.querySelector('.card-ex button:not(.primary)').click()); await sleep(300);
   check((await page.$$('.card-ex')).length === 0, 'the cards resolve');
   await page.goto(BASE + '#/c/ripeness', { waitUntil: 'networkidle0' }); await sleep(600);
   check((await nItems()) === before + 1, 'the accepted draft is an exercise on the topic');
@@ -119,7 +119,7 @@ const SQL_DRAFTS = { exercises: [
   const sqlCall = await page.evaluate(() => window.__llmCalls[window.__llmCalls.length - 1]);
   check(/PostgreSQL/.test(sqlCall.system) && /create table customers/.test(sqlCall.system), 'the SQL prompt carries the graph\'s seed');
   check((await page.$$('.card-ex')).length === 1, 'the SQL draft survives: it rejected the wrong query');
-  await page.click('.card-ex button.primary'); await sleep(300);
+  await live(page, '.card-ex button.primary'); await sleep(300);
   const log2 = await page.evaluate(async () => await loretileLog());
   const sqlAdded = log2.split('{:ev/id').find((e) => e.includes('больше одного клиента')) || '';
   check(/create table customers/.test(sqlAdded) && !/junk/.test(sqlAdded), 'the model\'s own setup was replaced by the graph\'s seed');

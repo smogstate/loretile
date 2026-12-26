@@ -20,7 +20,7 @@
 const crypto = require('crypto');
 const http = require('http');
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -180,7 +180,7 @@ const KEY = 'k'.repeat(40);
     await page.click('.modal .wizard-resume'); await sleep(500);
     check(await pageName() === 'review' && /billing-api/.test(await page.$eval('.modal .wizard-review', (e) => e.textContent)), 'resumed where it was left, its values back');
     const b1 = await count();
-    await page.click('.modal .wizard-submit');
+    await live(page, '.modal .wizard-submit');
     await page.waitForFunction(() => !document.querySelector('.modal'), { timeout: 10000 }).catch(() => {});
     check(await count() === b1 + 1, 'submit: ONE change');
     const last = await page.evaluate((g) => window.loretileLog(g).then((t) => cljs.core.pr_str(cljs.core.last(cljs.reader.read_string(t)))), gid);
@@ -241,7 +241,7 @@ const KEY = 'k'.repeat(40);
       localStorage.setItem('loretile-graph', `"${d}"`); sessionStorage.clear();
     }, DATA, ONT);
     await page.goto(app.base + '#/g/' + encodeURIComponent(DATA) + '/c/desk', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(1200);
-    await page.click('.panel .addon-action[data-action="apply"]'); await sleep(500);
+    await live(page, '.panel .addon-action[data-action="apply"]'); await sleep(500);
     check(await page.$('.addon-action-form .wizard') !== null && /Money/.test(await page.$eval('.addon-action-form .wizard-progress', (e) => e.textContent).catch(() => '')),
       'the action\'s form is its type\'s wizard');
     const a = await page.evaluateHandle(() => { const l = document.querySelector('.addon-action-form .field-name[data-field="amount"]'); return document.getElementById(l.htmlFor); });
@@ -255,7 +255,7 @@ const KEY = 'k'.repeat(40);
     check(/note/i.test(await page.$eval('.addon-action-form .wizard-progress', (e) => e.textContent).catch(() => '')) || await page.$('.addon-action-form .wizard-page[data-page="_rest"]') !== null,
       'the optional note, on no page: the wizard\'s own last page');
     await page.click('.addon-action-form .wizard-next'); await sleep(300);
-    await page.click('.addon-action-form .wizard-submit');
+    await live(page, '.addon-action-form .wizard-submit');
     await page.waitForFunction(() => /started/.test((document.querySelector('.notice') || {}).textContent || ''), { timeout: 5000 }).catch(() => {});
     const g = got.filter((x) => x.url === '/action').pop() || {};
     check(JSON.stringify(g.d) === JSON.stringify({ action: 'apply', node: 'desk', graph: DATA, values: { amount: 500 },
@@ -279,7 +279,7 @@ const KEY = 'k'.repeat(40);
     await page.click('.panel .wizard-resume'); await sleep(900);
     check(await (await inp('city')).evaluate((e) => e.value) === 'Graz' && await (await inp('iban')).evaluate((e) => e.value) === 'DE89 3704', 'resumed: the city typed, the IBAN the node has');
     for (let i = 0; i < 3 && await page.$('.panel .wizard-next') !== null; i++) { await page.click('.panel .wizard-next'); await sleep(400); }
-    await page.click('.panel .wizard-submit'); await sleep(1200);
+    await live(page, '.panel .wizard-submit'); await sleep(1200);
     const iban = await page.evaluate((d) => fetch('api/graph/vault', { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ graph: d, op: 'read', node: 'anna' }) }).then((r) => r.text()), DATA);
     const log2 = await page.evaluate((d) => window.loretileLog(d), DATA);

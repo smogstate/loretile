@@ -16,7 +16,7 @@ const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval, liveAll } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -82,7 +82,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   };
   const acceptAll = async () => {
     for (let i = 0; i < 3; i++) {
-      await page.evaluate(() => { [...document.querySelectorAll('.accept-all-topics, .accept-all-links, .type-accept, .relation-accept')].forEach((b) => b.click()); });
+      await liveAll(page, '.accept-all-topics, .accept-all-links, .type-accept, .relation-accept');
       await sleep(600);
     }
   };
@@ -110,7 +110,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
     'and asks what the model should describe: the document\'s data (chosen), how the business works, own words: ' + (await lenses()).join(','));
   check(await page.$eval('.card-triage .triage-auto', (e) => !e.checked).catch(() => false) && /Принять всё, что предложит/.test(await page.$eval('.card-triage', (e) => e.textContent)),
     '«Accept everything it proposes» is offered, unticked');
-  await page.click('.card-triage .triage-go'); await sleep(1500);
+  await live(page, '.card-triage .triage-go'); await sleep(1500);
   const m0 = await idOf('склад — онтология');
   check(!!m0 && await current() === m0 && /:ontology "ontology"/.test((await reg()).split(m0)[1] || ''), 'a model graph «склад — онтология» is made and open');
   check((await page.$$('.card-type')).length === 3 && /ВИДЫ вещей/.test(((await calls())[0] || {}).system || ''), 'the document is read there as type cards');
@@ -125,12 +125,12 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   const ml0 = await logOf(m0);
   check(/:node-set "role"/.test(ml0) && /:node-set "cell"/.test(ml0) && /:edge-set "role" :receives "delivery"/.test(ml0), 'accepted: the model has the types and relations');
   await script([NODES]);
-  await page.click('.card-derive-next .derive-go'); await sleep(2500);
+  await live(page, '.card-derive-next .derive-go'); await sleep(2500);
   const d0 = await idOf('склад');
   check(!!d0 && await current() === d0 && new RegExp(':title "склад"(?:, :server\\? true)?, :ontology "' + m0 + '"').test(await reg()),
     'the fill step makes the graph «склад» on the model and opens it');
   check(/Кладовщик/.test(await page.$eval('.cards', (e) => e.textContent).catch(() => '')), 'and the document is read as its content');
-  await page.evaluate(() => { const c = [...document.querySelectorAll('.card')].find((c) => /Кладовщик/.test(c.textContent) && c.querySelector('button.primary')); if (c) c.querySelector('button.primary').click(); });
+  await liveEval(page, () => { const c = [...document.querySelectorAll('.card')].find((c) => /Кладовщик/.test(c.textContent) && c.querySelector('button.primary')); if (c) c.querySelector('button.primary').click(); });
   await sleep(700);
   check(((await logOf(d0)).match(/:node-set "kl" \{[^}]*\}/g) || []).some((x) => /:kind :role/.test(x) && /:status :accepted/.test(x)),
     'a node of the model\'s type is accepted into it');
@@ -158,11 +158,11 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   await drop(DOC, [TYPES]);
   const c2 = await choices();
   check(c2.join(',') === 'model,content*', 'on the read-only Learning model: no «types» choice: ' + c2.join(','));
-  await page.click('.card-triage .triage-choice[value="model"]'); await page.click('.card-triage .triage-go'); await sleep(1500);
+  await page.click('.card-triage .triage-choice[value="model"]'); await live(page, '.card-triage .triage-go'); await sleep(1500);
   const lg = await idOf('Курс склада');
   check(await current() !== lg && (await page.$$('.card-type')).length === 3 && new RegExp(':title "Курс склада"(?:, :server\\? true)?, :ontology "urn:loretile:demo:learning-model"').test(await reg()),
     'extracting a model beside it leaves the open graph on its own model');
-  await page.evaluate(() => { [...document.querySelectorAll('.card-derive-next ~ .card button:not(.primary), .card-type button:not(.primary)')].forEach((b) => b.click()); }); await sleep(200);
+  await liveAll(page, '.card-derive-next ~ .card button:not(.primary), .card-type button:not(.primary)');
 
   // --- «MODEL ONLY» in the «new graph» form --------------------------------------
   const before = (await reg()).match(/:id "/g).length;
@@ -186,7 +186,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
                   interfaces: [{ id: 'catalogued', label: 'в каталоге', description: 'Есть в каталоге.', fields: { shelf: { value: 'text' } } }],
                   value_types: [{ id: 'isbn', label: 'ISBN', description: 'Номер книги.', base: 'text', pattern: '^[0-9-]{10,17}$' }],
                   relations: [{ id: 'borrows', label: 'берёт', inverse: 'выдана', from: 'reader', to: 'book' }], note: 'Онтология библиотеки.' }]);
-  await page.click('.card-action .action-do'); await sleep(2000);
+  await live(page, '.card-action .action-do'); await sleep(2000);
   const lm = await idOf('Библиотека — онтология'), ld = await idOf('Библиотека');
   check(!!lm && !!ld && await current() === lm && new RegExp(':title "Библиотека"(?:, :server\\? true)?, :ontology "' + lm + '"').test(await reg()),
     'one tap: the model «Библиотека — онтология» open, its data graph «Библиотека» bound to it');
@@ -200,7 +200,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   await acceptAll(); await sleep(500);
   const mc = await page.$eval('.card-model-check', (e) => e.textContent).catch(() => '');
   check(/Онтология считается: типов 2/.test(mc), 'decided: the model check says the model calculates: ' + mc.slice(0, 120));
-  await page.click('.card-model-check .model-check-data'); await sleep(800);
+  await live(page, '.card-model-check .model-check-data'); await sleep(800);
   check(await current() === ld, '«Open «Библиотека»» opens the data graph');
 
   // --- /ontology (ru /онтология): the person's own command, then the design ----------
@@ -235,7 +235,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   check((await lenses()).join(',') === 'data*,business,own', '«Extract an ontology from it»: it asks');
   await page.click('.card-triage .triage-own'); await page.type('.card-triage .triage-own', 'кто согласует скидки и в какой системе');
   check((await lenses()).join(',') === 'data,business,own*', 'typing into «In my own words…» picks it');
-  await page.click('.card-triage .triage-go'); await sleep(1500);
+  await live(page, '.card-triage .triage-go'); await sleep(1500);
   const oc = (await calls())[0] || {};
   check(!!(await idOf('скидки — онтология')) && /словами автора: «кто согласует скидки и в какой системе»/.test(oc.system || '') && !/КАК РАБОТАЕТ БИЗНЕС/.test(oc.system || ''),
     'own words reach the model call with the document');
@@ -252,7 +252,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   check((await calls()).length === 0 && /продажи\.md/.test(await page.$eval('.card-triage', (e) => e.textContent).catch(() => '')), 'attached with words typed first: the file card, no call yet');
   await page.click('.card-triage .triage-choice[value="model"]'); await sleep(100);
   await page.click('.card-triage .triage-perspective[value="business"]'); await sleep(100);
-  await page.click('.card-triage .triage-go');
+  await live(page, '.card-triage .triage-go');
   for (let i = 0; i < 60 && !(await page.$('.reading-resume .resume-failed')); i++) await sleep(250);
   const bc = await calls();
   const biz = (c) => /КАК РАБОТАЕТ БИЗНЕС/.test(c.system || '') && /BusinessObject/.test(c.system || '') && /УЗЛЫ типа BusinessObject/.test(c.system || '');
@@ -292,7 +292,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   await drop(RENT, [RENT_TYPES]);
   await page.click('.card-triage .triage-choice[value="model"]'); await sleep(100);
   await page.click('.card-triage .triage-auto'); await sleep(100);
-  await page.click('.card-triage .triage-go'); await sleep(1500);
+  await live(page, '.card-triage .triage-go'); await sleep(1500);
   for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);
   await sleep(800);
   const rm = await idOf('аренда — онтология');
@@ -327,12 +327,12 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
     'the unsure type: a conversation on the model graph — what, why, the passage: ' + JSON.stringify(mtalk.map((c) => [c.target, c.messages[0].text, c.messages[0].source])));
   check(onManages && onManages.target.kind === 'graph' && /направление связи — догадка/.test(onManages.messages[0].text), 'the unsure relation: one too');
   // accepted by hand, the unsure type goes in as usual — its conversation resolved with the note
-  await page.evaluate(() => { const c = [...document.querySelectorAll('.cards .card-type')].find((c) => /посредник/.test(c.textContent)); if (c) c.querySelector('.type-accept').click(); });
+  await liveEval(page, () => { const c = [...document.querySelectorAll('.cards .card-type')].find((c) => /посредник/.test(c.textContent)); if (c) c.querySelector('.type-accept').click(); });
   await sleep(700);
   check(/:node-set "broker"/.test(await logOf(rm)), 'accepted by hand, the unsure type goes in');
   // the refused card and the rest are the person's: discarded, the fill step opens
   for (const sel of ['.cards .card-value-type', '.cards .card-relation', '.cards .card-relation']) {
-    await page.evaluate((sel) => { const c = [...document.querySelectorAll(sel)][0]; if (c) [...c.querySelectorAll('button')].find((b) => !b.classList.contains('primary')).click(); }, sel);
+    await liveEval(page, (sel) => { const c = [...document.querySelectorAll(sel)][0]; if (c) [...c.querySelectorAll('button')].find((b) => !b.classList.contains('primary')).click(); }, sel);
     await sleep(300);
   }
   for (let i = 0; i < 20 && (await talkOf(rm)).some((c) => c.status === 'open'); i++) await sleep(250);
@@ -347,7 +347,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
                  objects: [{ concept: 'ivan', kind: 'explanation', level: 'novice', text: 'Подробности об Иване' }],
                  questions: [{ concept: 'office', question: 'Кто владелец офиса?', evidence: 'снимает Офис' }] },
                 { edges: [{ from: 'ivan', to: 'office', type: 'rents', why: 'Иван снимает Офис' }] }]);
-  await page.click('.card-derive-next .derive-go'); await sleep(2500);
+  await live(page, '.card-derive-next .derive-go'); await sleep(2500);
   for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);
   await sleep(800);
   const rd = await idOf('аренда');
@@ -419,7 +419,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   await G.openGraph(page, BASE, /^склад$/);
   await newChat();
   await drop(CEW, [CEW_TYPES]);
-  await page.click('.card-triage .triage-choice[value="model"]'); await page.click('.card-triage .triage-auto'); await page.click('.card-triage .triage-go');
+  await page.click('.card-triage .triage-choice[value="model"]'); await page.click('.card-triage .triage-auto'); await live(page, '.card-triage .triage-go');
   await settled(/Принято \d+, осталось \d+/);
   const cc = (await calls())[0] || {};
   check(/"relations":\[\{"id":"slug"[^\n]*"from":"id типа или интерфейса"/.test(cc.system || '') && /How these things are linked/.test(cc.user || '') && /A signal breaches a threshold/.test(cc.user || ''),
@@ -431,7 +431,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
     'every relation joins the types it names — by label, another case, a list — but one to a held type waits: ' + cw.rels.length + '/' + (RELS.length - heldRels.length));
   check(cw.extra.length === 0, 'and no end becomes a bare type of its own: ' + cw.extra.join(', '));
   // an unsure value type, accepted by hand, goes in — its doubt is no declaration key
-  await page.evaluate(() => { const c = [...document.querySelectorAll('.cards .card-value-type')].find((c) => /Severity/.test(c.textContent)); if (c) c.querySelector('.type-accept').click(); });
+  await liveEval(page, () => { const c = [...document.querySelectorAll('.cards .card-value-type')].find((c) => /Severity/.test(c.textContent)); if (c) c.querySelector('.type-accept').click(); });
   await sleep(900);
   check(/:node-set "severity"/.test(await logOf(cw.id)), 'the unsure value type, accepted by hand, is written');
   await acceptAll();
@@ -449,7 +449,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   const half2 = { types: [], relations: CEW_TYPES.relations.slice(8) };
   const whole = JSON.stringify(CEW_TYPES);
   await drop(CEW, [whole.slice(0, whole.indexOf('"follows"')), half1, half2]);   // cut among the relations
-  await page.click('.card-triage .triage-choice[value="model"]'); await page.click('.card-triage .triage-auto'); await page.click('.card-triage .triage-go');
+  await page.click('.card-triage .triage-choice[value="model"]'); await page.click('.card-triage .triage-auto'); await live(page, '.card-triage .triage-go');
   await settled(/Принято \d+, осталось \d+/);
   const ids = [...(await reg()).matchAll(/:id "([^"]+)", :title "cew — онтология"/g)].map((m) => m[1]);
   const l2 = await logOf(await current());
@@ -467,7 +467,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   await G.openGraph(page, BASE, /^склад$/);
   await newChat();
   await drop(CEW, [REAL]);
-  await page.click('.card-triage .triage-choice[value="model"]'); await page.click('.card-triage .triage-auto'); await page.click('.card-triage .triage-go');
+  await page.click('.card-triage .triage-choice[value="model"]'); await page.click('.card-triage .triage-auto'); await live(page, '.card-triage .triage-go');
   await settled(/Принято \d+, осталось \d+/);
   const rm3 = await current();
   const stubs = (l) => (l.match(/:node-set "[^"]+" \{:title "[^"]*"\}/g) || []);
@@ -476,7 +476,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
     'a real reply in auto mode: no stub types, a relation between accepted types goes in, one to a held type waits: ' + stubs(l3).join(' '));
   check(/Примет с собой: [^|]*Alert/.test(await page.$eval('.cards', (e) => e.textContent).catch(() => '')), 'a held relation card says which types it brings along');
   for (let i = 0; i < 60; i++) {
-    const did = await page.evaluate(() => {
+    const did = await liveEval(page, () => {
       const c = [...document.querySelectorAll('.cards .card-type, .cards .card-relation')].find((c) => !(c.nextElementSibling && c.nextElementSibling.matches('.card-refused')));
       if (!c) return false;
       c.querySelector('.type-accept, .relation-accept').click(); return true;
@@ -499,7 +499,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   await G.openGraph(page, BASE, /^склад$/);
   await newChat();
   await drop(CEW, [HELD]);
-  await page.click('.card-triage .triage-choice[value="model"]'); await page.click('.card-triage .triage-auto'); await page.click('.card-triage .triage-go');
+  await page.click('.card-triage .triage-choice[value="model"]'); await page.click('.card-triage .triage-auto'); await live(page, '.card-triage .triage-go');
   await settled(/Принято \d+, осталось \d+/);
   const rm4 = await current();
   let l4 = await logOf(rm4);
@@ -512,7 +512,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   });
   check(/endpoint|missing/i.test(tapped) && !/"credit-officer"/.test(await logOf(rm4)), 'a relation to an undeclared end, accepted, is refused — never a stub type: ' + tapped);
   for (let i = 0; i < 60; i++) {
-    const did = await page.evaluate(() => {
+    const did = await liveEval(page, () => {
       const c = [...document.querySelectorAll('.cards .card-type, .cards .card-relation')].find((c) => c.querySelector('.type-accept, .relation-accept') && !(c.nextElementSibling && c.nextElementSibling.matches('.card-refused')));
       if (!c) return false;
       c.querySelector('.type-accept, .relation-accept').click(); return true;

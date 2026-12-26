@@ -273,13 +273,15 @@ client). A person has the highest their grants give them, and:
 - a graph can be put only on an ontology its writer may read. Naming another, or
   one this server does not hold, is refused in the same words, whichever it is
   (the app, `/api/patch`, MCP, a release's import): import or share the ontology
-  before the graphs on it. What a graph holds, or has held, needs no role. A
-  release goes into a graph that is pinned to the ontology version the release
-  was made on; into one that made a release on that version itself; and into one
-  that is not pinned, was on the ontology at that version or before, and has
-  taken that version or a newer one since. The file you exported from a graph
-  loads as a new graph while you can open a graph (not a pinned one) on that
-  ontology here.
+  before the graphs on it. What a graph holds, or has held, needs no role: a
+  release goes into a graph that is on its ontology and has, in its own history,
+  a copy of the ontology version the release was made on. The graph gets that
+  copy back as its history holds it, never the published version; with no such
+  copy the import is refused, whatever version the graph says it is on. A pinned
+  graph made from a release (`create-pinned`) takes its copy from the release's
+  graph in the same way. Who may read the ontology is given the version as
+  published. The file you exported from a graph loads as a new graph while you
+  can open a graph (not a pinned one) on that ontology here.
 - a saved filter belongs to its ontology and is listed on every graph on it: its
   author changes or deletes it, and so does an editor of the ONTOLOGY graph (a
   shipped ontology has none: an `admin`); an editor of some graph on it adds
@@ -364,7 +366,7 @@ changed and released again. Without the grant:
 - Start of an approved release answers 500, «internal error»; cases already
   running go on to their end;
 - promoting is refused (422, `no-ontology`) — but for a release made on an
-  ontology version the target's graph holds or has held.
+  ontology version whose copy the target's graph holds or has held.
 
 ## Configuration
 
@@ -1195,7 +1197,10 @@ at}, ontology {urn, version, hash}, snapshot, approvals}` (`server-url` is
 source's id). The ontology version the release was made on must be published
 on the target with the SAME hash (else «publish urn:…:1.0.1 here first»), and
 with sign-in on the importer needs `viewer` on that ontology — unless the graph
-holds that version or has held it ([Access per graph](#access-per-graph));
+is on it and holds a copy of that version, or has held one, which it then gets
+back ([Access per graph](#access-per-graph)); a version changed again at once
+after it was published (by a script) may never have reached the graph, and then
+needs `viewer` too; the preview answers the same;
 without it the answer is one, 422 `no-ontology`, whether that version is here or
 not. The graph is made, or its nodes and links brought to the snapshot, PINNED to that
 version in one change, and published as a new proposed release: the target

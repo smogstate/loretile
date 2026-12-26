@@ -12,7 +12,7 @@
 // vault), so Accept stays — the code freed, it stores the node.
 // Usage: node test/typed-cards-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, rested } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -77,7 +77,7 @@ const ONT = 'urn:test:cards:model', DATA = 'urn:test:cards:people';
     check(await accept('Ann') !== null, 'and back once it reads');
     // a tap that leaves the focus in the field (some phones): what the screen says goes in
     await type('limit', '700');
-    await page.$eval(slot('Ann') + ' .row button.primary', (b) => b.click());
+    await rested(page); await page.$eval(slot('Ann') + ' .row button.primary', (b) => b.click());
     check(await until(() => !document.querySelector('.cards .card-slot')), 'accepted');
     check(/"limit" 700/.test(await stored('ann')) && /"tags" \["b"\]/.test(await stored('ann')) && /"code" "c-2"/.test(await stored('ann')),
       'what the card showed is what is stored: ' + await stored('ann'));
@@ -85,13 +85,13 @@ const ONT = 'urn:test:cards:model', DATA = 'urn:test:cards:people';
     // (3) a taken code, freed: a card with a personal value keeps Accept — only the server judges one
     await deck('[{:card :concept :no-proposal true :data {:id "eve" :type "Person" :title "Eve" :definition "" :properties {"code" "c-1" "email" "eve@acme.com"}}}]');
     await until(() => document.querySelector('.cards .card-fields'));
-    await (await accept('Eve')).click();
+    await rested(page); await (await accept('Eve')).click();
     check(await until(() => document.querySelector('.cards .card-refused')), 'a taken code: refused, the card stays and says why');
     check((await patch({ graph: DATA, id: 'd2', nodes: [{ id: 'bob', type: 'Person', properties: { code: 'c-9' } }] })).stored, 'the code is freed elsewhere');
     await page.evaluate(() => loretile.sync.sync_BANG_(cljs.core.deref(loretile.store.current))); await sleep(600);
     const eve = await accept('Eve');
     check(eve !== null, 'accepting can work now: Accept is there');
-    if (eve) await eve.click();
+    await rested(page); if (eve) await eve.click();
     check(await until(() => !document.querySelector('.cards .card-slot')) && /"email" \{"vault"/.test(await stored('eve')), 'and it stores the node, its e-mail in the vault: ' + await stored('eve'));
 
     // (2) a type card and the pending value type it needs, which is wrong
@@ -100,17 +100,17 @@ const ONT = 'urn:test:cards:model', DATA = 'urn:test:cards:people';
     await deck(`[{:card :type :data {:id "money" :kind :value-type :title "Деньги" :definition "" :properties {"value" "integer" "min" 10 "max" 1}}}
                  {:card :type :data {:id "Loan" :title "Заём" :definition "" :properties {"fields" {"amount" {"value" "money"} "note" {"value" "text"}}}}}]`);
     await until(() => document.querySelectorAll('.cards .card-slot').length === 2);
-    await (await accept('Заём')).click();
+    await rested(page); await (await accept('Заём')).click();
     check(await until(() => document.querySelector('.cards .card-refused')), 'the type goes in with the value type it needs — which is wrong: refused');
     check(await accept('Заём') === null, 'nothing changed: accepting would be refused again, no Accept');
     await patch({ graph: ONT, id: 'o2', nodes: [{ id: 'money', type: 'value-type', title: 'Деньги', properties: { base: 'integer', min: 1 } }] });
     await page.evaluate(() => loretile.sync.sync_BANG_(cljs.core.deref(loretile.store.current))); await sleep(600);
     await mark();
-    await page.$$eval(slot('Деньги') + ' .row button', (bs) => bs[bs.length - 1].click());
+    await rested(page); await page.$$eval(slot('Деньги') + ' .row button', (bs) => bs[bs.length - 1].click());
     await until(() => document.querySelectorAll('.cards .card-slot').length === 1);
     const loan = await accept('Заём');
     check(loan !== null, 'the wrong value type discarded, the graph holds a right one: Accept is back');
-    if (loan) await loan.click();
+    await rested(page); if (loan) await loan.click();
     check(await until(() => !document.querySelector('.cards .card-slot')) && /\[:node-set "Loan"/.test(await app.events(ONT)), 'and the type is stored');
   } catch (e) {
     console.log('CHECK CRASHED', e.stack); failures++;

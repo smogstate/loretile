@@ -8,7 +8,7 @@
 // Usage: node test/tools-check.js (it starts the server: test/lib/app.js)
 const fs = require('fs');
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 const { fakeModel } = require('./lib/fake-model');
 const { bigGraph } = require('./lib/big-graph');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -219,7 +219,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   check(actionCards.length === 2 && actionCards.some((x) => /Открыть тему «GROUP BY/.test(x)) && actionCards.some((x) => /Открыть курс «SQL для аналитиков/.test(x)),
     'two valid actions become cards; one pointing at nothing and one outside the intake\'s set are dropped (' + actionCards.length + ')');
   check(/#\/chat/.test(page.url()), 'nothing has moved yet — the model cannot run an action');
-  await page.evaluate(() => [...document.querySelectorAll('.card-action')].find((c) => /GROUP BY/.test(c.textContent)).querySelector('.action-do').click());
+  await liveEval(page, () => [...document.querySelectorAll('.card-action')].find((c) => /GROUP BY/.test(c.textContent)).querySelector('.action-do').click());
   await sleep(500);
   check(/\/c\/group-by/.test(page.url()), 'one tap, and the action runs: the topic opens');
   // an action requested as a read is refused with the way to propose it
@@ -249,7 +249,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   check(graphCards.length === 1 && /Создать граф «Процессы склада» · Обучение/.test(graphCards[0]),
     `create-graph becomes one card; an unknown ontology and opening the graph already open are dropped (${graphCards.length})`);
   check(await page.evaluate(() => cljs.core.deref(loretile.store.current)) === firstGraph, 'nothing is created before the tap');
-  const tap = (re) => page.evaluate((src) => [...document.querySelectorAll('.card-action')].find((c) => new RegExp(src).test(c.textContent)).querySelector('.action-do').click(), re);
+  const tap = (re) => liveEval(page, (src) => [...document.querySelectorAll('.card-action')].find((c) => new RegExp(src).test(c.textContent)).querySelector('.action-do').click(), re);
   await tap('Создать граф'); await sleep(500);
   const made = await page.evaluate(() => ({ id: cljs.core.deref(loretile.store.current), title: loretile.store.graph_title(cljs.core.deref(loretile.store.current)) }));
   check(made.id !== firstGraph && made.title === 'Процессы склада', 'one tap: the graph is created and open (' + made.title + ')');
@@ -283,8 +283,8 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   await page.goto(BASE + '#/learn/sql-analyst', { waitUntil: 'networkidle0' }); await sleep(500);
   await page.click('.learn .start'); await sleep(300);
   for (let i = 0; i < 25 && await page.$('.qcard:not(.done)'); i++) {   // any answers: we only need the plan
-    if (await page.$('.qcard:not(.done) .opt')) await page.click('.qcard:not(.done) .opt');
-    else { await page.type('.qcard:not(.done) input', 'x'); await page.click('.qcard:not(.done) button.primary'); }
+    if (await page.$('.qcard:not(.done) .opt')) await live(page, '.qcard:not(.done) .opt');
+    else { await page.type('.qcard:not(.done) input', 'x'); await live(page, '.qcard:not(.done) button.primary'); }
     await sleep(120);
   }
   const planBtns = await page.$$('.plan-card button.primary'); await planBtns[planBtns.length - 1].click(); await sleep(400);

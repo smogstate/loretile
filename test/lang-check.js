@@ -4,7 +4,7 @@
 // tokens (levels, object/item kinds) leak into the UI.
 // Usage: node test/lang-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -69,8 +69,8 @@ const ENUMS = /\b(worked-example|single-choice|multi-choice|explain-back|apprent
       ['learn: plan + scratchpad', async () => {
         // finish the diagnostic with any answers, then try the scratchpad on the plan
         for (let n = 0; n < 25 && await page.$('.qcard:not(.done)'); n++) {
-          if (await page.$('.qcard:not(.done) .opt')) await page.click('.qcard:not(.done) .opt');
-          else { await page.type('.qcard:not(.done) input', 'x'); await page.click('.qcard:not(.done) button.primary'); }
+          if (await page.$('.qcard:not(.done) .opt')) await live(page, '.qcard:not(.done) .opt');
+          else { await page.type('.qcard:not(.done) input', 'x'); await live(page, '.qcard:not(.done) button.primary'); }
           await sleep(120);
         }
         if (await page.$('.scratch-toggle')) await page.click('.scratch-toggle');

@@ -11,7 +11,7 @@ const http = require('http');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -178,7 +178,7 @@ const gateway = http.createServer((req, res) => {
   // untick the question on the first topic, accept it
   await page.click('.cards .card .draft:nth-of-type(2) input');
   await sleep(100);
-  await page.click('.cards .card button.primary');
+  await live(page, '.cards .card button.primary');
   await sleep(250);
   let log = await page.evaluate(() => loretileLog());
   check(/:concept-id "t-1"[^}]*:text "Черновик 1"|:text "Черновик 1"/.test(log), 'ticked draft landed');
@@ -209,7 +209,7 @@ const gateway = http.createServer((req, res) => {
     // a topic card is tagged with its type, «Понятие» (the Learning model's Concept)
     const topic = await page.$$eval('.cards .card', (cs) => cs.findIndex((c) => /^Понятие/.test(c.textContent)));
     if (topic < 0) break;
-    await (await page.$$('.cards .card'))[topic].$('button.primary').then((b) => b.click());
+    await liveEval(page, (n) => document.querySelectorAll('.cards .card')[n].querySelector('button.primary').click(), topic);
     await sleep(150);
   }
   const txt = await page.$eval('.cards', (e) => e.textContent).catch(() => '');
@@ -231,7 +231,7 @@ const gateway = http.createServer((req, res) => {
   // discard all: the rest is rejected in the log, then shelved
   await page.click('.chat-head .pt-new');
   await sleep(150);
-  await page.click('.confirm-new .drop-rest');
+  await live(page, '.confirm-new .drop-rest');
   await sleep(400);
   log = await page.evaluate(() => loretileLog());
   check(/\[:edge-remove "/.test(log) && (await page.$$('.card')).length === 0, 'discard all rejects the rest');
@@ -374,7 +374,7 @@ const gateway = http.createServer((req, res) => {
     'both readings ask the model to mark what it is unsure about, in the user\'s language');
   check((await unsureLines()).join('|') === 'ИИ не уверен: термин употреблён двусмысленно', 'the unsure node says why on its card: ' + (await unsureLines()).join('|'));
   check(/^Принять все темы \(3\)$/.test(await page.$eval('.accept-all-topics', (e) => e.textContent).catch(() => '')), '«Accept all» counts 3 topics, not the unsure one');
-  await page.click('.accept-all-topics'); await sleep(1200);
+  await live(page, '.accept-all-topics'); await sleep(1200);
   let ul = await page.evaluate(() => loretileLog());
   check(accepted(ul, 'u-a') && accepted(ul, 'u-b') && accepted(ul, 'u-d') && !accepted(ul, 'u-c'), '«Accept all» took the three, not the unsure one');
   check((await unsureLines()).length === 2 && (await unsureLines()).includes('ИИ не уверен: направление — догадка') && await page.$('.accept-all-links') === null
@@ -408,7 +408,7 @@ const gateway = http.createServer((req, res) => {
     'the question on the held node: a conversation at once, with its topic\'s passage — three in all');
   check(!(await page.$$eval('.cards .card', (cs) => cs.some((c) => /Что здесь значит Гамма/.test(c.textContent)))), 'the question left the card (it is a conversation now)');
   // accepted by hand, it goes in as usual — and its conversation is resolved with the note
-  await page.evaluate(() => { const c = [...document.querySelectorAll('.cards .card')].find((c) => /Гамма/.test(c.textContent)); if (c) c.querySelector('button.primary').click(); });
+  await liveEval(page, () => { const c = [...document.querySelectorAll('.cards .card')].find((c) => /Гамма/.test(c.textContent)); if (c) c.querySelector('button.primary').click(); });
   await sleep(700);
   check(accepted(await page.evaluate(() => loretileLog()), 'u-c'), 'accepted by hand, the unsure node goes in');
   for (let i = 0; i < 20 && (await talkOf()).find((c) => c.id === onGamma.id).status === 'open'; i++) await sleep(250);
@@ -428,7 +428,7 @@ const gateway = http.createServer((req, res) => {
   await page.waitForSelector(`.gpopup .conv[data-id="${onLink.id}"]`, { timeout: 10000 });
   await page.$eval(`.gpopup .conv[data-id="${onLink.id}"]`, (c) => { if (!c.classList.contains('expanded')) c.querySelector('.conv-head').click(); });
   await page.waitForSelector(`.gpopup .conv.expanded[data-id="${onLink.id}"] .conv-chg-discard`, { timeout: 5000 });
-  await page.click(`.gpopup .conv.expanded[data-id="${onLink.id}"] .conv-chg-discard`);
+  await live(page, `.gpopup .conv.expanded[data-id="${onLink.id}"] .conv-chg-discard`);
   for (let i = 0; i < 20 && (await talkOf()).find((c) => c.id === onLink.id).status === 'open'; i++) await sleep(250);
   check(/^Отклонил\(а\): /.test(((await talkOf()).find((c) => c.id === onLink.id).resolved || {}).note || ''), 'discarded in its conversation: resolved, «Отклонил(а): …»');
   for (let i = 0; i < 20 && await pileHeld() > 0; i++) await sleep(250);

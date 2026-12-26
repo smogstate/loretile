@@ -19,7 +19,7 @@
 // read-only original takes a reply (no graph write) and stays off Open / All; signed in, a viewer of a graph replies.
 // Usage: node test/conversations-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -265,19 +265,19 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
 
     // (12) a person accepts: written as them, the guard judging; the conversation notes it;
     // «Решено этим изменением» resolves it with the change's id
-    await page.click(cardSel('k3') + ' .conv-chg-accept');
+    await live(page, cardSel('k3') + ' .conv-chg-accept');
     check(await until((sel) => /Принял\(а\): Вера/.test((document.querySelector(sel) || {}).textContent || ''), 10000, cardSel('k3')), 'accepted: «Принял(а): Вера» on the card');
-    await page.click(cardSel('k1') + ' .conv-chg-accept');
+    await live(page, cardSel('k1') + ' .conv-chg-accept');
     await until((sel) => /Принял\(а\)/.test((document.querySelector(sel) || {}).textContent || ''), 10000, cardSel('k1'));
     const glog = await app.events(DATA);
     check(/:edge-remove "a" :calls "b"/.test(glog) && /:edge-set "b" :calls "a" \{[^}]*:status :accepted/.test(glog), 'the graph changed: a → b gone, b → a in');
     msgsA = (await conversation(onA.id)).messages;
     check(msgsA.some((m) => m.author === ME && m.text === 'Принято: Убрать связь: Альфа —вызывает→ Бета'), 'the conversation notes it, said by the person: «Принято: …»');
-    await page.click(cardSel('k2') + ' .conv-chg-discard');
+    await live(page, cardSel('k2') + ' .conv-chg-discard');
     check(await until((sel) => /Отклонил\(а\): Вера/.test((document.querySelector(sel) || {}).textContent || ''), 10000, cardSel('k2')), 'discarded: «Отклонил(а): Вера», nothing written');
     const k1 = (await conversation(onA.id)).messages.find((m) => m.cards).cards.find((c) => c.id === 'k1');
     check(k1.status === 'accepted' && k1.by === ME && glog.includes(`:ev/id "${k1.change}"`), 'the card keeps the id of the change it wrote: ' + k1.change);
-    await page.click(cardSel('k1') + ' .conv-resolve-with');
+    await live(page, cardSel('k1') + ' .conv-resolve-with');
     const resolved = await poll(async () => { const c = await conversation(onA.id); return c.status === 'resolved' && c; });
     check(resolved && resolved.resolved.change === k1.change, '«Решено этим изменением»: resolved with the change\'s id');
 
@@ -369,16 +369,16 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
     await openIn(page, 'c', onStale.id); await openIn(ivan, 'c', onStale.id);
     await hide(true);
     const staleSel = (k) => `.gpopup .conv.expanded[data-id="${onStale.id}"] .conv-chg[data-card="${k}"]`;
-    await ivan.click(staleSel('k1') + ' .conv-chg-accept');
+    await live(ivan, staleSel('k1') + ' .conv-chg-accept');
     check(await untilIn(ivan, (s) => /Принял\(а\): Иван/.test((document.querySelector(s) || {}).textContent || ''), 10000, staleSel('k1')), 'Иван accepts k1');
     check(!!(await page.$(staleSel('k1') + ' .conv-chg-accept')), 'Вера\'s conversation is stale: Accept still shown');
-    await page.click(staleSel('k1') + ' .conv-chg-accept');
+    await live(page, staleSel('k1') + ' .conv-chg-accept');
     check(await until((s) => /Иван уже принял\(а\) это/.test((document.querySelector(s + ' .conv-error') || {}).textContent || ''), 10000, staleSel('k1')),
       `her click: «Иван уже принял(а) это» (${await text(staleSel('k1') + ' .conv-error')})`);
     let log16 = await app.events(DATA);
     check(count(log16, /:edge-set "c" :calls "a"/g) === 1, 'the graph written once: one c → calls → a');
     check(await until((s) => /Принял\(а\): Иван/.test((document.querySelector(s) || {}).textContent || ''), 10000, staleSel('k1')), 'her card now says who accepted it');
-    await Promise.all([ivan.click(staleSel('k2') + ' .conv-chg-accept'), page.click(staleSel('k2') + ' .conv-chg-accept')]);
+    await Promise.all([live(ivan, staleSel('k2') + ' .conv-chg-accept'), live(page, staleSel('k2') + ' .conv-chg-accept')]);
     await until((s) => /Принял\(а\)/.test((document.querySelector(s) || {}).textContent || ''), 10000, staleSel('k2'));
     await sleep(1500);
     log16 = await app.events(DATA);
@@ -387,6 +387,30 @@ const ME = 'a-test', BORIS = { id: 'a-boris', name: 'Борис' };
     check(k2.status === 'accepted' && log16.includes(`:ev/id "${k2.change}"`), 'the card keeps the id of the one change written');
     check((await conversation(onStale.id)).messages.filter((m) => /^Принято: /.test(m.text)).length === 2, 'two notes in the conversation, one per card');
     await hide(false);
+
+    // (16b) pressed twice on a phone, 220 ms apart: one proposed change decided, not the next too, nor the
+    // conversation resolved by what comes to the button's place (loretile.final)
+    {
+      const twice = await conv({ op: 'start', target: { kind: 'node', id: 'a' }, text: 'Что ещё вызывает Альфа?', author: BORIS });
+      const { messages } = await conv({ op: 'post', id: twice.id, text: 'Вот связи.', author: BORIS, ai: true,
+        cards: [['a', 'c'], ['b', 'c'], ['a', 'b'], ['a', 'a']].map(([from, to], i) => ({ id: 'k' + (i + 1), kind: 'link', from, type: 'calls', to, why: 'сказано' })) });
+      const phone = await ivan.browserContext().newPage();
+      await phone.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+      await phone.goto(app.base, { waitUntil: 'networkidle0' }); await app.loaded(phone);
+      await openIn(phone, 'a', twice.id);
+      const chg = (k) => `.gpopup .conv.expanded[data-id="${twice.id}"] .conv-chg[data-card="${k}"]`;
+      const tap = async (sel, scroll) => { const p = await phone.$eval(sel, (e, on) => { if (on) e.scrollIntoView({ block: 'center', behavior: 'instant' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, scroll); await phone.touchscreen.tap(p.x, p.y); };
+      const states = async () => (await conversation(twice.id)).messages.find((m) => m.cards).cards.map((c) => c.status || 'open');
+      for (const [what, cls, from, want] of [['Accept', '.conv-chg-accept', 1, ['accepted', 'open', 'open', 'open']], ['Discard', '.conv-chg-discard', 2, ['accepted', 'discarded', 'open', 'open']]]) {
+        await phone.waitForSelector(chg('k' + from) + ' ' + cls); await sleep(1500);
+        const t = Date.now(); await tap(chg('k' + from) + ' ' + cls, true);
+        await sleep(Math.max(0, 220 - (Date.now() - t)));
+        await tap(chg('k' + (from + 1)) + ' ' + cls); const ms = Date.now() - t; await sleep(1500);
+        check(JSON.stringify(await states()) === JSON.stringify(want), `phone: «${what}» pressed twice (${ms} ms) decides one change: ${await states()}`);
+      }
+      check(messages[1].cards.length === 4 && (await conversation(twice.id)).status === 'open', 'and the conversation is still open');
+      await phone.close();
+    }
 
     // (17) CONVERSATIONS UPDATE BY THEMSELVES: Иван's reply (Enter sends) shows in Вера's open
     // conversation within ~12 s, her typed text kept; the burger shows her news without the drawer

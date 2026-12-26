@@ -14,6 +14,7 @@
             [loretile.guide :as guide]
             [loretile.fields :as fields]
             [loretile.filters :as filters]
+            [loretile.final :as final]
             [loretile.home :as home]
             [loretile.kpi :as kpi]
             [loretile.trajectory :as trajectory]
@@ -7683,11 +7684,11 @@
        [:div.row
         (when (and (= "proposed" status) (not (store/read-only? gid)))
           [:<>
-           [:button.release-approve {:on-click #(act! "release-approve" {})} (t :ui/rel-approve)]
+           [final/button :button.release-approve {:on-click #(act! "release-approve" {})} (t :ui/rel-approve)]
            (if rejecting
              [:<>
               [:input.release-reason {:placeholder (t :ui/rel-reason) :on-change #(reset! reason (.. % -target -value))}]
-              [:button.release-reject-confirm {:on-click #(when-not (str/blank? @reason) (act! "release-reject" {:reason (str/trim @reason)}))} (t :ui/rel-reject)]
+              [final/button :button.release-reject-confirm {:on-click #(when-not (str/blank? @reason) (act! "release-reject" {:reason (str/trim @reason)}))} (t :ui/rel-reject)]
               [:button.cancel {:on-click #(swap! state dissoc :rejecting)} (t :ui/cancel)]]
              [:button.release-reject {:on-click #(do (reset! reason "") (swap! state assoc :rejecting true))} (t :ui/rel-reject)])])
         [:button.release-export {:on-click export!} (t :ui/rel-export)]]
@@ -7742,7 +7743,7 @@
            (if busy?
              [:p.muted.release-import-busy {:role "status"} (t :ui/saving)]
              [:div.row
-              [:button.danger.release-import-yes
+              [final/button :button.danger.release-import-yes
                {:on-click #(do (swap! state assoc :busy? true :refusal nil)
                                (-> (post! bundle {:base head})
                                    (p/then (fn [_] (reset! state {}) (reload!)))
@@ -8199,7 +8200,7 @@
          [:div.confirm-new.delete-confirm {:role "alertdialog" :aria-label (t :ui/delete)}
           [:p (t :ui/delete-confirm {"{title}" title})]
           [:div.row
-           [:button.danger.delete-yes {:on-click #(do (reset! asking false) (-> (sync/delete-graph! id) (p/then refresh!)))}
+           [final/button :button.danger.delete-yes {:on-click #(do (reset! asking false) (-> (sync/delete-graph! id) (p/then refresh!)))}
             (t :ui/delete-forever)]
            [:button.delete-copy {:on-click #(store/export-edn! id)} (t :ui/export-copy)]
            [:button.delete-no {:on-click #(reset! asking false)} (t :ui/cancel)]]])])))

@@ -19,6 +19,7 @@
             [promesa.core :as p]
             [loretile.chat :as chat]
             [loretile.exercise :as ex]
+            [loretile.final :as final]
             [loretile.fold :as fold]
             [loretile.i18n :as i18n :refer [t tn]]
             [loretile.icons :as icons]
@@ -909,8 +910,8 @@
    check and start learning» (what was answered counts, the rest is planned)."
   [kg course entry]
   [:div.row.diag-exits
-   [:button.dont-know {:on-click #(answer! kg course entry false (t :learn/dont-know))} (t :learn/dont-know)]
-   [:button.link.stop-check {:on-click #(stop-check! kg course)} (t :learn/stop-check)]])
+   [final/button :button.dont-know {:on-click #(answer! kg course entry false (t :learn/dont-know))} (t :learn/dont-know)]
+   [final/button :button.link.stop-check {:on-click #(stop-check! kg course)} (t :learn/stop-check)]])
 
 (defn- exercise-card
   "An item whose answer is EXECUTED (wiki/Exercises.md): the learner writes
@@ -956,7 +957,7 @@
             [:div.row
              [:button.ex-run {:disabled (or (not live?) @busy) :title (t :learn/ex-run-hint) :on-click run}
               (if @busy "…" (t :learn/ex-run))]
-             [:button.primary.ex-submit {:disabled (or (not live?) @busy) :on-click submit} (t :learn/answer)]]])
+             [final/button :button.primary.ex-submit {:disabled (or (not live?) @busy) :on-click submit} (t :learn/answer)]]])
          (when (and live? (not @busy) (= :diagnostic (:ctx entry))) [diagnostic-exits kg course entry])
          [result-view @out]]))))
 
@@ -981,12 +982,13 @@
                        :on-change #(reset! typed (.. % -target -value))
                        :on-key-down #(when (= "Enter" (.-key %))
                                        (submit! (= (str/lower-case (str/trim @typed)) (str/lower-case (str (:key spec)))) @typed))}]
-              [:button.primary {:disabled (not live?)
-                                :on-click #(submit! (= (str/lower-case (str/trim @typed)) (str/lower-case (str (:key spec)))) @typed)}
+              [final/button :button.primary
+               {:disabled (not live?)
+                :on-click #(submit! (= (str/lower-case (str/trim @typed)) (str/lower-case (str (:key spec)))) @typed)}
                (t :learn/answer)]])
            [:div.options
             (for [[i o] (map-indexed vector (:options spec))]
-              ^{:key i} [:button.opt {:class (when (= o (:choice entry)) "chosen") :disabled (not live?)
+              ^{:key i} [final/button :button.opt {:class (when (= o (:choice entry)) "chosen") :disabled (not live?)
                                       :on-click #(submit! (= i (:key spec)) o)} o])])
          (when (and live? (= :diagnostic (:ctx entry))) [diagnostic-exits kg course entry])]))))
 
@@ -1065,7 +1067,7 @@
                 [:p (t :learn/offer-new)]
                 (when live?
                   [:div.row
-                   [:button.primary.offer-new-yes {:on-click #(stop-check! kg course)} (t :learn/offer-new-yes)]
+                   [final/button :button.primary.offer-new-yes {:on-click #(stop-check! kg course)} (t :learn/offer-new-yes)]
                    [:button.offer-new-no {:on-click #(upd! assoc :offer-dismissed? true)} (t :learn/offer-new-no)]])]
     :final-intro [:div.card
                   [:h3 (t :learn/final-t)]

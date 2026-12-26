@@ -18,7 +18,7 @@
 // Usage: node test/typed-update-check.js
 const puppeteer = require('puppeteer-core');
 const Ajv2020 = require('ajv/dist/2020');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;

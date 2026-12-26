@@ -25,6 +25,7 @@
             [reagent.core :as r]
             [loretile.complete :as complete]
             [loretile.fields :as fields]
+            [loretile.final :as final]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
             [loretile.identity :as identity]
@@ -445,20 +446,20 @@
        [:p.muted.conv-chg-decided
         (t (if (= "accepted" decided) :ui/conv-card-accepted-by :ui/conv-card-discarded-by) {"{name}" (:name card)})
         (when (and (= "accepted" decided) (:change card) (= "open" status) (may-resolve? gid c))
-          [:button.conv-resolve-with {:on-click #(resolve! gid cid (card-line card siblings) (:change card))} (t :ui/conv-resolve-with)])]
+          [final/button :button.conv-resolve-with {:on-click #(resolve! gid cid (card-line card siblings) (:change card))} (t :ui/conv-resolve-with)])]
        ;; accepting WRITES the graph: an editor's (access/op-roles: decide); others are told why
        (store/read-only? gid)
        [:p.muted.conv-chg-editor-only (t (if (store/demo-original? gid) :ui/conv-demo-read-only :ui/conv-card-editor-only))]
        ;; «Apply anyway»: the same card made on the graph as its rows stand now — what it shows
        (and again (= gid @store/current) (:apply! @assistant))
        [:div.row
-        [:button.primary.conv-stale-apply {:disabled (contains? @deciding k)
+        [final/button :button.primary.conv-stale-apply {:disabled (contains? @deciding k)
                                            :on-click #(decide! gid c m (assoc card :base (store/seed-head gid)) "accepted")} (t :chat/stale-apply)]
-        [:button.conv-chg-discard {:disabled (contains? @deciding k) :on-click #(decide! gid c m card "discarded")} (t :ui/conv-card-discard)]]
+        [final/button :button.conv-chg-discard {:disabled (contains? @deciding k) :on-click #(decide! gid c m card "discarded")} (t :ui/conv-card-discard)]]
        (and (= gid @store/current) (:apply! @assistant))
        [:div.row
-        [:button.primary.conv-chg-accept {:disabled (contains? @deciding k) :on-click #(decide! gid c m card "accepted")} (t :ui/conv-card-accept)]
-        [:button.conv-chg-discard {:disabled (contains? @deciding k) :on-click #(decide! gid c m card "discarded")} (t :ui/conv-card-discard)]])
+        [final/button :button.primary.conv-chg-accept {:disabled (contains? @deciding k) :on-click #(decide! gid c m card "accepted")} (t :ui/conv-card-accept)]
+        [final/button :button.conv-chg-discard {:disabled (contains? @deciding k) :on-click #(decide! gid c m card "discarded")} (t :ui/conv-card-discard)]])
      (when-let [e (get @card-errors k)] [:p.conv-error {:role "alert"} e])]))
 
 ;; --- what is on what -------------------------------------------------------------------
@@ -968,13 +969,13 @@
            [:div.task-confirm {:role "alertdialog" :aria-label (word sure)}
             [:p (t :ui/task-confirm-end {"{outcome}" (word sure)})]
             [:div.row.task-outcomes
-             [:button.btn.primary.task-confirm-yes {:data-outcome sure :disabled busy? :on-click #(press! (fn [vs] (decide! sure vs)))} (t :ui/confirm)]
+             [final/button :button.btn.primary.task-confirm-yes {:data-outcome sure :disabled busy? :on-click #(press! (fn [vs] (decide! sure vs)))} (t :ui/confirm)]
              [:button.btn.task-confirm-back {:on-click #(reset! confirming nil)} (t :ui/confirm-back)]]]
            [:div.row.task-outcomes
             (when-not wizard?
               (for [o outcomes]
-                ^{:key o} [:button.task-outcome {:data-outcome o :disabled busy? :class (when (ends o) "ends")
-                                                 :on-click #(press! (fn [vs] (if (ends o) (reset! confirming o) (decide! o vs))))} (word o)]))
+                ^{:key o} [final/button :button.task-outcome {:data-outcome o :disabled busy? :class (when (ends o) "ends")
+                                                               :on-click #(press! (fn [vs] (if (ends o) (reset! confirming o) (decide! o vs))))} (word o)]))
             (when (and (:case c) (not here?) (store/flow?))
               [:a.task-case-link {:href (str "#/g/" (js/encodeURIComponent (get-in c [:case :graph])) "/case/" (js/encodeURIComponent (get-in c [:case :id])))}
                (t :ui/task-open-case)])

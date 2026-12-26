@@ -6,7 +6,7 @@
 // Usage: node test/links-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -95,12 +95,12 @@ for (const line of fs.readFileSync(__dirname + '/../test/fixtures/sql.ru.edn', '
     const right = !/SELECT/.test(await text(LIVE + ' .qtopic'));
     if (await page.$(LIVE + '.exercise')) {
       await page.type(LIVE + ' textarea.ex-code', right && key ? key.solution : 'SELECT 1'); const b = (await page.$$('.qcard.done')).length;
-      await page.click(LIVE + ' .ex-submit'); for (let i = 0; i < 300 && (await page.$$('.qcard.done')).length === b; i++) await sleep(100);
+      await live(page, LIVE + ' .ex-submit'); for (let i = 0; i < 300 && (await page.$$('.qcard.done')).length === b; i++) await sleep(100);
     } else if (await page.$(LIVE + ' .options')) {
       const opts = await page.$$eval(LIVE + ' .opt', (els) => els.map((e) => e.textContent));
       const i = Math.max(0, right ? opts.indexOf(key) : opts.findIndex((o) => o !== key));
-      await page.evaluate((i, sel) => document.querySelectorAll(sel + ' .opt')[i].click(), i, LIVE);
-    } else { await page.type(LIVE + ' input', right && key ? key : 'нет'); await page.click(LIVE + ' button.primary'); }
+      await liveEval(page, (i, sel) => document.querySelectorAll(sel + ' .opt')[i].click(), i, LIVE);
+    } else { await page.type(LIVE + ' input', right && key ? key : 'нет'); await live(page, LIVE + ' button.primary'); }
     await sleep(200);
   }
   const btns = await page.$$('.feed button.primary'); await btns[btns.length - 1].click(); await sleep(500);

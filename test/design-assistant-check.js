@@ -6,7 +6,7 @@
 // its properties, and one missing a required field is refused in words.
 // The model is faked in the page. Usage: node test/design-assistant-check.js
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 const { fakeModel } = require('./lib/fake-model');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -64,7 +64,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
     await page.type('.composer textarea', text);
     await page.click('.composer button.primary'); await sleep(1500);
   };
-  const accept = async () => { await page.click('.cards .card button.primary'); await sleep(1500); };
+  const accept = async () => { await live(page, '.cards .card button.primary'); await sleep(1500); };
 
   // --- a typed data graph ---------------------------------------------------------
   const node = (id, props) => ({ concepts: [{ id, type: 'Candidate', title: 'Кандидат ' + id, definition: 'Сборка ' + id + '.', properties: props }], note: 'ок' });
@@ -110,14 +110,14 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   const ru = await cardLines();
   check(/"environment","не больше 8 символов"/.test(ru) && /"manifest_ref","обязательное поле"/.test(ru) && !/should|missing|required key/.test(ru),
     'a ru card says a missing required field and a too-long value in Russian: ' + ru);
-  await page.click('.cards .card button:not(.primary)'); await sleep(400);
+  await live(page, '.cards .card button:not(.primary)'); await sleep(400);
   await page.evaluate(() => localStorage.setItem('loretile-locale', 'de'));
   await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(300);
   await say('Kandidat 11', [node('c11', { digest, environment: 'DEV1' })]);
   const de = await cardLines();
   check(/"environment","höchstens 8 Zeichen"/.test(de) && /"manifest_ref","Pflichtfeld/.test(de) && !/should|missing|required key/.test(de),
     'a de card says them in German: ' + de);
-  await page.click('.cards .card button:not(.primary)'); await sleep(400);
+  await live(page, '.cards .card button:not(.primary)'); await sleep(400);
   await page.evaluate(() => localStorage.setItem('loretile-locale', 'ru'));
   await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(300);
 
@@ -167,7 +167,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   check(await page.$('.card-type.card-interface') !== null && /Поля: name/.test(await page.$eval('.card-interface', (e) => e.textContent)),
     'an interface card shows what it declares');
   // one at a time: an accept re-renders the pile
-  for (let i = 0; i < 3 && await page.$('.type-accept'); i++) { await page.click('.type-accept'); await sleep(1200); }
+  for (let i = 0; i < 3 && await page.$('.type-accept'); i++) { await live(page, '.type-accept'); await sleep(1200); }
   const ol = await app.events(ONT);
   check(/:node-set "Named" \{[^}]*:kind :interface/.test(ol) && /"fields" \{"name" \{"value" "text", "required" true\}\}/.test(ol),
     'an accepted interface is stored with its field declarations');
@@ -196,7 +196,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
     return c ? c.textContent : '';
   });
   check(/Примет с собой: (Hashed, hex64|hex64, Hashed)/.test(await buildCardText()), 'the type card says what it brings along');
-  await page.evaluate(() => {
+  await liveEval(page, () => {
     const c = [...document.querySelectorAll('.card-type')].find((x) => /Build/.test(x.querySelector('b').textContent));
     c.querySelector('.type-accept').click();
   });
@@ -210,7 +210,7 @@ const digest = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
   await page.evaluate(() => loretile.chat.new_conversation_BANG_()); await sleep(300);
   await say('У кандидата бывают заметки', [{ types: [{ id: 'Candidate', label: 'Candidate', description: 'Сборка.', fields: { notes: { value: 'text' } } }], relations: [], note: '' }]);
   check(/Объявленные поля сохранятся/.test(await page.$eval('.card-type', (e) => e.textContent)), 'the card says declared fields stay');
-  await page.click('.type-accept'); await sleep(1500);
+  await live(page, '.type-accept'); await sleep(1500);
   const candData = (await app.op('node', { graph: ONT, id: 'Candidate' }).then((r) => r.json())).node[1];
   check(/manifest_ref/.test(candData) && /environment/.test(candData) && /notes/.test(candData), 'accepted, Candidate keeps its fields and gains notes');
 

@@ -10,7 +10,7 @@ const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
 const fs = require('fs');
 
-const { startApp, appendEdn } = require('./lib/app');
+const { startApp, appendEdn, liveEval } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -88,7 +88,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   // the new relation joins first, then its question — not on a second click
   let clicks = 0;
   for (const n of [2, 1]) {
-    await page.evaluate(() => document.querySelector('.card-cq-draft .cq-draft-accept').click());
+    await liveEval(page, () => document.querySelector('.card-cq-draft .cq-draft-accept').click());
     clicks++;
     await page.waitForFunction((n) => document.querySelectorAll('.card-cq-draft').length < n, { timeout: 15000 }, n).catch(() => null);
   }
@@ -117,7 +117,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await page.evaluate((s) => { window.__script = s; }, [{ cqs: [{ question: 'Кто подписал X?', relation: { id: 'signed-by', label: 'подписано', inverse: 'подписал', from: 'signed', to: 'role' }, asks_from: 'signed', new: true }], pitfalls: [], note: 'Один вопрос.' }]);
   await page.click('.probe-ontology');
   await page.waitForSelector('.card-cq-draft .cq-draft-accept', { timeout: 15000 }).catch(() => {});
-  await page.evaluate(() => document.querySelector('.card-cq-draft .cq-draft-accept').click());
+  await liveEval(page, () => document.querySelector('.card-cq-draft .cq-draft-accept').click());
   await page.waitForFunction(() => !document.querySelector('.card-cq-draft'), { timeout: 15000 }).catch(() => {});
   const end = await rows(), signed = (end.nodes.find((n) => n[0] === 'signed') || [])[2] || {};
   check(signed.title === 'Подписываемое' && signed.definition === 'Есть подпись.' && end.edges.some((e) => e[1].from === 'signed' && e[1].type === ':signed-by' && e[1].to === 'role')

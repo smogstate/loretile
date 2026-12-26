@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -120,7 +120,7 @@ const MOCK_OPS = {
   await page.screenshot({ path: 'test/shot-pdf-cards.png' });
 
   // accepting a concept proposed from the document grounds it in the source
-  await page.click('.cards .card button.primary');
+  await live(page, '.cards .card button.primary');
   await sleep(200);
   const log = await page.evaluate(async () => await loretileLog());
   check(/:source-id "src-/.test(log), 'accepted concept carries the source id');
@@ -168,7 +168,7 @@ const MOCK_OPS = {
   // same name as the PDF in another format: the chat asks whether it is a new
   // version (the re-upload card); here it is a separate document
   check(await page.$('.card-version') !== null, 'a same-named upload is asked about: a new version?');
-  if (await page.$('.card-version')) { await page.click('.card-version .version-no'); await sleep(200); }
+  if (await page.$('.card-version')) { await live(page, '.card-version .version-no'); await sleep(200); }
   await page.click('.composer button.primary');
   await G.passTriage(page);   // a document in a data graph: added as its content
   await sleep(500);

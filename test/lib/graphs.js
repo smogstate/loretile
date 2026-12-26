@@ -3,6 +3,7 @@
 // in the Graphs view, #/graphs — one set of graphs, each with an ontology.
 const fs = require('fs');
 const path = require('path');
+const { live } = require('./app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // this device's graphs in the Graphs view; the server's graphs not opened here
@@ -147,7 +148,7 @@ async function passTriage(page, choice = 'learning') {
     await sleep(100);
   }
   await page.click(sel);
-  await page.click('.card-triage .triage-go');
+  await live(page, '.card-triage .triage-go');
   await sleep(300);
   return true;
 }

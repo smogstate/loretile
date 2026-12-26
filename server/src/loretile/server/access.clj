@@ -36,7 +36,6 @@
             [loretile.server.projection :as proj]
             [loretile.server.scenes :as scenes]
             [loretile.server.sessions :as sessions]
-            [loretile.server.versions :as versions]
             [loretile.schema :as schema]))
 
 (defn on?
@@ -197,26 +196,6 @@
           "include" (when (sequential? (:includes b)) (map #(when (map? %) (:urn %)) (:includes b)))
           nil)))
 
-(defn- hidden-ontology
-  "The ontology whose published version `op` would write into graph `gid`,
-   which `who` may not view — nil when they may, or have those declarations
-   already: a release goes into a graph that holds them (versions/has-already?),
-   or a pinned graph is made on the version its release was (that the
-   release's graph is on that ontology still, versions/create-pinned! asks).
-   Asked last, of who may write `gid`: the answer tells what that graph is on."
-  [gid who op b]
-  (let [urn (case op
-              "create-pinned" (some-> (:ontology b) str not-empty)
-              "release-import" (let [o (get-in b [:bundle "ontology"])] (when (map? o) (some-> (get o "urn") str not-empty)))   ; canonical (main)
-              nil)
-        o (some-> urn schema/urn-base)]
-    (when (and o (not (role o who))
-               (not (if (= "release-import" op)
-                      (versions/has-already? gid (get-in b [:bundle "ontology"]))
-                      (when-let [{:keys [graph version]} (:from-release b)]
-                        (= urn (get-in (versions/version {:graph (str graph) :version (str version)}) [:ontology :urn]))))))
-      o)))
-
 (def creating
   "Ops that make the graph they name when it does not exist yet: the maker
    becomes its owner (`owned!`)."
@@ -234,9 +213,8 @@
    text] — nil when they may (or no sign-in mode is on). No one → 401; no role
    → 404, as for a graph that never existed; a role too low → 403; an op the
    table lacks → 403. An op of `creating` on a graph that does not exist:
-   anyone signed in. An ontology version they may not have
-   (`hidden-ontology`) → 422 {:error :no-ontology :detail id}, the guard's own
-   refusal: the app says its words."
+   anyone signed in. An ontology version they may not have is refused where it
+   would be written (versions/copy-for)."
   [gid who op b]
   (when (on?)
     (let [need (needed op who b)
@@ -253,8 +231,7 @@
         (and (nil? r) (not new?)) [404 (str "no graph " gid)]
         ;; a demo original refuses an edit in its own words (graphs/demo-refusal: «duplicate it»)
         (and (= "append" op) (schema/shipped? gid)) nil
-        (and r (not (at-least? r need))) [403 (str "your role on " gid " is " (name r) ": " op " needs " (name need))]
-        :else (when-let [o (hidden-ontology gid who op b)] [422 {:error :no-ontology :detail o}])))))
+        (and r (not (at-least? r need))) [403 (str "your role on " gid " is " (name r) ": " op " needs " (name need))]))))
 
 ;; --- grants -----------------------------------------------------------------------------
 

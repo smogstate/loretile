@@ -18,7 +18,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, liveEval, liveAll } = require('./lib/app');
 
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -156,7 +156,7 @@ async function slashSessions(page) {
     const st0 = await page.evaluate((g) => fetch('api/session', { method: 'POST', headers: { 'content-type': 'application/edn' },
       body: `{:op "status" :session "${g}" :author {:id "a-vera"}}` }).then((r) => r.text()), gid0);
     check(await until(async () => /:offered true/.test(await page.evaluate((g) => fetch("api/session", { method: "POST", headers: { "content-type": "application/edn" }, body: `{:op "status" :session "${g}" :author {:id "a-vera"}}` }).then((r) => r.text()), gid0)), 5000), "2. offered once: the server marks it shown (another tab shows them no more)");
-    await page.evaluate(() => [...document.querySelectorAll('.card')].find((c) => /Залог/.test(c.textContent)).querySelector('button.primary').click());
+    await liveEval(page, () => [...document.querySelectorAll('.card')].find((c) => /Залог/.test(c.textContent)).querySelector('button.primary').click());
     check(await until(async () => /term-залог/.test(await app.events('demo')), 8000), '2. accepted: in the graph');
 
     // 3. the transcript, folded
@@ -236,7 +236,7 @@ async function slashSessions(page) {
     await readOnServer(cars, E, F);
     const types = await until(async () => { const n = await cars.$$eval('.card-type', (cs) => cs.map((c) => c.textContent)); return n.length === 2 && n; }, 30000);
     check(types && types.every((t) => /l\/100km/.test(t) && /max speed/.test(t)), '10. an ontology: both types offered, their fields by their whole names ' + JSON.stringify(types));
-    await cars.evaluate(() => document.querySelectorAll('.card-type .type-accept').forEach((b) => b.click()));
+    await liveAll(cars, '.card-type .type-accept');
     check(await until(async () => { const e = await app.events('cars'); return /"Truck"/.test(e) && /"Bus"/.test(e) && (e.match(/"l\/100km"/g) || []).length >= 2; }, 10000), '10. accepted: in the graph, their fields\' names whole');
   } finally {
     await browser.close();

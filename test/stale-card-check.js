@@ -9,7 +9,7 @@
 // its claim back (nobody decided it), then applies anyway.
 // Usage: node test/stale-card-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
-const { startApp, FIRST } = require('./lib/app');
+const { startApp, FIRST, live, liveEval } = require('./lib/app');
 const { fakeModel } = require('./lib/fake-model');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -66,7 +66,7 @@ const BORIS = { id: 'a-boris', name: 'Борис' };
     // the node as the server holds it ({node: [class, data-json]}), its data as text
     const node = (id) => app.op('node', { graph: FIRST, id }).then((r) => r.json()).then((x) => JSON.stringify(JSON.parse(x.node[1])));
     // a click in one go: the popup may remount between finding a button and pressing it
-    const press = (sel) => page.waitForSelector(sel, { timeout: 10000 }).then(() => page.evaluate((s) => document.querySelector(s).click(), sel));
+    const press = (sel) => page.waitForSelector(sel, { timeout: 10000 }).then(() => liveEval(page, (s) => document.querySelector(s).click(), sel));
 
     // (1) a reading proposes an edit: a changeset read against the graph
     const story = `---\ngraph: ${FIRST}\nid: STORY-1\ntitle: Возвраты за 30 дней\n---\n# Возвраты за 30 дней\n\nОкно возврата теперь 30 дней. Ручное одобрение больше не нужно.\n`;
@@ -90,7 +90,7 @@ const BORIS = { id: 'a-boris', name: 'Борис' };
       'and «Ручное одобрение»');
 
     // (3) accepting the card: refused on the server, the card asks for a second look
-    await page.click(cardSel('refund-window') + ' button.primary');
+    await live(page, cardSel('refund-window') + ' button.primary');
     check(await until((s) => /Это изменилось с тех пор, как было предложено/.test((document.querySelector(s + ' .card-stale') || {}).textContent || ''), 10000, cardSel('refund-window')),
       `the card: «Это изменилось с тех пор, как было предложено, — посмотрите ещё раз» (${await text(cardSel('refund-window'))})`);
     check(await until((s) => { const l = document.querySelector(s + ' .chg-line'); return l && /21 дня/.test((l.querySelector('s') || {}).textContent || '') && /30 дней/.test((l.querySelector('ins') || {}).textContent || ''); }, 15000, cardSel('refund-window')),
@@ -102,7 +102,7 @@ const BORIS = { id: 'a-boris', name: 'Борис' };
     check(!/Возврат возможен в течение 30 дней/.test(log), 'the refused accept wrote nothing');
 
     // (4) «Apply anyway»: made again on the current base, written; the other tab's title stays
-    await page.click(cardSel('refund-window') + ' .stale-apply');
+    await live(page, cardSel('refund-window') + ' .stale-apply');
     check(await until((s) => !document.querySelector(s), 10000, cardSel('refund-window')), 'applied anyway: the card goes');
     // the server's events whose ops say `words`: the base each was made against
     const basesOf = (words) => page.evaluate(async (w) => {
@@ -116,9 +116,9 @@ const BORIS = { id: 'a-boris', name: 'Борис' };
     check(/Окно возврата \(новое\)/.test(now) && /30 дней/.test(now), 'nothing lost: the other tab\'s title stays, the card\'s definition is in');
 
     // (5) the removal card on a changed node: refused too, then discarded — nothing written
-    await page.click(cardSel('manual-approval') + ' button.primary');
+    await live(page, cardSel('manual-approval') + ' button.primary');
     check(await until((s) => document.querySelector(s + ' .card-stale'), 10000, cardSel('manual-approval')), 'the removal of a node changed since: a second look too');
-    await page.click(cardSel('manual-approval') + ' .stale-discard');
+    await live(page, cardSel('manual-approval') + ' .stale-discard');
     check(await until((s) => !document.querySelector(s), 10000, cardSel('manual-approval')), '«Отклонить»: the card goes');
     log = await app.events(FIRST);
     check(!/:node-set "manual-approval" \{:status :deprecated\}/.test(log), 'and the node is not deprecated');
@@ -163,8 +163,8 @@ const BORIS = { id: 'a-boris', name: 'Борис' };
     const cardsNow = () => page.$$eval('.cards .card-slot', (cs) => cs.map((c) => ({ b: (c.querySelector('b') || {}).textContent, why: (c.querySelector('.card-refused') || {}).textContent || '',
       accept: !!c.querySelector('button.primary') })));
     await until(() => document.querySelectorAll('.cards .card-slot').length === 3);
-    await page.click('.cards .card-slot:nth-of-type(1) button.primary').catch(() => {});
-    const accept = (n) => page.evaluate((n) => { const c = document.querySelectorAll('.cards .card-slot')[n]; const b = c && c.querySelector('button.primary'); if (b) b.click(); }, n);
+    await live(page, '.cards .card-slot:nth-of-type(1) button.primary').catch(() => {});
+    const accept = (n) => liveEval(page, (n) => { const c = document.querySelectorAll('.cards .card-slot')[n]; const b = c && c.querySelector('button.primary'); if (b) b.click(); }, n);
     if ((await cardsNow()).length === 3) await accept(0);
     await until(() => document.querySelectorAll('.cards .card-slot').length === 2);
     await accept(0);

@@ -13,6 +13,7 @@
             [loretile.graph-tools :as gt]
             [loretile.typing :as typing]
             [loretile.fields :as fields]
+            [loretile.final :as final]
             [loretile.fold :as fold]
             [loretile.ops :as ops]
             [loretile.icons :as icons]
@@ -3797,7 +3798,7 @@
   "A card's Accept, absent where it cannot work (`stuck?`)."
   [c & [{:keys [class words]}]]
   (when-not (stuck? c)
-    [:button.primary {:class class :disabled (foreign?)
+    [final/button :button.primary {:class class :disabled (foreign?)
                       ;; the field in hand first: it changes the card, so the card as it is then
                       :on-click #(do (fields/commit-typed!)
                                      (accept! (or (some (fn [x] (when (and (= :concept (:card c) (:card x)) (= (get-in c [:data :id]) (get-in x [:data :id]))) x)) @cards) c)))}
@@ -4716,8 +4717,8 @@
      (when-let [q (fold/similar-question (store/kg) question)]
        [:p.card-dup (t :chat/cq-like {"{q}" (:question q)})])
      [:div.row
-      [:button.primary.cq-draft-accept {:disabled (foreign?) :on-click #(accept-cq-draft! c)} (t :chat/accept)]
-      [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
+      [final/button :button.primary.cq-draft-accept {:disabled (foreign?) :on-click #(accept-cq-draft! c)} (t :chat/accept)]
+      [final/button :button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :cq [{:keys [data] :as c}]
   (let [{:keys [question relation asks-from]} data
@@ -4737,8 +4738,8 @@
           ^{:key (str k)}
           [:span {:class (str "origin origin-" (name o))} (str (tname k) ": " (t (case o :from-fibo :chat/origin-from-fibo :adapted :chat/origin-adapted :chat/origin-added))) " "])])
      [:div.row
-      [:button.primary.cq-accept {:disabled (foreign?) :on-click #(accept-cq! c)} (t :chat/accept)]
-      [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
+      [final/button :button.primary.cq-accept {:disabled (foreign?) :on-click #(accept-cq! c)} (t :chat/accept)]
+      [final/button :button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :profile-next [_]
   (let [n (count (:accepted @onto))
@@ -4750,7 +4751,7 @@
      [:p (t :chat/profile-next-lead {"{n}" n})]
      (cond
        (pos? waiting) [:p.muted.cq-waiting (t :chat/onto-decide-rest {"{n}" waiting})]
-       (pos? n) [:button.primary.compose-profile {:disabled (or @busy (foreign?)) :on-click compose-profile!} (t :chat/compose-profile)]
+       (pos? n) [final/button :button.primary.compose-profile {:disabled (or @busy (foreign?)) :on-click compose-profile!} (t :chat/compose-profile)]
        :else [:p.muted (t :chat/onto-accept-first)])]))
 
 (defn derive-next!
@@ -4798,7 +4799,7 @@
      ;; the button only when it can go; until then why, where it will be
      (cond (pos? open) [:p.muted.derive-wait (t :chat/derive-wait {"{n}" open})]
            (not whole?) [:p.muted.derive-wait (t :ui/error-no-whole-ontology)]
-           :else [:button.primary.derive-go {:disabled (or @busy (foreign?)) :on-click #(derive-next! c)}
+           :else [final/button :button.primary.derive-go {:disabled (or @busy (foreign?)) :on-click #(derive-next! c)}
                   (t (if (:graph data) :chat/derive-go :chat/derive-new-go) words)])]))
 
 (defmethod card-view :model-check [{:keys [data] :as c}]
@@ -4821,10 +4822,10 @@
        :else [:p.model-check-ok (t :chat/model-check-ok {"{n}" (count (:node-types v)) "{i}" (count (:interfaces v)) "{v}" (count (:value-types v))})])
      [:div.row
       (when-let [g (:graph data)]
-        [:button.primary.model-check-data {:disabled (or @busy (pos? open))
+        [final/button :button.primary.model-check-data {:disabled (or @busy (pos? open))
                                            :on-click #(do (resolve-card! c) (when (store/switch-graph! g) (new-conversation!)))}
          (t :chat/model-check-open {"{graph}" (store/graph-title g)})])
-      [:button.model-check-done {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/model-check-done)]]]))
+      [final/button :button.model-check-done {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/model-check-done)]]]))
 
 (defmethod card-view :relation-draft [{:keys [data] :as c}]
   (let [waiting (count (filter #(= (:id data) (:waits-relation %)) @cards))]
@@ -4834,8 +4835,8 @@
      (when (seq (:examples data)) [:p.muted (t :chat/type-draft-examples {"{list}" (str/join "; " (:examples data))})])
      (when (pos? waiting) [:p.muted (t :chat/relation-draft-waiting {"{n}" waiting})])
      [:div.row
-      [:button.primary.relation-draft-accept {:disabled (foreign?) :on-click #(accept-relation-draft! c)} (t :chat/type-draft-add)]
-      [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
+      [final/button :button.primary.relation-draft-accept {:disabled (foreign?) :on-click #(accept-relation-draft! c)} (t :chat/type-draft-add)]
+      [final/button :button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :type-draft [{:keys [data] :as c}]
   (let [waiting (count (filter #(= (:id data) (:waits-type %)) @cards))]
@@ -4845,8 +4846,8 @@
      (when (seq (:examples data)) [:p.muted (t :chat/type-draft-examples {"{list}" (str/join ", " (:examples data))})])
      (when (pos? waiting) [:p.muted (t :chat/type-draft-waiting {"{n}" waiting})])
      [:div.row
-      [:button.primary.type-draft-accept {:disabled (foreign?) :on-click #(accept-type-draft! c)} (t :chat/type-draft-add)]
-      [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
+      [final/button :button.primary.type-draft-accept {:disabled (foreign?) :on-click #(accept-type-draft! c)} (t :chat/type-draft-add)]
+      [final/button :button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :triage [{:keys [data] :as c}]
   (let [{:keys [doc choice chars parts extent from to perspective own]} data
@@ -4937,8 +4938,8 @@
                       [:span.triage-range (page-input :from "triage-from" from) "–" (page-input :to "triage-to" to)]))])
      [auto-box (:auto data) #(set-in! :auto %)]
      [:div.row
-      [:button.primary.triage-go {:disabled (or @busy (foreign?)) :on-click #(triage-go! c)} (t :chat/triage-go)]
-      [:button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
+      [final/button :button.primary.triage-go {:disabled (or @busy (foreign?)) :on-click #(triage-go! c)} (t :chat/triage-go)]
+      [final/button :button {:disabled (foreign?) :on-click #(resolve-card! c)} (t :chat/discard)]]]))
 
 (defn- unsure-line
   "«The AI is unsure: <reason>» — a muted warning on a card the model doubts."
@@ -4993,7 +4994,7 @@
      [:p.muted.card-brings (t :chat/vocab-brings {"{names}" (str/join ", " (map #(get-in % [:data :title]) deps))})])
    [:div.row
     [accept-btn c {:class "type-accept"}]
-    [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
+    [final/button :button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :relation [{:keys [data] :as c}]
   [:div.card.card-relation
@@ -5018,7 +5019,7 @@
     ;; an undeclared end is never written as a bare type: no accept until its type is in
     (when-not (bare-ends (store/kg) c)
       [accept-btn c {:class "relation-accept"}])
-    [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]])
+    [final/button :button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]])
 
 (defn- put-card-field!
   "Fill a field of a typed node card before it is accepted (nil removes it)."
@@ -5083,7 +5084,7 @@
          [:span [:span.card-tag (tag x)] (if (= k :objects) (fold/marks->hiccup (text x) true) (text x))]])])
    [:div.row
     (when-not (or problems (unread? c)) [accept-btn c])
-    [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
+    [final/button :button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :edge [{:keys [data] :as c}]
   [:div.card
@@ -5096,7 +5097,7 @@
    [unsure-line data]
    [:div.row
     [accept-btn c]
-    [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]])
+    [final/button :button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]])
 
 (defn- topic-name
   "A card names its topic by title, never by id («→ cte»): the graph's, else
@@ -5113,7 +5114,7 @@
    [:p (fold/marks->hiccup (:text data) true)]
    [:div.row
     [accept-btn c {:words :chat/accept-draft}]
-    [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]])
+    [final/button :button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]])
 
 (defmethod card-view :exercise [{:keys [data] :as c}]
   (let [{:keys [spec rejected concept]} data]
@@ -5130,7 +5131,7 @@
      [:p.muted.verified (t :chat/exercise-verified {"{n}" rejected})]
      [:div.row
       [accept-btn c]
-      [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
+      [final/button :button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :version-of [{:keys [data] :as c}]
   (let [{:keys [new-title candidates pick]} data
@@ -5143,8 +5144,8 @@
        [:select.version-pick {:value old :on-change #(pick-version! c (.. % -target -value))}
         (for [[id title] candidates] ^{:key id} [:option {:value id} title])])
      [:div.row
-      [:button.primary.version-yes {:disabled (foreign?) :on-click #(version-answer! c true)} (t :chat/version-yes)]
-      [:button.version-no {:disabled (foreign?) :on-click #(version-answer! c false)} (t :chat/version-no)]]]))
+      [final/button :button.primary.version-yes {:disabled (foreign?) :on-click #(version-answer! c true)} (t :chat/version-yes)]
+      [final/button :button.version-no {:disabled (foreign?) :on-click #(version-answer! c false)} (t :chat/version-no)]]]))
 
 (defmethod card-view :reversion-kept [{:keys [data] :as c}]
   (let [kg (store/kg) {:keys [concepts]} data]
@@ -5154,8 +5155,8 @@
      [:p.muted (str/join " · " (map #(get-in kg [:concepts % :title] %) (take 8 concepts)))
       (when (> (count concepts) 8) " …")]
      [:div.row
-      [:button.primary.reversion-kept-patch {:disabled (foreign?) :on-click #(kept-answer! c false)} (t :chat/reversion-kept-patch)]
-      [:button.reversion-kept-split {:disabled (foreign?) :on-click #(kept-answer! c true)} (t :chat/reversion-kept-split)]]]))
+      [final/button :button.primary.reversion-kept-patch {:disabled (foreign?) :on-click #(kept-answer! c false)} (t :chat/reversion-kept-patch)]
+      [final/button :button.reversion-kept-split {:disabled (foreign?) :on-click #(kept-answer! c true)} (t :chat/reversion-kept-split)]]]))
 
 (defmethod card-view :reversion [{:keys [data] :as c}]
   (let [{:keys [source concept changed? quote]} data
@@ -5169,8 +5170,8 @@
      (for [o objs] ^{:key (:id o)} [:p.muted (let [x (fold/plain-text (:text o))] (if (> (count x) 160) (str (subs x 0 160) "…") x))])
      [:p (t :chat/reversion-q)]
      [:div.row
-      [:button.reversion-patch {:disabled (foreign?) :on-click #(reversion-answer! c :patch)} (t :chat/reversion-patch)]
-      [:button.primary.reversion-material {:disabled (foreign?) :on-click #(reversion-answer! c :material)} (t :chat/reversion-material)]]]))
+      [final/button :button.reversion-patch {:disabled (foreign?) :on-click #(reversion-answer! c :patch)} (t :chat/reversion-patch)]
+      [final/button :button.primary.reversion-material {:disabled (foreign?) :on-click #(reversion-answer! c :material)} (t :chat/reversion-material)]]]))
 
 (defn- when-open!
   "`f` once the open graph's rows are here (a copy just made) — at most 15 s."
@@ -5220,10 +5221,10 @@
      [:p (t (if demo? :chat/read-only-lead :chat/read-only-viewer))]
      (when demo?
        [:div.row
-        [:button.primary.read-only-copy {:disabled (or @busy (some? @store/opening)) :on-click #(copy-and-continue! c)}
+        [final/button :button.primary.read-only-copy {:disabled (or @busy (some? @store/opening)) :on-click #(copy-and-continue! c)}
          (t :chat/read-only-duplicate)]
         (when (seq (get-in data [:then :typed]))
-          [:button.read-only-new {:on-click #(start-own! c)} (t :chat/read-only-new)])])]))
+          [final/button :button.read-only-new {:on-click #(start-own! c)} (t :chat/read-only-new)])])]))
 
 (defmethod card-view :action [{:keys [data] :as c}]
   (let [run! (fn [_] (resolve-card! c) (tools/run-action! {:kg (store/kg) :graph-id @store/current} data))]
@@ -5236,10 +5237,10 @@
         [:p.muted (t :chat/action-asks)]
         [:div.row
          [:button.action-clarify {:on-click #(some-> (js/document.querySelector ".composer textarea") .focus)} (t :chat/action-clarify)]
-         [:button.primary.action-do {:disabled (foreign?) :on-click run!} (t :chat/action-build-now)]]]
+         [final/button :button.primary.action-do {:disabled (foreign?) :on-click run!} (t :chat/action-build-now)]]]
        [:div.row
-        [:button.primary.action-do {:disabled (foreign?) :on-click run!} (:label data)]
-        [:button.action-hide {:on-click #(resolve-card! c)} (t :chat/action-hide)]])]))
+        [final/button :button.primary.action-do {:disabled (foreign?) :on-click run!} (:label data)]
+        [final/button :button.action-hide {:on-click #(resolve-card! c)} (t :chat/action-hide)]])]))
 
 (defmethod card-view :item-draft [{:keys [data] :as c}]
   (let [{:keys [concept stem options key]} data]
@@ -5249,8 +5250,8 @@
      [:ol.q-options (for [[i o] (map-indexed vector options)]
                       ^{:key i} [:li {:class (when (= i key) "right")} o (when (= i key) " ✓")])]
      [:div.row
-      [:button.primary {:disabled (foreign?) :on-click #(accept-question! c)} (t :chat/accept)]
-      [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
+      [final/button :button.primary {:disabled (foreign?) :on-click #(accept-question! c)} (t :chat/accept)]
+      [final/button :button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :build-next [{:keys [data] :as c}]
   (let [kg (store/kg) locale (store/locale-for-new)
@@ -5263,10 +5264,10 @@
      (if (or (seq needed) (seq ready))
        [:div.row
         (when (seq ready)
-          [:button.primary.build-course {:disabled (or @busy (foreign?)) :on-click #(compose-course! c)}
+          [final/button :button.primary.build-course {:disabled (or @busy (foreign?)) :on-click #(compose-course! c)}
            (t :chat/build-course {"{n}" (count ready)})])
         (when (seq needed)
-          [:button.build-questions {:class (when (empty? ready) "primary") :disabled (or @busy (foreign?)) :on-click #(draft-questions! needed)}
+          [final/button :button.build-questions {:class (when (empty? ready) "primary") :disabled (or @busy (foreign?)) :on-click #(draft-questions! needed)}
            (t :chat/build-questions {"{n}" (count needed)})])]
        [:p.muted (t :chat/build-accept-first)])]))
 
@@ -5333,8 +5334,8 @@
    [:p (t :chat/missing-steps-lead {"{list}" (:parent data)})]
    [:ul.missing-steps (for [st (:steps data)] ^{:key (step-label st)} [:li (:title st)])]
    [:div.row
-    [:button.primary.missing-steps-read {:disabled (or @busy (foreign?)) :on-click #(reread-steps! c)} (t :chat/missing-steps-read)]
-    [:button.missing-steps-skip {:on-click #(resolve-card! c)} (t :chat/missing-steps-skip)]]])
+    [final/button :button.primary.missing-steps-read {:disabled (or @busy (foreign?)) :on-click #(reread-steps! c)} (t :chat/missing-steps-read)]
+    [final/button :button.missing-steps-skip {:on-click #(resolve-card! c)} (t :chat/missing-steps-skip)]]])
 ;; --- cards that carry their event: an item of any kind, and a change to
 ;; something already in the graph — an edit (version), a removal, or any
 ;; other event, applied verbatim on accept
@@ -5350,7 +5351,7 @@
                         ^{:key i} [:li {:class (when (= i (:key spec)) "right")} o (when (= i (:key spec)) " ✓")])])
      [:div.row
       [accept-btn c]
-      [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
+      [final/button :button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
 
 (defn- apply-anyway!
   "A stale card (`stale?`) applied to the node as it stands now: made again
@@ -5386,11 +5387,11 @@
        ^{:key i} [chg-line k old new])
      (if stale
        [:div.row
-        [:button.primary.stale-apply {:disabled (foreign?) :on-click #(apply-anyway! c)} (t :chat/stale-apply)]
-        [:button.stale-discard {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]
+        [final/button :button.primary.stale-apply {:disabled (foreign?) :on-click #(apply-anyway! c)} (t :chat/stale-apply)]
+        [final/button :button.stale-discard {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]
        [:div.row
         [accept-btn c {:words :chat/apply}]
-        [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]])]))
+        [final/button :button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]])]))
 
 (defn- json-shown
   "A value the session keeps as JSON, as a person reads it: a text bare."
@@ -5417,17 +5418,17 @@
        [:div.contra-side
         [:p.muted "«" (or personal-quote quote) "»" (when doc [:span.card-passage-doc (str " — " doc)])]
         (when (seq value) [:p [:b (json-shown value)]])
-        [:button {:disabled (foreign?) :on-click #(contradiction-decide! c passage)} (t :chat/contra-pick)]])
+        [final/button :button {:disabled (foreign?) :on-click #(contradiction-decide! c passage)} (t :chat/contra-pick)]])
      (when graph-value
-       [:div.row [:button {:disabled (foreign?) :on-click #(contradiction-decide! c nil)} (t :chat/contra-keep)]])]))
+       [:div.row [final/button :button {:disabled (foreign?) :on-click #(contradiction-decide! c nil)} (t :chat/contra-keep)]])]))
 
 (defmethod card-view :question [{:keys [data] :as c}]
   [:div.card.card-q
    [:span.card-tag (str (t :chat/question-tag) (topic-name (:concept data)))]
    [:p (:question data)]
    [:div.row
-    [:button.primary {:disabled (foreign?) :on-click #(accept! c)} (t :chat/enqueue)]
-    [:button {:disabled (foreign?) :on-click #(do (resolve-card! c) (decided-back! c "rejected"))} (t :chat/hide)]]])
+    [final/button :button.primary {:disabled (foreign?) :on-click #(accept! c)} (t :chat/enqueue)]
+    [final/button :button {:disabled (foreign?) :on-click #(do (resolve-card! c) (decided-back! c "rejected"))} (t :chat/hide)]]])
 
 (defn grow-textarea
   "One line tall, grows with its content (never scrolls inside), shrinks back on send;
@@ -5906,10 +5907,10 @@
          (when (or (> (count topics) 1) (> (count links) 1) (pos? held))
            [:div.accept-all
             (when (> (count topics) 1)
-              [:button.accept-all-topics {:on-click #(accept-all! topics)}
+              [final/button :button.accept-all-topics {:on-click #(accept-all! topics)}
                (if (:ontology-graph? kg) (t :chat/accept-all-types {"{n}" (count topics)}) (i18n/tk (fold/graph-kind kg) :chat/accept-all-topics {"{n}" (count topics)}))])
             (when (> (count links) 1)
-              [:button.accept-all-links {:on-click #(accept-all! links)}
+              [final/button :button.accept-all-links {:on-click #(accept-all! links)}
                (t (if (:ontology-graph? kg) :chat/accept-all-relations :chat/accept-all-links) {"{n}" (count links)})])
             (when (pos? held) [:span.muted.accept-all-held (t :chat/accept-all-held {"{n}" held})])])))
      (for [c pinned] ^{:key (get-in c [:data :id])} [card-with-why c])
@@ -6153,7 +6154,7 @@
           [:span (t :chat/new-with-cards {"{n}" (count @cards)})]
           [:div.row
            [:button.primary.keep {:on-click #(do (reset! confirm-new false) (new-conversation!))} (t :chat/keep-for-later)]
-           [:button.drop-rest {:on-click #(do (reset! confirm-new false) (discard-all!) (new-conversation!))} (t :chat/discard-rest)]
+           [final/button :button.drop-rest {:on-click #(do (reset! confirm-new false) (discard-all!) (new-conversation!))} (t :chat/discard-rest)]
            [:button {:on-click #(reset! confirm-new false)} (t :chat/cancel)]]])
        [:div.msgs
         ;; an empty sitting says what it is for (UX review 2026-10-02 #8)

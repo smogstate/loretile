@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
-const { startApp } = require('./lib/app');
+const { startApp, liveEval } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -90,7 +90,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(/Бухгалтер/.test(call.system), 'and given the existing candidates');
   check(await page.$('.card .card-tag') !== null && /связь/.test(await page.$$eval('.card .card-tag', (es) => es.map((e) => e.textContent).join(' '))), 'the answer arrives as a link card');
   check(/выполняет/.test(await page.$$eval('.card', (es) => es.map((e) => e.textContent).join(' '))), 'in the ontology\'s words');
-  await page.evaluate(() => [...document.querySelectorAll('.card')].find((c) => /выполняет/.test(c.textContent) && !/Пробелы/.test(c.textContent)).querySelector('button.primary').click());
+  await liveEval(page, () => [...document.querySelectorAll('.card')].find((c) => /выполняет/.test(c.textContent) && !/Пробелы/.test(c.textContent)).querySelector('button.primary').click());
   await sleep(500);
   check(/:edge-set "[^"]+" :performs "/.test(await page.evaluate(() => loretileLog())), 'accepting writes the edge');
   check(/Узлов без ответа: 1/.test(await text('.card-gaps')), 'and the graph now counts one gap fewer');
@@ -115,7 +115,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 
   // accepted by hand, the inference stays one in the graph: an agent reading
   // it is told the source does not say so (2026-10-21)
-  await page.evaluate(() => [...document.querySelectorAll('.card')].find((c) => c.querySelector('.tag-inferred') && /выполняет/.test(c.textContent)).querySelector('button.primary').click());
+  await liveEval(page, () => [...document.querySelectorAll('.card')].find((c) => c.querySelector('.tag-inferred') && /выполняет/.test(c.textContent)).querySelector('button.primary').click());
   await sleep(500);
   const log = await page.evaluate(() => loretileLog());
   const accepted = [...log.matchAll(/(:edge-set "[^"]+" :[^ ]+ "[^"]+" \{[^}]*\})/g)].map((m) => m[1]).filter((x) => /:status :accepted/.test(x));

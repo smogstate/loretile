@@ -11,7 +11,7 @@
 // Usage: node test/demo-guide-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
-const { startApp } = require('./lib/app');
+const { startApp, liveEval } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -125,7 +125,7 @@ const DIAG = +((LOG.split('\n').find((l) => l.includes('[:node-set "loretile-gui
       if (KEY[stem]) keyed++;
       const opts = await page.$$eval(LIVE + ' .opt', (els) => els.map((e) => e.textContent));
       const i = opts.findIndex((o) => o !== KEY[stem]);   // miss on purpose: every topic a gap
-      await page.evaluate((i, sel) => document.querySelectorAll(sel + ' .opt')[i].click(), Math.max(0, i), LIVE);
+      await liveEval(page, (i, sel) => document.querySelectorAll(sel + ' .opt')[i].click(), Math.max(0, i), LIVE);
       await sleep(150);
     }
     check(n === 6 && keyed === n, `the diagnostic asks the guide's questions (${keyed} of ${n} found in the log)`);
@@ -136,6 +136,7 @@ const DIAG = +((LOG.split('\n').find((l) => l.includes('[:node-set "loretile-gui
       const out = [];
       for (let k = 0; k < 100 && document.querySelector('.learn')?.dataset.stage === 'diagnostic'; k++) {
         const before = document.querySelectorAll('.qcard.done').length;
+        while (cljs.core.deref(loretile.final$.resting) !== null) await new Promise((r) => setTimeout(r, 10));   // an answer's button takes a press again
         const t0 = performance.now();
         document.querySelector(sel + ' .opt').click();
         while (document.querySelectorAll('.qcard.done').length === before && document.querySelector('.learn')?.dataset.stage === 'diagnostic')
@@ -176,7 +177,7 @@ const DIAG = +((LOG.split('\n').find((l) => l.includes('[:node-set "loretile-gui
     for (let k = 0; k < 4 && (await stage()) === 'diagnostic'; k++) {
       const st = await page.$eval(LIVE + ' .stem', (e) => e.textContent).catch(() => '');
       const opts = await page.$$eval(LIVE + ' .opt', (els) => els.map((e) => e.textContent));
-      await page.evaluate((i, sel) => document.querySelectorAll(sel + ' .opt')[i].click(), Math.max(0, opts.findIndex((o) => o !== KEY[st])), LIVE);
+      await liveEval(page, (i, sel) => document.querySelectorAll(sel + ' .opt')[i].click(), Math.max(0, opts.findIndex((o) => o !== KEY[st])), LIVE);
       await sleep(250);
     }
     check((await stage()) === 'plan', 'the plan follows the diagnostic');
@@ -209,7 +210,7 @@ const DIAG = +((LOG.split('\n').find((l) => l.includes('[:node-set "loretile-gui
     check(!!KEY[stem], 'a check card asks one of the topic\'s questions');
     if (KEY[stem]) {
       const opts = await page.$$eval(LIVE + ' .opt', (els) => els.map((e) => e.textContent));
-      await page.evaluate((i, sel) => document.querySelectorAll(sel + ' .opt')[i].click(), opts.indexOf(KEY[stem]), LIVE);
+      await liveEval(page, (i, sel) => document.querySelectorAll(sel + ' .opt')[i].click(), opts.indexOf(KEY[stem]), LIVE);
       await sleep(400);
       check(/Верно/.test(await page.$eval('.feed', (e) => e.textContent)), 'the right answer is taken as right');
     }

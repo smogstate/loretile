@@ -24,6 +24,7 @@
             [promesa.core :as p]
             [reagent.core :as r]
             [loretile.fields :as fields]
+            [loretile.final :as final]
             [loretile.i18n :refer [t]]
             [loretile.identity :as identity]
             [loretile.parts :as parts]
@@ -222,7 +223,7 @@
               tried? (contains? tried (:name pg))
               probs (when pg (page-problems p kind pg it))
               ;; a page left: its fields come back with the values held, never a word about what was typed over them
-              go! (fn [i] (swap! st fields/settled) (swap! ui assoc :at i) (save!) (judge!) (focus!))
+              go! (fn [i] (swap! st fields/settled) (swap! ui assoc :at i) (final/rest!) (save!) (judge!) (focus!))
               next! (fn []
                       (fields/commit-typed!)
                       (let [ps (page-problems p kind pg @st)]
@@ -305,4 +306,4 @@
               [:button.btn.primary.wizard-next {:type "button" :on-click next!} (t :ui/wizard-next)]
               (for [{:keys [label on-submit] :as s} submits]
                 ^{:key label}
-                [:button.btn.primary.wizard-submit (merge {:type "button" :disabled busy? :on-click #(submit! on-submit)} (:attrs s)) label]))]]))})))
+                [final/button :button.btn.primary.wizard-submit (merge {:type "button" :disabled busy? :on-click #(submit! on-submit)} (:attrs s)) label]))]]))})))

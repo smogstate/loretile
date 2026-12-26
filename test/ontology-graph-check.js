@@ -11,7 +11,7 @@ const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
 const fs = require('fs');
 
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -403,7 +403,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const nRows = await deviceRows();
   await page.evaluate(() => [...document.querySelectorAll('.entity-row')].find((e) => /переименован/.test(e.querySelector('.entity-title').textContent)).querySelector('.delete').click());
   await sleep(200);
-  await page.click('.delete-confirm .delete-yes');
+  await live(page, '.delete-confirm .delete-yes');
   await sleep(400);
   check(!/переименован/.test(await registry()) && (await deviceRows()) === nRows - 1,
     'an unused graph is deleted, its row and log gone');

@@ -8,7 +8,7 @@
 // everyone who sees the list would read.
 // Usage: node test/interview-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -95,17 +95,17 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(await page.$('.compose-profile') === null, 'nothing to write before a question is accepted');
 
   // accept three, discard the fourth: the ontology is built from the accepted ones
-  for (let i = 0; i < 3; i++) { await page.click('.card-cq .cq-accept'); await sleep(200); }
+  for (let i = 0; i < 3; i++) { await live(page, '.card-cq .cq-accept'); await sleep(200); }
   check(await page.$('.compose-profile') === null && /Осталось решить вопросов: 1/.test(await text('.card-profile-next')),
     'while a question waits there is nothing to write — composing dropped undecided questions in silence');
-  await page.evaluate(() => [...document.querySelectorAll('.card-cq .row button')].find((b) => /Отклонить/.test(b.textContent)).click());
+  await liveEval(page, () => [...document.querySelectorAll('.card-cq .row button')].find((b) => /Отклонить/.test(b.textContent)).click());
   await sleep(200);
   check(await page.$('.card-cq') === null, 'all four decided');
   check(/Принято вопросов: 3/.test(await text('.card-profile-next')), 'the step counts the accepted ones');
   // what the author said is then read as the graph's content: the next model call
   await page.evaluate(() => { window.__calls = []; window.__script = [{ concepts: [
     { id: 'priemka', title: 'Приёмка товара', type: 'process', definition: 'Кладовщик принимает товар от поставщика.' }] }]; });
-  await page.click('.compose-profile'); await sleep(1500);
+  await live(page, '.compose-profile'); await sleep(1500);
   const reg = await page.evaluate(() => localStorage.getItem('loretile-graphs'));
   const oid = (reg.match(/:id "([^"]+)", :title "Онтология: Как работает магазин"(?:, :server\? true)?, :ontology "ontology"/) || [])[1];
   check(!!oid, 'the questions became an ontology graph «Онтология: Как работает магазин»');
@@ -167,9 +167,9 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   await say([{ ...STORE, title: 'Полки' }], 'Мы раскладываем товар по полкам');
   const own = await open();
   check(!!own && own !== 'urn:test:interview:data', 'the first answer makes the interview\'s own graph: ' + own);
-  await page.click('.card-cq .cq-accept').catch(() => {}); await sleep(200);
+  await live(page, '.card-cq .cq-accept').catch(() => {}); await sleep(200);
   await page.evaluate(() => { window.__calls = []; window.__script = [{ concepts: [] }]; });
-  await page.click('.compose-profile').catch(() => {}); await sleep(1500);
+  await live(page, '.compose-profile').catch(() => {}); await sleep(1500);
   check(await open() === own && /:ontology "urn:/.test(await app.events(own || 'urn:test:interview:data')) && await page.$('div.error') === null
     && /Онтология «Онтология: Полки» создана/.test((await msgs()).join(' ')) && /раскладываем товар/.test(((await page.evaluate(() => window.__calls))[0] || {}).user || ''),
     'the ontology is written, her graph is on it and open, her answers are read into it');

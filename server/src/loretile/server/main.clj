@@ -297,8 +297,8 @@
    "watches" #{"watch" "unwatch"}
    "vault" #{"erase"}
    ;; the doors beside the graph ops: a reading spends the site's AI tokens and starts
-   ;; conversations in its graph, an upload is what it reads
-   "session" #{"start" "resume"}
+   ;; conversations in its graph, `decide` settles what it proposes, an upload is what it reads
+   "session" #{"start" "resume" "decide"}
    "files" #{"start"}})
 
 (defn readers-problem

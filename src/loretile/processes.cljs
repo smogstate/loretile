@@ -25,6 +25,7 @@
             [loretile.notice :as notice]
             [loretile.conversations :as conv]
             [loretile.fields :as fields]
+            [loretile.final :as final]
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
             [loretile.identity :as identity]
@@ -314,9 +315,13 @@
    or Enter: `on-start`."
   [[sx sy] {:keys [label title on-start triggers words busy?]}]
   (let [cx (- sx 46) cy (+ sy (/ bh 2)) r 13]
-    [:g.proc-start {:role "button" :tab-index 0 :aria-label title :aria-busy (boolean busy?)
-                    :on-click #(when on-start (on-start))
-                    :on-key-down #(when (and on-start (#{"Enter" " "} (.-key %))) (.preventDefault %) (on-start))}
+    ;; it starts a case for good; a key on it is a press like any other (an svg's group has no `.click`)
+    [final/button :g.proc-start
+     {:role "button" :tab-index 0 :aria-label title :aria-busy (boolean busy?)
+      :on-click #(when (and on-start (not busy?)) (on-start))
+      :on-key-down #(when (#{"Enter" " "} (.-key %))
+                      (.preventDefault %)
+                      (.dispatchEvent (.-currentTarget %) (js/MouseEvent. "click" #js {:bubbles true})))}
      [:title title]
      [:path.proc-start-way {:d (str "M" (+ cx r) " " cy " L" (- sx 1) " " cy) :marker-end "url(#proc-arrow)"}]
      [:circle.proc-start-ring {:cx cx :cy cy :r r}]

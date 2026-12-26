@@ -19,7 +19,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -72,14 +72,14 @@ const MAKER = 'maker@acme.com', CHECKER = 'checker@acme.com';
     await maker.click('.publish-release'); await sleep(900);
     check(/предложен/.test(await text(maker, '.version-row .release-status') || ''), 'r1 is proposed: ' + await text(maker, '.version-row'));
     check(!!(await maker.$('.version-row .release-approve')) && !!(await maker.$('.version-row .release-reject')), 'Approve and Reject offered to an editor');
-    await maker.click('.version-row .release-approve'); await sleep(700);
+    await live(maker, '.version-row .release-approve'); await sleep(700);
     const refusal = await text(maker, '.release-refusal');
     check(/Вы меняли «Loan 1»/.test(refusal || ''), 'the author is refused in words: ' + refusal);
 
     // --- a colleague approves --------------------------------------------------------
     const checker = await as(CHECKER);
     await open(checker, DEFS);
-    await checker.click('.version-row .release-approve'); await sleep(900);
+    await live(checker, '.version-row .release-approve'); await sleep(900);
     const row = await text(checker, '.version-row');
     check(/одобрен/.test(row || '') && row.includes(CHECKER), 'approved, by whom: ' + row);
     check(!(await checker.$('.version-row .release-approve')), 'no Approve on an approved release');
@@ -113,14 +113,14 @@ const MAKER = 'maker@acme.com', CHECKER = 'checker@acme.com';
     // a colleague's node while the question is open: asked again, never removed unsaid
     await edit(CHECKER, TARGET, '[[:node-set "late" {:kind :Party :title "Late"}]]');
     const late = await held();
-    await checker.click('.release-import-yes');
+    await live(checker, '.release-import-yes');
     await checker.waitForSelector('.release-import-moved', { timeout: 8000 }).catch(() => {});
     const again = await text(checker, '.release-import-ask');
     check(/тем временем изменился/.test(again || '') && /удалено: 2/.test(again) && await held() === late, 'the graph changed since: nothing written, asked again with the new numbers: ' + again);
     check(await checker.evaluate(() => !!document.activeElement.matches('.release-import-no')), 'and the focus is on Cancel again');
     // the import takes a while: Escape (twice: the browser closes a dialog on the second), a click beside it, no Cancel
     await checker.evaluate(() => { const f = window.fetch; window.fetch = (u, o) => (/release-import$/.test(u) && !/:preview true/.test(o.body) ? new Promise((r) => setTimeout(r, 2500)).then(() => f(u, o)) : f(u, o)); });
-    await checker.click('.release-import-yes').catch(() => {}); await sleep(200);
+    await live(checker, '.release-import-yes').catch(() => {}); await sleep(200);
     await checker.keyboard.press('Escape'); await sleep(100); await checker.keyboard.press('Escape'); await sleep(100);
     await checker.mouse.click(5, 5); await sleep(300);
     const running = await checker.evaluate(() => { const d = document.querySelector('dialog.modal[open] .release-import-ask'); return d && { said: d.querySelector('.release-import-busy')?.textContent, cancel: !!d.querySelector('.release-import-no:not([disabled])') }; });
@@ -134,10 +134,10 @@ const MAKER = 'maker@acme.com', CHECKER = 'checker@acme.com';
     const same = await text(checker, '.release-import + .release-refusal') || await text(checker, '.release-import-ask');
     check(/Этот релиз здесь уже есть: r1/.test(same || '') && await held() === after, 'the same release again: refused in words, nothing written: ' + same);
     await open(checker, TARGET);
-    await checker.click('.version-row .release-approve'); await sleep(700);
+    await live(checker, '.version-row .release-approve'); await sleep(700);
     check(/Вы меняли/.test(await text(checker, '.release-refusal') || ''), 'its importer may not approve it: ' + await text(checker, '.release-refusal'));
     await open(maker, TARGET);
-    await maker.click('.version-row .release-approve'); await sleep(900);
+    await live(maker, '.version-row .release-approve'); await sleep(900);
     check(/одобрен/.test(await text(maker, '.version-row .release-status') || ''), 'another person approves the import');
 
     // --- a release that changes links only: said, in every language, on a phone ----------
@@ -164,12 +164,12 @@ const MAKER = 'maker@acme.com', CHECKER = 'checker@acme.com';
     await (await maker.$('.release-import-file')).uploadFile(file); await sleep(1200);
     app.proc().kill('SIGSTOP');
     await maker.evaluate(() => { const t = window.wait = AbortSignal.timeout; AbortSignal.timeout = (ms) => t.call(AbortSignal, ms / 60); });   // two minutes in two seconds
-    await maker.click('.release-import-yes'); await sleep(4000);
+    await live(maker, '.release-import-yes'); await sleep(4000);
     const lost = await maker.evaluate(() => ({ said: document.querySelector('.release-import-ask .release-refusal')?.textContent, cancel: !!document.querySelector('.release-import-no') }));
     app.proc().kill('SIGCONT');
     check(lost.cancel && /^Keine Verbindung/.test(lost.said || ''), 'no answer in time: said in German, Cancel is back: ' + JSON.stringify(lost));
     await maker.evaluate(() => { AbortSignal.timeout = window.wait; }); await sleep(1500);
-    await maker.click('.release-import-yes').catch(() => {}); await sleep(2000);
+    await live(maker, '.release-import-yes').catch(() => {}); await sleep(2000);
     const rows = await post(MAKER, 'versions', `{:graph "${LINKED}"}`);
     check((rows[1].match(/:status "/g) || []).length === 1, 'taken again: one release of it: ' + rows[1].slice(0, 200) + ' / ' + await text(maker, '.release-refusal'));
 

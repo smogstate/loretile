@@ -9,7 +9,7 @@
 // Usage: node test/absence-check.js (it starts the server: test/lib/app.js)
 const crypto = require('crypto');
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -93,7 +93,7 @@ const OLGA = idOf(OLGA_LOGIN), DENIS = idOf(DENIS_LOGIN);
     check(await until(denis, () => !!document.querySelector('.task-card[data-id="T1"]')), 'it reaches Denis\'s «Мои задачи»');
     const meta = await denis.$eval('.task-card[data-id="T1"] .task-for', (e) => e.textContent).catch(() => '');
     check(/за olga@acme\.com/.test(meta), 'marked «за olga@acme.com»: ' + meta);
-    await denis.click('.task-card[data-id="T1"] .task-outcome[data-outcome="approve"]');
+    await live(denis, '.task-card[data-id="T1"] .task-outcome[data-outcome="approve"]');
     check(await until(denis, () => !document.querySelector('.task-card[data-id="T1"]')), 'Denis decides it: it leaves his tasks');
     const T1 = await flow({ op: 'get', id: 'g-1', card: 'T1' });
     check(T1.status === 'decided' && T1['decided-by'] === DENIS && T1['decided-for'] === OLGA, 'decided by Denis FOR Olga: ' + JSON.stringify(T1));

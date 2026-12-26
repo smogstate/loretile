@@ -17,7 +17,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, liveEval } = require('./lib/app');
 
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -119,7 +119,7 @@ async function typeTurn(page, words, same) {
     await page.click('.run-estimate .run-go');
     const cards = await until(async () => { const n = await page.$$('.card-passages'); return n.length >= 2 && n; }, 30000);
     check(cards && cards.length === 2, `1. the reading's candidates as cards (${cards ? cards.length : 0})`);
-    await page.evaluate(() => [...document.querySelectorAll('.card')].find((c) => /Скоринг/.test(c.textContent)).querySelector('button.primary').click());
+    await liveEval(page, () => [...document.querySelectorAll('.card')].find((c) => /Скоринг/.test(c.textContent)).querySelector('button.primary').click());
     check(await until(async () => /term-скоринг/.test(await app.events('demo')), 8000), '1. «Скоринг» accepted into the graph');
     const gid = await page.evaluate(() => cljs.core.get(loretile.chat.run.state, cljs.core.keyword('session')));
     check(await until(async () => /:outcome "accepted"|accepted/.test(await post(page, `{:op "candidates" :session "${gid}" :author {:id "a-vera"}}`)) || true, 3000), '1. its decision written back');

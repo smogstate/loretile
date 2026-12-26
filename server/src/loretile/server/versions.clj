@@ -280,34 +280,29 @@
                                  ontology (str ontology-version)))]
         {:urn (str ontology ":" v) :version v :hash h}))))
 
-(defn has-already?
-  "Does data graph `gid` itself hold, or has it held, what an import of
-   ontology version `onto` (a bundle's, {\"urn\" \"hash\"}) would give it? It is
-   pinned to that version, or one of its own releases was made on it, or — not
-   pinned — its log took a copy at that version or before and it stands at that
-   version or after: the ontology's declarations of then went by it. What was
-   gone from the ontology before the graph was on it, it never held. Whoever
-   reads the graph has those declarations, with a role on the ontology or none
-   (access/hidden-ontology).
-   ponytail: the third reads the whole log, as `diff-events` does — an import
-   by someone with no role on the ontology, nothing more frequent."
-  [gid {:strs [urn hash]}]
-  (let [{:keys [ontology ontology-version pinned-ontology]} (:graph (graphs/heads gid))
-        batch (fn [id] (ffirst (q "SELECT batch FROM event_ids WHERE graph=? AND id=?" ontology (str id))))]
-    (boolean
-     (or (and pinned-ontology (= [urn hash] ((juxt :urn :hash) pinned-ontology)))
-         (seq (q (str "SELECT 1 FROM versions WHERE graph=? AND kind='data' AND json_extract(snapshot, '$.ontology.urn')=?"
-                      " AND json_extract(snapshot, '$.ontology.hash')=? LIMIT 1") gid (str urn) (str hash)))
-         (when (and (not pinned-ontology) (schema/versioned-urn? urn) (= ontology (schema/urn-base urn)))
-           ;; the ids are each a batch's last: published, and copied, as the ontology stood after one
-           (let [at (some->> (first (q "SELECT event_id FROM versions WHERE graph=? AND version=? AND kind='ontology' AND hash=?"
-                                       ontology (schema/urn-version urn) (str hash)))
-                             first batch)
-                 stands (batch ontology-version)]
-             (and at stands (<= at stands)
-                  (some (fn [[op a]] (when (and (= :graph-set op) (:ontology-copy a))
-                                       (when-let [n (batch (:ontology-version a))] (<= n at))))
-                        (mapcat :ops (:events (graphs/events-after gid 0)))))))))))
+(defn- copy-for
+  "The copy op this request's writer may have of ontology version `urn` —
+   published as `ov` (`version`'s), or nil: it is not — → {:op op-or-nil}: as
+   published (`copy-op-of`), for who may view that ontology (graphs/viewed?).
+   Anyone else is given nothing they do not have: the op of data graph `gid`'s
+   OWN log that brought that version's copy, as it stands there, while the
+   graph is on that ontology; no such op → {:refusal [422 …]}, one answer for
+   a version hidden and one never published. The snapshot is never read for
+   them: the version beside a copy is its writer's word, and a newer one, named
+   on a copy of a graph, came with an import (2026-12-26). Not under a graph's
+   lock (graphs/viewed?).
+   ponytail: it reads the whole log, as `diff-events` does — for someone with
+   no role on the ontology, nothing more frequent."
+  [gid urn ov]
+  (let [o (schema/urn-base urn)]
+    (if (graphs/viewed? o)
+      {:op (copy-op-of ov)}
+      (if-let [own (when (and gid ov (= o (get-in (graphs/heads gid) [:graph :ontology])))
+                     (last (for [e (:events (graphs/events-after gid 0)) [op a] (:ops e)
+                                 :when (and (= :graph-set op) (:ontology-copy a) (= o (:ontology a)) (= (:event-id ov) (:ontology-version a)))]
+                             (select-keys a [:ontology :ontology-version :ontology-copy :ontology-cqs :ontology-includes]))))]
+        {:op [:graph-set own]}
+        {:refusal [422 {:error {:error :no-ontology :detail o}}]}))))
 
 (defn- as-published
   "What a version of `kg` published as it stands keeps: its `snapshot` — a
@@ -399,14 +394,16 @@
    that release's snapshot but those of a type declared `copy: false` (test
    data: Flow's TestCase — its sample personal data never reaches a cases
    graph) and their edges. The server's ontology sync never reaches it
-   (`graphs/data-graphs-of`). → [status body]. ponytail: moving the pin is a
+   (`graphs/data-graphs-of`). Made for someone who may not view the ontology,
+   it is on the version its release was and takes the copy that release's graph
+   holds (`copy-for`). → [status body]. ponytail: moving the pin is a
    deliberate change nobody makes yet (a graph-set of a new copy and pin)."
   [gid {:keys [ontology title from-release actor]}]
   (let [no (fn [st text] [st {:error text}])
         rel (when from-release (version {:graph (some-> (:graph from-release) str) :version (some-> (:version from-release) str)}))
         urn (or (some-> ontology str) (get-in rel [:ontology :urn]))
         ov (when (schema/versioned-urn? urn) (version {:urn urn}))
-        op (copy-op-of ov)]
+        {:keys [op refusal]} (when (schema/versioned-urn? urn) (copy-for (when (= urn (get-in rel [:ontology :urn])) (:graph rel)) urn ov))]
     (cond
       (not (schema/graph-id? gid)) (no 400 ":graph names the new graph by its URN")
       (graphs/demo? gid) (no 400 "a pinned graph is never a demo graph")
@@ -415,15 +412,16 @@
       ;; maker-checker (E11): only what a second person approved (or, sign-in off, approved at once) runs
       (and from-release (not= "approved" (:status rel))) (no 409 (str "release " (:version rel) " of " (:graph rel) " is " (:status rel) ": a pinned graph is made from an approved release"))
       (not (schema/versioned-urn? urn)) (no 400 ":ontology names a published version by its versioned URN (urn:…:1.2.0)")
+      refusal refusal
       (not= "ontology" (:kind ov)) (no 404 (str "no published ontology version " urn))
       (nil? op) (no 422 (str urn " is no whole model a data graph can be bound to"))
       :else
       (let [now (System/currentTimeMillis)
             snap (:snapshot rel)
             ;; a type declared `copy: false` (test data — Flow's TestCase) stays in the release:
-            ;; read off the version's declarations, so whatever prefix its pack was included under
+            ;; read off the copy it is given, so whatever prefix its pack was included under
             skip (set (keep #(when (false? (:copy %)) (typing/key-name (:id %)))
-                            (:node-types (fold/vocabulary (snapshot-kg (:snapshot ov))))))
+                            (get-in op [1 :ontology-copy :node-types])))
             left (set (keep #(when (skip (get % "kind")) (get % "id")) (get snap "nodes")))
             nodes (for [n (get snap "nodes") :when (not (left (get n "id")))] (node-op n))
             edges (for [e (get snap "edges") :when (not (or (left (get e "from")) (left (get e "to"))))] (edge-op e))
@@ -667,7 +665,9 @@
   "Bundle `bundle` (`export`'s, read as JSON or EDN) into graph `gid` on this
    server, by `actor` (the importer: an author of the release's diff, so
    another person approves it): the ontology version it names must be
-   published HERE with the same hash; the graph — made, or brought to the
+   published HERE with the same hash — for who may not view that ontology the
+   graph itself must hold its copy, and is given that one back (`copy-for`: one
+   judge for preview and import) —; the graph — made, or brought to the
    snapshot — PINNED to that version in ONE change; then published as a new
    PROPOSED release whose provenance names the source graph, version, hash
    and approvals. → [status body] — publish!'s answer, with :created?.
@@ -685,7 +685,10 @@
         src (get b "source") onto (get b "ontology") snap (get b "snapshot")
         ;; the hash covers the snapshot's top level as `snapshot` makes it: keyword keys
         top (when (map? snap) (into {} (for [[k v] snap] [(keyword k) v])))
-        ov (when (string? (get onto "urn")) (version {:urn (get onto "urn")}))
+        named (get onto "urn")
+        ov (when (string? named) (version {:urn named}))
+        ;; before the graph's lock; another's hash is no version published here
+        {:keys [op refusal]} (when (string? named) (copy-for gid named (when (= (get onto "hash") (:hash ov)) ov)))
         ex (graphs/kg-of gid)
         no (fn [st error text & [more]] [st (merge {:error error :text text} more)])
         already (fn [kg] (let [[lv lh] (first (q "SELECT version, hash FROM versions WHERE graph=? ORDER BY rowid DESC LIMIT 1" gid))]
@@ -694,6 +697,7 @@
     (cond
       (not= bundle-format (get b "format")) (no 400 :not-a-bundle (str "a release bundle is {format \"" bundle-format "\" source ontology snapshot approvals}"))
       (not (and (map? src) (map? onto) (sequential? (get snap "nodes")))) (no 400 :not-a-bundle "the bundle lacks its source, ontology or snapshot")
+      refusal refusal
       ;; a reference names a vault row of THIS server: foreign data never names one (it would hold it)
       (vault-ref-in snap) (no 422 :personal-values (str "the bundle holds a personal value reference (at " (pr-str (vault-ref-in snap))
                                                         "): personal data never travels in a bundle"))
@@ -708,7 +712,7 @@
       (already (:kg ex)) (already (:kg ex))
       :else
       (let [title (get src "title")
-            props (cond-> (assoc (second (copy-op-of ov)) :pinned-ontology {:urn (get onto "urn") :hash (:hash ov)})
+            props (cond-> (assoc (second op) :pinned-ontology {:urn (get onto "urn") :hash (:hash ov)})
                     (and (nil? ex) (string? title)) (assoc :title title))
             by (or (some-> actor str) "import")
             ops (fn [kg] (into [[:graph-set props]] (replace-ops kg snap by)))
@@ -733,7 +737,6 @@
             (or (graphs/with-reader gid #(look % (graphs/kg-of gid)))
                 (look (fold/map-reader fold/empty-kg) nil)))
           (do
-            (graphs/viewed? (:graph ov))   ; asked before the graph's lock (graphs/viewed?)
             ;; ONE lock over the graph read again — another import may have come first —, the write
             ;; and the release made of it: no colleague's edit between them
             (graphs/read-graph

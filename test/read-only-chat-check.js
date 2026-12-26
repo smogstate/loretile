@@ -10,7 +10,7 @@
 // Usage: node test/read-only-chat-check.js (it starts the server: test/lib/app.js)
 
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 const G = require('./lib/graphs');
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -85,7 +85,7 @@ const ONTO_REPLY = { types: [{ id: 'Supplier', title: 'Поставщик', defi
   await page.screenshot({ path: 'out/read-only-chat-1280.png' });
 
   // «Start a new graph»: the sitting shelved, the Graphs view, the words back in the composer
-  await page.click('.card-read-only .read-only-new');
+  await live(page, '.card-read-only .read-only-new');
   await sleep(500);
   check(await page.evaluate(() => location.hash) === '#/graphs', '«Start a new graph» opens the Graphs view');
   await openChat();
@@ -100,7 +100,7 @@ const ONTO_REPLY = { types: [{ id: 'Supplier', title: 'Поставщик', defi
   await openChat();
   await say('Добавь поставщика Acme', DATA_REPLY);
   const n1 = await calls();
-  await page.click('.card-read-only .read-only-copy');
+  await live(page, '.card-read-only .read-only-copy');
   check(await waitFor(async () => (await current()) !== DEMO && (await calls()) > n1 && await acmeCard(), 15000),
     'the copy opens and the proposal is made there');
   const COPY = await current();
@@ -118,10 +118,10 @@ const ONTO_REPLY = { types: [{ id: 'Supplier', title: 'Поставщик', defi
   await page.evaluate(() => loretile.chat.new_conversation_BANG_());
   await say('Нужен тип Поставщик', ONTO_REPLY);
   check(await waitFor(async () => await page.$('.card-type .primary, .card-type button.primary') !== null), 'a type card is proposed');
-  await page.evaluate(() => [...document.querySelectorAll('.card-type button.primary')][0].click());
+  await liveEval(page, () => [...document.querySelectorAll('.card-type button.primary')][0].click());
   await sleep(400);
   check(await page.$('.card-read-only .read-only-copy') !== null && await page.$('.card-type') !== null, 'accepting it on the example: the card stays, the offer shows');
-  await page.click('.card-read-only .read-only-copy');
+  await live(page, '.card-read-only .read-only-copy');
   check(await waitFor(async () => (await current()) !== ODEMO && /"Supplier"/.test(await page.evaluate(() => loretileLog())), 15000),
     'in the copy the card is accepted: the type is written there');
   check(!/"Supplier"/.test(await page.evaluate((g) => loretileLog(g), ODEMO)), 'the example untouched');

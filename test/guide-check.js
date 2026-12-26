@@ -4,7 +4,7 @@
 // was in view; each mode wears a badge. The model is a scripted mock.
 // Usage: node test/guide-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const { fakeModel } = require('./lib/fake-model');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -70,7 +70,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(/Сезон на винограднике» — с него и начните/.test(await text('.guide .msgs')), 'the answer arrives in the catalog');
   check(/Открыть курс «Сезон на винограднике»/.test(await text('.guide .card-action')), 'and «start the course» waits as a one-tap card');
   check(/#\/courses/.test(page.url()), 'nothing started on its own');
-  await page.click('.guide .card-action .action-do'); await sleep(700);
+  await live(page, '.guide .card-action .action-do'); await sleep(700);
   check(/#\/learn\/vineyard-season/.test(page.url()) && await page.$('.learn .start') !== null,
     'one tap: the course opens, though it lives in another graph');
 

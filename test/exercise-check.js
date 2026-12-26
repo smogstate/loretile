@@ -5,7 +5,7 @@
 // Usage: make engines; node test/exercise-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const fs = require('fs');
-const { startApp } = require('./lib/app');
+const { startApp, live, liveEval } = require('./lib/app');
 const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -71,7 +71,7 @@ for (const line of logs.split('\n')) {
   const submitCode = async (code) => {
     await typeCode(code);
     const before = (await page.$$('.qcard.done')).length;
-    await page.click(LIVE + ' .ex-submit');
+    await live(page, LIVE + ' .ex-submit');
     // the first execution boots Postgres in the page: seconds, not millis
     for (let i = 0; i < 600 && (await page.$$('.qcard.done')).length === before; i++) await sleep(100);
     await sleep(300);
@@ -83,10 +83,10 @@ for (const line of logs.split('\n')) {
     if (await page.$(LIVE + ' .options')) {
       const opts = await page.$$eval(LIVE + ' .opt', (els) => els.map((e) => e.textContent));
       const i = right ? opts.indexOf(key) : opts.findIndex((o) => o !== key);
-      await page.evaluate((i, sel) => document.querySelectorAll(sel + ' .opt')[i].click(), i, LIVE);
+      await liveEval(page, (i, sel) => document.querySelectorAll(sel + ' .opt')[i].click(), i, LIVE);
     } else {
       await page.type(LIVE + ' input', right ? key : 'нет');
-      await page.click(LIVE + ' button.primary');
+      await live(page, LIVE + ' button.primary');
     }
     await sleep(150);
   };

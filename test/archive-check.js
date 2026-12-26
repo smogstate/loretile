@@ -12,7 +12,7 @@
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
-const { startApp } = require('./lib/app');
+const { startApp, liveEval } = require('./lib/app');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -60,7 +60,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
         archived: [...document.querySelectorAll('.archived-graphs .entity-title')].map((e) => e.textContent),
       }));
     };
-    const click = (section, title, button) => page.evaluate((section, title, button) => {
+    const click = (section, title, button) => liveEval(page, (section, title, button) => {
       const row = [...document.querySelectorAll(section + ' .entity-row')].find((r) => r.querySelector('.entity-title').textContent === title);
       const b = row && row.querySelector(button);
       if (b) b.click();

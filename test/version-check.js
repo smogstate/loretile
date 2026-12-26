@@ -7,7 +7,7 @@
 // Usage: node test/version-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const fs = require('fs'); const os = require('os'); const path = require('path');
-const { startApp } = require('./lib/app');
+const { startApp, live } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -44,7 +44,7 @@ const LOG = '[' + [
   }, LOG, OLD);
   await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
   await (await page.$('.composer input[type=file]')).uploadFile(path.join(dir, 'accounts-payable.md')); await sleep(1200);
-  await page.click('.card-version .version-yes'); await sleep(1000);
+  await live(page, '.card-version .version-yes'); await sleep(1000);
 
   const msg = await page.$$eval('.chat .msgs .msg', (m) => m.map((x) => x.textContent).pop());
   check(/написано тем: 3\. Цитата изменилась у 1, осталась прежней у 1, проверить нечем у 1/.test(msg), `the chat sorts the topics by their quote (${msg.slice(0, 140)})`);
@@ -55,8 +55,8 @@ const LOG = '[' + [
     'the topic whose quote is still there shares one card');
   check((await page.$$('.card-reversion:not(.quote-changed)')).length === 1, 'the topic with no quote to check gets its own card, as before');
 
-  await page.click('.card-reversion.quote-changed .reversion-material'); await sleep(300);
-  await page.click('.reversion-kept-patch'); await sleep(300);
+  await live(page, '.card-reversion.quote-changed .reversion-material'); await sleep(300);
+  await live(page, '.reversion-kept-patch'); await sleep(300);
   const ups = (await evs()).filter((x) => x.includes(':updated {'));
   check(ups.some((x) => x.includes(':change :material') && x.includes('"tolerance"')), 'the changed topic is marked «the meaning changed»');
   check(ups.some((x) => x.includes(':change :patch') && x.includes('"run"')), 'the unchanged ones «just corrections», in one event');
