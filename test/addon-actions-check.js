@@ -16,6 +16,8 @@
 // 1) — a sub-form and a picker in the action's form; the edge receives them
 // beside `values` as {parts [{relation type title values parts links}],
 // links [{relation to}]}.
+// Whatever stands in a field and was not taken — a wrong value over a right one,
+// in the form and in a part — sends nothing; a file refused is off its input.
 // Usage: node test/addon-actions-check.js (it starts the server: test/lib/app.js)
 const crypto = require('crypto');
 const fs = require('fs');
@@ -24,6 +26,7 @@ const path = require('path');
 const http = require('http');
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
+const G = require('./lib/graphs');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -76,18 +79,18 @@ const b64 = (s) => Buffer.from(s, 'base64url');
   const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer tok-f', 'content-type': 'application/json' },
     body: JSON.stringify(body) }).then((r) => r.json());
   const admin = (op, body) => fetch(app.base + 'api/graph/' + op, { method: 'POST',
-    headers: { LORETILE_USER: 'admin@acme.com', LORETILE_ROLES: 'admin', 'content-type': 'application/json', origin: app.base.replace(/\/$/, '') },
+    headers: { LORETILE_USER: 'admin@acme.com', LORETILE_ROLES: 'admin', 'content-type': 'application/json' },
     body: JSON.stringify(body) });
 
   check((await patch({ graph: ONT, id: 'o1', create: { title: 'Processes', ontology: 'ontology' },
     nodes: [{ id: 'Process', title: 'Process', properties: { fields: { 'case-type': { value: 'type-ref' } } } },
             { id: 'doc', type: 'value-type', title: 'Document', properties: { base: 'text', pattern: '^sha256:[0-9a-f]{64}$', upload: true } },
-            { id: 'Application', title: 'Application', properties: { fields: { amount: { value: 'integer', min: 1 }, note: { value: 'text' },
+            { id: 'Application', title: 'Application', properties: { fields: { amount: { value: 'integer', min: 1 }, months: { value: 'integer', min: 3, required: true }, note: { value: 'text' },
               payslip: { value: 'doc' },
               // the engine's own (Flow's state): never in a person's form
               state: { value: 'text', 'written-by': 'flow' } } } },
             { id: 'Step', title: 'Step' },
-            { id: 'Collateral', title: 'Collateral', properties: { fields: { kind: { value: 'text', required: true } } } },
+            { id: 'Collateral', title: 'Collateral', properties: { fields: { kind: { value: 'text', required: true }, worth: { value: 'integer', required: true, max: 1000 } } } },
             { id: 'Guarantor', title: 'Guarantor' }],
     edges: [{ from: 'Process', relation: 'starts-with', to: 'Step', properties: { label: 'starts with', min: 1 } },
             { from: 'Application', relation: 'pledges', to: 'Collateral', properties: { label: 'pledges', owns: true, max: 2 } },
@@ -148,17 +151,50 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     await click('.panel .addon-action[data-action="start"]');
     check(await page.waitForSelector('.addon-action-form .fields-form', { timeout: 5000 }).then(() => true, () => false), 'the form opens');
     // a DIALOG over the page (the button stays the one way in): its header names the action and the process
-    check(await page.$$eval('.modal .action-dialog[role=dialog]', (ds) => ds.length) === 1
+    const held = await G.dialogHolds(page, '.panel .addon-action[data-action="start"]');
+    check(held === '', 'it is modal, named, Tab stays in it, Escape closes it, the focus back on «Начать»' + (held && ' — ' + held));
+    await click('.panel .addon-action[data-action="start"]'); await page.waitForSelector('.addon-action-form .fields-form');
+    check(await page.$$eval('dialog.modal .action-dialog', (ds) => ds.length) === 1
       && /Начать «Loan approval»/.test(await page.$eval('.action-dialog h3', (e) => e.textContent).catch(() => '')),
       'one dialog, «Начать «Loan approval»»: ' + await page.$eval('.action-dialog h3', (e) => e.textContent).catch(() => '(none)'));
     check(await page.$('.panel .addon-action-form') === null, 'nothing unfolds inline under the button');
     const names = await page.$$eval('.addon-action-form .field-name', (es) => es.map((e) => e.dataset.field).join(','));
-    check(names === 'amount,note,payslip', 'its fields are Application\'s, but the one the engine writes: ' + names);
+    check(names === 'amount,months,note,payslip', 'its fields are Application\'s, but the one the engine writes: ' + names);
+    // a value filled but wrong: ONE problem said — never «required» as well —, nothing sent, not even the right one typed before it
+    const field = async (name) => (await page.evaluateHandle((n) => document.getElementById(document.querySelector(`.addon-action-form .field-name[data-field="${n}"]`).htmlFor), name)).asElement();
+    const fill = async (name, v) => { const el = await field(name); await el.focus(); await el.evaluate((e) => e.select()); await page.keyboard.type(v); await page.keyboard.press('Tab'); await sleep(250); };
+    await fill('months', '1');
+    await click('.addon-action-send'); await sleep(400);
+    const row = await (await field('months')).evaluate((e) => [...e.closest('.field-row').querySelectorAll('.field-why, .field-problem')].map((x) => x.textContent));
+    const sum = await page.$eval('.action-dialog-summary', (e) => e.textContent).catch(() => '(none)');
+    check(row.length === 1 && /не меньше 3/.test(row[0]), 'a filled but wrong value has one problem, its own: ' + JSON.stringify(row));
+    check(/Исправьте: /.test(sum) && !/Не заполнено/.test(sum), 'and the footer asks to correct it, counting nothing as empty: ' + sum);
+    await fill('months', '12'); await fill('months', '1'); await click('.addon-action-send'); await sleep(400);
+    check(!got.some((x) => x.url === '/action'), 'nothing is sent — not the right value typed before it either');
+    // emptied: missing, whatever value it held before
+    await fill('months', '12'); await (await field('months')).evaluate((e) => { e.focus(); e.select(); }); await page.keyboard.press('Backspace'); await page.keyboard.press('Tab'); await sleep(250);
+    await click('.addon-action-send'); await sleep(400);
+    const none = await page.$eval('.action-dialog-summary', (e) => e.textContent).catch(() => '(none)');
+    check(/^Не заполнено обязательных полей: 1$/.test(none) && !got.some((x) => x.url === '/action'), 'a required field emptied is counted as empty, nothing sent: ' + none);
+    // the sticky footer closes the dialog's bottom: nothing scrolled past it shows under it
+    const foot = await page.evaluate(() => { const d = document.querySelector('.action-dialog'); d.scrollTop = 0;
+      return { below: Math.round(d.getBoundingClientRect().bottom - d.querySelector('.wizard-foot').getBoundingClientRect().bottom), scrolls: d.scrollHeight > d.clientHeight }; });
+    await page.setViewport({ width: 1280, height: 420 }); await sleep(200);
+    const low = await page.evaluate(() => { const d = document.querySelector('.action-dialog'); d.scrollTop = 0;
+      return { below: Math.round(d.getBoundingClientRect().bottom - d.querySelector('.wizard-foot').getBoundingClientRect().bottom), scrolls: d.scrollHeight > d.clientHeight }; });
+    await page.setViewport({ width: 1280, height: 900 }); await sleep(200);
+    check(low.scrolls && low.below <= 1 && foot.below <= 1, 'the footer ends the dialog, no strip under it: ' + JSON.stringify([foot, low]));
+    await fill('months', '12');
     // the edge refuses: its words shown
     await click('.addon-action-send');
     const refused = await page.waitForFunction(() => /names no amount/.test((document.querySelector('.addon-action-error') || {}).textContent || ''), { timeout: 5000 }).then(() => true, () => false);
     check(refused && await page.$('.action-dialog .addon-action-error') !== null, 'the edge\'s refusal in its words, inside the dialog: ' + await page.$eval('.action-dialog', (e) => e.textContent).catch(() => '(none)'));
     await page.waitForSelector('.addon-action-form .field-input[type=number]', { timeout: 5000 });
+    // an optional value typed wrong is not left out in silence: nothing is sent
+    const sent = () => got.filter((x) => x.url === '/action').length, before = sent();
+    await fill('amount', '0'); await click('.addon-action-send'); await sleep(400);
+    check(sent() === before && /Исправьте: /.test(await page.$eval('.action-dialog-summary', (e) => e.textContent).catch(() => '')), 'an optional value typed wrong: nothing sent, the field named');
+    { const el = await field('amount'); await el.evaluate((e) => { e.focus(); e.select(); }); await page.keyboard.press('Backspace'); await page.keyboard.press('Tab'); await sleep(200); }
     // the file field: a file input; a file too large is said in the form, another one uploaded
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'upload-'));
     const big = path.join(dir, 'big.pdf'), slip = path.join(dir, 'payslip 11.pdf');
@@ -169,6 +205,7 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     const tooBig = await page.waitForFunction(() => /слишком большой/.test((document.querySelector('.addon-action-form .upload-error') || {}).textContent || ''),
       { timeout: 5000 }).then(() => true, () => false);
     check(tooBig, 'a 413 is said in the form: ' + await page.$eval('.addon-action-form', (e) => e.textContent).catch(() => '(none)'));
+    check(await file.evaluate((e) => e.files.length) === 0, 'and the refused file is off the input: what is shown is what is held');
     await file.uploadFile(slip);
     const shown = await page.waitForFunction(() => /payslip 11\.pdf/.test((document.querySelector('.addon-action-form .upload-done') || {}).textContent || ''),
       { timeout: 5000 }).then(() => true, () => false);
@@ -189,6 +226,21 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     await page.type('.addon-action-form .part-title', 'Car');
     const kindIn = await page.evaluateHandle(() => { const l = document.querySelector('.addon-action-form .part-item .field-name[data-field="kind"]'); return document.getElementById(l.htmlFor); });
     await kindIn.evaluate((e) => e.focus()); await page.keyboard.type('vehicle'); await page.keyboard.press('Tab'); await sleep(200);
+    // a part's field typed right, then wrong: the older value is not sent under the one on the screen
+    const worth = async (v) => { const el = (await page.evaluateHandle(() => document.getElementById(document.querySelector('.addon-action-form .part-item .field-name[data-field="worth"]').htmlFor))).asElement();
+      await el.evaluate((e) => { e.focus(); e.select(); }); await page.keyboard.type(v); await page.keyboard.press('Tab'); await sleep(200); return el; };
+    await worth('500'); const wrong = await worth('5000');
+    await click('.addon-action-send'); await sleep(500);
+    check(got.filter((x) => x.url === '/action').length === posts && await wrong.evaluate((e) => e.value) === '5000'
+      && /Collateral «Car» — [^·]*Worth: не больше 1000/i.test(await page.$eval('.action-dialog-summary', (e) => e.textContent).catch(() => '')),
+      'a part\'s field shows 5000, 500 was typed before it: nothing sent, the field named: ' + await page.$eval('.action-dialog-summary', (e) => e.textContent).catch(() => '(none)'));
+    await worth('600');
+    // a name typed into the reference's search and never picked: on the screen, not in the form — nothing is sent
+    await page.type('.addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-input', 'Bo'); await page.keyboard.press('Tab'); await sleep(300);
+    await click('.addon-action-send'); await sleep(500);
+    check(got.filter((x) => x.url === '/action').length === posts && /Guaranteed.by: «Bo» не выбрано из списка/i.test(await page.$eval('.action-dialog-summary', (e) => e.textContent).catch(() => '')),
+      'a guarantor typed and not picked: nothing sent, said: ' + await page.$eval('.action-dialog-summary', (e) => e.textContent).catch(() => '(none)'));
+    await page.$eval('.addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-input', (e) => { e.focus(); e.select(); }); await page.keyboard.press('Backspace');
     // a reference: the picker over the graph's guarantors
     await page.$eval('.addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-input', (e) => e.focus());
     await page.keyboard.type('Bob'); await sleep(900); await page.keyboard.press('Enter'); await sleep(300);
@@ -206,7 +258,7 @@ const b64 = (s) => Buffer.from(s, 'base64url');
     check(Array.isArray(g.claims && g.claims.roles) && g.claims.roles.join() === 'Advisor', 'the ticket carries her roles: ' + JSON.stringify(g.claims));
     check(g.ok && g.claims.sub === ADA && g.d.action === 'start' && g.d.node === 'p1' && g.d.graph === DATA && g.d.values.amount === 50000 && g.d.values.payslip === ref,
       'the edge got a valid ticket naming her and {action node graph values}: ' + JSON.stringify(g));
-    check(JSON.stringify(g.d.parts) === JSON.stringify([{ type: 'Collateral', title: 'Car', values: { kind: 'vehicle' }, parts: [], links: [], relation: 'pledges' }])
+    check(JSON.stringify(g.d.parts) === JSON.stringify([{ type: 'Collateral', title: 'Car', values: { kind: 'vehicle', worth: 600 }, parts: [], links: [], relation: 'pledges' }])
       && JSON.stringify(g.d.links) === JSON.stringify([{ relation: 'guaranteed-by', to: 'g1' }]),
       'beside its values: its parts and its references: ' + JSON.stringify({ parts: g.d.parts, links: g.d.links }));
     // an answer with a view: «where is it» opens its query as a view on the map

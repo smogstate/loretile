@@ -4,6 +4,7 @@
 // the server's rows) and a later boot (the graph from the server's rows again).
 // Asserts the browser's graph is exactly the server's (it keeps no log). Measures —
 // not in `make checks`. Usage (a built bundle in public/): node test/scale40k-server-check.js [N]
+require('./lib/tmp');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const puppeteer = require('puppeteer-core');
@@ -20,7 +21,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   const batch = path.join(dir, 'big.edn');
   fs.writeFileSync(batch, bigGraph(N).join('\n') + '\n');
   fs.writeFileSync(path.join(dir, 'config.edn'), `{:server {:port ${PORT}} :app {:demos false}}`);
-  const cp = execFileSync('clojure', ['-Spath'], { cwd: path.join(ROOT, 'server'), env: { ...process.env, CLJ_CONFIG: fs.mkdtempSync(path.join(os.tmpdir(), 'cljcfg-')) } }).toString().trim();
+  const cp = execFileSync('clojure', ['-Spath'], { cwd: path.join(ROOT, 'server') }).toString().trim();
   // the graph written straight into the event store as one batch; the server builds its projection
   const DB = path.join(dir, 'loretile.sqlite3');
   const GRAPHS_URL = 'sqlite://' + DB;

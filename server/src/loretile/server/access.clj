@@ -8,8 +8,15 @@
    LORETILE_ROLES), a client (\"client:<name>\") and \"*\" (everyone signed in,
    never a client). A person's role on a graph (`role`) is the highest of their
    grant, their groups' and \"*\"'s; owner when they have the «admin» role;
-   viewer on a demo original or a pack; viewer on an ontology a graph they may
-   view is on. No role: the graph does not exist for them.
+   viewer on a demo original or a pack. No role: the graph does not exist for
+   them.
+
+   A role on a graph gives none on its ontology (until 2026-12-26 a viewer of
+   the one viewed the other, so a write could give a role): a data graph
+   carries its ontology's declarations and is whole without it. Nor may a
+   graph be PUT on an ontology its writer may not view (graphs/append!, asking
+   `views?` — every door's writes pass it): the server gives each graph on an
+   ontology its declarations, now and as they change.
 
    With the global roles of slices 1–2: «admin» is owner of every graph; a
    «viewer» keeps the per-graph role but still writes nothing but views of
@@ -26,17 +33,16 @@
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
             [loretile.server.log :refer [log]]
-            [loretile.server.oidc :as oidc]
             [loretile.server.projection :as proj]
             [loretile.server.scenes :as scenes]
             [loretile.server.sessions :as sessions]
+            [loretile.server.versions :as versions]
             [loretile.schema :as schema]))
 
 (defn on?
-  "Is a sign-in mode on — the proxy's headers trusted, or the server's own
-   sign-in? Then every graph has roles."
+  "Is a sign-in mode on (`config/signs-in?`)? Then every graph has roles."
   []
-  (boolean (or (config/get-in-config [:auth :trust-headers]) (oidc/on?) (oidc/bearer?))))
+  (config/signs-in?))
 
 (def ranks {:viewer 1 :editor 2 :owner 3})
 
@@ -80,38 +86,27 @@
 ;; --- the role -------------------------------------------------------------------------
 
 (defonce ^:private version (atom 0))   ; moves with every grant written: the caches below are past it
-(defonce ^:private cache (atom {}))    ; sorted principals → [stamp {gid role}]
-
-(defn- stamp
-  "What a cached answer is good for: no grant written since, and the same 10 s
-   (a data graph moved onto another ontology changes «models by use»)."
-  []
-  [@version (quot (System/currentTimeMillis) 10000)])
+(defonce ^:private cache (atom {}))    ; sorted principals → [version {gid role}]
 
 (defn- granted "{gid role} the grants give `ps`." [ps]
   (reduce (fn [m [g r]] (update m g top (keyword r))) {}
           (q "SELECT graph, role FROM grants WHERE principal IN (SELECT value FROM json_each(?))" (json/write-str ps))))
 
 (defn viewable
-  "{gid role} of every graph `who` (not an admin) may view — their grants, the
-   demos and packs as viewer, and as viewer the ontology of each graph they
-   may view. Cached per principals (a session's person, a client) until a
-   grant is written, at most 10 s.
+  "{gid role} the grants give `who` (not an admin) — what is shipped is
+   everyone's beside them (`role`). Cached per principals (a session's person,
+   a client) until a grant is written. It reads the grants alone: no graph's
+   lock is taken here.
    ponytail: one entry per distinct principal set, never dropped — an LRU
    when a site has tens of thousands of people."
   [who]
   (let [ps (principals who)
         k (sort ps)
-        [s m] (get @cache k)
-        now (stamp)]
-    (if (= s now)
+        now @version
+        [v m] (get @cache k)]
+    (if (= v now)
       m
-      (let [own (granted ps)
-            on (graphs/ontologies)
-            direct (into {} (keep (fn [gid] (when-let [r (top (own gid) (when (schema/shipped? gid) :viewer))] [gid r]))) (keys on))
-            m (reduce (fn [m [gid r]] (let [o (on gid)]
-                                        (if (and r (string? o) (contains? on o)) (update m o top :viewer) m)))
-                      direct direct)]
+      (let [m (granted ps)]
         (swap! cache assoc k [now m])
         m))))
 
@@ -124,7 +119,13 @@
         ;; group, no admin — and only to read: what writes it is the server's run
         (schema/session-id? gid) (when (and (:id who) (nil? (:client who)) (= (:id who) (sessions/owner-of gid))) :viewer)
         (admin? who) :owner
-        :else (get (viewable who) gid)))
+        :else (top (get (viewable who) gid) (when (schema/shipped? gid) :viewer))))
+
+(defn views?
+  "What graphs/*views?* is bound to for a request by `who`: a graph id → may
+   they view it, asked once per graph — any, while no sign-in mode is on."
+  [who]
+  (if (on?) (memoize #(some? (role % who))) (constantly true)))
 
 (defn edits-any?
   "May `who` edit any graph at all? (An uploaded file is read into a graph
@@ -190,27 +191,58 @@
   (keep #(some-> % str not-empty schema/urn-base)
         (case op
           "copy" [(:ontology b)]
-          "create-pinned" [(:ontology b) (get-in b [:from-release :graph])]
-          "release-import" [(let [o (or (get-in b [:bundle :ontology]) (get-in b [:bundle "ontology"]))] (or (:urn o) (get o "urn")))]
+          "create-pinned" [(get-in b [:from-release :graph])]
           "tools" [(get-in b [:args :ontology])]
           ;; a version included is read: viewer on its graph
           "include" (when (sequential? (:includes b)) (map #(when (map? %) (:urn %)) (:includes b)))
           nil)))
+
+(defn- hidden-ontology
+  "The ontology whose published version `op` would write into graph `gid`,
+   which `who` may not view — nil when they may, or have those declarations
+   already: a release goes into a graph that holds them (versions/has-already?),
+   or a pinned graph is made on the version its release was (that the
+   release's graph is on that ontology still, versions/create-pinned! asks).
+   Asked last, of who may write `gid`: the answer tells what that graph is on."
+  [gid who op b]
+  (let [urn (case op
+              "create-pinned" (some-> (:ontology b) str not-empty)
+              "release-import" (let [o (get-in b [:bundle "ontology"])] (when (map? o) (some-> (get o "urn") str not-empty)))   ; canonical (main)
+              nil)
+        o (some-> urn schema/urn-base)]
+    (when (and o (not (role o who))
+               (not (if (= "release-import" op)
+                      (versions/has-already? gid (get-in b [:bundle "ontology"]))
+                      (when-let [{:keys [graph version]} (:from-release b)]
+                        (= urn (get-in (versions/version {:graph (str graph) :version (str version)}) [:ontology :urn]))))))
+      o)))
 
 (def creating
   "Ops that make the graph they name when it does not exist yet: the maker
    becomes its owner (`owned!`)."
   #{"append" "create-pinned" "release-import"})
 
+(defn making
+  "What graphs/*making* is bound to for a request by `who` that may make graph
+   `gid` (an op of `creating`, a copy's `:to`, a client's patch): [gid who]
+   while there is none, and it is let through for that alone — else nil."
+  [who gid]
+  (when (and (on?) (schema/graph-id? gid) (not (graphs/exists? gid))) [gid (first (principals who))]))
+
 (defn refusal
   "Why `who` may not run graph op `op` with body `b` on `gid`, as [status
    text] — nil when they may (or no sign-in mode is on). No one → 401; no role
    → 404, as for a graph that never existed; a role too low → 403; an op the
    table lacks → 403. An op of `creating` on a graph that does not exist:
-   anyone signed in."
+   anyone signed in. An ontology version they may not have
+   (`hidden-ontology`) → 422 {:error :no-ontology :detail id}, the guard's own
+   refusal: the app says its words."
   [gid who op b]
   (when (on?)
     (let [need (needed op who b)
+          ;; asked BEFORE the role: made between the two by the same person's other request, the
+          ;; graph was «there» and its maker without a role — their own first write a 404
+          new? (and (creating op) (not (graphs/exists? gid)))
           r (role gid who)
           hidden (first (remove #(role % who) (also op b)))]
       (cond
@@ -218,11 +250,11 @@
         (nil? need) [403 (str "no role allows " op)]
         hidden [404 (str "no graph " hidden)]
         (and (nil? r) (schema/session-id? gid)) [404 (str "no graph " gid)]
-        (and (nil? r) (creating op) (not (graphs/exists? gid))) nil
-        (nil? r) [404 (str "no graph " gid)]
+        (and (nil? r) (not new?)) [404 (str "no graph " gid)]
         ;; a demo original refuses an edit in its own words (graphs/demo-refusal: «duplicate it»)
         (and (= "append" op) (schema/shipped? gid)) nil
-        (not (at-least? r need)) [403 (str "your role on " gid " is " (name r) ": " op " needs " (name need))]))))
+        (and r (not (at-least? r need))) [403 (str "your role on " gid " is " (name r) ": " op " needs " (name need))]
+        :else (when-let [o (hidden-ontology gid who op b)] [422 {:error :no-ontology :detail o}])))))
 
 ;; --- grants -----------------------------------------------------------------------------
 
@@ -291,6 +323,25 @@
   [who & [readers]]
   (when (on?) #(owned! % who readers)))
 
+(defn maker
+  "The person or client who made graph `gid` by a request — the first line of
+   its access log, ownership given to oneself (`owned!`) — or nil: made while
+   sign-in was off, or by the server."
+  [gid]
+  (when (on?)
+    (let [[[actor principal role]] (q "SELECT actor, principal, role_after FROM access_log WHERE graph=? ORDER BY rowid LIMIT 1" gid)]
+      (when (and actor (= actor principal) (= "owner" role)) actor))))
+
+(defn may-change-filter?
+  "May `who` change or delete saved filter `f` ({:owner :scope})? A filter is
+   everyone's on its ontology, so not everyone's to change: its author's, or
+   an editor's of the ONTOLOGY graph it is kept under (`scope`) — a shipped
+   one, which nobody edits, an admin's. Anyone's while no sign-in mode is on."
+  [who f]
+  (or (not (on?))
+      (and (some? (:id who)) (= (:id who) (:owner f)))
+      (at-least? (role (:scope f) who) :editor)))
+
 (defn created!
   "`owned!` after the fact, under the grants' lock — for a graph made outside
    a request that binds graphs/*on-create*."
@@ -314,12 +365,15 @@
    no grant — made before, or while sign-in was off — gets the «admin» group
    as owner and \"*\" as editor, each configured client editor: everyone
    signed in still edits what they edited. Demos and packs need none.
-   Idempotent: a graph with any grant is passed by. → how many graphs."
+   Idempotent: a graph with any grant is passed by. The grants of a graph
+   deleted since (a stop between the two) go. → how many graphs."
   []
   (when (on?)
     (locking writing-lock
       (let [have (set (map first (q "SELECT DISTINCT graph FROM grants")))
+            gone (events/deleted-ids (graphs/event-store))
             bare (remove #(or (have %) (schema/shipped? %)) (events/graph-ids (graphs/event-store)))]
+        (run! #(dropped! % "start") (filter gone have))
         (doseq [gid bare]
           (put! gid "group:admin" :owner "start")
           (put! gid "*" :editor "start")

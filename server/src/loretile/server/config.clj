@@ -25,12 +25,14 @@
    [[:app :demos] :boolean true]                ; the demo graphs: each one missing and never deleted seeded at start, one a release changed replaced
    [[:app :demos-locale] :string "ru"]          ; … in this language (kg/demo/{slug}.{ru,de,en}.edn)
    [[:app :packs] :strings nil]                 ; opt-in shipped packs seeded beside Core (loretile.server.demos/optional-packs): "fibo-credit"
+   [[:app :start-url] :string nil]              ; where a site that switches itself off is started again: once the server has not answered for a minute the app's banner links there («Start it again»); unset: no link
    [[:llm :url] :string nil]
    [[:llm :shape] :keyword :openai-compat]
    [[:llm :model] :string nil]
    [[:llm :max-output] :int nil]
    [[:llm :daily-tokens] :int nil]              ; every AI model call through api/llm, all callers together, per UTC day (loretile.server.llm-cap); unset: no server cap
    [[:llm :native-tools] :boolean true]         ; the assistant's reads as the provider's native tool calls; false: JSON in the reply's text
+   [[:llm :name-task] :boolean false]           ; the server's own model calls name their task to the gateway (the header X-Loretile-Task): for a gateway of your own that asks for it — the browser checks' — never needed by a provider
    [[:llm :context-tokens] :int 64000]          ; the assistant's conversation a turn carries, at most (the summary and recent turns)
    [[:llm :compact-at] :number 0.7]             ; past this share of :context-tokens the older turns are summarized in the background
    [[:llm :embed-url] :string nil]
@@ -284,6 +286,12 @@
 (defonce ^:private version (atom nil))
 
 (defn get-in-config [path] (get-in @current path))
+
+(defn signs-in?
+  "Is a sign-in mode on — the proxy's headers trusted, the server's own
+   sign-in, or its bearer tokens? Then every graph has roles (loretile.server.access)."
+  []
+  (boolean (some #(get-in-config [:auth %]) [:trust-headers :oidc :bearer])))
 
 (defn kept-auth
   "Config `c` read again while `old` is in force: `old`'s `:auth` kept (logged

@@ -83,7 +83,7 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', g: 'База зак
     await page.type('.act-panel .act-value', 'omega');
     await page.click('.act-panel .act-apply');
     await page.waitForSelector('.act-panel .act-do');
-    check(/Изменить 3 узлов одним действием/.test(await text('.act-panel')), 'asked with its count first: ' + (await text('.act-panel')).slice(0, 120));
+    check(/Изменить 3 узла одним действием/.test(await text('.act-panel')), 'asked with its count first: ' + (await text('.act-panel')).slice(0, 120));
     await shot('act-confirm');
     await page.click('.act-panel .act-do');
     await page.waitForFunction(() => !document.querySelector('.act-panel'), { timeout: 15000 }).catch(() => {});

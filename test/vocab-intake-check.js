@@ -14,7 +14,7 @@ const os = require('os');
 const path = require('path');
 const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
-const { startApp } = require('./lib/app');
+const { startApp, appendEdn } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -384,6 +384,17 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
         && (await page.evaluate(() => window.__calls.length)) === 0,
     'past the budget a model graph asks what and how much to read, no model call yet: ' + JSON.stringify(over));
   await page.focus('.card-triage .triage-to'); await sleep(100);
+  await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.type('99'); await page.keyboard.press('Tab'); await sleep(100);
+  check(await page.$eval('.card-triage .triage-to', (e) => e.value) === '15', 'a page past the last: the field shows the last one, which is what would be read');
+  // left before the page drew the last keystroke again (a busy machine): what is shown is what is read
+  const hurried = await page.evaluate(async () => {
+    const f = document.querySelector('.card-triage .triage-to');
+    const type = (v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(f, v); f.dispatchEvent(new Event('input', { bubbles: true })); };
+    f.focus(); type('9'); await new Promise((r) => setTimeout(r, 200)); type('99'); f.blur();
+    return f.value;
+  });
+  check(hurried === '15', 'the field left in the same frame as the last keystroke shows the last page too: ' + hurried);
+  await page.focus('.card-triage .triage-to');
   await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.type('4'); await sleep(100);
   await page.click('.card-triage .triage-go'); await sleep(1500);
   for (let i = 0; i < 40 && await page.$('.intake-progress'); i++) await sleep(250);
@@ -393,11 +404,108 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await page.evaluate(() => localStorage.removeItem('loretile-llm-budget'));
   await newChat();
 
+  // WHAT THE ONTOLOGY HOLDS IS NOT REWRITTEN by a document (2026-12-25: «Customer» became «customer» with
+  // no definition, or an interface): accepted by itself, a type or relation gains only what it lacks
+  const rows = async () => { const r = JSON.parse(await (await app.op('rows', { graph: model })).text());
+    return { has: (id) => r.nodes.some((n) => n[0] === id), node: (id) => (r.nodes.find((n) => n[0] === id) || [])[2], edge: (f, t, to) => r.edges.map((e) => e[1]).find((e) => e.from === f && e.type === ':' + t && e.to === to) }; };
+  const before = await rows();
+  const SAME = { types: [{ id: 'process', label: 'Process', description: '', color: '#ff0000', icon: 'gear', fields: { code: { value: 'text' } }, implements: ['Coded'] }],
+    interfaces: [{ id: 'role', label: 'Role', description: 'An interface now.', fields: { grade: { value: 'integer' } } },
+                 { id: 'Coded', label: 'Coded', description: 'Has a code.', fields: { ref: { value: 'text' } } }],
+    value_types: [{ id: 'system', label: 'System', description: '', base: 'text' }],
+    relations: [{ id: 'performs', label: 'does', inverse: 'is done by', description: 'x', from: 'role', to: 'process' },
+                { id: 'performs', label: 'does', from: 'system', to: 'process' }] };
+  const again = async (reply) => {
+    await drop(DOC, [reply], { go: false });
+    await page.click('.card-triage .triage-auto'); await page.click('.card-triage .triage-go');
+    await page.waitForFunction(() => /Предложено типов[^|]*Принято \d/.test([...document.querySelectorAll('.chat .msgs .msg')].map((m) => m.textContent).join('|')), { timeout: 15000 }).catch(() => {});
+    await sleep(500);
+  };
+  await again(SAME);
+  const after = await rows();
+  const words = ({ title, definition, kind, color, icon }) => JSON.stringify({ title, definition, kind, color, icon });
+  for (const id of ['process', 'role', 'system']) check(words(after.node(id)) === words(before.node(id)), `«${id}» keeps its title, definition, kind, colour and icon: ${words(after.node(id))}`);
+  check(/code/.test(JSON.stringify(after.node('process').properties)) && !!after.edge('process', 'implements', 'Coded') && /grade/.test(JSON.stringify(after.node('role').properties)),
+    'and gains the fields and the interface it lacked');
+  check(!/base/.test(JSON.stringify(after.node('system'))), 'a value type\'s declarations do not go onto the type of that id');
+  const rel = (e) => JSON.stringify(e && [e.label, e.inverse, e.description]);
+  check(rel(after.edge('role', 'performs', 'process')) === rel(before.edge('role', 'performs', 'process')) && rel(after.edge('system', 'performs', 'process')) === rel(before.edge('role', 'performs', 'process')),
+    'a relation keeps its words, a new pair of types takes them: ' + rel(after.edge('role', 'performs', 'process')) + rel(after.edge('system', 'performs', 'process')));
+  // a field there stays as declared; a second reading of the same writes nothing at all, no card left
+  const events = async () => (await app.op('events', { graph: model, after: 0, format: 'json' })).text();
+  const n1 = (await events()).length;
+  await newChat();
+  await again({ ...SAME, types: [{ ...SAME.types[0], fields: { code: { value: 'integer', required: true } } }] });
+  check((await events()).length === n1 && (await page.$$('.card-type, .card-relation')).length === 0, 'read again: nothing to add, nothing written, its cards decided');
+  check(/Ничего не добавлено, уже есть в онтологии: [^.]*процесс, выполняет\./.test(await msgs()) && /Принято 0, /.test(await msgs()), 'and it says that nothing was added, never that something was accepted: ' + (await msgs()).slice(-160));
+
+  // a link to what the ontology holds as a TYPE stays out, said; the new types go in (2026-12-26: refused whole)
+  await newChat();
+  await again({ interfaces: [{ id: 'system', label: 'System', description: '' }],
+    types: [{ id: 'crm', label: 'CRM', description: 'Клиенты.', implements: ['system'] }, { id: 'shop', label: 'касса', description: 'Продажи.', implements: ['system', 'Coded'] }], relations: [] });
+  const casc = await rows();
+  check(!!casc.node('crm') && !!casc.node('shop') && !!casc.edge('shop', 'implements', 'Coded') && !casc.edge('crm', 'implements', 'system') && (await page.$$('.card-type')).length === 0
+        && /Связи «CRM» с «система» не будет: в этой онтологии это не интерфейс/.test(await msgs()),
+    'new types implementing a type of the ontology go in without that link, and it says so: ' + (await msgs()).slice(-300));
+
+  // an EMPTY description is lacking: a document fills it, and never the title; its card says the ontology's name
+  await newChat();
+  await again({ types: [{ id: 'bare', label: 'голый', description: '' }], relations: [] });
+  await newChat();
+  await again({ types: [{ id: 'bare', label: 'Bare', description: 'Описан документом.' }], relations: [] });
+  const filled = (await rows()).node('bare');
+  check(filled.title === 'голый' && filled.definition === 'Описан документом.', 'a document fills an empty description, the title stays: ' + words(filled));
+
+  // WORDS A PERSON TYPED change a title and a relation's words; an empty one erases nothing
+  await newChat();
+  await page.evaluate(() => { window.__calls = []; window.__script = [{ types: [{ id: 'system', label: 'программа', description: '' }], relations: [{ id: 'performs', label: 'делает', from: 'role', to: 'process' }], note: 'Готово.' }]; });
+  await page.type('.composer textarea', 'Переименуй систему в программу'); await page.click('.composer .chat-sendbtn');
+  await page.waitForSelector('.card-type .type-accept', { timeout: 15000 }).catch(() => {});
+  const asked = await page.$eval('.card-type', (e) => ({ text: e.textContent, dup: !!e.querySelector('.card-dup'), lines: [...e.querySelectorAll('.chg-line')].map((l) => l.textContent) })).catch(() => ({ lines: [] }));
+  check(!asked.dup && asked.lines.join('|') === 'система → программа', 'its card says what changes, not that the words stay: ' + JSON.stringify(asked));
+  for (const b of ['.type-accept', '.relation-accept']) { await page.evaluate((b) => { const e = document.querySelector(b); if (e) e.click(); }, b); await sleep(900); }
+  const typed = await rows();
+  check(typed.node('system').title === 'программа' && typed.node('system').definition === 'Программа.'
+        && ['role', 'system'].every((f) => typed.edge(f, 'performs', 'process').label === 'делает' && typed.edge(f, 'performs', 'process').inverse === 'выполняется'),
+    'typed words rename a type and a relation, on every pair it joins: ' + words(typed.node('system')) + rel(typed.edge('role', 'performs', 'process')) + rel(typed.edge('system', 'performs', 'process')));
+
+  // WHAT THE SERVER HOLDS AT THE MOMENT OF ACCEPTING: a type a colleague adds while the document is read,
+  // the tab hidden (it pulls nothing by itself), is not overwritten
+  await newChat();
+  await page.evaluate(() => { window.__delay = 3000; Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); });
+  const reading = again({ types: [{ id: 'invoice', label: 'Invoice', description: '' }], relations: [{ id: 'sends', label: 'x', from: 'role', to: 'invoice' }] });
+  await page.waitForFunction(() => window.__calls.length === 1, { timeout: 15000 }).catch(() => {});
+  const write = async (gid, ops) => (await appendEdn(BASE, gid, `{:after ${JSON.parse(await (await app.op('rows', { graph: gid })).text()).head} :events [{:ev/id "c-${Date.now()}" :ev/ns "${gid}" :ev/actor "a-colleague" :ev/ts ${Date.now()} :ev/type :change :ops [${ops}]}]}`)).text();
+  await write(model, '[:node-set "invoice" {:title "счёт" :definition "Что оплачивают."}] [:edge-set "role" :sends "invoice" {:label "отправляет"}]');
+  check((await rows()).node('invoice').title === 'счёт' && !/Предложено типов/.test(await msgs()), 'a colleague adds a type while the document is read');
+  await reading;
+  await page.evaluate(() => { window.__delay = 0; delete document.hidden; });
+  const race = await rows();
+  check(race.node('invoice').title === 'счёт' && race.node('invoice').definition === 'Что оплачивают.' && race.edge('role', 'sends', 'invoice').label === 'отправляет'
+        && /Ничего не добавлено, уже есть в онтологии: счёт, отправляет/.test(await msgs()),
+    'accepted, it keeps the colleague\'s words, and nothing is said to be added: ' + words(race.node('invoice')) + (await msgs()).slice(-160));
+
+  // no connection: nothing is written blind — the banner says it, the card stays
+  await newChat();
+  await drop(DOC, [{ types: [{ id: 'cash', label: 'деньги', description: 'Чем платят.' }, { id: 'process', label: 'Process', description: '', fields: { due: { value: 'text' } } }], relations: [] }]);
+  check(/название и описание останутся/.test(await page.$eval('.card-type .card-dup', (e) => e.textContent).catch(() => '')), 'a document\'s card for a type already there says its words stay, only what it lacks is added');
+  const names = await page.$$eval('.card-type b', (bs) => bs.map((b) => b.textContent));
+  check(names.includes('процесс') && !names.includes('Process'), 'and it is called what the ontology calls it, not what the document does: ' + names);
+  await page.setOfflineMode(true);
+  await page.evaluate(() => document.querySelector('.card-type .type-accept').click()); await sleep(1500);
+  check(await page.$('.card-type .type-accept') !== null && /Нет связи/.test(await page.$eval('.error', (e) => e.textContent).catch(() => '')), 'accepted with no connection: the banner, and the card is kept');
+  await page.setOfflineMode(false);
+  await page.evaluate(() => { const b = document.querySelector('.error button.retry') || document.querySelector('.error button'); if (b) b.click(); }); await sleep(1500);
+  check(!(await rows()).has('cash'), 'and nothing was written');
+  await page.evaluate(() => document.querySelectorAll('.card-type .type-accept').forEach((b) => b.click())); await sleep(1500);
+  check((await rows()).has('cash') && (await page.$$('.card-type')).length === 0, 'back online, the same cards go in');
+  await newChat();
+
   // an ontology FILE is read by code: no model call
   await drop(path.join(__dirname, '..', 'kg', 'ontologies', 'business.edn'), [REPLY]);
   check((await page.evaluate(() => window.__calls.length)) === 0, 'an edn ontology file is read without the model');
   check(/Предложено типов: 7, связей: 15/.test(await msgs()), 'and becomes type and relation cards (7 types, 15 relations)');
-  check(await page.$('.card-type .card-dup') !== null, 'a type already there says accepting updates it');
+  check(/добавлять нечего/.test(await page.$eval('.card-type .card-dup', (e) => e.textContent).catch(() => '')), 'a type already there, the file bringing nothing it lacks, says there is nothing to add');
 
   // THE ONE DOOR: nothing open (an empty graph on no ontology) — the document is asked about first
   const fresh = async (title) => {
@@ -489,6 +597,17 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
   await sleep(500);
   check(/:edge-set "acc2" :checks "tax2" \{[^}]*:status :accepted/.test(await log()), 'the waiting link is accepted once its relation and both nodes exist');
 
+  // «missing type» for a kind the ontology holds as an INTERFACE: it is not renamed (2026-12-26), it says why, the card stays
+  await newChat();
+  const DOC3 = path.join(dir, 'коды.md');
+  fs.writeFileSync(DOC3, '# Коды\n\nАртикул есть у каждого товара.\n');
+  await drop(DOC3, [{ concepts: [{ id: 'sku', title: 'Артикул', type: 'Coded', type_label: 'с кодом', definition: 'Есть у каждого товара.' }] }, { edges: [] }]);
+  await G.passTriage(page, 'content'); await page.waitForSelector('.card-type-draft', { timeout: 15000 }).catch(() => {});
+  await page.evaluate(() => document.querySelector('.card-type-draft .type-draft-accept').click()); await sleep(1200);
+  const coded = (await rows()).node('Coded');
+  check(coded.title === 'Coded' && coded.kind === ':interface' && await page.$('.card-type-draft') !== null && /«Coded» уже есть в онтологии, но это не тип/.test(await msgs()),
+    'a missing type that is an interface of the ontology keeps its title, the card says why it adds nothing: ' + words(coded) + (await msgs()).slice(-160));
+
   // «СВОЯ МОДЕЛЬ» (the default, as the «new graph» form): a model graph made from
   // the document, this graph bound to it at once; then the same document fills it
   await fresh('Пустой 3');
@@ -502,9 +621,9 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
         && new RegExp(':graph-set \\{:ontology "' + oid3 + '"\\}').test(await page.evaluate((id) => loretileLog(id) || '', gid3)),
     'and the graph the document was dropped in is bound to it at once, in its log');
   check(/ВИДЫ вещей/.test(((await page.evaluate(() => window.__calls))[0] || {}).system || ''), 'the document is read for kinds of things and how they relate');
-  check((await page.$$('.card-type')).length === 3 && await page.$('.card-derive-next .derive-go[disabled]') !== null,
-    'its types are cards, and the fill step waits until they are decided');
-  check(/Теперь заполнить «Пустой 3» из этого документа/.test(await page.$eval('.card-derive-next', (e) => e.textContent).catch(() => '')),
+  check((await page.$$('.card-type')).length === 3 && await page.$('.card-derive-next .derive-go') === null && /Ещё не разобрано карточек: \d/.test(await page.$eval('.card-derive-next .derive-wait', (e) => e.textContent).catch(() => '')),
+    'its types are cards; the fill step says it waits until they are decided, with no button yet');
+  check(/заполнить «Пустой 3» из /.test(await page.$eval('.card-derive-next', (e) => e.textContent).catch(() => '')),
     'the next step says so in plain words');
   await page.evaluate(() => { const b = document.querySelector('.accept-all-topics'); if (b) b.click(); }); await sleep(400);
   check(await page.$$eval('.card-relation', (cs) => cs.some((c) => /идёт после/.test(c.textContent) && /задаёт порядок шагов/.test(c.textContent))),
@@ -514,7 +633,8 @@ const DREPLY = { ...REPLY, relations: [...REPLY.relations, { id: 'follows', labe
     'and is written as the model\'s ordering relation');
   await page.evaluate(() => { [...document.querySelectorAll('.relation-accept, .type-accept')].forEach((b) => b.click()); }); await sleep(800);
   check(/:ontology-copy/.test(await page.evaluate((id) => loretileLog(id) || '', gid3)), 'the bound graph follows the model: its copy came with the types');
-  check(await page.$('.card-derive-next .derive-go:not([disabled])') !== null, 'decided: the fill step can go');
+  check(await page.$('.card-derive-next .derive-wait') === null
+    && /Теперь заполнить «Пустой 3» из этого документа/.test(await page.$eval('.card-derive-next .derive-go:not([disabled])', (e) => e.textContent).catch(() => '')), 'decided: the fill step can go');
   await page.click('.card-derive-next .derive-go'); await sleep(1500);
   check(await page.evaluate(() => loretile.store.current.state) === gid3, 'filling goes back to «Пустой 3»');
   check(/Бухгалтер/.test(await pile()) && /роль/.test(await pile()),

@@ -56,12 +56,16 @@
    the Learning model, `fold/learning-model-id`) or \"ontology\" (it
    describes types) — with its search
    settings (`search`, `embed`), or {:error …}. Read BEFORE the new graph's
-   lock: it reads the ontology graph."
+   lock (graphs/asked): it reads the ontology graph. One the writer may not view
+   (graphs/viewed?) is no graph on this server, in the same words. JSON that is
+   no text in either's place: refused (:status 422)."
   [{:keys [title ontology search embed]}]
-  (let [ontology (if (str/blank? ontology) fold/learning-model-id ontology)
-        o (when-not (= fold/types-ontology ontology) (graphs/kg-of ontology))
+  (let [text? (every? #(or (nil? %) (string? %)) [title ontology])
+        ontology (if (and text? (str/blank? ontology)) fold/learning-model-id ontology)
+        o (when (and text? (not= fold/types-ontology ontology)) (graphs/viewed-kg ontology))
         copy (when o (fold/ontology-copy-op (:kg o) ontology (:last-id o)))]
     (cond
+      (not text?) {:status 422 :error "\"title\" and \"ontology\" of a new graph are texts"}
       (str/blank? title) {:error "a new graph needs a title"}
       (and (not= fold/types-ontology ontology) (nil? o)) {:error (str "no graph " ontology " on this server")}
       (and o (nil? copy)) {:error (str ontology " is not a whole ontology yet: it needs at least one type, and no problems")}
@@ -77,10 +81,12 @@
    (`fold/ontology-copy-op` at that graph's head) — judged on the data as a
    migration: a type the model lacks (the patch's nodes retype them), a
    field newly required that nodes lack is refused, naming them — or
-   {:error …}."
+   {:error …}: one the writer may not view, unless the graph is on it, is not
+   on this server."
   [gid to]
-  (let [oid (if (= "latest" to) (:ontology (some #(when (= gid (:id %)) %) (graphs/list-graphs))) to)
-        o (when (schema/graph-id? oid) (graphs/kg-of oid))]
+  (let [on (when (schema/graph-id? gid) (get-in (graphs/heads gid) [:graph :ontology]))
+        oid (if (= "latest" to) on to)
+        o (when (schema/graph-id? oid) (if (= oid on) (graphs/kg-of oid) (graphs/viewed-kg oid)))]
     (cond
       (not (schema/graph-id? oid)) {:error (str gid " is on no ontology graph: nothing to update")}
       (nil? o) {:error (str "its ontology graph " oid " is not on this server")}
@@ -119,21 +125,21 @@
       (lp/problem p) [400 {:error (lp/problem p)}]
       (not (lp/id? id)) [400 {:error "a patch needs an \"id\": the request's own id, so a resend is never stored twice"}]
       (and (:base p) (not (integer? (:base p)))) [400 {:error "base is an event count"}]
-      (:error made) [400 made]
+      (:error made) [(:status made 400) (dissoc made :status)]
       (:error latest) [400 latest]
       :else
       (let [now (System/currentTimeMillis)
             exists? (graphs/exists? gid)
+            ;; what puts the graph on an ontology: a new graph's start, a move to another or the latest
+            onto (vec (concat (when-not exists? made) (when latest [latest])))
             e {:ev/id id :ev/ns gid :ev/actor actor :ev/ts now :ev/recorded now :ev/type :change
-               :ev/request (request-hash p)}
+               :ev/request (request-hash p) :ops onto}
             r (if (and (not exists?) (nil? made) (not (graphs/deleted? gid)))
                 {:status 404 :error (str "no graph " gid " — send \"create\" to start it")}
                 (graphs/patch! gid e (:base p) (not exists?)
-                               (fn [ctx]
-                                 ;; the profile the patch's nodes meet: a new graph's copy, a moved one's latest
-                                 (let [copy (some (fn [[op a]] (when (= :graph-set op) (:ontology-copy a))) (concat (when-not exists? made) (when latest [latest])))
-                                       ops (lp/->ops p (cond-> ctx copy (assoc :profile copy)))]
-                                   (if (:error ops) ops (vec (concat (when-not exists? made) (when latest [latest]) ops)))))))]
+                               ;; the profile the patch's nodes meet: a new graph's copy, a moved one's latest
+                               (let [copy (some (fn [[op a]] (when (= :graph-set op) (:ontology-copy a))) onto)]
+                                 #(lp/->ops p (cond-> % copy (assoc :profile copy))))))]
         (cond
           (:duplicate r) [200 {:stored false :head (:head r) :seq (:seq r)}]
           (:error r) [(or (:status r) 422) (cond-> {:error (let [x (:error r)] (if (map? x) (:error x) x))}

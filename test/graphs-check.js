@@ -294,6 +294,25 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     `the top bar lists the recent graphs, the latest first, and all graphs (${menu.join(' | ')})`);
   check(await page.$eval('.graph-menu .graph-menu-head', (e) => e.textContent).catch(() => '') === 'Недавние',
     'under «Недавние» — the graphs opened in this browser, not all of them');
+  // Escape closes it, the focus back on its button; another address closes it too
+  await page.keyboard.press('Escape'); await sleep(200);
+  check(await page.$('.graph-menu') === null && await page.$('.menu-scrim') === null && await page.evaluate(() => document.activeElement.classList.contains('graph-name')),
+    'Escape closes the graph menu, the focus back on its button');
+  await page.click('.graph-name'); await sleep(250);
+  await page.evaluate(() => { location.hash = '#/graphs'; }); await sleep(400);
+  check(await page.$('.graph-menu') === null && await page.$('.graphs-page') !== null, 'and so does going to another page');
+  for (const [open, what] of [['.graphs-page .new-graph', 'the new graph dialog'], ['.entity-row.on .duplicate-graph', 'the duplicate dialog']]) {
+    await page.evaluate((o) => { const b = document.querySelector(o), d = b.closest('details'); if (d) d.open = true; b.focus(); }, open);
+    await page.keyboard.press('Enter'); await page.waitForSelector('.modal input');
+    const held = await G.dialogHolds(page, open);
+    check(held === '', `${what}: modal, named, Tab stays in it, Escape closes it, the focus back on its button` + (held && ' — ' + held));
+    // the row's «⋯» it was asked from is still open: Escape closes that too
+    if (/duplicate/.test(open)) {
+      await page.keyboard.press('Escape'); await sleep(200);
+      check(await page.$('details.more-menu[open]') === null, 'the row\'s «⋯» closes on Escape');
+    }
+  }
+  await page.click('.graph-name'); await sleep(250);
   await page.evaluate(() => [...document.querySelectorAll('.graph-menu .graph-pick')].find((a) => /SQL для аналитиков \(2\)/.test(a.textContent)).click());
   await app.loaded(page); await sleep(900);
   check((await bar()).title === 'SQL для аналитиков (2)' && await nodes() === demoNodes, 'picking one there opens it');
@@ -485,15 +504,27 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.setViewport({ width: 1280, height: 900 }); await sleep(200);
   }
 
+  // «Дублировать…» open, the browser's Back: a dialog never follows to the page under it
+  {
+    await page.goto(BASE + '#/home', { waitUntil: 'networkidle0' }); await sleep(400);
+    await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(400);
+    await page.evaluate(() => { const d = [...document.querySelectorAll('.more-menu')].find((x) => x.querySelector('.duplicate-graph')); d.open = true; d.querySelector('.duplicate-graph').click(); });
+    await page.waitForSelector('dialog .duplicate-form', { timeout: 5000 }).catch(() => {});
+    const up = await page.$('dialog .duplicate-form') !== null;
+    await page.goBack(); await sleep(500);
+    check(up && /#\/home/.test(page.url()) && await page.$('dialog[open]') === null, 'Back closes «Дублировать…»: ' + page.url());
+    await page.goto(BASE + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(300);
+  }
+
   // security review 2026-10-03: a log from another device is untrusted, so
   // import validates every event; this calls store internals, only on a dev build
-  if (await page.evaluate(() => typeof loretile !== 'undefined' && loretile.store && loretile.store.import_edn_BANG_)) {
+  if (await page.evaluate(() => typeof loretile !== 'undefined' && loretile.store && loretile.store.import_file_BANG_)) {
   // import validates every event against the schema — a crafted file (the way
   // a hostile course's exercise code would arrive) is refused whole, not
   // partly written. Append a malformed event and a good one; neither lands.
   const before = await nodes();
   const err = await page.evaluate(() => {
-    loretile.store.import_edn_BANG_('{:ev/type :concept-accepted :concept {:id "evil" :title 42}}\n{:ev/id "g" :ev/ns "x" :ev/actor "a" :ev/ts 0 :ev/type :concept-accepted :concept {:id "ok" :title "OK" :definition "d" :kind :definition}}', true);
+    loretile.store.import_file_BANG_('evil.edn', '{:ev/type :concept-accepted :concept {:id "evil" :title 42}}\n{:ev/id "g" :ev/ns "x" :ev/actor "a" :ev/ts 0 :ev/type :concept-accepted :concept {:id "ok" :title "OK" :definition "d" :kind :definition}}');
     const e = cljs.core.deref(loretile.store.last_error);
     return e ? String(cljs.core.get(e, cljs.core.keyword('error'))) : 'none';
   });
@@ -506,7 +537,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(/Файл не импортирован/.test(words) && /неизвестный вид события/.test(words) && !/\{:/.test(words) && !/unknown event type/.test(words),
     'the refusal is in words, no EDN: ' + words);
   await page.evaluate(() => {
-    loretile.store.import_edn_BANG_('{:ev/id "e-7" :ev/ns "x" :ev/actor "a" :ev/ts 0 :ev/type :change :ops [[:node-set "a" {:title "A"}] [:node-set "b" "oops"]]}', true);
+    loretile.store.import_file_BANG_('evil.edn', '{:ev/id "e-7" :ev/ns "x" :ev/actor "a" :ev/ts 0 :ev/type :change :ops [[:node-set "a" {:title "A"}] [:node-set "b" "oops"]]}');
   });
   await sleep(300);
   const op = await page.$eval('.error .error-text', (e) => e.firstChild.textContent).catch(() => '');

@@ -4,8 +4,11 @@
    never by its author or a viewer, only once every required check passed;
    rejected; the state in the versions rows. RELEASE CHECKS by a named
    client. EXPORT and IMPORT of a release as a bundle — the ontology version
-   needed here, the provenance kept, the target's own approval. Shipped
-   releases approved at seed; with sign-in off, at once."
+   needed here, the provenance kept, the target's own approval; what a
+   release does not hold (a node's documents, a course on it) stays, a graph
+   that changed since the question or holds the release already is refused,
+   one edited since is brought back to it.
+   Shipped releases approved at seed; with sign-in off, at once."
   (:require [clojure.data.json :as json]
             [clojure.edn :as edn]
             [clojure.test :refer [deftest is testing]]
@@ -57,8 +60,9 @@
     (let [t (.toString out "UTF-8")]
       [@status (if (= "release-export" op) (if (= 200 @status) t (edn/read-string t)) (try (edn/read-string t) (catch Exception _ t)))])))
 
-(defn- write! [gid actor & ops]
-  (let [r (graphs/append! gid [{:ev/id (str (random-uuid)) :ev/ns gid :ev/actor actor :ev/ts (System/currentTimeMillis) :ev/type :change :ops (vec ops)}] nil)]
+(defn- write! "Ops by a writer who views every graph." [gid actor & ops]
+  (let [r (binding [graphs/*views?* (constantly true)]
+            (graphs/append! gid [{:ev/id (str (random-uuid)) :ev/ns gid :ev/actor actor :ev/ts (System/currentTimeMillis) :ev/type :change :ops (vec ops)}] nil))]
     (assert (nil? (:error r)) (pr-str r))))
 
 (defn- uniq [s] (str "urn:test:releases:" s "-" (subs (str (random-uuid)) 0 8)))
@@ -147,6 +151,8 @@
               [:edge-set "l1" :owed-by "p1" {}])
       (access/created! D {:id maker})
       (access/grant! D checker :editor maker)
+      ;; a release comes in on an ontology of THIS server: who brings it in views that ontology
+      (doseq [p [maker checker]] (access/grant! O p :viewer "a-setup"))
       (call "publish" {:graph D} :login "maker@acme.com")
       (is (= 200 (first (call "release-approve" {:graph D :version "r1"} :login "checker@acme.com"))))
       (let [[s text] (call "release-export" {:graph D :version "r1"} :login "checker@acme.com")
@@ -194,10 +200,85 @@
           (is (= 409 (first (call "release-export" {:graph D :version "r2"} :login "maker@acme.com"))) "proposed: not exported")
           (is (= 200 (first (call "release-approve" {:graph D :version "r2"} :login "checker@acme.com"))))
           (let [[_ text] (call "release-export" {:graph D :version "r2"} :login "maker@acme.com")
+                head (graphs/head T)
+                [ps pb] (call "release-import" (str "{\"graph\":\"" T "\",\"bundle\":" text ",\"preview\":true}") :login "maker@acme.com")
+                _ (is (= [200 {:preview true :nodes 2 :removed 1 :changed 1 :added 1 :links {:removed 1 :changed 0 :added 0} :ontology (str O ":1.0.0") :source {:graph D :version "r2" :title "Definitions"} :head head}]
+                         [ps pb]) "asked first: what it would replace")
+                _ (is (= [head nil] [(graphs/head T) (row T "r2")]) "and nothing is written")
                 [s b] (call "release-import" (str "{\"graph\":\"" T "\",\"bundle\":" text "}") :login "maker@acme.com")]
             (is (= [200 "r2" false] [s (:version b) (:created? b)]) (pr-str b))
             (is (= (get-in (json/read-str text) ["source" "hash"]) (:hash b)) "the same hash as the source's r2")
-            (is (= #{"l1" "l2"} (set (keys (get-in (graphs/kg-of T) [:kg :concepts]))))))))))))
+            (is (= #{"l1" "l2"} (set (keys (get-in (graphs/kg-of T) [:kg :concepts])))))))
+        (testing "a release that changes links only: the preview counts them — one gone, one changed, one new"
+          (let [loan (fn [p note] [:edge-set "l1" :owed-by p (cond-> {} note (assoc :properties {"note" note}))])
+                parties (for [p ["p1" "p2" "p3"]] [:node-set p {:kind :Party :title p}])]
+            (apply write! T maker (concat parties [(loan "p1" nil) (loan "p2" "old")]))
+            (apply write! D maker (concat parties [(loan "p2" "new") (loan "p3" nil)])))
+          (is (= "r3" (:version (second (call "publish" {:graph D} :login "maker@acme.com")))))
+          (is (= 200 (first (call "release-approve" {:graph D :version "r3"} :login "checker@acme.com"))))
+          (let [[_ text] (call "release-export" {:graph D :version "r3"} :login "maker@acme.com")
+                [_ b] (call "release-import" (str "{\"graph\":\"" T "\",\"bundle\":" text ",\"preview\":true}") :login "maker@acme.com")]
+            (is (= {:removed 0 :changed 0 :added 0 :links {:removed 1 :changed 1 :added 1}} (select-keys b [:removed :changed :added :links]))))))))))
+
+(deftest an-import-keeps-what-a-release-does-not-hold
+  (let [O (uniq "onto") D (uniq "defs") T (uniq "target")
+        source (fn [] (graphs/kg-of T))
+        release! (fn [gid] (let [[s b] (versions/publish! gid {:who "a"})]
+                             (is (= 200 s) (pr-str b))
+                             (versions/approved! gid (:version b) nil {"auto" true})
+                             (json/read-str (json/write-str (second (versions/export gid (:version b)))))))
+        import! (fn [bundle & {:as opts}] (versions/import! T bundle (merge {:actor "a-imp"} opts)))
+        links (fn [] (set (map (juxt :from :type :to) (:edges (:kg (source))))))]
+    (ontology! O)
+    (write! D "a-anna" [:graph-set {:ontology O :title "Definitions"}])
+    (write! D "a-anna" [:node-set "l1" {:kind :Loan :title "Loan 1"}] [:node-set "p1" {:kind :Party :title "Anna"}] [:edge-set "l1" :owed-by "p1" {:properties {"note" "new"}}])
+    (write! T "a-anna" [:graph-set {:ontology O :title "Target"}])
+    (write! T "a-anna" [:node-set "l1" {:kind :Loan :title "Old" :color "red" :properties {"state" "open"}}] [:node-set "p1" {:kind :Party :title "Anna"}]
+            [:edge-set "l1" :owed-by "p1" {:properties {"note" "old" "rate" 3}}] [:node-set "x1" {:kind :Party :title "Leaves"}]
+            [:node-set "doc" {:is :source :title "Contract"}] [:edge-set "l1" :grounded-in "doc" {}] [:edge-set "x1" :grounded-in "doc" {}])
+    (write! T "a-anna" [:node-set "l1" {:tags ["core"]}] [:edge-set "l1" :owed-by "p1" {:justification "the contract says so"}])
+    ;; a proposal of a node the release brings waits here, with a property nobody released
+    (write! D "a-anna" [:node-set "n1" {:kind :Loan :title "New" :definition nil}])
+    (write! T "mcp" [:node-set "n1" {:kind :Loan :title "Guess" :status :proposed :provenance :llm-drafted :properties {"state" "guessed"}}])
+    (let [r1 (release! D) head (graphs/head T)
+          [ps pb] (import! r1 :preview true)]
+      (testing "asked first: the links to documents of a node that goes are among those that go; the graph's head"
+        (is (= [200 {:nodes 3 :removed 1 :changed 1 :added 1 :links {:removed 1 :changed 1 :added 0} :head head}]
+               [ps (select-keys pb [:nodes :removed :changed :added :links :head])]) (pr-str pb)))
+      (testing "the graph moved since the question: refused, the colleague's node still there"
+        (write! T "a-late" [:node-set "late" {:kind :Party :title "Late"}])
+        (is (= [409 :graph-moved (inc head)] ((juxt first (comp :error second) (comp :head second)) (import! r1 :base head))))
+        (is (= (inc head) (graphs/head T)))
+        (is (= [2 (inc head)] ((juxt :removed :head) (second (import! r1 :preview true)))) "asked again: the new numbers"))
+      (testing "a changed node is written in place: what the release does not hold stays, what it lacks goes"
+        (let [[s b] (import! r1 :base (inc head)) kg (:kg (source))]
+          (is (= [200 "r1"] [s (:version b)]) (pr-str b))
+          (is (= (get-in r1 ["source" "hash"]) (:hash b)) "exactly the release")
+          (is (= #{["l1" :grounded-in "doc"] ["l1" :owed-by "p1"]} (links)))
+          (is (= {:title "Loan 1" :tags ["core"] :added-by "a-anna"} (select-keys (get-in kg [:concepts "l1"]) [:title :tags :added-by :color :properties])))
+          (is (= [{"note" "new"} "the contract says so"] ((juxt :properties :justification) (first (filter #(= :owed-by (:type %)) (:edges kg))))))))
+      (testing "the same release again: refused before anything is written, asked or not"
+        (let [head (graphs/head T)]
+          (doseq [r [(import! r1 :preview true) (import! r1 :base head) (import! r1)]]
+            (is (= [409 :unchanged "r1"] ((juxt first (comp :error second) (comp :last second)) r))))
+          (is (= head (graphs/head T)))))
+      (testing "edited since: the last release is brought back, and no new one is made of it — what it changed, its importer has not read"
+        (write! T "a-anna" [:node-set "l1" {:title "Spoiled"}] [:edge-set "l1" :owed-by "p1" {:properties {"note" "spoiled"}}])
+        (write! T "a-imp" [:node-set "l1" {:reviewed true}] [:node-set "p1" {:reviewed true}] [:edge-set "l1" :owed-by "p1" {:reviewed true}])
+        (is (= [200 {:graph T :version "r1" :hash (get-in r1 ["source" "hash"]) :created? false}] (import! r1 :base (:head (second (import! r1 :preview true))))))
+        (is (= ["Loan 1" ["r1"]] [(get-in (:kg (source)) [:concepts "l1" :title]) (map :version (versions/versions T))]))
+        (let [kg (:kg (source)) l1 (get-in kg [:concepts "l1"])]
+          (is (= [nil nil "a-imp"] (map #(get-in % [:reviewed :by]) [l1 (first (filter #(= :owed-by (:type %)) (:edges kg))) (get-in kg [:concepts "p1"])])))))
+      (testing "a course's target: changed by a release, or refused by the question itself when the release lacks it"
+        (write! T "a-anna" [:node-set "c1" {:is :course :title "Course" :targets [["l1" :novice]]}])
+        (write! D "a-anna" [:node-set "l1" {:title "Loan one"}])
+        (let [r2 (release! D)]
+          (is (= [200 200] [(first (import! r2 :preview true)) (first (import! r2))]))
+          (is (= ["Loan one" [["l1" :novice]]] ((juxt #(get-in % [:concepts "l1" :title]) #(get-in % [:courses "c1" :targets])) (:kg (source))))))
+        (write! D "a-anna" [:node-remove "l1"])
+        (let [r3 (release! D)]
+          (is (= [422 {:error :in-course :detail "l1"}] ((juxt first (comp :error second)) (import! r3 :preview true))
+                 ((juxt first (comp :error second)) (import! r3)))))))))
 
 (deftest shipped-releases-are-approved-at-seed
   (let [O "urn:loretile:demo:releases-test-onto" D "urn:loretile:demo:releases-test-defs"

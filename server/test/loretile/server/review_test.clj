@@ -206,7 +206,7 @@
         (is (= 403 (post {"Sec-Fetch-Site" "cross-site"})))
         (is (= 403 (post {"Referer" "https://evil.example/page"})))
         (is (= 200 (post {"Sec-Fetch-Site" "same-origin"})))
-        (is (= 200 (post {"Origin" "http://loretile.local:8080" "Host" "loretile.local:8080"})) "its own host")
+        (is (= 200 (post {"Origin" "http://loretile.local:8080" "X-Loretile" "1"})) "the app's own header, on plain http")
         (is (= 200 (post {})) "no browser at all: no ambient credential to abuse")
         (is (= 200 (st (call "GET" "/api/graphs" :login "p@acme.com" :headers {"Origin" "https://evil.example"}))) "a GET is no write")))))
 
@@ -294,3 +294,20 @@
   (with-redefs [config/get-in-config (let [cfg (-> @config/current (assoc-in [:llm :url] "http://127.0.0.1:9/never") (assoc-in [:server :max-request-mb] 1))]
                                        (fn [path] (get-in cfg path)))]
     (is (= 413 (st (call "POST" "/api/llm" :body (byte-array (inc (* 1024 1024)) (byte 32))))))))
+
+;; --- names with a slash ------------------------------------------------------------------
+
+(deftest a-name-with-a-slash-is-answered-and-kept-whole
+  (signed-in
+   #(let [G (uniq "units") props {"km/h" "50" "a/b/c" "1" "/x" "2"}
+          talk (fn [b] (json/read-str (second (call "POST" "/api/graph/conversations" :login "p@acme.com" :body (json/write-str (assoc b :graph G))))))]
+      (graph! G "a-1") (owned G "p@acme.com")
+      (let [id (get (talk {:op "start" :target {:kind "graph"} :text "?" :ai true
+                           :cards [{:id "k1" :kind "node" :node "n1" :title "N" :properties props}]}) "id")]
+        ;; a watch's report into it, its nodes named by id; then a message: what is stored is read and written again
+        (conversations/notify! G {:id id :text "+1" :data {:named props} :mentions []})
+        (talk {:op "post" :id id :text "!"})
+        (is (= [props props]
+               (let [[a b] (get-in (json/read-str (second (call "POST" "/api/conversations" :login "p@acme.com" :body {}))) ["conversations" 0 "messages"])]
+                 [(get-in a ["cards" 0 "properties"]) (get-in b ["watch" "named"])]))
+            "a card's properties and a watch's names, stored again and answered: as they were given")))))

@@ -2,10 +2,19 @@
 // a curated graph. Spawns the built server on the SQL demo, speaks JSON-RPC
 // over stdio, and checks the handshake, the tool list and the reads.
 // Usage: node test/mcp-check.js [out/mcp.js] [test/fixtures/sql.ru.edn]
+require('./lib/tmp');
 const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const SERVER = process.argv[2] || path.join(__dirname, '..', 'out', 'mcp.js');
-const LOG = process.argv[3] || path.join(__dirname, 'fixtures', 'sql.ru.edn');
+// the server reads a log's ontology from the file beside it (mcp/sibling-model): the fixture and the Learning model side by side
+const beside = (...files) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-log-'));
+  for (const f of files) fs.copyFileSync(f, path.join(dir, path.basename(f)));
+  return path.join(dir, path.basename(files[0]));
+};
+const LOG = process.argv[3] || beside(path.join(__dirname, 'fixtures', 'sql.ru.edn'), path.join(__dirname, '..', 'kg', 'demo', 'learning-model.ru.edn'));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
 
@@ -82,7 +91,6 @@ const text = (r) => (r.result && r.result.content && r.result.content[0].text) |
   srv.stdin.end();
 
   // --- with --sources: the document behind a node (2026-10-21) -------------------
-  const fs = require('fs'); const os = require('os');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-src-'));
   const docs = path.join(dir, 'docs'); fs.mkdirSync(docs);
   fs.writeFileSync(path.join(docs, 'ap.md'), '# AP\n\nVendors send invoices to ap@example.com.\n\nPayment runs happen every Thursday; approve by Wednesday EOD.\n');

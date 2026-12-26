@@ -55,7 +55,7 @@
 (defn- of [it rule] (some #(when (= rule (:rule %)) %) (:problems it)))
 
 (def every-rule #{"required" "kind" "min" "max" "pattern" "enum" "distinct" "unknown-field" "unknown-type" "unknown-relation"
-                  "relation-not-allowed" "too-many-links" "identity-taken" "unknown-node" "no-identity"})
+                  "relation-not-allowed" "too-many-links" "identity-taken" "unknown-node" "no-identity" "unreadable-id"})
 
 (def seen (atom #{}))
 (defn- note! [[_ body :as r]] (swap! seen into (mapcat #(map :rule (:problems %)) (:items body))) r)
@@ -134,6 +134,17 @@
     (is (= #{"no-identity"} (rules (item a "edges[5]"))))
     (is (false? (:ok a)))))
 
+(deftest an-id-that-does-not-read-back-is-named-per-item
+  (setup!)
+  (let [[status a] (note! (check {:graph O :nodes [{:id "Person" :title "Person"} {:id "Big Firm" :title "Firm"} {:id "Firma.Größe" :title "F"}]
+                                  :edges [{:from "Person" :relation "works in" :to "Firma.Größe"} {:from "Person" :relation "работает-в" :to "Firma.Größe"}]}))]
+    (is (= 200 status))
+    (is (= {"nodes[0]" #{} "nodes[1]" #{"unreadable-id"} "nodes[2]" #{} "edges[0]" #{"unreadable-id"} "edges[1]" #{}}
+           (into {} (map (juxt :ref rules)) (:items a))))
+    (is (= {:field "relation" :value "works in"} (select-keys (of (item a "edges[0]") "unreadable-id") [:field :value])))
+    (is (= {:field "id" :value "Big Firm"} (select-keys (of (item a "nodes[1]") "unreadable-id") [:field :value])))
+    (is (re-find #"\"works in\".* no spaces" (:message (of (item a "edges[0]") "unreadable-id"))))))
+
 (deftest a-data-graph-counts-its-nodes-links-and-identities
   (setup!)
   (let [head (:events (graphs/kg-of D))
@@ -205,5 +216,5 @@
   "In order: every rule code is counted after the others ran."
   []
   (one-object-many-problems) (objects-each-against-the-type) (nodes-and-edges-against-an-ontology)
-  (a-data-graph-counts-its-nodes-links-and-identities) (bad-shapes-are-400) (the-mcp-tool-answers-as-the-endpoint)
+  (an-id-that-does-not-read-back-is-named-per-item) (a-data-graph-counts-its-nodes-links-and-identities) (bad-shapes-are-400) (the-mcp-tool-answers-as-the-endpoint)
   (every-rule-code-comes-up))

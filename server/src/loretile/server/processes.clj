@@ -113,7 +113,7 @@
 (defn- state-counts
   "Cases by state in cases graph `cg` — ONE query, as the viewer: {state n}."
   [cg p]
-  (let [{:keys [steps]} (scenes/run-view cg (str "MATCH (c:`" p "/Case`) RETURN c.`" p "/state` AS state, count(c) AS cases") {:cap 50})]
+  (let [{:keys [steps]} (graphs/if-readable #(scenes/run-view cg (str "MATCH (c:`" p "/Case`) RETURN c.`" p "/state` AS state, count(c) AS cases") {:cap 50}))]
     (into {} (for [[s n] (:rows (:table (peek steps))) :when (and (string? s) (number? n))] [s n]))))
 
 (defn- end-counts
@@ -146,7 +146,7 @@
         ids (mapv :id gs)
         rows (vec (for [{:keys [id title archived]} (sort-by #(str/lower-case (str (:title %))) gs)
                         :when (and (not archived) (not (re-find cases-re id)) (may? id who))
-                        :let [h (graphs/heads id)]
+                        :let [h (graphs/if-readable #(graphs/heads id))]
                         :when (and h (not (:ontology-graph? h)) (not (fold/records-graph? h)))
                         :let [p (prefix-of id)] :when p
                         :let [kg (:kg (graphs/kg-of id))

@@ -174,7 +174,9 @@ header h1 { font-size: 19px; margin: 0; letter-spacing: .4px; cursor: pointer; }
 .error { background: #b3402e; color: #fff; padding: 8px 18px; display: flex;
   justify-content: space-between; align-items: center; }
 .error button { background: transparent; border: none; color: #fff; }
-.error button.retry { border: 1px solid rgba(255,255,255,.7); border-radius: 8px; padding: 4px 12px; margin-left: auto; margin-right: 6px; white-space: nowrap; }
+.error .retry { font-size: 14px; border: 1px solid rgba(255,255,255,.7); border-radius: 8px; padding: 4px 12px; margin-left: auto; margin-right: 6px; white-space: nowrap; color: #fff; text-decoration: none; }
+.error .retry + .retry { margin-left: 0; }
+@media (max-width: 700px) { .error:has(.start-again) { flex-wrap: wrap; row-gap: 6px; } .error:has(.start-again) .error-text { flex: 1 0 100%; } }
 .modal .form .error { border-radius: 8px; margin: 6px 0 10px; padding: 8px 12px; }
 /* an edit of a field that found no connection: kept as typed, said so (store/unsaved) */
 .unsaved-mark { grid-column: 1 / -1; justify-self: end; display: inline-flex; align-items: center; gap: 8px;
@@ -354,6 +356,11 @@ label.check input { width: auto; margin: 0; }
   width: 100%; box-shadow: 0 12px 40px rgba(0,0,0,.35);
   /* a type's required fields can make it tall: it scrolls, never past the screen */
   max-height: calc(100dvh - 40px); overflow-y: auto; }
+/* a dialog (loretile.overlay): the browser's <dialog> as the shade over the page, its box inside */
+dialog.modal, dialog.cmd-scrim { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; color: inherit; }
+dialog.cmd-scrim { padding: 0; }
+dialog:not([open]) { display: none; }
+dialog::backdrop { background: none; }
 .modal h3 { margin: 0 0 6px; font-size: 15px; display: flex; align-items: center; gap: 6px; }
 .edge-btn { text-align: left; }
 
@@ -914,9 +921,9 @@ select.node-type { margin-bottom: 8px; }
 .changeset-badge .ico { width: 16px; height: 16px; }
 .drawer .changeset-row .ico { opacity: .45; }
 .card-change.chg-remove { border-left-color: #b3402e; }
-.card-change .chg-line { margin: 4px 0; font-size: 13px; }
-.card-change .chg-line s { color: var(--muted); }
-.card-change .chg-line ins { text-decoration: none; font-weight: 600; }
+.card .chg-line { margin: 4px 0; font-size: 13px; }
+.card .chg-line s { color: var(--muted); }
+.card .chg-line ins { text-decoration: none; font-weight: 600; }
 
 /* the graph as it stood (store/as-of): a clock in the map tools, a popover
    with ONE date question (the second clock under «More»); while set, a banner
@@ -2258,6 +2265,7 @@ svg.kind-ico.proc-kind { --kind: var(--accent); }
   padding: 10px 0; margin-bottom: -10px; background: var(--card); border-top: 1px solid var(--line); z-index: 1; }
 .wizard-foot .btn { min-height: 40px; }
 .wizard-foot .wizard-back { margin-right: auto; }
+.wizard-unkept { flex-basis: 100%; }
 .wizard-draft { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px;
   background: var(--accent-soft); font-size: 13px; }
 .wizard-review { display: flex; flex-direction: column; gap: 10px; }
@@ -2373,7 +2381,9 @@ button.fx-pick { cursor: pointer; }
 
 /* the start dialog */
 /* an add-on action's form (loretile.actions/dialog): the add dialog's shell, a full-screen sheet at ≤ 700 px */
-.action-dialog { max-width: 560px; gap: 10px; padding-bottom: 0; }
+.action-dialog { max-width: 560px; gap: 10px; }
+/* no padding under the sticky footer: what scrolls showed through it (.modal .form's won over .action-dialog's own) */
+.modal .action-dialog { padding-bottom: 0; }
 .action-dialog-head { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 2px; }
 .action-dialog-titles { min-width: 0; flex: 1; }
 .action-dialog-head h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }

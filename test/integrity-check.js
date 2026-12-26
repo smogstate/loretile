@@ -80,7 +80,7 @@ for (const line of fs.readFileSync(__dirname + '/../test/fixtures/vineyard.ru.ed
     }
     return false;
   };
-  const clickLive = async (sel) => { const els = await page.$$(sel); await els[els.length - 1].click(); await sleep(300); };
+  const clickLive = async (sel) => { await page.waitForSelector(sel, { timeout: 15000 }); const els = await page.$$(sel); await els[els.length - 1].click(); await sleep(300); };
   const ask = async (q) => {
     await page.type('.learn .composer textarea', q);
     await page.keyboard.press('Enter');

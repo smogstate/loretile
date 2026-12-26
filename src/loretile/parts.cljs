@@ -13,7 +13,9 @@
 
    A form's state is plain data, one ITEM: {:kind :title :props :links {rel
    [entry]}}, an entry {:key n :node item} (a part, or a new node a reference
-   names) or {:key n :to id :title :kind} (a node picked). `tree-of` turns it
+   names) or {:key n :to id :title :kind} (a node picked); `:whys` beside its
+   `:props` while something typed there was not taken (fields/held), `:typed`
+   {rel text} a name typed into a reference's search and not picked. `tree-of` turns it
    into `ops/accept-whole`'s tree — ONE change — and `input-of` into what an
    add-on's action receives."
   (:require [clojure.string :as str]
@@ -67,13 +69,15 @@
 
 (defn problems
   "What is wrong with item `it` itself (not its parts) under profile `p`:
-   {:title? true when a sub-item has no name, :fields {name [reason]} of its
-   required fields, :few {rel [have min]}} — empty when it is whole. `top?`:
-   the form's own node, whose name the caller asks for."
+   {:title? true when a sub-item has no name, :fields {name [reason]} and :bad
+   {name words} of its required fields (fields/with-typed), :few {rel [have
+   min]}, :unpicked {rel text} a name standing in its search} — empty when it
+   is whole. `top?`: the form's own node, whose name
+   the caller asks for."
   [p it top?]
   (let [req (required-fields p (:kind it))
-        fps (when req (select-keys (typing/node-problems p {:kind (:kind it) :properties (select-keys (:props it) (map :name req))} false)
-                                   (map :name req)))
+        names (map :name req)
+        fps (when req (select-keys (typing/node-problems p {:kind (:kind it) :properties (select-keys (:props it) names)} false) names))
         few (into {} (for [{:keys [relation min] :as rel} (relations p (:kind it))
                            :let [es (get-in it [:links relation])
                                  have (count es)
@@ -82,9 +86,9 @@
                                          (when (and min (< have min)) [have min]))]
                            :when short]
                        [relation short]))]
-    (cond-> {}
+    (cond-> (fields/with-typed fps (:whys it) names)
       (and (not top?) (str/blank? (:title it))) (assoc :title? true)
-      (seq fps) (assoc :fields fps)
+      (seq (:typed it)) (assoc :unpicked (:typed it))
       (seq few) (assoc :few few))))
 
 (defn all-problems
@@ -103,7 +107,7 @@
   "`all-problems` but the top item's own fields and name — the caller's form
    judges those: what of the PARTS and REFERENCES stops a submit."
   [p it]
-  (vec (keep (fn [[path ps]] (let [ps (if (seq path) ps (select-keys ps [:few]))] (when (seq ps) [path ps])))
+  (vec (keep (fn [[path ps]] (let [ps (if (seq path) ps (select-keys ps [:few :unpicked]))] (when (seq ps) [path ps])))
              (all-problems p it))))
 
 ;; --- the one change, the add-on's input --------------------------------------------
@@ -169,12 +173,13 @@
    title, its type and its key; ↑ ↓ Enter Escape, a tap. `taken` ids are
    left out; `on-pick` (fn [{:id :title :kind}]). `label` names it for a
    screen reader. `graph`: the graph searched (nil: the open one) — an
-   action's form picks in the action's graph."
+   action's form picks in the action's graph. `on-typed` (fn [text]) hears what
+   stands in it, \"\" once picked: a name typed is no node yet."
   [_]
   (let [id (str "pick-" (swap! pick-n inc))
         st (r/atom {:q "" :open? false :hits [] :at 0})
         timer (atom nil)]
-    (fn [{:keys [kinds taken on-pick label graph]}]
+    (fn [{:keys [kinds taken on-pick on-typed label graph] :or {on-typed identity}}]
       (let [g (or graph @store/current)
             kg (if (= g @store/current) (store/kg) (store/kg-of g)) p (store/profile-of kg)
             {:keys [q open? hits at busy?]} @st
@@ -198,7 +203,7 @@
                                                  (swap! st assoc :busy? false :hits (vec (take 12 (concat found (remove (comp ids :id) local)))))))))
                                    (p/catch (fn [_] (swap! st assoc :busy? false))))
                               (if (str/blank? q) 0 150)))))
-            pick! (fn [h] (when h (on-pick h) (reset! st {:q "" :open? false :hits [] :at 0}) (when-let [el (js/document.getElementById id)] (set! (.-value el) ""))))]
+            pick! (fn [h] (when h (on-typed "") (on-pick h) (reset! st {:q "" :open? false :hits [] :at 0}) (when-let [el (js/document.getElementById id)] (set! (.-value el) ""))))]
         [:div.picker
          [:input.picker-input
           {:id id :type "search" :role "combobox" :autoComplete "off"
@@ -208,7 +213,7 @@
            ;; semi-controlled: the map redraws every tick (CLAUDE.md gotcha)
            :default-value ""
            :on-focus #(when-not open? (ask! (.. % -target -value)))
-           :on-input #(ask! (.. % -target -value))
+           :on-input #(let [q (.. % -target -value)] (on-typed (str/trim q)) (ask! q))
            :on-blur #(js/setTimeout (fn [] (swap! st assoc :open? false)) 150)
            :on-key-down (fn [^js e]
                           (case (.-key e)
@@ -241,6 +246,8 @@
 
 (defn- few-line [[have mn]] (t :ui/parts-too-few {"{min}" mn "{have}" have}))
 
+(defn- unpicked-line [q] (t :ui/ref-unpicked {"{q}" q}))
+
 (defn- sub-item
   "One part (or a new node a reference names) at `path` of the form `st`:
    its type when the relation allows several, its name, its required fields,
@@ -256,7 +263,7 @@
       (if (< 1 (count to))
         [:select.part-type {:value (typing/key-name k) :aria-label (t :ui/type-word)
                             :on-change #(let [nk (keyword (.. % -target -value))]
-                                          (swap! st update-in path assoc :kind nk :props {} :links {}))}
+                                          (swap! st assoc-in path (assoc (item nk) :title (:title it))))}
          (for [x to] ^{:key (str x)} [:option {:value (typing/key-name x)} (type-label p x)])]
         [:span.type-chip (type-label p k)])
       [:button.icon-btn.part-x {:type "button" :title (t :ui/remove) :aria-label (t :ui/remove) :on-click on-remove}
@@ -268,9 +275,8 @@
      (when (:title? ps) [:span.field-why {:role "alert"} (t :ui/parts-name-it)])
      (when req
        ^{:key (str k)}
-       [fields/form req (:props it)
-        (fn [n v] (swap! st update-in (conj path :props) #(if (nil? v) (dissoc % n) (assoc % n v))))
-        (:fields ps) {:scope ::part}])
+       ;; its folds and drafts its own: by its entry's key, never shared with another part
+       [fields/held req st path (:fields ps) {:scope [::part (:key (get-in @st (pop path)))]}])
      (when (< depth max-depth)
        [links-editor {:st st :path path :depth (inc depth) :tried? tried? :p p :graph graph}])]))
 
@@ -300,10 +306,14 @@
   [{:keys [st path depth tried? p rel create? graph]}]
   (let [{:keys [relation label to min max]} rel
         es (get-in @st (conj path :links relation))
-        few (when tried? (get-in (problems p (get-in @st path) (= [] path)) [:few relation]))
+        {few :few unpicked :unpicked} (when tried? (update-vals (select-keys (problems p (get-in @st path) (= [] path)) [:few :unpicked]) #(get % relation)))
+        typed (get-in @st (conj path :typed relation))
+        typed! (fn [q] (swap! st (fn [s] (let [m (cond-> (dissoc (get-in s (conj path :typed)) relation) (seq q) (assoc relation q))]
+                                           (if (seq m) (assoc-in s (conj path :typed) m)
+                                               (if (seq path) (update-in s path dissoc :typed) (dissoc s :typed)))))))
         drop! (fn [i] (swap! st update-in (conj path :links relation) (fn [xs] (vec (concat (subvec xs 0 i) (subvec xs (inc i)))))))
         open? (or (nil? max) (< (count es) max))]
-    [:fieldset.refs-group {:data-relation (typing/key-name relation) :class (when few "has-problem")}
+    [:fieldset.refs-group {:data-relation (typing/key-name relation) :class (when (or few unpicked) "has-problem")}
      [:legend (profile/heading label) (when (and min (pos? min)) [:span.field-req {:aria-hidden true} " *"])]
      (when (some :to es)
        [:div.ref-chips
@@ -319,13 +329,18 @@
         [sub-item {:st st :path (into path [:links relation i :node]) :depth depth :tried? tried? :to to :p p :graph graph :on-remove #(drop! i)}]))
      (when open?
        [:div.ref-pick
-        [picker {:kinds (set to) :graph graph :taken (set (keep :to es)) :label (t :ui/ref-search {"{type}" (if (= 1 (count to)) (type-label p (first to)) label)})
+        [picker {:kinds (set to) :graph graph :taken (set (keep :to es)) :on-typed typed! :label (t :ui/ref-search {"{type}" (if (= 1 (count to)) (type-label p (first to)) label)})
                  :on-pick (fn [{:keys [id title kind]}] (swap! st update-in (conj path :links relation) (fnil conj []) {:key (new-key) :to id :title title :kind kind}))}]
         (when (and create? (<= depth max-depth))
+          ;; the name typed into the search is the new one's
           [:button.btn.link.ref-new {:type "button"
-                                     :on-click #(swap! st update-in (conj path :links relation) (fnil conj []) {:key (new-key) :node (item (first to))})}
+                                     :on-click (fn [^js e]
+                                                 (when-let [^js el (.querySelector (.closest (.-currentTarget e) ".ref-pick") ".picker-input")] (set! (.-value el) ""))
+                                                 (typed! "")
+                                                 (swap! st update-in (conj path :links relation) (fnil conj []) {:key (new-key) :node (assoc (item (first to)) :title (str typed))}))}
            (t :ui/ref-new {"{type}" (if (= 1 (count to)) (type-label p (first to)) label)})])])
-     (when few [:p.field-why.parts-few {:role "alert"} (few-line few)])]))
+     (when unpicked [:p.field-why.ref-unpicked {:role "alert"} (unpicked-line unpicked)])
+     (when (and few (not unpicked)) [:p.field-why.parts-few {:role "alert"} (few-line few)])]))
 
 (defn links-editor
   "The parts and references of the item at `path` of form `st` (an r/atom
@@ -346,19 +361,21 @@
   "The problems of a form's PARTS and REFERENCES in one line (each said in
    place too), or nil: «Parts: Endpoint — name it; …»."
   [p it]
-  (let [xs (for [[path {:keys [title? fields few]}] (blocking p it)
-                 :let [x (get-in it path)]]
+  (let [xs (for [[path {:keys [title? fields bad few unpicked]}] (blocking p it)
+                 :let [x (get-in it path) f-label #(or (some (fn [f] (when (= % (:name f)) (fields/field-label f))) (required-fields p (:kind x))) %)]]
              (str (if (seq path) (str (type-label p (:kind x)) (when (seq (:title x)) (str " «" (:title x) "»"))) "")
                   (when (seq path) " — ")
                   (str/join "; " (concat (when title? [(t :ui/parts-name-it)])
                                          (for [[f ps] fields] (str f ": " (str/join ", " (map #(fields/why-text % {:name f}) ps))))
-                                         (for [[rel x] few] (str (profile/heading (profile/label p rel)) ": " (few-line x)))))))]
+                                         (for [[f w] bad] (str (f-label f) ": " w))
+                                         (for [[rel q] unpicked] (str (profile/heading (profile/label p rel)) ": " (unpicked-line q)))
+                                         (for [[rel x] (apply dissoc few (keys unpicked))] (str (profile/heading (profile/label p rel)) ": " (few-line x)))))))]
     (when (seq xs) (str/join " · " xs))))
 
 (defn focus-first-problem!
   "The first part's name or field that is wrong, focused (inside `root`, a selector)."
   [root]
-  (some-> (js/document.querySelector (str root " .part-item.has-problem input, " root " .has-problem input")) .focus))
+  (some-> (js/document.querySelector (str root " .part-item.has-problem input, " root " .has-problem input, " root " [aria-invalid=true]")) .focus))
 
 ;; --- the popup: an existing node's parts and references --------------------------------
 
@@ -391,12 +408,14 @@
               [:button.btn.primary.part-save
                {:type "button"
                 :on-click (fn [_]
+                            (fields/commit-typed!)
+                            (let [x (get-in @st [:links relation 0 :node])]
                             (if (seq (all-problems p x))
                               (do (reset! tried true) (r/after-render #(focus-first-problem! ".part-new")))
                               (let [fresh (fresher (store/kg)) tree (tree-of x (fresh (:title x) from) fresh)]
                                 (store/after! (store/append! (ops/change (concat (:ops (ops/accept-whole tree))
                                                                                  [[:edge-set from relation (:id tree) {:status :accepted :provenance :authored}]])))
-                                              #(when (nil? %) (reset! st nil) (reset! tried false))))))}
+                                              #(when (nil? %) (reset! st nil) (reset! tried false)))))))}
                (t :ui/add)]
               [:button.btn {:type "button" :on-click #(reset! st nil)} (t :ui/cancel)]]]))))))
 

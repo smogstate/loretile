@@ -130,7 +130,7 @@ const focused = (page) => page.evaluate(() => document.activeElement && document
     const said = await page.evaluate(() => loretile.chat.run_why('retried|llm-failed-503'));
     check(/был недоступен/.test(said) && note.includes(said), '3. the retry\'s reason in the words chat/run-why gives it: ' + note);
     const det = await text(page, '.traj-row[data-row="model-1"] > .traj-details');
-    check(/extract/.test(det) && /test-model/.test(det) && /символов/.test(det), '3. part 1 (open: it was retried): task, AI model, the reply\'s size: ' + det);
+    check(/extract/.test(det) && /test-model/.test(det) && /\d символ(а|ов)?/.test(det), '3. part 1 (open: it was retried): task, AI model, the reply\'s size: ' + det);
     const chips = await page.$$eval('.traj-row[data-row="step-1"] .traj-chip', (cs) => cs.map((c) => c.tagName + ':' + c.textContent));
     check(chips.some((c) => /Кредитный комитет/.test(c)) && chips.some((c) => /Скоринг/.test(c)), '3. what it produced, as chips: ' + JSON.stringify(chips));
     check(await page.$('.traj-row[data-row="model-1"]') !== null && await page.$('.traj-row[data-row="tool-1"]') !== null, '3. under it: its AI model call and its tool call');

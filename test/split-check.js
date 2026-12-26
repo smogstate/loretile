@@ -101,8 +101,8 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
 
   // the author's one tap per kind: every topic, then every link; each still
   // passes the guard — the second direction of the pair closes a loop and is
-  // refused: the banner says why, the card stays at the end of the pile saying why, accept enabled
-  // (it could only be refused again), discard removes it
+  // refused: the card says why on itself (no banner), with no Accept — it could only be
+  // refused again —, discard removes it
   const allTopics = await page.$('.accept-all-topics');
   check(allTopics !== null && /Принять все темы \(12\)/.test(await allTopics.evaluate((e) => e.textContent)), 'one button accepts all 12 topics');
   await allTopics.click(); await sleep(400);
@@ -111,15 +111,14 @@ fs.writeFileSync(FIXTURE, Array.from({ length: 12 }, (_, i) =>
   const allLinks = await page.$('.accept-all-links');
   check(allLinks !== null, 'then the links, also in one tap');
   if (allLinks) await allLinks.click();
-  await page.waitForSelector('div.error', { timeout: 10000 }).catch(() => null);
-  const banner = await page.$eval('div.error', (e) => e.textContent).catch(() => '');
-  check(/замкнула бы цикл/.test(banner) && !/Цикл в requires/.test(banner), 'the refusal names the loop: ' + banner.slice(0, 90));
+  await page.waitForSelector('.cards .card-refused', { timeout: 10000 }).catch(() => null);
+  check(await page.$('div.error') === null, 'the refusal is the card\'s to say, not the banner\'s too');
   // the accepted card goes once the server confirms it; the refused one stays
   await page.waitForFunction(() => document.querySelectorAll('.cards .card').length <= 1, { timeout: 10000 }).catch(() => null);
-  const stuck = await page.$$eval('.cards .card', (cs) => cs.map((c) => ({ t: c.textContent, off: c.querySelector('button.primary') && c.querySelector('button.primary').disabled })));
+  const stuck = await page.$$eval('.cards .card', (cs) => cs.map((c) => ({ t: c.textContent, accept: !!c.querySelector('button.primary') })));
   const why = await page.$eval('.cards .card-refused', (e) => e.textContent).catch(() => '');
-  check(stuck.length === 1 && stuck[0].off === false && /замкнула бы цикл/.test(why),
-    'the refused card stays, says why on itself, its accept enabled to try again (Denis 2026-12-15) (' + stuck.length + ' left): ' + why.slice(0, 80));
+  check(stuck.length === 1 && !stuck[0].accept && /замкнула бы цикл: «[^»]+» —.+→ «/.test(why),
+    'the refused card stays, names the loop on itself, no Accept that could only be refused again (' + stuck.length + ' left): ' + why.slice(0, 120));
   const drop = await page.$('.cards .card button:not(.primary)');
   if (drop) { await drop.click(); await sleep(250); }
   check((await page.$$('.cards .card')).length === 0, 'discard removes it');

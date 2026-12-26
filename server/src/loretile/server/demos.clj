@@ -44,7 +44,7 @@
             [loretile.server.config :as config]
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
-            [loretile.server.log :refer [log]]
+            [loretile.server.log :refer [log passed-over]]
             [loretile.server.scenes :as scenes]
             [loretile.server.versions :as versions]
             [loretile.fold :as fold]
@@ -175,7 +175,7 @@
   (doseq [s slugs
           :let [f (io/file dir (str s ".filters.edn")) gid (schema/demo-id s)]
           :when (and (.isFile f) (graphs/exists? gid))]
-    (seed-filters-of! gid s (slurp f :encoding "UTF-8") loc)))
+    (passed-over (str "demo graph " gid ": its filters") #(seed-filters-of! gid s (slurp f :encoding "UTF-8") loc))))
 
 (defn seed-log!
   "Shipped log `text` as graph `gid`: seeded when the server lacks it,
@@ -217,8 +217,9 @@
   (doseq [s retired
           :let [gid (schema/demo-id s) fp (events/demo-log st gid)]
           :when (and (graphs/exists? gid) (not (str/starts-with? (str fp) "addon:")))]
-    (let [r (graphs/delete! gid)]
-      (log "retired demo" gid (if (:deleted r) "deleted" (str "kept: " (:error r)))))))
+    (passed-over (str "retired demo " gid)
+                 #(let [r (graphs/delete! gid)]
+                    (log "retired demo" gid (if (:deleted r) "deleted" (str "kept: " (:error r))))))))
 
 (defn seed!
   "Demos on, every demo of `slugs` (the Learning model always): seeded when
@@ -250,4 +251,6 @@
           (let [f (io/file dir (str file "." loc ".edn"))]
             (if-not (and (or on? always?) (not (gone gid)) (.isFile f))
               (recur more done)
-              (recur more (cond-> done (seed-log! gid (slurp f :encoding "UTF-8") strict? "") (conj gid))))))))))
+              (let [seed #(seed-log! gid (slurp f :encoding "UTF-8") strict? "")]
+                ;; into an empty database a broken shipped log stops the start (`seed-one!`); into one that holds graphs nothing does
+                (recur more (cond-> done (if strict? (seed) (passed-over (str "demo graph " gid) seed)) (conj gid)))))))))))

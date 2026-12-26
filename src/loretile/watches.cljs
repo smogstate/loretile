@@ -28,7 +28,7 @@
   (let [gid @store/current]
     (when (and gid (not (contains? @listed gid)))
       (swap! listed assoc gid [])
-      (-> (list! gid) (p/catch #(swap! listed dissoc gid))))
+      (-> (list! gid) (p/catch (fn [_] (sync/ask-again! #(swap! listed dissoc gid))))))
     (get @listed gid)))
 
 (defn watching
@@ -88,7 +88,7 @@
          [:span.row
           [:button.primary.watch-start
            {:on-click #(-> (watch! kind ref (cond-> {:report @report}
-                                              (= "count" @report) (assoc :line {:op @op :n (js/parseInt @n 10)})))
+                                              (= "count" @report) (assoc :line {:op @op :n (js/parseFloat @n)})))
                            (p/then (fn [_] (reset! open false) (said! (t :ui/watch-started))))
                            (p/catch fail))}
            (t :ui/watch)]

@@ -36,7 +36,7 @@
             (p/then (fn [text] (let [d (js->clj (js/JSON.parse text) :keywordize-keys true)]
                                  (swap! counts assoc gid (assoc d :head head)))))
             (p/catch (fn [_] nil))
-            (p/finally #(swap! asking disj k))))
+            (p/finally (fn [& _] (sync/ask-again! #(swap! asking disj k))))))
       c)))
 
 (defn unreviewed-count

@@ -10,6 +10,11 @@
 // phone and tablet with the footer in view and nothing off the screen; a type
 // without a wizard keeps the flat form. An add-on action whose form type has a
 // wizard sends the same body as the flat form: {action node graph values parts links}.
+// A personal value typed is not kept in the draft: the offer says which to enter
+// again, and an edit resumed keeps the one the node has.
+// A page left with a wrong value typed over a right one comes back with the right
+// one, no mark on it and nothing held against it (Back, «Продолжить черновик»); a
+// part's wrong value stops its page.
 // Usage: node test/wizard-check.js (starts its server: test/lib/app.js);
 // SHOTS=<dir> saves screenshots.
 const crypto = require('crypto');
@@ -42,7 +47,7 @@ const KEY = 'k'.repeat(40);
   await new Promise((ok) => srv.listen(0, ok));
   const port = srv.address().port;
   // signed in by the proxy (an action's ticket names a person); an admin, who may write
-  const app = await startApp({ demos: true, config: `:auth {:trust-headers true} :api {:clients {"flow" "tok-f"}} :clients {"flow" {:ticket-key "${KEY}"}}
+  const app = await startApp({ demos: true, env: { VAULT_KEY: Buffer.from([...Array(32).keys()]).toString('base64') }, config: `:auth {:trust-headers true} :api {:clients {"flow" "tok-f"}} :clients {"flow" {:ticket-key "${KEY}"}}
     :addons {"flow" {:url "http://127.0.0.1:${port}" :edge "http://localhost:${port}"
                      :actions [{:id "apply" :title "Apply" :type "Desk" :form "Application"}]}}` });
   const browser = await puppeteer.launch({
@@ -126,12 +131,22 @@ const KEY = 'k'.repeat(40);
     await page.type('.modal .part-item .part-title', 'Счёт');
     const method = await page.evaluateHandle(() => { const l = document.querySelector('.modal .part-item .field-name[data-field="method"]'); return document.getElementById(l.htmlFor); });
     await page.select(`.modal select#${await method.evaluate((e) => e.id)}`, 'GET');
-    const pth = await page.evaluateHandle(() => { const l = document.querySelector('.modal .part-item .field-name[data-field="path"]'); return document.getElementById(l.htmlFor); });
-    await pth.evaluate((e) => e.focus()); await page.keyboard.type('/invoices'); await page.keyboard.press('Tab'); await sleep(200);
+    const pth = () => page.evaluateHandle(() => { const l = document.querySelector('.modal .part-item .field-name[data-field="path"]'); return document.getElementById(l.htmlFor); });
+    const ptype = async (v) => { await (await pth()).evaluate((e) => { e.focus(); e.select(); }); await page.keyboard.type(v); await page.keyboard.press('Tab'); await sleep(200); };
+    await ptype('/invoices'); await ptype('invoices!');
+    await next();
+    check(await pageName() === 'endpoints' && await (await pth()).evaluate((e) => e.value) === 'invoices!', 'a part\'s field typed over with a wrong value: the page stays, the older one does not pass for it');
+    await ptype('/invoices');
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/1280-endpoints.png` });
     await next();
     check(await pageName() === 'production' && await progress() === 'Шаг 4 из 6 · В продакшене', 'the conditional page, asked: ' + await progress());
-    await typeIn('replicas', '3');
+    await typeIn('replicas', '3'); await typeIn('replicas', '1.5');
+    await back(); await next();
+    check(await pageName() === 'production' && await (await fieldEl('replicas')).evaluate((e) => e.value) === '3' && await page.$('.modal .wizard-page [aria-invalid=true]') === null,
+      'a wrong value left behind by Back: the page shows the value held, unmarked');
+    await next();
+    check(await pageName() === '_rest', 'and Next takes it: nothing is held against what is not on the screen — ' + await page.$eval('.modal .wizard-page', (e) => e.textContent).catch(() => ''));
+    await back();
     await back();
     check(await pageName() === 'endpoints' && await page.$$eval('.modal .part-item', (x) => x.length) === 1, 'Back: the page before, as it was left');
     await next(); await next();
@@ -161,6 +176,7 @@ const KEY = 'k'.repeat(40);
     await service();
     check(await page.$('.modal .wizard-draft .wizard-resume') !== null, 'reopened: «Продолжить черновик» offered');
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/1280-draft.png` });
+    await typeIn('slug', 'Bad Slug');   // typed before the draft is taken: it goes with the page it was typed on
     await page.click('.modal .wizard-resume'); await sleep(500);
     check(await pageName() === 'review' && /billing-api/.test(await page.$eval('.modal .wizard-review', (e) => e.textContent)), 'resumed where it was left, its values back');
     const b1 = await count();
@@ -214,9 +230,12 @@ const KEY = 'k'.repeat(40);
       nodes: [{ id: 'Desk', title: 'Desk' },
               { id: 'Application', title: 'Application', properties: { fields: { amount: { value: 'integer', min: 1, required: true }, note: { value: 'text' } },
                 wizard: [{ name: 'money', label: 'Money', fields: ['amount'] }, { name: 'security', label: 'Security', relations: ['pledges'] }] } },
+              { id: 'Customer', title: 'Customer', properties: { fields: { iban: { value: 'text', personal: true }, city: { value: 'text' } },
+                wizard: [{ name: 'who', label: 'Who', fields: ['title', 'iban', 'city'] }] } },
               { id: 'Collateral', title: 'Collateral', properties: { fields: { kind: { value: 'text', required: true } } } }],
       edges: [{ from: 'Application', relation: 'pledges', to: 'Collateral', properties: { label: 'pledges', owns: true, max: 2 } }] })).stored, 'an ontology: Application with a wizard');
-    check((await patch({ graph: DATA, id: 'd1', create: { title: 'Desk', ontology: ONT }, nodes: [{ id: 'desk', type: 'Desk', title: 'Front desk' }] })).stored, 'a desk');
+    check((await patch({ graph: DATA, id: 'd1', create: { title: 'Desk', ontology: ONT }, nodes: [{ id: 'desk', type: 'Desk', title: 'Front desk' },
+      { id: 'anna', type: 'Customer', title: 'Anna', properties: { iban: 'DE89 3704', city: 'Wien' } }] })).stored, 'a desk, and a customer');
     await page.evaluate((d, o) => {
       localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Desk" :ontology "${o}"} {:id "${o}" :title "Desk" :ontology "ontology"}]`);
       localStorage.setItem('loretile-graph', `"${d}"`); sessionStorage.clear();
@@ -242,6 +261,29 @@ const KEY = 'k'.repeat(40);
     check(JSON.stringify(g.d) === JSON.stringify({ action: 'apply', node: 'desk', graph: DATA, values: { amount: 500 },
       parts: [{ type: 'Collateral', title: 'Car', values: { kind: 'vehicle' }, parts: [], links: [], relation: 'pledges' }], links: [] }),
       'the edge got the flat form\'s body: ' + JSON.stringify(g.d));
+
+    // --- a personal value typed is not kept in the draft ----------------------------------------------
+    const personal = () => page.evaluate((d) => fetch('api/drafts', { method: 'POST', headers: { 'content-type': 'application/edn' },
+      body: `{:op "get" :target "edit ${d} anna"}` }).then((r) => r.text()), DATA);
+    const inp = (n) => page.evaluateHandle((n) => { const l = document.querySelector(`.panel .wizard-page .field-name[data-field="${n}"]`); return l && document.getElementById(l.htmlFor); }, n);
+    const over = async (n, text) => { await (await inp(n)).evaluate((e) => { e.focus(); e.select(); }); await page.keyboard.type(text); await page.keyboard.press('Tab'); await sleep(200); };
+    await page.goto(app.base + '#/g/' + encodeURIComponent(DATA) + '/c/anna', { waitUntil: 'networkidle0' }); await sleep(900);
+    await page.click('.panel .wizard-edit-btn'); await sleep(900);
+    check(await (await inp('iban')).evaluate((e) => e.value) === 'DE89 3704', 'an edit in pages shows the personal value');
+    await over('iban', 'AT61 1904'); await over('city', 'Graz');
+    await page.click('.panel .wizard-cancel'); await sleep(600);
+    const kept = await personal();
+    check(/Graz/.test(kept) && !/AT61/.test(kept) && /:unkept \["iban"\]/.test(kept), 'left half-way: the draft keeps the city, not the IBAN: ' + kept);
+    await page.click('.panel .wizard-edit-btn'); await sleep(900);
+    check(/Личные данные в черновике не хранятся — введите заново: Iban\./.test(await page.$eval('.panel .wizard-unkept', (e) => e.textContent).catch(() => '')), 'the offer says what to enter again');
+    await page.click('.panel .wizard-resume'); await sleep(900);
+    check(await (await inp('city')).evaluate((e) => e.value) === 'Graz' && await (await inp('iban')).evaluate((e) => e.value) === 'DE89 3704', 'resumed: the city typed, the IBAN the node has');
+    for (let i = 0; i < 3 && await page.$('.panel .wizard-next') !== null; i++) { await page.click('.panel .wizard-next'); await sleep(400); }
+    await page.click('.panel .wizard-submit'); await sleep(1200);
+    const iban = await page.evaluate((d) => fetch('api/graph/vault', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ graph: d, op: 'read', node: 'anna' }) }).then((r) => r.text()), DATA);
+    const log2 = await page.evaluate((d) => window.loretileLog(d), DATA);
+    check(/"city" "Graz"/.test(log2) && !/"iban" nil/.test(log2) && /DE89 3704/.test(iban), 'saved: the city changed, the IBAN still there: ' + iban);
   } finally {
     await browser.close();
     await app.stop();

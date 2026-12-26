@@ -96,7 +96,13 @@
 
 (defn rows [sql & ps] (apply proj/rows @db sql ps))
 (defn exec! [sql & ps] (apply proj/exec! @db sql ps))
-(defn transact! [f] (proj/transact! @db f))
+(defn transact!
+  "`f` in one transaction, holding this database's lock. NEVER read a graph in
+   here (loretile.server.graphs takes the graph's lock): the order is graph,
+   then this — a view with CALL conversations() and a graph's deletion take
+   them so — and the other way round both sides wait for ever (2026-12-25)."
+  [f]
+  (proj/transact! @db f))
 
 (defn forget-graph!
   "Graph `gid`'s conversations, their index, its cards and the clients'

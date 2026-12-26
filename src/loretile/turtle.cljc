@@ -274,8 +274,9 @@
    Exactly one relation is the ordering one: lt:ordering, else the one
    whose name says order between one type and itself, else the only
    relation from a type to itself. The reserved ids (implements,
-   extends) are renamed (-x). What does not fit — data properties, individuals, SKOS concepts,
-   restrictions — is counted in :report, never silently dropped; the
+   extends) are renamed (-x). What does not fit — the class hierarchy
+   (rdfs:subClassOf between the file's classes), data properties, individuals,
+   SKOS concepts, restrictions — is counted in :report, never silently dropped; the
    ontologies it owl:imports are named in :report :imports, never read."
   [{:keys [triples]} {:keys [lang id title]}]
   (let [ix (index triples)
@@ -358,7 +359,8 @@
                                     :when (and (reserved (keyword b)) (not= (keyword b) (id-for x)))]
                                 (str b " → " (name (id-for x)))))
                 :skipped (into {} (remove (comp zero? val))
-                               {:data-properties (count (typed (str owl "DatatypeProperty") (str owl "AnnotationProperty") (str upper "Attribute")))
+                               {:subclasses (count (for [c classes, up (distinct (objs ix c (str rdfs "subClassOf"))) :when (and (class-set up) (not= up c))] up))
+                                :data-properties (count (typed (str owl "DatatypeProperty") (str owl "AnnotationProperty") (str upper "Attribute")))
                                  :enumerations (count (typed (str upper "Enumeration")))
                                 :individuals (count (filter #(some class-set (types-of ix %)) subjects))
                                 :skos-concepts (count (typed (str skos "Concept")))

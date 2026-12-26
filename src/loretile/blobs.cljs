@@ -3,10 +3,32 @@
    Git never sees a blob: the log references {hash}; bytes live here.
    M0: the browser's origin-private file system (OPFS). Online: the org
    bucket under the same names — moving is a copy, no event changes.
-   Every fn fails soft (nil) where OPFS is unavailable."
-  (:require [promesa.core :as p]))
+   Every fn fails soft (nil) where OPFS is unavailable — on plain http under
+   any name but localhost there is none."
+  (:require [promesa.core :as p])
+  (:import (goog.crypt Sha256)))
 
-(defn- root [] (.getDirectory js/navigator.storage))
+(defn- root []
+  (if-let [s (.-storage js/navigator)] (.getDirectory s) (p/rejected (ex-info "this page has no file storage" {}))))
+
+(defn sha-256
+  "SHA-256 of `data` (an ArrayBuffer or a Uint8Array) → promise of its 32
+   bytes, a Uint8Array: the browser's own, or — on plain http under any name
+   but localhost it has none — goog.crypt's, a slice at a time with the page
+   alive between them."
+  [data]
+  (let [u (js/Uint8Array. data) n (.-length u) step 0x80000]
+    (if-let [own (.-subtle js/crypto)]
+      (p/let [d (.digest own "SHA-256" u)] (js/Uint8Array. d))
+      (let [h (Sha256.)]
+        (p/loop [i 0]
+          (.update h (.subarray u i (+ i step)))
+          (if (< (+ i step) n)
+            (p/let [_ (p/delay 0)] (p/recur (+ i step)))
+            (js/Uint8Array. (.digest h))))))))
+
+(defn hex "Bytes as lower-case hex." [bytes]
+  (apply str (map #(.padStart (.toString % 16) 2 "0") bytes)))
 
 (defn put!
   "name → bytes (Blob/ArrayBuffer) or text. Resolves to nil either way."

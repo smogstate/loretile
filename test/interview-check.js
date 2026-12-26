@@ -2,7 +2,10 @@
 // assistant asks, the author answers, competency questions arrive as cards,
 // and the accepted ones become the graph's ontology — every relation born
 // justified by a question; the fold then checks the questions over the
-// graph. The model is a scripted mock.
+// graph. The model is a scripted mock. Begun with no graph open, the first answer
+// makes the interview's own graph — whatever graph was opened meanwhile —, called
+// «New graph» until the ontology names it: never by the person's words, which
+// everyone who sees the list would read.
 // Usage: node test/interview-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
@@ -126,6 +129,52 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check(!/ни один вопрос не требует/.test(onto), 'every relation is justified by a question');
 
   await page.screenshot({ path: 'test/shot-interview.png' });
+
+  // NO GRAPH OPEN (a first visit): the answer to the door's question is used — it makes the graph
+  await page.evaluate(() => { const l = localStorage.getItem('loretile-locale'); localStorage.clear(); sessionStorage.clear(); localStorage.setItem('loretile-locale', l);
+    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
+  await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await sleep(500);
+  const open = () => page.evaluate(() => cljs.core.deref(loretile.store.current));
+  check(await open() === null, 'a first visit: no graph is open');
+  // words typed before any door: said what can be done, and the words stay in sight
+  await say([{ ask: '…' }], 'У нас склад и курьеры');
+  check(/У нас склад и курьеры/.test((await msgs()).join(' ')) && /Граф не открыт/.test((await msgs()).join(' ')), 'words typed with no graph open stay in the conversation');
+  await page.click('.chat-head .pt-new'); await sleep(300);
+  await page.click('.chat-lead .interview-door'); await sleep(400);
+  await say([{ ask: 'Какие вопросы ему зададут?' }], 'Для новых кладовщиков: кто принимает товар и куда его ставят');
+  const m = await msgs(), g1 = await open();
+  check(m.some((x) => /Для новых кладовщиков/.test(x)) && !m.some((x) => /Граф не открыт/.test(x)), 'the answer is in the conversation, not «no graph is open»');
+  check(/Для новых кладовщиков/.test(((await page.evaluate(() => window.__calls))[0] || {}).user || '') && /Какие вопросы ему зададут/.test(m[m.length - 1]),
+    'the assistant got it and asks on');
+  const title = () => page.$eval('.graph-switch .graph-title', (e) => e.textContent).catch(() => '');
+  const list = async () => (await fetch(BASE + 'api/graphs')).text();
+  check(!!g1 && await title() === 'Новый граф' && !/кладовщиков/.test(await list()), 'and the graph it is about is made, called neutrally — her words are in no list: ' + await title());
+  const STORE = { title: 'Склад', story: 'Кладовщики.', node_types: [{ id: 'role', label: 'роль' }, { id: 'goods', label: 'товар' }],
+    cqs: [{ question: 'Кто принимает товар X?', relation: { id: 'receives', label: 'принимает', inverse: 'принимается', from: 'role', to: 'goods' }, asks_from: 'goods' }], note: 'Один вопрос.' };
+  await say([STORE], 'Приёмка и размещение');
+  check(await title() === 'Склад', 'the ontology has a name: the graph takes it — ' + await title());
+  check(await page.$('div.error') === null, 'with no error');
+
+  // A GRAPH OPENED before the first answer: the interview still makes its own, and what was opened is not touched
+  await app.seed('urn:test:interview:data', '[{:ev/id "d1" :ev/ns "x" :ev/actor "t" :ev/ts 1 :ev/type :change :ops [[:graph-set {:title "Данные"}] [:node-set "x1" {:title "Своё" :definition "д"}]]}]');
+  await page.evaluate(() => { const l = localStorage.getItem('loretile-locale'); localStorage.clear(); sessionStorage.clear(); localStorage.setItem('loretile-locale', l);
+    for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
+  await page.goto(BASE + '#/chat', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await sleep(500);
+  await page.click('.chat-lead .interview-door'); await sleep(400);
+  await page.evaluate(async () => { await loretile.sync.open_server_graph_BANG_(cljs.reader.read_string('{:id "urn:test:interview:data" :title "Данные"}')); }); await sleep(600);
+  check(await open() === 'urn:test:interview:data' && await page.$('.chat .composer textarea') !== null, 'one of her graphs opened from the list, the interview beside it');
+  const dataWas = await app.events('urn:test:interview:data');
+  await say([{ ...STORE, title: 'Полки' }], 'Мы раскладываем товар по полкам');
+  const own = await open();
+  check(!!own && own !== 'urn:test:interview:data', 'the first answer makes the interview\'s own graph: ' + own);
+  await page.click('.card-cq .cq-accept').catch(() => {}); await sleep(200);
+  await page.evaluate(() => { window.__calls = []; window.__script = [{ concepts: [] }]; });
+  await page.click('.compose-profile').catch(() => {}); await sleep(1500);
+  check(await open() === own && /:ontology "urn:/.test(await app.events(own || 'urn:test:interview:data')) && await page.$('div.error') === null
+    && /Онтология «Онтология: Полки» создана/.test((await msgs()).join(' ')) && /раскладываем товар/.test(((await page.evaluate(() => window.__calls))[0] || {}).user || ''),
+    'the ontology is written, her graph is on it and open, her answers are read into it');
+  check(await app.events('urn:test:interview:data') === dataWas, 'and the graph she had opened is as it was');
+
   await browser.close();
   await app.stop();
   console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');

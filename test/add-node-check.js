@@ -16,6 +16,9 @@
 // popup: a part's field edited, a part added (one change) and removed (guarded),
 // the reference replaced by a pick. The read-only original shows parts and
 // chips as text, no input. Phone and tablet: nothing runs off the screen.
+// A part's field typed over with a value it does not take: nothing written, the
+// field named — in the dialog and in the popup's «+ Добавить» — never the older
+// value; a selection dragged out of the dialog keeps it open.
 // Usage: node test/add-node-check.js (starts its server: test/lib/app.js);
 // SHOTS=<dir> saves screenshots (1280 and 390, light and dark).
 const puppeteer = require('puppeteer-core');
@@ -100,6 +103,23 @@ const SHOTS = process.env.SHOTS;
   };
 
   await open(1280);
+  // --- the dialog: modal, named, the focus kept inside and given back ----------------------
+  await page.focus('.rail .nav-add'); await page.keyboard.press('Enter'); await page.waitForSelector('.modal input');
+  check(await page.evaluate(() => document.activeElement.tagName === 'INPUT'), 'the add dialog starts in the name');
+  const held = await G.dialogHolds(page, '.rail .nav-add');
+  check(held === '', 'the add dialog: modal, named, Tab stays in it, Escape closes it, the focus back on «+»' + (held && ' — ' + held));
+
+  // a selection dragged backwards out of the box: its click falls on the shade — the dialog stays, what was typed too
+  {
+    await addDialog();
+    await page.type('.modal input', 'Очень важный сервис');
+    const at = await page.$eval('.modal input', (e) => { const r = e.getBoundingClientRect(); return { x: r.right - 20, y: r.top + r.height / 2 }; });
+    await page.mouse.move(at.x, at.y); await page.mouse.down(); await page.mouse.move(at.x - 100, at.y, { steps: 4 }); await page.mouse.move(8, at.y, { steps: 6 }); await page.mouse.up(); await sleep(300);
+    check(await page.$eval('.modal input', (e) => e.value).catch(() => null) === 'Очень важный сервис', 'a selection let go beside the box: the dialog stays, with what was typed');
+    await page.mouse.click(8, 400); await sleep(300);
+    check(await page.$('.modal') === null, 'a click that begins and ends beside it closes it');
+  }
+
   // --- a type with required fields ---------------------------------------------------------
   await addDialog();
   await page.type('.modal input', 'Сервис отчётов');
@@ -121,6 +141,8 @@ const SHOTS = process.env.SHOTS;
   check(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('field-input')
     && document.querySelector(`.modal label[for="${document.activeElement.id}"]`).dataset.field === 'oncall'), 'and the first is focused');
   check(await page.$$eval('.modal .field-problem', (p) => p.length) === 3, 'every empty field marked');
+  await page.keyboard.press('Tab'); await add();   // left empty again: missing still, never «wrong»
+  check(/^Заполните: Дежурная смена, которую будят, Слаг, Насколько плох простой\.$/.test(await alert() || ''), 'a field left empty is to be filled, not corrected: ' + await alert());
 
   // a wrong value: said while typed, nothing written
   await typeIn('oncall', 'reports-primary');
@@ -203,7 +225,14 @@ const SHOTS = process.env.SHOTS;
   check(await page.evaluate(() => document.activeElement && !!document.activeElement.closest('.part-item, .has-problem')), 'the first problem is focused');
   await page.type('.modal .part-item .part-title', 'Счёт');
   await page.select(`.modal select#${await (await fieldEl('method')).evaluate((e) => e.id)}`, 'GET');
-  await typeIn('path', '/invoices');
+  // the path typed right, then wrong: never the older one sent
+  await typeIn('path', '/invoices'); await page.keyboard.press('Tab'); await sleep(200); await typeIn('path', 'invoices!'); await page.keyboard.press('Tab'); await sleep(200);
+  const shownPath = await (await fieldEl('path')).evaluate((e) => e.value);
+  await pickRef('core/owned-by', 'витрин'); await add();
+  check(await count() === b3 && shownPath === 'invoices!' && /Точка входа[^·]* — [^·]*формат/i.test(await page.$eval('.modal .parts-summary', (e) => e.textContent).catch(() => '')),
+    'a part\'s field typed over with a wrong value: nothing written, the field named: ' + await page.$eval('.modal .parts-summary', (e) => e.textContent).catch(() => '(no summary)'));
+  if (await page.$('.modal .refs-group .ref-chip .chip-x')) { await page.click('.modal .refs-group .ref-chip .chip-x'); await sleep(200); }
+  await typeIn('path', '/invoices'); await page.keyboard.press('Tab');
   // the owner: searched with the keyboard, ↓ ↑ Enter
   await page.$eval('.modal .refs-group .picker-input', (e) => e.focus());
   await page.keyboard.type('команд'); await sleep(900);
@@ -245,7 +274,11 @@ const SHOTS = process.env.SHOTS;
   await page.type('.node-parts .part-new .part-title', 'Акт');
   const pnew = (n) => page.evaluateHandle((n) => { const l = document.querySelector(`.node-parts .part-new .field-name[data-field="${n}"]`); return document.getElementById(l.htmlFor); }, n);
   await page.select(`#${await (await pnew('method')).evaluate((e) => e.id)}`, 'POST');
-  await (await pnew('path')).evaluate((e) => e.focus()); await page.keyboard.type('/acts'); await page.keyboard.press('Tab'); await sleep(200);
+  const pathType = async (v) => { await (await pnew('path')).evaluate((e) => { e.focus(); e.select(); }); await page.keyboard.type(v); await page.keyboard.press('Tab'); await sleep(200); };
+  await pathType('/old'); await pathType('acts!');
+  await page.click('.node-parts .part-save'); await sleep(600);
+  check(await count() === b4 + 1 && await page.$('.node-parts .part-new') !== null, 'typed over with a wrong value: not added — the older one is not either');
+  await pathType('/acts');
   await page.click('.node-parts .part-save'); await sleep(900);
   const added = await lastEvent();
   check(await count() === b4 + 2 && await popParts() === 2 && /\[:node-set "сервис-счетов-акт"/.test(added) && /\[:edge-set "сервис-счетов" :has-endpoint "сервис-счетов-акт"/.test(added),

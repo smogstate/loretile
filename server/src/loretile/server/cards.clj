@@ -61,7 +61,7 @@
 
 (def ^:private q cs/rows)
 (def ^:private x! cs/exec!)
-(defn- w [x] (json/write-str x :escape-unicode false))
+(defn- w [x] (typing/json-str x :escape-unicode false))
 (defn- r [s] (when s (json/read-str s :key-fn keyword)))
 (defn- now [] (System/currentTimeMillis))
 (defn- new-id [] (subs (str/replace (str (random-uuid)) "-" "") 0 12))
@@ -83,7 +83,8 @@
   "Command `id` of `client` with body `b`: its recorded answer when the same
    body came before, `409 id-reused` for another body, else `(f)` → [status
    body], recorded when 2xx — f's writes and the record in ONE transaction;
-   `graph` the one it acts on (its record goes with the graph, cs/forget-graph!)."
+   `graph` the one it acts on (its record goes with the graph, cs/forget-graph!).
+   `f` reads no graph (cs/transact!): what it needs of one is read before."
   [client id b f & [graph]]
   (let [h (body-hash b)]
     (cs/transact!
@@ -187,11 +188,12 @@
         (let [made (volatile! nil)
               res (conv/writing
                    (fn []
-                     (let [res (once client id b
+                     (let [full? (conv/full-graph? graph)   ; reads the graph: before `once`, never in it
+                           res (once client id b
                                      (fn []
                                        (if-let [c (when k (conv/keyed graph k))]
                                          [200 {:conversation (assoc (summary (:id c)) :existing true)}]
-                                         (if (conv/full-graph? graph)
+                                         (if full?
                                            [409 {:error (str "at most " conv/max-per-graph " conversations per graph")}]
                                            (let [ms (map-indexed (fn [i text] (conv/message author text (if (zero? i) (cond-> {:command id} k (assoc :key k) via (assoc :via via) external-id (assoc :external-id external-id)) {})))
                                                                  texts)
@@ -230,7 +232,8 @@
         (let [made (volatile! nil)]
           (conv/writing
            (fn []
-             (let [res (once client id b
+             (let [full? (conv/full-graph? gid)   ; reads the graph: before `once`, never in it
+                   res (once client id b
                              (fn []
                                (let [at (latest-phase cid)
                                      seen (when (seq (str external-id)) (mirrored at (str via) (str external-id)))]
@@ -244,7 +247,7 @@
                                          to (if (< n conv/max-messages)
                                               (do (x! "UPDATE conversations SET messages=json_insert(messages, '$[#]', json(?)), changed=? WHERE id=?" (w m) (now) at)
                                                   at)
-                                              (when-not (conv/full-graph? gid)
+                                              (when-not full?
                                                 (let [target (ffirst (q "SELECT target FROM conversations WHERE id=?" at))]
                                                   (insert-conversation! gid (r target) author [m] nil at))))]
                                      (if-not to
@@ -390,14 +393,16 @@
 ;; --- the door ----------------------------------------------------------------------------
 
 (defn graph-of
-  "The graph a door request `b` concerns — its card's, else its
-   conversation's, else its :graph — for the access check (main/cards-api!):
-   the graph the request ACTS on, never only the one it names (a :graph that
-   disagrees is refused, `api`); nil when unknown."
-  [{:keys [graph conversation card]}]
-  (or (when (string? card) (:graph (card-of card)))
-      (some-> conversation str (#(first (first (q "SELECT graph FROM conversations WHERE id=?" %)))))
-      (some-> graph str)))
+  "The graph a door request `b` ACTS on, for the access check
+   (main/cards-api!), read as its op reads it (`api`): start's :graph, the
+   conversation's of a post or a resolve, else the card's — never another
+   the body names beside it (a card of the client's own graph beside a start
+   in someone else's passed the check, 2026-12-25). nil when unknown."
+  [{:keys [op graph conversation card]}]
+  (case (some-> op name)
+    "start" (some-> graph str)
+    ("post" "resolve") (some-> conversation str (#(ffirst (q "SELECT graph FROM conversations WHERE id=?" %))))
+    (when (some? card) (:graph (card-of card)))))
 
 (defn api
   "POST /api/cards {op id on-behalf-of? via? external-id? …} from named
@@ -468,6 +473,9 @@
       (:decide-url cl) (assoc :decide-url (:decide-url cl))
       (:upload-url cl) (assoc :upload-url (:upload-url cl)))))
 
+(defn- profile-of "Graph `gid`'s ontology — none when it cannot be read: its card stays in the list, without its form." [gid]
+  (fold/profile (graphs/if-readable #(graphs/heads gid))))
+
 (def ^:private node-col
   "SQL: the node a card's conversation (joined as `v`) is on, or NULL — beside `card-cols`, in the same query."
   "CASE WHEN json_extract(v.target, '$.kind')='node' THEN json_extract(v.target, '$.id') END")
@@ -477,42 +485,54 @@
 
 (def ^:private card-cols-c (str/join ", " (map #(str "c." (str/trim %)) (str/split card-cols #","))))
 
+(def inbox-cap "Cards an inbox shows at most, the nearest deadlines first." 200)
+
+(defn- open-graphs
+  "The graphs with open cards that `visible?` lets the asker view, as the JSON
+   array `open-cards` takes — asked before the limit: cards of graphs the
+   asker may not view filled it, and theirs was not there."
+  [visible?]
+  (w (filterv (or visible? any?) (map first (q "SELECT DISTINCT graph FROM cards WHERE status='open'")))))
+
 (defn- open-cards
-  "Open cards not past their deadline whose roles meet `roles` (nil: every
-   one) and that exclude none of `ids`, by deadline (none last), at most 200."
-  [roles ids]
+  "Open cards of graphs `gs` (`open-graphs`) not past their deadline whose
+   roles meet `roles` (nil: every one) and that exclude none of `ids`, by
+   deadline (none last), at most one past `inbox-cap`."
+  [gs roles ids]
   (let [[rsql rps] (when roles (roles-in roles))]
     (map with-node (apply q (str "SELECT " card-cols-c ", " node-col " FROM cards c LEFT JOIN conversations v ON v.id=c.conversation
-                              WHERE c.status='open' AND (coalesce(c.decidable_until, c.deadline) IS NULL OR coalesce(c.decidable_until, c.deadline) > ?)"
+                              WHERE c.status='open' AND c.graph IN (SELECT value FROM json_each(?)) AND (coalesce(c.decidable_until, c.deadline) IS NULL OR coalesce(c.decidable_until, c.deadline) > ?)"
                               rsql
                               " AND NOT EXISTS (SELECT 1 FROM json_each(c.exclude) WHERE value IN (" (str/join "," (repeat (count ids) "?")) "))
-                               ORDER BY c.deadline IS NULL, c.deadline, c.created LIMIT 200")
-                       (concat [(now)] rps ids)))))
+                               ORDER BY c.deadline IS NULL, c.deadline, c.created LIMIT " (inc inbox-cap))
+                       (concat [gs (now)] rps ids)))))
 
 (defn inbox
-  "«My tasks»: the open cards `person` may decide — their roles meet the
+  "«My tasks»: the open cards `person` may decide — of the graphs `visible?`
+   lets them view (default every one), their roles meet the
    card's (`check-roles?`), they are not excluded, not past their deadline
    — and, while someone they stand in for is absent (E9), the cards THAT
    person's roles meet (excluding neither of them), each `:for` {id name};
-   by deadline (none last), at most 200. Each with its form's fields
+   by deadline (none last), at most `inbox-cap` (`:more` in its meta when
+   there are more). Each with its form's fields
    (typing/describe of its graph's ontology; its `wizard` pages when its type
    has one) and, when its client takes
    decisions at its own edge, that client's `decide-url` (and `upload-url`)."
-  [person check-roles?]
+  [person check-roles? & [visible?]]
   (let [roles (person-roles person check-roles?)
-        own (open-cards roles [(:id person)])
+        gs (open-graphs visible?)
+        own (open-cards gs roles [(:id person)])
         seen (set (map :id own))
         ;; a stand-in sees only the absent person's cards whose roles they hold themself (claim!)
         mine (when roles (set (map (comp str/lower-case str) (people/held-roles (:id person)))))
         theirs (when roles
                  (for [d (delegators-of (:id person))
-                       c (open-cards (filterv #(mine (str/lower-case (str %))) (:roles d)) [(:id person) (:id d)])]
+                       c (open-cards gs (filterv #(mine (str/lower-case (str %))) (:roles d)) [(:id person) (:id d)])]
                    (assoc c :for (select-keys d [:id :name]))))
         cs (->> (concat own (vals (reduce (fn [m c] (if (or (seen (:id c)) (m (:id c))) m (assoc m (:id c) c))) {} theirs)))
-                (sort-by (juxt #(nil? (:deadline %)) #(or (:deadline %) 0) :created))
-                (take 200))
-        profiles (memoize #(fold/profile (graphs/heads %)))]
-    (mapv #(for-browser profiles %) cs)))
+                (sort-by (juxt #(nil? (:deadline %)) #(or (:deadline %) 0) :created)))
+        profiles (memoize profile-of)]
+    (with-meta (mapv #(for-browser profiles %) (take inbox-cap cs)) {:more (> (count cs) inbox-cap)})))
 
 (defn- why-not
   "Why `person` may not decide card `c` now — decided | withdrawn | expired
@@ -545,7 +565,7 @@
    waits at: their `context-ref`) — each as the inbox gives it
    (`for-browser`) with, for `person`, `:may` true or `:why` not (`why-not`)."
   [person check-roles? gid nid run]
-  (let [profiles (memoize #(fold/profile (graphs/heads %)))]
+  (let [profiles (memoize profile-of)]
     (vec (for [c (map #(assoc (->card %) :node nid)
                       (q (str "SELECT " card-cols " FROM cards WHERE conversation IN
                                (SELECT id FROM conversations WHERE graph=? AND json_extract(target, '$.kind')='node' AND json_extract(target, '$.id')=?)
@@ -585,14 +605,15 @@
 
 (defn tasks-api
   "POST /api/tasks {op …} — the BROWSER's: `person` the signed-in one (or,
-   sign-in off, who the body says): op inbox (default) → {tasks}, stamp →
+   sign-in off, who the body says): op inbox (default) → {tasks more?} (more:
+   only the first `inbox-cap` are here), stamp →
    {stamp}, decide {id card outcome values-ref?} → the claim as the person
    — only for a card whose client decides at no edge of its own (no
    [:clients <client> :decide-url]); one that does is decided there, with
    an E18 ticket (`409 decide-at-client`)."
   [person {:keys [op card] :as b} check-roles? & [visible?]]
   (case (or (some-> op name) "inbox")
-    "inbox" [200 {:tasks (inbox person check-roles?)}]
+    "inbox" (let [ts (inbox person check-roles? visible?)] [200 (cond-> {:tasks ts} (:more (meta ts)) (assoc :more true))])
     "stamp" [200 {:stamp (stamp person check-roles? visible?)}]
     "decide" (let [c (card-of (str card))
                    url (some-> c :client client-settings :decide-url)]

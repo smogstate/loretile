@@ -7,6 +7,7 @@
    (ui) and the assistant's node card (chat) both use it: the app's property
    grid wrote text only, so a typed integer or boolean could not be set."
   (:require [clojure.string :as str]
+            [clojure.walk :as walk]
             [promesa.core :as p]
             [reagent.core :as r]
             [loretile.i18n :as i18n :refer [t]]
@@ -271,10 +272,12 @@
 (defn unsaved-mark
   "Beside a field whose edit found no connection (store/unsaved): its value
    stays as typed, «not saved», and «Retry» sends what is held (2026-12-05 —
-   it used to snap back to the stored value)."
-  []
+   it used to snap back to the stored value); «Discard» (`discard!`) gives
+   this one up — a reload does not."
+  [discard!]
   [:span.unsaved-mark {:role "status"} (t :ui/unsaved)
-   [:button.unsaved-retry {:on-click #(store/retry!)} (t :ui/retry)]])
+   [:button.unsaved-retry {:on-click #(store/retry!)} (t :ui/retry)]
+   [:button.unsaved-discard {:on-click discard!} (t :ui/discard)]])
 
 (defn upload!
   "File `file` sent to an add-on's edge (wiki/Flow.md slice 7): an E18
@@ -310,21 +313,27 @@
 (defn- upload-input
   "A field whose value type declares `upload`: a file input; the chosen file
    goes to the add-on's edge (`upload!` with `to`), its answer's `ref` becomes
-   the value, its name and size shown; a refusal said in the form."
-  [_ _ _ _]
+   the value, its name and size shown; a refusal said in the form and the
+   refused file off the input — what is shown is what is held. `on-why` hears
+   that a file is on its way: a held form is not sent without it."
+  [_ _ _ _ _ _]
   (let [st (r/atom {})]
-    (fn [id {:keys [required]} v put to]
+    (fn [id {:keys [required]} v put to on-why]
       (let [{:keys [busy? error shown]} @st]
         [:span.field-input.field-upload
          [:input {:id id :type "file" :aria-required required :disabled busy?
                   :on-change (fn [^js e]
                                (when-let [file (some-> e .-target .-files (aget 0))]
-                                 (reset! st {:busy? true})
-                                 (-> (upload! to file)
-                                     (p/then (fn [{:keys [ref name size]}]
-                                               (reset! st {:shown [ref (str (or name (.-name file)) " · " (bytes-text (or size (.-size file))))]})
-                                               (put ref)))
-                                     (p/catch (fn [e] (reset! st {:error (ex-message e)}))))))}]
+                                 (let [el (.-target e)]
+                                   (swap! st #(-> % (assoc :busy? true) (dissoc :error)))
+                                   (when on-why (on-why (t :ui/upload-busy)))
+                                   (-> (upload! to file)
+                                       (p/then (fn [{:keys [ref name size]}]
+                                                 (reset! st {:shown [ref (str (or name (.-name file)) " · " (bytes-text (or size (.-size file))))]})
+                                                 (put ref)))
+                                       (p/catch (fn [e] (set! (.-value el) "")
+                                                  (swap! st #(-> % (dissoc :busy?) (assoc :error (ex-message e))))))
+                                       (p/finally #(when on-why (on-why nil)))))))}]
          (cond busy? [:span.muted.upload-busy (t :ui/upload-busy)]
                (and shown (= v (first shown))) [:span.upload-done (second shown)]
                (some? v) [:span.upload-done.muted (str v)])
@@ -340,8 +349,9 @@
    and nothing written while wrong. A map or a list (but a list of chosen
    values) is edited as a JSON tree: `scope` its popup's node, `x` (fn [path
    rm]) a guarded removal inside it; `on-why` (fn [words-or-nil]) hears what
-   the live check says of the text typed (the add dialog holds its values
-   locally and must not take a stale one for a wrong text). With `upload`
+   stands in the field and was not taken — a text the live check refuses, JSON
+   that does not read, a file on its way: a form whose values WAIT to be sent
+   (`held`) never sends the older value under it. With `upload`
    (an add-on's edge, `upload!`'s first argument) a field whose value type
    declares `upload` takes a file."
   [_ _ _ _ & _]
@@ -358,10 +368,12 @@
             item-enum (or item-enum (:item-type-refs f))
             k (str name "=" (pr-str v))
             lines (about f)
-            ;; the red line belongs to the value it was typed over
-            why (let [[at w] @msg] (when (= at v) w))
+            ;; what the live check said belongs to the value it was typed over
+            [at w] @msg
+            typed? (and (some? @msg) (= at v))
+            why (when typed? w)
             judge (fn [^js el] (if (some-> el .-validity .-badInput) (t :ui/fc-number) (check f (.-value el))))
-            said! (fn [w] (reset! msg (when w [v w])) (when on-why (on-why w)))
+            said! (fn [w] (reset! msg [v w]) (when on-why (on-why w)))
             commit! (fn [^js el]
                       (js/clearTimeout @timer)
                       (let [w (judge el) x (value-of f (.-value el))]
@@ -375,7 +387,7 @@
           (when (seq lines) [info (str id "-tip") (t :ui/field-about {"{name}" name}) lines])]
          (cond
            (and (:upload f) upload)
-           ^{:key name} [upload-input id f v put upload]
+           ^{:key name} [upload-input id f v put upload on-why]
            (= "boolean" base)
            ^{:key k} [:input.field-input {:id id :type "checkbox" :checked (true? v)
                                           :on-change #(put (.. % -target -checked))}]
@@ -401,7 +413,7 @@
            (#{"map" "list"} base)
            ^{:key name} [:div.field-input.field-json {:id id}
                          [json-tree {:v (if (coll? v) v (if (= "list" base) [] {})) :put! put :x x
-                                     :scope scope :where [:field name] :decl f :folded? true}]]
+                                     :scope scope :where [:field name] :decl f :folded? true :on-why on-why}]]
            :else
            ^{:key k} [:input.field-input {:id id :type (case base ("integer" "number") "number" "text")
                                           :step (when (= "number" base) "any")
@@ -418,12 +430,14 @@
                                           :on-input (fn [^js e]
                                                       (let [el (.-target e)]
                                                         (js/clearTimeout @timer)
-                                                        (reset! timer (js/setTimeout #(said! (judge el)) 150))))
+                                                        (reset! timer (js/setTimeout #(when (.-isConnected el) (said! (judge el))) 150))))
                                           :on-blur #(commit! (.-target %))}])
          (when why [:span.field-why {:id (str id "-why") :aria-live "polite"} why])
          (when erased? [:span.field-why (t :ui/field-erased)])
-         (when unsaved? [unsaved-mark])
-         (when problem [:span.field-problem (str/join "; " (map #(why-text % f) problem))])]))))
+         (when unsaved? [unsaved-mark unsaved?])
+         ;; one problem at a time: once typed into, the live check alone says it — a wrong text
+         ;; is not «empty» as well, a right one no longer has the problem of the value under it
+         (when (and problem (not typed?)) [:span.field-problem (str/join "; " (map #(why-text % f) problem))])]))))
 
 (defn addon-gaps
   "Problems the server's add-ons name (wiki/Flow.md § 14, E13), shown with
@@ -480,8 +494,8 @@
    (fn [name value-or-nil]), `problems` {name [reason]} (typing/node-problems).
    `opts` {:scope the popup's node, :x (fn [name path rm]) a guarded removal
    inside a map or list field, :unsaved the names held «not saved», :on-why
-   (fn [name words-or-nil]) what the live check says of a typed text,
-   :read-only? every field's value shown as text, no input
+   (fn [name words-or-nil]) what stands in a field and was not taken (a form
+   whose values wait to be sent is `held`, which keeps it), :read-only? every field's value shown as text, no input
    :upload where a file field's file goes — `upload!`'s {client url headers},
    the field's name added as X-Field}. A field a
    client writes (`:written-by`, the engine's — Flow's state, initiator,
@@ -493,8 +507,68 @@
      (if shown?
        ^{:key n} [shown-row scope f v]
        ^{:key n} [field-row f v #(put n %) (get problems n)
-                  {:scope scope :x (when x (partial x n)) :unsaved? (contains? unsaved n) :on-why (when on-why (partial on-why n))
+                  {:scope scope :x (when x (partial x n)) :unsaved? (get unsaved n) :on-why (when on-why (partial on-why n))
                    :upload (when upload (assoc-in upload [:headers "x-field"] n))}]))])
+
+;; --- a form whose values WAIT to be sent ----------------------------------------------
+;; (2026-12-25) A dialog, a part, a task card, a proposal hold their values until a
+;; button sends them, and a text typed wrong never becomes a value: the older one
+;; stayed under it and went out — a decision of 50 000 while the screen said 500 000.
+;; So such a form is `held`, never `form` with a `put` of its own: the words stay
+;; beside the values, and who sends judges both (`with-typed`), the field in hand
+;; taken first (`commit-typed!`).
+
+(declare at)
+
+(defn held
+  "`form` over the item at `path` of atom `st` ([]: all of it): its values in
+   `:props`, and in `:whys` {name words} what stands in a field and was not
+   taken. A put answers nil: nothing written, nothing to take back."
+  [fields st path problems & [opts]]
+  (let [path (vec path)
+        change! (fn [f] (swap! st #(if (some? (get-in % path)) (at % path f) %)) nil)
+        over (fn [k n v] (fn [it] (let [m (store/with-props (get it k) {n v})] (if (or (seq m) (= :props k)) (assoc it k m) (dissoc it k)))))]
+    [form fields (:props (get-in @st path)) (fn [n v] (change! (over :props n v))) problems
+     (assoc opts :on-why (fn [n w] (change! (over :whys n w))))]))
+
+(defn settled
+  "Held item `it`, and every item inside it, without what stands typed and was
+   not taken (`:whys`; a reference's search, loretile.parts' `:typed`): a form
+   shown anew (a page left, a draft kept or resumed) shows the values held."
+  [it]
+  (walk/postwalk #(cond-> % (and (map? %) (contains? % :props)) (dissoc :whys :typed)) it))
+
+(defn with-typed
+  "`problems` ({name [reason]}) of values held, judged with what stands typed
+   over them (`whys`, `held`'s) in the fields `names`: {:fields problems :bad
+   {name words}}, empty when all fit. A field typed wrong is `:bad` alone — its
+   value never came, the older one is not judged; one emptied though required
+   is missing, whatever it held."
+  [problems whys names]
+  (let [said (select-keys whys names)
+        gone (set (keep (fn [[n w]] (when (= w (t :ui/fc-required)) n)) said))
+        bad (into {} (remove (comp gone key)) said)
+        fps (into (apply dissoc problems (keys bad)) (for [n gone] [n [{:rule "required"}]]))]
+    (cond-> {} (seq fps) (assoc :fields fps) (seq bad) (assoc :bad bad))))
+
+(defn stops-line
+  "What stops a form (`with-typed`'s) in one line, by the labels of its
+   `fields` and in their order: the ones to fill, the ones to correct."
+  [fields {fps :fields :keys [bad]}]
+  (let [missing? (fn [{n :name}] (boolean (some #(= "required" (:rule %)) (get fps n))))
+        {missing true wrong false} (group-by missing? (filter (fn [{n :name}] (or (contains? fps n) (contains? bad n))) fields))
+        names #(str/join ", " (map field-label %))]
+    (not-empty (str/join " " (cond-> []
+                               (seq missing) (conj (t :ui/add-fill {"{fields}" (names missing)}))
+                               (seq wrong) (conj (t :ui/add-fix {"{fields}" (names wrong)})))))))
+
+(defn commit-typed!
+  "The field in hand gives up its value, as it does when it loses the focus —
+   before a held form is read: a mouse moves the focus to the button by
+   itself, a tap on some phones or a script does not."
+  []
+  (when-let [^js el js/document.activeElement]
+    (when (.matches el "input, textarea, select") (.blur el))))
 
 (defn stray
   "A typed node's free properties its type does NOT declare — written before
@@ -1394,18 +1468,28 @@
    include): keys and values as text — the hook's :key-label, and its
    :value-text (fn [path v]) for a value's words, booleans as yes / no —
    the kind glyph as text, the folds still fold (no <button>: the
-   read-only CSS hides them all), no edit, kind, «⋯», × nor «+ add» row."
+   read-only CSS hides them all), no edit, kind, «⋯», × nor «+ add» row.
+   `on-why` (fn [words-or-nil], a held form's): what stands here and is not in
+   the value — JSON that does not read, a draft row not taken; such a draft
+   goes with its form."
   [_]
-  (let [gen (r/atom 0) bad (r/atom nil) ed (r/atom nil) mn (r/atom nil)]
-    (fn [{:keys [v text put! x scope where end decl hook folded? explain read-only?]}]
+  (let [gen (r/atom 0) bad (r/atom nil) ed (r/atom nil) mn (r/atom nil) unread (atom nil)]
+    (fn [{:keys [v text put! x scope where end decl hook folded? explain read-only? on-why]}]
+      (r/with-let [k [scope where] held? (some? on-why)]
       (let [o @opened why @bad e @ed m @mn tr (let [r (get @refused-vals [scope where])] (when (= v (:over r)) (:v r))) ; deref'd here, never inside a lazy `for`
             dr (get @drafts [scope where])
             raw? (and (not read-only?) (toggled? o scope [where :raw]))
             ;; `folded?` (a node's value): shown folded until opened — the popup reads the head, not every row
             open? (not= (boolean (not folded?)) (toggled? o scope [where []]))
             out #(if text (js/JSON.stringify (clj->js %)) %)
+            stands! (fn [] (when on-why
+                             (on-why (or @unread
+                                         (when-let [d (get @drafts [scope where])]
+                                           (let [{:keys [empty? problem]} (draft-of {:decl decl :hook hook} (get-in v (:path d)) (:path d) d)]
+                                             (when-not empty? (or (:why d) problem (t :ui/fc-required)))))))))
+            read! (fn [w] (reset! bad w) (reset! unread w) (stands!))   ; the raw text's: nil when it reads
             ;; `then` (optional) gets the write's answer too
-            write! (fn [nv & [then]] (reset! bad nil)
+            write! (fn [nv & [then]] (read! nil)
                      (when (not= nv v)
                        (store/after! (put! (out nv)) #(do (if (some? %)
                                                             ;; refused: put back as stored, and ALWAYS said why — a problem
@@ -1427,7 +1511,7 @@
                                              (json-without-armed now path was))))
             cx {:o o :scope scope :where where :root v :write! write! :ed e :mn m :hook hook :decl decl :ro? read-only?
                 :draft dr :draft-now #(get @drafts [scope where])
-                :draft! #(swap! drafts (fn [ds] (if % (assoc ds [scope where] %) (dissoc ds [scope where]))))
+                :draft! #(do (swap! drafts (fn [ds] (if % (assoc ds [scope where] %) (dissoc ds [scope where])))) (stands!))
                 :edit! (fn [path part] (reset! ed (when path [path part])))
                 :menu! #(reset! mn %)
                 :x (fn [path was]
@@ -1452,7 +1536,7 @@
           [:button.json-raw-toggle {:class (when raw? "on") :aria-pressed raw?
                                     :title (t (if raw? :ui/json-as-tree :ui/json-as-text))
                                     :aria-label (t (if raw? :ui/json-as-tree :ui/json-as-text))
-                                    :on-click #(do (reset! bad nil) (toggle! scope [where :raw]))} "{ }"])]
+                                    :on-click #(do (read! nil) (toggle! scope [where :raw]))} "{ }"])]
          end
          (when (or raw? open?)
            ^{:key @gen}
@@ -1466,12 +1550,15 @@
                                    :spell-check false :rows 1
                                    :on-blur #(let [s (str/trim (.. % -target -value))]
                                                (if (str/blank? s)
-                                                 (put! nil)
+                                                 (do (read! nil) (put! nil))
                                                  (let [p (try (js->clj (js/JSON.parse s)) (catch :default e {::bad (.-message e)}))]
-                                                   (cond (and (map? p) (::bad p)) (reset! bad (t :ui/prop-json-bad {"{why}" (::bad p)}))
+                                                   (cond (and (map? p) (::bad p)) (read! (t :ui/prop-json-bad {"{why}" (::bad p)}))
+                                                         ;; a held map or list shows one: a bare value would go unseen
+                                                         (and on-why (not (coll? p))) (read! (t :ui/fc-invalid))
                                                          ;; a JSON text stays a text, as typed
                                                          text (do (reset! bad nil) (when (not= s (str/trim text)) (put! s)))
                                                          :else (write! p)))))}]
               [:div.json-tree {:role "tree" :aria-label (str (peek where))}
                (tree-rows cx v [])])
-            (when why [:p.json-bad why])])]))))
+            (when why [:p.json-bad why])])])
+      (finally (when held? (swap! drafts dissoc k)))))))

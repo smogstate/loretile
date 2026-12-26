@@ -16,7 +16,8 @@
             [clojure.string :as str]
             [loretile.fold :as fold]
             [loretile.graph-store :as gs]
-            [loretile.server.cache :as cache])
+            [loretile.server.cache :as cache]
+            [loretile.server.log :refer [log passed-over]])
   (:import (java.nio ByteBuffer ByteOrder)
            (java.security MessageDigest)
            (java.sql Connection DriverManager PreparedStatement ResultSet SQLException)
@@ -117,13 +118,45 @@
     (text-functions! c)
     {:conn c :lock (Object.)}))
 
+(defonce ^:private told (atom #{}))   ; [graph what] already in the log
+
+(defn- whole-op?
+  "Has op `o`, read back from its stored text, its name, ids and relation in
+   their places? An id that fell apart moved what follows it."
+  [[op a b c :as o]]
+  (case op
+    :node-set (and (= 3 (count o)) (string? a))
+    :node-remove (and (= 2 (count o)) (string? a))
+    :edge-set (and (= 5 (count o)) (string? a) (keyword? b) (string? c))
+    :edge-remove (and (= 4 (count o)) (string? a) (keyword? b) (string? c))
+    (keyword? op)))
+
+(defn read-stored
+  "`text`, graph `graph`'s stored `what` (\"events\", \"heads\" …, pr-str's), read
+   back. One written before ids were checked (`fold/unreadable`) may not read:
+   the parser fails, or an id fell apart and its op with it (`whole-op?`). A
+   symbol elsewhere is only a value somebody sent before the check refused it.
+   Then this throws in plain words, `:unreadable` the graph, and the log
+   says so once; nothing is repaired. A list over every graph passes such a
+   graph over (`graphs/if-readable`)."
+  [graph what ^String text]
+  (let [v (try (let [v (edn/read-string text)] (if (every? whole-op? (:ops v)) v ::unreadable))
+               (catch Exception _ ::unreadable) (catch StackOverflowError _ ::unreadable))]
+    (if (= ::unreadable v)
+      (let [m (str "graph " graph " cannot be read: the text of its stored " what " does not read back — an id in it has a space or another such mark, or the text is damaged. "
+                   "The other graphs are not affected. Delete it, or restore it from a backup")]
+        (when-not (contains? (first (swap-vals! told conj [graph what])) [graph what]) (log m))
+        (throw (ex-info m {:unreadable graph})))
+      v)))
+
 (defn open
   "The projection in SQLite file `path` (created with its tables). A file
    whose tables an earlier layout made (`CREATE … IF NOT EXISTS` never
    changes a table: a site's database kept its old search index, and every
    rebuild failed — «table nodes_fts has no column title», 2026-12-02) has
    its derived tables dropped and made again; each graph is then rebuilt
-   from its events when it is next read."
+   from its events when it is next read. A graph whose heads cannot be read
+   is passed over: it never keeps the server from starting (2026-12-26)."
   [path]
   (io/make-parents (io/file path))
   (let [c (DriverManager/getConnection (str "jdbc:sqlite:" path))]
@@ -167,21 +200,39 @@
     (text-functions! c)
     (let [db {:conn c :stmts (atom {}) :lock (Object.) :reader (delay (reader-connection path))}]
       ;; the identity indexes of the graphs already here (a file from before them)
-      (doseq [[props] (rows db "SELECT props FROM heads WHERE props IS NOT NULL")]
-        (key-indexes! db (:profile (edn/read-string props))))
+      (doseq [[g props] (rows db "SELECT graph, props FROM heads WHERE props IS NOT NULL")]
+        (passed-over (str "graph " g ": its identity indexes") #(key-indexes! db (:profile (read-stored g "heads" props)))))
       db)))
 
-(defn close [{:keys [^Connection conn]}] (.close conn))
+(defn close
+  "Database `db` closed — any of the server's, each statement under way ended
+   first. The read-only connection goes before the writing one: SQLite folds
+   the file's -wal into it, and removes it, only when its LAST connection
+   closes and may write."
+  [{:keys [^Connection conn lock reader]}]
+  (when (and reader (realized? reader))
+    (let [{c :conn l :lock} @reader] (locking l (.close ^Connection c))))
+  (locking lock (.close conn)))
 
 ;; --- SQL, synchronous, statements prepared once ----------------------------------
 
 (defn- ps ^PreparedStatement [{:keys [conn stmts]} sql]
   (or (@stmts sql) (let [s (.prepareStatement ^Connection conn sql)] (swap! stmts assoc sql s) s)))
 
-(defn- bind ^PreparedStatement [db sql params]
+(defn- run-ps
+  "`f` on `sql`'s cached statement with `params` bound, under the connection's
+   lock. One that throws is closed and leaves the cache, and the next call
+   prepares it anew: the driver itself closes a statement that failed (a full
+   disk, malformed JSON), and a cached one then answered «statement is not
+   executing» to everybody until a restart (2026-12-26)."
+  [db sql params f]
   (let [s (ps db sql)]
-    (dorun (map-indexed (fn [i p] (.setObject s (int (inc i)) p)) params))
-    s))
+    (try (dorun (map-indexed (fn [i p] (.setObject s (int (inc i)) p)) params))
+         (f s)
+         (catch Throwable t
+           (swap! (:stmts db) dissoc sql)
+           (try (.close s) (catch SQLException _))   ; closing says the same failure again: `t` is told
+           (throw t)))))
 
 ;; every statement runs under the connection's lock (reentrant): a statement is
 ;; prepared once and SHARED, so two graphs read at once (each under its own
@@ -189,25 +240,34 @@
 ;; on the windows a first visit asks for side by side (2026-12-06)
 (defn rows [db sql & params]
   (locking (:lock db)
-    (with-open [^ResultSet rs (.executeQuery (bind db sql params))]
-      (let [n (.getColumnCount (.getMetaData rs))]
-        (loop [acc (transient [])]
-          (if (.next rs)
-            (recur (conj! acc (mapv #(.getObject rs (int %)) (range 1 (inc n)))))
-            (persistent! acc)))))))
+    (run-ps db sql params
+            (fn [^PreparedStatement s]
+              (with-open [^ResultSet rs (.executeQuery s)]
+                (let [n (.getColumnCount (.getMetaData rs))]
+                  (loop [acc (transient [])]
+                    (if (.next rs)
+                      (recur (conj! acc (mapv #(.getObject rs (int %)) (range 1 (inc n)))))
+                      (persistent! acc)))))))))
+
+(def progress-steps
+  "SQLite's steps between two looks at the clock (`rows-within`). A row takes a few dozen, and
+   one step may search a whole text: at 10 000 a query of 600 long texts was never asked to stop."
+  100)
 
 (defn rows-within
   "`rows` for a statement a person wrote (a view's query, loretile.query):
    on the READ-ONLY connection (`reader-connection`: never the lock the app's
    reads and writes share), prepared for this run only — never kept in the
    statement cache — and stopped once it has run `ms` milliseconds (SQLite's
-   progress handler): → the rows, or throws ex-info {:timeout ms}."
+   progress handler): → the rows, or throws ex-info {:timeout ms} — also when
+   it is past SQLite's own limits (64 tables joined, 1 000 deep): a few dozen
+   links or EXISTS in EXISTS reach those in a short text."
   [db ms sql params]
   (let [{:keys [lock] :as r} @(:reader db)]
   (locking lock
     (let [^Connection c (:conn r)
           deadline (+ (System/currentTimeMillis) ms)]
-      (ProgressHandler/setHandler c 10000 (proxy [ProgressHandler] [] (progress [] (if (> (System/currentTimeMillis) deadline) 1 0))))
+      (ProgressHandler/setHandler c progress-steps (proxy [ProgressHandler] [] (progress [] (if (> (System/currentTimeMillis) deadline) 1 0))))
       (try
         (with-open [s (.prepareStatement c sql)]
           (dorun (map-indexed (fn [i p] (.setObject s (int (inc i)) p)) params))
@@ -218,11 +278,13 @@
                   (recur (conj! acc (mapv #(.getObject rs (int %)) (range 1 (inc n)))))
                   (persistent! acc))))))
         (catch SQLException e
-          (if (>= (System/currentTimeMillis) deadline) (throw (ex-info (str "the query ran longer than " ms " ms") {:timeout ms})) (throw e)))
+          (throw (cond (>= (System/currentTimeMillis) deadline) (ex-info (str "the query ran longer than " ms " ms") {:timeout ms})
+                       (re-find #"at most|too (large|long|many|deep)|Recursion limit" (ex-message e)) (ex-info "the query has more links or nested conditions than the database takes" {:timeout ms})
+                       :else e)))
         (finally (ProgressHandler/clearHandler c)))))))
 
 (defn- value [db sql & params] (ffirst (apply rows db sql params)))
-(defn exec! [db sql & params] (locking (:lock db) (.executeUpdate (bind db sql params))))
+(defn exec! [db sql & params] (locking (:lock db) (run-ps db sql params #(.executeUpdate ^PreparedStatement %))))
 
 ;; each relation's current edges as ADJACENCY, per graph, in memory — the
 ;; cycle check walked them through SQL on every new link (≈ 0.3 s at 40k
@@ -253,7 +315,12 @@
       (let [r (f)]
         (if (:error r) (do (.rollback conn) (forget-relations!)) (.commit conn))
         r)
-      (catch Throwable t (.rollback conn) (forget-relations!) (throw t))
+      (catch Throwable t
+        (forget-relations!)
+        ;; a full disk: SQLite has rolled back by itself, and the driver throws at having
+        ;; nothing to end (it takes itself out of the transaction first) — `t` is told, not that
+        (try (.rollback conn) (catch SQLException _ (try (.setAutoCommit conn true) (catch SQLException _))))
+        (throw t))
       (finally (.setAutoCommit conn true)))))
 
 (defmacro ^:private locked [db & body] `(locking (:lock ~db) ~@body))
@@ -263,8 +330,10 @@
    connection's lock: nothing kept (the galaxies read a graph's every link so)."
   [db f sql & params]
   (locked db
-    (with-open [^ResultSet rs (.executeQuery (bind db sql params))]
-      (while (.next rs) (f rs)))))
+    (run-ps db sql params
+            (fn [^PreparedStatement s]
+              (with-open [^ResultSet rs (.executeQuery s)]
+                (while (.next rs) (f rs)))))))
 
 ;; --- the fold's reader over current rows -----------------------------------------
 
@@ -287,7 +356,7 @@
         [was v] (get @heads-read graph)]
     (cond (nil? t) {}
           (= t was) v
-          :else (let [v (or (edn/read-string t) {})] (swap! heads-read assoc graph [t v]) v))))
+          :else (let [v (or (read-stored graph "heads" t) {})] (swap! heads-read assoc graph [t v]) v))))
 
 (defn dump
   "Every current row of a graph — what `graph-store/rows->kg` takes."
@@ -366,13 +435,18 @@
   [field]
   (str "json_extract(data, '" (str/replace (str "$.properties.\"'" field "\"") "'" "''") "')"))
 
+(defn- pathless?
+  "Does field `f`'s name hold what no JSON path of SQLite's can say — a double quote, a backslash, a zero byte?"
+  [f]
+  (some? (re-find #"[\"\\\x00]" f)))
+
 (defn- key-indexes!
   "An expression index per identity field profile `p` declares: (graph,
    kind, value) over the current rows. Made with the rows that bring the
    profile (`apply-changes!`, a refused write takes it back with them) and at
    `open`; one index serves every graph with that field name."
   [db p]
-  (doseq [f (distinct (keep :identity (:node-types p))) :when (and (string? f) (not (str/includes? f "\"")))]
+  (doseq [f (distinct (keep :identity (:node-types p))) :when (and (string? f) (not (pathless? f)))]
     (exec! db (str "CREATE INDEX IF NOT EXISTS nodes_key_" (sha16 f) " ON nodes (graph, json_extract(data, '$.kind'), "
                    (key-expr f) ") WHERE to_seq IS NULL"))))
 
@@ -386,7 +460,7 @@
    write check's `fold/keyed`), through `key-indexes!`'s index. Called where
    the reader is: under the graph's lock."
   [db graph kind field value]
-  (if (str/includes? field "\"")
+  (if (pathless? field)
     ;; a name no JSON path can say: the type's rows, decoded
     (for [[id c d] (rows db "SELECT id, class, data FROM nodes WHERE graph=? AND json_extract(data, '$.kind')=? AND to_seq IS NULL AND class IN ('concepts','proposals')"
                          graph (gs/encode kind))

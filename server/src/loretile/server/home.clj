@@ -75,11 +75,12 @@
 
 (defn- readable
   "Graph `gid` as `who` may read it: :ok, :deleted, or :no-access (no role —
-   with sign-in on, `access/role`, the one check — or no such graph)."
+   with sign-in on, `access/role`, the one check; off, a session graph, its
+   starter's alone — or no such graph)."
   [gid who]
   (cond (graphs/deleted? gid) :deleted
         (not (graphs/exists? gid)) :no-access
-        (and (access/on?) (nil? (access/role gid who))) :no-access
+        (if (access/on?) (nil? (access/role gid who)) (schema/session-id? gid)) :no-access
         :else :ok))
 
 ;; --- the examples demo ontologies ship (kg/demo/<ontology>.tiles.edn) -------------------
@@ -226,7 +227,7 @@
 
 (defn- unreviewed [gid] (let [{:keys [topics reviewed]} (graphs/review gid)] (- (or topics 0) (or reviewed 0))))
 
-(defn run
+(defn- run-tile
   "Tile `t` evaluated as `who` (`visible?` a graph id → may they view it) →
    {:state ok|needs-fix|no-access|deleted …}."
   [t who visible?]
@@ -245,9 +246,10 @@
               {:state "ok" :display (if (= "number" (:display t)) "number" "map") :displays ["map" "number"]
                :value (count ids) :open {:kind "view" :id (:id v)} :view-title (:title v)}))))
       (= "my-tasks" kind)
-      (let [ts (cond->> (cards/inbox who (access/on?)) (access/on?) (filter #(visible? (:graph %))))]
-        {:state "ok" :display "number" :value (count ts)
-         :links (vec (for [c (take 5 ts)] {:label (or (:title c) (:id c)) :href "#/conversations"}))})
+      (let [ts (cards/inbox who (access/on?) visible?)]
+        (cond-> {:state "ok" :display "number" :value (count ts)
+                 :links (vec (for [c (take 5 ts)] {:label (or (:title c) (:id c)) :href "#/conversations"}))}
+          (:more (meta ts)) (assoc :truncated true)))
       (= "mentions" kind)
       (let [cs (:conversations (conversations/listed {:mentioned (:id who) :status "open" :visible? visible?}))]
         {:state "ok" :display "number" :value (count cs)
@@ -259,7 +261,7 @@
         ;; ponytail: counted per graph each run; a sum table when a site keeps thousands of graphs
         (let [gs (for [{:keys [id title]} (graphs/list-graphs)
                        :when (and (not (schema/shipped? id)) (visible? id))
-                       :let [n (unreviewed id)] :when (pos? n)]
+                       :let [n (or (graphs/if-readable #(unreviewed id)) 0)] :when (pos? n)]
                    {:label title :graph id :n n})]
           {:state "ok" :display "number" :value (reduce + (map :n gs))
            :links (vec (for [g (take 5 (sort-by (comp - :n) gs))] {:label (:label g) :n (:n g) :open {:kind "unreviewed" :graph (:graph g)}}))}))
@@ -280,6 +282,12 @@
           {:state "ok" :display "number" :value parked :health {:available? available? :seen seen}}
           {:state "no-access"}))
       :else {:state "needs-fix" :problems [(str "no kind " kind)]})))
+
+(defn run
+  "`run-tile`, a tile on a graph that cannot be read saying so in its place."
+  [t who visible?]
+  (or (graphs/if-readable #(run-tile t who visible?))
+      {:state "needs-fix" :problems [(str "the graph " (:graph t) " cannot be read")]}))
 
 ;; --- writing ----------------------------------------------------------------------------
 

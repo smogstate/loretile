@@ -23,7 +23,7 @@ const KEY = 'k'.repeat(40);
   check((await api('api/patch', { graph: ONT, id: 'o1', create: { title: 'Кредиты', ontology: 'ontology' }, nodes: [{ id: 'Loan', title: 'Loan' }] })).stored, 'an ontology');
   check((await api('api/patch', { graph: DATA, id: 'd1', create: { title: 'Заявки', ontology: ONT }, nodes: [{ id: 'case1', type: 'Loan', title: 'Заявка 1' }] })).stored, 'a cases graph');
   await fetch(app.base + 'api/graph/grant', { method: 'POST',
-    headers: { LORETILE_USER: 'admin@acme.com', LORETILE_ROLES: 'admin', 'content-type': 'application/json', origin: app.base.replace(/\/$/, '') },
+    headers: { LORETILE_USER: 'admin@acme.com', LORETILE_ROLES: 'admin', 'content-type': 'application/json' },
     body: JSON.stringify({ graph: DATA, principal: '*', role: 'viewer' }) });
   const { conversation } = await api('api/cards', { op: 'start', id: 'c-1', graph: DATA, target: { kind: 'node', id: 'case1' }, title: 'Заявка 1' });
   const post = (id, title, role) => api('api/cards', { op: 'post', id, conversation: conversation.id, card: { task: true, title, outcomes: ['ok'], roles: [role] } });

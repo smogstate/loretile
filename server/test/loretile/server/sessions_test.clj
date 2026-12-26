@@ -15,6 +15,7 @@
             [clojure.data.json :as json]
             [loretile.server.demos :as demos]
             [loretile.server.graphs :as graphs]
+            [loretile.server.home :as home-page]
             [loretile.server.log :as log]
             [loretile.server.main :as main]
             [loretile.server.mcp :as mcp]
@@ -344,9 +345,9 @@
         (is (= :session-graph-run-only (get-in (graphs/append! gid [ev] nil) [:error :error])))
         (is (= :session-graph-run-only (get-in (graphs/append! other [(assoc ev :ev/ns other)] nil nil true) [:error :error])) "nor made"))
       (testing "POST /api/patch"
-        (is (= 403 (first (call {:path "/api/patch" :type "application/json"
+        (is (= 404 (first (call {:path "/api/patch" :type "application/json"
                                  :json (str "{\"graph\":\"" gid "\",\"id\":\"p-1\",\"set\":{\"title\":\"x\"}}")}))))
-        (is (= 403 (first (call {:path "/api/patch" :type "application/json"
+        (is (= 404 (first (call {:path "/api/patch" :type "application/json"
                                  :json (str "{\"graph\":\"" other "\",\"id\":\"p-2\",\"create\":{\"title\":\"x\"}}")})))
             "nor a new one"))
       (testing "MCP's create-graph and change"
@@ -361,6 +362,31 @@
         (is (= 403 (first (call {:path "/api/graph/copy" :graph home :to other})))))
       (is (= head (:events (graphs/kg-of gid))) "nothing written to it")
       (is (not (graphs/exists? other)) "nothing made"))))
+
+(deftest a-session-id-opens-no-other-door
+  (seed!)
+  (reset! @#'s/ask fake)
+  (let [{gid :session} (s/start-read! (:id vera) home [doc-a] "named")
+        post (fn [path m] (call {:path path :type "application/json" :json (json/write-str m)}))]
+    (s/tick!)
+    (is (= "done" (wait-state gid #{"done" "failed"} 10000)))
+    (testing "sign-in off, the id named: as a graph that is not here — its quotes are its starter's (POST /api/session)"
+      (is (not (access/on?)))
+      (doseq [[path m] [["/api/changes" {:graph gid :since 0}] ["/api/changes" {:graph gid :events true :after 0}]
+                        ["/api/patch" {:graph gid :id "p-1" :set {:title "x"}}]
+                        ["/api/schema" {:graph gid}] ["/api/schema" {:ontology gid}]
+                        ["/api/validate" {:graph gid :nodes []}] ["/api/validate" {:ontology (str gid ":1.0.0") :nodes []}]]]
+        (is (= 404 (first (post path m))) (str path " " m)))
+      (is (= 404 (first (call {:path "/api/kpi" :days 7 :graph gid}))))
+      (doseq [op ["events" "rows" "structure" "node" "search" "report"]]
+        (is (= [404 {:error (str "no graph " gid)}] (call {:path (str "/api/graph/" op) :graph gid :q "комитет" :id "d0"})) op))
+      (doseq [tool ["search-nodes" "describe-ontology" "get-schema"]
+              :let [r (:result (mcp/handle {:jsonrpc "2.0" :id 1 :method "tools/call" :params {:name tool :arguments {:graph gid :query "комитет"}}}))]]
+        (is (and (:isError r) (str/starts-with? (get-in r [:content 0 :text]) "No graph ")) tool))
+      (is (= "no-access" (:state (home-page/run {:kind "query" :graph gid :query "MATCH (n:Passage) RETURN n"} vera (constantly true)))) "a Home tile"))
+    (testing "an ordinary graph answers as before"
+      (is (= 200 (first (post "/api/changes" {:graph home :since 0}))))
+      (is (= 200 (first (call {:path "/api/kpi" :days 7 :graph home})))))))
 
 (deftest a-model-supplied-id-is-used-only-for-its-kind
   (seed!)
@@ -380,6 +406,12 @@
       (is (every? #(= :Passage (get-in kg [:concepts (:to %) :kind])) contra) "contradicts only ever a passage")
       (is (re-find #"3 references dropped" (str (get-in (first (s/transcript gid)) [:steps 0 :calls 0 :result]))) "the step says so"))
     (is (= "changeset-evil" (:id (first (:candidates (s/candidates gid))))) "a model's slug made a safe id: no reserved prefix"))
+  ;; nor does half of a character in the model's own reply fail it: raw or escaped, in a text or a name, «?»
+  (is (= {:candidates [{:title "Залог ?" :definition "ok 😀" :properties {(keyword "a?") 1}}]}
+         (@#'s/reply-json (str "Вот: {\"candidates\":[{\"title\":\"Залог \\ud83d\",\"definition\":\"ok 😀\",\"properties\":{\"a" (char 0xd83d) "\":1}}]}"))))
+  ;; a cut never leaves half of a character: the write check refuses one, and the run would fail
+  (is (= ["ab" "ab😀"] (map #(@#'s/clip "ab😀c" %) [3 4])))
+  (is (= (apply str (repeat 79 "x")) (@#'s/slug (str (apply str (repeat 79 "x")) "𝒜") "none")))
   (reset! @#'s/ask fake))
 
 (deftest status-never-parses-the-documents-and-a-run-parses-them-once
@@ -668,7 +700,8 @@
     (reset! @#'s/ask (fn [{:keys [system task] :as x}]
                        (if (str/includes? system "ВИДЫ вещей")
                          (do (reset! seen [system task])
-                             {:text (json/write-str {:types [{:id "Branch" :label "Филиал" :description "отделение" :evidence "Филиал банка"}]
+                             {:text (json/write-str {:types [{:id "Branch" :label "Филиал" :description "отделение" :evidence "Филиал банка"
+                                                              :fields {"l/100km" {:value "number"} "max speed" {:value "number"}}}]
                                                      :relations [{:id "located-in" :label "находится в" :from "Customer" :to "Branch" :evidence "клиент филиала"}]})
                               :tokens-in 1 :tokens-out 1 :ms 1})
                          (clients-fake x))))
@@ -677,7 +710,10 @@
       (is (= "done" (wait-state gid #{"done" "failed"} 10000)) (str (s/status gid)))
       (is (str/includes? (first @seen) "КАК РАБОТАЕТ БИЗНЕС") "the file card's perspective")
       (is (= "design" (second @seen)))
-      (is (= #{"type" "relation"} (set (map :kind (:candidates (s/candidates gid)))))))
+      (is (= #{"type" "relation"} (set (map :kind (:candidates (s/candidates gid))))))
+      (testing "a field's name is a text: the page's reader takes no «:l/100km» and no «:max speed»"
+        (is (= {"l/100km" {"value" "number"} "max speed" {"value" "number"}}
+               (get-in (first (filter #(= "type" (:kind %)) (:candidates (s/candidates gid)))) [:proposal :fields])))))
     (reset! @#'s/ask fake)))
 
 (deftest a-conversations-session-is-never-expired-by-days

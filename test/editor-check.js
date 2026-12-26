@@ -6,6 +6,7 @@
 
 const puppeteer = require('puppeteer-core');
 const { startApp, appendEdn } = require('./lib/app');
+const G = require('./lib/graphs');
 
 const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -72,6 +73,9 @@ const check = (ok, name) => {
   await sleep(160);
   const hasChooser = await page.$('.modal');
   check(hasChooser !== null, 'edge type chooser opens');
+  const held = await G.dialogHolds(page);
+  check(held === '', 'the link dialog: modal, named, Tab stays in it, Escape closes it' + (held && ' — ' + held));
+  await clickTool('Связь'); await tiles2[1].click(); await sleep(120); await tiles2[0].click(); await sleep(160);
   await page.click('.modal .edge-btn'); // first = requires
   await sleep(120);
   await sleep(400);

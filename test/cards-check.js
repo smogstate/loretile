@@ -10,6 +10,9 @@
 // answers 403. A file field on the card's form (a value type declaring
 // `upload`) sends its file to the client's `upload-url` with a ticket and
 // X-Card; the decision carries the edge's ref.
+// What the form holds is judged before it goes: a required field empty, a value
+// typed over with one its field does not take, JSON that does not read — nothing
+// is sent, the field is named, the card stays.
 // Usage: node test/cards-check.js (it starts the server: test/lib/app.js)
 const crypto = require('crypto');
 const fs = require('fs');
@@ -74,7 +77,8 @@ const b64 = (s) => Buffer.from(s, 'base64url');
   check((await patch({ graph: ONT, id: 'o1', create: { title: 'Кредиты', ontology: 'ontology' },
     nodes: [{ id: 'Loan', title: 'Loan' },
             { id: 'doc', type: 'value-type', title: 'Document', properties: { base: 'text', pattern: '^sha256:[0-9a-f]{64}$', upload: true } },
-            { id: 'LoanDecision', title: 'LoanDecision', properties: { fields: { amount: { value: 'integer', min: 1 }, note: { value: 'text' },
+            { id: 'LoanDecision', title: 'LoanDecision', properties: { fields: { amount: { value: 'integer', min: 1, max: 100000, required: true }, note: { value: 'text' },
+              terms: { value: 'list', items: { value: 'text' } },
               scan: { value: 'doc' },
               // the decision itself: the card's buttons ARE it — never a second input beside them
               outcome: { value: 'text', enum: ['approve', 'reject'], labels: { approve: { ru: 'Одобрить', en: 'Approve' }, reject: { ru: 'Отклонить', en: 'Reject' } } } } } }] })).stored,
@@ -85,7 +89,7 @@ const b64 = (s) => Buffer.from(s, 'base64url');
   // per-graph roles (sign-in on): Flow made the cases graph and owns it; another client posts
   // there only with a grant — an admin gives «crm» editor
   const granted = await fetch(app.base + 'api/graph/grant', { method: 'POST',
-    headers: { LORETILE_USER: 'admin@acme.com', LORETILE_ROLES: 'admin', 'content-type': 'application/json', origin: app.base.replace(/\/$/, '') },
+    headers: { LORETILE_USER: 'admin@acme.com', LORETILE_ROLES: 'admin', 'content-type': 'application/json' },
     body: JSON.stringify({ graph: DATA, principal: 'client:crm', role: 'editor' }) });
   check(granted.status === 200, 'an admin grants «crm» editor on the cases graph: ' + granted.status);
   const { conversation } = await flow({ op: 'start', id: 'c-1', graph: DATA, target: { kind: 'node', id: 'case1' }, title: 'Заявка 1', key: 'case1' });
@@ -131,24 +135,37 @@ const b64 = (s) => Buffer.from(s, 'base64url');
 
     // the form from its type, then a decision at Flow's edge with a ticket
     const a = '.task-card[data-id="A"]';
-    check(await page.$$eval(`${a} .fields-form .field-name`, (es) => es.map((e) => e.dataset.field).join(',')) === 'amount,note,scan',
+    check(await page.$$eval(`${a} .fields-form .field-name`, (es) => es.map((e) => e.dataset.field).join(',')) === 'amount,note,scan,terms',
       'the card\'s form: its type\'s fields');
     check(await page.$('.task-card[data-id="B"] .fields-form') === null, 'a client without an edge keeps no values: no form');
     check(await page.$$eval(`${a} .task-outcome`, (bs) => bs.map((b) => b.textContent).join(',')) === 'Одобрить,Отклонить',
       'the outcome buttons read their enum labels, never the ids; the outcome field is no input beside them: ' + await page.$$eval(`${a} .task-outcome`, (bs) => bs.map((b) => b.textContent).join(',')));
-    await page.type(`${a} .field-input[type=number]`, '50000');
-    await page.$eval(`${a} .field-input[type=number]`, (e) => e.blur());
+    const approve = async () => { await page.click(`${a} .task-outcome[data-outcome="approve"]`); await sleep(500); };
+    const stops = () => page.$eval(`${a} .task-stops`, (e) => e.textContent).catch(() => '(none)');
+    await approve();
+    check(edge.got.length === 0 && /^Заполните: /.test(await stops()), 'a required field left empty: nothing goes to the edge, the field is named: ' + await stops());
+    const amount = async (v) => { await page.$eval(`${a} .field-input[type=number]`, (e) => { e.focus(); e.select(); }); await page.keyboard.type(v); await page.keyboard.press('Tab'); await sleep(200); };
+    await amount('50000'); await amount('500000'); await approve();
+    check(edge.got.length === 0 && await page.$eval(`${a} .field-input[type=number]`, (e) => e.value) === '500000' && /^Исправьте: /.test(await stops()),
+      'the field shows 500000, 50000 was typed before it: neither is sent, the field is named: ' + await stops());
+    // JSON of a list that does not read
+    await page.click(`${a} .json-raw-toggle`); await sleep(200);
+    const terms = async (s) => { await page.$eval(`${a} .json-raw`, (e) => { e.focus(); e.select(); }); await page.keyboard.type(s); await page.keyboard.press('Tab'); await sleep(200); };
+    await amount('50000'); await terms('["cash",'); await approve();
+    check(edge.got.length === 0 && /^Исправьте: Terms/.test(await stops()), 'a list whose JSON does not read: nothing sent, the field named: ' + await stops());
+    await terms('["cash"]');
     const scan = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'card-')), 'scan.png');
     fs.writeFileSync(scan, 'not really a png');
     await (await page.$(`${a} .field-upload input[type=file]`)).uploadFile(scan);
     check(await until(() => /scan\.png/.test((document.querySelector('.task-card[data-id="A"] .upload-done') || {}).textContent || '')),
       'the card\'s file field uploads to the client\'s upload door: ' + JSON.stringify(edge.uploads));
+    check(await stops() === '(none)', 'all taken: nothing stops it any more');
     const u = edge.uploads[0] || {};
     check(u.ok && u.card === 'A' && u.name === 'scan.png', 'with a valid ticket and the card named: ' + JSON.stringify(u));
     await page.click(`${a} .task-outcome[data-outcome="approve"]`);
     check(await until(() => !document.querySelector('.task-card[data-id="A"]')), 'decided: it leaves her tasks');
     const g = edge.got[0] || {};
-    check(g.ok && g.claims.sub === OLGA && g.d.outcome === 'approve' && g.d.values && g.d.values.amount === 50000 && g.d.values.outcome === 'approve'
+    check(g.ok && g.claims.sub === OLGA && g.d.outcome === 'approve' && g.d.values && g.d.values.amount === 50000 && JSON.stringify(g.d.values.terms) === '["cash"]' && g.d.values.outcome === 'approve'
       && g.d.values.scan === 'sha256:' + crypto.createHash('sha256').update(fs.readFileSync(scan)).digest('hex'),
       'Flow\'s edge got a valid ticket naming her, the outcome and the form\'s values: ' + JSON.stringify(g));
     const A = await flow({ op: 'get', id: 'g-1', card: 'A' });

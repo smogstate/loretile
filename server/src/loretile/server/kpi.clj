@@ -42,6 +42,13 @@
            {:from (- to (* width day-ms)) :to to
             :label (str (LocalDate/ofInstant (Instant/ofEpochMilli (- to (* width day-ms))) ZoneOffset/UTC))}))))
 
+(defn- at
+  "Time `x` of a row or a summary, nil when no date holds it: a graph stored
+   before 2026-12-25 may carry one (`schema/timed` reads it as absent), and
+   counting with it was «long overflow» for every graph's figures."
+  [x]
+  (when (schema/instant? x) x))
+
 (defn- series
   "Counts (or `weights`' sums) of timestamps `tss` per bucket."
   ([bs tss] (series bs tss (repeat 1)))
@@ -102,24 +109,26 @@
            mine-n (str own " AND " (people-own h "json_extract(n.data, '$.kind')"))
            one (fn [sql & ps] (first (apply proj/rows db sql ps)))
            col (fn [sql & ps] (mapv first (apply proj/rows db sql ps)))
+           times (fn [sql & ps] (filterv at (apply col sql ps)))
            cnt (fn [sql & ps] (or (ffirst (apply proj/rows db sql ps)) 0))
            [accepted reviewed oldest]
-           (one (str "SELECT count(*), count(reviewed), min(CASE WHEN reviewed IS NULL THEN " at-of " END)"
+           (one (str "SELECT count(*), count(reviewed), min(CASE WHEN reviewed IS NULL AND " at-of " > 0 THEN " at-of " END)"
                      " FROM nodes WHERE graph=? AND class='concepts' AND status='accepted' AND to_seq IS NULL AND " mine) gid)
            first-row "(SELECT json_extract(f.data, '$.\"changed-at\"') FROM nodes f WHERE f.graph=r.graph AND f.id=r.id AND f.class='concepts' ORDER BY f.from_seq LIMIT 1)"]
-       {:accepted (or accepted 0) :reviewed (or reviewed 0) :oldest oldest
+       {:accepted (or accepted 0) :reviewed (or reviewed 0) :oldest (at oldest)
         ;; each mark once: it is carried on by the rows after it (one version per change)
-        :reviews (vec (proj/rows db (str "SELECT DISTINCT r.id, json_extract(r.data, '$.reviewed.at') AS at, json_extract(r.data, '$.reviewed.by'), " first-row
+        :reviews (filterv (comp at second)
+                  (proj/rows db (str "SELECT DISTINCT r.id, json_extract(r.data, '$.reviewed.at') AS at, json_extract(r.data, '$.reviewed.by'), " first-row
                                          " FROM nodes r WHERE r.graph=? AND r.class='concepts' AND r.reviewed IS NOT NULL AND r.reviewed NOT IN ('include','record') AND " mine-r
                                          " AND at >= ? ORDER BY at, r.id") gid from))
         ;; a review taken off by a change of what the node says (fold/reopened): the row
         ;; after a reviewed one, unreviewed, its words or properties changed
-        :reopened (col (str "SELECT json_extract(n.data, '$.\"changed-at\"') AS at FROM nodes p JOIN nodes n ON n.graph=p.graph AND n.id=p.id AND n.from_seq=p.to_seq"
+        :reopened (times (str "SELECT json_extract(n.data, '$.\"changed-at\"') AS at FROM nodes p JOIN nodes n ON n.graph=p.graph AND n.id=p.id AND n.from_seq=p.to_seq"
                             " WHERE p.graph=? AND p.class='concepts' AND n.class='concepts' AND p.reviewed IS NOT NULL AND p.reviewed NOT IN ('include','record') AND " mine-p
                             " AND n.reviewed IS NULL AND (n.title IS NOT p.title OR n.text_hash IS NOT p.text_hash"
                             " OR json_extract(n.data, '$.properties') IS NOT json_extract(p.data, '$.properties')) AND at >= ? ORDER BY at") gid from)
         ;; a node's first accepted row: when it was added
-        :added (col (str "SELECT json_extract(n.data, '$.\"changed-at\"') AS at FROM nodes n WHERE n.graph=? AND n.class='concepts'"
+        :added (times (str "SELECT json_extract(n.data, '$.\"changed-at\"') AS at FROM nodes n WHERE n.graph=? AND n.class='concepts'"
                          " AND (n.reviewed IS NOT 'include') AND n.from_seq = (SELECT min(m.from_seq) FROM nodes m WHERE m.graph=n.graph AND m.id=n.id AND m.class='concepts')"
                          " AND at >= ? ORDER BY at") gid from)
         :orphans (cnt (str "SELECT count(*) FROM nodes n WHERE n.graph=? AND n.class='concepts' AND n.status='accepted' AND n.to_seq IS NULL AND " mine-n
@@ -231,14 +240,16 @@
         bs (buckets days now)
         from (:from (first bs))
         started (System/currentTimeMillis)
+        read-one (fn [g] (let [f (graph-figures (:id g) from)]
+                           (merge (select-keys g [:id :title]) (dissoc f :sample)
+                                  (typed-figures (:id g) (:sample f) (:accepted f))
+                                  (if (:cqs? f) (questions-of (:id g)) {:cqs 0 :answered 0 :gaps 0})
+                                  {:changesets (count (graphs/pending-changesets (:id g)))})))
         read (loop [[g & more] (take graph-cap gids) acc []]
                (cond (nil? g) acc
                      (> (- (System/currentTimeMillis) started) budget-ms) (with-meta acc {:partial true})
-                     :else (recur more (conj acc (let [f (graph-figures (:id g) from)]
-                                                   (merge (select-keys g [:id :title]) (dissoc f :sample)
-                                                          (typed-figures (:id g) (:sample f) (:accepted f))
-                                                          (if (:cqs? f) (questions-of (:id g)) {:cqs 0 :answered 0 :gaps 0})
-                                                          {:changesets (count (graphs/pending-changesets (:id g)))}))))))
+                     ;; over every graph, one that cannot be read is left out; asked alone, it says so
+                     :else (recur more (if-let [r (if all? (graphs/if-readable #(read-one g)) (read-one g))] (conj acc r) acc))))
         per (fn [k] (mapv #(select-keys % [:id :title k]) read))
         sum (fn [k] (reduce + 0 (keep k read)))
         added (mapv #(assoc (select-keys % [:id :title]) :added (count (:added %))) read)
@@ -258,7 +269,7 @@
                                        :oldest-ms (some->> (seq (keep :oldest-ms cov)) (reduce max))
                                        :graphs (top cov :unreviewed)}
                             :reviews {:value (count reviews) :series (series bs (map second reviews))}
-                            :review-lag {:value (median (keep (fn [[_ at _ added]] (when (and (number? at) (number? added)) (- at added))) reviews))}
+                            :review-lag {:value (median (keep (fn [[_ t _ added]] (when (at added) (- t added))) reviews))}
                             :reopened {:value (reduce + 0 (map (comp count :reopened) read)) :series (series bs (mapcat :reopened read))}
                             :new-nodes {:value (reduce + 0 (map :added added))
                                         :series (series bs (mapcat :added read))
@@ -276,7 +287,7 @@
                             :changesets {:value (sum :changesets) :graphs (top (per :changesets) :changesets)}}
                      true (merge convs (who-of (mapcat :actors read) (keep #(nth % 2) reviews)))
                      ;; new graphs: only across graphs (one graph selected is no list of them)
-                     all? (assoc :new-graphs (let [new (sort-by (juxt :created :id) (filter #(and (number? (:created %)) (>= (:created %) from)) gids))]
+                     all? (assoc :new-graphs (let [new (sort-by (juxt :created :id) (filter #(some-> (at (:created %)) (>= from)) gids))]
                                                {:value (count new) :series (series bs (map :created new))
                                                 :graphs (vec (take listed (reverse (map #(select-keys % [:id :title]) new))))})))}
       (:partial (meta read)) (assoc :partial true)

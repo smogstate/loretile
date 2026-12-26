@@ -103,7 +103,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
   // the add-on's packages are seeded in the background: «Lending» (published at seed) before anything reads it
   const seededAll = async (app) => {
     for (let i = 0; i < 240; i++) {
-      const vs = await (await fetch(app.base + 'api/graph/versions', { method: 'POST', headers: { 'content-type': 'application/json', LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES, origin: app.base.replace(/\/$/, '') },
+      const vs = await (await fetch(app.base + 'api/graph/versions', { method: 'POST', headers: { 'content-type': 'application/json', LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES },
         body: JSON.stringify({ graph: DEFS }) })).text();
       if (/:version "r\d+"/.test(vs)) return true;
       await sleep(250);
@@ -212,7 +212,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await page.$('.proc-page, .processes-page') === null && await page.$('.proc-unavailable') === null, '(a) #/processes shows nothing of Flow');
       await page.goto(none.base + '#/g/' + encodeURIComponent(CG) + '/case/' + C, { waitUntil: 'networkidle0' }); await sleep(500);
       check(await page.$('.proc-page') === null, '(a) no case page route');
-      const api = await fetch(none.base + 'api/processes', { method: 'POST', headers: { 'content-type': 'application/edn', LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES, origin: none.base.replace(/\/$/, '') }, body: '{:op "list"}' });
+      const api = await fetch(none.base + 'api/processes', { method: 'POST', headers: { 'content-type': 'application/edn', LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES }, body: '{:op "list"}' });
       check(api.status === 404, '(a) api/processes: 404 — ' + api.status);
       const meta = await page.$eval('meta[name=loretile-backend]', (m) => m.content);
       check(!/:flow\?/.test(meta), '(a) the backend meta names no Flow');
@@ -295,11 +295,11 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await page.$eval('.proc-start .proc-trigger[data-trigger="webhook"] title', (e) => e.textContent).then((x) => /CRM|crm|Вебхук|Webhook/.test(x)).catch(() => false),
         '(b) its trigger (the CRM\'s webhook) a badge on it, with a tooltip');
       await page.$eval('.proc-process .proc-start', (g) => g.focus()); await page.keyboard.press('Enter');
-      check(await until(page, () => document.querySelector('.modal .action-dialog[role=dialog]'), 5000), '(b) Enter on the start event opens the Start form');
+      check(await until(page, () => document.querySelector('dialog.modal .action-dialog'), 5000), '(b) Enter on the start event opens the Start form');
       await page.keyboard.press('Escape'); await until(page, () => !document.querySelector('.action-dialog'), 3000); await sleep(400);
       await page.click(start);
       const dlg = '.modal .action-dialog';
-      check(await until(page, (r) => document.querySelectorAll('.modal .action-dialog[role=dialog]').length === 1 && document.querySelector(r + ' .addon-action-form .fields-form'), 5000, dlg),
+      check(await until(page, (r) => document.querySelectorAll('dialog.modal .action-dialog').length === 1 && document.querySelector(r + ' .addon-action-form .fields-form'), 5000, dlg),
         '(b) Start opens ONE dialog with the case type\'s form');
       check(await page.$('.proc-process .addon-action-form') === null, '(b) nothing unfolds inline on the page');
       const head = await page.$eval(`${dlg} h3`, (e) => e.textContent).catch(() => ''), sub = await page.$eval(`${dlg} .action-dialog-sub`, (e) => e.textContent).catch(() => '');
@@ -335,17 +335,22 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       await page.type(pick, 'M');
       check(await until(page, (r) => [...document.querySelectorAll(r + ' .addon-action-form .refs-group[data-relation="guaranteed-by"] .picker-opt')].some((o) => /Maria/.test(o.textContent)), 8000, dlg),
         '(b) one letter finds «Maria»');
-      // Esc closes it; what was typed is kept as a draft, offered when it opens again
-      const nameIn = await page.evaluateHandle(() => document.getElementById(document.querySelector('.action-dialog .field-name[data-field="applicant_name"]').htmlFor));
-      await nameIn.evaluate((e) => e.focus()); await page.keyboard.type('Ada');
+      // Esc closes it; what was typed is kept as a draft, offered when it opens again — but for
+      // the applicant's name, a personal field: never kept, the offer says to enter it again
+      const fieldIn = (f) => page.evaluateHandle((f) => document.getElementById(document.querySelector(`.action-dialog .field-name[data-field="${f}"]`).htmlFor), f);
+      await (await fieldIn('term_months')).evaluate((e) => e.focus()); await page.keyboard.type('24');
+      await (await fieldIn('applicant_name')).evaluate((e) => e.focus()); await page.keyboard.type('Ada');
       await page.click(`${dlg} h3`); await sleep(200);   // its blank space: the dialog keeps the focus
       await page.keyboard.press('Escape');
       check(await until(page, () => !document.querySelector('.action-dialog'), 3000), '(b) Esc closes the dialog');
       await sleep(500);
       await page.click(start);
       check(await until(page, () => document.querySelector('.action-dialog .wizard-draft .wizard-resume'), 8000), '(b) opened again: the draft offered');
+      check(/Личные данные в черновике не хранятся — введите заново: Полное имя заявителя\./.test(await page.$eval('.action-dialog .wizard-unkept', (e) => e.textContent).catch(() => '')),
+        '(b) the offer says the applicant\'s name is to be entered again');
       await page.click('.action-dialog .wizard-resume'); await sleep(200);
-      check((await page.$$eval('.action-dialog .fields-form input.field-input', (es) => es.map((e) => e.value))).includes('Ada'), '(b) Resume: the value typed is back');
+      const back = [await (await fieldIn('term_months')).evaluate((e) => e.value), await (await fieldIn('applicant_name')).evaluate((e) => e.value)];
+      check(back[0] === '24' && back[1] === '', '(b) Resume: the value typed is back, the personal one is not: ' + JSON.stringify(back));
       await page.click(`${dlg} .addon-action-cancel`);
       check(await until(page, () => !document.querySelector('.action-dialog'), 3000), '(b) Cancel closes it');
       // a narrow screen: a full-screen sheet, its footer in view
@@ -487,6 +492,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await page.$('.proc-step-panel .proc-ai') === null, '(b) a person\'s step has no AI panel');
       await page.click('.proc-step[data-step="pre-assess"]');
       check(await until(page, () => document.querySelector('.proc-ai .proc-ladder li[data-rung="ai"]')), '(b) an AI step: its AI panel, its task as the rung');
+      check(/ИИ/.test(await page.$eval('.proc-ai .proc-thresholds', (e) => e.textContent).catch(() => '')), '(b) and what the AI may decide alone');
       // read as its reader reads it (a demo's original): a rule per end its own chips (one Channel and one Mapping), no «n/max» count,
       // no relation with no link, no review row, authorship, «Look», conversations or «duplicate» note
       check(await until(page, () => (document.querySelectorAll('.proc-step-panel .refs-group[data-relation$="uses"] .ref-chip') || []).length === 2)
@@ -499,6 +505,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       check(await page.$('.proc-step-panel .pt-min') === null && await page.$('.proc-step-panel .pt-close') !== null, '(b) the popup has only ×, no min / max');
       await page.click('.proc-step[data-step="score"]');
       check(await until(page, () => document.querySelector('.proc-ai[data-step="score"] .proc-ladder li[data-rung="rules"]')), '(b) a decision step: its ladder (the rules)');
+      check(await page.$('.proc-ai[data-step="score"] .proc-thresholds') === null, '(b) decided by rules: nothing about what the AI may decide alone');
       check(await until(page, () => /39 \/ 40/.test((document.querySelector('.proc-accuracy tr[data-outcome="low"]') || {}).textContent || '')),
         '(b) the measured figures per outcome its decisions recorded, the gap said: ' + await page.$eval('.proc-ai', (e) => e.textContent).catch(() => '(none)'));
       check(await page.$('.proc-ai .proc-gap') !== null && await page.$('.proc-ai .proc-checks') === null || true, '(b) the panel notes where the labels live');
@@ -556,8 +563,9 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       await page.click('.proc-tabs [data-tab="cases"]').catch(() => {}); await until(page, (c) => document.querySelector(`.proc-case-row[data-case="${c}"] a.entity-title`), 8000, C);
       await page.click(`.proc-case-row[data-case="${C}"] a.entity-title`);
       check(await until(page, () => document.querySelectorAll('.proc-timeline .proc-run').length === 6, 15000), '(b) the case page: six step runs on the timeline');
-      const runs = await page.$$eval('.proc-run', (rs) => rs.map((r) => r.querySelector('.proc-run-head b').textContent));
-      check(runs[0] === 'Receive' && runs[runs.length - 1] === 'Approve', '(b) in the order they started: ' + runs.join(' › '));
+      // by the step's id: its name is in the reader's language
+      const runs = await page.$$eval('.proc-run', (rs) => rs.map((r) => (r.dataset.run.match(/(\d+)-([a-z-]+)$/) || []).slice(1)));
+      check(runs[0][1] === 'receive' && runs[runs.length - 1][1] === 'approve' && runs.every((r, i) => +r[0] === i + 1), '(b) in the order they started: ' + runs.map((r) => r[1]).join(' › '));
       check(await page.$('.proc-run.running[data-run$="6-approve"]') !== null, '(b) the current run is in progress');
       const ai = await page.$eval('.proc-run[data-run$="5-pre-assess"]', (e) => e.textContent);
       check(/small-model-1/.test(ai) && /Совет ИИ/.test(ai), '(b) the AI run: its model, shown as advice: ' + ai);
@@ -614,7 +622,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
 
       // WAITING AND DECIDING on the case page: Flow posts the Approve card (roles credit-officer, the
       // initiator excluded, its run as context-ref); everyone may view the cases graph
-      const grant = await fetch(live.base + 'api/graph/grant', { method: 'POST', headers: { LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES, 'content-type': 'application/json', origin: live.base.replace(/\/$/, '') },
+      const grant = await fetch(live.base + 'api/graph/grant', { method: 'POST', headers: { LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES, 'content-type': 'application/json' },
         body: JSON.stringify({ graph: CG, principal: '*', role: 'viewer' }) });
       check(grant.status === 200, '(b) everyone may view the cases graph: ' + grant.status);
       const flowCard = (body) => asFlow(live, 'api/cards', body).then((r) => r.json());
@@ -822,7 +830,7 @@ const deadPort = () => new Promise((ok) => { const s = net.createServer(); s.lis
       await page.click('.task-card .task-outcome[data-outcome="approve"]');
       check(await until(page, () => /Процессы недоступны — ничего не решено/.test((document.querySelector('.task-error') || {}).textContent || '')),
         '(c) Decide refused: «Процессы недоступны — ничего не решено, попробуйте чуть позже»: ' + await page.$eval('.task-error', (e) => e.textContent).catch(() => '(none)'));
-      const inbox = await (await fetch(down.base + 'api/tasks', { method: 'POST', headers: { 'content-type': 'application/edn', LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES, origin: down.base.replace(/\/$/, '') },
+      const inbox = await (await fetch(down.base + 'api/tasks', { method: 'POST', headers: { 'content-type': 'application/edn', LORETILE_USER: LOGIN, LORETILE_ROLES: ROLES },
         body: '{:op "inbox"}' })).json();
       check((inbox.tasks || []).some((t) => t.id === posted.card.id || t.title === 'Approve the loan'), '(c) the card is untouched: still open in the inbox');
       check(await page.$('.task-card') !== null, '(c) and still on the page');

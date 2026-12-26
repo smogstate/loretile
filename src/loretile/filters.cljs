@@ -37,7 +37,7 @@
   (let [gid @store/current]
     (when (and gid (not (contains? @listed gid)))
       (swap! listed assoc gid [])
-      (-> (list! gid) (p/catch #(swap! listed dissoc gid))))
+      (-> (list! gid) (p/catch (fn [_] (sync/ask-again! #(swap! listed dissoc gid))))))
     (get @listed gid)))
 
 (defn save!
@@ -210,7 +210,9 @@
            (or save-label (t :ui/fx-save))])
         [:button.fx-cancel {:on-click #(done nil)} (t :ui/fx-cancel)]]
        ;; Save appears with a name: say so, rather than leave it to be guessed
-       (when (and ok? (str/blank? @title)) [:p.muted.fx-name-hint (t :ui/fx-name-to-save)])])))
+       (when (and ok? (str/blank? @title)) [:p.muted.fx-name-hint (t :ui/fx-name-to-save)])
+       ;; … and who sees it once saved: filters are the ontology's, not the graph's
+       (when ok? [:p.muted.fx-shared (t :ui/fx-shared)])])))
 
 (defonce pin-hook (atom nil))   ; (fn [filter]) → a promise of nil | why not — «Pin to Home» on a saved filter (loretile.home sets it)
 
@@ -295,11 +297,12 @@
                         (when on? [:span.fx-sr (t :ui/fx-applied)])])
                  (when-not (= (:id f) asked)
                    [:div.fx-acts
-                    [icon-btn "fx-edit" :pencil (t :ui/fx-edit) #(reset! editing (:id f))]
+                    ;; one that is not this person's to change (`:fixed`, the server's word): applied, never edited
+                    (when-not (:fixed f) [icon-btn "fx-edit" :pencil (t :ui/fx-edit) #(reset! editing (:id f))])
                     ;; Home (loretile.home sets the hook): its count as a tile
                     (when (and pin! (not broken?))
                       [icon-btn "fx-pin-home" :pin (t :ui/pin-to-home) #(reset! pinning (:id f))])
-                    [icon-btn "fx-delete" :trash (t :ui/fx-delete) #(reset! deleting (:id f))]])]
+                    (when-not (:fixed f) [icon-btn "fx-delete" :trash (t :ui/fx-delete) #(reset! deleting (:id f))])])]
                 (when (= (:id f) asked)
                   [:div.fx-confirm {:role "group" :aria-label (t :ui/fx-delete-ask)}
                    [:span (t :ui/fx-delete-ask)]

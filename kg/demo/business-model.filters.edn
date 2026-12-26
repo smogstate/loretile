@@ -4,3 +4,6 @@
 {:id "no-performer" :title {:ru "Шаги без исполнителя" :en "Steps nobody performs" :de "Schritte ohne Ausführende"} :text "n:Step and not exists { (n)<-[:performs]-(:Role) }"}
 {:id "high-criticality" :title {:ru "Высокая критичность" :en "High criticality" :de "Hohe Kritikalität"} :text "criticality = \"high\""}
 {:id "measure-without-target" :title {:ru "Показатели без цели" :en "Measures without a target" :de "Kennzahlen ohne Ziel"} :text "n:Measure and target is null"}
+{:id "no-how-to" :title {:ru "Шаги без инструкции" :en "Steps without a how-to" :de "Schritte ohne Anleitung"} :text "n:Step and not exists { (n)<-[:explains]-(:HowTo) }"}
+{:id "decision-without-reason" :title {:ru "Решения без причины" :en "Decisions without a reason" :de "Entscheidungen ohne Grund"} :text "n:Decision and reason is null"}
+{:id "rule-without-decision" :title {:ru "Правила, о которых не сказано почему" :en "Rules nobody says the reason for" :de "Regeln ohne genannten Grund"} :text "n:Rule and not exists { (n)<-[:`reason-for`]-(:Decision) }"}

@@ -17,6 +17,7 @@
             [loretile.ops :as ops]
             [loretile.icons :as icons]
             [loretile.llm :as llm]
+            [loretile.llm-wire :as wire]
             [loretile.palette :as palette]
             [loretile.profile :as profile]
             [loretile.reading :as reading]
@@ -307,9 +308,8 @@
   "src-<12 hex of sha-256 over the text>: the same document attached twice
    is one source (wiki/Authoring.md file layout: sources/{content-hash})."
   [text]
-  (p/let [buf (js/crypto.subtle.digest "SHA-256" (.encode (js/TextEncoder.) text))]
-    (str "src-" (->> (js/Uint8Array. buf) (take 6)
-                     (map #(.padStart (.toString % 16) 2 "0")) (apply str)))))
+  (p/let [d (blobs/sha-256 (.encode (js/TextEncoder.) text))]
+    (str "src-" (blobs/hex (take 6 d)))))
 
 ;; --- a new version of a document already in the graph (decided 2026-10-02, #7)
 ;; Sources are content-addressed, so a new version is a new source; the
@@ -397,7 +397,8 @@
       ;; the bytes and the extraction go to the blob store under the hash
       (blobs/put! ref file)
       (blobs/put! (str src-id ".md") text)
-      (when-not (get-in (store/kg) [:sources src-id])
+      ;; (no graph open: none to be a source of yet — the file card asks what to make of it)
+      (when-not (or (nil? @store/current) (get-in (store/kg) [:sources src-id]))
         ;; a NEW source whose name matches one already here: ask before anything
         (when-let [cands (not-empty (version-candidates (store/kg) src-id (:name d)))]
           (when (empty? @cards) (reset! decided 0))
@@ -928,9 +929,9 @@
                                      "\n\n" (candidates-block kg ids))
                         :user goal :parse parse-reply :task :course
                         :ctx {:kg kg :graph-id @store/current :allowed course-reads}
-                        :on-call (fn [{:keys [name args]}]
-                                   (swap! course-msgs conj {:who :trace :text (t :chat/tool-used {"{tool}" (tools/trace-text name args)})}))
-                        :on-limit #(swap! course-msgs conj {:who :sys :text (t :chat/tool-limit)})})]
+                        :on-call (fn [{:keys [name args refused?]}]
+                                   (swap! course-msgs conj {:who :trace :text (t (if refused? :chat/tool-refused :chat/tool-used) {"{tool}" (tools/trace-text name args)})}))
+                        :on-limit #(swap! course-msgs conj {:who :sys :text (t (if % :chat/tool-stalled :chat/tool-limit))})})]
             (let [known (filter #(get-in kg [:concepts (:id %)]) (:targets ops))]
               (swap! course-msgs conj {:who :llm :text (or (:note ops) (t :chat/course-targets-note))})
               (when (seq (:unmatched ops))
@@ -1113,6 +1114,24 @@
     ;; a typed graph's fields (and an ontology graph's declarations): names as sent
     (map? (:properties c)) (assoc :properties (typing/json-props (:properties c)))))
 
+;; A QUOTE IS A DOCUMENT'S (Denis 2026-12-25: «Keep quotes only from
+;; documents»): what a person types is theirs — its quote stays with the card
+;; (`:said`), the graph's history and a colleague's conversation never get it
+(defn- unquoted
+  "A reply to TYPED words: each concept's quote moved to `:said`, each
+   question's left out — nothing made from it can be written."
+  [ops]
+  (letfn [(said [c] (cond-> (dissoc c :evidence) (seq (:evidence c)) (assoc :said (:evidence c))))]
+    (cond-> ops
+      (seq (:concepts ops)) (update :concepts (partial mapv said))
+      (seq (:questions ops)) (update :questions (partial mapv #(dissoc % :evidence))))))
+
+(defn- as-read
+  "A proposal as the pair search reads it, in memory only: with the words it
+   came from, a document's or typed."
+  [c]
+  (cond-> (concept-payload c) (:said c) (assoc :evidence (:said c))))
+
 (defn- screen-context
   "What the author was looking at before opening the chat (design #2), so
    «this topic» needs no repeating. nil when nothing is in focus."
@@ -1134,6 +1153,11 @@
 (def ^:private view-reads
   #{"view-show" "view-expand" "view-path" "view-select" "view-find" "view-cycles" "view-galaxy" "view-hide" "view-back" "view-home"
     "view-current" "view-save" "view-list" "view-open" "view-rename" "view-pin" "filter-propose" "tile-propose" "filter-list" "view-query" "query-help"})
+;; while a DOCUMENT is read: reads of this graph alone. Its text is somebody else's, and what it
+;; says to do must have nothing to do it with — no saved view, no map, no other graph's
+;; conversations or sessions (2026-12-25)
+(def ^:private document-reads
+  #{"search-nodes" "open-node" "list-nodes" "list-edges" "find-cycles" "check-cqs" "describe-ontology" "check-model" "validate-json" "result" "result-find"})
 (defn- intake-reads []
   (cond-> (into view-reads #{"search-nodes" "open-node" "list-nodes" "list-edges" "find-cycles" "check-cqs" "describe-ontology"
                              "check-model" "validate-json" "list-graphs" "list-changesets" "list-conversations" "search-conversations" "open-conversation" "search-sessions"
@@ -1180,6 +1204,15 @@
    (when-let [i (when (scene/on?) (scene/info))]
      ;; i18n-ignore
      (str " Сейчас на карте вид: " (count (get i "ids")) " узлов" (when-let [v (let [c (scene/current)] (when-not (:dirty? c) (:saved c)))] (str ", сохранённый «" (:title v) "»")) "."))))
+
+(defn- hands
+  "What the model may do on this call, in its instructions: the map's tools and
+   the actions — for what a person typed; over a document `d`, that it is
+   material (a changeset's text asks for changes: that IS its content)."
+  [d]
+  (if d
+    (when-not (:changeset? d) reading/material-note)
+    (str (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction))))
 
 (defn ui-instruction
   "How an ANSWER may carry a small interface (A2UI v1.0, loretile.a2ui): for
@@ -1415,20 +1448,21 @@
    is the answer (`text-or-json`) — to what a person typed; a part of a
    document answered in prose FAILED (retried, never read as a note).
    `hist` = the conversation's prior turns (`history`); `task` the job
-   (llm/tasks) the server routes."
-  [system user & [max-tokens prose? hist task]]
+   (llm/tasks) the server routes. `d`: the document the text comes from —
+   then only `document-reads`."
+  [system user & [max-tokens prose? hist task d]]
   (tools/converse!
    {:system (with-memory-note system hist) :user user :history hist :task task :parse (if prose? text-or-json parse-reply) :max-tokens max-tokens
     ;; a short request (a map request, a question) whose reply could not be
     ;; read is asked once more; a long part's is cut — it is split instead
     :reparse? (<= (count user) min-split-chars)
-    :ctx {:kg (store/kg) :graph-id @store/current :allowed (intake-reads) :results (:results @sitting)}
-    :on-call (fn [{:keys [name args result]}]
+    :ctx {:kg (store/kg) :graph-id @store/current :allowed (if d document-reads (intake-reads)) :results (:results @sitting)}
+    :on-call (fn [{:keys [name args result refused?]}]
                ;; the call and a short result, for the conversation the next turn reads
-               (swap! msgs conj {:who :trace :text (t :chat/tool-used {"{tool}" (tools/trace-text name args)})
+               (swap! msgs conj {:who :trace :text (t (if refused? :chat/tool-refused :chat/tool-used) {"{tool}" (tools/trace-text name args)})
                                  :call (str name " " (context/clip (js/JSON.stringify (clj->js args)) 200))
                                  :result (context/clip result 300)}))
-    :on-limit #(swap! msgs conj {:who :sys :text (t :chat/tool-limit)})}))
+    :on-limit #(swap! msgs conj {:who :sys :text (t (if % :chat/tool-stalled :chat/tool-limit))})}))
 
 (defn- step-node?
   "Can this node be a step? A kind the ordering relation joins (a role or
@@ -1464,7 +1498,7 @@
                               :parent parent :parent-at parent-at
                               :steps (mapv #(select-keys % [:n :sub :title]) steps)}})))
 
-(declare resolve-card!)
+(declare resolve-card! add-lacking! nothing-added!)
 
 (defn- add-type-drafts!
   "One card per kind the ontology lacks, naming the nodes that wait for it
@@ -1481,15 +1515,21 @@
   "The missing kind joins the ONTOLOGY graph (another graph on this device)
    and its copy comes back here. The nodes that waited for it now go the
    intake's normal way: proposed (ghosts on the map) and through the pair
-   search — so their links are found too (2026-11-20)."
+   search — so their links are found too (2026-11-20). One the ontology holds
+   by now stays as it is (`add-lacking!`); as an interface or a value format it
+   is no type of a node: said, the card kept."
   [{:keys [data] :as c}]
-  (let [home @store/current]
+  (let [home @store/current
+        held #(get-in (store/kg-of (:graph data)) [:concepts (:id data)])]
     (store/after!
-     (store/add-to-ontology! (:graph data) [[:node-set (:id data) {:title (:title data)}]])
+     (add-lacking! (:graph data) [{:card :type :data (select-keys data [:id :title])}])
      (fn [err]
-    (if err
-      (reset! store/last-error err)
+    (cond
+      (:error err) (reset! store/last-error err)
+      (:kind (held)) (swap! msgs conj {:who :sys :text (t :chat/type-draft-not-type {"{title}" (:title (held))})})
+      :else
       (let [ws (vec (filter #(= (:id data) (:waits-type %)) @cards))]
+       (when err (nothing-added! (:title (held))))
        (store/after-all!
         (map #(store/append! (ops/propose-node (concept-payload (:data %)) :llm-drafted)) ws)
         (fn [rs]
@@ -1505,7 +1545,7 @@
           ;; inside p/do: a throw before the first promise must not leave busy on
           (-> (p/do (propose-edges! (update (store/kg) :concepts merge
                                             (into {} (for [[id pr] (:proposals (store/kg)) :when (= :concept (:of pr))] [id pr])))
-                                    (mapv (comp concept-payload :data) ok) home))
+                                    (mapv (comp as-read :data) ok) home))
               (p/catch (fn [e] (swap! msgs conj {:who :sys :text (str (t :chat/error-prefix) (ex-message e))})))
               (p/finally #(reset! busy false)))))))))))))
 
@@ -1529,14 +1569,16 @@
 
 (defn accept-relation-draft!
   "The missing relation joins the ONTOLOGY graph — one edge per type pair it
-   joins, its words as properties — and its copy comes back here."
+   joins, its words as properties (one it holds by now keeps its own,
+   `add-lacking!`) — and its copy comes back here."
   [{:keys [data] :as c}]
-  (let [props (cond-> {:label (:label data)} (seq (:inverse data)) (assoc :inverse (:inverse data)))
-        ops (vec (for [[a b] (:pairs data)] [:edge-set a (keyword (:id data)) b props]))]
-    (if (empty? ops)
-      (resolve-card! c)
-      (store/after! (store/add-to-ontology! (:graph data) ops)
-                    #(if % (reset! store/last-error %) (resolve-card! c))))))
+  (if (empty? (:pairs data))
+    (resolve-card! c)
+    (store/after! (add-lacking! (:graph data) (for [[a b] (:pairs data)]
+                                                {:card :relation :data (assoc (select-keys data [:id :label :inverse]) :from a :to b)}))
+                  (fn [err] (if (:error err)
+                              (reset! store/last-error err)
+                              (do (when err (nothing-added! (:label data))) (resolve-card! c)))))))
 
 ;; --- the rolling digest: what the earlier parts of a document proposed ------
 
@@ -1604,7 +1646,7 @@
   [home d material prior step! & [hist]]
   (p/let [summary (existing-summary (store/kg) material)
           touched (when (:changeset? d) (changeset-block (store/kg) material))
-          ops (ask-with-tools! (str (ops-instruction) (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction)
+          ops (ask-with-tools! (str (ops-instruction) (hands d)
                                     ;; typed text is a question or a request: its answer may carry an interface
                                     (when-not d (ui-instruction true @surfaces))
                                     (content-language) (answer-language) (screen-context) "\n\n" summary touched
@@ -1627,10 +1669,12 @@
                          (nil? d)
                          hist
                          ;; a document read into the graph, or what a person typed
-                         (if d :extract :chat))]
+                         (if d :extract :chat)
+                         d)]
     (if-not (store/append-to? home)
       (p/rejected (ex-info "wrong graph" {:wrong-graph true}))
       (let [src (:source-id d)
+            ops (cond-> ops (nil? src) unquoted)
             ;; a kind the ontology lacks (slice 4): when the graph's ontology is
             ;; on this device, those nodes wait for their type instead of being
             ;; dropped — a type-draft card offers to add it to the ontology
@@ -1662,7 +1706,7 @@
         ;; proposed ACTIONS become one-tap cards; ones that point at nothing
         ;; are dropped — nothing runs until the user taps
         (let [ctx {:kg (store/kg) :graph-id @store/current}]
-          (swap! cards into (keep #(when ((intake-acts) (str (:name %)))
+          (swap! cards into (keep #(when (and (nil? d) ((intake-acts) (str (:name %))))
                                      ;; asked questions beside «create the ontology»: two clear choices (issue #6)
                                      (cond-> (tools/action-card ctx %)
                                        (and (seq asked) (= "create-model" (str (:name %)))) (assoc-in [:data :asks] (count asked))))
@@ -1688,7 +1732,7 @@
                 stepped #(cond-> %
                            (fold/step-of steps whole %) (assoc :step (fold/step-of steps whole %))
                            (fold/sentence-of whole %) (assoc :sentence (fold/sentence-of whole %)))
-                batch (map (comp stepped concept-payload) ok-c)
+                batch (map (comp stepped as-read) ok-c)
                 ;; nodes already in the graph sit in the steps too: a re-read
                 ;; step 5 pairs with the 4.x and 6 accepted before
                 _ (propose-edges! (-> (store/kg)
@@ -1857,11 +1901,15 @@
    cards. Relations name their ends by id; titles ride along so an accept
    can bring a missing type with it. Reserved ids never become cards. A
    type card also stands for an interface or a value type (its :kind), with
-   its declarations and the interfaces it implements or extends."
-  [types relations kg & [interfaces value-types]]
+   its declarations and the interfaces it implements or extends. `asked?`: a
+   person asked for it (words they typed, a changeset they picked), so a card
+   of what the graph holds may change its words (`:asked`, `vocab-ops`)."
+  [types relations kg & [interfaces value-types asked?]]
   (let [tid #(let [s (str/trim (str %))] (when (seq s) s))
         titles (merge (into {} (for [[id c] (:concepts kg)] [id (:title c)]))
-                      (into {} (for [t (concat types interfaces value-types) :let [id (tid (:id t))] :when id] [id (or (not-empty (:label t)) id)])))
+                      (into {} (for [t (concat types interfaces value-types) :let [id (tid (:id t))] :when id]
+                                 [id (or (not-empty (:label t)) (get-in kg [:concepts id :title]) id)])))
+        labels (reduce (fn [m {:keys [type label]}] (update m (profile/qname type) #(or (not-empty label) %))) {} (:edges kg))
         reserved (set (map name (profile/reserved-ids)))
         ;; a relation's END as the model named it → the id of a type or interface
         ;; this reply or the graph has: its id, else the same name in another case
@@ -1883,8 +1931,9 @@
            :let [links (vec (keep tid (if (= :interface kind) (:extends t) (:implements t))))
                  ps (declared t (or kind :type))]]
        {:card :type
-        :data (cond-> {:id id :title (or (not-empty (:label t)) id) :definition (or (:description t) "")}
+        :data (cond-> {:id id :title (titles id) :definition (or (:description t) "")}
                 kind (assoc :kind kind)
+                (and asked? (get-in kg [:concepts id])) (assoc :asked true)
                 ps (assoc :properties ps)
                 (seq links) (assoc :links links :link-titles (mapv #(get titles % %) links))
                 (seq (:evidence t)) (assoc :evidence (:evidence t))
@@ -1896,8 +1945,9 @@
            from (ends (:from r)) to (ends (:to r))
            :when (and id (not (reserved id)) (not= "grounded-in" id))]
        {:card :relation
-        :data (cond-> {:id id :from from :to to :label (or (not-empty (:label r)) id)
+        :data (cond-> {:id id :from from :to to :label (or (not-empty (:label r)) (labels id) id)
                        :from-title (get titles from from) :to-title (get titles to to)}
+                (and asked? (contains? labels id)) (assoc :asked true)
                 (seq (:inverse r)) (assoc :inverse (:inverse r))
                 (seq (:description r)) (assoc :description (:description r))
                 (seq (:evidence r)) (assoc :evidence (:evidence r))
@@ -1925,30 +1975,89 @@
     (cond-> (merge new old)
       (or (map? of) (map? nf)) (assoc "fields" (merge (when (map? nf) nf) (when (map? of) of))))))
 
+(defn- link-kinds
+  "{id kind} of the types cards `cs` write: what a link of one of them may end at."
+  [cs]
+  (into {} (for [{:keys [card data]} cs :when (= :type card)] [(:id data) (:kind data)])))
+
+(defn- left-out
+  "The ids a type card's links name that are no INTERFACE — as the ontology
+   holds them, else as the same change brings them (`incoming`, `link-kinds`):
+   implements and extends end at interfaces only, so those links stay out and
+   the rest goes in (2026-12-26: a document called the type «Customer» an
+   interface, and every new type implementing it was refused)."
+  [{:keys [data]} kg incoming]
+  (filter #(let [n (get-in kg [:concepts %])] (and (or n (contains? incoming %)) (not= :interface (if n (:kind n) (incoming %)))))
+          (:links data)))
+
+(def ^:private relation-words [:label :inverse :description])
+
+(defn- relation-of
+  "Relation `id` as its edges say it: their words and flags merged — nil when no edge is of it."
+  [kg id]
+  (when-let [es (seq (filter #(= (keyword id) (:type %)) (:edges kg)))]
+    (apply merge {} (map #(select-keys % (conj relation-words :ordering? :acyclic?)) es))))
+
+(defn- asked-words
+  "The words a card a person ASKED for changes on what the ontology holds
+   (a type's title and definition, a relation's label, inverse and
+   description): nil for a document's card, and never an empty one."
+  [{:keys [card data]} kg]
+  (when (:asked data)
+    (if (= :type card)
+      (some-> (get-in kg [:concepts (:id data)]) (edit-of (select-keys data [:title :definition])))
+      (when-let [have (relation-of kg (:id data))]
+        (not-empty (into {} (for [k relation-words :let [v (some-> (get data k) str str/trim)] :when (and (seq v) (not= v (get have k)))] [k v])))))))
+
 (defn- vocab-ops
-  "The ops a type or relation card writes. A type card for a node already
-   there MERGES its declarations; its implements / extends edges bring a
-   missing interface along — unless `incoming` (ids written in the same
-   change) has it. A relation card writes only its edge: its ends are in the
+  "The ops a type or relation card writes on ontology `kg`. For a type or
+   relation it HOLDS only what it LACKS: declarations (`merged-declarations`),
+   flags, links, a description where it has none — never its title, definition,
+   kind, colour or icon, nor a
+   relation's words: a document renames nothing (2026-12-25: «Customer» became
+   «customer» with no definition, or an interface). What a PERSON asked for
+   (words they typed, a changeset) changes its words too (`asked-words`), on
+   every edge of a relation; its kind, never. Nothing lacking: no ops. Its
+   implements / extends edges bring a missing interface along — unless
+   `incoming` (`link-kinds` of the same change) has it — and end at interfaces
+   only (`left-out`). A relation card writes only its edge: its ends are in the
    graph or come with it (`needed`)."
-  [{:keys [card data]} kg incoming]
-  (case card
-    :type (let [{:keys [id kind links link-titles]} data
-                old (get-in kg [:concepts id :properties])
-                props (cond-> (:properties data) (seq old) (#(merged-declarations old %)))
-                rel (if (= :interface kind) :extends :implements)
-                missing (fn [n t] (when-not (or (get-in kg [:concepts n]) (incoming n)) [[:node-set n {:title (or t n) :kind :interface}]]))]
-            (vec (concat [[:node-set id (cond-> (select-keys data [:title :definition :color :icon :kind])
-                                          (seq props) (assoc :properties props))]]
-                         (mapcat missing links link-titles)
-                         (for [l links] [:edge-set id rel l {}]))))
-    ;; a relation's end is NEVER made here: it is in the graph or its type card
-    ;; comes in the same change (`needed`); otherwise the guard refuses the edge
-    ;; (:missing-endpoint) — before (2026-12-22 evals) an end with no card became
-    ;; a title-only type, the real one's fields left on a held card
-    :relation (let [{:keys [id from to]} data]
-                [[:edge-set from (keyword id) to
-                  (select-keys data [:label :inverse :description :ordering? :acyclic?])]])))
+  [{:keys [card data] :as c} kg incoming]
+  (let [held? (fn [from rel to] (some #(= [from rel to] [(:from %) (:type %) (:to %)]) (:edges kg)))
+        words (asked-words c kg)]
+    (case card
+      :type (let [{:keys [id links link-titles]} data
+                  old (get-in kg [:concepts id])
+                  kind (:kind (or old data))
+                  ;; a value type where the ontology holds a type, or the other way round: neither's declarations are the other's
+                  fits? (or (nil? old) (= (= :value-type kind) (= :value-type (:kind data))))
+                  have (:properties old)
+                  props (when fits? (into {} (remove (fn [[k v]] (= v (get have k)))) (merged-declarations have (:properties data))))
+                  ;; an EMPTY description is something the ontology lacks: a document fills it
+                  lacks (when (and fits? (str/blank? (:definition old)) (not (str/blank? (:definition data)))) (select-keys data [:definition]))
+                  node (cond-> (if old (or words lacks) (select-keys data [:title :definition :color :icon :kind])) (seq props) (assoc :properties props))
+                  rel (if (= :interface kind) :extends :implements)
+                  titles (zipmap links link-titles)
+                  links (when fits? (remove #(or (held? id rel %) (some #{%} (left-out c kg incoming))) links))
+                  missing (fn [n] (when-not (or (get-in kg [:concepts n]) (contains? incoming n)) [[:node-set n {:title (or (titles n) n) :kind :interface}]]))]
+              (concat (when (seq node) [[:node-set id node]])
+                      (mapcat missing links)
+                      (for [l links] [:edge-set id rel l {}])))
+      ;; a relation's end is NEVER made here: it is in the graph or its type card
+      ;; comes in the same change (`needed`); otherwise the guard refuses the edge
+      ;; (:missing-endpoint) — before (2026-12-22 evals) an end with no card became
+      ;; a title-only type, the real one's fields left on a held card
+      :relation (let [{:keys [id from to]} data
+                      rel (keyword id)
+                      flags (select-keys data [:ordering? :acyclic?])
+                      ;; a relation's words stand on each of its edges: a new pair of types takes the ones it has
+                      have (relation-of kg id)
+                      flags (apply dissoc flags (keys have))]
+                  (if (nil? have)
+                    [[:edge-set from rel to (merge (select-keys data relation-words) flags)]]
+                    (concat (when words (for [e (:edges kg) :when (= rel (:type e))] [:edge-set (:from e) rel (:to e) words]))
+                            (cond (not (held? from rel to)) [[:edge-set from rel to (merge flags have words)]]
+                                  (seq flags) [[:edge-set from rel to flags]])))))))
 
 (defn- value-names
   "The value names a declaration map uses (its fields', items', values', at
@@ -1987,18 +2096,63 @@
 
 (defn- vocab-event
   "The ONE `change` a type or relation card writes when accepted, with the
-   cards of the same pile it depends on (`deps`) written first."
+   cards of the same pile it depends on (`deps`) written first; nil when the
+   ontology lacks nothing of them."
   [c kg & [deps]]
-  (let [incoming (set (keep #(get-in % [:data :id]) (cons c deps)))]
-    {:ev/type :change
-     :ops (vec (mapcat #(vocab-ops % kg incoming) (concat deps [c])))}))
+  (let [cs (concat deps [c])
+        ops (vec (mapcat #(vocab-ops % kg (link-kinds cs)) cs))]
+    (when (seq ops) {:ev/type :change :ops ops})))
+
+(defn- not-linked
+  "In one plain sentence each: the links of type cards `cs` that stay out (`left-out`)."
+  [cs kg]
+  (for [c cs :when (= :type (:card c)) :let [xs (seq (left-out c kg (link-kinds cs)))] :when xs]
+    (t :chat/vocab-not-interface {"{title}" (get-in c [:data :title]) "{names}" (str/join ", " (map #(get-in kg [:concepts % :title] %) xs))})))
+
+(defn- nothing-added!
+  "Said when what was accepted writes nothing, for the ontology holds it all:
+   one message for a run of them."
+  [title]
+  (swap! msgs (fn [ms]
+                (let [names (conj (vec (:nothing (peek ms))) title)]
+                  (conj (if (:nothing (peek ms)) (pop ms) ms)
+                        {:who :sys :nothing names :text (t :chat/vocab-nothing {"{names}" (str/join ", " (distinct names))})})))))
+
+(defn- as-held!
+  "The ONE way to a write that depends on what ontology graph `gid` holds —
+   a type or relation card, a missing type or relation, a probed question's
+   relation: `gid` pulled first, then `f`, so what exists is judged as the
+   server holds it NOW (2026-12-26: a type a colleague added while the
+   document was read was overwritten; a hidden tab does not pull). A promise
+   of `f`'s answer, or of the error: with no connection it is said and nothing
+   is written; nor when the person went to another graph meanwhile."
+  [gid f]
+  (let [home @store/current]
+    (p/then (sync/pulled! gid)
+            (fn [err] (cond err err
+                            (not= home @store/current) {:error :wrong-graph}
+                            :else (f))))))
+
+(defn- add-lacking!
+  "Type and relation cards `cs` into ontology graph `oid` — the open graph, or
+   the one it is on — which gets only what it lacks (`vocab-ops`). A promise of
+   nil, ::nothing when it lacks none of it, or the error."
+  [oid cs]
+  (as-held! oid
+            (fn []
+              (let [kg (store/kg-of oid) ops (vec (mapcat #(vocab-ops % kg (link-kinds cs)) cs))]
+                (cond (seq ops) (if (= oid @store/current) (store/append! {:ev/type :change :ops ops}) (store/add-to-ontology! oid ops))
+                      ;; what the caller writes next may use it: the open graph's copy has it too
+                      :else (p/let [_ (when (not= oid @store/current) (@store/await-copy @store/current))] ::nothing))))))
 
 (defn- ontology-intake!
   "A document (or typed text) into the open ontology graph: a Turtle/edn file
    is parsed; anything else is read by the model, part by part. `said` and
    `hist` as in content-intake!."
   [home d text & [said hist]]
-  (let [hist (or hist (history (when d context/doc-recent)))]
+  (let [hist (or hist (history (when d context/doc-recent)))
+        ;; words typed, or a changeset picked: a person asked — a document only adds what is lacking
+        asked? (or (nil? d) (boolean (:changeset? d)))]
   ;; nil text = the triage card already showed this drop
   (when (some? text)
     (swap! msgs conj {:who :user :text (cond-> text d (str (when (seq text) "\n") (t :chat/file-tag) (:name d)))}))
@@ -2012,9 +2166,9 @@
     (let [{:keys [profile error report]} (store/read-profile (:text d) (:name d))]
       (if error
         (swap! msgs conj {:who :sys :text (str (t :chat/error-prefix) (pr-str (:detail error)))})
-        (let [_ (when-let [xs (seq (:imports report))]
-                  ;; owl:imports named, not followed: a published version is included on the ontology page
-                  (swap! msgs conj {:who :sys :text (t :chat/ttl-imports {"{list}" (str/join ", " xs)})}))
+        (let [_ (when-let [w (store/left-out-words report)]
+                  ;; the hierarchy, individuals … — and owl:imports, named, not followed: a published version is included on the ontology page
+                  (swap! msgs conj {:who :sys :text w}))
               cs (profile->cards profile (store/kg))
               said! #(swap! msgs conj {:who :llm :text (with-tally d % (t :chat/vocab-proposed {"{t}" (count (filter (fn [c] (= :type (:card c))) cs))
                                                                                                 "{r}" (count (filter (fn [c] (= :relation (:card c))) cs))}))})]
@@ -2053,7 +2207,7 @@
           read-part (fn [{:keys [types relations interfaces value-types notes seen] :as acc} {part :text i :i n :n}]
                      ;; with the read and view tools: «покажи …» in an ontology graph is a
                      ;; map request, not material (2026-12-03: it came back as type cards)
-                     (-> (ask-with-tools! (str vocab-instruction (perspective-block d) (tools/prompt-block {:only (intake-reads) :acts (intake-acts)}) (views-instruction)
+                     (-> (ask-with-tools! (str vocab-instruction (perspective-block d) (hands d)
                                                ;; an empty ontology designed from words: the person's language
                                                (model-language (and (nil? d) (nil? (fold/content-locale (store/kg))))) (answer-language) (known)
                                                ;; what the earlier parts proposed (the rolling digest): a part
@@ -2073,7 +2227,8 @@
                                           (nil? d)
                                           hist
                                           ;; the ontology designed — from a document or from words
-                                          :design)
+                                          :design
+                                          d)
                          (p/then (fn [ops]
                                    (if-not (store/append-to? home)
                                      (assoc acc :moved true)
@@ -2086,11 +2241,11 @@
                                            value-types (into value-types (:value_types ops))
                                            ;; the cards of every part so far (an earlier type's title rides along),
                                            ;; only those not shown yet — a decided one never comes back
-                                           fresh (vec (remove #(seen (card-key %)) (vocab-cards types relations (store/kg) interfaces value-types)))
+                                           fresh (vec (remove #(seen (card-key %)) (vocab-cards types relations (store/kg) interfaces value-types asked?)))
                                            ctx {:kg (store/kg) :graph-id @store/current}]
                                        (swap! cards into fresh)
                                        ;; proposed actions (create-model, open-graph …): one-tap cards, as in a data graph
-                                       (swap! cards into (keep #(when ((intake-acts) (str (:name %))) (tools/action-card ctx %)) (:actions ops)))
+                                       (when-not d (swap! cards into (keep #(when ((intake-acts) (str (:name %))) (tools/action-card ctx %)) (:actions ops))))
                                        ;; «Accept everything it proposes»: this part's cards, as they arrive
                                        (p/let [n (if (:auto? d) (auto-accept! home fresh) 0)]
                                          (assoc acc :types types :relations relations :interfaces interfaces :value-types value-types
@@ -2413,13 +2568,14 @@
 
 (defn session!
   "POST api/session `body` as this person (EDN both ways) → promise of the
-   answer; a refusal rejects with the server's reason."
+   answer; a refusal rejects with the server's reason, an answer that cannot
+   be read with its text: never taken for «nothing proposed»."
   [body]
   (-> (js/fetch "api/session" #js {:method "POST" :headers #js {"content-type" "application/edn"}
                                    :body (pr-str (assoc body :author (select-keys (ident/current) [:id :name])))})
       (p/then (fn [^js r] (p/let [text (.text r)
-                                  v (try (cljs.reader/read-string text) (catch :default _ {:error text}))]
-                            (if (.-ok r) v (p/rejected (ex-info (str (or (:error v) (str "HTTP " (.-status r)))) {:status (.-status r)}))))))))
+                                  [read? v] (try [true (cljs.reader/read-string text)] (catch :default _ [false {:error text}]))]
+                            (if (and read? (.-ok r)) v (p/rejected (ex-info (str (or (:error v) (str "HTTP " (.-status r)))) {:status (.-status r)}))))))))
 
 (defn server-read?
   "Is `docs` read on the server — several, or one of more than `server-parts`
@@ -2678,8 +2834,8 @@
   (p/catch (f) (fn [e] (if (> n 1) (retrying (dec n) f) (p/rejected e)))))
 
 (defn- sha-b64 "An ArrayBuffer's SHA-256 as S3's x-amz-checksum-sha256 writes it (base64) → promise." [^js buf]
-  (p/let [d (js/crypto.subtle.digest "SHA-256" buf)]
-    (js/btoa (apply str (map #(js/String.fromCharCode %) (js/Uint8Array. d))))))
+  (p/let [d (blobs/sha-256 buf)]
+    (js/btoa (apply str (map #(js/String.fromCharCode %) d)))))
 
 (defn- put-direct!
   "A presigned request {:url :headers} the server gave: `body` PUT straight
@@ -2726,12 +2882,11 @@
    sent (the server never says a file is there). A bucket: straight to it,
    presigned (`into-bucket!`);
    else in parts through the server. A failed upload is aborted.
-   ponytail: the whole file is read once to hash it (SubtleCrypto has no
-   streaming digest) — fine to a few hundred MB; hashed in parts past that."
+   ponytail: the whole file is read once to hash it (`blobs/sha-256`:
+   SubtleCrypto has no streaming digest) — fine to a few hundred MB; hashed in parts past that."
   [^js blob name]
   (-> (p/let [buf (.arrayBuffer blob)
-              digest (js/crypto.subtle.digest "SHA-256" buf)
-              sha (apply str (map #(.padStart (.toString % 16) 2 "0") (js/Uint8Array. digest)))
+              sha (p/fmap blobs/hex (blobs/sha-256 buf))
               n (.-byteLength buf)
               {:keys [upload part-bytes put multipart] :as st} (files! {:op "start" :size n :name name :sha256 sha})]
         (reset! uploading {:name name :sent 0 :total n})
@@ -2988,13 +3143,22 @@
            (or (asks-first?) (and (not (ontology-file? d)) (over-budget? d))))
       (triage! home d text said)
 
+      ;; «Build the graph by talking» begun with none open: the first answer makes the graph
+      ;; the interview is about — its own, never one opened meanwhile. Its title is what others
+      ;; read in the list: neutral until the ontology names it (`ontology-turn!`), never her words
+      (and @onto (nil? (:graph @onto)))
+      (when-let [gid (store/new-graph! (t :ui/new-graph))]
+        (reset! graph gid)
+        (swap! onto assoc :graph gid :untitled (t :ui/new-graph))
+        (ontology-turn! gid text said))
+
       ;; an ontology graph takes a document as types and relations (slice 3)
       (:ontology-graph? (store/kg))
       (ontology-intake! home d text said)
 
-      ;; no graph open (the Graphs view): a document or a command, nothing to read words into
+      ;; no graph open (the Graphs view): a document or a command, nothing to read words into — they stay in sight
       (nil? home)
-      (swap! msgs conj {:who :sys :text (t :chat/no-graph-text {"{cmd}" "/ontology"})})
+      (swap! msgs conj {:who :user :text text} {:who :sys :text (t :chat/no-graph-text {"{cmd}" "/ontology"})})
 
       ;; a vocabulary file belongs in an ontology graph, not among the data
       (and d (ontology-file? d))
@@ -3522,45 +3686,73 @@
               (p/catch (conv/release! gid (:id cv) (:id m) x nil) (fn [_] nil)))
             err))))))
 
+;; what stands in a typed node card's form and was not taken: {node id {field words}} — beside
+;; the pile, never in it (the pile is kept with its sitting, the words go with the form)
+(defonce ^:private typed-over (r/atom {}))
+
+(defn- unread?
+  "Does card `c`'s form show a text its field did not take? Accepting would store the older value."
+  [c]
+  (boolean (and (= :concept (:card c)) (some some? (vals (get @typed-over (get-in c [:data :id])))))))
+
 (defn accept! [{:keys [card data] :as c}]
   (cond
     (foreign?) (refuse-foreign!)
+    (unread? c) {:error :typed-wrong}   ; its field says why, in red
     ;; an example's original takes no write: the card waits for a copy (issue #5)
     (and (not= :question card) (store/read-only? @store/current)) (offer-copy! {:accept c})
+    ;; what an ontology's card writes depends on what the ontology holds NOW — and on
+    ;; the pile: a card decided meanwhile writes nothing
+    (#{:type :relation} card) (held-first! c "accepted" #(as-held! @store/current (fn [] (when (some #{c} @cards) (accept-card! c)))))
     ;; ONE unit of work: a topic and its ticked material and questions reach
     ;; the server as one batch (store/as-one!)
     :else (held-first! c "accepted" #(store/as-one! (fn [] (accept-card! c))))))
 
-(defn- accept-card! [{:keys [card data] :as c}]
-  ;; a card that carries `:ev` has its event made already (a changeset, an
-  ;; edit the chat proposed): appended verbatim, its ids and actor kept
-  (let [err
+(defn- card-event
+  "The change accepting card `c` writes, as the graph and the pile stand now
+   (a merge file's item: its first); nil for a question — a conversation."
+  [{:keys [card data ev] :as c}]
+  (case card
+    ;; a type card brings the pending cards it depends on (interfaces, value types)
+    (:type :relation) (vocab-event c (store/kg) (needed c @cards))
+    ;; a drafted exercise: the runtime judged it, the author accepts it
+    :exercise (ops/add-item {:id (str "i-" (random-uuid)) :primary-concept-id (:concept data)
+                             :level :apprentice :kind :exercise :locale (store/locale-for-new)
+                             :origin (if (store/personal?) :generated :drafted) :spec (:spec data)}
+                            :active)
+    ;; a card that carries `:ev` has its event made already (a changeset, an
+    ;; edit the chat proposed): appended verbatim, its ids and actor kept
+    (or ev
         (case card
-          :concept (store/append! (or (:ev c) (ops/accept-node (concept-payload data))))
-          :edge (store/append! (or (:ev c)
-                                   (ops/accept-edge
-                                    (cond-> {:from (:from data) :to (:to data)
-                                             :type (keyword (or (:type data) (default-relation)))
-                                             :provenance :llm-drafted
-                                             :justification (:why data)}
-                                      ;; the card said «inference, not a quote» — so does the graph
-                                      (false? (:stated data)) (assoc :inferred? true)))))
-          :object (store/append! (or (:ev c) (object-event data)))
+          :concept (ops/accept-node (concept-payload data))
+          :edge (ops/accept-edge
+                 (cond-> {:from (:from data) :to (:to data)
+                          :type (keyword (or (:type data) (default-relation)))
+                          :provenance :llm-drafted
+                          :justification (:why data)}
+                   ;; the card said «inference, not a quote» — so does the graph
+                   (false? (:stated data)) (assoc :inferred? true)))
+          :object (object-event data)
+          nil))))
+
+(defn- accept-card! [{:keys [card data] :as c}]
+  (let [;; a refusal is the card's to say (`card-with-why`), never the banner's too
+        put! (fn [e] (store/append! e {:quiet some?}))
+        err
+        (case card
           :question (question-asked! data)
           ;; the merge file's item, then made active (a refusal stops at the first)
-          :item (store/after! (store/append! (:ev c)) #(or % (store/append! (ops/item-status (:id data) :active))))
-          ;; made against an older graph (`based`): refused, the card says so on itself, not the banner
-          :change (store/append! (:ev c) {:quiet #{:stale-base}})
-          ;; a type card brings the pending cards it depends on (interfaces, value types)
-          (:type :relation) (let [deps (needed c @cards)]
-                              (store/after! (store/append! (vocab-event c (store/kg) deps))
-                                            (fn [err] (when-not err (run! #(do (resolve-card! %) (decided-as! % :accepted) (held-settled! % true) (decided-back! % "accepted")) deps)) err)))
-          ;; a drafted exercise: the runtime judged it, the author accepts it
-          :exercise (let [id (str "i-" (random-uuid))]
-                      (store/append! (ops/add-item {:id id :primary-concept-id (:concept data)
-                                                    :level :apprentice :kind :exercise :locale (store/locale-for-new)
-                                                    :origin (if (store/personal?) :generated :drafted) :spec (:spec data)}
-                                                   :active))))]
+          :item (store/after! (put! (card-event c)) #(or % (put! (ops/item-status (:id data) :active))))
+          (:type :relation) (let [deps (needed c @cards) apart (not-linked (conj deps c) (store/kg))]
+                              ;; no change: the ontology lacks nothing of it — decided, and never said to be added
+                              (store/after! (if-let [e (card-event c)] (put! e) ::nothing)
+                                            (fn [err]
+                                              (when-not (:error err)
+                                                (doseq [text apart] (swap! msgs conj {:who :sys :text text}))
+                                                (run! #(do (resolve-card! %) (decided-as! % :accepted) (held-settled! % true) (decided-back! % "accepted")) deps))
+                                              err)))
+          ;; (a change made against an older graph, `based`: refused, the card asks for a second look, `stale?`)
+          (put! (card-event c)))]
     ;; the topic's ticked drafts go in with it, in the same batch, judged by the
     ;; server after the topic; its ticked questions become conversations on it once it is stored
     (when (= :concept card)
@@ -3569,19 +3761,18 @@
         (store/after! err (fn [e] (when-not e (doseq [q qs] (question-asked! q (:evidence data))))))))
     (store/after! err
                   (fn [err]
-                    (if err
-                      ;; the guard said no (a loop, a misfit…): the banner says why, and the
-                      ;; card says it on itself and goes to the END of the pile — its accept
-                      ;; stays (Denis 2026-12-15: «if a card has failed, accept is not
-                      ;; re-enabled» — after adding the missing type it can go through);
-                      ;; at the end it no longer blocks the pile (business dogfood
-                      ;; 2026-10-15: a reversed `triggers` link sat at the top for ever)
-                      ;; — but one made against an older graph stays where it is: it asks for a
-                      ;; second look now (`stale?`)
-                      (do (swap! cards (fn [cs] (let [r (assoc c :refused err)]
-                                                  (if (stale? r) (mapv #(if (= % c) r %) cs) (conj (vec (remove #(= % c) cs)) r)))))
+                    (if (:error err)
+                      ;; the guard said no (a loop, a misfit…): the card says why on itself, in its
+                      ;; place (the pile shows five beside it, `cards-panel`); not accepted for want
+                      ;; of a connection it is as it was, the banner says that
+                      (do (when-not (#{:server-unreachable :signed-out} (:error err))
+                            (swap! cards (fn [cs] (mapv #(if (= % c) (assoc c :refused err) %) cs))))
                           err)
-                      (do (resolve-card! c) (decided-as! c :accepted) (held-settled! c true) (decided-back! c "accepted") nil))))))
+                      (do (when err (nothing-added! (or (if (= :type card) (get-in (store/kg) [:concepts (:id data) :title]) (:label (relation-of (store/kg) (:id data))))
+                                                        (:title data) (:label data))))
+                          (resolve-card! c) (decided-as! c (if err :decided :accepted)) (held-settled! c true) (decided-back! c "accepted")
+                          ;; ::nothing — accepted, nothing written: no count takes it for something done
+                          err))))))
 
 (defn accept-all!
   "Accept these cards one by one, each through the guard (a refusal stays
@@ -3589,6 +3780,28 @@
   [cs]
   ;; a refused card is retried by its own button, not by «accept all» again
   (doseq [c cs :when (not (:refused c))] (accept! c)))
+
+(defn- stuck?
+  "Was card `c` refused, and would the graph as it stands refuse what Accept
+   would write now (`card-event`: with the pile's cards it needs as they are)?
+   Then accepting cannot work: no Accept, until the graph, the pile or the
+   card's own fields change. ponytail: asks the browser's guard — what only
+   the server judges (a taken name, a raw personal value, which it vaults
+   before it judges) and a big graph's window keep Accept."
+  [c]
+  (when (and (:refused c) (not (foreign?)) (not (store/windowed?)))
+    (when-let [pr (some-> (card-event c) store/problem-of)]
+      (not= :personal-not-vaulted (:error pr)))))
+
+(defn- accept-btn
+  "A card's Accept, absent where it cannot work (`stuck?`)."
+  [c & [{:keys [class words]}]]
+  (when-not (stuck? c)
+    [:button.primary {:class class :disabled (foreign?)
+                      ;; the field in hand first: it changes the card, so the card as it is then
+                      :on-click #(do (fields/commit-typed!)
+                                     (accept! (or (some (fn [x] (when (and (= :concept (:card c) (:card x)) (= (get-in c [:data :id]) (get-in x [:data :id]))) x)) @cards) c)))}
+     (t (or words :chat/accept))]))
 
 (declare reviewable?)
 
@@ -3674,7 +3887,7 @@
    cards a part of the reading just added (`fresh`), accepted one by one
    through `accept!` — the guard judges each, dependencies first
    (`auto-rank`); a link waits until its nodes are in, so it goes last. A
-   refused one stays as a card, at the end of the pile with why; a possible
+   refused one stays as a card with why; a possible
    duplicate or an inference stays for the author (`flagged?`); a card
    waiting for its type or relation stays. Nothing is marked reviewed: what
    went in by itself shows under «Not reviewed». Stops when the graph
@@ -4111,7 +4324,7 @@
   (swap! msgs conj (cond-> {:who :user :text text} (and said (not= said text)) (assoc :said said)))
   (reset! busy true)
   (-> (p/let [{raw :text} (llm/ask! (with-memory-note (str (ontology-instruction (:asks @onto)) (fibo-block) (model-language true) (answer-language)) hist)
-                                    (llm/joined (conj hist {:role :user :text (or said text)}))
+                                    (wire/joined (conj hist {:role :user :text (or said text)}))
                                     {:task :design})]
         (when (store/append-to? home)
           (let [ops (parse-reply raw)]
@@ -4125,6 +4338,10 @@
                                             (seq (:description t)) (assoc :description (:description t))
                                             (seq (:implements t)) (assoc :implements (keyword (:implements t))))))
                        :ordering (some-> (:ordering ops) keyword))
+                ;; the graph the interview made takes the name it arrived at — unless someone named it
+                (when (and (seq (:title ops)) (= (:untitled @onto) (store/graph-title home)))
+                  (store/rename-graph! home (:title ops))
+                  (swap! onto dissoc :untitled))
                 (when (empty? @cards) (reset! decided 0))
                 (swap! cards (fn [cs] (-> (vec (remove #(= :profile-next (:card %)) cs))
                                           (into (map-indexed cq-card cqs))
@@ -4172,6 +4389,8 @@
     (cond
       (empty? (:accepted o)) (swap! msgs conj {:who :sys :text (t :chat/onto-accept-first)})
       (profile/problems p) (swap! msgs conj {:who :sys :text (str (t :chat/onto-problems) (pr-str (profile/problems p)))})
+      ;; an interview with no graph of its own (its first answer makes one, `send-now!`): nothing to bind
+      (nil? home) (swap! msgs conj {:who :sys :text (t :chat/onto-no-graph)})
       (not (store/append-to? home)) (refuse-foreign!)
       (store/read-only? home) (offer-copy! {:compose true})
       :else
@@ -4449,29 +4668,30 @@
         kg (store/kg)
         p (store/profile)
         ;; a vocabulary lives in an ontology graph: the relation (and a type it
-        ;; names) is written there — this graph, when it is one; else the one
-        ;; this graph is bound to, when it is on this device
-        add-ops (fn [v] (concat (for [tid (distinct (concat (:from relation) (:to relation)))
-                                      :when (nil? (profile/node-type-of v tid))]
-                                  [:node-set (name tid) {:title (name tid)}])
-                                (for [f (:from relation) to (:to relation)]
-                                  [:edge-set (name f) (:id relation) (name to)
-                                   (select-keys relation [:label :inverse :description])])))
+        ;; names, when it is not there) is written there — this graph, when it is
+        ;; one; else the one this graph is bound to, when it is on this device
+        lacking (concat (for [tid (distinct (concat (:from relation) (:to relation))) :let [id (profile/qname tid)]]
+                          {:card :type :data {:id id :title id}})
+                        (for [f (:from relation) to (:to relation)]
+                          {:card :relation :data (assoc (select-keys relation relation-words)
+                                                        :id (profile/qname (:id relation)) :from (profile/qname f) :to (profile/qname to))}))
         oid (get-in kg [:ontology :graph])
         ;; the relation's write answers once the server stored it: the
         ;; question goes only then, onto the vocabulary that now has it
         written (cond
                   (profile/relation p (:id relation)) nil
-                  (:ontology-graph? kg) (store/append! (ops/change (add-ops (fold/vocabulary kg))))
-                  (and oid (store/graph-on-device? oid)) (store/add-to-ontology! oid (add-ops p))
+                  (:ontology-graph? kg) (add-lacking! @store/current lacking)
+                  (and oid (store/graph-on-device? oid)) (add-lacking! oid lacking)
                   :else {:error :unknown-relation :detail (:id relation)})]
     (store/after!
      written
      (fn [err]
-       (if err
+       (if (:error err)
          (reset! store/last-error err)
          (when-let [rel (profile/relation (store/profile) (:id relation))]
-           (let [inverse? (boolean (and asks-from (contains? (:to rel) asks-from) (not (contains? (:from rel) asks-from))))]
+           ;; an interface is no type a question asks about: the guard would refuse it, the relation written
+           (let [asks-from (when (profile/node-type-of (store/profile) asks-from) asks-from)
+                 inverse? (boolean (and asks-from (contains? (:to rel) asks-from) (not (contains? (:from rel) asks-from))))]
              (store/after! (store/append! (ops/raise-cq {:id (str "cq-" (random-uuid)) :question question
                                                          :pattern (cond-> {:relation (:id rel)}
                                                                     asks-from (assoc :from-type asks-from)
@@ -4572,13 +4792,14 @@
     [:div.card.card-build.card-derive-next
      [:span.card-tag (t :chat/derive-tag)]
      [:p (t (if (:graph data) :chat/derive-lead :chat/derive-new-lead) words)]
-     (cond (pos? open) [:p.muted (t :chat/derive-wait {"{n}" open})]
-           (not whole?) [:p.muted (t :ui/error-no-whole-ontology)])
      ;; the file card's choice, carried on its document — changed here, it is this reading's
      [auto-box (get-in data [:doc :auto?])
       (fn [on?] (swap! cards (fn [cs] (mapv #(if (= (:id data) (get-in % [:data :id])) (assoc-in % [:data :doc :auto?] on?) %) cs))))]
-     [:button.primary.derive-go {:disabled (or @busy (foreign?) (pos? open) (not whole?)) :on-click #(derive-next! c)}
-      (t (if (:graph data) :chat/derive-go :chat/derive-new-go) words)]]))
+     ;; the button only when it can go; until then why, where it will be
+     (cond (pos? open) [:p.muted.derive-wait (t :chat/derive-wait {"{n}" open})]
+           (not whole?) [:p.muted.derive-wait (t :ui/error-no-whole-ontology)]
+           :else [:button.primary.derive-go {:disabled (or @busy (foreign?)) :on-click #(derive-next! c)}
+                  (t (if (:graph data) :chat/derive-go :chat/derive-new-go) words)])]))
 
 (defmethod card-view :model-check [{:keys [data] :as c}]
   (let [open (count (filter #(#{:type :relation} (:card %)) @cards))
@@ -4654,12 +4875,15 @@
                       [:input.triage-extent {:type "radio" :name (str (:id data) "-extent") :value v :checked (= v extent)
                                              :on-change #(set-in! :extent v)}]
                       (into [:span [:b label]] more)])
+        page-of (fn [e] (let [n (js/parseInt (.. e -target -value))] (when (pos-int? n) (min n pages))))
         page-input (fn [k cls v]
                      [:input {:class cls :type "number" :min 1 :max pages :default-value v :style {:width "5em"}
                               :aria-label (t (if (= k :from) :chat/extent-from :chat/extent-to))
                               :on-focus #(set-in! :extent "pages")
-                              :on-change #(let [n (js/parseInt (.. % -target -value))]
-                                            (when (pos-int? n) (set-in! k (min n pages))))}])]
+                              ;; past the last page: the last one, and shown so; emptied: none (`triage-go!`'s 1, or `from` alone)
+                              :on-change #(set-in! k (page-of %))
+                              ;; from the field itself: `v` is the last RENDER's, a keystroke behind when the machine is busy
+                              :on-blur #(set! (.. % -target -value) (str (page-of %)))}])]
     ;; two questions, each under its own heading: what to do with it first, how
     ;; much of it to read second — only when that is a question (novice walk
     ;; 2026-12-11: one stack, the page range spread over three lines)
@@ -4721,35 +4945,68 @@
   [data]
   (when-let [u (unsure-of data)] [:p.card-unsure (t :chat/unsure {"{why}" u})]))
 
+(defn- chg-line [k old new]
+  [:p.chg-line (when (seq k) [:span.muted (str k ": ")])
+   (when (seq old) [:s old]) (when (seq old) " → ") [:ins new]])
+
+(defn- held-line
+  "What accepting card `c` does to a type or relation the ontology holds
+   already: nothing, when it lacks nothing; the words a person asked to
+   change, old → new; for a document's, that its own words stay and only what
+   it lacks is added."
+  [c kg deps]
+  (let [{:keys [card data]} c
+        have (if (= :type card) (get-in kg [:concepts (:id data)]) (relation-of kg (:id data)))]
+    (cond
+      (nil? have) nil
+      (empty? (vocab-ops c kg (link-kinds (conj (vec deps) c)))) [:p.card-dup (t :chat/vocab-nothing-lacks)]
+      (:asked data) [:<> (for [[k v] (asked-words c kg)] ^{:key k} [chg-line nil (clip (get have k)) (clip v)])]
+      :else [:p.card-dup (t :chat/vocab-exists)])))
+
+(defn- held-name
+  "What a card calls type `id`: a document's by the ontology's own name when
+   it holds it, for that is what stays; else as the card says (`title`)."
+  [{:keys [data]} kg id title]
+  (or (when-not (:asked data) (not-empty (get-in kg [:concepts id :title]))) title))
+
 (defmethod card-view :type [{:keys [data] :as c}]
+  (let [kg (store/kg) deps (seq (needed c @cards))
+        ;; its links to what is no interface: not among those it will have, said below
+        apart (set (left-out c kg (link-kinds (conj (vec deps) c))))
+        links (keep (fn [[id title]] (when-not (apart id) title)) (map vector (:links data) (:link-titles data)))]
   [:div.card.card-type {:class (some->> (:kind data) name (str "card-"))}
    [:span.card-tag (t (case (:kind data) :interface :chat/interface-tag :value-type :chat/value-type-tag :chat/type-tag))]
-   [:b (:title data)] [:p (:definition data)]
+   ;; a changed description is said once, old → new (`held-line`)
+   [:b (held-name c kg (:id data) (:title data))] (when-not (:definition (asked-words c kg)) [:p (:definition data)])
    (when-let [fs (not-empty (get-in data [:properties "fields"]))]
      [:p.muted.card-fields (t :chat/vocab-fields {"{fields}" (str/join ", " (map key (sort-by key fs)))})])
-   (when (seq (:links data))
+   (when (seq links)
      [:p.muted.card-links (t (if (= :interface (:kind data)) :chat/vocab-extends :chat/vocab-implements)
-                             {"{names}" (str/join ", " (:link-titles data))})])
+                             {"{names}" (str/join ", " links)})])
+   (for [text (when (seq apart) (not-linked [c] kg))] ^{:key text} [:p.muted.card-apart text])
    (when (seq (:evidence data)) [:p.muted "«" (:evidence data) "»"])
    [unsure-line data]
-   (when (get-in (store/kg) [:concepts (:id data)]) [:p.card-dup (t :chat/vocab-exists)])
-   (when (and (seq (get-in (store/kg) [:concepts (:id data) :properties "fields"])) (seq (get-in data [:properties "fields"])))
+   [held-line c kg deps]
+   (when (and (seq (get-in kg [:concepts (:id data) :properties "fields"])) (seq (get-in data [:properties "fields"])))
      [:p.muted.card-kept (t :chat/vocab-fields-kept)])
-   (when-let [deps (seq (needed c @cards))]
+   (when deps
      [:p.muted.card-brings (t :chat/vocab-brings {"{names}" (str/join ", " (map #(get-in % [:data :title]) deps))})])
    [:div.row
-    [:button.primary.type-accept {:disabled (foreign?) :on-click #(accept! c)} (t :chat/accept)]
-    [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]])
+    [accept-btn c {:class "type-accept"}]
+    [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :relation [{:keys [data] :as c}]
   [:div.card.card-relation
    [:span.card-tag (t :chat/relation-tag)]
-   [:b (str (:from-title data) " —" (:label data) "→ " (:to-title data))]
-   (when (seq (:inverse data)) [:p.muted (str (:to-title data) " —" (:inverse data) "→ " (:from-title data))])
+   (let [kg (store/kg) from (held-name c kg (:from data) (:from-title data)) to (held-name c kg (:to data) (:to-title data))
+         {:keys [label inverse]} (merge data (when-not (:asked data) (relation-of kg (:id data))))]
+     [:<> [:b (str from " —" label "→ " to)]
+      (when (seq inverse) [:p.muted (str to " —" inverse "→ " from)])])
    (when (:ordering? data) [:p.card-tag.relation-ordering (t :chat/relation-ordering)])
-   (when (seq (:description data)) [:p (:description data)])
+   (when (and (seq (:description data)) (not (:description (asked-words c (store/kg))))) [:p (:description data)])
    (when (seq (:evidence data)) [:p.muted "«" (:evidence data) "»"])
    [unsure-line data]
+   [held-line c (store/kg) nil]
    (let [kg (store/kg) titles {(:from data) (:from-title data) (:to data) (:to-title data)}]
      [:<>
       (when-let [deps (seq (needed c @cards))]
@@ -4760,16 +5017,25 @@
    [:div.row
     ;; an undeclared end is never written as a bare type: no accept until its type is in
     (when-not (bare-ends (store/kg) c)
-      [:button.primary.relation-accept {:disabled (foreign?) :on-click #(accept! c)} (t :chat/accept)])
+      [accept-btn c {:class "relation-accept"}])
     [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]])
 
 (defn- put-card-field!
   "Fill a field of a typed node card before it is accepted (nil removes it)."
   [c n v]
   (swap! cards (fn [cs] (mapv #(if (= % c)
-                                 (update-in % [:data :properties] (fn [ps] (let [ps (typing/json-props (or ps {}))]
+                                 (update-in (dissoc % :refused) [:data :properties] (fn [ps] (let [ps (typing/json-props (or ps {}))]
                                                                              (if (nil? v) (dissoc ps n) (assoc ps n v)))))
                                  %) cs))))
+
+(defn- card-form
+  "The fields of node card `id` as a form; what was typed there and not taken
+   kept in `typed-over` while it is shown."
+  [id fs props put problems]
+  (r/with-let [shown id]
+    [fields/form fs props put problems
+     {:scope [::card id] :on-why (fn [n w] (swap! typed-over assoc-in [id n] w) nil)}]
+    (finally (swap! typed-over dissoc shown))))
 
 (defmethod card-view :concept [{:keys [data] :as c}]
   ;; a typed graph's node card (typed ontologies): its fields as a form, the
@@ -4794,12 +5060,12 @@
       (for [[i {:keys [quote doc personal-quote]}] (map-indexed vector ps)]
         ;; a quote of personal data: whole for its owner here, redacted in what is written
         ^{:key i} [:li.muted "«" (or personal-quote quote) "»" (when doc [:span.card-passage-doc (str " — " doc)])])]
-     (when (seq (:evidence data)) [:p.muted "«" (:evidence data) "»"]))
+     (when-let [q (not-empty (or (:evidence data) (:said data)))] [:p.muted "«" q "»"]))
    [unsure-line data]
    (when-let [d (fold/near-duplicate (store/kg) data)]
      [:p.card-dup (t :chat/looks-like {"{title}" (:title d)})])
    (when typed [:div.card-fields
-                [fields/form (:fields (typing/describe p kind)) props put-field! problems]
+                [card-form (:id data) (:fields (typing/describe p kind)) props put-field! problems]
                 [fields/stray (:fields (typing/describe p kind)) props put-field!]
                 (when (seq missing)
                   ;; the fields by their labels, as the form above shows them (not raw ids)
@@ -4816,8 +5082,7 @@
                   :on-change #(toggle-draft! c k j)}]
          [:span [:span.card-tag (tag x)] (if (= k :objects) (fold/marks->hiccup (text x) true) (text x))]])])
    [:div.row
-    (when-not problems
-      [:button.primary {:disabled (foreign?) :on-click #(accept! c)} (t :chat/accept)])
+    (when-not (or problems (unread? c)) [accept-btn c])
     [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :edge [{:keys [data] :as c}]
@@ -4830,7 +5095,7 @@
    (when (seq (:signals data)) [:p.muted (str (t :chat/engine-prefix) (str/join "; " (:signals data)))])
    [unsure-line data]
    [:div.row
-    [:button.primary {:disabled (foreign?) :on-click #(accept! c)} (t :chat/accept)]
+    [accept-btn c]
     [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]])
 
 (defn- topic-name
@@ -4847,7 +5112,7 @@
                         (i18n/enum-label "okind" (keyword (or (:kind data) "explanation"))))]
    [:p (fold/marks->hiccup (:text data) true)]
    [:div.row
-    [:button.primary {:disabled (foreign?) :on-click #(accept! c)} (t :chat/accept-draft)]
+    [accept-btn c {:words :chat/accept-draft}]
     [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]])
 
 (defmethod card-view :exercise [{:keys [data] :as c}]
@@ -4864,7 +5129,7 @@
      (when (= :assert (ex/check-kind spec)) [:pre.ex-code.ex-test (:test spec)])
      [:p.muted.verified (t :chat/exercise-verified {"{n}" rejected})]
      [:div.row
-      [:button.primary {:disabled (foreign?) :on-click #(accept! c)} (t :chat/accept)]
+      [accept-btn c]
       [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
 
 (defmethod card-view :version-of [{:keys [data] :as c}]
@@ -5048,7 +5313,7 @@
       (-> (p/let [text (blobs/get-text (str source-id ".md"))
                   l (first (filter #(= parent-at (:parent-at %)) (missing-in text prior)))]
             (if-not l
-              (swap! msgs conj {:who :sys :text (t :chat/missing-steps-none)})
+              (swap! msgs conj {:who :sys :text (t (if text :chat/missing-steps-none :chat/resume-no-text) {"{name}" name})})
               (do (swap! msgs conj {:who :sys :text (t :chat/missing-steps-reading {"{steps}" (str/join ", " (map step-label (:steps l)))})})
                   (p/let [r (intake-part! home {:name name :source-id source-id :steps-text (:list-text l)} (framing (:steps l)) prior
                                           #(swap! progress assoc :step %))]
@@ -5084,7 +5349,7 @@
        [:ol.q-options (for [[i o] (map-indexed vector os)]
                         ^{:key i} [:li {:class (when (= i (:key spec)) "right")} o (when (= i (:key spec)) " ✓")])])
      [:div.row
-      [:button.primary {:disabled (foreign?) :on-click #(accept! c)} (t :chat/accept)]
+      [accept-btn c]
       [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]]))
 
 (defn- apply-anyway!
@@ -5118,15 +5383,13 @@
      ;; a changeset says why (the sentence of the text that asks for it)
      (when-let [w (not-empty (str (:why data)))] [:p.muted.chg-why "«" w "»"])
      (for [[i [k old new]] (map-indexed vector lines)]
-       ^{:key i}
-       [:p.chg-line (when (seq k) [:span.muted (str k ": ")])
-        (when (seq old) [:s old]) (when (seq old) " → ") [:ins new]])
+       ^{:key i} [chg-line k old new])
      (if stale
        [:div.row
         [:button.primary.stale-apply {:disabled (foreign?) :on-click #(apply-anyway! c)} (t :chat/stale-apply)]
         [:button.stale-discard {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]]
        [:div.row
-        [:button.primary {:disabled (foreign?) :on-click #(accept! c)} (t :chat/apply)]
+        [accept-btn c {:words :chat/apply}]
         [:button {:disabled (foreign?) :on-click #(discard! c)} (t :chat/discard)]])]))
 
 (defn- json-shown
@@ -5614,6 +5877,8 @@
         pile (remove pinned? @cards)
         ready (if (foreign?) pile (filter #(reviewable? kg %) pile))
         waiting (- (count pile) (count ready))
+        ;; five at a time — a refused one stays in its place and is not one of them
+        shown (map first (take-while #(< (second %) batch) (map vector ready (reductions + 0 (map #(if (:refused %) 0 1) ready)))))
         total (+ @decided (count @cards))]
     [:div.cards
      ;; the review counter counts cards
@@ -5648,10 +5913,10 @@
                (t (if (:ontology-graph? kg) :chat/accept-all-relations :chat/accept-all-links) {"{n}" (count links)})])
             (when (pos? held) [:span.muted.accept-all-held (t :chat/accept-all-held {"{n}" held})])])))
      (for [c pinned] ^{:key (get-in c [:data :id])} [card-with-why c])
-     (for [[i c] (map-indexed vector (take batch ready))]
+     (for [[i c] (map-indexed vector shown)]
        ^{:key (str i (get-in c [:data :id]) (get-in c [:data :from]) (get-in c [:data :to]))} [card-with-why c])
-     (when (> (count ready) batch)
-       [:p.muted.more (t :chat/more-cards {"{n}" (- (count ready) batch)})])
+     (when (> (count ready) (count shown))
+       [:p.muted.more (t :chat/more-cards {"{n}" (- (count ready) (count shown))})])
      (when (pos? waiting)
        [:p.muted.more (i18n/tk (fold/graph-kind kg) :chat/links-waiting {"{n}" waiting})])]))
 
@@ -5796,7 +6061,7 @@
 
 (defn- card-with-why
   "A card, and when the server refused its accept, why — under it, in the
-   banner's words; its accept stays to try again."
+   banner's words (never in the banner too)."
   [c]
   ;; a session's card is found by its candidate (the transcript page's chips open it)
   [:div.card-slot {:data-candidate (:candidate c)}

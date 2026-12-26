@@ -23,6 +23,7 @@
             [clojure.string :as str]
             [clojure.walk :as walk]
             [loretile.fold :as fold]
+            [loretile.patch :as patch]
             [loretile.profile :as profile]
             [loretile.schema :as schema]
             [loretile.server.config :as config]
@@ -113,7 +114,7 @@
               (get snap "includes") (assoc :includes (walk/keywordize-keys (get snap "includes"))))
      :concepts (into {} (for [n (get snap "nodes")] [(get n "id") (kw (top n) [:kind :status])]))
      :edges (vec (for [e (get snap "edges")] (kw (top e) [:type])))
-     :cqs (into {} (for [q (get snap "cqs")] [(get q "id") (dissoc (top q) :id)]))}))
+     :cqs (into {} (for [q (get snap "cqs")] [(get q "id") (let [q (dissoc (top q) :id)] (cond-> q (:pattern q) (assoc :pattern (fold/cq-pattern q))))]))}))
 
 ;; --- the semver check ---------------------------------------------------------------
 
@@ -279,6 +280,42 @@
                                  ontology (str ontology-version)))]
         {:urn (str ontology ":" v) :version v :hash h}))))
 
+(defn has-already?
+  "Does data graph `gid` itself hold, or has it held, what an import of
+   ontology version `onto` (a bundle's, {\"urn\" \"hash\"}) would give it? It is
+   pinned to that version, or one of its own releases was made on it, or — not
+   pinned — its log took a copy at that version or before and it stands at that
+   version or after: the ontology's declarations of then went by it. What was
+   gone from the ontology before the graph was on it, it never held. Whoever
+   reads the graph has those declarations, with a role on the ontology or none
+   (access/hidden-ontology).
+   ponytail: the third reads the whole log, as `diff-events` does — an import
+   by someone with no role on the ontology, nothing more frequent."
+  [gid {:strs [urn hash]}]
+  (let [{:keys [ontology ontology-version pinned-ontology]} (:graph (graphs/heads gid))
+        batch (fn [id] (ffirst (q "SELECT batch FROM event_ids WHERE graph=? AND id=?" ontology (str id))))]
+    (boolean
+     (or (and pinned-ontology (= [urn hash] ((juxt :urn :hash) pinned-ontology)))
+         (seq (q (str "SELECT 1 FROM versions WHERE graph=? AND kind='data' AND json_extract(snapshot, '$.ontology.urn')=?"
+                      " AND json_extract(snapshot, '$.ontology.hash')=? LIMIT 1") gid (str urn) (str hash)))
+         (when (and (not pinned-ontology) (schema/versioned-urn? urn) (= ontology (schema/urn-base urn)))
+           ;; the ids are each a batch's last: published, and copied, as the ontology stood after one
+           (let [at (some->> (first (q "SELECT event_id FROM versions WHERE graph=? AND version=? AND kind='ontology' AND hash=?"
+                                       ontology (schema/urn-version urn) (str hash)))
+                             first batch)
+                 stands (batch ontology-version)]
+             (and at stands (<= at stands)
+                  (some (fn [[op a]] (when (and (= :graph-set op) (:ontology-copy a))
+                                       (when-let [n (batch (:ontology-version a))] (<= n at))))
+                        (mapcat :ops (:events (graphs/events-after gid 0)))))))))))
+
+(defn- as-published
+  "What a version of `kg` published as it stands keeps: its `snapshot` — a
+   data graph's with the ontology version its copy is (`ontology-pin`)."
+  [kg]
+  (let [pin (when-not (:ontology-graph? kg) (ontology-pin kg))]
+    (cond-> (snapshot kg) pin (assoc :ontology pin))))
+
 (defn- next-minor [v] (if-let [[a b] (semver v)] (str a "." (inc b) ".0") "1.0.0"))
 
 (defn publish!
@@ -300,8 +337,8 @@
        (fn [_ _]
          (if-let [{:keys [kg last-id]} (graphs/kg-of gid)]
            (let [onto? (boolean (:ontology-graph? kg))
-                 pin (when-not onto? (ontology-pin kg))
-                 snap (cond-> (snapshot kg) pin (assoc :ontology pin))
+                 snap (as-published kg)
+                 pin (:ontology snap)
                  text (canonical-text snap)
                  hash (hash-of snap)
                  [lv lh lsnap] (first (q "SELECT version, hash, snapshot FROM versions WHERE graph=? ORDER BY rowid DESC LIMIT 1" gid))
@@ -340,17 +377,18 @@
 
 (defn- node-op "The op that writes snapshot node `n` (canonical, string keys) as it was." [n]
   (let [kw #(some-> % keyword)]
-    [:node-set (get n "id") (cond-> {:status (or (kw (get n "status")) :accepted)}
+    ;; no definition is said as such (nil): a node made without the word would get an empty one
+    [:node-set (get n "id") (cond-> {:status (or (kw (get n "status")) :accepted) :definition (get n "definition")}
                               (get n "kind") (assoc :kind (kw (get n "kind")))
                               (get n "title") (assoc :title (get n "title"))
-                              (get n "definition") (assoc :definition (get n "definition"))
                               (get n "color") (assoc :color (get n "color"))
                               (get n "icon") (assoc :icon (get n "icon"))
+                              (get n "i18n") (assoc :i18n (get n "i18n"))
                               (map? (get n "properties")) (assoc :properties (get n "properties")))]))
 
 (defn- edge-op "The op that writes snapshot edge `e`." [e]
   [:edge-set (get e "from") (keyword (get e "type")) (get e "to")
-   (cond-> {:status :accepted} (map? (get e "properties")) (assoc :properties (get e "properties")))])
+   (into {:status :accepted} (for [k (drop 3 edge-keys) :let [v (get e (key-str k))] :when (if (= :properties k) (map? v) (some? v))] [k v]))])
 
 (defn create-pinned!
   "A NEW data graph `gid` PINNED to published ontology version `ontology` (a
@@ -393,7 +431,10 @@
                     (not (str/blank? title)) (assoc :title (str title)))
             ev {:ev/id (str (random-uuid)) :ev/ns gid :ev/actor (or (some-> actor str) "pinned") :ev/ts now :ev/recorded now
                 :ev/type :change :ops (into [[:graph-set props]] (concat nodes edges))}
-            r (binding [graphs/*carrying* true] (graphs/append! gid [ev] nil nil true))]
+            ;; the ontology the release's graph is on: who views that graph has its declarations, as for a copy (graphs/copy!)
+            on (when rel (get-in (graphs/heads (:graph rel)) [:graph :ontology]))
+            views? graphs/*views?*
+            r (binding [graphs/*carrying* true graphs/*views?* #(or (= on %) (views? %))] (graphs/append! gid [ev] nil nil true))]
         (if (:error r)
           [(or (:status r) 422) r]
           [200 (cond-> {:graph gid :pinned-ontology {:urn urn :hash (:hash ov)} :head (:head r)}
@@ -449,9 +490,12 @@
 
 (defn- diff-events
   "The events of release `v`'s diff: after the previous APPROVED release's
-   event id up to this one's. ponytail: reads the whole log — a page of
+   event id up to this one's. A diff from the graph's beginning opens with its
+   first event once more, as its `maker`'s (access/maker): who made the graph
+   brought what its first write holds, whoever its events say — an imported
+   history keeps its own actors. ponytail: reads the whole log — a page of
    batches from the previous release's batch when logs grow long."
-  [gid v]
+  [gid v maker]
   (let [[rid eid] (release-row gid v)
         st (states gid)
         prev (some (fn [[pv pe]] (when (= "approved" (get-in st [pv :status])) pe))
@@ -459,7 +503,7 @@
         evs (:events (graphs/events-after gid 0))
         evs (if prev (rest (drop-while #(not= prev (:ev/id %)) evs)) evs)
         [before at] (split-with #(not= eid (:ev/id %)) evs)]
-    (concat before (take 1 at))))
+    (concat (when (and maker (nil? prev)) (map #(assoc % :ev/actor maker) (take 1 evs))) before (take 1 at))))
 
 (defn- touched
   "What event `e` changed, in words: the first node it set or removed (its
@@ -483,9 +527,10 @@
   "Person `who` ({:id :name}) approves release `v` of data graph `gid`. →
    [status body]: 200 the release's state; else {:error :text …}: no such
    release (404), already decided (409 :decided), no person (403 :no-person),
-   they authored a change in its diff (403 :authored {:what}), a required
-   check not passed (409 :checks {:checks [names]})."
-  [gid v {:keys [who note]}]
+   they authored a change in its diff (403 :authored {:what}) — or made the
+   graph (`maker`) it begins with —, a required check not passed (409 :checks
+   {:checks [names]})."
+  [gid v {:keys [who note maker]}]
   (let [v (some-> v str)
         snap (:snapshot (version {:graph gid :version v}))
         no (fn [st error text & [more]] [st (merge {:error error :text text} more)])]
@@ -495,7 +540,7 @@
         (decided gid v) (no 409 :decided (str v " is already " (decided gid v)) {:status (decided gid v)})
         (not (:id who)) (no 403 :no-person "a release is approved by a person, signed in")
         :else
-        (let [mine (first (filter #(= (:id who) (:ev/actor %)) (diff-events gid v)))
+        (let [mine (first (filter #(= (:id who) (:ev/actor %)) (diff-events gid v maker)))
               checks (:checks (state-of (get (release-events gid) v)))
               open (vec (remove #(= "passed" (get-in checks [% :status])) (required-checks)))]
           (cond
@@ -578,22 +623,45 @@
             :approvals (vec (for [e (get (release-events gid) (:version r)) :when (= "approved" (:kind e))]
                               (if (get-in e [:data "auto"]) {:at (:at e) :auto true} {:at (:at e) :role "editor"})))}])))
 
+(def ^:private edge-id "A snapshot edge's identity: [from type to]." (juxt #(get % "from") #(get % "type") #(get % "to")))
+
+(defn- replace-counts
+  "How many of the items `old` (each itself by `id`) `new` lacks, holds
+   changed, and adds."
+  [id old new]
+  (let [by #(into {} (map (juxt id identity)) %) old (by old) new (by new)]
+    {:removed (count (remove new (keys old))) :added (count (remove old (keys new)))
+     :changed (count (for [[k x] old :when (not= x (get new k x))] k))}))
+
+(defn- gone-nodes "The nodes of data graph `kg` that snapshot `snap` lacks: a set of ids." [kg snap]
+  (set (remove (into #{} (map #(get % "id")) (get snap "nodes")) (keys (:concepts kg)))))
+
 (defn- replace-ops
   "The ops that turn data graph `kg` into snapshot `snap`'s nodes and edges:
-   a node gone or changed removed (its edges with it), then every node and
-   edge the snapshot has that the graph lacks as it is."
-  [kg snap]
-  (let [cur (snapshot kg)
+   a node gone removed (its links with it), then every node and edge the
+   snapshot has that the graph lacks as it is — one that changed written IN
+   PLACE (`patch/replaced`: a field or a property the snapshot lacks goes),
+   never removed and made again: that took all a release does not hold — the
+   links to documents, tags, evidence, the version, who added it — and was
+   refused for a course's target. `actor`, who writes them, has not read what
+   they bring: their own review mark, which outlives an edit of their own
+   (fold/reopened), is taken off with the words it was put on."
+  [kg snap actor]
+  (let [cur (snapshot kg) gone (gone-nodes kg snap)
         by (fn [f xs] (into {} (map (juxt f identity)) xs))
+        mine (set (for [[k x] (concat (:concepts kg) (by (juxt :from :to :type) (:edges kg))) :when (= actor (get-in x [:reviewed :by]))] k))
+        ;; over the item as it is — or over a proposal of it that waits: accepted by this
+        ;; write, it would bring properties no release holds
+        onto (fn [op old new k ks]
+               (conj (pop op) (cond-> (patch/replaced (if old (update-keys old keyword) (select-keys (get-in kg [:proposals k]) ks)) (peek op))
+                                (and (mine k) (fold/content-changed? (update-keys old keyword) (update-keys new keyword))) (assoc :reviewed nil))))
         old (by #(get % "id") (:nodes cur)) new (by #(get % "id") (get snap "nodes"))
-        changed (set (for [[id n] old :when (not= n (get new id))] id))
-        ek (juxt #(get % "from") #(get % "type") #(get % "to"))
-        old-e (by ek (remove #(or (changed (get % "from")) (changed (get % "to"))) (:edges cur)))
-        new-e (by ek (get snap "edges"))]
-    (vec (concat (for [id (sort changed)] [:node-remove id])
-                 (for [[id n] (sort-by key new) :when (or (changed id) (not (old id)))] (node-op n))
-                 (for [[[f t to] e] (sort-by key old-e) :when (not= e (get new-e [f t to]))] [:edge-remove f (keyword t) to])
-                 (for [[k e] (sort-by key new-e) :when (not= e (get old-e k))] (edge-op e))))))
+        old-e (by edge-id (remove #(or (gone (get % "from")) (gone (get % "to"))) (:edges cur)))
+        new-e (by edge-id (get snap "edges"))]
+    (vec (concat (for [id (sort gone)] [:node-remove id])
+                 (for [[id n] (sort-by key new) :when (not= n (old id))] (onto (node-op n) (old id) n id node-keys))
+                 (for [[f t to :as k] (sort (keys old-e)) :when (not (new-e k))] [:edge-remove f (keyword t) to])
+                 (for [[[f t to :as k] e] (sort-by key new-e) :when (not= e (old-e k))] (onto (edge-op e) (old-e k) e [f to (keyword t)] edge-keys))))))
 
 (defn import!
   "Bundle `bundle` (`export`'s, read as JSON or EDN) into graph `gid` on this
@@ -602,15 +670,27 @@
    published HERE with the same hash; the graph — made, or brought to the
    snapshot — PINNED to that version in ONE change; then published as a new
    PROPOSED release whose provenance names the source graph, version, hash
-   and approvals. → [status body] — publish!'s answer, with :created?."
-  [gid bundle {:keys [actor who]}]
+   and approvals. → [status body] — publish!'s answer, with :created?.
+   `preview`: every check, the guard's too, nothing written — what the import
+   would do to the graph as it stands: {:preview true :nodes (it holds)
+   :removed :added :changed (of them) :links {:removed (a removed node's links
+   to documents too) :added :changed} :ontology (it is pinned to) :source
+   {:graph :version :title} :head (the graph's event count)}. `base` — the
+   :head the person was asked with —: the graph past it is refused, 409
+   :graph-moved with its :head. The graph IS its last release, and that is
+   the bundle's: 409 :unchanged, before anything is written; edited since, it
+   is brought back to it, and no new release is made: 200, that :version."
+  [gid bundle {:keys [actor who preview base]}]
   (let [b (canonical bundle)
         src (get b "source") onto (get b "ontology") snap (get b "snapshot")
         ;; the hash covers the snapshot's top level as `snapshot` makes it: keyword keys
         top (when (map? snap) (into {} (for [[k v] snap] [(keyword k) v])))
         ov (when (string? (get onto "urn")) (version {:urn (get onto "urn")}))
         ex (graphs/kg-of gid)
-        no (fn [st error text & [more]] [st (merge {:error error :text text} more)])]
+        no (fn [st error text & [more]] [st (merge {:error error :text text} more)])
+        already (fn [kg] (let [[lv lh] (first (q "SELECT version, hash FROM versions WHERE graph=? ORDER BY rowid DESC LIMIT 1" gid))]
+                           (when (and (= lh (get src "hash")) (= lh (hash-of (as-published kg))))
+                             (no 409 :unchanged (str "this release is " gid "'s last one, " lv ", already: nothing is imported") {:last lv}))))]
     (cond
       (not= bundle-format (get b "format")) (no 400 :not-a-bundle (str "a release bundle is {format \"" bundle-format "\" source ontology snapshot approvals}"))
       (not (and (map? src) (map? onto) (sequential? (get snap "nodes")))) (no 400 :not-a-bundle "the bundle lacks its source, ontology or snapshot")
@@ -625,20 +705,52 @@
           {:ontology (get onto "urn")})
       (graphs/demo? gid) (no 403 :read-only "a demo original takes no import")
       (and ex (:ontology-graph? (:kg ex))) (no 409 :not-data (str gid " is an ontology: a release imports into a data graph"))
+      (already (:kg ex)) (already (:kg ex))
       :else
-      (let [op (copy-op-of ov)
-            props (assoc (second op) :pinned-ontology {:urn (get onto "urn") :hash (:hash ov)})
-            title (get src "title")
-            props (cond-> props (and (nil? ex) (string? title)) (assoc :title title))
-            ops (into [[:graph-set props]] (if ex (replace-ops (:kg ex) snap) (concat (map node-op (get snap "nodes")) (map edge-op (get snap "edges")))))
+      (let [title (get src "title")
+            props (cond-> (assoc (second (copy-op-of ov)) :pinned-ontology {:urn (get onto "urn") :hash (:hash ov)})
+                    (and (nil? ex) (string? title)) (assoc :title title))
+            by (or (some-> actor str) "import")
+            ops (fn [kg] (into [[:graph-set props]] (replace-ops kg snap by)))
             now (System/currentTimeMillis)
-            ev {:ev/id (str (random-uuid)) :ev/ns gid :ev/actor (or (some-> actor str) "import") :ev/ts now :ev/recorded now :ev/type :change :ops ops}
-            r (binding [graphs/*carrying* true] (graphs/append! gid [ev] nil nil (nil? ex)))]
-        (if (:error r)
-          [(or (:status r) 422) r]
-          (let [prov {:source (select-keys (walk/keywordize-keys src) [:graph :version :hash :event-id :at])
-                      :approvals (vec (for [a (get b "approvals") :when (map? a)] (select-keys (walk/keywordize-keys a) [:at :role :auto])))
-                      :imported-by (some-> actor str) :imported-at now}
-                [st body] (publish! gid {:who (or who actor) :note (str "imported: " (get src "graph") " " (get src "version"))
-                                         :provenance prov})]
-            [st (cond-> (assoc body :created? (nil? ex)) (= 200 st) (assoc :provenance prov))]))))))
+            ev {:ev/id (str (random-uuid)) :ev/ns gid :ev/actor by :ev/ts now :ev/recorded now :ev/type :change}]
+        (if preview
+          ;; ONE read: what the import would do, and what the guard says of it, are of the same
+          ;; graph — a colleague's edit between two reads was refused as this import's :missing
+          (let [look (fn [r ex]
+                       (let [kg (:kg ex fold/empty-kg) {:keys [nodes edges]} (snapshot kg) gone (gone-nodes kg snap)
+                             ;; a personal value is vaulted by the write, before the guard: no reason to refuse
+                             why (first (remove #(= :personal-not-vaulted (:error %)) (:problems (fold/every-problem r (assoc ev :ops (ops kg)) []))))]
+                         (if why
+                           ;; learning material goes with no import: `:what` names the node that has some
+                           [422 (cond-> {:error (dissoc why :op)}
+                                  (= :bad-split (:error why)) (assoc :what (some #(when (seq (fold/material-ids kg %)) (get-in kg [:concepts % :title])) (sort gone))))]
+                           [200 (merge {:preview true :nodes (count nodes) :head (:events ex 0)
+                                        :links (update (replace-counts edge-id edges (get snap "edges")) :removed +
+                                                       (count (filter #(and (= :grounded-in (:type %)) (or (gone (:from %)) (gone (:to %)))) (:edges kg))))
+                                        :ontology (get onto "urn") :source (select-keys (walk/keywordize-keys src) [:graph :version :title])}
+                                       (replace-counts #(get % "id") nodes (get snap "nodes")))])))]
+            (or (graphs/with-reader gid #(look % (graphs/kg-of gid)))
+                (look (fold/map-reader fold/empty-kg) nil)))
+          (do
+            (graphs/viewed? (:graph ov))   ; asked before the graph's lock (graphs/viewed?)
+            ;; ONE lock over the graph read again — another import may have come first —, the write
+            ;; and the release made of it: no colleague's edit between them
+            (graphs/read-graph
+             gid
+             (fn [_ g]
+               (let [{:keys [kg events] :or {kg fold/empty-kg events 0}} (graphs/kg-of gid)]
+                 (or (already kg)
+                     (when (and base (not= base events))
+                       (no 409 :graph-moved "the graph changed since: ask with preview again" {:head events}))
+                     (let [r (binding [graphs/*carrying* true] (graphs/append! gid [(assoc ev :ops (ops kg))] (:seq g) nil (nil? ex)))]
+                       (if (:error r)
+                         [(or (:status r) 422) r]
+                         (let [prov {:source (select-keys (walk/keywordize-keys src) [:graph :version :hash :event-id :at])
+                                     :approvals (vec (for [a (get b "approvals") :when (map? a)] (select-keys (walk/keywordize-keys a) [:at :role :auto])))
+                                     :imported-by (some-> actor str) :imported-at now}
+                               [st body] (publish! gid {:who (or who actor) :note (str "imported: " (get src "graph") " " (get src "version"))
+                                                        :provenance prov})]
+                           (if (= :unchanged (:error body))   ; its last release again
+                             [200 {:graph gid :version (:last body) :hash (get src "hash") :created? false}]
+                             [st (cond-> (assoc body :created? (nil? ex)) (= 200 st) (assoc :provenance prov))]))))))))))))))

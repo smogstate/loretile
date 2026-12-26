@@ -3,6 +3,7 @@
 // assert it filled itself in, the burger opens its drawer, and the
 // language/theme switches work. Screenshots at 1280 and 390 land in
 // test/ for the review-new-UI rule.
+require('./lib/tmp');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');

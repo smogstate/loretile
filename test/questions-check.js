@@ -40,7 +40,9 @@ const T = { a: 'Альфа', b: 'Бета', c: 'Гамма', d: 'Дельта' }
   // the next start makes them conversations, once
   await app.down(); await app.up();
   const list = async () => (await (await app.op('conversations', { graph: DATA, op: 'list' })).json());
-  const l = await list();
+  // the server listens first, its start-up passes run after
+  let l = await list();
+  for (let i = 0; i < 60 && l.conversations.length < 2; i++) { await sleep(500); l = await list(); }
   const on = (id) => l.conversations.find((c) => c.target.id === id);
   check(l.conversations.length === 2 && l.counts.open === 1, 'at the next start: two conversations, one open: ' + JSON.stringify(l.counts));
   check(on('a').messages[0].text === 'Кто владелец Альфы?' && on('a').messages[0].author === 'assistant' && on('a').opened.by === 'a-test',

@@ -12,6 +12,7 @@
             [loretile.server.conversations :as conv]
             [loretile.server.graphs :as graphs]
             [loretile.server.people :as people]
+            [loretile.server.scenes :as scenes]
             [loretile.server.test-model :as tm]
             [loretile.server.ticket :as ticket])
   (:import (java.nio.file Files)
@@ -176,6 +177,34 @@
     (with-redefs [conv/max-per-graph 1]
       (is (= 200 (first (door {:op "start" :id (cmd) :graph rec :target {:kind "node" :id "r1"} :title "ещё"}))) "no conversation cap")
       (is (= 409 (first (conv/start! g {:target {:kind "node" :id "case1"} :text "?" :author {:id "a-x" :name "X"}}))) "an ordinary graph keeps it"))))
+
+;; the one order: a graph's lock, then the conversations database's (cs/transact!). The other
+;; way round every conversation, card and that graph hung until a restart (2026-12-25)
+(deftest no-graph-is-read-inside-the-conversations-transaction
+  (let [bad (atom #{}) lock-of @#'graphs/lock-of
+        cid (:id (case-conversation "case1"))]
+    (with-redefs [graphs/lock-of (fn [gid] (when (Thread/holdsLock (:lock @cstore/db)) (swap! bad conj gid)) (lock-of gid))
+                  conv/max-messages 2]
+      (testing "the door: start, post, a card, the next phase, decide, withdraw, resolve"
+        (case-conversation "case2")
+        (dotimes [_ 3] (ok (door {:op "post" :id (cmd) :conversation cid :text "Ещё"})))
+        (ok (door {:op "decide" :id (cmd) :card (task cid {}) :outcome "approve" :on-behalf-of "a-vera"}))
+        (ok (door {:op "withdraw" :id (cmd) :card (task cid {}) :reason "timeout"}))
+        (ok (door {:op "resolve" :id (cmd) :conversation cid})))
+      (testing "the app's own: start, post, resolve"
+        (let [a {:id "a-vera" :name "Вера"} c (ok (conv/start! g {:target {:kind "graph"} :text "Вопрос" :author a}))]
+          (ok (conv/post! g {:id (:id c) :text "Ответ" :author a}))
+          (ok (conv/resolve! g {:id (:id c) :author a})))))
+    (is (empty? @bad) "a graph read while the conversations database is held")
+    (when (empty? @bad)
+      (testing "cases started while the open-conversations view is read and graphs are deleted: all end"
+        (let [starts (future (dotimes [_ 60] (case-conversation "case3")) :done)
+              views (future (dotimes [_ 60] (scenes/run-view g "CALL conversations() YIELD n RETURN n")) :done)
+              gone (future (dotimes [i 15] (let [x (str "urn:test:cards:gone-" i)]
+                                             (graphs/append! x [(e x (str "x" i) tm/bind (topic "t"))] 0)
+                                             (door {:op "start" :id (cmd) :graph x :target {:kind "node" :id "t"} :title "Дело"})
+                                             (graphs/delete! x))) :done)]
+          (is (= [:done :done :done] (mapv #(deref % 60000 :hung) [starts views gone]))))))))
 
 (deftest a-client-resolves-its-own-conversation
   (let [cid (:id (case-conversation "case3"))

@@ -37,6 +37,10 @@
   (testing "CHANGESETS_OPEN is read from the environment"
     (is (false? (get-in (config/build {} {"CHANGESETS_OPEN" "false"}) [:changesets :open])))))
 
+(deftest the-page-is-told-where-a-site-is-started-again
+  (is (nil? (:start-url (main/browser-config (config/build {} {})))) "unset: nothing")
+  (is (= "https://www.acme.com/start" (:start-url (main/browser-config (config/build {} {"APP_START_URL" "https://www.acme.com/start"}))))))
+
 (defn- with-headers
   "An exchange carrying only these request headers."
   [m]
@@ -66,16 +70,14 @@
 (deftest a-signed-in-person-writes-only-as-themself
   (let [p {:id "u-0123456789abcdef" :name "denis"}
         ev (fn [actor & ops] {:ev/id (str (random-uuid)) :ev/actor actor :ops (vec ops)})]
-    (is (nil? (main/foreign-write p [(ev "u-0123456789abcdef" [:node-set "x" {:title "X"}])] nil)))
-    (is (nil? (main/foreign-write p [(ev "u-0123456789abcdef" [:graph-set {:authors {"u-0123456789abcdef" "denis"}}])] nil))
+    (is (nil? (main/foreign-write p [(ev "u-0123456789abcdef" [:node-set "x" {:title "X"}])])))
+    (is (nil? (main/foreign-write p [(ev "u-0123456789abcdef" [:graph-set {:authors {"u-0123456789abcdef" "denis"}}])]))
         "naming themself, by their true name")
-    (is (some? (main/foreign-write p [(ev "a-1234abcd" [:node-set "x" {:title "X"}])] nil)) "another actor")
-    (is (some? (main/foreign-write p [(ev "u-0123456789abcdef" [:graph-set {:authors {"u-0123456789abcdef" "Robert"}}])] nil))
+    (is (some? (main/foreign-write p [(ev "a-1234abcd" [:node-set "x" {:title "X"}])])) "another actor")
+    (is (some? (main/foreign-write p [(ev "u-0123456789abcdef" [:graph-set {:authors {"u-0123456789abcdef" "Robert"}}])]))
         "another name")
-    (is (some? (main/foreign-write p [(ev "u-0123456789abcdef" [:graph-set {:authors {"a-1234abcd" "x"}}])] nil))
-        "naming someone else")
-    (is (nil? (main/foreign-write p [(ev "a-1234abcd" [:node-set "x" {:title "X"}])] true))
-        "an import replays its history with its own actors")))
+    (is (some? (main/foreign-write p [(ev "u-0123456789abcdef" [:graph-set {:authors {"a-1234abcd" "x"}}])]))
+        "naming someone else")))
 
 (deftest the-proxys-roles-are-rights
   (let [as (fn [& roles] {:id "u-0123456789abcdef" :name "x" :roles (vec roles)})
@@ -143,6 +145,20 @@
     (is (= "flow" (#'main/graph-client (request "f-token") "/api/llm")))
     (is (nil? (#'main/graph-client (request "wrong") "/api/llm")))
     (is (nil? (#'main/graph-client (request "f-token") "/api/tasks")))))
+
+(deftest a-stop-closes-the-databases-and-waits-for-no-lock-for-ever
+  (let [lock (Object.) held (promise) go (promise) closed (atom [])
+        _ (future (locking lock (deliver held true) (deref go 20000 nil)))
+        _ @held
+        t0 (System/currentTimeMillis)
+        left (#'main/closed-in-turn! [["sessions" 300 #(swap! closed conj "sessions")]
+                                      ["graphs" 300 #(locking lock (swap! closed conj "graphs"))]
+                                      ["conversations" 300 #(throw (ex-info "disk" {}))]
+                                      ["vault" 300 #(swap! closed conj "vault")]])]
+    (is (= ["graphs"] left) "the one whose lock nobody lets go of: named, left")
+    (is (= ["sessions" "vault"] @closed) "the others are closed, in their order; one that fails stops none")
+    (is (< (- (System/currentTimeMillis) t0) 5000))
+    (deliver go true)))
 
 (deftest auth-is-read-once-at-start
   (let [was @config/current

@@ -102,7 +102,7 @@ const CORE = 'urn:test:inc:core', OPS = 'urn:test:inc:ops';
   // --- the source deleted: the pinned copy kept, and said so ------------------------------
   check((await post('api/graph/delete', { graph: CORE })).ok, 'Core deleted while Ops includes it');
   await open(OPS);
-  check(/source deleted; the copy is kept/.test(await text('.include-row') || ''), 'the include says its source is gone: ' + await text('.include-row'));
+  check(/not on this server, or you have no access to it; the copy is kept/.test(await text('.include-row') || ''), 'the include says its source is gone: ' + await text('.include-row'));
   await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(600);
   check((await page.$$('.node .pack-badge')).length === 2, 'its declarations stay on the map');
 

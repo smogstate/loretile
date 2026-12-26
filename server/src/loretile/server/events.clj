@@ -8,9 +8,8 @@
 
    ponytail: one server process writes (graphs.clj's per-graph lock); the
    primary key makes a second writer of the same batch fail, not corrupt the log."
-  (:require [clojure.edn :as edn]
-            [clojure.string :as str]
-            [loretile.server.conversation-store :as conversation-store]
+  (:require [clojure.string :as str]
+            [loretile.server.log :refer [passed-over]]
             [loretile.server.projection :as proj]))
 
 (defprotocol Events
@@ -24,14 +23,14 @@
   (changeset-ids [s] "the ids of every stored changeset (wiki/Changesets.md)")
   (changeset [s id] "a changeset's text, or nil")
   (put-changeset! [s id text] "store a changeset; throws when the id is taken")
-  (delete-graph! [s gid changeset-ids] "a graph's batches, its saved views, its conversations, its published versions, its ontology-sync refusal and these changesets, gone for good; its id kept as deleted")
+  (delete-graph! [s gid changeset-ids] "a graph's batches, its saved views, the wizard drafts on it, its published versions, its ontology-sync refusal and these changesets, gone for good; its id kept as deleted — what the other files hold of it: graphs/forget-deleted!")
   (deleted-ids [s] "the ids of every deleted graph — never stored again")
   (clear-graph! [s gid] "a graph's batches, ids and summary gone, NOT kept as deleted, its views and conversations kept (a demo replaced, graphs/replace!) — call inside a transaction")
   (demo-log [s gid] "the fingerprint of the shipped log a demo was last seeded from (loretile.server.demos), or nil")
   (put-demo-log! [s gid fingerprint] "keep it"))
 
 (defn- ->text [events] (str (str/join "\n" (map pr-str events)) "\n"))
-(defn- <-text [text] (into [] (comp (remove str/blank?) (map edn/read-string)) (str/split-lines text)))
+(defn- <-text [gid text] (into [] (comp (remove str/blank?) (map #(proj/read-stored gid "events" %))) (str/split-lines text)))
 
 ;; statements on the projection's connection, under its lock (a transaction
 ;; holds it: a batch written in `proj/append!` commits with its rows)
@@ -44,10 +43,10 @@
   Events
   (graph-ids [_] (mapv first (rows db "SELECT DISTINCT graph FROM events ORDER BY graph")))
   (batches [_ gid]
-    (mapv (fn [[n body]] [n (<-text body)])
+    (mapv (fn [[n body]] [n (<-text gid body)])
           (rows db "SELECT batch, body FROM events WHERE graph=? ORDER BY batch" gid)))
   (batches-after [_ gid n]
-    (mapv (fn [[n body]] [n (<-text body)])
+    (mapv (fn [[n body]] [n (<-text gid body)])
           (rows db "SELECT batch, body FROM events WHERE graph=? AND batch>? ORDER BY batch" gid n)))
   (known [_ gid ids]
     (into {} (mapcat (fn [chunk]
@@ -57,7 +56,7 @@
           (partition-all 500 (distinct ids))))
   (summary [_ gid]
     (when-let [[n m] (first (rows db "SELECT seq, meta FROM graph_summary WHERE graph=?" gid))]
-      {:seq n :meta (edn/read-string m)}))
+      {:seq n :meta (proj/read-stored gid "summary" m)}))
   (save-summary! [_ gid n meta]
     (exec! db "INSERT OR REPLACE INTO graph_summary (graph, seq, meta) VALUES (?,?,?)" gid n (pr-str meta)))
   (write-batch! [s gid n events] (write-batch! s gid n events nil))
@@ -80,13 +79,11 @@
                          (exec! db "DELETE FROM views WHERE graph=?" gid)
                          (exec! db "DELETE FROM filters WHERE scope=?" gid)
                          (exec! db "DELETE FROM watches WHERE graph=?" gid)
+                         (exec! db "DELETE FROM drafts WHERE graph=?" gid)
                          (exec! db "DELETE FROM versions WHERE graph=?" gid)
                          (exec! db "DELETE FROM release_events WHERE graph=?" gid)
                          (exec! db "DELETE FROM sync_refusals WHERE graph=?" gid)
-                         nil))
-    ;; its conversations: their own file, after (cut apart by a crash, the next
-    ;; start's conversations/moved! takes them)
-    (conversation-store/forget-graph! gid))
+                         nil)))
   (deleted-ids [_] (set (map first (rows db "SELECT graph FROM deleted"))))
   (clear-graph! [_ gid]
     (doseq [t ["events" "event_ids" "graph_summary"]]
@@ -141,6 +138,9 @@
   (exec! db "CREATE TABLE IF NOT EXISTS homes (owner TEXT PRIMARY KEY, tiles TEXT, made INTEGER)")
   ;; a wizard's DRAFTS (loretile.server.drafts): per person and target, never in a graph's events
   (exec! db "CREATE TABLE IF NOT EXISTS drafts (owner TEXT, target TEXT, draft TEXT, updated INTEGER, PRIMARY KEY (owner, target))")
+  ;; the graph a draft is of: it goes with it (a column a file made before gains, filled by drafts/sweep!)
+  (when (empty? (rows db "SELECT 1 FROM pragma_table_info('drafts') WHERE name='graph'"))
+    (exec! db "ALTER TABLE drafts ADD COLUMN graph TEXT"))
   ;; conversations: their own database (loretile.server.conversation-store, E19)
   ;; published versions (loretile.server.versions): immutable snapshots beside
   ;; the graph, never in its events — no update, no delete but the graph's own
@@ -161,7 +161,7 @@
   (when (and (seq (rows db "SELECT 1 FROM events LIMIT 1")) (empty? (rows db "SELECT 1 FROM event_ids LIMIT 1")))
     (proj/transact! db (fn []
                          (doseq [[gid n body] (rows db "SELECT graph, batch, body FROM events")
-                                 e (<-text body) :when (string? (:ev/id e))]
+                                 e (passed-over (str "graph " gid ": the ids of batch " n) #(<-text gid body)) :when (string? (:ev/id e))]
                            (exec! db "INSERT OR IGNORE INTO event_ids (graph, id, batch, request) VALUES (?,?,?,?)" gid (:ev/id e) n (:ev/request e)))
                          nil)))
   (->Sqlite db))

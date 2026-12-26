@@ -1,7 +1,8 @@
 (ns loretile.tool-defs
-  "The assistant's browser tools (:auto — reads, look-don't-touch; :action —
-   one-tap cards). Each is one map; the prompt and the dispatcher derive from
-   loretile.tools. The graph's own reads (describe-ontology, check-model,
+  "The HANDLERS of the assistant's browser tools: `:handler` runs a call at
+   once; `:label` and `:run` are an action's — a one-tap card, run on the tap.
+   What each tool is — its words for the model, its arguments, its effect — is
+   declared in loretile.tool-specs. The graph's own reads (describe-ontology, check-model,
    check-cqs, list-nodes, list-edges, search-nodes, open-node) are the
    server's MCP tools (loretile.tools/offered); search-nodes and open-node
    stay here for a tutor's fence and for a server that does not answer.
@@ -30,22 +31,18 @@
 (defn- title [kg id] (get-in kg [:concepts id :title] id))
 
 (tools/register!
- {:name "search-nodes" :confirm :auto
-  :args {:query "words" :mode "hybrid|semantic|verbatim"}
-  ;; i18n-ignore — a tool description for the model
-  :doc "найти узлы графа (темы — в учебном графе) в названии, определении и материалах; mode: hybrid (по умолчанию — слова и смысл вместе), semantic (по смыслу, даже другими словами), verbatim (точно эта фраза, как написано); вернёт id, название, начало определения"
+ {:name "search-nodes"
   ;; runs here only inside a tutor's `fence` (the course: only topics inside it
   ;; are found, only the material a learner of it reads is searched) or when
   ;; the server does not answer — else the server's search-nodes (loretile.tools)
-  :handler (fn [{:keys [kg fence locale]} {:keys [query mode]}]
-             (gt/search-nodes kg fence query (when fence (fn [id] (learn/objects-of kg id locale (fence id))))
-                              (#{"hybrid" "semantic" "verbatim"} (some-> mode str))))})
+  :handler (fn [{:keys [kg fence locale]} {:keys [query mode reviewed]}]
+             (let [seen (when (true? reviewed) (gt/reviewed-fence kg))]
+               (gt/search-nodes kg (if (and fence seen) #(and (seen %) (fence %)) (or fence seen))
+                                query (when fence (fn [id] (learn/objects-of kg id locale (fence id))))
+                                (#{"hybrid" "semantic" "verbatim"} (some-> mode str)))))})
 
 (tools/register!
- {:name "open-node" :confirm :auto
-  :args {:id "node-id"}
-  ;; i18n-ignore
-  :doc "открыть узел (тему) по id: определение, все связи в обе стороны, материалы, вопросы, открытые вопросы к эксперту"
+ {:name "open-node"
   ;; questions are COUNTED, never shown: no stem, no option, no key reaches the model.
   ;; With a `fence` (the tutor: {topic level} of its course) the material is
   ;; what a learner of that course reads, and no title outside it is named
@@ -55,10 +52,7 @@
                            id))})
 
 (tools/register!
- {:name "list-courses" :confirm :auto
-  :args {}
-  ;; i18n-ignore
-  :doc "курсы этого графа: id, название, язык, цели с уровнями"
+ {:name "list-courses"
   :handler
   (fn [{:keys [kg]} _]
     (if (empty? (:courses kg))
@@ -68,10 +62,7 @@
                             (str/join ", " (for [[t l] (:targets c)] (str (title kg t) " @" (name l)))))))))})
 
 (tools/register!
- {:name "learner-gaps" :confirm :auto
-  :args {:course "course-id"}
-  ;; i18n-ignore
-  :doc "где ученик этого устройства стоит по курсу: что знает, где пробелы, что не проверить (по журналу попыток)"
+ {:name "learner-gaps"
   :handler
   (fn [{:keys [kg graph-id]} {:keys [course]}]
     (if-let [c (get-in kg [:courses course])]
@@ -82,10 +73,7 @@
       (str "no course with id " course " (use list-courses)")))})
 
 (tools/register!
- {:name "search-catalog" :confirm :auto
-  :args {:query "words"}
-  ;; i18n-ignore
-  :doc "найти опубликованные курсы во ВСЕХ графах этого устройства по словам (название курса и тем); вернёт id курса, граф, сколько тем ученик уже доказал"
+ {:name "search-catalog"
   :handler
   (fn [_ {:keys [query]}]
     (let [q (gt/stems query)
@@ -118,10 +106,7 @@
 (defonce ^:private server-listed (atom {}))
 
 (tools/register!
- {:name "list-graphs" :confirm :auto
-  :args {}
-  ;; i18n-ignore
-  :doc "графы: какие есть на этом устройстве (id, название, онтология, какой открыт) и — если есть сервер — какие хранит сервер, но их ещё нет здесь"
+ {:name "list-graphs"
   :handler
   (fn [_ _]
     (let [here (str "on this device:\n"
@@ -139,10 +124,7 @@
           (p/catch (fn [_] (str here "\n\nthe server did not answer"))))))})
 
 (tools/register!
- {:name "list-changesets" :confirm :auto
-  :args {}
-  ;; i18n-ignore
-  :doc "изменения (changesets), которые сервер держит для этого графа и которые ещё не применены: id, название, откуда"
+ {:name "list-changesets"
   :handler (fn [{:keys [graph-id]} _]
              (-> (p/let [rows (sync/changesets (or graph-id @store/current))]
                      (reset! cs/pending (vec rows))
@@ -151,7 +133,7 @@
                        "no pending changesets for this graph"))
                  (p/catch (fn [_] "the server did not answer"))))})
 
-;; --- actions: one-tap cards, never run by the model (:action) ----------------
+;; --- actions: one-tap cards, never run by the model --------------------------
 
 (defn- ontology-choice
   "The ontology a new graph may take, normalized, or nil when there is no
@@ -174,10 +156,7 @@
     (swap! chat/msgs conj {:who :sys :text (t :chat/graph-opened {"{title}" (store/graph-title gid)})})))
 
 (tools/register!
- {:name "create-graph" :confirm :action
-  :args {:title "the new graph's name" :ontology "urn:loretile:demo:learning-model | ontology | <ontology graph id from list-graphs>"}
-  ;; i18n-ignore
-  :doc "создать новый граф и открыть его: ontology — urn:loretile:demo:learning-model (онтология «Обучение», по умолчанию), ontology (граф, описывающий типы и связи) или id графа-онтологии этого устройства (данные по ней)"
+ {:name "create-graph"
   ;; the title is model text on a button: capped
   :label (fn [_ {:keys [title ontology]}]
            (let [tt (str/trim (str title)) o (ontology-choice ontology)]
@@ -191,10 +170,7 @@
          (store/after! (store/create-graph! (str/trim (str title)) (ontology-choice ontology)) opened!))})
 
 (tools/register!
- {:name "create-model" :confirm :action
-  :args {:title "the ontology's name" :about "what it describes, in the user's words" :data "yes | no — also a data graph on it"}
-  ;; i18n-ignore
-  :doc "создать онтологию (типы, поля, связи) по просьбе «создай онтологию / модель для …» и открыть её; затем предложу её типы, интерфейсы, форматы значений и связи карточками и проверю онтологию. data: yes — ещё и граф данных по ней, если пользователь хочет сразу заполнять"
+ {:name "create-model"
   :label (fn [_ {:keys [title data]}]
            (let [tt (str/trim (str title))
                  tt (if (> (count tt) 60) (str (subs tt 0 60) "…") tt)]
@@ -214,10 +190,7 @@
                (chat/design-model! oid tt (str about))))))})
 
 (tools/register!
- {:name "open-graph" :confirm :action
-  :args {:id "graph-id from list-graphs"}
-  ;; i18n-ignore
-  :doc "открыть граф: с этого устройства или — с сервера (из list-graphs) — принести его сюда и открыть"
+ {:name "open-graph"
   :label (fn [_ {:keys [id]}]
            (let [id (str id)]
              (cond (= id @store/current) nil
@@ -232,10 +205,7 @@
 ;; the person's own sessions on the server (loretile.server.sessions): found here, loaded
 ;; only behind a card the person taps — never another person's (the server answers none)
 (tools/register!
- {:name "search-sessions" :confirm :auto
-  :args {:query "words"}
-  ;; i18n-ignore
-  :doc "найти СВОИ прошлые сессии ассистента на сервере (прочитанные документы и что в них найдено) по словам и по смыслу — в названии, документах, кандидатах, решениях, вопросах; лучшие первыми; вернёт id сессии, название, когда, сколько документов и кандидатов, состояние, что совпало. Чтобы продолжить одну — предложи load-session"
+ {:name "search-sessions"
   :handler (fn [_ {:keys [query]}]
              (-> (chat/refresh-sessions! (str query))
                  (p/then (fn [ss]
@@ -247,10 +217,7 @@
                                                    (when-let [{:keys [why text]} (:match s)] (str " · matched by " why ": " text))))))))))})
 
 (tools/register!
- {:name "load-session" :confirm :action
-  :args {:id "session id from search-sessions"}
-  ;; i18n-ignore
-  :doc "загрузить свою сессию (из search-sessions) в эту беседу: её граф откроется, её кандидаты станут карточками"
+ {:name "load-session"
   :label (fn [_ {:keys [id]}]
            (when-let [s (some #(when (= (str id) (:session %)) %) @chat/server-sessions)]
              (t :chat/action-load-session {"{title}" (:title s) "{when}" (chat/session-when (:at s))})))
@@ -259,48 +226,33 @@
            (chat/load-session! s)))})
 
 (tools/register!
- {:name "apply-changeset" :confirm :action
-  :args {:id "changeset id from list-changesets"}
-  ;; i18n-ignore
-  :doc "взять изменение (changeset) в работу: его текст прочитаю против графа и предложу карточки — новые узлы, связи, правки и удаления существующих"
+ {:name "apply-changeset"
   :label (fn [_ {:keys [id]}]
            (when-let [{:keys [title]} (some #(when (= (str id) (:id %)) %) @cs/pending)]
              (t :chat/action-apply-changeset {"{title}" title})))
   :run (fn [_ {:keys [id]}] (cs/pick! (str id)))})
 
 (tools/register!
- {:name "go-to-node" :confirm :action
-  :args {:id "node-id"}
-  ;; i18n-ignore
-  :doc "открыть узел (тему) на карте автора"
+ {:name "go-to-node"
   :label (fn [{:keys [kg]} {:keys [id]}]
            (when (get-in kg [:concepts id]) (t :chat/action-go-topic {"{title}" (title kg id)})))
   :run (fn [_ {:keys [id]}] (set! js/location.hash (str "#/c/" id)))})
 
 (tools/register!
- {:name "start-course" :confirm :action
-  :args {:course "course-id"}
-  ;; i18n-ignore
-  :doc "открыть курс в режиме ученика"
+ {:name "start-course"
   ;; any graph on the device — the catalog spans them all
   :label (fn [_ {:keys [course]}]
            (when-let [{c :course} (store/find-course course)] (t :chat/action-start-course {"{title}" (:title c)})))
   :run (fn [_ {:keys [course]}] (set! js/location.hash (str "#/learn/" course)))})
 
 (tools/register!
- {:name "draft-exercises" :confirm :action
-  :args {:id "topic-id"}
-  ;; i18n-ignore
-  :doc "предложить упражнения с запуском по теме (стенд: каждое проверяется запуском)"
+ {:name "draft-exercises"
   :label (fn [{:keys [kg]} {:keys [id]}]
            (when (get-in kg [:concepts id]) (t :chat/action-draft {"{title}" (title kg id)})))
   :run (fn [{:keys [kg]} {:keys [id]}] (chat/draft-exercises! id (ex/graph-runtime kg)))})
 
 (tools/register!
- {:name "build-from-material" :confirm :action
-  :args {:goal "what the learner wants to learn"}
-  ;; i18n-ignore
-  :doc "подходящего курса нет: собрать курс из СВОЕГО материала ученика (файл) — личный граф, темы, вопросы, курс"
+ {:name "build-from-material"
   ;; the goal is model text on a button: capped
   :label (fn [_ {:keys [goal]}]
            (let [g (str/trim (str goal))]
@@ -339,7 +291,7 @@
 
 ;; --- views: the assistant controls what the map shows (wiki/Views.md § The assistant) ---
 ;; The steps change no knowledge — only the map's draft scene, undone by
-;; view-back — so they run at once (:auto), like reads. A view is stored
+;; view-back — so they run at once, like reads. A view is stored
 ;; only when the user asks (the prompt says so); deleting one is an action.
 
 (defn- said
@@ -489,20 +441,14 @@
 (defn- num [v lo hi] (when (number? v) (max lo (min hi (js/Math.round v)))))
 
 (tools/register!
- {:name "view-show" :confirm :auto
-  :args {:nodes ["id or name" "…"]}
-  ;; i18n-ignore
-  :doc "показать на карте ТОЛЬКО эти узлы (по id или названию) — новый вид вместо того, что на карте"
+ {:name "view-show"
   :handler (view-step (fn [{:keys [nodes]}]
                         (let [qs (if (sequential? nodes) nodes (when nodes [nodes]))]
                           (if (empty? qs) "name the nodes to show"
                               (with-nodes qs #(stepped true (fn [] (scene/show! %))))))))})
 
 (tools/register!
- {:name "view-expand" :confirm :auto
-  :args {:node "id or name" :relation "relation id (optional)" :direction "out|in|both" :depth 1 :limit 50}
-  ;; i18n-ignore
-  :doc "добавить на карту узел и его соседей (можно только по одной связи, в одну сторону, глубина 1–3, не больше limit)"
+ {:name "view-expand"
   :handler (view-step (fn [{:keys [node relation direction depth limit]}]
                         (with-nodes [node]
                           (fn [[id]] (stepped false #(scene/expand! id (cond-> {}
@@ -512,10 +458,7 @@
                                                                          (num limit 1 2000) (assoc :limit (num limit 1 2000)))))))))})
 
 (tools/register!
- {:name "view-path" :confirm :auto
-  :args {:from "id or name" :to "id or name" :max_length 6 :relation "relation id (optional)"}
-  ;; i18n-ignore
-  :doc "как связаны два узла: кратчайшие цепочки между ними на карте (сервер ищет по всему графу; если пути нет в max_length звеньев — скажет почему)"
+ {:name "view-path"
   :handler (view-step (fn [{:keys [from to max_length relation]}]
                         (with-nodes [from to]
                           (fn [[a b]] (stepped false #(scene/path! a b (cond-> {}
@@ -523,10 +466,7 @@
                                                                          (seq (str relation)) (assoc :relation (str relation)))))))))})
 
 (tools/register!
- {:name "view-select" :confirm :auto
-  :args {:type "node type id" :where {:field "value | [values] | {min max}"} :limit 200}
-  ;; i18n-ignore
-  :doc "добавить на карту узлы одного типа, по значениям полей (where); типы и поля — describe-ontology"
+ {:name "view-select"
   :handler (view-step (fn [{:keys [type where limit]}]
                         (if (str/blank? (str type)) "name the type (describe-ontology lists them)"
                             (stepped false #(scene/select! (str type)
@@ -535,17 +475,11 @@
                                                              (num limit 1 2000) (assoc :limit (num limit 1 2000))))))))})
 
 (tools/register!
- {:name "query-help" :confirm :auto
-  :args {}
-  ;; i18n-ignore
-  :doc "справка по языку запросов и фильтров — прочитай перед первым запросом или фильтром"
+ {:name "query-help"
   :handler (fn [_ _] query/reference)})
 
 (tools/register!
- {:name "view-query" :confirm :auto
-  :args {:query "MATCH … RETURN … (the view query language)"}
-  ;; i18n-ignore
-  :doc "показать на карте вид, заданный ЗАПРОСОМ (подмножество Cypher/GQL); запрос сначала проверяется по онтологии — ошибки вернутся, исправь и повтори; вид — черновик, как всегда"
+ {:name "view-query"
   :handler (view-step (fn [{:keys [query]}]
                         (let [{:keys [problems]} (filters/check-view (str query))]
                           (if problems
@@ -553,25 +487,15 @@
                             (stepped true #(filters/run-query! (str query)))))))})
 
 (tools/register!
- {:name "filter-propose" :confirm :auto
-  :args {:title "the filter's short name" :text "the condition in the filter language" :why "one line for the user, optional"}
-  ;; i18n-ignore
-  :doc "предложить пользователю ФИЛЬТР карточкой: он сам поправит текст, применит к карте или сохранит; текст сначала проверяется по онтологии"
+ {:name "filter-propose"
   :handler (fn [_ args] (if (str/blank? (str (:text args))) "say the filter's text" (filters/propose! args)))})
 
 (tools/register!
- {:name "tile-propose" :confirm :auto
-  :args {:title "the tile's short name" :query "a query of the view language (count, fields, nodes)" :graph "the graph's URN, optional (the open one)"
-         :display "number | list | table | bar | map, optional (chosen by the answer's shape)" :why "one line for the user, optional"}
-  ;; i18n-ignore
-  :doc "предложить пользователю ПЛИТКУ для его Главной (число, список, таблица, столбцы) карточкой: запрос сначала проверяется и выполняется сервером, пользователь видит превью, правит запрос и добавляет"
+ {:name "tile-propose"
   :handler (fn [_ args] (if (str/blank? (str (:query args))) "say the tile's query" (home/propose! args)))})
 
 (tools/register!
- {:name "filter-list" :confirm :auto
-  :args {}
-  ;; i18n-ignore
-  :doc "сохранённые фильтры онтологии этого графа: название и текст"
+ {:name "filter-list"
   :handler (fn [_ _]
              (-> (p/let [fs (filters/list!)]
                    (if (seq fs)
@@ -580,10 +504,7 @@
                  (p/catch (fn [e] (str "the server did not answer: " (ex-message e))))))})
 
 (tools/register!
- {:name "view-find" :confirm :auto
-  :args {:query "words" :scope "graph|view" :limit 20}
-  ;; i18n-ignore
-  :doc "найти узлы, СВЯЗАННЫЕ с понятием (слова и смысл: «деплой» найдёт и «выкатку»): scope graph — по всему графу, найденное добавляется на карту; scope view — только среди того, что на карте, и карта сужается до найденного"
+ {:name "view-find"
   :handler (view-step (fn [{:keys [query scope limit]}]
                         (cond
                           (str/blank? (str query)) "say what to find"
@@ -600,25 +521,16 @@
                           :else (stepped false #(scene/find! (str query) (cond-> {} (num limit 1 200) (assoc :limit (num limit 1 200))))))))})
 
 (tools/register!
- {:name "view-cycles" :confirm :auto
-  :args {:relation "relation id (optional)"}
-  ;; i18n-ignore
-  :doc "показать узлы, лежащие на циклах (циклические связи: из узла можно по связям вернуться в него же) — новый вид, каждый цикл кольцом; можно только по одной связи"
+ {:name "view-cycles"
   :handler (view-step (fn [{:keys [relation]}] (stepped true #(scene/cycles! (not-empty (str relation))))))})
 
 (tools/register!
- {:name "view-galaxy" :confirm :auto
-  :args {:hub "id or name of the galaxy's hub" :border true}
-  ;; i18n-ignore
-  :doc "показать целую галактику (кластер) вокруг узла-хаба, с пограничными узлами соседних галактик"
+ {:name "view-galaxy"
   :handler (view-step (fn [{:keys [hub border]}]
                         (with-nodes [hub] (fn [[id]] (stepped false #(scene/galaxy! id (when (false? border) {:border false})))))))})
 
 (tools/register!
- {:name "view-hide" :confirm :auto
-  :args {:nodes ["id or name"] :type "node type id (optional)"}
-  ;; i18n-ignore
-  :doc "убрать с карты эти узлы (или все узлы типа type)"
+ {:name "view-hide"
   :handler (view-step (fn [{:keys [nodes type]}]
                         (let [qs (if (sequential? nodes) nodes (when nodes [nodes]))
                               opts (when (seq (str type)) {:type (str type)})]
@@ -628,24 +540,15 @@
                             :else "name the nodes or the type to hide"))))})
 
 (tools/register!
- {:name "view-back" :confirm :auto
-  :args {}
-  ;; i18n-ignore
-  :doc "вернуть карту к предыдущему виду (шаг назад)"
+ {:name "view-back"
   :handler (view-step (fn [_] (if (scene/can-back?) (p/then (scene/back!) scene-text) "nothing to go back to")))})
 
 (tools/register!
- {:name "view-home" :confirm :auto
-  :args {}
-  ;; i18n-ignore
-  :doc "вернуть обычную карту всего графа (черновик вида не теряется — view-back вернёт)"
+ {:name "view-home"
   :handler (view-step (fn [_] (p/then (scene/home!) (fn [_] (scene-text nil)))))})
 
 (tools/register!
- {:name "view-current" :confirm :auto
-  :args {}
-  ;; i18n-ignore
-  :doc "что сейчас на карте: узлы (названия и id), шаги словами, сохранён ли вид — чтобы понять «это», «эти», «его соседи»"
+ {:name "view-current"
   :handler (view-step (fn [_]
                         (cond (not (scene/on?)) (scene-text nil)
                               (scene/kg) (scene-text {:scene (scene/info) :kg (scene/kg)})
@@ -678,50 +581,37 @@
 (defn- cap [s n] (let [s (str/trim (str s))] (subs s 0 (min n (count s)))))
 
 (tools/register!
- {:name "view-save" :confirm :auto
-  :args {:title "the view's name" :pinned false}
-  ;; i18n-ignore
-  :doc "сохранить вид, который сейчас на карте, — ТОЛЬКО когда пользователь сам просит сохранить; pinned true — закрепить для всех («для команды»)"
+ {:name "view-save"
   :handler (view-step (fn [{:keys [title pinned]}]
                         (cond
                           (not (scene/on?)) "nothing to save: the map is Home — build a view first"
                           (str/blank? (str title)) "say the view's title"
-                          :else (-> (p/let [v (scene/save! (cap title 200) {:pinned (when (some? pinned) (boolean pinned)) :prompt (draft-prompt)})]
-                                      (str "saved: " (view-line v) " — its address #/v/" (:id v)))
+                          :else (-> (p/let [was (:saved (scene/current))
+                                            v (scene/save! (cap title 200) {:pinned (when (some? pinned) (boolean pinned)) :prompt (draft-prompt)})]
+                                      (str "saved: " (view-line v) " — " (if (= (:id was) (:id v)) (str "replaced the view «" (:title was) "» it was opened from") "a new view")
+                                           "; its address #/v/" (:id v)))
                                     (p/catch (fn [e] (str "could not save: " (ex-message e))))))))})
 
 (tools/register!
- {:name "view-list" :confirm :auto
-  :args {}
-  ;; i18n-ignore
-  :doc "сохранённые виды этого графа: свои и закреплённые для всех"
+ {:name "view-list"
   :handler (fn [_ _]
              (-> (p/let [vs (scene/views!)]
                    (if (seq vs) (str/join "\n" (map view-line vs)) "no saved views for this graph"))
                  (p/catch (fn [e] (str "the server did not answer: " (ex-message e))))))})
 
 (tools/register!
- {:name "view-open" :confirm :auto
-  :args {:view "view id or title"}
-  ;; i18n-ignore
-  :doc "открыть сохранённый вид на карте (его шаги заново — на граф, каким он стал)"
+ {:name "view-open"
   :handler (view-step (fn [{:keys [view]}]
                         (with-view view (fn [v] (reset! asked nil) (p/then (scene/open! v) scene-text)))))})
 
 (tools/register!
- {:name "view-rename" :confirm :auto
-  :args {:view "view id or title" :title "the new title"}
-  ;; i18n-ignore
-  :doc "переименовать сохранённый вид"
+ {:name "view-rename"
   :handler (fn [_ {:keys [view title]}]
              (if (str/blank? (str title)) "say the new title"
                  (with-view view (fn [v] (p/then (scene/rename! v (cap title 200)) #(str "renamed: " (view-line %)))))))})
 
 (tools/register!
- {:name "view-pin" :confirm :auto
-  :args {:view "view id or title" :pinned true}
-  ;; i18n-ignore
-  :doc "закрепить сохранённый вид для всех (pinned true) или снять закрепление (false)"
+ {:name "view-pin"
   :handler (fn [_ {:keys [view pinned]}]
              (with-view view (fn [v] (p/then (scene/pin! v (not (false? pinned))) #(str "done: " (view-line %))))))})
 
@@ -729,9 +619,6 @@
   (some #(when (or (= (str q) (:id %)) (= (low q) (low (:title %)))) %) (get @scene/listed @store/current)))
 
 (tools/register!
- {:name "view-delete" :confirm :action
-  :args {:view "view id from view-list"}
-  ;; i18n-ignore
-  :doc "удалить сохранённый вид (граф не меняется); сначала view-list"
+ {:name "view-delete"
   :label (fn [_ {:keys [view]}] (when-let [v (listed-view view)] (t :chat/action-delete-view {"{title}" (cap (:title v) 60)})))
   :run (fn [_ {:keys [view]}] (when-let [v (listed-view view)] (scene/delete! v)))})

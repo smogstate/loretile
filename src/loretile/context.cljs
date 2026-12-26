@@ -26,7 +26,7 @@
      :sys           → not read (notes, errors)
    Messages marked `:compacted` were folded into a summary and are not read."
   (:require [clojure.string :as str]
-            [loretile.llm :as llm]))
+            [loretile.llm-wire :as wire]))
 
 (def keep-recent "messages kept verbatim at a compaction" 6)
 (def doc-recent "messages a document's part carries beside the summary" 4)
@@ -132,16 +132,16 @@
                        ms))))
 
 (defn- turns-of [summary es]
-  (let [ts (llm/joined (for [[r tx] es] {:role r :text tx}))
+  (let [ts (wire/joined (for [[r tx] es] {:role r :text tx}))
         head (cond-> []
                ;; i18n-ignore
                summary (conj {:role :user :text (str "Краткое содержание предыдущей части разговора:\n" summary)})
                ;; a provider wants the user first (the interview opens with the assistant)
                ;; i18n-ignore
                (and (nil? summary) (= :assistant (:role (first ts)))) (conj {:role :user :text "(начало разговора)"}))]
-    (llm/joined (into head ts))))
+    (wire/joined (into head ts))))
 
-(defn tokens [turns] (apply llm/estimate (map :text turns)))
+(defn tokens [turns] (apply wire/estimate (map :text turns)))
 
 (defn history
   "The prior turns the next turn carries: the summary, then the recent
@@ -208,7 +208,7 @@
   [msgs limit]
   (let [idx (vec (keep-indexed (fn [i m] (when (and (not (:compacted m)) (#{:user :llm :act} (:who m))) i)) msgs))
         n (count idx)
-        size #(apply llm/estimate (map :text (subvec msgs (idx (- n %)))))
+        size #(apply wire/estimate (map :text (subvec msgs (idx (- n %)))))
         k (loop [k (min keep-recent n)] (if (and (> k 2) (> (size k) limit)) (recur (dec k)) k))]
     (when (> n k) (idx (- n k)))))
 

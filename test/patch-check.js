@@ -145,6 +145,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     // the graph's rules
     r = await send({ id: 'p4', edges: [{ from: 'select', relation: 'requires', to: 'join' }] });
     check(r.status === 422 && r.body.error === 'requires-cycle', 'a cycle: 422, the reason named (' + JSON.stringify(r.body) + ')');
+    const deep = (n) => send(`{"graph":"${G}","id":"deep${n}","nodes":[{"id":"ops","properties":{"p":${'['.repeat(n)}${']'.repeat(n)}}}]}`);
+    r = await deep(999);   // the rows, JSON, hold no more than 1 000 levels: one took every graph's rows away
+    check(r.status === 422 && /100 levels/.test(r.body.detail), 'a value nested 999 levels deep: 422, said why (' + JSON.stringify(r.body) + ')');
+    r = await deep(5000);
+    check(r.status === 400 && /too deep/.test(r.body.error), 'one no reader has the stack for: 400, an answer all the same');
     check(!/"p4"/.test(await app.events(G)), 'a refused patch stores nothing');
 
     // an ontology graph and a graph bound to it, both started by patches; types are checked there

@@ -51,7 +51,7 @@
    [:button.link.filter-show-all {:on-click #(do (reset! query "") (on-choose :all))} (t :ui/filter-show-all)]])
 
 (defn more-menu
-  "A row's «⋯»: a native disclosure — no state to keep, Escape and the keyboard for free."
+  "A row's «⋯»: a native disclosure — no state to keep, the keyboard for free; Escape closes it (overlay/escape!)."
   [& items]
   [:details.more-menu
    [:summary {:title (t :ui/more) :aria-label (t :ui/more)} "⋯"]

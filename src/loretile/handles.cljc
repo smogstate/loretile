@@ -9,10 +9,12 @@
    caller keeps it for the sitting or the run (the browser's tool loop —
    loretile.tools — in memory, never in localStorage).
 
-   A result's ROWS: a JSON array of objects (or an object's biggest such
-   array: validate-json's `items`) — each object a row, its keys the
-   columns; otherwise its lines."
+   A result's ROWS: a JSON array of objects, or every such array of an object
+   (validate-json's `items` and `gaps`) — each object a row, its keys the
+   columns, `list` naming the array it is of when there are several; the rest
+   of the object is told in the preview; otherwise its lines."
   (:require [clojure.string :as str]
+            [loretile.llm-wire :as wire]
             #?(:clj [clojure.data.json :as json])))
 
 (def budget "Tokens a tool result may take in the context whole; past it, a handle." 2000)
@@ -20,7 +22,7 @@
 (def keep-max "Handles a store keeps — the oldest forgotten past it." 20)
 (def entry-chars "Characters of one kept result, at most — its rows past it are cut (and said so)." 200000)
 
-(defn tokens "About how many tokens `s` is — as llm/estimate (~3 characters a token)." [s] (quot (+ (count (str s)) 2) 3))
+(defn tokens "About how many tokens `s` is." [s] (wire/estimate s))
 
 (def empty-store {:n 0 :results {}})
 
@@ -33,13 +35,20 @@
 (defn- maps? [v] (and (sequential? v) (seq v) (every? map? v)))
 
 (defn rows-of
-  "A result's text → {:rows [...] :json? :columns}."
+  "A result's text → {:rows [...] :json? :columns :others (an object's other
+   parts)}. A row that names problems comes first: it is what a check of many
+   was asked for (2026-12-25: only the longest array was kept — forty missing
+   links hid the one wrong field, and the «ok: false» with it)."
   [text]
   (let [v (when (re-find #"^\s*[\[{]" text) (parse text))
+        lists (when (map? v) (seq (filter (comp maps? val) v)))
         rows (cond (maps? v) v
-                   (map? v) (some->> (vals v) (filter maps?) seq (apply max-key count)))]
+                   (next lists) (for [[k xs] lists x xs] (assoc x "list" k))
+                   lists (val (first lists)))]
     (if rows
-      {:rows (vec rows) :json? true :columns (vec (distinct (mapcat keys (take 50 rows))))}
+      {:rows (vec (sort-by #(if (seq (get % "problems")) 0 1) rows)) :json? true
+       :columns (vec (distinct (mapcat keys (concat (take 50 rows) (map (comp first val) lists)))))
+       :others (not-empty (apply dissoc v (map key lists)))}
       {:rows (vec (remove str/blank? (str/split-lines text))) :json? false})))
 
 (defn- row-text [{:keys [json?]} row fields]
@@ -54,14 +63,17 @@
         (recur more (conj acc line) (+ n k))
         acc))))
 
+(defn- cut [s n] (let [s (str/trim (str s))] (if (> (count s) n) (str (subs s 0 n) "…") s)))
+
 (defn- args-text [args] (if (seq args) (str " " (write args)) ""))
 
 (defn preview
   "What the model reads in place of a kept result."
-  [{:keys [handle name args rows columns tokens json?] :as e}]
+  [{:keys [handle name args rows columns tokens json? others] :as e}]
   (let [shown (fitting e (take 20 rows) nil preview-tokens)]
     (str "[" handle ": the result of " name (args-text args) " — " (count rows) " rows, ~" tokens
          " tokens: too big for the context, kept under its handle]\n"
+         (when others (str "beside its rows: " (cut (write others) 600) "\n"))
          (when json? (str "columns: " (str/join ", " columns) "\n"))
          (when-let [all (:cut e)] (str "(only its first " (count rows) " of " all " rows are kept: narrow the call to see the rest)\n"))
          "first rows:\n" (str/join "\n" shown)
@@ -137,16 +149,19 @@
 
 (def tools
   "The two read tools over kept results, as MCP describes a tool."
-  [{:name "result"
+  [{:name "result" :effect :read
     :description "Page a big tool result kept under its handle (@r1 …, named in its preview): rows from offset, at most limit; for a JSON result, only the fields (columns) asked."
-    :inputSchema {:type "object" :properties {:handle {:type "string" :description "the handle, e.g. @r1"}
-                                              :offset {:type "number" :description "first row (default 0)"}
-                                              :limit {:type "number" :description "rows (default 50)"}
-                                              :fields {:type "array" :items {:type "string"} :description "columns to show (JSON results)"}}
+    :inputSchema {:type "object" :additionalProperties false
+                  :properties {:handle {:type "string" :description "the handle, e.g. @r1"}
+                               :offset {:type "number" :description "first row (default 0)"}
+                               :limit {:type "number" :description "rows (default 50)"}
+                               :fields {:type "array" :items {:type "string"} :description "columns to show (JSON results)"}}
                   :required ["handle"]}}
-   {:name "result-find"
+   {:name "result-find" :effect :read
     :description "Filter a big tool result kept under its handle: the rows holding the query's words."
-    :inputSchema {:type "object" :properties {:handle {:type "string"} :query {:type "string"}} :required ["handle" "query"]}}])
+    :inputSchema {:type "object" :additionalProperties false
+                  :properties {:handle {:type "string"} :query {:type "string"} :limit {:type "number" :description "rows (default 50)"}}
+                  :required ["handle" "query"]}}])
 
 (def tool-names (set (map :name tools)))
 
@@ -158,8 +173,6 @@
   "The result handles (@r3) messages name ({:text :result}) — kept in a fold."
   [msgs]
   (vec (distinct (mapcat #(re-seq #"@r\d+" (str (:text %) " " (:result %))) msgs))))
-
-(defn- cut [s n] (let [s (str/trim (str s))] (if (> (count s) n) (str (subs s 0 n) "…") s)))
 
 (defn fold-of
   "A compaction's reply → the FOLD {:gist :facts :decisions :open :handles}

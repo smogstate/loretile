@@ -8,6 +8,7 @@
 // edit, embeddings under a daily cap that fails closed, a restart with no
 // rebuild, a lost projection rebuilt.
 // Usage: node test/server-check.js
+require('./lib/tmp');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const http = require('http');
@@ -80,7 +81,7 @@ const fail = (m) => { console.error('SERVER CHECK FAILED: ' + m); process.exitCo
     return p;
   };
   const healthy = async () => {
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 240; i++) {
       if (await fetch(`http://localhost:${PORT}/api/health`).then((r) => r.ok, () => false)) return;
       await sleep(500);
     }

@@ -101,6 +101,7 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   await page.type('.composer textarea', 'привет'); await page.click('.composer .chat-sendbtn'); await sleep(400);
   check(/Граф не открыт/.test(await msgs()) && (await calls()).length === 0, 'typed words with no graph: it says what it can do, no model call');
   await drop(DOC, [TYPES]);
+  check(await page.$('div.error') === null, 'a file attached with no graph open: no error band');
   const c0 = await choices();
   check(c0[0] === 'model*' && !c0.includes('content') && !c0.includes('types'), 'a file with no graph open: «Extract an ontology» (chosen), never content or types: ' + c0.join(','));
   check(/Извлечь из него онтологию/.test(await page.$eval('.card-triage', (e) => e.textContent)) && /склад — онтология/.test(await page.$eval('.card-triage', (e) => e.textContent)),
@@ -117,9 +118,10 @@ const NODES = { concepts: [{ id: 'kl', title: 'Кладовщик', type: 'role'
   check(/Названия типов, связей и полей[^\n]*на языке: ru/.test(((await calls())[0] || {}).system || ''), 'the model is told to name types and links in the graph\'s language (2026-12-15: an English spec came back in Russian)');
   check(/поле "unsure": одна короткая фраза/.test(((await calls())[0] || {}).system || '') && /Поля note, why и unsure пиши на языке пользователя/.test(((await calls())[0] || {}).system || ''),
     'and to mark what it is unsure about with a short reason in the user\'s language');
-  check(/Теперь сделать граф «склад» из этого документа/.test(await page.$eval('.card-derive-next', (e) => e.textContent).catch(() => '')),
-    'and the fill step offers a new graph «склад» on it');
+  check(/граф «склад» по ней из /.test(await page.$eval('.card-derive-next', (e) => e.textContent).catch(() => '')) && await page.$('.card-derive-next .derive-wait') !== null
+    && await page.$('.card-derive-next .derive-go') === null, 'and the fill step tells of a new graph «склад» on it, its button not there yet: the cards are still open');
   await acceptAll();
+  check(/Теперь сделать граф «склад» из этого документа/.test(await page.$eval('.card-derive-next .derive-go', (e) => e.textContent).catch(() => '')), 'decided: it offers the graph');
   const ml0 = await logOf(m0);
   check(/:node-set "role"/.test(ml0) && /:node-set "cell"/.test(ml0) && /:edge-set "role" :receives "delivery"/.test(ml0), 'accepted: the model has the types and relations');
   await script([NODES]);

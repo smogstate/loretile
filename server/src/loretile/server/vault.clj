@@ -39,7 +39,8 @@
             [clojure.string :as str]
             [loretile.server.config :as config]
             [loretile.server.log :refer [log]]
-            [loretile.server.projection :as proj])
+            [loretile.server.projection :as proj]
+            [loretile.typing :as typing])
   (:import (java.security SecureRandom MessageDigest)
            (java.time Instant Period ZoneOffset)
            (java.util Base64)
@@ -53,6 +54,7 @@
   (hold! [v graph ids] "Graph `graph` holds these references of other graphs (a copy's): it reads them.")
   (let-go! [v graph node field] "Graph `graph` holds node `node`'s references (of `field`, or every field) no more → n.")
   (drop-graph! [v graph now] "Graph `graph` deleted: its holds go, its rows another graph holds pass to one of them, the rest not retained past `now` are deleted → n deleted.")
+  (graphs-in [v] "Every graph a row or a hold is of.")
   (found [v field value] "[[id node graph]] of the rows whose value of `field` is exactly `value`.")
   (erase! [v graph node field now] "Delete node `node`'s values (of `field`, or every field) in `graph` → {:erased n} | {:error :retained :detail until}.")
   (purge! [v now] "Delete every value past its retention → n.")
@@ -86,14 +88,14 @@
 (defn- hmac-of ^String [^bytes k field value]
   (let [m (Mac/getInstance "HmacSHA256")]
     (.init m (SecretKeySpec. k "HmacSHA256"))
-    (format "%064x" (BigInteger. 1 (.doFinal m (.getBytes (str field "\u0000" (json/write-str value)) "UTF-8"))))))
+    (format "%064x" (BigInteger. 1 (.doFinal m (.getBytes (str field "\u0000" (typing/json-str value)) "UTF-8"))))))
 
 (defn- seal [^bytes k ^String id value]
   (let [iv (byte-array 12) _ (.nextBytes (SecureRandom.) iv)
         c (Cipher/getInstance "AES/GCM/NoPadding")]
     (.init c Cipher/ENCRYPT_MODE (SecretKeySpec. k "AES") (GCMParameterSpec. 128 iv))
     (.updateAAD c (.getBytes id "UTF-8"))
-    [iv (.doFinal c (.getBytes (json/write-str value) "UTF-8"))]))
+    [iv (.doFinal c (.getBytes ^String (typing/json-str value) "UTF-8"))]))
 
 (defn- unseal [^bytes k ^String id ^bytes iv ^bytes ct]
   (let [c (Cipher/getInstance "AES/GCM/NoPadding")]
@@ -168,6 +170,7 @@
                                             WHERE graph=? AND EXISTS (SELECT 1 FROM vault_refs r WHERE r.id=vault.id)" graph)
                             (proj/exec! db "DELETE FROM vault_refs WHERE EXISTS (SELECT 1 FROM vault v WHERE v.id=vault_refs.id AND v.graph=vault_refs.graph)")
                             (proj/exec! db "DELETE FROM vault WHERE graph=? AND (expires IS NULL OR expires <= ?)" graph now))))
+  (graphs-in [_] (map first (proj/rows db "SELECT graph FROM vault UNION SELECT graph FROM vault_refs")))
   (values-of [_ ids]
     (when-let [{:keys [enc]} (keys*)]
       (into {} (for [[id iv ct] (when (seq ids) (apply proj/rows db (str "SELECT id, iv, ct FROM vault WHERE id IN (" (qs (count ids)) ")") ids))
@@ -207,6 +210,9 @@
 
 (defn vault [] (or *vault* @default))
 
+(defn close! "The default vault's file closed (a stop of the server), when it was opened." []
+  (when (realized? default) (proj/close (:db @default))))
+
 (defn may-see?
   "May the caller who reads graph `gid` see node `node`'s personal values?
    Any viewer of the graph, for now — the HOOK for Sign-In § 4b's rules
@@ -216,12 +222,15 @@
   true)
 
 (defn start-purging!
-  "Values past their retention deleted now and once a day."
-  []
+  "Values past their retention deleted now and once a day — and with them
+   `also!` (a fn → how many): the wizards' drafts (loretile.server.drafts)."
+  [also!]
   (Thread/startVirtualThread
    (fn []
      (loop []
        (try (let [n (purge! (vault) (System/currentTimeMillis))] (when (pos? n) (log "vault: purged" n "values past their retention")))
             (catch Throwable e (log "vault purge failed:" (ex-message e))))
+       (try (let [n (also!)] (when (pos? n) (log "drafts:" n "gone, or cleaned of personal values")))
+            (catch Throwable e (log "drafts sweep failed:" (ex-message e))))
        (Thread/sleep (* 24 3600 1000))
        (recur)))))

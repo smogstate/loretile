@@ -42,6 +42,16 @@
     (set! (.. js/document -body -textContent) (i18n/t :ui/needs-server))
     :else
     (.then (store/load!) (fn []
+  ;; each tab keeps its own open graph; one that went from under it — deleted in another
+  ;; tab, or no longer the server's to this person —: a neutral notice — when this tab is
+  ;; looked at, not while hidden — and this tab lands on the Graphs view (at boot, where
+  ;; its address says)
+  (reset! store/on-gone (fn [text]
+                          (when @root (ui/goto! "#/graphs"))
+                          (let [say! #(notice/notice! {:kind :info :text text})]
+                            (if js/document.hidden
+                              (.addEventListener js/document "visibilitychange" say! #js {:once true})
+                              (say!)))))
   (sync/start!)                     ; graphs kept by the server, edits server-first (wiki/Graph-Store.md)
   ;; every graph waits (≤ 4 s) for the server's rows — the page's graph is
   ;; the server's projection (wiki/Graph-Store.md § Backend mode) — and for
@@ -54,15 +64,7 @@
   (cs/refresh!)                     ; changesets the server holds for it (wiki/Changesets.md)
   (conv/watch!)                     ; conversations kept current, the badge too (wiki/Code.md § Conversations)
   (ui/apply-theme!)
-  ;; each tab keeps its own open graph; one deleted in another tab: a neutral
-  ;; notice — when this tab is looked at, not while hidden — and this tab
-  ;; lands on the Graphs view
-  (store/watch-other-tabs! (fn [title]
-                             (ui/goto! "#/graphs")
-                             (let [say! #(notice/notice! {:kind :info :text (i18n/t :ui/graph-gone-elsewhere {"{title}" title})})]
-                               (if js/document.hidden
-                                 (.addEventListener js/document "visibilitychange" say! #js {:once true})
-                                 (say!)))))
+  (store/watch-other-tabs!)
   (set! (.-lang js/document.documentElement) (name @i18n/locale))
   (ui/boot-route!)                  ; a link to a graph wins, but a reload keeps the tab's own
   ;; a first visit opens no graph: the app shows the Graphs view (ui/app)

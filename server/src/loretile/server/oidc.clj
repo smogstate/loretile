@@ -22,7 +22,9 @@
            (java.security KeyFactory MessageDigest SecureRandom Signature)
            (java.security.spec RSAPublicKeySpec)
            (java.time Duration)
-           (java.util Base64)))
+           (java.util Arrays Base64)
+           (javax.crypto Cipher)
+           (javax.crypto.spec GCMParameterSpec SecretKeySpec)))
 
 (defn on? "Sign-in here: the login flow and its session cookie." [] (boolean (config/get-in-config [:auth :oidc])))
 (defn bearer? "An OAuth2 access token (a JWT the IdP signed) names the person." [] (boolean (config/get-in-config [:auth :bearer])))
@@ -41,6 +43,7 @@
 (def ^:private rng (SecureRandom.))
 
 (defn- b64url [^bytes b] (.encodeToString (.withoutPadding (Base64/getUrlEncoder)) b))
+(defn- b64d ^bytes [^String s] (.decode (Base64/getUrlDecoder) s))
 (defn- random [] (let [b (byte-array 32)] (.nextBytes ^SecureRandom rng b) (b64url b)))
 (defn- sha256 ^bytes [^String s] (.digest (MessageDigest/getInstance "SHA-256") (.getBytes s StandardCharsets/UTF_8)))
 (defn- hex [^bytes b] (apply str (map #(format "%02x" %) b)))
@@ -68,30 +71,60 @@
         (reset! discovery* {:issuer iss :at (System/currentTimeMillis) :doc doc})
         doc))))
 
-;; --- logins in flight: state → {:verifier :nonce :return :at}, 10 minutes -----------------
-;; ponytail: in memory — one server process per database (CLAUDE.md); a restart
-;; loses only logins in flight. Capped so a flood of /auth/login cannot grow it.
+;; --- a login in flight: kept by the BROWSER that started it, 10 minutes --------------------
+;; The `state` that goes to the IdP and back IS the sign-in — begun.verifier.nonce.return —
+;; sealed with the key one cookie of this browser holds. So the callback answers only
+;; the browser that started it (a callback link sent to someone else signs nobody in),
+;; any number of tabs sign in at once, the cookie stays the same 43 characters, and the
+;; server keeps nothing a flood of /auth/login could fill.
 
-(defonce ^:private logins (atom {}))
-(def ^:private login-ttl 600000)
+(def ^:private login-ttl-ms 600000)
+(def ^:private login-cookie "__Host-loretile-login")
+
+(defn- cookie-line [cname value max-age]
+  (str cname "=" value "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=" max-age))
+
+(defn- cookie-of "The value of cookie `cname` in Cookie header `header`, or nil." [header cname]
+  (some (fn [part] (let [[k v] (str/split (str/trim part) #"=" 2)] (when (= k cname) v)))
+        (str/split (str header) #";")))
 
 (defn- safe-return
-  "Only a path on this site: «/…», never «//…» (off the site) — else «/»."
+  "Only a path on this site: «/…», never «//…» (off the site) nor one with a
+   backslash or a control character, which a browser reads as if it were not
+   there («/<tab>/evil» is «//evil») — else «/». So is one too long to travel
+   through the IdP and back in a URL."
   [r]
-  (let [r (str r)] (if (and (str/starts-with? r "/") (not (str/starts-with? r "//")) (not (str/includes? r "\\"))) r "/")))
+  (let [r (str r)] (if (and (re-matches #"/(?!/)[^\\\p{Cntrl}]*" r) (<= (alength (.getBytes r StandardCharsets/UTF_8)) 1000)) r "/")))
 
-(defn login-url
-  "Where GET /auth/login sends the browser: the IdP's authorization endpoint,
-   with a fresh state, nonce and PKCE challenge; `return` — where to land after."
-  [return]
-  (let [now (System/currentTimeMillis)
-        state (random) verifier (random) nonce (random)]
-    (swap! logins (fn [m] (let [m (into {} (filter #(< (- now (:at (val %))) login-ttl)) m)]
-                            (if (< (count m) 10000) (assoc m state {:verifier verifier :nonce nonce :return (safe-return return) :at now}) m))))
-    (str (:authorization_endpoint (discovery)) "?"
-         (query {:response_type "code" :client_id (config/get-in-config [:auth :client-id])
-                 :redirect_uri (redirect-uri) :scope (config/get-in-config [:auth :scopes])
-                 :state state :nonce nonce :code_challenge (b64url (sha256 verifier)) :code_challenge_method "S256"}))))
+(defn- login-key "The key this browser (its Cookie header) seals its sign-ins with, or nil." [header]
+  (let [k (cookie-of header login-cookie)] (when (re-matches #"[A-Za-z0-9_-]{43}" (str k)) k)))
+
+(defn- cipher ^Cipher [mode k iv]
+  (doto (Cipher/getInstance "AES/GCM/NoPadding") (.init (int mode) (SecretKeySpec. (sha256 k) "AES") (GCMParameterSpec. 128 iv))))
+
+(defn login
+  "Where GET /auth/login sends the browser whose Cookie header is `header`:
+   {:url the IdP's authorization endpoint, with a fresh state, nonce and PKCE
+   challenge, :set-cookie the key it keeps}; `return` — where to land after."
+  [return header]
+  (let [k (or (login-key header) (random)) verifier (random) nonce (random)
+        iv (byte-array 12) _ (.nextBytes ^SecureRandom rng iv)
+        said (str/join "." [(System/currentTimeMillis) verifier nonce (safe-return return)])
+        state (b64url (byte-array (concat iv (.doFinal (cipher Cipher/ENCRYPT_MODE k iv) (.getBytes said StandardCharsets/UTF_8)))))]
+    {:url (str (:authorization_endpoint (discovery)) "?"
+               (query {:response_type "code" :client_id (config/get-in-config [:auth :client-id])
+                       :redirect_uri (redirect-uri) :scope (config/get-in-config [:auth :scopes])
+                       :state state :nonce nonce :code_challenge (b64url (sha256 verifier)) :code_challenge_method "S256"}))
+     :set-cookie (cookie-line login-cookie k 31536000)}))
+
+(defn- login-of
+  "The sign-in started as `state` with a browser's key `k`: [begun verifier
+   nonce return], or nil — none, or another browser's."
+  [k state]
+  (try (let [b (b64d state)]
+         (str/split (String. (.doFinal (cipher Cipher/DECRYPT_MODE k (Arrays/copyOf b 12)) b 12 (- (alength b) 12)) StandardCharsets/UTF_8)
+                    #"\." 4))
+       (catch Exception _ nil)))
 
 ;; --- sessions: sha256(id) → the person, in loretile.server.people ----------------------------
 
@@ -150,14 +183,18 @@
           (str/blank? (str (get c "sub"))) "the token names nobody")))
 
 (defn callback!
-  "GET /auth/callback?code&state → {:cookie value :max-age s :return path} on a
-   sign-in, else {:error why}."
-  [{:strs [code state error]}]
-  (let [{:keys [verifier nonce return at]} (get @logins (str state))]
-    (swap! logins dissoc (str state))
+  "GET /auth/callback?code&state from the browser whose Cookie header is
+   `header` → {:cookie value :max-age s :return path} on a sign-in it started
+   (`login`), else {:error why} — or {:again path}: a browser that signs in
+   here, but this sign-in is too old, or another tab's first one took the
+   place of its key: a new one is started, which its key will open."
+  [{:strs [code state error]} header]
+  (let [k (login-key header)
+        [begun verifier nonce return] (when k (login-of k state))]
     (cond
       error {:error (str "the identity provider refused: " error)}
-      (or (nil? verifier) (> (- (System/currentTimeMillis) at) login-ttl)) {:error "this sign-in expired or was never started — sign in again"}
+      (nil? k) {:error "this sign-in was not started in this browser — sign in again"}
+      (or (nil? begun) (< (+ (parse-long begun) login-ttl-ms) (System/currentTimeMillis))) {:again (or return "/")}
       :else
       (let [{:keys [client-id client-secret]} (config/get-in-config [:auth])
             basic (.encodeToString (Base64/getEncoder) (.getBytes (str (enc client-id) ":" (enc client-secret)) StandardCharsets/UTF_8))
@@ -191,8 +228,6 @@
 ;; Okta and Auth0 sign with by default; ES256 is a DER conversion away when asked.
 
 (defonce ^:private jwks* (atom {:at 0 :keys {}}))   ; kid → PublicKey
-
-(defn- b64d ^bytes [^String s] (.decode (Base64/getUrlDecoder) s))
 
 (defn- rsa-key [{:keys [n e]}]
   (.generatePublic (KeyFactory/getInstance "RSA")
@@ -234,14 +269,10 @@
   (when-let [t (second (re-find #"^Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$" (str header)))]
     (token-person t)))
 
-(defn- cookie [^String header]
-  (some (fn [part] (let [[k v] (str/split (str/trim part) #"=" 2)] (when (= k cookie-name) v)))
-        (str/split (str header) #";")))
-
 (defn session-person
   "The person of the request whose Cookie header is `header`, or nil."
   [header]
-  (when-let [id (cookie header)] (people/session (hex (sha256 id)))))
+  (when-let [id (cookie-of header cookie-name)] (people/session (hex (sha256 id)))))
 
 (defn logout!
   "The session of Cookie header `header` ended → where the browser goes next:
@@ -249,19 +280,10 @@
    Cognito's /logout?client_id=…&logout_uri=…), else the IdP's
    end_session_endpoint when it has one, else the site."
   [header]
-  (when-let [id (cookie header)] (people/end-session! (hex (sha256 id))))
+  (when-let [id (cookie-of header cookie-name)] (people/end-session! (hex (sha256 id))))
   (or (not-empty (config/get-in-config [:auth :logout-url]))
       (if-let [end (try (:end_session_endpoint (discovery)) (catch Exception _ nil))]
         (str end "?" (query {:client_id (config/get-in-config [:auth :client-id]) :post_logout_redirect_uri (str (base) "/")}))
         "/")))
 
-(defn same-origin?
-  "A cookie-authenticated write must come from this site (wiki/Sign-In.md § 7):
-   Origin is the public url's, or the browser says same-origin."
-  [origin fetch-site]
-  (or (= "same-origin" fetch-site)
-      (and origin (= (str/replace (str origin) #"/+$" "")
-                     (let [u (URI. (base))] (str (.getScheme u) "://" (.getAuthority u)))))))
-
-(defn set-cookie [value max-age]
-  (str cookie-name "=" value "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=" max-age))
+(defn set-cookie [value max-age] (cookie-line cookie-name value max-age))

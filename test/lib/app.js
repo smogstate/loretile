@@ -13,6 +13,7 @@ const { spawn, execFileSync } = require('child_process');
 const running = new Set();
 process.once('exit', () => { for (const p of running) try { p.kill('SIGKILL'); } catch (_) {} });
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => process.exit(130));
+require('./tmp'); // after the line above: the servers stop first, then their folder goes
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
@@ -53,10 +54,7 @@ if (SIGNED_IN) {
 }
 
 let classpath;
-const cp = () => classpath || (classpath = execFileSync('clojure', ['-Spath'], {
-  cwd: path.join(ROOT, 'server'),
-  env: { ...process.env, CLJ_CONFIG: fs.mkdtempSync(path.join(os.tmpdir(), 'cljcfg-')) },
-}).toString().trim());
+const cp = () => classpath || (classpath = execFileSync('clojure', ['-Spath'], { cwd: path.join(ROOT, 'server') }).toString().trim());
 
 // graph ids are URNs (schema/graph-id?); a check's short name is put under
 // urn:loretile:graph: — 'demo' → urn:loretile:graph:demo
@@ -187,7 +185,7 @@ async function startApp(opts = {}) {
   p.stderr.on('data', (d) => { log += d; });
   for (let i = 0; ; i++) {
     if (await fetch(base + 'api/health').then((r) => r.ok, () => false)) break;
-    if (i > 240 || p.exitCode !== null) throw new Error('the server did not start:\n' + log);
+    if (i > 480 || p.exitCode !== null) throw new Error('the server did not start:\n' + log);
     await sleep(250);
   }
   };

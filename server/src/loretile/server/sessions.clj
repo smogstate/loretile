@@ -58,6 +58,7 @@
   (:require [clojure.data.json :as json]
             [clojure.edn :as edn]
             [clojure.string :as str]
+            [clojure.walk :as walk]
             [loretile.design :as design]
             [loretile.graph-tools :as gt]
             [loretile.reading :as reading]
@@ -66,7 +67,7 @@
             [loretile.server.conversations :as conversations]
             [loretile.server.files :as files]
             [loretile.server.graphs :as graphs]
-            [loretile.server.log :refer [log]]
+            [loretile.server.log :refer [log passed-over]]
             [loretile.server.projection :as proj]
             [loretile.server.vault :as vault]
             [loretile.fold :as fold]
@@ -178,7 +179,7 @@
   "The documents a run reads, parsed — a document's text read from the
    file store when it came as a `text-key` (files.clj)."
   [gid]
-  (some-> (ffirst (q "SELECT input FROM session_meta WHERE graph=?" gid)) edn/read-string
+  (some-> (ffirst (q "SELECT input FROM session_meta WHERE graph=?" gid)) (->> (proj/read-stored gid "documents"))
           (update :documents (fn [ds] (mapv #(if (and (:text-key %) (nil? (:text %))) (assoc % :text (files/text-of (:text-key %))) %) ds)))))
 
 ;; --- the plan: the same parts every time from the same texts -------------------------
@@ -281,10 +282,12 @@
 (defn- edges-from [kg id rel] (keep #(when (= rel (:type %)) (:to %)) (edges-at kg :from id)))
 (defn- edges-to [kg id rel] (keep #(when (= rel (:type %)) (:from %)) (edges-at kg :to id)))
 (defn- proposal
-  "A candidate's proposal, its fields' names as written (strings)."
+  "A candidate's proposal, its fields' names as written (strings) — a proposed
+   type's `:fields` too: as keywords «l/100km» or «max speed» went out as EDN
+   the page cannot read, and every card of the reading was lost (2026-12-26)."
   [n]
   (let [p (try (json/read-str (str (get (props n) "proposal")) :key-fn keyword) (catch Exception _ {}))]
-    (cond-> p (map? (:properties p)) (update :properties typing/json-props))))
+    (reduce #(cond-> %1 (map? (%2 %1)) (update %2 typing/json-props)) p [:properties :fields])))
 (defn- ckind "A candidate's kind: node, link, type, relation, interface, value-type …" [n] (get (props n) "kind"))
 
 (defn- open-candidates [kg] (filter #(= "open" (get (props %) "status")) (of-kind kg :Candidate)))
@@ -513,13 +516,18 @@
 
 (defn- norm [s] (-> (str/lower-case (str s)) (str/replace "ё" "е") (str/replace #"[^\p{L}\p{N}]+" " ") str/trim))
 
+(defn- clip
+  "Text `s` cut at `n` characters — never through one written as a surrogate pair (the write check refuses a half)."
+  [s n]
+  (let [s (str s)]
+    (if (> (count s) n) (subs s 0 (if (Character/isHighSurrogate (.charAt ^String s (dec n))) (dec n) n)) s)))
+
 (defn- slug
   "A model-supplied id made a safe node id: lower-case letters, digits and
    dashes only (no `:` — never a reserved prefix such as `changeset:`), at
    most 80; nothing left → `fallback`."
   [s fallback]
-  (let [x (str/replace (norm s) " " "-")
-        x (subs x 0 (min 80 (count x)))]
+  (let [x (clip (str/replace (norm s) " " "-") 80)]
     (if (str/blank? x) fallback x)))
 
 (defn- home-of
@@ -594,6 +602,8 @@
        ;; i18n-ignore
        "Узел, который уже есть в графе (список ниже), — бери его id.\n"
        ;; i18n-ignore
+       reading/material-note
+       ;; i18n-ignore
        "Если эта часть ПРОТИВОРЕЧИТ цитате из памяти (другой порог, срок, ответственный) — запиши противоречие, ничего не сливай.\n"
        ;; i18n-ignore
        "Связи между узлами НЕ предлагай — их спросят отдельно. Не выдумывай фактов — чего не хватает, спрашивай через questions.\n"
@@ -606,7 +616,7 @@
   "An ontology graph's part: the vocabulary intake (reading/vocab-instruction),
    the file card's perspective, what the ontology declares already."
   [{:keys [defined heads]} opts]
-  (str reading/vocab-instruction (reading/perspective-block opts)
+  (str reading/vocab-instruction (reading/perspective-block opts) reading/material-note
        (content-language opts)
        ;; i18n-ignore
        "\n\nУже в онтологии — типы:\n" (profile/node-type-lines defined)
@@ -640,9 +650,16 @@
   ;; i18n-ignore
   (str "Два кандидата из документов — это одно и то же? Ответь ТОЛЬКО JSON: {\"same\":true,\"why\":\"коротко почему\"}"))
 
-(defn- reply-json [text]
-  (let [s (str text) i (str/index-of s "{") j (str/last-index-of s "}")]
-    (when (and i j (< i j)) (try (json/read-str (subs s i (inc j)) :key-fn keyword) (catch Exception _ nil)))))
+(defn- reply-json
+  "The JSON in a model's reply, or nil. Half of a surrogate pair in it — raw or
+   as «\\ud83d» — becomes «?», as UTF-8 writes it: one broken character fails no
+   reading (the write check refuses a half)."
+  [text]
+  (let [s (str text) i (str/index-of s "{") j (str/last-index-of s "}")
+        whole #(String. (.getBytes ^String % "UTF-8") "UTF-8")]
+    (when (and i j (< i j))
+      (try (walk/postwalk #(if (string? %) (whole %) %) (json/read-str (subs s i (inc j)) :key-fn (comp keyword whole)))
+           (catch Exception _ nil)))))
 
 (defn- trouble
   "What model answer `r` (main/model-ask!) means for the run: nil (it
@@ -664,7 +681,6 @@
 
 (defn- node [id kind title ps] [:node-set id {:kind kind :status :accepted :title (str title) :properties (into {} (remove (comp nil? val)) ps)}])
 (defn- edge [from rel to & [ps]] [:edge-set from rel to (cond-> {:status :accepted} ps (assoc :properties ps))])
-(defn- clip [s n] (let [s (str s)] (if (> (count s) n) (subs s 0 n) s)))
 (defn- iso [ms] (str (java.time.Instant/ofEpochMilli ms)))
 
 (defn- value-pattern
@@ -804,7 +820,7 @@
       "link" (str (:from p) "|" (:type p) "|" (:to p))
       (str (ckind c) "|" (:id p)))))
 
-(defn- value-str "A field's value as a passage or contradiction keeps it: its JSON (a decision reads it back typed)." [v] (json/write-str v))
+(defn- value-str "A field's value as a passage or contradiction keeps it: its JSON (a decision reads it back typed)." [v] (typing/json-str v))
 
 (defn- held-values
   "The personal values session `gid` holds already — every candidate's,
@@ -889,7 +905,7 @@
                                         [(node cid :Candidate title
                                                {"kind" kind "status" "open" "description" (clip description 1000)
                                                 "confidence" (when (number? confidence) (max 0.0 (min 1.0 (double confidence))))
-                                                "proposal" (json/write-str prop)
+                                                "proposal" (typing/json-str prop)
                                                 "personal" (when (and (seq personal) (vault/keyed?)) (json/write-str personal))})])
                                       [(edge cid :supported-by q)]
                                       (apply concat
@@ -979,7 +995,7 @@
             p (proposal r)]
         (concat
          (when (or (not= carried (:properties p)) (not= personal (or (secret r) {})))
-           [[:node-set root {:properties (cond-> (assoc (props r) "proposal" (json/write-str (assoc p :properties carried)))
+           [[:node-set root {:properties (cond-> (assoc (props r) "proposal" (typing/json-str (assoc p :properties carried)))
                                            (and (seq personal) (vault/keyed?)) (assoc "personal" (json/write-str personal)))}]])
          (apply concat
                 (for [[fi [f givers]] (map-indexed vector fights)
@@ -1182,7 +1198,7 @@
                                  fights (for [[f v] (:properties p) :let [g (get (:properties n) f)]
                                               :when (and (some? g) (not (contains? pf f)) (not (typing/vault-ref? g)) (not= (value-str v) (value-str g)))]
                                           [f v g])]]
-                       (concat [[:node-set (:id c) {:properties (assoc (props c) "proposal" (json/write-str (assoc p :existing nid :id nid)))}]]
+                       (concat [[:node-set (:id c) {:properties (assoc (props c) "proposal" (typing/json-str (assoc p :existing nid :id nid)))}]]
                                (apply concat
                                       (for [[i [f v g]] (map-indexed vector fights)
                                             :let [xid (str "xg-" k "-" (:id c) "-" i)]]
@@ -1314,9 +1330,9 @@
                                    (when passage [(edge did :chose (str passage))])
                                    (when (and c f)
                                      [[:node-set (:id c) {:properties (assoc (props c) "proposal"
-                                                                             (json/write-str (if (some? v)
-                                                                                               (assoc-in p [:properties f] v)
-                                                                                               (update p :properties dissoc f))))}]])))))))]
+                                                                             (typing/json-str (if (some? v)
+                                                                                                (assoc-in p [:properties f] v)
+                                                                                                (update p :properties dissoc f))))}]])))))))]
     (if (map? r)
       r
       (let [kg (kg-of gid)]
@@ -1480,16 +1496,17 @@
         ;; a conversation's session lives as long as its conversation (§ 3c SESSION PRIVACY (2))
         alive? (fn [cv] (when-let [[g id] (some-> cv (str/split #" " 2))] (and (graphs/exists? g) (some? (conversations/one g id)))))
         old (for [[gid cv] (q "SELECT graph, conversation FROM session_meta WHERE kept=0 AND changed<?" cut)
-                  :when (not (alive? cv))]
+                  :when (passed-over (str "session " gid ": is it to expire?") #(not (alive? cv)))]
               gid)]
     (doseq [gid old]
-      (stop! gid)
-      (when (graphs/exists? gid) (graphs/delete! gid))
-      ;; its files, whether or not its graph was ever written (a run that never took step 0)
-      (try (files/let-go! gid) (catch Exception e (log "session" gid "expired; its files are left to the sweep:" (ex-message e))))
-      (x! "DELETE FROM runs WHERE graph=?" gid)
-      (x! "DELETE FROM session_meta WHERE graph=?" gid)
-      (log "session" gid "expired"))
+      (passed-over (str "session " gid ": its expiry")
+                   #(do (stop! gid)
+                        (when (graphs/exists? gid) (graphs/delete! gid))
+                        ;; its files, whether or not its graph was ever written (a run that never took step 0)
+                        (try (files/let-go! gid) (catch Exception e (log "session" gid "expired; its files are left to the sweep:" (ex-message e))))
+                        (x! "DELETE FROM runs WHERE graph=?" gid)
+                        (x! "DELETE FROM session_meta WHERE graph=?" gid)
+                        (log "session" gid "expired"))))
     (when (seq old)
       (try (@on-expired (vec old)) (catch Exception e (log "expired sessions' caches left for the next round:" (ex-message e)))))
     (count old)))

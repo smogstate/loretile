@@ -120,7 +120,7 @@
                      [f (if (and (name-fields f) (string? v)) (keyword v) v)]))
     (contains? m :properties) (assoc :properties (typing/json-props (:properties m)))))
 
-(defn- replaced
+(defn replaced
   "`props` made the WHOLE of `current` (a node or edge as it stands, or nil):
    every own field and every property it has that `props` does not name,
    removed (nil)."
@@ -295,10 +295,12 @@
 
 (defn- op-problems
   "An op refused on its own (`fold/every-problem` with :op) as the problems
-   of its item: `known?` whether an id names a node (stored or sent),
+   of its item (:op here the op itself): `known?` whether an id names a node (stored or sent),
    `kind-of` its type, `p` the profile."
-  [{:keys [error detail]} p known? kind-of]
+  [{:keys [error detail id] [op a] :op} p known? kind-of]
   (case error
+    :unreadable-id
+    [{:field (cond (= :edge-set op) "relation" (= id a) "id" :else "type") :rule "unreadable-id" :value id :message detail}]
     :invalid-schema
     (if (map? detail)
       (for [[k ms] (sort-by (comp str key) detail) :let [f (typing/key-name k)]]
@@ -386,7 +388,7 @@
          (fn [{:keys [error detail op] :as x}]
            (if op
              (let [ref (op-refs op)]
-               (for [y (op-problems x prof known? kind-of)] [ref y]))
+               (for [y (op-problems (assoc x :op (ops op)) prof known? kind-of)] [ref y]))
              (case error
                :property-misfit (for [[id _ why] detail ref (ref-of-id id) y (field-problems why)] [ref y])
                :edge-misfit (for [[from rel to why] detail ref (ref-of-edge [from (keyword rel) to]) y (field-problems why)] [ref y])

@@ -1,4 +1,4 @@
-.PHONY: install engines model test-server dev release test checks evals mcp server docker smoke bundle check-landing clean-tree deploy-landing deploy-contact publish
+.PHONY: install engines model test-server repl dev release test checks evals mcp server docker smoke bundle check-landing clean-tree deploy-landing deploy-contact publish
 
 # loretile.com — AWS: a private S3 bucket (eu-central-1) behind CloudFront
 # EI8ICMECY7YR4 (ACM cert for apex + www, auto-renewed through CNAMEs in the
@@ -66,12 +66,17 @@ test:
 J ?= 8
 # the server's tests (projection, event store)
 test-server:
-	cd server && clojure -M:test
+	cd server && node ../test/lib/tmp.js clojure -M:test
+
+# a Clojure REPL for this checkout's server, on this machine only (server/.nrepl-port):
+# python3 server/repl_eval.py '(code)' — one test in a second, no JVM start each time
+repl:
+	cd server && exec node ../test/lib/tmp.js clojure -M:test:repl
 
 checks:
 	@mkdir -p out/checks
 	@ls test/*-check.js | grep -v -e i18n-check -e no-addon-content-check -e mcp-check -e landing-check -e scale40k-server-check \
-	  | xargs -P $(J) -I{} sh -c 'n=$$(basename {} -check.js); if CLJ_CONFIG=$$(mktemp -d) timeout 600 node {} > out/checks/$$n.log 2>&1; then echo "OK   $$n"; else echo "FAIL $$n"; fi' \
+	  | xargs -P $(J) -I{} sh -c 'n=$$(basename {} -check.js); if timeout 600 node {} > out/checks/$$n.log 2>&1; then echo "OK   $$n"; else echo "FAIL $$n"; fi' \
 	  | tee out/checks/summary.txt
 	@! grep -q FAIL out/checks/summary.txt
 

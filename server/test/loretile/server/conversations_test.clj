@@ -97,6 +97,8 @@
     (is (= [card] (take 1 (:cards m))) "its cards stored with the message")
     (is (= 400 (first (conv/post! g {:id (:id c) :text "x" :author anna :cards [card]}))) "cards are the assistant's only")
     (is (= 400 (first (conv/post! g {:id (:id c) :text "x" :author anna :ai true :cards [{:id "k" :kind "fly"}]}))))
+    ;; SQLite reads JSON to 1 000 levels: one such card and nobody's KPIs were read
+    (is (= 400 (first (conv/post! g {:id (:id c) :text "x" :author anna :ai true :cards [(assoc card :x (nth (iterate vector 1) 101))]}))))
     (let [c (ok (conv/decide! g {:id (:id c) :message (:id m) :card "k1" :status "accepted" :change "ev-9" :author boris :text "Принято: убрать связь"}))
           d (first (:cards (first (filter #(= (:id m) (:id %)) (:messages c)))))]
       (is (= {:status "accepted" :by "a-boris" :name "Борис" :change "ev-9"} (select-keys d [:status :by :name :change])) "decided by who accepted")

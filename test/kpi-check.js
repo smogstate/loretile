@@ -122,6 +122,16 @@ const ONT = 'urn:test:kpi:services', DATA = 'urn:test:kpi:fleet', DATA2 = 'urn:t
     await page.evaluate(() => localStorage.setItem('loretile-locale', 'en'));
     await page.goto(app.base + '#/kpi', { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await ready();
     check((await text('.kpi-page h2')) === 'KPIs' && (await text('.kpi-coverage .tile-title')) === 'Review coverage', `English: «${await text('.kpi-page h2')}», «${await text('.kpi-coverage .tile-title')}»`);
+    // a counted word follows its number in every language (i18n/counted)
+    const says = await page.evaluate(() => {
+      const kw = cljs.core.keyword, now = cljs.core.deref(loretile.i18n.locale);
+      const t = (loc, ns, k, n) => { cljs.core.reset_BANG_(loretile.i18n.locale, kw(loc)); return loretile.i18n.t(kw(ns, k), cljs.core.js__GT_clj({ '{n}': n })); };
+      const r = [t('en', 'ui', 'kpi-model-sub', 1), t('en', 'ui', 'kpi-model-sub', 3), t('de', 'ui', 'kpi-model-sub', 1), t('en', 'chat', 'traj-retried', 1), t('en', 'chat', 'traj-retried', 2),
+        ...[1, 2, 5, 11, 21, '1 022'].map((n) => t('ru', 'chat', 'traj-retried', n))];
+      cljs.core.reset_BANG_(loretile.i18n.locale, now); return r.join(' | ');
+    });
+    check(says === 'in 1 ontology with problems | in 3 ontologies with problems | in 1 Ontologie mit Problemen | tried again 1 time | tried again 2 times'
+      + ' | повторено 1 раз | повторено 2 раза | повторено 5 раз | повторено 11 раз | повторено 21 раз | повторено 1 022 раза', 'one, few and many: ' + says);
     for (const [w, h] of [[1280, 900], [390, 844]]) {
       await page.setViewport({ width: w, height: h, isMobile: w < 500, hasTouch: w < 500 });
       await page.reload({ waitUntil: 'networkidle0' }); await ready();

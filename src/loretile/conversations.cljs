@@ -71,7 +71,7 @@
         l (get @lists gid)]
     (when (and gid (nil? l) (not (@asking gid)))
       (swap! asking conj gid)
-      (p/finally (refresh! gid) #(swap! asking disj gid)))
+      (p/finally (refresh! gid) (fn [& _] (sync/ask-again! #(swap! asking disj gid)))))
     l))
 
 (defn search!
@@ -117,6 +117,7 @@
 ;; ticket from `api/ticket`); else straight to the server's claim as the person.
 
 (defonce tasks (r/atom nil))   ; «My tasks»: [card …], by deadline — nil before the first answer
+(defonce ^:private tasks-more (r/atom false))   ; there are more than the server lists (cards/inbox-cap)
 (defonce ^:private task-stamp (atom nil))
 (defonce ^:private task-errors (r/atom {}))   ; card id → {:title :why} its decision was refused
 (defonce ^:private task-busy (r/atom #{}))
@@ -136,7 +137,7 @@
   "The person's open task cards asked again. A promise."
   []
   (-> (tasks! {:op "inbox"})
-      (p/then (fn [{ts :tasks}] (let [v (vec ts)] (swap! tasks #(if (= v %) % v)))))
+      (p/then (fn [{ts :tasks more :more}] (reset! tasks-more (boolean more)) (let [v (vec ts)] (swap! tasks #(if (= v %) % v)))))
       (p/catch (fn [_] nil))))
 
 (defn- refusal-words
@@ -902,9 +903,11 @@
    label} — the outcomes' words when its form names none (processes/outcome-words)}.
    A case's card names the case (not its graph), its deadline from now, a
    few of its fields (`:summary`, the server's) and the AI's advice when a
-   step gave one — advice, the person decides."
+   step gave one — advice, the person decides. What the form holds is judged
+   before anything is sent: a required field empty, or a text its field did
+   not take, is named, and the card stays."
   [_ _ & _]
-  (let [values (r/atom {}) whole (r/atom {:kind nil :title "" :props {} :links {}}) confirming (r/atom nil)]
+  (let [whole (r/atom {:kind nil :title "" :props {} :links {}}) confirming (r/atom nil) tried? (r/atom false)]
     (fn [{:keys [id title deadline fields outcomes graph conversation decide-url upload-url client wizard ends] :as c} graph-name & [{:keys [here? on-decided words]}]]
       (let [busy? (contains? @task-busy id)
             ;; the buttons ARE the decision: the type's own `outcome` field is no input
@@ -917,6 +920,12 @@
             decide! (fn [o vs] (reset! confirming nil)
                       (p/then (decide-task! c o (cond-> vs of (assoc (:name of) o))) #(when on-decided (on-decided))))
             wizard? (and decide-url (seq fields) (seq wizard))
+            flat? (and decide-url (seq fields) (not wizard?))
+            stops #(when flat? (not-empty (wizard-card/page-problems nil nil {:fields fields} @whole)))
+            ;; the flat form's outcome: its values as they stand at the press, or what stops them
+            press! (fn [f] (fields/commit-typed!)
+                     (if (stops) (do (reset! confirming nil) (reset! tried? true)) (f (:props @whole))))
+            probs (when @tried? (stops))
             ends (set ends)
             sure @confirming]
         [:li.task-card {:data-id id}
@@ -949,22 +958,23 @@
                               :submits (vec (for [o outcomes]
                                               {:label (word o) :attrs {:class "task-outcome" :data-outcome o}
                                                :on-submit (fn [it] (decide! o (:props it)) true)}))}])
-         (when (and decide-url (seq fields) (not wizard?))
-           [fields/form fields @values (fn [n v] (swap! values #(if (nil? v) (dissoc % n) (assoc % n v)))) {}
+         (when flat?
+           [fields/held fields whole [] (:fields probs)
             ;; a file field's file goes to the client's upload door, named by the card
-            {:upload (when upload-url {:client client :url upload-url :headers {"x-card" id}})}])
+            {:scope [::task id] :upload (when upload-url {:client client :url upload-url :headers {"x-card" id}})}])
+         (when probs [:p.conv-error.task-stops {:role "alert"} (fields/stops-line fields probs)])
          (if sure
            ;; an outcome that ends the case: said, and confirmed here — never window.confirm
            [:div.task-confirm {:role "alertdialog" :aria-label (word sure)}
             [:p (t :ui/task-confirm-end {"{outcome}" (word sure)})]
             [:div.row.task-outcomes
-             [:button.btn.primary.task-confirm-yes {:data-outcome sure :disabled busy? :on-click #(decide! sure @values)} (t :ui/confirm)]
+             [:button.btn.primary.task-confirm-yes {:data-outcome sure :disabled busy? :on-click #(press! (fn [vs] (decide! sure vs)))} (t :ui/confirm)]
              [:button.btn.task-confirm-back {:on-click #(reset! confirming nil)} (t :ui/confirm-back)]]]
            [:div.row.task-outcomes
             (when-not wizard?
               (for [o outcomes]
                 ^{:key o} [:button.task-outcome {:data-outcome o :disabled busy? :class (when (ends o) "ends")
-                                                 :on-click #(if (ends o) (reset! confirming o) (decide! o @values))} (word o)]))
+                                                 :on-click #(press! (fn [vs] (if (ends o) (reset! confirming o) (decide! o vs))))} (word o)]))
             (when (and (:case c) (not here?) (store/flow?))
               [:a.task-case-link {:href (str "#/g/" (js/encodeURIComponent (get-in c [:case :graph])) "/case/" (js/encodeURIComponent (get-in c [:case :id])))}
                (t :ui/task-open-case)])
@@ -982,7 +992,8 @@
         gone (remove (comp here key) @task-errors)]
     (when (or (seq ts) (seq gone))
       [:section.tasks
-       [:h3 (t :ui/tasks-heading {"{n}" (count ts)})]
+       [:h3 (t :ui/tasks-heading {"{n}" (str (count ts) (when @tasks-more "+"))})]
+       (when @tasks-more [:p.muted.tasks-more (t :ui/tasks-more {"{n}" (count ts)})])
        (for [[id {:keys [title why]}] gone] ^{:key id} [:p.conv-error.task-error {:role "alert"} title ": " why])
        [:ul.task-cards
         (for [c ts] ^{:key (:id c)} [task-card c graph-name])]])))

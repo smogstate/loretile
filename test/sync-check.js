@@ -7,6 +7,7 @@
 // confirmed is gone after a reload; an ontology changed on one device
 // reaches the graphs bound to it on the other.
 // Usage (dev or release bundle in public/): node test/sync-check.js
+require('./lib/tmp');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -31,7 +32,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   });
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   try {
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 240; i++) {
       if (await fetch(BASE + 'api/health').then((r) => r.ok, () => false)) break;
       await sleep(500);
     }

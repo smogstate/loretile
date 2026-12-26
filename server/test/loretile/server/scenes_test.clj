@@ -6,6 +6,8 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [instaparse.core :as insta]
+            [instaparse.gll :as gll]
             [loretile.fold :as fold]
             [loretile.graph-tools :as gt]
             [loretile.server.config :as config]
@@ -381,6 +383,108 @@
                 (doseq [p (:paths info) [x y] (partition 2 1 p)] (is (contains? (get nbrs x) y))))
             (is (empty? (:paths info)))))))))
 
+;; a 1 KB view of 20 parts filled the server's heap (2026-12-25): the work doubled with
+;; every part — counted, not timed: the parser's steps, which no slow machine changes
+(deftest a-views-reading-grows-with-its-parts-not-doubles
+  (let [steps (fn [text] (let [n (atom 0) f gll/push-message]
+                           (with-redefs [gll/push-message (fn [& a] (swap! n inc) (apply f a))] (query/parse-view text))
+                           @n))
+        parts (fn [n part] (str/join " UNION " (repeat n part)))
+        linear? (fn [part tail] (< (steps (str (parts 12 part) tail)) (* 2.5 (steps (str (parts 6 part) tail)))))]
+    (doseq [part ["MATCH (n) WHERE n.title = 'a' RETURN n" "MATCH (n) WHERE active RETURN n" "MATCH (n) WHERE n.t IN [a, 'b'] RETURN n" "MATCH (n) RETURN n"]
+            tail ["" " UNION x" " "]]   ; read, not readable at its end, a blank behind it
+      (is (linear? part tail) (pr-str part tail)))
+    (when (linear? "MATCH (n) WHERE active RETURN n" " UNION x")
+      (is (= query/max-parts (count (:parts (query/parse-view (parts query/max-parts "MATCH (n) WHERE n.title = 'a' RETURN n"))))))
+      (is (= [:too-many-parts] (map :key (:problems (query/parse-view (parts (inc query/max-parts) "MATCH (n) WHERE active RETURN n")))))))))
+
+;; 57 KB of conditions held the whole server for minutes and then its heap (2026-12-25)
+(deftest a-huge-query-is-refused-before-it-is-read
+  (let [read-steps (atom 0) f gll/push-message
+        problems (fn [text] (reset! read-steps 0)
+                   (with-redefs [gll/push-message (fn [& a] (swap! read-steps inc) (apply f a))]
+                     (first (second (scenes/checked [{:step "query" :text text}])))))
+        where #(str "MATCH (n) WHERE " % " RETURN n")
+        times (fn [n s] (apply str (repeat n s)))
+        named (fn [n] (where (str "n.id IN [" (str/join ", " (map #(str "'t" % "'") (range n))) "]")))]
+    (testing "each limit said in a sentence, the reader never started"
+      (doseq [[limit text] {"conditions" (where (str/join " AND " (repeat 200 "n.a = 'x' OR b")))
+                            ;; a backslash in backticks is a whole name; OR and -1, 1 and OR need no space between
+                            "conditions " (where (str "n.`a\\` = 1 " (times 400 "AND n.`b` = 1 ")))
+                            "conditions  " (where (str "a" (times 400 " or-1=a")))
+                            "conditions   " (where (str "a=1" (times 400 "or a=1")))
+                            "nested" (where (str (times 60 "(") "a" (times 60 ")")))
+                            "words" (named 4000)
+                            "characters" (where (str "n.a = '" (times 5000 "x") "'"))}
+              :let [p (problems text)]]
+        (is (re-find (re-pattern (str/trim limit)) (pr-str p)) limit)
+        (is (zero? @read-steps) limit)))
+    (testing "what a long session makes is still read: 2 000 nodes named, 49 steps more"
+      (is (nil? (second (scenes/checked (into [{:step "show" :ids (mapv #(str "t-and `or' (not \\" %) (range 2000))}]
+                                              (repeat 49 {:step "expand" :id "t1" :relation "requires" :direction "out"})))))))
+    (testing "fifty steps, each within the limits, are counted together: none is read"
+      (reset! read-steps 0)
+      (with-redefs [gll/push-message (fn [& a] (swap! read-steps inc) (apply f a))]
+        (is (re-find #"words" (pr-str (second (scenes/checked (vec (repeat 50 {:step "query" :text (named 100)}))))))))
+      (is (zero? @read-steps)))
+    (testing "links, links of several steps or nested EXISTS past the database's own limits: said, not thrown"
+      (doseq [text [(str "MATCH (n)" (times 40 "-->()") " RETURN n") (str "MATCH (n)" (times 5 "-[*1..2]-()") " RETURN n") (where (str (times 48 "EXISTS {(n)-->() WHERE ") "n.a = 1" (times 48 "}")))]]
+        (is (re-find #"more links or nested conditions" (str (-> (scenes/run-view gen text) :steps first :problems first))))))
+    (testing "a long pattern is refused, and a slow comparison in few rows is stopped at the budget (it ran 49 s past it)"
+      (is (re-find #"LIKE pattern has at most 100" (pr-str (:problems (query/check-filter (str "title LIKE '%" (times 100 "a") "'") (scenes/vocabulary gen))))))
+      (let [t (System/nanoTime)]
+        (is (:timeout (try (proj/rows-within @graphs/db 200 (str "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x<150)"
+                                                                " SELECT x FROM c WHERE replace(printf('%20000d', x), ' ', 'a') LIKE ?") [(str "%" (times 990 "a") "b")])
+                           (catch clojure.lang.ExceptionInfo e (ex-data e)))))
+        (is (> 5e9 (- (System/nanoTime) t)) "150 rows whole take over ten seconds")))
+    (testing "names the ontology lacks: the first problems told, the name meant looked for that often"
+      (let [asked (atom 0) distance @#'query/distance]
+        (with-redefs-fn {#'query/distance (fn [& a] (swap! asked inc) (apply distance a))}
+          #(let [voc (scenes/vocabulary gen) names (count (:types voc))]
+             (is (<= 1 (count (:problems (query/check-view (str "MATCH (n:" (str/join "|" (map (fn [i] (str "Concep" i)) (range 280))) ") RETURN n") voc))) (* 2 query/max-problems)))
+             (is (<= @asked (* query/max-problems 3 names)))))))))
+
+;; a view of 500 nodes waited 8.7 s behind another person's large texts (2026-12-25)
+(deftest an-ordinary-view-waits-for-no-dear-one
+  (let [gate (promise) inside (atom 0) parse insta/parse
+        named (fn [n k] (str "MATCH (n) WHERE n.id IN ['" k "'" (apply str (map #(str ",'t" % "'") (range n))) "] RETURN n"))]
+    (with-redefs [insta/parse (fn [p s & more] (when (< 20000 (count s)) (swap! inside inc) (deref gate 60000 nil)) (apply parse p s more))]
+      (let [dear (mapv #(future (query/parse-view (named 3000 %))) (range 4))]
+        (loop [i 0] (when (and (< i 50) (< @inside 2)) (Thread/sleep 100) (recur (inc i))))
+        (is (= 1 (count (:parts (deref (future (query/parse-view (named 500 "x"))) 10000 nil)))) "read while the dear ones stand")
+        (is (= 2 @inside) "two dear ones at a time: more ran a server out of memory")
+        (deliver gate true)
+        (is (every? #(:parts (deref % 60000 nil)) dear) "and each has its turn")))))
+
+;; the guard reads a competency question under its graph's lock and the database's: a write that
+;; waited there for its turn behind two large texts held up every graph with it (2026-12-26)
+(deftest a-write-waits-for-nobodys-dear-text
+  (let [gate (promise) inside (atom 0) parse insta/parse
+        many (fn [k n] (str "MATCH (s:Service) WHERE s.team = '" k "'" (str/join (repeat n " OR s.team = 'x'")) " RETURN s"))
+        cq (fn [id q] {:ev/id id :ev/ns typed :ev/actor "t" :ev/ts 1 :ev/type :change :ops [[:node-set id {:question (str "Q " id) :query q :is :cq}]]})
+        soon #(deref (future (%)) 10000 :waits)]
+    (is (nil? (:error typed-made)) (pr-str typed-made))
+    (with-redefs [insta/parse (fn [p s & more] (when (< 4000 (count s)) (swap! inside inc) (deref gate 60000 nil)) (apply parse p s more))]
+      (let [dear (mapv #(future (query/parse-view (many % 250))) ["a" "b"])]
+        (loop [i 0] (when (and (< i 50) (< @inside 2)) (Thread/sleep 100) (recur (inc i))))
+        (is (= 2 @inside) "both turns taken")
+        (let [r (soon (fn [] (graphs/append! typed [(cq "cq-dear" (many "beta" 120))] 0)))]
+          (is (and (map? r) (nil? (:error r))) (str "written while they stand: " (pr-str r))))
+        (is (= [] (:problems (soon (fn [] (scenes/check-change typed (:ops (cq "cq-dear2" (many "beta" 121))) "t"))))))
+        (is (= :invalid-schema (get-in (soon (fn [] (graphs/append! typed [(cq "cq-long" (many "beta" 250))] 0))) [:error :error])) "too long to store: refused, not read")
+        (is (= 2 @inside))
+        (deliver gate true)
+        (is (every? #(:parts (deref % 60000 nil)) dear))))))
+
+;; two steps of 40 queries each were saved as one view of 80, which never opened (2026-12-25)
+(deftest a-view-is-saved-only-as-it-opens
+  (let [recipe (fn [n] (vec (repeat 2 {:step "query" :text (str/join " UNION " (repeat n "MATCH (n) RETURN n"))})))
+        save #(scenes/save! gen {:title "big" :recipe (recipe %)})]
+    (is (= [400 ["a view joins at most 50 queries"]] (let [[st b] (save 40)] [st (:problems b)])))
+    (let [[st v] (save 25)]
+      (is (= 200 st))
+      (is (nil? (:problems (query/parse-view (:text (first (:recipe v))))))))))
+
 (deftest every-view-is-one-query
   (is (= 1 (:seq gen-made)) (pr-str gen-made))
   (let [ids #(:ids (scenes/run-view gen %))]
@@ -657,6 +761,19 @@
       (is (= {:columns ["target" "n"] :rows [["Тема b" 2]]} (:then-table r)))
       (is (= {:columns ["target" "n"] :rows []} (:now-table r))))
     (is (re-find #"CALL reads the graph as it is now" (first (:problems (scenes/compare-at history-g {:text "CALL cycles() YIELD n RETURN n" :at 1500})))))))
+
+;; one edit from a laptop whose clock said 2099 was kept as sent: every later Compare on
+;; that graph stopped at it, for good (2026-12-25)
+(deftest a-wrong-clock-stops-no-compare
+  (let [g "urn:test:scenes:clock" t0 (System/currentTimeMillis) far 4070908800000
+        ev (fn [id rec & ops] {:ev/id id :ev/ns g :ev/actor "t" :ev/ts 1000 :ev/recorded rec :ev/type :change :ops (vec ops)})]
+    (graphs/append! g (tm/learning [(ev "k1" 1000 (topic "a"))]) 0)
+    (graphs/append! g [(ev "k2" far (topic "b"))] 0)
+    (is (= [0 1 2] (map #(graphs/seq-at g %) [500 2000 (+ t0 60000)])) "the last one: not yet there on any past date")
+    (graphs/append! g [(ev "k3" 3000 (topic "c"))] 0)
+    (graphs/append! g [(ev "k4" 4000 (topic "d"))] 0)
+    (is (= [0 1 3 4] (map #(graphs/seq-at g %) [500 2000 3500 5000])) "it came in just before the one after it")
+    (is (= {:then 4 :now 4 :added []} (select-keys (scenes/compare-at g {:text "MATCH (t) RETURN t" :at (- t0 1000)}) [:then :now :added])))))
 
 (deftest a-watch-reports-what-came-and-went-in-a-conversation
   (is (nil? (:error gen-made)) (pr-str gen-made))

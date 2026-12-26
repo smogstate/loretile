@@ -15,7 +15,8 @@
   (:require [cljs.reader :as reader]
             [promesa.core :as p]
             [reagent.core :as r]
-            [loretile.i18n :refer [t]]))
+            [loretile.i18n :refer [t]]
+            [loretile.llm-wire :as wire]))
 
 (defonce backend
   ;; absent: the page was not served by the Loretile server (the app shows so)
@@ -156,8 +157,6 @@
         (reset! unwritten 0)
         (reset! unwritten n)))))
 
-(defn estimate "About how many tokens these texts are (~3 characters per token)." [& texts] (js/Math.ceil (/ (reduce + (map #(count (str %)) texts)) 3)))
-
 ;; worst cases of calls admitted and not yet ended
 (defonce ^:private reserved (atom 0))
 
@@ -206,7 +205,7 @@
    input estimate."
   [texts]
   (let [batches (partition-all 50 texts)
-        ests (map #(apply estimate %) batches)]
+        ests (map #(apply wire/estimate %) batches)]
   (or (admit (reduce + ests))
   (let [{:keys [embed-url embed-model]} (config)
         one (fn [batch est]
@@ -245,69 +244,6 @@
   [& [task]]
   (not (false? (:native-tools (route task)))))
 
-;; A conversation is a list of TURNS, provider-neutral:
-;;   {:role :user :text s}
-;;   {:role :assistant :text s :calls [{:id :name :args} …]}
-;;   {:role :results :results [{:id :result} …]}   — one answer per call
-;; `wire` writes them in the server's shape; a tool is {:name :doc :schema}.
-
-(defn- wire [shape system turns tools]
-  (case shape
-    :anthropic
-    (cond-> {:system system
-             :messages (for [{:keys [role text calls results]} turns]
-                         (case role
-                           :user {:role "user" :content text}
-                           :assistant {:role "assistant"
-                                       :content (concat (when (seq text) [{:type "text" :text text}])
-                                                        (for [{:keys [id name args]} calls]
-                                                          {:type "tool_use" :id id :name name :input (or args {})}))}
-                           :results {:role "user"
-                                     :content (for [{:keys [id result]} results]
-                                                {:type "tool_result" :tool_use_id id :content (str result)})}))}
-      (seq tools) (assoc :tools (for [{:keys [name doc schema]} tools] {:name name :description doc :input_schema schema})))
-    (cond-> {:messages (cons {:role "system" :content system}
-                             (mapcat (fn [{:keys [role text calls results]}]
-                                       (case role
-                                         :user [{:role "user" :content text}]
-                                         :assistant [(cond-> {:role "assistant" :content (when (seq text) text)}
-                                                       (seq calls) (assoc :tool_calls
-                                                                          (for [{:keys [id name args]} calls]
-                                                                            {:id id :type "function"
-                                                                             :function {:name name :arguments (js/JSON.stringify (clj->js (or args {})))}})))]
-                                         :results (for [{:keys [id result]} results]
-                                                    {:role "tool" :tool_call_id id :content (str result)})))
-                                     turns))}
-      (seq tools) (assoc :tools (for [{:keys [name doc schema]} tools]
-                                  {:type "function" :function {:name name :description doc :parameters schema}})))))
-
-(defn- answer
-  "The provider's reply → {:text :calls [{:id :name :args}]}."
-  [shape resp]
-  (case shape
-    :anthropic {:text (->> (:content resp) (filter #(= "text" (:type %))) (map :text) (apply str))
-                :calls (vec (for [b (:content resp) :when (= "tool_use" (:type b))]
-                              {:id (:id b) :name (:name b) :args (or (:input b) {})}))}
-    (let [m (-> resp :choices first :message)]
-      {:text (str (:content m))
-       :calls (vec (for [{:keys [id function]} (:tool_calls m)]
-                     {:id id :name (:name function)
-                      :args (or (try (js->clj (js/JSON.parse (:arguments function)) :keywordize-keys true)
-                                     (catch :default _ nil))
-                                {})}))})))
-
-(defn joined
-  "Turns with neighbours of one role (and no calls or results) joined into
-   one — a provider wants user and assistant turns in alternation."
-  [turns]
-  (reduce (fn [acc {:keys [role text calls results] :as tu}]
-            (let [l (peek acc)]
-              (if (and l (= role (:role l)) (#{:user :assistant} role)
-                       (empty? calls) (empty? results) (empty? (:calls l)))
-                (conj (pop acc) (assoc l :text (str (:text l) "\n\n" text)))
-                (conj acc tu))))
-          [] turns))
-
 (defn- turn-texts [{:keys [text calls results]}]
   (concat [text] (map #(js/JSON.stringify (clj->js (:args %))) calls) (map :result results)))
 
@@ -330,8 +266,8 @@
       (p/catch (constantly nil))))
 
 (defn ask!
-  "system + turns (+ `tools` the model may call natively) → promise of
-   {:text :calls}, through the server's api/llm in the shape it names for
+  "system + turns (loretile.llm-wire's; + `tools` the model may call
+   natively) → promise of {:text :calls}, through the server's api/llm in the shape it names for
    `task` (one of `tasks`; none: :default) — the body names the task, never
    a model or provider: the server picks them. Every
    reply is capped at `max-reply-tokens` (`max-tokens` lowers it for one
@@ -341,13 +277,13 @@
   [system turns {:keys [max-tokens tools task]}]
   (let [cap (or max-tokens max-reply-tokens)
         texts (cons system (concat (mapcat turn-texts turns) (when (seq tools) [(js/JSON.stringify (clj->js tools))])))
-        prompt (apply estimate texts) worst (+ prompt cap)]
+        prompt (apply wire/estimate texts) worst (+ prompt cap)]
   (or (admit worst)
   (let [ch (chosen task)
         {:keys [shape]} (route task)
         n (atom prompt)
         headers (cond-> {"content-type" "application/json"} (= :anthropic shape) (assoc "anthropic-version" "2023-06-01"))
-        body (cond-> (merge {:task (name (or task :default)) :max_tokens cap} (wire shape system turns tools))
+        body (cond-> (merge {:task (name (or task :default)) :max_tokens cap} (wire/wire shape system turns tools))
                ch (assoc :choice (select-keys ch [:provider :model])))]
     (-> (js/fetch "api/llm" (clj->js {:method "POST"
                                 :headers headers
@@ -366,12 +302,12 @@
                                             (ex-info "LLM error" {:status (.-status r)})))))))
         (p/then (fn [txt]
                   (let [resp (parse-json txt)
-                        a (answer shape resp)
+                        a (wire/answer shape resp)
                         {:keys [input_tokens output_tokens prompt_tokens completion_tokens total_tokens]} (:usage resp)]
                     (reset! n (or total_tokens
                                   (when (or input_tokens output_tokens) (+ (or input_tokens 0) (or output_tokens 0)))
                                   (when (or prompt_tokens completion_tokens) (+ (or prompt_tokens 0) (or completion_tokens 0)))
-                                  (apply estimate (concat texts (turn-texts a)))))
+                                  (apply wire/estimate (concat texts (turn-texts a)))))
                     a)))
         (p/finally (fn [_ _] (swap! reserved - worst) (spend! @n))))))))
 

@@ -159,6 +159,16 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     check(await page.$$eval('.graph-list .demo-graph', (rs) => rs.length && rs.every((r) => !r.querySelector('button.archive, button.delete, button.rename'))),
       'a demo is everyone\'s: its row offers no rename, archive or delete');
 
+    // a pack (Core) is shipped too: no delete in its row — its id would be gone for good, never seeded again —
+    // and the server refuses one asked of it
+    const CORE = 'urn:loretile:pack:core';
+    const packRow = await page.evaluate((id) => { const name = loretile.ui.graph_name(id);
+      const li = [...document.querySelectorAll('.graph-list > li')].find((r) => (r.querySelector('.entity-title') || {}).textContent === name);
+      return li && { name, icons: [...li.querySelectorAll('button.archive, button.delete, button.rename')].map((b) => b.className) }; }, CORE);
+    check(packRow && packRow.icons.length === 0, 'a shipped pack\'s row offers no delete, rename or archive: ' + JSON.stringify(packRow));
+    const kept = await app.op('delete', { graph: CORE });
+    check(kept.status === 409 && (await app.op('events', { graph: CORE, after: 0 })).ok, 'the server refuses to delete a pack: ' + kept.status);
+
     // a new graph while the server is out of reach: the author is told
     await page.goto(BASE + '#/', { waitUntil: 'networkidle0' }); await app.loaded(page);
     await clearError(page);

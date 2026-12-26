@@ -27,7 +27,8 @@
             [loretile.server.graphs :as graphs]
             [loretile.server.patch :as patch]
             [loretile.server.questions :as questions]
-            [loretile.server.scenes :as scenes]))
+            [loretile.server.scenes :as scenes]
+            [loretile.typing :as typing]))
 
 (def versions "The protocol versions this server speaks, newest last." ["2025-03-26" "2025-06-18"])
 
@@ -115,7 +116,7 @@
                       (if (and (empty? checked) (empty? loose))
                         "no competency questions in this graph"
                         (str/join "\n" (concat
-                                        (for [[id {:keys [question pattern query]} c] checked]
+                                        (for [[id {:keys [question query] :as cq} c] checked :let [pattern (fold/cq-pattern cq)]]
                                           (str id " — " question (when query (str " [asked as a query: " query "]"))
                                                (when pattern (str " [" (profile/qname (:relation pattern)) (when (:from-type pattern) (str " from " (profile/qname (:from-type pattern)))) "]"))
                                                (cond
@@ -136,7 +137,7 @@
       (str/join "\n" (for [{:keys [id title ontology events archived]} (sort-by :id gs)]
                        (str id " — " (or title "(untitled)")
                             (cond (= ontology fold/types-ontology) " [an ontology: types and relations]"
-                                  (seq ontology) (str " [ontology: " ontology "]"))
+                                  (string? ontology) (str " [ontology: " ontology "]"))
                             " · " events " events" (when archived " · archived")))))))
 
 (def ^:private patch-schema
@@ -146,7 +147,7 @@
    :nodes {:type "array" :description "nodes to add or update: {\"id\", \"type\" (a node type from describe-ontology), \"title\", \"definition\", \"properties\": {free properties}} — or, for a type with an identity (\"identified by\" in describe-ontology), no id: the node is found by that field in its properties, or created"
            :items {:type "object" :properties {:id {:type "string"} :type {:type "string"} :title {:type "string"} :definition {:type "string"}
                                                :properties {:type "object"}}}}
-   :edges {:type "array" :description "edges to add: {\"from\", \"relation\" (a relation id from describe-ontology), \"to\", \"properties\": {…}} — an end is a node id, or {\"type\", \"key\"} naming a node by its type's identity"
+   :edges {:type "array" :description "edges to add: {\"from\", \"relation\" (a relation id from describe-ontology; an id has no spaces), \"to\", \"properties\": {…}} — an end is a node id, or {\"type\", \"key\"} naming a node by its type's identity"
            :items {:type "object" :properties {:from {} :relation {:type "string"} :to {} :properties {:type "object"}}
                    :required ["from" "relation" "to"]}}
    :remove {:type "object" :description "{\"nodes\": [ids], \"edges\": [{\"from\", \"relation\", \"to\"}]}"}
@@ -293,10 +294,10 @@
   [t {:keys [graph] :as args}]
   (cond
     ;; the endpoint's own answer (POST /api/validate): a read of the rows, never the whole graph
-    (= "validate-json" (:name t)) (let [[status body] (patch/validate args)] [(json/write-str body) (not= 200 status)])
+    (= "validate-json" (:name t)) (let [[status body] (patch/validate args)] [(typing/json-str body) (not= 200 status)])
     ;; the endpoint's own answer (POST /api/schema): off the projection's heads
     (= "get-schema" (:name t)) (let [[status body] (patch/schema (select-keys args [:graph :version]))]
-                                 [(json/write-str body) (not= 200 status)])
+                                 [(typing/json-str body) (not= 200 status)])
     (not (and (schema/graph-id? graph) (graphs/exists? graph)))
     [(str "No graph " graph " on this server (list-graphs).") true]
     ;; conversations live beside the graph: the store answers, no graph read
@@ -355,23 +356,27 @@
 (defn- refused
   "Signed in (loretile.server.access): why the agent may not call tool `tname`
    with `args` on the graphs they name — [text true] — or nil. No role: as if
-   the graph were not here; the writes need editor, the reads viewer."
+   the graph were not here; the writes need editor, the reads viewer. Sign-in
+   off: a session graph alone is not here, it is its starter's."
   [tname args]
-  (when (and (access/on?) (map? args))
+  (when (map? args)
     (let [who {:client *actor*}
           need (if (writing-tools tname) :editor :viewer)
           gids (cond (= "create-graph" tname) []
                      (= "open-view" tname) (keep :graph [(scenes/saved-view (:id args))])
                      :else (filter schema/graph-id? (keep #(some-> (get args %) str schema/urn-base) [:graph :ontology])))]
-      (some (fn [g] (let [r (access/role g who)]
-                      (cond (nil? r) [(str "No graph " g " on this server (list-graphs).") true]
+      (some (fn [g] (let [r (if (access/on?) (access/role g who) (when-not (schema/session-id? g) :owner))]
+                      ;; a view names its graph: of one the agent may not view, no view (open-view's own words)
+                      (cond (nil? r) [(if (= "open-view" tname) (str "No view " (:id args) ".") (str "No graph " g " on this server (list-graphs).")) true]
                             (not (access/at-least? r need)) [(str "Your role on " g " is " (clojure.core/name r) ": " tname " needs " (clojure.core/name need) ".") true])))
             gids))))
 
 (defn- call-tool [{:keys [name arguments]}]
   (let [[text error?] (if-let [t (first (filter #(= name (:name %)) (tools)))]
                         (or (refused name arguments)
-                            (try ((:run t) (or arguments {}))
+                            (try (binding [graphs/*views?* (access/views? {:client *actor*})
+                                           graphs/*making* (when (= "create-graph" name) (access/making {:client *actor*} (:graph arguments)))]
+                                   ((:run t) (or arguments {})))
                                  (catch Exception e [(str "tool failed: " (ex-message e)) true])))
                         [(str "unknown tool " name) true])]
     (cond-> {:content [{:type "text" :text (str text)}]} error? (assoc :isError true))))

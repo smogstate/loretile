@@ -72,7 +72,38 @@
   (is (= "/#/g/x" (#'oidc/safe-return "/#/g/x")))
   (is (= "/" (#'oidc/safe-return "//evil.test/")))
   (is (= "/" (#'oidc/safe-return "https://evil.test/")))
-  (is (= "/" (#'oidc/safe-return "/\\evil.test"))))
+  (is (= "/" (#'oidc/safe-return "/\\evil.test")))
+  (testing "a tab or a line break is nothing to a browser: «/<tab>/evil» is «//evil»"
+    (doseq [c ["\t" "\n" "\r" "\u0000"]] (is (= "/" (#'oidc/safe-return (str "/" c "/evil.test/x"))))))
+  (is (= "/" (#'oidc/safe-return (str "/#/" (apply str (repeat 3000 "x"))))) "longer than a sign-in carries: the start page, not a sign-in that never ends"))
+
+(deftest a-sign-in-is-the-browsers-that-started-it
+  (let [asked (atom [])
+        idp (fn [f] (with-redefs [config/get-in-config (fn [path] (get-in {:auth {:oidc true :issuer iss :client-id "loretile" :client-secret "s" :public-url "https://l.test"}} path))
+                                  oidc/get-json (fn [url] (swap! asked conj url) {:authorization_endpoint (str iss "/authorize") :token_endpoint "http://127.0.0.1:1/token"})]
+                      (reset! @#'oidc/discovery* nil)
+                      (f)))
+        state-of (fn [{:keys [url]}] (second (re-find #"[?&]state=([^&]+)" url)))
+        held (fn [{:keys [set-cookie]}] (first (str/split set-cookie #";")))
+        back (fn [q header] (oidc/callback! (assoc q "code" "c") header))
+        ;; past the check of who started it the code is swapped — here nobody answers: a refused connection
+        started? (fn [l header] (try (back {"state" (state-of l)} header) false (catch java.io.IOException _ true)))]
+    (idp (fn []
+           (let [a (oidc/login "/#/g/x" nil) other (oidc/login "/" nil)]
+             (testing "what the browser keeps: HttpOnly, this host alone, its key and nothing else"
+               (is (re-matches #"__Host-loretile-login=[A-Za-z0-9_-]{43}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=\d+" (:set-cookie a))))
+             (testing "its callback is answered there, and in no other browser"
+               (is (started? a (held a)))
+               (is (:error (back {"state" (state-of a)} nil)) "a callback link sent to someone else")
+               (is (= {:again "/"} (back {"state" (state-of a)} (held other))) "… who signs in here themself: as themself")
+               (is (= {:again "/"} (back {"state" "x"} (held a)) (back {} (held a)))))
+             (testing "one cookie, however many sign-ins it starts; each comes back to where it began"
+               (let [ls (mapv #(oidc/login (str "/#/g/" %) (held a)) (range 60))]
+                 (is (= #{(:set-cookie a)} (set (map :set-cookie ls))))
+                 (is (every? #(started? % (held a)) ls))
+                 (is (= "/#/g/59" (peek (#'oidc/login-of (subs (held a) 22) (state-of (peek ls))))))))
+             (testing "after ten minutes it starts again, to the same place"
+               (is (= {:again "/#/g/x"} (with-redefs [oidc/login-ttl-ms -1] (back {"state" (state-of a)} (held a)))))))))))
 
 (deftest sign-in-not-set-up-refuses-to-start
   (with-redefs [config/get-in-config (fn [path] (get-in {:auth {:oidc true :issuer iss}} path))]

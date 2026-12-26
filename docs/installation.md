@@ -45,6 +45,20 @@ Open http://localhost:8080/. `GET /api/health` answers `ok` once it is up;
 - **Access:** with no sign-in, anyone who reaches the server can read, change,
   archive and delete every graph. Put it behind an auth proxy, or turn a
   sign-in on: then each graph has its own roles ([Access per graph](#access-per-graph)).
+- **Other websites:** a page of another site that someone here opens cannot
+  write to Loretile, sign-in on or off. A request to `/api/` that is not a GET
+  must come from Loretile's own page: the browser says so itself on `https://`
+  (`Sec-Fetch-Site: same-origin`), and on plain `http://` the page does, with
+  the header `X-Loretile` on each of its requests, or an `Origin` that is the
+  request's own `Host`. Anything else a browser sends is refused (403, «a write
+  from another site»), a bearer token or not. Scripts and systems send no
+  `Origin`, `Referer` or `Sec-Fetch-Site` and pass. A proxy in front may
+  rewrite `Host` and add headers of its own; it must let `X-Loretile` through
+  and must not answer `OPTIONS` requests for Loretile. On plain `http://`
+  behind a proxy that rewrites `Host`, reload the pages left open over an
+  upgrade from a version without this header. The `Host` itself is not checked:
+  a server on a private address without a sign-in should answer only through a
+  proxy that serves its own name.
 
 ## Sign-in through your proxy
 
@@ -65,8 +79,12 @@ Then:
 - what each person may do on each graph is the graph's [access](#access-per-graph):
   its maker owns it, others view it (or what its owners granted).
 - **`viewer`** changes no graph, whatever its grants: no edits, no new graphs or
-  duplicates, no conversations started or answered, no watches. They do keep
+  duplicates, no conversations started or answered, no watches, no document
+  read on the server and no file uploaded. They do keep
   views of their own — save, rename and delete them, never pinned for everyone.
+  A task card is the one thing they may decide: who decides a card is said by
+  the card's own roles, so someone with `viewer` and a role the card names
+  (`viewer, credit-officer`) decides it.
 - **`admin`** owns every graph: sees, changes, shares and deletes each. Admin
   wins over viewer.
 - neither: what the graph's grants give them.
@@ -77,11 +95,9 @@ Then:
   ([Named clients only](#named-clients-only)).
 - each person is kept in the server's `people` table (id, name, email, roles),
   refreshed on their first request each day.
-- a person's request that is not a GET must come from Loretile's own page
-  (any sign-in mode): a browser's `Sec-Fetch-Site: same-origin`, or an
-  `Origin` (else `Referer`) equal to `[:auth :public-url]` or the request's
-  own `Host` — another site's is refused (403). A request with none of these
-  headers (a script, not a browser) passes, but not with a session cookie.
+- a person's request that is not a GET must come from Loretile's own page, as
+  with sign-in off («Other websites» above); one with none of a browser's
+  headers passes, but not with a session cookie.
 
 **Only turn it on when nothing reaches the server but through the proxy**, and
 the proxy REMOVES these headers from what a client sends: anyone who can reach
@@ -101,7 +117,10 @@ switches, either or both:
   (`__Host-loretile-session`, HttpOnly, Secure, SameSite=Lax) for
   `[:auth :session-hours]` (12); «Sign out» in the menu ends it, at the IdP too
   when it offers an `end_session_endpoint`. Register the client with the
-  redirect URI `<public-url>/auth/callback`.
+  redirect URI `<public-url>/auth/callback`. While someone signs in, their
+  browser holds a second cookie (`__Host-loretile-login`, a random key): only
+  the browser that started a sign-in can finish it, within ten minutes, and the
+  server keeps nothing of it.
 - **`[:auth :bearer]`** (`AUTH_BEARER=true`) — every request may carry
   `Authorization: Bearer <access token>`: a JWT your IdP signed (RS256, checked
   against its `jwks_uri`), for `[:auth :audience]` (else the client id), not
@@ -132,7 +151,7 @@ sent, first and last seen.
 |---|---|---|---|
 | `[:auth :oidc]` | `AUTH_OIDC` | `false` | sign people in through the IdP |
 | `[:auth :bearer]` | `AUTH_BEARER` | `false` | accept the IdP's access tokens (JWT) |
-| `[:auth :public-url]` | `AUTH_PUBLIC_URL` | — | the site as people reach it, e.g. `https://loretile.acme.com` (oidc) |
+| `[:auth :public-url]` | `AUTH_PUBLIC_URL` | — | the site as people reach it, e.g. `https://loretile.acme.com` (needed by oidc; a release bundle names it as its source) |
 | `[:auth :issuer]` | `AUTH_ISSUER` | — | the IdP's issuer URL (its `/.well-known/openid-configuration`) |
 | `[:auth :client-id]` | `AUTH_CLIENT_ID` | — | Loretile's client id at the IdP |
 | `[:auth :client-secret]` | `AUTH_CLIENT_SECRET` | — | its secret — from the environment or a secret store, never a committed file (oidc) |
@@ -166,8 +185,9 @@ their email (Cognito sends no `name` unless you set one).
 **A page beside the app** behind the same proxy can ask Loretile who is signed
 in: `GET /auth/check?role=<role>` (with `[:auth :oidc]`) answers 204 when the
 session's person holds the role (any signed-in person without `role`), 403 when
-they do not, and sends nobody signed in to the login and back to the
-`X-Forwarded-Uri` — Caddy's `forward_auth loretile:8080 { uri /auth/check?role=… }`.
+they do not. With nobody signed in, a page being opened (`Accept: text/html`) is
+sent to the login and back to the `X-Forwarded-Uri`; what a page asks by itself
+gets 401 and starts no sign-in — Caddy's `forward_auth loretile:8080 { uri /auth/check?role=… }`.
 
 ### Roles from the directory, absence and channels
 
@@ -243,7 +263,27 @@ client). A person has the highest their grants give them, and:
   `create`) owns it; everyone signed in gets `[:auth :new-graph-access]` on it
   (`:viewer` by default; `:none` — private until shared, `:editor`);
 - `admin` owns every graph; the demos and the shipped packs are everyone's to
-  read; an ontology is readable to whoever may read a graph on it.
+  read;
+- a role on a graph is none on its ONTOLOGY graph: a data graph carries a copy
+  of its ontology's declarations, and its map, forms, checks, views, exports
+  and the assistant work from that copy, for people and programs alike. The
+  ontology graph itself — its page, its releases, `/api/schema` with
+  `"ontology"` — needs a role of its own; give one where people or a client
+  need it (`client:flow` does: [below](#flow-and-the-ontologies)).
+- a graph can be put only on an ontology its writer may read. Naming another, or
+  one this server does not hold, is refused in the same words, whichever it is
+  (the app, `/api/patch`, MCP, a release's import): import or share the ontology
+  before the graphs on it. What a graph holds, or has held, needs no role. A
+  release goes into a graph that is pinned to the ontology version the release
+  was made on; into one that made a release on that version itself; and into one
+  that is not pinned, was on the ontology at that version or before, and has
+  taken that version or a newer one since. The file you exported from a graph
+  loads as a new graph while you can open a graph (not a pinned one) on that
+  ontology here.
+- a saved filter belongs to its ontology and is listed on every graph on it: its
+  author changes or deletes it, and so does an editor of the ONTOLOGY graph (a
+  shipped ontology has none: an `admin`); an editor of some graph on it adds
+  filters of their own and applies the others.
 
 A graph someone has no role on does not exist for them: it is absent from
 their list and every request about it answers 404, as for a graph that never
@@ -260,6 +300,71 @@ a graph's log or its export. An owner manages them by
 `POST /api/graph/access {graph}` (the list) and
 `POST /api/graph/grant {graph, principal, role}` (`role` null revokes; a graph
 keeps at least one owner). With sign-in off, none of this exists.
+
+**Upgrading a site where sign-in was on:** earlier versions let whoever could
+read a graph read its ontology graph too. That is gone, and nobody is given a
+role instead: who read an ontology only that way no longer finds it in the list.
+Their data graphs work as before. This query over the graphs file
+(`[:graphs :url]`; opened read-only, or on a backup) names them before the
+upgrade or after it — the ontology, who (a person, a group, a client, `*`), and
+their graphs on it. A person named here may still have it through a group.
+Give those who need it `viewer` on the ontology by `/api/graph/grant`; the
+client Flow signs in as needs it BEFORE the upgrade, while the old version still
+runs ([below](#flow-and-the-ontologies)). Who once moved a graph from such an
+ontology to another cannot undo that move until they have `viewer` on the
+ontology it was on. Behind a proxy that rewrites `Host`, reload the pages left
+open over the upgrade: their writes are refused till then.
+
+```sql
+WITH data AS (
+  SELECT graph, substr(meta, instr(meta, ':ontology "') + 11) AS rest
+  FROM graph_summary WHERE instr(meta, ':ontology "urn:') > 0),
+on_model AS (
+  SELECT graph, substr(rest, 1, instr(rest, '"') - 1) AS ontology FROM data)
+SELECT m.ontology, g.principal, p.name, group_concat(m.graph, ' ') AS graphs
+FROM on_model m
+JOIN grants g ON g.graph = m.graph
+LEFT JOIN people p ON p.id = g.principal
+WHERE m.ontology NOT LIKE 'urn:loretile:demo:%'
+  AND m.ontology NOT LIKE 'urn:loretile:pack:%'
+  AND m.ontology IN (SELECT graph FROM graph_summary)
+  AND g.principal <> 'group:admin'
+  AND NOT EXISTS (SELECT 1 FROM grants o WHERE o.graph = m.ontology
+                  AND (o.principal = g.principal
+                       OR (o.principal = '*' AND g.principal NOT LIKE 'client:%')))
+GROUP BY m.ontology, g.principal
+ORDER BY m.ontology, g.principal;
+```
+
+### Flow and the ontologies
+
+Flow reads the published version of the ontology a release was made on. So the
+client it signs in as (`client:flow` here) needs `viewer` on the ontology of
+EACH graph of process definitions, beside its role on that graph. An owner of
+the ontology, or an `admin`, gives it, once per ontology:
+
+    POST /api/graph/grant
+    {"graph": "urn:acme:lending:ontology", "principal": "client:flow", "role": "viewer"}
+
+The same on every server a release is promoted to (`clojure -M:promote`), for
+the client whose token it uses there and for that server's own Flow. An ontology
+the server ships (`urn:loretile:demo:…`, `urn:loretile:pack:…`) needs none.
+
+Give it BEFORE the upgrade, or at the latest before the next release is
+published: Flow checks a release as soon as it is there, and one it checked
+without the grant stays failed after the grant is given — the graph has to be
+changed and released again. Without the grant:
+
+- `POST /api/graph/version {urn}` answers Flow 404 («no graph …»), so it can load
+  no release of those definitions. It marks a new one `flow-tests` failed with
+  the words «not run: release r1 of urn:acme:lending: its ontology
+  urn:acme:lending:ontology:1.0.0 includes no urn:loretile:pack:flow» — the
+  ontology does include the pack, Flow may not read it —, and the release cannot
+  be approved;
+- Start of an approved release answers 500, «internal error»; cases already
+  running go on to their end;
+- promoting is refused (422, `no-ontology`) — but for a release made on an
+  ontology version the target's graph holds or has held.
 
 ## Configuration
 
@@ -321,7 +426,10 @@ the token and forwards it to `[:llm :url]`.
   provider reports, else ~3 bytes per token), keeps the count in the graphs
   file so a restart does not reset it, and refuses a call whose prompt plus
   `max_tokens` would cross the cap (HTTP 429, `{"error": "llm-daily-cap"}`,
-  shown in the app's language) until 00:00 UTC. It fails closed: a count that
+  shown in the app's language) until 00:00 UTC. A call the provider refused
+  (rate limit, wrong key, an outage) or that never reached it counts nothing;
+  one sent and never answered — a timeout — may have been billed and counts
+  its prompt plus `max_tokens`. It fails closed: a count that
   cannot be read refuses the call. `POST /api/llm/usage` answers today's
   `{used, cap, resets}`; Settings shows it beside the browser's limit.
 
@@ -392,9 +500,11 @@ languages. The server makes them, from one of two sources:
          :embed-daily-tokens 1000000}   ; the server's daily cap (≈ chars/4)
    ```
 
-   It is called with the same token as the model. The daily cap fails
-   closed: past it nothing is embedded until the next day (UTC), and search
-   goes by words.
+   It is called with the same token as the model, always for
+   `:embed-model`. The daily cap holds the server's own indexing, every
+   search and the browsers' calls (`api/embed`) together, and fails closed:
+   past it nothing is embedded until the next day (UTC; `api/embed` answers
+   429, `embed-daily-cap`), and search goes by words.
 
 2. **The built-in local model**, otherwise:
    `Xenova/paraphrase-multilingual-MiniLM-L12-v2` (int8 ONNX, about 118 MB,
@@ -550,7 +660,8 @@ leave `:embed-url` unset and the local model makes the vectors.
 - **Personal data** (a field an ontology declares `personal: true`) is kept
   in a THIRD file, the vault — `[:vault :url]`, by default `vault.sqlite3` in
   the graphs file's folder — never in the graphs file: the graph holds a
-  reference to it. Each value is encrypted (AES-256-GCM) with the key in
+  reference to it, and an unfinished form's draft leaves the field out, as it
+  does any field the type does not declare (the person enters it again). Each value is encrypted (AES-256-GCM) with the key in
   `VAULT_KEY` — the environment only, never the config file: generate it once
   with `openssl rand -base64 32` and keep it in your secret store; without it
   the vault cannot be read. No key set: the server refuses to store a
@@ -563,14 +674,27 @@ leave `:embed-url` unset and the local model makes the vectors.
   the graphs file, the conversations file, the vault, then the sessions file
   (its session graphs and its `runs` table — what each run is doing) — and
   the file store's folder after them when it is `file://` (an S3 bucket
-  keeps its own versions). Copy
-  them while the server is stopped, or use SQLite's online backup on each
-  (`sqlite3 loretile.sqlite3 ".backup backup.sqlite3"`,
+  keeps its own versions). Use SQLite's online backup on each, the server
+  running or stopped
+  (`sqlite3 loretile.sqlite3 ".backup loretile-backup.sqlite3"`,
   `sqlite3 conversations.sqlite3 ".backup conversations-backup.sqlite3"`,
   `sqlite3 vault.sqlite3 ".backup vault-backup.sqlite3"`,
-  `sqlite3 sessions.sqlite3 ".backup sessions-backup.sqlite3"`). Keep `VAULT_KEY`
-  apart from the backups: a vault backup without its key reads as nothing.
-  **Restore** on a stopped server only, all four together. A sessions file
+  `sqlite3 sessions.sqlite3 ".backup sessions-backup.sqlite3"`): it reads the
+  file AND the `-wal` file SQLite keeps beside it, where the latest changes
+  stand until they are folded in. Never copy a database file alone while a
+  `-wal` stands beside it — the copy lacks those changes and nothing says so.
+  A plain copy of the four files is whole only after a clean stop (`docker
+  stop`, SIGTERM), when the log says `stopped: the databases are closed` and
+  no `-wal` is left; after a killed or crashed server, and after a stop whose
+  log names a database «still in use», use `.backup`. (A server older than
+  2026-12-25 leaves its `-wal` files on every stop: `.backup` them.) Keep
+  `VAULT_KEY` apart from the backups: a vault backup without its key reads as
+  nothing.
+  **Restore** on a stopped server only, all four together: first DELETE the old
+  files' `-wal` and `-shm` (`rm -f loretile.sqlite3-wal loretile.sqlite3-shm`,
+  and so for the other three) — an old `-wal` beside a restored file is read
+  into it and leaves a database that does not open — then put the backups in
+  the files' places. A sessions file
   older than the others only means a run reads a part again (it goes on from
   its last finished step); lost, the readings in it are gone and their
   documents are read again — nothing in a graph depends on it.
@@ -673,7 +797,9 @@ are on or not, its version published. An add-on's own packs, demos and courses
 seeding writes them — a change to a demo (from the app, `/api/patch`, MCP or
 `/api/graph/append`) is refused (`422`, `demo-read-only`). A person opens a
 demo read-only; «Duplicate…» makes a graph of their own from it. An operator
-can still delete a demo (`/api/graph/delete`).
+can still delete a demo (`/api/graph/delete`); what is seeded always — a shipped
+pack, the Learning ontology — is refused (`409`): deleted, its id would never be
+seeded again.
 
 Examples are refreshed on start when a release changes them: a demo whose
 shipped log differs from the one it was seeded from is replaced by the new one
@@ -769,6 +895,13 @@ none of this applies: only named clients get in ([Named clients only](#named-cli
 - **One patch, one change.** It is judged by the graph's rules exactly like an
   author's edit and stored whole, or refused whole: `422` with the reason
   (`{"error": "requires-cycle", "detail": […]}`).
+- **An id of a type or a relation** has no spaces (nor the marks that look like
+  one: a no-break space, a byte order mark), commas, quotes or brackets:
+  letters of any alphabet, digits, `.`, `_` and `-` are fine; any other is
+  refused (`422 unreadable-id`, the id named) — the words a person reads are its `title`.
+  One an older version stored can still be removed.
+- **A value** nests at most 100 levels deep, and a text holds whole characters
+  (no half of a surrogate pair); else `422 invalid-schema`, the reason named.
 - **`id` is required** — your own request id. Send the same patch again (a
   timeout, a lost answer, a queue delivering twice) and it is recognised:
   `{"stored": false}`, nothing written twice. The same `id` with other content
@@ -952,7 +1085,8 @@ has its `id`); `rule` is a stable code — `required`, `kind`, `min`, `max`,
 `unknown-relation`, `relation-not-allowed` (the relation does not join those
 types), `unknown-node` (an edge's end), `too-many-links` (a link rule's max),
 `identity-taken`, `no-identity` (a node named by a key its type does not
-declare), `cycle`; `gaps` are link minima not met — never a refusal (a node
+declare), `cycle`, `unreadable-id` (a type's or a relation's id with a space
+or another such mark); `gaps` are link minima not met — never a refusal (a node
 is written before its edges); `problems` beside `items` holds what belongs
 to no one item. A malformed request is a `400` naming the shapes; `404` /
 `410` for a graph not held / deleted. MCP agents have the same check as the
@@ -1026,7 +1160,9 @@ say `decided-for`.
 A data graph's RELEASE (the ontology page's «Publish release», or
 `POST /api/graph/publish {graph}`) is an unchanging snapshot. With a sign-in
 mode on it starts PROPOSED and needs a SECOND person: an editor of the graph
-who changed nothing in it since the last approved release approves it
+who changed nothing in it since the last approved release — nor made the graph,
+when the release holds its beginning: an imported graph keeps the names of its
+history, so who brought it answers for it — approves it
 («Approve» on the ontology page, `POST /api/graph/release-approve {graph,
 version, note?}`), or an editor rejects it (`release-reject {graph, version,
 reason}`). With sign-in off a release is approved at once (marked auto —
@@ -1046,7 +1182,9 @@ a viewer of the graph): `POST /api/graph/release-check {graph, version,
 check, status: pending|passed|failed, summary, url?}` — the latest per check
 wins. While a REQUIRED check has not passed, approval is refused. Only an
 APPROVED release is exported (`release-export`) or made into a pinned graph
-(`create-pinned` with `from-release`): a proposed or rejected one answers 409.
+(`create-pinned` with `from-release`, which needs a viewer of the release's
+graph, and of an ontology only when the version named is another than the
+release's): a proposed or rejected one answers 409.
 
 Releases move between servers (test → production) as BUNDLES:
 `POST /api/graph/release-export {graph, version}` → `{format
@@ -1055,10 +1193,24 @@ at}, ontology {urn, version, hash}, snapshot, approvals}` (`server-url` is
 `[:auth :public-url]` when set); on the target `POST
 /api/graph/release-import {bundle, graph?}` (the graph defaults to the
 source's id). The ontology version the release was made on must be published
-on the target with the SAME hash (else «publish urn:…:1.0.1 here first»); the
-graph is made, or brought to the snapshot, PINNED to that version in one
-change, and published as a new proposed release: the target approves it
-again, and the importer counts as its author.
+on the target with the SAME hash (else «publish urn:…:1.0.1 here first»), and
+with sign-in on the importer needs `viewer` on that ontology — unless the graph
+holds that version or has held it ([Access per graph](#access-per-graph));
+without it the answer is one, 422 `no-ontology`, whether that version is here or
+not. The graph is made, or its nodes and links brought to the snapshot, PINNED to that
+version in one change, and published as a new proposed release: the target
+approves it again, and the importer counts as its author. What a release does
+not hold stays: the graph's documents and its nodes' links to them, courses,
+tags. A node the release lacks goes with its links — refused (422) while a
+course teaches it or it has learning material. With `"preview": true` the same
+checks run and nothing is written: the answer counts the nodes and the links
+the import would remove, change and add (the app asks with it before it
+replaces a graph), and `head`, the graph's event count. Sent back as `"base"`
+with the import, a graph that changed since is refused (409 `:graph-moved`,
+the new `head` beside it) and nothing is written; without `base` the import
+replaces the graph as it stands then. A graph that is its last release, and
+that release the bundle's, is refused too (409 `:unchanged`); edited since, it
+is brought back to that release: 200 with its `version`, no new one is made.
 
 ## Typed ontologies
 
@@ -1185,6 +1337,11 @@ graph already holds are skipped, so a chunk can be sent again:
       --data-binary '{:graph "urn:acme:architecture:prod" :after 0 :create true :events [ … ]}'
 
 `:create true` on the first chunk refuses a URN already taken (`409`).
+Send the whole log in one request when it fits (`[:server :max-request-mb]`,
+64 MB unzipped): the first request into a new graph keeps the times the log
+was recorded at (`:ev/recorded`), so a comparison with an earlier date reads
+the history as it was. A later chunk goes into a graph that is here, and is
+recorded as taken in now — when each change was made (`:ev/ts`) stays.
 
 ## Copying a graph
 
@@ -1214,12 +1371,14 @@ opens a demo this way (one copy per browser).
 | `[:app :demos]` | `APP_DEMOS` | `true` | seed the demo graphs it lacks (never one you deleted), and replace one a release changed, at every start |
 | `[:app :demos-locale]` | `APP_DEMOS_LOCALE` | `"ru"` | their language |
 | `[:app :packs]` | `APP_PACKS` | none | opt-in shipped packs seeded beside Core (`"fibo-credit"`: «FIBO: credit risk») |
+| `[:app :start-url]` | `APP_START_URL` | none | for a site that switches itself off: the address where it is started again. When the server has not answered for over a minute, an open page's banner links there («Start it again», in a new tab); unset: the banner has no link. The page reads it when it loads |
 | `[:llm :url]` | `LLM_URL` | — | the model endpoint |
 | `[:llm :shape]` | `LLM_SHAPE` | `:openai-compat` | `:openai-compat` or `:anthropic` |
 | `[:llm :model]` | `LLM_MODEL` | — | the model's name |
 | `[:llm :max-output]` | `LLM_MAX_OUTPUT` | — | the longest reply the model allows |
 | `[:llm :daily-tokens]` | `LLM_DAILY_TOKENS` | — | the server's daily cap on AI model calls, all callers together (UTC day; fails closed); unset: none |
 | `[:llm :native-tools]` | `LLM_NATIVE_TOOLS` | `true` | the assistant's graph reads as the provider's native tool calls (Anthropic `tool_use`, OpenAI `tool_calls`); `false` for a model without them: it asks in its reply's text |
+| `[:llm :name-task]` | `LLM_NAME_TASK` | `false` | the calls the server makes itself name their task (`chat`, `extract` …) to the gateway in the header `X-Loretile-Task`; only for a gateway of your own that asks for it — no provider needs it |
 | `[:llm :context-tokens]` | `LLM_CONTEXT_TOKENS` | `64000` | how much of the assistant's conversation one turn carries at most: a summary of the earlier talk plus the recent turns (set it below the model's context window, leaving room for the instructions and the reply) |
 | `[:llm :compact-at]` | `LLM_COMPACT_AT` | `0.7` | past this share of `:context-tokens` the assistant summarizes the older turns in the background (one call, inside the daily budget) |
 | `[:llm :timeout-ms]` | `LLM_TIMEOUT_MS` | `300000` | one call's timeout |

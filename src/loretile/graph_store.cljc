@@ -46,7 +46,8 @@
 ;; the same keys and keyword values repeat across thousands of nodes: interned once
 (defonce ^:private key-cache #?(:cljs (js/Map.) :clj (atom {})))
 
-(defn- make-key [s] (if-let [i (str/index-of s "/")] (keyword (subs s 0 i) (subs s (inc i))) (keyword s)))
+(defn- make-key [s] (if-let [i (str/index-of s "/" 1)]   ; from 1: «/» alone is a name
+                       (keyword (subs s 0 i) (subs s (inc i))) (keyword s)))
 
 (defn- str-key [s]
   #?(:cljs (or (.get key-cache s) (let [k (make-key s)] (.set key-cache s k) k))

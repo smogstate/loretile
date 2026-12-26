@@ -30,13 +30,14 @@
             [malli.core :as m]
             [malli.error :as me]
             [loretile.query :as query]
+            [loretile.schema :as schema]
             [loretile.server.query-sql :as qsql]
             [loretile.fold :as fold]
             [loretile.graph-store :as gs]
             [loretile.graph-tools :as gt]
             [loretile.server.conversations :as conversations]
             [loretile.server.graphs :as graphs]
-            [loretile.server.log :refer [log]]
+            [loretile.server.log :refer [log passed-over]]
             [loretile.server.projection :as proj]
             [loretile.wizard :as wizard]))
 
@@ -109,13 +110,16 @@
    its steps written as the parts of one view (`query/view-text`) — however
    it was sent (a step, the assistant's, MCP's, a view saved before)."
   [recipe]
-  (let [r (if (sequential? recipe) (mapv normalize recipe) recipe)]
-    (if-let [e (m/explain recipe-schema r)]
-      [nil (me/humanize e)]
-      (let [text (query/view-text r)]
-        (if (> (count text) query/max-length)
-          [nil [(str "the view is longer than " query/max-length " characters: fewer steps, or fewer nodes named")]]
-          [[{:step "query" :text text}] nil])))))
+  (let [r (if (sequential? recipe) (mapv normalize recipe) recipe)
+        ;; counted together before one is read: fifty texts of 10 KB held a core for a minute
+        big (when (sequential? r) (query/too-big (str/join "\n" (filter string? (mapcat (juxt :text :where) (filter map? r))))))]
+    (or (when big [nil [(:msg big)]])
+        (when-let [e (m/explain recipe-schema r)] [nil (me/humanize e)])
+        ;; the steps joined are judged as they will be opened: two may each read and be too many together
+        (let [text (query/view-text r)]
+          (if-let [ps (:problems (query/parse-view text))]
+            [nil (mapv :msg ps)]
+            [[{:step "query" :text text}] nil])))))
 
 ;; --- the steps -------------------------------------------------------------------------
 ;; each → {:ids [topic …] :info {…}}: its own topics (hide: the scene left)
@@ -609,7 +613,7 @@
   []
   (doseq [[id recipe] (q "SELECT id, recipe FROM views")
           :let [rc (try (json/read-str recipe :key-fn keyword) (catch Exception _ nil))
-                [r _] (when (sequential? rc) (checked rc))]
+                [r _] (when (sequential? rc) (passed-over (str "view " id) #(checked rc)))]
           :when (and r (not= r (mapv normalize rc)))]
     (x! "UPDATE views SET recipe=? WHERE id=?" (json/write-str r) id)))
 
@@ -630,7 +634,7 @@
 (defn filter-scope
   "Where graph `gid`'s filters are kept: its ontology's id, else its own."
   [gid]
-  (let [o (:ontology (graphs/heads gid))] (or (if (map? o) (:graph o) o) gid)))
+  (let [o (:ontology (graphs/heads gid)) o (if (map? o) (:graph o) o)] (if (schema/graph-id? o) o gid)))
 
 (def ^:private fcols "id, scope, title, text, owner, created, changed")
 
@@ -642,10 +646,11 @@
 
 (defn filters
   "The filters graph `gid` lists — those of its ontology — by title; each
-   checked against the ontology as it stands (:problems when it no longer fits)."
-  [gid]
+   checked against the ontology as it stands (:problems when it no longer
+   fits), :fixed true when the asker may not change it (`may-change?`)."
+  [gid & [may-change?]]
   (let [voc (vocabulary gid)]
-    (mapv #(->filter voc %) (q (str "SELECT " fcols " FROM filters WHERE scope=? ORDER BY title, id") (filter-scope gid)))))
+    (mapv #(let [f (->filter voc %)] (cond-> f (not ((or may-change? any?) f)) (assoc :fixed true))) (q (str "SELECT " fcols " FROM filters WHERE scope=? ORDER BY title, id") (filter-scope gid)))))
 
 (def ^:private filter-schema
   [:map [:id {:optional true} [:fn {:error/message "letters, digits, . _ - (at most 128)"} graphs/valid-id?]]
@@ -657,11 +662,21 @@
   [gid text]
   (if-let [ps (:problems (query/check-filter (str text) (vocabulary gid)))] {:problems (mapv :msg ps) :why (why ps)} {:ok true}))
 
+(defn- fixed
+  "The refusal of a change to filter `row` (`fcols`) its asker may not make, or nil.
+   `may-change?`: access/may-change-filter? of who asks (none given: anyone)."
+  [may-change? row]
+  (when row
+    (let [[id scope _ _ owner] row]
+      (when-not ((or may-change? any?) {:id id :scope scope :owner owner})
+        [403 {:error "everyone on this ontology uses this filter: its author or an editor of the ontology changes it — save yours as a new one"}]))))
+
 (defn save-filter!
   "Create or update (by its id) a filter of graph `gid`'s ontology →
    [status filter-or-{:error :problems}]: 400 when its text does not read or
-   names what the ontology does not declare — nothing stored."
-  [gid f]
+   names what the ontology does not declare — nothing stored; 403 to change
+   one that is not the asker's to change (`fixed`)."
+  [gid f & [may-change?]]
   (if-let [p (some-> (m/explain filter-schema f) me/humanize)]
     [400 {:error "not a filter: {title, text, owner?, id?}" :problems [(pr-str p)]}]
     (let [scope (when (graphs/exists? gid) (filter-scope gid))
@@ -673,6 +688,7 @@
         (nil? scope) [404 {:error (str "no graph " gid)}]
         ps [400 {:error "the filter does not fit the ontology" :problems (mapv :msg ps) :why (why ps)}]
         (and old (not= scope (second old))) [409 {:error (str "filter " (:id f) " belongs to another ontology")}]
+        (fixed may-change? old) (fixed may-change? old)
         old (do (x! "UPDATE filters SET title=?, text=?, changed=? WHERE id=?" (:title f) (:text f) now (:id f))
                 [200 (->filter voc (first (q (str "SELECT " fcols " FROM filters WHERE id=?") (:id f))))])
         :else (let [id (or (:id f) (subs (str/replace (str (random-uuid)) "-" "") 0 12))]
@@ -719,8 +735,11 @@
                id)))))
 
 (defn delete-filter!
-  "Filter `id` of graph `gid`'s ontology gone → [status body]."
-  [gid id]
-  (if (pos? (x! "DELETE FROM filters WHERE scope=? AND id=?" (filter-scope gid) (str id)))
-    [200 {:deleted id}]
-    [404 {:error (str "no filter " id)}]))
+  "Filter `id` of graph `gid`'s ontology gone → [status body]; 403 when it is
+   not the asker's to delete (`fixed`)."
+  [gid id & [may-change?]]
+  (let [row (first (q (str "SELECT " fcols " FROM filters WHERE scope=? AND id=?") (filter-scope gid) (str id)))]
+    (cond
+      (nil? row) [404 {:error (str "no filter " id)}]
+      (fixed may-change? row) (fixed may-change? row)
+      :else (do (x! "DELETE FROM filters WHERE id=?" (str id)) [200 {:deleted id}]))))

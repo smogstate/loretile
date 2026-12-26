@@ -13,6 +13,7 @@
 //   BIGSCALE_DIR=… puts the EDN and SQLite files there (default the OS temp dir;
 //   1M topics ≈ 1.2 GB of EDN plus the SQLite file — /tmp may be too small);
 //   BIGSCALE_KEEP=1 keeps the SQLite file for a look afterwards)
+require('./lib/tmp');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs'); const os = require('os'); const path = require('path');
 const http = require('http'); const zlib = require('zlib');
@@ -63,7 +64,7 @@ const du = (p) => { try { return fs.readdirSync(p).reduce((s, f) => s + fs.statS
   const nEvents = evs.length; evs = null;
   row('topics / events', `${N} / ${nEvents} (${Math.round(fs.statSync(batch).size / 1e6)} MB of EDN, generated in ${Date.now() - t} ms)`);
   fs.writeFileSync(path.join(dir, 'config.edn'), `{:server {:port ${PORT}} :app {:demos false} :embed {:local-model ""}}`);
-  const cp = execFileSync('clojure', ['-Spath'], { cwd: path.join(ROOT, 'server'), env: { ...process.env, CLJ_CONFIG: fs.mkdtempSync(path.join(os.tmpdir(), 'cljcfg-')) } }).toString().trim();
+  const cp = execFileSync('clojure', ['-Spath'], { cwd: path.join(ROOT, 'server') }).toString().trim();
   const DB = path.join(dir, 'loretile.sqlite3');
   t = Date.now();
   // batches of 50 000 events (one SQLite row each — a row is at most 1 GB), each

@@ -79,9 +79,10 @@ for (const line of fs.readFileSync(__dirname + '/../test/fixtures/sql.ru.edn', '
     'and linked as a simpler version of the explanation');
 
   // --- a structural change reaches learners with the next publication -----------
-  await page.goto(BASE + '#/course/sql-analyst', { waitUntil: 'networkidle0' }); await sleep(600);
-  const rep = await page.$('.republish');
-  check(rep !== null && !(await page.$eval('.republish', (b) => b.disabled)), 'the course offers to publish the change');
+  await page.goto(BASE + '#/course/sql-analyst', { waitUntil: 'networkidle0' });
+  // off until the server has counted the changes
+  const rep = await page.waitForSelector('.republish:not([disabled])', { timeout: 15000 }).catch(() => null);
+  check(rep !== null, 'the course offers to publish the change');
   await rep.click(); await sleep(500);
 
   // --- learner: miss SELECT in the diagnostic, then read its topic card ----------

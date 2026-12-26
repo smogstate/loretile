@@ -3,7 +3,8 @@
    result kept under a handle and paged; a compaction kept as a structured
    fold; topic memory of KEPT sessions — the owner's alone, personal values
    never indexed; search over sessions by words and meaning, fused."
-  (:require [clojure.string :as str]
+  (:require [clojure.data.json :as json]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [loretile.fold :as fold]
             [loretile.handles :as h]
@@ -50,7 +51,19 @@
             [st3 t3] (h/kept st2 "urn:g:a" "validate-json" {} js)]
         (is (str/includes? t3 "@r2")) (is (str/includes? t3 "columns: ref, ok, problems"))
         (let [p (h/run st3 "urn:g:a" "result" {"handle" "@r2" "offset" 5 "limit" 2 "fields" ["ref"]})]
-          (is (str/includes? p "{\"ref\":\"x5\"}")) (is (not (str/includes? p "problems"))))))))
+          (is (str/includes? p "{\"ref\":\"x5\"}")) (is (not (str/includes? p "problems"))))))
+    ;; a check of forty queues: one has a wrong field, none has its team — only the forty links were kept (2026-12-25)
+    (testing "every list of an object is kept, a row naming a problem first; its plain values told"
+      (let [pad (apply str (repeat 300 "x"))
+            js (json/write-str {:ok false
+                                :items (for [i (range 40)] (cond-> {:ref (str "q" i) :ok (not= i 37)} (= i 37) (assoc :problems [{:field "nonsense" :message "unknown field"}])))
+                                :gaps (for [i (range 40)] {:ref (str "q" i) :relation "owned-by" :to pad})})
+            [st4 t4] (h/kept h/empty-store "urn:g:a" "validate-json" {} js)
+            found (h/run st4 "urn:g:a" "result-find" {"handle" "@r1" "query" "nonsense"})]
+        (is (str/includes? t4 "80 rows")) (is (str/includes? t4 "{\"ok\":false}") "not ok: said in the preview")
+        (is (re-find #"first rows:\n\{[^\n]*\"q37\"[^\n]*nonsense" t4) "the wrong field is the first row")
+        (is (str/includes? found "1 of 80 rows match")) (is (str/includes? found "\"list\":\"items\""))
+        (is (str/includes? (h/run st4 "urn:g:a" "result-find" {"handle" "@r1" "query" "owned-by q5"}) "\"list\":\"gaps\""))))))
 
 (deftest a-compaction-is-a-structured-fold
   (let [f (h/fold-of "Вот: {\"gist\":\"Строим онтологию кредитов\",\"facts\":[\"тип Loan\"],\"decisions\":[\"лимит 50 000\"],\"open\":[\"кто подписывает выше 1 М?\"],\"handles\":[]}"

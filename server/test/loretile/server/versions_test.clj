@@ -5,6 +5,7 @@
    counted, hashed per node; a versioned URN read back; a viewer refused; the
    hash stable across a re-seed of the same declarations."
   (:require [clojure.test :refer [deftest is testing]]
+            [loretile.fold :as fold]
             [loretile.server.config :as config]
             [loretile.server.graphs :as graphs]
             [loretile.server.main :as main]
@@ -189,6 +190,18 @@
     (testing "refused: a taken URN, an unpublished version"
       (is (= 409 (first (versions/create-pinned! P {:ontology (str O ":1.0.0")}))))
       (is (= 404 (first (versions/create-pinned! "urn:test:pins:other" {:ontology (str O ":7.0.0")})))))
+    (testing "its ontology's question is counted, though a graph pinned before 2026-12-26 holds the pattern in strings, as the snapshot does"
+      (write! "urn:test:pins:asks" [:graph-set {:ontology "ontology" :title "Asks"}] [:node-set "Person" {:title "Person"}] [:node-set "Move" {:title "Move"}]
+              [:edge-set "Person" :makes "Move" {:label "makes"}]
+              [:node-set "q1" {:is :cq :question "Who makes a move?" :pattern {:relation :makes :from-type :Person}}])
+      (is (= 200 (first (publish! "urn:test:pins:asks" "1.0.0"))))
+      (doseq [[g copy-op] [["urn:test:pins:asked" versions/copy-op-of]
+                           ["urn:test:pins:asked-old" (let [f versions/copy-op-of]
+                                                        (fn [v] (update-in (f v) [1 :ontology-cqs 0 :pattern] (fn [p] (into {} (for [[k x] p] [(name k) (name x)]))))))]]]
+        (with-redefs [versions/copy-op-of copy-op] (is (= 200 (first (versions/create-pinned! g {:ontology "urn:test:pins:asks:1.0.0"})))))
+        (is (= [{:relation :makes :from-type :Person}] (map :pattern (:cqs (graphs/report g)))))
+        (is (= [0] (map (comp :asked :check) (:cqs (graphs/report g)))))
+        (is (= [0] (map (comp :asked :check) (fold/cq-report (kg g)))))))
     (testing "an ontology write reaches the live graph, never the pinned one"
       (write! O [:node-set "Bank" {:title "Bank"}])
       (graphs/sync-settled! 15000)

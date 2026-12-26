@@ -10,7 +10,7 @@ const puppeteer = require('puppeteer-core');
 const G = require('./lib/graphs');
 const fs = require('fs');
 
-const { startApp } = require('./lib/app');
+const { startApp, appendEdn } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); if (!ok) failures++; };
@@ -109,6 +109,20 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   check((await page.$$('.cq-row')).length === 2, 'and both questions, checked over the graph');
 
   await page.screenshot({ path: 'test/shot-probe.png' });
+
+  // a question whose new relation ends at an INTERFACE: the interface keeps its title (2026-12-26: it became its id)
+  const oid = (await page.evaluate(() => localStorage.getItem('loretile-graphs'))).match(/:ontology "(urn:[^"]+)"/)[1];
+  const rows = async () => JSON.parse(await (await app.op('rows', { graph: oid })).text());
+  await appendEdn(BASE, oid, `{:after ${(await rows()).head} :events [{:ev/id "c-1" :ev/ns "${oid}" :ev/actor "a-colleague" :ev/ts ${Date.now()} :ev/type :change :ops [[:node-set "signed" {:title "Подписываемое" :definition "Есть подпись." :kind :interface}]]}]}`);
+  await page.evaluate((s) => { window.__script = s; }, [{ cqs: [{ question: 'Кто подписал X?', relation: { id: 'signed-by', label: 'подписано', inverse: 'подписал', from: 'signed', to: 'role' }, asks_from: 'signed', new: true }], pitfalls: [], note: 'Один вопрос.' }]);
+  await page.click('.probe-ontology');
+  await page.waitForSelector('.card-cq-draft .cq-draft-accept', { timeout: 15000 }).catch(() => {});
+  await page.evaluate(() => document.querySelector('.card-cq-draft .cq-draft-accept').click());
+  await page.waitForFunction(() => !document.querySelector('.card-cq-draft'), { timeout: 15000 }).catch(() => {});
+  const end = await rows(), signed = (end.nodes.find((n) => n[0] === 'signed') || [])[2] || {};
+  check(signed.title === 'Подписываемое' && signed.definition === 'Есть подпись.' && end.edges.some((e) => e[1].from === 'signed' && e[1].type === ':signed-by' && e[1].to === 'role')
+        && !(await page.$('.card-cq-draft')) && /Кто подписал X/.test(await allLogs()),
+    'a relation that ends at an interface joins it, the interface keeps its words, the question is recorded: ' + JSON.stringify([signed.title, signed.kind]));
   await browser.close();
   await app.stop();
   console.log(failures ? `\n${failures} FAILED` : '\nALL PASSED');

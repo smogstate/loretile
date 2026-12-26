@@ -634,14 +634,20 @@
                              [:edge-set "take-order" :changes "order" {}] [:edge-set "order" :lives-in "crm" {}]
                              [:edge-set "order-line" :part-of "order" {}] [:edge-set "invoice" :produces "invoice-doc" {}]
                              [:edge-set "take-order" :governed-by "limit" {}] [:edge-set "o2c" :measured-by "dso" {}]
-                             [:edge-set "sales" :belongs-to "sales-team" {}])])]
+                             [:edge-set "sales" :belongs-to "sales-team" {}]
+                             ;; what a wiki would have held (Harness § 8.1): how, why, what goes wrong
+                             (node "take-an-order" :HowTo) (node "limit-50k" :Decision {"reason" "Above it money was lost" "decided" "2024-03-01T00:00:00Z"})
+                             (node "no-stock-list" :Problem {"effect" "Orders are promised that cannot be delivered"})
+                             [:edge-set "take-an-order" :explains "take-order" {}] [:edge-set "limit-50k" :reason-for "limit" {}]
+                             [:edge-set "limit-50k" :decided-by "sales-team" {}] [:edge-set "no-stock-list" :occurs-in "take-order" {}])])]
          (is (:ontology-graph? model) "an ontology graph")
          (is (nil? (typing/problems v)) "the model check finds nothing")
-         (is (= #{:Process :Step :Role :Team :System :BusinessObject :Document :Rule :Measure} (set (map :id (:node-types v)))))
+         (is (= #{:Process :Step :Role :Team :System :BusinessObject :Document :Rule :Measure :HowTo :Decision :Problem} (set (map :id (:node-types v)))))
          (is (= :follows (profile/ordering-relation v)) "the steps' order is the one ordering relation")
          (is (some? copy) "whole: a data graph can take it")
-         (is (= 11 (count (:concepts data))) "a data graph on it takes nodes of its types")
-         (is (= 13 (count (remove #(= :grounded-in (:type %)) (:edges data)))) "and links of its relations")
+         (is (= 14 (count (:concepts data))) "a data graph on it takes nodes of its types")
+         (is (= 17 (count (remove #(= :grounded-in (:type %)) (:edges data)))) "and links of its relations")
+         (is (some? (f/guard data (ch [:edge-set "no-stock-list" :reason-for "limit" {}]))) "a problem is nobody's reason: only a decision is")
          (is (= #{"core/Rated" "core/Owned" "core/Party"} (set (filter #(str/starts-with? % "core/") (map :to (filter #(#{:implements} (:type %)) (:edges model))))))
              "its criticality and owner are Core's: Process and System rated, Process, System and BusinessObject owned, Team a party")
          (is (nil? (get-in model [:concepts "Rated"])) "no own Rated beside core/Rated")
@@ -1341,6 +1347,58 @@
        [:edge-set "role" :performs "process" {:label "выполняет" :inverse "выполняется"}]
        [:edge-set "process" :governed-by "rule" {:label "регулируется"}])])
 
+;; the same URN as a symbol was asked about by nobody who asks for its text (graphs/unseen)
+(deftest an-ontology-is-named-by-its-id
+  (let [g (fn [o] (f/guard (f/kg []) (ch [:graph-set {:ontology o}])))]
+    (is (every? nil? (map g [nil f/types-ontology "urn:loretile:model:hr"])))
+    (is (nil? (g "software")) "text that is no graph's id: a file's own vocabulary (kg/loretile/loretile.edn)")
+    (is (= [:invalid-schema] (distinct (map (comp :error g) ['urn:loretile:model:hr :urn:loretile:model:hr {:graph "urn:loretile:model:hr"} ["urn:loretile:model:hr"] 7 false]))))))
+
+;; «works in» was stored as :works in, two words: the graph never read again, and the
+;; server never started again (2026-12-26). One check, where every write is judged
+(deftest an-id-is-stored-only-when-it-reads-back
+  (let [onto (f/kg shop-ontology)
+        rel (fn [r] (f/guard onto (ch [:edge-set "role" (keyword r) "rule" {}])))
+        type* (fn [id] (f/guard onto (ch [:node-set id {:title "T"}])))]
+    (testing "an odd id that reads back is an id: dots, slashes, umlauts, Cyrillic, a digit first"
+      (doseq [id ["works-in" "a.b.c" "a/b" "a/b/c" "Größe" "über/x.y" "работает-в" "Лицо" "a_b" "a:b" "a#b" "a'b" "x1" "1a" "nil" "true"]]
+        (is (contains? #{nil :own-name-slash} (:error (rel id))) (str id ": stored, or refused for its «/» as before"))
+        ;; the store's reader is the server's: the browser's takes no second «/»
+        #?(:clj (is (= id (subs (str (reader/read-string (pr-str (keyword id)))) 1)) (str id " is read back")))))
+    (testing "as a type too (a «/» is an include's)"
+      (doseq [id ["a.b.c" "Größe" "Лицо" "a_b" "1a"]] (is (nil? (type* id)) id)))
+    (testing "one that would not is refused in words that name it"
+      ;; the last four: a word to the server's reader, a space to the browser's
+      (doseq [id ["works in" "a,b" "a(b)" "a[b" "a{b}" "a\"b" "a;b" "a@b" "a~b" "a`b" "a^b" "a\\b" "a\nb" "a:" ""
+                  "a\u00a0b" "a\u2007b" "a\u202fb" "a\ufeffb"]]
+        (is (= :unreadable-id (:error (rel id))) (pr-str id))
+        (is (= id (:id (rel id))))
+        (is (str/includes? (:detail (rel id)) (pr-str id)))
+        (when (seq id) (is (= :unreadable-id (:error (type* id))) (pr-str id)))))
+    (testing "wherever it stands in the event: a property's name, a language, beside the ops"
+      (is (= "my key" (:id (f/guard onto (ch [:graph-set {(keyword "my key") 1}])))))
+      (is (= :unreadable-id (:error (f/guard onto (assoc (ch [:node-set "a" {:title "A"}]) (keyword "ev" "my key") 1))))))
+    (testing "no op or event holds what its text would not give back: a bare word, a value nested past 100 levels"
+      (let [nested (fn [n] (nth (iterate vector "x") n))
+            why (fn [e] (let [{:keys [error detail]} (f/guard onto e)] (when error [error (re-find #"bare word|nested more than 100" (str detail))])))]
+        (is (= [:invalid-schema "bare word"] (why (ch [:graph-set {:title 'foo}])) (why (ch [:node-set "role" {:tags ['foo]}]))
+               (why (ch [:edge-set "role" :performs "process" {:justification 'foo}])) (why (assoc (ch [:node-set "role" {:title "R"}]) :note 'foo))))
+        (is (nil? (why (ch [:node-set "role" {:properties {"p" (nested 100)}}]))))
+        (is (= [:invalid-schema "nested more than 100"] (why (ch [:node-set "role" {:properties {"p" (nested 101)}}]))
+               (why (ch [:edge-set "role" :performs "process" {:properties {"p" (nested 999)}}]))))
+        (is (nil? (why (ch [:node-set "role" {:title "R \ud83d\ude00"}]))) "an emoji is a letter (half of one: graphs_test, the server alone meets it)")))
+    (testing "a relation named «/» is no name of an ontology's own, as a type is not"
+      (is (= :own-name-slash (:error (type* "/")) (:error (rel "/")))))
+    (testing "a bad id already there can be taken out"
+      (let [old (f/apply-event onto (ch [:edge-set "role" (keyword "works in") "rule" {}]))]
+        (is (nil? (f/guard old (ch [:edge-remove "role" (keyword "works in") "rule"]))))))
+    (testing "a string is a string: free properties, titles and a data graph's ids hold anything"
+      (is (nil? (f/guard onto (ch [:node-set "role" {:title "a b, (c)" :properties {"my key" "x y"}}])))))
+    (testing "validation names every item"
+      (is (= [[0 "works in"] [2 "Big Firm"]]
+             (for [{:keys [op id error]} (:problems (f/every-problem (f/map-reader onto) (ch [:edge-set "role" (keyword "works in") "rule" {}] [:node-set "ok" {:title "Ok"}] [:node-set "Big Firm" {:title "F"}]) []))
+                   :when (= :unreadable-id error)] [op id]))))))
+
 (deftest an-ontology-is-an-ordinary-graph
   (let [onto (f/kg shop-ontology)
         v (f/vocabulary onto)]
@@ -1808,7 +1866,7 @@ its processes and roles.'''@en .
       (is (rel :extends-x))
       (is (= ["extends → extends-x"] (:renamed report))))
     (testing "what Loretile does not model is counted, never silently dropped"
-      (is (= {:data-properties 1 :individuals 1 :restrictions 1} (:skipped report))))
+      (is (= {:subclasses 1 :data-properties 1 :individuals 1 :restrictions 1} (:skipped report))))
     (testing "the profile is sound and folds into a graph"
       (is (nil? (profile/problems profile)))
       (is (nil? (profile/problems (profile/normalize profile))))
@@ -1974,6 +2032,8 @@ its processes and roles.'''@en .
              ;; made on day 15 elsewhere, merged here on day 30
              (e :concept-accepted :concept (concept "c" "C") :ev/ts 15 :ev/recorded 30)
              (e :concept-discarded :id "a" :ev/ts 25)]]
+    (testing "a time no date holds (nanoseconds, a word) is no day: it blanked the page that listed it"
+      (is (= ["2025-09-06" nil nil nil] (map gt/day [1757202520000 1757202520000000000 "soon" nil]))))
     (testing "nil = the whole log, HEAD"
       (is (= #{"b" "c"} (set (keys (:concepts (f/kg (f/events-as-of log nil))))))))
     (testing "as of day 20: c already existed by its own clock, a not yet removed"

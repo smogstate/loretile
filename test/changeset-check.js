@@ -4,6 +4,7 @@
 // the graph — new topics, EDITS and REMOVALS of existing ones, as cards. A
 // server on a temp dir, the model scripted (the page's api/llm, OpenAI shape).
 // Usage: a built bundle in public/ (npm run dev / make release); node test/changeset-check.js
+require('./lib/tmp');
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -29,7 +30,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
   });
   const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
   try {
-    for (let i = 0; i < 60; i++) { if (await fetch(BASE + 'api/health').then((r) => r.ok, () => false)) break; await sleep(500); }
+    for (let i = 0; i < 240; i++) { if (await fetch(BASE + 'api/health').then((r) => r.ok, () => false)) break; await sleep(500); }
     const page = await browser.newPage();
     page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
     await page.setViewport({ width: 1280, height: 900 });
@@ -121,6 +122,25 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     const acts = await page.$$eval('.card-action', (cs) => cs.map((c) => c.textContent));
     check(/list-changesets/.test(looked) && /apply-changeset/.test(looked), 'the assistant is offered list-changesets and apply-changeset');
     check(acts.length === 1 && /Взять изменение «Скидки для постоянных клиентов»/.test(acts[0]), 'a pending changeset becomes a one-tap card; an unknown id is dropped');
+
+    // --- on an ONTOLOGY graph: a person picked it, so it may change the words of a type and a relation ----
+    const onto = await page.evaluate(() => loretile.store.new_ontology_graph_BANG_('Магазин'));
+    await sleep(800);
+    await append('{:ev/type :change :ops [[:node-set "Customer" {:title "Покупатель" :definition "Кто платит." :color "#112233"}] [:node-set "Order" {:title "Заказ" :definition "Что купили."}] [:edge-set "Customer" :places "Order" {:label "делает" :inverse "сделан"}]]}');
+    await sleep(500);
+    check((await post(`---\ngraph: ${onto}\nid: STORY-3\ntitle: Клиенты\n---\n# Клиенты\n\nПокупатель теперь называется «клиент», он оформляет заказ.\n`)).status === 201, 'a changeset for an ontology graph is stored');
+    await page.goto(BASE, { waitUntil: 'networkidle0' }); await page.reload({ waitUntil: 'networkidle0' }); await sleep(800);
+    await page.evaluate(() => { window.__script = [{ types: [{ id: 'Customer', label: 'Клиент', description: 'У кого есть договор.' }], relations: [{ id: 'places', label: 'оформляет', from: 'Customer', to: 'Order' }], note: 'Переименовано.' }]; });
+    await page.click('.burger'); await sleep(300);
+    await page.evaluate(() => [...document.querySelectorAll('.changeset-row')].find((r) => /Клиенты/.test(r.textContent)).click());
+    for (let i = 0; i < 60 && (await page.$$('.cards .card')).length < 2; i++) await sleep(200);
+    const says = await page.$$eval('.cards .card', (cs) => cs.map((c) => c.textContent).join(' | '));
+    check(/Покупатель → Клиент/.test(says) && /делает → оформляет/.test(says) && !/останутся/.test(says), 'its cards say what changes, old → new: ' + says);
+    for (const b of ['.type-accept', '.relation-accept']) { await page.evaluate((b) => { const e = document.querySelector('.cards ' + b); if (e) e.click(); }, b); await sleep(1000); }
+    const held = JSON.parse(await fetch(BASE + 'api/graph/rows', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: onto }) }).then((r) => r.text()));
+    const cust = held.nodes.find((n) => n[0] === 'Customer')[2], places = held.edges.map((e) => e[1]).find((e) => e.type === ':places');
+    check(cust.title === 'Клиент' && cust.definition === 'У кого есть договор.' && cust.color === '#112233' && places.label === 'оформляет' && places.inverse === 'сделан',
+      'accepted, the type and the relation are renamed on the server, the rest stays: ' + JSON.stringify([cust.title, cust.definition, cust.color, places.label, places.inverse]));
   } catch (e) {
     console.log('CHECK CRASHED', e.message); failures++;
   } finally {

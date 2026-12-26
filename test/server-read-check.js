@@ -36,6 +36,11 @@ const gateway = http.createServer((req, res) => {
     seen.push(user);
     let text;
     if (String(b.system).includes('одно и то же')) text = '{"same": false, "why": "разное"}';
+    else if (String(b.system).includes('ВИДЫ вещей')) {
+      const part = user.slice(user.indexOf('Часть '));
+      text = JSON.stringify({ types: [...part.matchAll(/Вид: (\S+)/g)].map(([line, t]) => ({ id: t, label: t, description: 'машина', evidence: line,
+        fields: { 'l/100km': { value: 'number' }, 'max speed': { value: 'number' } } })), relations: [] });
+    }
     else {
       const part = user.slice(user.indexOf('Часть '));
       const terms = [...part.matchAll(/Термин: ([^—\n]+) — ([^\n]+)/g)];
@@ -59,6 +64,11 @@ fs.writeFileSync(C, 'Залоги.\nТермин: Поручительство �
 fs.writeFileSync(D, 'Ставки.\nТермин: Ключевая ставка — ставка центрального банка\n');
 fs.writeFileSync(A, 'Кредитное руководство.\nТермин: Кредитный комитет — решает о кредитах выше лимита\nТермин: Скоринг — оценка заёмщика\n');
 fs.writeFileSync(B, 'Кредитная политика.\nТермин: Кредитный комитет — утверждает лимиты\nТермин: Залог — обеспечение кредита\n');
+
+const E = path.join(dir, 'trucks.md');
+const F = path.join(dir, 'buses.md');
+fs.writeFileSync(E, 'Машины.\nВид: Truck\n');
+fs.writeFileSync(F, 'Машины.\nВид: Bus\n');
 
 const SEED = '[{:ev/id "e1" :ev/ns "demo" :ev/actor "t" :ev/ts 1 :ev/type :change :ops [[:node-set "loan" {:title "Кредит" :definition "деньги в долг" :status :accepted}]]}]';
 
@@ -109,6 +119,7 @@ async function slashSessions(page) {
   try {
     await app.seed('demo', SEED);
     await app.seed('other', SEED);
+    await app.seed('cars', '[{:ev/id "e1" :ev/ns "cars" :ev/actor "t" :ev/ts 1 :ev/type :change :ops [[:graph-set {:title "Машины" :ontology "ontology"}] [:node-set "Car" {:title "Машина"}]]}]');
     const vera = await browser.createBrowserContext();
     let page = await open(vera, app, 'a-vera');
 
@@ -214,6 +225,19 @@ async function slashSessions(page) {
     await page.evaluate(() => loretile.store.switch_graph_BANG_('urn:loretile:graph:demo'));
     const back = await until(async () => (await page.$$eval('.card', (cs) => cs.filter((c) => /Поручительство|Ключевая ставка/.test(c.textContent)).length)) === 2, 10000);
     check(back, '9. back on its home graph: its two cards');
+
+    // 10. an ontology graph: a proposed type whose fields' names no EDN keyword can hold (2026-12-26: every card was lost, unsaid)
+    const cars = await (await browser.createBrowserContext()).newPage();
+    await cars.goto(app.base, { waitUntil: 'networkidle0' });
+    await cars.evaluate(() => { localStorage.setItem('loretile-graphs', '[{:id "urn:loretile:graph:cars" :title "Машины"}]'); localStorage.setItem('loretile-graph', '"urn:loretile:graph:cars"');
+      localStorage.setItem('loretile-author', '{:id "a-vera" :name "a-vera"}'); localStorage.setItem('loretile-locale', 'ru');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1'); });
+    await cars.goto(app.base + '#/chat', { waitUntil: 'networkidle0' }); await cars.reload({ waitUntil: 'networkidle0' }); await app.loaded(cars);
+    await readOnServer(cars, E, F);
+    const types = await until(async () => { const n = await cars.$$eval('.card-type', (cs) => cs.map((c) => c.textContent)); return n.length === 2 && n; }, 30000);
+    check(types && types.every((t) => /l\/100km/.test(t) && /max speed/.test(t)), '10. an ontology: both types offered, their fields by their whole names ' + JSON.stringify(types));
+    await cars.evaluate(() => document.querySelectorAll('.card-type .type-accept').forEach((b) => b.click()));
+    check(await until(async () => { const e = await app.events('cars'); return /"Truck"/.test(e) && /"Bus"/.test(e) && (e.match(/"l\/100km"/g) || []).length >= 2; }, 10000), '10. accepted: in the graph, their fields\' names whole');
   } finally {
     await browser.close();
     gateway.close();

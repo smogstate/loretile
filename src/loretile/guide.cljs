@@ -55,9 +55,9 @@
       (-> (tools/converse!
            {:system (system) :user said :parse parse :task :tutor
             :ctx {:kg (store/kg) :graph-id @store/current :allowed reads}
-            :on-call (fn [{:keys [name args]}]
-                       (swap! msgs conj {:who :trace :text (t :chat/tool-used {"{tool}" (tools/trace-text name args)})}))
-            :on-limit #(swap! msgs conj {:who :sys :text (t :chat/tool-limit)})})
+            :on-call (fn [{:keys [name args refused?]}]
+                       (swap! msgs conj {:who :trace :text (t (if refused? :chat/tool-refused :chat/tool-used) {"{tool}" (tools/trace-text name args)})}))
+            :on-limit #(swap! msgs conj {:who :sys :text (t (if % :chat/tool-stalled :chat/tool-limit))})})
           (p/then (fn [reply]
                     (when (or (seq (:note reply)) (some? (:ui reply)))
                       (swap! msgs conj (merge {:who :llm :text (str (:note reply))} (a2ui/take! surfaces (:ui reply)))))

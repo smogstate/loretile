@@ -12,10 +12,15 @@
             [loretile.schema]
             [loretile.server.cache :as cache]
             [loretile.server.config :as config]
+            [loretile.server.conversation-store :as conversation-store]
+            [loretile.server.conversations :as conversations]
             [loretile.server.demos]
             [loretile.server.events :as events]
             [loretile.server.galaxies :as galaxies]
             [loretile.server.graphs :as graphs]
+            [loretile.server.home :as home]
+            [loretile.server.kpi :as kpi]
+            [loretile.server.main :as main]
             [loretile.server.migrate :as migrate]
             [loretile.server.patch :as patch]
             [loretile.server.projection :as proj]
@@ -730,7 +735,13 @@
         (is (= "Курс" (get-in k [:graph :title])) "the graph-set's other properties kept")))
     (testing "read-only, never removed"
       (is (= :demo-read-only (get-in (graphs/append! model [(ev "w1" model)] 1) [:error :error])))
-      (is (= 409 (:status (graphs/delete! model)))))))
+      (is (= 409 (:status (graphs/delete! model)))))
+    ;; nor a pack: its id kept as deleted, it would never be seeded again (an example demo may go: below)
+    (testing "a shipped pack is kept"
+      (let [core (loretile.schema/pack-id "core")]
+        (is (= 409 (:status (graphs/delete! core))))
+        (is (graphs/exists? core))
+        (is (not (graphs/deleted? core)))))))
 
 ;; a site's graph from before models existed — stored unbound, its topics
 ;; tagged — binds to the Learning model at start, once; one the model cannot
@@ -761,6 +772,128 @@
       (let [n (:events (graphs/kg-of old))]
         (is (not (contains? (migrate/migrate!) old)))
         (is (= n (:events (graphs/kg-of old))))))))
+
+;; S1 (2026-12-26): a relation «works in» written through the patch API was stored as
+;; :works in; a graph made on it answered with a parser's message, and the next start failed
+(defn- patch! [m] (patch/apply! (json/read-str (json/write-str (assoc m :id (str (random-uuid)))) :key-fn keyword) "api"))
+
+(deftest nothing-is-stored-that-does-not-read-back
+  (let [o "urn:test:reads:onto" d "urn:test:reads:data"
+        types [{:id "Person" :title "Person"} {:id "Firma.Größe" :title "Firma"}]
+        said #(re-find #"\"works in\" cannot be stored as an id: a relation or type id has no spaces" (str %))]
+    (testing "the patch: 422 in words that name the id, and no graph is made"
+      (let [[st body] (patch! {:graph o :create {:title "O" :ontology "ontology"} :nodes types :edges [{:from "Person" :relation "works in" :to "Firma.Größe"}]})]
+        (is (= [422 :unreadable-id] [st (:error body)]))
+        (is (said (:detail body)))
+        (is (not (graphs/exists? o)))))
+    (testing "events appended (the browser, a session, a copy, an import): the same guard"
+      (let [e {:ev/id "r1" :ev/ns o :ev/actor "t" :ev/ts 1 :ev/type :change
+               :ops [[:graph-set {:title "O" :ontology "ontology"}] [:node-set "a" {:title "A"}] [:edge-set "a" (keyword "works in") "a" {}]]}]
+        (is (= :unreadable-id (:error (:error (graphs/append! o [e] 0)))))
+        (is (= :unreadable-id (:error (:error (binding [graphs/*seeding* true] (graphs/append! o [e] 0))))) "the shipped logs' path too")))
+    (testing "half of a surrogate pair, wherever a text or an id stands: UTF-8 has none, it came back as «?»"
+      (doseq [n [{:id "h" :title "R\ud83d"} {:id "h" :title "R" :properties {"a\ud800" 1 "a\ud801" 2}} {:id "h" :title "R" :properties {:a ["\ud800"]}}]
+              :let [[st body] (patch! {:graph o :create {:title "O" :ontology "ontology"} :nodes [n]})]]
+        (is (= [422 :invalid-schema] [st (:error body)]) (pr-str n))
+        (is (re-find #"surrogate pair" (str (:detail body)))))
+      (doseq [m [{:nodes [{:id "h\udc00" :title "R"}]} {:nodes types :edges [{:from "Person" :relation "a\ud800" :to "Person"}]}]]
+        (is (= [422 :unreadable-id] ((juxt first (comp :error second)) (patch! (assoc m :graph o :create {:title "O" :ontology "ontology"})))) "a type's id, a relation's")))
+    (testing "the four marks this reader takes in a word and the browser's for a space"
+      (doseq [r ["a\u00a0b" "a\u2007b" "a\u202fb" "a\ufeffb"]]
+        (is (= [422 :unreadable-id] ((juxt first (comp :error second)) (patch! {:graph o :create {:title "O" :ontology "ontology"} :nodes types :edges [{:from "Person" :relation r :to "Person"}]}))) (pr-str r))))
+    (testing "odd ids that read back are ids as before, through a stored graph and back"
+      (is (= 200 (first (patch! {:graph o :create {:title "O" :ontology "ontology"} :nodes types :edges [{:from "Person" :relation "работает-в.фирме" :to "Firma.Größe"}]}))))
+      (is (= 200 (first (patch! {:graph d :create {:title "D" :ontology o} :nodes [{:id "a b" :type "Person" :title "A"} {:id "f" :type "Firma.Größe" :title "F"}]
+                                 :edges [{:from "a b" :relation "работает-в.фирме" :to "f"}]}))))
+      (is (= [(keyword "работает-в.фирме")] (for [e (:events (graphs/events-after d 0)) [op _ rel] (:ops e) :when (= :edge-set op)] rel))))
+    (is (= [422 :invalid-schema] ((juxt first (comp :error second)) (patch! {:graph d :nodes [{:id "h\udc00" :type "Person" :title "R"}]}))) "a data node's id")
+    (graphs/delete! d) (graphs/delete! o)))
+
+(deftest an-old-bad-id-is-taken-out
+  (doseq [[i id] (map-indexed vector ["works in" "a\"b" "a {" "/"])
+          :let [o (str "urn:test:oldid:onto" i) d (str "urn:test:oldid:data" i)
+                works {:from "Person" :relation id :to "Firm"}]]
+    ;; as a build before the check stored it
+    (with-redefs [loretile.schema/unstorable (constantly nil) loretile.fold/included-name? (constantly false)]
+      (is (= 200 (first (patch! {:graph o :create {:title "O" :ontology "ontology"} :nodes [{:id "Person" :title "Person"} {:id "Firm" :title "Firm"}]
+                                 :edges [works {:from "Person" :relation "knows" :to "Person"}]})))))
+    (is (= (if (= "/" id) 200 422) (first (patch! {:graph d :create {:title "D" :ontology o} :nodes [{:id "a" :type "Person" :title "A"}]}))) (str id ": its copy is refused; «/» reads back"))
+    (is (= [200 true] ((juxt first (comp :stored second)) (patch! {:graph o :remove {:edges [works]}}))) (str id ": stored, and answered so"))
+    (is (= [:knows] (map :type (:edges (:kg (graphs/kg-of o))))))
+    (is (= 200 (first (patch! {:graph d :create {:title "D" :ontology o} :nodes [{:id "a" :type "Person" :title "A"}]}))) "a data graph is made on it now")
+    (is (true? (graphs/sync-settled! 10000)))
+    (is (= #{:knows :grounded-in} (set (map :id (:relations (:profile (graphs/heads d)))))))
+    (graphs/delete! d) (graphs/delete! o)))
+
+(deftest an-identity-by-any-name
+  ;; no JSON path of SQLite's names one with a backslash or a zero byte: 502, or the copy never came
+  (doseq [[i f] (map-indexed vector ["a\\" "a\\b" "a\u0000b" "a\"b"])
+          :let [o (str "urn:test:oddkey:onto" i) d (str "urn:test:oddkey:data" i)
+                type* (fn [id] {:id "T" :title "T" :properties {:fields {f {:value "text" :required true} "code" {:value "text" :required true}} :identity id}})
+                x (fn [id v] {:id id :type "T" :title id :properties {f v :code v}})]]
+    (is (= 200 (first (patch! {:graph o :create {:title "O" :ontology "ontology"} :nodes [(type* "code")]}))) (pr-str f))
+    (is (= 200 (first (patch! {:graph d :create {:title "D" :ontology o} :nodes [(x "a" "1")]}))))
+    (is (= 200 (first (patch! {:graph o :nodes [(type* f)]}))) "its identity from now on")
+    (is (true? (graphs/sync-settled! 10000)))
+    (is (= f (:identity (first (:node-types (:profile (graphs/heads d)))))) "the data graph has the copy")
+    (is (= [422 :identity-taken] ((juxt first (comp :error second)) (patch! {:graph d :nodes [(x "b" "1")]}))) "and keeps it")
+    (is (= 200 (first (patch! {:graph d :nodes [(x "b" "2")]}))))
+    (graphs/delete! d) (graphs/delete! o)))
+
+(deftest a-broken-graph-breaks-only-itself
+  (let [bad "urn:test:broken:data" odd "urn:test:broken:summary" good "urn:test:broken:good"
+        st (graphs/event-store)
+        row! (fn [sql & ps] (apply proj/exec! @graphs/db sql ps))
+        text "{:ev/id \"b1\" :ev/ns \"g\" :ev/actor \"t\" :ev/ts 1 :ev/type :change :ops [[:edge-set \"a\" :works in \"b\" {}] [:node-set \"q\" {:is :question}]]}\n"
+        broken? (fn [gid f] (= gid (:unreadable (ex-data (try (f) (catch Exception e e))))))]
+    (graphs/append! good [(assoc (ev "a" good) :ev/id "g1")] 0)
+    ;; as an older server left them: its events, its heads — and one whose summary went the same way
+    (row! "INSERT INTO events (graph, batch, body) VALUES (?,1,?)" bad text)
+    (row! "INSERT INTO graph_summary (graph, seq, meta) VALUES (?,1,?)" bad (pr-str {:id bad :title "Сломан" :events 1 :ontology "urn:test:broken:onto"}))
+    (row! "INSERT INTO heads (graph, seq, last_id, fold, props) VALUES (?,1,'b1',?,?)" bad (str proj/projection-version) "{:profile {:relations [{:id :works in}]}}")
+    (row! "INSERT INTO events (graph, batch, body) VALUES (?,1,?)" odd text)
+    (row! "INSERT INTO graph_summary (graph, seq, meta) VALUES (?,1,?)" odd "{:id \"x\" :works in :b}")
+    (testing "asked itself it says so in plain words, whatever is read of it"
+      (doseq [f [#(graphs/heads bad) #(graphs/events-after bad 0) #(graphs/view bad {}) #(graphs/kg-of bad) #(graphs/kg-of odd)
+                 #(patch! {:graph bad :nodes [{:id "n" :title "N"}]})]]
+        (is (or (broken? bad f) (broken? odd f)))))
+    (testing "the lists hold every graph, it among them"
+      (let [by (into {} (map (juxt :id identity)) (graphs/list-graphs))]
+        (is (= "Сломан" (:title (by bad))))
+        (is (= odd (:title (by odd))) "no summary: its id for a title")
+        (is (some? (by good)))
+        (is (= [] (graphs/data-graphs-of odd)) "what a write asks: which graphs an ontology's copies go to"))
+      (is (true? (graphs/exists? odd))))
+    (testing "the passes of the start go over it"
+      (is (map? (migrate/migrate!)))
+      (is (map? (conversations/migrate!)))
+      (is (not (contains? (set (map first (conversation-store/rows "SELECT graph FROM conversations_migrated"))) bad))
+          "not marked done: its questions are still its own, should it be restored")
+      (is (contains? (set (map first (conversation-store/rows "SELECT graph FROM conversations_migrated"))) good)))
+    (testing "the KPIs, Home and the conversations of every graph"
+      (conversation-store/exec! "INSERT INTO conversations (id, graph, target, status, opened, messages, changed) VALUES ('cb',?,?,'open',?,?,1)"
+                                bad (json/write-str {:kind "node" :id "a"}) (json/write-str {:by "a-t" :at 1}) (json/write-str [{:id "m" :author "a-t" :name "T" :at 1 :text "про сломанный"}]))
+      (is (= 200 (first (kpi/api {:days 30} #{bad odd good}))))
+      (is (broken? bad #(kpi/api {:days 30 :graph bad} #{bad odd good})) "asked alone, it says so")
+      (is (= "ok" (:state (home/run {:kind "not-reviewed"} {:id "a-t"} #{bad odd good}))))
+      (is (= "needs-fix" (:state (home/run {:kind "query" :graph bad :query "MATCH (n) RETURN n"} {:id "a-t"} (constantly true)))))
+      (is (= [["a" nil]] (map (juxt :title :removed) (:conversations (conversations/listed {:visible? #{bad good}}))))
+          "listed under the node's id, not as removed"))
+    (testing "the door's answer: 500 and the words, not a parser's message under 502"
+      (let [out (java.io.ByteArrayOutputStream.) st (atom nil)
+            ex (proxy [com.sun.net.httpserver.HttpExchange] []
+                 (getRequestMethod [] "POST") (getRequestURI [] (java.net.URI. "/api/graph/events"))
+                 (getRequestHeaders [] (doto (com.sun.net.httpserver.Headers.) (.add "Content-Type" "application/json")))
+                 (getRequestBody [] (java.io.ByteArrayInputStream. (.getBytes (json/write-str {:graph bad}) "UTF-8")))
+                 (getResponseHeaders [] (com.sun.net.httpserver.Headers.)) (sendResponseHeaders [s _] (reset! st s))
+                 (getResponseBody [] out) (close []))]
+        (.handle ^com.sun.net.httpserver.HttpHandler (#'main/handler) ex)
+        (is (= 500 @st))
+        (is (re-find #"^graph urn:test:broken:data cannot be read" (get (json/read-str (.toString out "UTF-8")) "error")))))
+    (testing "it can be deleted"
+      (is (= {:deleted bad} (graphs/delete! bad)))
+      (is (= {:deleted odd} (graphs/delete! odd)))
+      (is (not-any? #{bad odd} (map :id (graphs/list-graphs)))))))
 
 (deftest a-graph-lists-its-courses
   ;; the learner's catalog lists the courses of graphs not opened yet (novice walk 2026-12-06)

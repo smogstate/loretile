@@ -3,9 +3,12 @@
 // proxy's session ended and it redirected every request to its login page,
 // which the browser refuses inside the page; a reload fixed it). Here the
 // proxy is played by request interception: every api/ request is answered
-// with a redirect to a login page. The banner says the sign-in expired and
-// offers Reload — not «No connection»; a real network failure still says
-// «No connection»; when requests go through again the banner goes by itself.
+// with a redirect to a login page. The banner says the sign-in ended and
+// offers «Sign in again» — not «No connection», nor one after the other as the
+// pulls go on; a real network failure still says «No connection»; when
+// requests go through again the banner goes by itself. A proxy whose login page
+// is on the same site: the browser would read that page as the answer — an edit
+// is not taken for stored.
 // Usage: node test/signin-check.js
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
@@ -35,6 +38,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     let mode = 'login';
     await page.setRequestInterception(true);
     page.on('request', (req) => {
+      if (mode === 'here' && /\/login$/.test(req.url())) return req.respond({ status: 200, contentType: 'text/html', body: '<!doctype html><title>Sign in</title>' });
+      if (mode === 'here' && /\/api\//.test(req.url())) return req.respond({ status: 302, headers: { location: app.base + 'login' }, body: '' });
       if (!/\/api\//.test(req.url())) return req.continue();
       if (mode === 'login') return req.respond({ status: 302, headers: { location: 'https://login.example.invalid/authorize' }, body: '' });
       if (mode === 'down') return req.abort('failed');
@@ -42,9 +47,15 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     });
     // the next pull fails (the tab becoming visible asks at once)
     await page.evaluate(() => loretile.sync.sync_BANG_(cljs.core.deref(loretile.store.current)));
-    await page.waitForFunction(() => { const e = document.querySelector('div.error .error-text'); return e && /вход истёк/.test(e.textContent); }, { timeout: 15000 }).catch(() => {});
-    check(/Ваш вход истёк — перезагрузите страницу/.test(await banner()), 'a sign-in page answering: the banner says the sign-in expired: ' + await banner());
-    check(!!(await page.$('div.error button.reload')) && !(await page.$('div.error button.retry:not(.reload)')), 'with Reload, not Retry');
+    await page.waitForFunction(() => { const e = document.querySelector('div.error .error-text'); return e && /вход закончился/.test(e.textContent); }, { timeout: 15000 }).catch(() => {});
+    check(/Ваш вход закончился/.test(await banner()), 'a sign-in page answering: the banner says the sign-in ended: ' + await banner());
+    check((await page.$$eval('div.error button.retry', (bs) => bs.map((b) => b.textContent))).join() === 'Войти снова', 'with «Войти снова», not «Повторить»');
+    // the pulls go on failing: the banner says the same, never «No connection» in between
+    await page.evaluate(() => { window.__said = new Set();
+      new MutationObserver(() => window.__said.add(document.querySelector('div.error .error-text')?.textContent || '')).observe(document.body, { subtree: true, childList: true, characterData: true }); });
+    for (let i = 0; i < 3; i++) { await page.evaluate(() => loretile.sync.sync_BANG_(cljs.core.deref(loretile.store.current))); await sleep(700); }
+    const said = await page.evaluate(() => [...window.__said].filter((s) => !/вход закончился/.test(s)));
+    check(said.length === 0, 'the next pulls do not change it: ' + (said.join(' | ') || 'steady'));
 
     // a real network failure stays «No connection»
     await page.evaluate(() => cljs.core.reset_BANG_(loretile.store.last_error, null));
@@ -59,6 +70,13 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.evaluate(() => loretile.sync.sync_BANG_(cljs.core.deref(loretile.store.current)));
     await sleep(1500);
     check(await banner() === '', 'requests go through again: the banner goes by itself');
+
+    // the login page on the same site
+    mode = 'here';
+    const answer = await page.evaluate(() => loretileAppend('{:ev/type :change :ops [[:graph-set {:title "Другое имя"}]]}'));
+    check(/:signed-out/.test(answer || ''), 'a login page on the same site is no answer: the edit is not taken for stored: ' + answer);
+    await sleep(500);
+    check(/Ваш вход закончился/.test(await banner()), 'and the banner says the sign-in ended: ' + await banner());
   } finally {
     await browser.close(); await app.stop();
   }

@@ -140,11 +140,10 @@ async function scenario(browser, label, opts, s3) {
     const gid = await until(() => page.evaluate(() => cljs.core.get(loretile.chat.run.state, cljs.core.keyword('session'))), 10000);
     const done = await until(async () => /готово/.test(await text(page, '.run-card .run-line')), 120000);
     check(done, `${label} 3. the run is done [${await text(page, '.run-card .run-line')}]`);
-    const node = await page.evaluate((g) => fetch('api/graph/node', { method: 'POST', headers: { 'content-type': 'application/edn' },
-      body: `{:graph "${g}" :id "d0" :author {:id "a-vera"}}` }).then((r) => r.text()), gid);
-    const props = (() => { try { return JSON.parse(JSON.parse(node).node[1]).properties; } catch (e) { return {}; } })();
-    check(props["'sha256"] === bigSha && props["'size"] === bigBytes && props["'media-type"] === 'text/markdown' && props["'file"] === 'sha256/' + bigSha,
-      `${label} 3. the session's Document holds the original: ${node.slice(0, 200)}`);
+    // what its Document holds of the original: the server's files_test. The graph door serves no session, not to its author either
+    const door = await page.evaluate((g) => fetch('api/graph/node', { method: 'POST', headers: { 'content-type': 'application/edn' },
+      body: `{:graph "${g}" :id "d0" :author {:id "a-vera"}}` }).then((r) => r.status), gid);
+    check(door === 404, `${label} 3. the session is not served as a graph: ${door}`);
     check(seen.some((u) => u.includes('Термин: Залог')), `${label} 3. the model read the text the store holds`);
     const cards = await until(async () => { const n = await page.$$('.card-passages'); return n.length >= 2 && n; }, 30000);
     check(cards && cards.length === 2, `${label} 3. its candidates as cards (${cards ? cards.length : 0})`);

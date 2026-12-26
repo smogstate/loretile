@@ -1,6 +1,7 @@
 node_modules
 .shadow-cljs
 out
+.tmp
 dist
 .git
 public/js/*

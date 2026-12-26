@@ -38,7 +38,8 @@
             [clojure.string :as str]
             [loretile.profile :as profile]
             [malli.core :as m]
-            [malli.error :as me]))
+            [malli.error :as me]
+            #?(:clj [clojure.data.json :as json])))
 
 (def base-types #{"text" "integer" "number" "boolean" "date-time" "list" "map" "type-ref"})
 
@@ -99,6 +100,16 @@
    what stands before a «/»."
   [k]
   (if (keyword? k) (subs (str k) 1) (str k)))
+
+#?(:clj
+   (defn json-str
+     "`x` as JSON (`opts`: data.json's), a keyword key by its whole `key-name`:
+      THE writer of an answer or a store that may hold names people gave as
+      keyword keys. data.json's own takes the key's `name`: a conversation's
+      card with «km/h» went out, and was stored at the next message, as «h» —
+      and Accept wrote «h» into the graph (2026-12-26)."
+     [x & opts]
+     (apply json/write-str x :key-fn key-name opts)))
 
 (defn json-props
   "Free properties from keywordized JSON: string names all the way down, so

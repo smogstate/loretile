@@ -477,7 +477,8 @@
       (update-in [::touch from] (fnil conj #{}) k) (update-in [::touch to] (fnil conj #{}) k)))
 (defn- d-prop [d k p] (assoc-in d [:props k] p))
 (defn- d-link [d l v] (assoc-in d [:links l] v))
-(defn- d-discard [d k] (update d :discarded (fnil conj []) k))
+;; a key that would not read back is not kept (an old bad id, taken out): the write check refuses it anyway
+(defn- d-discard [d k] (cond-> d (nil? (schema/unstorable k)) (update :discarded (fnil conj []) k)))
 (defn- d-heads [d m] (update d :heads merge m))
 
 (defn- material-stale
@@ -730,6 +731,21 @@
     (when (and (str/includes? nm "/") (not (contains? (get-in h [:graph :forked]) (first (str/split nm #"/")))))
       {:error :own-name-slash :detail nm})))
 
+(defn- unreadable
+  "Why `x` — an op, the rest of an event, a type's id as the keyword it is read
+   as — may not be stored: it holds what its stored text would not give back
+   (`schema/unstorable`) — or nil."
+  [x]
+  (when-some [v (schema/unstorable x)]
+    (if (keyword? v)
+      (let [id (subs (str v) 1)]
+        {:error :unreadable-id :id id
+         :detail (str (pr-str id) " cannot be stored as an id: a relation or type id has no spaces, commas, quotes, brackets or other marks of that kind — letters, digits, \".\", \"_\" and \"-\" are fine")})
+      {:error :invalid-schema
+       :detail (cond (symbol? v) (str "a bare word where a value belongs: " v " — a text goes in quotes")
+                     (string? v) "a text holds one half of a surrogate pair (a character cut in two): it would not read back as it was written"
+                     :else (str "a value nested more than " schema/max-depth " levels deep"))})))
+
 (defn- mark-problem
   "Why `v`, written as `:included-from`, is no include's mark, or nil."
   [v]
@@ -792,6 +808,12 @@
       (let [g (merge-props (:graph h) a)]
         (cond
           (and (contains? a :includes) (not *including*)) {:error :included-read-only :detail :includes}
+          ;; a graph's ontology is asked about by its text (graphs/unseen): the same URN as a symbol passed (2026-12-26).
+          ;; Text that is no graph id names no graph: a file whose vocabulary has none of its own (kg/loretile's «software»)
+          (not (or (nil? (:ontology a)) (string? (:ontology a))))
+          {:error :invalid-schema :detail {:ontology [(str "\"" types-ontology "\", or an ontology graph's URN as a string")]}}
+          (not (or (nil? (:ontology-copy a)) (map? (:ontology-copy a))))
+          {:error :invalid-schema :detail {:ontology-copy ["an ontology's declarations: a map"]}}
           ;; an ontology's types' palette (ui/palettes): one of `palettes`, nil to clear
           (and (contains? a :palette) (some? (:palette a)) (not (some #{(:palette a)} palettes)))
           {:error :invalid-schema :detail {:palette [(str "one of " (str/join ", " palettes) ", or nil")]}}
@@ -843,13 +865,15 @@
             ;; a question asked as a query: what it does not fit in the vocabulary it asks of (checked once)
             ;; checked when the write sets it — an edit of a question's other words never re-judges its query
             query-misfit (when (and (= :cq cls) (contains? b :query) (:query merged))
-                           (some->> (:problems (query/check (:query merged) (query/vocabulary (if (:ontology-graph? h) (vocabulary (materialize r)) p))))
+                           (some->> (:problems (query/check-now (:query merged) (query/vocabulary (if (:ontology-graph? h) (vocabulary (materialize r)) p))))
                                     (mapv :msg)))]
         (cond
           (and (not *including*) (or (contains? b :included-from) (included? n))) {:error :included-read-only :detail a}
           (and (contains? b :included-from) (mark-problem (:included-from b))) (mark-problem (:included-from b))
           (and (:ontology-graph? h) (nil? at) (contains? #{nil :cq} cls) (not (contains? b :included-from)) (own-name-problem h a))
           (own-name-problem h a)
+          ;; a new type's id is a keyword wherever the ontology is read (`vocabulary`)
+          (and (:ontology-graph? h) (nil? at) (nil? cls) (unreadable (keyword a))) (unreadable (keyword a))
           (some managed (keys b)) {:error :invalid-schema :detail {:node [(str "managed: " (pr-str (filterv managed (keys b))))]}}
           ;; records, writers, personal values (wiki/Flow.md § 14: E8, E14) — data graphs
           (and (nil? cls) (not (:ontology-graph? h)) (record-problem p e a n at kind b))
@@ -938,7 +962,7 @@
                 (and (:ontology-graph? h) (marked-end? a) (or (some? (get-in d [:properties "min"])) (some? (get-in d [:properties "max"]))))
                 {:error :included-read-only :detail [a c b]}))
             ;; an own edge naming «prefix/x» names a relation an include brought
-            own-name (when (and (:ontology-graph? h) (namespace b) (not marked-op?) (not (included-relation? r b)))
+            own-name (when (and (:ontology-graph? h) (included-name? b) (not marked-op?) (not (included-relation? r b)))
                        (own-name-problem h b))]
         (cond
           read-only read-only
@@ -1192,7 +1216,7 @@
   [v q]
   (let [{:keys [relation from-type]} (:pattern q)]
     (and (or (nil? relation) (and (profile/relation v relation) (or (nil? from-type) (profile/node-type-of v from-type))))
-         (or (nil? (:query q)) (empty? (:problems (query/check (:query q) (query/vocabulary v))))))))
+         (or (nil? (:query q)) (empty? (:problems (query/check-now (:query q) (query/vocabulary v))))))))
 
 (defn- include-problem
   "The INCLUDE CHECK (wiki/Ontology-Includes.md § 2.3): a change that writes
@@ -1330,7 +1354,7 @@
                         (some (fn [[op a]] (and (= :graph-set op) (contains? a :ontology-copy) (:ontology-copy a))) ops))
         cycles (atom [])
         ;; made against an older graph (a card's base): judged first, on the graph before the change
-        stale (stale-problems r ops e)
+        stale (concat (some-> (unreadable (dissoc e :ops)) vector) (stale-problems r ops e))
         [d op-errs]
         (if (and (seq stale) (not all?))
           [nil [(first stale)]]
@@ -1338,7 +1362,10 @@
             (if-not o
               [d errs]
               (if-let [x (or (when all? (some->> (schema/op-explain o) (hash-map :error :invalid-schema :detail)))
-                             (binding [*cycles* cycles] (op-problem (over r d) o e migration?)))]
+                             (binding [*cycles* cycles] (op-problem (over r d) o e migration?))
+                             ;; whatever else it may be: nothing is stored that does not read back —
+                             ;; but a removal names what is there: the way out for an old bad id
+                             (when-not (#{:node-remove :edge-remove} (first o)) (unreadable o)))]
                 (if all?
                   (recur (if (= :node-set (first o)) (or (try (op-delta r d o e) (catch #?(:clj Exception :cljs :default) _ nil)) d) d)
                          (inc i) more (conj errs (assoc x :op i)))
@@ -1632,7 +1659,8 @@
   [okg oid last-id]
   (let [p (assoc (vocabulary okg) :id oid)
         ;; its competency questions travel too, to be checked over each graph's data
-        cqs (vec (for [[id q] (sort-by key (:cqs okg))] (assoc (dissoc q :inherited? :included-from) :id id)))
+        ;; (what is asked, no more: a question's other words are its ontology's readers')
+        cqs (vec (for [[id q] (sort-by key (:cqs okg))] (assoc (select-keys q [:question :query :pattern :i18n]) :id id)))
         ;; what the ontology includes, each {urn version hash}: a module's adapter checks what a graph was built on
         incs (vec (for [[b x] (sort-by key (into {} (for [x (reverse (include-closure (get-in okg [:graph :includes])))] [(schema/urn-base (:urn x)) x])))]
                     (cond-> {:urn b :version (schema/urn-version (:urn x))} (:hash x) (assoc :hash (:hash x)))))]
@@ -2074,12 +2102,19 @@
 ;; `to` end when inverse? — «who performs X?» asks from the process)? The
 ;; nodes that have none are the GAPS.
 
+(defn cq-pattern
+  "Question `cq`'s :pattern, names as keywords. A graph pinned before 2026-12-26 holds
+   it as its ontology's snapshot does, in strings: its report failed whole."
+  [{:keys [pattern]}]
+  (when (map? pattern)
+    (into {} (for [[k v] pattern] [(keyword k) (if (string? v) (keyword v) v)]))))
+
 (defn cq-check
   "{:asked n :answered n :gaps [ids]} for one competency question over the
    graph; nil when it has no pattern (a question only a person can judge) or
    is a QUERY (the server counts it: graphs/report)."
-  [kg {:keys [pattern query]}]
-  (when-let [{:keys [relation from-type inverse?]} pattern]
+  [kg cq]
+  (when-let [{:keys [relation from-type inverse?]} (cq-pattern cq)]
     (let [p (profile kg)
           ;; a type, or an interface: every type implementing it (typed ontologies)
           ids (sort (for [[id c] (:concepts kg)
@@ -2096,7 +2131,7 @@
   "Every CQ with its check: [{:id :question :pattern :check}], gaps first."
   [kg]
   (->> (:cqs kg)
-       (map (fn [[id cq]] (assoc cq :id id :check (cq-check kg cq))))
+       (map (fn [[id cq]] (cond-> (assoc cq :id id :check (cq-check kg cq)) (:pattern cq) (assoc :pattern (cq-pattern cq)))))
        (sort-by (fn [{:keys [id check]}] [(- (count (:gaps check))) id]))))
 
 (defn unjustified-relations
@@ -2104,7 +2139,7 @@
    reader» rule in mechanical form; only once the graph asks questions."
   [kg]
   (let [voc (delay (query/vocabulary (profile kg)))
-        asked (into (set (keep (comp :relation :pattern) (vals (:cqs kg))))
+        asked (into (set (keep (comp :relation cq-pattern) (vals (:cqs kg))))
                     ;; a question asked as a query needs the relations its checked plan reads
                     (for [q (keep :query (vals (:cqs kg)))
                           rel (some-> (query/check q @voc) :plan query/relations-used)]

@@ -244,7 +244,8 @@
   (let [gids (mapv :graph ss)
         was (into {} (apply q (str "SELECT graph, seq FROM memory_indexed WHERE graph IN " (in-list gids)) gids))]
     (doseq [{gid :graph :keys [title home]} ss :let [s (head-seq gid)] :when (not= (get was gid) s)]
-      (index! gid title home s))
+      ;; a home graph that cannot be read: this session's memory stays as it was
+      (graphs/if-readable #(index! gid title home s)))
     ;; rows a failed or capped embedding left without vectors are tried again on the next read
     (embed-later!)))
 

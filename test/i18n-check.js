@@ -65,9 +65,28 @@ const aiModel = new Set([':ui/budget-unrecorded', ':learn/tutor-nokey', ':guide/
 const modelHits = [...entries].filter(([k, v]) => !aiModel.has(k) && /модел|model/i.test(v.body.replace(/\{[a-z-]+\}/g, ''))).map(([k]) => k);
 check(modelHits.length === 0, `the ontology is never called a model${modelHits.length ? ': ' + modelHits.join(', ') : ''}`);
 
+// 9. a counted word follows its number (2026-12-25: «tried again 1 times», «in 1
+//    ontologies»): «{n} {n|time|times}» — one|many in de and en, one|few|many in
+//    ru (i18n/counted) — or a set of keys -1 / -2 / -5 read by i18n/tn. A bare
+//    «{n} nodes» only where the number is never 1: the keys listed here
+{
+  const text = (b, l) => ((b.match(new RegExp(`:${l}\\s+"((?:[^"\\\\]|\\\\.)*)"`)) || [])[1] || '');
+  const never1 = new Set([':ui/kpi-days', ':ui/kpi-in-period', ':ui/kpi-truncated', ':ui/kpi-conformance-capped', ':learn/ex-more',
+    ':ui/hood-note', ':ui/hood-note-data', ':ui/view-truncated', ':ui/view-truncated-data', ':ui/query-table-more', ':q/too-long', ':q/too-many-parts', ':q/too-many-words', ':q/too-many-conditions', ':q/long-word', ':q/long-pattern', ':q/range-max',
+    ':chat/extent-first', ':chat/run-why-token-limit',
+    // no counted noun: «{n} in this view», «part {a} was …», «the limit of {a} was …»
+    ':ui/review-all', ':chat/run-why-retries', ':chat/run-why-cap-day-ended']);
+  const bare = /\{(?:n|m|t|r|q|c|k|x|i|a|d|v|l|p|bad|docs|parts|max|unlinked)\} (?:[a-z]+ )?[a-z]+(?:[^s\W]s|ies)\b/;
+  const plain = [...entries].filter(([k, v]) => !/-(1|2|5|n|few|many)$/.test(k) && !never1.has(k) && bare.test(text(v.body, 'en'))).map(([k]) => k);
+  check(plain.length === 0, `a counted word follows its number${plain.length ? ': ' + plain.join(', ') : ''}`);
+  const bad = [...entries].filter(([, v]) => ['ru', 'de', 'en'].some((l) => [...text(v.body, l).matchAll(/\{(\w+)\|([^{}]*)\}/g)]
+    .some((m) => m[2].split('|').length !== (l === 'ru' ? 3 : 2) || !text(v.body, l).includes(`{${m[1]}}`)))).map(([k]) => k);
+  check(bad.length === 0, `its forms are all there: one|few|many in ru, one|many in de and en${bad.length ? ' — not so: ' + bad.join(', ') : ''}`);
+}
+
 const used = new Set();
 const cyr = [];
-for (const f of ['ui.cljs', 'chat.cljs', 'learn.cljs', 'tour.cljs', 'fold.cljc', 'session.cljs', 'store.cljs', 'llm.cljs', 'guide.cljs', 'tools.cljs', 'tool_defs.cljs', 'conversations.cljs', 'filters.cljs', 'home.cljs', 'kpi.cljs', 'trajectory.cljs']) {
+for (const f of ['ui.cljs', 'chat.cljs', 'learn.cljs', 'tour.cljs', 'fold.cljc', 'session.cljs', 'store.cljs', 'llm.cljs', 'guide.cljs', 'tools.cljs', 'tool_defs.cljs', 'tool_specs.cljc', 'conversations.cljs', 'filters.cljs', 'home.cljs', 'kpi.cljs', 'trajectory.cljs']) {
   const src = read(f);
   for (const m of src.matchAll(/\((?:i18n\/)?tn?\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)/g)) used.add(m[1]);
   for (const m of src.matchAll(/\(pop\*\s+"[^"]*"\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)\s+(:[a-z]+\/[a-z0-9?!*<>=+-]+)(?:\s+[^\s()]+)?\)/g)) { used.add(m[1]); used.add(m[2]); }

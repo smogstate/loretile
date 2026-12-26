@@ -89,7 +89,7 @@ const EDGES = { edges: [
   check(await current() === BIZ && await page.$('.app.read-only') !== null && await page.$('.rail .nav-add') === null,
     'its original opens read-only: no add on the rail');
   const ml = await logOf(BIZ);
-  check(['Process', 'Step', 'Role', 'Team', 'System', 'BusinessObject', 'Document', 'Rule', 'Measure'].every((t) => ml.includes(`:node-set "${t}"`))
+  check(['Process', 'Step', 'Role', 'Team', 'System', 'BusinessObject', 'Document', 'Rule', 'Measure', 'HowTo', 'Decision', 'Problem'].every((t) => ml.includes(`:node-set "${t}"`))
     && /:edge-set "Step" :follows "Step" \{[^}]*:ordering\? true/.test(ml), 'its types, and steps ordered by «идёт после»');
   const refused = await (await appendEdn(BASE, BIZ, '{:after 0 :events [{:ev/id "x1" :ev/ns "t" :ev/actor "t" :ev/ts 9 :ev/type :change :ops [[:node-set "Hack" {:title "x"}]]}]}')).text();
   check(/demo-read-only/.test(refused), 'a write to the original is refused');

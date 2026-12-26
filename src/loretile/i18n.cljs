@@ -36,15 +36,28 @@
   (.setItem js/localStorage storage-key (name l))
   (set! (.-lang js/document.documentElement) (name l)))
 
+(declare plural)
+
+(defn- counted
+  "The words of `s` that follow a number: «{n} {n|time|times}» → «times» — the
+   form the value of {n} asks for (`plural`: one|many in de and en, one|few|many
+   in ru). The value may be written for a reader already («1 234»)."
+  [s replacements]
+  (str/replace s #"\{(\w+)\|([^{}]*)\}"
+               (fn [[_ k forms]]
+                 (plural (js/parseInt (str/replace (str (get replacements (str "{" k "}"))) #"\D" "") 10)
+                         (str/split forms #"\|")))))
+
 (defn t
   "Look up k for the current locale, falling back to :en, then to (str k)
    — a missing key shows up on screen, never crashes. Optional replacements
-   {\"{n}\" 3} are substituted into the resolved string."
+   {\"{n}\" 3} are substituted into the resolved string, the words that count
+   them put in their form (`counted`)."
   [k & [replacements]]
   (let [entry (get dict k)
         s (or (get entry @locale) (get entry :en) (str k))]
     (if (seq replacements)
-      (reduce (fn [acc [from to]] (str/replace acc from (str to))) s replacements)
+      (reduce (fn [acc [from to]] (str/replace acc from (str to))) (counted s replacements) replacements)
       s)))
 
 (defn tk

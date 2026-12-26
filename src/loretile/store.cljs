@@ -16,6 +16,7 @@
             [loretile.rdf :as rdf]
             [loretile.schema :as schema]
             [loretile.turtle :as turtle]
+            [loretile.typing :as typing]
             [loretile.i18n :as i18n]))
 
 ;; SEVERAL GRAPHS (wiki/Continuous-Learning.md §9): `events` is the open
@@ -30,6 +31,12 @@
 (defonce graphs (r/atom []))
 (defonce current (r/atom nil))   ; the open graph's id — nil: none (a first visit, the last one deleted)
 (defonce last-error (r/atom nil))
+(defonce ^{:doc "The server does not answer (public issue #24; written by sync/lost!,
+  read by the banner): nil while it does, else {:since the first ask it did
+  not answer, ms :long? for over a minute :signed-out? a sign-in answers
+  instead :closed? the person closed the banner — until something changes
+  :trying? «Retry» is asking :tried when it last asked in vain, ms}."}
+  lost (r/atom nil))
 ;; called with [graph-id event] after every event stored HERE (an edit, an
 ;; undo, a copy into another graph) — loretile.sync notes it as pending
 (defonce on-append (atom nil))
@@ -37,7 +44,7 @@
 ;; are announced once it ends, so its events reach the server as ONE batch
 (defonce ^:private held (atom nil))
 (defn- appended! [gid e] (if @held (swap! held conj gid) (some-> @on-append (apply [gid e]))))
-(declare import-edn! read-log load-registry! kg-of)
+(declare read-log load-registry! kg-of)
 
 ;; AS-OF VIEW (2026-10-31): {:valid ms :recorded ms} or nil. While set, EVERY
 ;; reader of `kg` sees the graph as it stood then (the server folds it) and
@@ -201,14 +208,30 @@
   [id]
   (some (fn [[slug kt _]] (when (= id (schema/demo-id (name slug))) (i18n/t kt))) demos))
 
-(defn graph-title [id]
-  (or (:title (first (filter #(= id (:id %)) @graphs))) (demo-title id) id))
+(defonce ^{:doc "The server's graphs as last listed ([{:id :title :archived …}]),
+  nil until the first answer, :error when it never came (sync/refresh-list!)."}
+  listed (r/atom nil))
+
+(defn graph-title
+  "Graph `id`'s title: this device's, else a demo's, else as the server lists
+   it (a graph never opened here), else — the open graph's ontology, which this
+   person may have no role on — as the copy the graph carries has it; its
+   address only when nobody knows one."
+  [id]
+  (or (:title (first (filter #(= id (:id %)) @graphs)))
+      (demo-title id)
+      (let [l @listed] (when (sequential? l) (some #(when (= id (:id %)) (profile/shown % :title)) l)))
+      (let [k (kg)] (when (= id (get-in k [:ontology :graph])) (not-empty (:title (fold/profile k)))))
+      id))
+
+(declare load-unsaved!)
 
 (defn load!
   "The registry of graphs this device opened. A promise; the app renders
    after it, the open graph's seed comes from the server (sync/boot-kg!)."
   []
   (load-registry!)
+  (load-unsaved!)
   (js/Promise.resolve nil))
 
 (defn new-graph-id
@@ -231,7 +254,16 @@
     (reset! current (if (listed? cur) cur (:id (first gs))))
     (when @current (write! js/sessionStorage current-key (pr-str @current)))))
 
-(declare switch-graph! new-graph! dropped! open!)
+(declare switch-graph! new-graph! dropped! open! unsaved unsaved-key let-go! lost-words signed-in)
+
+(defonce ^{:doc "The app's: (fn [text]) — the graph open here went from under the
+  person, in another tab or on the server (a neutral notice)."}
+  on-gone (atom nil))
+
+(defn- gone-words
+  "That graph `gid` is gone — `k` says how —, signed in: gone, or no role on it (the server does not say which)."
+  [gid k]
+  (i18n/t (if signed-in :ui/error-graph-not-yours k) {"{title}" (graph-title gid)}))
 
 (defn watch-other-tabs!
   "Tabs share one origin and one registry (localStorage), but EACH TAB KEEPS
@@ -239,14 +271,15 @@
    one tab used to force every other tab onto it). Another tab's registry is
    re-read rather than written over; when it no longer lists the graph open
    here (deleted there), this tab leaves it — for another graph, as a delete
-   here would — and `on-gone` is called with its title (a neutral notice)."
-  [on-gone]
+   here would — and says so (`on-gone`)."
+  []
   (.addEventListener
    js/window "storage"
    (fn [^js e]
+     (when (= unsaved-key (.-key e)) (let-go! (.-oldValue e) (.-newValue e)))
      (when (= graphs-key (.-key e))
        (let [gid @current
-             title (graph-title gid)
+             title (graph-title gid) words (gone-words gid :ui/graph-gone-elsewhere) lost (lost-words gid)
              had? (some #(= gid (:id %)) @graphs)]
          (reset! graphs (read-ls graphs-key @graphs))
          (when (and had? (not-any? #(= gid (:id %)) @graphs))
@@ -257,7 +290,9 @@
                    (open! nil [] @graphs))
              (swap! shelf dissoc gid)
              (swap! seeds dissoc gid)
-             (some-> on-gone (apply [title])))))))))
+             (swap! unsaved dissoc gid)
+             (some-> @on-gone (apply [words]))
+             (when lost (reset! last-error {:error :graph-deleted :detail title :lost lost})))))))))
 
 (defn- open!
   "Make graph `id` with log `evs` the open one, the registry becoming `gs`:
@@ -275,8 +310,8 @@
              (do (swap! shelf dissoc id)
                  ;; another graph: the last one's error is not this one's (novice walk
                  ;; 2026-12-06: a refusal on the guide stayed red over her own graph);
-                 ;; no connection is no graph's, it stays
-                 (when (and (not= id old-id) (not= :server-unreachable (:error @last-error)))
+                 ;; no connection is no graph's, it stays; nor is what went with a graph (`vanished!`)
+                 (when (and (not= id old-id) (not (:lost @last-error)) (not (#{:server-unreachable :signed-out} (:error @last-error))))
                    (reset! last-error nil))
                  true))
         (let [err @last-error]
@@ -384,6 +419,7 @@
     (swap! graphs (fn [gs] (vec (remove #(= id (:id %)) gs))))
     (swap! shelf dissoc id)
     (swap! seeds dissoc id)
+    (swap! unsaved dissoc id)
     (persist-registry!)))
 
 (defn graph-kgs
@@ -508,15 +544,22 @@
 
 (declare remote-append!)
 
+(defn- said!
+  "Refusal `err` in the banner, unless its writer says it (`quiet`, append!'s). It."
+  [err quiet]
+  (when-not (and quiet (quiet (or (get-in err [:detail :error]) (:error err)))) (reset! last-error err))
+  err)
+
 (defn append!
   "An edit of the open graph, sent to the server (`remote-append!`): a
    PROMISE of its answer — nil once stored, the refusal otherwise; read it
    with `after!`. A refusal at the door (the past view) is a value.
-   `:quiet` — the guard's refusals (#{:duplicate …}) the banner leaves to
-   the writer: a reading counts them in its «Skipped»."
+   `:quiet` — the refusals (#{:duplicate …}, or a test of their code) the
+   banner leaves to the writer: a reading counts them in its «Skipped», a
+   card says its own."
   [e & [{:keys [quiet]}]]
   (cond
-    @as-of (do (reset! last-error {:error :past-view}) @last-error)
+    @as-of (said! {:error :past-view} quiet)
     :else (do (when-not (naming? e) (name-author!))
               (remote-append! @current e quiet))))
 
@@ -538,19 +581,97 @@
   taken-back (r/atom 0))
 
 (defonce ^{:doc "Edits of a field — properties of a node or a link that exist —
-  the server could not be reached for (2026-12-05): gid → [event …]. Out of
-  the queue, so never sent again by themselves; the popup shows their values
-  marked «not saved» (`unsaved-props`) until `retry!` sends them, or a newer
-  edit of the same properties is stored."}
+  the server could not be reached for (2026-12-05): gid → [event …]. Never
+  sent again by themselves; the popup shows their values marked «not saved»
+  (`unsaved-props`) until the server stores or refuses them (`retry!` sends
+  them), a newer edit of the same properties is stored, the person gives
+  them up (`discard!`) or their graph is gone. Kept on this device
+  (`keep-unsaved!`): a reload offers them again."}
   unsaved (r/atom {}))
+
+(defn- target-of
+  "What op `o` sets: a node id or [from type to]."
+  [[op & args]]
+  (if (= :node-set op) (first args) (vec (butlast args))))
 
 (defn- prop-touches
   "The [target name] pairs a change sets when it only sets properties —
    target a node id or [from type to] — else nil."
   [e]
   (when (every? (fn [[op & args]] (and (#{:node-set :edge-set} op) (map? (last args)) (= [:properties] (keys (last args))))) (:ops e))
-    (not-empty (set (for [[op & args] (:ops e) k (keys (:properties (last args)))]
-                      [(if (= :node-set op) (first args) (vec (butlast args))) k])))))
+    (not-empty (set (for [o (:ops e) k (keys (:properties (last o)))] [(target-of o) k])))))
+
+(defn- less
+  "Field edit `e` without the [target name] pairs in the set `gone`; nil when
+   nothing is left of it."
+  [gone e]
+  (let [ops (for [o (:ops e)
+                  :let [ps (into {} (remove #(gone [(target-of o) (key %)])) (:properties (last o)))]
+                  :when (seq ps)]
+              (conj (vec (butlast o)) {:properties ps}))]
+    (when (seq ops) (assoc e :ops (vec ops)))))
+
+(defn- personal-touches
+  "Which of `e`'s [target name] pairs are PERSONAL fields of their node's
+   type in graph `gid` (typing/field-marks, as the server's vault reads
+   them): their values are never kept on this device."
+  [gid e]
+  (let [kg (:kg (get @seeds gid)) p (fold/profile kg)]
+    (set (filter (fn [[at k]] (and (string? at)
+                                   (contains? (:personal (typing/field-marks p (:kind (second (fold/node-at kg at))))) k)))
+                 (prop-touches e)))))
+
+(defn- keepable
+  "Held edit `e` as this device may keep it, or nil: without the personal
+   values `dropped!` marked."
+  [e]
+  (less (or (:personal (meta e)) #{}) e))
+
+(def ^:private unsaved-key "loretile-unsaved")   ; {gid [event …]}: every tab's, never a personal value
+
+(defn- keep-unsaved!
+  "This tab's held edits went from `was` to `now`: written to this device —
+   what it let go of leaves, another tab's stay."
+  [was now]
+  (let [mine (into #{} (map :ev/id) (mapcat val (concat was now)))
+        others (update-vals (read-ls unsaved-key {}) (fn [evs] (vec (remove (comp mine :ev/id) evs))))
+        ours (update-vals now (fn [evs] (into [] (keep keepable) evs)))]
+    (write! unsaved-key (pr-str (into {} (filter (comp seq val)) (merge-with into others ours))))))
+
+(add-watch unsaved ::keep (fn [_ _ was now] (when (not= was now) (keep-unsaved! was now))))
+
+(defn- load-unsaved!
+  "At boot: the edits this device kept are held again — of the graphs it
+   lists, this person's own (another signed in since: theirs are dropped)."
+  []
+  (let [all (read-ls unsaved-key nil)
+        mine (into {} (for [[gid evs] (when (map? all) all) :when (and (sequential? evs) (some #(= gid (:id %)) @graphs))
+                            :let [evs (filterv #(and (schema/valid? %) (prop-touches %) (= (:id @author) (:ev/actor %))) evs)]
+                            :when (seq evs)]
+                        [gid evs]))]
+    (when (and all (not= all mine)) (write! unsaved-key (pr-str mine)))
+    (when (seq mine) (reset! unsaved mine))))
+
+(defn forget-unsaved!
+  "Signed out: nothing held stays, here or on the device."
+  []
+  (reset! unsaved {})
+  (write! unsaved-key "{}"))
+
+(defn- let-go!
+  "Another tab rewrote what this device keeps, `was` → `now`: an edit gone
+   from it was saved, given up or signed out of there — no longer held here."
+  [was now]
+  (let [ids (fn [text] (into #{} (map :ev/id) (mapcat val (try (some-> text reader/read-string) (catch :default _ nil)))))
+        gone (reduce disj (ids was) (ids now))]
+    (when (some (comp gone :ev/id) (mapcat val @unsaved))
+      (swap! unsaved update-vals (partial filterv #(not (gone (:ev/id %)))))
+      (swap! taken-back inc))))
+
+(defn unsaved-personal?
+  "Is a personal value among the held edits (it does not survive a reload)?"
+  []
+  (boolean (some #(not= % (keepable %)) (mapcat val @unsaved))))
 
 (defn- holdable?
   "Is `e` an edit of fields of what graph `gid` already holds (no creation)?"
@@ -569,16 +690,38 @@
   (let [ids (set (map :ev/id evs)) cover (reduce into #{} (keep prop-touches evs))]
     (vec (remove #(or (ids (:ev/id %)) (every? cover (prop-touches %))) held))))
 
+(defn discard!
+  "Held property `k` of `target` in the open graph given up: its field shows
+   the stored value again."
+  [target k]
+  (swap! unsaved update @current #(into [] (keep (partial less #{[target k]})) %))
+  (swap! taken-back inc))
+
 (defn unsaved-props
   "The properties held edits of the open graph set on `target` (a node id,
    or [from type to]): {name value-or-nil}, nil when none."
   [target]
   (reduce (fn [m e] (reduce (fn [m [op & args]]
-                              (if (= target (if (= :node-set op) (first args) (vec (butlast args))))
+                              (if (= target (target-of (cons op args)))
                                 (merge (or m {}) (:properties (last args)))
                                 m))
                             m (:ops e)))
           nil (get @unsaved @current)))
+
+(defn lost-words
+  "What this person typed into graph `gid` that is stored nowhere — the edits
+   held and those waiting — as «field: value», for when the graph is gone and
+   they go with it (sync/gone!, `vanished!`); nil for none."
+  [gid]
+  (let [said (distinct (for [e (concat (get @unsaved gid) (graph-events gid)) o (:ops e) :when (map? (last o))
+                             [k v] (merge (select-keys (last o) [:title :definition]) (:properties (last o)))]
+                         (str (name k) ": " (cond (nil? v) "—" (string? v) v :else (pr-str v)))))]
+    (when (seq said) (let [s (str/join "; " said)] (if (> (count s) 300) (str (subs s 0 300) "…") s)))))
+
+(defn unsaved-fields
+  "For the marks beside `target`'s fields: {name (fn [] give it up)}."
+  [target]
+  (into {} (map (fn [k] [k #(discard! target k)])) (keys (unsaved-props target))))
 
 (defn with-props
   "`props` (a :properties map) with `over` laid on it — a nil value removes."
@@ -599,7 +742,7 @@
                   (not (schema/valid? e)) {:error :invalid-schema :detail (schema/explain e)})]
     (when (nil? (read-ls author-key nil)) (write! author-key (pr-str @author)))
     (if err
-      (do (reset! last-error err) err)
+      (said! err quiet)
       (p/create (fn [ok _]
                   (swap! pending assoc (:ev/id e)
                          {:ok ok :graph gid :ev e :quiet quiet
@@ -671,10 +814,12 @@
    — unless its writer asked for that refusal quiet (`append!`'s :quiet)."
   [gid id err]
   (queue! gid (fn [q] (vec (remove #(= id (:ev/id %)) q))))
+  ;; a held edit sent again and refused: said, no longer offered
+  (when (seq (get @unsaved gid)) (swap! unsaved update gid (partial filterv #(not= id (:ev/id %)))))
   (swap! taken-back inc)
   (let [{:keys [ok quiet]} (get @pending id)]
     (when ok (swap! pending dissoc id) (ok err))
-    (when-not (contains? quiet (get-in err [:detail :error]))
+    (when-not (and quiet (quiet (get-in err [:detail :error])))
       (reset! refused-at (js/Date.now))
       (reset! last-error err))))
 
@@ -684,10 +829,11 @@
    answering `err`; the graph is the server's rows, which they never touched."
   [gid ids err]
   (let [gone (set ids)
-        ;; no connection: an edit of a field is held, its value kept in the popup
-        ;; marked «not saved» (2026-12-05) — never resent but by `retry!`
-        kept (when (= :server-unreachable (:error err))
-               (filter #(and (gone (:ev/id %)) (holdable? gid %)) (graph-events gid)))
+        ;; no connection, or a sign-in that ended: an edit of a field is held, its value
+        ;; kept in the popup marked «not saved» (2026-12-05) — never resent but by `retry!`
+        kept (when (#{:server-unreachable :signed-out} (:error err))
+               (for [e (graph-events gid) :when (and (gone (:ev/id e)) (holdable? gid e))]
+                 (vary-meta e assoc :personal (personal-touches gid e))))
         held? (set (map :ev/id kept))]
     (queue! gid (fn [q] (vec (remove (comp gone :ev/id) q))))
     (when (seq kept) (swap! unsaved update gid #(into (unhold % kept) kept)))
@@ -696,16 +842,27 @@
                       (swap! pending dissoc id)
                       (ok (cond-> err (held? id) (assoc :held? true)))))))
 
+(defn hold-waiting!
+  "The page is going (a reload) while edits have waited for the server past a
+   moment (`saving`): those of a field are held, so they are offered again."
+  []
+  (when @saving
+    (doseq [gid (cons @current (keys @shelf)) :let [ids (map :ev/id (filter #(holdable? gid %) (graph-events gid)))] :when (seq ids)]
+      (dropped! gid ids {:error :server-unreachable}))))
+
 (defn retry!
   "Send again the edits held for want of a connection (`unsaved`) — only
-   when asked (the banner's or a field's «Retry»): nothing goes by itself."
+   when asked (the banner's or a field's «Retry»): nothing goes by itself.
+   They stay held, marked «not saved», until the server answers. A graph
+   whose rows are not here (kept from before a reload, not opened since)
+   waits: its edits are offered when it is opened."
   []
-  (let [all @unsaved]
-    (reset! unsaved {})
-    (doseq [[gid evs] all :when (seq evs)]
-      (doseq [e evs] (swap! pending assoc (:ev/id e) {:ok identity :graph gid :ev e :undo? (fold/undoable? e)}))
-      (queue! gid #(into % evs))
-      (appended! gid nil))))
+  (doseq [[gid held] @unsaved
+          :let [on-way (into #{} (map :ev/id) (graph-events gid)) evs (remove (comp on-way :ev/id) held)]
+          :when (and (seq evs) (get @seeds gid))]
+    (doseq [e evs] (swap! pending assoc (:ev/id e) {:ok identity :graph gid :ev e :undo? (fold/undoable? e)}))
+    (queue! gid #(into % evs))
+    (appended! gid nil)))
 
 (defn as-one!
   "Run `f`, one unit of work (a card: a topic with its material and
@@ -730,6 +887,12 @@
 
 (defn- stamp [gid e]
   (merge {:ev/id (str (random-uuid)) :ev/ns gid :ev/actor (:id @author) :ev/ts (js/Date.now)} e))
+
+(defn problem-of
+  "Why the open graph as it stands here would refuse edit `e`, or nil — the
+   guard asked without writing."
+  [e]
+  (fold/guard (kg) (stamp @current e)))
 
 (defn- append-to-log!
   "One event for ANY graph, open or shelved, sent to the server: a promise
@@ -827,10 +990,11 @@
   (or viewer? (demo-original? id) (= :viewer (get @roles id))))
 
 (defn may-delete?
-  "May this person delete graph `id` for good? Signed in: its owners only (an
-   admin owns every graph)."
+  "May this person delete graph `id` for good? Never one the server ships (a
+   demo, a pack: its id would be gone for good, never seeded again). Signed
+   in: its owners only (an admin owns every graph)."
   [id]
-  (or (not signed-in) (= :owner (get @roles id))))
+  (and (not (schema/shipped? id)) (or (not signed-in) (= :owner (get @roles id)))))
 
 (defn add-graph-row!
   "A graph the server made for this person (a duplicate, sync/duplicate!):
@@ -1154,40 +1318,95 @@
   [oid]
   (filter #(= oid (:ontology %)) @graphs))
 
-(defn import-as-new-graph!
-  "A log file becomes a graph of its own (the Graphs view; importing used to
-   REPLACE the open graph). The registry learns its ontology from its log. The file is checked BEFORE a graph is made: a refused log leaves
-   the open graph open and nothing behind. Its id, or nil."
-  [title text]
-  (if-let [err (:error (read-log text))]
-    (do (reset! last-error err) nil)
-    (when-let [id (new-graph! title)]
-      (after! (import-edn! text)
-              (fn [ok]
-                (when ok
-                  (when-let [o (get-in (kg) [:graph :ontology])]
-                    (reset! graphs (mapv #(cond-> % (= id (:id %)) (assoc :ontology o)) @graphs))
-                    (persist-registry!))
-                  id))))))
+;; {:id :title} and its events → a promise of the id once a NEW graph holds them all, opened
+;; here; nil when the server refused — then it is nowhere (sync/store-new!)
+(defonce store-new (atom nil))
+
+(defn- import-events!
+  "A file's events as a new graph titled `title`: the server takes them all in
+   ONE request or none, and only then the graph is here and open — refused
+   (`last-error`), nothing is left behind and the open graph stays open. The
+   registry learns its ontology from it. A promise of its id, or nil."
+  [title evs]
+  (let [id (new-graph-id) now (js/Date.now)
+        titled {:ev/type :change :ops [[:graph-set {:title title}]]}]
+    (p/then (@store-new {:id id :title title}
+                        (mapv #(let [e (stamp id %)] (cond-> e (nil? (:ev/recorded e)) (assoc :ev/recorded now))) (cons titled evs)))
+            (fn [id]
+              (when id
+                (when-let [o (get-in (kg-of id) [:graph :ontology])]
+                  (reset! graphs (mapv #(cond-> % (= id (:id %)) (assoc :ontology o)) @graphs))
+                  (persist-registry!))
+                id)))))
+
+(defn left-out-words
+  "What an ontology's file holds and its graph does not (`read-profile`'s
+   report: `:skipped` {kind n}, `:imports`), in words; nil when all came in."
+  [{:keys [skipped imports]}]
+  (not-empty
+   (str/join " " (cond-> []
+                   (seq skipped) (conj (i18n/t :ui/onto-skipped {"{list}" (str/join ", " (for [[k n] skipped] (str (i18n/enum-label "onto-skipped" k) " (" n ")")))}))
+                   (seq imports) (conj (i18n/t :chat/ttl-imports {"{list}" (str/join ", " imports)}))))))
+
+(defn import-file!
+  "«Load from a file» (the Graphs view): a graph's log becomes a graph
+   ({:id}); an ontology's file — Turtle, or a vocabulary in edn, as
+   `read-profile` reads them — an ontology graph of its types and relations
+   ({:id :types :relations :left-out words}: `left-out-words`). The file is
+   judged before anything is sent, and stored whole or not at all
+   (`import-events!`): nil when refused (`last-error`)."
+  [fname text]
+  (let [title (str/replace fname #"(?i)\.(edn|ttl)$" "")]
+    (if-not (or (turtle-file? text fname) (:node-types (try (reader/read-string text) (catch :default _ nil))))
+      (let [{:keys [events error]} (read-log text)]
+        (if error
+          (do (reset! last-error error) nil)
+          (after! (import-events! title events) #(when % {:id %}))))
+      (let [{p :profile :keys [report error]} (read-profile text fname)
+            ;; a relation open at an end has no edge to draw (`vocabulary-ops`)
+            {whole true open false} (group-by #(boolean (and (seq (:from %)) (seq (:to %))))
+                                              (remove #(and (:ordering-added report) (= (:ordering report) (name (:id %)))) (:relations p)))]
+        (if error
+          (do (reset! last-error error) nil)
+          (after! (import-events! (or (not-empty (:title p)) title)
+                                  [{:ev/type :change :ops (into [[:graph-set {:ontology fold/types-ontology}]] (vocabulary-ops p))}])
+                  #(when % {:id % :types (count (:node-types p)) :relations (count whole)
+                            :left-out (left-out-words {:imports (:imports report)
+                                                       :skipped (cond-> (into (sorted-map) (:skipped report)) (seq open) (assoc :open-relations (count open)))})})))))))
+
+(defn drop-graph!
+  "Take a graph off this device: its queue and its registry row. The open
+   graph is left first — for another one, else none is open — and a failed
+   switch aborts. true when gone."
+  [id]
+  (when (or (not= id @current)
+            (if-let [other (first (remove #(= id (:id %)) @graphs))]
+              (switch-graph! (:id other))
+              ;; the last one: no graph open (the Graphs view), none made
+              (open! nil [] @graphs)))
+    (swap! sync-refused dissoc id)
+    (boolean (forget-graph! id))))
 
 (defn delete-graph!
-  "Remove a graph from this device — after the server deleted it
-   (sync/delete-graph!): its queue and its registry row. Refused
-   for an ontology graph a graph here still uses (Denis 2026-11-19 — its
-   delete is absent then). The open graph is left first — for another data
-   graph, else none is open — and a failed switch aborts. true when gone."
+  "`drop-graph!` a graph the person deletes (sync/delete-graph!: the server
+   did). Refused for an ontology graph a graph here still uses (Denis
+   2026-11-19 — its delete is absent then)."
   [id]
-  (cond
-    (seq (ontology-users id)) (do (reset! last-error {:error :ontology-in-use :detail id}) false)
-    (and (= id @current)
-         (not (if-let [other (first (remove #(= id (:id %)) @graphs))]
-                (switch-graph! (:id other))
-                ;; the last one: no graph open (the Graphs view), none made
-                (open! nil [] @graphs))))
-    false
-    :else
-    (do (swap! sync-refused dissoc id)
-        (boolean (forget-graph! id)))))
+  (if (seq (ontology-users id))
+    (do (reset! last-error {:error :ontology-in-use :detail id}) false)
+    (drop-graph! id)))
+
+(defn vanished!
+  "Graph `id` is no longer the server's to this person: deleted elsewhere, or
+   their role on it is gone. Off this device, whatever graph here is on it as
+   its ontology (asked that too, the copy stayed for good, a red banner at
+   every list: 2026-12-26). What they lose by it is said: the open graph, in a
+   notice; the edits held in it, in the banner."
+  [id]
+  (let [words (gone-words id :ui/error-graph-deleted) open? (= id @current) error {:error :graph-deleted :detail (graph-title id) :lost (lost-words id)}]
+    (when (drop-graph! id)
+      (when open? (some-> @on-gone (apply [words])))
+      (when (:lost error) (reset! last-error error)))))
 
 (defonce ^{:doc "Did the last import FORK an including ontology (`fold/fork-includes`)? The Graphs view says so."}
   last-import-forked (atom false))
@@ -1195,34 +1414,22 @@
 (defn- read-log
   "log.edn text → {:events evs} or {:error e}. A log from another device is
    untrusted (security review 2026-10-03): every event must pass the
-   schema AND the guard, replayed in order onto `base` (default: an empty
-   graph) as if appended — the schema alone let a crafted file declare
-   `implements` as a relation, a cycle or a dangling edge (review
-   2026-10-16 A3). `skip` = ids already in the graph, not replayed."
-  [text & [base skip]]
+   schema AND the guard, replayed in order onto an empty graph as if
+   appended — the schema alone let a crafted file declare `implements` as a
+   relation, a cycle or a dangling edge (review 2026-10-16 A3)."
+  [text]
   (try
-    (let [[evs fork?] (fold/fork-includes (vec (reader/read-string (str "[" text "]"))))
+    (let [raw (vec (reader/read-string (str "[" text "]")))
+          ;; edn, but not a graph's log (or nothing at all)
+          _ (when-not (and (seq raw) (every? :ev/type raw)) (throw (ex-info "not a log" {})))
+          [evs fork?] (fold/fork-includes raw)
           ;; a card's base names an event count of the graph it was written in: none here
           evs (mapv #(dissoc % :ev/base) evs)]
       (reset! last-import-forked fork?)
       (if-let [bad (first (remove schema/valid? evs))]
         {:error {:error :bad-import :detail {:event (:ev/id bad) :why (schema/explain bad)}}}
-        (let [fresh (vec (remove #(contains? (or skip #{}) (:ev/id %)) evs))
-              r (fold/replay (or base fold/empty-kg) fresh)]
+        (let [r (fold/replay fold/empty-kg evs)]
           (if-let [err (:error r)]
             {:error {:error :bad-import :detail {:event (:ev/id (:bad r)) :refused err}}}
-            {:events fresh}))))
+            {:events evs}))))
     (catch :default e {:error {:error :bad-edn :detail (str e)}})))
-
-(defn import-edn!
-  "The log in `text` into the open graph — `append?` skips events it already
-   holds by :ev/id. The events go to the server like edits: a promise, true
-   once all are stored; false at once when the file is refused."
-  ([text] (import-edn! text false))
-  ([text append?]
-   (let [{evs :events err :error} (if append?
-                                     (read-log text (kg) (set (map :ev/id @events)))
-                                     (read-log text))]
-     (if err
-       (do (reset! last-error err) false)
-       (p/then (p/all (mapv #(remote-append! @current %) evs)) #(every? nil? %))))))

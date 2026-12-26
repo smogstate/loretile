@@ -13,8 +13,9 @@
                                     X-Loretile-Provider and X-Loretile-Model say what served it
      POST /api/llm/models         → the models a sitting may be put on (`/model`): each provider's live list, names only
      POST /api/llm/usage          → today's {:used :cap :resets} of that cap (cap null: none set)
-     POST /api/embed              → [:llm :embed-url] with the gateway token, else
-                                    the local model (loretile.server.embed)
+     POST /api/embed              → [:llm :embed-url] with the gateway token, for [:llm :embed-model], inside
+                                    [:llm :embed-daily-tokens] (loretile.server.embedder; past it 429
+                                    {:error \"embed-daily-cap\"}), else the local model (loretile.server.embed)
      GET  /api/graphs             → every server-kept graph (EDN)
      No id is ever in a URL (Denis 2026-11-30): every graph operation is a POST
      whose body (EDN or JSON) names the graph — {:graph urn …}:
@@ -78,8 +79,9 @@
      POST /api/graph/release-check {:graph :version :check :status pending|passed|failed :summary :url?} — a
                                 named client's (Flow's test run); the latest per check wins
      POST /api/graph/release-export {:graph :version} → a bundle {format source ontology snapshot approvals} (JSON) |
-                                release-import {:bundle :graph?} → the graph pinned and brought to its snapshot in
-                                one change, published as a new PROPOSED release here (provenance: the source)
+                                release-import {:bundle :graph? :preview? :base?} → the graph pinned and brought to its
+                                snapshot in one change, published as a new PROPOSED release here (provenance: the
+                                source); preview: the counts and the :head, sent back as :base (409 once it moved)
                                 — release-check, -export, -import also for a named client
      POST /api/cards            {op id on-behalf-of? via? external-id? …} → task cards a named client posts
                                 (loretile.server.cards, wiki/Cards.md): start | post | decide | withdraw | get,
@@ -124,8 +126,10 @@
             [loretile.server.access :as access]
             [loretile.server.addons :as addons]
             [loretile.server.processes :as processes]
+            [loretile.server.projection :as proj]
             [loretile.server.cards :as cards]
             [loretile.server.config :as config]
+            [loretile.server.conversation-store :as conversation-store]
             [loretile.server.conversations :as conversations]
             [loretile.server.demos :as demos]
             [loretile.server.packages :as packages]
@@ -138,9 +142,10 @@
             [loretile.server.files :as files]
             [loretile.server.sessions :as sessions]
             [loretile.server.session-memory :as session-memory]
+            [loretile.llm-wire :as wire]
             [loretile.server.llm-cap :as llm-cap]
             [loretile.server.llm-route :as llm-route]
-            [loretile.server.log :refer [log]]
+            [loretile.server.log :refer [log passed-over]]
             [loretile.server.mcp :as mcp]
             [loretile.server.migrate :as migrate]
             [loretile.server.patch :as patch]
@@ -155,7 +160,8 @@
             [loretile.server.versions :as versions]
             [loretile.server.includes :as includes]
             [loretile.schema :as schema]
-            [loretile.fold :as fold])
+            [loretile.fold :as fold]
+            [loretile.typing :as typing])
   (:import (com.sun.net.httpserver HttpExchange HttpHandler HttpServer)
            (java.io ByteArrayOutputStream File FilterInputStream InputStream InputStreamReader PushbackReader)
            (java.net InetSocketAddress URI URLDecoder URLEncoder)
@@ -274,15 +280,13 @@
 
 (defn foreign-write
   "The first event of an append that is not `p`'s own — another actor, or a
-   name given to someone, or another name than theirs — else nil. An import
-   or a copy (`create?`) replays its history with its own actors."
-  [p events create?]
-  (when-not create?
-    (first (filter (fn [e] (or (not= (:id p) (:ev/actor e))
-                               (some (fn [[op a]] (and (= :graph-set op) (contains? a :authors)
-                                                       (not= {(:id p) (:name p)} (:authors a))))
-                                     (:ops e))))
-                   events))))
+   name given to someone, or another name than theirs — else nil."
+  [p events]
+  (first (filter (fn [e] (or (not= (:id p) (:ev/actor e))
+                             (some (fn [[op a]] (and (= :graph-set op) (contains? a :authors)
+                                                     (not= {(:id p) (:name p)} (:authors a))))
+                                   (:ops e))))
+                 events)))
 
 (def ^:private writes
   "What each graph op writes: true — always; a set — the body's :op values that write."
@@ -291,7 +295,11 @@
    "filter-save" true "filter-delete" true "grant" true
    "conversations" #{"start" "post" "decide" "release" "reopen" "resolve"}
    "watches" #{"watch" "unwatch"}
-   "vault" #{"erase"}})
+   "vault" #{"erase"}
+   ;; the doors beside the graph ops: a reading spends the site's AI tokens and starts
+   ;; conversations in its graph, an upload is what it reads
+   "session" #{"start" "resume"}
+   "files" #{"start"}})
 
 (defn readers-problem
   "Why create-pinned's `:readers` (when the body has one) is not a list of at
@@ -343,7 +351,7 @@
       (contains? b :owner) (assoc :owner (:id *person*))
       (:mine b) (assoc :mine (:id *person*))
       (map? (:view b)) (assoc-in [:view :owner] (:id *person*))
-      (map? (:filter b)) (assoc-in [:filter :owner] (when (get-in b [:filter :owner]) (:id *person*))))
+      (map? (:filter b)) (assoc-in [:filter :owner] (:id *person*)))
     b))
 
 (defn- actor-of
@@ -356,12 +364,12 @@
       (when-not (access/on?) (some-> (or (get-in b [:author :id]) (:actor b)) str not-empty))))
 
 (defn- visible-to
-  "Graph id → may `who` view it: every graph while no sign-in mode is on, else
-   those they have a role on (`access/role`, the one check) — for answers that
+  "Graph id → may `who` view it: every graph but a session's while no sign-in
+   mode is on, else those they have a role on (`access/role`, the one check) — for answers that
    name other graphs than the request's (a search of every graph, counts, the
    data graphs on an ontology)."
   [who]
-  (if (access/on?) (memoize #(some? (access/role % who))) (constantly true)))
+  (if (access/on?) (access/views? who) (complement schema/session-id?)))
 
 (defn- mention-directory
   "For a conversation's «@» completion (op people with q), sign-in on: the
@@ -384,6 +392,8 @@
         em (embedder/model cfg)]
     (cond-> {:shape shape :model model :context-tokens context-tokens :compact-at compact-at
              :graphs? (boolean (get-in cfg [:graphs :url]))}
+      ;; the operator's address where a site switched off is started again: the banner's link
+      (get-in cfg [:app :start-url]) (assoc :start-url (get-in cfg [:app :start-url]))
       max-output (assoc :max-output max-output)
       (false? native-tools) (assoc :native-tools false)
       ;; several providers: each task's shape, cap and tools (and, for Settings, who serves it) — never a url or a key
@@ -450,8 +460,9 @@
 
 (defn- forward
   "POST `body` to `url` with token `tok`, the auth header and timeout of
-   `route` (llm-route/route; nil: the single-provider keys')."
-  [^HttpExchange ex url ^bytes body tok & [route]]
+   `route` (llm-route/route; nil: the single-provider keys'). `task`: the
+   server's own call — named in X-Loretile-Task only with [:llm :name-task]."
+  [^HttpExchange ex url ^bytes body tok & [route task]]
   (let [{:keys [auth-header auth-prefix timeout-ms shape]} (or route (config/get-in-config [:llm]))
         sent (into {} (keep (fn [h] (when-let [v (some-> ex .getRequestHeaders (.getFirst h))] [h v]))) passed-headers)
         b (-> (HttpRequest/newBuilder (URI. url))
@@ -461,6 +472,7 @@
     (when-not (get sent "Content-Type") (.header b "Content-Type" "application/json"))   ; the server's own call (model-ask!)
     (when (and route (= :anthropic shape) (nil? (get sent "anthropic-version")))
       (.header b "anthropic-version" "2023-06-01"))
+    (when (and task (config/get-in-config [:llm :name-task])) (.header b "X-Loretile-Task" (name task)))
     (when tok (.header b auth-header (str auth-prefix (:token tok))))
     (.send ^HttpClient @http (.build b) (HttpResponse$BodyHandlers/ofByteArray))))
 
@@ -501,12 +513,16 @@
               (do (log "llm models:" pn "answered" (.statusCode r)) nil))))
         (catch Exception e (log "llm models:" pn "unreadable:" (.getMessage e)) nil)))))
 
-(defn- model-list [llm pn]
-  (let [{:keys [at models]} (get @model-lists pn) now (System/currentTimeMillis)]
-    (if (and at (< (- now at) (if models model-list-ms model-list-failed-ms)))
+(defn- model-list
+  "Provider `pn`'s models, read at most once an hour. One read that fails
+   keeps the last good list (every conversation on a model of it was thrown
+   off, 2026-12-25) and is tried again after two minutes."
+  [llm pn]
+  (let [{:keys [at models failed?]} (get @model-lists pn) now (System/currentTimeMillis)]
+    (if (and at (< (- now at) (if failed? model-list-failed-ms model-list-ms)))
       models
-      (let [ms (read-model-list llm pn)]
-        (swap! model-lists assoc pn {:at now :models ms})
+      (let [read (read-model-list llm pn) ms (or read models)]
+        (swap! model-lists assoc pn {:at now :models ms :failed? (nil? read)})
         ms))))
 
 (defn- llm-catalogue
@@ -515,6 +531,12 @@
   [llm]
   (let [ls (into {} (pmap (fn [pn] [pn (model-list llm pn)]) (llm-route/catalogue-providers llm)))]
     (llm-route/catalogue llm ls)))
+
+(defn- wire-bytes
+  "A model call's body as it is sent: letters as they are — escaped, a
+   Russian text was five times its size, and the cap held it so."
+  ^bytes [m]
+  (.getBytes ^String (json/write-str m :escape-unicode false :escape-slash false) StandardCharsets/UTF_8))
 
 (defn- routed
   "A model call's body → [route body']: the provider and model its `task`
@@ -530,8 +552,26 @@
         r (if (some? c) (llm-route/chosen llm t c (llm-catalogue llm)) (llm-route/route llm t))]
     (cond
       (nil? r) [::refused body]
-      (map? m) [r (.getBytes ^String (json/write-str (cond-> (dissoc m "task" "choice") (:model r) (assoc "model" (:model r)))) StandardCharsets/UTF_8)]
+      (map? m) [r (wire-bytes (cond-> (dissoc m "task" "choice") (:model r) (assoc "model" (:model r))))]
       :else [r body])))
+
+(defn- settling
+  "A model call made under what the day's cap holds for it (`held`,
+   llm-cap/admit!): `call` is given `send!`, a fn of a token →
+   the reply of `(send token)`, and answers the last one — the hold is then
+   settled to what it cost. Nothing sent (no token, no connection) gives it
+   back; a call sent that never answers keeps its worst case, as does one
+   whose cost is not known (wiki/Code.md § SERVER CAP)."
+  [held ^bytes body send call]
+  (let [under-way? (volatile! false)
+        send! (fn [tok] (vreset! under-way? true) (let [r (send tok)] (vreset! under-way? false) r))]
+    (try
+      (let [^HttpResponse r (call send!)]
+        (llm-cap/settle! (llm-db) held (llm-cap/used body (.body r) (.statusCode r)))
+        r)
+      (catch Throwable e
+        (when (or (not @under-way?) (llm-cap/unsent? e)) (llm-cap/settle! (llm-db) held 0))
+        (throw e)))))
 
 (defn- task-named
   "The task a model call's `body` names (its `task`), or nil."
@@ -540,95 +580,90 @@
     (let [m (try (json/read-str (String. ^bytes body StandardCharsets/UTF_8)) (catch Exception _ nil))]
       (when (map? m) (some-> (get m "task") str)))))
 
-(defn- proxy! [^HttpExchange ex url-key]
+(defn- proxy! [^HttpExchange ex]
   (let [body (when (= "POST" (.getRequestMethod ex)) (read-bytes ex))
         ;; a NAMED CLIENT (Flow) names a task the operator mapped ([:llm :tasks]): never the default by a typo —
         ;; its release pins the model the task serves
-        unrouted (when (and *client* (= :url url-key))
+        unrouted (when *client*
                    (let [t (task-named body)]
                      (when-not (and t (get-in (config/get-in-config [:llm :tasks]) [(keyword t)])) (or t ""))))
-        [route body] (if (and (= :url url-key) (bytes? body) (nil? unrouted)) (routed body) [nil body])
-        url (if (map? route) (:url route) (config/get-in-config [:llm url-key]))]
+        [route body] (if (and (bytes? body) (nil? unrouted)) (routed body) [nil body])
+        url (when (map? route) (:url route))]
     (cond
       (not= "POST" (.getRequestMethod ex)) (send-text! ex 405 "Method not allowed")
       unrouted (send-json! ex 400 (json/write-str {:error "llm-task-not-routed" :task unrouted}))
       ;; a choice the catalogue does not list: never another model in its place (the browser says so)
       (= ::refused route) (send-json! ex 400 (json/write-str {:error "llm-choice-not-offered"}))
-      (str/blank? url) (send-text! ex 404 (str "llm " (name url-key) " is not configured"))
       (= ::too-big body) (send-text! ex 413 (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped)"))
+      (str/blank? url) (send-text! ex 404 "llm url is not configured")
       :else
-      (let [held (when route (llm-cap/admit! (llm-db) (llm-cap/worst body (:max-output route)) (:provider route)))]
+      (let [held (llm-cap/admit! (llm-db) (llm-cap/worst body (:max-output route)) (:provider route))]
       (if-let [code (:refused held)]
         ;; the browser says it in its words, by the code (llm/server-refusal)
         (send-json! ex (if (= code "llm-daily-cap") 429 503)
                     (json/write-str (merge {:error code} (try (llm-cap/usage (llm-db)) (catch Exception _ nil)))))
       (let [t0 (System/nanoTime)
-            ;; no token: nothing was sent, what the cap held is given back; a call sent
-            ;; that never answers keeps its worst case (wiki/Code.md § SERVER CAP)
-            tok (try (if route (route-token route) (token/current))
-                     (catch Throwable e (when held (llm-cap/settle! (llm-db) held 0)) (throw e)))
-            ^HttpResponse r (forward ex url body tok route)
-            ^HttpResponse r (if (and tok (:gen tok) (= 401 (.statusCode r)))
-                              (do (token/invalidate! (:gen tok))
-                                  (forward ex url body (token/current) route))
-                              r)]
-        (when held (llm-cap/settle! (llm-db) held (llm-cap/used body (.body r))))
+            ^HttpResponse r (settling held body #(forward ex url body % route)
+                                      (fn [send!]
+                                        (let [tok (route-token route)
+                                              ^HttpResponse r (send! tok)]
+                                          (if (and tok (:gen tok) (= 401 (.statusCode r)))
+                                            (do (token/invalidate! (:gen tok)) (send! (token/current)))
+                                            r))))]
         ;; one line per model call (2026-12-07: «it hangs, no progress» — the
         ;; operator sees what the gateway answered and how long it took; a
         ;; call past [:llm :timeout-ms] is logged as failed by the handler)
-        (when route
-          (log "llm call:" (name (:task route)) "→" (:provider route) (str (:model route)) (.statusCode r) "in" (quot (- (System/nanoTime) t0) 1000000) "ms," (alength ^bytes body) "bytes sent," (alength ^bytes (.body r)) "received"
-               (if *client* (str "· client " *client*) "")))
+        (log "llm call:" (name (:task route)) "→" (:provider route) (str (:model route)) (.statusCode r) "in" (quot (- (System/nanoTime) t0) 1000000) "ms," (alength ^bytes body) "bytes sent," (alength ^bytes (.body r)) "received"
+             (if *client* (str "· client " *client*) ""))
         ;; what served it, for a client's receipt (Flow's: the provider and the model, never a url or a key)
-        (when route
-          (.set (.getResponseHeaders ex) "X-Loretile-Provider" (str (:provider route)))
-          (when (:model route) (.set (.getResponseHeaders ex) "X-Loretile-Model" (str (:model route)))))
+        (.set (.getResponseHeaders ex) "X-Loretile-Provider" (str (:provider route)))
+        (when (:model route) (.set (.getResponseHeaders ex) "X-Loretile-Model" (str (:model route))))
         (send! ex (.statusCode r)
                (.orElse (.firstValue (.headers r) "content-type") "application/json")
                (.body r))))))))
 
 (defn model-ask!
   "A model call the SERVER makes itself — a session's run (loretile.server.
-   sessions) — routed like api/llm by `task` (llm-route/route), INSIDE the
-   same daily cap (llm-cap/admit! … settle!), in the provider's shape:
-   `system` and `user` text → {:text :tokens-in :tokens-out :ms}, or
+   sessions) — routed like api/llm by `task` (llm-route/route), or on a
+   sitting's `choice` {:provider :model} where the catalogue lists it, INSIDE
+   the same daily cap (llm-cap/admit! … settle!), in the provider's shape
+   (loretile.llm-wire): `system` and the `turns` — `user`: one user turn's
+   text — with the `tools` it may call natively →
+   {:text :calls [{:id :name :args}] :ms :model :tokens-in :tokens-out}, or
    {:error code :status?} (the cap: \"llm-daily-cap\")."
-  [{:keys [task system user max-tokens]}]
+  [{:keys [task system user turns tools max-tokens choice]}]
   (let [llm (config/get-in-config [:llm])
-        r (llm-route/route llm task)
+        r (if choice (llm-route/chosen llm task (update-keys choice name) (llm-catalogue llm)) (llm-route/route llm task))
         mt (or max-tokens (:max-output r) (:max-output llm) 4096)
-        m (if (= :anthropic (:shape r))
-            {"system" system "messages" [{"role" "user" "content" user}] "max_tokens" mt}
-            {"messages" [{"role" "system" "content" system} {"role" "user" "content" user}] "max_tokens" mt})
-        body (.getBytes ^String (json/write-str (cond-> m (:model r) (assoc "model" (:model r)))) StandardCharsets/UTF_8)]
-    (if (str/blank? (:url r))
-      {:error "llm-not-configured"}
+        m (assoc (wire/wire (:shape r) system (or turns [{:role :user :text user}]) tools) :max_tokens mt)
+        body (wire-bytes (cond-> m (:model r) (assoc :model (:model r))))]
+    (cond
+      (nil? r) {:error "llm-choice-not-offered" :status 400}   ; never another model in its place
+      (str/blank? (:url r)) {:error "llm-not-configured"}
+      :else
       (let [held (llm-cap/admit! (llm-db) (llm-cap/worst body mt) (:provider r))]
         (if-let [code (:refused held)]
           {:error code}
           (let [t0 (System/nanoTime)
-                ;; no token, unreachable, timed out: that call fails — the run waits and tries again;
-                ;; no token gives back what the cap held (nothing sent), a call sent keeps its worst case
-                tok (try (route-token r) (catch Exception e (log "llm call (server) failed:" (ex-message e)) ::none))
-                ^HttpResponse resp (when-not (= ::none tok)
-                                     (try (forward nil (:url r) body tok r)
-                                          (catch Exception e (log "llm call (server) failed:" (ex-message e)) nil)))]
+                ;; no token, unreachable, timed out: that call fails — the run waits and tries again
+                ^HttpResponse resp (try (settling held body #(forward nil (:url r) body % r (or task :default))
+                                                  (fn [send!] (send! (route-token r))))
+                                        (catch Exception e (log "llm call (server) failed:" (ex-message e)) nil))]
             (if (nil? resp)
-              (do (when (= ::none tok) (llm-cap/settle! (llm-db) held 0)) {:error "llm-unreachable"})
+              {:error "llm-unreachable"}
           (let [ms (quot (- (System/nanoTime) t0) 1000000)
                 rb ^bytes (.body resp)]
-            (llm-cap/settle! (llm-db) held (llm-cap/used body rb))
             (log "llm call (server):" (name (:task r)) "→" (:provider r) (str (:model r)) (.statusCode resp) "in" ms "ms")
             (if (not= 200 (.statusCode resp))
               {:error "llm-failed" :status (.statusCode resp)}
-              (let [j (try (json/read-str (String. rb StandardCharsets/UTF_8)) (catch Exception _ nil))
-                    u (get j "usage")
-                    text (or (some->> (get j "content") (filter #(= "text" (get % "type"))) (map #(get % "text")) seq (str/join "\n"))
-                             (get-in j ["choices" 0 "message" "content"]))]
-                (if (string? text)
-                  {:text text :ms ms :model (some-> (or (get j "model") (:model r)) str)
-                   :tokens-in (or (get u "input_tokens") (get u "prompt_tokens") 0)
-                   :tokens-out (or (get u "output_tokens") (get u "completion_tokens") 0)}
+              (let [j (try (json/read-str (String. rb StandardCharsets/UTF_8) :key-fn keyword) (catch Exception _ nil))
+                    u (:usage j)
+                    a (wire/answer (:shape r) j)]
+                ;; a reply we can read holds a text (an empty one too) or a call
+                (if (or (seq (:calls a)) (some #(= "text" (:type %)) (:content j)) (string? (get-in j [:choices 0 :message :content])))
+                  (assoc a :ms ms :model (some-> (or (:model j) (:model r)) str)
+                         :tokens-in (or (:input_tokens u) (:prompt_tokens u) 0)
+                         :tokens-out (or (:output_tokens u) (:completion_tokens u) 0))
                   {:error "llm-unreadable" :status 200})))))))))))
 
 (defn- llm-models!
@@ -653,7 +688,19 @@
       (not= "POST" (.getRequestMethod ex)) (send-text! ex 405 "Method not allowed")
       ;; the same test as `embedder/model`: a url without a model is the local
       ;; model, or browser and server vectors would come from different models
-      (embedder/gateway-model cfg) (proxy! ex :embed-url)
+      ;; the gateway's: through the embedder, so inside ITS daily cap ([:llm :embed-daily-tokens])
+      ;; and under the configured model, whoever asks and whatever model they name
+      (embedder/gateway-model cfg)
+      (let [body (read-bytes ex)
+            input (when (bytes? body) (try (get (json/read-str (String. ^bytes body StandardCharsets/UTF_8)) "input") (catch Exception _ nil)))
+            texts (if (string? input) [input] input)]
+        (cond
+          (= ::too-big body) (send-text! ex 413 (str "at most " (config/get-in-config [:server :max-request-mb]) " MB per request (unzipped)"))
+          (not (and (sequential? texts) (seq texts) (every? string? texts))) (send-text! ex 400 "input: a text, or a list of texts")
+          :else (if-let [vs (embedder/embed! (llm-db) (vec texts))]
+                  (send-json! ex 200 (json/write-str {:object "list" :model (embedder/gateway-model cfg)
+                                                      :data (map-indexed (fn [i v] {:object "embedding" :index i :embedding v}) vs)}))
+                  (send-json! ex 429 (json/write-str {:error "embed-daily-cap"})))))
       (embed/available? cfg)
       ;; the local model costs no tokens, so no cap holds it: bound each call
       ;; (the browser sends 50 texts at a time; the tokenizer truncates each)
@@ -749,7 +796,7 @@
   [ex gid recipe]
   (let [[r problems] (scenes/checked recipe)]
     (if problems
-      (send-json! ex 400 (json/write-str {:error "a recipe is a list of steps (wiki/Views.md)" :problems problems}))
+      (send-json! ex 400 (typing/json-str {:error "a recipe is a list of steps (wiki/Views.md)" :problems problems}))
       (send-json! ex 200 (scenes/scene-json gid (scenes/replay gid r))))))
 
 (defn- auto-approved!
@@ -760,6 +807,18 @@
   (when (and (= 200 status) (nil? (:urn body)) (not (access/on?)))
     (versions/approved! gid (:version body) nil {"auto" true})))
 
+(defn- taken-in
+  "Events posted to graph `gid`, each with when this server took it in
+   (:ev/recorded, wiki/Data-Model.md § Bitemporal) by ITS OWN clock, never the
+   sender's: one edit dated 2099 stopped every later Compare at itself. Into
+   a graph not here yet — an import — a history keeps the times it has, but
+   none later than now. Stamped here, not in graphs/append!: a copy's later
+   batches and the seeds pass there with their own history."
+  [gid events]
+  (let [now (System/currentTimeMillis) here? (graphs/exists? gid)
+        late? (fn [e] (let [t (or (:ev/recorded e) (:ev/ts e))] (and (number? t) (> t now))))]
+    (mapv #(if (and (map? %) (or here? (late? %))) (assoc % :ev/recorded now) %) events)))
+
 (defn- graph-api!
   "POST /api/graph/<op> — the browser's graph endpoints. The body names the
    graph ({:graph urn …}, EDN or JSON) and every other argument: no id is
@@ -767,16 +826,31 @@
    delete."
   [^HttpExchange ex op]
   (let [b (as-person (when (= "POST" (.getRequestMethod ex)) (read-body ex)))
+        ;; a bundle in its one form, here, for all who read it: symbols for keys passed the check of who may
+        b (cond-> b (and (= "release-import" op) (map? b) (:bundle b)) (update :bundle versions/canonical))
         ;; one version is named by its versioned URN: the graph is its base — the graph
         ;; READ, so the one the access check judges (a :graph beside it must agree)
         urn-g (when (and (= "version" op) (map? b) (some? (:urn b))) (schema/urn-base (str (:urn b))))
         gid (when (map? b) (or urn-g (:graph b)
                                ;; an import names its graph, else the bundle's own
-                               (when (= "release-import" op) (let [s (or (get-in b [:bundle :source]) (get-in b [:bundle "source"]))]
-                                                               (or (:graph s) (get s "graph"))))))
+                               (when (= "release-import" op) (get-in b [:bundle "source" "graph"]))))
         n (fn [k] (let [v (get b k)] (cond (integer? v) v (string? v) (parse-long v))))
         ;; who asks: the person, else the named client of a client graph op
-        who (or *person* (when *client* {:client *client*}))]
+        who (or *person* (when *client* {:client *client*}))
+        may-change #(access/may-change-filter? who %)
+        ;; why not, asked ONCE: the person's role on this graph (its grants, loretile.server.access:
+        ;; none → 404, too low → 403), then their own roles (LORETILE_ROLES). A second ask can answer
+        ;; otherwise — a request beside this one made the graph
+        refused (delay (or (access/refusal gid who op b) (role-refusal *person* op b)))
+        ;; an append's event signed as someone else, of those the graph does not hold yet (a
+        ;; resend's are known). An import (`:create`) replays its history with its own actors —
+        ;; its maker answers for it (versions/approve!) — but only where it MAKES the graph: on
+        ;; one that exists it was a way to sign as anyone (a known id beside the forged event)
+        foreign (delay (when (and *person* (not (and (:create b) (not (graphs/exists? gid)))))
+                         (foreign-write *person* (graphs/unheld gid (:events b)))))]
+    ;; a graph it may make, there being none: made meanwhile by someone else, it is no graph to them
+    (binding [graphs/*making* (when-let [g (when (graphs/configured?) (cond (access/creating op) gid (= "copy" op) (:to b)))]
+                                (access/making who g))]
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (not (graph-ops op)) (send-text! ex 404 "Not found")
@@ -786,21 +860,25 @@
       (or (= ::bad b) (not (map? b))) (send-text! ex 400 "the body is a map, in EDN or JSON, naming the graph")
       (not (schema/graph-id? gid)) (send-text! ex 400 ":graph names the graph by its URN: urn:<namespace>:<name>[:<name>…]")
       (and urn-g (some? (:graph b)) (not= urn-g (str (:graph b)))) (send-text! ex 400 ":urn names a version of another graph than :graph")
-      ;; the person's role on this graph (its grants, loretile.server.access): none → 404, too low → 403
-      (access/refusal gid who op b) (let [[st text] (access/refusal gid who op b)] (send-edn! ex st {:error text}))
-      ;; the person's roles (the sign-in proxy's LORETILE_ROLES)
-      (role-refusal *person* op b) (let [[st text] (role-refusal *person* op b)] (send-edn! ex st {:error text}))
+      @refused (let [[st text] @refused] (send-edn! ex st {:error text}))
       (and (#{"access" "grant"} op) (not (access/on?))) (send-text! ex 404 "per-graph access needs a sign-in mode ([:auth …])")
       ;; a session graph is read here, written only by its run (loretile.server.sessions)
       (and (schema/session-id? gid) (not (#{"events" "rows" "structure" "node" "search" "report"} op)))
       (send-edn! ex 403 {:error "a session graph is written by its run alone: POST /api/session"})
+      ;; nor read here with sign-in off: nobody says who asks, and it is its starter's (POST /api/session knows the browser)
+      (and (schema/session-id? gid) (not (access/on?))) (send-edn! ex 404 {:error (str "no graph " gid)})
       ;; a deleted graph stays deleted: no edit brings it back, no read finds it
       (graphs/deleted? gid) (if (= "delete" op)
-                              (send-edn! ex 200 {:deleted gid})
+                              ;; said again: what a stop cut short is finished now
+                              (do (graphs/forget-deleted! gid)
+                                  (access/dropped! gid (:id *person*))
+                                  (send-edn! ex 200 {:deleted gid}))
                               (send-edn! ex 410 {:error (str "graph " gid " was deleted")}))
       :else
-      ;; a graph this request makes is its maker's — person or client — stored with its grant
-      (binding [graphs/*on-create* (access/on-create who)]
+      ;; a graph this request makes is its maker's — person or client — stored with its grant;
+      ;; what it writes puts no graph on an ontology they may not view (graphs/append!)
+      (binding [graphs/*on-create* (access/on-create who)
+                graphs/*views?* (access/views? who)]
       (case op
         "events" (if (= "json" (:format b))
                    (send-json! ex 200 (graphs/events-after-json gid (n :after)))
@@ -813,12 +891,12 @@
                    (some-> (n :deadline) (< (System/currentTimeMillis)))
                    (send-edn! ex 408 {:error "the request came after its deadline: the browser took these edits back"})
                    ;; signed in by the proxy: every new edit is the person's own, under their true name
-                   (and *person* (foreign-write *person* (:events b) (:create b)))
+                   @foreign
                    (send-edn! ex 403 {:error (str "an edit is signed as someone else than " (:name *person*))
-                                      :event (:ev/id (foreign-write *person* (:events b) (:create b)))})
+                                      :event (:ev/id @foreign)})
                    :else
                    ;; a graph made by this append: its maker owns it (graphs/*on-create*, bound below)
-                   (let [r (graphs/append! gid (vec (:events b)) (n :after) (n :since) (:create b))]
+                   (let [r (graphs/append! gid (taken-in gid (:events b)) (n :after) (n :since) (:create b))]
                      ;; stored: the new texts are embedded now, not at the next poll
                      (when (pos? (or (:stored r) 0)) (embedder/nudge!))
                      (send-edn! ex (or (:status r) (if (:error r) 422 200)) r)))
@@ -880,14 +958,14 @@
         ;; saved views: beside the graph, not in its events
         "views" (send-json! ex 200 (json/write-str (scenes/views gid (:owner b))))
         "view-save" (let [[status body] (scenes/save! gid (cond-> (:view b) (and (map? (:view b)) (:owner b)) (update :owner #(or % (:owner b)))))]
-                      (send-json! ex status (json/write-str body)))
+                      (send-json! ex status (typing/json-str body)))
         "view-delete" (let [[status body] (scenes/delete! gid (:id b))] (send-json! ex status (json/write-str body)))
         ;; saved filters: under the graph's ontology, verified against it before stored
-        "filters" (send-json! ex 200 (json/write-str (scenes/filters gid) :escape-unicode false))
+        "filters" (send-json! ex 200 (json/write-str (scenes/filters gid may-change) :escape-unicode false))
         "filter-check" (send-json! ex 200 (json/write-str (scenes/check-filter gid (:text b)) :escape-unicode false))
-        "filter-save" (let [[status body] (scenes/save-filter! gid (cond-> (:filter b) (and (map? (:filter b)) (:owner b)) (update :owner #(or % (:owner b)))))]
+        "filter-save" (let [[status body] (scenes/save-filter! gid (cond-> (:filter b) (and (map? (:filter b)) (:owner b)) (update :owner #(or % (:owner b)))) may-change)]
                         (send-json! ex status (json/write-str body :escape-unicode false)))
-        "filter-delete" (let [[status body] (scenes/delete-filter! gid (:id b))] (send-json! ex status (json/write-str body)))
+        "filter-delete" (let [[status body] (scenes/delete-filter! gid (:id b) may-change)] (send-json! ex status (json/write-str body)))
         ;; watches: a person told in a conversation when a view's or a question's nodes change
         ;; a view's COMPLETE result (an action on it), and a change judged without writing it
         "result" (let [[r problems] (scenes/checked (:recipe b))]
@@ -902,7 +980,7 @@
                     (auto-approved! gid status body)
                     (send-edn! ex status body))
         ;; maker-checker (E11): a release approved by an editor who changed nothing in it, or rejected
-        "release-approve" (let [[st body] (versions/approve! gid (:version b) {:who *person* :note (some-> (:note b) str)})] (send-edn! ex st body))
+        "release-approve" (let [[st body] (versions/approve! gid (:version b) {:who *person* :note (some-> (:note b) str) :maker (access/maker gid)})] (send-edn! ex st body))
         "release-reject" (let [[st body] (versions/reject! gid (:version b) {:who (or *person* (when-not (access/on?) (:author b))) :reason (some-> (:reason b) str)})] (send-edn! ex st body))
         ;; a named client's check on a release (Flow's test run): a required one gates its approval
         "release-check" (let [[st body] (versions/check! gid (:version b) {:client *client* :check (:check b) :status (:status b)
@@ -911,8 +989,9 @@
         ;; environments: a release as a bundle, and a bundle into a graph here (its own approval again)
         "release-export" (let [[st body] (versions/export gid (:version b))]
                            (if (= 200 st) (send-json! ex 200 (json/write-str body :escape-unicode false :escape-slash false)) (send-edn! ex st body)))
-        "release-import" (let [[st body] (versions/import! gid (:bundle b) {:actor (actor-of b) :who (actor-name b)})]
-                           (when (= 200 st)
+        ;; `:preview`: what it would replace, nothing written
+        "release-import" (let [[st body] (versions/import! gid (:bundle b) {:actor (actor-of b) :who (actor-name b) :preview (:preview b) :base (:base b)})]
+                           (when (and (= 200 st) (not (:preview b)))
                              (embedder/nudge!)
                              (auto-approved! gid st body))
                            (send-edn! ex st body))
@@ -937,14 +1016,14 @@
                     (send-json! ex 200 (json/write-str v :escape-unicode false))
                     (send-text! ex 404 "no such version"))
         ;; conversations: beside the graph, not in its events
-        "conversations" (let [[status body] (conversations/api gid b (visible-to who) (mention-directory gid b))] (send-json! ex status (json/write-str body :escape-unicode false)))
+        "conversations" (let [[status body] (conversations/api gid b (visible-to who) (mention-directory gid b))] (send-json! ex status (typing/json-str body :escape-unicode false)))
         ;; the in-app assistant's graph reads: MCP's read tools, the same run as
         ;; tools/call (loretile.server.mcp) — no name lists them; never a write
         "tools" (if (nil? (:name b))
                   (send-json! ex 200 (json/write-str (mcp/read-tools)))
                   (if-let [[text] (binding [mcp/*who* *person*] (mcp/run-read-tool gid (str (:name b)) (:args b)))]
                     (send-text! ex 200 text)
-                    (send-text! ex 404 (str (:name b) " is not a read tool")))))))))
+                    (send-text! ex 404 (str (:name b) " is not a read tool"))))))))))
 
 (defn- saved-view-api!
   "POST /api/saved-view — {:id …} → one saved view {id graph title prompt
@@ -971,12 +1050,12 @@
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (not (map? b)) (send-text! ex 400 "POST {:mine? :mentioned? :status? :q?}")
       ;; a browser's poll: has anything changed since? (one cheap row)
-      (:stamp b) (send-json! ex 200 (json/write-str {:stamp (conversations/stamp)}))
+      (:stamp b) (send-json! ex 200 (json/write-str {:stamp (conversations/stamp (visible-to *person*))}))
       ;; signed in: only the graphs they may view — the limit and the counts too
-      :else (send-json! ex 200 (json/write-str (conversations/listed (cond-> (assoc (select-keys b [:status :mine :mentioned :q :node-ids :limit])
-                                                                                    :visible? (visible-to *person*))
-                                                                      (:query b) (assoc :q (:query b))))
-                                               :escape-unicode false)))))
+      :else (send-json! ex 200 (typing/json-str (conversations/listed (cond-> (assoc (select-keys b [:status :mine :mentioned :q :node-ids :limit])
+                                                                                     :visible? (visible-to *person*))
+                                                                       (:query b) (assoc :q (:query b))))
+                                                :escape-unicode false)))))
 
 (defn- changeset-api!
   "POST /api/changeset — {:id …} (EDN or JSON) → one changeset {:id :graph :title :source :text}."
@@ -1052,7 +1131,7 @@
    `f`: the parsed body → [status body] (body nil: none, a 304)."
   [^HttpExchange ex f]
   (let [actor (client ex :api "api")
-        out (fn [status body] (if (nil? body) (send! ex status nil (byte-array 0)) (send-json! ex status (json/write-str body))))]
+        out (fn [status body] (if (nil? body) (send! ex status nil (byte-array 0)) (send-json! ex status (typing/json-str body))))]
     (cond
       (or (not (open? :api)) (not (graphs/configured?))) (send-text! ex 404 "Not found")
       (nil? actor)
@@ -1070,26 +1149,35 @@
   "Why client `actor` may not reach the graphs body `p` names (:graph, and
    :ontology for a schema or a validation) with role `need` — [status body], or
    nil (no sign-in mode on: none). A graph not there yet passes when `make?`
-   (a patch's create): the client will own it."
+   (a patch's create, under graphs/*making*): the client will own it. A SESSION
+   graph is its starter's alone, no client's: 404, with sign-in off too."
   [actor p need & [make?]]
-  (when (access/on?)
-    (let [who {:client actor}]
-      (some (fn [g] (let [r (access/role g who)]
-                      (cond (and (nil? r) make? (= g (:graph p)) (not (graphs/exists? g))) nil
-                            (nil? r) [404 {:error (str "no graph " g)}]
-                            (not (access/at-least? r need)) [403 {:error (str "client " actor " is " (name r) " on " g ": this needs " (name need))}])))
-            (filter schema/graph-id? (keep #(some-> (get p %) str schema/urn-base) [:graph :ontology]))))))
+  (let [who {:client actor}
+        gs (filter schema/graph-id? (keep #(some-> (get p %) str schema/urn-base) [:graph :ontology]))]
+    (if-let [g (some #(when (schema/session-id? %) %) gs)]
+      [404 {:error (str "no graph " g)}]
+      (when (access/on?)
+        (some (fn [g] (let [new? (and make? (= g (:graph p)) (not (graphs/exists? g)))   ; before the role, as access/refusal
+                            r (access/role g who)]
+                        (cond (and (nil? r) new?) nil
+                              (nil? r) [404 {:error (str "no graph " g)}]
+                              (not (access/at-least? r need)) [403 {:error (str "client " actor " is " (name r) " on " g ": this needs " (name need))}])))
+              gs)))))
 
 (defn- patch-api!
   "POST /api/patch — {graph, id, nodes, edges, remove, …} → one change event
    (loretile.server.patch). Signed in: editor on the graph, or a new one the
    client then owns."
   [ex]
-  (client-api! ex (fn [actor p] (or (client-refusal actor p :editor true)
-                                    ;; a new graph: the client owns it, in the write's own transaction
-                                    (let [[_ body :as r] (binding [graphs/*on-create* (access/on-create {:client actor})] (patch/apply! p actor))]
-                                      (when (:stored body) (embedder/nudge!))
-                                      r)))))
+  (client-api! ex (fn [actor p]
+                    ;; a new graph: the client owns it, in the write's own transaction
+                    (binding [graphs/*making* (access/making {:client actor} (:graph p))
+                              graphs/*on-create* (access/on-create {:client actor})
+                              graphs/*views?* (access/views? {:client actor})]
+                      (or (client-refusal actor p :editor true)
+                          (let [[_ body :as r] (patch/apply! p actor)]
+                            (when (:stored body) (embedder/nudge!))
+                            r))))))
 
 (defn- schema-api!
   "POST /api/schema — {graph | ontology, type?, version?} → the ontology as
@@ -1132,9 +1220,16 @@
                     ;; signed in: the client needs editor on the card's graph to start, post, decide or
                     ;; withdraw, viewer to read a card; a person deciding needs at least viewer there too
                     (let [g (cards/graph-of p)
-                          need (if (= "get" (some-> (:op p) name)) :viewer :editor)
-                          person (some-> (:on-behalf-of p) str)]
-                      (or (when g (client-refusal actor {:graph g} need (= "start" (some-> (:op p) name))))
+                          op (some-> (:op p) name)
+                          need (if (= "get" op) :viewer :editor)
+                          person (some-> (:on-behalf-of p) str)
+                          [st _ :as no] (when g (client-refusal actor {:graph g} need))]
+                      (or ;; no role on the graph of the card or conversation named: as for an id never
+                          ;; used, whatever else the request holds — naming its graph would say where it is
+                          (when (and (access/on?) (or (nil? g) (= 404 st)))
+                            (cond (#{"post" "resolve"} op) [404 {:error (str "no conversation " (:conversation p))}]
+                                  (#{"decide" "withdraw" "get"} op) [404 {:error (str "no card " (:card p))}]))
+                          no
                           (when (and g person (access/on?) (not (access/role g {:id person :roles (people/roles-of person)})))
                             [404 {:error (str "no graph " g)}])
                           (cards/api actor p (signing-in?)))))))
@@ -1154,14 +1249,11 @@
       (and (access/on?) (= "decide" (some-> (:op b) name))
            (let [g (cards/graph-of {:card (:card b)})] (and g (not (access/role g p)))))
       (send-json! ex 404 (json/write-str {:error (str "no card " (:card b))}))
+      ;; … nor in their inbox (`visible?`)
       :else (let [[status body] (cards/tasks-api p b (signing-in?) (visible-to p))
-                  ;; … nor in their inbox
-                  body (if (and (access/on?) (vector? (:tasks body)))
-                         (update body :tasks (fn [ts] (filterv #(access/role (:graph %) p) ts)))
-                         body)
                   ;; Flow installed: a case's card names its case and the outcomes that end it
                   body (if (and (processes/installed) (vector? (:tasks body))) (update body :tasks processes/with-cases p) body)]
-              (send-json! ex status (json/write-str body :escape-unicode false))))))
+              (send-json! ex status (typing/json-str body :escape-unicode false))))))
 
 (defn- processes-api!
   "POST /api/processes {op list|process|step|case …} (loretile.server.processes)
@@ -1222,7 +1314,7 @@
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
       (not (map? b)) (send-text! ex 400 "POST {:op get|put|discard :target …}")
       (conversations/author-problem p) (send-edn! ex 400 {:error (conversations/author-problem p)})
-      :else (let [[status body] (drafts/api p b)] (send-edn! ex status body)))))
+      :else (let [[status body] (drafts/api p b (visible-to *person*))] (send-edn! ex status body)))))
 
 (def ^:private browser-cookie "loretile-browser")
 
@@ -1312,14 +1404,16 @@
    body's `author` says (as Home) AND this browser: there are no people to
    keep apart, so a session is bound to a secret cookie made at its start —
    another browser naming the same author reads none of it. A start into a
-   graph needs an editor's role on it (signed in). A document may come as
+   graph — or going on with one — needs an editor's role on it (signed in). A document may come as
    references into the file store (`text-key`, `file` — files.clj), each one
    the person may read. EDN both ways."
   [^HttpExchange ex]
   (let [b (when (= "POST" (.getRequestMethod ex)) (read-body ex))
         op (when (map? b) (some-> (:op b) name))
         [p cookies] (browser-who ex b (= "start" op) true)
-        role (when (and (#{"start" "estimate"} op) (access/on?)) (access/role (str (:graph b)) *person*))
+        ;; the graph a reading goes into, and reads: a start's, or a resumed one's — whose role may be gone since
+        home (case op ("start" "estimate") (str (:graph b)) "resume" (when (sessions/mine? (:session b) p) (:home (sessions/status (:session b)))) nil)
+        role (when (and home (access/on?)) (access/role home *person*))
         docs (when (and (#{"start" "estimate"} op) (map? b)) (with-files p (:documents b)))]
     (cond
       (not (graphs/configured?)) (send-text! ex 404 "graphs url is not configured")
@@ -1327,13 +1421,15 @@
       (not (map? b)) (send-text! ex 400 "POST {:op estimate|start|status|stop|resume|offered|candidates|transcript|list …}")
       (and (nil? *person*) (conversations/author-problem (:author b))) (send-edn! ex 400 {:error (conversations/author-problem (:author b))})
       ;; a read INTO a graph the person may not view: as if it did not exist; one they only view: refused
-      (and (#{"start" "estimate"} op) (access/on?) (nil? role)) (send-edn! ex 404 {:error (str "no graph " (:graph b))})
+      (and home (access/on?) (nil? role)) (send-edn! ex 404 {:error (str "no graph " home)})
       ;; a session kept for a conversation: one of a graph the person reads
       (and (= "start" op) (access/on?) (map? (:conversation b))
            (nil? (access/role (str (get-in b [:conversation :graph])) *person*)))
       (send-edn! ex 404 {:error (str "no conversation " (get-in b [:conversation :id]))})
-      (and (#{"start" "estimate"} op) (access/on?) (not (access/at-least? role :editor)))
-      (send-edn! ex 403 {:error (str "a reading goes into a graph you may edit: your role on " (:graph b) " is " (name role))})
+      ;; the global «viewer» changes nothing, whatever their grants (main/role-refusal)
+      (role-refusal *person* "session" b) (let [[st why] (role-refusal *person* "session" b)] (send-edn! ex st {:error why}))
+      (and home (access/on?) (not (access/at-least? role :editor)))
+      (send-edn! ex 403 {:error (str "a reading goes into a graph you may edit: your role on " home " is " (name role))})
       (and (#{"start" "estimate"} op) (nil? docs) (some? (:documents b))) (send-edn! ex 404 {:error "no such file"})
       (:refusal docs) (send-edn! ex 413 {:error (:refusal docs)})
       :else (let [usage (when (#{"start" "estimate"} op) (try (llm-cap/usage (llm-db)) (catch Exception _ nil)))
@@ -1398,6 +1494,7 @@
         (cond url (send-edn! ex 200 {:url url})
               in (send-file! ex row in)
               :else (send-edn! ex 404 {:error (str "no file " (:key b))})))
+      (role-refusal *person* "files" b) (let [[st why] (role-refusal *person* "files" b)] (send-edn! ex st {:error why}))
       (and (= "start" op) (access/on?) (not (access/edits-any? *person*)))
       (send-edn! ex 403 {:error "an uploaded file is read into a graph you may edit: you may edit none"})
       :else (let [[st body] (files/api p b)]
@@ -1466,8 +1563,9 @@
    set), read on from :head."
   [ex]
   (client-api! ex (fn [actor {gid :graph since :since limit :limit after :after types :types :as p}]
+                   (or
+                    (when (schema/graph-id? gid) (client-refusal actor p :viewer))
                     (cond
-                      (and (schema/graph-id? gid) (client-refusal actor p :viewer)) (client-refusal actor p :viewer)
                       (not (schema/graph-id? gid)) [400 {:error "\"graph\" names the graph by its URN"}]
                       ;; E17, the EVENT-level feed: each event, its id, actor and when it was taken in
                       (true? (:events p))
@@ -1481,7 +1579,7 @@
                       (not (or (nil? limit) (and (integer? limit) (pos? limit)))) [400 {:error "\"limit\" is a positive count of changes (at most 10 000 a page)"}]
                       (graphs/deleted? gid) [410 {:error (str "graph " gid " was deleted")}]
                       (not (graphs/exists? gid)) [404 {:error (str "no graph " gid)}]
-                      :else [200 (patch/feed gid since limit)]))))
+                      :else [200 (patch/feed gid since limit)])))))
 
 ;; --- routes ---------------------------------------------------------------------------
 
@@ -1539,64 +1637,67 @@
             (send-edn! ex 201 r))))
       :else (send-text! ex 405 "Method not allowed"))))
 
+(defn- from-another-site?
+  "May a page of another site have made a browser send request `ex` (CSRF,
+   wiki/Sign-In.md § 7)? A browser says whose page asks: Sec-Fetch-Site, which
+   settles it, on https and on localhost («none»: no page at all, a program
+   built on a browser); on plain http only Origin (else Referer), and a session
+   cookie is a browser's alone. Then it is ours when it carries X-Loretile,
+   which the app puts on every request of its own (loretile.sync/limited): no
+   page of another site can, without a preflight this server never answers —
+   or when its Origin is the very Host it asks, as that of a page opened
+   before the app sent the header. The header counts whatever a proxy does to
+   Host or adds as Authorization. With none of these it is no browser's."
+  [^HttpExchange ex]
+  (let [h (.getRequestHeaders ex) site (.getFirst h "Sec-Fetch-Site") origin (.getFirst h "Origin") host (.getFirst h "Host")]
+    (if (and site (not= "none" site))
+      (not= "same-origin" site)
+      (and (nil? (.getFirst h "X-Loretile"))
+           (not (#{(str "http://" host) (str "https://" host)} origin))
+           (boolean (or origin (.getFirst h "Referer")
+                        (and (oidc/on?) *person* (not= :bearer (:via (meta *person*))))))))))
+
 (defn- auth!
   "/auth/login (GET ?return=) → the IdP; /auth/callback (GET, the IdP's answer)
    → a session cookie and back where the person was going; /auth/logout (POST)
    → the session ended, {\"to\": where next}; /auth/check (GET ?role=) — a
    proxy's forward auth for a page beside the app (the deploy's Temporal UI):
    204 when the session's person holds `role` (any person without one), 403
-   when they do not, and nobody signed in → the login, back to the proxy's
-   X-Forwarded-Uri."
+   when they do not, and nobody signed in → a page (Accept: text/html) to the
+   login, back to the proxy's X-Forwarded-Uri; what a page asks by itself, 401."
   [^HttpExchange ex path]
   (let [q (into {} (for [kv (str/split (or (.getRawQuery (.getRequestURI ex)) "") #"&")
                          :let [[k v] (str/split kv #"=" 2)] :when (seq k)]
                      [(URLDecoder/decode k StandardCharsets/UTF_8) (URLDecoder/decode (str v) StandardCharsets/UTF_8)]))
         h (.getResponseHeaders ex)
-        go! (fn [url] (.set h "Location" url) (.set h "Cache-Control" "no-store") (.sendResponseHeaders ex 302 -1))]
+        sent (fn [k] (.getFirst (.getRequestHeaders ex) k))
+        go! (fn [url] (.set h "Location" url) (.set h "Cache-Control" "no-store") (.sendResponseHeaders ex 302 -1))
+        login! (fn [return] (go! (str "/auth/login?return=" (URLEncoder/encode (str return) StandardCharsets/UTF_8))))]
     (case path
-      "/auth/login" (try (go! (oidc/login-url (get q "return")))
+      "/auth/login" (try (let [{:keys [url set-cookie]} (oidc/login (get q "return") (sent "Cookie"))] (.add h "Set-Cookie" set-cookie) (go! url))
                          (catch Exception e
                            (log "sign-in unavailable:" (ex-message e))
                            (send-text! ex 503 "Sign-in is unavailable: the identity provider does not answer. Try again in a minute.")))
-      "/auth/callback" (let [r (try (oidc/callback! q) (catch Exception e (log "sign-in failed:" (ex-message e)) {:error "the identity provider does not answer"}))]
-                         (if (:error r)
-                           (do (log "sign-in refused:" (:error r))
-                               (send-text! ex 403 (str "Not signed in: " (:error r) ".")))
+      "/auth/callback" (let [r (try (oidc/callback! q (sent "Cookie")) (catch Exception e (log "sign-in failed:" (ex-message e)) {:error "the identity provider does not answer"}))]
+                         (cond
+                           (:again r) (login! (:again r))
+                           (:error r) (do (log "sign-in refused:" (:error r))
+                                          (send-text! ex 403 (str "Not signed in: " (:error r) ".")))
+                           :else
                            (do (.add h "Set-Cookie" (oidc/set-cookie (:cookie r) (:max-age r)))
                                (go! (:return r)))))
       "/auth/check" (let [role (get q "role")]
                       (cond (and *person* (or (str/blank? role) (some #{role} (:roles *person*))))
                             (do (.set h "Cache-Control" "no-store") (.sendResponseHeaders ex 204 -1))
                             *person* (send-text! ex 403 (str "Only for the role «" role "»."))
-                            :else (go! (str "/auth/login?return=" (URLEncoder/encode (str (or (.getFirst (.getRequestHeaders ex) "X-Forwarded-Uri") "/"))
-                                                                                     StandardCharsets/UTF_8)))))
-      "/auth/logout" (if (and (= "POST" (.getRequestMethod ex))
-                              (oidc/same-origin? (.getFirst (.getRequestHeaders ex) "Origin") (.getFirst (.getRequestHeaders ex) "Sec-Fetch-Site")))
-                       (let [to (oidc/logout! (.getFirst (.getRequestHeaders ex) "Cookie"))]
+                            (str/includes? (str (sent "Accept")) "text/html") (login! (or (sent "X-Forwarded-Uri") "/"))
+                            :else (send-text! ex 401 "Sign in first.")))
+      "/auth/logout" (if (and (= "POST" (.getRequestMethod ex)) (not (from-another-site? ex)))
+                       (let [to (oidc/logout! (sent "Cookie"))]
                          (.add h "Set-Cookie" (oidc/set-cookie "" 0))
                          (send-json! ex 200 (json/write-str {:to to})))
                        (send-text! ex 405 "POST from this site"))
       (send-text! ex 404 "Not found"))))
-
-(defn- from-this-site?
-  "Does person request `ex` come from this site (CSRF, wiki/Sign-In.md § 7)?
-   The browser says so (Sec-Fetch-Site: same-origin), or its Origin — else
-   its Referer's — is the public url's ([:auth :public-url]) or this
-   request's own Host. A request with none of the three is no browser's (one
-   sends Origin with every cross-site POST): it passes — but not with a
-   session cookie, which only a browser holds."
-  [^HttpExchange ex]
-  (let [h (.getRequestHeaders ex)
-        site (.getFirst h "Sec-Fetch-Site")
-        origin (or (.getFirst h "Origin")
-                   (some-> (.getFirst h "Referer") (#(try (let [u (URI. %)] (str (.getScheme u) "://" (.getAuthority u))) (catch Exception _ "?")))))
-        host (.getFirst h "Host")]
-    (cond
-      (= "same-origin" site) true
-      (some? site) false
-      origin (or (oidc/same-origin? origin nil)
-                 (boolean (and host (= (str/replace origin #"^[A-Za-z][A-Za-z0-9+.-]*://" "") host))))
-      :else (not (and (oidc/on?) (not= :bearer (:via (meta *person*))))))))
 
 (def ^:private token-doors
   "Where other systems and agents come in with their own tokens, not through
@@ -1659,13 +1760,12 @@
       (send-text! ex 401 (cond (config/get-in-config [:auth :trust-headers]) "no LORETILE_USER: the sign-in proxy names the person on every request"
                                (oidc/on?) "sign in first: /auth/login, or send Authorization: Bearer <token>"
                                :else "send Authorization: Bearer <token> — an access token from the identity provider"))
-      ;; a person's write comes from this site, never another (CSRF) — in every sign-in mode:
-      ;; a proxy's headers and a session cookie both ride along whatever page sent it.
-      ;; A bearer token is nothing a browser sends by itself; a named client is no person
-      (and *person* (not= :bearer (:via (meta *person*))) (not (#{"GET" "HEAD"} (.getRequestMethod ex)))
-           (str/starts-with? path "/api/") (not (token-doors path)) (not (from-this-site? ex)))
+      ;; a write comes from this site, never another (CSRF) — signed in (a proxy's headers and a
+      ;; session cookie ride along whatever page sent it), and with sign-in OFF or a token door
+      ;; open: any page a person visits could post here, and need not read the answer
+      (and (not (#{"GET" "HEAD"} (.getRequestMethod ex))) (str/starts-with? path "/api/") (from-another-site? ex))
       (send-text! ex 403 "a write from another site")
-      (= path "/api/llm") (proxy! ex :url)
+      (= path "/api/llm") (proxy! ex)
       (= path "/api/llm/usage") (llm-usage! ex)
       (= path "/api/llm/models") (llm-models! ex)
       (= path "/api/embed") (embed! ex)
@@ -1713,7 +1813,17 @@
       (try (route! ex)
            (catch Exception e
              (log (.getRequestMethod ex) (.getRequestURI ex) "failed:" (ex-message e))
-             (try (send-text! ex 502 (or (ex-message e) "error")) (catch Exception _)))
+             (try (cond
+                    ;; a graph whose stored text does not read back (`proj/read-stored`): said in plain words
+                    (:unreadable (ex-data e)) (send-json! ex 500 (json/write-str {:error (ex-message e)} :escape-unicode false))
+                    ;; one someone else made while this request was on its way to (graphs/*making*): as any unknown one
+                    (::graphs/made-meanwhile (ex-data e)) (send-text! ex 404 (ex-message e))
+                    :else (send-text! ex 502 (or (ex-message e) "error")))
+                  (catch Exception _)))
+           ;; a body nested thousands of levels deep: its reader, or what walks it before the write check, ran out of stack
+           (catch StackOverflowError _
+             (log (.getRequestMethod ex) (.getRequestURI ex) "refused: nested too deep")
+             (try (send-json! ex 400 (json/write-str {:error "the request nests too deep"})) (catch Exception _)))
            (finally (.close ex))))))
 
 (defn start! []
@@ -1724,6 +1834,35 @@
     (.start server)
     (log "Loretile on port" port "config" (or (config/location) "(defaults + environment)"))
     server))
+
+(defn- closed-in-turn!
+  "Run each of `closers` [[name ms f] …] in order, each on a thread of its own
+   waited for at most its `ms` before the next → the names not done in the end."
+  [closers]
+  (let [ts (vec (for [[n ms f] closers]
+                  (let [t (doto (Thread. ^Runnable #(try (f) (catch Throwable e (log "closing the" n "database failed:" (ex-message e)))))
+                            (.setDaemon true) (.start))]
+                    (.join t (long ms))
+                    [n t])))]
+    (vec (for [[n ^Thread t] ts :when (.isAlive t)] n))))
+
+(defn- close-databases!
+  "At a clean stop the four databases are closed, so each file alone is whole
+   — its -wal folded in and gone (docs/installation.md § Backup: until
+   2026-12-25 a copy of the four files lost what stood in the -wal). A lock
+   nobody lets go of must not keep the process here (`docker stop` waits
+   10 s): what is not closed in its time keeps its -wal, read at the next
+   start. THE ORDER: the sessions first — a run that finds another database
+   closed would note itself failed there, and never be resumed; the vault
+   last — a write the graphs then refuse takes its values out of it."
+  []
+  (let [close #(when (realized? %) (proj/close @%))
+        left (closed-in-turn! [["sessions" 1500 #(close graphs/sessions-db)]
+                               ["graphs" 4000 #(close graphs/db)]   ; a query under way has 3 s (scenes/query-ms)
+                               ["conversations" 1500 #(close conversation-store/db)]
+                               ["vault" 1000 vault/close!]])]
+    (log (if (seq left) (str "stopped with " (str/join ", " left) " still in use: its -wal stays beside it — back it up with sqlite3 .backup, never the file alone")
+             "stopped: the databases are closed"))))
 
 (defn -main [& _]
   (try (config/load!)
@@ -1746,21 +1885,22 @@
     (when-let [why (sessions/claim-holder!)]
       (log "refusing to start:" why)
       (System/exit 1))
-    (.addShutdownHook (Runtime/getRuntime) (Thread. #(try (sessions/release-holder!) (catch Throwable _)))))
+    (.addShutdownHook (Runtime/getRuntime) (Thread. #(do (try (sessions/release-holder!) (catch Throwable _))
+                                                         (close-databases!)))))
   (when (graphs/configured?) (demos/seed!))
   ;; the add-ons' own packs, demos and courses: asked in the background, until each answers
   (when (graphs/configured?) (packages/start!))
   ;; sign-in on: graphs with no grant (made before, or while it was off) stay everyone's to edit
-  (when (graphs/configured?) (access/turned-on!))
+  (when (graphs/configured?) (passed-over "the start: grants for graphs without one" access/turned-on!))
   ;; conversations a file from before E19 kept beside the graphs: into their own database, once
-  (when (graphs/configured?) (conversations/moved!))
+  (when (graphs/configured?) (passed-over "the start: conversations into their own database" conversations/moved!))
   ;; listening FIRST: the passes below read every graph, and the first read of a graph
   ;; builds its projection (a 1M-topic graph: ~22 min, 2026-12-20 — the port stayed
   ;; shut that long). They run after, in order, on one thread; a request to a graph
   ;; one of them is projecting waits on that graph's lock, as any first access does.
   (start!)
   ;; the assistant's runs on the server (session graphs): one loop, resuming what a stop left
-  (when (graphs/configured?) (sessions/start! model-ask!))
+  (when (graphs/configured?) (passed-over "the start: the sessions' loop" #(sessions/start! model-ask!)))
   ;; uploads nobody took, files nothing holds, a store delete that failed: swept now and HOURLY,
   ;; on its own thread — never under a graph's lock (files.clj)
   (when (graphs/configured?)
@@ -1771,22 +1911,24 @@
         (recur))))
   (when (graphs/configured?)
     (future
-      (try
-        (let [t0 (System/currentTimeMillis)]
-          ;; a release that changed the fold: every graph rebuilt aside, its old rows answering meanwhile
-          (graphs/rebuild-stale!)
-          ;; graphs written before models existed bind to the Learning model
-          (migrate/migrate!)
-          ;; expert questions (2026-12-15) become conversations, once per graph
-          (conversations/migrate!)
-          ;; every view is a query (2026-12-20): views saved as steps kept as their text
-          (scenes/as-queries!)
-          ;; their search index: a database from before it, the migration's — once
-          (conversations/index-all!)
-          (embedder/start! graphs/db)
-          ;; watches: one background loop over the graphs that have them
-          (watches/start!)
-          ;; personal values past their retention go, now and daily (E14)
-          (vault/start-purging!)
-          (log "start-up passes done in" (- (System/currentTimeMillis) t0) "ms"))
-        (catch Throwable e (log "a start-up pass failed:" (ex-message e)))))))
+      (let [t0 (System/currentTimeMillis)]
+        ;; each on its own: one that fails keeps none of the later ones from running
+        (doseq [[what pass!] [;; a delete a stop cut short: what the graph still has goes
+                              ["deletions to finish" graphs/finish-deletes!]
+                              ;; a release that changed the fold: every graph rebuilt aside, its old rows answering meanwhile
+                              ["graphs to rebuild" graphs/rebuild-stale!]
+                              ;; graphs written before models existed bind to the Learning model
+                              ["graphs without an ontology" migrate/migrate!]
+                              ;; expert questions (2026-12-15) become conversations, once per graph
+                              ["questions as conversations" conversations/migrate!]
+                              ;; every view is a query (2026-12-20): views saved as steps kept as their text
+                              ["views as queries" scenes/as-queries!]
+                              ;; their search index: a database from before it, the migration's — once
+                              ["the conversations' search index" conversations/index-all!]
+                              ["the embedder" #(embedder/start! graphs/db)]
+                              ;; watches: one background loop over the graphs that have them
+                              ["watches" watches/start!]
+                              ;; personal values past their retention go, now and daily (E14); the wizards' old drafts with them
+                              ["the vault's purge and the drafts' sweep" #(vault/start-purging! drafts/sweep!)]]]
+          (passed-over (str "the start: " what) pass!))
+        (log "start-up passes done in" (- (System/currentTimeMillis) t0) "ms")))))

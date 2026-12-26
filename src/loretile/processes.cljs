@@ -427,7 +427,8 @@
           (for [[i {:keys [rung model samples] :as l}] (map-indexed vector ladder) :let [title (profile/shown l :title)]]
             ^{:key i} [:li {:data-rung rung} [:b (i18n/enum-label "proc-rung" (keyword rung))] " · " title
                        (when model [:span.muted " · " model]) (when samples [:span.muted " × " samples])])]
-         (let [{:keys [auto-threshold min-labels spot-check person-only]} thresholds]
+         ;; what the AI may decide alone: only on a step whose ladder has an AI
+         (when-let [{:keys [auto-threshold min-labels spot-check person-only]} (when (some #(= "ai" (:rung %)) ladder) (or thresholds {}))]
            [:p.muted.proc-thresholds
             (if auto-threshold
               (t :ui/proc-auto-threshold {"{th}" (pct auto-threshold) "{n}" (or min-labels 30)})

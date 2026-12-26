@@ -10,6 +10,7 @@
  :config {:reload-ms 10000}
  :app    {:demos true                     ; false: no demo graphs offered
           ;; :packs ["fibo-credit"]          ; opt-in packs beside Core: «FIBO: credit risk» (FIBO, EDM Council, MIT)
+          ;; :start-url "https://www.acme.com/loretile-start"   ; a site that switches itself off: where it is started again — linked from the «no connection» banner after a minute
           }
 
  :llm {:url "https://llm-gateway.example/v1/chat/completions"
@@ -18,6 +19,7 @@
        ;; :max-output 16000               ; longest reply the model allows
        ;; :daily-tokens 1000000           ; every AI model call through api/llm, all callers together, per UTC day; past it 429 until 00:00 UTC (unset: no server cap)
        ;; :native-tools false              ; a model without tool calling: the assistant asks for reads in its reply's text
+       ;; :name-task true                  ; the server's own calls name their task to YOUR gateway (X-Loretile-Task); no provider needs it
        ;; :context-tokens 64000            ; the conversation one assistant turn carries at most (summary + recent turns)
        ;; :compact-at 0.7                  ; past this share of it, older turns are summarized in the background
        ;; :embed-url "https://llm-gateway.example/v1/embeddings"

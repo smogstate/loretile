@@ -5,6 +5,7 @@
             [loretile.server.access :as access]
             [loretile.server.config :as config]
             [loretile.server.conversations :as conversations]
+            [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
             [loretile.server.kpi :as kpi]
             [loretile.server.llm-cap :as llm-cap])
@@ -153,6 +154,27 @@
     (is (= 1 (get-in k [:gaps :value]))))
   (testing "the model check, per ontology graph"
     (is (pos? (get-in (ok (api {:days 30 :graph o} all2)) [:kpis :model :value])))))
+
+;; stored before 2026-12-25, a time no date holds: «long overflow», no figures for any graph (2026-12-26)
+(deftest a-time-no-date-holds-counts-as-none
+  (is made)
+  (let [w "urn:test:kpi:wild"
+        evs [(e w "w1" Long/MIN_VALUE "a-t" [:graph-set {:title "Дикий" :ontology "ontology"}] (topic "x1") (topic "x2"))
+             (e w "w2" (- t-now (* 2 day)) "a-t" (topic "x3"))
+             (e w "w3" Long/MAX_VALUE "a-vera" [:node-set "x1" {:reviewed true}])
+             (e w "w4" (- t-now day) "a-vera" [:node-set "x2" {:reviewed true}])
+             (e w "w5" Long/MAX_VALUE "a-t" (topic "x4") [:node-set "x2" {:title "X2"}])]
+        ;; as an older server left it: past today's schema, straight into the log
+        _ (events/write-batch! (graphs/event-store) w 1 evs {:id w :title "Дикий" :ontology "ontology" :events 5 :created Long/MAX_VALUE :updated Long/MAX_VALUE})
+        k (:kpis (ok (api {:days 30} (conj all w))))
+        k1 (:kpis (ok (api {:days 30 :graph w} (conj all w))))]
+    (is (= 10 (get-in k [:coverage :accepted])) "the other graphs' figures are there, and this one's")
+    (is (= (* 2 day) (get-in k1 [:coverage :oldest-ms])) "the oldest unreviewed: of the times that are times")
+    (is (= [1 1] [(get-in k1 [:reviews :value]) (reduce + (get-in k1 [:reviews :series]))]))
+    (is (nil? (get-in k1 [:review-lag :value])) "added nobody knows when: no lag")
+    (is (= [1 1] [(get-in k1 [:new-nodes :value]) (reduce + (get-in k1 [:new-nodes :series]))]))
+    (is (= 0 (get-in k1 [:reopened :value])))
+    (is (= 1 (get-in k [:new-graphs :value])) "B alone is new")))
 
 (deftest the-assistants-cards-and-held-items
   (is made2)

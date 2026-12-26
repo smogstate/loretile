@@ -21,6 +21,7 @@
             [loretile.i18n :as i18n :refer [t]]
             [loretile.identity :as identity]
             [loretile.notice :as notice]
+            [loretile.overlay :as overlay]
             [loretile.processes :as proc]
             [loretile.scene :as scene]
             [loretile.store :as store]
@@ -212,7 +213,7 @@
                 ;; Flow's status (operators): does its edge answer, when it last did — the number is the parked cases
                 (when-let [h (:health res)] [proc/health h])
                 [:div.tile-number (when (:open res) {:role "button" :tab-index 0 :on-click #(open! x (:open res))})
-                 (i18n/num (or (:value res) 0))]
+                 (i18n/num (or (:value res) 0)) (when (:truncated res) "+")]
                 (when (seq (:links res))
                   [:ul.tile-links
                    (for [[i {:keys [label href n] o :open}] (map-indexed vector (:links res))]
@@ -296,8 +297,9 @@
      [:button.tile-remove {:role "menuitem" :on-click (act #(remove! x))} (t :ui/home-remove)]]))
 
 (defn- tile [x]
-  (r/with-let [open (r/atom false) editing (r/atom false)]
+  (r/with-let [editing (r/atom false)]
     (let [res (get @results (:id x))
+          open? (overlay/menu? [:tile (:id x)])
           mv? (= (:id x) @moving)
           added (:added res) removed (:removed res)]
       [:li.tile {:class [(if (= "wide" (:size x)) "wide" "small") (when mv? "moving") (str "tile-" (:kind x))]
@@ -324,10 +326,10 @@
         [:h3.tile-title {:title (tile-title x)} (tile-title x)]
         (when (and (:watch x) (pos? (+ (or added 0) (or removed 0))))
           [:button.tile-badge {:title (t :ui/home-since-seen) :on-click #(seen! x)} (str "+" added " · −" removed)])
-        [:button.tile-more {:aria-label (t :ui/more) :title (t :ui/more) :aria-haspopup "menu" :aria-expanded @open
-                            :on-click #(swap! open not)} "⋯"]]
+        [:button.tile-more {:aria-label (t :ui/more) :title (t :ui/more) :aria-haspopup "menu" :aria-expanded open?
+                            :on-click #(overlay/toggle-menu! [:tile (:id x)] %)} "⋯"]]
        (when mv? [:p.muted.tile-move-hint (t :ui/home-move-hint)])
-       (when @open [:<> [:div.menu-scrim {:on-click #(reset! open false)}] [menu x res #(reset! open false) #(reset! editing true)]])
+       (when open? [:<> [:div.menu-scrim {:on-click #(overlay/close-menu!)}] [menu x res #(overlay/close-menu!) #(reset! editing true)]])
        (when-let [g (and (:graph x) (some #(when (= (:graph x) (:id %)) (:title %)) (when (sequential? @sync/listed) @sync/listed)))]
          [:p.muted.tile-graph g])
        (if @editing
@@ -376,15 +378,15 @@
           [:p.muted.home-pin-hint (t :ui/home-pin-hint)]])])))
 
 (defn page []
-  (r/with-let [_ (do (load!) (when (store/flow?) (proc/refresh!))) plus (r/atom false)]
-    (let [ts @tiles]
+  (r/with-let [_ (do (load!) (when (store/flow?) (proc/refresh!)))]
+    (let [ts @tiles plus? (overlay/menu? :home-plus)]
       [:div.page.home-page
        [:div.home-head
         [:h2 (t :ui/home)]
         [:span.home-plus-wrap
-         [:button.home-plus {:aria-label (t :ui/home-add) :title (t :ui/home-add) :aria-haspopup "menu" :aria-expanded @plus
-                             :on-click #(swap! plus not)} "+"]
-         (when @plus [:<> [:div.menu-scrim {:on-click #(reset! plus false)}] [plus-menu #(reset! plus false)]])]]
+         [:button.home-plus {:aria-label (t :ui/home-add) :title (t :ui/home-add) :aria-haspopup "menu" :aria-expanded plus?
+                             :on-click #(overlay/toggle-menu! :home-plus %)} "+"]
+         (when plus? [:<> [:div.menu-scrim {:on-click #(overlay/close-menu!)}] [plus-menu #(overlay/close-menu!)]])]]
        (cond (nil? ts) [:p.muted (t :ui/home-loading)]
              (empty? ts) [:p.muted.home-empty (t :ui/home-empty)]
              ;; a Flow tile left from when the add-on was installed: nothing of it renders now

@@ -7,10 +7,11 @@
    :chat/accept-all-relations {:ru "Принять все связи ({n})" :de "Alle Beziehungen annehmen ({n})" :en "Accept all relations ({n})"}
    :chat/derive-tag {:ru "дальше" :de "weiter" :en "next"}
    :chat/derive-lead {:ru "Когда виды вещей и связи онтологии разобраны — заполнить «{graph}» из «{doc}»: сами вещи и связи между ними." :de "Wenn die Arten von Dingen und Verbindungen der Ontologie entschieden sind — „{graph}“ aus „{doc}“ füllen: die Dinge selbst und ihre Verbindungen." :en "Once the ontology's kinds of things and links are decided — fill «{graph}» from \"{doc}\": the things themselves and how they connect."}
-   :chat/derive-wait {:ru "Ещё не разобрано карточек: {n}." :de "Noch {n} Karten offen." :en "{n} cards still open."}
+   :chat/derive-wait {:ru "Ещё не разобрано карточек: {n}." :de "Noch {n} {n|Karte|Karten} offen." :en "{n} {n|card|cards} still open."}
    :chat/derive-go {:ru "Теперь заполнить «{graph}» из этого документа" :de "Jetzt „{graph}“ aus diesem Dokument füllen" :en "Now fill «{graph}» from this document"}
    :chat/type-draft-tag {:ru "нет такого типа" :de "Typ fehlt" :en "missing type"}
    :chat/type-draft-q {:ru "Документ называет вид «{type}», которого нет в онтологии «{onto}». Добавить?" :de "Das Dokument nennt die Art „{type}“, die in der Ontologie „{onto}“ fehlt. Hinzufügen?" :en "The document names a kind «{type}» the ontology «{onto}» lacks. Add it?"}
+   :chat/type-draft-not-type {:ru "Ничего не добавлено: «{title}» уже есть в онтологии, но это не тип, и узлов такого типа быть не может." :de "Nichts hinzugefügt: „{title}“ steht schon in der Ontologie, ist dort aber kein Typ — Knoten dieses Typs kann es nicht geben." :en "Nothing was added: “{title}” is already in the ontology, but it is not a type, so no node can be of it."}
    :chat/type-draft-examples {:ru "например: {list}" :de "z. B.: {list}" :en "e.g.: {list}"}
    :chat/type-draft-waiting {:ru "Ждут этого типа: {n}" :de "Warten auf diesen Typ: {n}" :en "Waiting for this type: {n}"}
    :chat/type-draft-add {:ru "Добавить в онтологию" :de "Zur Ontologie hinzufügen" :en "Add to the ontology"}
@@ -32,9 +33,9 @@
    :chat/derive-new-go {:ru "Теперь сделать граф «{graph}» из этого документа" :de "Jetzt den Graphen „{graph}“ aus diesem Dokument machen" :en "Now make the graph «{graph}» from this document"}
    :chat/no-graph-text {:ru "Граф не открыт. Приложите документ — извлеку из него онтологию, или наберите {cmd} <название>, чтобы создать онтологию." :de "Kein Graph ist geöffnet. Hängen Sie ein Dokument an — ich gewinne eine Ontologie daraus — oder tippen Sie {cmd} <Titel>, um eine Ontologie anzulegen." :en "No graph is open. Attach a document and I will extract an ontology from it, or type {cmd} <title> to make an ontology."}
    :chat/model-check-wait {:ru "Проверю онтологию, когда карточки разобраны (осталось: {n})." :de "Ich prüfe die Ontologie, wenn die Karten entschieden sind (offen: {n})." :en "I will check the ontology once the cards are decided ({n} left)."}
-   :chat/model-check-problems {:ru "Онтология пока не считается — проблем: {n}. Что исправить:" :de "Die Ontologie geht noch nicht auf — Probleme: {n}. Was zu beheben ist:" :en "The ontology does not calculate yet — {n} problems. What to fix:"}
-   :chat/model-check-untyped {:ru "Типов: {n}; полей у них ещё нет — узел такого типа примет любые свойства. Объявите поля у типа или интерфейс — поля, общие для нескольких типов, — чтобы каждая запись проверялась." :de "Typen: {n}; noch ohne Felder — ein Knoten nimmt beliebige Eigenschaften. Deklarieren Sie Felder am Typ oder eine Schnittstelle — Felder, die mehrere Typen teilen —, damit jeder Eintrag geprüft wird." :en "{n} types, no fields yet — a node of them takes any properties. Declare fields on a type, or an interface — fields several types share — to have every write checked."}
-   :chat/model-check-ok {:ru "Онтология считается: типов {n}, интерфейсов {i}, форматов значений {v}. Каждая запись по ней проверяется." :de "Die Ontologie geht auf: {n} Typen, {i} Schnittstellen, {v} Werteformate. Jeder Eintrag danach wird geprüft." :en "The ontology calculates: {n} types, {i} interfaces, {v} value formats. Every write on it is checked."}
+   :chat/model-check-problems {:ru "Онтология пока не считается — проблем: {n}. Что исправить:" :de "Die Ontologie geht noch nicht auf — Probleme: {n}. Was zu beheben ist:" :en "The ontology does not calculate yet — {n} {n|problem|problems}. What to fix:"}
+   :chat/model-check-untyped {:ru "Типов: {n}; полей у них ещё нет — узел такого типа примет любые свойства. Объявите поля у типа или интерфейс — поля, общие для нескольких типов, — чтобы каждая запись проверялась." :de "Typen: {n}; noch ohne Felder — ein Knoten nimmt beliebige Eigenschaften. Deklarieren Sie Felder am Typ oder eine Schnittstelle — Felder, die mehrere Typen teilen —, damit jeder Eintrag geprüft wird." :en "{n} {n|type|types}, no fields yet — a node of {n|it|them} takes any properties. Declare fields on a type, or an interface — fields several types share — to have every write checked."}
+   :chat/model-check-ok {:ru "Онтология считается: типов {n}, интерфейсов {i}, форматов значений {v}. Каждая запись по ней проверяется." :de "Die Ontologie geht auf: {n} {n|Typ|Typen}, {i} {i|Schnittstelle|Schnittstellen}, {v} {v|Werteformat|Werteformate}. Jeder Eintrag danach wird geprüft." :en "The ontology calculates: {n} {n|type|types}, {i} {i|interface|interfaces}, {v} value {v|format|formats}. Every write on it is checked."}
    :chat/model-check-open {:ru "Открыть «{graph}»" :de "„{graph}“ öffnen" :en "Open «{graph}»"}
    :chat/model-check-done {:ru "Готово" :de "Fertig" :en "Done"}
    :chat/cmd-ontology {:ru "Создать онтологию и спроектировать её с ассистентом" :de "Eine Ontologie anlegen und mit dem Assistenten entwerfen" :en "Make an ontology and design it with the assistant"}
@@ -48,7 +49,7 @@
                            :de " — einzeln, nach den Regeln des Graphen; Abgelehntes bleibt als Karte, alles Angenommene ungeprüft"
                            :en " — one by one, by the graph's rules; what is refused stays a card, everything accepted stays unreviewed"}
    :chat/auto-tally {:ru "Принято {n}, осталось {m}." :de "Angenommen {n}, offen {m}." :en "Accepted {n}, left {m}."}
-   :chat/auto-tally-stale {:ru "Из них {k} изменились с тех пор, как были предложены, — посмотрите ещё раз." :de "Davon haben sich {k} geändert, seit sie vorgeschlagen wurden — bitte noch einmal ansehen." :en "{k} of them changed since they were proposed — review them again."}
+   :chat/auto-tally-stale {:ru "Из них {k} {k|изменилось|изменились|изменились} с тех пор, как {k|было предложено|были предложены|были предложены}, — посмотрите ещё раз." :de "Davon {k|hat|haben} sich {k} geändert, seit {k|es vorgeschlagen wurde|sie vorgeschlagen wurden} — bitte noch einmal ansehen." :en "{k} of them changed since {k|it was|they were} proposed — review {k|it|them} again."}
    :chat/stale-card {:ru "Это изменилось с тех пор, как было предложено, — посмотрите ещё раз." :de "Das hat sich geändert, seit es vorgeschlagen wurde — bitte noch einmal prüfen." :en "This changed since it was proposed — review again."}
    :chat/stale-apply {:ru "Всё равно применить к текущей версии" :de "Trotzdem auf die aktuelle Version anwenden" :en "Apply anyway to the current version"}
    :chat/triage-perspective-q {:ru "Что должна описывать онтология?" :de "Was soll die Ontologie beschreiben?" :en "What should the ontology describe?"}
@@ -59,9 +60,12 @@
    :chat/triage-how-much {:ru "Сколько прочитать?" :de "Wie viel lesen?" :en "How much to read?"}
    :chat/type-tag {:ru "тип" :de "Typ" :en "type"}
    :chat/relation-tag {:ru "связь онтологии" :de "Verknüpfung der Ontologie" :en "ontology link"}
-   :chat/vocab-exists {:ru "Такой тип уже есть — принять значит обновить его слова." :de "Diesen Typ gibt es schon — annehmen aktualisiert seine Wörter." :en "This type exists — accepting updates its words."}
+   :chat/vocab-exists {:ru "Уже есть в онтологии: название и описание останутся как есть, добавится только недостающее." :de "Gibt es schon in der Ontologie: Name und Beschreibung bleiben, nur Fehlendes kommt hinzu." :en "Already in the ontology: its name and description stay, only what it lacks is added."}
+   :chat/vocab-nothing-lacks {:ru "Уже есть в онтологии: добавлять нечего." :de "Gibt es schon in der Ontologie: Es gibt nichts hinzuzufügen." :en "Already in the ontology: there is nothing to add."}
+   :chat/vocab-nothing {:ru "Ничего не добавлено, уже есть в онтологии: {names}." :de "Nichts hinzugefügt, schon in der Ontologie: {names}." :en "Nothing was added, already in the ontology: {names}."}
+   :chat/vocab-not-interface {:ru "Связи «{title}» с «{names}» не будет: в этой онтологии это не интерфейс." :de "Keine Verbindung von „{title}“ zu „{names}“: Das ist in dieser Ontologie keine Schnittstelle." :en "No link from “{title}” to “{names}”: in this ontology that is not an interface."}
    :chat/ttl-imports {:ru "Файл подключает другие онтологии (owl:imports) — их он не приносит: {list}. Опубликованную версию онтологии включают на странице онтологии." :de "Die Datei bindet andere Ontologien ein (owl:imports) — sie bringt sie nicht mit: {list}. Eine veröffentlichte Version bindet man auf der Ontologie-Seite ein." :en "The file imports other ontologies (owl:imports) — it does not bring them: {list}. A published version is included on the ontology page."}
-   :chat/vocab-proposed {:ru "Предложено типов: {t}, связей: {r}. Примите нужные — связь приводит свои типы с собой." :de "Vorgeschlagen: {t} Typen, {r} Beziehungen. Nehmen Sie an, was passt — eine Beziehung bringt ihre Typen mit." :en "Proposed: {t} types, {r} relations. Accept what fits — a relation brings its types along."}
+   :chat/vocab-proposed {:ru "Предложено типов: {t}, связей: {r}. Примите нужные — связь приводит свои типы с собой." :de "Vorgeschlagen: {t} {t|Typ|Typen}, {r} {r|Beziehung|Beziehungen}. Nehmen Sie an, was passt — eine Beziehung bringt ihre Typen mit." :en "Proposed: {t} {t|type|types}, {r} {r|relation|relations}. Accept what fits — a relation brings its types along."}
    :chat/interface-tag {:ru "интерфейс" :de "Schnittstelle" :en "interface"}
    :chat/value-type-tag {:ru "формат значения" :de "Werteformat" :en "value format"}
    :chat/vocab-fields {:ru "Поля: {fields}" :de "Felder: {fields}" :en "Fields: {fields}"}
@@ -74,11 +78,11 @@
    :chat/vocab-file-elsewhere {:ru "Это файл онтологии — откройте граф онтологии (или создайте его) и отдайте файл туда." :de "Das ist eine Ontologie-Datei — öffnen Sie einen Ontologie-Graphen (oder legen Sie einen an) und geben Sie die Datei dort ab." :en "This is an ontology file — open an ontology graph (or make one) and drop the file there."}
    :chat/doc-read {:ru "Прикреплён «{name}»: " :de "„{name}“ angehängt: " :en "Attached \"{name}\": "}
    :chat/doc-pages {:ru "{n} стр., " :de "{n} S., " :en "{n} pp., "}
-   :chat/doc-chars {:ru "{n} знаков" :de "{n} Zeichen" :en "{n} characters"}
+   :chat/doc-chars {:ru "{n} {n|знак|знака|знаков}" :de "{n} Zeichen" :en "{n} {n|character|characters}"}
    :chat/doc-truncated {:ru "; ИИ-модель прочтёт только первые {n}" :de "; das KI-Modell liest nur die ersten {n}" :en "; the AI model reads only the first {n}"}
    :chat/doc-size {:ru "{chars} знаков · частей: {parts} · около {tokens} единиц текста из дневного лимита ассистента"
-                   :de "{chars} Zeichen · {parts} Teile · etwa {tokens} Texteinheiten des Tageslimits des Assistenten"
-                   :en "{chars} characters · {parts} parts · about {tokens} units of text of the assistant's daily limit"}
+                   :de "{chars} Zeichen · {parts} {parts|Teil|Teile} · etwa {tokens} Texteinheiten des Tageslimits des Assistenten"
+                   :en "{chars} characters · {parts} {parts|part|parts} · about {tokens} units of text of the assistant's daily limit"}
    :chat/doc-left {:ru " (осталось {left})" :de " (übrig: {left})" :en " ({left} left)"}
    :chat/doc-over-budget {:ru " — больше, чем осталось на сегодня ({left})" :de " — mehr, als heute übrig ist ({left})" :en " — more than is left today ({left})"}
    :chat/extent-all {:ru "Прочитать всё" :de "Alles lesen" :en "Read all"}
@@ -126,8 +130,8 @@
    :chat/read-only-new {:ru "Начать новый граф" :de "Neuen Graphen beginnen" :en "Start a new graph"}
    :chat/read-only-copied {:ru "Открыта ваша копия «{title}» — продолжаю в ней." :de "Ihre Kopie „{title}“ ist offen — ich mache dort weiter." :en "Your copy “{title}” is open — carrying on there."}
    :chat/read-only-held {:ru "Готово предложений: {n}, но этот пример только для чтения. Дублируйте его ниже — в вашей копии они появятся снова."
-                         :de "{n} Vorschläge bereit, aber dieses Beispiel ist nur zum Lesen. Duplizieren Sie es unten — in Ihrer Kopie entstehen sie neu."
-                         :en "{n} proposals are ready, but this example is read-only. Duplicate it below and they are made again in your copy."}
+                         :de "{n} {n|Vorschlag|Vorschläge} bereit, aber dieses Beispiel ist nur zum Lesen. Duplizieren Sie es unten — in Ihrer Kopie {n|entsteht er|entstehen sie} neu."
+                         :en "{n} {n|proposal is|proposals are} ready, but this example is read-only. Duplicate it below and {n|it is|they are} made again in your copy."}
    :chat/concept-tag {:ru "концепт" :de "Konzept" :en "concept"}
    :chat/accept {:ru "Принять" :de "Annehmen" :en "Accept"}
    :chat/discard {:ru "Отклонить" :de "Verwerfen" :en "Discard"}
@@ -212,7 +216,7 @@
    :chat/part-split {:ru "{part}: ответ не уместился — читаю эту часть двумя половинами." :de "{part}: Die Antwort war zu lang — ich lese diesen Teil in zwei Hälften." :en "{part}: the reply did not fit — reading this part in two halves."}
    :chat/step-topics {:ru "ищу темы" :de "suche Themen" :en "finding topics"}
    :chat/step-topics-data {:ru "ищу узлы" :de "suche Knoten" :en "finding nodes"}
-   :chat/parts-count {:ru "частей: {n}" :de "{n} Teile" :en "{n} parts"}
+   :chat/parts-count {:ru "частей: {n}" :de "{n} {n|Teil|Teile}" :en "{n} {n|part|parts}"}
    :chat/parts-list {:ru "Части документа" :de "Teile des Dokuments" :en "Parts of the document"}
    :chat/part-status-done {:ru "{part} — прочитано" :de "{part} — gelesen" :en "{part} — read"}
    :chat/part-status-reading {:ru "{part} — читаю" :de "{part} — wird gelesen" :en "{part} — being read"}
@@ -237,15 +241,15 @@
                           :de "Dokument gelesen (Teile: {n}), vorgeschlagene Knoten: {c}."
                           :en "Document read (parts: {n}), nodes proposed: {c}."}
    :chat/parts-stopped {:ru "Остановлено: прочитано частей {i} из {n}, предложено тем: {c}. Чтение можно продолжить ниже."
-                        :de "Nach {i} von {n} Teilen angehalten, vorgeschlagene Themen: {c}. Unten lässt sich weiterlesen."
-                        :en "Stopped after {i} of {n} parts, topics proposed: {c}. Reading can be continued below."}
+                        :de "Nach {i} von {n} {n|Teil|Teilen} angehalten, vorgeschlagene Themen: {c}. Unten lässt sich weiterlesen."
+                        :en "Stopped after {i} of {n} {n|part|parts}, topics proposed: {c}. Reading can be continued below."}
    :chat/parts-stopped-data {:ru "Остановлено: прочитано частей {i} из {n}, предложено узлов: {c}. Чтение можно продолжить ниже."
-                             :de "Nach {i} von {n} Teilen angehalten, vorgeschlagene Knoten: {c}. Unten lässt sich weiterlesen."
-                             :en "Stopped after {i} of {n} parts, nodes proposed: {c}. Reading can be continued below."}
+                             :de "Nach {i} von {n} {n|Teil|Teilen} angehalten, vorgeschlagene Knoten: {c}. Unten lässt sich weiterlesen."
+                             :en "Stopped after {i} of {n} {n|part|parts}, nodes proposed: {c}. Reading can be continued below."}
    ;; documents read on the server (chat/run-card, harness slice 1)
-   :chat/run-started {:ru "Читаю на сервере (документов: {n}) — можно закрыть вкладку, чтение продолжится." :de "Ich lese auf dem Server ({n} Dokumente) — der Tab darf geschlossen werden, das Lesen geht weiter." :en "Reading on the server ({n} documents) — you may close the tab, the reading goes on."}
-   :chat/run-progress {:ru "частей прочитано: {done} из {n} · кандидатов: {c}" :de "{done} von {n} Teilen gelesen · Kandidaten: {c}" :en "{done} of {n} parts read · candidates: {c}"}
-   :chat/run-offered {:ru "Чтение закончено: предлагаю {n} — карточками ниже, каждая с цитатами." :de "Lesen beendet: {n} Vorschläge — als Karten unten, jede mit ihren Zitaten." :en "Reading finished: {n} proposals — as cards below, each with its quotes."}
+   :chat/run-started {:ru "Читаю на сервере (документов: {n}) — можно закрыть вкладку, чтение продолжится." :de "Ich lese auf dem Server ({n} {n|Dokument|Dokumente}) — der Tab darf geschlossen werden, das Lesen geht weiter." :en "Reading on the server ({n} {n|document|documents}) — you may close the tab, the reading goes on."}
+   :chat/run-progress {:ru "частей прочитано: {done} из {n} · кандидатов: {c}" :de "{done} von {n} {n|Teil|Teilen} gelesen · Kandidaten: {c}" :en "{done} of {n} {n|part|parts} read · candidates: {c}"}
+   :chat/run-offered {:ru "Чтение закончено: предлагаю {n} — карточками ниже, каждая с цитатами." :de "Lesen beendet: {n} {n|Vorschlag|Vorschläge} — als Karten unten, jede mit ihren Zitaten." :en "Reading finished: {n} {n|proposal|proposals} — as cards below, each with its quotes."}
    :chat/run-transcript {:ru "Ход работы" :de "Verlauf" :en "Transcript"}
    :chat/run-transcript-empty {:ru "Пока ничего не сделано." :de "Noch nichts getan." :en "Nothing done yet."}
    ;; the transcript page of a server session (loretile.trajectory)
@@ -271,19 +275,19 @@
    :chat/traj-kind-model {:ru "Вызов ИИ-модели" :de "KI-Modell-Aufruf" :en "AI model call"}
    :chat/traj-task {:ru "Задача: {task}" :de "Aufgabe: {task}" :en "Task: {task}"}
    :chat/traj-model {:ru "ИИ-модель: {model}" :de "KI-Modell: {model}" :en "AI model: {model}"}
-   :chat/traj-reply {:ru "Ответ: {n} символов" :de "Antwort: {n} Zeichen" :en "Reply: {n} characters"}
-   :chat/traj-retried {:ru "повторено {n} раз" :de "{n}-mal wiederholt" :en "tried again {n} times"}
-   :chat/traj-retried-why {:ru "повторено {n} раз — {why}" :de "{n}-mal wiederholt — {why}" :en "tried again {n} times — {why}"}
+   :chat/traj-reply {:ru "Ответ: {n} {n|символ|символа|символов}" :de "Antwort: {n} Zeichen" :en "Reply: {n} {n|character|characters}"}
+   :chat/traj-retried {:ru "повторено {n} {n|раз|раза|раз}" :de "{n}-mal wiederholt" :en "tried again {n} {n|time|times}"}
+   :chat/traj-retried-why {:ru "повторено {n} {n|раз|раза|раз} — {why}" :de "{n}-mal wiederholt — {why}" :en "tried again {n} {n|time|times} — {why}"}
    :chat/traj-documents {:ru "Документов: {d}, частей: {p}" :de "Dokumente: {d}, Teile: {p}" :en "Documents: {d}, parts: {p}"}
    :chat/traj-candidates {:ru "Кандидаты ({n}):" :de "Kandidaten ({n}):" :en "Candidates ({n}):"}
    :chat/traj-passages {:ru "Цитат: {n}" :de "Zitate: {n}" :en "Passages: {n}"}
    :chat/traj-contradictions {:ru "Противоречия ({n}):" :de "Widersprüche ({n}):" :en "Contradictions ({n}):"}
    :chat/traj-questions {:ru "Вопросы ({n}):" :de "Fragen ({n}):" :en "Questions ({n}):"}
    ;; a compaction names what it replaced (chat/summary-view)
-   :chat/ctx-replaced {:ru "Сжато ранних сообщений: {n}" :de "{n} frühere Nachrichten zusammengefasst" :en "Summarised {n} earlier messages"}
+   :chat/ctx-replaced {:ru "Сжато ранних сообщений: {n}" :de "{n} frühere {n|Nachricht|Nachrichten} zusammengefasst" :en "Summarised {n} earlier {n|message|messages}"}
    :chat/ctx-show {:ru "Показать их" :de "Zeigen" :en "Show them"}
    :chat/ctx-hide {:ru "Скрыть" :de "Ausblenden" :en "Hide them"}
-   :chat/ctx-not-kept {:ru "Ещё {n} уже не хранятся: в беседе остаются последние сообщения." :de "{n} weitere sind nicht mehr gespeichert: das Gespräch behält die letzten Nachrichten." :en "{n} more are no longer kept: a sitting keeps its latest messages."}
+   :chat/ctx-not-kept {:ru "Ещё {n} уже не {n|хранится|хранятся|хранятся}: в беседе остаются последние сообщения." :de "{n} weitere {n|ist|sind} nicht mehr gespeichert: das Gespräch behält die letzten Nachrichten." :en "{n} more {n|is|are} no longer kept: a sitting keeps its latest messages."}
    :chat/run-step {:ru "шаг: {status} · прочитано {in}, написано {out} · {ms} мс" :de "Schritt: {status} · gelesen {in}, geschrieben {out} · {ms} ms" :en "step: {status} · read {in}, wrote {out} · {ms} ms"}
    :chat/run-needs-graph {:ru "Несколько документов сразу читаются в граф данных — откройте его и приложите их снова." :de "Mehrere Dokumente auf einmal werden in einen Datengraphen gelesen — öffnen Sie ihn und hängen Sie sie erneut an." :en "Several documents at once are read into a data graph — open one and attach them again."}
    :chat/session-loaded {:ru "Сессия «{title}» загружена." :de "Sitzung „{title}“ geladen." :en "Session \"{title}\" loaded."}
@@ -296,13 +300,13 @@
    :chat/memory-gone {:ru "больше не действуют: {n}" :de "nicht mehr gültig: {n}" :en "no longer hold: {n}"}
    :chat/traj-memory-offered {:ru "Предложено ассистенту" :de "Dem Assistenten angeboten" :en "Offered to the assistant"}
    :chat/traj-memory-dropped {:ru "Убрано: «Не использовать»" :de "Entfernt: „Nicht verwenden“" :en "Dropped: \"Don't use\""}
-   :chat/fold-size {:ru "Свёрнуто сообщений: {n} · контекст {before} → {after} единиц текста" :de "{n} Nachrichten gefaltet · Kontext {before} → {after} Texteinheiten" :en "{n} messages folded · context {before} → {after} units of text"}
-   :chat/session-row {:ru "{when} · документов {docs} · кандидатов {c} · {state}" :de "{when} · {docs} Dokumente · {c} Kandidaten · {state}" :en "{when} · {docs} documents · {c} candidates · {state}"}
+   :chat/fold-size {:ru "Свёрнуто сообщений: {n} · контекст {before} → {after} единиц текста" :de "{n} {n|Nachricht|Nachrichten} gefaltet · Kontext {before} → {after} Texteinheiten" :en "{n} {n|message|messages} folded · context {before} → {after} units of text"}
+   :chat/session-row {:ru "{when} · документов {docs} · кандидатов {c} · {state}" :de "{when} · {docs} {docs|Dokument|Dokumente} · {c} {c|Kandidat|Kandidaten} · {state}" :en "{when} · {docs} {docs|document|documents} · {c} {c|candidate|candidates} · {state}"}
    :chat/session-sitting {:ru "прежняя беседа" :de "frühere Unterhaltung" :en "earlier conversation"}
    :chat/session-expires-soon {:ru "скоро удалится" :de "wird bald gelöscht" :en "expires soon"}
    :chat/action-load-session {:ru "Загрузить сессию «{title}» от {when}?" :de "Sitzung „{title}“ vom {when} laden?" :en "Load the session \"{title}\" from {when}?"}
    ;; before a server read starts: what it costs (chat/run-estimate-card)
-   :chat/run-estimate {:ru "Прочитать на сервере: частей {parts}, около {tokens} единиц текста." :de "Auf dem Server lesen: {parts} Teile, etwa {tokens} Texteinheiten." :en "Read on the server: {parts} parts, about {tokens} units of text."}
+   :chat/run-estimate {:ru "Прочитать на сервере: частей {parts}, около {tokens} единиц текста." :de "Auf dem Server lesen: {parts} {parts|Teil|Teile}, etwa {tokens} Texteinheiten." :en "Read on the server: {parts} {parts|part|parts}, about {tokens} units of text."}
    :chat/run-estimate-share {:ru "Это около {pct}% того, что осталось от дневного лимита." :de "Das sind etwa {pct} % dessen, was vom Tageslimit übrig ist." :en "That is about {pct}% of what is left of today's limit."}
    :chat/run-go {:ru "Читать" :de "Lesen" :en "Read"}
    ;; a document going up to the server's file store before a server read (chat/upload-card)
@@ -328,15 +332,15 @@
    :chat/run-tool-merge {:ru "слияние" :de "Zusammenführen" :en "merge"}
    :chat/run-merge {:ru "Слияние одинаковых" :de "Gleiches zusammenführen" :en "Merging the same"}
    :chat/run-merge-input {:ru "открытых кандидатов: {n}" :de "offene Kandidaten: {n}" :en "open candidates: {n}"}
-   :chat/run-result-part {:ru "кандидатов {c}, противоречий {x}" :de "{c} Kandidaten, {x} Widersprüche" :en "{c} candidates, {x} contradictions"}
+   :chat/run-result-part {:ru "кандидатов {c}, противоречий {x}" :de "{c} {c|Kandidat|Kandidaten}, {x} {x|Widerspruch|Widersprüche}" :en "{c} {c|candidate|candidates}, {x} {x|contradiction|contradictions}"}
    :chat/run-result-dropped {:ru "отброшено ссылок не на цитату: {n}" :de "verworfene Verweise, die auf kein Zitat zeigen: {n}" :en "references to no quote dropped: {n}"}
    :chat/run-result-merge {:ru "слито {n}" :de "{n} zusammengeführt" :en "{n} merged"}
    :chat/run-tool-link {:ru "связи между найденным" :de "Verknüpfungen des Gefundenen" :en "links between what was found"}
    :chat/run-tool-settle {:ru "сверка с графом и вопросы" :de "Abgleich mit dem Graphen und Fragen" :en "checked against the graph, questions asked"}
    :chat/run-link-input {:ru "пар, где связь вероятна: {n}" :de "Paare mit wahrscheinlicher Verknüpfung: {n}" :en "pairs likely linked: {n}"}
-   :chat/run-result-links {:ru "связей {n}" :de "{n} Verknüpfungen" :en "{n} links"}
-   :chat/run-result-questions {:ru "вопросов {n}" :de "{n} Fragen" :en "{n} questions"}
-   :chat/run-result-settle {:ru "расхождений с графом {x}, вопросов в обсуждения {q}" :de "{x} Abweichungen vom Graphen, {q} Fragen in Gespräche" :en "{x} differences from the graph, {q} questions put to conversations"}
+   :chat/run-result-links {:ru "связей {n}" :de "{n} {n|Verknüpfung|Verknüpfungen}" :en "{n} {n|link|links}"}
+   :chat/run-result-questions {:ru "вопросов {n}" :de "{n} {n|Frage|Fragen}" :en "{n} {n|question|questions}"}
+   :chat/run-result-settle {:ru "расхождений с графом {x}, вопросов в обсуждения {q}" :de "{x} {x|Abweichung|Abweichungen} vom Graphen, {q} {q|Frage|Fragen} in Gespräche" :en "{x} {x|difference|differences} from the graph, {q} {q|question|questions} put to conversations"}
    ;; a contradiction a server reading found (chat card-view :contradiction): which side is right
    :chat/contra-tag {:ru "противоречие" :de "Widerspruch" :en "contradiction"}
    :chat/contra-graph {:ru "В графе: «{value}»{by}" :de "Im Graphen: «{value}»{by}" :en "The graph says «{value}»{by}"}
@@ -346,7 +350,7 @@
    :chat/contra-keep {:ru "Оставить как в графе" :de "Wie im Graphen lassen" :en "Keep the graph's"}
    ;; a long document's reading that stopped before its last part (chat/reading-card)
    :chat/resume-title {:ru "Чтение прервано" :de "Lesen unterbrochen" :en "Reading interrupted"}
-   :chat/resume-read {:ru "прочитано частей: {i} из {n}" :de "{i} von {n} Teilen gelesen" :en "{i} of {n} parts read"}
+   :chat/resume-read {:ru "прочитано частей: {i} из {n}" :de "{i} von {n} {n|Teil|Teilen} gelesen" :en "{i} of {n} {n|part|parts} read"}
    :chat/resume-from {:ru "Продолжить чтение с части {i} из {n}" :de "Weiterlesen ab Teil {i} von {n}" :en "Continue reading from part {i} of {n}"}
    :chat/resume-failed {:ru "Перечитать неудавшиеся части ({n})" :de "Fehlgeschlagene Teile neu lesen ({n})" :en "Re-read failed parts ({n})"}
    :chat/resume-open {:ru "Откройте «{title}», чтобы продолжить" :de "«{title}» öffnen, um weiterzulesen" :en "Open «{title}» to continue"}
@@ -355,8 +359,8 @@
                          :de "Der Text von «{name}» ist nicht mehr lesbar — hängen Sie die Datei erneut an, um weiterzulesen."
                          :en "The text of «{name}» can no longer be read — attach the file again to continue."}
    :chat/reading-again {:ru "«{name}» уже читался: прочитано частей {i} из {n}. Продолжите чтение ниже — или отправьте файл, чтобы прочитать его заново."
-                        :de "«{name}» wurde schon teilweise gelesen: {i} von {n} Teilen. Unten weiterlesen — oder die Datei senden, um sie von vorn zu lesen."
-                        :en "«{name}» was partly read: {i} of {n} parts. Continue reading below — or send the file to read it from the start."}
+                        :de "«{name}» wurde schon teilweise gelesen: {i} von {n} {n|Teil|Teilen}. Unten weiterlesen — oder die Datei senden, um sie von vorn zu lesen."
+                        :en "«{name}» was partly read: {i} of {n} {n|part|parts}. Continue reading below — or send the file to read it from the start."}
    :chat/reviewed {:ru "Разобрано {d} из {n}" :de "{d} von {n} erledigt" :en "{d} of {n} reviewed"}
    :chat/more-cards {:ru "ещё {n} — появятся по мере разбора" :de "noch {n} — erscheinen nach und nach" :en "{n} more — they appear as you go"}
    :chat/links-waiting {:ru "связей ждут принятия своих тем: {n}" :de "Verknüpfungen warten auf ihre Themen: {n}" :en "links waiting for their topics: {n}"}
@@ -380,19 +384,21 @@
    :chat/exercise-verified {:ru "Проверено запуском: решение проходит свою проверку, неверных ответов отвергнуто — {n}." :de "Durch Ausführen geprüft: die Lösung besteht ihre Prüfung, abgelehnte falsche Antworten: {n}." :en "Checked by running it: the solution passes its own check, wrong answers rejected: {n}."}
    :chat/tool-used {:ru "запрос: {tool}" :de "Abfrage: {tool}" :en "looked up: {tool}"}
    :chat/ui-invalid {:ru "Интерактивную часть ответа показать не удалось." :de "Der interaktive Teil der Antwort ließ sich nicht anzeigen." :en "The interactive part of this answer could not be shown."}
+   :chat/tool-refused {:ru "не выполнено: {tool}" :de "nicht ausgeführt: {tool}" :en "not run: {tool}"}
+   :chat/tool-stalled {:ru "Ассистент дважды повторил запрос, который нельзя выполнить, и на этом остановлен; ответ собран из того, что найдено." :de "Der Assistent hat eine Abfrage wiederholt, die sich nicht ausführen lässt, und wurde angehalten; die Antwort beruht auf dem Gefundenen." :en "The assistant repeated a lookup that cannot run and was stopped; the answer uses what was found."}
    :chat/tool-limit {:ru "Ассистент хотел смотреть дальше, но 30 кругов поиска — предел; ответ собран из того, что найдено." :de "Der Assistent wollte weiter suchen, aber 30 Suchrunden sind die Grenze; die Antwort beruht auf dem Gefundenen." :en "The assistant wanted to keep looking, but 30 rounds of lookups is the limit; the answer uses what was found."}
    :chat/version-tag {:ru "Новая версия?" :de "Neue Version?" :en "A new version?"}
    :chat/version-q {:ru "«{new}» — новая версия «{old}», который уже в базе?" :de "Ist „{new}“ eine neue Version von „{old}“, das schon im Graphen ist?" :en "Is “{new}” a new version of “{old}”, already in the graph?"}
    :chat/version-yes {:ru "Да, новая версия" :de "Ja, neue Version" :en "Yes, a new version"}
    :chat/version-no {:ru "Нет, отдельный документ" :de "Nein, ein eigenes Dokument" :en "No, a separate document"}
-   :chat/reversion-made {:ru "По старой версии «{old}» написано тем: {n}. По каждой решите — только правки или изменился смысл." :de "Aus der alten Version von „{old}“ stammen {n} Themen. Entscheiden Sie für jedes: nur Korrekturen oder geänderter Sinn." :en "{n} topics were written from the old version of “{old}”. Decide for each: just corrections, or the meaning changed."}
+   :chat/reversion-made {:ru "По старой версии «{old}» написано тем: {n}. По каждой решите — только правки или изменился смысл." :de "Aus der alten Version von „{old}“ {n|stammt|stammen} {n} {n|Thema|Themen}. Entscheiden Sie für jedes: nur Korrekturen oder geänderter Sinn." :en "{n} {n|topic was|topics were} written from the old version of “{old}”. Decide for each: just corrections, or the meaning changed."}
    :chat/reversion-none {:ru "По старой версии «{old}» ничего не написано — помечать нечего." :de "Aus der alten Version von „{old}“ stammt nichts — es gibt nichts zu markieren." :en "Nothing was written from the old version of “{old}” — nothing to flag."}
    :chat/reversion-sorted {:ru "По старой версии «{old}» написано тем: {n}. Цитата изменилась у {c}, осталась прежней у {k}, проверить нечем у {u}. Начните с изменившихся."
-                           :de "Aus der alten Version von „{old}“ stammen {n} Themen. Bei {c} hat sich das Zitat geändert, bei {k} ist es unverändert, {u} lassen sich nicht prüfen. Beginnen Sie mit den geänderten."
-                           :en "{n} topics were written from the old version of “{old}”. For {c} the quoted passage changed, for {k} it is unchanged, {u} cannot be checked. Start with the changed ones."}
+                           :de "Aus der alten Version von „{old}“ {n|stammt|stammen} {n} {n|Thema|Themen}. Bei {c} hat sich das Zitat geändert, bei {k} ist es unverändert, {u} {u|lässt|lassen} sich nicht prüfen. Beginnen Sie mit den geänderten."
+                           :en "{n} {n|topic was|topics were} written from the old version of “{old}”. For {c} the quoted passage changed, for {k} it is unchanged, {u} cannot be checked. Start with the changed ones."}
    :chat/reversion-sorted-data {:ru "По старой версии «{old}» написано узлов: {n}. Цитата изменилась у {c}, осталась прежней у {k}, проверить нечем у {u}. Начните с изменившихся."
-                                :de "Aus der alten Version von „{old}“ stammen {n} Knoten. Bei {c} hat sich das Zitat geändert, bei {k} ist es unverändert, {u} lassen sich nicht prüfen. Beginnen Sie mit den geänderten."
-                                :en "{n} nodes were written from the old version of “{old}”. For {c} the quoted passage changed, for {k} it is unchanged, {u} cannot be checked. Start with the changed ones."}
+                                :de "Aus der alten Version von „{old}“ {n|stammt|stammen} {n} Knoten. Bei {c} hat sich das Zitat geändert, bei {k} ist es unverändert, {u} {u|lässt|lassen} sich nicht prüfen. Beginnen Sie mit den geänderten."
+                                :en "{n} {n|node was|nodes were} written from the old version of “{old}”. For {c} the quoted passage changed, for {k} it is unchanged, {u} cannot be checked. Start with the changed ones."}
    :chat/reversion-changed-quote {:ru "Этого места в новой версии нет: «{q}»" :de "Diese Stelle fehlt in der neuen Version: „{q}“" :en "This passage is gone from the new version: “{q}”"}
    :chat/reversion-kept {:ru "Тем, чья цитата осталась в новой версии без изменений: {n}." :de "Themen, deren Zitat in der neuen Version unverändert steht: {n}." :en "Topics whose quoted passage is unchanged in the new version: {n}."}
    :chat/reversion-kept-data {:ru "Узлов, чья цитата осталась в новой версии без изменений: {n}." :de "Knoten, deren Zitat in der neuen Version unverändert steht: {n}." :en "Nodes whose quoted passage is unchanged in the new version: {n}."}
@@ -431,8 +437,9 @@
    :chat/onto-decide-rest {:ru "Осталось решить вопросов: {n} — примите или отклоните их, тогда онтологию можно записать." :de "Noch offene Fragen: {n} — übernehmen oder verwerfen Sie sie, dann lässt sich die Ontologie festlegen." :en "Questions still to decide: {n} — accept or discard them, then the ontology can be written."}
    :chat/compose-profile {:ru "Сохранить онтологию" :de "Ontologie festlegen" :en "Write the ontology"}
    :chat/onto-accept-first {:ru "Сначала примите хотя бы один вопрос." :de "Nehmen Sie zuerst mindestens eine Frage an." :en "Accept at least one question first."}
+   :chat/onto-no-graph {:ru "У этой беседы нет графа: начните её заново — граф появится с первым вашим ответом." :de "Zu diesem Gespräch gehört kein Graph: Beginnen Sie es neu — der Graph entsteht mit Ihrer ersten Antwort." :en "This conversation has no graph: start it again — the graph is made with your first answer."}
    :chat/onto-problems {:ru "Онтология пока не сходится: " :de "Die Ontologie geht noch nicht auf: " :en "The ontology does not hold together yet: "}
-   :chat/onto-done {:ru "Онтология «{title}» создана: типов узлов — {t}, связей — {r}, вопросов к графу — {q}. Граф теперь на ней; ваши ответы читаю как его содержимое — узлы и связи придут карточками." :de "Ontologie „{title}“ angelegt: {t} Knotentypen, {r} Verknüpfungen, {q} Fragen an den Graphen. Der Graph nutzt sie jetzt; Ihre Antworten lese ich als seinen Inhalt — Knoten und Verknüpfungen kommen als Karten." :en "Ontology «{title}» created: {t} node types, {r} links, {q} questions to the graph. The graph now uses it; I'm reading your answers as its content — nodes and links will come as cards."}
+   :chat/onto-done {:ru "Онтология «{title}» создана: типов узлов — {t}, связей — {r}, вопросов к графу — {q}. Граф теперь на ней; ваши ответы читаю как его содержимое — узлы и связи придут карточками." :de "Ontologie „{title}“ angelegt: {t} {t|Knotentyp|Knotentypen}, {r} {r|Verknüpfung|Verknüpfungen}, {q} {q|Frage|Fragen} an den Graphen. Der Graph nutzt sie jetzt; Ihre Antworten lese ich als seinen Inhalt — Knoten und Verknüpfungen kommen als Karten." :en "Ontology «{title}» created: {t} node {t|type|types}, {r} {r|link|links}, {q} {q|question|questions} to the graph. The graph now uses it; I'm reading your answers as its content — nodes and links will come as cards."}
    :chat/interview-door {:ru "Построить граф в разговоре" :de "Den Graphen im Gespräch aufbauen" :en "Build the graph by talking"}
    :chat/interview-answers {:ru "Ответы в разговоре" :de "Antworten im Chat" :en "Answers in the chat"}
    ;; --- gaps the competency questions leave (wiki/Profiles.md §CQ) ---
@@ -457,12 +464,12 @@
    :guide/nokey {:ru "Ассистент работает с вашим ключом модели — задайте его в настройках:"
                  :de "Der Assistent arbeitet mit Ihrem Modellschlüssel — legen Sie ihn in den Einstellungen fest:"
                  :en "The assistant works with your model key — set it in Settings:"}
-   :chat/questions-drafted {:ru "Составлено вопросов: {n} (ещё {bad} пришли неполными и не показаны). Примите подходящие." :de "{n} Fragen entworfen (weitere {bad} kamen unvollständig und werden nicht gezeigt). Nehmen Sie die passenden an." :en "{n} questions drafted ({bad} more came back incomplete and are not shown). Accept the ones that fit."}
+   :chat/questions-drafted {:ru "Составлено вопросов: {n} (ещё {bad} пришли неполными и не показаны). Примите подходящие." :de "{n} {n|Frage|Fragen} entworfen (weitere {bad} kamen unvollständig und werden nicht gezeigt). Nehmen Sie die passenden an." :en "{n} {n|question|questions} drafted ({bad} more came back incomplete and {bad|is|are} not shown). Accept the ones that fit."}
    :chat/question-draft-tag {:ru "Вопрос" :de "Frage" :en "Question"}
    :chat/build-tag {:ru "Ваш курс" :de "Ihr Kurs" :en "Your course"}
    :chat/build-lead {:ru "Цель: «{goal}». Примите темы и материалы выше, потом — следующий шаг." :de "Ziel: „{goal}“. Nehmen Sie die Themen und Materialien oben an, dann den nächsten Schritt." :en "Goal: “{goal}”. Accept the topics and material above, then the next step."}
-   :chat/build-questions {:ru "Составить проверочные вопросы для тем: {n}" :de "Prüffragen für {n} Themen entwerfen" :en "Draft check questions for {n} topics"}
-   :chat/build-course {:ru "Собрать курс из готовых тем ({n}) и начать" :de "Kurs aus {n} fertigen Themen bauen und starten" :en "Build the course from {n} ready topics and start"}
+   :chat/build-questions {:ru "Составить проверочные вопросы для тем: {n}" :de "Prüffragen für {n} {n|Thema|Themen} entwerfen" :en "Draft check questions for {n} {n|topic|topics}"}
+   :chat/build-course {:ru "Собрать курс из готовых тем ({n}) и начать" :de "Kurs aus {n} {n|fertigen Thema|fertigen Themen} bauen und starten" :en "Build the course from {n} ready {n|topic|topics} and start"}
    :chat/build-accept-first {:ru "Сначала примите хотя бы одну тему с материалом." :de "Nehmen Sie zuerst mindestens ein Thema mit Material an." :en "First accept at least one topic with material."}
    :chat/build-default-title {:ru "Мой курс" :de "Mein Kurs" :en "My course"}
    :guide/action-build {:ru "Собрать курс «{goal}» из своего материала" :de "Kurs „{goal}“ aus eigenem Material bauen" :en "Build “{goal}” from your own material"}

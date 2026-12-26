@@ -1,18 +1,22 @@
 (ns loretile.tools
   "The tool registry — the assistant's hands (wiki/Assistant.md, the
-   kintale.tools shape). A tool is ONE map {:name :doc :args :confirm
-   :handler}; everything the model and the chat need — the prompt block, the
-   dispatcher — is DERIVED from the registry, so adding a tool is adding one
-   map, never edits across prompt and chat.
+   kintale.tools shape). A tool is DECLARED in loretile.tool-specs — its
+   words for the model, its arguments, its effect — and the browser's handler
+   for it registered here (`register!`); everything the model and the chat
+   need — the prompt block, the dispatcher — is DERIVED from the two, so
+   adding a tool is one declaration and one handler, never edits across
+   prompt and chat. A call's arguments are checked against the declaration
+   before it runs (tool-specs/arg-problems).
 
    Confirm classes keep the covenant «nothing lands unreviewed»:
-     :auto   — pure reads: run immediately, the result goes back to the model
-               in a bounded look-don't-touch loop; the view tools too — they
+     :auto   — runs immediately, the result goes back to the model in a
+               bounded look-don't-touch loop: reads; the view tools too — they
                change only what the map shows (a draft, undone by Back), never
                the graph (wiki/Views.md § The assistant)
-     :card   — writes: the ordinary proposal cards (the intake's own JSON)
      :action — moves or runs something, behind a one-tap card: the model
                proposes it in \"actions\", the user taps, only then it runs
+               (its handler is `:label` and `:run`)
+   Writes to the graph are the ordinary proposal cards (the intake's own JSON).
 
    The graph's reads are the SERVER's: the read tools its MCP offers
    (POST api/graph/tools — the whole graph, a big one read in SQL parts),
@@ -34,8 +38,10 @@
             [loretile.i18n :refer [t] :as i18n]
             [loretile.handles :as handles]
             [loretile.llm :as llm]
+            [loretile.llm-wire :as wire]
             [loretile.scene :as scene]
-            [loretile.sync :as sync]))
+            [loretile.sync :as sync]
+            [loretile.tool-specs :as specs]))
 
 (defonce ^:private registry (atom {}))
 
@@ -106,17 +112,31 @@
   ;; per round — a model asking for twenty lookups is not reading, it is crawling
   4)
 
-(defn register! [{:keys [name] :as tool}]
-  (swap! registry assoc name tool))
+(defn register!
+  "The browser's handler for tool `name`: {:name :handler}, an action's
+   {:name :label :run}. The rest is its declaration (loretile.tool-specs) —
+   a tool without one is a mistake in the code."
+  [{:keys [name run] :as tool}]
+  (let [spec (or (specs/specs name) (throw (ex-info (str name " is not declared in loretile.tool-specs") {})))]
+    (swap! registry assoc name (merge spec tool {:confirm (if run :action :auto)}))))
 
 (defn tools [] (sort-by :name (vals @registry)))
 
 (defn- reads [] (filter #(= :auto (:confirm %)) (tools)))
 (defn- actions [] (filter #(= :action (:confirm %)) (tools)))
 
+(defn- example
+  "An argument's schema as the prompt shows it: what to put there."
+  [{:keys [type description enum items]}]
+  (let [d (or description (when enum (str/join "|" enum)))]
+    (case type
+      "array" [(or (:description items) d "…")]
+      "string" (or d type)
+      (if d (str type ": " d) type))))
+
 (defn- tool-lines [ts]
-  (str/join "\n" (for [{:keys [name args doc]} ts]
-                   (str "- " name " " (js/JSON.stringify (clj->js args)) " — " doc))))
+  (str/join "\n" (for [{:keys [name input doc]} ts]
+                   (str "- " name " " (js/JSON.stringify (clj->js (update-vals (:properties input) example))) " — " doc))))
 
 (defn prompt-block
   "The ACTIONS this caller may propose, as the model sees them — derived,
@@ -142,48 +162,32 @@
 (defonce ^:private server-lists (atom {}))   ; gid → promise of the server's read tools
 
 (defn- server-reads
-  "The graph read tools the server runs for graph `gid`, listed once:
-   [{:name :doc :args :schema :server? true}], nil when it does not answer."
+  "The names of the graph read tools the server runs for graph `gid`, asked
+   once; nil when it does not answer."
   [gid]
   (when gid
     (or (get @server-lists gid)
         (let [pr (-> (sync/graph-op "tools" {:graph gid})
-                     (p/then (fn [txt]
-                               (vec (for [{:keys [name description inputSchema]} (js->clj (js/JSON.parse txt) :keywordize-keys true)]
-                                      {:name name :doc description :schema inputSchema :server? true
-                                       :args (into {} (for [[k v] (:properties inputSchema)] [k (or (:description v) (:type v) "")]))}))))
+                     (p/then (fn [txt] (set (map :name (js->clj (js/JSON.parse txt) :keywordize-keys true)))))
                      (p/catch (fn [_] (swap! server-lists dissoc gid) nil)))]
           (swap! server-lists assoc gid pr)
           pr))))
 
-(defn- schema-of
-  "A browser tool's example :args → the JSON schema a native call takes."
-  [args]
-  {:type "object"
-   :properties (into {} (for [[k v] args]
-                          [(name k) (cond
-                                      (string? v) {:type "string" :description v}
-                                      (number? v) {:type "number" :description (str "e.g. " v)}
-                                      (boolean? v) {:type "boolean"}
-                                      (sequential? v) {:type "array" :items {:type "string"} :description (str/join ", " v)}
-                                      :else {:type "object" :description (js/JSON.stringify (clj->js v))})]))})
-
 (defn- offered
-  "The read tools this call may use (`:allowed` in ctx), one list: the
-   server's graph reads, and the browser's for the rest. A tutor's `:fence`
-   keeps every read here — what a learner of its course may read is decided
-   by the browser."
+  "The read tools this call may use (`:allowed` in ctx), as declared
+   {:name :doc :input}, `:server?` where the server runs it: its graph reads,
+   and the browser's for the rest. A tutor's `:fence` keeps every read here —
+   what a learner of its course may read is decided by the browser. A big
+   result's handle is read back where the caller allows it — never a tutor's
+   fenced reads (small, the browser's)."
   [{:keys [allowed fence graph-id] :as ctx}]
   (p/let [srv (when-not fence (server-reads graph-id))]
-    (let [ok? #(or (nil? allowed) (allowed (:name %)))
-          srv (filter ok? srv)
-          here (set (map :name srv))]
-      (vec (sort-by :name (concat srv (for [t (reads) :when (and (ok? t) (not (here (:name t))))]
-                                        (assoc (select-keys t [:name :doc :args]) :schema (schema-of (:args t))))
-                                  ;; a big result's handle is read back where the caller allows it — never a tutor's fenced reads (small, the browser's)
-                                  (for [{:keys [name description inputSchema]} handles/tools :when (handles-here? ctx name)]
-                                    {:name name :doc description :schema inputSchema
-                                     :args (into {} (for [[k v] (:properties inputSchema)] [k (or (:description v) (:type v) "")]))})))))))
+    (let [here (set (map :name (reads)))]
+      (vec (for [[name spec] (sort-by key specs/specs)
+                 :when (if (handles/tool-names name)
+                         (handles-here? ctx name)
+                         (and (or (contains? srv name) (here name)) (or (nil? allowed) (allowed name))))]
+             (cond-> (select-keys spec [:name :doc :input]) (contains? srv name) (assoc :server? true)))))))
 
 (defn- reads-block
   "The read tools in the prompt: a word on using them (native calls), or —
@@ -212,26 +216,34 @@
     (cond-> args (sequential? ids) (assoc :node-ids (vec ids)))))
 
 (defn run-call
-  "One requested call → {:name :args :result} (a result may be a promise).
+  "One requested call → {:name :args :result} (a result may be a promise;
+   `:refused?`: it never ran, the result says why). Its arguments are read as
+   its declaration asks (specs/fitted).
    A read the server offers (`:server` in ctx) runs there — the browser's own
    handler, if it has one, when the server does not answer; only :auto tools
-   run here; anything else is refused in words the model can read."
+   run here; anything else — arguments beyond the tool's declaration too — is
+   refused in words the model can read."
   [ctx {:keys [name args]}]
-  (let [name (str name) tool (get @registry name)]
-    {:name name :args args
+  (let [name (str name) tool (get @registry name) args (specs/fitted name args) wrong (specs/arg-problems name args)
+        handle? (contains? handles/tool-names name) server? (contains? (:server ctx) name)
+        ;; why it does not run, in words the model reads
+        refusal (cond
+                  handle? (if (and (handles-here? ctx name) (:results ctx)) wrong (str name " is not available here"))
+                  server? wrong
+                  (nil? tool) (str "unknown tool: " name)
+                  (= :action (:confirm tool)) (str name " is an action, not a read: propose it in \"actions\" for the user to confirm")
+                  (and (:allowed ctx) (not ((:allowed ctx) name))) (str name " is not available here")
+                  :else wrong)]
+    {:name name :args args :refused? (some? refusal)
      :result (cond
-               (handles/tool-names name) (if (and (handles-here? ctx name) (:results ctx))
-                                           (handles/run @(:results ctx) (:graph-id ctx) name (or args {}))
-                                           (str name " is not available here"))
-               (contains? (:server ctx) name)
-               (-> (sync/graph-op "tools" {:graph (:graph-id ctx) :name name :args (with-view name (or args {}))})
-                   (p/catch (fn [e] (if tool
-                                      (:result (run-call (dissoc ctx :server) {:name name :args args}))
-                                      (str "the server did not answer: " (ex-message e))))))
-               (nil? tool) (str "unknown tool: " name)
-               (= :action (:confirm tool)) (str name " is an action, not a read: propose it in \"actions\" for the user to confirm")
-               (and (:allowed ctx) (not ((:allowed ctx) name))) (str name " is not available here")
-               (not= :auto (:confirm tool)) (str "tool " name " is not a read; propose it as a card instead")
+               refusal refusal
+               handle? (handles/run @(:results ctx) (:graph-id ctx) name (or args {}))
+               server?
+                   ;; as JSON: a field name the person's data uses — «Loan amount», «@type» — is no EDN keyword
+                   (-> (sync/graph-op "tools" {:graph (:graph-id ctx) :name name :args (with-view name (or args {}))} {:json? true})
+                       (p/catch (fn [e] (if tool
+                                          (:result (run-call (dissoc ctx :server) {:name name :args args}))
+                                          (str "the server did not answer: " (ex-message e))))))
                :else (try ((:handler tool) ctx (or args {}))
                           (catch :default e (str "tool failed: " (ex-message e)))))}))
 
@@ -268,7 +280,10 @@
   [ctx calls on-call]
   (let [now (vec (take max-calls calls))]
     (reset! running now)
-    (p/let [done (p/all (map (fn [c] (p/let [r (:result (run-call ctx c))] (assoc c :result (if (handles-here? ctx "result") (kept-result! ctx (:name c) (:args c) r) r)))) now))]
+    (p/let [done (p/all (map (fn [c] (let [{:keys [args result refused?]} (run-call ctx c)]
+                                         (p/let [r result]
+                                           (assoc c :args args :refused? refused?
+                                                  :result (if (handles-here? ctx "result") (kept-result! ctx (:name c) args r) r))))) now))]
       (reset! running nil)
       (doseq [r done] (when on-call (on-call r)))
       (into (vec done) (for [c (drop max-calls calls)]
@@ -281,8 +296,10 @@
    (llm/native-tools?), or — for a model without them, or one that writes
    them anyway — our {\"tools\": […]} in its text. Either way the FINAL
    reply is text: `parse` turns it into a map (a plain-text tutor answer
-   becomes {:text …}); `on-call` sees each run; `on-limit` fires when the
-   model still wanted to look after the last round. Every round is a model
+   becomes {:text …}); `on-call` sees each run (`:refused?`: it did not);
+   `on-limit` (fn [stalled?]) fires when the model still wanted to look after
+   the last round. A call REFUSED the same way twice is a loop: the round
+   after it is the last one, whatever is left of the 30. Every round is a model
    call, so the token budget covers it. `history` = the conversation's prior
    turns (loretile.context), sent before `user`. `task` = the job (llm/tasks:
    which provider and model the server routes it to). Promise of the final map."
@@ -294,15 +311,21 @@
            ;; no store given: this call's own (a conversation's answer, a course's targets — never a sitting's)
            ctx (update ctx :results #(or % (results-store)))
            ctx (assoc ctx :server (set (keep #(when (:server? %) (:name %)) offer)))
-           opts (cond-> {:max-tokens max-tokens :task task} native? (assoc :tools (mapv #(select-keys % [:name :doc :schema]) offer)))]
+           refused (atom #{}) stalled? (atom false)   ; calls refused so far, [name args why]
+           next-hop (fn [hop results]
+                      (let [now (keep #(when (:refused? %) [(:name %) (:args %) (:result %)]) results)
+                            again? (some @refused now)]
+                        (swap! refused into now)
+                        (if again? (do (reset! stalled? true) max-hops) (inc hop))))
+           opts (cond-> {:max-tokens max-tokens :task task} native? (assoc :tools (mapv #(select-keys % [:name :doc :input]) offer)))]
      ;; `fixed?`: this round's reply was already asked again once
-     (p/loop [turns (llm/joined (conj (vec history) {:role :user :text user})) hop 0 fixed? false]
+     (p/loop [turns (wire/joined (conj (vec history) {:role :user :text user})) hop 0 fixed? false]
        (p/let [{:keys [text calls]} (llm/ask! (str system (hop-note hop)) turns opts)]
          (if (seq calls)
            (if (< hop max-hops)
              (p/let [results (run-round! ctx calls on-call)]
-               (p/recur (conj turns {:role :assistant :text text :calls calls} {:role :results :results results}) (inc hop) false))
-             (do (when on-limit (on-limit))
+               (p/recur (conj turns {:role :assistant :text text :calls calls} {:role :results :results results}) (next-hop hop results) false))
+             (do (when on-limit (on-limit @stalled?))
                  (merge (when-not (str/blank? text) (try (parse text) (catch :default _ nil))) {:tools calls})))
            (let [{reply :ok e :err} (try {:ok (parse text)} (catch :default e {:err e}))]
              (cond
@@ -315,7 +338,7 @@
                e (p/rejected e)
                (and (seq (:tools reply)) (< hop max-hops))
                (p/let [results (run-round! ctx (vec (take max-calls (:tools reply))) on-call)]
-                 (p/recur (conj turns {:role :assistant :text text} {:role :user :text (results-block results)}) (inc hop) false))
-               :else (do (when (and (seq (:tools reply)) on-limit) (on-limit))
+                 (p/recur (conj turns {:role :assistant :text text} {:role :user :text (results-block results)}) (next-hop hop results) false))
+               :else (do (when (and (seq (:tools reply)) on-limit) (on-limit @stalled?))
                          reply)))))))
    #(reset! running nil)))

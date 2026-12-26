@@ -1,6 +1,9 @@
 // The assistant's read tools (wiki/Assistant.md, the kintale registry shape):
 // a reply asking for {"tools":[…]} gets the results appended and is asked
-// again — at most 30 rounds, the last ones told so — and writes still arrive only as cards.
+// again — at most 30 rounds, the last ones told so, and a call refused the same way
+// twice ends them — and writes still arrive only as cards. An argument that says one
+// thing («1» for a number, one name for a list) runs; someone's own field names
+// («Loan amount», «@type») reach the server's check as written.
 // The model is a scripted mock; the tools run against the real demo graph.
 // Usage: node test/tools-check.js (it starts the server: test/lib/app.js)
 const fs = require('fs');
@@ -100,7 +103,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
     'the call offers the read tools as native tools: ' + calls[0].tools.join(', '));
   check(!calls[0].tools.some((n) => ['go-to-node', 'start-course', 'create-graph'].includes(n)), 'never an action: those are cards');
   let served = await page.evaluate(() => window.__served);
-  check(served.some((b) => /:name "search-nodes"/.test(b)) && served.some((b) => /:name "open-node"/.test(b)) && !served.some((b) => /learner-gaps|list-courses/.test(b)),
+  check(served.some((b) => /"name":"search-nodes"/.test(b)) && served.some((b) => /"name":"open-node"/.test(b)) && !served.some((b) => /learner-gaps|list-courses/.test(b)),
     'search-nodes and open-node ran on the server (api/graph/tools); the learner\'s tools did not: ' + served.length);
   check(/group-by — GROUP BY/.test(calls[1].user),
     'the search result goes back to the model: it found group-by');
@@ -126,6 +129,52 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   await say([{ tools: [{ name: 'delete-everything', args: {} }] }, { concepts: [], note: 'ок' }], 'удали всё');
   calls = await intakeCalls();
   check(/unknown tool: delete-everything/.test(calls[1].user), 'a tool that does not exist is refused, and the model is told so');
+
+  // --- every tool declared once (loretile.tool-specs), and a call held to it --------
+  const { specs, reg } = await page.evaluate(() => ({ specs: cljs.core.clj__GT_js(loretile.tool_specs.specs),
+    reg: cljs.core.clj__GT_js(loretile.tools.tools()).map((t) => ({ name: t.name, effect: t.effect, output: t.output, confirm: t.confirm, runs: !!(t.handler || (t.run && t.label)) })) }));
+  const undeclared = reg.filter((t) => !specs[t.name] || !t.effect || !t.runs).map((t) => t.name);
+  const unhandled = Object.keys(specs).filter((n) => specs[n].place === 'browser' && !reg.some((t) => t.name === n));
+  check(reg.length > 30 && !undeclared.length && !unhandled.length, `every registered tool is declared with an effect, every browser tool has its handler (${reg.length}; ${undeclared.concat(unhandled)})`);
+  check(reg.every((t) => t.confirm !== 'action' || (t.output === 'card' && t.effect !== 'write')), 'an action is a card, run on a tap');
+  await page.evaluate(() => { window.__served = []; });
+  await say([
+    { tools: [{ name: 'open-node', args: { node: 'group-by' } }, { name: 'view-expand', args: { node: 'group-by', depth: 'two' } }] },
+    { tools: [{ name: 'open-node', args: { id: 'group-by' } }] },
+    { concepts: [], note: 'Со второго раза.' },
+  ], 'открой группировку');
+  calls = await intakeCalls();
+  check(/open-node was not run: no argument is named node; id is required\. It takes id \(string, required\)/.test(calls[1].user)
+    && /view-expand was not run: depth must be a number/.test(calls[1].user), 'a call with an argument the tool does not declare, or of another type, is refused in words');
+  served = await page.evaluate(() => window.__served);
+  check(served.filter((b) => /"name":/.test(b)).length === 1 && /definition:/.test(calls[2].user), 'the server was asked only for the corrected call, and it was answered');
+
+  // what is unambiguous runs as it did before arguments were checked: a number as text, one name for a list, a null
+  await say([
+    { tools: [{ name: 'view-show', args: { nodes: 'group-by' } }, { name: 'view-expand', args: { node: 'group-by', depth: '1', direction: 'Both', relation: null } }] },
+    { tools: [{ name: 'view-home', args: {} }] },
+    { concepts: [], note: 'Соседи показаны.' },
+  ], 'покажи группировку и её соседей');
+  calls = await intakeCalls();
+  check(!/was not run/.test(calls[1].user) && /the map now shows 1 node/.test(calls[1].user) && /соседи/.test(calls[1].user), 'a number written as text, one name for a list, a null: they run — ' + calls[1].user.slice(-300));
+
+  // a model that repeats a call that cannot run is stopped, not left to spend 30 rounds
+  await say([{ tools: [{ name: 'view-expand', args: { node: 'group-by', depth: 'two' } }] }], 'раскрой на два шага');
+  calls = await intakeCalls();
+  check(calls.length === 3 && /КРУГИ ПОИСКА ИСЧЕРПАНЫ/.test(calls[2].system), 'refused twice the same way: told to answer with what there is, in the third call (' + calls.length + ' calls)');
+  m = (await msgs()).slice(-5);
+  check(m.some((x) => /дважды повторил запрос, который нельзя выполнить/.test(x)) && !m.some((x) => /30 кругов/.test(x)), 'and the chat says why it stopped: ' + JSON.stringify(m));
+  check(m.filter((x) => /^не выполнено: /.test(x)).length === 2 && !m.some((x) => /^запрос: /.test(x)), 'a call that never ran is not shown as a lookup');
+
+  // someone's own JSON: a field name with a space, a sign or a slash is judged under its own name
+  await say([
+    { tools: [{ name: 'validate-json', args: { type: 'Concept', object: { 'Loan amount': 5, '@type': 'x', 'a/b': 1 } } }] },
+    { concepts: [], note: 'Таких полей у темы нет.' },
+  ], 'проверь этот JSON по онтологии');
+  calls = await intakeCalls();
+  check(['Loan amount', '@type', 'a/b'].every((f) => calls[1].user.replace(/\\\//g, '/').includes(f)) && !/did not answer/.test(calls[1].user),
+    'field names reach the server as written: ' + calls[1].user.slice(-400));
+
   await say([
     { tools: [{ name: 'search-nodes', args: { query: 'группировка' } }] },
     { tools: [{ name: 'open-node', args: { id: 'group-by' } }] },
@@ -302,7 +351,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
   await page.evaluate(() => { window.__slow = 0; });
   calls = await intakeCalls();
   served = await page.evaluate(() => window.__served);
-  check(served.some((b) => /:name "search-nodes"/.test(b)) && served.some((b) => new RegExp(':graph "urn:test:big"').test(b)), 'the search ran on the server, on the big graph');
+  check(served.some((b) => /"name":"search-nodes"/.test(b)) && served.some((b) => new RegExp('"graph":"urn:test:big"').test(b)), 'the search ran on the server, on the big graph');
   check(calls.length === 2 && new RegExp(far + ' — Тема ' + far.slice(1) + ' ').test(calls[1].user),
     'and found a topic outside the browser\'s window: ' + ((calls[1] || { user: '' }).user.match(new RegExp(far + ' — [^\\n]*')) || [''])[0].slice(0, 60));
   m = await msgs();
@@ -353,7 +402,7 @@ const whereStem = (SEED.match(/:primary-concept-id "where"[^\n]*?:locale "ru"[^\
     check(bs.length > 2 && /РЕЗУЛЬТАТЫ ИНСТРУМЕНТОВ/.test(flat(bs[1])) && /group-by — GROUP BY/.test(flat(bs[1])) && /definition:/.test(flat(bs[2])),
       'the results come back as text: the search found group-by, then open-node read it');
     const served2 = await p2.evaluate(() => window.__served);
-    check(served2.some((b) => /:name "search-nodes"/.test(b)), 'the reads still run on the server');
+    check(served2.some((b) => /"name":"search-nodes"/.test(b)), 'the reads still run on the server');
     const m2 = await p2.$$eval('.chat .msgs .msg', (els) => els.map((e) => e.textContent));
     check(m2.filter((x) => /запрос: (поиск по графу|узел)/.test(x)).length === 2 && m2.some((x) => /Есть: group-by/.test(x)), 'the chat shows both lookups and the answer');
     await browser2.close();

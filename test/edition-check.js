@@ -37,7 +37,7 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
     await page.evaluate(() => { location.hash = '#/graphs'; }); await sleep(400);
     // «Обучение», the Learning model, is on every server, demos or not: no demo of its own
     const graphs = await page.evaluate(() => ({ demos: [...document.querySelectorAll('.graphs-page .demo-graph')].some((r) => !/Обучение/.test(r.textContent)),
-      import: !!document.querySelector('.graphs-page input[type=file][accept=".edn"]') }));
+      import: !!document.querySelector('.graphs-page .import-graph input[type=file]') }));
     return { map, graphs };
   };
 

@@ -43,6 +43,22 @@
       (p/then (fn [^js r] (p/let [text (.text r)]
                             (if (.-ok r) (reader/read-string text) (p/rejected (ex-info text {:status (.-status r)}))))))))
 
+(defn resumed
+  "The item of draft `d` taken up again in a form opened with item `start`. A
+   personal value typed is not kept in a draft (loretile.server.drafts names
+   its fields in `:unkept`): the field stays as the form opened with it — an
+   edit resumed and saved removes nothing."
+  [start {:keys [item unkept]}]
+  (update item :props #(merge (select-keys (:props start) unkept) %)))
+
+(defn unkept-note
+  "Which fields of draft `d` are to be entered again (`resumed`), by the
+   labels of `decls`; nothing when it kept them all."
+  [d decls]
+  (when (seq (:unkept d))
+    (let [by (into {} (map (juxt :name identity)) decls)]
+      [:span.wizard-unkept.muted (t :ui/wizard-unkept {"{fields}" (str/join ", " (map #(fields/field-label (by % {:name %})) (:unkept d)))})])))
+
 ;; --- the pages ------------------------------------------------------------------------
 
 (defn steps
@@ -71,25 +87,23 @@
 
 (defn page-problems
   "What stops page `pg` of item `it`: {:title? :fields {name [reason]} :parts?
-   :bad #{name}} — empty when it may be left. `p` the profile (nil: only
-   required fields judged), `whys` the live check's words of typed fields."
-  [p kind pg it whys]
-  (let [names (map :name (:fields pg))
+   :bad {name words}} — empty when it may be left. `p` the profile (nil: only
+   required fields judged); what stands typed and was not taken judged with the
+   values (fields/with-typed)."
+  [p kind pg it]
+  (let [asked (remove :written-by (:fields pg))   ; the engine's own: never a person's input
+        names (map :name asked)
         props (select-keys (:props it) names)
         checked (when (and p kind (typing/checked? p kind))
                   (select-keys (typing/node-problems p {:kind kind :properties props} false) names))
-        missing (into {} (for [f (:fields pg) :when (and (:required f) (let [v (get props (:name f))] (or (nil? v) (= "" v) (= [] v))))]
+        missing (into {} (for [f asked :when (and (:required f) (let [v (get props (:name f))] (or (nil? v) (= "" v) (= [] v))))]
                            [(:name f) [{:rule "required"}]]))
-        fps (merge missing checked)
-        live (set (keep (fn [[n w]] (when (and w (some #{n} names)) n)) whys))
         rel-ids (set (map :relation (:rels pg)))
         parts? (when (and p (seq rel-ids))
-                 (some (fn [[path pr]] (if (seq path) (rel-ids (nth path 1)) (some rel-ids (keys (:few pr)))))
+                 (some (fn [[path pr]] (if (seq path) (rel-ids (nth path 1)) (some rel-ids (mapcat keys [(:few pr) (:unpicked pr)]))))
                        (parts/all-problems p it)))]
-    (cond-> {}
+    (cond-> (fields/with-typed (merge missing checked) (:whys it) names)
       (and (:title? pg) (str/blank? (:title it))) (assoc :title? true)
-      (seq fps) (assoc :fields fps)
-      (seq live) (assoc :bad live)
       parts? (assoc :parts? true))))
 
 (defn dropped
@@ -149,7 +163,7 @@
    show-ifs there; nil: every page asked)."
   [{:keys [draft st] :as first-props}]
   (let [id (str "wz-" (swap! n inc))
-        ui (r/atom {:at 0 :tried #{} :whys {} :offer nil :busy? false :hidden #{}})
+        ui (r/atom {:at 0 :tried #{} :offer nil :busy? false :hidden #{}})
         start @st
         done? (atom false)
         ;; which pages the values ask: the SERVER's answer (the one query backend), asked
@@ -177,8 +191,9 @@
                        #(when-let [root (js/document.getElementById id)]
                           (some-> (.querySelector root ".wizard-page input:not([type=hidden]), .wizard-page select, .wizard-page textarea, .wizard-page button")
                                   .focus))))
-        save! (fn [] (when (and draft (not @done?) (not= start @st))
-                       (-> (drafts! {:op "put" :target draft :draft {:item @st :at (:at @ui)}}) (p/catch (fn [_] nil)))))]
+        save! (fn [] (let [it (fields/settled @st)]
+                       (when (and draft (not @done?) (not= start it))
+                         (-> (drafts! {:op "put" :target draft :draft {:item it :at (:at @ui)}}) (p/catch (fn [_] nil))))))]
     (when draft
       (-> (drafts! {:op "get" :target draft})
           (p/then (fn [{d :draft at :updated}] (when (and (map? (:item d)) (= (:kind (:item d)) (:kind @st)))
@@ -195,7 +210,7 @@
       (fn [{:keys [pages fields all-fields p kind title? relations? submits on-cancel upload on-flat] :as props}]
         (reset! now props)
         (let [it @st
-              {:keys [at tried whys offer busy? error hidden unjudged?]} @ui
+              {:keys [at tried offer busy? error hidden unjudged?]} @ui
               opts {:pages pages :fields fields :all-fields all-fields :title? title?
                     :rels (when relations? (parts/relations p kind))}
               shown-of (fn [ss] (vec (keep-indexed (fn [i pg] (when-not (:skip? pg) i)) ss)))
@@ -205,10 +220,12 @@
               pos (if (= at :review) (count shown) (.indexOf shown at))
               pg (when (not= at :review) (nth ss at))
               tried? (contains? tried (:name pg))
-              probs (when pg (page-problems p kind pg it whys))
-              go! (fn [i] (swap! ui assoc :at i) (save!) (judge!) (focus!))
+              probs (when pg (page-problems p kind pg it))
+              ;; a page left: its fields come back with the values held, never a word about what was typed over them
+              go! (fn [i] (swap! st fields/settled) (swap! ui assoc :at i) (save!) (judge!) (focus!))
               next! (fn []
-                      (let [ps (page-problems p kind pg @st (:whys @ui))]
+                      (fields/commit-typed!)
+                      (let [ps (page-problems p kind pg @st)]
                         (if (seq ps)
                           (do (swap! ui update :tried conj (:name pg))
                               (r/after-render #(some-> (js/document.getElementById id)
@@ -221,7 +238,7 @@
                         (let [ss (steps (assoc opts :hidden (:hidden @ui)))
                               shown (shown-of ss)
                               it (dropped ss @st)
-                              bad (first (filter #(seq (page-problems p kind (nth ss %) it (:whys @ui))) shown))]
+                              bad (first (filter #(seq (page-problems p kind (nth ss %) it)) shown))]
                           (if bad
                             (do (swap! ui assoc :at bad) (swap! ui update :tried conj (:name (nth ss bad))) (focus!))
                             ;; done before it is sent: a caller that closes the card at once keeps no draft of it
@@ -238,8 +255,8 @@
              [:div.wizard-draft {:role "status"}
               [:span (t :ui/wizard-draft {"{when}" (.toLocaleString (js/Date. (:at offer)))})]
               [:button.btn.wizard-resume {:type "button"
-                                          :on-click #(let [{:keys [item] a :at} (:draft offer)]
-                                                       (reset! st item)
+                                          :on-click #(let [{a :at :as d} (:draft offer)]
+                                                       (reset! st (resumed start d))
                                                        (swap! ui assoc :offer nil :at (or a 0) :tried #{})
                                                        (judge!)
                                                        (focus!))}
@@ -247,7 +264,8 @@
               [:button.btn.link.wizard-discard {:type "button"
                                                 :on-click #(do (swap! ui assoc :offer nil)
                                                                (-> (drafts! {:op "discard" :target draft}) (p/catch (fn [_] nil))))}
-               (t :ui/wizard-discard)]])
+               (t :ui/wizard-discard)]
+              [unkept-note (:draft offer) all-fields]])
            ;; where a flat form exists (the add dialog): everything on one page, as before
            (when on-flat [:button.btn.link.wizard-flat {:type "button" :on-click on-flat} (t :ui/wizard-flat)])
            [:p.wizard-progress {:aria-live "polite"}
@@ -272,11 +290,7 @@
                   [:span.field-name (t :ui/wizard-definition)]
                   [:textarea.wizard-def {:default-value (:definition it) :on-change #(swap! st assoc :definition (.. % -target -value))}]])
                (when (seq (:fields pg))
-                 [fields/form (:fields pg) (:props it)
-                  (fn [n v] (swap! st update :props #(if (nil? v) (dissoc % n) (assoc % n v))) nil)
-                  (when tried? (:fields probs))
-                  {:scope [::page id (:name pg)] :upload upload
-                   :on-why (fn [n w] (swap! ui assoc-in [:whys n] w))}])
+                 [fields/held (:fields pg) st [] (when tried? (:fields probs)) {:scope [::page id (:name pg)] :upload upload}])
                (when (seq (:rels pg))
                  [parts/links-editor {:st st :path [] :depth 1 :tried? tried? :p p :graph (:graph props) :only (set (map :relation (:rels pg)))}])
                (when (and tried? (seq probs)) [:p.need-type.wizard-fix {:role "alert"} (t :ui/wizard-fix)])])]

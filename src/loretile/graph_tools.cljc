@@ -9,6 +9,7 @@
             [loretile.patch :as patch]
             [loretile.profile :as profile]
             [loretile.design :as design]
+            [loretile.schema :as schema]
             [loretile.typing :as typing]
             [loretile.wizard :as wizard]))
 
@@ -79,9 +80,10 @@
 (defn title [kg id] (get-in kg [:concepts id :title] id))
 
 (defn day
-  "A timestamp (ms) as YYYY-MM-DD."
+  "A timestamp (ms) as YYYY-MM-DD; nil for what is no date (one graph's, in
+   nanoseconds, blanked the Graphs page for everyone: 2026-12-25)."
   [ts]
-  (when ts
+  (when (schema/instant? ts)
     #?(:cljs (subs (.toISOString (js/Date. ts)) 0 10)
        :clj (str (.toLocalDate (.atZone (java.time.Instant/ofEpochMilli ts) java.time.ZoneOffset/UTC))))))
 
@@ -757,7 +759,11 @@
    (mcp.cljs) and the server's /api/mcp (server/mcp.clj) list the same ones.
    `:run` takes the graph, the call's arguments and a context ({:texts} — the
    source documents, for the `:sources?` tools; {:conversations} — the
-   server's, for the `:conversations?` tools)."
+   server's, for the `:conversations?` tools). The assistant's declarations of
+   them are these (loretile.tool-specs): every one a read, no argument beyond
+   its schema's; `:output` :json where it answers JSON."
+  (mapv
+   #(-> % (assoc :effect :read) (assoc-in [:inputSchema :additionalProperties] false))
   [{:name "describe-ontology"
     :description "The graph's vocabulary: who owns the graph, node types and relations with what each means (how it reads, from which type to which) and the competency questions the graph must answer. Call first."
     :inputSchema {:type "object" :properties {}}
@@ -858,7 +864,7 @@
     :description "Search the full text of the graph's source documents (word endings loosely matched): the best passages, each with the nodes written from it. For details the nodes do not carry."
     :inputSchema {:type "object" :properties {:query {:type "string"}} :required ["query"]}
     :run (fn [kg {:keys [query]} {:keys [texts]}] (search-sources kg texts query))}
-   {:name "validate-json"
+   {:name "validate-json" :output :json
     :description (str "Check JSON against the graph's ontology BEFORE writing it — nodes and edges as a patch sends them, or objects of one type "
                       "(an object's keys are the type's fields): every problem of every item, each with its field, a rule code (required, kind, "
                       "min, max, pattern, enum, unknown-field, unknown-type, unknown-relation, relation-not-allowed, too-many-links, identity-taken, …) "
@@ -875,7 +881,7 @@
                                :object {:type "object" :description "one object: its keys are the fields of a node of `type`"}
                                :objects {:type "array" :items {:type "object"} :description "several objects of `type`"}}}
     :run (fn [kg args _] (validate-json kg args))}
-   {:name "get-schema"
+   {:name "get-schema" :output :json
     :description (str "The graph's ontology as ONE JSON Schema document (draft 2020-12) to validate a patch locally before sending it: "
                       "$defs/node and $defs/edge check each node by its type and each edge by its relation — and the relation's domain and "
                       "range for ends named {type, key}; `types` holds each type's properties as a new node meets them (required included), "
@@ -884,4 +890,4 @@
                       "and an unchanged schema answers {unchanged: true, version}.")
     :inputSchema {:type "object"
                   :properties {:version {:type "string" :description "the x-version of the schema you hold: unchanged, it is not sent again"}}}
-    :run (fn [kg args _] (get-schema kg args))}])
+    :run (fn [kg args _] (get-schema kg args))}]))

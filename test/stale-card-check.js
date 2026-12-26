@@ -151,6 +151,39 @@ const BORIS = { id: 'a-boris', name: 'Борис' };
     await press(k1 + ' .conv-stale-apply');
     check(await until((s) => /Принял\(а\): Вера/.test((document.querySelector(s) || {}).textContent || ''), 10000, k1), '«Всё равно применить»: accepted by Вера');
     check(/5000 рублей/.test(await node('auto-refund')) && (await card()).status === 'accepted', 'the node takes the card\'s value; the card is accepted on the server');
+
+    // (7) a refused card (a loop) in the middle of the pile: its reason once, in names, in
+    // its place, with no Accept that could only be refused again — back once it can work
+    await page.goto(app.base + '#/chat', { waitUntil: 'networkidle0' }); await sleep(500);
+    const deck = (es) => page.evaluate((edn) => {
+      const read = cljs.reader.read_string, put = cljs.core.reset_BANG_;
+      put(loretile.chat.graph, cljs.core.deref(loretile.store.current)); put(loretile.chat.cards, read(edn));
+    }, '[' + es.map(([a, b]) => `{:card :edge :no-proposal true :data {:id "${a}-${b}" :from "${a}" :to "${b}" :type "requires" :why "текст так говорит"}}`).join(' ') + ']');
+    await deck([['refund-window', 'manual-approval'], ['manual-approval', 'refund-window'], ['auto-refund', 'refund-window']]);
+    const cardsNow = () => page.$$eval('.cards .card-slot', (cs) => cs.map((c) => ({ b: (c.querySelector('b') || {}).textContent, why: (c.querySelector('.card-refused') || {}).textContent || '',
+      accept: !!c.querySelector('button.primary') })));
+    await until(() => document.querySelectorAll('.cards .card-slot').length === 3);
+    await page.click('.cards .card-slot:nth-of-type(1) button.primary').catch(() => {});
+    const accept = (n) => page.evaluate((n) => { const c = document.querySelectorAll('.cards .card-slot')[n]; const b = c && c.querySelector('button.primary'); if (b) b.click(); }, n);
+    if ((await cardsNow()).length === 3) await accept(0);
+    await until(() => document.querySelectorAll('.cards .card-slot').length === 2);
+    await accept(0);
+    await until(() => document.querySelector('.cards .card-refused'));
+    let cs = await cardsNow();
+    check(cs.length === 2 && cs[0].why && !cs[1].why && /Автовозврат/.test(cs[1].b), 'a refused card stays in its place, before the one after it: ' + JSON.stringify(cs));
+    check(/«Ручное одобрение» —.+→ «Окно возврата/.test(cs[0].why) && !/manual-approval|refund-window/.test(cs[0].why), 'it says why in names, not in ids: ' + cs[0].why);
+    check(await page.$('div.error') === null && !(await page.evaluate(() => loretile.store.last_error.state)), 'and nobody else says it: no banner');
+    check(!cs[0].accept && cs[1].accept, 'it has no Accept: the loop would be refused again');
+    check(await append(tab2, '{:ev/type :change :ops [[:edge-remove "refund-window" :requires "manual-approval"]]}') === null, 'the other tab removes the link that closed the loop');
+    check(await until(() => { const c = document.querySelector('.cards .card-slot'); return c && c.querySelector('button.primary'); }, 20000), 'accepting can work now: Accept is back');
+    await accept(0);
+    check(await until(() => document.querySelectorAll('.cards .card-slot').length === 1), 'and it goes in');
+
+    // (8) a pile of a graph this browser never listed: named by the title the server has, not its address
+    await app.seed('other', '[{:ev/id "o1" :ev/ns "urn:loretile:graph:other" :ev/actor "a-boris" :ev/ts 1756808000000 :ev/type :change :ops [[:graph-set {:title "Поставки"}] [:node-set "x" {:title "Икс"}]]}]');
+    await page.evaluate(async () => { await loretile.sync.refresh_list_BANG_(); cljs.core.reset_BANG_(loretile.chat.graph, 'urn:loretile:graph:other'); });
+    await until(() => document.querySelector('.card-foreign'));
+    check(/«Поставки»/.test(await text('.card-foreign')) && !/urn:/.test(await text('.card-foreign')), 'a pile of another graph names it by its title: ' + await text('.card-foreign'));
   } catch (e) {
     console.log('CHECK CRASHED', e.stack); failures++;
   } finally {

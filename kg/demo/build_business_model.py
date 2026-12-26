@@ -5,7 +5,8 @@ read-only, duplicable, refreshed like every example): processes and their
 steps, the roles that perform them and the teams that own things, the
 systems the work runs in, the business objects it changes (customer, order,
 invoice — NODES of BusinessObject, never types of their own), the documents,
-rules and measures around it. An ordinary typed ontology graph; no data
+rules and measures around it, the how-tos, the decisions with their reasons and
+the problems. An ordinary typed ontology graph; no data
 graph ships with it. It INCLUDES the shipped pack «Core» 1.0.0
 (build_pack_core.py): a criticality is `core/Rated`'s, an owner `core/Owned`'s
 (`core/owned-by` → a `core/Party`, at most one) — an include intent in its
@@ -79,6 +80,26 @@ TYPES = [
                        value="text", max=40),
          "target": field(loc, L("Цель, к которой стремятся", "The target aimed for", "Das angestrebte Ziel"),
                          value="text", max=200)}}),
+    # 1.1.0 (Denis 2026-12-25, wiki/Harness.md § 8.1): what a wiki would have held — each has a question
+    # only it answers. No «comment» type: a conversation is talk, what it settles is a rule or a decision
+    ("HowTo", None, L("Инструкция", "How-to", "Anleitung"),
+     L("Как что-то делают: что сделать, в каком порядке, на что смотреть. Короткая подсказка остаётся в тексте самого шага; инструкция — для длинного или общего нескольким шагам.",
+       "How something is done: what to do, in which order, what to watch for. A short hint stays in the step's own text; a how-to is for longer instructions, or ones several steps share.",
+       "Wie etwas gemacht wird: was zu tun ist, in welcher Reihenfolge, worauf zu achten ist. Ein kurzer Hinweis bleibt im Text des Schritts; eine Anleitung ist für Längeres oder für mehrere Schritte."),
+     None),
+    ("Decision", None, L("Решение", "Decision", "Entscheidung"),
+     L("Что решили и почему (лимит 50 000: выше банк уже терял деньги). Хранит причину, чтобы правило не изменили, не зная, что оно берегло.",
+       "What was decided and why (a limit of 50,000: above it money had been lost). It keeps the reason, so nobody changes a rule without knowing what it protected.",
+       "Was entschieden wurde und warum (eine Grenze von 50.000: darüber ging Geld verloren). Sie bewahrt den Grund, damit niemand eine Regel ändert, ohne zu wissen, was sie schützte."),
+     lambda loc: {"fields": {
+         "reason": field(loc, L("Почему так решили", "Why it was decided so", "Warum so entschieden wurde"), value="text", max=2000),
+         "decided": field(loc, L("Когда решили", "When it was decided", "Wann entschieden wurde"), value="date-time")}}),
+    ("Problem", None, L("Проблема", "Problem", "Problem"),
+     L("Что идёт не так или чего не хватает в работе (остаток на складе нигде не записан). Не имя человека и не жалоба на него.",
+       "What goes wrong or is missing in the work (the stock is written down nowhere). Never a person's name or a complaint about one.",
+       "Was in der Arbeit schiefgeht oder fehlt (der Lagerbestand steht nirgends). Nie der Name einer Person oder eine Beschwerde über sie."),
+     lambda loc: {"fields": {
+         "effect": field(loc, L("К чему это приводит", "What it leads to", "Wozu das führt"), value="text", max=1000)}}),
 ]
 
 # (from, relation, to, label, inverse, flags, description, link rules); `core/…` is Core's, included:
@@ -123,6 +144,18 @@ RELATIONS = [
      {":acyclic?": True},
      L("A → B: A — составная часть B (строка заказа — часть заказа).", "A → B: A is a component of B (an order line is part of an order).",
        "A → B: A ist ein Bestandteil von B (eine Bestellposition ist Teil einer Bestellung)."), {"max": 1}),
+    *[("HowTo", "explains", t, L("объясняет", "explains", "erklärt"), L("объясняется в", "is explained by", "wird erklärt von"), {},
+       L("A → B: инструкция A говорит, как делают B или работают с ним.", "A → B: how-to A tells how B is done or worked with.",
+         "A → B: Anleitung A sagt, wie B gemacht oder benutzt wird."), None) for t in ("Step", "System")],
+    *[("Decision", "reason-for", t, L("причина для", "is the reason for", "ist der Grund für"), L("так из-за", "is so because of", "ist so wegen"), {},
+       L("A → B: B такое, какое есть, из-за решения A.", "A → B: B is the way it is because of decision A.",
+         "A → B: B ist so, wie es ist, wegen Entscheidung A."), None) for t in ("Rule", "Process", "Step", "System")],
+    *[("Decision", "decided-by", t, L("решила", "decided by", "entschieden von"), L("решает", "decided", "hat entschieden"), {},
+       L("A → B: решение A приняла роль или команда B.", "A → B: decision A was taken by role or team B.",
+         "A → B: Entscheidung A hat die Rolle oder das Team B getroffen."), None) for t in ("Role", "Team")],
+    *[("Problem", "occurs-in", t, L("случается в", "occurs in", "tritt auf in"), L("страдает от", "suffers from", "leidet unter"), {},
+       L("A → B: проблема A случается в B.", "A → B: problem A shows itself in B.", "A → B: Problem A zeigt sich in B."), None)
+      for t in ("Step", "Process", "System")],
     ("Role", "belongs-to", "Team", L("входит в", "belongs to", "gehört zu"), L("включает", "includes", "umfasst"), {},
      L("A → B: роль A есть в команде B.", "A → B: role A is found in team B.", "A → B: Rolle A gibt es im Team B."), None),
 ]
@@ -137,6 +170,10 @@ FILTERS = [
     ("high-criticality", L("Высокая критичность", "High criticality", "Hohe Kritikalität"), 'criticality = "high"'),
     ("measure-without-target", L("Показатели без цели", "Measures without a target", "Kennzahlen ohne Ziel"),
      "n:Measure and target is null"),
+    ("no-how-to", L("Шаги без инструкции", "Steps without a how-to", "Schritte ohne Anleitung"), "n:Step and not exists { (n)<-[:explains]-(:HowTo) }"),
+    ("decision-without-reason", L("Решения без причины", "Decisions without a reason", "Entscheidungen ohne Grund"), "n:Decision and reason is null"),
+    ("rule-without-decision", L("Правила, о которых не сказано почему", "Rules nobody says the reason for", "Regeln ohne genannten Grund"),
+     "n:Rule and not exists { (n)<-[:`reason-for`]-(:Decision) }"),
 ]
 
 # Home tiles shipped with the model (build_platform.write_tiles): (id, title, query, display) —
@@ -146,6 +183,8 @@ TILES = [
      "MATCH (n:Step) WHERE NOT EXISTS { (n)<-[:performs]-(:Role) } RETURN count(*) AS steps", "number"),
     ("process-without-owner", L("Процессы без владельца", "Processes without an owner", "Prozesse ohne Eigentümer"),
      "MATCH (n:Process) WHERE NOT EXISTS { (n)-[:`core/owned-by`]->() } RETURN n, n.`core/criticality` AS criticality ORDER BY n.title", "table"),
+    ("problems", L("Что идёт не так", "What goes wrong", "Was schiefgeht"),
+     "MATCH (p:Problem)-[:`occurs-in`]->(w) RETURN p, w.title AS place, p.effect AS effect ORDER BY p.title", "table"),
 ]
 
 
@@ -156,10 +195,10 @@ def model(loc):
         events.append({":ev/id": f"bsm-{len(events):03d}", ":ev/ns": "demo", ":ev/actor": "demo-author",
                        ":ev/ts": T0 + len(events) * 60000, ":ev/type": ":change", ":ops": list(ops)})
 
-    # published at seed as 1.0.0 (demos/publish-shipped!): an example another ontology may EXTEND
+    # published at seed as :shipped-version (demos/publish-shipped!): an example another ontology may EXTEND
     # (include) — a changed model needs a greater version
     ev([":graph-set", {":ontology": "ontology", ":title": tr(L("Бизнес", "Business", "Geschäft"), "title")[loc], ":includes": [CORE],
-                       ":shipped-version": "1.0.0"}])
+                       ":shipped-version": "1.1.0"}])
     for tid, kind, title, definition, props in TYPES:
         n = {":status": ":accepted", ":title": tr(title, tid)[loc], ":definition": tr(definition, tid)[loc]}
         if kind:

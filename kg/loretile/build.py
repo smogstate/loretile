@@ -365,7 +365,7 @@ F = [
      ['chat', 'exercise'], ['bench-check'], 'd-exercises', 'f-exercises'),
     ('f-tools', 'Assistant tools',
      'One registry of look-don\'t-touch reads and tap-only actions, shared by the intake chat, the tutor and the guide; bounded hops and calls.',
-     ['tools', 'tool-defs', 'graph-tools'], ['tools-check'], 'd-assistant', None),
+     ['tools', 'tool-specs', 'tool-defs', 'graph-tools'], ['tools-check'], 'd-assistant', None),
     ('f-guide', 'Learner-mode assistant',
      "The catalog's assistant: searches every graph's courses and starts one; can build a course from the learner's own material.",
      ['guide', 'chat'], ['guide-check'], 'd-assistant', 'f-tools'),

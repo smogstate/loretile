@@ -14,11 +14,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 const MOCK_OPS = {
   concepts: [
     { type: 'Concept', id: 'group-by', title: 'GROUP BY', definition: 'Складывает строки в корзины по ключу' },
-    { type: 'Concept', id: 'having', title: 'HAVING', definition: 'Фильтр уже по корзинам, не по строкам' },
+    { type: 'Concept', id: 'having', title: 'HAVING', definition: 'Фильтр уже по корзинам, не по строкам', evidence: 'HAVING фильтрует корзины' },
   ],
   edges: [{ from: 'having', to: 'group-by', type: 'requires', why: 'HAVING без GROUP BY не имеет смысла' }],
   objects: [{ concept: 'group-by', kind: 'explanation', level: 'apprentice', text: 'Представьте корзины…' }],
-  questions: [{ concept: 'having', question: 'Какие типичные ошибки с HAVING у ваших аналитиков?' }],
+  questions: [{ concept: 'having', question: 'Какие типичные ошибки с HAVING у ваших аналитиков?', evidence: 'HAVING фильтрует корзины' }],
   note: 'Разбил материал на 2 концепта.',
 };
 
@@ -72,6 +72,10 @@ const MOCK_OPS = {
   check(/Разобрано 0 из 3/.test(await page.$eval('.cards h3', (e) => e.textContent)), 'progress counts the waiting link');
   check(/ждут/.test(await page.$eval('.cards', (e) => e.textContent)), 'waiting link is announced');
 
+  // the quote of what was TYPED: on the person's own card, never in the shared graph (Denis 2026-12-25)
+  const QUOTE = /HAVING фильтрует корзины/;
+  check(QUOTE.test(await page.$eval('.cards', (e) => e.textContent)), 'the card quotes the typed words it was made from');
+
   const sys = await page.evaluate(() => window.__llmCalls[0].system);
   check(/База пуста/.test(sys), 'dedup summary sent (empty base)');
   const typed = await page.evaluate(() => window.__llmCalls[0].messages[0].content);
@@ -87,10 +91,13 @@ const MOCK_OPS = {
   }
   check((await page.$$('.card')).length === 0, 'all cards resolved');
   const logC = await page.evaluate(async () => await loretileLog());
+  check(!QUOTE.test(logC) && !/:evidence/.test(logC) && !/:said/.test(logC), 'the graph\'s history holds no quote of the typed words, neither proposed nor accepted');
   const ops = logC.split('[:node-set ').slice(1);
   const asked = (await (await app.op('conversations', { graph: G, op: 'list' })).json()).conversations;
   check(ops.some((o) => o.includes(':is :object')) && asked.some((c) => c.target.id === 'having' && c.messages[0].author === 'assistant' && /типичные ошибки/.test(c.messages[0].text)),
     'ticked drafts went in with their topics: the object written, the question a conversation on its topic (2026-12-16)');
+
+  check(asked.length > 0 && !QUOTE.test(JSON.stringify(asked)), '…nor does the conversation its question started');
 
   // nodes landed on the map (split view shows map left)
   await sleep(800); // physics settle

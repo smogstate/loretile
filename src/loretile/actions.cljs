@@ -24,6 +24,7 @@
             [loretile.i18n :as i18n :refer [t]]
             [loretile.icons :as icons]
             [loretile.notice :as notice]
+            [loretile.overlay :as overlay]
             [loretile.parts :as parts]
             [loretile.scene :as scene]
             [loretile.store :as store]
@@ -148,7 +149,7 @@
             (-> (wizard-card/drafts! {:op "get" :target (draft-of gid node a)})
                 (p/then (fn [{d :draft at :updated}]
                           (when (and (map? (:item d)) (= (:kind (:item d)) kind) (= (:id a) (get-in @forms [k :action])))
-                            (swap! forms assoc-in [k :offer] {:item (:item d) :at at}))))
+                            (swap! forms assoc-in [k :offer] {:draft d :at at}))))
                 (p/catch (fn [_] nil)))))
       (run-action! gid node a nil))))
 
@@ -158,19 +159,19 @@
   [k a]
   ;; a field commits its value as it loses focus: before the form is read
   (some-> js/document.activeElement .blur)
-  (when-let [{:keys [whole]} (get @forms k)]
+  (when-let [whole (some-> (get-in @forms [k :whole]) fields/settled)]
     (swap! forms dissoc k)
     (when (and (empty? (:wizard a)) (not= whole (parts/item (:kind whole))))
       (-> (wizard-card/drafts! {:op "put" :target (apply draft-of (conj k a)) :draft {:item whole :at 0}}) (p/catch (fn [_] nil))))))
 
 (defn- flat-problems
   "What stops the flat form of `a` sending `whole`: {:fields {name [reason]}
-   :parts? bool} — required and typed fields judged as a wizard page judges
+   :bad {name words} :parts? bool} — its fields judged as a wizard page judges
    them (wizard-card/page-problems), parts by `parts/blocking`."
   [p a whole]
-  (let [kind (some-> (:form a) keyword)
-        fs (:fields (wizard-card/page-problems p kind {:fields (:fields a)} whole {}))]
-    (cond-> {} (seq fs) (assoc :fields fs) (seq (parts/blocking p whole)) (assoc :parts? true))))
+  (let [kind (some-> (:form a) keyword)]
+    (cond-> (select-keys (wizard-card/page-problems p kind {:fields (:fields a)} whole) [:fields :bad])
+      (seq (parts/blocking p whole)) (assoc :parts? true))))
 
 (defn- flat-form
   "The action's own fields, parts and references in one page; a sticky
@@ -179,9 +180,13 @@
   (let [[gid node] k
         {:keys [whole tried? busy? error offer]} (get @forms k)
         probs (when tried? (flat-problems p a whole))
-        n (count (:fields probs))
+        unfilled? (fn [f] (some #(= "required" (:rule %)) (get (:fields probs) (:name f))))
+        n (count (filter unfilled? (:fields a)))
+        ;; filled, but not as the type asks
+        wrong (filter #(or (contains? (:bad probs) (:name %)) (and (contains? (:fields probs) (:name %)) (not (unfilled? %)))) (:fields a))
         submit! (fn []
-                  (let [whole (get-in @forms [k :whole])
+                  (fields/commit-typed!)
+                  (let [{:keys [whole]} (get @forms k)
                         pr (flat-problems p a whole)]
                     (if (seq pr)
                       (do (swap! forms assoc-in [k :tried?] true)
@@ -197,24 +202,28 @@
      (when offer
        [:div.wizard-draft {:role "status"}
         [:span (t :ui/wizard-draft {"{when}" (.toLocaleString (js/Date. (:at offer)))})]
-        [:button.btn.wizard-resume {:type "button" :on-click #(swap! forms update k assoc :whole (:item offer) :offer nil :resumed (inc (get-in @forms [k :resumed] 0)))}
+        [:button.btn.wizard-resume {:type "button" :on-click #(swap! forms update k assoc :whole (wizard-card/resumed whole (:draft offer)) :offer nil :resumed (inc (get-in @forms [k :resumed] 0)))}
          (t :ui/wizard-resume)]
         [:button.btn.link.wizard-discard {:type "button" :on-click #(do (swap! forms update k dissoc :offer)
                                                                          (-> (wizard-card/drafts! {:op "discard" :target (draft-of gid node a)}) (p/catch (fn [_] nil))))}
-         (t :ui/wizard-discard)]])
+         (t :ui/wizard-discard)]
+        [wizard-card/unkept-note (:draft offer) (:fields a)]])
      ;; keyed by a resumed draft: semi-controlled inputs start from the item
      ^{:key (get-in @forms [k :resumed] 0)}
      [:div.action-dialog-fields
-      [fields/form (:fields a) (:props whole) (fn [n v] (swap! forms update-in [k :whole :props] #(if (nil? v) (dissoc % n) (assoc % n v)))) (:fields probs)
+      [fields/held (:fields a) forms [k :whole] (:fields probs)
        ;; a file field's file goes to the same edge: <edge>/upload, the graph and the node it is on
-       {:upload {:client (:addon a) :url (str/replace (:url a) #"/action$" "/upload")
+       {:scope [::form k]
+        :upload {:client (:addon a) :url (str/replace (:url a) #"/action$" "/upload")
                  :headers {"x-graph" gid "x-process" node}}}]
       ;; the form type's owned parts and references, sent beside its values
       [parts/links-editor {:st forms :path [k :whole] :depth 1 :tried? tried? :p p :create? true :graph gid}]]
      (when error [:p.conv-error.addon-action-error {:role "alert"} (t :ui/action-failed {"{label}" (label a) "{why}" error})])
-     (when (and tried? (or (pos? n) (:parts? probs)))
+     (when (and tried? (or (pos? n) (seq wrong) (:parts? probs)))
        [:p.conv-error.parts-summary.action-dialog-summary {:role "alert"}
-        (str/join " · " (remove nil? [(when (pos? n) (t :ui/action-missing {"{n}" n})) (when (:parts? probs) (parts/summary p whole))]))])
+        (str/join " · " (remove nil? [(when (pos? n) (t :ui/action-missing {"{n}" n}))
+                                      (when (seq wrong) (t :ui/add-fix {"{fields}" (str/join ", " (map fields/field-label wrong))}))
+                                      (when (:parts? probs) (parts/summary p whole))]))])
      [:div.wizard-foot
       [:button.btn.addon-action-cancel {:type "button" :on-click #(close! k a)} (t :ui/cancel)]
       [:button.btn.primary.addon-action-send {:type "button" :disabled busy? :on-click submit!}
@@ -235,12 +244,8 @@
           name (or name (some-> (store/kg-of gid) (get-in [:concepts node]) :title))]
       (createPortal
        (r/as-element
-        [:div.modal.action-modal {:on-click #(when (= (.-target %) (.-currentTarget %)) (close! k a))
-                                  :on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (close! k a))}
-         ;; focus starts inside (its first field), and a click on its blank space keeps it there: Esc is heard
-         [:div.form.action-dialog {:role "dialog" :aria-modal "true" :aria-labelledby hid :data-action (:id a) :tab-index -1
-                                   :ref #(when (and % (not (.contains % js/document.activeElement)))
-                                           (.focus (or (.querySelector % ".addon-action-form input:not([type=hidden]):not([type=file]), .addon-action-form select, .addon-action-form textarea") %)))}
+        [overlay/dialog {:class "modal action-modal" :labelledby hid :on-close #(close! k a)}
+         [:div.form.action-dialog {:data-action (:id a)}
           [:div.action-dialog-head
            [:div.action-dialog-titles
             [:h3 {:id hid} (if name (t :ui/action-dialog-title {"{label}" (label a) "{name}" name}) (label a))]
@@ -296,7 +301,7 @@
           button (fn [a] ^{:key (str (:addon a) "/" (:id a))}
                    (let [ico (get icons (:id a)) running? (and busy? (= (:id a) (:id ans)))]
                      ;; `icons`: a small icon button, its name its tooltip and aria-label (never the tooltip alone)
-                     [:button.btn.addon-action {:data-action (:id a) :disabled (boolean (or busy? (= a open))) :aria-busy (boolean running?)
+                     [:button.btn.addon-action {:data-action (:id a) :disabled (boolean busy?) :aria-busy (boolean running?)
                                                 :class (when ico "icon-action") :title (when ico (if running? (busy-of a) (label a))) :aria-label (when ico (label a))
                                                 :on-click #(if (get confirm (:id a)) (reset! confirming (conj k (:id a))) (begin! gid node a))}
                       (cond ico [icons/icon ico] running? (busy-of a) :else (label a))]))]

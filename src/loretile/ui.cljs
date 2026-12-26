@@ -25,6 +25,7 @@
             [loretile.i18n :as i18n :refer [t tn]]
             [loretile.icons :as icons]
             [loretile.notice :as notice]
+            [loretile.overlay :as overlay :refer [dialog]]
             [loretile.identity :as who]
             [loretile.learn :as learn]
             [loretile.llm :as llm]
@@ -3125,7 +3126,7 @@
     ;; opened before (remembered), or on another graph: its views asked for once
     (when (and open? gid (not (contains? listed gid)) (not (@views-asked gid)))
       (swap! views-asked conj gid)
-      (p/catch (scene/views! gid) (fn [_] (swap! views-asked disj gid))))
+      (p/catch (scene/views! gid) (fn [_] (sync/ask-again! #(swap! views-asked disj gid)))))
     ;; currentTarget: React passes the inner «Самые связанные» toggle up to this
     ;; handler too — its target's open would close the drop-down
     [:details.views-dd {:open open? :class (when hubs? "has-hubs")
@@ -3208,7 +3209,8 @@
 
 (defn- save-view-form
   "Save the scene on: its title (the steps in words to start with) and
-   whether it is pinned for everyone; in place when it came from a view."
+   whether it is pinned for everyone; under the title of the view it came
+   from it replaces that view, under another it is a new one (scene/save!)."
   [{:keys [saved recipe]}]
   [:form.view-save {:on-key-down #(when (= "Escape" (.-key %)) (.stopPropagation %) (reset! save-open false))
                     :on-submit (fn [^js e]
@@ -3975,7 +3977,8 @@
        ;; the view bar (wiki/Views.md) is over every map — a scene's in place of the levels
        (let [{:keys [centre ids kind] :as h} hd
              home-hood? (and h (not kind))]
-         [:<>
+         ;; {}: a nil in the props' place is read as props, and the panel after it would move up a child and be made again
+         [:<> {}
           (when home-hood?
             (if @level
               [level-note kg]
@@ -4170,7 +4173,8 @@
         base (or base (str prefix "-" (.toString (js/Date.now) 36)))]
     (first (remove taken (cons base (map #(str base "-" %) (iterate inc 2)))))))
 
-(defn- focus! [el] (when el (.focus el)))
+;; the first focus of what just appeared; `autofocus`, as a dialog reads it when it opens (overlay/dialog)
+(defn- focus! [el] (when el (.setAttribute el "autofocus" "") (.focus el)))
 
 (defn- fresher
   "A new node's id maker for one write of several nodes: (fn [title parent-id])
@@ -4247,8 +4251,8 @@
   "The add dialog. A typed graph's node is created whole (novice walk
    2026-12-05: a «Сервис» was refused for the slug and tier it never asked
    for): once a type is chosen, its REQUIRED fields (inherited ones too,
-   `typing/describe`) as the popup's form, held here and written with the
-   title in ONE `node-set`. Add with one empty or wrong does not write: an
+   `typing/describe`) as the popup's form, held here (fields/held) and written
+   with the title in ONE `node-set`. Add with one empty or wrong does not write: an
    alert sums up which are missing and which are wrong (each field's own
    words stay under it) and the first is focused. The optional fields wait in the new node's
    popup, which opens on success. Values are kept by field name across a type
@@ -4261,7 +4265,8 @@
   ;; a graph never written, on no model, is written now: on the Learning model
   (sync/start-unwritten! @store/current)
   (let [title (r/atom "") definition (r/atom "") kind (r/atom (default-kind)) need (r/atom false)
-        vals (r/atom {}) whys (r/atom {}) tried (r/atom nil)
+        tried (r/atom nil)
+        ;; the fields' values, parts and references (loretile.parts' item)
         whole (r/atom (parts/item @kind))
         flat (r/atom false)   ; a type's wizard set aside: «All on one page»
         ;; read from the atoms at the moment asked — a click comes right after the
@@ -4273,24 +4278,15 @@
                     req (when (and typed? k (typing/checked? dp k))
                           (filterv :required (:fields (typing/describe dp k))))
                     names (map :name req)
-                    props (select-keys @vals names)
-                    ;; a field typed into is judged by the live check (a wrong text
-                    ;; never reaches `props`, a right one only on blur): its words win
-                    typed (select-keys @whys names)
-                    live (into {} (filter val) typed)
-                    probs (when (seq req) (apply dissoc (typing/node-problems dp {:kind k :properties props} false) (keys typed)))]
-                {:kg kg :p p :k k :typed? typed? :req req :props props :probs probs
-                 ;; every bad field, in the form's order: [f why missing?]
-                 :bads (keep (fn [f] (let [n (:name f) pr (first (get probs n))]
-                                       (when-let [w (or (get live n) (some-> pr (fields/why-text f)))]
-                                         [f w (and (nil? (get live n)) (= "required" (:rule pr)))])))
-                             req)}))]
-    ;; another type remounts the fields (keyed by it): they show the held values, judged afresh
-    (add-watch kind ::whys #(when (not= %3 %4) (reset! whys {})
-                                    ;; the name, description and same-named values go with it (a wizard's item too)
-                                    (reset! whole (assoc (parts/item %4) :title @title :definition @definition :props @vals))))
+                    props (select-keys (:props @whole) names)]
+                {:kg kg :p p :k k :typed? typed? :req req :props props
+                 ;; what stops Add: the values held, and what is typed over them
+                 :stops (when (seq req) (fields/with-typed (select-keys (typing/node-problems dp {:kind k :properties props} false) names) (:whys @whole) names))}))]
+    ;; another type remounts the fields (keyed by it): they show the held values, judged afresh —
+    ;; the name, description and same-named values go with it (a wizard's item too)
+    (add-watch kind ::item #(when (not= %3 %4) (swap! whole (fn [w] (assoc (parts/item %4) :title @title :definition @definition :props (:props w))))))
     (fn []
-      (let [{:keys [kg p k typed? req props probs bads]} (now)
+      (let [{:keys [kg p k typed? req props stops]} (now)
             tried? (and (some? k) (= k @tried))]
       [:div.form
        [:h3 [icons/icon :plus] (t (:heading (node-words kg)))]
@@ -4306,7 +4302,7 @@
                               :fields req :all-fields (:fields (typing/describe dp k))
                               :draft (str "type " @store/current " " (typing/key-name k))
                               :on-cancel #(reset! show-new-concept false)
-                              :on-flat #(let [w @whole] (reset! title (:title w)) (reset! definition (str (:definition w))) (reset! vals (:props w)) (reset! flat true))
+                              :on-flat #(let [w (swap! whole fields/settled)] (reset! title (:title w)) (reset! definition (str (:definition w))) (reset! flat true))
                               :submits [{:label (t :ui/add-of-type {"{type}" (type-word (profile/kind-label p k))})
                                          :on-submit (fn [it]
                                                       (let [kg (store/kg) tt (str/trim (:title it)) id (fresh-id tt "t" #{})]
@@ -4326,35 +4322,27 @@
        [:textarea {:placeholder (t (:def (node-words kg))) :default-value @definition
                    :on-change #(reset! definition (.. % -target -value))}]
        (when (seq req)
-         ^{:key (str k)}
-         [fields/form req props
-          (fn [n v] (swap! vals #(if (nil? v) (dissoc % n) (assoc % n v))) nil) ; held, no write answer
-          (when tried? probs)
-          {:scope ::new-node :on-why (fn [n w] (swap! whys assoc n w))}])
+         ^{:key (str k)} [fields/held req whole [] (when tried? (:fields stops)) {:scope ::new-node}])
        ;; its parts and references (typed ontologies, loretile.parts)
        (when (and typed? k)
          ^{:key (str "parts-" k)} [parts/links-editor {:st whole :path [] :depth 1 :tried? tried? :p (fold/defined kg)}])
        ;; a SUMMARY: each field's own words are under it (novice walk 2026-12-05)
-       (when (and tried? (seq bads))
-         (let [names #(str/join ", " (map (comp fields/field-label first) %))
-               {missing true wrong false} (group-by #(boolean (nth % 2)) bads)]
-           [:p.need-type {:role "alert"}
-            (str/join " " (cond-> []
-                            (seq missing) (conj (t :ui/add-fill {"{fields}" (names missing)}))
-                            (seq wrong) (conj (t :ui/add-fix {"{fields}" (names wrong)}))))]))
+       (when-let [w (when tried? (fields/stops-line req stops))] [:p.need-type {:role "alert"} w])
        ;; and what of its parts and references is not whole (each said in place too)
        (when tried?
          (when-let [w (parts/summary (fold/defined kg) @whole)] [:p.need-type.parts-summary {:role "alert"} w]))
        [:div.row
         [:button.primary
          {:on-click (fn [_]
+                      (fields/commit-typed!)
                       ;; «added» only when it was: a refused id or a full
                       ;; storage keeps the form and what was typed in it
-                      (let [{:keys [kg k typed? req props bads]} (now) bad (first bads)
+                      (let [{:keys [kg k typed? req props stops]} (now)
+                            bad (some #(when (some (fn [m] (contains? m (:name %))) (vals stops)) %) req)
                             part-bad (when (and typed? k) (seq (parts/blocking (fold/defined kg) @whole)))]
                       (cond
                         (and typed? (nil? k)) (do (reset! need true) (some-> (js/document.querySelector ".modal select.node-type") .focus))
-                        bad (do (reset! tried k) (focus-field! (:name (first bad))))
+                        bad (do (reset! tried k) (focus-field! (:name bad)))
                         part-bad (do (reset! tried k) (r/after-render #(parts/focus-first-problem! ".modal")))
                         (seq @title)
                         (let [tt @title id (fresh-id tt "t" #{})
@@ -4644,8 +4632,8 @@
   (when-let [{:keys [from to]} @link-draft]
     (let [t* (fn [id] (or (some-> (get-in kg [:concepts id]) (profile/shown :title)) id))
           offered (offered-relations kg from to)]
-      [:div.modal {:on-click #(reset! link-draft nil)}
-       [:div.form {:on-click #(.stopPropagation %)}
+      [dialog {:class "modal" :label (str (t :ui/new-link) ": «" (t* from) "» → «" (t* to) "»") :on-close #(reset! link-draft nil)}
+       [:div.form
         [:h3 [icons/icon :link] (str " «" (t* from) "» → «" (t* to) "»")]
         [error-banner true]
         (when (and (empty? offered) (not (:ontology-graph? kg))) [:p.muted (t :ui/no-relation-fits)])
@@ -5060,7 +5048,7 @@
               (key-in k v)
               [fields/json-tree {:v (or jt v) :text (when jt v) :scope scope :where [rkey k] :put! #(put! {k %}) :end (x-btn k) :folded? true
                                  :x (fn [path rm] [guarded-x [:json rkey k path] #(ev-of {k (rm (get (now) k))})])}]
-              (when (contains? unsaved k) [fields/unsaved-mark])]
+              (when-let [discard! (get unsaved k)] [fields/unsaved-mark discard!])]
              ^{:key (str rkey k v)}
              [:div.kv-row.prop-row
               (key-in k v)
@@ -5069,7 +5057,7 @@
                                   :on-blur #(let [x (str/trim (.. % -target -value))]
                                               (when (not= x (str v)) (put! {k (when (seq x) x)})))}]
               (x-btn k)
-              (when (contains? unsaved k) [fields/unsaved-mark])]))
+              (when-let [discard! (get unsaved k)] [fields/unsaved-mark discard!])]))
          ^{:key (str "add-" rkey "-" @gen)}
          [:div.kv-row.prop-add
           [:input.prop-new-key {:placeholder (t :ui/prop-key) :default-value ""
@@ -5103,8 +5091,10 @@
    (loretile.wizard-card) — its parts and references stay the popup's own —
    written as ONE `node-set` of what changed on Save. A field only a skipped
    page asks keeps its value: an edit never removes what it did not ask."
-  [_ c]
-  (let [st (r/atom {:kind (:kind c) :title (str (profile/shown c :title)) :definition (str (profile/shown c :definition)) :props (or (:properties c) {}) :links {}})]
+  [p c]
+  (let [st (r/atom {:kind (:kind c) :title (str (profile/shown c :title)) :definition (str (profile/shown c :definition))
+                    ;; the type's fields alone: a free property is not the wizard's, and no draft keeps one
+                    :props (select-keys (:properties c) (map :name (:fields (typing/describe p (:kind c))))) :links {}})]
     (fn [p c]
       (let [fs (:fields (typing/describe p (:kind c))) names (set (map :name fs))]
         [wizard-card/card
@@ -5158,7 +5148,7 @@
             (when (and (writable?) (not (fold/included? c)) (wizard/pages p (:kind c)))
               [:button.btn.link.wizard-edit-btn {:type "button" :on-click #(reset! wizard-editing id)} (t :ui/wizard-edit)])
             [fields/form fs (:properties c) put-prop! (typing/node-problems p c false)
-             {:scope id :unsaved (set (keys held)) :read-only? (not (writable?))
+             {:scope id :unsaved (store/unsaved-fields id) :read-only? (not (writable?))
               ;; a map or list field's key or item: guarded, built from the value as it stands
               :x (fn [n path rm] [guarded-x [:json-field id n path]
                                   (fn [] {:ev/type :change
@@ -5186,7 +5176,7 @@
                [fields/value-type {:props (:properties c) :vts vts :own id :put! #(put! {:properties %})}]])
             [kv-editor id (cond decl? (remove (comp own? key) props) vt? (remove (comp shown key) props) :else props)
              {:ev-of (fn [ps] {:ev/type :change :ops [[:node-set id {:properties ps}]]})
-              :now #(get-in (store/kg) [:concepts id :properties]) :scope id :unsaved (set (keys held)) :read-only? ro?}]
+              :now #(get-in (store/kg) [:concepts id :properties]) :scope id :unsaved (store/unsaved-fields id) :read-only? ro?}]
             (when decl?
               [:<>
                [:h4.decl-head (t :ui/decl-fields)]
@@ -5224,7 +5214,7 @@
          p (fold/defined kg)
          held (store/unsaved-props [from type to])
          props (cond-> (into {} (fold/edge-props e)) held (store/with-props held))
-         kv {:ev-of ev-of :scope from :unsaved (set (keys held))
+         kv {:ev-of ev-of :scope from :unsaved (store/unsaved-fields [from type to])
              :now #(into {} (some (fn [x] (when (and (= from (:from x)) (= type (:type x)) (= to (:to x))) (fold/edge-props x)))
                                   (:edges (store/kg))))}]
      (cond
@@ -5863,10 +5853,18 @@
   (let [l @sync/listed] (when (sequential? l) (some #(when (= id (:id %)) %) l))))
 
 (defn- graph-name
-  "A graph's title: the server's list (the truth for titles), this device's
-   registry, a demo's title in the UI's language — else its id."
+  "A graph's title: the server's list (the truth for titles), a demo's title
+   in the UI's language, else as `store/graph-title` finds it."
   [id]
-  (or (some-> (listed-row id) (profile/shown :title)) (demo-title id) (some #(when (= id (:id %)) (:title %)) @store/graphs) id))
+  (or (some-> (listed-row id) (profile/shown :title)) (demo-title id) (store/graph-title id)))
+
+(defn- openable?
+  "Can this person open graph `id`? On this device or in the server's list —
+   signed in, that names only the graphs they have a role on, and a role on a
+   data graph gives none on its ontology (loretile.server.access). Before the
+   list has come: yes, the link asks for it itself (`open-linked!`)."
+  [id]
+  (or (not (sequential? @sync/listed)) (some? (listed-row id)) (store/graph-on-device? id)))
 
 (defn- ontology-user-ids
   "The graphs that use the ontology graph `oid` — opened here or not (where
@@ -6009,10 +6007,10 @@
                       [:input.new-graph-kind {:type "radio" :name "new-graph-kind" :value v :checked (= v ontology)
                                               :on-change #(swap! form assoc :ontology v)}]
                       [:span [:b label] (when hint [:span.muted hint])]])]
-        [:div.form.new-graph-form {:on-click #(.stopPropagation %)}
+        [:div.form.new-graph-form
          [:h3 [icons/icon :graph] " " (t :ui/new-graph)]
          (when close! [error-banner true])
-         [:input.new-graph-title {:placeholder (t :ui/new-graph-prompt) :default-value "" :auto-focus (boolean close!)
+         [:input.new-graph-title {:placeholder (t :ui/new-graph-prompt) :default-value "" :ref (when close! focus!)
                                   :aria-label (t :ui/new-graph-name)
                                   :on-change #(let [v (.. % -target -value)]
                                                 (reset! title v)
@@ -6072,7 +6070,7 @@
 
 (defn new-graph-modal []
   (when @new-graph-form
-    [:div.modal {:on-click #(reset! new-graph-form nil)}
+    [dialog {:class "modal" :label (t :ui/new-graph) :on-close #(reset! new-graph-form nil)}
      [new-graph-body new-graph-form #(reset! new-graph-form nil)]]))
 
 (declare help-command)
@@ -6137,11 +6135,13 @@
                  {:label (t :ui/undo) :icon :back :hint "Ctrl+Z" :run #(undo-asked!)}
                  {:label (t :ui/redo) :icon :back :hint "Ctrl+Shift+Z" :run #(redo-asked!)}
                  {:label (t :ui/export-copy) :icon :open-ext :run store/export-edn!}
-                 ;; blobs never go to git: copy them to a folder of the curator's choosing
+                 ;; blobs never go to git: copy them to a folder of the curator's choosing — where
+                 ;; the browser can write one (Chrome's; none has it on plain http)
+                 (when js/window.showDirectoryPicker
                  {:label (t :ui/save-sources-to-folder) :icon :inbox
                   :run #(-> (blobs/save-all-to-folder!)
                             (p/then (fn [n] (snack! (t :ui/files-saved {"{n}" n}))))
-                            (p/catch (fn [_] nil)))}
+                            (p/catch (fn [_] nil)))})
                  (help-command)]))
    (sub-view-rows)
    (for [[id s] (:sources kg)]
@@ -6301,8 +6301,8 @@
                        (and id @path-from) (let [from @path-from] (reset! path-from nil) (scene/path! from id))
                        (and id in-view (not (in-view id))) (if alone? (scene/open-alone! id) (scene/add! [id]))
                        :else ((:run a)))))]
-        [:div.cmd-scrim {:on-click #(reset! palette-open false)}
-         [:div.cmd-palette {:on-click #(.stopPropagation %)}
+        [dialog {:class "cmd-scrim" :label (i18n/tk (graph-kind kg) :ui/palette-title) :on-close #(reset! palette-open false)}
+         [:div.cmd-palette
           [:div.cmd-title (i18n/tk (graph-kind kg) :ui/palette-title)
            (when in-view
              [:span.cmd-scope {:role "group" :aria-label (t :ui/view-scope-hint) :title (t :ui/view-scope-hint)}
@@ -6322,7 +6322,6 @@
                 "ArrowUp" (do (.preventDefault e) (swap! sel #(max (dec %) 0)))
                 "Enter" (when-let [a (nth acts @sel nil)] (run! a (.-shiftKey e)))
                 "Tab" (when in-view (.preventDefault e) (flip!) (reset! sel 0))
-                "Escape" (reset! palette-open false)
                 nil))}]
           (if (empty? acts)
             [:p.cmd-empty (t :ui/nothing-found)]
@@ -6370,8 +6369,8 @@
             close! #(reset! palette-open false)
             run! (fn [r] (if (:view r) (palette/push! (:view r)) (do (close!) ((:run r)))))
             title #(let [w (palette/view-of %)] ((or (:title w) (:label w))))]
-        [:div.cmd-scrim {:on-click close!}
-         [:div.cmd-palette.cmd-sub {:on-click #(.stopPropagation %)}
+        [dialog {:class "cmd-scrim" :label (title (peek st)) :on-close close!}
+         [:div.cmd-palette.cmd-sub
           [:div.cmd-title
            [:button.cmd-back {:title (t :ui/palette-back) :aria-label (t :ui/palette-back) :on-click palette/pop!} "‹"]
            [:span.cmd-crumb (str/join " › " (map title st))]]
@@ -6385,7 +6384,6 @@
                 "ArrowUp" (do (.preventDefault e) (swap! sel #(max (dec %) 0)))
                 "Enter" (do (.preventDefault e) (when-let [r (nth rows cur nil)] (run! r)))
                 "Backspace" (when (str/blank? (.. e -target -value)) (.preventDefault e) (palette/pop!))
-                "Escape" (close!)
                 nil))}]
           (cond
             (nil? rows) [:p.cmd-empty (t :ui/palette-loading)]
@@ -6500,9 +6498,9 @@
         :else (str x)))
 
 (defn- edge-words
-  "An edge [from to relation] in words: from —relation→ to."
+  "An edge [from to relation] in words: «from» —relation→ «to», by their titles."
   [[from to rel]]
-  (str (id-words from) " —" (id-words rel) "→ " (id-words to)))
+  (str "«" (title-of from) "» —" (profile/label (store/profile) (keyword rel)) "→ «" (title-of to) "»"))
 
 (defn- schema-problems
   "A humanized explanation (malli's, or the guard's own {:key [why]}) as
@@ -6535,13 +6533,14 @@
                      (t :ui/schema-whole))
                    " — " (str/join ", " why)))))
 
-(defn- error-text [{:keys [error detail]}]
+(defn- error-text [{:keys [error detail id lost]}]
      (case error
        ;; server-first graphs (wiki/Graph-Store.md): the server's guard said no,
        ;; in its own words; or the server was out of reach and the edits went back
        :server-refused (t :ui/error-server-refused {"{why}" (error-text detail)})
        :signed-out (t :ui/error-signed-out)
        :server-unreachable (t :ui/error-server-unreachable)
+       :another-site (t :ui/error-another-site)
        ;; a view step the server could not replay: taken back (scene/ask!)
        :view-failed (t :ui/view-failed {"{why}" detail})
        :store-refused (t :ui/error-store-refused {"{why}" (error-text detail)})
@@ -6550,7 +6549,7 @@
        :stale-base (t :chat/stale-card)
        :was-discarded (i18n/tk (fold/graph-kind (store/kg)) :ui/error-discarded)
        :missing-endpoint (i18n/tk (fold/graph-kind (store/kg)) :ui/error-missing-endpoint)
-       :exists (i18n/tk (fold/graph-kind (store/kg)) :ui/error-exists {"{detail}" detail})
+       :exists (i18n/tk (fold/graph-kind (store/kg)) :ui/error-exists {"{detail}" (title-of detail)})
        :duplicate (t :ui/error-duplicate)
        :in-course (t :ui/error-in-course)
        :storage-full (t :ui/error-storage-full)
@@ -6566,13 +6565,20 @@
        :ontology-elsewhere (t :ui/error-ontology-elsewhere {"{title}" (store/graph-title detail)})
        :ontology-breaks-data (t :ui/error-ontology-breaks-data {"{detail}" (id-words detail)})
        :no-whole-ontology (t :ui/error-no-whole-ontology)
-       :ontology-in-use (t :ui/error-ontology-in-use {"{graphs}" (str/join ", " (map #(str "«" (graph-name %) "»") (ontology-user-ids detail)))})
-       :graph-deleted (t :ui/error-graph-deleted {"{title}" detail})
+       ;; signed in: hidden from this person or never here — the server does not say which
+       :no-ontology (t :ui/error-no-ontology {"{id}" detail})
+       :ontology-in-use (if-let [ids (seq (ontology-user-ids detail))]
+                          (t :ui/error-ontology-in-use {"{graphs}" (str/join ", " (map #(str "«" (graph-name %) "»") ids))})
+                          ;; signed in: only graphs this person may not see
+                          (t :ui/error-ontology-in-use-hidden))
+       ;; signed in, the server says the same of a graph deleted and of one they have no role on
+       :graph-deleted (str (t (if store/signed-in :ui/error-graph-not-yours :ui/error-graph-deleted) {"{title}" detail})
+                           (when lost (str " " (t :ui/error-lost-with-it {"{list}" lost}))))
        :graph-id-taken (t :ui/error-graph-id-taken {"{id}" detail})
        :bad-profile (t :ui/error-bad-profile {"{detail}" (schema-words detail)})
        :bad-ontology (t :ui/error-bad-ontology {"{detail}" (str detail)})
        :bad-split (t :ui/error-bad-split {"{detail}" (t (keyword "ui" (str "split-why-" (name detail))))})
-       :missing (t :ui/error-missing {"{detail}" (id-words detail)})
+       :missing (t :ui/error-missing {"{detail}" (if (sequential? detail) (edge-words detail) (title-of detail))})
        ;; which event, and why: its shape in words, or the guard's refusal
        :bad-import (let [{:keys [event why refused]} detail]
                      (t :ui/error-bad-import
@@ -6585,11 +6591,14 @@
        ;; an ontology's included declarations (wiki/Ontology-Includes.md): only an include changes them
        :included-read-only (t :ui/error-included-read-only {"{detail}" (if (vector? detail) (edge-words detail) (id-words detail))})
        :own-name-slash (t :ui/error-own-name-slash {"{detail}" (str detail)})
+       :unreadable-id (t :ui/error-unreadable-id {"{id}" id})
        ;; records, writers, personal values (wiki/Flow.md § 14: E8, E14)
        :record-read-only (t :ui/error-record-read-only {"{node}" (str "«" (title-of detail) "»")})
        :record-immutable (t :ui/error-record-immutable {"{node}" (str "«" (title-of (first detail)) "»")})
        :field-written-by (let [[n f w] detail] (t :ui/error-field-written-by {"{node}" (str "«" (title-of n) "»") "{field}" f "{client}" w}))
        :personal-not-vaulted (let [[n f] detail] (t :ui/error-personal-not-vaulted {"{node}" (str "«" (title-of n) "»") "{field}" f}))
+       ;; a file's (or a hand-made copy's) reference into another graph's vault
+       :vault-ref-foreign (let [[n f] detail] (t :ui/error-vault-ref-foreign {"{node}" (str "«" (title-of n) "»") "{field}" f}))
        :vault-unavailable (let [[n f] detail] (t :ui/error-vault-unavailable {"{node}" (str "«" (title-of n) "»") "{field}" f}))
        :bad-object-link (t :ui/error-bad-object-link)
        :past-view (t :ui/error-past-view)
@@ -6645,11 +6654,12 @@
   (boolean (or @show-new-concept @link-draft @new-graph-form @duplicating)))
 
 (defn close-dialogs!
-  "Every dialog closed — on Escape and on any change of the address (a dialog
-   used to stay open and follow to the next page)."
+  "Every dialog and menu closed — on Escape and on any change of the address (a
+   dialog used to stay open and follow to the next page)."
   []
+  (overlay/close-menu!)
   (reset! palette-open false) (reset! show-new-concept false) (reset! drawer-open false)
-  (reset! link-draft nil) (reset! new-graph-form nil))
+  (reset! link-draft nil) (reset! new-graph-form nil) (reset! duplicating nil))
 
 ;; a dialog never follows to another page
 ;; (nor does a snack's «Undo» leave the map: it belongs to the graph shown there)
@@ -6659,31 +6669,35 @@
 ;; nor into another graph: «Добавлено: «Сервис»» followed into the next one (novice walk 2026-12-11)
 (add-watch store/current ::snack (fn [_ _ o n] (when (not= o n) (notice/dismiss!))))
 
-(defn- retry!
-  "The banner's «Retry»: what was held for want of a connection goes again,
-   the open graph and the list are asked again."
-  []
-  (reset! store/last-error nil)
-  (store/retry!)
-  (sync/sync! @store/current)
-  (sync/refresh-list!))
-
 (defn error-banner
   "The ONE banner (one error at a time, the latest). `in-dialog?`: the copy an
-   open dialog shows inside it — the page's own stays away meanwhile."
+   open dialog shows inside it — the page's own stays away meanwhile. No
+   connection (`store/lost`): over a minute of it is said in plain words, with
+   the operator's address where the site is started again ([:app :start-url]);
+   «Retry» says it is trying and when it asked in vain; closed, it stays
+   closed until something changes (`sync/lost!`)."
   [& [in-dialog?]]
   (when-let [err (when (= (boolean in-dialog?) (dialog-open?)) @store/last-error)]
-    [:div.error {:role "alert"}
-     [:div.error-text
-      (error-text err)
-      (when-let [raw (error-raw err)]
-        [:details.error-raw [:summary (t :ui/error-details)] [:pre raw]])]
-     (when (= :server-unreachable (:error err))
-       [:button.retry {:on-click retry!} (t :ui/retry)])
-     ;; a sign-in in front of the server ended: only a reload goes through it again
-     (when (= :signed-out (:error err))
-       [:button.retry.reload {:on-click #(.reload js/location)} (t :ui/reload)])
-     [:button {:on-click #(reset! store/last-error nil) :title (t :ui/close) :aria-label (t :ui/close)} [icons/icon :close]]]))
+    (let [out? (= :server-unreachable (:error err)) signed-out? (= :signed-out (:error err))
+          {:keys [long? trying? tried]} (when out? @store/lost)
+          start-url (when long? (:start-url llm/backend))]
+      [:div.error {:role "alert"}
+       [:div.error-text
+        (if long? (t :ui/error-unreachable-long) (error-text err))
+        (when (and tried (not trying?))
+          (str " " (t :ui/retry-failed {"{time}" (.toLocaleTimeString (js/Date. tried) (name @i18n/locale) #js {:timeStyle "medium"})})))
+        (when (and (or out? signed-out?) (store/unsaved-personal?)) (str " " (t :ui/unsaved-personal)))
+        (when-let [raw (error-raw err)]
+          [:details.error-raw [:summary (t :ui/error-details)] [:pre raw]])]
+       (when start-url
+         [:a.retry.start-again {:href start-url :target "_blank" :rel "noopener"} (t :ui/start-again)])
+       (when out?
+         [:button.retry {:on-click #(sync/retry!) :aria-busy (boolean trying?)} (t (if trying? :ui/retrying :ui/retry))])
+       ;; the page goes through the sign-in again: our own, or one in front of the server
+       (when signed-out?
+         [:button.retry.sign-in-again {:on-click #(.reload js/location)} (t :ui/sign-in-again)])
+       [:button {:on-click #(do (when (or out? signed-out?) (swap! store/lost assoc :closed? true)) (reset! store/last-error nil))
+                 :title (t :ui/close) :aria-label (t :ui/close)} [icons/icon :close]]])))
 
 ;; kintale's graph-side rail: icon-only round buttons stacked at the
 ;; map's bottom-right, assistant at the bottom (Denis 2026-09-08 — the
@@ -6914,6 +6928,9 @@
       (extend-urn id) (conj ["extend-graph" :extend :extend (t :ui/extend) (t :ui/extend-tip)])
       true (conj ["fork-graph" :fork :fork (t :ui/fork) (t :ui/fork-tip)]))))
 
+(defn- duplicate-heading [gid mode]
+  (t (case mode :extend :ui/extend-heading :fork :ui/fork-heading :ui/duplicate-heading) {"{title}" (graph-name gid)}))
+
 (defn- duplicate-form
   "The «Дублировать…» form: a name, prefilled «<title> (2)», and under
    «Дополнительно» the URN offered from it (as the «new graph» form's), checked
@@ -6947,11 +6964,10 @@
                                             ;; its first write never stored: nothing left behind, «Создать» makes it anew
                                             :else (store/delete-graph! oid))))))
                         (-> (sync/duplicate! gid id tt) (p/then done))))))]
-        [:div.form.duplicate-form {:class (when (= :extend mode) "extend-form") :on-click #(.stopPropagation %)}
-         [:h3 [icons/icon (case mode :extend :extend :fork :fork :graph)] " "
-          (t (case mode :extend :ui/extend-heading :fork :ui/fork-heading :ui/duplicate-heading) {"{title}" (graph-name gid)})]
+        [:div.form.duplicate-form {:class (when (= :extend mode) "extend-form")}
+         [:h3 [icons/icon (case mode :extend :extend :fork :fork :graph)] " " (duplicate-heading gid mode)]
          [error-banner true]
-         [:input.duplicate-name {:default-value @title :auto-focus true :aria-label (t :ui/new-graph-name)
+         [:input.duplicate-name {:default-value @title :ref focus! :aria-label (t :ui/new-graph-name)
                                  :on-key-down #(when (= "Enter" (.-key %)) (go!))
                                  :on-change #(let [v (.. % -target -value)]
                                                (reset! title v)
@@ -6969,7 +6985,7 @@
 
 (defn- duplicate-modal []
   (when-let [[gid mode] @duplicating]
-    [:div.modal {:on-click #(reset! duplicating nil)}
+    [dialog {:class "modal" :label (duplicate-heading gid mode) :on-close #(reset! duplicating nil)}
      ^{:key (str gid mode)} [duplicate-form gid mode #(reset! duplicating nil)]]))
 
 (defn- help-command
@@ -7410,7 +7426,7 @@
           words (when new (rebind-words kg old new mapping (store/rebind-problems oid mapping) (store/demo-original? oid)))]
       [:section.rebind {:role "dialog" :aria-label (t :ui/rebind-heading)}
        [:h3 (t :ui/rebind-heading)]
-       [:p.muted (t :ui/rebind-lead)]
+       [:p.muted (t :ui/rebind-lead) " " (t (if (openable? here) :ui/rebind-undoable :ui/rebind-one-way))]
        (if (empty? models)
          [:p.muted.rebind-no-models (t :ui/rebind-no-models)]
          [:<>
@@ -7491,11 +7507,13 @@
 (defn- holder-href
   "Where a type, interface or value type `h` (its id as text) opens: its
    node's popup in an ontology graph, in the bound graph's ontology for a
-   data graph; nil for anything else (a relation)."
+   data graph; nil for anything else (a relation) and where this person may
+   not open that ontology."
   [kg h]
   (let [bound (get-in kg [:ontology :graph])]
     (cond (and (:ontology-graph? kg) (get-in kg [:concepts h])) (str "#/c/" (js/encodeURIComponent h))
-          (and bound (or (some #(= h (name (:id %))) (:node-types (fold/profile kg)))
+          (and bound (openable? bound)
+                     (or (some #(= h (name (:id %))) (:node-types (fold/profile kg)))
                          (some #(= h (name (:id %))) (:interfaces (fold/profile kg)))
                          (some #(= h (name (:id %))) (:value-types (fold/profile kg)))))
           (str "#/g/" (js/encodeURIComponent bound) "/c/" (js/encodeURIComponent h)))))
@@ -7601,23 +7619,30 @@
 ;; --- a release's approval, checks, export and import (E11, wiki/Flow.md § 3) ---------
 
 (defn- refusal-of
-  "A rejected graph-op's answer: the server's map (its EDN), else {:text}."
+  "A rejected graph-op's answer: the server's map (its EDN), else {:text};
+   no answer (`fetch`'s TypeError): `error-text`'s no connection."
   [e]
   (let [d (ex-data e)
         body (or (:body d) (try (reader/read-string (:text d)) (catch :default _ nil)))]
-    (if (map? body) body {:text (ex-message e)})))
+    (cond (map? body) body
+          (instance? js/TypeError e) {:error {:error :server-unreachable}}
+          :else {:text (ex-message e)})))
 
 (defn- release-refusal
-  "Why a release's approval or import was refused, in the app's words; else the server's."
-  [{:keys [error what checks ontology text]}]
-  (case error
+  "Why a release's approval or import was refused, in the app's words — the
+   guard's own refusal of what the import writes too —; else the server's."
+  [{:keys [error what checks ontology text last]}]
+  (case (if (map? error) (:error error) error)
+    :in-course (t :ui/rel-import-in-course {"{node}" (title-of (:detail error))})
+    :bad-split (t :ui/rel-import-material {"{node}" what})
+    :unchanged (t :ui/rel-import-unchanged {"{v}" last})
     :authored (t :ui/rel-authored {"{what}" what})
     :checks (t :ui/rel-checks {"{checks}" (str/join ", " checks)})
     :decided (t :ui/rel-decided)
     :no-person (t :ui/rel-no-person)
     :ontology-missing (t :ui/rel-ontology-missing {"{urn}" ontology})
     (:bad-hash :not-a-bundle) (t :ui/rel-bad-bundle)
-    (or text (str error))))
+    (cond (map? error) (error-text error) text text :else (str error))))
 
 (defn- release-state
   "A data graph's release (`v`, a versions row): its status, who approved
@@ -7670,9 +7695,19 @@
 
 (defn- release-import
   "«Import release…»: a bundle another server exported, into this graph —
-   published here as a new proposed release (it needs its own approval)."
+   published here as a new proposed release (it needs its own approval). It
+   REPLACES what the graph holds and pins it to the release's ontology, and
+   the app's undo does not reach it: so it is asked first, in a dialog naming
+   the graph and what goes, comes and changes (the server's preview, which
+   refuses a wrong file before anything is asked); the focus starts on Cancel.
+   The graph changed since (409): asked again, with the new numbers. While the
+   import runs nothing closes the dialog: it would go on unseen."
   [gid reload!]
-  (r/with-let [state (r/atom {})]
+  (r/with-let [state (r/atom {})
+               refused! (fn [e] (swap! state assoc :busy? false :refusal (refusal-of e)))
+               post! (fn [b more] (sync/graph-op "release-import" (merge {:graph gid :bundle b} more)))
+               ask! (fn [b moved?] (p/then (post! b {:preview true}) #(reset! state {:bundle b :ask (reader/read-string %) :moved? moved?})))]
+    (let [{:keys [ask bundle busy? refusal moved?]} @state close! #(when-not (:busy? @state) (reset! state {}))]
     [:<>
      [:span.release-import
       [:button.release-import-open {:on-click #(.click (.. % -currentTarget -nextSibling))} (t :ui/rel-import)]
@@ -7685,11 +7720,36 @@
                            (p/then (fn [text]
                                      (let [b (try (js->clj (js/JSON.parse text)) (catch :default _ nil))]
                                        (if-not (map? b)
-                                         (do (swap! state assoc :refusal {:error :not-a-bundle}) nil)
-                                         (sync/graph-op "release-import" {:graph gid :bundle b})))))
-                           (p/then (fn [r] (when r (reset! state {}) (reload!))))
-                           (p/catch (fn [e] (swap! state assoc :refusal (refusal-of e)))))))}]]
-     (when-let [x (:refusal @state)] [:div.release-refusal (release-refusal x)])]))
+                                         (reset! state {:refusal {:error :not-a-bundle}})
+                                         (ask! b false)))))
+                           (p/catch refused!))))}]]
+     (if-not ask
+       (when refusal [:div.release-refusal (release-refusal refusal)])
+       (let [{:keys [nodes removed added changed links ontology source head]} ask title (graph-name gid)]
+         [dialog {:class "modal" :label (t :ui/rel-import-ask {"{title}" title}) :on-close close!}
+          [:div.form.release-import-ask
+           [:h3 (t :ui/rel-import-ask {"{title}" title})]
+           (when moved? [:p.release-import-moved {:role "alert"} (t :ui/rel-import-moved)])
+           [:p (t :ui/rel-import-replaces {"{title}" title "{n}" nodes "{version}" (:version source) "{source}" (or (:title source) (:graph source))})]
+           [:ul.release-import-counts
+            [:li (t :ui/rel-import-removed {"{n}" removed})]
+            [:li (t :ui/rel-import-changed {"{n}" changed})]
+            [:li (t :ui/rel-import-added {"{n}" added})]
+            (when (some pos? (vals links))
+              [:li (t :ui/rel-import-links {"{removed}" (:removed links) "{changed}" (:changed links) "{added}" (:added links)})])]
+           [:p (t :ui/rel-import-pins {"{ontology}" ontology})]
+           (when refusal [:div.release-refusal {:role "alert"} (release-refusal refusal)])
+           (if busy?
+             [:p.muted.release-import-busy {:role "status"} (t :ui/saving)]
+             [:div.row
+              [:button.danger.release-import-yes
+               {:on-click #(do (swap! state assoc :busy? true :refusal nil)
+                               (-> (post! bundle {:base head})
+                                   (p/then (fn [_] (reset! state {}) (reload!)))
+                                   (p/catch (fn [e] (if (= :graph-moved (:error (refusal-of e))) (ask! bundle true) (p/rejected e))))
+                                   (p/catch refused!)))}
+               (t :ui/rel-import-yes)]
+              [:button.release-import-no {:ref focus! :on-click close!} (t :ui/cancel)]])]]))])))
 
 (defn- versions-section
   "Published versions (wiki/Ontology-Includes.md § 2.0): the list, newest
@@ -7806,7 +7866,7 @@
        (if (seq pins)
          [:ul.include-list
           (for [x pins :let [b (schema/urn-base (:urn x)) l (newer x)
-                             ;; its source deleted on the server: the pinned copy stays (§ 2.6)
+                             ;; its source not in this person's list — deleted, or no role on it: the pinned copy stays (§ 2.6)
                              gone? (and rows (not-any? #(= b (:id %)) rows))]]
             ^{:key b}
             [:li.include-row
@@ -7815,7 +7875,7 @@
              [:span.muted (t :ui/include-prefix-is {"{p}" (:prefix x)})]
              (when (seq (:brings x)) [:span.muted " · " (t :ui/include-brings {"{list}" (str/join ", " (map :urn (:brings x)))})])
              (when l [:span.include-newer " · " (t :ui/include-newer {"{v}" l})])
-             (when gone? [:span.include-gone " · " (t :ui/include-source-deleted)])
+             (when gone? [:span.include-gone " · " (t :ui/include-source-absent)])
              (when (and write? (not busy))
                [:<>
                 (when l [:button.include-update {:on-click #(preview! {:includes [{:urn (str b ":" l)}]})} (t :ui/include-update)])
@@ -7917,7 +7977,7 @@
        ;; the model by its name, never its URN (in the tooltip, for experts)
        [:div.bound-note
         [:p (t :ui/bound-to) " " [:b.bound-title {:title bound} "«" (graph-name bound) "»"] " "
-         [:button.open-model {:on-click #(open-graph! bound)} (t :ui/open-model)]]
+         (when (openable? bound) [:button.open-model {:on-click #(open-graph! bound)} (t :ui/open-model)])]
         (if-let [pin (get-in kg [:graph :pinned-ontology])]
           ;; PINNED (E20): the copy of one published version, never synced — no banner, no move
           [:p.pinned-note (t :ui/pinned-to {"{onto}" (graph-name bound) "{version}" (schema/urn-version (:urn pin))})]
@@ -7929,8 +7989,12 @@
         ;; what the newest version would break, in words — never a code (2026-12-09: «property-misfit» showed)
         (when-let [{:keys [error detail] :as err} (when-not pinned? (get @store/sync-refused @store/current))]
           (let [old (fold/profile kg)]
-            [:p.sync-refused (t :ui/sync-refused {"{detail}" (str/join " · " (rebind-words kg old (or (some-> bound store/ontology-latest profile/normalize) old) {}
-                                                                                          [(if (= :server-refused error) detail err)] nil))})]))]
+            [:p.sync-refused
+             ;; an ontology this person may not open: what to choose or mend there is not theirs to do
+             (if (openable? bound)
+               (t :ui/sync-refused {"{detail}" (str/join " · " (rebind-words kg old (or (some-> bound store/ontology-latest profile/normalize) old) {}
+                                                                             [(if (= :server-refused error) detail err)] nil))})
+               (t :ui/sync-refused-closed))]))]
        [:p.muted (if onto? (t :ui/ontology-graph-hint) (t :ui/ontology-hint))])
      (when (and bound (= @store/current (:graph @rebind)) (not (store/read-only? @store/current))) [rebind-section kg])
      (when (and bound (not pinned?)) [migration-section])
@@ -8082,7 +8146,7 @@
                                       (when (:nodes g) (t :ui/graph-nodes {"{n}" (:nodes g)}))
                                       ;; a graph with courses says so (novice walk 2026-12-06)
                                       (courses-word (count (:courses g)))
-                                      (when (:updated g) (t :ui/graph-changed {"{d}" (gt/day (:updated g))}))
+                                      (when-let [d (gt/day (:updated g))] (t :ui/graph-changed {"{d}" d}))
                                       (when (seq users) (t :ui/used-by {"{n}" (count users)}))
                                       (when-let [n (:included-by g)] (t :ui/included-by {"{n}" n}))
                                       (when open? (t :ui/open-now))]))]
@@ -8106,7 +8170,7 @@
              [:button.archive {:title w :aria-label w :class (when (:archived g) "unarchive")
                                :on-click #(-> (store/archive-graph! id (not (:archived g))) (p/then refresh!))}
               [icons/icon :archive]])])
-        (when (and (empty? users) (not slug) (not store/viewer?) (store/may-delete? id))
+        (when (and (empty? users) (not store/viewer?) (store/may-delete? id))
           [:button.delete {:title (t :ui/delete) :aria-label (t :ui/delete) :aria-expanded @asking
                            :on-click #(swap! asking not)}
            [icons/icon :trash]])
@@ -8122,7 +8186,9 @@
                      [:button {:class (str cls "-item") :title tip :on-click #(duplicate-asked! id mode)} [icons/icon ic] label]))
             (when-not store/viewer?
               [:button.duplicate-graph {:on-click #(duplicate-asked! id)} (t :ui/duplicate)]))
-          [:button.export-log {:on-click #(store/export-edn! id)} (t :ui/export-copy)]
+          ;; personal values stay in the vault: a copy holding them does not load back (:vault-ref-foreign)
+          [:button.export-log {:on-click #(store/export-edn! id)}
+           (t (if (some-> (get-in @store/seeds [id :kg]) fold/defined typing/personal?) :ui/export-copy-personal :ui/export-copy))]
           ;; md and Turtle are written from the graph's rows, held for a graph opened here
           (when here?
             [:<>
@@ -8138,16 +8204,23 @@
            [:button.delete-copy {:on-click #(store/export-edn! id)} (t :ui/export-copy)]
            [:button.delete-no {:on-click #(reset! asking false)} (t :ui/cancel)]]])])))
 
-(defn- import-graph-button []
+(defn- import-graph-button
+  "«Load from a file»: a graph's log, or an ontology's file (`store/import-file!`)."
+  []
   [:label.btn.import-graph {:role "button" :tab-index 0} [icons/icon :inbox] (t :ui/import)
-   [:input {:type "file" :accept ".edn" :style {:display "none"}
+   [:input {:type "file" :accept ".edn,.ttl" :style {:display "none"}
             :on-change (fn [ev]
                          (when-let [f (aget (.. ev -target -files) 0)]
+                           ;; the same file again after a refusal is a change too
+                           (let [el (.-target ev)] (js/setTimeout #(set! (.-value el) "") 0))
                            (-> (.text f)
-                               (.then #(store/after! (store/import-as-new-graph! (str/replace (.-name f) #"\.edn$" "") %)
-                                                     (fn [id] (when id
-                                                                (when @store/last-import-forked (notice/notice! {:kind :warning :text (t :ui/import-forked)}))
-                                                                (goto! "#/"))))))))}]])
+                               (.then #(store/after! (store/import-file! (.-name f) %)
+                                                     (fn [r] (when-let [{:keys [types relations left-out]} r]
+                                                               ;; an ontology's file: what came in, and what of it did not
+                                                               (cond types (notice/notice! {:kind (if left-out :warning :done)
+                                                                                            :text (str (t :ui/onto-imported {"{t}" types "{r}" relations}) (when left-out (str " " left-out)))})
+                                                                     @store/last-import-forked (notice/notice! {:kind :warning :text (t :ui/import-forked)}))
+                                                               (goto! "#/"))))))))}]])
 
 (defn- first-visit
   "No graph opened here yet (Denis 2026-12-04: no «My graph» made behind
@@ -8547,6 +8620,13 @@
        (and (or (.-ctrlKey e) (.-metaKey e)) (= "KeyK" (.-code e)))
        (do (.preventDefault e) (swap! palette-open not))
 
+       ;; what lies on top takes Escape: a dialog closes itself (overlay/dialog), then the
+       ;; open menu or drop-down — never from a text field, whose own list it may be closing
+       (and (= "Escape" (.-key e))
+            (or (overlay/dialog-up?)
+                (and (not (#{"INPUT" "TEXTAREA" "SELECT"} (.. e -target -tagName))) (overlay/escape!))))
+       nil
+
        ;; Alt+← / Alt+→: back and forward through the map's places (and the app's addresses)
        (and (.-altKey e) (#{"ArrowLeft" "ArrowRight"} (.-key e))
             (not (#{"INPUT" "TEXTAREA" "SELECT"} (.. e -target -tagName))))
@@ -8776,8 +8856,7 @@
    graph was open, nor whether it was an ontology): its title and kind; a
    tap lists this device's recent graphs and «All graphs…»."
   [kg]
-  (r/with-let [open (r/atom false)]
-    (if-let [{:keys [title process]} (when (= :case (:view @route)) (let [h @proc/heading] (when (= (:graph h) @store/current) h)))]
+  (if-let [{:keys [title process]} (when (= :case (:view @route)) (let [h @proc/heading] (when (= (:graph h) @store/current) h)))]
       ;; a case page: the case and its process, never the cases graph's own title (Flow names it by release);
       ;; a heading of another graph's case (a late answer): the open graph as anywhere, never an empty bar
       [:div.graph-switch.case-switch
@@ -8786,16 +8865,17 @@
         [:span.graph-title title]
         (when process [:span.kind-tag process])]]
     (when-let [gid @store/current]
-      (let [close! #(reset! open false)
+      (let [close! #(overlay/close-menu!)
+            open? (overlay/menu? :graph)
             title (graph-name gid)]
         [:div.graph-switch {:class (kind-class (:ontology-graph? kg))}
-         [:button.graph-name {:aria-haspopup "menu" :aria-expanded @open :title title
-                              :on-click #(swap! open not)}
+         [:button.graph-name {:aria-haspopup "menu" :aria-expanded open? :title title
+                              :on-click #(overlay/toggle-menu! :graph %)}
           [kind-mark (:ontology-graph? kg)]
           [:span.graph-title title]
           [:span.kind-tag {:class (kind-class (:ontology-graph? kg))} (open-kind-tag kg)]
           [:span.caret {:aria-hidden true} "▾"]]
-         (when @open
+         (when open?
            [:<>
             [:div.menu-scrim {:on-click close!}]
             [:div.graph-menu {:role "menu"}
@@ -8816,7 +8896,7 @@
                (doall (for [[cls mode ic label tip] (onto-ways gid)]
                         ^{:key cls}
                         [:button.graph-way {:class (str cls "-item") :role "menuitem" :title tip
-                                  :on-click #(do (close!) (duplicate-asked! gid mode))}
+                                  :on-click #(do (overlay/close-menu! true) (duplicate-asked! gid mode))}
                          [icons/icon ic] label])))
              [:a.all-graphs {:role "menuitem" :href "#/graphs" :on-click close!} (t :ui/all-graphs)]
              [:button.graph-link {:role "menuitem" :on-click #(do (close!) (copy-link! (href-of (with-graph "#/" gid))))}
@@ -8826,7 +8906,7 @@
          (when-let [d (when (and (:ontology-graph? kg) (store/whole-ontology? gid))
                         (first (filter #(= gid (:ontology %)) @store/graphs)))]
            [:a.to-data {:href (str "#/g/" (js/encodeURIComponent (:id d)) "/")}
-            (t :ui/to-data {"{title}" (graph-name (:id d))})])])))))
+            (t :ui/to-data {"{title}" (graph-name (:id d))})])]))))
 
 (defn- open-conversation!
   "A conversation from the Conversations page, on its entity (its graph's
@@ -8862,12 +8942,14 @@
     (if (seq w) (str (str/upper-case (subs w 0 1)) (subs w 1)) (str r))))
 
 (defn- sign-out!
-  "Signed in here (not by a proxy): the session ends on the server, then at the IdP."
+  "Signed in here (not by a proxy): the session ends on the server, then at the
+   IdP; the edits held on this device go. No answer: the session goes on — the
+   banner says there is no connection, and nothing is let go."
   []
-  (-> (js/fetch "auth/logout" #js {:method "POST"})
-      (.then (fn [r] (.json r)))
-      (.then (fn [d] (set! (.-location js/window) (or (.-to d) "/"))))
-      (.catch (fn [_] (set! (.-location js/window) "/")))))
+  (-> (js/fetch "auth/logout" #js {:method "POST" :signal (js/AbortSignal.timeout 12000)})
+      (.then (fn [^js r] (if (.-ok r) (.json r) (throw (js/Error. (str "HTTP " (.-status r)))))))
+      (.then (fn [^js d] (store/forget-unsaved!) (set! (.-location js/window) (or (.-to d) "/"))))
+      (.catch sync/lost!)))
 
 (defn- role-hue "A role's stable hue: the same name, the same colour." [r]
   (reduce (fn [h c] (mod (+ (* 31 h) (.charCodeAt c 0)) 360)) 7 (str r)))
@@ -8889,11 +8971,12 @@
    larger, the name and the full address, «Act as» (past one role,
    `store/act-as!`), Settings and, signed in by OIDC, Sign out."
   [p]
-  (r/with-let [open (r/atom false) btn (atom nil) menu (atom nil)]
+  (r/with-let [btn (atom nil) menu (atom nil)]
     (let [acting (:acting p)
+          open? (overlay/menu? :account)
           roles (store/held-roles)
           email (or (:email p) (:name p))
-          close! (fn [refocus?] (reset! open false) (when refocus? (some-> @btn .focus)))
+          close! overlay/close-menu!
           items #(some-> @menu (.querySelectorAll "[role^=menuitem]") array-seq vec)
           move! (fn [f] (let [is (items) i (.indexOf (to-array is) js/document.activeElement)]
                           (when (seq is) (.focus (nth is (mod (f i (count is)) (count is)))))))
@@ -8913,16 +8996,16 @@
                    [:span.account-check {:aria-hidden true} (when (= r acting) "✓")] label])]
       [:span.header-user
        [:button.account-btn
-        {:ref #(reset! btn %) :aria-haspopup "menu" :aria-expanded @open
+        {:ref #(reset! btn %) :aria-haspopup "menu" :aria-expanded open?
          :aria-label (str (t :ui/account {"{name}" (:name p)})
                           (when acting (str " · " (t :ui/acting-as {"{role}" (role-label acting)}))))
          :title (str/join "\n" (distinct (remove nil? [(:name p) email
                                                         (when acting (t :ui/acting-as {"{role}" (role-label acting)}))
                                                         (when (seq roles) (t :ui/author-roles {"{roles}" (str/join ", " roles)}))])))
-         :on-click #(swap! open not)
-         :on-key-down #(when (= "ArrowDown" (.-key %)) (.preventDefault %) (reset! open true))}
+         :on-click #(overlay/toggle-menu! :account %)
+         :on-key-down #(when (= "ArrowDown" (.-key %)) (.preventDefault %) (overlay/open-menu! :account @btn))}
         [account-avatar p nil]]
-       (when @open
+       (when open?
          [:<>
           [:div.menu-scrim {:on-click #(close! false)}]
           [:div.account-menu {:role "menu" :aria-label (:name p) :on-key-down key!
@@ -8993,8 +9076,8 @@
      ;; an edit the server has not answered for 600 ms+ (server-first, wiki/Graph-Sync.md)
      (when @store/saving [:div.saving-sign {:role "status"} (t :ui/saving)])
      (when @show-new-concept
-       [:div.modal {:on-click #(reset! show-new-concept false)}
-        [:div {:on-click #(.stopPropagation %)} [new-concept-form]]])
+       [dialog {:class "modal" :label (str/trim (t (:heading (node-words kg)))) :on-close #(reset! show-new-concept false)}
+        [:div [new-concept-form]]])
      [edge-type-chooser kg]
      (when @palette-open (if-let [st (not-empty @palette/stack)] ^{:key (pr-str st)} [palette-view] [palette kg]))
      (when @link-mode

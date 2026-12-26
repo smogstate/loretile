@@ -277,7 +277,9 @@ const STATE = () => {
     await page.click('.vb-fwd'); await sleep(600);
     await page.setViewport({ width: 1280, height: 900 }); await sleep(500);
     await page.click('.views-btn'); await page.waitForSelector('.views-menu');
-    await page.click('.views-btn');
+    await page.keyboard.press('Escape'); await sleep(300);
+    check(await page.$eval('details.views-dd', (d) => !d.open) && await page.$('.views-menu') === null
+      && await page.evaluate(() => document.activeElement.classList.contains('views-btn')), 'Escape closes the Views drop-down, the focus back on its button');
     const before = s.titles.join();
     await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page);
     s = await drawn(5);
@@ -310,8 +312,10 @@ const STATE = () => {
       'pinned: listed for everyone (no owner asked)');
     check(await page.$eval('.views-menu .view-pin', (b) => b.classList.contains('on')), 'its pin is on in the menu');
     dialogAnswer = 'Эпсилон и соседи';
-    await page.click('.views-menu .view-rename'); await sleep(500);
-    check(await page.$eval('.views-menu .view-open', (b) => b.textContent) === 'Эпсилон и соседи', 'renamed in the menu');
+    await page.click('.views-menu .view-rename');
+    await page.waitForFunction((t) => document.querySelector('.views-menu .view-open')?.textContent === t, { timeout: 15000 }, dialogAnswer).catch(() => {});
+    const renamed = await page.$eval('.views-menu .view-open', (b) => b.textContent).catch(() => null);
+    check(renamed === 'Эпсилон и соседи', 'renamed in the menu: ' + renamed);
     await page.click('.views-btn');
 
     // (7) the palette in a view: «in view» first, the scope switch, «add to this view»
@@ -403,7 +407,10 @@ const STATE = () => {
     await page.waitForSelector('.gx-star', { timeout: 20000 }).catch(() => {});
     await page.waitForSelector('.vb-save-galaxy', { timeout: 3000 }).catch(() => {});
     check(!!(await page.$('.vb-save-galaxy')), 'at a galaxy level the bar offers «Сохранить как вид»');
-    await page.click('.vb-save-galaxy'); await sleep(800);
+    // the save ends with the view opened at its address; the map's left panel is the same one through it
+    await page.$eval('.map-left', (e) => { e.dataset.before = 'save'; });
+    await page.click('.vb-save-galaxy'); await drawn(null, true);
+    check(await page.$eval('.map-left', (e) => e.dataset.before === 'save'), 'the save opens the view with the map\'s left panel kept, not made again');
     const gv = JSON.parse(await (await app.op('views', { graph: BIG, owner: 'Вера' })).text());
     const gvs = gv.length ? await page.evaluate((r) => window.loretileStepsOf(r), gv[0].recipe) : [];
     check(gv.length === 1 && gvs.length === 1 && gvs[0].step === 'galaxy' && gvs[0].border === true && gvs[0].hub === home,
@@ -415,6 +422,9 @@ const STATE = () => {
     check(s.hash === '#/v/' + gv[0].id && gs && gs.step === 'galaxy' && gs.shown >= 150 && gs.border.length >= 1 && s.nodes.length === s.scene.ids.length,
       `opened: the galaxy's ${gs && gs.shown} members and ${gs && gs.border.reduce((n, b) => n + b.ids.length, 0)} border topics, all drawn (${s.nodes.length})`);
     check(!(await page.$('.gx-star')) && !(await page.$('.levels')), 'a scene, not a level: no breadcrumb');
+    // the drop-down it was opened from is still open: the first Escape is its own
+    await page.keyboard.press('Escape'); await sleep(200);
+    check(await page.$('.views-menu') === null && (await state()).scene !== null, 'Escape closes the drop-down first, the view stays');
     await page.keyboard.press('Escape'); await sleep(100); await page.keyboard.press('Escape');
     s = await drawn();
     check(s.scene === null && await hood() === home && !!(await page.$('.levels')), 'Escape twice: Home — the star system and its breadcrumb');

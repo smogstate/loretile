@@ -34,6 +34,20 @@
   "A query's or a view's text, at most: room for a view that names its nodes — 2 000 ids
    read in ~0.3 s (2026-12-20) — while a reading still ends in a bounded time."
   64000)
+(def max-words
+  "The words, values and signs of one text (commas aside), at most: the reader's time and
+   memory grow with each, and 57 KB of conditions held a whole server for minutes
+   (2026-12-25). Room for 2 000 nodes named and 49 steps more."
+  4000)
+(def max-conditions
+  "AND, OR, NOT, EXISTS, «|» and opening brackets in one text, at most: SQLite takes a
+   condition 1 000 deep, and each is the dearest thing there is to read."
+  300)
+(def max-depth "Brackets open at once, at most: a request's stack ended at some 400." 50)
+(def max-word "The length of one value or name, at most: Java's regular expressions overflow on some 3 000." 1000)
+(def max-pattern "A LIKE pattern's length, at most: the database cannot stop inside one comparison, and 990 letters took 80 ms a node." 100)
+(def max-problems "Problems told of one text, at most: each may search the whole ontology for the name meant." 20)
+(def max-parts "A view's parts (UNION / EXCEPT / INTERSECT), at most: as many as a recipe has steps." 50)
 (def max-limit "Rows a query may ask for (LIMIT), at most." 10000)
 
 (def messages
@@ -42,6 +56,12 @@
    :args}; the app words it as `:q/<key>` (i18n_ui, ru/de/en — i18n-check
    reads this table), servers, agents and logs read :msg."
   {:too-long "longer than {max} characters"
+   :too-many-words "more than {max} words, values and signs"
+   :too-many-conditions "more than {max} conditions (AND, OR, NOT, brackets)"
+   :too-deep "brackets nested more than {max} deep"
+   :long-word "a value or a name here has at most {max} characters"
+   :long-pattern "a LIKE pattern has at most {max} characters"
+   :too-many-parts "a view joins at most {max} queries"
    :empty-query "an empty query: MATCH (n) RETURN n"
    :empty-filter "an empty filter: team = \"alpha\""
    :reserved-word "«{word}» is a word of the language: a field or a name so called is written `{word}`"
@@ -131,9 +151,13 @@
   (let [args (into {} (map (fn [[a v]] [a (str v)])) args)]
     {:msg (str/replace (messages k) #"\{[a-z-]+\}" #(get args % %)) :key k :args args}))
 
+;; `view` stands FIRST: instaparse lets blanks trail only the first rule. While `query` was
+;; first, each part ended both before and after the blank behind it, so the work doubled
+;; with every part (20 parts, 1 KB: a full heap — 2026-12-25). And no ordered choice «/»
+;; where the alternatives never overlap: it is tried only once ALL else has been explored.
 (def ^:private grammar
-  "query = (match | call)+ return order? skip? limit?
-   view = query (setop query)*
+  "view = query (setop query)*
+   query = (match | call)+ return order? skip? limit?
    setop = 'UNION' | 'EXCEPT' | 'INTERSECT'
    call = <'CALL'> name <'('> (value (<','> value)*)? <')'> <'YIELD'> var where?
    match = <'MATCH'> patterns where?
@@ -187,7 +211,7 @@
    inlist = operand <'IN'> (list | propref | field)
    notinlist = operand <'NOT'> <'IN'> list
    list = <'['> (elem (<','> elem)*)? <']'> | <'('> (elem (<','> elem)*)? <')'>
-   <elem> = value / field
+   <elem> = value | field
    isnull = operand <'IS'> <'NULL'>
    notnull = operand <'IS'> <'NOT'> <'NULL'>
    starts = operand <'STARTS'> <'WITH'> string
@@ -196,8 +220,8 @@
    like = operand <'LIKE'> string
    notlike = operand <'NOT'> <'LIKE'> string
    labeltest = var labels
-   bare = propref / field
-   <operand> = propref / value / field
+   bare = propref | field
+   <operand> = propref | value | field
    propref = var <'.'> name
    <value> = string | number | true | false | null
    string = #'\"(?:[^\"\\\\]|\\\\.)*\"' | #\"'(?:[^'\\\\]|\\\\.)*'\"
@@ -361,16 +385,51 @@
      :skip (some-> (child t :skip) second int-of)
      :limit (some-> (child t :limit) second int-of)})))
 
-(defn- read-text
+(def ^:private counted
+  "What `size-of` counts as a word: a value or a name in quotes exactly as the grammar takes
+   it — one left open, or longer than `max-word`, is the whole rest —, a run of letters, a run
+   of digits, any other sign alone. The reader starts no word INSIDE one of these («or-1=a» is
+   OR and -1), so a text is never larger than counted; a name with hyphens counts for several."
+  (re-pattern (str/replace "\"(?:[^\"\\\\]|\\\\.){0,N}\"|'(?:[^'\\\\]|\\\\.){0,N}'|`(?:[^`]|``){1,N}`(?!`)|[\"'`][\\s\\S]*|[A-Za-z\u0400-\u04FF_]+|[0-9]+|[^\\s,]"
+                           "N" (str max-word))))
+
+(defn- size-of
+  "Text `s` counted in one quick pass, before the reader starts on it → {:problem
+   when it is larger than anyone writes, :dear? is it one of the dear ones to read}."
+  [s]
+  (if (> (count s) max-length)
+    {:problem (assoc (problem :too-long {"{max}" max-length}) :pos max-length)}
+    (let [words (re-seq counted s) n (count words)
+          conditions (count (filter (comp #{"and" "or" "not" "exists" "|" "(" "{"} str/lower-case) words))]
+      {:dear? (or (> n 1000) (> conditions 100))
+       :problem (cond (> n max-words) (problem :too-many-words {"{max}" max-words})
+                      (> conditions max-conditions) (problem :too-many-conditions {"{max}" max-conditions})
+                      (some #(> % max-depth) (reductions + (map #(case % ("(" "{" "[") 1 (")" "}" "]") -1 0) words))) (problem :too-deep {"{max}" max-depth})
+                      (some #(> (count %) (+ max-word 2)) words) (problem :long-word {"{max}" max-word}))})))   ; its quotes aside
+
+(defn too-big "The problem of a text (or several, joined) no reader is started on, or nil." [s] (:problem (size-of s)))
+
+#?(:clj (defonce ^:private ^java.util.concurrent.Semaphore permits (java.util.concurrent.Semaphore. 2 true)))
+(def ^:private ^:dynamic *turns?* "Does a dear text wait for its turn? (`check-now`: no.)" true)
+(defn- tree-of
+  "Text `s` parsed from rule `start`. A server reads two DEAR texts at a time, in the
+   order they came: each holds a core and a few hundred MB for a second."
+  [s start dear?]
+  (let [read! #(insta/parse parser s :start start)]
+    #?(:clj (if (and dear? *turns?*) (do (.acquire permits) (try (read!) (finally (.release permits)))) (read!))
+       :cljs (read!))))
+
+(defn- read-anew
   "Text `text` read from grammar rule `start` → {:tree} or {:problems [{:msg
    :pos}]} (where reading stopped, what was expected)."
   [text start empty-key]
-  (let [s (str text)]
+  (let [s (str/trimr (str text))   ; only the grammar's first rule lets blanks trail
+        {:keys [dear?] big :problem} (size-of s)]
     (cond
-      (> (count s) max-length) {:problems [(assoc (problem :too-long {"{max}" max-length}) :pos max-length)]}
+      big {:problems [big]}
       (str/blank? s) {:problems [(assoc (problem empty-key {}) :pos 0)]}
       :else
-      (let [r (insta/parse parser s :start start)]
+      (let [r (tree-of s start dear?)]
         (if (insta/failure? r)
           (let [{:keys [index reason]} r
                 name-or-value "a name or a value"
@@ -392,6 +451,13 @@
                                                 {"{at}" at "{expected}" (str/join ", " expected) "{tokens}" (str/join ", " tokens)}))
                                :pos index)]})
           {:tree r})))))
+
+(def ^:private last-read (atom nil))
+(defn- read-text
+  "`read-anew`, the last text asked again not read again: one request checks a text, then runs it."
+  [& asked]
+  (let [[was r] @last-read]
+    (if (= was asked) r (let [r (apply read-anew asked)] (reset! last-read [asked r]) r))))
 
 (defn parse
   "Query `text` → {:query …} or {:problems [{:msg :pos}]} (where reading stopped)."
@@ -549,9 +615,8 @@
   "«did you mean …?» for a name not found among `names` — the closest one
    within a slip (two letters, or half of a short one), else nil."
   [nm names]
-  (let [d #(distance nm %)
-        best (first (sort-by d names))]
-    (when (and best (pos? (d best)) (<= (d best) (min 2 (max 1 (quot (count nm) 2)))))
+  (let [[d best] (first (sort-by first (for [n names :when (<= -2 (- (count n) (count nm)) 2)] [(distance nm n) n])))]
+    (when (and best (pos? d) (<= d (min 2 (max 1 (quot (count nm) 2)))))
       (problem :did-you-mean {"{name}" best}))))
 
 (defn- kind-of [v] (cond (string? v) :text (number? v) :number (boolean? v) :yes-no))
@@ -765,7 +830,9 @@
                   (bad! (problem :in-list-field {})))
                 (when (= :prop (first b)) (apply bad! (prop-problems sc b nil "=")))
                 x)
-       :like (do (when (= :prop (first a)) (apply bad! (prop-problems sc a [c] :like))) x)
+       :like (do (when (= :prop (first a)) (apply bad! (prop-problems sc a [c] :like)))
+                 (when (and (= :pattern b) (> (count c) max-pattern)) (bad! (problem :long-pattern {"{max}" max-pattern})))
+                 x)
        :exists (let [{:keys [patterns where]} a
                      acc (fresh-acc)
                      outer (set (keys (:nodes sc)))
@@ -787,12 +854,22 @@
 
 (defn- agg-name [[_ f d arg]] (str f "(" (when d "DISTINCT ") (if arg (item-name arg) "*") ")"))
 
+(defn- judged
+  "What `(f bad!)` answers — or, had it any problem to tell through `bad!`,
+   {:problems}: all of them, stopped at `max-problems`."
+  [f]
+  (let [found (volatile! [])
+        bad! (fn [& ms]
+               (vswap! found into (comp (remove nil?) (take max-problems)) ms)
+               (when (<= max-problems (count @found)) (throw (ex-info "enough problems" {::enough true}))))
+        r (try (f bad!) (catch #?(:clj clojure.lang.ExceptionInfo :cljs ExceptionInfo) e (when-not (::enough (ex-data e)) (throw e))))]
+    (if (seq @found) {:problems (vec (distinct @found))} r)))
+
 (defn- check-query
-  "A read query (`parse`'s :query) verified against vocabulary `voc` — `check`'s body."
-  [query voc]
-      (let [found (volatile! [])
-            bad! (fn [& ms] (vswap! found into (keep identity ms)))
-            acc (fresh-acc)
+  "A read query (`parse`'s :query) verified against vocabulary `voc`, its
+   problems through `bad!` (`judged`) → {:plan} — `check`'s body."
+  [query voc bad!]
+      (let [acc (fresh-acc)
             calls (volatile! [])]
         (doseq [{:keys [call]} (:matches query) :when call]
           (let [{:keys [proc args var]} call
@@ -873,8 +950,6 @@
           (when (empty? items) (bad! (problem :return-nothing {})))
           (when (and (:limit query) (> (:limit query) max-limit)) (bad! (problem :limit-max {"{max}" max-limit})))
           (when (and (not table?) (some (fn [[e]] (= :agg (first e))) (:order query))) (bad! (problem :order-count {})))
-          (if (seq @found)
-            {:problems (vec (distinct @found))}
             {:plan {:nodes nodes :rels rels :paths paths :where where :calls @calls
                     :return (if table?
                               {:distinct (:distinct ret)
@@ -884,11 +959,11 @@
                               {:vars (vec (distinct (map (comp second :expr) items))) :distinct (:distinct ret)})
                     ;; an ORDER BY an alias reads that column
                     :order (mapv (fn [[e d]] [(if (and (= :var (first e)) (contains? aliases (second e))) [:col (second e)] e) d]) (:order query))
-                    :skip (:skip query) :limit (:limit query)}}))))
+                    :skip (:skip query) :limit (:limit query)}})))
 
 (defn check
   "Query `text` read and verified against vocabulary `voc` → {:plan} or
-   {:problems [{:msg :pos?}]} — every problem, not only the first.
+   {:problems [{:msg :pos?}]} — every problem (`judged`), not only the first.
 
    The PLAN (what a backend reads): {:nodes {var {:types #{type-id}|nil
    :props {f v} :call i?}} :rels [{:var :from :to :dir :out|:both :types
@@ -901,7 +976,18 @@
    #{ids}], EXISTS { … } a sub-plan [:exists {:nodes :rels :outer :where}]."
   [text voc]
   (let [{:keys [query problems]} (parse text)]
-    (if problems {:problems problems} (check-query query voc))))
+    (if problems {:problems problems} (judged #(check-query query voc %)))))
+
+(def ^:private max-question "The text of a competency question's query, at most (`schema/cq-payload`)." 4000)
+
+(defn check-now
+  "`check` of a competency question's query, waiting for nobody's dear text: the guard asks
+   under a graph's lock and the database's, and a write that waited there for its turn would
+   hold up every graph (2026-12-26). One too long to be stored is not read at all."
+  [text voc]
+  (if (> (count (str text)) max-question)
+    {:problems [(problem :too-long {"{max}" max-question})]}
+    (binding [*turns?* false] (check text voc))))
 
 ;; --- a VIEW: queries joined by UNION / EXCEPT / INTERSECT (ISO GQL's composite query) ----
 
@@ -917,8 +1003,10 @@
    (each part's own text, as written) or {:problems}."
   [text]
   (let [{:keys [tree problems]} (read-text text :view :empty-query)]
-    (if problems
-      {:problems problems}
+    (cond
+      problems {:problems problems}
+      (< max-parts (count (remove #(= :setop (first %)) (rest tree)))) {:problems [(problem :too-many-parts {"{max}" max-parts})]}
+      :else
       (let [s (str text)]
         {:parts (loop [[x & more] (rest tree) op nil out []]
                   (cond (nil? x) out
@@ -936,10 +1024,9 @@
   (let [{:keys [parts problems]} (parse-view text)]
     (if problems
       {:problems problems}
-      (let [checked (mapv #(assoc % :checked (check-query (:query %) voc)) parts)
-            ps (vec (distinct (mapcat (comp :problems :checked) checked)))
+      (let [checked (judged (fn [bad!] (mapv #(assoc % :checked (check-query (:query %) voc bad!)) parts)))
             table? (some #(get-in % [:checked :plan :return :columns]) checked)]
-        (cond (seq ps) {:problems ps}
+        (cond (map? checked) checked
               (and table? (> (count parts) 1)) {:problems [(problem :table-alone {})]}
               :else {:parts (mapv (fn [{:keys [op text checked] :as part}] {:op op :text text :plan (:plan checked) :step (step-of part)}) checked)})))))
 
@@ -955,15 +1042,13 @@
                           (assoc (problem :filter-cannot-read (select-keys (:args %) ["{at}"])) :pos (:pos %))
                           %)
                        problems)}
-      (let [found (volatile! [])
-            bad! (fn [& ms] (vswap! found into (keep identity ms)))
-            nodes {"n" {:types nil :props nil}}
-            w (check-expr voc bad! (scope voc nodes []) (bind-fields where "n" bad! (type-field? voc)))]
-        (if (seq @found)
-          {:problems (vec (distinct (map #(if (#{:no-field :no-field-has :no-field-bare :no-field-has-bare} (:key %))
-                                             (problem (keyword (str "filter-" (name (:key %)))) (:args %))
-                                             %)
-                                          @found)))}
+      (let [nodes {"n" {:types nil :props nil}}
+            {:keys [problems w]} (judged (fn [bad!] {:w (check-expr voc bad! (scope voc nodes []) (bind-fields where "n" bad! (type-field? voc)))}))]
+        (if problems
+          {:problems (mapv #(if (#{:no-field :no-field-has :no-field-bare :no-field-has-bare} (:key %))
+                              (problem (keyword (str "filter-" (name (:key %)))) (:args %))
+                              %)
+                           problems)}
           {:plan {:nodes nodes :rels [] :paths {} :calls [] :where w :return {:vars ["n"] :distinct false}
                   :order [[[:prop "n" "title"] :asc] [[:prop "n" "id"] :asc]]}})))))
 
@@ -1050,13 +1135,10 @@
         link (case direction "out" (str "-[" body "]->") "in" (str "<-[" body "]-") (str "-[" body "]-"))]
     (str "MATCH (c {id: " (quote-str id) "})" link "(n) RETURN DISTINCT c, n ORDER BY n.id" (when limit (str " LIMIT " (long limit))))))
 
-(defn star-of
-  "When query `text` is a star system — one pattern from a node given by its
-   id across one link to others — {:id :relation :direction :depth}; else nil.
-   The map lays such a scene out around that node."
-  [text]
-  (let [{:keys [query]} (parse text)
-        [m & more] (:matches query)
+(defn- star-in
+  "`star-of` a query as read (`parse`'s :query)."
+  [query]
+  (let [[m & more] (:matches query)
         [p & ps] (:patterns m)
         [a r b :as els] (:elements p)]
     (when (and query (nil? more) (:patterns m) (nil? ps) (= 3 (count els)) (nil? (:where m)) (nil? (:call m)))
@@ -1066,6 +1148,13 @@
           {:id (get-in centre [:props "id"]) :relation (first (:types r)) :direction (case dir :out "out" :in "in" "both")
            ;; *1.. reaches as far as a range may
            :depth (or (:max r) (if (:var-length? r) max-hops 1))})))))
+
+(defn star-of
+  "When query `text` is a star system — one pattern from a node given by its
+   id across one link to others — {:id :relation :direction :depth}; else nil.
+   The map lays such a scene out around that node."
+  [text]
+  (star-in (:query (parse text))))
 
 ;; --- every view is a query (wiki/Views.md § Every view is a query) -----------------------
 ;; A view's steps — show, expand, path, select, find, galaxy, cycles, hide, filter,
@@ -1192,7 +1281,7 @@
                                            "window" {:step "window" :id a}
                                            "conversations" {:step "conversations"}
                                            nil)
-             (star-of text) (let [{:keys [id relation direction depth]} (star-of text)]
+             (star-in query) (let [{:keys [id relation direction depth]} (star-in query)]
                               (cond-> {:step "expand" :id id :direction direction :depth depth} relation (assoc :relation relation) limit (assoc :limit limit)))
              (nil? node) nil
              (and (nil? w) (nil? ty) titled?) {:step "all"}

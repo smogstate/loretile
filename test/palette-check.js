@@ -7,6 +7,7 @@
 // Usage: node test/palette-check.js (it starts the server: test/lib/app.js)
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
+const G = require('./lib/graphs');
 const { fakeModel } = require('./lib/fake-model');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
@@ -47,6 +48,12 @@ const ONT = 'urn:test:pal:services', DATA = 'urn:test:pal:fleet';
     await page.goto(app.base + '#/', { waitUntil: 'networkidle0' }); await sleep(400);
 
     const current = () => page.evaluate(() => { try { return String(cljs.core.deref(loretile.store.current)); } catch (_) { return ''; } });
+    // the palette is a dialog like the others: the focus kept inside, back where it was
+    await page.focus('.burger');
+    await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control'); await page.waitForSelector('.cmd-input');
+    const held = await G.dialogHolds(page, '.burger');
+    check(held === '', 'the palette: modal, named, Tab stays in it, Escape closes it, the focus back where it was' + (held && ' — ' + held));
+
     const crumb = () => page.$eval('.cmd-sub .cmd-crumb', (e) => e.textContent).catch(() => null);
     const subRows = () => page.$$eval('.cmd-sub .cmd-list li', (ls) => ls.map((l) => ({ label: l.querySelector('.cmd-label').textContent, on: l.classList.contains('on'), sel: l.classList.contains('sel') })));
     const open = async () => { await page.keyboard.down('Control'); await page.keyboard.press('k'); await page.keyboard.up('Control'); await sleep(200); };

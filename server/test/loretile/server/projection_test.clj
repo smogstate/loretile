@@ -150,6 +150,29 @@
     (.delete (File. path))))
 
 
+;; one row of `heads` that does not read back, and the server never started again (2026-12-26)
+(deftest a-row-that-does-not-read-back-keeps-no-file-shut
+  (let [f (File/createTempFile "projection-bad" ".sqlite3")
+        path (.getPath f)
+        heads! (fn [db g text] (proj/exec! db "INSERT INTO heads (graph, seq, last_id, fold, props) VALUES (?,1,'x','6',?)" g text))]
+    (.delete f)
+    (let [db (proj/open path)]
+      (heads! db "urn:test:odd-forms" "{:profile {:relations [{:id :works in}]}}")   ; the parser fails
+      (heads! db "urn:test:a-word" "{:graph {:title foo}}")   ; a value somebody sent: it reads, as before
+      (heads! db "urn:test:cut-off" "{:profile {:node-ty")
+      (heads! db "urn:test:whole" "{:profile {:node-types [{:id :Person :identity \"badge\"}]}}")
+      (proj/close db))
+    (let [db (proj/open path)]
+      (is (= {:node-types [{:id :Person :identity "badge"}]} (:profile (proj/heads-of db "urn:test:whole"))) "the others are read")
+      (is (seq (proj/rows db "SELECT 1 FROM sqlite_master WHERE type='index' AND name LIKE 'nodes_key_%'")) "and what the start makes for them is made")
+      (is (= {:graph {:title 'foo}} (proj/heads-of db "urn:test:a-word")))
+      (doseq [g ["urn:test:odd-forms" "urn:test:cut-off"]
+              :let [e (is (thrown? clojure.lang.ExceptionInfo (proj/heads-of db g)))]]
+        (is (= g (:unreadable (ex-data e))))
+        (is (re-find (re-pattern (str "graph " g " cannot be read")) (str (some-> e ex-message)))))
+      (proj/close db))
+    (.delete (File. path))))
+
 (deftest a-window-holds-the-neighbourhood-of-its-centre
   ;; wiki/Big-Graphs.md slice 3: past the limit a browser holds the topics
   ;; around a centre — found by walking edges in SQL — with what they need
@@ -333,6 +356,19 @@
     (is (every? #(>= % 9) hits) (str "at least 9 of the exact 10: " hits))
     (is (= "n7" (first (#'proj/nearest-in mx (vec (second (vs 7))) 3))) "a row's own vector finds it first")
     (is (= [] (#'proj/nearest-in mx [1.0 2.0] 3)) "a vector of another size: nothing")))
+
+(deftest a-statement-that-failed-runs-again
+  (let [db (temp-db)
+        big (apply str (repeat 5000 "z"))
+        add (fn [t] (proj/exec! db "INSERT INTO llm_spend (day, tokens) VALUES (?, 1)" (str t (random-uuid))))
+        ;; the disk is full: no page more than the file has
+        full (fn [f] (proj/rows db (str "PRAGMA max_page_count=" (ffirst (proj/rows db "PRAGMA page_count"))))
+               (let [said (try (dotimes [_ 50] (f)) (catch Exception e (ex-message e)))]
+                 (proj/rows db "PRAGMA max_page_count=1000000")
+                 said))]
+    (doseq [[what f] [["alone" #(add big)] ["in a transaction" #(proj/transact! db (fn [] (add "") (dotimes [_ 50] (add big))))]]]
+      (is (re-find #"database or disk is full" (str (full f))) (str what ": why it failed is told"))
+      (is (= 1 (add "")) (str what ": with space again the same statement writes")))))
 
 ;; a type's identity names ONE node (2026-12-02): looked up through an index
 (deftest an-identity-is-looked-up-through-its-index

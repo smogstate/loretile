@@ -18,7 +18,7 @@
             [loretile.query :as query]
             [loretile.server.conversations :as conversations]
             [loretile.server.graphs :as graphs]
-            [loretile.server.log :refer [log]]
+            [loretile.server.log :refer [log passed-over]]
             [loretile.server.projection :as proj]
             [loretile.server.scenes :as scenes]))
 
@@ -266,7 +266,7 @@
          (Thread/sleep (long interval-ms))
          (try
            (doseq [[gid] (q "SELECT DISTINCT graph FROM watches")]
-             (check-graph! gid))
+             (passed-over (str "graph " gid ": its watches") #(check-graph! gid)))
            (catch Throwable e (log "watches: the check failed:" (ex-message e))))
          (recur))))))
 

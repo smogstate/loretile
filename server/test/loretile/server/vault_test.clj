@@ -15,12 +15,17 @@
             [loretile.server.access :as access]
             [loretile.rdf :as rdf]
             [loretile.server.config :as config]
+            [loretile.server.conversations :as conversations]
             [loretile.server.graphs :as graphs]
+            [loretile.server.main :as main]
             [loretile.server.patch :as patch]
             [loretile.server.projection :as proj]
             [loretile.server.vault :as vault]
             [loretile.server.versions :as versions])
-  (:import (java.nio.file Files)
+  (:import (com.sun.net.httpserver Headers HttpExchange)
+           (java.io ByteArrayInputStream ByteArrayOutputStream)
+           (java.net URI)
+           (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)
            (java.util Base64)))
 
@@ -182,6 +187,36 @@
     (is (= 2 (n-of G)))
     (is (= {:deleted G} (graphs/delete! G)))
     (is (zero? (n-of G)) "its rows go with it")))
+
+(defn- delete-again!
+  "POST /api/graph/delete, as a person pressing Delete a second time → the status."
+  [gid]
+  (let [st (atom nil)]
+    (#'main/route! (proxy [HttpExchange] []
+                     (getRequestMethod [] "POST") (getRequestURI [] (URI. "/api/graph/delete"))
+                     (getRequestHeaders [] (doto (Headers.) (.add "Content-Type" "application/edn")))
+                     (getRequestBody [] (ByteArrayInputStream. (.getBytes (pr-str {:graph gid}) "UTF-8")))
+                     (getResponseHeaders [] (Headers.)) (sendResponseHeaders [s _] (reset! st s))
+                     (getResponseBody [] (ByteArrayOutputStream.)) (close [])))
+    @st))
+
+;; the events went, then the process stopped before the vault (its own file) and the rows:
+;; the values had no end date and no graph left to erase them through (2026-12-25)
+(deftest a-delete-cut-short-is-finished
+  (setup!)
+  (doseq [[how finish!] {"a second Delete" #(is (= 200 (delete-again! %)))
+                         "the next start" #(is (some #{%} (graphs/finish-deletes!)))}]
+    (let [G (str "urn:test:vault:cut-" (subs (str (random-uuid)) 0 8))
+          left #(vector (ffirst (proj/rows (:db (vault/vault)) "SELECT count(*) FROM vault WHERE graph=?" G))
+                        (ffirst (proj/rows @graphs/db "SELECT count(*) FROM nodes WHERE graph=?" G))
+                        (count (:conversations (conversations/listed {:graph G}))))]
+      (write! {:graph G :create {:title "Cut" :ontology O} :nodes [{:id "g1" :type "Customer" :title "G1" :properties {:email "g1@bank.de"}}]})
+      (is (= 200 (first (conversations/start! G {:target {:kind "graph"} :text "Кто это?" :author {:id "a-vera"}}))))
+      (is (thrown? Exception (binding [vault/*vault* (reify vault/Vault (drop-graph! [_ _ _] (throw (ex-info "stopped here" {}))))] (graphs/delete! G))))
+      (is (graphs/deleted? G))
+      (is (pos? (first (left))) "its value is still there")
+      (finish! G)
+      (is (= [0 0 0] (left)) how))))
 
 (deftest a-copy-keeps-what-it-holds-when-its-original-goes
   (setup!)

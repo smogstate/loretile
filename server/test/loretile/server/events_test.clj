@@ -70,5 +70,19 @@
     ;; events stored the old way: the table alone
     (proj/exec! db "CREATE TABLE IF NOT EXISTS events (graph TEXT, batch INTEGER, body TEXT, PRIMARY KEY (graph, batch))")
     (proj/exec! db "INSERT INTO events VALUES (?,?,?)" "g" 1 (str (pr-str (ev "a")) "\n" (pr-str (ev "b")) "\n"))
+    ;; a batch that does not read back, of another graph, is passed over (2026-12-26: the store never opened again)
+    (proj/exec! db "INSERT INTO events VALUES (?,?,?)" "bad" 1 "{:ev/id \"z\" :ops [[:edge-set \"x\" :works in \"y\" {:a 1 :b}]]}\n")
     (let [st (events/sqlite db)]
-      (is (= #{"a" "b"} (set (keys (events/known st "g" ["a" "b" "c"])))) "the ids of the stored events are indexed when the store opens"))))
+      (is (= #{"a" "b"} (set (keys (events/known st "g" ["a" "b" "c"])))) "the ids of the stored events are indexed when the store opens")
+      (is (= "bad" (:unreadable (ex-data (is (thrown? clojure.lang.ExceptionInfo (events/batches st "bad"))))))
+          "asked itself, the graph says it cannot be read")
+      ;; «works 5», «works in»: the text parses, the op is another one
+      (doseq [[i rel] (map-indexed vector ["works 5" "works in" "works \"x\""])
+              :let [g (str "apart" i)]]
+        (events/write-batch! st g 1 [(assoc (ev "z") :ops [[:edge-set "x" (keyword rel) "y" {}]])])
+        (is (= g (:unreadable (ex-data (is (thrown? clojure.lang.ExceptionInfo (events/batches st g)))))) rel))
+      (testing "a word standing where a value stands spoils nothing: what the build before read is read"
+        (let [e (assoc (ev "w") :note 'foo :ops [[:graph-set {:title 'foo}] [:node-set "a" {:title "A" :tags ['x]}] [:edge-set "a" :to "a" {:i18n '{foo bar}}]
+                                                 [:edge-remove "a" :to "a"] [:node-remove "a"]])]
+          (events/write-batch! st "words" 1 [e])
+          (is (= [[1 [e]]] (events/batches st "words"))))))))

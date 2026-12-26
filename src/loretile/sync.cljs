@@ -5,7 +5,8 @@
    The server's guard judges it on the graph as it stands there — a refusal
    takes the edit back at once and the banner says why; a server out of
    reach, or silent for `answer-ms` (frozen), takes back every provisional
-   edit (no offline) — and a request it reads after that is refused there
+   edit (no offline; an edit of a field is held, `store/unsaved`) — and a
+   request it reads after that is refused there
    (`:deadline`), so nothing taken back lands later. Others' edits are
    pulled and laid BEFORE the provisional ones; nothing is rebased, nothing
    waits for a person.
@@ -83,6 +84,47 @@
 
 ;; --- talking to the server ---------------------------------------------------
 
+(defn- limit-ms
+  "How long a request that names no limit of its own waits (public issue #24:
+   one never answered kept what waited for it — a graph's rows, a view —
+   stuck until a reload). What asks again by itself every few seconds gives
+   up before it piles up (a browser opens six connections to one site at
+   most); what walks or copies a whole graph, or reads documents, has ten
+   minutes, as a call of the AI model has; the rest two — and what is sent,
+   its time at 50 kB/s. A release's import is one of the rest: its dialog
+   stays up until the answer, and 40 000 nodes take 20 s."
+  [url ^js body]
+  (+ (cond (and (string? body) (re-find #":op \"(stamp|status)\"|:stamp true" body)) 5000
+           (re-find #"^api/(files|session|graph/(copy|events|view|include|publish|delete|create-pinned|release-(?!import)[a-z]+))$" url) 600000
+           :else 120000)
+     (quot (or (.-length body) (.-size body) (.-byteLength body) 0) 50)))
+
+(defonce ^{:private true :doc "`fetch` itself does for EVERY request of the page what no caller can forget:
+  a time limit (`limit-ms`) where it names none — no answer in time fails as a
+  server out of reach does — and, to this site alone, X-Loretile: what tells
+  the server the app's own request from another site's page
+  (main/from-another-site?). One it refuses as such all the same is said on
+  the screen: nothing on this page would work."}
+  limited
+  (let [f js/window.fetch
+        ;; an address someone typed (a model provider's) may be none at all: fetch says so
+        ours? (fn [url] (try (and (string? url) (= js/location.origin (.-origin (js/URL. url js/location.href)))) (catch :default _ false)))]
+    (set! (.-fetch js/window)
+          (fn [url ^js opts]
+            (let [signal (some-> opts .-signal)
+                  ^js o (js/Object.assign #js {} opts)]
+              (when-not signal (set! (.-signal o) (js/AbortSignal.timeout (limit-ms (str url) (or (.-body o) "")))))
+              (when (ours? url) (set! (.-headers o) (doto (js/Headers. (.-headers o)) (.set "X-Loretile" "1"))))
+              (-> (.call f js/window url o)
+                  (.then (fn [^js r]
+                           (when (and (= 403 (.-status r)) (ours? url))
+                             (-> (.text (.clone r))
+                                 (.then #(when (= "a write from another site" %) (reset! store/last-error {:error :another-site})))
+                                 (.catch (fn [_]))))
+                           r))
+                  (.catch (fn [^js e] (throw (if (and (not signal) (= "TimeoutError" (.-name e))) (js/TypeError. "no answer in time") e))))))))
+    true))
+
 (defn- server-reason
   "A failed answer's text in words: its JSON `error` and `problems`, else the
    text itself (short), else nil."
@@ -107,19 +149,34 @@
   (let [d (js/Date.parse (.get (.-headers r) "date"))]
     (when-not (js/isNaN d) (reset! clock-skew (- d (/ (+ t0 (js/Date.now)) 2))))))
 
+(defn- login-page?
+  "Did a sign-in in front of the server answer, not the server — which never
+   redirects api/, nor answers it with a page? Read as an answer, the page
+   counted edits as stored."
+  [^js r]
+  (or (= "opaqueredirect" (.-type r))
+      (and (.-ok r) (str/starts-with? (str (.get (.-headers r) "content-type")) "text/html"))))
+
+(defn- signed-out [] (p/rejected (ex-info "a sign-in page answered" {:status 401})))
+
 (defn graph-op
   "POST api/graph/<op> with `body` — EDN naming the graph ({:graph urn …}):
    no id is ever in a URL. A promise of the answer's text; a 422 (the
    server's guard refused) rejects with the reason read, any other failure
-   with its status. `timeout` (ms): no answer by then rejects."
-  [op body & [{:keys [timeout]}]]
+   with its status. `timeout` (ms): no answer by then rejects. `json?`: the
+   body as JSON — for one that carries someone's own keys, which EDN would
+   print as broken keywords."
+  [op body & [{:keys [timeout json?]}]]
   (-> (p/let [t0 (js/Date.now)
-              ^js r (js/fetch (str "api/graph/" op) (cond-> {:method "POST" :headers {"content-type" "application/edn"} :body (pr-str body)}
+              ^js r (js/fetch (str "api/graph/" op) (cond-> {:method "POST" :headers {"content-type" (if json? "application/json" "application/edn")}
+                                                             ;; a key's whole name, what stands before a «/» too
+                                                             :body (if json? (js/JSON.stringify (clj->js body {:keyword-fn #(subs (str %) 1)})) (pr-str body))}
                                                       timeout (assoc :signal (js/AbortSignal.timeout timeout))
-                                                      true clj->js))]
+                                                      true (-> (assoc :redirect "manual") clj->js)))]
         (note-clock! r t0)
         r)
-      (p/then (fn [^js r] (cond (.-ok r) (.text r)
+      (p/then (fn [^js r] (cond (login-page? r) (signed-out)
+                                (.-ok r) (.text r)
                                 (= 422 (.-status r)) (p/then (.text r) #(p/rejected (ex-info "refused" {:status 422 :body (reader/read-string %)})))
                                 ;; the server's own words (its JSON {error, problems} or text), never a bare «HTTP 400»
                                 :else (p/then (.text r)
@@ -136,57 +193,92 @@
 (defn server-graphs
   "Promise of every graph the server keeps: [{:id :title :ontology …}]."
   []
-  (-> (js/fetch "api/graphs")
-      (p/then (fn [^js r] (if (.-ok r) (.text r) (p/rejected (ex-info (str "HTTP " (.-status r)) {:status (.-status r)})))))
+  (-> (js/fetch "api/graphs" #js {:redirect "manual" :signal (js/AbortSignal.timeout (answer-ms 0))})
+      (p/then (fn [^js r] (cond (login-page? r) (signed-out)
+                                (.-ok r) (.text r)
+                                :else (p/rejected (ex-info (str "HTTP " (.-status r)) {:status (.-status r)})))))
       (p/then reader/read-string)))
 
-(defonce ^{:doc "The server's graphs as last listed ([{:id :title :archived …}]),
-  :error when it did not answer, nil before the first answer. The truth for
-  titles, archived and which demos exist."}
-  listed (r/atom nil))
+(def listed "The server's graphs as last listed (`store/listed`: titles are read there too)." store/listed)
+
+(defn- servers?
+  "Is graph `id` known to have been the server's — a demo, one opened from the
+   server or made by the «new graph» form (`:server?`), one ever stored there?
+   Not a first visit's graph, kept here until its first edit."
+  [id]
+  (boolean (or (schema/shipped? id) (pos? (:seq (entry id))) (some #(and (= id (:id %)) (:server? %)) @store/graphs))))
 
 (defn- prune!
-  "Forget this device's graphs the server does not hold — its database was
-   replaced, or the graph deleted elsewhere: listed here, they opened empty
-   (2026-12-01: demos seen but not opening on a site whose database never
-   had them). Only graphs known to have been the server's — a demo, one
-   opened from the server or made by the «new graph» form (`:server?`) — not
-   a first visit's graph, kept here until its first edit; and only those
-   whose queue was empty when the list was asked (`idle`) and still is: a
-   graph stored meanwhile is kept, an edit waiting is never dropped."
+  "Forget this device's graphs the server does not list — its database was
+   replaced, the graph deleted elsewhere, or this person's role on it gone:
+   listed here, they opened empty (2026-12-01: demos seen but not opening on
+   a site whose database never had them). Only graphs known to have been the
+   server's (`servers?`), and only those whose queue was empty when the list
+   was asked (`idle`) and still is: a graph stored meanwhile is kept, an edit
+   waiting goes to the server first (`gone!`)."
   [srv idle]
   (let [ids (set (map :id srv))]
-    (doseq [{:keys [id server?]} @store/graphs
-            :when (and (or server? (schema/shipped? id))
-                       (idle id) (not (ids id)) (empty? (store/graph-events id)))]
-      (store/delete-graph! id))))
+    (doseq [{:keys [id]} @store/graphs
+            :when (and (servers? id) (idle id) (not (ids id)) (empty? (store/graph-events id)))]
+      (store/vanished! id))))
+
+(defonce ^:private answered (atom 0))   ; when the server last answered (ms)
+
+(defn- shown? "Does the banner say there is no connection, or that the sign-in ended?" []
+  (contains? #{:server-unreachable :signed-out} (:error @store/last-error)))
 
 (defn- online!
   "The server answered: a «no connection» banner goes (what it held back
    stays held — `store/retry!` is asked for, never automatic)."
   []
-  (when (#{:server-unreachable :signed-out} (:error @store/last-error)) (reset! store/last-error nil)))
+  (reset! answered (js/Date.now))
+  (reset! store/lost nil)
+  (when (shown?) (reset! store/last-error nil)))
+
+(defn- show-lost! []
+  ;; refused as another site's page (`limited`): that says why
+  (when-not (= :another-site (:error @store/last-error))
+    (reset! store/last-error {:error (if (:signed-out? @store/lost) :signed-out :server-unreachable)})))
 
 (defonce ^:private probing (atom false))
 
 (defn- probe-sign-in!
   "Requests fail: is the server out of reach, or does a sign-in in front of it
    answer instead (2026-12-16: a site behind a company SSO proxy showed «No
-   connection» every morning — the proxy's session had ended overnight and it
-   redirected every request to its login page, which the browser refuses
-   inside the page; a reload fixed it)? One ask of api/health that does not
-   follow redirects: a redirect or 401/403/407 → the banner says the sign-in
-   ended and offers Reload; a network failure → «No connection» stays."
+   connection» every morning — the proxy's session had ended overnight)? The
+   pull and the list see a login page themselves (`login-page?`); this one
+   ask of the list says it for what failed elsewhere, and for a proxy's 403
+   — never api/health, which answers anyone, our own ended sign-in too. No
+   answer → «No connection» stays."
   []
   (when-not @probing
     (reset! probing true)
-    (-> (js/fetch "api/health" #js {:redirect "manual" :cache "no-store"})
-        (.then (fn [^js r]
-                 (when (and (or (= "opaqueredirect" (.-type r)) (#{401 403 407} (.-status r)))
-                            (= :server-unreachable (:error @store/last-error)))
-                   (reset! store/last-error {:error :signed-out}))))
-        (.catch (fn [_] nil))
-        (.finally #(reset! probing false)))))
+    (let [found! (fn [out?]
+                   ;; answered meanwhile (neither lost nor shown): nothing to say
+                   (when (or @store/lost (and out? (shown?)))
+                     (swap! store/lost assoc :signed-out? out?)
+                     (when (shown?) (show-lost!))))]
+      (-> (js/fetch "api/graphs" #js {:redirect "manual" :cache "no-store" :signal (js/AbortSignal.timeout (answer-ms 0))})
+          (.then (fn [^js r] (found! (boolean (or (login-page? r) (#{401 403 407} (.-status r)))))))
+          (.catch #(found! false))
+          (.finally #(reset! probing false))))))
+
+(defn lost!
+  "A request got no good answer (`e`, its error): the banner says there is no
+   connection — or that the sign-in ended: a 401, or what `probe-sign-in!`
+   finds. `quiet?`: nobody asked for it (the 10 s pull, the list) — a banner
+   the person closed stays closed. It opens again when something changes: the
+   server answered since (`online!`), a new edit (`start!`'s hook), or what
+   the person asked for failed."
+  [e & [quiet?]]
+  (let [now (js/Date.now) out? (= 401 (:status (ex-data e)))]
+    (swap! store/lost (fn [was]
+                        (let [since (or (:since was) now)]
+                          (cond-> (assoc was :since since :long? (> (- now since) 60000))
+                            out? (assoc :signed-out? true)
+                            (not quiet?) (dissoc :closed?)))))
+    (when-not (:closed? @store/lost) (show-lost!))
+    (when-not out? (probe-sign-in!))))
 
 (defn refresh-list!
   "List the server's graphs again — and forget those this device lists that
@@ -200,22 +292,30 @@
                      (prune! % idle) (online!)))
         ;; no connection: the list as last loaded stays, marked stale (2026-12-05:
         ;; it shrank to the graphs opened here, as if the others were gone)
-        (p/catch (fn [_]
+        (p/catch (fn [e]
                    (swap! listed #(if (sequential? %) (vary-meta % assoc :stale true) :error))
-                   (reset! store/last-error {:error :server-unreachable}))))))
+                   (lost! e :quiet))))))
 
 (defn- gone!
-  "Graph `gid` cannot be written: deleted on the server (`kind`
-   :graph-deleted), or a graph made here whose URN another graph took first
-   (:graph-id-taken). Its queued edits answer so, it leaves this device, the
-   banner names it."
+  "Graph `gid` cannot be written: deleted on the server, or no role on it any
+   more (`kind` :graph-deleted), or a graph made here whose URN another graph
+   took first (:graph-id-taken). Its queued edits answer so, it leaves this
+   device, the banner names it and what was not stored (`store/lost-words`)."
   ([gid] (gone! gid :graph-deleted))
   ([gid kind]
-   (let [detail (if (= kind :graph-id-taken) gid (store/graph-title gid))]
+   (let [detail (if (= kind :graph-id-taken) gid (store/graph-title gid)) lost (store/lost-words gid)]
      (store/dropped! gid (map :ev/id (store/graph-events gid)) {:error kind :detail detail})
-     (store/delete-graph! gid)
-     (reset! store/last-error {:error kind :detail detail})
+     (store/drop-graph! gid)
+     (reset! store/last-error {:error kind :detail detail :lost lost})
      (refresh-list!))))
+
+(defn ask-again!
+  "What a render asked for did not come: `forget!`, after which the next one
+   asks it anew, runs at the pull's pace — at once, the next render followed at
+   once, and a graph the person may not see was asked for its watches 30 times a
+   second (2026-12-26)."
+  [forget!]
+  (js/setTimeout forget! 10000))
 
 (defn search
   "The server's search over graph `gid` in `mode` (:hybrid by default,
@@ -239,14 +339,17 @@
    else the window around `centre` (wiki/Big-Graphs.md slice 3) — and its
    sync entry at exactly that head. A promise of the window it seeded; one
    fetch per graph at a time (a call while one is on its way gets THAT one's
-   promise, whatever its centre)."
+   promise, whatever its centre) — for a minute at most, then the next call
+   asks anew."
   [gid & [centre]]
   (or (get @seeding gid)
-      (let [pr (-> (p/let [rows (-> (graph-op "window" (cond-> {:graph gid} centre (assoc :centre centre)))
-                                    ;; signed in, a graph the server never held — or one this person has
-                                    ;; no role on — answers 404 (loretile.server.access): an empty graph,
-                                    ;; as the server's answer without sign-in; the next list forgets it here
-                                    (p/catch (fn [e] (if (= 404 (:status (ex-data e)))
+      (let [began (js/Date.now)
+            pr (-> (p/let [rows (-> (graph-op "window" (cond-> {:graph gid} centre (assoc :centre centre)) {:timeout 60000})
+                                    ;; signed in, a graph the server never held answers 404
+                                    ;; (loretile.server.access): an empty graph, as the server's answer
+                                    ;; without sign-in. So does one this person has no role on any more
+                                    ;; (`servers?`): no graph to them, never an empty one to add to
+                                    (p/catch (fn [e] (if (and (= 404 (:status (ex-data e))) (store/graph-on-device? gid) (not (servers? gid)))
                                                        "{\"seq\":0,\"head\":0,\"nodes\":[],\"edges\":[],\"discarded\":[]}"
                                                        (p/rejected e)))))
                            ^js d (js/JSON.parse rows)
@@ -256,10 +359,20 @@
                      (if (store/seed! gid (gs/kg-from-dump rows) (.-head d) (.-lastId d) w)
                        (do (swap! sync-state assoc gid {:seq (.-seq d) :confirmed (.-head d)})
                            (save!)
+                           (online!)
                            ;; the window this answer seeded (recentre! reads its centre)
                            (or w {}))
                        ;; answered older than the graph here (an edit landed meanwhile): again
                        ::again))
+                   ;; 410, 404: the graph is gone, its caller says so — or, here on the device,
+                   ;; the list (`prune!`); the server answered something asked later: only this
+                   ;; graph is slow, it is asked for again
+                   (p/catch (fn [e]
+                              (let [code (:status (ex-data e))]
+                                (cond (and (= 404 code) (store/graph-on-device? gid)) (refresh-list!)
+                                      (or (#{404 410} code) (< began @answered)) nil
+                                      :else (lost! e :quiet)))
+                              (p/rejected e)))
                    (p/finally #(swap! seeding dissoc gid))
                    (p/then (fn [r] (if (= ::again r) (fetch-seed! gid centre) r))))]
         (swap! seeding assoc gid pr)
@@ -455,7 +568,7 @@
               (swap! view-asked conj k)
               (-> (view! gid params)
                   (p/then #(swap! view-cache assoc k %))
-                  (p/catch (fn [e] (swap! view-asked disj k) (js/console.warn "loretile: a view failed:" (ex-message e))))))
+                  (p/catch (fn [e] (ask-again! #(swap! view-asked disj k)) (js/console.warn "loretile: a view failed:" (ex-message e))))))
             nil))))
 
 ;; --- galaxies (wiki/Big-Graphs.md § Galaxies): the whole picture of a big
@@ -551,8 +664,8 @@
                   ;; reached it) — gone from here too
                   (or (.-ok r) (= 404 (.-status r))) (store/delete-graph! id)
                   (= 409 (.-status r)) (do (reset! store/last-error {:error :ontology-in-use :detail id}) false)
-                  :else (do (reset! store/last-error {:error :server-unreachable :detail (.-status r)}) false))))
-      (p/catch (fn [_] (reset! store/last-error {:error :server-unreachable :detail 0}) false)))))
+                  :else (p/rejected (ex-info (str "HTTP " (.-status r)) {:status (.-status r)})))))
+      (p/catch (fn [e] (lost! e) false)))))
 
 (defn open-server-graph!
   "Bring a server graph onto this device and open it: its seed (the
@@ -561,10 +674,25 @@
   (-> (p/let [_ (fetch-seed! id)]
         (when (store/add-server-graph! meta []) id))
       (p/catch (fn [e]
-                 (if (= 410 (:status (ex-data e)))
+                 (if (#{404 410} (:status (ex-data e)))
                    (do (reset! store/last-error {:error :graph-deleted :detail (or (:title meta) id)}) (refresh-list!))
-                   (reset! store/last-error {:error :server-unreachable :detail 0}))
+                   (lost! e))
                  nil))))
+
+(defn- store-new!
+  "`evs` as the NEW graph `meta` ({:id :title}), a file's: ONE request, which
+   the server stores whole or not at all (graphs/append!), then opened here.
+   A promise of its id; nil when refused — the banner says why, and neither
+   the server nor this device has the graph."
+  [{:keys [id] :as meta} evs]
+  (let [ms (answer-ms (count evs))]
+    (-> (graph-edn "append" {:graph id :events evs :after 0 :create true
+                             :deadline (js/Math.round (+ (js/Date.now) @clock-skew ms -2000))} {:timeout ms})
+        (p/then (fn [_] (refresh-list!) (open-server-graph! meta)))
+        (p/catch (fn [e]
+                   (let [{:keys [status body]} (ex-data e)]
+                     (reset! store/last-error (if (= 422 status) (:error body) {:error :server-unreachable})))
+                   nil)))))
 
 ;; --- a demo opens as its ORIGINAL, read-only (2026-12-09: opening one made a
 ;; copy per browser, «моя копия», in everyone's list — «I did not create
@@ -597,7 +725,7 @@
           (refresh-list!)
           (when (or (= to @store/current) (store/switch-graph! to)) to))
         (p/catch (fn [e]
-                   (reset! store/last-error {:error (if (:status (ex-data e)) :duplicate-failed :server-unreachable) :detail 0})
+                   (if (contains? #{nil 401} (:status (ex-data e))) (lost! e) (reset! store/last-error {:error :duplicate-failed :detail 0}))
                    nil))
         (p/finally #(reset! store/opening nil)))))
 
@@ -686,6 +814,15 @@
     (save!)
     (count remote)))
 
+(defn- models-stored!
+  "A graph put on an ontology made in this session waits for the ontology's
+   first write: sent side by side the server could judge it before it holds
+   that ontology, and refuse it (signed in: graphs/append!'s :no-ontology)."
+  [gid]
+  (p/all (for [e (store/graph-events gid) [op a] (:ops e)
+               :let [w (when (and (= :graph-set op) (map? a)) (store/first-write (:ontology a)))] :when w]
+           w)))
+
 (defn- push!
   "Send the queue (this browser's edits not yet stored). The answer's rows —
    these edits and whatever others stored before them — go onto the seed,
@@ -726,10 +863,10 @@
     ;; no graph open (a first visit): nothing to sync
     (nil? gid) (p/resolved nil)
     ;; no seed yet: events pulled now would land before it — the seed comes first
-    (nil? (get @store/seeds gid)) (do (fetch-seed! gid) (p/resolved nil))
+    (nil? (get @store/seeds gid)) (do (p/catch (fetch-seed! gid) (constantly nil)) (p/resolved nil))
     (@busy gid) (do (swap! again conj gid) (p/resolved nil))
     :else
-    (do
+    (let [began (js/Date.now)]
       (swap! busy conj gid)
       (swap! status assoc gid :syncing)
       (-> (p/let [pulled (if push-only?
@@ -737,9 +874,11 @@
                            (p/let [answer (-> (graph-edn "events" {:graph gid :after (:seq (entry gid)) :since (store/seed-head gid)}
                                                          {:timeout (answer-ms 0)})
                                               ;; signed in, a graph not on the server yet (its first edit on its
-                                              ;; way) answers 404 (loretile.server.access): nothing to pull
+                                              ;; way) answers 404 (loretile.server.access): nothing to pull. One it
+                                              ;; held: the role on it is gone, the list forgets it here (`prune!`)
                                               (p/catch (fn [e] (if (= 404 (:status (ex-data e)))
-                                                                 {:seq (or (:seq (entry gid)) 0) :events []}
+                                                                 (do (when (pos? (:seq (entry gid))) (refresh-list!))
+                                                                     {:seq (:seq (entry gid)) :events []})
                                                                  (p/rejected e)))))]
                              (if (:reset answer)
                                ;; its log was replaced (a demo a release changed): nothing to lay
@@ -747,6 +886,7 @@
                                (do (swap! store/seeds assoc-in [gid :head] 0)
                                    (p/let [_ (fetch-seed! gid)] 0))
                                (lay-in! gid answer))))
+                  _ (models-stored! gid)
                   pushed (push! gid)]
             (swap! status assoc gid :ok)
             (online!)
@@ -765,8 +905,15 @@
                          ;; the rest of the batch was not judged — it goes again
                          (let [err {:error :server-refused :detail (:error body)}]
                              (store/refused! gid (:event body) err)
+                             ;; the ontology it was to be on refused: what follows was written in that
+                             ;; ontology's types (an imported log) — it would be refused event by event
+                             (when (= :no-ontology (get-in body [:error :error]))
+                               (store/dropped! gid (map :ev/id (store/graph-events gid)) err))
                              (swap! again conj gid)
                              (swap! status assoc gid :ok))
+                         ;; this one got lost on the way, the server answered something asked
+                         ;; later (`retry!`): nothing is taken back, it goes again
+                         (< began @answered) (do (swap! again conj gid) (swap! status assoc gid :ok))
                          ;; out of reach, or no answer in time (`answer-ms`: a frozen server):
                          ;; nothing provisional may stay in the queue (no offline), the graph
                          ;; stays the server's rows; an edit of a field is HELD, its value kept
@@ -776,14 +923,53 @@
                          :else
                          (let [q (store/graph-events gid)]
                            (js/console.warn "loretile sync" gid (ex-message e))
+                           (lost! e :quiet)
                            (when (contains? @sync-state gid)
-                             (store/dropped! gid (map :ev/id q) {:error :server-unreachable :detail (count q)}))
-                           (reset! store/last-error {:error :server-unreachable})
+                             (store/dropped! gid (map :ev/id q) {:error (if (:signed-out? @store/lost) :signed-out :server-unreachable) :detail (count q)}))
                            (swap! status assoc gid :offline)))
                        nil)))
           (p/finally (fn []
                        (swap! busy disj gid)
                        (when (@again gid) (swap! again disj gid) (sync! gid))))))))
+
+(defonce ^:private pulling (atom {}))   ; gid → the pull `pulled!` answers for
+
+(defn pulled!
+  "Graph `gid` pulled now, for a write that depends on what is there
+   (`chat/as-held!`): a promise of nil once it is here as the server holds it,
+   else the error — the banner says there is no connection. Asked while such a
+   pull is on its way (a pile accepted at once): that one's answer."
+  [gid]
+  (letfn [(ask [n]
+            (cond
+              (nil? (get @store/seeds gid)) (p/then (fetch-seed! gid) (constantly nil))
+              ;; `sync!` answers a busy graph at once, before its cycle ends
+              (@busy gid) (p/then (p/delay 30) #(ask n))
+              :else (p/then (sync! gid)
+                            (fn [done] (cond done nil
+                                             (or @store/lost (zero? n)) (p/rejected (ex-info "no answer" {}))
+                                             ;; another edit of the queue was refused, or the answer got lost: again
+                                             :else (ask (dec n)))))))]
+    (or (get @pulling gid)
+        (let [pr (-> (ask 3)
+                     (p/catch (fn [e] (if (store/graph-on-device? gid)
+                                        (do (lost! e) {:error (if (:signed-out? @store/lost) :signed-out :server-unreachable)})
+                                        {:error :graph-deleted :detail gid})))
+                     (p/finally #(swap! pulling dissoc gid)))]
+          (swap! pulling assoc gid pr)
+          pr))))
+
+(defn retry!
+  "The banner's «Retry»: the server asked at once, by its lightest ask (the
+   list), `:trying?` meanwhile. It answers → what was held goes again and the
+   open graph is pulled; it does not → `:tried`: the banner says when it asked."
+  []
+  (when-not (:trying? @store/lost)
+    (swap! store/lost assoc :trying? true)
+    (p/then (refresh-list!)
+            (fn [_] (if @store/lost
+                      (swap! store/lost assoc :trying? false :tried (js/Date.now))
+                      (do (store/retry!) (sync! @store/current)))))))
 
 ;; --- ontology sync: the server's (wiki/Ontology-Includes.md § 2.5) -------------------
 
@@ -800,6 +986,15 @@
 
 ;; --- the loop (vintry's rhythm) ---------------------------------------------------
 
+(defn- tick!
+  "The open graph pulled. Its rows not here yet, or no graph open, there is no
+   pull to tell whether the server answers: while rows are waited for, or the
+   server is lost, the list is asked."
+  []
+  (sync! @store/current)
+  (when (and (nil? (get @store/seeds @store/current)) (or @store/lost (seq @seeding)))
+    (refresh-list!)))
+
 (defn start!
   "Wire the hook and the timers."
   []
@@ -811,6 +1006,7 @@
   (reset! store/fetch-seed fetch-seed!)
   (reset! store/fetch-log fetch-log!)
   (reset! store/await-copy copy-settled!)
+  (reset! store/store-new store-new!)
   ;; the past view: the server folds the log as it stood (…/view)
   (add-watch store/as-of ::view
              (fn [_ _ _ at]
@@ -822,11 +1018,15 @@
                          (p/then #(swap! store/views assoc [gid at] (gs/kg-from-dump %)))
                          (p/catch (fn [e] (js/console.warn "loretile: the past view failed:" (ex-message e))))))))))
   ;; every edit, in any graph, goes to the server now
-  (reset! store/on-append (fn [gid _] (sync! gid {:push-only? true})))
+  (reset! store/on-append (fn [gid _]
+                            ;; a new edit: should it fail, a closed banner opens again (`lost!`)
+                            (when (:closed? @store/lost) (swap! store/lost dissoc :closed?))
+                            (sync! gid {:push-only? true})))
   ;; others' edits show without a reload (2026-12-05): the open graph's new rows
   ;; pulled every 10 s while the tab is visible — none while hidden, one at once
   ;; when it shows again — and laid in quietly (`show-activity!`)
-  (js/setInterval #(when-not js/document.hidden (sync! @store/current)) 10000)
+  (js/setInterval #(when-not js/document.hidden (tick!)) 10000)
+  (.addEventListener js/window "pagehide" #(store/hold-waiting!))
   (.addEventListener js/document "visibilitychange" #(when-not js/document.hidden (sync! @store/current)))
   (.addEventListener js/window "focus" #(sync! @store/current))
   (add-watch store/current ::open (fn [_ _ o n] (when (not= o n) (sync! n))))

@@ -2,9 +2,60 @@
   "Malli schemas for KG-stream events — the one contract, shared by the
    fold (cljc), the UI, and (later) the backend appender. Event vocabulary
    is wiki/Data-Model.md's canonical inventory, KG stream only (M0)."
-  (:require [loretile.profile :as profile]
+  (:require #?(:cljs [cljs.reader :as edn] :clj [clojure.edn :as edn])
+            [clojure.string :as str]
+            [loretile.profile :as profile]
             [malli.core :as m]
             [malli.error :as me]))
+
+;; STORED TEXT READS BACK (2026-12-26): events and a graph's heads are kept as
+;; EDN in UTF-8, where a keyword is written bare — one with a space falls apart
+;; into two words, and a file holding one could not be read again
+;; (fold/unreadable); the rows are JSON, which SQLite reads to 1 000 levels
+(def max-depth "How many levels deep a stored value may nest." 100)
+
+(defn leaf
+  "The first value in `x`, at any depth and map keys too, that is no
+   collection — or is one `room` levels down, never looked into — and that
+   `pred` holds of, or nil."
+  [pred x room]
+  (cond (or (not (coll? x)) (zero? room)) (when (pred x) x)
+        (map? x) (reduce-kv (fn [_ k v] (some-> (or (leaf pred k (dec room)) (leaf pred v (dec room))) reduced)) nil x)
+        :else (reduce (fn [_ y] (some-> (leaf pred y (dec room)) reduced)) nil x)))
+
+(defn- whole-text?
+  "Is `s` the same after a file in UTF-8 — no half of a surrogate pair in it,
+   which comes back as «?»? A browser has sent U+FFFD in its place already."
+  [s]
+  #?(:clj (= s (String. (.getBytes ^String s "UTF-8") "UTF-8")) :cljs true))
+
+(defn- reads-back?
+  "Is keyword `k`, written as text, read as `k` again? The plain ones by their
+   letters (an import of 40 000 nodes: 0.3 s, where reading its text back took
+   4 s), any other — dots, umlauts, a digit first — by the reader itself, but
+   for the four marks it takes in a word and the browser's takes for a space.
+   The store is the server's: what its reader takes and the browser's does
+   not, a second «/», is an id here too."
+  [k]
+  (let [k #?(:clj k :cljs (keyword (str/replace (subs (str k) 1) #"/(?=.*/)" "_")))
+        s (subs (str k) 1)]
+    (or (some? (re-matches #"[A-Za-z][A-Za-z0-9_-]*(/[A-Za-z][A-Za-z0-9_-]*)?" s))
+        (and (not (re-find #"[\u00a0\u2007\u202f\ufeff]" s))
+             (whole-text? s)
+             (= k (try (edn/read-string (pr-str k)) (catch #?(:clj Exception :cljs :default) _ nil)))))))
+
+(defn unstorable
+  "The first thing in op or event `x` that its stored text would not give
+   back: a keyword — a relation, a type, a field's name — that does not read
+   back (`reads-back?`), a symbol (nothing here writes one: a word fallen off
+   an id reads as one), a text with half of a surrogate pair, or a collection
+   deeper than `max-depth` under an op's own three levels (op, fields,
+   properties) — or nil."
+  [x]
+  (leaf #(cond (string? %) (not (whole-text? %))
+               (keyword? %) (not (reads-back? %))
+               :else (or (symbol? %) (coll? %)))
+        x (+ 3 max-depth)))
 
 ;; GRAPH IDS ARE URNs (Denis 2026-11-30):
 ;; urn:<namespace>:<part>[:<part>…] — the namespace as RFC 8141's NID (2–32
@@ -90,13 +141,26 @@
 ;; :drafted = LLM-drafted, curator-accepted (review A4); :generated = unreviewed variant
 (def origin [:enum :authored :oer :drafted :generated])
 
+(def ^:private max-ms "The last moment a date holds (JavaScript's Date), in ms; minus it, the first." 8640000000000000)
+(defn instant? "Is `x` a time in ms that a date can hold?" [x] (and (int? x) (<= (- max-ms) x max-ms)))
+(def ^:private instant [:int {:min (- max-ms) :max max-ms}])
+
+(defn timed
+  "Event `e` as a log holds it, a time that is no `instant?` — taken in before
+   2026-12-25 — read as absent: when it was taken in, else 1970."
+  [{:ev/keys [ts recorded] :as e}]
+  (cond-> e
+    (not (instant? recorded)) (dissoc :ev/recorded)
+    (not (instant? ts)) (assoc :ev/ts (if (instant? recorded) recorded 0))))
+
 (def base
   "Every event carries these (:ev/type is added per event by `ev`)."
   [:map
    [:ev/id :string]
    [:ev/ns :string]                 ; namespace (team) — the KG stream key
    [:ev/actor :string]
-   [:ev/ts :int]])
+   [:ev/ts instant]
+   [:ev/recorded {:optional true} instant]])   ; when this log took it in
 
 (defn ev [type & kvs]
   (into base (cons [:ev/type [:= type]] (map vec (partition 2 kvs)))))

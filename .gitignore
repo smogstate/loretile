@@ -14,7 +14,11 @@ public/models/
 # browser checks write these on every run — local artefacts, never committed
 test/shot-*.png
 .cpcache/
+.nrepl-port
 __pycache__/
+
+# the tests' and agents' temporary files (test/lib/tmp.js)
+.tmp/
 
 # Claude Code agents work in worktrees here
 .claude/worktrees/

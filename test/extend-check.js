@@ -19,7 +19,7 @@ const BIZ = 'urn:loretile:demo:business-model';
   const app = await startApp({ demos: true });
   const BASE = app.base;
   const listed = await (await fetch(BASE + 'api/graphs')).text();
-  check(new RegExp(`:id "${BIZ}"[^}]*:version "1\\.0\\.0"`).test(listed), 'the «Бизнес» example is published at seed, 1.0.0');
+  check(new RegExp(`:id "${BIZ}"[^}]*:version "1\\.1\\.0"`).test(listed), 'the «Бизнес» example is published at seed, 1.1.0');
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome',
     headless: 'new', args: ['--no-sandbox', '--disable-gpu'],
@@ -91,7 +91,7 @@ const BIZ = 'urn:loretile:demo:business-model';
   let evs = '';
   for (let i = 0; i < 50 && !/:included-from/.test(evs); i++) { await sleep(200); evs = ext ? await app.events(ext) : ''; }
   check(ext && /:nash-biznes$/.test(ext) && /:ontology "ontology"/.test(evs), `a new ontology, opened (${ext})`);
-  check(new RegExp(`:includes \\[[^\\]]*"${BIZ}:1\\.0\\.0"`).test(evs) && new RegExp(`:included-from \\{:graph "${BIZ}"`).test(evs),
+  check(new RegExp(`:includes \\[[^\\]]*"${BIZ}:1\\.1\\.0"`).test(evs) && new RegExp(`:included-from \\{:graph "${BIZ}"`).test(evs),
     'it INCLUDES the example\'s published version, its declarations read-only in it');
   await sleep(800);
   check(await page.$('.app.read-only') === null && await page.$('.original-note') === null, 'ready to add types: not read-only');

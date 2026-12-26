@@ -27,13 +27,14 @@ const SURFACE = [{ version: '1.0', createSurface: {
   surfaceId: 's1', catalogId: 'loretile:assistant/v1',
   components: [
     c('root', 'Card', { child: 'col' }),
-    c('col', 'Column', { children: ['head', 'list', 'div', 'name', 'echo', 'greet', 'actions'] }),
+    c('col', 'Column', { children: ['head', 'list', 'div', 'name', 'howmany', 'echo', 'greet', 'actions'] }),
     c('head', 'Text', { text: { '@call': 'formatString', args: { value: 'Найдено: ${/count} ${pluralize(value:${/count}, one:\'сервис\', few:\'сервиса\', many:\'сервисов\', other:\'сервиса\')}' } } }),
     c('list', 'List', { children: { path: '/nodes', componentId: 'chip' } }),
     c('chip', 'NodeChip', { node: { '@path': 'id' } }),
     c('div', 'Divider', {}),
     c('name', 'TextField', { label: 'Владелец', value: { '@path': '/form/owner' }, placeholder: 'имя',
       '@checks': [{ condition: { '@call': 'required', args: { value: { '@path': '/form/owner' } } }, message: 'Нужно имя' }] }),
+    c('howmany', 'TextField', { label: 'Сколько', variant: 'number', value: { '@path': '/form/n' } }),
     c('echo', 'Text', { text: { '@call': 'formatString', args: { value: 'Владелец: ${/form/owner}' } }, variant: 'caption' }),
     c('greet', 'Text', { text: { '@path': '/greeting' } }),
     c('actions', 'Row', { children: ['send', 'view'] }),
@@ -149,6 +150,13 @@ const SURFACE = [{ version: '1.0', createSurface: {
     const echoed = await page.$$eval('.a2ui-caption', (es) => es.map((e) => e.textContent));
     check(echoed.includes('Владелец: Вера'), 'typing in the TextField changes the Text bound to the same path: ' + JSON.stringify(echoed));
     check(!(await page.$('.a2ui-error')) && !(await page.$eval('button.primary.a2ui-button', (b) => b.disabled)), 'the check passes: the button on');
+
+    // a number half typed is no value: the browser says so at the field, nothing is sent as if it were empty
+    await page.evaluate(() => { window.__calls = []; });
+    await page.type('.a2ui-field input[type=number]', '5e'); await page.click('button.primary.a2ui-button'); await sleep(500);
+    check((await page.evaluate(() => window.__calls.length)) === 0 && await page.evaluate(() => document.activeElement === document.querySelector('.a2ui-field input[type=number]')),
+      'a number half typed («5e»): the button sends nothing, the field takes the focus');
+    await page.focus('.a2ui-field input[type=number]'); await page.keyboard.press('Backspace'); await sleep(200);
 
     // (4) the Button: the action goes back to the model, its updateDataModel changes the surface
     await page.evaluate(() => { window.__calls = []; window.__script = [{ concepts: [], note: 'Записала: Вера.',

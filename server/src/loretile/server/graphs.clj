@@ -16,14 +16,14 @@
    ponytail: one server process — the per-graph lock and the cache of known
    ids live in memory."
   (:require [clojure.data.json :as json]
-            [clojure.edn :as edn]
             [clojure.string :as str]
             [loretile.server.cache :as cache]
             [loretile.server.config :as config]
+            [loretile.server.conversation-store :as conversation-store]
             [loretile.server.embedder :as embedder]
             [loretile.server.events :as events]
             [loretile.server.galaxies :as galaxies]
-            [loretile.server.log :refer [log]]
+            [loretile.server.log :refer [log passed-over]]
             [loretile.fold :as fold]
             [loretile.graph-rows :as grows]
             [loretile.graph-store :as gs]
@@ -117,10 +117,22 @@
 
 (defn- lock-of [gid] (or (get @locks gid) (get (swap! locks update gid #(or % (Object.))) gid)))
 
+(def ^:dynamic *making*
+  "[graph maker]: this request was let through to `graph` only because there
+   was none (access/making) — or nil. Once ANOTHER maker's request has made it,
+   it is no graph to this one (`loaded`), as any its sender has no role on."
+  nil)
+
 (defn- loaded
   "The graph's summary, read once per process: kept by the event store with
-   every batch; a file from before summaries reads its events once to make it."
+   every batch; a file from before summaries reads its events once to make it.
+   Every read and write of a graph passes here, under its lock — so here ends
+   a request that might only make it (`*making*`), when somebody else has:
+   nothing read, nothing stored, 404 (main/handler)."
   [st gid]
+  (let [[making me] *making* {:keys [seq by] :or {seq 0}} (get @graphs gid)]
+    (when (and (= gid making) (pos? seq) (not= me by))   ; `:by`: its maker (`store!`), kept in memory: no request outlives the process
+      (throw (ex-info (str "no graph " gid) {::made-meanwhile gid}))))
   (or (get @graphs gid)
       (let [g (or (events/summary st gid)
                   (let [batches (events/batches st gid)]
@@ -131,6 +143,21 @@
             g (or g {:seq 0 :meta {:id gid}})]
         (swap! graphs assoc gid g)
         g)))
+
+;; a graph stored before ids were checked may not read back (`proj/read-stored`):
+;; asked itself it answers so, and whatever goes over MANY graphs — a list, a
+;; figure, a pass of the start — passes it over, the others unharmed
+(defn if-readable
+  "(f), or nil when it reads a graph whose stored text does not read back (in
+   the log already). Any other failure is thrown on."
+  [f]
+  (try (f) (catch clojure.lang.ExceptionInfo e (when-not (:unreadable (ex-data e)) (throw e)))))
+
+(defn- listed
+  "`loaded`, for a list: a graph whose summary cannot be read keeps its row,
+   its id for a title — or nobody could delete it."
+  [st gid]
+  (or (if-readable #(locking (lock-of gid) (loaded st gid))) {:seq 0 :meta {:id gid :title gid}}))
 
 ;; --- the projection ------------------------------------------------------------------
 
@@ -298,8 +325,8 @@
 (defn cq-check
   "fold/cq-check's answer for competency question `cq` over the whole of
    graph `gid` in SQL (its gaps capped at `cap`), with profile `p`."
-  [gid p {:keys [pattern]} cap]
-  (when-let [{:keys [relation from-type inverse?]} pattern]
+  [gid p cq cap]
+  (when-let [{:keys [relation from-type inverse?]} (fold/cq-pattern cq)]
     (read-graph gid (fn [db _]
                       ;; from-type itself always (a topic of that kind counts, declared or
                       ;; not — fold/cq-check's rule), and every type implementing it
@@ -323,7 +350,7 @@
   (let [k [:recorded gid]
         [_ {:keys [batch times]}] (cache/fetch k)
         more (events/batches-after (event-store gid) gid (or batch 0))
-        times (into (or times []) (for [[_ evs] more e evs] (long (or (:ev/recorded e) (:ev/ts e) 0))))
+        times (into (or times []) (for [[_ evs] more e evs :let [{:ev/keys [recorded ts]} (schema/timed e)]] (long (or recorded ts))))
         v {:batch (or (first (last more)) batch 0) :times times}]
     (when (seq more) (cache/keep! k [nil v] (* 8 (count times))))
     times))
@@ -332,9 +359,15 @@
   "How many events graph `gid` had taken in by time `ms` (transaction time:
    `:ev/recorded`, else `:ev/ts`) — the log up to the first event recorded
    after it, in log order: the version «as recorded on that date» (the
-   projection's rows stood so: from_seq ≤ n < to_seq)."
+   projection's rows stood so: from_seq ≤ n < to_seq). A time yet to come is
+   a wrong clock's (the sender's was kept until 2026-12-25; main/taken-in
+   stamps now): that event came in just before the one after it."
   [gid ms]
-  (count (take-while #(<= % ms) (recorded-times gid))))
+  (let [now (System/currentTimeMillis) times (recorded-times gid)]
+    (if (>= ms now)
+      (count times)
+      (loop [n (count (take-while #(or (<= % ms) (> % now)) times))]
+        (if (and (pos? n) (> (nth times (dec n)) now)) (recur (dec n)) n)))))
 
 (defn report
   "The ontology page's whole-graph sections for a graph read in parts
@@ -350,7 +383,7 @@
       (let [kg (part-kg gid [])
             p (fold/profile kg)
             ;; a question asked as a query is counted by loretile.server.questions (it runs queries)
-            cqs (->> (for [[id cq] (:cqs kg)] (assoc cq :id id :check (cq-check gid p cq 20)))
+            cqs (->> (for [[id cq] (:cqs kg)] (cond-> (assoc cq :id id :check (cq-check gid p cq 20)) (:pattern cq) (assoc :pattern (fold/cq-pattern cq))))
                      (sort-by (fn [{:keys [id check]}] [(- (count (:gaps check))) id])) vec)
             symmetric (for [r (loretile.profile/relations p) :when (:symmetric? r)] (subs (str (:id r)) 1))
             {:keys [kinds types isolated isolated-total both-ways topics]} (read-graph gid (fn [db _] (proj/pitfall-rows db gid 20 symmetric)))
@@ -498,7 +531,8 @@
    whole graph, once per head: after every write, again)."
   [gid]
   (let [st (event-store gid)]
-    (locking (lock-of gid) (pos? (event-count (loaded st gid))))))
+    ;; one that cannot be read is held all the same
+    (locking (lock-of gid) (let [g (if-readable #(loaded st gid))] (or (nil? g) (pos? (event-count g)))))))
 
 (defn kg-of
   "Graph `gid` as it stands (from the projection's rows, cached per head):
@@ -509,6 +543,13 @@
       (let [g (loaded st gid) n (event-count g)]
         (when (pos? n)
           {:kg (head-kg gid n) :last-id (:last-id (proj/head (db-of gid) gid)) :events n})))))
+
+(defn unheld
+  "Those of `events` graph `gid` does not hold yet, by their :ev/id — what an
+   append would store (a resend's are known)."
+  [gid events]
+  (let [seen (events/known (event-store gid) gid (keep #(when (map? %) (:ev/id %)) events))]
+    (vec (remove #(and (map? %) (contains? seen (:ev/id %))) events))))
 
 (defn heads
   "Graph `gid`'s graph-level state — the fold's heads off the projection: its
@@ -576,17 +617,11 @@
     ;; opens, lists, counts or builds on — not in the Graphs view, Home, KPIs or MCP
     (vec (for [gid (events/graph-ids st)
                :when (not (schema/core-model? gid))
-               :let [g (locking (lock-of gid) (loaded st gid))
+               :let [g (listed st gid)
                      n (get counts gid)
                      cs (get courses gid)]]
-           (cond-> (assoc (:meta g) :seq (:seq g)) n (assoc :nodes n) cs (assoc :courses cs))))))
-
-(defn ontologies
-  "{gid ontology-or-nil} of every stored graph, off the summaries: no counts,
-   no SQL past the ids (loretile.server.access reads it per role cache)."
-  []
-  (let [st (event-store)]
-    (into {} (for [gid (events/graph-ids st)] [gid (:ontology (:meta (locking (lock-of gid) (loaded st gid))))]))))
+           (cond-> (assoc (update (:meta g) :title #(some-> % str)) :seq (:seq g))   ; an old title may be no text: every list sorts by it
+             n (assoc :nodes n) cs (assoc :courses cs))))))
 
 ;; --- changesets (wiki/Changesets.md) ---------------------------------------------
 ;; TEXT that changes a graph, posted by CI or a tool with the graph's id in its
@@ -685,6 +720,49 @@
   [gid]
   (contains? (events/deleted-ids (event-store gid)) gid))
 
+(def ^:dynamic *views?*
+  "A fn of a graph id: may the WRITER of this request — the person or named
+   client at the door — view that graph (access/views?, asked once per graph)?
+   A door that writes for someone binds it beside `*on-create*`: a graph put on
+   an ontology is given its declarations — with that write (`viewed-kg`), and
+   whenever they change (`sync-later!`). Not bound, nobody said who writes:
+   with a sign-in mode on they view what is shipped, no more — the server's
+   own writes (the seeding, a migration, a session's run) name nothing else,
+   the sync only the ontology its graph is on."
+  (fn [_] (not (config/signs-in?))))
+
+(defn viewed?
+  "May this request's writer view graph `gid` (`*views?*`)? A shipped graph
+   everyone does, there or not. Never asked under a graph's lock (`asked`)."
+  [gid]
+  (or (schema/shipped? gid) (boolean (*views?* gid))))
+
+(declare kg-of data-graphs-of)
+
+(defn viewed-kg
+  "`kg-of` for a COPY of ontology graph `gid`'s declarations into another
+   graph: nil too when this request's writer may not view it (`viewed?`). The
+   one source every copy a write fills in is read from."
+  [gid]
+  (when (viewed? gid) (kg-of gid)))
+
+(defn- ontologies-named
+  "[event :ontology its-copy] of every graph-set of `events` that gives one — an ontology graph's id, or fold/types-ontology —, in order."
+  [events]
+  (for [e events :when (and (map? e) (sequential? (:ops e)))
+        [op a :as o] (filter sequential? (:ops e)) :when (and (= :graph-set op) (map? a) (contains? a :ontology))]
+    [e (:ontology a) (:ontology-copy a)]))
+
+(defn- unseen
+  "The refusal of `events` when the ontology graph they LEAVE their graph on
+   is `hidden?` from their writer, or nil. An older one is history: only the
+   one a graph is on gives it anything. A name that is no text is nobody's to
+   see (the guard refuses it too); text that is no graph id names no graph."
+  [events hidden?]
+  (let [[e o] (last (ontologies-named events))]
+    (when (if (schema/graph-id? o) (hidden? o) (not (or (nil? o) (string? o))))
+      {:error {:error :no-ontology :detail o} :event (:ev/id e)})))
+
 (defn- let-go-files!
   "files/let-go! of graph `gid` (its node `node`), never failing what called
    it: a failure is logged and the hourly sweep finishes it."
@@ -692,42 +770,77 @@
   (try ((requiring-resolve 'loretile.server.files/let-go!) gid node)
        (catch Exception e (log "graph" gid "let go of its files only partly — the hourly sweep goes on:" (ex-message e)))))
 
+(defn- forget-rows!
+  "Deleted graph `gid`'s conversations, its personal values — those no other
+   graph holds, past any retention (vault/drop-graph!) — and its projection
+   rows gone. Under the graph's lock."
+  [gid]
+  (swap! graphs dissoc gid)
+  (cache/forget-graph! gid)
+  (reset! cs-headers nil)
+  (conversation-store/forget-graph! gid)
+  (let [n (vault/drop-graph! (vault/vault) gid (System/currentTimeMillis))]
+    (log "graph" gid "deleted:" n "personal values with it"))
+  (proj/clear! (db-of gid) gid))
+
+(defn forget-deleted!
+  "What deleted graph `gid` still has beside its events goes (`forget-rows!`,
+   then the files it held): each is a commit of its own, nothing happens
+   where it is done already — so what a stop cut short after the events were
+   gone is finished by a second Delete (main) or the next start (`finish-deletes!`)."
+  [gid]
+  (locking (lock-of gid) (forget-rows! gid))
+  ;; the files AFTER the graph's lock: those nothing else holds go (a failure
+  ;; is retried by the hourly sweep; files.clj requires this ns, hence resolved)
+  (let-go-files! gid nil))
+
+(defn finish-deletes!
+  "At start: every deleted graph the vault or a projection still knows
+   (`forget-deleted!`) — until 2026-12-25 a delete cut short left its
+   personal values and its nodes' texts for good. → their ids."
+  []
+  (let [gone (into (events/deleted-ids (event-store)) (events/deleted-ids @sessions-store))
+        left (vec (distinct (filter gone (concat (vault/graphs-in (vault/vault))
+                                                 (mapcat #(map first (proj/rows % "SELECT graph FROM heads")) [@db @sessions-db])))))]
+    (doseq [gid left] (passed-over (str "graph " gid ": the end of its deletion") #(forget-deleted! gid)))
+    left))
+
 (defn delete!
   "Graph `gid` gone for good: its events, its projection rows and its
    changesets (the vectors stay — keyed by text, other graphs may share them);
    its id is kept as deleted. Refused while another graph has it as its
-   ontology. → {:deleted gid} or {:status n :error …}."
+   ontology, and for what is seeded ALWAYS — a pack, a core ontology, the
+   Learning model: deleted, its id would never be seeded again. An example demo
+   an operator may delete (docs/installation.md: it stays gone).
+   → {:deleted gid} or {:status n :error …}."
   [gid]
   (let [st (event-store gid)
-        users (keep #(when (and (= gid (:ontology %)) (not= gid (:id %))) (:id %)) (list-graphs))]
+        users (keep #(when (and (= gid (:ontology %)) (not= gid (:id %))) (:id %)) (list-graphs))
+        ;; who deletes it is told only of the graphs they may view (`*views?*`)
+        seen (filter viewed? users) unseen (- (count users) (count seen))]
     (cond
       (not (some #{gid} (events/graph-ids st))) {:status 404 :error (str "no graph " gid)}
-      (seq users) {:status 409 :error (str "graphs use " gid " as their ontology: " (str/join ", " users))}
+      (seq users) {:status 409 :error (str "graphs use " gid " as their ontology: "
+                                                (str/join " and " (remove str/blank? [(str/join ", " seen) (when (pos? unseen) (str unseen " you cannot see"))])))}
       (= gid fold/learning-model-id) {:status 409 :error "the Learning ontology is kept: courses and older graphs bind to it"}
+      (or (schema/pack? gid) (schema/core-model? gid)) {:status 409 :error (str gid " is shipped with Loretile and kept: deleted, it would never be seeded again")}
       :else
       (do
-      (locking (lock-of gid)
-        (events/delete-graph! st gid (keep #(when (= gid (:graph %)) (:id %)) (vals (headers st))))
-        ;; its personal values: those no other graph holds, past any retention (vault/drop-graph!)
-        (let [n (vault/drop-graph! (vault/vault) gid (System/currentTimeMillis))]
-          (log "graph" gid "deleted:" n "personal values with it"))
-        (proj/clear! (db-of gid) gid)
-        (swap! graphs dissoc gid)
-        (cache/forget-graph! gid)
-        (reset! cs-headers nil))
-      ;; the files it held, AFTER the graph's lock: those nothing else holds go (a
-      ;; failure is retried by the hourly sweep; files.clj requires this ns, hence resolved)
-      (let-go-files! gid nil)
-      {:deleted gid}))))
+        (locking (lock-of gid)
+          (events/delete-graph! st gid (keep #(when (= gid (:graph %)) (:id %)) (vals (headers st))))
+          (forget-rows! gid))
+        (let-go-files! gid nil)
+        {:deleted gid}))))
 
 ;; --- writes from outside (loretile.server.patch) ---------------------------------
 
-(declare append! written!)
+(declare asked store! written!)
 
 (defn patch!
-  "One patch — event `e` without its ops, `build` making them — onto graph
-   `gid`, under its lock, in this order: deleted → 410; its id stored before →
-   a resend, nothing stored ({:duplicate true}), unless the stored event's
+  "One patch — event `e`, its ops those that put the graph on an ontology (they
+   are known, and `asked` about, before the lock), `build` making the rest —
+   onto graph `gid`, under its lock, in this order: deleted → 410; its id
+   stored before → a resend, nothing stored ({:duplicate true}), unless the stored event's
    request hash (:ev/request) is another's (409 :id-reused); `base` given and
    the graph past it → 409 :graph-moved with :head; else the ops are built
    on the graph as it stands — `build` gets {:node :edge} (the projection's
@@ -736,7 +849,7 @@
    graph is new). No op: {:empty true}; `build` answering {:error …}: 400. The
    duplicate check comes before `base`: a resend's first copy moved the graph."
   [gid e base create? build]
-  (let [st (event-store gid)]
+  (let [st (event-store gid) given (asked gid [e])]
     (locking (lock-of gid)
       (let [g (loaded st gid)
             n (event-count g)
@@ -758,8 +871,8 @@
                             :kg (delay (if (pos? n) (head-kg gid n) fold/empty-kg))})]
             (cond
               (:error ops) {:status 400 :error (:error ops)}
-              (empty? ops) {:empty true :head n :seq (:seq g)}
-              :else (append! gid [(assoc e :ops ops)] (:seq g) nil create?))))))))
+              (and (empty? (:ops e)) (empty? ops)) {:empty true :head n :seq (:seq g)}
+              :else (store! gid (update-in given [:events 0 :ops] #(into (vec %) ops)) (:seq g) nil create?))))))))
 
 (defn events-after-json
   "`events-after` as JSON: the events tagged like the browser's IndexedDB
@@ -814,6 +927,33 @@
   {:error :demo-read-only
    :detail "a demo graph is read-only, shared by everyone: copy it (POST /api/graph/copy {graph, to?, title?}) and edit the copy"})
 
+(defn- asked
+  "What a write of `events` to graph `gid` takes from OTHER graphs, and which
+   its writer may view — asked BEFORE `gid`'s lock: under a graph's lock no
+   other's is ever taken and nobody's role asked, or two writes wait for each
+   other for good, and soon every request with them. → {:events, a graph-set
+   naming a whole ontology graph without its copy given the copy as that graph
+   stands (a demo as seeded, a check's fixture), if the writer may view it — a
+   graph carried over stays as it was written · :hidden, the ontologies they
+   name that the writer may not view · :own, the one of those a NEW graph may
+   be left on all the same, as a duplicate is: the events bring their copy of
+   its declarations — a file the writer exported —, and the writer views a
+   graph that is given each newer one (`data-graphs-of`: a pinned one is not)
+   · :learning, the op that puts a graph on no model on the Learning model}."
+  [gid events]
+  (let [events (filterv #(and (map? %) (string? (:ev/id %))) events)
+        copied (if *carrying* identity #(fold/bound % viewed-kg))
+        hidden (into #{} (comp (map second) (distinct) (remove viewed?)) (ontologies-named events))
+        [_ o] (last (ontologies-named events))
+        ;; named again without it, the graph kept the copy it had
+        copy (when (hidden o) (some (fn [[_ at c]] (when (= o at) c)) (reverse (ontologies-named events))))
+        g (locking (lock-of gid) (loaded (event-store gid) gid))]
+    {:events (copied events)
+     :hidden hidden
+     :own (when (and copy (hidden o) (zero? (:seq g)) (not *carrying*) (some viewed? (data-graphs-of o))) o)
+     :learning (when (nil? (:ontology (:meta g)))
+                 (get-in (copied [{:ops [[:graph-set {:ontology fold/learning-model-id}]]}]) [0 :ops 0]))}))
+
 (defn replace!
   "Demo original `gid`'s log replaced by `events` (loretile.server.demos: a
    release changed the shipped log). Under its lock, in ONE transaction, its
@@ -822,14 +962,15 @@
    stored as one batch numbered after the old ones, the graph's summary noting
    it (:reset): a browser pulling from an older batch is told to fetch the
    graph whole (`events-after`). A refusal rolls back: the stored log stays.
-   The seeding path only (`*seeding*`). → {:stored n} or {:error …}."
+   The seeding path only (`*seeding*`), and onto a shipped ontology only, as
+   `append!`: everyone views this graph. → {:stored n} or {:error …}."
   [gid events]
-  (if-not *seeding*
-    {:error demo-refusal}
-    (let [st (event-store gid)]
+  (if-let [no (if *seeding* (unseen events (complement viewed?)) {:error demo-refusal})]
+    no
+    (let [st (event-store gid)
+          fresh (vec (distinct (:events (asked gid events))))]
       (locking (lock-of gid)
         (let [g (loaded st gid)
-              fresh (fold/bound (vec (distinct (filter #(and (map? %) (string? (:ev/id %))) events))) kg-of)
               n (inc (:seq g))
               meta (meta-of {:id gid :reset n} fresh)
               r (proj/append! (db-of gid) gid 0 fresh #(events/write-batch! st gid n fresh meta)
@@ -1006,46 +1147,54 @@
    refused event stores nothing: {:error … :event id} — a demo original
    refuses every new event (`demo?`) but while the server seeds it.
    `create?`: the browser made this graph — refused (409) when the id is
-   already taken."
+   already taken. A write that leaves the graph on an ontology its writer may
+   not view (`*views?*`) is refused — :no-ontology, the same whether such a
+   graph is hidden or was never made — unless the graph is on it already, or
+   is new and its own file (`asked`'s :own). One a history only passed through
+   is taken as written, hidden or gone."
   [gid events after & [since create?]]
+  (store! gid (asked gid events) after since create?))
+
+(defn- store!
+  "`append!`, from what was `asked` before the graph's lock."
+  [gid {:keys [events hidden own learning]} after since create?]
   (let [st (event-store gid)]
     (locking (lock-of gid)
       (cond
         (and (schema/session-id? gid) (not *session-run*))
-        {:status 403 :error session-refusal :event (some #(when (map? %) (:ev/id %)) events)}
+        {:status 403 :error session-refusal :event (:ev/id (first events))}
         (deleted? gid)
         ;; checked again under the lock: a POST that passed the route's check
         ;; while `delete!` ran would otherwise write batch 1 of an empty graph
         {:status 410 :error (str "graph " gid " was deleted")}
         :else
         (let [g (loaded st gid)
-              ids (keep #(when (map? %) (:ev/id %)) events)
+              ids (map :ev/id events)
               seen (events/known st gid ids)
-              fresh (vec (distinct (filter #(and (map? %) (string? (:ev/id %)) (not (contains? seen (:ev/id %)))) events)))
+              fresh (vec (distinct (remove #(contains? seen (:ev/id %)) events)))
               ;; a graph on no model that writes its first topic, naming no model, is
               ;; put on the Learning model (as a patch's create is): a graph with no
               ;; model takes no node. A source alone leaves it unbound — a document
               ;; dropped on «nothing open» is asked about first (chat/triage!)
-              fresh (if (and (vector? (:ops (first fresh)))
+              fresh (if (and learning (vector? (:ops (first fresh)))
                              (some (fn [e] (some (fn [[op _ b]] (and (= :node-set op) (map? b) (not (contains? b :is)) (contains? b :title))) (:ops e))) fresh)
                              (not-any? (fn [e] (some (fn [[op a]] (and (= :graph-set op) (map? a) (contains? a :ontology))) (:ops e))) fresh)
                              (let [h (when (pos? (event-count g)) (heads gid))]
                                (or (nil? h) (and (nil? (:ontology h)) (not (:ontology-graph? h))))))
-                      (update-in fresh [0 :ops] #(into [[:graph-set {:ontology fold/learning-model-id}]] %))
+                      (update-in fresh [0 :ops] #(into [learning] %))
                       fresh)
-              ;; a graph-set naming a whole ontology graph without its copy gets
-              ;; the copy as that graph stands (a demo as seeded, a check's fixture)
-              fresh (fold/bound fresh kg-of)
               ;; personal values into the vault, their references into the events (E14)
               [fresh vault-ids vault-refusal] (if (seq fresh) (vaulted gid g fresh) [fresh nil])
               ;; a reference is bound to its graph: another graph's only as a copy carries it
               foreign (when (and (seq fresh) (not vault-refusal)) (foreign-refs gid fresh))
               n (inc (:seq g))
               meta (when (seq fresh) (meta-of (:meta g) fresh))
+              no-ontology (unseen fresh #(and (hidden %) (not= % (get-in g [:meta :ontology])) (not (and (= % own) (zero? (:seq g))))))
               ;; a new graph's first batch: its owner's grant in the same transaction
               hook (when (and *on-create* (zero? (:seq g))) *on-create*)
               refused (try
                         (cond
+                          no-ontology no-ontology
                           vault-refusal vault-refusal
                           (and (seq foreign) (not (or *carrying* fold/*including* *seeding*)))
                           (let [[e node f] (first foreign)]
@@ -1071,13 +1220,16 @@
           ;; read them (fail closed); one transaction when the vault shares the file
           (when (and (not refused) (seq foreign)) (vault/hold! (vault/vault) gid (distinct (map peek foreign))))
           (or refused
-              (let [g (if (seq fresh) (assoc g :seq n :meta meta) g)
+              (let [g (cond-> g
+                        (seq fresh) (assoc :seq n :meta meta)
+                        (= gid (first *making*)) (assoc :by (second *making*)))
                     sent (set ids)]
                 (swap! graphs assoc gid g)
                 (when (seq fresh) (written! gid (:meta g) fresh))
                 (cond-> {:seq (:seq g)
                          :stored (count fresh)
-                         :events (vec (remove #(sent (:ev/id %)) (mapcat second (events/batches-after st gid (or after 0)))))
+                         ;; stored: a graph whose text does not read back takes a write all the same (the rows tell it)
+                         :events (vec (remove #(sent (:ev/id %)) (if-readable #(mapcat second (events/batches-after st gid (or after 0))))))
                          :head (event-count g)}
                   ;; the rows the client applies instead of folding (backend mode, step 3)
                   since (assoc :rows (proj/delta-since (projected gid g) gid since))))))))))
@@ -1086,11 +1238,27 @@
 
 (def ^:private copy-batch "Events per stored batch of a copy: one transaction each." 5000)
 
+(defn- copy-chunks
+  "The log `evs` of a graph that is on ontology `on`, in chunks of
+   `copy-batch` — one joined with the next while it would leave the copy on
+   ANOTHER ontology graph, one the history passed through: standing on it
+   between two batches the copy could be given its declarations as they are
+   now (`sync-later!`), which its source never had. (A shipped one is
+   everyone's.)"
+  [evs on]
+  (loop [[c & more] (partition-all copy-batch evs) chunk [] m nil done []]
+    (if (nil? c)
+      (cond-> done (seq chunk) (conj chunk))
+      (let [chunk (into chunk c) m (meta-of m c) o (:ontology m)]
+        (if (or (= o on) (not (schema/graph-id? o)) (schema/shipped? o))
+          (recur more [] m (conj done chunk))
+          (recur more chunk m done))))))
+
 (defn copy!
   "Graph `gid` as it stands into a NEW graph `to` (a URN nobody holds):
    its LOG — every event, its id kept, :ev/ns the new graph's — judged,
-   projected and stored like any POST (schema + guard), `copy-batch` events
-   a batch; then one change by `actor` titling it `title` and, with
+   projected and stored like any POST (schema + guard), some `copy-batch`
+   events a batch (`copy-chunks`); then one change by `actor` titling it `title` and, with
    `ontology` (the copy of the demo's model a data demo's copy uses), binding
    it to that graph with its copy as it stands (`fold/ontology-copy-op`, as
    loretile.server.demos/bound). The ids kept, a course's pins and the graph
@@ -1100,8 +1268,9 @@
    does) — read it batch by batch if a copy of a 1M-topic graph ever matters."
   [gid to {:keys [title ontology actor]}]
   (let [st (event-store gid)
-        evs (read-graph gid (fn [_ _] (vec (mapcat second (events/batches st gid)))))
-        bind (when ontology (when-let [{:keys [kg last-id]} (kg-of ontology)] (fold/ontology-copy-op kg ontology last-id)))
+        [evs on] (read-graph gid (fn [_ g] [(vec (mapcat second (events/batches st gid))) (:ontology (:meta g))]))
+        views? *views?*
+        bind (when ontology (when-let [{:keys [kg last-id]} (viewed-kg ontology)] (fold/ontology-copy-op kg ontology last-id)))
         props (cond-> (or (second bind) {}) (not (str/blank? title)) (assoc :title title))]
     (cond
       (empty? evs) {:status 404 :error (str "no graph " gid)}
@@ -1112,11 +1281,11 @@
       :else
       (let [now (System/currentTimeMillis)
             last-ev (when (seq props) {:ev/id (str (random-uuid)) :ev/ns to :ev/actor (or actor "copy") :ev/ts now :ev/recorded now
-                                       :ev/type :change :ops [[:graph-set props]]})
-            chunks (partition-all copy-batch (cond-> (mapv #(assoc % :ev/ns to) evs) last-ev (conj last-ev)))]
-        ;; the log as written: what an include wrote passes again (fold/*including*)
-        (loop [[c & more] chunks after 0 first? true]
-          (let [r (binding [fold/*including* true *carrying* true] (append! to (vec c) after nil first?))]
+                                       :ev/type :change :ops [[:graph-set props]]})]
+        ;; the log as written: nothing is filled in (`*carrying*`), what an include wrote passes
+        ;; again (fold/*including*); a copy stands on its source's ontology, whoever makes it
+        (loop [[c & more] (copy-chunks (cond-> (mapv #(assoc (schema/timed %) :ev/ns to) evs) last-ev (conj last-ev)) on) after 0 first? true]
+          (let [r (binding [fold/*including* true *carrying* true *views?* #(or (= on %) (views? %))] (append! to c after nil first?))]
             (cond
               (:error r) r
               more (recur more (:seq r) false)
@@ -1144,7 +1313,8 @@
    {:error :detail}, with :ontology :version — or nil."
   [gid]
   (when-let [[o v p] (first (let [d (db*)] (locking (:lock d) (proj/rows d "SELECT ontology, version, problem FROM sync_refusals WHERE graph=?" gid))))]
-    (assoc (edn/read-string p) :ontology o :version v)))
+    ;; its detail may name an id that does not read back: refused all the same
+    (assoc (or (if-readable #(proj/read-stored gid "ontology refusal" p)) {:error "refused"}) :ontology o :version v)))
 
 (defn- refusal! [gid oid version problem]
   (let [d (db*)]
@@ -1167,18 +1337,23 @@
 (defn sync-one!
   "Give data graph `gid` copy op `op` of ontology `oid` (version `version`),
    its links of relations renamed by `plan` moved in the same change — unless
-   it is on that version already, or no longer on `oid`. Its refusal kept, or
-   cleared. → :synced | :refused | nil (nothing to do)."
+   it is on that version already, pinned, or no longer on `oid` — asked under the
+   lock it is written under: a graph moved to another ontology meanwhile was
+   moved back, or kept a refusal of one it had left (2026-12-26). Its refusal
+   kept, or cleared. → :synced | :refused | nil (nothing to do)."
   [gid oid version op plan]
-  (let [h (heads gid)]
-    (when (and h (= oid (get-in h [:ontology :graph])) (not= version (get-in h [:ontology :version])) (not (deleted? gid)))
-      (let [now (System/currentTimeMillis)
-            ops (fold/sync-ops (when (seq plan) (:kg (kg-of gid))) op plan)
-            r (append! gid [{:ev/id (str (random-uuid)) :ev/ns gid :ev/actor sync-actor :ev/ts now :ev/recorded now
-                             :ev/type :change :ops ops}] nil)]
-        (cond (map? (:error r)) (do (refusal! gid oid version (:error r)) :refused)
-              (:error r) nil
-              :else :synced)))))
+  (let [now (System/currentTimeMillis)
+        e {:ev/id (str (random-uuid)) :ev/ns gid :ev/actor sync-actor :ev/ts now :ev/recorded now :ev/type :change}
+        given (asked gid [(assoc e :ops [op])])]
+    (locking (lock-of gid)
+      (let [h (heads gid)]
+        (when (and h (= oid (get-in h [:ontology :graph])) (not= version (get-in h [:ontology :version]))
+                   (not (get-in h [:graph :pinned-ontology])))   ; pinned meanwhile (a release imported into it)
+          (let [ops (fold/sync-ops (when (seq plan) (:kg (kg-of gid))) op plan)
+                r (store! gid (assoc given :events [(assoc e :ops ops)]) nil nil nil)]
+            (cond (map? (:error r)) (do (refusal! gid oid version (:error r)) :refused)
+                  (:error r) nil
+                  :else :synced)))))))
 
 (defn- sync-data-graphs!
   "Ontology `oid` as it stands now, copied into each data graph on it."

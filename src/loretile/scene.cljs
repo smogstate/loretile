@@ -41,18 +41,29 @@
   (let [{:keys [gid recipe]} @state]
     (when (= gid @store/current) (not-empty recipe))))
 
+(defn- steps*
+  [rc]
+  (vec (mapcat (fn [st]
+                 (if-let [[p & ps] (when (= "query" (:step st)) (query/steps-of (:text st)))]
+                   ;; a query's first part joins as the step it came in (its :op, else by its
+                   ;; place: `query/step-op`) — never «begins anew» only because it was first in its text
+                   (cons (if (contains? st :op) (assoc p :op (:op st)) (dissoc p :op)) ps)
+                   [st]))
+               rc)))
+
+;; the last recipes read back: the bar, the map and the filters ask at every
+;; render, and parsing a long view anew each time made one «hide» take 2 s (2026-12-25)
+(defonce ^:private read-back (atom {}))
+
 (defn steps
   "Recipe `rc` (the scene's, by default) read back as steps — what the map's
    words and layouts read (`query/steps-of`; a part it does not recognise is
    a `query` step of its own text, a step not yet a view stays as it is)."
   ([] (steps (recipe)))
-  ([rc] (vec (mapcat (fn [st]
-                       (if-let [[p & ps] (when (= "query" (:step st)) (query/steps-of (:text st)))]
-                         ;; a query's first part joins as the step it came in (its :op, else by its
-                         ;; place: `query/step-op`) — never «begins anew» only because it was first in its text
-                         (cons (if (contains? st :op) (assoc p :op (:op st)) (dissoc p :op)) ps)
-                         [st]))
-                     rc))))
+  ([rc] (or (get @read-back rc)
+            (let [ss (steps* rc)]
+              (swap! read-back #(assoc (if (< (count %) 8) % {}) rc ss))
+              ss))))
 
 (defn as-view
   "Recipe `rc` — steps, or a view already — as ONE query step: the view's text
@@ -287,13 +298,16 @@
                     saved))))))
 
 (defn save!
-  "Store the scene on as a view titled `title` — in place when it came from
-   one (`opts` {:pinned bool :as-new true :prompt what the user asked the
-   assistant for — «Ask again» re-sends it}). A promise of the view."
-  [title & [{:keys [pinned as-new prompt]}]]
+  "Store the scene on as a view titled `title`: in place only under the title
+   of the view it came from — another name makes a NEW one, the person's own,
+   and leaves the first as it was (2026-12-25: «save this as My cut» renamed
+   the team's pinned view, for everyone); to rename one is `rename!`. `opts`
+   {:pinned bool :prompt what the user asked the assistant for — «Ask again»
+   re-sends it}. A promise of the view."
+  [title & [{:keys [pinned prompt]}]]
   (when-let [rc (recipe)]
     ;; a viewer saves another's or a pinned view as a new one of their own
-    (let [from (when-not as-new (let [sv (:saved @state)] (when (and sv (own? sv)) sv)))
+    (let [from (let [sv (:saved @state)] (when (and sv (own? sv) (= title (:title sv))) sv))
           pinned (when-not store/viewer? pinned)]
       (put! (cond-> {:title title :recipe rc}
               from (assoc :id (:id from))

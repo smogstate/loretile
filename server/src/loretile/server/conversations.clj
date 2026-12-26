@@ -31,13 +31,15 @@
             [loretile.fold :as fold]
             [loretile.graph-store :as gs]
             [loretile.profile :as profile]
+            [loretile.schema :as schema]
             [loretile.server.conversation-store :as cs]
             [loretile.server.embedder :as embedder]
             [loretile.server.events :as events]
             [loretile.server.graphs :as graphs]
-            [loretile.server.log :refer [log]]
+            [loretile.server.log :refer [log passed-over]]
             [loretile.server.people :as people]
-            [loretile.server.projection :as proj]))
+            [loretile.server.projection :as proj]
+            [loretile.typing :as typing]))
 
 (def max-text "characters in one message" 4000)
 (def max-messages "messages in one conversation" 500)
@@ -49,7 +51,7 @@
 (def ^:private q cs/rows)
 (def ^:private x! cs/exec!)
 (defn- pq [sql & ps] (graphs/event-store) (apply proj/rows @graphs/db sql ps))
-(defn- w [x] (json/write-str x :escape-unicode false))
+(defn- w [x] (typing/json-str x :escape-unicode false))
 (defn- r [s] (when s (json/read-str s :key-fn keyword)))
 
 ;; ponytail: one lock for every conversation write (a read-modify-write of the
@@ -109,7 +111,8 @@
   [gid cs]
   (let [cs (with-tasks cs)
         ids (distinct (remove nil? (mapcat (comp anchors :target) cs)))
-        kg (when (graphs/exists? gid) (graphs/part-kg gid ids))
+        ;; a graph that cannot be read: its conversations under their ids, not as «removed»
+        kg (if (graphs/exists? gid) (graphs/if-readable #(graphs/part-kg gid ids)) {})
         title #(get-in kg [:concepts % :title])
         views (into {} (when (some #(= "view" (get-in % [:target :kind])) cs)
                          (pq "SELECT id, title FROM views WHERE graph=?" gid)))]
@@ -123,7 +126,7 @@
                          "item" [(or (title node) node) (get-in kg [:items id])]
                          "view" [(get views id id) (contains? views id)]
                          [(or (get-in kg [:graph :title]) gid) true])]
-        (cond-> (assoc c :title t) (not there?) (assoc :removed true))))))
+        (cond-> (assoc c :title t) (and kg (not there?)) (assoc :removed true))))))
 
 (defn fetch "Conversation `id` of graph `gid` with its :title (and :removed), or nil." [gid id]
   (some->> (one gid id) vector (annotated gid) first))
@@ -396,13 +399,14 @@
 (defn- cards-of
   "The change cards an assistant's message proposes, as stored: maps with a
    string `id` and a `kind` (node, link, edit, remove, unlink), at most 20,
-   undecided (no `status`) — or nil when `cs` holds none or is too long."
+   undecided (no `status`) — or nil when `cs` holds none, is too long or
+   nests deeper than `schema/max-depth` (SQLite would not read the messages)."
   [cs]
   (let [cs (when (sequential? cs)
              (vec (for [c (take 20 cs) :when (and (map? c) (string? (:id c)) (<= 1 (count (:id c)) 64)
                                                   (card-kinds (some-> (:kind c) name)))]
                     (dissoc c :status :by :name :at :change :note))))]
-    (when (and (seq cs) (<= (count (w cs)) (* 2 max-text))) cs)))
+    (when (and (seq cs) (not-any? #(schema/leaf coll? % (inc schema/max-depth)) cs) (<= (count (w cs)) (* 2 max-text))) cs)))
 
 (defn key-of [k] (when (and (string? k) (seq k)) (subs k 0 (min 300 (count k)))))
 
@@ -452,7 +456,7 @@
                          (when (empty? turns) "messages: [{text, ai?}]")
                          (some (comp text-problem :text) turns)
                          (when (and (some? cards) (not (and ai? (cards-of cards))))
-                           "cards: the assistant's, [{id, kind: node|link|edit|remove|unlink, …}], at most 20")
+                           "cards: the assistant's, [{id, kind: node|link|edit|remove|unlink, …}], at most 20, none too long or too deep")
                          (when (and (some? source) (not (and (string? source) (<= (count source) max-text))))
                            (str "source: at most " max-text " characters")))]
           (refused p))
@@ -530,7 +534,7 @@
   [gid {:keys [id text author mentions cards] ai? :ai}]
   (or (when-let [p (or (author-problem author) (text-problem text)
                        (when (and (some? cards) (not (and ai? (cards-of cards))))
-                         "cards: the assistant's, [{id, kind: node|link|edit|remove|unlink, …}], at most 20"))]
+                         "cards: the assistant's, [{id, kind: node|link|edit|remove|unlink, …}], at most 20, none too long or too deep"))]
         (refused p))
       (changed! gid id (fn [c] (if (>= (count (:messages c)) max-messages)
                                  full
@@ -639,10 +643,11 @@
 (defn stamp
   "What changes when any conversation of any graph does — how many there
    are and the latest write — for a browser's poll: asked every 10 s, the
-   lists are fetched again only when it moved."
-  []
-  (let [[n at] (first (q "SELECT count(*), max(changed) FROM conversations"))]
-    (str n ":" (or at 0))))
+   lists are fetched again only when it moved. Of the graphs `visible?` lets
+   the asker view (default every one): activity elsewhere is not theirs to see."
+  [& [visible?]]
+  (let [per (filter #((or visible? any?) (first %)) (q "SELECT graph, count(*), max(changed) FROM conversations GROUP BY graph"))]
+    (str (reduce + 0 (map second per)) ":" (reduce max 0 (keep #(nth % 2) per)))))
 
 (defn index-all!
   "Every conversation not in the search index yet — a database from before
@@ -654,7 +659,7 @@
         done (remove unfolded (set (map first (q "SELECT conv FROM conversations_fts WHERE msg=''"))))
         done (set done)
         todo (remove (comp done second) (q "SELECT graph, id FROM conversations"))]
-    (doseq [[gid id] todo] (locking wlock (some-> (fetch gid id) index!)))
+    (doseq [[gid id] todo] (passed-over (str "conversation " id " of graph " gid ": its search index") #(locking wlock (some-> (fetch gid id) index!))))
     (when (seq todo) (log (count todo) "conversations indexed for search"))
     (count todo)))
 
@@ -689,10 +694,12 @@
   (let [st (graphs/event-store)
         done (set (map first (q "SELECT graph FROM conversations_migrated")))]
     (into {}
-          (for [gid (events/graph-ids st) :when (not (done gid))]
-            (let [has? (seq (pq "SELECT 1 FROM events WHERE graph=? AND body LIKE '%:is :question%' LIMIT 1" gid))
-                  qs (when has? (questions-of st gid))
-                  names (when (seq qs) (names-in st gid))
+          (for [gid (events/graph-ids st) :when (not (done gid))
+                :let [qs (passed-over (str "graph " gid ": its questions, to become conversations")
+                                      #(vec (when (seq (pq "SELECT 1 FROM events WHERE graph=? AND body LIKE '%:is :question%' LIMIT 1" gid))
+                                              (questions-of st gid))))]
+                :when qs]
+            (let [names (when (seq qs) (names-in st gid))
                   nm #(let [n (get names %)] (if (str/blank? (str n)) % n))]
               (cs/transact! (fn []
                                   (doseq [{:keys [node question by at answer]} qs :when (and (seq node) (seq question))]
@@ -727,7 +734,7 @@
     (when (has? "conversations")
       (let [old (proj/rows p (str "SELECT " cols " FROM conversations"))
             done (when (has? "conversations_migrated") (proj/rows p "SELECT graph, at FROM conversations_migrated"))
-            hashes (distinct (for [row old [i m] (map-indexed vector (r (nth row 6))) :when (< i embed-cap)]
+            hashes (distinct (for [row old [i m] (map-indexed vector (passed-over (str "conversation " (first row) ": its vectors") #(r (nth row 6)))) :when (< i embed-cap)]
                                (gs/text-hash (embed-text (:text m)))))
             vecs (mapcat #(apply proj/rows p (str "SELECT hash, model, vec FROM vectors WHERE hash IN ("
                                                   (str/join "," (repeat (count %) "?")) ")") %)

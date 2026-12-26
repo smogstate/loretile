@@ -191,4 +191,31 @@ async function graphFromOntologyFile(page, file, title) {
     return true;
   }, text, path.basename(file), title);
 }
-module.exports = { openSql, typeUrn, pickKind, openDemo, makeCopy, duplicate: makeCopy, openGraph, listRows, newGraph, graphFromOntologyFile, passTriage, sleep };
+// THE ONE DIALOG (loretile.overlay): with one open, '' when it is the browser's
+// modal <dialog> with a name, holds the focus however long Tab is pressed, closes
+// on Escape and gives the focus back to `opener` (a selector; none: not asked) —
+// else what is wrong with it. It leaves the dialog closed.
+async function dialogHolds(page, opener) {
+  const look = () => page.evaluate(() => {
+    const d = document.querySelector('dialog:modal'), a = document.activeElement;
+    if (!d) return null;
+    const by = d.getAttribute('aria-labelledby'), name = d.getAttribute('aria-label') || (by && (document.getElementById(by) || {}).textContent) || '';
+    // past its last control Tab may reach the browser's own bar: the page has the body then
+    return { name: name.trim(), inside: d.contains(a), out: !d.contains(a) && a !== document.body ? a.outerHTML.slice(0, 90) : '' };
+  });
+  const d = await look();
+  if (!d) return 'no modal <dialog>';
+  if (!d.name) return 'it has no name';
+  if (!d.inside) return 'the focus does not start in it: ' + d.out;
+  for (let i = 0; i < 25; i++) {
+    await page.keyboard.press('Tab');
+    const n = await look();
+    if (!n || n.out) return `Tab ${i + 1} leaves it: ${n && n.out}`;
+  }
+  await page.keyboard.press('Escape'); await sleep(300);
+  if (await page.$('dialog')) return 'Escape does not close it';
+  const back = await page.evaluate((o) => !o || document.activeElement.matches(o) || document.activeElement.outerHTML.slice(0, 90), opener || '');
+  return back === true ? '' : 'the focus is not back on what opened it but on ' + back;
+}
+
+module.exports = { dialogHolds, openSql, typeUrn, pickKind, openDemo, makeCopy, duplicate: makeCopy, openGraph, listRows, newGraph, graphFromOntologyFile, passTriage, sleep };

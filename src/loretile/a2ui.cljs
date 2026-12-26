@@ -481,6 +481,12 @@
                        "context" (into {} (for [[k v] ctx] [k (value env v)]))}
                 (some? um) (assoc "userMessage" (show (value env um))))}))
 
+(defn- half-typed
+  "The number field of the surface around `el` whose text is no number («5e»):
+   its value reads as empty — not what stands on the screen."
+  [^js el]
+  (some (fn [^js i] (when (.. i -validity -badInput) i)) (array-seq (.querySelectorAll (.closest el ".a2ui") "input"))))
+
 (defn- errors
   "A field's failing @checks, in words — once the user has changed it (an empty
    form does not open on a row of complaints; a Button's own checks still
@@ -507,7 +513,10 @@
       "Button" (let [ok? (empty? (check-errors env c))]
                  [:button {:class (case (get c "variant") "primary" "primary a2ui-button" "borderless" "a2ui-button a2ui-borderless" "a2ui-button")
                            :disabled (not ok?)
-                           :on-click #((:on-action ctx) (action-msg ctx env c) (label-of s env c))}
+                           ;; the browser says it at the field, in its own words
+                           :on-click #(if-let [^js bad (half-typed (.-currentTarget %))]
+                                        (.reportValidity bad)
+                                        ((:on-action ctx) (action-msg ctx env c) (label-of s env c)))}
                   (node ctx s env (get c "child"))])
       "TextField" (let [ptr (binding-path env (get c "value"))
                         number? (= "number" (get c "variant"))

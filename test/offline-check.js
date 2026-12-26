@@ -9,7 +9,15 @@
 // dialogs; the Graphs list keeps the last full list, marked possibly stale.
 // Back up: the banner's Retry saves what was held. A guard's REFUSAL still
 // takes the edit back to the stored value.
+// A TAB LEFT OPEN OVERNIGHT (public issue #24): every request has a time limit;
+// × closes the banner until something changes; «Повторить» asks at once and says
+// what came of it; a held edit survives a reload, never sent by itself — a
+// personal value never kept, said so; «Не сохранять» gives one up. A machine that
+// is GONE (a relay that swallows what it is sent): the banner after a minute, with
+// the operator's link; back again, Retry and an unopened graph work without a reload.
 // Usage: node test/offline-check.js
+const net = require('net');
+const path = require('path');
 const puppeteer = require('puppeteer-core');
 const { startApp } = require('./lib/app');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -19,11 +27,11 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 const ONT = 'urn:test:services', DATA = 'urn:test:fleet';
 
 (async () => {
-  const app = await startApp({ config: ':api {:token "t"}' });
+  const app = await startApp({ config: ':api {:token "t"}', env: { APP_START_URL: 'https://start.example/again' } });
   const patch = (body) => fetch(app.base + 'api/patch', { method: 'POST', headers: { authorization: 'Bearer t', 'content-type': 'application/json' },
     body: JSON.stringify(body) }).then((r) => r.json());
   check((await patch({ graph: ONT, id: 'o1', create: { title: 'Services', ontology: 'ontology' },
-    nodes: [{ id: 'Service', title: 'Service', properties: { fields: { replicas: { value: 'integer', min: 0 } } } }] })).stored, 'an ontology with a number field');
+    nodes: [{ id: 'Service', title: 'Service', properties: { fields: { replicas: { value: 'integer', min: 0 }, owner: { value: 'text' }, phone: { value: 'text', personal: true } } } }] })).stored, 'an ontology with a number field');
   check((await patch({ graph: DATA, id: 'd1', create: { title: 'Парк', ontology: ONT },
     nodes: [{ id: 's1', type: 'Service', title: 'Альфа', properties: { replicas: 4 } }] })).stored, 'a graph with a service of 4 replicas');
   check((await patch({ graph: 'urn:test:other', id: 'x1', create: { title: 'Другой' },
@@ -35,6 +43,9 @@ const ONT = 'urn:test:services', DATA = 'urn:test:fleet';
   const page = await browser.newPage();
   page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
   await page.setViewport({ width: 1280, height: 900 });
+  // what the browser is asked for with no time limit
+  await page.evaluateOnNewDocument(() => { const f = window.fetch; window.__unlimited = [];
+    window.fetch = (u, o) => { if (!(o && o.signal)) window.__unlimited.push(String(u)); return f(u, o); }; });
   try {
     await page.goto(app.base, { waitUntil: 'networkidle0' });
     await page.evaluate((d, o) => {
@@ -49,18 +60,22 @@ const ONT = 'urn:test:services', DATA = 'urn:test:fleet';
     await page.goto(app.base + '#/graphs', { waitUntil: 'networkidle0' }); await sleep(800);
     const listedUp = await page.$$eval('.graph-list li', (ls) => ls.length);
     check(listedUp === 5, 'the Graphs list shows the server\'s three graphs, the Learning model and the «Core» pack (no add-on: no Flow): ' + listedUp);
-    await page.goto(app.base + '#/c/s1', { waitUntil: 'networkidle0' }); await sleep(800);
+    for (const h of ['#/home', '#/kpi', '#/c/s1']) { await page.goto(app.base + h, { waitUntil: 'networkidle0' }); await sleep(800); }
+    const unlimited = await page.evaluate(() => [...new Set(window.__unlimited)]);
+    check(unlimited.length === 0, 'every request of the page has a time limit; without one: ' + (unlimited.join(', ') || 'none'));
 
-    const field = () => page.evaluateHandle(() => {
-      const l = document.querySelector('.node-props .field-name[data-field="replicas"]');
+    const fieldOf = (pg, name) => pg.evaluateHandle((name) => {
+      const l = document.querySelector(`.node-props .field-name[data-field="${name}"]`);
       return l && l.closest('.field-head').nextElementSibling;
-    });
-    const value = async () => (await field()).evaluate((e) => e.value);
-    const type = async (v) => {
-      const f = await field();
+    }, name);
+    const valueOf = async (pg, name) => (await fieldOf(pg, name)).evaluate((e) => e.value);
+    const typeIn = async (pg, name, v) => {
+      const f = await fieldOf(pg, name);
       await f.focus(); await f.evaluate((e) => e.select());
-      await page.keyboard.type(String(v)); await page.keyboard.press('Enter');
+      await pg.keyboard.type(String(v)); await pg.keyboard.press('Enter');
     };
+    const value = () => valueOf(page, 'replicas');
+    const type = (v) => typeIn(page, 'replicas', v);
     const banner = () => page.$eval('.error', (e) => e.textContent).catch(() => '');
     const sign = () => page.$('.saving-sign').then((e) => !!e);
     const queue = () => page.evaluate(() => cljs.core.count(cljs.core.deref(loretile.store.events)));
@@ -161,6 +176,133 @@ const ONT = 'urn:test:services', DATA = 'urn:test:fleet';
     check(await value() === '7' && !(await mark()), 'refused: taken back to the stored 7, nothing marked unsaved');
     const s2 = await stored();
     check(!s2.includes('"replicas" "много"'), 'and it never reached the rows: ' + JSON.stringify(s2));
+
+    // --- the banner: closed, it stays closed until something changes; Retry says what came of it ---
+    const kept = () => page.evaluate(() => localStorage.getItem('loretile-unsaved') || '');
+    const marks = () => page.$$eval('.node-props .unsaved-mark', (ms) => ms.length);
+    const tab2 = await browser.newPage();
+    await tab2.setViewport({ width: 1280, height: 900 });
+    await tab2.goto(app.base + '#/c/s1', { waitUntil: 'networkidle0' }); await app.loaded(tab2); await sleep(800);
+    await page.bringToFront();
+    await app.down();
+    check(await waitFor(async () => /Нет связи/.test(await banner()), 25000), 'the server down: the next pull says there is no connection');
+    await page.click('.error button[aria-label="Закрыть"]'); await sleep(300);
+    const again = await waitFor(async () => (await banner()) !== '', 25000);
+    check(!again, 'closed with ×, the banner does not come back by itself (25 s, two pulls)' + (again ? ': ' + await banner() : ''));
+    await type(9); await sleep(1500);
+    check(/Нет связи/.test(await banner()) && await mark(), 'a new edit that fails brings it back');
+    await page.click('.error button.retry'); await sleep(1500);
+    check(/В \d+:\d\d:\d\d снова нет ответа/.test(await banner()), '«Повторить» with the server still down: when it asked, and that nothing answered: ' + await banner());
+
+    // --- a held edit survives a reload; a personal value is never kept ---
+    await typeIn(page, 'phone', '+49 170 1234567'); await sleep(1500);
+    check(/ввести снова/.test(await banner()), 'a personal value held: the banner says it has to be typed again after a reload: ' + await banner());
+    // another tab holds an edit of its own: neither writes over the other's
+    await tab2.bringToFront(); await typeIn(tab2, 'owner', 'Анна'); await sleep(1500);
+    await page.bringToFront();
+    check(/"replicas" 9/.test(await kept()) && /"owner" "Анна"/.test(await kept()), 'what both tabs hold is kept on the device: ' + await kept());
+    check(/replicas/.test(await kept()) && !/1234567|phone/.test(await kept()), '… the personal value is not');
+    await tab2.close();
+    await app.up();
+    await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(1500);
+    check(await value() === '9' && await valueOf(page, 'owner') === 'Анна' && await marks() === 2,
+      `after a reload both are offered again, marked «не сохранено» (${await value()}, ${await valueOf(page, 'owner')}, ${await marks()} marks)`);
+    check(await valueOf(page, 'phone') === '', '… the personal one is empty');
+    await sleep(11000);
+    check(!(await stored()).includes('"replicas" 9'), 'and nothing was sent by itself');
+    const discard = await page.$('.node-props .field-row:has([data-field="owner"]) .unsaved-discard');
+    if (discard) await discard.click();
+    await sleep(500);
+    check(!!discard && await valueOf(page, 'owner') === '' && await marks() === 1 && !/Анна/.test(await kept()),
+      '«Не сохранять» gives one up: the stored value again, off the device; the other still held');
+    // a tab opened meanwhile offers it as well — until it is saved in the other one
+    const tab3 = await browser.newPage();
+    await tab3.goto(app.base + '#/c/s1', { waitUntil: 'networkidle0' }); await app.loaded(tab3); await sleep(800);
+    const heldIn3 = () => tab3.evaluate(() => /"replicas" 9/.test(cljs.core.pr_str(cljs.core.deref(loretile.store.unsaved))));
+    const had = await heldIn3();
+    await page.bringToFront();
+    if (await page.$('.node-props .unsaved-retry')) await page.click('.node-props .unsaved-retry');
+    check(await waitFor(async () => (await stored()).includes('"replicas" 9'), 8000), 'its «Повторить» saves the one that was kept');
+    await sleep(500);
+    check(had && !(await heldIn3()), 'and a tab that offered it too no longer does');
+    await tab3.close();
+    await sleep(500);
+    check(await marks() === 0 && !/replicas/.test(await kept()), 'saved: no mark, off the device');
+
+    // reloaded while the edit still waits for its answer
+    await page.evaluate(() => { const f = window.fetch; window.fetch = (u, o) => (String(u).includes('graph/append') ? new Promise(() => {}) : f(u, o)); });
+    await type(10); await sleep(1200);
+    check(await sign(), 'an edit waiting for its answer');
+    await page.reload({ waitUntil: 'networkidle0' }); await app.loaded(page); await sleep(1000);
+    check(await value() === '10' && await mark() && !(await stored()).includes('"replicas" 10'), `reloaded meanwhile: offered again too, not saved (${await value()})`);
+    if (await page.$('.node-props .unsaved-discard')) await page.click('.node-props .unsaved-discard');
+    await sleep(300);
+
+    // --- the machine is GONE: what is sent gets no answer and no error, for good ---
+    let gone = false;
+    const conns = new Set();
+    const relay = net.createServer((c) => {
+      conns.add(c); c.dead = gone; c.on('error', () => {});
+      if (gone) return;   // a connection made meanwhile stays silent, when the machine is back too
+      const s = net.connect(app.port, 'localhost');
+      s.on('error', () => c.destroy()); c.on('close', () => s.destroy()); s.on('close', () => { if (!c.dead) c.destroy(); });
+      c.on('data', (d) => { if (!c.dead) s.write(d); });
+      s.on('data', (d) => { if (!c.dead) c.write(d); });
+    });
+    await new Promise((ok) => relay.listen(0, ok));
+    const far = await (await browser.createBrowserContext()).newPage();
+    far.on('pageerror', (e) => console.log('PAGE ERROR (far)', e.message));
+    await far.setViewport({ width: 1280, height: 900 });
+    const FAR = `http://localhost:${relay.address().port}/`, OTHER = 'urn:test:other';
+    await far.goto(FAR, { waitUntil: 'networkidle0' });
+    await far.evaluate((d) => {
+      localStorage.clear(); localStorage.setItem('loretile-locale', 'ru');
+      for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
+      localStorage.setItem('loretile-graphs', `[{:id "${d}" :title "Парк" :server? true}]`);
+      localStorage.setItem('loretile-graph', `"${d}"`);
+    }, DATA);
+    await far.reload({ waitUntil: 'networkidle0' }); await app.loaded(far); await sleep(800);
+    const farBanner = () => far.$eval('.error', (e) => e.textContent).catch(() => '');
+    const openOther = async () => { await far.evaluate(() => { location.hash = '#/graphs'; }); await sleep(300); await far.evaluate((h) => { location.hash = h; }, '#/g/' + encodeURIComponent(OTHER)); };
+    gone = true; for (const c of conns) c.dead = true;
+    await openOther();   // a graph not here yet: its ask is never answered
+    check(await waitFor(async () => /Нет связи/.test(await farBanner()), 40000), 'a machine that is gone: the banner, once the pull gives up');
+    check(!(await far.$('.error a.start-again')), 'no link to start it at once');
+    check(await waitFor(async () => /больше минуты/.test(await farBanner()), 100000), 'for over a minute: the banner says so: ' + await farBanner());
+    check(await far.$eval('.error a.start-again', (a) => a.textContent + ' ' + a.getAttribute('href')).catch(() => '') === 'Запустить снова https://start.example/again', '… with the operator\'s link');
+    await far.screenshot({ path: path.join(__dirname, 'shot-offline-long.png') });
+    await far.setViewport({ width: 390, height: 800 }); await sleep(300);
+    await far.screenshot({ path: path.join(__dirname, 'shot-offline-long-phone.png') });
+    check(await far.evaluate(() => document.documentElement.scrollWidth <= 390), 'at 390 px the banner does not widen the page');
+    await far.setViewport({ width: 1280, height: 900 }); await sleep(300);
+    gone = false;
+    const t0 = Date.now();
+    if (await far.$('.error button.retry')) await far.click('.error button.retry');
+    const trying = await farBanner();
+    const back2 = await waitFor(async () => (await farBanner()) === '', 15000);
+    check(back2, `back again: «Повторить» finds it, no reload (${Date.now() - t0} ms; meanwhile: ${trying})`);
+    const saved = await far.evaluate(() => loretileAppend('{:ev/type :change :ops [[:node-set "s1" {:properties {"owner" "Борис"}}]]}'));
+    check(!saved, 'and an edit is stored: the asks nobody answered hold no connection of the browser\'s: ' + (saved || 'stored'));
+    await openOther();
+    const there = await waitFor(() => far.evaluate((g) => cljs.core.deref(loretile.store.current) === g && !loretile.store.loading_QMARK_(), OTHER), 20000);
+    check(there, 'and the graph whose ask was lost opens, no reload');
+    // no graph open yet, so no pull to tell: the opening screen says it too, and finds the server again by itself
+    const first = await (await browser.createBrowserContext()).newPage();
+    await first.goto(FAR, { waitUntil: 'networkidle0' }); await sleep(500);
+    gone = true; for (const c of conns) c.dead = true;
+    await first.evaluate((h) => { location.hash = h; }, '#/g/' + encodeURIComponent(OTHER));
+    const firstBanner = () => first.$('.error').then((e) => !!e);
+    check(await waitFor(firstBanner, 40000), 'the first graph opened from a machine that is gone: the banner, not silence');
+    gone = false;
+    check(await waitFor(async () => !(await firstBanner()), 40000), 'and it goes by itself when the machine is back');
+    relay.close(); for (const c of conns) c.destroy();
+
+    // its graph gone: what was held of it goes too
+    await page.evaluate(() => { window.__g = window.fetch; window.fetch = (u, o) => (String(u).includes('graph/append') ? Promise.reject(new TypeError('offline')) : window.__g(u, o)); });
+    await type(11); await sleep(800);
+    check(/"replicas" 11/.test(await kept()), 'an edit held');
+    await page.evaluate((g) => { window.fetch = window.__g; return loretile.sync.delete_graph_BANG_(g); }, DATA); await sleep(500);
+    check(await kept() !== '' && !/replicas/.test(await kept()), 'its graph deleted: off the device');
   } finally {
     try { app.proc().kill('SIGCONT'); } catch (_) {}
     await browser.close();

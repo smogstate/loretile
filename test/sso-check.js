@@ -6,6 +6,11 @@
 // the header is 401, the agents' token doors excepted — and those take only a
 // NAMED client while sign-in is on (the shared token ignored), its writes under its name.
 // Usage: node test/sso-check.js (it starts the server: test/lib/app.js)
+const http = require('http');
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const puppeteer = require('puppeteer-core');
 const { startApp, graphOp } = require('./lib/app');
 const G = require('./lib/graphs');
@@ -16,7 +21,8 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
 (async () => {
   const app = await startApp({ demos: true, config: ':auth {:trust-headers true} :api {:token "shared-tok" :clients {"billing" "tok-billing"}}' });
   const BASE = app.base;
-  const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new', args: ['--no-sandbox', '--disable-gpu'] });
+  const browser = await puppeteer.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', headless: 'new',
+    args: ['--no-sandbox', '--disable-gpu', '--host-resolver-rules=MAP *.test 127.0.0.1'] });
   try {
     // no proxy: the API answers nobody, the agents' doors keep their own rules
     const r = await fetch(BASE + 'api/graphs');
@@ -130,6 +136,61 @@ const check = (ok, name) => { console.log((ok ? 'PASS' : 'FAIL') + ' ' + name); 
       && await viewer.$('.graphs-page button.rename') === null && await viewer.$('.graphs-page button.delete') === null
       && await viewer.$('.graphs-page button.duplicate-graph') === null,
       'the Graphs view offers them no new graph, import, rename, delete or duplicate');
+
+    // PLAIN HTTP on the company's network, behind a proxy that rewrites Host (nginx's default),
+    // names the person: the browser sends no Sec-Fetch-Site there, and neither Host nor a bearer
+    // token a gateway adds of its own says whose page asks — the app's own header does
+    const listen = (h) => new Promise((ok) => { const s = http.createServer(h); s.listen(0, '127.0.0.1', () => ok(s)); });
+    const proxy = (change = (h) => h) => listen((req, res) => {
+      const headers = change({ ...req.headers, host: `127.0.0.1:${app.port}`, loretile_user: 'denis@acme.com', loretile_roles: 'editor' });
+      req.pipe(http.request({ host: '127.0.0.1', port: app.port, path: req.url, method: req.method, headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); }));
+    });
+    const plain = await proxy(), gateway = await proxy((h) => ({ ...h, authorization: 'Bearer of.the.gateway' })), strips = await proxy(({ 'x-loretile': _, ...h }) => h);
+    const behind = async (s, hash) => {
+      const pg = await (await browser.createBrowserContext()).newPage();
+      await pg.setViewport({ width: 1280, height: 900 });
+      await pg.evaluateOnNewDocument(() => {
+        localStorage.setItem('loretile-locale', 'en');
+        for (const k of ['loretile-tour-done', 'loretile-chat-tour-done', 'loretile-learn-tour-done', 'loretile-views-tour-done']) localStorage.setItem(k, '1');
+      });
+      await pg.goto(`http://app.test:${s.address().port}/${hash}`, { waitUntil: 'networkidle0' }); await sleep(1500);
+      return pg;
+    };
+    const there = () => graphOp(BASE, 'rows', { graph: gid }, { LORETILE_USER: 'denis@acme.com' }).then(async (r) => [r.status, await r.text()]);
+    const http1 = await behind(plain, '#/g/' + encodeURIComponent(gid));
+    const stored = await http1.evaluate(() => loretileAppend('{:ev/type :change :ops [[:node-set "plain" {:title "Over plain http" :kind :Concept}]]}'));
+    await sleep(800);
+    check(!/:error/.test(stored || '') && (await there())[1].includes('Over plain http') && await http1.$('div.error') === null,
+      `plain http, Host rewritten: the graph opens, an edit is stored (${stored})`);
+    // such a page is no secure context — no crypto.subtle, no storage for files — and still reads a document
+    const POLICY = path.join(os.tmpdir(), 'policy.md');
+    fs.writeFileSync(POLICY, '# Credit policy\n\nLoans over 50000 need two approvals.\n');
+    await http1.evaluate(() => {
+      const f = window.fetch; window.__asked = [];
+      window.fetch = (url, o) => { if (!String(url).endsWith('api/llm')) return f(url, o);
+        window.__asked.push(o.body);
+        return Promise.resolve(new Response(JSON.stringify({ content: [{ type: 'text', text: '{"concepts": []}' }] }), { status: 200 })); };
+      location.hash = '#/chat';
+    });
+    await http1.waitForSelector('.composer input[type=file]', { timeout: 10000 });
+    await (await http1.$('.composer input[type=file]')).uploadFile(POLICY); await sleep(2500);
+    const chat = () => http1.$$eval('.chat .msgs .msg', (ms) => ms.map((m) => m.innerText.replace(/\s+/g, ' ')).slice(-2).join(' / '));
+    const bare = await http1.evaluate(() => !window.isSecureContext && !crypto.subtle && !navigator.storage), attached = await chat();
+    const src = 'src-' + crypto.createHash('sha256').update(fs.readFileSync(POLICY)).digest('hex').slice(0, 12);
+    check(bare && attached.includes('policy.md') && (await graphOp(BASE, 'events', { graph: gid }, { LORETILE_USER: 'denis@acme.com' }).then((r) => r.text())).includes(src),
+      `plain http: a document is attached, a source of the graph under its hash (${attached})`);
+    await G.passTriage(http1, 'content'); await sleep(1500);
+    check((await http1.evaluate(() => window.__asked.join('\n'))).includes('need two approvals'), 'and its text goes to the model');
+    const evil = await listen((q, r) => { r.writeHead(200, { 'content-type': 'text/html' });
+      r.end(`<form method=post enctype="text/plain" action="http://app.test:${gateway.address().port}/api/graph/delete"><input name='{"graph":"${gid}","x":"' value='"}'></form><script>document.forms[0].submit()</script>`); });
+    const trap = await browser.newPage();
+    await trap.goto(`http://evil.test:${evil.address().port}/`).catch(() => {}); await sleep(1200);
+    const said = await trap.evaluate(() => document.body.innerText);
+    check(/a write from another site/.test(said) && (await there())[0] === 200, `another site's page, behind a gateway that adds a bearer token, deletes nothing (${said})`);
+    const mute = await behind(strips, '#/g/' + encodeURIComponent(gid));
+    const says = await mute.$eval('div.error .error-text', (e) => e.textContent).catch(() => '');
+    check(/did not recognise this page as its own/.test(says) && /X-Loretile/.test(says), `a proxy that takes the header away: the screen says so (${says})`);
+    for (const s of [plain, gateway, strips, evil]) { s.closeAllConnections(); s.close(); }
 
     // an admin deletes
     const admin = await as('admin');
